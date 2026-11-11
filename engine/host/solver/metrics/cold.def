@@ -531,6 +531,11 @@ METRIC(slice_overrun_seamless, "sliceOverrunSeamless", LIFETIME, "turn", PROCESS
    per-arm row checkable as whole. A high-water mark: read against @QUANTUM's `sliceWork`; its
    evidence is bounded by `stepUnitOverruns` minus `stepUnitOverrunSeamlessArms`. */
 METRIC(slice_overrun_gap_work, "sliceOverrunGapWork", MAXIMUM, "unit", PROCESS, "solver/engine.c", INT)
+/* …and every stretch between two offers of any turn, seamless ones included, by the arm and by the pass that
+   retired most of its work (solver/stretch_census.h): the widest, and how many exceeded ENGINE_QUANTUM_WORK
+   and a tenth of it. Only stretches of at least a hundredth of the quantum are attributed. */
+METRIC(stretch_pass_widest, "stretchPassWidest", MAXIMUM, "unit", PROCESS, "solver/stretch_census.c", OBJECT)
+METRIC(stretch_pass_overruns, "stretchPassOverruns", LIFETIME, "stretch", PROCESS, "solver/stretch_census.c", OBJECT)
 /* …and which phase of a start step spent the time. A start compiles then executes; the compile
    rests (JS_FlowCompileStep hands the parse back part way), so one program parses over one or
    more stints. `classicCompiles` is one per program, `classicCompileOverruns` one per stint whose

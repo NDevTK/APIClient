@@ -141,7 +141,7 @@ const loadNow = () => {
    line, and a top-level derivation would reach it in its temporal dead zone. */
 const coldFields = sourceFact(() => censusDefRowSet(["cold"],
   ["stepUnits", "stepUnitRuns", "stepUnitOverruns", "stepUnitOverrunSeamlessArms",
-   "stepUnitOverrunAskArms", "stepUnitOverrunGapArms",
+   "stepUnitOverrunAskArms", "stepUnitOverrunGapArms", "stretchPassWidest", "stretchPassOverruns",
    "outOfProgramsAtTheLadderUnits", "programCursors",
    "programsAhead", "epDoors", "epAddressClass", "epWitnessClass",
    "ramLimitSource", "saleCensus", "parkCrossGaps", "floorChainStubRecByClass", "recFrozenByClass", "chainRecByClass"],
@@ -2126,6 +2126,35 @@ function censusHistMaxRows(b, name, totalName, extent) {
 }
 
 const STEP_UNIT_EXTENT = "solver/step_unit.h's list";
+
+/* The stretch census (solver/stretch_census.h): {arm:{pass:widest}} and {arm:{pass:[over the quantum, over a
+   tenth]}}, both holding exactly the cells a stretch was attributed to. The checks are the fold's own: one cell
+   set, and a widest stretch over a threshold implies a stretch counted over it. Renders the cells widest first. */
+function stretchPassReading(b) {
+  const wide = b.stretchPassWidest, over = b.stretchPassOverruns;
+  const quantum = hostDefine("solver/engine.h", "ENGINE_QUANTUM_WORK",
+                             "the stretch census counts stretches against the quantum");
+  if (wide === null || typeof wide !== "object" || over === null || typeof over !== "object")
+    throw new Error("[build] the @COLD census carries no `stretchPassWidest`/`stretchPassOverruns` object — " +
+                    "solver/result.c composes both on every census, `{}` for a run with no attributed stretch.");
+  const cells = [];
+  for (const [arm, passes] of Object.entries(wide))
+    for (const [pass, w] of Object.entries(passes)) {
+      const o = Object.hasOwn(over, arm) ? over[arm][pass] : undefined;
+      if (typeof w !== "number" || w <= 0 || !Array.isArray(o) || o.length !== 2 ||
+          (w > quantum) !== (o[0] > 0) || (w > quantum / 10) !== (o[1] > 0) || o[0] > o[1])
+        throw new Error(`[build] the stretch census's cell ${arm}/${pass} reads widest ${w} against overruns ` +
+                        `${JSON.stringify(o)} — both are folded from one turn's stretches, so a widest over a ` +
+                        `threshold has a stretch counted over it, and over the quantum is over a tenth.`);
+      cells.push([arm, pass, w, o]);
+    }
+  if (cells.length !== Object.values(over).reduce((t, p) => t + Object.keys(p).length, 0))
+    throw new Error("[build] the stretch census's two rows hold different cell sets — one turn fold writes both.");
+  if (!cells.length) return "stretches by pass: none of a hundredth of the quantum or wider";
+  cells.sort((x, y) => y[2] - x[2]);
+  return "stretches by pass, widest first (widest, over the quantum, over a tenth): " +
+         cells.slice(0, 8).map(([a, p, w, o]) => `${a}/${p} ${w} ${o[0]} ${o[1]}`).join(", ");
+}
 
 /* WHICH MECHANISM COMPOSED EACH ADDRESS ON THE LEARNED SURFACE. `epEmitted - epPreProgram` is a
    SUBTRACTION OF TWO TOTALS: it bounds what forced execution contributed to a document's API surface and
@@ -4257,7 +4286,7 @@ function hungCauseCensus(out) {
            `last census at which a counter ROSE and one sample has no pair to rise across. Everything that ` +
            `follows is a reading of that one census alone: ` +
            stepUnitReading(one) + "; " + stepUnitRunReading(one) + "; " + stepUnitOverrunReading(one, quantumDenomination(out)) + "; " +
-           ladderUnitReading(one) + "; " + programCursorReading(one) + "; " + programsAheadReading(one) +
+           stretchPassReading(one) + "; " + ladderUnitReading(one) + "; " + programCursorReading(one) + "; " + programsAheadReading(one) +
            "; " + endpointDoorReading(one) + "; " + endpointAddressClassReading(one) + ")";
   }
   /* THE WINDOW IS AN ABSOLUTE SPAN OF THE ENGINE'S OWN WORK, NEVER A FRACTION OF THE RUN — and the fraction is
@@ -4404,7 +4433,7 @@ function hungCauseCensus(out) {
                   which readings of the number are available; both are facts of the run and neither is this
                   tree's to supply. */
                stepUnitReading(b) + "; " + stepUnitRunReading(b) + "; " + stepUnitOverrunReading(b, quantumDenomination(out)) +
-               "; " + ladderUnitReading(b) + "; " +
+               "; " + stretchPassReading(b) + "; " + ladderUnitReading(b) + "; " +
                stepCostReading(a, b, quantumDenomination(out)) + "; " + programCursorReading(b) +
                /* AND THE FIFTH IS THE DISTANCE THE FOURTH IS A POSITION IN. `programCursorReading` says
                   where the mass GOT TO and this says how much is in FRONT of it, and neither is derivable

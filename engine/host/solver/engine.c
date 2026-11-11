@@ -78,6 +78,7 @@
 #include "solver/source_cut.h"  /* the snapshots a first read of an attacker source leaves */
 #include "check.h"
 #include "solver/pick_ledger.h"   /* the observer of every dispatch and its tenure */
+#include "solver/stretch_census.h"  /* the work between two suspend-point offers, by the pass that retired it */
 #include <math.h>
 #include <time.h>
 #include <stdlib.h>
@@ -9214,6 +9215,7 @@ static int preempt_hook(int kind) {
         int64_t gap = gap_now - g_gap_last_work;
         if (gap > g_gap_max_work) g_gap_max_work = gap;
         g_gap_last_work = gap_now;
+        stretch_close(gap);
         /* Every suspend point offers the host its turn after the stretch it closes (a compile's offers among
            them); the turn returns here with nothing moved. */
         quantum_step_turn_point(QUANTUM_TURN_DISPATCH, (uint64_t)gap);
@@ -14668,6 +14670,7 @@ static int engine_sched_slice(void) {
                `t0`, as `pa_slice0` is: a gap measured from the pick would include a span in which no offer was
                possible and read as a missing seam (solver/engine.h's `over_gap_arms`). */
             g_gap_max_work = 0; g_gap_last_work = step_work0;
+            stretch_turn_open();
             {
                 uint64_t b = flow_birth_seq(cur);
                 for (int i = 0; i < 8; i++) { g_pick_digest ^= (b >> (8 * i)) & 0xff; g_pick_digest *= 1099511628211ULL; }
@@ -14709,6 +14712,9 @@ static int engine_sched_slice(void) {
                constantly and no member is sitting there when a census is taken", two readings of one zero that
                take opposite work. It decides nothing. */
             g_step_unit_runs[g_step_unit]++;
+            /* The turn's tail stretch, to its close on the counter the offers read: residue a finished flow left
+               unbanked was retired in this turn. */
+            stretch_turn_close(g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_gap_last_work, g_step_unit);
             DCHECKF(g_step_clock_asks == step_unit_below_clock(g_step_unit),
                     "a step recorded `%s`, declared %s the clock boundary in solver/step_unit.h, and asked the "
                     "rendering rung %d time(s) — a unit at or below the rung is written only after one ask and any "

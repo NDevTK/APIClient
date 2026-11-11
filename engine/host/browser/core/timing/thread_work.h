@@ -146,5 +146,8 @@ typedef struct {
     uint64_t charged_input[THREAD_WORK_N];   /* the input thread_work_charge priced, per kind */
 } ThreadWorkCensus;
 void thread_work_census(ThreadWorkCensus *out);
+/* The units thread_work_charge retired per kind, lifetime: the host's shares of quickjs.h's JSFlowWorkLedger
+   `host`, which the stretch census differences between two suspend-point offers. Script parse's row is 0. */
+void thread_work_units_read(uint64_t out[THREAD_WORK_N]);
 
 #endif

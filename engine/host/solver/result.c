@@ -49,6 +49,7 @@
 #include "core/animation/style_change_event.h"   /* the style change event's walk — the `waStyleChange*` rows */
 #include "core/timing/thread_work.h"   /* the thread work that clock does not see — see the `tw*` rows */
 #include "solver/reclaim.h"
+#include "solver/stretch_census.h"   /* the `stretchPass*` rows */
 
 /* The page's own uncaught errors, deduped (see result.h). The message is the page's own and is not interpreted.
    The dedupe key is the pair (message, HTML §8.1.4.6 "Runtime script errors" throw site), so two scripts raising
@@ -1330,6 +1331,8 @@ char *result_cold_json(void) {
        onto requests at engine.c's pending_push sites). It bounds reproducibility: bytes this engine chose rather
        than a server sent (solver/endpoint.h). */
     char *witness;
+    /* …and the stretch census's two rows (solver/stretch_census.h). */
+    char *swide, *sover;
 
     cold_census(&c);
     engine_step_unit_runs(&r);
@@ -1610,7 +1613,11 @@ char *result_cold_json(void) {
     doors = endpoint_door_hist_json();
     acls  = endpoint_address_hist_json();
     witness = endpoint_witness_hist_json();
-    if (!cursors || !ahead || !edge || !xedge || !rungs || !doors || !acls || !witness) {
+    swide = stretch_widest_json();
+    sover = stretch_overruns_json();
+    if (!cursors || !ahead || !edge || !xedge || !rungs || !doors || !acls || !witness || !swide || !sover) {
+        free(swide);
+        free(sover);
         free(cursors);
         free(ahead);
         free(edge);
@@ -1906,6 +1913,8 @@ char *result_cold_json(void) {
     METRIC_SET_OBJECT(step_unit_overrun_seamless_arms, seam);
     METRIC_SET_OBJECT(step_unit_overrun_ask_arms, oask);
     METRIC_SET_OBJECT(step_unit_overrun_gap_arms, ogap);
+    METRIC_SET_OBJECT(stretch_pass_widest, swide);
+    METRIC_SET_OBJECT(stretch_pass_overruns, sover);
     METRIC_SET(slice_overrun_asks, r.slice_overrun_asks);
     METRIC_SET(slice_overrun_seamless, r.slice_overrun_seamless);
     METRIC_SET(slice_overrun_gap_work, r.slice_overrun_gap_work);
@@ -1978,6 +1987,8 @@ char *result_cold_json(void) {
     json_buf_raw(&b, "}");
     out = json_buf_take(&b);
     free(sale);
+    free(swide);
+    free(sover);
     free(cursors);
     free(ahead);
     free(edge);

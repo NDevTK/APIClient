@@ -902,6 +902,7 @@ int lre_want_yield(void *opaque)
     DCHECK_PRICED("an assert's condition or a dev build's second derivation ran a regexp match — its back-edges "
                   "are work and a rest a release build does not take. Compare the bytes in C");
     FLOW_WORK_RETIRE();
+    g_work_regexp_backedges++;
     return g_flow_control.preempt != NULL && g_flow_control.preempt(JS_PREEMPT_BACKEDGE);
 }
 
@@ -918,8 +919,9 @@ int lre_compile_poll(void *opaque, size_t bytes, bool ask)
     g_regexp_compile_bytes += bytes;
     /* A literal's compile inside a script's compile stint is that compile's work, as its tokenizer's is. */
     if (g_compile_stint) {
-        js_compile_charge((uint64_t)bytes * g_flow_control.parse_units_per_byte);
+        js_compile_charge((uint64_t)bytes * g_flow_control.parse_units_per_byte, &g_work_regexp_compile);
     } else {
+        g_work_regexp_compile += (uint64_t)bytes * g_flow_control.parse_units_per_byte;
         g_flow_work_retired += (uint64_t)bytes * g_flow_control.parse_units_per_byte;
         js_flow_stand_retire((uint64_t)bytes * g_flow_control.parse_units_per_byte);
     }

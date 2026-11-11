@@ -1171,11 +1171,8 @@ typedef struct {
      * means a wanted preempt was dropped (the `requested > fired` seam message). A maximum, read as a floor
      * against the budget and never as a ceiling; `max(over_gap_arms) == slice_overrun_gap_work` is asserted in the
      * overrun branch. It is not engine.c's dev-only wall `g_max_gap`, which covers seamless turns. The per-arm
-     * row is `long` for `over_ask_arms`' reason, with its headroom asserted. Every build.
-     *   Named residual: testing/live-run.js does not carry `stepUnitOverrunGapArms` or `sliceOverrunGapWork`, so
-     * only a build's own smoke reports them; the next diff adds both to that driver's cold row lists beside the
-     * ask rows; its absence shows as a real-site report quoting a per-turn ask density with no gap row to
-     * contradict it. */
+     * row is `long` for `over_ask_arms`' reason, with its headroom asserted. Every build. The census over every
+     * turn, by the pass that held the thread, is solver/stretch_census.h's. */
     int64_t  slice_overrun_gap_work;  /* the worst no-suspend-point stretch of any non-seamless overrunning turn */
     long     over_gap_arms[STEP_UNIT_N];
     /* The classic compile phase of a start step. A compile rests: JS_FlowCompileStep polls the preempt hook in

@@ -16,6 +16,7 @@ static int64_t  g_cpu_us[THREAD_WORK_N];
 static uint64_t g_discarded;
 static uint64_t g_charged;
 static uint64_t g_charged_input[THREAD_WORK_N];
+static uint64_t g_charged_units[THREAD_WORK_N];
 /* The units charged inside residency spans (thread_work_residency_begin), whose depth quickjs keeps, since a
    compile's charges are made there (JS_FlowResidencyBegin). */
 static uint64_t g_residency_units;
@@ -134,12 +135,18 @@ void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
     }
     g_charged += units;
     g_charged_input[kind] += bytes;
+    g_charged_units[kind] += units;
     if (units != 0) JS_FlowRetireWork(units);
     rest_unit_charged();
     quantum_step_turn_point(QUANTUM_TURN_HOST_WORK, units);
 }
 
 void thread_work_note_discarded(uint64_t units) { g_discarded += units; }
+
+void thread_work_units_read(uint64_t out[THREAD_WORK_N])
+{
+    for (int k = 0; k < THREAD_WORK_N; k++) out[k] = g_charged_units[k];
+}
 
 void thread_work_census(ThreadWorkCensus *out)
 {

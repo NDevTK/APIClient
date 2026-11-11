@@ -26652,9 +26652,13 @@ uint64_t JS_FlowTakeRetiredWork(void) { return JS_FlowDiscardRetiredWork(); }
 uint64_t JS_FlowPeekRetiredWork(void) { return g_flow_work_retired; }
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
    shares with priced code is work only where a release build makes it too. */
+/* The non-opcode shares of the retired work, lifetime over the thread (JS_FlowWorkLedgerRead). */
+static _Thread_local uint64_t g_work_machine_steps, g_work_regexp_backedges, g_work_tokenize, g_work_regexp_compile,
+                              g_work_codegen, g_work_compile_paid, g_work_host;
 void JS_FlowRetireWork(uint64_t units)
 {
     if (APICLIENT_UNPRICED_OPEN()) return;
+    g_work_host += units;
     g_flow_work_retired += units;
     js_flow_frameless_charge(g_flow_base_gen != NULL ? g_flow_base_rt : NULL, units);
 }
@@ -26685,9 +26689,10 @@ void JS_FlowResidencyEnd(void)
 int JS_FlowResidencyOpen(void) { return g_flow_residency != 0; }
 uint64_t JS_FlowResidencyWorkLife(void) { return g_flow_residency_work; }
 
-/* `units` of a compile's own work: retired on the running flow's clock as compile work, or, in a residency span,
-   banked as residency work. Either way the compile's progress moves. */
-static inline void js_compile_charge(uint64_t units)
+/* `units` of a compile's own work: retired on the running flow's clock as compile work, and counted in `share`,
+   the work ledger's row for the pass that did it (JS_FlowWorkLedgerRead), or, in a residency span, banked as
+   residency work. Either way the compile's progress moves. */
+static inline void js_compile_charge(uint64_t units, uint64_t *share)
 {
     g_flow_compile_progress += units;
     if (g_flow_residency != 0) {
@@ -26696,6 +26701,7 @@ static inline void js_compile_charge(uint64_t units)
     }
     g_flow_compile_work += units;
     g_flow_work_retired += units;
+    *share += units;
 }
 
 void JS_FlowChargeCompileWork(uint64_t units)
@@ -26706,6 +26712,7 @@ void JS_FlowChargeCompileWork(uint64_t units)
     DCHECK_PRICED("an assert's condition or a dev build's second derivation paid a recorded compile unit");
     g_flow_compile_work += units;
     g_flow_work_retired += units;
+    g_work_compile_paid += units;
 }
 uint64_t JS_FlowFramelessWorkLife(void) { return g_flow_frameless_work; }
 /* Pattern bytes regexp compiles have consumed, and the rests a compile inside a machine took, over the process:
@@ -31111,6 +31118,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* A machine step is a dispatch of a built-in and retires one unit, as an opcode does, past
                        the offer above so a step that parks in front of it is counted once, when it runs. */
                     FLOW_WORK_COUNT();
+                    g_work_machine_steps++;
                     js_flow_frameless_charge(rt, 1);
                     DCHECK(!g_compile_stint,
                            "a built-in's step machine was invoked inside a compile stint — a compile runs no code "
@@ -54605,7 +54613,7 @@ static uint64_t js_parse_count_bytes(JSParseState *s)
 /* A script tokenizer's bytes up to `to`, charged as the compile's work. */
 static void js_compile_count_to(JSParseState *s, const uint8_t *to)
 {
-    js_compile_charge(js_parse_count_bytes_to(s, to));
+    js_compile_charge(js_parse_count_bytes_to(s, to), &g_work_tokenize);
 }
 
 /* Scans the token after the current one, charging the previous token's bytes. A string literal is handed out
@@ -66770,6 +66778,17 @@ typedef struct JSCodegen {
 static uint64_t g_codegen_input, g_codegen_rests;
 uint64_t JS_FlowCodegenInputLife(void) { return g_codegen_input; }
 uint64_t JS_FlowCodegenRestsLife(void) { return g_codegen_rests; }
+void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out)
+{
+    out->dispatch = g_js_dispatch_life;
+    out->machine_steps = g_work_machine_steps;
+    out->regexp_backedges = g_work_regexp_backedges;
+    out->script_tokenize = g_work_tokenize;
+    out->regexp_compile = g_work_regexp_compile;
+    out->codegen = g_work_codegen;
+    out->compile_paid = g_work_compile_paid;
+    out->host = g_work_host;
+}
 
 /* One unit of a pass's input, retired as engine work in the opcode unit: a pass processes it as the dispatch
    processes an opcode. */
@@ -66778,7 +66797,7 @@ static inline void js_codegen_charge(uint64_t units)
     DCHECK_PRICED("an assert's condition or a dev build's second derivation ran a codegen pass — its input is "
                   "work a release build does not retire. Check the compile's result, not a second compile");
     g_codegen_input += units;
-    js_compile_charge(units);
+    js_compile_charge(units, &g_work_codegen);
 }
 
 /* Does the pass give the thread back before the unit at `cursor`: the parse's own question

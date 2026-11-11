@@ -2359,6 +2359,17 @@ JS_EXTERN uint64_t JS_RegExpCompileRestsLife(void);
    over the process (a report). */
 JS_EXTERN uint64_t JS_FlowCodegenInputLife(void);
 JS_EXTERN uint64_t JS_FlowCodegenRestsLife(void);
+/* The retired work split by the pass that retired it, over the thread, in the opcode unit: what the host's
+   stretch census (solver/engine.h's `stretch_passes`) differences between two suspend-point offers to name the
+   pass that held the thread. `dispatch` is every unit counted at a dispatch (opcodes, step machines' steps, regexp
+   back-edges); the two after it are its non-opcode shares. The compile shares count only retired units (none in a
+   residency span); `compile_paid` is JS_FlowChargeCompileWork's. `host` is every JS_FlowRetireWork unit. */
+typedef struct JSFlowWorkLedger {
+    uint64_t dispatch, machine_steps, regexp_backedges;
+    uint64_t script_tokenize, regexp_compile, codegen, compile_paid;
+    uint64_t host;
+} JSFlowWorkLedger;
+JS_EXTERN void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out);
 
 /* APIClient TIME-TRAVEL (record/replay) hooks — the RECORD boundary of the COW time-travel executor.
    A flow's live state is (shared baseline ∘ its per-flow COW delta); rewinding a flow reverses that delta,
