@@ -26653,8 +26653,9 @@ uint64_t JS_FlowPeekRetiredWork(void) { return g_flow_work_retired; }
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
    shares with priced code is work only where a release build makes it too. */
 /* The non-opcode shares of the retired work, lifetime over the thread (JS_FlowWorkLedgerRead). */
-static _Thread_local uint64_t g_work_machine_steps, g_work_regexp_backedges, g_work_tokenize, g_work_regexp_compile,
-                              g_work_codegen, g_work_compile_paid, g_work_host;
+static _Thread_local uint64_t g_work_machine_steps, g_work_regexp_backedges, g_work_tokenize,
+                              g_work_tokenize_unrested, g_work_json_tokenize, g_work_regexp_compile, g_work_codegen,
+                              g_work_compile_paid, g_work_host;
 void JS_FlowRetireWork(uint64_t units)
 {
     if (APICLIENT_UNPRICED_OPEN()) return;
@@ -54610,10 +54611,11 @@ static uint64_t js_parse_count_bytes(JSParseState *s)
     return js_parse_count_bytes_to(s, s->buf_ptr);
 }
 
-/* A script tokenizer's bytes up to `to`, charged as the compile's work. */
+/* A script tokenizer's bytes up to `to`, charged as the compile's work: the ledger's `script_tokenize` row for
+   a parse that can hand the thread back, `tokenize_unrested` for one that cannot (pd_can_yield). */
 static void js_compile_count_to(JSParseState *s, const uint8_t *to)
 {
-    js_compile_charge(js_parse_count_bytes_to(s, to), &g_work_tokenize);
+    js_compile_charge(js_parse_count_bytes_to(s, to), s->pd_can_yield ? &g_work_tokenize : &g_work_tokenize_unrested);
 }
 
 /* Scans the token after the current one, charging the previous token's bytes. A string literal is handed out
@@ -55298,6 +55300,7 @@ static __exception int json_next_token(JSParseState *s)
         uint64_t units = js_parse_count_bytes(s);
 
         g_flow_work_retired += units;
+        g_work_json_tokenize += units;
         js_flow_frameless_charge(s->ctx->rt, units);
     }
     json_free_token(s, &s->token);
@@ -66784,6 +66787,8 @@ void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out)
     out->machine_steps = g_work_machine_steps;
     out->regexp_backedges = g_work_regexp_backedges;
     out->script_tokenize = g_work_tokenize;
+    out->json_tokenize = g_work_json_tokenize;
+    out->tokenize_unrested = g_work_tokenize_unrested;
     out->regexp_compile = g_work_regexp_compile;
     out->codegen = g_work_codegen;
     out->compile_paid = g_work_compile_paid;

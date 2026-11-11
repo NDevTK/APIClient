@@ -11,19 +11,19 @@
 #include "solver/engine.h"   /* ENGINE_QUANTUM_WORK */
 
 /* The passes: the ledger's shares, then the host's kinds after THREAD_WORK_SCRIPT_PARSE, whose bytes quickjs's
-   tokenizer charges as `script-tokenize`. */
+   tokenizer charges as `script-tokenize` (a parse that can rest) and `script-tokenize-whole` (one that cannot). */
 enum {
-    PASS_OPCODE, PASS_STEP_MACHINE, PASS_REGEXP_MATCH, PASS_SCRIPT_TOKENIZE, PASS_REGEXP_COMPILE, PASS_CODEGEN,
-    PASS_COMPILE_PAID, PASS_HOST_OTHER, PASS_THREAD_WORK0,
+    PASS_OPCODE, PASS_STEP_MACHINE, PASS_REGEXP_MATCH, PASS_SCRIPT_TOKENIZE, PASS_SCRIPT_TOKENIZE_WHOLE,
+    PASS_JSON_TOKENIZE, PASS_REGEXP_COMPILE, PASS_CODEGEN, PASS_COMPILE_PAID, PASS_HOST_OTHER, PASS_THREAD_WORK0,
     PASS_N = PASS_THREAD_WORK0 + THREAD_WORK_N - 1
 };
 static const char *const PASS_NAMES[PASS_N] = {
-    "opcode", "step-machine", "regexp-match", "script-tokenize", "regexp-compile", "codegen", "compile-paid",
-    "host-other",
+    "opcode", "step-machine", "regexp-match", "script-tokenize", "script-tokenize-whole", "json-tokenize",
+    "regexp-compile", "codegen", "compile-paid", "host-other",
     "decode", "html-parse", "css-parse", "xml-parse", "constraint", "orphan-walk", "intl", "layout-box",
     "layout-line", "selector-match", "dom-walk", "cssom-build", "style-ask",
 };
-_Static_assert(THREAD_WORK_SCRIPT_PARSE == 0 && THREAD_WORK_STYLE_ASK == THREAD_WORK_N - 1 && PASS_N == 21,
+_Static_assert(THREAD_WORK_SCRIPT_PARSE == 0 && THREAD_WORK_STYLE_ASK == THREAD_WORK_N - 1 && PASS_N == 23,
                "PASS_NAMES spells core/timing/thread_work.h's kinds after script parse in their order");
 
 #define STRETCH_ATTRIBUTE_WORK (ENGINE_QUANTUM_WORK / 100)
@@ -53,6 +53,8 @@ static void ledger_read(uint64_t out[PASS_N])
     out[PASS_STEP_MACHINE] = l.machine_steps;
     out[PASS_REGEXP_MATCH] = l.regexp_backedges;
     out[PASS_SCRIPT_TOKENIZE] = l.script_tokenize;
+    out[PASS_SCRIPT_TOKENIZE_WHOLE] = l.tokenize_unrested;
+    out[PASS_JSON_TOKENIZE] = l.json_tokenize;
     out[PASS_REGEXP_COMPILE] = l.regexp_compile;
     out[PASS_CODEGEN] = l.codegen;
     out[PASS_COMPILE_PAID] = l.compile_paid;

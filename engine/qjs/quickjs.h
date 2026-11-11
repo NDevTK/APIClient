@@ -2363,10 +2363,12 @@ JS_EXTERN uint64_t JS_FlowCodegenRestsLife(void);
    stretch census (solver/engine.h's `stretch_passes`) differences between two suspend-point offers to name the
    pass that held the thread. `dispatch` is every unit counted at a dispatch (opcodes, step machines' steps, regexp
    back-edges); the two after it are its non-opcode shares. The compile shares count only retired units (none in a
-   residency span); `compile_paid` is JS_FlowChargeCompileWork's. `host` is every JS_FlowRetireWork unit. */
+   residency span): `script_tokenize` a parse that can hand the thread back, `tokenize_unrested` one that cannot
+   (pd_can_yield false), `compile_paid` JS_FlowChargeCompileWork's. `json_tokenize` is JSON.parse's tokenizer.
+   `host` is every JS_FlowRetireWork unit. */
 typedef struct JSFlowWorkLedger {
     uint64_t dispatch, machine_steps, regexp_backedges;
-    uint64_t script_tokenize, regexp_compile, codegen, compile_paid;
+    uint64_t script_tokenize, tokenize_unrested, json_tokenize, regexp_compile, codegen, compile_paid;
     uint64_t host;
 } JSFlowWorkLedger;
 JS_EXTERN void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out);
