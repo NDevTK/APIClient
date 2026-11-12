@@ -1532,7 +1532,7 @@ bool window_proxy_familiar_with(JSContext *ctx, JSValueConst proxy)
 
 uint32_t window_proxy_active_document(JSValueConst proxy)
 {
-    ProxyData *p = proxy_of(proxy);
+    const ProxyData *p = proxy_of(proxy);
     DCHECK(p != NULL, "the active document of something that is not a WindowProxy was asked for");
     return p->active_document;
 }
