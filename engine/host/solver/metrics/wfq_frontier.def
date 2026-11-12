@@ -49,7 +49,10 @@ METRIC(assumed_max, "assumedMax", GAUGE, "assumption", AGENT, "solver/flow.c", I
    frontier is outgrowing one thread; well above 1: the order re-serves members ahead of
    ones it never served; `picksMax` near `picksLive`: one member holds the thread.
    `picksLive` and `picksMax` are gauges and may fall; `picksLifetime` is the only counter
-   and must equal `_switches` (asserted in result_wfq_json). */
+   and must equal `_switches` (asserted in result_wfq_json). A dispatch is a switch-in: a slice
+   that keeps the incumbent is none, so `picksLifetime` far below @COLD's `slices` is an
+   incumbent that kept winning the pick, and `stepWork / slices` is what says whether a slice
+   ends at the quantum. */
 METRIC(picks_live, "picksLive", GAUGE, "dispatch", AGENT, "solver/flow.c", INT)
 METRIC(picks_max, "picksMax", GAUGE, "dispatch", AGENT, "solver/flow.c", INT)
 METRIC(picks_lifetime, "picksLifetime", LIFETIME, "dispatch", PROCESS, "solver/flow.c", INT)

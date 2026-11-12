@@ -34,7 +34,8 @@ static unsigned g_gen = 0;   /* bumped whenever the frontier's membership change
    it beside the ask census it is read against, stands above the ledger's block. flow.h has the three states it
    separates; flow_world_commit_push is its one raise. */
 static long g_world_commit_rows;
-/* Every dispatch this instance has made: a lifetime counter, kept here because `Flow.picks` is a gauge once a member
+/* Every switch-in this instance has made (a slice that keeps the switched-in member is none; `Flow.picks` says
+   which counter answers slices): a lifetime counter, kept here because `Flow.picks` is a gauge once a member
    departs (its number leaves with it). The pair separates "each dispatch reached a fresh member" from "dispatches
    land on members that already had one". Not reset by flow_registry_init, for `g_rank_changes`' reason: a ratio of
    one lifetime to a lifetime that restarted is about no run. Cross-checkable: flow_credit_pick has one caller and

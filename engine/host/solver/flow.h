@@ -283,7 +283,10 @@ typedef struct Flow {
        after each row. `trail_seen` is the newest record id the trail has been brought up to. */
     struct ReplyTrailRow *trail;
     uint64_t trail_seen;
-    /* How many times the scheduler has handed this member the thread. A census quantity, never a rank: not read
+    /* How many times the scheduler has switched this member in (engine_sched_step's `best != cur` block). A slice
+       whose pick keeps the member already switched in adds nothing, so a member holding the thread for many
+       slices reads one; whether slices end at the quantum is @COLD's `slices` against `stepWork`, not this.
+       A census quantity, never a rank: not read
        by flow_weight, not inherited at a fork (flow_fork_inherit asserts it is zero, which also keeps it out of
        the weight), never reset. It names the starved population, which no weight term can, because an emission
        resets the silence half of every term. It separates two diagnoses that take opposite work: a world missing
