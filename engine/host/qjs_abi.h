@@ -144,6 +144,8 @@ QJS_EXPORT void qjs_host_answers_exhausted(unsigned req);
 QJS_EXPORT const char *qjs_level1_account(void);
 /* The host's turn inside a slice, in wall milliseconds, 0 for never (main.c). */
 QJS_EXPORT void qjs_set_host_turn(unsigned ms);
+/* The renderer's disk tier, installed once at boot (main.c). */
+QJS_EXPORT void qjs_set_spill_store(void);
 QJS_EXPORT void qjs_request_park(void);
 QJS_EXPORT void qjs_emit_partial(void);
 /* The same line at a census instant, over the census objects the host just printed (solver/result.h's

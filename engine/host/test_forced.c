@@ -8,6 +8,7 @@
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include "solver/flow.h"
+#include "solver/spill_js.h"   /* the WASM host's disk tier, installed in main */
 #include "solver/world.h"
 #include "solver/metrics.h"
 #include "core/crypto/aes.h"
@@ -49239,6 +49240,12 @@ int main(int argc, char **argv) {
         }
         engine_set_spill_store(&TF_SPILL);
     }
+#else
+    /* The WASM host's disk tier: the pre-js's Module.spillStore, the trusted zone's own store over an
+       IndexedDB-shaped directory (engine/spill_zone.mjs). main is the program's promising export, and every
+       read and write of the tier happens beneath it. */
+    spill_js_suspend_enter();
+    engine_set_spill_store(spill_js_store());
 #endif
     JSRuntime *rt;
     native_ceiling_arm();

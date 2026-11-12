@@ -27,6 +27,9 @@ const VERDICTS = [["PASS:", "PASS"], ["FAIL:", "FAIL"], ["[test-forced] NOT ASKE
 /* The fixture arguments that run document `doc`: `min` names test_forced.c's minimal document (`--min`), any
    other name a `--doc <name>`. */
 export const fixtureDocArgs = (doc) => doc === "min" ? ["--min"] : ["--doc", doc];
+/* The node flags every spawn of a WASM artifact passes: both links use JS Promise Integration (engine/build.mjs's
+   LDFLAGS_SMOKE and LDFLAGS_ABI), which emsdk's node ships behind a flag. */
+export const JSPI_NODE_FLAGS = ["--experimental-wasm-jspi"];
 
 /* The census rows that are work or its input, read off the census itself so a kind added to
    core/timing/thread_work.h is compared without an entry here. Thread CPU (`tw…Us`) is a host's price, not work. */
@@ -265,7 +268,7 @@ async function main() {
   const jobs = [];
   for (const d of o.docs) {
     jobs.push({ doc: d, host: "native", prog: o.native, args: fixtureDocArgs(d) });
-    jobs.push({ doc: d, host: "wasm", prog: o.wasmNode, args: [o.wasm, ...fixtureDocArgs(d)] });
+    jobs.push({ doc: d, host: "wasm", prog: o.wasmNode, args: [...JSPI_NODE_FLAGS, o.wasm, ...fixtureDocArgs(d)] });
   }
   const runs = new Map();
   let next = 0;

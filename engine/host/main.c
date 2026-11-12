@@ -19,6 +19,7 @@
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>   /* EM_ASYNC_JS: the renderer's in-step host turn */
 #endif
+#include "solver/spill_js.h"   /* the renderer's disk tier, a Suspending import under qjs_step and qjs_teardown */
 #include "quickjs.h"
 #include "browser/core/fetch/fetch.h"
 #include "browser/core/fetch/headers.h"
@@ -1285,7 +1286,13 @@ QJS_EXPORT int qjs_step(void)
     DCHECK(g_pending == NULL, "qjs_step ran while a document's load was still filling (qjs_load)");
     if (g_done)
         return ENGINE_STEP_DONE;   /* the session is over; stepping it again is not a question to ask twice */
+#if defined(__EMSCRIPTEN__)
+    spill_js_suspend_enter();
+#endif
     r = engine_sched_step();
+#if defined(__EMSCRIPTEN__)
+    spill_js_suspend_leave();
+#endif
     /* The other half of the slice invariant: preempt_hook asserts the engine executes only inside a slice, and
        this asserts the slice is closed before the thread returns to the host, so every entry below (provide,
        route, perform, answer, result, teardown) is host time by construction. engine_sched_step brackets exactly
@@ -1648,9 +1655,13 @@ QJS_EXPORT const char *qjs_paint_forced(void)
     return g_paint_forced;
 }
 
+/* A promising export on the WASM host: releasing a stub whose segments moved to the disk tier reads them back. */
 QJS_EXPORT void qjs_teardown(void)
 {
     DCHECK(g_dom != NULL, "qjs_teardown ran on an instance that was never initialised");
+#if defined(__EMSCRIPTEN__)
+    spill_js_suspend_enter();
+#endif
     /* A flow waiting on a reply holds a snapshot, a COW delta and a parked continuation. flow_finish asserts a flow
        may not finish with a continuation parked, and teardown would evade that, so the rule is stated here:
        the host owes what qjs_pending told it, unless the frontier was paged out, since a parked recipe replays the
@@ -1746,6 +1757,9 @@ QJS_EXPORT void qjs_teardown(void)
     g_paint_framed = 0;
     g_begun = 0;
     g_done = 0;
+#if defined(__EMSCRIPTEN__)
+    spill_js_suspend_leave();
+#endif
 }
 
 /* ---- The capabilities this entry cannot reach yet -----------------------------------------------------
@@ -2069,6 +2083,20 @@ EM_ASYNC_JS(void, qjs_host_turn_wait, (void), { await Module.hostTurn(); });
 EM_JS(int, qjs_host_turn_stated, (void), { return typeof Module.hostTurn === "function"; });
 static void qjs_host_turn_take(void) { qjs_host_turn_wait(); }
 #endif
+
+/* The disk tier the RAM floor moves written stubs' bytes and frozen segments to (solver/spill_js.h): the renderer's
+   Module.spillStore, over the trusted zone's IndexedDB. The renderer frame installs it once at boot, before Init. A
+   host that installs none keeps engine.c's floor DFAIL, which names this entry. */
+QJS_EXPORT void qjs_set_spill_store(void)
+{
+    DCHECK(g_ctx == NULL, "the disk tier was installed after an instance's first session began");
+#if defined(__EMSCRIPTEN__)
+    engine_set_spill_store(spill_js_store());
+#else
+    DFAIL("a native host installed the WASM renderer's disk tier — the native driver installs its own "
+          "(test_forced.c's TF_SPILL)");
+#endif
+}
 
 /* The host's turn: wall milliseconds a slice may hold this thread before the host takes a turn inside the step
    (solver/quantum.h's quantum_step_turn_point), 0 for never. The renderer frame states it once at boot, with the

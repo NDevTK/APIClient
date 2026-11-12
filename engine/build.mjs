@@ -19,7 +19,7 @@ import { stampArtifact, readStamp, gateRevision, revisionLines, revisionMoved } 
 import { probeTables } from "./probe_rows.mjs";
 import { abortRecord } from "./abort_record.mjs";
 import { curDeepTermSplit, neverPickedTermSplit } from "./wfq_gap.mjs";
-import { vehicleReading, compareVehicle, emsdkNode, fixtureDocArgs } from "./vehicle.mjs";
+import { vehicleReading, compareVehicle, emsdkNode, fixtureDocArgs, JSPI_NODE_FLAGS } from "./vehicle.mjs";
 import { compareRegimes, comparePressure, compareSlicing } from "./regimeparity.mjs";
 import { lexborSourceId, lexborNativeArchive } from "./lexbor_source.mjs";
 import { objStore, toolIdentity } from "./obj_store.mjs";
@@ -7825,7 +7825,7 @@ const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_re
                  "qjs_bundle_id", "qjs_set_binary_digest", "qjs_begin",
                  "qjs_step",
                  "qjs_result", "qjs_teardown",
-                 "qjs_pending", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn",
+                 "qjs_pending", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn", "qjs_set_spill_store",
                  "qjs_request_park", "qjs_emit_partial", "qjs_novelty_learn", "qjs_request_dump", "qjs_dumps",
                  "qjs_host_requests", "qjs_host_answer", "qjs_host_decline", "qjs_host_notices", "qjs_route",
                  "qjs_set_referenced", "qjs_set_arrival", "qjs_set_attacker_site", "qjs_receive_cookies", "qjs_referenced", "qjs_perform", "qjs_host_answer_remote", "qjs_host_answers_exhausted", "qjs_world_gone",
@@ -8039,7 +8039,9 @@ const LDFLAGS_COMMON = [
 ];
 // The smoke entry RUNS on load and exits with the @H/@S pass code; the ABI entry is driven by the bridge
 // through ccall, so its runtime must stay alive across qjs_step re-entries and be importable as an ES module.
-const LDFLAGS_SMOKE = ["-sEXIT_RUNTIME=1"];
+/* Its main is a promising export (JSPI's default list), so the fixture's disk tier can suspend it (solver/spill_js.h);
+   the pre-js states that tier, the trusted zone's own store (engine/smoke_pre.js). */
+const LDFLAGS_SMOKE = ["-sEXIT_RUNTIME=1", "-sJSPI=1", "--pre-js", join(ENGINE, "smoke_pre.js")];
 const LDFLAGS_ABI = [
   "-sEXPORTED_FUNCTIONS=" + JSON.stringify(QJS_ABI.map((f) => "_" + f).concat(["_malloc", "_free"])),
   /* HEAPU8 IS AN EXPORT, and it is the one every byte that crosses this ABI travels through. Fetch §2.2.5's
@@ -8051,14 +8053,14 @@ const LDFLAGS_ABI = [
   "-sEXPORTED_RUNTIME_METHODS=" + JSON.stringify(["ccall", "lengthBytesUTF8", "stringToUTF8", "HEAPU8"]),
   "-sMODULARIZE=1", "-sEXPORT_ES6=1", "-sEXPORT_NAME=createQJS", "-sINVOKE_RUN=0",
   "-sSIGNATURE_CONVERSIONS=" + abiSignatureConversions(),
-  /* qjs_step is a promising export (JS Promise Integration): a step can wait on the host inside itself, so every
-     driver awaits it (`ccall(..., { async: true })`) and every node that loads this module runs with
-     ABI_NODE_FLAGS. Chrome ships JSPI unflagged from the extension's minimum version; emsdk's node needs the
-     flag. */
-  "-sJSPI=1", "-sJSPI_EXPORTS=" + JSON.stringify(["qjs_step"]),
+  /* qjs_step and qjs_teardown are promising exports (JS Promise Integration): a step can wait on the host inside
+     itself, and either can wait on the disk tier (solver/spill_js.h), so every driver awaits them
+     (`ccall(..., { async: true })`) and every node that loads this module runs with ABI_NODE_FLAGS. Chrome ships
+     JSPI unflagged from the extension's minimum version; emsdk's node needs the flag. */
+  "-sJSPI=1", "-sJSPI_EXPORTS=" + JSON.stringify(["qjs_step", "qjs_teardown"]),
 ];
 /* The node flags every spawn that loads the ABI module passes (LDFLAGS_ABI's JSPI). */
-const ABI_NODE_FLAGS = ["--experimental-wasm-jspi"];
+const ABI_NODE_FLAGS = JSPI_NODE_FLAGS;
 /* Every ABI entry that takes or returns a pointer, as `name:sig` for emscripten's SIGNATURE_CONVERSIONS: under
    Memory64 a pointer is an i64, which JS holds as a BigInt, and the wrapper emscripten generates from this
    converts a number in and out, so every caller of the ABI passes and receives plain numbers on both
@@ -8447,7 +8449,7 @@ STAGES.push(allocatorContractStage(NATIVE_BUILT.bin));
    is, and it must therefore decide. `report()` refuses the other combination rather than trusting this line. */
 const WASM_SMOKE = SMOKE_LINK.code
   ? [skipped("smoke test", "the smoke program did not link")]
-  : await runDocuments("smoke test", wasmNode(), [join(OUT, "qjs.js")],
+  : await runDocuments("smoke test", wasmNode(), [...ABI_NODE_FLAGS, join(OUT, "qjs.js")],
                "the @H row printed 0 above names the statement the fixture document makes and this run did " +
                "not answer — engine/host/test_forced.c's probe table is where that row is declared. This is " +
                "the VEHICLE's run: its slice is work as the native run's is, so where it got is a function of " +
