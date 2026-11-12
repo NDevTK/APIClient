@@ -11081,8 +11081,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
                answered no and the seed's rung took nothing, so nothing this timeline can run reaches the recorded
                seed, and the call is built here, leaving the path. */
             else if (gate == GATE_NONE && (orphan_step = engine_orphan_resume(ctx, f, 0)) != 0) {
+                DCHECK(orphan_step == ORPHAN_STEP_RESUMED, "a held drive's call reported another orphan outcome");
                 engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
-                g_step_unit = engine_orphan_unit(orphan_step); return 0; }
+                g_step_unit = STEP_UNIT_ORPHAN_RESUME_HELD; return 0; }
             /* Only host-owed replies, an awaited script row or a refusal remain: no progress, and not finished.
              *
              * Below the clock-driven sources, as the lifecycle arm is: a debt no task source waits on must not

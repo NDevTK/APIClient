@@ -199,6 +199,9 @@
     X(ORPHAN_ROUTE,       "hand-a-parked-drive-its-function", BELOW)              \
     X(ORPHAN_RETIRE,      "retire-an-orphan-of-a-destroyed-document", BELOW)      \
     X(ORPHAN_RESUME,      "resume-a-parked-orphan-drive", ABOVE)                  \
+    /* the same call held for its record and built below the seed's rung,    */ \
+    /* where nothing left to run reaches the recorded seed (engine.c)         */ \
+    X(ORPHAN_RESUME_HELD, "resume-a-held-orphan-drive", BELOW)                    \
     /* the person scrolling an observed target into view: a modelled act, as  */ \
     /* the close request below is (solver/engine.c's engine_user_scroll)       */ \
     X(USER_SCROLL,        "scroll-a-target-into-view", BELOW)                     \
