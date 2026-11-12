@@ -21,10 +21,9 @@
  *     ORIGINS, so a memory-corruption bug in it would be a cross-origin boundary failure.
  *   • A RENDERER is `extension/renderer.html` in an `<iframe sandbox="allow-scripts">` with no
  *     `allow-same-origin`, so its origin is unique and opaque and Site Isolation may put it in its own OS
- *     process. It runs the untrusted bundle, and `content.mojom.Renderer` is the whole of what it may be asked;
- *     `storage.mojom.SpillStore` is the one thing it may ask this zone, its disk tier.
- *
- * THERE IS EXACTLY ONE PROCESS BOUNDARY HERE, AND EVERY INTERFACE BELOW CROSSES IT. Three more stood
+ *     process. It runs the untrusted bundle; `content.mojom.Renderer` is what it may be asked, and
+ *     `storage.mojom.SpillStore` (its disk tier) is the one thing it may ask this zone.
+ * There is exactly one process boundary here, and every interface below crosses it. Three more stood
  * in this file — `network.mojom.ContentSniffer`, `content.mojom.RendererHost` and `content.mojom.Zygote` —
  * describing a dedicated Worker that held §7/CORB and the renderer registry in WASM and ordered the offscreen
  * back to materialize each frame. The offscreen WROTE that Worker's program, so it was never a trust boundary;
@@ -944,7 +943,7 @@
     ],
   });
 
-  /* ── THE RENDERER'S DISK TIER, called by the renderer and implemented by this zone (engine/host/solver/
+  /* ── The renderer's disk tier, called by the renderer and implemented by this zone (engine/host/solver/
      spill_js.h, lib/spill-store.js): at its RAM floor an instance moves bytes out of its memory and reads them
      back within its own life. Each pipe is bound to one renderer by the zone's binder, which keys the entries by
      that renderer's principal and routing id, so a key on this wire names only an entry of the asking instance.
