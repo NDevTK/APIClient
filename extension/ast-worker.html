@@ -131,6 +131,9 @@
 <script src="lib/serialize.js"></script>
 <!-- the analysis brain (LOGIC — being deleted into the engine over time). -->
 <script src="offscreen-brain.js"></script>
+<!-- a renderer's disk tier: what an engine instance moves out of its memory at its RAM floor, in IndexedDB,
+     keyed by the instance's principal (bound per renderer by renderer-host.js, configured by bridge.js) -->
+<script src="lib/spill-store.js"></script>
 <!-- the trusted side of a RENDERER FRAME: provisions renderer.html in a sandboxed (opaque-origin) iframe,
      hands it the engine program, and relays the qjs_* ABI to it. This is where the WASM load moves to, so it
      is loaded before the bridge that will call it. -->

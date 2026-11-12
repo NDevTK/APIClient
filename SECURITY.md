@@ -58,6 +58,15 @@ comes from one mint, and the service worker re-checks the caller of its privileg
   accepts the frame's hello on the window channel only from `e.source === f.contentWindow`.
 - `registerRenderer` in `render-process-host.js` refuses a second renderer for an agent cluster that already
   has one with a `CHECK`, because two heaps behind one principal is the state the cluster key exists to forbid.
+- The frame asks the zone one thing, `storage.mojom.SpillStore` (`mojom.js`), its disk tier: bytes the engine
+  moves out of its memory at its RAM floor and reads back within its own life (`engine/host/solver/spill_js.h`).
+  `renderer-host.js` binds each pipe through `mojo.exposeInterfaceWithContext` to the renderer whose connection
+  asked, so the store (`lib/spill-store.js`) keys every entry by the principal this zone assigned that renderer
+  (the origin half of its agent cluster key) and the routing id the registry minted. The frame names only an
+  entry, a counter the zone minted for it, so it cannot name another instance's entries; a read of a name or
+  range it was not given is answered null, and the record read back is `CHECK`ed against the principal that
+  wrote it. The zone reads none of the bytes. A read suspends the engine's step (a JSPI Suspending import) while
+  the zone answers.
 
 ## Message authority: the browser-set sender fields
 
@@ -732,6 +741,10 @@ included. The mark can only narrow `actor`, never widen it, and a `page` caller 
 - The service worker holds no learned state and relays no renderer's message. Content scripts message the
   offscreen directly, so the service worker cannot launder a renderer's message into an extension-origin
   one. What it relays of page traffic is the browser's own webRequest record, which no renderer can author.
+- The renderers' disk tier is the offscreen's IndexedDB `apiclient-spill` (`lib/spill-store.js`), emptied when
+  the zone opens it and of each instance's entries when its frame is removed, since the bytes hold pointers into
+  that instance's memory and nothing else can read them. A write is refused past the configured device share
+  less the frontier's stored documents, which leaves the bytes in the renderer.
 - The engine frame has an opaque origin and keeps nothing between sessions; parked work persists through the
   offscreen's frontier. A parked residue is engine-written bytes (a same-build resume reads C code offsets out
   of it), so its key (`frontierKeyOf`) names the principal, cookie partition and session state of the document

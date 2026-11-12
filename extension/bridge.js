@@ -1321,6 +1321,16 @@ DCHECK(typeof self.safeFetchEgressStating === "function",
        "feeds it, and without the registration every request would race the restore and be refused with a " +
        "row of the person's own control they never ticked");
 self.safeFetchEgressStating(egressPolicyReady());
+/* The renderers' disk tier (lib/spill-store.js), configured at this zone's load and awaited before the first
+   renderer is launched, since a renderer binds it at boot. Its share is the configured share of this device less
+   what the frontier's stored documents occupy (residency's last reading).
+   Named residual. Not covered: frontierResidency does not count the tier's live bytes, so a re-derivable document
+   it could shed stays resident and the tier's write is refused instead. Next diff builds: residency counting the
+   tier's live bytes, the only copy of a running instance's work, ahead of every document. Absence shows as
+   `refusedShare` rising in self.spillStore.stats() while the frontier holds documents frontierRederivable
+   answers true for. */
+const _spillStoreReady = self.spillStore.configure(indexedDB,
+  async (live) => live + _frontierStats.docBytes <= await frontierShare());
 /* ─── The HTTP cache's store (lib/http-cache.js holds the cache) ───────────────────────────────────────
    `httpcache` holds one record per partition and target URI, {key, partition, target, entries}, each entry
    naming its body by digest in `bodies` (lib/body-store.js), so a reply a frontier entry also holds is stored
@@ -3364,6 +3374,7 @@ function engineCreate(code, html, msg, persist, docName, topLevelUrl, inherited,
   eng._readyP = (async () => {
     try {
       bootSpanMark(eng.docId, "provision");
+      await _spillStoreReady;
       eng.r = await self.rendererLaunch(cluster);
       bootSpanMark(eng.docId, "rendererReady");
       await engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, inherited, parentNavigable,

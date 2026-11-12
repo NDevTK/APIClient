@@ -36,6 +36,7 @@ import { tmpdir } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { runInThisContext } from 'node:vm';
 import { NAVIGABLE_NOTICE, navigableNoticeField } from './noticegen.mjs';
+import { filesIndexedDB } from './indexeddb_files.mjs';
 
 const ENGINE = dirname(fileURLToPath(import.meta.url));
 const EXT = join(ENGINE, '..', 'extension');
@@ -403,8 +404,11 @@ globalThis.document = {
 
 /* ── THE EXTENSION'S OWN FILES, IN ast-worker.html's ORDER AND BY THEIR OWN BYTES. `runInThisContext` so a
    DCHECK that fires names the real file and line. */
-for (const f of ['check.js', 'mojo.js', 'mojom.js', 'render-process-host.js', 'renderer-host.js'])
+for (const f of ['check.js', 'mojo.js', 'mojom.js', 'render-process-host.js', 'lib/spill-store.js', 'renderer-host.js'])
   runInThisContext(readFileSync(join(EXT, f), 'utf8'), { filename: join(EXT, f) });
+/* The renderers' disk tier, as bridge.js configures it, over an IndexedDB-shaped directory: each frame binds it at
+   boot. Every write is admitted, since this gate states no share. */
+await self.spillStore.configure(filesIndexedDB(join(TMP, 'spill')), () => true);
 
 if (typeof self.renderProcessHost !== 'object' || typeof self.rendererLaunch !== 'function' ||
     typeof self.rendererProbe !== 'function' || typeof self.rendererStats !== 'function')

@@ -207,6 +207,22 @@
   var _live = new Set();
   var _forkBegun = 0, _forkSettled = 0, _provisioned = 0, _destroyed = 0;
 
+  /* A renderer's disk tier (storage.mojom.SpillStore, lib/spill-store.js), bound per renderer: its entries are
+     keyed by the principal this zone assigned it, the origin half of its agent cluster key, and by the routing
+     id the registry minted, neither of which the frame states. They go when the frame does (frameTeardown). */
+  function spillPrincipal(r) {
+    var i = r.name.indexOf(String.fromCharCode(0));
+    DCHECK(i > 0 && i < r.name.length - 1, "a renderer's agent cluster key has no origin half: " + r.name);
+    return r.name.slice(i + 1);
+  }
+  self.mojo.exposeInterfaceWithContext("storage.mojom.SpillStore", function (conn) {
+    var r = null;
+    _live.forEach(function (x) { if (x.conn === conn) r = x; });
+    CHECK(r !== null, "a disk tier was bound over a connection that is no live renderer of this zone");
+    DCHECK(!!self.spillStore, "lib/spill-store.js is not loaded in this zone, so a renderer's disk tier has no store");
+    return self.spillStore.instance(spillPrincipal(r), r.routingId);
+  });
+
   /* THE FRAME GOES, AND NOTHING IS TOLD. There is no free list on the other side and none is wanted: a pointer
      a call RETAINED lives as long as the module does and the module dies with the document, so removing the
      element is the whole teardown. `qjs_teardown` is a separate ABI call the OWNER makes first — it is the
@@ -230,6 +246,7 @@
        realm's open-endpoint count stops including a pipe nothing can travel on. */
     if (r.watch !== null) clearInterval(r.watch);
     r.conn.close("its frame was removed from the offscreen document");
+    self.spillStore.release(spillPrincipal(r), r.routingId).catch(function (e) { RETHROW_FATAL(e); throw e; });
     if (r.port) r.port.close();
     if (r.frame.parentNode) r.frame.parentNode.removeChild(r.frame);
     DCHECK(_live.has(r),

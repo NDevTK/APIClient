@@ -563,19 +563,30 @@
      interface is a capability of the PROCESS — a second peer asking for the same name must reach the same
      implementation, and a per-connection registry would let two of them diverge. */
   var _binders = new Map();
+  function implementsAll(def, impl) {
+    DCHECK(!!impl && typeof impl === "object", def.name + " was exposed with no implementation object");
+    def.byJs.forEach(function (m) {
+      DCHECK(typeof impl[m.js] === "function",
+             "the implementation exposed for " + def.name + " has no `" + m.js + "` — an interface is the WHOLE " +
+             "list of its methods, and a peer calling a missing one would be answered by a TypeError inside a " +
+             "message handler, which reaches nobody: the caller stays parked on a reply that is never coming");
+    });
+  }
   function exposeInterface(name, impl) {
     var def = interfaceOf(name);
     DCHECK(!_binders.has(name),
            name + " is exposed twice in this realm — the binder map answers a bind request by NAME, so a second " +
            "registration silently decides which implementation every future peer reaches");
-    DCHECK(!!impl && typeof impl === "object", name + " was exposed with no implementation object");
-    def.byJs.forEach(function (m) {
-      DCHECK(typeof impl[m.js] === "function",
-             "the implementation exposed for " + name + " has no `" + m.js + "` — an interface is the WHOLE " +
-             "list of its methods, and a peer calling a missing one would be answered by a TypeError inside a " +
-             "message handler, which reaches nobody: the caller stays parked on a reply that is never coming");
-    });
-    _binders.set(name, impl);
+    implementsAll(def, impl);
+    _binders.set(name, function () { return impl; });
+  }
+  /* Chromium's `BinderMapWithContext`: `binder(connection)` answers the implementation for the peer that asked,
+     for an interface whose answers depend on which process asked (whose principal its state is keyed by). */
+  function exposeInterfaceWithContext(name, binder) {
+    DCHECK(!_binders.has(name), name + " is exposed twice in this realm");
+    DCHECK(typeof binder === "function", name + " was exposed with no binder");
+    var def = interfaceOf(name);
+    _binders.set(name, function (conn) { var impl = binder(conn); implementsAll(def, impl); return impl; });
   }
 
   /* ── LIVE ENDPOINTS OF THIS REALM. Each `Remote` and each `Receiver` holds ONE END of one pipe, so this is
@@ -914,12 +925,12 @@
        names the wrong fault. */
     requireWireAgreement(this.name, "a bind request for " + m.iface, m.wire);
     var def = interfaceOf(m.iface);
-    var impl = _binders.get(m.iface);
-    CHECK(impl !== undefined,
+    var bind = _binders.get(m.iface);
+    CHECK(bind !== undefined,
           this.name + " asked this process for `" + m.iface + "`, which nothing here implements — an interface " +
           "reaches a peer only if a component registered it with mojo.exposeInterface, and a bind nobody " +
           "answers leaves the caller holding a pipe with no receiver on the far end and no error either");
-    new Receiver(this, def, impl, m.port);
+    new Receiver(this, def, bind(this), m.port);
   };
 
   /* DEATH. One place, whichever way it arrives: the child said so, the child never started, or an invariant in
@@ -990,6 +1001,7 @@
   g.mojo = {
     defineInterface: defineInterface,
     exposeInterface: exposeInterface,
+    exposeInterfaceWithContext: exposeInterfaceWithContext,
     /* THE DESCRIPTION ITSELF, READABLE. An implementation built by WALKING the interface's own method list —
        rather than by writing one property per method and hoping the two lists stay equal — is how a mojom
        method that gained no binding crashes at its own process naming itself, instead of reaching a peer as a

@@ -21,9 +21,10 @@
  *     ORIGINS, so a memory-corruption bug in it would be a cross-origin boundary failure.
  *   • A RENDERER is `extension/renderer.html` in an `<iframe sandbox="allow-scripts">` with no
  *     `allow-same-origin`, so its origin is unique and opaque and Site Isolation may put it in its own OS
- *     process. It runs the untrusted bundle, and `content.mojom.Renderer` is the whole of what it may be asked.
+ *     process. It runs the untrusted bundle, and `content.mojom.Renderer` is the whole of what it may be asked;
+ *     `storage.mojom.SpillStore` is the one thing it may ask this zone, its disk tier.
  *
- * THERE IS EXACTLY ONE PROCESS BOUNDARY HERE, WHICH IS WHY THERE ARE EXACTLY TWO INTERFACES. Three more stood
+ * THERE IS EXACTLY ONE PROCESS BOUNDARY HERE, AND EVERY INTERFACE BELOW CROSSES IT. Three more stood
  * in this file — `network.mojom.ContentSniffer`, `content.mojom.RendererHost` and `content.mojom.Zygote` —
  * describing a dedicated Worker that held §7/CORB and the renderer registry in WASM and ordered the offscreen
  * back to materialize each frame. The offscreen WROTE that Worker's program, so it was never a trust boundary;
@@ -940,6 +941,34 @@
           { name: "referrerPolicy", type: "string",
             why: "a Referrer Policy §3 policy, or the empty string for a container that states none" },
           WORKING_SET] },
+    ],
+  });
+
+  /* ── THE RENDERER'S DISK TIER, called by the renderer and implemented by this zone (engine/host/solver/
+     spill_js.h, lib/spill-store.js): at its RAM floor an instance moves bytes out of its memory and reads them
+     back within its own life. Each pipe is bound to one renderer by the zone's binder, which keys the entries by
+     that renderer's principal and routing id, so a key on this wire names only an entry of the asking instance.
+     The bytes are a renderer's and are read back only by it; the zone interprets none of them. */
+  var SPILL_KEY = { name: "key", type: "double",
+    why: "an entry's name, a positive integer this zone minted for the asking instance; a read of a name it did " +
+         "not mint for that instance is refused" };
+  g.mojo.defineInterface({
+    name: "storage.mojom.SpillStore",
+    methods: [
+      { ordinal: 0, name: "Write",
+        params: [{ name: "bytes", type: "array<uint8>", why: "the entry's bytes, the parts the engine wrote, joined" }],
+        reply: [{ name: "key", type: "double",
+                  why: "the entry's name, a positive integer, or 0 when the configured disk share or the disk " +
+                       "refused it, which leaves the bytes in the renderer" }] },
+      { ordinal: 1, name: "ReadRange",
+        params: [SPILL_KEY,
+                 { name: "offset", type: "double", why: "the first byte of the entry to read" },
+                 { name: "length", type: "double", why: "how many bytes to read from there" }],
+        reply: [{ name: "bytes", type: "array<uint8>?",
+                  why: "exactly `length` bytes, or null when the entry or the range is not the instance's" }] },
+      { ordinal: 2, name: "Drop",
+        params: [SPILL_KEY, { name: "length", type: "double", why: "the entry's whole length, as it was written" }],
+        reply: null },
     ],
   });
 

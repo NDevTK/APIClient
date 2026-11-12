@@ -163,7 +163,7 @@
     begin:            { fn: "qjs_begin",              ret: null,     out: null },
     step:             { fn: "qjs_step",               ret: "number", out: "code", promising: true },
     getResult:        { fn: "qjs_result",             ret: "string", out: "result" },
-    teardown:         { fn: "qjs_teardown",           ret: null,     out: null },
+    teardown:         { fn: "qjs_teardown",           ret: null,     out: null, promising: true },
     getPending:       { fn: "qjs_pending",            ret: "string", out: "requests" },
     getRequest:       { fn: "qjs_request",            ret: "string", out: "request" },
     provide:          { fn: "qjs_provide",            ret: null,     out: null },
@@ -264,6 +264,29 @@
   function hostTurn() {
     return new Promise(function (res) { turnChannel.port1.onmessage = function () { res(); }; turnChannel.port2.postMessage(0); });
   }
+
+  /* The disk tier (main.c's qjs_set_spill_store, engine/host/solver/spill_js.h): the trusted zone's
+     storage.mojom.SpillStore, bound when the invitation is accepted, before any call can reach a step. A write's
+     parts cross as one byte sequence; the zone answers a refusal with key 0, which the engine reads as null. */
+  var spillRemote = null;
+  var SPILL_STORE = {
+    write: function (parts) {
+      DCHECK(spillRemote !== null, "the engine wrote its disk tier before this frame bound the zone's store");
+      var n = 0, at = 0, all, i;
+      for (i = 0; i < parts.length; i++) n += parts[i].length;
+      all = new Uint8Array(n);
+      for (i = 0; i < parts.length; i++) { all.set(parts[i], at); at += parts[i].length; }
+      return spillRemote.write({ bytes: all }).then(function (r) { return r.key === 0 ? null : r.key; });
+    },
+    read: function (key, off, len) {
+      DCHECK(spillRemote !== null, "the engine read its disk tier before this frame bound the zone's store");
+      return spillRemote.readRange({ key: key, offset: off, length: len }).then(function (r) { return r.bytes; });
+    },
+    drop: function (key, len) {
+      DCHECK(spillRemote !== null, "the engine dropped a disk tier entry before this frame bound the zone's store");
+      spillRemote.drop({ key: key, length: len });
+    },
+  };
 
   /* THE IMPLEMENTATION, BUILT BY WALKING THE INTERFACE'S OWN METHOD LIST. Nothing here is written per method,
      so the two descriptions cannot drift: a mojom method with no binding crashes NAMING ITSELF (rather than
@@ -422,6 +445,7 @@
       /* The in-step turn (main.c's qjs_set_host_turn): the Suspending import a step waits on while this frame's
          event loop runs one turn. */
       hostTurn: hostTurn,
+      spillStore: SPILL_STORE,
       print: function (s) { out.push([1, String(s)]); },
       printErr: function (s) { out.push([2, String(s)]); },
       noInitialRun: true,
@@ -431,6 +455,7 @@
       },
     });
     M.ccall("qjs_set_host_turn", null, ["number"], [HOST_TURN_MS]);
+    M.ccall("qjs_set_spill_store", null, [], []);
   }
 
   /* THE WORKING SET, WHICH IS THIS FRAME'S TO STATE AND NOBODY ELSE'S. `HEAPU8.length` is the view over the
@@ -479,6 +504,7 @@
             listen: function (cb) { port.onmessage = function (ev) { cb(ev.data); }; } },
           { role: "child", name: "the offscreen document", drainStdio: drain });
         conn.acceptInvitation(true, null);
+        spillRemote = conn.bindInterface("storage.mojom.SpillStore");
       },
       function (err) {
         parent.postMessage({ v: 1, bootstrapFailed: String((err && err.stack) || err), out: drain() }, "*");
