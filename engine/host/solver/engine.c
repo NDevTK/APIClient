@@ -13304,9 +13304,9 @@ static int sale_tally_json(char *b, size_t cap, const char *key, const SaleTally
 
 /* The values a written member's bytes hold, each a reference the list owns: its function, its register, its
    drive's claim, its agent's jobs (SALE_WRITE_FIXED), then its delta head's values in the order
-   cow_delta_head_write hands them. */
+   cow_delta_head_write hands them; and the head's closure cells, likewise. */
 enum { SALE_WRITE_FIXED = 4 };
-typedef struct { JSValue *v; int n, cap; } SaleVals;
+typedef struct { JSValue *v; int n, cap; void **c; int nc, capc; } SaleVals;
 static void sale_val_take(JSValue v, void *arg) {
     SaleVals *l = arg;
     if (l->n == l->cap) {
@@ -13316,9 +13316,20 @@ static void sale_val_take(JSValue v, void *arg) {
     }
     l->v[l->n++] = v;
 }
+static void sale_cell_take(void *cell, void *arg) {
+    SaleVals *l = arg;
+    if (l->nc == l->capc) {
+        void **g = realloc(l->c, sizeof *g * (size_t)(l->capc = l->capc ? l->capc * 2 : 16));
+        CHECK(g != NULL, "engine: OOM gathering a sold member's cells for its write");
+        l->c = g;
+    }
+    l->c[l->nc++] = cell;
+}
 static void sale_vals_free(SaleVals *l) {
     for (int i = 0; i < l->n; i++) JS_FreeValue(g_sess_ctx, l->v[i]);
     free(l->v);
+    for (int i = 0; i < l->nc; i++) JS_VarRefUnref(g_sess_ctx, l->c[i]);
+    free(l->c);
 }
 
 /* Why a member's bytes could not carry it back though every part has a writer, or NULL. Asked before the sale's
@@ -13394,7 +13405,8 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
         gaps++;
     }
     if (hg.n == 0 && f->delta)
-        *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, vals, head);
+        *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take, vals,
+                                       head);
     gr = (JSFlowGraphRoots){ .vals = vals->v, .frames = frames, .n_vals = vals->n, .n_frames = frames[0] != NULL };
     g = JS_FlowGraphSurvey(g_sess_ctx, &gr, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0);
     n_gaps = JS_FlowGraphGap(g_sess_ctx, g, UINT32_MAX, name, sizeof name, &refs);
@@ -13425,6 +13437,10 @@ static FlowSold *sale_write(Flow *f, SaleVals *vals, uint8_t *head, size_t head_
     s->n_vals = vals->n;
     s->head = head;
     s->head_n = head_n;
+    s->cells = vals->c;   /* the head's cells move to the stub */
+    s->n_cells = vals->nc;
+    vals->c = NULL;
+    vals->nc = vals->capc = 0;
     s->framed = frames[0] != NULL;
     s->track_n = pending_track_states(f->pending, &s->track);
     return s;
@@ -13455,7 +13471,8 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     f->orphan_claim_fn = vals[2];
     f->agents[0].jobs = vals[3];
     used = cow_delta_head_read(ctx, (CowDelta *)f->delta, s->head, s->head_n, vals + SALE_WRITE_FIXED,
-                               s->n_vals - SALE_WRITE_FIXED);
+                               s->n_vals - SALE_WRITE_FIXED, s->cells, s->n_cells);
+    s->n_cells = 0;   /* the head's entries took the cells' references */
     CHECK(used == s->n_vals - SALE_WRITE_FIXED, "engine: a sold member's head took another number of values than "
                                                 "its write handed");
     if (s->framed) f->agents[0].frame = frames[0];

@@ -2589,7 +2589,7 @@ static const char *cow_entry_unwritten(const CowEntry *e) {
         return e->state_kind == COW_STATE_HOST || e->state_kind == COW_STATE_BODY ||
                e->state_kind == COW_STATE_HOST_REC || e->state_kind == COW_STATE_ASYNC
                    ? NULL : g_cow_state_gap[e->state_kind];
-    return e->vref ? "delta cell" : NULL;
+    return NULL;
 }
 
 void cow_delta_head_gaps(const CowDelta *d, void (*gap)(const char *kind, void *arg), void *arg) {
@@ -2752,8 +2752,8 @@ static void cow_rec_vals(JSContext *ctx, const CowRecord *rec, const void *blob,
         take(JS_DupValue(ctx, *(const JSValue *)((const char *)blob + rec->val_off[i])), arg);
 }
 
-size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSValue v, void *arg), void *arg,
-                            uint8_t **bytes) {
+size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSValue v, void *arg),
+                            void (*take_cell)(void *cell, void *arg), void *arg, uint8_t **bytes) {
     CowBytes o = { 0 };
     int32_t n;
 
@@ -2763,7 +2763,7 @@ size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSVa
     cow_bytes_put(&o, &n, sizeof n);
     for (int i = 0; i < d->n; i++) {
         const CowEntry *e = &d->e[i];
-        uint8_t kind = !e->is_state ? 'P' : e->state_kind == COW_STATE_HOST_REC ? 'R'
+        uint8_t kind = e->vref ? 'C' : !e->is_state ? 'P' : e->state_kind == COW_STATE_HOST_REC ? 'R'
                      : e->state_kind == COW_STATE_ASYNC ? 'A' : 'H';
 
         DCHECKF(cow_entry_unwritten(e) == NULL, "a sold member's head was written holding an entry of kind %s, "
@@ -2771,6 +2771,21 @@ size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSVa
                 cow_entry_unwritten(e));
         cow_bytes_put(&o, &kind, 1);
         take(JS_DupValue(ctx, e->obj), arg);
+        if (kind == 'C') {
+            /* a closure cell: the cell itself (a baseline cell, which the stub keeps), its baseline value, and
+               what this flow left in it once recorded */
+            int32_t cs = e->cur_state;
+            DCHECK(e->base.flags == 0 && e->cur.flags == 0 && JS_IsUndefined(e->base.getter) &&
+                       JS_IsUndefined(e->cur.getter) && (cs == COW_CUR_UNRECORDED || cs == COW_CUR_PRESENT),
+                   "a closure cell's entry carries attributes or an absent state — a cell is storage, not a "
+                   "property, and holds a value or does not exist");
+            cow_bytes_put(&o, &cs, sizeof cs);
+            JS_VarRefRef(e->vref);
+            take_cell(e->vref, arg);
+            take(JS_DupValue(ctx, e->base.value), arg);
+            take(JS_DupValue(ctx, e->cur.value), arg);
+            continue;
+        }
         if (kind == 'P') {
             int32_t f[4] = { e->existed, e->base.flags, e->cur.flags, e->cur_state };
             cow_bytes_put(&o, f, sizeof f);
@@ -2841,10 +2856,11 @@ static void *cow_read_blob(CowRead *r, size_t n) {
     return b;
 }
 
-int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_t n, JSValue *vals, int n_vals) {
+int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_t n, JSValue *vals, int n_vals,
+                        void *const *cells, int n_cells) {
     CowRead r = { bytes, bytes + n };
     int32_t count;
-    int v = 0;
+    int v = 0, c = 0;
 
     DCHECK(d != NULL && d->n == 0 && d->e == NULL && !d->head_applied,
            "a head was read into a delta that already holds one, or whose head is on the heap");
@@ -2863,11 +2879,21 @@ int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_
 
         cow_entry_init(e);
         cow_read_take(&r, &kind, 1);
-        CHECK(kind == 'P' || kind == 'H' || kind == 'R' || kind == 'A',
+        CHECK(kind == 'P' || kind == 'C' || kind == 'H' || kind == 'R' || kind == 'A',
               "cow: a sold member's head names an entry kind it has no reader for");
         CHECK(v < n_vals, "cow: a sold member's head holds more values than were read back");
         e->obj = vals[v++];
-        if (kind == 'P') {
+        if (kind == 'C') {
+            int32_t cs;
+            cow_read_take(&r, &cs, sizeof cs);
+            CHECK(c < n_cells && v + 2 <= n_vals && (cs == COW_CUR_UNRECORDED || cs == COW_CUR_PRESENT),
+                  "cow: a sold member's cell entry names a cell or values its write did not hand, or a state no "
+                  "cell holds");
+            e->vref = cells[c++];   /* the write's reference, which the entry now owns */
+            e->cur_state = cs;
+            e->base.value = vals[v++];
+            e->cur.value = vals[v++];
+        } else if (kind == 'P') {
             int32_t f[4];
             cow_read_take(&r, f, sizeof f);
             CHECK(v + 7 <= n_vals, "cow: a sold member's head holds more values than were read back");
@@ -2918,7 +2944,8 @@ int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_
         }
         d->n = i + 1;
     }
-    CHECK(r.p == r.end, "cow: a sold member's head has bytes past its last entry");
+    CHECK(r.p == r.end && c == n_cells, "cow: a sold member's head has bytes past its last entry, or names fewer "
+                                        "cells than its write handed");
     if (d->n) cow_hash_rebuild(d);
     cow_capture_end();
     return v;

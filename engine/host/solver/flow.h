@@ -201,8 +201,8 @@ typedef struct {
 /* A sold member written for its return within the session (engine.c's sale): its private graph (its function,
    register, jobs, frame and the values of its delta's head, JS_FlowGraphWriteFlow), its head's entries around
    those values (cow_delta_head_write), and each register record's standing in the outstanding set at the sale
-   (pending_track_states). Owned by the stub; the restore (engine.c) reads and frees it, flow_release frees it
-   unread. At the RAM floor its bytes (the graph's, the head and the track) move to the disk tier under
+   (pending_track_states), with a counted reference on each closure cell the head names (`cells`, in the order
+   it names them). Owned by the stub; the restore (engine.c) reads and frees it, flow_release frees it unread. At the RAM floor its bytes (the graph's, the head and the track) move to the disk tier under
    `spill_key` (engine.h's EngineSpillStore) and come back at its restore; the graph keeps its anchors, cells and
    holds, which name objects of this process. */
 typedef struct FlowSold {
@@ -213,6 +213,8 @@ typedef struct FlowSold {
     int track_n;
     int n_vals;   /* the graph's value roots */
     int framed;   /* the one agent held a frame, the graph's one base */
+    void **cells;   /* the head's closure cells (JSVarRef), one counted reference each */
+    int n_cells;
     uint64_t spill_key;   /* the disk tier's key while the bytes are there, 0 while they are resident */
     size_t g_n;           /* the graph's byte length while they are there */
 } FlowSold;

@@ -2887,6 +2887,8 @@ static void flow_rest_unlink(Flow *f) {
 
 void flow_sold_free(JSContext *ctx, FlowSold *s) {
     if (s->spill_key) engine_spill_drop(s->spill_key, s->g_n + s->head_n + (size_t)s->track_n);
+    for (int i = 0; i < s->n_cells; i++) JS_VarRefUnref(ctx, s->cells[i]);
+    free(s->cells);
     if (s->g) JS_FlowGraphFree(ctx, s->g);
     free(s->head);
     free(s->track);
