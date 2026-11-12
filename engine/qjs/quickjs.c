@@ -47916,11 +47916,19 @@ static void fg_cross_gap(FGWriter *w, FGBuf *out, int pl)
     fg_gap(w, out, FG_GAP_PROCESS_LOCAL, pl);
 }
 
-/* The caller's name for an object born after the seal (JSFlowGraphCross.born_name), 0 for none. */
+/* The caller's name for an object the seal does not name, born after it at any generation
+   (JSFlowGraphCross.born_name), 0 for none. */
 static uint32_t fg_born_name(FGWriter *w, JSValueConst v)
 {
-    if (!w->x || JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(v)->flow_gen == 0) return 0;
+    if (!w->x || JS_VALUE_GET_TAG(v) != JS_TAG_OBJECT) return 0;
     return w->x->born_name(v, w->x->opaque);
+}
+
+/* Whether an object at or below the floor is still built by content: in a write of shared objects
+   (JSFlowGraphCross.defines_shared), an object the seal does not name has no anchor, whatever its generation. */
+static bool fg_shared_unsealed(FGWriter *w, JSObject *p)
+{
+    return w->cross && w->x && w->x->defines_shared && !fg_sealed(w, p);
 }
 
 /* The caller's name for the program a body born after the seal belongs to (JSFlowGraphCross.script_name), 0 for
@@ -48040,7 +48048,7 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
     case JS_TAG_OBJECT: {
         JSObject *p = JS_VALUE_GET_OBJ(v);
         uint32_t i;
-        if (p->flow_gen <= w->floor || (w->cross && fg_born_name(w, v))) {
+        if ((p->flow_gen <= w->floor && !fg_shared_unsealed(w, p)) || (w->cross && fg_born_name(w, v))) {
             if (fg_cross_named(w, out, v)) { fg_u8(out, 'A'); fg_u32(out, fg_anchor(w, v)); }
             return;
         }

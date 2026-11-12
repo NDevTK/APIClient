@@ -3975,9 +3975,11 @@ JS_EXTERN uint32_t JS_FlowGraphGap(JSContext *ctx, const JSFlowGraph *g, uint32_
 typedef struct { uint32_t bases, heap, depth, links; } JSFlowGraphFrames;
 JS_EXTERN void JS_FlowGraphFrameCensus(const JSFlowGraph *g, JSFlowGraphFrames *out);
 /* A value graph in the cross-session form: JS_FlowGraphWrite's bytes with its anchors, cells and realms named so
-   a later process of the same build reads it against its own seal. A thing born at generation 0 is named by
-   JS_BaselineName, a symbol by its predefined atom, and an object born after the seal by `born_name` (nonzero
-   when the caller has written it already; such an object is an anchor even above the floor). Every object a
+   a later process of the same build reads it against its own seal. A thing the seal holds is named by
+   JS_BaselineName, a symbol by its predefined atom, and an object born after the seal, at any generation, by
+   `born_name` (nonzero when the caller has written it already; such an object is an anchor even above the
+   floor). A `defines_shared` write builds an unnamed object the seal does not hold by content even at or below
+   the floor. Every object a
    write builds by content is handed to `built` in written order, and the read hands the rebuilt ones to it in the
    same order, so a caller can name them. `defines_shared` marks a write of objects siblings share: a closed cell
    it would build by content is shared too and is a gap (cells have no born names). A body born after the seal is

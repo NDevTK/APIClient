@@ -1633,9 +1633,10 @@ static uint32_t park_cross_survey_gaps(JSFlowGraph *g, const char *prefix, ParkC
     return n;
 }
 
-/* Name every object born after the seal that `pv` reaches as an anchor at `floor` and the born table does not name:
-   one 'b' record writes them, and everything they reach by content, once. False, with the gaps in `k`, when one
-   of them has a part no name reaches. */
+/* Name every object the seal does not hold that `pv` reaches as an anchor at `floor` and the born table does not
+   name, whatever its generation (a host-made object born after the seal is at generation 0): one 'b' record
+   writes them, and everything they reach by content, once. False, with the gaps in `k`, when one of them has a
+   part no name reaches. */
 static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKinds *k)
 {
     JSContext *ctx = pending_ctx();
@@ -1647,7 +1648,7 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
     bool ok = true;
 
     for (uint32_t i = 0; i < n; i++)
-        if (JS_VALUE_GET_TAG(anchors[i]) == JS_TAG_OBJECT && JS_ObjFlowGen(anchors[i]) > 0 &&
+        if (JS_VALUE_GET_TAG(anchors[i]) == JS_TAG_OBJECT && !JS_BaselineName(JS_GetRuntime(ctx), anchors[i]) &&
             !park_born_name(anchors[i], &g_park_born))
             park_vals_put(&fresh, JS_DupValue(ctx, anchors[i]));
     JS_FlowGraphFree(ctx, g);
