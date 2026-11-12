@@ -5398,7 +5398,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                is graded forced and kept out of the derived pool, as the same decline's failure arm is. Marked
                here rather than at the fork because a sibling is born with no mark its parent lacks. */
             if (fetch_reply_unobserved(ctx, pv)) {
-                flow_mark_forced_arm();
+                flow_mark_forced_arm(FLOW_FORCED_UNSENT_REPLY);
                 DCHECK(flow_path_forced(f), "a flow took a reply no server sent and its path is not forced");
             }
             /* The program a JavaScript-typed body makes, before the settle; a streamed head has no body yet,
@@ -6735,7 +6735,7 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
            request it builds is forced (pending_prov_compose reads the mark at the park) and every endpoint a
            forced sighting endpoint.c keeps out of the derived pool. Marked after the assembly, so the waiting arm
            inherits the path from before the refusal. */
-        flow_mark_forced_arm();
+        flow_mark_forced_arm(FLOW_FORCED_DECLINE);
         DCHECK(flow_path_forced(f),
                "the failure arm of a decline stands on an unobserved outcome and its path is not marked forced — its "
                "requests would be graded derived");

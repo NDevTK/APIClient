@@ -1902,6 +1902,18 @@ static int decide_real_arm(JSContext *ctx, JSValueConst cond) {
    reads, so the pin below records `path_pinned` off the same fact rather than re-deriving it. An unobserved
    arm is not marked: its values are computed from inputs and stay `derived`, and only a pin on it is the
    engine's choice. */
+/* The class of a forced branch's subject root, in the order the pricing asks it (dec_note_priced), for the flow's
+   `forced_by`: no root, a member not the world's, absent state, an environment unknown, attacker sources alone, and
+   otherwise a root holding a held precondition or a principal, whose arms are free. */
+static FlowForcedBy decide_forced_root(JSValueConst v) {
+    if (!concolic_root_c(v)) return FLOW_FORCED_BRANCH_ROOTLESS;
+    if (!concolic_root_whose_all(v, CONCOLIC_WHOSE_WORLD)) return FLOW_FORCED_BRANCH_SERVED;
+    if (dec_subject_assumed(v)) return FLOW_FORCED_BRANCH_ABSENT;
+    if (dec_subject_environment(v)) return FLOW_FORCED_BRANCH_ENV;
+    if (concolic_root_every(v, concolic_member_delivered)) return FLOW_FORCED_BRANCH_ATTACKER;
+    return FLOW_FORCED_BRANCH_HELD;
+}
+
 static int decide_note_forced_arm(JSValueConst v, int real_arm, int arm) {
     const char *ident;
 
@@ -1909,7 +1921,7 @@ static int decide_note_forced_arm(JSValueConst v, int real_arm, int arm) {
            "an arm that is neither taken nor not-taken was compared against an example — the contradiction is "
            "between TWO booleans, so a third value here is a decision seam that answered something else");
     if (real_arm == REAL_ARM_UNOBSERVED || arm == real_arm) return 0;
-    flow_mark_forced_arm();
+    flow_mark_forced_arm(decide_forced_root(v));
     ident = concolic_ident_c(v);
     if (ident) concolic_contradict_example(ident);
     ident = concolic_cmp_subject_ident(v);

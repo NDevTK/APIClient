@@ -891,7 +891,7 @@ JSValue absent_read_hook(JSContext *ctx, JSValueConst obj, JSAtom name, JSConcol
         if (concolic_is(r)) concolic_hold_undefined(r);
         break;
     case JS_CONCOLIC_ABSENT_ANSWERS_THROW:
-        flow_mark_forced_arm();
+        flow_mark_forced_arm(FLOW_FORCED_ABSENT_READ);
         flow_note_assumed_read(src);   /* reading past the throw takes the absent name as present */
         break;
     }

@@ -2040,7 +2040,7 @@ void flow_retire_fitness(Flow *f) {
  * what their parent is worth at the branch; re-ranking here would price a property of the arm, the
  * reset-by-splitting this file forbids, and flow_fork_inherit's rank-neutrality equality would not catch it because
  * the quantity is not in the weight. Idempotent by the assignment: a path cannot un-take an arm. */
-void flow_mark_forced_arm(void) {
+void flow_mark_forced_arm(FlowForcedBy by) {
     /* No `if (g_running)` guard, for flow_age_running's reason: every caller marks a flow it stands in. decide.c's
        two decision seams (a bytecode branch, and a native operation's outcome fork over a machine's stated real
        completion) reach here only with a flow switched in, and engine.c's two exploration seams (a declined
@@ -2050,6 +2050,10 @@ void flow_mark_forced_arm(void) {
     DCHECK(g_running != NULL,
            "an arm contradicting its own example was recorded with no flow running — the contradiction is a fact "
            "about one flow's path");
+    DCHECK(by > FLOW_FORCED_NONE && by < FLOW_FORCED_BY_N && (g_running->path_forced == 0) ==
+               (g_running->forced_by == FLOW_FORCED_NONE),
+           "a forced arm was marked with no producer, or a flow's first producer disagrees with its forced mark");
+    if (!g_running->path_forced) g_running->forced_by = by;
     g_running->path_forced = 1;
     if (g_running->obs_in) flow_obs_unlink(g_running);
 }
@@ -2059,6 +2063,7 @@ void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     DCHECK((m.forced == 0 || m.forced == 1) && (m.pinned == 0 || m.pinned == 1) && (m.driven == 0 || m.driven == 1),
            "another instance's flow's marks are not three bits — engine.c composes them from the wire's three "
            "words");
+    if (m.forced && !f->path_forced) f->forced_by = FLOW_FORCED_PEER;
     f->path_forced |= m.forced;
     if (f->obs_in && f->path_forced) flow_obs_unlink(f);
     f->path_peer_pinned |= m.pinned;
@@ -2101,7 +2106,8 @@ int flow_path_victim_act(const Flow *f) {
 }
 
 FlowPathMarks flow_path_marks(const Flow *f) {
-    FlowPathMarks m = { flow_path_forced(f), f->path_pinned, f->path_peer_driven, f->path_peer_pinned, -1, -1, NULL };
+    FlowPathMarks m = { flow_path_forced(f), f->forced_by, f->path_pinned, f->path_peer_driven, f->path_peer_pinned,
+                        -1, -1, NULL };
     return m;
 }
 
@@ -2652,7 +2658,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     DCHECK(sib->val == 0.0 && sib->work == 0 && sib->work_gen == 0 && sib->visits == 0 && sib->orphan_seen == 0 &&
            sib->picks == 0 &&
            sib->cand_replay == 0.0 && sib->cand_replay_of == 0 && sib->cand_replay_arms == 0 &&
-           sib->cand_surv == 0.0 && sib->cand_rung == 0 && sib->path_forced == 0 &&
+           sib->cand_surv == 0.0 && sib->cand_rung == 0 && sib->path_forced == 0 && sib->forced_by == 0 &&
            sib->path_pinned == 0 && sib->path_peer_driven == 0 && sib->path_peer_pinned == 0 &&
            sib->assumed_reads == 0 && sib->assumed_slots_n == 0 && sib->env_slots_n == 0 &&
            sib->family == sib->acct && sib->family->fam_work == 0 && sib->family->emit_gen == 0 &&
@@ -2793,6 +2799,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
        Read at the branch (`at_branch`), not off the parent now: a snapshot fork is assembled after the parent's
        branch has marked its own arm. */
     sib->path_forced = at_branch.forced;
+    sib->forced_by = at_branch.forced_by;
     /* And the witness mark with it, for the same reason: a witness the parent had chosen is one the arm computes
        from too, and a sibling born clean of it would claim its addresses rest on the document's own bytes. Not in
        the equality, for `path_forced`'s reason. */
@@ -3544,6 +3551,7 @@ void flow_arrive_on_snapshot(Flow *sib, const Flow *snap, FlowPathMarks at_cut) 
     for (int i = 0; i < snap->env_slots_n; i++) flow_env_slot_push(sib, snap->env_slots[i], snap->env_slot_names[i]);
     flow_site_move(sib, flow_site_for(sib, snap->at->code->kind, snap->at->code->key));
     sib->path_forced = at_cut.forced;
+    sib->forced_by = at_cut.forced_by;
     sib->path_pinned = at_cut.pinned;
     sib->path_peer_driven = at_cut.peer_driven;
     sib->path_peer_pinned = at_cut.peer_pinned;
@@ -4940,6 +4948,7 @@ void flow_pick_terms(const Flow *f, FlowPickTerms *t) {
     if (victim_acts(f) > 0) t->cls |= FLOW_PICK_CLS_VICTIM;
     if (f->user_acts_n > victim_acts(f)) t->cls |= FLOW_PICK_CLS_ATTACKER;
     if (flow_path_forced(f)) t->cls |= FLOW_PICK_CLS_FORCED;
+    t->forced_by = f->forced_by;
     if (flow_observed_class(f)) t->cls |= FLOW_PICK_CLS_OBSERVED;
     t->obs_x = 0.0;
     t->obs_present = flow_family_observed(f->family, &t->obs_x, NULL) > 0;

@@ -3814,7 +3814,7 @@ static void cand_observe_delivery(Flow *f)
        from here an address the run composes may rest on them, and its requests say so (flow.h's
        `path_forced` and `path_pinned`). Whose act the run is, which holds from its first opcode, is the
        separate fact flow_path_driven answers. */
-    flow_mark_forced_arm();
+    flow_mark_forced_arm(FLOW_FORCED_DELIVERY);
     flow_mark_pinned_value();
 }
 
@@ -4168,7 +4168,7 @@ static JSValue deliver_structured(JSContext *ctx, int i) {
     if (g_cand_at && !strcmp(g_cand_at, g_dl_src[i])) {
         cand_observe_delivery(f);
     } else {
-        flow_mark_forced_arm();
+        flow_mark_forced_arm(FLOW_FORCED_DELIVERY);
         flow_mark_pinned_value();
     }
     v = JS_ParseJSONRecord(ctx, g_dl_val[i], strlen(g_dl_val[i]), "<delivery>");
@@ -4405,7 +4405,7 @@ static JSValue gate_read(JSContext *ctx, int k)
     int row = src_row(g_gbase_src[k], strlen(g_gbase_src[k]));
 
     CHECK(row >= 0, "concolic: a gated base names no declared row");
-    flow_mark_forced_arm();
+    flow_mark_forced_arm(FLOW_FORCED_DELIVERY);
     flow_mark_pinned_value();
     if (!*g_gbase_bytes[k]) return JS_NewString(ctx, "");
     return deliver_through(ctx, &g_srcs[row], g_srcs[row].encode ? g_srcs[row].encode : "",
@@ -4888,7 +4888,7 @@ static void concolic_get_value_base_hook(JSContext *ctx, JSValueConst base)
     DCHECK(concolic_is(base), "GetValue's base hook was asked of a value that is not unknown input");
     if (!concolic_example_present(base)) return;
     bex = concolic_example(ctx, base);
-    if (JS_IsUndefined(bex) || JS_IsNull(bex)) flow_mark_forced_arm();
+    if (JS_IsUndefined(bex) || JS_IsNull(bex)) flow_mark_forced_arm(FLOW_FORCED_BASE_READ);
     JS_FreeValue(ctx, bex);
 }
 

@@ -603,6 +603,10 @@ typedef struct Flow {
      * second bit. Monotone, never a weight term, fork-carried (flow_fork_inherit asserts it); not cold-tier
      * state, since a resumed flow re-observes each contradiction as its replay re-reaches it. */
     int   path_forced;
+    /* Which producer set `path_forced` first (FlowForcedBy), and for a branch the class of its subject's root: an
+     * observation for the pick ledger, which reads what a member's forcing rests on beside its price. Written with
+     * the mark's first write, carried with it, read by no weight. FLOW_FORCED_NONE while the mark is clear. */
+    int   forced_by;
     /* Whether this path pinned a value the fork chose rather than an example: a separate fact answering a
      * different question. `path_forced` says what a reply is worth; this says whether an address composed
      * afterwards may rest on bytes this engine chose, which decides whether fetching it may be spent. Set where
@@ -1141,7 +1145,8 @@ void flow_observed_class_moved(Flow *f);
    `seen` and `assumed + against_env` weighted by `ikey` (the @S fitness, from `replay`, `surv` and `rung`). The other
    fields are observations no term reads: `on_ledger` (the account stands at its own reward rather than the
    frontier's virtual time), `indexed` (the member is in the pick's index), the code site, the family's founding
-   birth sequence, the member's own silence, visits and dispatches so far, and `cls`, FLOW_PICK_CLS_* bits. */
+   birth sequence, the member's own silence, visits and dispatches so far, `forced_by` (FlowForcedBy) and `cls`,
+   FLOW_PICK_CLS_* bits. */
 #define FLOW_PICK_CLS_CANDIDATE 1u     /* an @S candidate or witness re-run (`cand_payload`) */
 #define FLOW_PICK_CLS_DRIVE     2u     /* a drive of uncalled code (`orphan`) */
 #define FLOW_PICK_CLS_POST      4u     /* a drive whose chain posts an attacker message to a listener */
@@ -1154,7 +1159,7 @@ void flow_observed_class_moved(Flow *f);
 typedef struct {
     double w, coord, reward, x, ikey, replay, surv, obs_x;
     int64_t fam_notch, served, seen, turn, own_silence, visits, picks;
-    int assumed, against_env, rung, on_ledger, indexed, site_kind, obs_present;
+    int assumed, against_env, rung, on_ledger, indexed, site_kind, obs_present, forced_by;
     uint64_t site_key, seq, family;
     unsigned cls;
 } FlowPickTerms;
@@ -2047,10 +2052,21 @@ void  flow_retire_fitness(Flow *f);
 /* A flow's path marks, read at one instant. `assumed_slot` is the decision slot of a fork's sibling arm when that
    arm takes absent application state as present, `env_slot` when it goes against an environment unknown's example
    (decide.c's dec_fork_here), and -1 otherwise; at most one is a slot. */
-typedef struct { int forced, pinned, peer_driven, peer_pinned, assumed_slot, env_slot; const char *priced_name; } FlowPathMarks;
+typedef struct { int forced, forced_by, pinned, peer_driven, peer_pinned, assumed_slot, env_slot; const char *priced_name; }
+    FlowPathMarks;
+/* The producer that first set a flow's `path_forced`, and for a branch its subject's root class (decide.c's
+   decide_note_forced_arm): an attacker source alone, a root with a held precondition, an environment unknown, absent
+   application state, a root naming a served value or a minted hole, or no root. */
+typedef enum {
+    FLOW_FORCED_NONE, FLOW_FORCED_BRANCH_ATTACKER, FLOW_FORCED_BRANCH_HELD, FLOW_FORCED_BRANCH_ENV,
+    FLOW_FORCED_BRANCH_ABSENT, FLOW_FORCED_BRANCH_SERVED, FLOW_FORCED_BRANCH_ROOTLESS, FLOW_FORCED_UNSENT_REPLY,
+    FLOW_FORCED_DECLINE, FLOW_FORCED_ABSENT_READ, FLOW_FORCED_DELIVERY, FLOW_FORCED_BASE_READ, FLOW_FORCED_PEER,
+    FLOW_FORCED_BY_N
+} FlowForcedBy;
 /* The running flow just took an arm its concrete example contradicts: `path_forced`'s one writer. Idempotent and
-   monotone. Not a credit or a charge: a fork is rank-neutral, so it does not bump the frontier generation. */
-void  flow_mark_forced_arm(void);
+   monotone. Not a credit or a charge: a fork is rank-neutral, so it does not bump the frontier generation. `by` is
+   the producer; the first one is kept as `forced_by`. */
+void  flow_mark_forced_arm(FlowForcedBy by);
 /* How another instance's flow stood when its act reached this timeline: on a forced arm, on a pin, as a drive. */
 typedef struct { int forced, pinned, driven; } FlowPeerMarks;
 /* `f` takes another instance's flow's marks: a new timeline of a document that flow's navigation produced
