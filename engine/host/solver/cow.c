@@ -2533,6 +2533,13 @@ static void cow_entry_serial(const CowEntry *e, void (*val)(JSValueConst v, void
         out->states[e->state_kind]++;
         if (e->state_kind == COW_STATE_HOST) out->host_bytes += (long)e->a_len;
         if (e->state_kind == COW_STATE_HOST_REC) {
+            int r = 0;
+
+            while (r < out->host_rec_n && out->host_recs[r] != e->rec) r++;
+            if (r == out->host_rec_n) {
+                if (r < (int)(sizeof out->host_recs / sizeof out->host_recs[0])) out->host_recs[out->host_rec_n++] = e->rec;
+                else out->host_recs_more = 1;
+            }
             out->host_bytes += (long)e->rec->size;
             if (e->a_cur)
                 for (int i = 0; i < e->rec->n_val; i++)
@@ -3006,6 +3013,23 @@ void cow_slot_each(const CowDelta *d, const void *seg, void (*visit)(const CowSl
    two bytes, and a shared async object's settlement is its owner and each half's engine blob, whose fields are
    plain bytes and values (JS_AsyncStateWrite); every other kind names a C record or a blob by address. */
 static bool cow_state_crosses(int kind) { return kind == COW_STATE_BODY || kind == COW_STATE_ASYNC; }
+bool cow_state_kind_is_host_rec(int kind) {
+    DCHECKF(kind >= 0 && kind < COW_STATE_KIND_N, "a state kind %d outside COW_STATE_KINDS was asked", kind);
+    return kind == COW_STATE_HOST_REC;
+}
+
+void cow_host_rec_site_of(const CowRecord *rec, const char **file, int *line) {
+    const CowHostRecSite *s = g_host_rec_sites;
+    const char *slash;
+
+    while (s && s->checked != rec) s = s->next;
+    DCHECK(s != NULL, "a component record's layout is held by a delta and no capture site validated it — every "
+                      "entry is made by cow_capture_host_record_at, which records the layout on its site");
+    slash = strrchr(s->file, '/');
+    *file = slash ? slash + 1 : s->file;
+    *line = s->line;
+}
+
 bool cow_state_kind_crosses(int kind) {
     DCHECKF(kind >= 0 && kind < COW_STATE_KIND_N, "a state kind %d outside COW_STATE_KINDS was asked whether it "
             "crosses a session", kind);

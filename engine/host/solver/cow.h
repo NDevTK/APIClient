@@ -586,7 +586,15 @@ void cow_delta_head_stats(const CowDelta *d, long *entries, long *bytes);
    unit is entries, not the host struct, because a serialized entry is a name and a value, not a CowEntry. */
 typedef struct {
     long head, chain, segs, slots, cells, coro, maps, states[16], host_bytes, host_bytes_head;
+    /* The distinct layouts of its component records (`states`' hostRec row), up to the array's width;
+       `host_recs_more` says a further one was met. */
+    const CowRecord *host_recs[16];
+    int host_rec_n, host_recs_more;
 } CowSerialCensus;
+/* Whether state kind `kind` is the component record's, whose census rows are named per layout. */
+bool cow_state_kind_is_host_rec(int kind);
+/* The first reached capture site whose layout is `rec` (`file`'s basename and its line), for a census row. */
+void cow_host_rec_site_of(const CowRecord *rec, const char **file, int *line);
 uint32_t cow_delta_fork_gen(const CowDelta *d);   /* the generation its last fork stamped (0: never forked) */
 void cow_delta_serial_census(const CowDelta *d, void (*val)(JSValueConst v, void *arg), void *arg,
                              CowSerialCensus *out);

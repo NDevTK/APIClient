@@ -916,8 +916,9 @@ void cold_set_residue_writer(uint64_t digest);
    member it writes: `unstarted` (a member that never ran, whose recipe is empty), `restorable` (one every part of
    which is written in the cross-session form) and `replays` (the rest), which sum to the parked flows and
    candidates. `gaps` tallies each replaying member once per kind of part with no cross-session
-   writer: its heap delta by entry kind (`heap cell|coro|map|state`, and `heap slot` when its slots were not
-   written, beside `heap slot ` and each cross-session gap that stopped them), `dom`, `frame`, `agents`,
+   writer: its heap delta by entry kind (`heap cell|coro|map|state`, a component record's by the site that
+   captures its layout, and `heap slot` when its slots were not written, beside `heap slot ` and each
+   cross-session gap that stopped them), `dom`, `frame`, `agents`,
    `register`, `pins`, and the cross-session graph survey of its values (`graph ` and the survey's gap name).
    The survey reads a shared object as the heap holds it with no member switched in, so it names kinds, not
    contents. Named residual. Not covered: the rest of a member's record (its timers, program rows, source cuts,
