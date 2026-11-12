@@ -48326,12 +48326,17 @@ static uint32_t fg_cfn(FGWriter *w, const void *c, uint8_t kind)
 }
 
 /* A C function: its realm, its body by the graph's C code, its length, prototype kind, machine and user-code
-   declarations, magic and constructor bit. A step machine's function has no body: its magic names the machine. */
-static bool fg_cfunc_is_step(uint8_t cproto) { return cproto == JS_CFUNC_step || cproto == JS_CFUNC_step_ctor; }
+   declarations, magic and constructor bit. A machine's function has no body: a step machine's, a consumer's
+   and an iterator helper's drive, whose magic names the machine. */
+static bool fg_cfunc_bodiless(uint8_t cproto)
+{
+    return cproto == JS_CFUNC_step || cproto == JS_CFUNC_step_ctor || cproto == JS_CFUNC_consume ||
+           cproto == JS_CFUNC_iterdrive;
+}
 static void fg_cfunc(FGWriter *w, FGBuf *out, JSObject *p)
 {
     DCHECK(p->u.cfunc.realm != NULL, "flow graph: a C function holds no realm");
-    DCHECKF((p->u.cfunc.c_function.generic != NULL) != fg_cfunc_is_step(p->u.cfunc.cproto),
+    DCHECKF((p->u.cfunc.c_function.generic != NULL) != fg_cfunc_bodiless(p->u.cfunc.cproto),
             "flow graph: a C function of prototype kind %d %s a body", p->u.cfunc.cproto,
             p->u.cfunc.c_function.generic ? "holds" : "holds no");
     fg_u32(out, fg_realm(w, p->u.cfunc.realm));
@@ -49217,7 +49222,7 @@ static void fg_rcfunc(FGReader *r, JSObject *p)
     p->u.cfunc.c_function.generic = (JSCFunction *)fn;
     p->u.cfunc.length = fg_r8(r);
     p->u.cfunc.cproto = fg_r8(r);
-    CHECK((fn != NULL) != fg_cfunc_is_step(p->u.cfunc.cproto),
+    CHECK((fn != NULL) != fg_cfunc_bodiless(p->u.cfunc.cproto),
           "flow graph: a C function's body disagrees with its prototype kind");
     p->u.cfunc.native_machine = fg_r8(r);
     p->u.cfunc.no_user_code = fg_r8(r);
