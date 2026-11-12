@@ -11208,9 +11208,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    Counted rather than asserted, because a miss is a legitimate outcome (a resumed flow re-derives
                    from current sources, and the code is one); without the count a residue whose every drive missed
                    looks like one whose every drive landed. A claimant holding a body cannot stand here:
-                   engine_orphan_resume builds the call, returns on exactly that pair and stands above every
-                   clock-driven source, holding it only until the rung below the seed's, so only the two reads
-                   disagreeing reach the assert. */
+                   engine_orphan_resume's rung below the seed's builds the call on exactly that pair, so only the
+                   two reads disagreeing reach the assert. */
                 DCHECK(gate == GATE_NONE,
                        "a flow reached the exit while the orphan gate said outstanding work can still run its page "
                        "code — the owed return above takes every owed row and reply, so this is an active timer "
