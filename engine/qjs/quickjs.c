@@ -47383,7 +47383,7 @@ void JS_FlowReachEnd(JSFlowReach *out)
 /* JS_FlowGraph* — see quickjs.h. Host memory throughout, spelled `(free)`/`(realloc)` for the reason the reach
    census gives: a write runs where a runtime allocation could ask for a sale. */
 enum { FG_PLAIN = 1, FG_ARRAY = 2, FG_ERROR = 3, FG_RECORD = 4, FG_CLOSURE = 5, FG_BRAND = 6, FG_PROMISE = 7,
-       FG_RESOLVER = 8, FG_CDATA = 9, FG_MAP = 10, FG_CFUNC = 11 };
+       FG_RESOLVER = 8, FG_CDATA = 9, FG_MAP = 10, FG_CFUNC = 11, FG_ABUF = 12 };
 /* A Map's or Set's [[MapData]] slot, made as the constructor makes it (defined with the collections). */
 static int js_map_state_init(JSContext *ctx, JSValueConst obj, int magic);
 /* Whether `id` is a class whose objects are a brand over ordinary properties: registered by the host, with no
@@ -47405,7 +47405,7 @@ static const char *js_ab_codec_intern(JSRuntime *rt, const uint8_t *name, uint32
 #define FG_NO_WRITER() CHECK_FAIL("flow graph: a parked graph holds a value or object no writer can write")
 enum { FG_GAP_CLASS = 1, FG_GAP_TAG, FG_GAP_SYMBOL_KEY, FG_GAP_PROP_KIND, FG_GAP_WEAK, FG_GAP_OPEN_CELL,
        FG_GAP_FRAME_BASE, FG_GAP_FRAME, FG_GAP_CONT, FG_GAP_REQUESTER, FG_GAP_STEP, FG_GAP_STEP_FIELD, FG_GAP_PARK,
-       FG_GAP_PROCESS_LOCAL };
+       FG_GAP_PROCESS_LOCAL, FG_GAP_HOST_BLOCK };
 /* What a cross-session survey (JSFlowGraphRoots.cross_session) found named only within this process: an object
    anchor born after the seal and shared with a sibling, one born at generation 0 after the seal, a symbol no build
    predefines, a function body, a realm or a closed cell the seal did not name. */
@@ -48062,6 +48062,7 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
                          : p->class_id == JS_CLASS_C_FUNCTION_DATA ? FG_CDATA
                          : p->class_id == JS_CLASS_MAP || p->class_id == JS_CLASS_SET ? FG_MAP
                          : p->class_id == JS_CLASS_C_FUNCTION ? FG_CFUNC
+                         : p->class_id == JS_CLASS_ARRAY_BUFFER ? FG_ABUF
                          : w->ctx->rt->class_array[p->class_id].record ? FG_RECORD
                          : fg_class_is_brand(w->ctx->rt, p->class_id) && p->u.opaque == NULL ? FG_BRAND : 0;
             if (kind == 0 && w->survey) { fg_gap(w, out, FG_GAP_CLASS, p->class_id); return; }
@@ -48388,14 +48389,63 @@ static void fg_map(FGWriter *w, FGBuf *out, JSObject *p)
             s->record_count, n);
 }
 
+/* An ArrayBuffer's slots (ECMA-262 §25.1.7 Properties of ArrayBuffer Instances): [[ArrayBufferByteLength]], a
+   resizable buffer's [[ArrayBufferMaxByteLength]] (-1 for a fixed-length one), whether its [[ArrayBufferData]] is
+   null (§25.1.3.4 IsDetachedBuffer) and its immutable bit; then the data block's bytes by content, the unknown
+   whose codec output length the byte length is, and each span (JSArrayBufferSpan) with its values. A block the
+   host allocated and releases itself (a component's record boxed in a buffer) holds the host's pointers, not
+   bytes, so it has no writer. A view over the buffer is an object of its own class. */
+static bool fg_abuf_host_block(const JSArrayBuffer *abuf)
+{
+    return !abuf->detached && abuf->free_func != js_array_buffer_free;
+}
+static void fg_abuf(FGWriter *w, FGBuf *out, JSObject *p)
+{
+    const JSArrayBuffer *abuf = p->u.array_buffer;
+
+    DCHECK(abuf != NULL && !abuf->shared, "flow graph: an ArrayBuffer holds no buffer record, or a shared one");
+    DCHECKF(abuf->detached == (abuf->data == NULL) && abuf->byte_length >= 0 &&
+                (abuf->max_byte_length == -1 || abuf->max_byte_length >= abuf->byte_length),
+            "flow graph: an ArrayBuffer's slots disagree: detached %d with data %p, byte length %d, max %d",
+            abuf->detached, (void *)abuf->data, abuf->byte_length, abuf->max_byte_length);
+    if (fg_abuf_host_block(abuf) && w->survey) { fg_gap(w, out, FG_GAP_HOST_BLOCK, p->class_id); return; }
+    if (fg_abuf_host_block(abuf)) {
+        DCHECK(false, "flow graph: a parked graph holds an ArrayBuffer whose block a host allocated and releases "
+               "itself, so its bytes are the host's record — give that record a writer by its layout");
+        FG_NO_WRITER();
+    }
+    fg_u32(out, (uint32_t)abuf->byte_length);
+    fg_u32(out, (uint32_t)abuf->max_byte_length);
+    fg_u8(out, (uint8_t)(abuf->detached | abuf->immutable << 1));
+    if (abuf->byte_length) fg_put(out, abuf->data, (size_t)abuf->byte_length);
+    fg_value(w, out, abuf->length_unknown);
+    fg_u32(out, (uint32_t)abuf->n_span);
+    for (int i = 0; i < abuf->n_span; i++) {
+        const JSArrayBufferSpan *s = &abuf->span[i];
+
+        DCHECKF((s->kind == JS_AB_SPAN_IMAGE) == (s->codec != NULL) &&
+                    (s->kind == JS_AB_SPAN_IMAGE) == !JS_IsUninitialized(s->image),
+                "flow graph: an ArrayBuffer span of kind %d disagrees with its codec and its image", s->kind);
+        fg_u8(out, s->kind);
+        fg_u32(out, s->offset);
+        fg_u32(out, s->extent);
+        fg_put(out, s->witness, sizeof s->witness);
+        fg_value(w, out, s->unknown);
+        fg_value(w, out, s->index);
+        fg_value(w, out, s->image);
+        fg_u32(out, s->image_pos);
+        fg_cstr(out, s->codec);
+    }
+}
+
 /* An object's body: its prototype, whether it is extensible, and its own data properties (fg_props). An array
    writes first whether its elements are dense ('F': stored apart, written as a count and the values) or ordinary
    properties ('S'), then its length's attributes and value, then the properties after the length slot. An Error
    follows its properties with its uncatchable flag and its stack slot, and an object of a class with a record
    layout writes its record ahead of them, so a rebuilt one holds it before its exotic methods are asked. A
    branded host object (fg_class_is_brand) is its class and its properties, and a Promise or a promise resolving
-   function writes its record first (fg_promise, fg_resolver), a Map or Set its records (fg_map). A weak key or
-   target has no writer yet. */
+   function writes its record first (fg_promise, fg_resolver), a Map or Set its records (fg_map), an ArrayBuffer
+   its slots and bytes (fg_abuf). A weak key or target has no writer yet. */
 static void fg_body(FGWriter *w, FGBuf *out, uint32_t id)
 {
     JSObject *p = w->order[id];
@@ -48435,6 +48485,7 @@ static void fg_body(FGWriter *w, FGBuf *out, uint32_t id)
         fg_record(w, out, p->u.opaque, w->ctx->rt->class_array[p->class_id].record);
     }
     if (w->kinds[id] == FG_MAP) fg_map(w, out, p);
+    if (w->kinds[id] == FG_ABUF) fg_abuf(w, out, p);
     fg_props(w, out, p, 0);
     if (w->kinds[id] == FG_ERROR) {
         /* its stack: undefined, the formatted string, or the pending [prepareStackTrace, callsites] pair */
@@ -48915,10 +48966,12 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
     switch (gap->what) {
     case FG_GAP_CLASS:
     case FG_GAP_WEAK:
+    case FG_GAP_HOST_BLOCK:
         DCHECK(id >= 0 && (uint32_t)id < ctx->rt->class_count, "flow graph: a gap names a class this runtime has not");
         /* With the class id: five function classes share the name "Function", and a census keyed by the name
            alone would compose one key for each of them. */
-        snprintf(buf, cap, "%s %s #%d", gap->what == FG_GAP_CLASS ? "class" : "weak",
+        snprintf(buf, cap, "%s %s #%d", gap->what == FG_GAP_CLASS ? "class" : gap->what == FG_GAP_WEAK ? "weak"
+                 : "hostBlock",
                  JS_AtomGetStr(ctx, name, sizeof name, ctx->rt->class_array[id].class_name), id);
         break;
     case FG_GAP_TAG:          snprintf(buf, cap, "tag %d", id); break;
@@ -49197,6 +49250,76 @@ static void fg_rmap(FGReader *r, JSObject *p)
         CHECK(mr != NULL, "flow graph: OOM rebuilding a Map's or Set's record");
         JS_FreeValue(r->ctx, key);   /* the record holds its own */
         mr->value = val;
+    }
+}
+
+/* fg_abuf's slots, bytes and spans, into an ArrayBuffer shell whose buffer record is still NULL. A span's codec
+   name is interned in the runtime, as a deserialized buffer's is. */
+static void fg_rabuf(FGReader *r, JSObject *p)
+{
+    JSContext *ctx = r->ctx;
+    uint32_t len = fg_r32(r), max = fg_r32(r), n;
+    uint8_t flags = fg_r8(r);
+    JSArrayBuffer *abuf;
+
+    CHECK(flags <= 3 && len <= INT32_MAX && (max == UINT32_MAX || (max <= INT32_MAX && max >= len)) &&
+              (!(flags & 1) || len == 0),
+          "flow graph: an ArrayBuffer's lengths or flags are not ones a buffer holds");
+    abuf = js_malloc(ctx, sizeof *abuf);
+    CHECK(abuf != NULL, "flow graph: OOM rebuilding an ArrayBuffer");
+    abuf->byte_length = (int)len;
+    abuf->max_byte_length = max == UINT32_MAX ? -1 : (int)max;
+    abuf->detached = flags & 1;
+    abuf->immutable = (flags >> 1) & 1;
+    abuf->shared = false;
+    abuf->data = NULL;
+    if (!abuf->detached) {
+        abuf->data = js_malloc(ctx, max_int((int)len, 1));
+        CHECK(abuf->data != NULL, "flow graph: OOM rebuilding an ArrayBuffer's data block");
+        memcpy(abuf->data, fg_take(r, len), len);
+    }
+    init_list_head(&abuf->array_list);
+    abuf->opaque = NULL;
+    abuf->free_func = abuf->detached ? NULL : js_array_buffer_free;
+    abuf->waiter_lists = JS_UNDEFINED;
+    abuf->span = NULL;
+    abuf->n_span = abuf->span_size = 0;
+    abuf->length_unknown = JS_UNINITIALIZED;
+    p->u.array_buffer = abuf;   /* before its values, so the finalizer releases a whole record */
+    abuf->length_unknown = fg_rvalue(r);
+    n = fg_r32(r);
+    CHECK(!abuf->detached || (n == 0 && JS_IsUninitialized(abuf->length_unknown)),
+          "flow graph: a detached ArrayBuffer states a length unknown or a span over the bytes it has none of");
+    for (uint32_t k = 0; k < n; k++) {
+        JSArrayBufferSpan *s = js_ab_span_push(ctx->rt, abuf);
+        uint8_t t;
+
+        memset(s, 0, sizeof *s);
+        s->unknown = s->index = s->image = JS_UNINITIALIZED;
+        s->kind = fg_r8(r);
+        s->offset = fg_r32(r);
+        s->extent = fg_r32(r);
+        memcpy(s->witness, fg_take(r, sizeof s->witness), sizeof s->witness);
+        CHECK(s->kind <= JS_AB_SPAN_IMAGE && s->extent > 0 && (uint64_t)s->offset + s->extent <= len &&
+                  (s->kind != JS_AB_SPAN_AT || s->extent <= 8),
+              "flow graph: an ArrayBuffer span is not one over the buffer's bytes");
+        s->unknown = fg_rvalue(r);
+        s->index = fg_rvalue(r);
+        s->image = fg_rvalue(r);
+        s->image_pos = fg_r32(r);
+        t = fg_r8(r);
+        if (t == 'C') {
+            uint32_t cl = fg_r32(r);
+            s->codec = js_ab_codec_intern(ctx->rt, fg_take(r, cl), cl);
+            CHECK(s->codec != NULL, "flow graph: OOM interning an ArrayBuffer span's codec name");
+        } else {
+            CHECK(t == 'N', "flow graph: an ArrayBuffer span's codec carries a tag this reader does not know");
+        }
+        CHECK((s->kind == JS_AB_SPAN_IMAGE) == (s->codec != NULL) &&
+                  (s->kind != JS_AB_SPAN_IMAGE ||
+                   (JS_VALUE_GET_TAG(s->image) == JS_TAG_STRING && !JS_VALUE_GET_STRING(s->image)->is_wide_char &&
+                    JS_VALUE_GET_STRING(s->image)->len == s->extent)),
+              "flow graph: an ArrayBuffer span's codec or image disagrees with its kind");
     }
 }
 
@@ -49780,7 +49903,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     for (uint32_t i = 0; i < r.n_objs; i++) {
         JSClassID cid = kinds[i] == FG_ERROR ? JS_CLASS_ERROR : JS_CLASS_OBJECT;
 
-        CHECK(kinds[i] >= FG_PLAIN && kinds[i] <= FG_CFUNC, "flow graph: an object kind this reader does not know");
+        CHECK(kinds[i] >= FG_PLAIN && kinds[i] <= FG_ABUF, "flow graph: an object kind this reader does not know");
         if (kinds[i] >= FG_RECORD) {
             cid = fg_r32(&r);
             CHECK(cid < ctx->rt->class_count &&
@@ -49792,6 +49915,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
                        : kinds[i] == FG_CDATA ? cid == JS_CLASS_C_FUNCTION_DATA
                        : kinds[i] == FG_MAP ? cid == JS_CLASS_MAP || cid == JS_CLASS_SET
                        : kinds[i] == FG_CFUNC ? cid == JS_CLASS_C_FUNCTION
+                       : kinds[i] == FG_ABUF ? cid == JS_CLASS_ARRAY_BUFFER
                        : fg_class_is_brand(ctx->rt, cid)),
                   "flow graph: an object names a class its kind does not allow in this runtime");
         }
@@ -49839,6 +49963,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
             rp->u.opaque = fg_rrecord(&r, ctx->rt->class_array[rp->class_id].record);
         }
         if (kinds[i] == FG_MAP) fg_rmap(&r, JS_VALUE_GET_OBJ(o));
+        if (kinds[i] == FG_ABUF) fg_rabuf(&r, JS_VALUE_GET_OBJ(o));
         CHECK(JS_SetPrototypeInternal(ctx, o, proto, false) >= 0, "flow graph: a rebuilt object refused its prototype");
         JS_FreeValue(ctx, proto);
         if (kinds[i] == FG_ARRAY) {

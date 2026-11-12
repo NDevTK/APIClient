@@ -9080,6 +9080,99 @@ TF_UNIT void flow_graph_closure_selftest(void)
     JS_FreeRuntime(rt);
 }
 
+/* A host-made block's release, for the buffer witness's refused case. */
+static void tf_graph_host_block_free(JSRuntime *rt, void *opaque, void *ptr)
+{
+    (void)rt; (void)opaque;
+    free(ptr);
+}
+
+/* @GRAPHRT over ArrayBuffers, on a runtime of its own: a fixed-length buffer named twice, a resizable one after a
+   resize, a detached one and the buffer its transfer made, written, rebuilt and written again. The bytes must
+   agree, and the rebuilt buffers must keep their identity relation, bytes, lengths, resizability and detached
+   state, and resize on their own: a resize of the rebuilt one leaves the original's length. A buffer over a
+   block the host allocated is refused by a survey with its own gap, and the survey of the page's buffers finds
+   none. Spans need the solver's realm and are not in this witness. */
+TF_UNIT void flow_graph_buffer_selftest(void)
+{
+    JSRuntime *rt = JS_NewRuntime();
+    JSContext *ctx;
+    JSValue g, bufs, hb, back[1], v;
+    JSFlowGraph *g1, *g2, *hs, *ps;
+    JSFlowGraphRoots hr, pr;
+    const uint8_t *b1, *b2;
+    uint8_t *blk;
+    size_t n1, n2;
+    char name[96];
+    uint32_t refs, host_gaps, page_gaps;
+    int32_t got;
+    int same, host_refused;
+
+    CHECK(rt != NULL, "the buffer graph witness could not make a runtime");
+    JS_SetGCThreshold(rt, (size_t)-1);
+    ctx = JS_NewContext(rt);
+    CHECK(ctx != NULL, "the buffer graph witness could not make a context");
+    JS_SetFlowGen(5);
+    bufs = tf_graph_program(ctx,
+        "(function () { var a = new ArrayBuffer(4), u = new Uint8Array(a);"
+        "  u[0] = 1; u[2] = 255; u[3] = 127;"
+        "  var r = new ArrayBuffer(2, { maxByteLength: 8 }); new Uint8Array(r)[1] = 9; r.resize(5);"
+        "  var d = new ArrayBuffer(3), t = d.transfer();"
+        "  return { a: a, a2: a, r: r, d: d, t: t }; })()");
+    pr = (JSFlowGraphRoots){ .vals = &bufs, .n_vals = 1 };
+    ps = JS_FlowGraphSurvey(ctx, &pr, 2);
+    page_gaps = JS_FlowGraphGap(ctx, ps, UINT32_MAX, name, sizeof name, &refs);
+    JS_FlowGraphFree(ctx, ps);
+    CHECKF(page_gaps == 0, "a survey of the page's own ArrayBuffers found %u gap(s)", page_gaps);
+    g1 = JS_FlowGraphWrite(ctx, &bufs, 1, 2);
+    JS_SetFlowGen(9);
+    CHECK(JS_FlowGraphRead(ctx, g1, back) == 0, "the buffer graph witness could not rebuild its graph");
+    g2 = JS_FlowGraphWrite(ctx, back, 1, 2);
+    n1 = JS_FlowGraphBytes(g1, &b1); n2 = JS_FlowGraphBytes(g2, &b2);
+    same = n1 == n2 && !memcmp(b1, b2, n1);
+    blk = malloc(4);
+    CHECK(blk != NULL, "the buffer graph witness could not allocate a host block");
+    memcpy(blk, "host", 4);
+    hb = JS_NewArrayBuffer(ctx, blk, 4, tf_graph_host_block_free, NULL, false);
+    hr = (JSFlowGraphRoots){ .vals = &hb, .n_vals = 1 };
+    hs = JS_FlowGraphSurvey(ctx, &hr, 2);
+    host_gaps = JS_FlowGraphGap(ctx, hs, UINT32_MAX, name, sizeof name, &refs);
+    if (host_gaps) JS_FlowGraphGap(ctx, hs, 0, name, sizeof name, &refs);
+    host_refused = host_gaps == 1 && !strncmp(name, "hostBlock ArrayBuffer #", 23);
+    JS_FlowGraphFree(ctx, hs);
+    printf("@GRAPHRT {\"bufferBytes\":%zu,\"identical\":%d,\"hostBlockRefused\":%d}\n", n1, same, host_refused);
+    CHECK(same, "a rebuilt graph holding ArrayBuffers did not write the same bytes as its original");
+    CHECKF(host_refused, "a survey of a buffer over a host-made block found %u gap(s), the first `%s`, where it "
+           "owes one `hostBlock ArrayBuffer`", host_gaps, host_gaps ? name : "");
+    g = JS_GetGlobalObject(ctx);
+    CHECK(JS_SetPropertyStr(ctx, g, "rebuilt", JS_DupValue(ctx, back[0])) >= 0 &&
+          JS_SetPropertyStr(ctx, g, "original", JS_DupValue(ctx, bufs)) >= 0,
+          "the buffer graph witness could not name its buffers");
+    v = tf_graph_program(ctx,
+        "(function () { var b = rebuilt, o = original, ok = 0;"
+        "  if (b.a === b.a2 && b.a !== o.a && new Uint8Array(b.a).join() === '1,0,255,127') ok |= 1;"
+        "  if (b.r.resizable && b.r.maxByteLength === 8 && new Uint8Array(b.r).join() === '0,9,0,0,0') ok |= 2;"
+        "  if (b.d.detached && b.d.byteLength === 0 && !b.t.detached && b.t.byteLength === 3) ok |= 4;"
+        "  b.r.resize(1);"
+        "  if (b.r.byteLength === 1 && o.r.byteLength === 5) ok |= 8;"
+        "  return ok; })()");
+    JS_ToInt32(ctx, &got, v);
+    JS_FreeValue(ctx, v);
+    CHECKF(got == 15,
+           "the rebuilt buffers answered %d of 15: 1 is the shared buffer's identity and bytes, 2 the resizable "
+           "one's lengths and bytes, 4 the detached one and its transfer, 8 a resize of the rebuilt buffer "
+           "leaving the original's", (int)got);
+    JS_FlowGraphFree(ctx, g1);
+    JS_FlowGraphFree(ctx, g2);
+    JS_FreeValue(ctx, hb);
+    JS_FreeValue(ctx, back[0]);
+    JS_FreeValue(ctx, bufs);
+    JS_FreeValue(ctx, g);
+    JS_SetFlowGen(0);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
 /* @GRAPHRT across two runtimes of one build, each sealed over the same pre-boot heap: a closure born after the seal
    over a private cell, from a program JS_FlowCompileStep compiled, is written in the cross-session form in the
    first and read in the second, which parsed the first's recorded program again (JS_CompiledScriptGet) and ran
@@ -48950,6 +49043,7 @@ int main(int argc, char **argv) {
     gc_free_step_selftest();
     flow_graph_selftest();
     flow_graph_closure_selftest();
+    flow_graph_buffer_selftest();
     flow_graph_cross_body_selftest();
     flow_graph_callsite_selftest();
     flow_graph_brand_selftest();
