@@ -33411,6 +33411,12 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
        published as entailed rather than counted as a second finding. It changes no verdict: the state it
        turns from 1 to 0 is one in which `resumed-orphan` is already 0 and the run already fails there. */
     cold_res_orphan_all = g_sess == SESS_RESUME && g_cr.orphans > 0 && orphan_unmet == 0;
+    /* And every resumed drive built its call at the slot its record took the seed at, never ahead of the replay:
+       a call built before the slots in front of the seed leaves the path there, and every record sharing the
+       prefix up to it then resumes as one timeline, whose arms the park writes as twin records. */
+    long resumes_built = 0, resumes_off = 0;
+    engine_orphan_resumes(&resumes_built, &resumes_off);
+    int cold_res_orphan_at = g_sess == SESS_RESUME && resumes_built > 0 && resumes_off == 0;
     /* The path counters at both ends: every rebuilt member is handed its parked counters. A replaying member's
        agreement with them is counted (standMet, standLeft) and asserted only of a restored member (flow.c's
        flow_resume_meet), and no member is restored yet. */
@@ -33877,6 +33883,8 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
           .gate = "resumed-orphan" },
         { "resumed-orphan-all", cold_res_orphan_all, "coldOrphan", SESS_RESUME,
           .gate = "resumed-orphan" },
+        { "resumed-orphan-at-record", cold_res_orphan_at, "coldOrphan", SESS_RESUME,
+          .gate = "resumed-orphan-met" },
         { "park-counters", cold_park_counters, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "resumed-stand-series", cold_res_stand, "state.code", SESS_RESUME, .gate = "resumed" },
         /* KEYED ON THE FORK, because that is the program text these two statements are about. A peer's question

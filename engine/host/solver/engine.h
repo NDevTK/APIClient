@@ -1536,6 +1536,9 @@ void engine_routed_task_census(long *ends);
    nothing yields drives that call nothing and report nothing, so zero unmet on unchanged bytes is the
    feature's claim. `met` may exceed the records, since a waiting drive forks arms while it replays. */
 void engine_orphan_claims(long *met, long *unmet);
+/* The calls resumed drives built, and of those the ones built while their record still took the seed ahead of the
+   cursor (engine_orphan_resume), which leave the recorded path. Lifetime. */
+void engine_orphan_resumes(long *built, long *off_record);
 /* Seats `f`, a freshly seeded @S candidate, on the `n` drives its search's detecting flow had called (each body's
    locator `hash[i]` and the document ordinal `doc[i]` it was called in), in that order. The candidate waits for
    each body as a resumed drive does (engine_orphan_route) and builds each call where its replay runs out, so it

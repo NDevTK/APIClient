@@ -6951,6 +6951,9 @@ EngineOrphanExits engine_orphan_exits(void) {
    count is counted at the finish: a drive that finished still waiting is the loss exactly (the bundle no longer
    holds the body, or the locator does not name it), and on unchanged bytes between two sessions it is zero. */
 static long g_orphan_claims_met, g_orphan_claims_unmet;
+/* The calls resumed drives built (engine_orphan_resume), and of those the ones built while the record still took
+   their seed ahead of the cursor, which leave the recorded path at the call: the replay could reach no further. */
+static long g_orphan_resumes_built, g_orphan_resumes_off_record;
 /* The same round trip for waits this session seated on its own @S candidates (engine_orphan_wait_seat): members
    seated and members handed a body. Kept apart from the inherited pair, which states a residue's round trip. */
 static long g_orphan_waits_seated, g_orphan_waits_met;
@@ -7336,7 +7339,7 @@ static int orphan_member_is_next_event(const Flow *f, int k) {
  * flow_step asks the flow's own question and then the frontier's at one boundary, the last moment before the clock
  * may move, above the clock-driven sources so whether it is reached does not depend on the document's rendering
  * opportunities (see the rung in flow_step). */
-static int engine_orphan_resume(JSContext *ctx, Flow *f) {
+static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
     JSValue *base;
 
     /* A session that explores nothing drives nothing, as engine_prepare_fork asserts. The seed states the
@@ -7364,13 +7367,18 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f) {
         f->orphan_claim_fn = JS_DupValue(ctx, f->fn);
     }
 
-    /* A resumed drive that has its function back builds its own call here, where the flow has nothing left to
-     * run, which is where the drive belonged in the recording session: the recorded arms the replay consumed run
-     * out exactly here and the call's arms are the next in the same chain. Adopting earlier would put the call in
-     * front of programs still to replay. It is this flow, not a sibling: the recipe named one flow, whose reward
-     * and decision chain are the drive's. */
+    /* A resumed drive that has its function back builds its own call where its record took the seed that minted
+     * it: the recorded arms before that slot are its seeder's path, and the call's arms are the next in the same
+     * chain. The body is handed over at its creation (engine_orphan_born), usually before the replay reaches that
+     * slot, and a seed sits below the clock-driven sources while this rung sits above them, so the call is held
+     * (`at_record`) while decide_arrival_ahead says the record takes the seed past the cursor: the rungs below
+     * replay the slots in front of it. Built anyway on the call below the seed's rung, where nothing left to run
+     * reaches the recorded slot, and the call leaves the path there (decide_arrival_taken). It is this flow, not a
+     * sibling: the recipe named one flow, whose reward and decision chain are the drive's. */
     if (f->orphan_want && !JS_IsUndefined(f->orphan_claim_fn)) {
+        const char *why;
         uint64_t hash;
+        int ahead;
 
         DCHECK(f->orphan && f->orphan_claim_at < f->orphan_chain_n,
                "a flow waits to adopt an orphan without being one, or past its chain — `orphan_want` is written only "
@@ -7380,9 +7388,13 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f) {
                "a resumed orphan drive built its call frame while another flow was switched in — the receiver and "
                "arguments would carry that flow's generation");
         hash = f->orphan_chain[f->orphan_claim_at];
+        why = orphan_member_is_next_event(f, f->orphan_claim_at) ? ORPHAN_REDRIVE_WHY : ORPHAN_SEED_WHY;
+        ahead = decide_arrival_ahead(why, hash);
+        if (at_record && ahead) return 0;
+        g_orphan_resumes_built++;
+        g_orphan_resumes_off_record += ahead;
         /* The seed that minted this member recorded this flow on arm 1. */
-        decide_arrival_taken(orphan_member_is_next_event(f, f->orphan_claim_at) ? ORPHAN_REDRIVE_WHY : ORPHAN_SEED_WHY,
-                             hash);
+        decide_arrival_taken(why, hash);
         DCHECK(f->orphan_acts[f->orphan_claim_at] == NULL,
                "a resumed drive's member already states an act before its call was built — the rebuild records "
                "none, and the act is read from the body handed over");
@@ -9403,6 +9415,14 @@ void engine_orphan_claims(long *met, long *unmet) {
     *unmet = g_orphan_claims_unmet;
 }
 
+void engine_orphan_resumes(long *built, long *off_record) {
+    DCHECK(built != NULL && off_record != NULL && g_orphan_resumes_off_record <= g_orphan_resumes_built,
+           "the resumed drives' calls were asked for one of their two numbers, or more calls left the record than "
+           "were built");
+    *built = g_orphan_resumes_built;
+    *off_record = g_orphan_resumes_off_record;
+}
+
 /* The `jobs` carrier's §8.1.7.1 declaration, so whether one source sits in one queue can be asked of a whole flow:
    engine_queue_into asserts the field for `dyn` and stores nothing; this asserts it for `jobs`. It is not stored on
    the flow's job record, which has no reader for it, but is on the runtime's entry, because `baseline_call_list`
@@ -11002,8 +11022,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
                this flow's own identity (recorded in a previous session as the drive of one body, carrying the path
                that made it reachable, and able to do nothing else until handed that body), so it stays where the
                flow's own work is; below an unbounded source it might never build its call. A seed manufactures a
-               member from a body nothing asked for, so it sits below the clock-driven sources. The exit's
-               `orphan_want` assert depends on this rung standing above every clock-driven source. A referenced
+               member from a body nothing asked for, so it sits below the clock-driven sources. This rung builds a
+               call only where the record took its seed (engine_orphan_resume's `at_record`); a call held here is
+               built by the rung below the seed's, which the exit's `orphan_want` assert depends on. A referenced
                document is served too (engine_set_referenced stops a last timeline finishing, not driving uncalled
                code). To reach here a member must first be dispatched (a member the pick never reaches asks nothing;
                solver/cold.h's `step_units` row `NONE`, paired with @WFQ's `unrun`, counts those), and then have: no
@@ -11015,7 +11036,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                can call the body, and a call built before it puts the drive's questions ahead of the work's on a
                replay or behind them, so a recorded path would diverge at its first slot. */
             else if ((gate = engine_outstanding_runs_page_code(ctx, f, seq_awaits)) == GATE_NONE &&
-                     (orphan_step = engine_orphan_resume(ctx, f)) != 0) {
+                     (orphan_step = engine_orphan_resume(ctx, f, 1)) != 0) {
                 /* A drive building its own call stands at its body, as a seeded drive does. */
                 engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
                 g_step_unit = engine_orphan_unit(orphan_step); return 0; }
@@ -11056,6 +11077,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. */
                 engine_stand_running(f, FLOW_SITE_ACT, g_step_unit);
                 return 0; }
+            /* A resumed drive whose call the rung above the clock held for its record: every source below has
+               answered no and the seed's rung took nothing, so nothing this timeline can run reaches the recorded
+               seed, and the call is built here, leaving the path. */
+            else if (gate == GATE_NONE && (orphan_step = engine_orphan_resume(ctx, f, 0)) != 0) {
+                engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
+                g_step_unit = engine_orphan_unit(orphan_step); return 0; }
             /* Only host-owed replies, an awaited script row or a refusal remain: no progress, and not finished.
              *
              * Below the clock-driven sources, as the lifecycle arm is: a debt no task source waits on must not
@@ -11181,7 +11208,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    from current sources, and the code is one); without the count a residue whose every drive missed
                    looks like one whose every drive landed. A claimant holding a body cannot stand here:
                    engine_orphan_resume builds the call, returns on exactly that pair and stands above every
-                   clock-driven source, so only the two reads disagreeing reach the assert. */
+                   clock-driven source, holding it only until the rung below the seed's, so only the two reads
+                   disagreeing reach the assert. */
                 DCHECK(gate == GATE_NONE,
                        "a flow reached the exit while the orphan gate said outstanding work can still run its page "
                        "code — the owed return above takes every owed row and reply, so this is an active timer "
@@ -11189,9 +11217,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 if (f->orphan_want) {
                     DCHECK(JS_IsUndefined(f->orphan_claim_fn),
                            "a flow holds an open orphan claim and a body at the same time — "
-                           "engine_orphan_resume's rung returns on exactly that pair and stands above every "
-                           "clock-driven source, so reaching the exit in that state means the two reads "
-                           "disagree and the drive's call would be built by nobody");
+                           "engine_orphan_resume's second rung, below the seed's, builds on exactly that pair, so "
+                           "reaching the exit in that state means the two reads disagree and the drive's call "
+                           "would be built by nobody");
                     /* A seated candidate's payload may steer its replay past the body's creation, which is a
                        legitimate miss and not a residue's loss. */
                     if (!orphan_wait_seated(f)) g_orphan_claims_unmet++;
@@ -16167,6 +16195,7 @@ void solver_agent_free(JSContext *ctx)
        fact about one session's residue, and the latch about one frontier's members; kept, they would report the
        first session's round trip and skip the routing walk on a frontier just rebuilt with claims in it. */
     g_orphan_claims_met = 0; g_orphan_claims_unmet = 0; g_orphan_claims_closed = 0;
+    g_orphan_resumes_built = 0; g_orphan_resumes_off_record = 0;
     g_orphan_waits_seated = 0; g_orphan_waits_met = 0;
     g_park_refused = 0;
     attr_shadow_free(ctx);
