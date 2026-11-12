@@ -303,6 +303,10 @@ unsigned cssom_parse_rules(const char *text, size_t len, CssomRuleFn cb, void *u
 typedef struct CssomRulesRun CssomRulesRun;
 CssomRulesRun *cssom_rules_run_begin(const char *text, size_t len);
 bool cssom_rules_run_parse_step(CssomRulesRun *run);
+/* The CSS parse units the CSSOM's rule builds have charged (every parse_step's share of thread_work's
+   THREAD_WORK_CSS_PARSE units), lifetime: the stretch census's split of a sheet build's parse from the
+   cascade's parse of the same emission (solver/stretch_census.c). */
+uint64_t cssom_rules_parse_units_life(void);
 bool cssom_rules_run_parsed(const CssomRulesRun *run);
 bool cssom_rules_run_emit_next(CssomRulesRun *run, CssomRuleFn cb, void *ud);
 unsigned cssom_rules_run_end(CssomRulesRun *run);

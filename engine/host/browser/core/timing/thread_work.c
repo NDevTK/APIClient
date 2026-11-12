@@ -143,6 +143,12 @@ void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
 
 void thread_work_note_discarded(uint64_t units) { g_discarded += units; }
 
+uint64_t thread_work_units_of(ThreadWorkKind kind)
+{
+    DCHECK(kind < THREAD_WORK_N, "a charged-unit count was asked of a kind this census has no row for");
+    return g_charged_units[kind];
+}
+
 void thread_work_units_read(uint64_t out[THREAD_WORK_N])
 {
     for (int k = 0; k < THREAD_WORK_N; k++) out[k] = g_charged_units[k];

@@ -149,5 +149,7 @@ void thread_work_census(ThreadWorkCensus *out);
 /* The units thread_work_charge retired per kind, lifetime: the host's shares of quickjs.h's JSFlowWorkLedger
    `host`, which the stretch census differences between two suspend-point offers. Script parse's row is 0. */
 void thread_work_units_read(uint64_t out[THREAD_WORK_N]);
+/* …the same count for one kind. */
+uint64_t thread_work_units_of(ThreadWorkKind kind);
 
 #endif

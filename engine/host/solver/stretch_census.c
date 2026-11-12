@@ -7,23 +7,27 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/json_buf.h"
+#include "core/css/css_style_declaration.h"   /* cssom_rules_parse_units_life */
 #include "core/timing/thread_work.h"
 #include "solver/engine.h"   /* ENGINE_QUANTUM_WORK */
 
 /* The passes: the ledger's shares, then the host's kinds after THREAD_WORK_SCRIPT_PARSE, whose bytes quickjs's
-   tokenizer charges as `script-tokenize` (a parse that can rest) and `script-tokenize-whole` (one that cannot). */
+   tokenizer charges as `script-tokenize` (a parse that can rest) and `script-tokenize-whole` (one that cannot).
+   THREAD_WORK_CSS_PARSE is split into `css-parse-cssom`, a sheet build's parse, and `css-parse-cascade`, the
+   rest: the author match's parse of a sheet's emission. */
 enum {
     PASS_OPCODE, PASS_STEP_MACHINE, PASS_REGEXP_MATCH, PASS_SCRIPT_TOKENIZE, PASS_SCRIPT_TOKENIZE_WHOLE,
-    PASS_JSON_TOKENIZE, PASS_REGEXP_COMPILE, PASS_CODEGEN, PASS_COMPILE_PAID, PASS_HOST_OTHER, PASS_THREAD_WORK0,
+    PASS_JSON_TOKENIZE, PASS_REGEXP_COMPILE, PASS_CODEGEN, PASS_COMPILE_PAID, PASS_HOST_OTHER, PASS_CSS_PARSE_CSSOM,
+    PASS_THREAD_WORK0,
     PASS_N = PASS_THREAD_WORK0 + THREAD_WORK_N - 1
 };
 static const char *const PASS_NAMES[PASS_N] = {
     "opcode", "step-machine", "regexp-match", "script-tokenize", "script-tokenize-whole", "json-tokenize",
-    "regexp-compile", "codegen", "compile-paid", "host-other",
-    "decode", "html-parse", "css-parse", "xml-parse", "constraint", "orphan-walk", "intl", "layout-box",
+    "regexp-compile", "codegen", "compile-paid", "host-other", "css-parse-cssom",
+    "decode", "html-parse", "css-parse-cascade", "xml-parse", "constraint", "orphan-walk", "intl", "layout-box",
     "layout-line", "selector-match", "dom-walk", "cssom-build", "style-ask",
 };
-_Static_assert(THREAD_WORK_SCRIPT_PARSE == 0 && THREAD_WORK_STYLE_ASK == THREAD_WORK_N - 1 && PASS_N == 23,
+_Static_assert(THREAD_WORK_SCRIPT_PARSE == 0 && THREAD_WORK_STYLE_ASK == THREAD_WORK_N - 1 && PASS_N == 24,
                "PASS_NAMES spells core/timing/thread_work.h's kinds after script parse in their order");
 
 #define STRETCH_ATTRIBUTE_WORK (ENGINE_QUANTUM_WORK / 100)
@@ -67,6 +71,17 @@ static void ledger_read(uint64_t out[PASS_N])
             "retires through JS_FlowRetireWork and none is script parse's", (unsigned long long)l.host,
             (unsigned long long)hosted, (unsigned long long)kinds[THREAD_WORK_SCRIPT_PARSE]);
     out[PASS_HOST_OTHER] = l.host - hosted;
+    /* A sheet build's parse (a `<style>`, replaceSync, insertRule, a linked sheet) apart from the cascade's. */
+    {
+        uint64_t cssom = cssom_rules_parse_units_life();
+
+        DCHECKF(cssom <= out[PASS_THREAD_WORK0 + THREAD_WORK_CSS_PARSE - 1],
+                "the CSSOM builds' CSS parse units (%llu) exceed every CSS parse unit charged (%llu) — the first "
+                "is a share of the second", (unsigned long long)cssom,
+                (unsigned long long)out[PASS_THREAD_WORK0 + THREAD_WORK_CSS_PARSE - 1]);
+        out[PASS_CSS_PARSE_CSSOM] = cssom;
+        out[PASS_THREAD_WORK0 + THREAD_WORK_CSS_PARSE - 1] -= cssom;
+    }
 }
 
 void stretch_turn_open(void)

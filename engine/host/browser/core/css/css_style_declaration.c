@@ -2129,10 +2129,14 @@ CssomRulesRun *cssom_rules_run_begin(const char *text, size_t len)
     return run;
 }
 
+static uint64_t g_cssom_parse_units;
+uint64_t cssom_rules_parse_units_life(void) { return g_cssom_parse_units; }
+
 bool cssom_rules_run_parse_step(CssomRulesRun *run)
 {
     ThreadWorkSpan tw;
     bool ok;
+    const uint64_t units0 = thread_work_units_of(THREAD_WORK_CSS_PARSE);
 
     DCHECK(!run->parsed, "a stylesheet parse was stepped after it ended");
     /* The span counts the sheet's bytes once, at the step that ends the parse. */
@@ -2141,12 +2145,14 @@ bool cssom_rules_run_parse_step(CssomRulesRun *run)
     else css_sheet_parse_step(run->parse);
     if (!css_sheet_parse_ended(run->parse)) {
         thread_work_end(&tw, THREAD_WORK_CSS_PARSE, 0);
+        g_cssom_parse_units += thread_work_units_of(THREAD_WORK_CSS_PARSE) - units0;
         return true;
     }
     ok = css_sheet_parse_finish(run->parse, NULL);
     run->parse = NULL;
     run->parsed = true;
     thread_work_end(&tw, THREAD_WORK_CSS_PARSE, run->len);
+    g_cssom_parse_units += thread_work_units_of(THREAD_WORK_CSS_PARSE) - units0;
     if (ok && run->sst->root && run->sst->root->type == LXB_CSS_RULE_LIST) {
         run->cap = 8;
         run->v = lexbor_malloc(run->cap * sizeof *run->v);
