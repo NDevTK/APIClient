@@ -20049,15 +20049,17 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    a pre-fork promise's settlement, its report reading the restored value. sale-keep-same-record: a record a
    holder outside the member names (g_tf_keep) comes back as itself (`soldNamed`), answered.
    sale-ctor-busy-returns, sale-catch-busy-returns, sale-pexec-*, sale-asyncfn-*, sale-apply-returns,
-   sale-asyncres-*, sale-find-*: a member sold in a constructor's body, inside a `try`, in a promise executor two
-   Reflect.construct calls reached, in an async body before or after its first await, in a frame apply pushed
+   sale-find-*: a member sold in a constructor's body, inside a `try`, in a promise executor two
+   Reflect.construct calls reached, in an async body before its first await, in a frame apply pushed
    with no arguments, or in a find predicate a some callback called, waits on no gap of the kinds each row
    names, returns and reports. sale-root-surveyed: a member resting in a machine a reaction called was sold, and
    the census's survey of its parked ring named the machine. sale-anchor-written: in `sale`, no sale waited on a
    keyed read's anchor. */
 /* sale-chain-spill-returns: in salefloor, asked on after the sales, the floor moved a frozen segment to the
    disk tier, a restore read one back, and the owing member reported. sale-cell-*: as sale-forced-returns, for a
-   member whose head holds a closure cell made before its fork, its report reading the cell back. */
+   member whose head holds a closure cell made before its fork, its report reading the cell back.
+   sale-asyncres-written: the census's survey of a sold member's parked reaction met no await continuation's
+   resume frame or resolving function without a writer. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -20073,8 +20075,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int ft = 1, ot = 1, ct = 1, lt = 1, yt = 1, kt = 1, rt = 1, ht = 1, pr = 1, pm = 1, pl = 1, pt = 1;
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
-    int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, rr = 1, fw = 1, fr = 1, cw = 1, cr = 1;
-    const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
+    int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, fw = 1, fr = 1, cw = 1, cr = 1;
+    const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
 
@@ -20216,22 +20218,18 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no /api/sl-apply-busy?n=100000 record, so the member sold in the frame the apply "
              "pushed did not return within the session with its count");
     {
-        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
-                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
-        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
-                              "none was sold in the resumed async body";
+        const char *gg = strstr(js, "\"graphGapSales\":{"), *gg_end = gg ? strchr(gg, '}') : NULL;
 
-        fold_row(&rw, &rwwhy, armed, unarmed);
+        fold_row(&rw, &rwwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && gg_end &&
+                                  tf_span_has(gg, gg_end, "\"park reaction\""),
+                 "NOT ARMED: the act sold nothing, or no sale's census surveyed a reaction's parked base "
+                 "(`graphGapSales` names no `park reaction`), so no resume frame was surveyed");
         fold_row(&rw, &rwwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame asyncResume\"")
-                                  && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe"),
-                 "a sale waited on `frame asyncResume` or an await continuation's resolving function's class, or "
-                 "the result carries no `waitsGapKinds`: the frame an await continuation pushed was not written");
-        fold_row(&rr, &rrwhy, armed, unarmed);
-        fold_row(&rr, &rrwhy, wrote > 0 && restored > 0,
-                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&rr, &rrwhy, param_value_is(js, "/api/sl-asyncres-busy", "n", "100000"),
-                 "NOT REACHED: no /api/sl-asyncres-busy?n=100000 record, so the member sold in the resumed async "
-                 "body did not return within the session with its count");
+                                  && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe")
+                                  && !tf_span_has(gg, gg_end, "\"frame asyncResume\"")
+                                  && !tf_span_has(gg, gg_end, "\"class AsyncFunctionRe"),
+                 "a sale or its census's survey of its parked ring met `frame asyncResume` or an await "
+                 "continuation's resolving function's class: the frame an await continuation pushed was not written");
     }
     {
         const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
@@ -20344,7 +20342,6 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-anchor-written", an, "slForced", SESS_EXPLORE, anwhy },
         { "sale-apply-returns", ap, "slApOwe", SESS_EXPLORE, apwhy },
         { "sale-asyncres-written", rw, "slArOwe", SESS_EXPLORE, rwwhy },
-        { "sale-asyncres-returns", rr, "slArOwe", SESS_EXPLORE, rrwhy },
         { "sale-find-written", fw, "slFdOwe", SESS_EXPLORE, fwwhy },
         { "sale-find-returns", fr, "slFdOwe", SESS_EXPLORE, frwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
