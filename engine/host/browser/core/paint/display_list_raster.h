@@ -141,7 +141,7 @@
    IT ROUNDS UP. A surface that COVERS the region loses no ink at its right and bottom edges, where one that
    truncated would drop a partly-covered column and a partly-covered row — and the ink that lands there is
    exactly CSS 2.1 §E.2's step 1 fill, which reaches every pixel of the region by construction. */
-void display_list_raster_region_size(const CssPx region[4], double device_px_per_css_px,
+void display_list_raster_region_size(const DisplayPx region[4], double device_px_per_css_px,
                                      int *width, int *height);
 
 /* WHAT A RASTERIZATION DID, in three numbers that separate the states a bitmap cannot. `marks` is the marks

@@ -42159,7 +42159,7 @@ static void tf_dlr_append(DisplayList *dl, DisplayMarkKind kind, double x, doubl
     DisplayMark m;
 
     m.kind = kind;
-    m.rect[0] = css_px(x); m.rect[1] = css_px(y); m.rect[2] = css_px(w); m.rect[3] = css_px(h);
+    m.rect[0] = display_px(css_px(x)); m.rect[1] = display_px(css_px(y)); m.rect[2] = display_px(css_px(w)); m.rect[3] = display_px(css_px(h));
     m.color = color;
     display_list_append(dl, &m);
 }
@@ -42221,7 +42221,7 @@ TF_UNIT void display_list_raster_selftest(void)
     DisplayListRasterCount count;
     CssColor red = tf_dlr_srgb(1.0, 0.0, 0.0, 1.0);
     CssColor green = tf_dlr_srgb(0.0, 1.0, 0.0, 1.0);
-    CssPx region[4];
+    DisplayPx region[4];
     uint8_t px[4];
     uint64_t sum_a, sum_b;
     int dw, dh, k;
@@ -42331,13 +42331,13 @@ TF_UNIT void display_list_raster_selftest(void)
            (unsigned long long)sum_a, (unsigned long long)sum_b);
 
     /* 6. THE REGION-TO-SURFACE CONVERSION, over regions this file states rather than over a viewport's. */
-    region[0] = css_px(0.0); region[1] = css_px(0.0);
-    region[2] = css_px(1280.0); region[3] = css_px(720.0);
+    region[0] = display_px(css_px(0.0)); region[1] = display_px(css_px(0.0));
+    region[2] = display_px(css_px(1280.0)); region[3] = display_px(css_px(720.0));
     display_list_raster_region_size(region, 1.0, &dw, &dh);
     CHECKF(dw == 1280 && dh == 720, "a 1280x720 region at a scale of 1 sized a %dx%d surface", dw, dh);
     display_list_raster_region_size(region, 2.0, &dw, &dh);
     CHECKF(dw == 2560 && dh == 1440, "a 1280x720 region at a scale of 2 sized a %dx%d surface", dw, dh);
-    region[2] = css_px(100.5); region[3] = css_px(50.25);
+    region[2] = display_px(css_px(100.5)); region[3] = display_px(css_px(50.25));
     display_list_raster_region_size(region, 1.0, &dw, &dh);
     CHECKF(dw == 101 && dh == 51,
            "a 100.5 x 50.25 region sized a %dx%d surface, where 101x51 is the smallest one that COVERS it. "
@@ -42390,8 +42390,8 @@ TF_UNIT void display_list_raster_selftest(void)
        "which is what keeps `pixels` a function of the GEOMETRY" rather than of the colour. */
     display_list_init(&border);
     bm.kind = DISPLAY_MARK_BORDER;
-    bm.rect[0] = css_px(0.0); bm.rect[1] = css_px(0.0);
-    bm.rect[2] = css_px(16.0); bm.rect[3] = css_px(8.0);
+    bm.rect[0] = display_px(css_px(0.0)); bm.rect[1] = display_px(css_px(0.0));
+    bm.rect[2] = display_px(css_px(16.0)); bm.rect[3] = display_px(css_px(8.0));
     /* A border mark's own `color` is a field its kind does not read — core/paint/display_list.c asserts the
        sRGB space and the alpha range over a SWITCH, and the border arm walks `side` — so this is set to keep
        the struct wholly initialised and is asserted by nothing. */
@@ -42401,7 +42401,7 @@ TF_UNIT void display_list_raster_selftest(void)
     side_color[2] = tf_dlr_srgb(1.0, 1.0, 1.0, 1.0);    /* bottom */
     side_color[3] = tf_dlr_srgb(0.0, 0.0, 1.0, 1.0);    /* left   */
     for (k = 0; k < 4; k++) {
-        bm.side[k].width = css_px(2.0);
+        bm.side[k].width = display_px(css_px(2.0));
         bm.side[k].style = DISPLAY_BORDER_STYLE_SOLID;
         bm.side[k].color = side_color[k];
     }
@@ -42501,7 +42501,7 @@ TF_UNIT void display_list_raster_selftest(void)
        whether it was seen at all. */
     display_list_init(&border0);
     for (k = 0; k < 4; k++) {
-        bm.side[k].width = css_px(0.0);
+        bm.side[k].width = display_px(css_px(0.0));
         bm.side[k].style = DISPLAY_BORDER_STYLE_NONE;
     }
     display_list_append(&border0, &bm);
@@ -42560,14 +42560,14 @@ TF_UNIT void display_list_raster_selftest(void)
        32/88 and 68/336 this function already asserts above — which is what arms it. */
     display_list_init(&dbl);
     bm.kind = DISPLAY_MARK_BORDER;
-    bm.rect[0] = css_px(0.0); bm.rect[1] = css_px(0.0);
+    bm.rect[0] = display_px(css_px(0.0)); bm.rect[1] = display_px(css_px(0.0));
     /* THE BOX IS THE SURFACE, at a scale of 1 and by construction rather than by two literals that agree:
        the border box fills the bitmap exactly, so every pixel coordinate read below is a coordinate in the
        box and a reader need not carry an offset. */
-    bm.rect[2] = css_px((double)DBLW); bm.rect[3] = css_px((double)DBLH);
+    bm.rect[2] = display_px(css_px((double)DBLW)); bm.rect[3] = display_px(css_px((double)DBLH));
     bm.color = CSS_COLOR_OPAQUE_BLACK;
     for (k = 0; k < 4; k++) {
-        bm.side[k].width = css_px(dbl_w[k]);
+        bm.side[k].width = display_px(css_px(dbl_w[k]));
         bm.side[k].style = DISPLAY_BORDER_STYLE_DOUBLE;
         bm.side[k].color = side_color[k];
     }
@@ -42695,9 +42695,9 @@ static void tf_glyph_append(DisplayList *dl, uint32_t cp, double em, double x, d
     m.kind = DISPLAY_MARK_GLYPH;
     m.glyph.cp = cp;
     m.glyph.face = INSTALLED_FONT_DEJAVU_SANS;
-    m.glyph.em = css_px(em);
-    m.glyph.origin_x = css_px(x);
-    m.glyph.origin_y = css_px(y);
+    m.glyph.em = display_px(css_px(em));
+    m.glyph.origin_x = display_px(css_px(x));
+    m.glyph.origin_y = display_px(css_px(y));
     m.color = color;
     display_list_append(dl, &m);
 }
@@ -42865,10 +42865,10 @@ TF_UNIT void display_list_selftest(JSContext *ctx)
        reorder does not. Both are checked because they are different defects with one symptom. */
     for (i = 0; i < TF_DL_MARKS; i++) {
         m.kind = DISPLAY_MARK_FILL_RECT;
-        m.rect[0] = css_px((double)i);
-        m.rect[1] = css_px(0.0);
-        m.rect[2] = css_px(1.0);
-        m.rect[3] = css_px(1.0);
+        m.rect[0] = display_px(css_px((double)i));
+        m.rect[1] = display_px(css_px(0.0));
+        m.rect[2] = display_px(css_px(1.0));
+        m.rect[3] = display_px(css_px(1.0));
         m.color = CSS_COLOR_OPAQUE_BLACK;
         m.color.c[0] = (double)i / 255.0;
         display_list_append(&dl, &m);
@@ -42892,10 +42892,10 @@ TF_UNIT void display_list_selftest(JSContext *ctx)
           "the direction core/css/css_length.h errs in for a single length, and it is still wrong here: what "
           "it would claim is that this ink would be different ink under an arm nothing in it depends on");
     m.kind = DISPLAY_MARK_FILL_RECT;
-    m.rect[0] = css_px_env(CSS_ENV_ICB_WIDTH, ctx, 1280.0);
-    m.rect[1] = css_px(0.0);
-    m.rect[2] = css_px(1.0);
-    m.rect[3] = css_px(1.0);
+    m.rect[0] = display_px(css_px_env(CSS_ENV_ICB_WIDTH, ctx, 1280.0));
+    m.rect[1] = display_px(css_px(0.0));
+    m.rect[2] = display_px(css_px(1.0));
+    m.rect[3] = display_px(css_px(1.0));
     m.color = CSS_COLOR_OPAQUE_BLACK;
     display_list_append(&dl, &m);
     CHECK(display_list_env(&dl) == CSS_ENV_BIT(CSS_ENV_ICB_WIDTH),
@@ -42903,8 +42903,8 @@ TF_UNIT void display_list_selftest(JSContext *ctx)
           "layout derived from CSS 2.1 §10.1's initial containing block is a function of a PICKED environment "
           "fact, and a list that dropped it would be ink whose provenance had been lost between the layout "
           "that derived it and the surface that composites it");
-    m.rect[0] = css_px(0.0);
-    m.rect[3] = css_px_env(CSS_ENV_DEFAULT_FONT_SIZE, ctx, 16.0);
+    m.rect[0] = display_px(css_px(0.0));
+    m.rect[3] = display_px(css_px_env(CSS_ENV_DEFAULT_FONT_SIZE, ctx, 16.0));
     display_list_append(&dl, &m);
     CHECK(display_list_env(&dl) ==
           (CSS_ENV_BIT(CSS_ENV_ICB_WIDTH) | CSS_ENV_BIT(CSS_ENV_DEFAULT_FONT_SIZE)),
@@ -42923,10 +42923,10 @@ TF_UNIT void display_list_selftest(JSContext *ctx)
        2.1 §10.1's initial containing block, which core/frame/viewport.h makes a picked one. The two appends
        below are therefore the assertion that a canvas mark's extent is UNION-VISIBLE exactly as a box's is. */
     m.kind = DISPLAY_MARK_FILL_CANVAS;
-    m.rect[0] = css_px(0.0);
-    m.rect[1] = css_px(0.0);
-    m.rect[2] = css_px_env(CSS_ENV_ICB_WIDTH, ctx, 1280.0);
-    m.rect[3] = css_px_env(CSS_ENV_ICB_HEIGHT, ctx, 720.0);
+    m.rect[0] = display_px(css_px(0.0));
+    m.rect[1] = display_px(css_px(0.0));
+    m.rect[2] = display_px(css_px_env(CSS_ENV_ICB_WIDTH, ctx, 1280.0));
+    m.rect[3] = display_px(css_px_env(CSS_ENV_ICB_HEIGHT, ctx, 720.0));
     m.color = CSS_COLOR_OPAQUE_BLACK;
     display_list_append(&dl, &m);
     CHECK(display_list_env(&dl) ==
@@ -42951,16 +42951,16 @@ TF_UNIT void display_list_selftest(JSContext *ctx)
        indexes `side` top, right, bottom, left and says the index cannot come apart from
        `used_value_border_widths_px`' order by a rotation, which is only checkable if the four differ. */
     m.kind = DISPLAY_MARK_BORDER;
-    m.rect[0] = css_px(0.0);
-    m.rect[1] = css_px(0.0);
-    m.rect[2] = css_px(100.0);
-    m.rect[3] = css_px(50.0);
+    m.rect[0] = display_px(css_px(0.0));
+    m.rect[1] = display_px(css_px(0.0));
+    m.rect[2] = display_px(css_px(100.0));
+    m.rect[3] = display_px(css_px(50.0));
     for (i = 0; i < 4; i++) {
-        m.side[i].width = css_px((double)(i + 1));
+        m.side[i].width = display_px(css_px((double)(i + 1)));
         m.side[i].style = DISPLAY_BORDER_STYLE_SOLID;
         m.side[i].color = CSS_COLOR_OPAQUE_BLACK;
     }
-    m.side[1].width = css_px_env(CSS_ENV_DEVICE_PIXEL_RATIO, ctx, 2.0);
+    m.side[1].width = display_px(css_px_env(CSS_ENV_DEVICE_PIXEL_RATIO, ctx, 2.0));
     m.side[1].style = DISPLAY_BORDER_STYLE_DOUBLE;
     display_list_append(&dl, &m);
     CHECK(display_list_env(&dl) ==
@@ -42996,13 +42996,13 @@ TF_UNIT void display_list_selftest(JSContext *ctx)
     m.kind = DISPLAY_MARK_GLYPH;
     m.glyph.cp = 0x48u;                                        /* U+0048 LATIN CAPITAL LETTER H */
     m.glyph.face = INSTALLED_FONT_DEJAVU_SANS;
-    m.glyph.origin_x = css_px_env(CSS_ENV_ICB_WIDTH, ctx, 12.0);
-    m.glyph.origin_y = css_px(56.0);
-    m.glyph.em = css_px_env(CSS_ENV_DEFAULT_FONT_SIZE, ctx, 16.0);
-    m.rect[0] = css_px_env(CSS_ENV_FONT_ASCENT_DEJAVU_SANS, ctx, 1.0);     /* a fact NEITHER glyph length carries */
-    m.rect[1] = css_px_env(CSS_ENV_FONT_ASCENT_DEJAVU_SANS, ctx, 1.0);
-    m.rect[2] = css_px_env(CSS_ENV_FONT_ASCENT_DEJAVU_SANS, ctx, 1.0);
-    m.rect[3] = css_px_env(CSS_ENV_FONT_ASCENT_DEJAVU_SANS, ctx, 1.0);
+    m.glyph.origin_x = display_px(css_px_env(CSS_ENV_ICB_WIDTH, ctx, 12.0));
+    m.glyph.origin_y = display_px(css_px(56.0));
+    m.glyph.em = display_px(css_px_env(CSS_ENV_DEFAULT_FONT_SIZE, ctx, 16.0));
+    m.rect[0] = display_px(css_px_env(CSS_ENV_FONT_ASCENT_DEJAVU_SANS, ctx, 1.0));     /* a fact NEITHER glyph length carries */
+    m.rect[1] = display_px(css_px_env(CSS_ENV_FONT_ASCENT_DEJAVU_SANS, ctx, 1.0));
+    m.rect[2] = display_px(css_px_env(CSS_ENV_FONT_ASCENT_DEJAVU_SANS, ctx, 1.0));
+    m.rect[3] = display_px(css_px_env(CSS_ENV_FONT_ASCENT_DEJAVU_SANS, ctx, 1.0));
     m.color = CSS_COLOR_OPAQUE_BLACK;
     display_list_append(&dl, &m);
     CHECK(display_list_env(&dl) ==
@@ -43943,7 +43943,9 @@ TF_UNIT void box_paint_selftest(JSContext *ctx, lxb_html_document_t *dom)
               "the region a rasterizing caller reads and the one CSS 2.1 §E.2's step 1 filled are different "
               "rectangles. core/frame/viewport.h owns both, which is the whole reason the painter assembles "
               "none of the four numbers itself");
-        display_list_raster_region_size(region, dpr, &dw, &dh);
+        display_list_raster_region_size((DisplayPx[4]){ display_px(region[0]), display_px(region[1]),
+                                                        display_px(region[2]), display_px(region[3]) },
+                                        dpr, &dw, &dh);
         CHECKF((double)dw == region[2].px && (double)dh == region[3].px,
                "a %g x %g CSS-pixel region sized a %dx%d DEVICE surface. THE EQUALITY IS A JOINT CLAIM ABOUT "
                "TWO THINGS and is the thing to move rather than the entry if either changes: that "
@@ -45841,7 +45843,9 @@ TF_UNIT void document_paint_boxless_root_selftest(JSContext *ctx)
           "root navigable — so the two documents below could not be painted at all and this block would be "
           "asserting about the wrong arm of core/paint/document_paint.h's return");
     dpr = viewport_device_pixel_ratio(ctx);
-    display_list_raster_region_size(region, dpr, &dw, &dh);
+    display_list_raster_region_size((DisplayPx[4]){ display_px(region[0]), display_px(region[1]),
+                                                    display_px(region[2]), display_px(region[3]) },
+                                    dpr, &dw, &dh);
 
     /* ---- css-display-3 §2.5's `none` on the root: the BOXLESS arm ---- */
     dom = bp_scratch_document(ctx, NONE);

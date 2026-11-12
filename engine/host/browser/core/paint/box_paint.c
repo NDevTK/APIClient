@@ -257,10 +257,13 @@ static bool bp_canvas_background(BpState *st, lxb_dom_element_t *root)
 {
     DisplayMark mark;
     CssColor color;
+    CssPx region[4];
 
+    memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
     if (!css_used_color(bp_canvas_background_element(st->ctx, root), "background-color", &color)) return false;
     if (color.a == 0.0) { bp_decline(st, BOX_PAINT_DECLINE_TRANSPARENT); return true; }
-    if (!bp_canvas_region(root, mark.rect)) return false;
+    if (!bp_canvas_region(root, region)) return false;
+    for (int i = 0; i < 4; i++) mark.rect[i] = display_px(region[i]);
     mark.kind = DISPLAY_MARK_FILL_CANVAS;
     mark.color = color;
     display_list_append(st->out, &mark);
@@ -281,6 +284,7 @@ static bool bp_background_color_at(BpState *st, lxb_dom_element_t *el, const Css
     DisplayMark mark;
     CssColor color;
 
+    memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
     if (!css_used_color(el, "background-color", &color)) return false;
     /* AN ALPHA OF ZERO IS NO INK AND NOT A SMALL AMOUNT OF IT, so skipping the mark is exact rather than an
        approximation — compositing a fully transparent fill changes no pixel. It is also what makes §14.2's
@@ -291,7 +295,7 @@ static bool bp_background_color_at(BpState *st, lxb_dom_element_t *el, const Css
         return true;
     }
     mark.kind = DISPLAY_MARK_FILL_RECT;
-    memcpy(mark.rect, rect, sizeof mark.rect);
+    for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
     mark.color = color;
     display_list_append(st->out, &mark);
     return true;
@@ -373,12 +377,13 @@ static bool bp_border_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4]
     int i;
     bool any = false;
 
+    memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
     used_value_border_widths_px(el, width);
     for (i = 0; i < 4; i++)
         if (width[i].px != 0.0) any = true;
     if (!any) { bp_decline(st, BOX_PAINT_DECLINE_NO_BORDER_AREA); return true; }
     for (i = 0; i < 4; i++) {
-        mark.side[i].width = width[i];
+        mark.side[i].width = display_px(width[i]);
         mark.side[i].style = bp_border_style(el, i);
         /* CSSOM §9 puts all four `border-*-color` longhands in its unconditional used-value list, so this is a
            question that entry answers rather than one it crashes on; a FALSE is this engine having no used
@@ -386,7 +391,7 @@ static bool bp_border_at(BpState *st, lxb_dom_element_t *el, const CssPx rect[4]
         if (!css_used_color(el, COLORS[i], &mark.side[i].color)) return false;
     }
     mark.kind = DISPLAY_MARK_BORDER;
-    memcpy(mark.rect, rect, sizeof mark.rect);
+    for (int i = 0; i < 4; i++) mark.rect[i] = display_px(rect[i]);
     display_list_append(st->out, &mark);
     return true;
 }
@@ -462,12 +467,15 @@ static void bp_composite_content_box(BpState *st, lxb_dom_element_t *el,
                                      const uint8_t *rgba, uint32_t w, uint32_t h)
 {
     DisplayMark m;
+    CssPx x, y;
 
     memset(&m, 0, sizeof m);
     m.kind = DISPLAY_MARK_IMAGE;
-    bp_content_box_origin(el, &m.rect[0], &m.rect[1]);
-    m.rect[2] = used_value_content_px(el, false);
-    m.rect[3] = used_value_content_px(el, true);
+    bp_content_box_origin(el, &x, &y);
+    m.rect[0] = display_px(x);
+    m.rect[1] = display_px(y);
+    m.rect[2] = display_px(used_value_content_px(el, false));
+    m.rect[3] = display_px(used_value_content_px(el, true));
     /* THE PIXELS ENTER THE LIST BEFORE THE MARK THAT NAMES THEM, which is the order core/paint/display_list.h
        forces and the only one that works: `display_list_add_bitmap` ANSWERS the index, so a mark built first
        would carry a promise about a bitmap that had not arrived, and `display_list_append` asserts against
@@ -687,12 +695,13 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
 {
     DisplayMark mark;
 
+    memset(&mark, 0, sizeof mark);   /* a published frame writes its marks by value, padding included */
     mark.kind = DISPLAY_MARK_GLYPH;
     mark.glyph.cp = g->cp;
     mark.glyph.face = g->face;
-    mark.glyph.origin_x = css_px_add(origin_x, g->origin_x);
-    mark.glyph.origin_y = css_px_add(origin_y, g->baseline_y);
-    mark.glyph.em = css_font_size_px(g->style);
+    mark.glyph.origin_x = display_px(css_px_add(origin_x, g->origin_x));
+    mark.glyph.origin_y = display_px(css_px_add(origin_y, g->baseline_y));
+    mark.glyph.em = display_px(css_font_size_px(g->style));
     /* CSSOM §9 puts `color` in its unconditional used-value list, so this is a question that entry answers
        rather than one it crashes on; a FALSE is this engine having no used colour for the property at all, and
        its own crash at the site says which absence that is. It is the same read `bp_border` makes for each of

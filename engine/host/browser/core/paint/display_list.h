@@ -13,7 +13,7 @@
  * entry here that reorders, sorts or compares two marks: a second answer to the order question is a second
  * answer that is free to disagree with CSS 2.1 §E.2's.
  *
- * A RECTANGLE IS A `CssPx` AND NOT A `double`, AND THAT IS THE FIELD THAT MAKES A LIST INK FOR A WORLD RATHER
+ * A RECTANGLE IS A `DisplayPx` AND NOT A `double`, AND THAT IS THE FIELD THAT MAKES A LIST INK FOR A WORLD RATHER
  * THAN INK FOR A MOMENT. core/frame/viewport.h makes the initial containing block's dimensions a PICKED
  * environment fact, and core/css/css_length.h carries the set of such facts a length is a joint function of on
  * the length itself. Every used value in a layout inherits that set, so a rectangle handed to a painter is very
@@ -107,7 +107,7 @@
  * width to a whole number of device pixels. So a border width is very often a function of a PICKED
  * environment fact, and a union taken over `rect` alone would report `CSS_ENV_NONE` for a list whose only ink
  * is a bordered box at determined coordinates — a POSITIVE statement that this ink is the same ink under
- * every arm, made about ink that moves. The widths are therefore `CssPx` and not `double`, exactly as the
+ * every arm, made about ink that moves. The widths are therefore `DisplayPx` and not `double`, exactly as the
  * rectangle is, and the union reads them.
  *
  * WHICH FINITE REGION, AND WHY IT SITS AT THE CLIENT ORIGIN WHATEVER THE SCROLL POSITION. CSS 2.1 §E.2 says of
@@ -224,6 +224,19 @@
 #include "core/css/css_length.h"
 #include "core/fonts/installed_font.h"
 
+/* A LENGTH AS A MARK HOLDS IT: its example and the set of facts it is a function of, which is everything a list's
+   consumers read (the rasterizer the example, display_list_env the set). A CssPx also borrows its realm and its
+   interned form, and a mark outlives the paint that read them and is written by value (a published frame's
+   record), so a mark holds no pointer. */
+typedef struct {
+    double    px;
+    CssEnvSet env;
+} DisplayPx;
+static inline DisplayPx display_px(CssPx l)
+{
+    return (DisplayPx){ l.px, l.env };
+}
+
 /* WHAT A MARK SAYS. The enum is a VOCABULARY and its order carries no meaning whatever — CSS 2.1 §E.2's order
    is the LIST's, and a reader who takes a kind's ordinal for a paint order has read the wrong component. */
 typedef enum {
@@ -271,13 +284,13 @@ typedef enum {
 
 /* ONE SIDE OF ONE BORDER — the three things CSS 2.1 §8.5 "Border properties" says a border has, in its own
    words: the properties "specify the width, color, and style of the border area of a box".
-   `width` IS THE USED WIDTH and is a `CssPx` for the header's own reason — core/layout/used_value.h states
+   `width` IS THE USED WIDTH and is a `DisplayPx` for the header's own reason — core/layout/used_value.h states
    that a `border: 1px solid` carries the DEVICE PIXEL RATIO's fact, so a `double` here would drop a picked
    fact between the layout that derived it and `display_list_env`. Zero is a legitimate answer and means CSS
    2.1 §8.5.3's `none` or `hidden`, or a width the cascade computed to zero; which of those it was is the
    `style` beside it and is never inferred from the number. */
 typedef struct {
-    CssPx              width;
+    DisplayPx          width;
     DisplayBorderStyle style;
     CssColor           color;
 } DisplayBorderSide;
@@ -288,7 +301,7 @@ typedef struct {
    §10.8's step 3 makes a line box "the distance between the uppermost box top and the lowermost box bottom"
    and its baseline the line's own maximum `A'` below that top, so the baseline is the one coordinate every
    box on the line hangs from and core/layout/line_box.h reports exactly it.
-   `em` IS THE USED `font-size` AND IS A `CssPx` FOR THE HEADER'S OWN REASON — css-values-4 §6.1.1
+   `em` IS THE USED `font-size` AND IS A `DisplayPx` FOR THE HEADER'S OWN REASON — css-values-4 §6.1.1
    "Font-relative Lengths: the em, rem, ex, rex, cap, rcap, ch, rch, ic, ric, lh, rlh units" defines the `em`
    as the element's computed `font-size`, which css-fonts-4 §2.5's percentage and its keywords make a function
    of the ROOT element's and therefore of whatever picked facts that one is a function of. A `double` here
@@ -301,8 +314,8 @@ typedef struct {
 typedef struct {
     uint32_t cp;                 /* the code point, as css-text-3 §4.1.1's Phase I left it */
     InstalledFont face;          /* the face css-fonts-4 §5.2 renders it with */
-    CssPx    origin_x, origin_y; /* the PEN POSITION; `origin_y` is the BASELINE */
-    CssPx    em;                 /* css-values-4 §6.1.1's em — the used `font-size` this glyph is scaled to */
+    DisplayPx origin_x, origin_y; /* the PEN POSITION; `origin_y` is the BASELINE */
+    DisplayPx em;                 /* css-values-4 §6.1.1's em — the used `font-size` this glyph is scaled to */
 } DisplayGlyph;
 
 /* ONE IMAGE'S PIXELS, OWNED BY THE LIST. `rgba` is non-premultiplied 8-bit RGBA in row-major order with no
@@ -386,7 +399,7 @@ typedef struct {
    names every consumer the day a third set of fields arrives. */
 typedef struct {
     DisplayMarkKind   kind;
-    CssPx             rect[4];
+    DisplayPx         rect[4];
     CssColor          color;
     DisplayBorderSide side[4];
     DisplayGlyph      glyph;

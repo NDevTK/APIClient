@@ -14,7 +14,7 @@
 #include "core/paint/display_list.h"
 #include "core/paint/display_list_raster.h"
 
-void display_list_raster_region_size(const CssPx region[4], double device_px_per_css_px,
+void display_list_raster_region_size(const DisplayPx region[4], double device_px_per_css_px,
                                      int *width, int *height)
 {
     double w, h;

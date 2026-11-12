@@ -44,7 +44,7 @@ static unsigned dp_element_count(lxb_dom_element_t *root)
    document_paint_frame returns it. */
 struct DocumentPaintFrame {
     bool           region;     /* CSS 2.1 §2.3.1 established a rendered region; false leaves everything below zero */
-    CssPx          rect[4];    /* that region, in CSS pixels */
+    DisplayPx      rect[4];    /* that region, in CSS pixels */
     double         dpr;        /* the device ratio the region is rasterized at, read once at the paint */
     int            w, h;       /* the region's device size (display_list_raster_region_size) */
     bool           walked;     /* the root generated a box and §E.2's walk ran over it */
@@ -65,6 +65,7 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
     CssDisplay          display;
     char                dbuf[64];
     bool                boxless;
+    CssPx               region[4];
 
     DCHECK(ctx != NULL, "a document was painted with no realm to ask it in — CSS 2.1 §2.3.1 \"The canvas\"'s "
                         "region is a fact about the viewport this document is presented on, which "
@@ -80,8 +81,9 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
     /* CSS 2.1 §2.3.1 "The canvas": "rendering generally occurs within a finite region of the canvas, established
        by the user agent according to the target medium". A document no navigable presents has none, and the
        frame then holds no picture. Asked before the walk, whose step 1 would ask the same component. */
-    f->region = viewport_canvas_region(ctx, f->rect);
+    f->region = viewport_canvas_region(ctx, region);
     if (!f->region) return f;
+    for (int i = 0; i < 4; i++) f->rect[i] = display_px(region[i]);
     /* The device ratio is an operand of the raster, read once here so every mark is rasterized at the ratio of
        the world that painted it (two arms of one fork can have two viewports). */
     f->dpr = viewport_device_pixel_ratio(ctx);

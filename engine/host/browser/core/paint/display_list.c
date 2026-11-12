@@ -158,7 +158,7 @@ static bool dl_rect_is_finite(const DisplayMark *m)
    rectangle invariants are asked behind. `DISPLAY_MARK_GLYPH` is the one kind that carries no rectangle:
    display_list.h states that its ink extent is a property of the FACE's own contours and that CSS 2.1 §E.2
    "Painting order"'s step 7.2.1 asks for "the text" rather than for a box around it. Asking the two
-   invariants of it anyway would read four `CssPx` no builder of that kind ever wrote, which is the shape
+   invariants of it anyway would read four `DisplayPx` no builder of that kind ever wrote, which is the shape
    `display_list_env`'s own switch already refuses one field over, and a NaN found in them would name a
    producer that does not exist. */
 static bool dl_kind_has_rect(DisplayMarkKind kind)
@@ -490,7 +490,7 @@ CssEnvSet display_list_env(const DisplayList *dl)
             break;
         /* THE GLYPH KIND READS `glyph` AND NEVER `rect`, which is what makes the rectangle loop a member of
            this switch rather than a line above it. That kind carries no rectangle at all, so a union taken
-           over `rect` for it would read four `CssPx` no builder wrote — and all THREE of the lengths it does
+           over `rect` for it would read four `DisplayPx` no builder wrote — and all THREE of the lengths it does
            carry move under a picked fact: the two coordinates are a sum of css-values-4 §6.1.1 advance
            measures over a line whose BREAKS are a function of CSS 2.1 §10.1's initial containing block, and
            the em is a computed `font-size` css-fonts-4 §2.5 lets a percentage make a function of the root
