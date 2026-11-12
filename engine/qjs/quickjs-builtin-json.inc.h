@@ -184,8 +184,9 @@ static void json_free_parse_record(JSContext *ctx, JSONParseRecord *pr)
 
 /* 'pr' can be NULL */
 
-/* ONE STEP of the parse — one completed VALUE. 0 = done (p->val is the result), 1 = MORE (a value completed
-   and the parse is offering the thread; call again to continue at the exact point), -1 = threw. The MORE is
+/* ONE STEP of the parse — one completed VALUE, or one stint of a string token's body (json_parse_string_step,
+   `budget_period` bytes). 0 = done (p->val is the result), 1 = MORE (the parse is offering the thread; call
+   again to continue at the exact point), -1 = threw. The MORE is
    unconditional: this machine offers, and whichever driver took it decides whether anything parks (see the
    back-edge below). */
 static int json_parse_step(JSParseState *s, JSONParse *p)
@@ -286,6 +287,18 @@ static int json_parse_step(JSParseState *s, JSONParse *p)
             goto array_element;
         }
     case TOK_STRING:
+        /* The string's body, a stint at a time: a yield between stints resumes here (JPR_VALUE). */
+        if (s->pd_json.live) {
+            int r = json_parse_string_step(s, g_flow_control.budget_period);
+
+            if (r > 0) {
+                p->resume = JPR_VALUE;
+                JSON_SAVE();
+                return 1;
+            }
+            if (r < 0)
+                goto fail;
+        }
         val = js_dup(s->token.u.str.str);
         goto primitive;
     case TOK_NUMBER:
@@ -421,6 +434,18 @@ static int json_parse_step(JSParseState *s, JSONParse *p)
     if (s->token.val != TOK_STRING) {
         json_parse_error(s, s->token.ptr, "Expected property name or '}'");
         goto fail;
+    }
+    /* The key's body, a stint at a time: a yield between stints resumes here (JPR_OBJECT_KEY). */
+    if (s->pd_json.live) {
+        int r = json_parse_string_step(s, g_flow_control.budget_period);
+
+        if (r > 0) {
+            p->resume = JPR_OBJECT_KEY;
+            JSON_SAVE();
+            return 1;
+        }
+        if (r < 0)
+            goto fail;
     }
     top->prop_name = JS_ValueToAtom(ctx, s->token.u.str.str);
     if (top->prop_name == JS_ATOM_NULL)
@@ -1464,6 +1489,8 @@ static void js_json_reviver_visit(JSContext *ctx, void *st, JSStepVisit *v)
         v->array(ctx, (void **)&s->jp.st, sizeof(JSONFrame), s->jp.sp, s->jp.st_size, js_json_frame_visit);
         v->val(ctx, &s->jp.val);
         js_json_token_visit(ctx, &s->jps.token, v);
+        if (s->jps.pd_json.live)
+            v->strbuf(ctx, &s->jps.pd_json.b);
     }
     if (building && s->jp.st != NULL)
         for (i = 0; i < nf; i++) s->jp.st[i].pr = recs[i];

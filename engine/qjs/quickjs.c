@@ -53248,6 +53248,13 @@ typedef struct JSParseState {
        resting at the dispatch; owned while live. Parts are cooked one at a time: a substitution is parsed after
        its part's scan ends. */
     JSStringScan pd_cooked;
+    /* JSON.parse's current string token while `live` (json_next_token handed out TOK_STRING with its opening
+       quote read, buf_ptr at the quote): the scan's cursor and the value built so far, owned while `live`. */
+    struct {
+        const uint8_t *p;
+        StringBuffer b;
+        bool live;
+    } pd_json;
     /* js_parse_program's CROSS-SUSPENSION STATE: the one break entry that is not on a descent frame (handle
        PD_BE_PGM). push_break_entry links it into JSFunctionDef.top_break for the whole source-element loop, a
        span that suspends, so the PARSE owns it, never an activation. */
@@ -53818,6 +53825,9 @@ static void js_parse_token_release(JSParseState *s)
     if (s->pd_tpl.live)
         string_buffer_free(&s->pd_tpl.raw);
     s->pd_tpl.live = false;
+    if (s->pd_json.live)
+        string_buffer_free(&s->pd_json.b);
+    s->pd_json.live = false;
     s->pd_tok.pending = false;
 }
 
@@ -55171,25 +55181,58 @@ static int json_parse_error(JSParseState *s, const uint8_t *curp, const char *ms
                           msg, position, line, (int)(p - line_start) + 1);
 }
 
-static int json_parse_string(JSParseState *s, const uint8_t **pp)
+/* The JSON tokenizer's charge for the bytes up to `to`, past what it has counted. */
+static void json_count_bytes_to(JSParseState *s, const uint8_t *to)
 {
-    const uint8_t *p, *p_next;
+    uint64_t units = js_parse_count_bytes_to(s, to);
+
+    g_flow_work_retired += units;
+    g_work_json_tokenize += units;
+    js_flow_frameless_charge(s->ctx->rt, units);
+}
+
+/* Begins the string token whose body starts at `p` (ECMA-404 §9 String): the current token becomes TOK_STRING
+   with its value pending (pd_json), completed by json_parse_string_step. */
+static int json_parse_string_begin(JSParseState *s, const uint8_t *p)
+{
+    DCHECK(!s->pd_json.live, "a JSON string token was begun while another's body was still pending");
+    if (string_buffer_init(s->ctx, &s->pd_json.b, 48))
+        return -1;
+    s->pd_json.p = p;
+    s->pd_json.live = true;
+    s->token.val = TOK_STRING;
+    s->token.u.str.sep = '"';
+    s->token.u.str.str = JS_UNDEFINED;
+    return 0;
+}
+
+/* One stint of the pending string token's body: 0 with the token complete (its value set, buf_ptr past the
+   closing quote), 1 once `limit` bytes were consumed and charged with the body unfinished (0 for no limit),
+   -1 on a SyntaxError (thrown). The bytes are charged as the stint ends, so a parse's driver offered a rest
+   after the stint reads them spent. */
+static int json_parse_string_step(JSParseState *s, size_t limit)
+{
+    const uint8_t *p, *p_next, *stint_end;
     int i;
     uint32_t c;
-    StringBuffer b_s, *b = &b_s;
+    StringBuffer *b = &s->pd_json.b;
 
-    if (string_buffer_init(s->ctx, b, 48))
-        goto fail;
-
-    p = *pp;
+    DCHECK(s->pd_json.live && s->token.val == TOK_STRING, "a JSON string body was stepped with none pending");
+    p = s->pd_json.p;
+    stint_end = limit != 0 && (size_t)(s->buf_end - p) > limit ? p + limit : s->buf_end;
     for(;;) {
+        if (p >= stint_end && stint_end < s->buf_end) {
+            s->pd_json.p = p;
+            json_count_bytes_to(s, p);
+            return 1;
+        }
         if (p >= s->buf_end) {
             goto end_of_input;
         }
 
         // Fast path: batch consecutive ASCII characters
         const uint8_t *p_start = p;
-        while (p < s->buf_end && *p != '"' && *p != '\\' && *p >= 0x20 && *p < 0x80) {
+        while (p < stint_end && *p != '"' && *p != '\\' && *p >= 0x20 && *p < 0x80) {
             p++;
         }
 
@@ -55199,8 +55242,8 @@ static int json_parse_string(JSParseState *s, const uint8_t **pp)
                 goto fail;
         }
 
-        if (p >= s->buf_end)
-            goto end_of_input;
+        if (p >= stint_end)
+            continue;
 
         c = *p++;
         if (c == '"')
@@ -55249,16 +55292,17 @@ static int json_parse_string(JSParseState *s, const uint8_t **pp)
         if (string_buffer_putc(b, c))
             goto fail;
     }
-    s->token.val = TOK_STRING;
-    s->token.u.str.sep = '"';
+    s->pd_json.live = false;
     s->token.u.str.str = string_buffer_end(b);
-    *pp = p;
-    return 0;
+    s->buf_ptr = p;
+    json_count_bytes_to(s, p);
+    return JS_IsException(s->token.u.str.str) ? -1 : 0;
 
  end_of_input:
     js_parse_error(s, "Unexpected end of JSON input");
  fail:
     string_buffer_free(b);
+    s->pd_json.live = false;
     return -1;
 }
 
@@ -55348,13 +55392,10 @@ static __exception int json_next_token(JSParseState *s)
     int c;
     JSAtom atom;
 
-    {
-        uint64_t units = js_parse_count_bytes(s);
-
-        g_flow_work_retired += units;
-        g_work_json_tokenize += units;
-        js_flow_frameless_charge(s->ctx->rt, units);
-    }
+    /* A string token its parse did not read is completed whole, so the next token starts past it. */
+    if (s->pd_json.live && json_parse_string_step(s, 0) < 0)
+        return -1;
+    json_count_bytes_to(s, s->buf_ptr);
     json_free_token(s, &s->token);
 
     p = s->last_ptr = s->buf_ptr;
@@ -55379,8 +55420,9 @@ static __exception int json_next_token(JSParseState *s)
         /* JSON does not accept single quoted strings */
         goto def_token;
     case '\"':
-        p++;
-        if (json_parse_string(s, &p))
+        /* The body is the parse's to complete (json_parse_step), resting between stints; p stays at the quote,
+           where buf_ptr waits until then. */
+        if (json_parse_string_begin(s, p + 1))
             goto fail;
         break;
     case '\r':  /* accept DOS and MAC newline sequences */
