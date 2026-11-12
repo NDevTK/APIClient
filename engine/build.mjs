@@ -111,7 +111,9 @@ const RUN_DEADLOCK_MS = 4 * RUN_CPU_BUDGET_S * 1000;
    down, never by re-muting the class or demoting it to a warning.
    `clang` and `emcc` (which is clang) are the only compilers this build spawns, so every entry is a clang
    spelling; `-Wno-unknown-warning-option` would swallow a GCC-only one and it would mute nothing.
-   `-Wno-unused`, `-Wno-sign-compare` and `-Wno-format-overflow` are unmeasured, not decided. */
+   `-Wno-unused`, `-Wno-sign-compare` and `-Wno-format-overflow` are unmeasured, not decided.
+   A component record's read accessor returns a const pointer and only its `_for_write` accessor captures, so a
+   discarded qualifier is a write that skipped the capture: an error, never a warning. */
 /* Named residual: `-Wno-implicit-fallthrough` is a live suppression that only engine/qjs needs. What is not
    covered: host sources compile with implicit fallthrough muted, because the flag set is global, while
    engine/qjs's switch-based interpreter falls through on purpose. What the next diff builds: a per-source
@@ -120,7 +122,8 @@ const RUN_DEADLOCK_MS = 4 * RUN_CPU_BUDGET_S * 1000;
    would show: a `case` in a host switch that falls into the next one compiles silently. */
 const QUIET_WARNINGS = ["-Wno-unknown-warning-option", "-Wno-unused", "-Wno-sign-compare",
   "-Wno-format-overflow", "-Wno-implicit-fallthrough",
-  "-Werror=implicit-function-declaration", "-Werror=array-bounds"];
+  "-Werror=implicit-function-declaration", "-Werror=array-bounds",
+  "-Werror=incompatible-pointer-types-discards-qualifiers"];
 
 /* The one-, five- and fifteen-minute load averages, or "unknown" on a host without /proc/loadavg. The
    child-CPU meter is engine/gate_cpu.mjs's. */
