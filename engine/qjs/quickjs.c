@@ -53109,7 +53109,9 @@ typedef struct JSStringScan {
     const uint8_t *p;
     StringBuffer b;
     int sep;
-    bool live, do_throw, strict;
+    /* `recount`: the bytes were counted by an earlier scan (a template part's raw scan), so each unit is charged
+       again rather than past `counted_ptr` (js_script_recount_bytes). */
+    bool live, do_throw, strict, recount;
 } JSStringScan;
 
 struct JSParseFrame;
@@ -53235,6 +53237,17 @@ typedef struct JSParseState {
        every stint polls at the same points (a resumed stint skips only the poll that parked it), so the marks
        are too. Kept up at the stint's opening (js_eval_compile_continue) and its parks. */
     uint64_t pd_progress, pd_progress_open, pd_mark;
+    /* The current token's template part while `pd_tok.pending` holds a TOK_TEMPLATE (buf_ptr at the part's first
+       byte): the raw scan's cursor and the raw text built so far, owned while `live`. */
+    struct {
+        const uint8_t *p;
+        StringBuffer raw;
+        bool live;
+    } pd_tpl;
+    /* A TemplateLiteral production's scan of its current part's cooked value, a stage of that production
+       resting at the dispatch; owned while live. Parts are cooked one at a time: a substitution is parsed after
+       its part's scan ends. */
+    JSStringScan pd_cooked;
     /* js_parse_program's CROSS-SUSPENSION STATE: the one break entry that is not on a descent frame (handle
        PD_BE_PGM). push_break_entry links it into JSFunctionDef.top_break for the whole source-element loop, a
        span that suspends, so the PARSE owns it, never an activation. */
@@ -53802,6 +53815,9 @@ static void js_parse_token_release(JSParseState *s)
     if (s->pd_tok.scan.live)
         string_buffer_free(&s->pd_tok.scan.b);
     s->pd_tok.scan.live = false;
+    if (s->pd_tpl.live)
+        string_buffer_free(&s->pd_tpl.raw);
+    s->pd_tpl.live = false;
     s->pd_tok.pending = false;
 }
 
@@ -53983,20 +53999,41 @@ static int js_parse_error_reserved_identifier(JSParseState *s)
                                         s->token.u.ident.atom));
 }
 
-static __exception int js_parse_template_part(JSParseState *s,
-                                              const uint8_t *p)
+static void js_compile_count_to(JSParseState *s, const uint8_t *to);
+static bool js_parse_want_yield(JSParseState *s);
+
+/* Begins the template part whose first byte is `p` (ECMA-262 §12.9.6 Template Literal Lexical Components):
+   the current token becomes TOK_TEMPLATE with its raw text pending, completed by js_parse_token_step as a
+   string literal's body is, and buf_ptr stays where it stood until then. The token's position is the caller's:
+   next_token's for a head, the substitution's `}` for a middle or tail part. */
+static __exception int js_parse_template_begin(JSParseState *s, const uint8_t *p)
 {
-    const uint8_t *p_next;
+    DCHECK(!s->pd_tok.pending && !s->pd_tpl.live, "a template part was begun with another token's body still "
+           "pending: the part begins after the current token, whose end is not known until its body is scanned");
+    if (string_buffer_init(s->ctx, &s->pd_tpl.raw, 32))
+        return -1;
+    s->pd_tpl.p = p;
+    s->pd_tpl.live = true;
+    s->token.val = TOK_TEMPLATE;
+    s->token.u.str.sep = 0;
+    s->token.u.str.str = JS_UNDEFINED;
+    s->pd_tok.pending = true;
+    return 0;
+}
+
+/* One stint of the pending template part's raw scan (§12.9.6's TRV, line terminators normalized to LF): 0 with
+   the token complete (its raw text, `sep` '`' for a tail or '$' before a substitution, buf_ptr past it), 1 when
+   the policy took the thread with the cursor parked, -1 on a SyntaxError (thrown). Each code point, or a
+   backslash and the code point after it, is charged as it is consumed and with `can_rest` the policy is asked
+   after it. */
+static int js_parse_template_step(JSParseState *s, bool can_rest)
+{
+    const uint8_t *p = s->pd_tpl.p, *p_next;
+    StringBuffer *b = &s->pd_tpl.raw;
     uint32_t c;
-    StringBuffer b_s, *b = &b_s;
     JSValue str;
 
-    DCHECK(!s->pd_tok.pending, "a template part was scanned with a string token's body still pending: the part "
-           "begins after the current token, whose end is not known until its body is scanned");
-
-    /* p points to the first byte of the template part */
-    if (string_buffer_init(s->ctx, b, 32))
-        goto fail;
+    DCHECK(s->pd_tpl.live, "a template part's raw scan was stepped with no scan held");
     for(;;) {
         if (p >= s->buf_end)
             goto unexpected_eof;
@@ -54038,11 +54075,16 @@ static __exception int js_parse_template_part(JSParseState *s,
         }
         if (string_buffer_putc(b, c))
             goto fail;
+        s->pd_tpl.p = p;
+        js_compile_count_to(s, p);
+        if (can_rest && js_parse_want_yield(s))
+            return 1;
     }
+    s->pd_tpl.live = false;
+    js_compile_count_to(s, p);
     str = string_buffer_end(b);
     if (JS_IsException(str))
         return -1;
-    s->token.val = TOK_TEMPLATE;
     s->token.u.str.sep = c;
     s->token.u.str.str = str;
     s->buf_ptr = p;
@@ -54052,12 +54094,13 @@ static __exception int js_parse_template_part(JSParseState *s,
     js_parse_error(s, "unexpected end of string");
  fail:
     string_buffer_free(b);
+    s->pd_tpl.live = false;
     return -1;
 }
 
-static bool js_parse_want_yield(JSParseState *s);
 static uint64_t js_parse_count_bytes_to(JSParseState *s, const uint8_t *to);
 static void js_compile_count_to(JSParseState *s, const uint8_t *to);
+static void js_script_recount_bytes(JSParseState *s, const uint8_t *from, const uint8_t *to);
 
 /* Starts the scan of a string literal's body, or a template part's cooked value, at `p`, the byte after its
    opening quote. The scan owns its buffer until js_parse_string_step completes or fails it. */
@@ -54071,6 +54114,7 @@ static __exception int js_parse_string_begin(JSParseState *s, JSStringScan *ss, 
     ss->sep = sep;
     ss->do_throw = do_throw;
     ss->strict = s->cur_func->is_strict_mode;
+    ss->recount = false;
     ss->live = true;
     return 0;
 }
@@ -54196,7 +54240,10 @@ static int js_parse_string_step(JSParseState *s, JSStringScan *ss, bool can_rest
             goto fail;
     unit_done:
         ss->p = p;
-        js_compile_count_to(s, p);
+        if (ss->recount)
+            js_script_recount_bytes(s, unit_at, p);
+        else
+            js_compile_count_to(s, p);
         DCHECK(p > unit_at && (*unit_at == '\\' || p - unit_at <= UTF8_CHAR_LEN_MAX),
                "a string literal's scan reached its rest point having consumed no code point, or more than one "
                "code point or escape sequence, since the last: the rest is offered once per such unit");
@@ -54226,31 +54273,23 @@ static int js_parse_string_step(JSParseState *s, JSStringScan *ss, bool can_rest
     return -1;
 }
 
-/* The scan whole, for a template part's cooked value, which its production reads at once. */
-static __exception int js_parse_string(JSParseState *s, int sep,
-                                       bool do_throw, const uint8_t *p,
-                                       JSToken *token, const uint8_t **pp)
-{
-    JSStringScan ss = { 0 };
-
-    if (js_parse_string_begin(s, &ss, sep, do_throw, p))
-        return -1;
-    return js_parse_string_step(s, &ss, false, token, pp);
-}
-
-/* One stint of the current token's pending string body (pd_tok): 0 when the token is complete (its value set,
-   buf_ptr past its closing quote), 1 when the policy took the thread with the scan parked, -1 when the scan
-   threw its SyntaxError, which leaves the token TOK_ERROR and the token stream failed. */
+/* One stint of the current token's pending body (pd_tok), a string literal's or a template part's raw text: 0
+   when the token is complete (its value set, buf_ptr past it), 1 when the policy took the thread with the scan
+   parked, -1 when the scan threw its SyntaxError, which leaves the token TOK_ERROR and the token stream
+   failed. */
 static int js_parse_token_step(JSParseState *s, bool can_rest)
 {
-    const uint8_t *end;
+    const uint8_t *end = NULL;
     int r;
 
-    DCHECK(s->pd_tok.pending && s->token.val == TOK_STRING,
-           "a string literal's body was stepped with no string token pending");
+    DCHECK(s->pd_tok.pending && (s->token.val == TOK_STRING || s->token.val == TOK_TEMPLATE),
+           "a token's body was stepped with no string or template token pending");
     /* Not pending while it runs, so a SyntaxError the scan throws (js_parse_error) does not finish it again. */
     s->pd_tok.pending = false;
-    r = js_parse_string_step(s, &s->pd_tok.scan, can_rest, &s->token, &end);
+    if (s->token.val == TOK_TEMPLATE)
+        r = js_parse_template_step(s, can_rest);
+    else
+        r = js_parse_string_step(s, &s->pd_tok.scan, can_rest, &s->token, &end);
     if (r > 0) {
         s->pd_tok.pending = true;
         return 1;
@@ -54260,7 +54299,8 @@ static int js_parse_token_step(JSParseState *s, bool can_rest)
         s->pd_tok.failed = true;
         return -1;
     }
-    s->buf_ptr = end;
+    if (s->token.val == TOK_STRING)
+        s->buf_ptr = end;   /* a template part's scan moves it itself */
     return 0;
 }
 
@@ -54606,6 +54646,18 @@ static uint64_t js_parse_count_bytes_to(JSParseState *s, const uint8_t *to)
     return units;
 }
 
+/* A second scan's charge over bytes a first scan counted (JSStringScan.recount): the same rate per byte, charged
+   as the compile's work as js_compile_count_to's is. */
+static void js_script_recount_bytes(JSParseState *s, const uint8_t *from, const uint8_t *to)
+{
+    uint64_t units = (uint64_t)(to - from) * g_flow_control.parse_units_per_byte;
+
+    DCHECK_PRICED("an assert's condition or a dev build's second derivation rescanned a template part — its bytes "
+                  "are work a release build does not retire. Check the compile's result, not a second compile");
+    DCHECK(to >= from && to <= s->counted_ptr, "a rescan charged bytes the first scan had not counted");
+    js_compile_charge(units, s->pd_can_yield ? &g_work_tokenize : &g_work_tokenize_unrested);
+}
+
 static uint64_t js_parse_count_bytes(JSParseState *s)
 {
     return js_parse_count_bytes_to(s, s->buf_ptr);
@@ -54619,14 +54671,15 @@ static void js_compile_count_to(JSParseState *s, const uint8_t *to)
 }
 
 /* Scans the token after the current one, charging the previous token's bytes. A string literal is handed out
-   with its opening quote read and its body pending (pd_tok): the drive's next dispatch scans the body, resting
-   per code point, so no call site resumes mid-token; a read of its value or end before that dispatch scans it
-   whole (js_parse_token_finish). Its column is its first byte's.
-   Named residual. Not covered: a template's head, a comment before a token, an identifier or a number is
-   scanned whole here, and a string whose value its production reads before resting (a module specifier, an
-   import or export name, a directive) is scanned whole at that read. Next diff builds: the template's raw and
-   cooked scans as the same machine, resting at the dispatch. Absence shows as: `sliceOverrunGapWork` near a
-   document's longest template, comment or identifier in units. */
+   with its opening quote read and its body pending (pd_tok), and a template's head with its backtick read and
+   its raw text pending (pd_tpl): the drive's next dispatch scans the body, resting per code point, so no call
+   site resumes mid-token; a read of its value or end before that dispatch scans it whole
+   (js_parse_token_finish). Its column is its first byte's.
+   Named residual. Not covered: a comment before a token, an identifier or a number is scanned whole here, and
+   a string whose value its production reads before resting (a module specifier, an import or export name, a
+   directive) is scanned whole at that read. Next diff builds: the whitespace and comments before a token
+   scanned at the dispatch from a cursor of their own. Absence shows as: a `script-tokenize` cell of
+   `stretchPassWidest` near a document's longest comment or identifier in units. */
 static __exception int next_token(JSParseState *s)
 {
     const uint8_t *p, *p_next;
@@ -54661,9 +54714,8 @@ static __exception int next_token(JSParseState *s)
         }
         break;
     case '`':
-        if (js_parse_template_part(s, p + 1))
+        if (js_parse_template_begin(s, p + 1))
             goto fail;
-        p = s->buf_ptr;
         break;
     case '\'':
     case '\"':
@@ -56402,7 +56454,7 @@ enum {
     PDS_PFX_REGEXP_SCAN,
     PDS_OBJ, PDS_OBJ_SPREAD, PDS_OBJ_VALUE, PDS_PFX_OBJECT,
     PDS_PROPNAME, PDS_PN_COMPUTED, PDS_OBJ_KEY,
-    PDS_TEMPLATE, PDS_TPL_SUB, PDS_PFX_TEMPLATE, PDS_PFX_TAGGED,
+    PDS_TEMPLATE, PDS_TPL_SUB, PDS_TPL_PART, PDS_TPL_COOKED, PDS_PFX_TEMPLATE, PDS_PFX_TAGGED,
     PDS_VAR, PDS_VAR_LV, PDS_VAR_INIT,
     PDS_SOD, PDS_BLOCK, PDS_BLK_STMT, PDS_IFC, PDS_IFC_DONE, PDS_SOD_30,
     PDS_FIO, PDS_FIO_01, PDS_FIO_02, PDS_FIO_03, PDS_FIO_04, PDS_FIO_05,
@@ -56702,8 +56754,14 @@ static int js_parse_skip_step(JSParseState *s, bool can_rest, int *pbits, bool *
                 s->got_lf = false;
                 s->last_line_num = s->token.line_num;
                 s->last_col_num = s->token.col_num;
-                if (js_parse_template_part(s, s->buf_ptr))
+                if (js_parse_template_begin(s, s->buf_ptr))
                     goto done;
+                /* A rest inside the part resumes at the drive's dispatch, which completes it; this scan then
+                   meets the part as its current token. */
+                if (can_rest && js_parse_token_step(s, true) > 0) {
+                    *prested = true;
+                    return 0;
+                }
                 goto handle_template;
             } else if (c != '{') {
                 goto done;
@@ -56711,6 +56769,8 @@ static int js_parse_skip_step(JSParseState *s, bool can_rest, int *pbits, bool *
             break;
         case TOK_TEMPLATE:
         handle_template:
+            if (js_parse_token_finish(s))
+                goto done;
             if (s->token.u.str.sep != '`') {
                 /* '${' inside the template : closing '}' and continue
                    parsing the template */
@@ -57721,6 +57781,9 @@ static void js_parse_descent_abandon(JSContext *ctx, JSParseState *s)
     js_parse_regexp_release(s);
     js_parse_skip_release(s);
     js_parse_token_release(s);
+    if (s->pd_cooked.live)
+        string_buffer_free(&s->pd_cooked.b);
+    s->pd_cooked.live = false;
     s->pd_rest_owed = false;
     pd_release(ctx, s);
     s->pd_suspended = false;
@@ -57756,9 +57819,6 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
        re-entry is reported at its origin instead of silently sharing pd_base. */
     int tok, opcode = 0, drop_count = 0;
     bool is_non_reserved_ident = false;
-    /* TemplateLiteral scratch — never live across a PD_CALL (the substitution descent is the only one, and
-       `cooked` is consumed before it). */
-    JSToken cooked;
     int emit_ret;
 
 /* The arguments are read into temporaries FIRST: they are almost always expressions over the CALLER's frame
@@ -58064,6 +58124,8 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
     case PDS_SOD_29:         goto sod_29;
     case PDS_TEMPLATE:        goto tpl_entry;
     case PDS_TPL_SUB:         goto tpl_sub_done;
+    case PDS_TPL_PART:        goto tpl_part;
+    case PDS_TPL_COOKED:      goto tpl_cooked;
     case PDS_PFX_TEMPLATE:    goto pfx_template_done;
     case PDS_PFX_TAGGED:      goto pfx_tagged_done;
     }
@@ -60055,39 +60117,55 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
     }
 
     f->arg_count = 0;   /* `depth` */
+ tpl_part:
     while (s->token.val == TOK_TEMPLATE) {
-        const uint8_t *p = s->token.ptr + 1;
-        cooked = s->token;
+        /* The part's raw text is complete: the dispatch scanned it, or this read scans it whole. */
+        if (js_parse_token_finish(s))
+            PD_RET(-1);
         if (f->op) {
             if (JS_DefinePropertyValueUint32(ctx, f->raw_array, f->arg_count,
                                              js_dup(js_parse_token_str(s)),
                                              JS_PROP_ENUMERABLE | JS_PROP_THROW) < 0) {
                 PD_RET(-1);
             }
-            /* re-parse the string with escape sequences but do not throw a
-               syntax error if it contains invalid sequences
-             */
-            if (js_parse_string(s, '`', false, p, &cooked, &p)) {
-                cooked.u.str.str = JS_UNDEFINED;
-            }
-            if (JS_DefinePropertyValueUint32(ctx, f->template_object, f->arg_count,
-                                             cooked.u.str.str,
-                                             JS_PROP_ENUMERABLE | JS_PROP_THROW) < 0) {
-                PD_RET(-1);
-            }
         } else {
-            JSString *str;
-            /* re-parse the string with escape sequences and throw a
-               syntax error if it contains invalid sequences
-             */
             JS_FreeValue(ctx, s->token.u.str.str);
             s->token.u.str.str = JS_UNDEFINED;
-            if (js_parse_string(s, '`', true, p, &cooked, &p))
-                PD_RET(-1);
-            str = JS_VALUE_GET_STRING(cooked.u.str.str);
-            if (str->len != 0 || f->arg_count == 0) {
-                emit_ret = emit_push_const(s, cooked.u.str.str, 1);
-                JS_FreeValue(ctx, cooked.u.str.str);
+        }
+        /* The cooked value (§13.2.8.3 TV), a scan of the part's bytes again with escape sequences: a stage of
+           this production that rests at the dispatch. An invalid escape is a SyntaxError for an untagged
+           template and an undefined cooked string for a tagged one (§13.2.8.3's NotEscapeSequence). The part
+           begins after the token's own start, its backtick or the substitution's `}`. */
+        DCHECK(!s->pd_cooked.live, "a template part's cooked scan began while another part's was held");
+        if (js_parse_string_begin(s, &s->pd_cooked, '`', !f->op, s->token.ptr + 1))
+            PD_RET(-1);
+        s->pd_cooked.recount = true;
+ tpl_cooked:
+        {
+            JSToken cooked;
+            const uint8_t *end;
+            int r = js_parse_string_step(s, &s->pd_cooked, s->pd_can_yield, &cooked, &end);
+            JSValue cv;
+
+            if (r > 0) {
+                f->state = PDS_TPL_COOKED;
+                goto dispatch;
+            }
+            if (r < 0) {
+                if (!f->op)
+                    PD_RET(-1);
+                cv = JS_UNDEFINED;
+            } else {
+                cv = cooked.u.str.str;
+            }
+            if (f->op) {
+                if (JS_DefinePropertyValueUint32(ctx, f->template_object, f->arg_count, cv,
+                                                 JS_PROP_ENUMERABLE | JS_PROP_THROW) < 0) {
+                    PD_RET(-1);
+                }
+            } else if (JS_VALUE_GET_STRING(cv)->len != 0 || f->arg_count == 0) {
+                emit_ret = emit_push_const(s, cv, 1);
+                JS_FreeValue(ctx, cv);
                 if (emit_ret)
                     PD_RET(-1);
                 if (f->arg_count == 0) {
@@ -60098,7 +60176,7 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
                 }
                 f->arg_count++;
             } else {
-                JS_FreeValue(ctx, cooked.u.str.str);
+                JS_FreeValue(ctx, cv);
             }
         }
         if (s->token.u.str.sep == '`')
@@ -60119,8 +60197,11 @@ static __exception int js_parse_drive(JSParseState *s, int entry, int level,
         s->got_lf = false;
         s->last_line_num = s->token.line_num;
         s->last_col_num = s->token.col_num;
-        if (js_parse_template_part(s, s->buf_ptr))
+        if (js_parse_template_begin(s, s->buf_ptr))
             PD_RET(-1);
+        /* The part's raw text is scanned at the dispatch, resting inside it. */
+        f->state = PDS_TPL_PART;
+        goto dispatch;
     }
     PD_RET(js_parse_expect(s, TOK_TEMPLATE));
 
