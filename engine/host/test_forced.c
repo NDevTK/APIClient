@@ -1674,7 +1674,8 @@ static const char *tf_sale_act(const char *urls) {
     static const char *const owed[] = { "/api/sl-forced-owed", "/api/sl-own-owed", "/api/sl-floor-owed",
                                         "/api/sl-async-owed", "/api/sl-keep-owed", "/api/sl-ctor-owed",
                                         "/api/sl-catch-owed", "/api/sl-pexec-owed", "/api/sl-asyncfn-owed",
-                                        "/api/sl-root-owed", "/api/sl-apply-owed" };
+                                        "/api/sl-root-owed", "/api/sl-apply-owed",
+                                        "/api/sl-asyncres-owed" };
 
     if (g_tf_pressure_none) return urls;
     for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(owed); i++) {
@@ -2952,6 +2953,7 @@ TF_DOCS[] = {
     { "saleasyncfn", HTML_SALEASYNCFN },
     { "saleroot", HTML_SALEROOT },
     { "saleapply", HTML_SALEAPPLY },
+    { "saleasyncres", HTML_SALEASYNCRES },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20044,10 +20046,10 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    after still lists the owed request. sale-async-returns: as sale-forced-returns, for a member whose delta holds
    a pre-fork promise's settlement, its report reading the restored value. sale-keep-same-record: a record a
    holder outside the member names (g_tf_keep) comes back as itself (`soldNamed`), answered.
-   sale-ctor-busy-returns, sale-catch-busy-returns, sale-pexec-*, sale-asyncfn-*, sale-apply-returns: a member
-   sold in a constructor's body, inside a `try`, in a promise executor two Reflect.construct calls reached, in an
-   async body before its first await, or in a frame apply pushed with no arguments, waits on no gap of the kinds
-   each row names, returns and reports. sale-root-surveyed: a member resting in a machine a reaction called was
+   sale-ctor-busy-returns, sale-catch-busy-returns, sale-pexec-*, sale-asyncfn-*, sale-apply-returns,
+   sale-asyncres-*: a member sold in a constructor's body, inside a `try`, in a promise executor two
+   Reflect.construct calls reached, in an async body before or after its first await, or in a frame apply pushed
+   with no arguments, waits on no gap of the kinds each row names, returns and reports. sale-root-surveyed: a member resting in a machine a reaction called was
    sold, and the census's survey of its parked ring named the machine. sale-anchor-written: in `sale`, no sale
    waited on a keyed read's anchor. */
 /* sale-chain-spill-returns: in salefloor, asked on after the sales, the floor moved a frozen segment to the
@@ -20067,8 +20069,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int ft = 1, ot = 1, ct = 1, lt = 1, yt = 1, kt = 1, rt = 1, ht = 1, pr = 1, pm = 1, pl = 1, pt = 1;
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
-    int aw = 1, ar = 1, rs = 1, an = 1, ap = 1;
-    const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL;
+    int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, rr = 1;
+    const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
 
     fold_row(&lt, &lwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
@@ -20208,6 +20210,24 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&ap, &apwhy, param_value_is(js, "/api/sl-apply-busy", "n", "100000"),
              "NOT REACHED: no /api/sl-apply-busy?n=100000 record, so the member sold in the frame the apply "
              "pushed did not return within the session with its count");
+    {
+        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
+                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
+        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
+                              "none was sold in the resumed async body";
+
+        fold_row(&rw, &rwwhy, armed, unarmed);
+        fold_row(&rw, &rwwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame asyncResume\"")
+                                  && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe"),
+                 "a sale waited on `frame asyncResume` or an await continuation's resolving function's class, or "
+                 "the result carries no `waitsGapKinds`: the frame an await continuation pushed was not written");
+        fold_row(&rr, &rrwhy, armed, unarmed);
+        fold_row(&rr, &rrwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&rr, &rrwhy, param_value_is(js, "/api/sl-asyncres-busy", "n", "100000"),
+                 "NOT REACHED: no /api/sl-asyncres-busy?n=100000 record, so the member sold in the resumed async "
+                 "body did not return within the session with its count");
+    }
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -20282,6 +20302,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-root-surveyed", rs, "slRtOwe", SESS_EXPLORE, rswhy },
         { "sale-anchor-written", an, "slForced", SESS_EXPLORE, anwhy },
         { "sale-apply-returns", ap, "slApOwe", SESS_EXPLORE, apwhy },
+        { "sale-asyncres-written", rw, "slArOwe", SESS_EXPLORE, rwwhy },
+        { "sale-asyncres-returns", rr, "slArOwe", SESS_EXPLORE, rrwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },

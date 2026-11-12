@@ -9,8 +9,8 @@
    allocations are refused unless the sale funds them. `saleasync`: `sale`'s shape where the owing arm first
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
-   `salecatch`, `salepexec`, `saleasyncfn`, `saleroot` and `saleapply` are described at their constants. Twelve
-   of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including this file. */
+   `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply` and `saleasyncres` are described at their
+   constants. Thirteen of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -207,6 +207,25 @@ static const char HTML_SALEAPPLY[] =
     "  (function () { var n = 0;"
     "    for (var i = 0; i < 200000; i++) n += i & 1;"
     "    fetch('/api/sl-apply-busy?n=' + n); }).apply(null, []);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm's loop runs in an async body after its first await, so the member sold beside
+   the owing one stands in the frame an await continuation pushed (do_async_resume_tramp) on the reaction's call
+   root, whose callee is the continuation's resolving function. */
+static const char HTML_SALEASYNCRES[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slArOwe = location.hash === '#owe';"
+    "if (slArOwe) {"
+    "  fetch('/api/sl-asyncres-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-asyncres-done?b=' + t.length); });"
+    "} else {"
+    "  (async function () { var n = 0; await null;"
+    "    for (var i = 0; i < 200000; i++) n += i & 1;"
+    "    fetch('/api/sl-asyncres-busy?n=' + n); })();"
     "}"
     "</script>"
     TF_CANVAS_INK
