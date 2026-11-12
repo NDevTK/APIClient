@@ -13,8 +13,8 @@
  * entry here that reorders, sorts or compares two marks: a second answer to the order question is a second
  * answer that is free to disagree with CSS 2.1 §E.2's.
  *
- * A RECTANGLE IS A `DisplayPx` AND NOT A `double`, AND THAT IS THE FIELD THAT MAKES A LIST INK FOR A WORLD RATHER
- * THAN INK FOR A MOMENT. core/frame/viewport.h makes the initial containing block's dimensions a PICKED
+ * A rectangle is a `DisplayPx` and not a `double`, and that is the field that makes a list ink for a world rather
+ * than ink for a moment. core/frame/viewport.h makes the initial containing block's dimensions a PICKED
  * environment fact, and core/css/css_length.h carries the set of such facts a length is a joint function of on
  * the length itself. Every used value in a layout inherits that set, so a rectangle handed to a painter is very
  * often a function of the viewport — and a display list built out of flattened `double`s would be ink whose
@@ -224,7 +224,7 @@
 #include "core/css/css_length.h"
 #include "core/fonts/installed_font.h"
 
-/* A LENGTH AS A MARK HOLDS IT: its example and the set of facts it is a function of, which is everything a list's
+/* A length as a mark holds it: its example and the set of facts it is a function of, which is everything a list's
    consumers read (the rasterizer the example, display_list_env the set). A CssPx also borrows its realm and its
    interned form, and a mark outlives the paint that read them and is written by value (a published frame's
    record), so a mark holds no pointer. */
@@ -284,7 +284,7 @@ typedef enum {
 
 /* ONE SIDE OF ONE BORDER — the three things CSS 2.1 §8.5 "Border properties" says a border has, in its own
    words: the properties "specify the width, color, and style of the border area of a box".
-   `width` IS THE USED WIDTH and is a `DisplayPx` for the header's own reason — core/layout/used_value.h states
+   `width` is the used width and is a `DisplayPx` for the header's own reason — core/layout/used_value.h states
    that a `border: 1px solid` carries the DEVICE PIXEL RATIO's fact, so a `double` here would drop a picked
    fact between the layout that derived it and `display_list_env`. Zero is a legitimate answer and means CSS
    2.1 §8.5.3's `none` or `hidden`, or a width the cascade computed to zero; which of those it was is the
@@ -301,7 +301,7 @@ typedef struct {
    §10.8's step 3 makes a line box "the distance between the uppermost box top and the lowermost box bottom"
    and its baseline the line's own maximum `A'` below that top, so the baseline is the one coordinate every
    box on the line hangs from and core/layout/line_box.h reports exactly it.
-   `em` IS THE USED `font-size` AND IS A `DisplayPx` FOR THE HEADER'S OWN REASON — css-values-4 §6.1.1
+   `em` is the used `font-size` and is a `DisplayPx` for the header's own reason — css-values-4 §6.1.1
    "Font-relative Lengths: the em, rem, ex, rex, cap, rcap, ch, rch, ic, ric, lh, rlh units" defines the `em`
    as the element's computed `font-size`, which css-fonts-4 §2.5's percentage and its keywords make a function
    of the ROOT element's and therefore of whatever picked facts that one is a function of. A `double` here
