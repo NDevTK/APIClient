@@ -9,8 +9,8 @@
    allocations are refused unless the sale funds them. `saleasync`: `sale`'s shape where the owing arm first
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
-   `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres` and `salefind` are described
-   at their constants. Fourteen of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including this file. */
+   `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind` and `salecell`
+   are described at their constants. Fifteen of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -245,6 +245,25 @@ static const char HTML_SALEFIND[] =
     "  [0].some(function () { return [0].find(function () { var n = 0;"
     "    for (var i = 0; i < 200000; i++) n += i & 1;"
     "    fetch('/api/sl-find-busy?n=' + n); return true; }) === 0; });"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm first writes a closure cell made before the fork, so the member sold beside
+   the owing one holds that cell's entry in its delta head; its report reads the cell back. */
+static const char HTML_SALECELL[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slClBump = (function () { var c = 0; return function () { return ++c; }; })();"
+    "var slClOwe = location.hash === '#owe';"
+    "if (slClOwe) {"
+    "  fetch('/api/sl-cell-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-cell-done?b=' + t.length); });"
+    "} else {"
+    "  slClBump();"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-cell-busy?n=' + slN + '&c=' + slClBump());"
     "}"
     "</script>"
     TF_CANVAS_INK
