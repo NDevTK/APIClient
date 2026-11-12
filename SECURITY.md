@@ -738,6 +738,11 @@ included. The mark can only narrow `actor`, never widen it, and a `page` caller 
   that parked it, and `engineRoot` `CHECK`s the principal on the way back: only an instance of that principal
   and session reads it, so a dishonest engine's residue grants nothing beyond what its own instance held. An
   opaque document's principal is unique to it, so its residue resumes only through its own rehydration.
+  Whether a resume is the same build, and so reads those offsets at all, is decided from the zone's
+  statements only: the SHA-256 of the module it instantiated (`SetBinaryDigest`, at creation) against its own
+  record of the module that parked the entry (`program`, written by `frontierPut` and handed with the residue
+  to `Begin`). The digest the residue states about itself is only compared with that record, and a residue
+  claiming another module than the one recorded is refused whole; an entry with no record replays.
 
 ## The engine is attacker-controlled
 

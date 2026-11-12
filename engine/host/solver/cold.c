@@ -462,15 +462,25 @@ static void park_rec(const char *s)
 static int g_park_gen_written;
 
 /* This session's build (cold.h's cold_set_binary_digest): each digest and whether it was stated. The binary's
-   is the process's; the baseline's is the session's seal, forgotten by cold_free with the session's document. */
-static uint64_t g_build_binary, g_build_baseline;
-static int g_build_binary_stated, g_build_baseline_stated;
+   is the process's; the baseline's is the session's seal, forgotten by cold_free with the session's document.
+   The writer is the host's record of the binary that parked the residue the next cold_resume reads, consumed
+   by that resume. */
+static uint64_t g_build_binary, g_build_baseline, g_residue_writer;
+static int g_build_binary_stated, g_build_baseline_stated, g_residue_writer_stated;
 
 void cold_set_binary_digest(uint64_t digest)
 {
-    DCHECK(!g_build_binary_stated, "the engine binary's digest was stated twice — a process runs one binary");
+    DCHECK(!g_build_binary_stated || digest == g_build_binary,
+           "the engine binary's digest was stated twice with two values — a process runs one binary");
     g_build_binary = digest;
     g_build_binary_stated = 1;
+}
+
+void cold_set_residue_writer(uint64_t digest)
+{
+    DCHECK(!g_residue_writer_stated, "the residue's writer was stated twice before one resume read it");
+    g_residue_writer = digest;
+    g_residue_writer_stated = 1;
 }
 
 void cold_set_baseline_digest(uint64_t digest)
@@ -2654,26 +2664,31 @@ static int park_doc_spelling_current(const char *recipes)
     return *q == ';' || *q == '\0';
 }
 
-/* The build verdict of an admitted generation record (park_doc_spelling_current), against this session's. */
-static void park_doc_build(const char *recipes, ColdResumed *c)
+void cold_resume_build(const char *recipes, const uint64_t *writer, ColdResumed *c)
 {
     const char *q = recipes;
-    unsigned long long bin, base;
-    int bin_stated;
+    unsigned long long claim, base;
+    int claim_stated;
     char *ep;
 
+    DCHECK(park_doc_spelling_current(recipes),
+           "a build verdict was asked of a residue whose generation record cold_resume would refuse whole");
     DCHECK(g_build_baseline_stated, "a residue was resumed before this session sealed the pre-boot baseline");
     for (int commas = 0; commas < 4; q++) {
         if (*q == ';' || *q == '\0') { c->build_unstated = 1; return; }   /* an older writer's record */
         if (*q == ',') commas++;
     }
-    bin_stated = *q != '-';
-    bin = bin_stated ? strtoull(q, &ep, 10) : 0;
-    if (!bin_stated) ep = (char *)q + 1;
+    claim_stated = *q != '-';
+    claim = claim_stated ? strtoull(q, &ep, 10) : 0;
+    if (!claim_stated) ep = (char *)q + 1;
     DCHECK(*ep == ',', "a generation record's build fields did not parse as park_doc_spelling_current admitted");
     base = strtoull(ep + 1, NULL, 10);
-    if (!bin_stated || !g_build_binary_stated) c->build_unstated = 1;
-    else if (bin != g_build_binary) c->binary_differs = 1;
+    /* Both binary digests are the host's: this session's and its record of the writer. The residue's own claim
+       is only checked against the writer, so a residue that names another binary than the one that wrote it is
+       refused whole, and one that names none while the host recorded its writer is the same disagreement. */
+    if (!writer || !g_build_binary_stated) c->build_unstated = 1;
+    else if (!claim_stated || claim != *writer) c->writer_disagrees = 1;
+    else if (*writer != g_build_binary) c->binary_differs = 1;
     else if (base != g_build_baseline) c->baseline_differs = 1;
     else c->same_build = 1;
 }
@@ -3560,11 +3575,17 @@ int cold_resume(JSContext *ctx, const char *recipes)
     char *ep;
     uint32_t gen;
     long spell, flows;
+    uint64_t writer;
+    int writer_stated;
 
     DCHECK(recipes != NULL && *recipes != '\0',
            "the cold tier was asked to resume an empty park document — a document with no residue DELETES its "
            "cold entry, so a caller reaching here has confused 'fully explored' with 'paged out'");
     memset(&g_resumed, 0, sizeof g_resumed);
+    /* The host's record of the residue's writer is this resume's, so it is taken off the setter here. */
+    writer_stated = g_residue_writer_stated;
+    writer = g_residue_writer;
+    g_residue_writer_stated = 0;
     /* A residue an older build wrote names bodies and sites by another fold; it is refused whole, as an old
        novelty spelling is, and the session starts from its boot flow. Stored state from the past is input. */
     if (!park_doc_spelling_current(recipes)) {
@@ -3590,9 +3611,17 @@ int cold_resume(JSContext *ctx, const char *recipes)
     DCHECK(spell == JS_ORPHAN_LOCATOR_SPELLING && ep < end && *ep == ',',
            "a generation record carries no name spelling and session start after its number — "
            "park_doc_spelling_current admitted this document, so the two readers of one record disagree");
+    /* The build verdict, before anything is installed: a residue whose claimed writer is not the one the host
+       recorded is refused whole, as an older spelling is. */
+    cold_resume_build(recipes, writer_stated ? &writer : NULL, &g_resumed);
+    if (g_resumed.writer_disagrees) {
+        g_resumed.refused = 1;
+        printf("@RESUMED 0\n");
+        fflush(stdout);
+        return 0;
+    }
     world_session_resume(gen);
     hr_time_session_start_adopt(strtod(ep + 1, NULL));   /* the slot width after it was admitted above */
-    park_doc_build(recipes, &g_resumed);
     flows = park_rebuild(ctx, (*end == ';') ? end + 1 : end, &g_resumed);
     /* THE ONE OBSERVABLE THAT THE RESUME RAN, and it had a READER and no WRITER. `extension/bridge.js` parses
        `@RESUMED <n>` and reports it in the per-run engine log beside the park count, so that "the full

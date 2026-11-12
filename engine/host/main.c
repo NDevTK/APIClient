@@ -98,6 +98,7 @@
 #include "browser/core/timing/thread_work.h"   /* the charge a document load's fills retire, which qjs_load meters */
 #include "solver/world.h"
 #include "solver/result.h"
+#include "solver/cold.h"
 #include "solver/solve.h"
 /* The entries below are declared in qjs_abi.h and defined here, so the compiler checks the two against each
    other, `QJS_EXPORT` marker included. A C caller (`test_forced.c --abi`) uses the same declarations, since
@@ -1220,13 +1221,46 @@ QJS_EXPORT int qjs_referenced(void)
     return engine_referenced();
 }
 
-/* Phase 2: seed the frontier. */
-QJS_EXPORT void qjs_begin(const char *recipes)
+/* A module digest the trusted zone states (renderer-host.js's programOnce: SHA-256 of the WASM bytes it hands
+   every renderer, lower-case hex) as the engine's 64-bit build digest, its leading eight bytes. The zone is the
+   only party that knows which bytes it instantiated, so a malformed digest is that boundary failing. */
+static uint64_t qjs_module_digest(const char *hex)
+{
+    uint64_t d = 0;
+
+    CHECK(hex != NULL && strlen(hex) == 64, "a module digest crossed that is not 64 hex digits");
+    for (int i = 0; i < 64; i++) {
+        char c = hex[i];
+        CHECK((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'), "a module digest crossed that is not lower-case hex");
+        if (i < 16) d = (d << 4) | (uint64_t)(c <= '9' ? c - '0' : c - 'a' + 10);
+    }
+    return d;
+}
+
+/* The engine binary this instance runs (solver/cold.h's cold_set_binary_digest), stated by the trusted zone
+   after qjs_init and before qjs_begin, as the digest of the module it instantiated: the binary half of the
+   same-build decision is the host's statement, never the residue's. A process runs one module, so a second
+   statement repeats the first. */
+QJS_EXPORT void qjs_set_binary_digest(const char *digest)
+{
+    DCHECK(g_ctx != NULL, "qjs_set_binary_digest ran before qjs_init built the context");
+    DCHECK(!g_begun, "the engine binary's digest was stated after the frontier was seeded — a resume decided "
+                     "its build without it");
+    cold_set_binary_digest(qjs_module_digest(digest));
+}
+
+/* Phase 2: seed the frontier. `writer` is the trusted zone's record of the module that parked `recipes` (its
+   frontier entry's `program`), "" when the zone recorded none or hands no residue. */
+QJS_EXPORT void qjs_begin(const char *recipes, const char *writer)
 {
     DCHECK(g_ctx != NULL, "qjs_begin ran before qjs_init built the context");
     DCHECK(g_pending == NULL && g_dom != NULL,
            "qjs_begin ran before the root document's load ended — qjs_load installs it and its script inventory");
     DCHECK(!g_begun, "qjs_begin ran twice — the frontier is seeded once and stepped thereafter");
+    CHECK(recipes != NULL && writer != NULL, "qjs_begin was handed no residue or no writer record");
+    DCHECK(*recipes != '\0' || *writer == '\0',
+           "qjs_begin was handed a writer record with no residue — the record names who parked the residue");
+    if (*writer) cold_set_residue_writer(qjs_module_digest(writer));
     /* The parked residue seeds the frontier instead of the boot flow (solver/cold.h). Each stored recipe names the
        path one suspended flow had taken, as arms over shared frozen segments, and resumes by replaying that path
        while re-running this document from its first script; the delta, DOM writes, frames, constraint, chunks

@@ -899,15 +899,18 @@ const char *cold_park_json(void);
 int cold_resume(JSContext *ctx, const char *recipes);
 
 /* The build this session is, as the pair CLAUDE.md's time-travel resume names: the host's digest of the engine
-   binary it runs, and the pre-boot baseline's digest (engine_sched_begin, from JS_BaselineSeal and the root
-   document's tree), each stated once before the frontier is seeded. The park document's generation record
-   carries both, and cold_resume compares them with this session's (ColdResumed's build rows).
-   Named residual. Not covered: the extension's wasm host states no binary digest, so its residues read as
-   `build_unstated` and every resume there replays. Next diff builds: main.c's ABI taking the module's digest,
-   which extension/bridge.js computes from the bytes it instantiates. Absence shows as: `resumedBuildUnstated`
-   at 1 on every extension resume. */
+   binary it runs (the trusted zone's SHA-256 of the module it instantiated, main.c's qjs_set_binary_digest, or
+   a native binary's digest of its own executable), and the pre-boot baseline's digest (engine_sched_begin, from
+   JS_BaselineSeal and the root document's tree), each stated before the frontier is seeded. The park document's
+   generation record carries both. */
 void cold_set_binary_digest(uint64_t digest);
 void cold_set_baseline_digest(uint64_t digest);
+/* The host's own record of the binary that parked the residue the next cold_resume reads, stated before it.
+   The same-build decision rests on host statements only: this record against this session's binary. The
+   residue's claimed digest is engine-written bytes, so it is only compared with this record, and a residue
+   claiming another binary than its recorded writer is refused whole (ColdResumed's `writer_disagrees`). With no
+   record the resume reads as `build_unstated` and replays. */
+void cold_set_residue_writer(uint64_t digest);
 
 /* Which parked members a same-build resume could restore without replay, counted by cold_park_flow over every
    member it writes: `unstarted` (a member that never ran, whose recipe is empty), `restorable` (one every part of
@@ -993,10 +996,11 @@ typedef struct {
     /* 1 when the residue handed over was refused whole for an older name spelling or a missing session start
        (cold_resume), 0 otherwise. */
     long refused;
-    /* Which build wrote the residue, against this session's (cold_set_binary_digest, cold_set_baseline_digest),
-       decided in this order: either binary digest unstated, the binary digests differ, the baselines' digests
-       differ, or the same build. Exactly one is 1 when a residue was rebuilt, and none otherwise. */
-    long build_unstated, binary_differs, baseline_differs, same_build;
+    /* Which build wrote the residue, against this session's (cold_resume_build), decided in this order: the
+       host stated no binary or no writer, the residue's claim is not its recorded writer (then `refused` is 1
+       and nothing is rebuilt), the writer is another binary, the baselines' digests differ, or the same build.
+       Exactly one of the other four is 1 when a residue was rebuilt, and none otherwise. */
+    long build_unstated, writer_disagrees, binary_differs, baseline_differs, same_build;
     /* The 'b', 'h' and 'p' records read, and what became of each: under the same build, read against this
        session's seal and written again, identical to the record's bytes or not, or refused by the read (a name
        this seal holds no thing of its kind for); under another build, skipped. The four outcomes sum to the
@@ -1015,6 +1019,10 @@ typedef struct {
     long scripts, scripts_compiled, scripts_refused, scripts_skipped, bodies;
 } ColdResumed;
 void cold_resumed(ColdResumed *out);
+/* The build verdict of `recipes` (an admitted park document) against this session's build and the host's
+   record `writer` of the binary that wrote it (NULL when the host recorded none), raising exactly one of
+   `c`'s build_unstated, writer_disagrees, binary_differs, baseline_differs or same_build. */
+void cold_resume_build(const char *recipes, const uint64_t *writer, ColdResumed *c);
 
 void cold_free(void);
 

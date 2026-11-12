@@ -7160,6 +7160,7 @@ function coldRoundTripStages(bin, kind) {
   /* THE SHELF IS EMPTY BEFORE SESSION ONE. A residue left by an earlier run of a DIFFERENT tree would resume
      flows standing on segments this build never wrote — and it would look like a pass. */
   rmSync(store, { force: true });
+  rmSync(store + ".writer", { force: true });   /* …and the host's record of which binary parked it */
   const v1 = bin === null
     ? skipped("session ONE (--cold-park)", "the native program did not link")
     : runChild("session ONE (--cold-park)", bin, ["--cold-park", store],
@@ -7789,7 +7790,7 @@ if (process.argv[2] === "lexbor") { console.log("[build] lexbor archive rebuilt;
    only entries by which one instance is ASKED to perform another's operation) were written, linked and left
    off it, and no gate said a word. */
 const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_request_policy", "qjs_referrer_policy",
-                 "qjs_bundle_id", "qjs_begin",
+                 "qjs_bundle_id", "qjs_set_binary_digest", "qjs_begin",
                  "qjs_step",
                  "qjs_result", "qjs_teardown",
                  "qjs_pending", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn",

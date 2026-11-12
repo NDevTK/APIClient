@@ -455,7 +455,21 @@
           { name: "recipes", type: "string", retained: false,
             why: "the parked residue this frontier key last wrote to IndexedDB, replayed as decision vectors. " +
                  "The empty string is a FRESH frontier, which is a different thing from a resumed one that " +
-                 "happened to hold nothing" }],
+                 "happened to hold nothing" },
+          { name: "writer", type: "string", retained: false,
+            why: "this zone's record of the module that parked `recipes` (the entry's `program`, a SHA-256 in " +
+                 "lower-case hex), or \"\" when it recorded none or hands no residue. The engine decides a " +
+                 "same-build resume from this and SetBinaryDigest, and only checks the residue's own claim " +
+                 "against it" }],
+        reply: [WORKING_SET] },
+
+      /* The module this instance runs (main.c's qjs_set_binary_digest), stated after `Init` and before `Begin`
+         by the zone that instantiated it. */
+      { ordinal: 37, name: "SetBinaryDigest",
+        params: [
+          { name: "digest", type: "string", retained: false,
+            why: "SHA-256 of the WASM bytes this zone handed the renderer (renderer-host.js programOnce), " +
+                 "lower-case hex; the engine CHECKs its shape" }],
         reply: [WORKING_SET] },
 
       { ordinal: 4, name: "Step",

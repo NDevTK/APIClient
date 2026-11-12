@@ -669,7 +669,7 @@ try {
      that happened to hold nothing. This gate has no residue to replay. */
   /* A document this driver names, as a person names a seed (solver/engine.h's engine_set_arrival). */
   await opener.renderer.setArrival({ arrival: 'observed,undriven,unpinned' });
-  await opener.renderer.begin({ recipes: '' });
+  await opener.renderer.begin({ recipes: '', writer: '' });
   let create = null, steps = 0, drained = false;
   while (create === null) {
     const st = await opener.renderer.step();

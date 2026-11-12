@@ -163,8 +163,10 @@ METRIC(resumed_flows, "resumedFlows", CONSTANT, "member", AGENT, "solver/cold.c"
 METRIC(resumed_cands, "resumedCands", CONSTANT, "member", AGENT, "solver/cold.c", INT)
 METRIC(resumed_worlds, "resumedWorlds", CONSTANT, "world", AGENT, "solver/cold.c", INT)
 /* 1 when the residue handed over was refused whole: an older build folded its cross-session names otherwise
-   (cold.h's cold_resume). `resumed` is then 0 beside it. */
+   (cold.h's cold_resume), or the residue claimed another binary than the host recorded as its writer, which
+   `resumedWriterDisagrees` names. `resumed` is then 0 beside it. */
 METRIC(resumed_refused, "resumedRefused", CONSTANT, "rebuild", AGENT, "solver/cold.c", INT)
+METRIC(resumed_writer_disagrees, "resumedWriterDisagrees", CONSTANT, "rebuild", AGENT, "solver/cold.c", INT)
 /* Which build wrote the rebuilt residue against this session's (cold.h's ColdResumed): a partition of `resumed`,
    asserted where all five are in one hand. Only `resumedSameBuild` admits a restore without replay. */
 METRIC(resumed_build_unstated, "resumedBuildUnstated", CONSTANT, "rebuild", AGENT, "solver/cold.c", INT)

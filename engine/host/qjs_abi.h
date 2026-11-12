@@ -75,7 +75,9 @@ QJS_EXPORT const char *qjs_referrer_policy(const char *doc_id);
 QJS_EXPORT unsigned qjs_bundle_id(void);
 
 /* PHASE 2 — seed the frontier, then step it a cooperative quantum at a time. */
-QJS_EXPORT void qjs_begin(const char *recipes);
+/* The digest of the module this instance runs, stated before qjs_begin (main.c). */
+QJS_EXPORT void qjs_set_binary_digest(const char *digest);
+QJS_EXPORT void qjs_begin(const char *recipes, const char *writer);
 QJS_EXPORT int qjs_step(void);
 QJS_EXPORT const char *qjs_result(void);
 QJS_EXPORT void qjs_teardown(void);

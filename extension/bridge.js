@@ -1773,6 +1773,9 @@ function frontierRecord(e, when) {
           /^[0-9a-f]{64}$/.test(e.crash.program) && typeof e.crash.why === "string" && e.crash.why !== ""),
          "a cold-tier entry " + when + " records a crash without the engine it happened under or its cause (" +
          JSON.stringify(e.crash) + ") — the program digest is what decides whether re-running it is news");
+  DCHECK(e.program === undefined || (typeof e.program === "string" && /^[0-9a-f]{64}$/.test(e.program)),
+         "a cold-tier entry " + when + " records the module that parked it as " + JSON.stringify(e.program) +
+         ", not a SHA-256 digest — it is the writer record a resume's same-build decision rests on");
   DCHECK(e.rest === undefined ||
          (e.rest !== null && typeof e.rest === "object" && typeof e.rest.program === "string" &&
           /^[0-9a-f]{64}$/.test(e.rest.program) && typeof e.rest.policy === "string"),
@@ -3708,6 +3711,9 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   await _attackerSiteReady;
   if (self.attackerSiteNow() !== null)
     await rend.renderer.setAttackerSite({ site: self.attackerSiteNow().site });
+  /* And the module this renderer runs, which this zone instantiated from programOnce's bytes: the engine's
+     binary digest is this statement, never one a residue makes about itself (SECURITY.md). */
+  await rend.renderer.setBinaryDigest({ digest: await programDigest() });
   /* And the Set-Cookie fields the zone holds for this cluster, the root document's own response's among them,
      in the same window: the jar has them before the root's first script runs. */
   await zoneOpenJar(eng);
@@ -3773,7 +3779,10 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   /* Named before Begin, which is where cold_resume runs: an abort there is this residue's crash as much as one
      in a later step. */
   eng._residueEntry = _residue !== "" ? prior : null;
-  await rend.renderer.begin({ recipes: _residue });
+  /* …beside this zone's record of the module that parked it, which an entry an older build wrote lacks: the
+     engine then replays it rather than restoring. */
+  const _writer = _residue !== "" && prior.program !== undefined ? prior.program : "";
+  await rend.renderer.begin({ recipes: _residue, writer: _writer });
   bootSpanMark(eng.docId, "begun");
   /* An open referrer policy entry's answer, read after Begin and before any step so it is the parse's
      (documentReferrerPolicy). A live seed's root keeps the browser's documentId as its name (engineCreate). */
@@ -7444,6 +7453,9 @@ const _hostOps = {
         /* The document's Level-1 account: the resumed row's plus this instance's, so service and value are
            carried across every park and session. */
         value: _account.value, pulls: _account.pulls, at: _account.at,
+        /* The module that wrote these recipes, this zone's own record of it: a later resume's same-build
+           decision compares it with the module that resumes, and the residue's own claim only with it. */
+        program: await programDigest(),
         ...(result._parkWhy === "refused" ? { rest: { program: await programDigest(), policy: egressPolicyNow() } }
                                           : {}),
       });

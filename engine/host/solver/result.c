@@ -1696,6 +1696,10 @@ char *result_cold_json(void) {
     METRIC_SET(resumed_cands, resumed.cands);
     METRIC_SET(resumed_worlds, resumed.worlds);
     METRIC_SET(resumed_refused, resumed.refused);
+    DCHECKF(!resumed.writer_disagrees || (resumed.refused && ran == 0),
+            "a residue whose claimed writer disagreed with the host's record was rebuilt (%ld rebuilds, refused "
+            "%ld) — cold_resume refuses it whole", (long)ran, resumed.refused);
+    METRIC_SET(resumed_writer_disagrees, resumed.writer_disagrees);
     DCHECKF(resumed.build_unstated + resumed.binary_differs + resumed.baseline_differs + resumed.same_build == ran,
             "the resumed residue's build rows sum to %ld against %ld rebuilds — cold_resume decides one per rebuild",
             resumed.build_unstated + resumed.binary_differs + resumed.baseline_differs + resumed.same_build, (long)ran);

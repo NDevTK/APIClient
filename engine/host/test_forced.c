@@ -13191,6 +13191,54 @@ TF_UNIT uint64_t tf_binary_digest(void) {
     CHECK(closed == 0, "this host read less of its own executable than the file holds");
     return h;
 }
+
+/* This host's record of which binary parked a residue (solver/cold.h's cold_set_residue_writer), kept beside
+   the store at `<path>.writer` as the trusted zone keeps `program` on its frontier entry: the writer is the
+   host's statement, never the residue's. */
+TF_UNIT void tf_park_writer_store(const char *path, uint64_t digest) {
+    char at[4096];
+    FILE *f;
+    int put, closed;
+
+    CHECK(snprintf(at, sizeof at, "%s.writer", path) < (int)sizeof at, "the cold-tier store's path is too long");
+    f = fopen(at, "wb");
+    CHECK(f, "this host could not open the record of which binary parked its residue");
+    put = fprintf(f, "%llu\n", (unsigned long long)digest);
+    closed = fclose(f);
+    CHECK(put > 0 && closed == 0, "this host could not write the record of which binary parked its residue");
+}
+
+TF_UNIT uint64_t tf_park_writer_load(const char *path) {
+    char at[4096];
+    unsigned long long d;
+    FILE *f;
+    int got, closed;
+
+    CHECK(snprintf(at, sizeof at, "%s.writer", path) < (int)sizeof at, "the cold-tier store's path is too long");
+    f = fopen(at, "rb");
+    CHECK(f, "this host holds a residue and no record of which binary parked it");
+    got = fscanf(f, "%llu", &d);
+    closed = fclose(f);
+    CHECK(got == 1 && closed == 0, "this host's record of which binary parked its residue is not a digest");
+    return (uint64_t)d;
+}
+
+/* A copy of the admitted park document `recipes` whose generation record claims `claim` as its writer, for the
+   rows that ask the build verdict of a residue another binary wrote; the caller frees it. */
+TF_UNIT char *tf_park_claiming(const char *recipes, uint64_t claim) {
+    const char *q = recipes, *rest;
+    size_t n = strlen(recipes) + 24;
+    char *out = malloc(n);
+    int commas = 0;
+
+    CHECK(out, "this host could not compose a residue claiming another writer");
+    while (commas < 4 && *q && *q != ';') if (*q++ == ',') commas++;
+    DCHECK(commas == 4, "the residue's generation record states no writer field");
+    rest = strchr(q, ',');
+    DCHECK(rest != NULL, "the residue's generation record has no baseline field after its writer");
+    snprintf(out, n, "%.*s%llu%s", (int)(q - recipes), recipes, (unsigned long long)claim, rest);
+    return out;
+}
 #endif
 
 /* …AND BACK. The residue is handed to engine_sched_begin exactly as read: no join, no split, no re-encode —
@@ -13439,6 +13487,10 @@ static JSContext *g_probe_ctx;
    leaves them at zero and selects none of those rows. */
 static ColdParked g_cp;
 static ColdResumed g_cr;
+/* …and the build verdicts of the residue session TWO resumed under three writer records (cold_resume_build):
+   the host's own, a different binary while the residue claims this one, and a different binary the residue
+   also claims. */
+static ColdResumed g_cr_writer_own, g_cr_writer_forged, g_cr_writer_other;
 
 /* ─── ONE PARAM OF ONE ENDPOINT, READ OFF endpoint_json_array's OWN SHAPE ──────────────────────────────────
  *
@@ -32963,6 +33015,13 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     /* The same binary over the same document seals the same baseline, so session TWO reads its residue's build
        as its own: the precondition of a restore without replay (solver/cold.h's ColdResumed build rows). */
     int cold_resumed_same  = g_sess == SESS_RESUME && g_cr.same_build == 1;
+    /* The same-build decision rests on the host's records: the residue resumed as the same build under its own
+       writer record, is refused under a record naming another binary while it claims this one, and replays when
+       it and the record both name another binary. */
+    int cold_resumed_writer = g_sess == SESS_RESUME && g_cr_writer_own.same_build == 1 &&
+                              g_cr_writer_forged.writer_disagrees == 1 && g_cr_writer_forged.same_build == 0 &&
+                              g_cr_writer_forged.binary_differs == 0 && g_cr_writer_other.binary_differs == 1 &&
+                              g_cr_writer_other.writer_disagrees == 0;
     /* AND THE 'w' ARM AT BOTH ENDS, WHICH THE PASS SENTENCE HAS BEEN CLAIMING WITHOUT A ROW BEHIND IT. That
        sentence says the residue is "every record kind this document can produce", and solver/cold.h declares
        'w' A KIND for a reason it states outright — "there are as many as this instance answered peers, and zero
@@ -33474,6 +33533,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "resumed", cold_resumed_any, "state.code", SESS_RESUME },
         { "resumed-segs", cold_resumed_segs, "state.code", SESS_RESUME, .gate = "resumed" },
         { "resumed-same-build", cold_resumed_same, "state.code", SESS_RESUME, .gate = "resumed" },
+        { "resumed-writer-record", cold_resumed_writer, "state.code", SESS_RESUME, .gate = "resumed-same-build" },
         { "resumed-cross-slots", cold_resumed_cross_slots, "state.code", SESS_RESUME, .gate = "resumed-same-build" },
         { "resumed-cross-pins", cold_resumed_cross_pins, "state.code", SESS_RESUME, .gate = "resumed-same-build" },
         { "resumed-cross-register", cold_resumed_cross_reg, "state.code", SESS_RESUME,
@@ -48197,8 +48257,8 @@ TF_UNIT int abi_main(int argc, char **argv)
     /* NO RESIDUE, STATED. `qjs_begin`'s argument is the parked frontier a previous session left, and the empty
        string is the positive statement that this session continues none. A cross-session resume is a field on
        the record above and a shelf behind it, which is a diff of its own; what must not happen is this entry
-       inventing one. */
-    qjs_begin("");
+       inventing one, so no writer record crosses either. */
+    qjs_begin("", "");
 
     /* AND AN IMAGE OF EVERY WORLD, ASKED THE INSTANT THERE ARE WORLDS TO ASK ABOUT — @PERWORLD. It goes here
        and not before `qjs_begin` because the frontier is SEEDED by that call: asked earlier there is no member
@@ -49316,9 +49376,12 @@ int main(int argc, char **argv) {
        choice between it and a boot flow is made once, inside engine_sched_begin, and a residue that arrived
        after that point would be a second seeding of the same document. */
     if (cold_resume_path) cold_residue = tf_park_load(cold_resume_path);
-    /* The build a residue names and a resume compares, stated by the two sessions of the round trip. */
+    /* The build a residue names and a resume compares, stated by the two sessions of the round trip, and the
+       resuming session's record of which binary parked what it resumes. */
 #if !defined(__EMSCRIPTEN__)
-    if (cold_doc) cold_set_binary_digest(tf_binary_digest());
+    uint64_t tf_binary = cold_doc ? tf_binary_digest() : 0, tf_writer = 0;
+    if (cold_doc) cold_set_binary_digest(tf_binary);
+    if (cold_resume_path) cold_set_residue_writer(tf_writer = tf_park_writer_load(cold_resume_path));
 #endif
     /* WHEN THIS ENGINE LEAVES MEMORY — ONE seam, and the two sessions that install it answer it about different
        things because they are measuring different things. The --cold-park session's moment is a statement about
@@ -49347,6 +49410,23 @@ int main(int argc, char **argv) {
        last document detaches" — and `solver_frontier_free` below is what releases them. On this line the
        destroy ran before the frontier, which is that order exactly backwards; it was harmless only while the
        frontier happened to have drained. */
+#if !defined(__EMSCRIPTEN__)
+    /* The verdicts the writer rows read, asked of the same residue while this session's build is still stated:
+       a residue claiming this binary under a record naming another is refused, and one honest about another
+       binary replays. */
+    if (cold_residue) {
+        ColdResumed asked;
+        uint64_t other = tf_writer ^ 1;
+        char *claims_other = tf_park_claiming(cold_residue, other);
+
+        cold_resumed(&asked);
+        DCHECK(!asked.refused, "session TWO's residue was refused, so its build verdicts cannot be asked");
+        cold_resume_build(cold_residue, &tf_writer, &g_cr_writer_own);
+        cold_resume_build(cold_residue, &other, &g_cr_writer_forged);
+        cold_resume_build(claims_other, &other, &g_cr_writer_other);
+        free(claims_other);
+    }
+#endif
     free(cold_residue); cold_residue = NULL;   /* engine_sched_begin rebuilt from it; the text was borrowed */
 
     /* ─── THE COLD TIER'S TWO ENDS, EACH REPORTED PER RECORD KIND ────────────────────────────────────────────
@@ -49399,6 +49479,9 @@ int main(int argc, char **argv) {
            with the frontier it belongs to, so a store written after it would be written from freed memory —
            and the residue is the only remaining copy of every flow in it. */
         if (cold_park_path) tf_park_store(cold_park_path);
+#if !defined(__EMSCRIPTEN__)
+        if (cold_park_path) tf_park_writer_store(cold_park_path, tf_binary);
+#endif
         /* AND THE FOREIGN SEGMENTS BESIDE THE KINDS, because the 'w' arm of the grammar is the one this
            fixture's own census could not otherwise say anything about — ColdParked counts it and, until this
            column existed, only cold_park's internal preview check ever read the number. A kind that is written
