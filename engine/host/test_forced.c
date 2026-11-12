@@ -43741,10 +43741,10 @@ TF_UNIT void box_paint_selftest(JSContext *ctx, lxb_html_document_t *dom)
 
     display_list_init(&dl);
     seed.kind = DISPLAY_MARK_FILL_RECT;
-    seed.rect[0] = css_px(7.0);
-    seed.rect[1] = css_px(0.0);
-    seed.rect[2] = css_px_env(CSS_ENV_ICB_WIDTH, ctx, 1280.0);
-    seed.rect[3] = css_px(1.0);
+    seed.rect[0] = display_px(css_px(7.0));
+    seed.rect[1] = display_px(css_px(0.0));
+    seed.rect[2] = display_px(css_px_env(CSS_ENV_ICB_WIDTH, ctx, 1280.0));
+    seed.rect[3] = display_px(css_px(1.0));
     seed.color = CSS_COLOR_OPAQUE_BLACK;
     display_list_append(&dl, &seed);
 
