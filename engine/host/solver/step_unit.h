@@ -199,7 +199,7 @@
     X(ORPHAN_ROUTE,       "hand-a-parked-drive-its-function", BELOW)              \
     X(ORPHAN_RETIRE,      "retire-an-orphan-of-a-destroyed-document", BELOW)      \
     X(ORPHAN_RESUME,      "resume-a-parked-orphan-drive", ABOVE)                  \
-    /* the same call held for its record and built below the seed's rung,    */ \
+    /* the same call held for its record and built below the owed rest,      */ \
     /* where nothing left to run reaches the recorded seed (engine.c)         */ \
     X(ORPHAN_RESUME_HELD, "resume-a-held-orphan-drive", BELOW)                    \
     /* the person scrolling an observed target into view: a modelled act, as  */ \
