@@ -23,6 +23,7 @@
 #include "solver/pending.h"   /* the replies the host still owes a flow (a JS Array, not a malloc'd list) */
 #include "solver/dyn_body.h"  /* the program text a flow's sequence holds; shared, because no flow writes it */
 #include "solver/step_unit.h" /* the named arm of flow_step a flow last returned through */
+#include "solver/cow.h"       /* CowWait: a written stub set aside by the pager's chain index */
 
 /* A node of the fork tree, and the only part of a flow that outlives it: the work a departing flow burned
    must reach the flow that forked it, because the aging term prices a fork chain as one monopolizer. Opaque so
@@ -887,10 +888,13 @@ typedef struct Flow {
     FlowIxTreap ix_t;
     FlowIxNode ix_qt, ix_qs, ix_c;   /* …and its node in its class's heap, keyed on its birth sequence */
     unsigned char ix_in;
-    /* While it is a written stub whose bytes are here and no sale or restore is open on it: its node in its site's
-       heap in the pager's index (flow.c's flow_sx_* banner), and whether it stands there. Owned by flow.c. */
-    FlowIxNode ix_sx;
-    unsigned char sx_in;
+    /* While it is a written stub on the written list and no sale or restore is open on it: its node in its site's
+       heap in each of the pager's two indexes (flow.c's flow_sx_* banner: SX_BYTES while its bytes are here, SX_CHAIN
+       while it is not set aside), whether it stands there, and its waiter while the chain index sets it aside
+       (`cx_wait.filed`: its chain held no loose segment at an ask). Owned by flow.c. */
+    FlowIxNode ix_sx[2];
+    unsigned char sx_in[2];
+    CowWait cx_wait;
     /* Held out of the pick for good (flow_set_held): a snapshot another flow forks from, never stepped itself. */
     unsigned char held;
     /* Its links in two populations the index re-keys or re-admits as a whole: its family's away list (members
@@ -2254,9 +2258,17 @@ void  flow_restore_end(Flow *f);
 void  flow_delta_attach(Flow *f, void *d);
 /* Frees a written member's bytes, in memory or on the disk tier, and the graph's anchors. */
 void  flow_sold_free(JSContext *ctx, FlowSold *s);
-/* The written stub of least weight, other than `keep`, that `ok` answers for (engine.c: a segment of its chain
-   movable): the one whose chain the pager moves to the disk tier first; NULL when none stands. */
-Flow *flow_sold_worst(const Flow *keep, bool (*ok)(const Flow *m));
+/* The written stub lowest in the order (flow_order_cmp), other than `keep`, whose chain holds a segment no pin
+   reaches with its entries here (cow.h's cow_chain_spillable): the one whose chain the pager moves to the disk tier
+   first (engine.c's engine_chain_spill), read off the pager's chain index (flow.c's flow_sx_* banner), which sets
+   aside each stub it answers whose chain holds none, until cow.c wakes it; NULL when none stands. Not inside a sale.
+   Counted: the asks, the stubs set aside and woken (lifetime), and in a dev build the asks compared with a walk of
+   the written list (zero in release). */
+Flow *flow_sold_chain_least(const Flow *keep);
+int64_t flow_chain_pick_asks(void);
+int64_t flow_chain_pick_slept(void);
+int64_t flow_chain_pick_woken(void);
+int64_t flow_chain_pick_oracle_asks(void);
 /* The written stub lowest in the order (flow_order_cmp), other than `keep`, whose bytes are here: the one whose
    write the pager moves to the disk tier first (engine.c's engine_reclaim_tail), read off the pager's index (flow.c's
    flow_sx_* banner); NULL when none stands. Not inside a sale. flow_sold_spilled is told when a stub's bytes have

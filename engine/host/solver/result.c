@@ -1678,7 +1678,10 @@ char *result_cold_json(void) {
     METRIC_SET(chain_out_segs, e.chain_out_segs);
     METRIC_SET(chain_out_kib, e.chain_out_bytes / 1024);
     METRIC_SET(chain_pick_asks, e.chain_pick_asks);
-    METRIC_SET(chain_pick_walks, e.chain_pick_walks);
+    METRIC_SET(chain_pick_reads, e.chain_pick_reads);
+    METRIC_SET(chain_pick_slept, e.chain_pick_slept);
+    METRIC_SET(chain_pick_woken, e.chain_pick_woken);
+    METRIC_SET(chain_pick_oracle_asks, e.chain_pick_oracle_asks);
     METRIC_SET(chain_loose, e.chain_loose);
     {
         long kib, same;

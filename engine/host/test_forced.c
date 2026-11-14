@@ -1705,14 +1705,16 @@ static int tf_bytes_resident(void) {
 
 /* `salemany`'s act (fixture/sale.h): at every payment whose bill lists /api/sl-many-owed, sells every member but
    the one switched in, as tf_sale_act does once, then asks the edge while a written stub's bytes are here, each
-   answer at the floor a move of one stub's bytes to the disk tier; `payments` such bills, `gave` the members given
-   back, `moved` the answers after them. */
-static struct { long payments, gave, moved; } g_tf_many;
+   answer at the floor a move of one stub's bytes to the disk tier, then while a segment no pin reaches has its
+   entries here, each answer a move of one to the disk tier; `payments` such bills, `gave` the members given back,
+   `moved` and `chained` the answers after them. */
+static struct { long payments, gave, moved, chained; } g_tf_many;
 static const char *tf_sale_many_act(const char *urls) {
     if (g_tf_pressure_none || !strstr(urls, "/api/sl-many-owed")) return urls;
     g_tf_many.payments++;
     while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_many.gave++;
     while (tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) g_tf_many.moved++;
+    while (cow_chain_loose() > 0 && engine_reclaim_at_rest() > 0) g_tf_many.chained++;
     return engine_pending_fetches();
 }
 
@@ -20249,7 +20251,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    a thousand written stubs and read at most four per family it read off an index.
    sale-usp-*: as sale-find-*, for a member sold resting at the fork URLSearchParams.get asked of a list parsed
    from the query, its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*, for a member
-   sold in a Proxy's getOwnPropertyDescriptor trap an object spread called. */
+   sold in a Proxy's getOwnPropertyDescriptor trap an object spread called.
+   sale-many-chain-index: in salemany, the chain spill's pick stood over a thousand written stubs, set stubs aside
+   and had cow.c wake some, and the dev oracle compared its answers with a walk of the written list. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -20266,11 +20270,11 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
     int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, rr = 1, fw = 1, fr = 1, cw = 1, cr = 1, sw = 1, sr = 1;
-    int dw = 1, dr = 1, mi = 1, ms = 1, uw = 1, ur = 1, pw = 1, pq = 1;
+    int dw = 1, dr = 1, mi = 1, ms = 1, mc = 1, uw = 1, ur = 1, pw = 1, pq = 1;
     const char *uwwhy = NULL, *urwhy = NULL, *pwwhy = NULL, *pqwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
-    const char *miwhy = NULL, *mswhy = NULL;
+    const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
 
     fold_row(&lt, &lwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
@@ -20571,6 +20575,15 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "the pager's pick of the stub whose bytes go to the disk tier read more than four written stubs "
                  "per family it read off an index (`soldPickReads`, `soldPickFamilies`): it walks the written list");
     }
+    fold_row(&mc, &mcwhy, g_tf_many.chained > 0 && tf_census_row(js, "_cold", "chainPickReads") > 0 &&
+                              tf_census_row(js, "_cold", "soldPickStandingMax") >= 1000 &&
+                              tf_census_row(js, "_cold", "chainPickSlept") > 0 &&
+                              tf_census_row(js, "_cold", "chainPickWoken") > 0,
+             "NOT ARMED: the act moved no frozen segment, or the chain spill's pick set no stub aside or cow.c woke "
+             "none, over a thousand written stubs (`chainPickReads`, `chainPickSlept`, `chainPickWoken`)");
+    fold_row(&mc, &mcwhy, tf_census_row(js, "_cold", "chainPickOracleAsks") > 0,
+             "the dev oracle compared none of the chain spill's picks with a walk of the written list "
+             "(`chainPickOracleAsks`)");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -20651,6 +20664,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-find-returns", fr, "slFdOwe", SESS_EXPLORE, frwhy },
         { "sale-many-index", mi, "slManyB", SESS_EXPLORE, miwhy },
         { "sale-many-spill-index", ms, "slManyB", SESS_EXPLORE, mswhy },
+        { "sale-many-chain-index", mc, "slManyB", SESS_EXPLORE, mcwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },

@@ -346,10 +346,12 @@ static void *cow_delta_alloc(void *p, size_t n) {
    `out_split` is their component bytes and records, taken at the move, so a census reads a moved segment without
    reading the tier: its entries are frozen and the blocks they own stay here. `pin` counts the pinned deltas based
    on it and the segments based on it that a pin reaches (cow_delta_pin), so a pin reaches it exactly while `pin`
-   is non-zero, and reaches every segment below one it reaches. */
+   is non-zero, and reaches every segment below one it reaches. `kid` and `sib_*` link the segments based on it;
+   `waiters` are the CowWaits filed at a delta based on it, and `wsub` counts those filed at it and above it. */
 typedef struct { long pod, rec, rec_n; } CowSegSplit;
 typedef struct CowSeg { CowEntry *e; int n; struct CowSeg *base; int refcount; uint32_t split; uint64_t out;
-                        CowSegSplit out_split; int pin; } CowSeg;
+                        CowSegSplit out_split; int pin; struct CowSeg *kid, *sib_prev, *sib_next;
+                        CowWait *waiters; long wsub; } CowSeg;
 /* head_applied: IS THIS DELTA'S HEAD ON THE LIVE HEAP RIGHT NOW. `g_cow_installed` states that for the frozen
    CHAIN and nothing stated it for the HEAD, so two functions here asked `g_current` instead — and `g_current`
    is a ROUTE ("where do captures go"), not an applied-state. The two are one fact only while the scheduler is
@@ -382,6 +384,7 @@ static long g_seg_loose;
 /* A pin's reach over a chain (cow_delta_pin): `s` gains or loses one holder, and a segment whose count leaves or
    reaches zero passes the change to the one below it. A segment whose entries are here counts in `g_seg_loose`
    exactly while its count is zero. */
+static void cow_seg_loosed(CowSeg *x);
 static void cow_seg_reach_add(CowSeg *s) {
     for (; s; s = s->base) {
         if (s->pin++ > 0) return;
@@ -392,7 +395,7 @@ static void cow_seg_reach_drop(CowSeg *s) {
     for (; s; s = s->base) {
         DCHECK(s->pin > 0, "a pin's reach was dropped from a segment it does not reach");
         if (--s->pin > 0) return;
-        if (!s->out) g_seg_loose++;
+        if (!s->out) cow_seg_loosed(s);
     }
 }
 
@@ -413,6 +416,72 @@ long cow_chain_loose(void) { return g_seg_loose; }
 static void cow_seg_born(CowSeg *s) {
     DCHECK(s->pin == 0 && s->out == 0 && s->n > 0, "a segment was born pinned, on the disk tier, or empty");
     g_seg_live++; g_seg_entries_live += s->n; g_seg_loose++;
+    s->kid = s->sib_prev = NULL; s->waiters = NULL; s->wsub = 0;
+    s->sib_next = s->base ? s->base->kid : NULL;
+    if (s->sib_next) s->sib_next->sib_prev = s;
+    if (s->base) s->base->kid = s;
+}
+
+/* `x`, whose entries are here, became loose: every chain through it holds a loose segment now, so each waiter
+   filed at it or above it is woken. A walk of the subtree that enters only segments with a waiter at or above them,
+   by the tree's own links, so it allocates nothing and costs the waiters it wakes and the segments they stand on. */
+static void cow_seg_loosed(CowSeg *x) {
+    long total = x->wsub;
+    CowSeg *n = x;
+
+    DCHECK(x->pin == 0 && !x->out, "a segment was counted loose that a pin reaches or whose entries are out");
+    g_seg_loose++;
+    if (total == 0) return;
+    for (;;) {
+        CowSeg *next;
+
+        while (n->waiters) {
+            CowWait *w = n->waiters;
+
+            n->waiters = w->next;
+            if (w->next) w->next->prev = NULL;
+            w->next = w->prev = NULL; w->at = NULL; w->filed = 0;
+            cow_chain_woken(w);
+        }
+        n->wsub = 0;
+        for (next = n->kid; next && next->wsub == 0; next = next->sib_next) {}
+        while (!next && n != x) {
+            for (next = n->sib_next; next && next->wsub == 0; next = next->sib_next) {}
+            if (!next) n = n->base;
+        }
+        if (!next) break;
+        n = next;
+    }
+    for (CowSeg *s = x->base; s; s = s->base) {
+        DCHECK(s->wsub >= total, "a segment counts fewer waiters above it than one of the segments it bases holds");
+        s->wsub -= total;
+    }
+}
+
+void cow_chain_wait(const CowDelta *d, CowWait *w) {
+    DCHECK(d != NULL && w != NULL && !w->filed && !cow_chain_spillable(d),
+           "a waiter was filed twice, or on a chain that holds a loose segment now");
+    w->filed = 1;
+    w->at = d->base;
+    w->prev = NULL;
+    w->next = d->base ? d->base->waiters : NULL;
+    if (!d->base) return;
+    if (w->next) w->next->prev = w;
+    d->base->waiters = w;
+    for (CowSeg *s = d->base; s; s = s->base) s->wsub++;
+}
+
+void cow_chain_unwait(CowWait *w) {
+    DCHECK(w != NULL && w->filed, "a waiter was unfiled that is not filed");
+    w->filed = 0;
+    if (!w->at) return;
+    if (w->prev) w->prev->next = w->next; else w->at->waiters = w->next;
+    if (w->next) w->next->prev = w->prev;
+    for (CowSeg *s = w->at; s; s = s->base) {
+        DCHECK(s->wsub > 0, "a waiter was unfiled from a chain that counts none");
+        s->wsub--;
+    }
+    w->next = w->prev = NULL; w->at = NULL;
 }
 void cow_chain_stats(long *segs, long *entries) {
     if (segs) *segs = g_seg_live;
@@ -2325,6 +2394,10 @@ static void cow_seg_unref(JSContext *ctx, CowSeg *s) {
                             "still holds it");
         if (!s->out) g_seg_loose--;
         DCHECK(g_seg_loose >= 0, "a segment's free took the loose count below zero — a constructor did not count it");
+        DCHECK(s->kid == NULL && s->waiters == NULL && s->wsub == 0,
+               "a segment was freed that a segment is based on or a waiter is filed above — each holds a reference");
+        if (s->sib_prev) s->sib_prev->sib_next = s->sib_next; else if (base) base->kid = s->sib_next;
+        if (s->sib_next) s->sib_next->sib_prev = s->sib_prev;
         if (s->out) {
             CowRelease r = { ctx };
 
@@ -2785,7 +2858,7 @@ void cow_chain_fill(CowDelta *d) {
         engine_spill_drop(s->out, len);
         s->out = 0;
         s->e = e;
-        if (s->pin == 0) g_seg_loose++;
+        if (s->pin == 0) cow_seg_loosed(s);
         g_seg_out--; g_seg_out_entries -= s->n; g_seg_fills++;
     }
 }

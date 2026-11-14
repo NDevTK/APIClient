@@ -13417,21 +13417,14 @@ long engine_chain_rec_json(char *buf, size_t cap) {
     return acc.rec / 1024;
 }
 
-/* The pager's second disk-tier move picks a written stub by a frozen segment of its chain no pin reaches (cow.h's
-   cow_delta_pin: every chain a switch-in may apply is pinned); its first, by its write's bytes still here
-   (flow_sold_least_resident). */
-static bool sale_chain_spillable(const Flow *m) { return cow_chain_spillable(m->delta); }
+/* The chain spill's asks with a disk tier installed. */
+static long g_chain_asks;
 
-/* The chain spill's asks with a disk tier installed, and those a loose segment made walk the written list. */
-static long g_chain_asks, g_chain_walks;
-
-/* A frozen segment of the chain of the least valuable written stub that has one no pin reaches, moved to the disk
-   tier (cow.h's cow_chain_spill). With no loose segment (cow_chain_loose) no stub has one, so the ask reads
-   nothing. Allocates nothing.
-   Named residual. Not covered: while a loose segment stands, the ask walks the written list for the least
-   valuable stub standing on one. Next diff builds: the written stubs over a loose segment in an index of the
-   pager's shape, filed where a segment's reach or residence flips. Absence shows as: `chainPickWalks` near
-   `chainPickAsks` with `cold` large, and gdb samples in flow_sold_worst under engine_chain_spill. */
+/* A frozen segment of the chain of the written stub lowest in the order that has one no pin reaches (cow.h's
+   cow_delta_pin: every chain a switch-in may apply is pinned), moved to the disk tier (cow.h's cow_chain_spill);
+   the pager's first disk-tier move picks by a write's bytes still here (flow_sold_least_resident). With no loose
+   segment (cow_chain_loose) no stub has one, so the ask reads nothing; with one, the stub is read off the pager's
+   chain index (flow_sold_chain_least). Allocates nothing. */
 static int engine_chain_spill(const Flow *keep) {
     Flow *w;
 
@@ -13465,8 +13458,7 @@ static int engine_chain_spill(const Flow *keep) {
     }
 #endif
     if (cow_chain_loose() == 0) return 0;
-    g_chain_walks++;
-    w = flow_sold_worst(keep, sale_chain_spillable);
+    w = flow_sold_chain_least(keep);
     return w != NULL && cow_chain_spill(w->delta);
 }
 
@@ -15879,7 +15871,10 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->paged_sales        = g_reclaim_sales;
     cow_chain_out_stats(&out->chain_out_segs, &out->chain_out_bytes, &out->chain_spilled, &out->chain_filled);
     out->chain_pick_asks = g_chain_asks;
-    out->chain_pick_walks = g_chain_walks;
+    out->chain_pick_reads = flow_chain_pick_asks();
+    out->chain_pick_slept = flow_chain_pick_slept();
+    out->chain_pick_woken = flow_chain_pick_woken();
+    out->chain_pick_oracle_asks = flow_chain_pick_oracle_asks();
     out->chain_loose = cow_chain_loose();
     out->sale_unfunded = g_sale_unfunded;
     out->sold_restores = g_sold_restores;

@@ -1399,9 +1399,11 @@ typedef struct {
        (cow.h's cow_chain_spill), lifetime; read back by a restore, lifetime; and on the tier now, with their
        entries' bytes. */
     long chain_spilled, chain_filled, chain_out_segs, chain_out_bytes;
-    /* The chain spill's asks with a disk tier installed, and those a segment no pin reaches made walk the written
-       list (engine.c's engine_chain_spill), lifetime; and those segments whose entries are here now. */
-    long chain_pick_asks, chain_pick_walks, chain_loose;
+    /* The chain spill's asks with a disk tier installed, those a segment no pin reaches made read the pager's chain
+       index (engine.c's engine_chain_spill), and the stubs those reads set aside and cow.c woke (flow.h's
+       flow_sold_chain_least), lifetime, with in a dev build the reads its oracle compared; and the segments no pin
+       reaches whose entries are here now. */
+    long chain_pick_asks, chain_pick_reads, chain_pick_slept, chain_pick_woken, chain_pick_oracle_asks, chain_loose;
     long restored_spilled;    /* picks that read a written stub's bytes back from the disk tier */
     long sold_named;          /* objects and cells written stubs read back as themselves (JS_FlowGraphSettle) */
     long sale_over_reserve;   /* funded sales whose allocations asked for more than the block they gave back */

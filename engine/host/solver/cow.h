@@ -597,6 +597,16 @@ void cow_chain_split_stub(const CowDelta *d, CowChainBytes *acc);
    split census's marks (cow_chain_mark_resident) is the oracle for the pins' (cow_chain_spillable_marked). */
 void cow_delta_pin(CowDelta *d, int by);
 long cow_chain_loose(void);
+/* A waiter on a chain none of whose segments is loose (the pager's chain index: flow.c's flow_chain_least sets a
+   written stub aside on one). cow_chain_wait files `w` on `d`'s chain, which must not be spillable (asserted);
+   when a segment of that chain next becomes loose (a pin's reach leaves it, or it is read back with none), cow.c
+   unfiles `w` and calls cow_chain_woken with it, which the caller defines; cow_chain_unwait unfiles it earlier.
+   Embedded in its owner, so no step allocates; a segment with a waiter in its subtree is not freed (its owner's
+   delta holds it). */
+typedef struct CowWait { struct CowWait *next, *prev; struct CowSeg *at; unsigned char filed; } CowWait;
+void cow_chain_wait(const CowDelta *d, CowWait *w);
+void cow_chain_unwait(CowWait *w);
+void cow_chain_woken(CowWait *w);
 #if APICLIENT_DEV
 void cow_chain_mark_resident(const CowDelta *d);
 bool cow_chain_spillable_marked(const CowDelta *d);

@@ -130,11 +130,16 @@ METRIC(chain_spilled, "chainSpilled", LIFETIME, "segment", PROCESS, "solver/cow.
 METRIC(chain_filled, "chainFilled", LIFETIME, "segment", PROCESS, "solver/cow.c", INT)
 METRIC(chain_out_segs, "chainOutSegs", GAUGE, "segment", PROCESS, "solver/cow.c", INT)
 METRIC(chain_out_kib, "chainOutKiB", GAUGE, "KiB", PROCESS, "solver/cow.c", INT)
-/* …and the chain spill's asks with a disk tier installed, those a segment no pin reaches made walk the written
-   list (engine.c's engine_chain_spill), and such segments whose entries are here now (cow.c's cow_chain_loose). An
-   ask with none loose reads nothing. */
+/* …and the chain spill's asks with a disk tier installed, those a segment no pin reaches made read the pager's
+   chain index (engine.c's engine_chain_spill), the stubs those reads set aside for a chain with none and those
+   cow.c woke when a segment of their chain became loose (flow.c's flow_sold_chain_least), and such segments whose
+   entries are here now (cow.c's cow_chain_loose). An ask with none loose reads nothing. In a dev build, the reads
+   its oracle compared with a walk of the written list. */
 METRIC(chain_pick_asks, "chainPickAsks", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
-METRIC(chain_pick_walks, "chainPickWalks", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
+METRIC(chain_pick_reads, "chainPickReads", LIFETIME, "ask", PROCESS, "solver/flow.c", INT)
+METRIC(chain_pick_slept, "chainPickSlept", LIFETIME, "stub", PROCESS, "solver/flow.c", INT)
+METRIC(chain_pick_woken, "chainPickWoken", LIFETIME, "stub", PROCESS, "solver/flow.c", INT)
+METRIC(chain_pick_oracle_asks, "chainPickOracleAsks", LIFETIME, "ask", PROCESS, "solver/flow.c", INT)
 METRIC(chain_loose, "chainLoose", GAUGE, "segment", PROCESS, "solver/cow.c", INT)
 /* …and the component record entries freezes have frozen: entries, their blocks' KiB, the entries whose flow side
    equals their baseline, and by owner class `[entries, KiB, equal entries, KiB]` (engine_rec_frozen_json). Then the
