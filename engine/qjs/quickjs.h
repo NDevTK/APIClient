@@ -2569,6 +2569,9 @@ typedef struct JSTimeTravelHooks {
        that never ran or took the body reads 0. */
     void (*body_mark)(JSContext *ctx, JSValueConst body, uint8_t *mark);
 } JSTimeTravelHooks;
+/* The `entered` mark of the bytecode `body` names (a JS_TAG_FUNCTION_BYTECODE value), the byte `body_mark` above
+   is handed: a cross-session read names a mark by its body. */
+JS_EXTERN uint8_t *JS_BodyEnteredMark(JSValueConst body);
 /* A BUFFER'S WHOLE STORAGE STATE, as an opaque owned blob — the buffer twin of JS_ObjStateSave, and engine-owned
    for the same reason: two of the things it holds are engine-internal and one of them is a REFERENCE.
  *

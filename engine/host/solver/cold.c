@@ -1434,14 +1434,14 @@ static void park_cross_val_none(JSValueConst v, void *arg) { (void)v; (void)arg;
      b<hex>                    objects born after the seal that members share, each written once per document and
                                named by document ordinal in written order (every object the graph builds by
                                content takes the next ordinal, so a later record names any of them);
-     h<id>,<base-id|-|x>,<hex> a frozen heap segment's slot entries, once per document, over the segment below it
+     h<id>,<base-id|-|x>,<n>,<hex> a frozen heap segment's entries, once per document, over the segment below it
                                (`x`: that one has a part no name reaches and is unwritten);
-     p<seg-id|-|x>,<hex>       the parked member's own head's slot entries, a field of the flow record before it.
-   Each <hex> is a JS_FlowGraphCrossWrite over PARK_SLOT_ROOTS values per slot entry, then the state entries that
-   cross (cow_state_cross_each) and the Set/Map record entries (cow_map_cross_each), each led by a negative kind
-   where a slot entry's index stands. The heap shows the
-   baseline while
-   they are written (cow_baseline_shown), so a shared object's body is the one every member's entries apply over. */
+     p<seg-id|-|x>,<n>,<hex>   the parked member's own head's entries, a field of the flow record before it.
+   <n> is the segment's or head's entry count (cow_entry_count), so a read knows which entries no walk wrote. Each
+   <hex> is a JS_FlowGraphCrossWrite over PARK_SLOT_ROOTS values per slot entry, then the state entries that cross
+   (cow_state_cross_each) and the Set/Map record entries (cow_map_cross_each), each led by a negative kind where a
+   slot entry's index stands. The heap shows the baseline while they are written (cow_baseline_shown), so a shared
+   object's body is the one every member's entries apply over. */
 enum { PARK_SLOT_ROOTS = 13 };
 typedef struct { const void **k; uint32_t *v; size_t cap, n; } ParkPtrMap;
 static uint32_t park_map_get(const ParkPtrMap *m, const void *k)
@@ -1777,11 +1777,13 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
         if (b) {
             char head[64];
 
+            int count = cow_entry_count(NULL, s);
+
             park_map_put(&g_park_heap_segs, s, (uint32_t)++g_park_heap_seg_n);
             if (bid && bid != PARK_SEG_UNWRITABLE)
-                snprintf(head, sizeof head, "h%ld,%u,", g_park_heap_seg_n - 1, bid - 1);
-            else if (bid) snprintf(head, sizeof head, "h%ld,x,", g_park_heap_seg_n - 1);
-            else snprintf(head, sizeof head, "h%ld,-,", g_park_heap_seg_n - 1);
+                snprintf(head, sizeof head, "h%ld,%u,%d,", g_park_heap_seg_n - 1, bid - 1, count);
+            else if (bid) snprintf(head, sizeof head, "h%ld,x,%d,", g_park_heap_seg_n - 1, count);
+            else snprintf(head, sizeof head, "h%ld,-,%d,", g_park_heap_seg_n - 1, count);
             park_open_rec();
             park_str(head);
             park_hex_bytes(b, len);
@@ -1811,9 +1813,10 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
 }
 
 /* The member's heap slots: its chain's segments before its flow record, and its head after it ('p', naming its
-   nearest segment, `x` when that one is unwritten). Answers whether every slot entry it stands on is written;
-   `head` is the head record's bytes, the caller's to emit. */
-static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *head_len, uint32_t *chain_id)
+   nearest segment, `x` when that one is unwritten, and its entry count). Answers whether every slot entry it
+   stands on is written; `head` is the head record's bytes, the caller's to emit. */
+static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *head_len, uint32_t *chain_id,
+                            int *head_count)
 {
     const CowDelta *d = f->delta;
     ParkVals pv = { 0 };
@@ -1824,8 +1827,10 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
                                  "shared object's body would carry them into every member that names it");
     *head = NULL;
     *chain_id = 0;
+    *head_count = 0;
     park_scripts_flush();
     if (!d) return true;
+    *head_count = cow_entry_count(d, NULL);
     top = cow_delta_chain(d);
     *chain_id = park_heap_chain(top, k);
     chain_ok = !top || !park_map_get(&g_park_chain_fail, top);
@@ -2036,6 +2041,7 @@ void cold_park_flow(Flow *f)
     uint8_t *slot_head = NULL, *reg = NULL;
     size_t slot_head_len = 0, reg_len = 0;
     uint32_t slot_chain = 0;
+    int slot_count = 0;
 
     DCHECK(f != NULL, "the cold tier was asked to write the recipe of no flow at all");
     /* THE NAMESPACE THE RESIDUE RESUMES INTO IS THE FIRST THING IN IT. Before any segment ordinal and before
@@ -2119,7 +2125,7 @@ void cold_park_flow(Flow *f)
     seg = f->dec_blob ? decide_blob_seg(f->dec_blob) : NULL;
     id = seg ? park_emit_chain(seg) : -1;
     /* The heap slots it stands on, in the cross-session form: shared parts before its record, its head after. */
-    if (f->started) slots = park_heap_slots(f, &cross_kinds, &slot_head, &slot_head_len, &slot_chain);
+    if (f->started) slots = park_heap_slots(f, &cross_kinds, &slot_head, &slot_head_len, &slot_chain, &slot_count);
     if (f->started) reg = park_register(f, &cross_kinds, &reg_len);
     /* THE REWARD TRAVELS WITH THE FLOW because the ONE global frontier is ordered by it across sessions —
        §scheduler's "a high-value flow suspended last week resumes ahead of a low-value fresh one today".
@@ -2256,9 +2262,9 @@ void cold_park_flow(Flow *f)
     if (slot_head) {
         char head[32];
 
-        if (slot_chain == PARK_SEG_UNWRITABLE) snprintf(head, sizeof head, "px,");
-        else if (slot_chain) snprintf(head, sizeof head, "p%u,", slot_chain - 1);
-        else snprintf(head, sizeof head, "p-,");
+        if (slot_chain == PARK_SEG_UNWRITABLE) snprintf(head, sizeof head, "px,%d,", slot_count);
+        else if (slot_chain) snprintf(head, sizeof head, "p%u,%d,", slot_chain - 1, slot_count);
+        else snprintf(head, sizeof head, "p-,%d,", slot_count);
         park_open_rec();
         park_str(head);
         park_hex_bytes(slot_head, slot_head_len);
@@ -2751,42 +2757,144 @@ void cold_resume_build(const char *recipes, const uint64_t *writer, ColdResumed 
     else c->same_build = 1;
 }
 
+/* The heap segments the 'h' records rebuilt (cow.h's cow_seg_cross_read), by document ordinal; NULL for one the
+   read did not rebuild, so a record over it is unread too. Each holds one reference, released with the table. */
+typedef struct { const void **seg; long n, cap; } ParkHeapSegs;
+static void park_heap_segs_free(JSContext *ctx, ParkHeapSegs *hs)
+{
+    for (long i = hs->n; i-- > 0;)
+        if (hs->seg[i]) cow_seg_cross_release(ctx, hs->seg[i]);
+    free(hs->seg);
+    memset(hs, 0, sizeof *hs);
+}
+
+/* A record's `<id|-|x>,` field at *q: the ordinal, -1 for `-`, -2 for `x`, refused with CHECK when the ordinal is
+   not one an earlier 'h' record took. */
+static long park_seg_field(const char **q, const char *end, long seg_n)
+{
+    char *ep;
+    long id;
+
+    if (*q < end && (**q == '-' || **q == 'x')) {
+        id = **q == '-' ? -1 : -2;
+        ep = (char *)*q + 1;
+    } else {
+        id = strtol(*q, &ep, 10);
+        CHECK(ep != *q && id >= 0 && id < seg_n, "cold: a heap record names a segment no earlier 'h' record wrote");
+    }
+    CHECK(ep < end && *ep == ',', "cold: a heap record's segment field is not followed by its count");
+    *q = ep + 1;
+    return id;
+}
+static int park_count_field(const char **q, const char *end)
+{
+    char *ep;
+    long n = strtol(*q, &ep, 10);
+
+    CHECK(ep != *q && ep < end && *ep == ',' && n >= 0 && n <= INT32_MAX,
+          "cold: a heap record's entry count is not a count followed by its bytes");
+    *q = ep + 1;
+    return (int)n;
+}
+
+/* The delta an 'h' or 'p' record names, rebuilt from its roots (cow.h's cow_seg_cross_read) over the segment
+   `below` (-1 the baseline, -2 one that was not written), then written again through the walks the park wrote it
+   with and compared with the record's bytes (`bytes`, `len`, at `floor`). An 'h' record's segment is kept in `hs`
+   for the records above it; a head is released after the comparison. */
+static void park_delta_check(JSContext *ctx, char kind, long below, int count, const JSValue *roots,
+                             uint32_t n_roots, const uint8_t *bytes, size_t len, uint32_t floor, ParkBorn *born,
+                             ParkHeapSegs *hs, ColdResumed *c)
+{
+    const void *base = below >= 0 ? hs->seg[below] : NULL, *seg = NULL;
+    CowDelta *head = NULL;
+    const char *gap = NULL;
+    ParkVals pv = { 0 };
+    uint8_t *again = NULL;
+    size_t again_len = 0;
+
+    if (below == -2 || (below >= 0 && !base)) {
+        c->deltas_unread++;
+    } else if (kind == 'h') {
+        seg = cow_seg_cross_read(ctx, base, roots, (int)n_roots, count, &gap);
+    } else {
+        head = cow_delta_cross_read(ctx, base, roots, (int)n_roots, count, JS_FLOW_GEN_COMPILE + 1, &gap);
+    }
+    if (seg || head) {
+        const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, false, park_script_name, NULL,
+                                      park_host_name, NULL };
+
+        cow_slot_each(head, seg, park_slot_roots, &pv);
+        cow_state_cross_each(ctx, head, seg, park_val_take, &pv);
+        cow_map_cross_each(ctx, head, seg, park_val_take, &pv);
+        again = JS_FlowGraphCrossWrite(ctx, pv.v, pv.n, floor, &wx, &again_len);
+        park_vals_free(&pv);
+        if (again && again_len == len && !memcmp(again, bytes, len)) c->deltas_identical++;
+        else c->deltas_differs++;
+        free(again);
+    } else if (gap) {
+        c->deltas_unread++;
+    }
+    if (head) cow_delta_release(ctx, head);
+    if (kind != 'h') return;
+    if (hs->n == hs->cap) {
+        hs->cap = hs->cap ? hs->cap * 2 : 64;
+        hs->seg = realloc(hs->seg, sizeof *hs->seg * (size_t)hs->cap);
+        CHECK(hs->seg != NULL, "the cold tier could not hold its rebuilt heap segments");
+    }
+    hs->seg[hs->n++] = seg;
+}
+
 /* A 'b', 'h' or 'p' record read at a resume (cold.h's ColdResumed): under the same build, rebuilt against this
-   session's seal with born objects named in `born`, then written again and compared with the record's bytes.
-   What the read builds is stamped above the baseline generation and dropped after the comparison. */
+   session's seal with born objects named in `born`, then written again and compared with the record's bytes; an
+   'h' or 'p' record's delta is rebuilt from what the read built and compared again (park_delta_check). What the
+   read builds is stamped above the baseline generation. */
 static void park_slot_check(JSContext *ctx, char kind, const char *q, const char *end, ParkBorn *born,
-                            ColdResumed *c)
+                            ParkHeapSegs *hs, ColdResumed *c)
 {
     const char *hex = q;
     uint8_t *bytes, *again;
     size_t len, again_len;
     uint32_t n_roots, before = born->n, gen = JS_FlowGen();
     JSValue *roots;
-    int commas = kind == 'h' ? 2 : kind == 'p' ? 1 : 0;
+    long below = -1;
+    int count = 0;
+    bool read;
 
-    while (commas && hex < end) if (*hex++ == ',') commas--;
     if (kind == 'b') c->born++; else if (kind == 'h') c->heapsegs++; else if (kind == 'e') c->registers++;
     else c->heads++;
     if (!c->same_build) { c->cross_skipped++; return; }
+    if (kind == 'h') {
+        char *ep;
+        long id = strtol(hex, &ep, 10);
+
+        CHECK(ep != hex && ep < end && *ep == ',' && id == hs->n,
+              "cold: an 'h' record's ordinal is not the next segment's — the park numbers them in written order");
+        hex = ep + 1;
+    }
+    if (kind == 'h' || kind == 'p') {
+        below = park_seg_field(&hex, end, hs->n);
+        count = park_count_field(&hex, end);
+    }
     bytes = (uint8_t *)park_unhex(hex, end);
     len = (size_t)(end - hex) / 2;
-    if (len < 4) { free(bytes); c->cross_refused++; return; }
-    memcpy(&n_roots, bytes, 4);
-    roots = calloc(n_roots + 1, sizeof *roots);
-    CHECK(roots != NULL, "the cold tier could not hold a cross-session record's roots");
-    {
+    read = len >= 4;
+    if (read) memcpy(&n_roots, bytes, 4);
+    roots = read ? calloc(n_roots + 1, sizeof *roots) : NULL;
+    CHECK(!read || roots != NULL, "the cold tier could not hold a cross-session record's roots");
+    if (read) {
         const JSFlowGraphCross rx = { park_born_name, park_born_value, kind == 'b' ? park_born_built : NULL, born,
                                       false, park_script_name, park_body_value, park_host_name, park_host_object };
-        int rc;
 
         JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
-        rc = JS_FlowGraphCrossRead(ctx, bytes, len, &rx, roots, (int)n_roots);
+        read = JS_FlowGraphCrossRead(ctx, bytes, len, &rx, roots, (int)n_roots) >= 0;
         JS_SetFlowGen(gen);
-        if (rc < 0) {
-            DCHECK(born->n == before, "a refused cross-session read named objects it did not finish building");
-            free(roots); free(bytes); c->cross_refused++;
-            return;
-        }
+        DCHECK(read || born->n == before, "a refused cross-session read named objects it did not finish building");
+    }
+    if (!read) {
+        c->cross_refused++;
+        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -2, count, NULL, 0, NULL, 0, 0, born, hs, c);
+        free(roots); free(bytes);
+        return;
     }
     {
         /* A 'b' record's own objects are not names while it is written again, as they were not at the park. */
@@ -2803,10 +2911,12 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         JS_FlowGraphFree(ctx, s);
         again = gaps ? NULL : JS_FlowGraphCrossWrite(ctx, roots, (int)n_roots, floor, &wx, &again_len);
         born->limit = born->n;
+        if (again && again_len == len && !memcmp(again, bytes, len)) c->cross_identical++;
+        else c->cross_differs++;
+        free(again);
+        if (kind == 'h' || kind == 'p')
+            park_delta_check(ctx, kind, below, count, roots, n_roots, bytes, len, floor, born, hs, c);
     }
-    if (again && again_len == len && !memcmp(again, bytes, len)) c->cross_identical++;
-    else c->cross_differs++;
-    free(again);
     for (uint32_t i = 0; i < n_roots; i++) JS_FreeValue(ctx, roots[i]);
     free(roots);
     free(bytes);
@@ -2946,6 +3056,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     ParkPrograms programs = { 0 };
     /* The path constraint segments the 'q' records rebuilt. */
     ParkPinSegs pins = { 0 };
+    ParkHeapSegs heap_segs = { 0 };
 
     /* THIS IS AN APPEND, NOT A SEED, and the two used to be one act. It asserted the frontier was EMPTY and
        assigned its park-local ordinals into it as though the document were the whole of what exists — which is
@@ -3281,7 +3392,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'b' || kind == 'h' || kind == 'p' || kind == 'e') {
             DCHECK((kind != 'p' && kind != 'e') || last_flow != NULL,
                    "a member's heap head or register record precedes every flow record");
-            park_slot_check(ctx, kind, q, end, &born, c);
+            park_slot_check(ctx, kind, q, end, &born, &heap_segs, c);
         } else if (kind == 'q' || kind == 'n') {
             DCHECK(kind != 'n' || last_flow != NULL, "a member's path constraint record precedes every flow record");
             park_pins_check(kind, q, end, &pins, c);
@@ -3593,6 +3704,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
        the rebuild and does not corrupt it — and aborting a resume over a reporting discrepancy would lose a
        whole suspended frontier to it. FORMATTED, because the nine numbers are what localize it: the kind
        whose counter is short is the one whose row does not account for the gap. */
+    park_heap_segs_free(ctx, &heap_segs);
     park_born_free(&born);
     for (long i = 0; i < pins.n; i++) concolic_pins_seg_release(pins.seg[i]);
     free(pins.seg);
@@ -3608,6 +3720,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             "the rebuild read %ld cross-session record(s) and accounts for %ld outcomes",
             c->born + c->heapsegs + c->heads + c->pin_segs + c->pin_blobs + c->registers,
             c->cross_identical + c->cross_differs + c->cross_refused + c->cross_skipped);
+    DCHECKF(!c->same_build || c->heapsegs + c->heads == c->deltas_identical + c->deltas_differs + c->deltas_unread,
+            "the rebuild read %ld heap segment and head record(s) and accounts for %ld rebuilt deltas",
+            c->heapsegs + c->heads, c->deltas_identical + c->deltas_differs + c->deltas_unread);
     DCHECKF(recs == c->segs + c->flows + c->cands + c->cands_withdrawn +
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers,

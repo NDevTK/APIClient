@@ -3258,3 +3258,212 @@ void cow_map_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void
     if (seg) cow_seg_each(seg, cow_map_chunk, &w);
     else cow_map_chunk(d->e, d->n, &w);
 }
+
+/* The cross-session read (cow.h's cow_seg_cross_read): one record's values, read in the order the three walks above
+   put them. Each value is borrowed; an entry dups what it keeps. */
+typedef struct { JSContext *ctx; const JSValue *v; int n, at; } CowCrossIn;
+static JSValueConst cow_in_next(CowCrossIn *in) {
+    CHECK(in->at < in->n, "cow: a cross-session record ends inside an entry");
+    return in->v[in->at++];
+}
+static int32_t cow_in_int(CowCrossIn *in) {
+    JSValueConst v = cow_in_next(in);
+
+    CHECK(JS_VALUE_GET_TAG(v) == JS_TAG_INT, "cow: a cross-session record holds a non-integer in an integer field");
+    return JS_VALUE_GET_INT(v);
+}
+static bool cow_in_bool(CowCrossIn *in) {
+    JSValueConst v = cow_in_next(in);
+
+    CHECK(JS_VALUE_GET_TAG(v) == JS_TAG_BOOL, "cow: a cross-session record holds a non-boolean in a presence field");
+    return JS_VALUE_GET_BOOL(v);
+}
+/* JS_AsyncStateRead's IO over what cow_state_put_bytes and cow_state_take put: a chunk is its length, then its
+   bytes four at a time; a value is the next one, a reference the blob takes. */
+static void cow_in_get(void *p, size_t n, void *arg) {
+    CowCrossIn *in = arg;
+
+    CHECK(cow_in_int(in) == (int32_t)n, "cow: a cross-session async record's chunk is not the length its read asks");
+    for (size_t i = 0; i < n; i += 4) {
+        int32_t v = cow_in_int(in);
+        memcpy((uint8_t *)p + i, &v, n - i < 4 ? n - i : 4);
+    }
+}
+static JSValue cow_in_value(void *arg) {
+    CowCrossIn *in = arg;
+    return JS_DupValue(in->ctx, cow_in_next(in));
+}
+static void *cow_in_byte(int32_t b) {
+    uint8_t *blob;
+
+    CHECK(b >= -1 && b <= 255, "cow: a cross-session body mark holds no byte and is not -1");
+    if (b < 0) return NULL;
+    blob = reclaim_malloc(1);
+    CHECK(blob != NULL, "cow: OOM reading a body mark's cross-session form");
+    *blob = (uint8_t)b;
+    return blob;
+}
+
+/* One entry from `in` into `e`, its index into `*index`. False, with `*gap`, for a kind this reader has none for;
+   `e` is then whole enough for cow_entries_free. */
+static bool cow_cross_entry(CowCrossIn *in, CowEntry *e, int *index, const char **gap) {
+    JSContext *ctx = in->ctx;
+    int32_t lead = cow_in_int(in);
+
+    cow_entry_init(e);
+    if (lead >= 0) {
+        int32_t f[4];
+
+        *index = lead;
+        for (int i = 0; i < 4; i++) f[i] = cow_in_int(in);
+        CHECK((f[0] == 0 || f[0] == 1) && f[3] >= COW_CUR_UNRECORDED && f[3] <= COW_CUR_PRESENT,
+              "cow: a cross-session slot entry's existence or recorded state is out of its range");
+        e->existed = f[0]; e->base.flags = f[1]; e->cur.flags = f[2]; e->cur_state = f[3];
+        e->obj = JS_DupValue(ctx, cow_in_next(in));
+        CHECK(JS_IsObject(e->obj), "cow: a cross-session slot entry's owner is not an object");
+        e->atom = JS_ValueToAtom(ctx, cow_in_next(in));
+        CHECK(e->atom != JS_ATOM_NULL, "cow: a cross-session slot entry's key is not a property key");
+        e->base.value = JS_DupValue(ctx, cow_in_next(in));
+        e->base.getter = JS_DupValue(ctx, cow_in_next(in));
+        e->base.setter = JS_DupValue(ctx, cow_in_next(in));
+        e->cur.value = JS_DupValue(ctx, cow_in_next(in));
+        e->cur.getter = JS_DupValue(ctx, cow_in_next(in));
+        e->cur.setter = JS_DupValue(ctx, cow_in_next(in));
+        return true;
+    }
+    *index = cow_in_int(in);
+    e->obj = JS_DupValue(ctx, cow_in_next(in));
+    if (lead == -1 - COW_STATE_KIND_N) {
+        int32_t op = cow_in_int(in), pos = cow_in_int(in), hold = cow_in_int(in);
+
+        CHECK(op >= COW_MAP_ADD && op <= COW_MAP_DELETE && hold >= 0 && hold <= 2 && JS_IsObject(e->obj) &&
+                  (JS_IsWeakCollection(e->obj) != 0) == (hold != 0),
+              "cow: a cross-session Set/Map entry's operation or holding does not fit its collection");
+        e->is_map = 1;
+        e->map_op = op;
+        e->map_pos = pos;
+        if (hold == 2) { *gap = "map weak collected"; return false; }
+        if (hold == 1) {
+            JSValueConst key = cow_in_next(in), base = cow_in_next(in), cur = cow_in_next(in);
+
+            e->map_weak = JS_NewCowWeakRef(ctx, key, base, cur);
+            CHECK(e->map_weak, "cow: OOM taking a weak handle on a cross-session Set/Map entry");
+        } else {
+            e->base.value = JS_DupValue(ctx, cow_in_next(in));
+            e->map_old = JS_DupValue(ctx, cow_in_next(in));
+            e->cur.value = JS_DupValue(ctx, cow_in_next(in));
+            e->cur_state = COW_CUR_PRESENT;
+        }
+        return true;
+    }
+    CHECK(lead < 0 && -1 - lead < COW_STATE_KIND_N &&
+              (cow_state_crosses(-1 - lead) || -1 - lead == COW_STATE_HOST_REC),
+          "cow: a cross-session record leads an entry with a kind no walk writes");
+    e->is_state = 1;
+    e->state_kind = -1 - lead;
+    if (e->state_kind == COW_STATE_HOST_REC) { *gap = "hostRec"; return false; }
+    if (e->state_kind == COW_STATE_BODY) {
+        CHECK(JS_VALUE_GET_TAG(e->obj) == JS_TAG_FUNCTION_BYTECODE,
+              "cow: a cross-session body mark names no bytecode");
+        e->target = e->state_key = JS_BodyEnteredMark(e->obj);
+        e->a_len = 1;
+        e->a_base = cow_in_byte(cow_in_int(in));
+        e->a_cur = cow_in_byte(cow_in_int(in));
+        return true;
+    }
+    CHECK(JS_IsObject(e->obj), "cow: a cross-session async entry's owner is not an object");
+    e->state_key = JS_VALUE_GET_PTR(e->obj);
+    for (int h = 0; h < 2; h++) {
+        JSStateBlobIO io = { .get = cow_in_get, .next = cow_in_value, .arg = in };
+
+        if (cow_in_bool(in)) *(h ? &e->a_cur : &e->a_base) = JS_AsyncStateRead(ctx, &io);
+    }
+    return true;
+}
+
+typedef struct { int index, k; } CowCrossAt;
+static int cow_cross_at_cmp(const void *a, const void *b) {
+    const CowCrossAt *x = a, *y = b;
+    return x->index < y->index ? -1 : x->index > y->index;
+}
+/* A record's `count` entries, placed at their indices. NULL with `*gap` when one has no reader, or when fewer than
+   `count` were written: the walks write no closure cell, coroutine or other state entry, and leave its index
+   unused. An index outside [0, count), or one named twice, is a record no walk wrote. */
+static CowEntry *cow_cross_entries(JSContext *ctx, const JSValue *vals, int n, int count, const char **gap) {
+    CowCrossIn in = { ctx, vals, n, 0 };
+    CowEntry *read = NULL, *e = NULL;
+    CowCrossAt *at = NULL;
+    int k = 0, cap = 0;
+    bool ok = true;
+
+    *gap = NULL;
+    while (ok && in.at < in.n) {
+        if (k == cap) {
+            cap = cap ? cap * 2 : 32;
+            read = realloc(read, sizeof *read * (size_t)cap);
+            at = realloc(at, sizeof *at * (size_t)cap);
+            CHECK(read && at, "cow: OOM reading a cross-session record's entries");
+        }
+        at[k].k = k;
+        ok = cow_cross_entry(&in, &read[k], &at[k].index, gap);
+        k++;
+    }
+    qsort(at, (size_t)k, sizeof *at, cow_cross_at_cmp);
+    for (int i = 0; i < k; i++)
+        CHECK(at[i].index >= 0 && at[i].index < count && (i == 0 || at[i].index != at[i - 1].index),
+              "cow: a cross-session record names an entry index outside its count, or one index twice");
+    if (ok && k < count) { *gap = "entry unwritten"; ok = false; }
+    if (ok && k) {
+        e = reclaim_malloc(sizeof *e * (size_t)k);
+        CHECK(e != NULL, "cow: OOM placing a cross-session record's entries");
+        for (int i = 0; i < k; i++) e[i] = read[at[i].k];
+    } else {
+        cow_entries_free(ctx, read, k);
+    }
+    free(read);
+    free(at);
+    return e;
+}
+
+const void *cow_seg_cross_read(JSContext *ctx, const void *below, const JSValue *vals, int n, int count,
+                               const char **gap) {
+    CowSeg *seg = NULL;
+    CowEntry *e;
+
+    CHECK(count > 0, "cow: a cross-session heap segment states no entry — a fork freezes only a head that has one");
+    cow_capture_begin();
+    e = cow_cross_entries(ctx, vals, n, count, gap);
+    if (e) {
+        seg = reclaim_malloc(sizeof *seg);
+        CHECK(seg != NULL, "cow: OOM rebuilding a cross-session heap segment");
+        *seg = (CowSeg){ .e = e, .n = count, .base = (CowSeg *)below, .refcount = 1 };
+        if (seg->base) seg->base->refcount++;
+        g_seg_live++; g_seg_entries_live += seg->n;
+    }
+    cow_capture_end();
+    return seg;
+}
+
+CowDelta *cow_delta_cross_read(JSContext *ctx, const void *chain, const JSValue *vals, int n, int count,
+                               uint32_t fork_gen, const char **gap) {
+    CowDelta *d = NULL;
+    CowEntry *e;
+
+    CHECK(count >= 0, "cow: a cross-session head states a negative entry count");
+    cow_capture_begin();
+    e = cow_cross_entries(ctx, vals, n, count, gap);
+    if (!*gap) {
+        d = cow_delta_new();
+        d->e = e; d->n = d->cap = count;
+        d->fork_gen = fork_gen;
+        d->base = (CowSeg *)chain;
+        if (d->base) d->base->refcount++;
+        if (d->n) cow_hash_rebuild(d);
+    }
+    cow_capture_end();
+    return d;
+}
+
+int cow_entry_count(const CowDelta *d, const void *seg) { return seg ? ((const CowSeg *)seg)->n : d->n; }
+
+void cow_seg_cross_release(JSContext *ctx, const void *seg) { cow_seg_unref(ctx, (CowSeg *)seg); }

@@ -33467,6 +33467,10 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     /* A member every part of which is written in the cross-session form, which a same-build resume could restore
        without replay. */
     int cold_park_cross_restorable = g_sess == SESS_PARK && tf_cross.restorable > 0;
+    /* …and each 'h' and 'p' record's delta rebuilt from what its read built (cow.h's cow_seg_cross_read), written
+       again through the walks the park used, byte for byte. */
+    int cold_resumed_cross_deltas = g_sess == SESS_RESUME && g_cr.same_build && g_cr.deltas_identical > 0 &&
+                                    g_cr.deltas_differs == 0;
     int cold_resumed_cross_pins = g_sess == SESS_RESUME && g_cr.same_build && g_cr.pin_blobs > 0 &&
                                   g_cr.cross_identical == tf_cross_read &&
                                   g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
@@ -34111,6 +34115,8 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "resumed-same-build", cold_resumed_same, "state.code", SESS_RESUME, .gate = "resumed" },
         { "resumed-writer-record", cold_resumed_writer, "state.code", SESS_RESUME, .gate = "resumed-same-build" },
         { "resumed-cross-slots", cold_resumed_cross_slots, "state.code", SESS_RESUME, .gate = "resumed-same-build" },
+        { "resumed-cross-deltas", cold_resumed_cross_deltas, "state.code", SESS_RESUME,
+          .gate = "resumed-cross-slots" },
         { "resumed-cross-pins", cold_resumed_cross_pins, "state.code", SESS_RESUME, .gate = "resumed-same-build" },
         { "resumed-cross-register", cold_resumed_cross_reg, "state.code", SESS_RESUME,
           .gate = "resumed-same-build" },
@@ -50142,12 +50148,13 @@ int main(int argc, char **argv) {
                "\"standArmed\":%ld,\"standMet\":%ld,\"standLeft\":%ld,\"crossIdentical\":%ld,"
                "\"crossDiffers\":%ld,\"crossRefused\":%ld,\"crossSkipped\":%ld,\"scripts\":%ld,"
                "\"scriptsCompiled\":%ld,\"scriptsRefused\":%ld,\"scriptsSkipped\":%ld,\"bodies\":%ld,"
-               "\"pinSegs\":%ld,\"pinBlobs\":%ld,\"registers\":%ld}\n",
+               "\"pinSegs\":%ld,\"pinBlobs\":%ld,\"registers\":%ld,\"deltasIdentical\":%ld,"
+               "\"deltasDiffers\":%ld,\"deltasUnread\":%ld}\n",
                g_cr.segs, g_cr.flows, g_cr.cands, g_cr.orphans, g_cr.worlds,
                g_cr.commits, g_cr.delivers, g_cr.counters, met, unmet, stand_armed, stand_met, stand_left,
                g_cr.cross_identical, g_cr.cross_differs, g_cr.cross_refused, g_cr.cross_skipped, g_cr.scripts,
                g_cr.scripts_compiled, g_cr.scripts_refused, g_cr.scripts_skipped, g_cr.bodies, g_cr.pin_segs,
-               g_cr.pin_blobs, g_cr.registers);
+               g_cr.pin_blobs, g_cr.registers, g_cr.deltas_identical, g_cr.deltas_differs, g_cr.deltas_unread);
     }
 
     /* One result document — both surfaces and the scheduler's interleave count — serialized directly from the

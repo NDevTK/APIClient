@@ -9180,6 +9180,12 @@ static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b)
         g_time_travel.body_mark(ctx, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b), &b->entered);
     b->entered = 1;
 }
+uint8_t *JS_BodyEnteredMark(JSValueConst body)
+{
+    DCHECK(JS_VALUE_GET_TAG(body) == JS_TAG_FUNCTION_BYTECODE, "a body's entered mark was asked of a value that "
+                                                               "names no bytecode");
+    return &((JSFunctionBytecode *)JS_VALUE_GET_PTR(body))->entered;
+}
 void JS_SetFlowForkGen(uint32_t gen) { g_flow_fork_gen = gen; }
 int JS_IsFlowShared(JSValueConst obj) {
     return JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT &&

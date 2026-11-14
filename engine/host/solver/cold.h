@@ -1008,15 +1008,20 @@ typedef struct {
     /* The 'b', 'h' and 'p' records read, and what became of each: under the same build, read against this
        session's seal and written again, identical to the record's bytes or not, or refused by the read (a name
        this seal holds no thing of its kind for); under another build, skipped. The four outcomes sum to the
-       three kinds. Named residual. Not covered: a read record is checked and dropped, never restored into the
-       member. Next diff builds: the member's delta rebuilt from them once every part has a writer. Absence shows
-       as: `parkCrossRestorable` members still replaying in the session that resumes them. */
+       three kinds. Named residual. Not covered: a read record is checked and dropped, and the delta an 'h' or
+       'p' read rebuilds (the `deltas_*` below) is compared and released, never installed as the member's. Next
+       diff builds: the rebuilt delta installed on a restorable member in place of its replay. Absence shows as:
+       `parkCrossRestorable` members still replaying in the session that resumes them. */
     long born, heapsegs, heads;
     /* …and the 'q' and 'n' records, the path constraint's segments and members' blobs, whose outcomes are
        summands of the same four: read, written again (concolic_pins_seg_write) and compared. */
     long pin_segs, pin_blobs;
     long registers;   /* …and the 'e' records, members' pending registers, read as a 'p' is */
     long cross_identical, cross_differs, cross_refused, cross_skipped;
+    /* The 'h' and 'p' records read under the same build, as deltas: each rebuilt into a segment or a head
+       (cow_seg_cross_read) and written again identical to the record's bytes or not, or unread (a refused read, a
+       segment below it unread, or an entry no reader takes). The three sum to the two kinds. */
+    long deltas_identical, deltas_differs, deltas_unread;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */

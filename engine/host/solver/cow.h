@@ -690,4 +690,19 @@ const void *cow_seg_below(const void *seg);
 /* Whether the heap shows the baseline: no chain installed and no head applied. */
 bool cow_baseline_shown(void);
 
+/* The cross-session read (solver/cold.c), the inverse of the three walks above: a frozen segment over `below`
+   (NULL: the baseline), or a head over `chain`, rebuilt from the values one record's walks handed, in their order
+   (`vals`, borrowed: each entry takes its own references), and the entry count the writer stated
+   (cow_entry_count). Every field must have its walk's type and every index must be within the count once; a record
+   that does not is refused with CHECK. NULL, with the kind this reader has none for in `gap`, for an entry no walk
+   writes (`entry unwritten`), a component record (CowRecordCross names no inverse of a place) or a weak entry whose
+   key was collected. The segment holds one reference (cow_seg_cross_release); the head is a delta of its own
+   (cow_delta_release), unapplied, whose fork generation is `fork_gen`. */
+int         cow_entry_count(const CowDelta *d, const void *seg);
+const void *cow_seg_cross_read(JSContext *ctx, const void *below, const JSValue *vals, int n, int count,
+                               const char **gap);
+CowDelta   *cow_delta_cross_read(JSContext *ctx, const void *chain, const JSValue *vals, int n, int count,
+                                 uint32_t fork_gen, const char **gap);
+void        cow_seg_cross_release(JSContext *ctx, const void *seg);
+
 #endif
