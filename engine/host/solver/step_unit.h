@@ -171,6 +171,8 @@
     X(AWAIT_DUE_REPLY,    "await-a-reply-at-its-due-point", ABOVE)                \
     /* an idle flow's reply clock moves to its next due point                  */ \
     X(REPLY_CLOCK_MOVE,   "move-to-the-next-reply-due-point", BELOW)              \
+    /* an answer the pass's own rungs made due, landed above the clock         */ \
+    X(LAND_DUE_NOW,       "land-an-answer-the-pass-made-due", ABOVE)              \
     /* NO `scheme-fetch-answered` ROW, AND ITS ABSENCE IS A STATEMENT. It named */ \
     /* the exit a flow took when the park it made AT ITS OWN CURSOR answered    */ \
     /* itself — Fetch §4.3 Scheme fetch building a `data:` script's response    */ \
@@ -195,11 +197,11 @@
     /* model defines and the scheduler runs at its own seam — so it is not an arm */ \
     /* of flow_step and costs no pick. It WAS one, at the bottom of this ladder   */ \
     /* behind a per-flow drain that this fixture has never once completed.        */ \
-    X(ORPHAN_SEED,        "seed-one-orphan-flow", BELOW)                          \
-    X(ORPHAN_ROUTE,       "hand-a-parked-drive-its-function", BELOW)              \
-    X(ORPHAN_RETIRE,      "retire-an-orphan-of-a-destroyed-document", BELOW)      \
+    X(ORPHAN_SEED,        "seed-one-orphan-flow", ABOVE)                          \
+    X(ORPHAN_ROUTE,       "hand-a-parked-drive-its-function", ABOVE)              \
+    X(ORPHAN_RETIRE,      "retire-an-orphan-of-a-destroyed-document", ABOVE)      \
     /* a take's walk gave the thread back between two stints (engine.c)      */ \
-    X(ORPHAN_WALK_RESTED, "rest-inside-an-orphan-take", BELOW)                    \
+    X(ORPHAN_WALK_RESTED, "rest-inside-an-orphan-take", ABOVE)                    \
     X(ORPHAN_RESUME,      "resume-a-parked-orphan-drive", ABOVE)                  \
     /* the same call held for its record and built below the owed rest,      */ \
     /* where nothing left to run reaches the recorded seed (engine.c)         */ \

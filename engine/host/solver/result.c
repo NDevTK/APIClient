@@ -2385,7 +2385,7 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                              "\"_orphanAskMemo\":%ld,\"_orphanAskEmpty\":%ld,\"_orphanAskTook\":%ld,"
                              /* …and which arm of the orphan rungs' gate decided each of its asks (engine.h's
                                 EngineOrphanGateCensus); the arms sum to `asks`, asserted at the accessor. */
-                             "\"_orphanGate\":{\"asks\":%ld,\"none\":%ld,\"program\":%ld,\"timer\":%ld,"
+                             "\"_orphanGate\":{\"asks\":%ld,\"none\":%ld,\"program\":%ld,"
                              "\"reaction\":%ld,\"uninspected\":%ld},"
                              /* …and what those walks cost, with both denominators. `_orphanWalkEntries /
                                 _orphanWalks` is the mean object-list length one take reads.
@@ -2470,7 +2470,7 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                      scensus, layoutm, schema,
                      orphansDriven, orphansAsked,
                      orphanExits.memo, orphanExits.empty, orphanExits.took,
-                     gate.asks, gate.none, gate.program, gate.timer, gate.reaction, gate.uninspected,
+                     gate.asks, gate.none, gate.program, gate.reaction, gate.uninspected,
                      (unsigned long long)orphanWalk.walks, (unsigned long long)orphanWalk.entries,
                      (unsigned long long)orphanWalk.walks_full,
                      (unsigned long long)orphanWalk.full_candidates,

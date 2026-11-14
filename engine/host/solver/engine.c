@@ -6769,11 +6769,11 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
  * only in the frame it resumes: a call of the orphan (JS_FlowNewCall) rather than a clone. It is preemptible,
  * forks, ranks and pages under the one policy; nothing loops over orphans.
  *
- * It runs at the one point where "nothing called this function" is a fact: the parent has no program, job,
- * timer, rendering opportunity or reply left. Earlier would drive a function the next program was about to call;
- * later would be a phase. One per step: the take hands over one function and this seeds one flow, so each seeded
- * flow is ranked against its siblings and the parent before the next is taken, and the delta it forks is that of
- * whichever flow reaches exhaustion next, the timeline where the uncalled fact holds.
+ * It runs at the first task boundary where "nothing called this function" is a fact: the parent has no program,
+ * job or reply left that can run page code, only a clock a page may keep for ever. Earlier would drive a function
+ * the next program was about to call. One per step: the take hands over one function and this seeds one flow, so
+ * each seeded flow is ranked against its siblings and the parent before the next is taken, and the delta it forks
+ * is that of whichever flow reaches that boundary next, the timeline where the uncalled fact holds.
  *
  * Arguments are unknown external input minted by concolic_new (domain-carrying, example-free), so a gate in the
  * body forks. Each argument has its own source identity, because the per-flow constraint tracker is keyed by
@@ -6828,14 +6828,14 @@ void engine_orphan_census(long *driven, long *asked) {
 }
 
 /* The arms of the orphan rungs' gate (engine.h's EngineOrphanGateCensus), counted per ask. */
-enum { GATE_NONE, GATE_PROGRAM, GATE_TIMER, GATE_REACTION, GATE_UNINSPECTED, GATE_ARMS };
+enum { GATE_NONE, GATE_PROGRAM, GATE_REACTION, GATE_UNINSPECTED, GATE_ARMS };
 static long g_gate_asks, g_gate_arm[GATE_ARMS];
 
-/* Can outstanding work still run this flow's page code? A drive claims that nothing called its body, and a call
- * built while something can still call it puts the drive's questions and that work's in an order a replay need
- * not reproduce. Asked at the moment of the ask, in one place, for both orphan rungs. A program row or a program
- * reply always can; so can an active timer; a fetch() reply can exactly when its promise holds a reaction, since
- * without one nothing holds the Response or can read its body. `seq_awaits` is the ladder's own row fact.
+/* Can outstanding work other than the clock still run this flow's page code? A drive claims that nothing called its
+ * body, and a call built while something can still call it puts the drive's questions and that work's in an order
+ * a replay need not reproduce. Asked at the moment of the ask, in one place, for both orphan rungs. A program row or
+ * a program reply always can; a fetch() reply can exactly when its promise holds a reaction, since without one
+ * nothing holds the Response or can read its body. `seq_awaits` is the ladder's own row fact.
  * Named residual. Not covered: a reply that has a reaction and never settles (a long poll) blocks drives for as
  * long as it is owed. Next diff builds: the drive and the reply's arrival as two orders, as security-cors's
  * deadline race does, since the reply's arrival is unknown. How its absence would show: `orphanGate.reaction`
@@ -6846,9 +6846,11 @@ static long g_gate_asks, g_gate_arm[GATE_ARMS];
 static int engine_outstanding_runs_page_code(JSContext *ctx, Flow *f, int seq_awaits) {
     int arm = GATE_NONE, n, i, ready;
 
+    /* A clock-driven source holds nothing: a page may re-arm one for as long as it lives (setInterval, a rAF loop),
+       so a seed held for it is never offered, and a replay's order is the seed's recorded arrival. Evidence: a
+       recorded gitpod replay asked this 341,449 times, an active timer answered 341,441, and nothing was driven. */
     g_gate_asks++;
     if (seq_awaits) arm = GATE_PROGRAM;
-    else if (g_timer_active_hook && g_timer_active_hook(ctx) > 0) arm = GATE_TIMER;
     /* An answered reply still on the register here is one this timeline has not taken: a replay holds it
        (flow_reply_held), or held it when this step chose its unit and has since consumed the slot it stood
        behind. Either way it is in flight to the timeline, as it was when the recording asked this gate, so it is
@@ -6884,9 +6886,9 @@ static int engine_outstanding_runs_page_code(JSContext *ctx, Flow *f, int seq_aw
 
 EngineOrphanGateCensus engine_orphan_gate_census(void) {
     EngineOrphanGateCensus c = { g_gate_asks, g_gate_arm[GATE_NONE], g_gate_arm[GATE_PROGRAM],
-                                 g_gate_arm[GATE_TIMER], g_gate_arm[GATE_REACTION], g_gate_arm[GATE_UNINSPECTED] };
+                                 g_gate_arm[GATE_REACTION], g_gate_arm[GATE_UNINSPECTED] };
 
-    DCHECK(c.none + c.program + c.timer + c.reaction + c.uninspected == c.asks,
+    DCHECK(c.none + c.program + c.reaction + c.uninspected == c.asks,
            "the orphan gate's arms do not account for its asks — each ask is counted at entry and its deciding "
            "arm once at exit, so a difference is an exit that skipped the arm count");
     return c;
@@ -7383,7 +7385,7 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
     /* A resumed drive that has its function back builds its own call where its record took the seed that minted
      * it: the recorded arms before that slot are its seeder's path, and the call's arms are the next in the same
      * chain. The body is handed over at its creation (engine_orphan_born), usually before the replay reaches that
-     * slot, and a seed sits below the clock-driven sources while this rung sits above them, so the call is held
+     * slot, which the record may place many task boundaries past this rung's first ask, so the call is held
      * (`at_record`) while decide_arrival_ahead says the record takes the seed past the cursor: the rungs below
      * replay the slots in front of it, held arrivals included. Built anyway on the call below the owed rest,
      * where nothing left to run reaches the recorded slot, and the call leaves the path there
@@ -11150,12 +11152,13 @@ static int flow_step(JSContext *ctx, Flow *f) {
                clock, and before the flow may rest or finish. */
             else if (flow_select_other_agent(ctx, f))
                 return flow_step_agent(ctx, f);
-            /* The flow's own recorded drive: the half of the orphan surface that stays above the clock. A resume is
-               this flow's own identity (recorded in a previous session as the drive of one body, carrying the path
-               that made it reachable, and able to do nothing else until handed that body), so it stays where the
-               flow's own work is; below an unbounded source it might never build its call. A seed manufactures a
-               member from a body nothing asked for, so it sits below the clock-driven sources. This rung builds a
-               call only where the record took its seed (engine_orphan_resume's `at_record`); a call held here is
+            /* The flow's own recorded drive, then the frontier's seed: the orphan surface, above the clock. A resume
+               is this flow's own identity (recorded in a previous session as the drive of one body, carrying the
+               path that made it reachable, and able to do nothing else until handed that body), so it stays where
+               the flow's own work is. A seed manufactures a member from a body nothing asked for, offered at this
+               task boundary before the clock moves, since a clock-driven source the page re-arms without end would
+               hold a rung below it for ever. This rung builds a call only where the record took its seed
+               (engine_orphan_resume's `at_record`); a call held here is
                built by the rung below the owed rest, which the exit's `orphan_want` assert depends on. A referenced
                document is served too (engine_set_referenced stops a last timeline finishing, not driving uncalled
                code). To reach here a member must first be dispatched (a member the pick never reaches asks nothing;
@@ -11172,12 +11175,18 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 /* A drive building its own call stands at its body, as a seeded drive does. */
                 engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
                 g_step_unit = engine_orphan_unit(orphan_step); return 0; }
-            /* An answer this pass's own work made due: the gate's asks above retire work on the open step, so the
+            /* The seed, behind the same answer of the gate: nothing ran between the two rungs. */
+            else if (gate == GATE_NONE && (orphan_step = engine_orphan_seed(ctx, f)) != 0) {
+                g_step_unit = engine_orphan_unit(orphan_step);
+                /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. */
+                engine_stand_running(f, FLOW_SITE_ACT, g_step_unit);
+                return 0; }
+            /* An answer this pass's own work made due: the orphan rungs above retire work on the open step, so the
                reply clock can pass a due point after the landing at the pass's start. The answer arrives at that
                point, before a clock-driven source below could run a task ahead of it: landed here, it is ordered
                against them by arrival at the next step's selection, or waited for there if the host owes it. */
             else if (engine_land_due_now(f)) {
-                g_step_unit = STEP_UNIT_REPLY_CLOCK_MOVE; return 0; }
+                g_step_unit = STEP_UNIT_LAND_DUE_NOW; return 0; }
             /* §8.1.7.3's in-parallel half, the first clock-driven source because it can defer: it compares the next
                rendering opportunity with the earliest timer expiry and yields to an earlier timer. Without it there
                is no requestAnimationFrame, ResizeObserver or IntersectionObserver delivery, no
@@ -11196,19 +11205,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
                visit (a period started or one callback queued), because §5.1 step 6 and §5.2 step 3.4 queue a task
                rather than loop. */
             else if (engine_clock_idle_asked(ctx)) { g_step_unit = STEP_UNIT_IDLE_PERIOD; return 0; }
-            /* The forced surface, below every source the page arranged (the project's decision, stated as the
-               rule): the three rungs above are work the page arranged, and a seed is work the engine forces from a
-               body nothing asked for, so the page's clock runs first. It is a priority, not a cap. Above the owed
-               return and behind the gate: "nothing called this function" is a fact once no outstanding work can
-               still run page code, and a reply nobody reacts to is not such work. The exit's two invariants hold
-               by position: `g_orphan_claims_unmet` needs this rung to have answered 0 on the pass that reaches
-               the exit, which the exit asserts through `gate`. */
-            else if ((gate = engine_outstanding_runs_page_code(ctx, f, seq_awaits)) == GATE_NONE &&
-                     (orphan_step = engine_orphan_seed(ctx, f)) != 0) {
-                g_step_unit = engine_orphan_unit(orphan_step);
-                /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. */
-                engine_stand_running(f, FLOW_SITE_ACT, g_step_unit);
-                return 0; }
             /* Only host-owed replies, an awaited script row or a refusal remain: no progress, and not finished.
              *
              * Below the clock-driven sources, as the lifecycle arm is: a debt no task source waits on must not
@@ -11328,7 +11324,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 }
                 if (g_referenced) { g_step_unit = STEP_UNIT_AWAIT_PEER; return FLOW_STEP_OWED; }
                 /* A resumed drive that never got its body back is counted on its way out. The seed is its own rung
-                   above this exit and its gate answered GATE_NONE on this pass (asserted above), so reaching the exit
+                   above this exit and its gate answered GATE_NONE on this pass (asserted below), so reaching the exit
                    means the seed's rung answered 0: the heap holds no untaken orphan at this instant. The orphan set is not final (a live flow creates function
                    objects, which is why js_closure2 bumps the generation), so the route is asked at a body's
                    creation (engine_orphan_born), satisfying a claim at the moment its body exists.
@@ -11345,8 +11341,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    two reads disagreeing reach the assert. */
                 DCHECK(gate == GATE_NONE,
                        "a flow reached the exit while the orphan gate said outstanding work can still run its page "
-                       "code — the owed return above takes every owed row and reply, so this is an active timer "
-                       "every clock-driven source declined, and the seed's rung was never asked on this pass");
+                       "code — the held-arrival rung and the owed return above take every row and reply the gate "
+                       "counts, so the seed's rung was never asked on this pass");
                 if (f->orphan_want) {
                     DCHECK(JS_IsUndefined(f->orphan_claim_fn),
                            "a flow holds an open orphan claim and a body at the same time — "

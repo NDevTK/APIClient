@@ -1510,10 +1510,10 @@ long engine_peer_marks_refused(void);
  * picked marker a fork does not copy, since `orphan`, `fn` and `visits` are all inherited. */
 void engine_orphan_census(long *driven, long *asked);
 /* Which arm decided each ask of the orphan rungs' gate, "can outstanding work still run this flow's page code":
-   `none` (no, so a drive may be seeded or resumed), `program` (a script row or a program reply is owed), `timer`
-   (a timer is active), `reaction` (a fetch() reply whose promise holds a reaction is owed) and `uninspected` (a
-   reply whose listeners this engine does not inspect is owed). `asks` is their sum, asserted here. */
-typedef struct { long asks, none, program, timer, reaction, uninspected; } EngineOrphanGateCensus;
+   `none` (no, so a drive may be seeded or resumed), `program` (a script row or a program reply is owed),
+   `reaction` (a fetch() reply whose promise holds a reaction is owed) and `uninspected` (a reply whose listeners
+   this engine does not inspect is owed). `asks` is their sum, asserted here. */
+typedef struct { long asks, none, program, reaction, uninspected; } EngineOrphanGateCensus;
 EngineOrphanGateCensus engine_orphan_gate_census(void);
 /* Which exit each orphan ask took, one struct so the partition is one sample: `memo` (the generation cache
  * answered without walking), `empty` (the walk found no takeable body; the walk sees only bodies with a live
