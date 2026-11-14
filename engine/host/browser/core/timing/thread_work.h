@@ -29,10 +29,11 @@
    it, which is why a probe is priced by its bytes and not per call. */
 #define THREAD_WORK_UNITS_PER_KIB_CONSTRAINT 6
 /* The orphan take walks the running timeline's lists of function objects (quickjs.c's JS_OrphanWalkStep), so it is
-   priced per 1024 entries and lists read: 112 ns an entry on the live `platform` fixture at load ~35 (scratchpad
-   level1w_walkrate.sh: 59876243 entries over 6.72 s of thread CPU), read as about half that unloaded, measured
-   on the walk that read every timeline's entries and asked each its ancestry. */
-#define THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES 256
+   priced per 1024 entries and lists read. The `orphanrest` fixture (2211ec3e, dev, load ~5.5) read 3,000,234 in
+   107,231 us of its stints' spans (twOrphanWalkUs), 35.7 ns each, against 137.6 ns a unit of stepUs over stepWork
+   with the spans and the charged units taken out, so 266 units. A placeholder: one fixture's uniform closures,
+   until the same reading from a real site whose walks run. */
+#define THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES 266
 /* The cycle collector, per 1024 units of its work (quickjs.h's JS_GCStep: an object or edge visited, an object
    freed), banked by solver/engine.c's engine_collect_slice in the instance's currency rather than a flow's,
    since the collection is no flow's. The `gcchurn` fixture (bff7adf2, dev, load ~20) spent 122,291 us of
