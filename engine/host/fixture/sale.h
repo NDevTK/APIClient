@@ -10,9 +10,9 @@
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
-   `saleswap`, `saledispatch`, `salemany`, `saleusp` and `salespread` are described at their constants. Twenty of
-   test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before
-   including this file. */
+   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread` and `salecdp` are described at their
+   constants. Twenty-one of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which
+   test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -368,6 +368,27 @@ static const char HTML_SALESPREAD[] =
     "} else {"
     "  var slSpO = { ...slSpSrc };"
     "  fetch('/api/sl-spread-busy?n=' + slSpN + '&a=' + slSpO.a);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm's work is one object spread (ECMA-262's CopyDataProperties) of a source with
+   many own data properties, made before the fork, so the member sold beside the owing one rests in a keyed read
+   the spread's machine requested (the read's anchor at the top of its chain, the machine its requester), the
+   machine's header holding that read's sub-sequence in flight. */
+static const char HTML_SALECDP[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slCdS = {};"
+    "for (var slCdI = 0; slCdI < 100000; slCdI++) slCdS['k' + slCdI] = slCdI & 1;"
+    "var slCdOwe = location.hash === '#owe';"
+    "if (slCdOwe) {"
+    "  fetch('/api/sl-cdp-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-cdp-done?b=' + t.length); });"
+    "} else {"
+    "  var slCdO = { ...slCdS };"
+    "  fetch('/api/sl-cdp-busy?a=' + slCdO.k99999 + '&b=' + slCdO.k99998);"
     "}"
     "</script>"
     TF_CANVAS_INK
