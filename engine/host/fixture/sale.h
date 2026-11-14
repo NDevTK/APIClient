@@ -10,7 +10,7 @@
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
-   `saleswap`, `saledispatch` and `salemany` are described at their constants. Eighteen of test_forced.c's
+   `saleswap`, `saledispatch`, `salemany` and `saleusp` are described at their constants. Nineteen of test_forced.c's
    exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including
    this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
@@ -327,6 +327,27 @@ static const char HTML_SALEMANY[] =
     "for (var slManyI = 1; slManyI <= 11; slManyI++) if (location.hash.charCodeAt(slManyI) === 97) slManyB++;"
     "fetch('/api/sl-many-owed?b=' + slManyB).then(function (r) { return r.text(); })"
     "  .then(function (t) { fetch('/api/sl-many-done?b=' + slManyB + '&t=' + t.length); });"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm first asks URLSearchParams.get(name) of a list parsed from the URL's query,
+   made before the fork, whose answer is a fork (URL §6.2's name chain over an unknown string), so a member sold
+   beside the owing one can rest at that ask in the IDL member's machine, at the top of its chain, its body
+   state holding the name chain's supplied key; the busy loop follows the ask. */
+static const char HTML_SALEUSP[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slUsP = new URLSearchParams(location.search);"
+    "var slUsOwe = location.hash === '#owe';"
+    "if (slUsOwe) {"
+    "  fetch('/api/sl-usp-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-usp-done?b=' + t.length); });"
+    "} else {"
+    "  var slUsG = slUsP.get('q') === null ? 0 : 1;"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-usp-busy?n=' + slN + '&g=' + slUsG);"
+    "}"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

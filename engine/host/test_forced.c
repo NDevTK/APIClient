@@ -1722,7 +1722,7 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-catch-owed", "/api/sl-pexec-owed", "/api/sl-asyncfn-owed",
                                         "/api/sl-root-owed", "/api/sl-apply-owed",
                                         "/api/sl-asyncres-owed", "/api/sl-find-owed", "/api/sl-cell-owed",
-                                        "/api/sl-swap-owed", "/api/sl-dispatch-owed" };
+                                        "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed" };
 
     urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
@@ -3023,6 +3023,7 @@ TF_DOCS[] = {
     { "saleswap", HTML_SALESWAP },
     { "saledispatch", HTML_SALEDISPATCH },
     { "salemany", HTML_SALEMANY },
+    { "saleusp", HTML_SALEUSP },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20241,7 +20242,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sale-many-index: in salemany, a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did.
    sale-many-spill-index: in salemany, the pager's pick of the stub whose bytes go to the disk tier stood over
-   a thousand written stubs and read at most four per family it read off an index. */
+   a thousand written stubs and read at most four per family it read off an index.
+   sale-usp-*: as sale-find-*, for a member sold resting at the fork URLSearchParams.get asked of a list parsed
+   from the query, its report reading the arm that holds the tuple. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -20258,7 +20261,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
     int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, rr = 1, fw = 1, fr = 1, cw = 1, cr = 1, sw = 1, sr = 1;
-    int dw = 1, dr = 1, mi = 1, ms = 1;
+    int dw = 1, dr = 1, mi = 1, ms = 1, uw = 1, ur = 1;
+    const char *uwwhy = NULL, *urwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL;
@@ -20460,6 +20464,26 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "return within the session with its count");
     }
     {
+        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
+                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
+        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
+                              "none was sold resting in the get/has machine's anchor";
+
+        fold_row(&uw, &uwwhy, armed, unarmed);
+        fold_row(&uw, &uwwhy, gk_end && !tf_span_has(gk, gk_end, "URLSearchParams class the get(name)")
+                                  && !tf_span_has(gk, gk_end, "\"stepField buf\"")
+                                  && !tf_span_has(gk, gk_end, "\"stepField views\""),
+                 "a sale waited on the get/has machine, a `buf` field or an unaudited state (`views`), or the "
+                 "result carries no `waitsGapKinds`: the IDL member's machine resting at its ask was not written");
+        fold_row(&ur, &urwhy, armed, unarmed);
+        fold_row(&ur, &urwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&ur, &urwhy, param_value_is(js, "/api/sl-usp-busy", "n", "100000")
+                                  && param_value_is(js, "/api/sl-usp-busy", "g", "1"),
+                 "NOT REACHED: no /api/sl-usp-busy record with n=100000 and g=1, so the member sold at the ask "
+                 "did not return within the session on the arm whose query holds the tuple");
+    }
+    {
         const char *scc = cat ? strstr(cat, "\"cells\":") : NULL;
 
         fold_row(&cw, &cwwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && scc &&
@@ -20607,6 +20631,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-swap-returns", sr, "slSwOwe", SESS_EXPLORE, srwhy },
         { "sale-dispatch-written", dw, "slDpOwe", SESS_EXPLORE, dwwhy },
         { "sale-dispatch-returns", dr, "slDpOwe", SESS_EXPLORE, drwhy },
+        { "sale-usp-written", uw, "slUsOwe", SESS_EXPLORE, uwwhy },
+        { "sale-usp-returns", ur, "slUsOwe", SESS_EXPLORE, urwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },
