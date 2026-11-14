@@ -303,6 +303,13 @@ METRIC(scan_index_entries, "scanIndexEntries", LIFETIME, "entry", PROCESS, "solv
    difference, against `members` and `families` at the two samples. The never-dispatched question the dispatch
    ask's plateau rows put to the index is counted in the entries and not here: it is part of the ask it answers. */
 METRIC(scan_index_asks, "scanIndexAsks", LIFETIME, "ask", PROCESS, "solver/flow.c", INT)
+/* …and, in a dev build, the asks flow_pick compared with a walk of every member in the order, written stubs
+   included (zero in release, which does not compare): the count, the most written stubs in the order at one of
+   them, and the digests of the two sides' answers, equal exactly when every compared ask agreed. */
+METRIC(pick_oracle_asks, "pickOracleAsks", LIFETIME, "ask", PROCESS, "solver/flow.c", INT)
+METRIC(pick_oracle_stubs_max, "pickOracleStubsMax", MAXIMUM, "member", PROCESS, "solver/flow.c", INT)
+METRIC(pick_oracle_ix_digest, "pickOracleIndexDigest", GAUGE, "digest", PROCESS, "solver/flow.c", INT)
+METRIC(pick_oracle_walk_digest, "pickOracleWalkDigest", GAUGE, "digest", PROCESS, "solver/flow.c", INT)
 /* …and how often the hook was asked. The rival rescan is close to half of all frontier
    weighing; this tells a cache that absorbs nothing (repair the cache) from a generation
    moving as fast as the hook is consulted (the page branching). `scanRivalRuns /

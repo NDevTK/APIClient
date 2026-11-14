@@ -13592,6 +13592,7 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     DCHECK(f->cold && s != NULL && s->n_vals >= SALE_WRITE_FIXED && f->n_agents == 1 && f->delta != NULL &&
                JS_IsUndefined(f->fn) && JS_IsUndefined(f->agents[0].jobs) && f->agents[0].frame == NULL,
            "a restore was asked of a member that is not a written stub holding no bulk");
+    flow_restore_begin(f);
     if (s->spill_key) engine_sale_fill(s);
     cow_chain_fill((CowDelta *)f->delta);
     /* Through the refusal edge, armed across the switch-in with this member kept out of the sale. */

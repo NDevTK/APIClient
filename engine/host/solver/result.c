@@ -910,6 +910,10 @@ char *result_wfq_json(void) {
     METRIC_SET(scan_census_weights, flow_scan_weights(FLOW_SCAN_CENSUS));
     METRIC_SET(scan_index_entries, flow_ix_entries());
     METRIC_SET(scan_index_asks, flow_ix_asks());
+    METRIC_SET(pick_oracle_asks, flow_pick_oracle_asks());
+    METRIC_SET(pick_oracle_stubs_max, flow_pick_oracle_stubs_max());
+    METRIC_SET(pick_oracle_ix_digest, flow_pick_oracle_digest(0));
+    METRIC_SET(pick_oracle_walk_digest, flow_pick_oracle_digest(1));
     METRIC_SET(preempt_asks_lifetime, engine_preempt_asks());
     METRIC_SET(rival_miss_gen, rm.gen);
     METRIC_SET(rival_miss_cur, rm.cur);

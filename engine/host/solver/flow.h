@@ -103,11 +103,13 @@ typedef struct FlowIxNode {
 } FlowIxNode;
 
 /* A member's operand tuple and, while it represents its class, its node in its branch bucket's treap (flow.c's
-   flow_ix_* banner). A class is the members of one site with one tuple (turn, the three fitness fields), which weigh
-   the same to the bit and take one turn; the treap holds one node per class, in search order by the tuple and
-   heap order by `prio`, carrying the class's key and, over its subtree, the largest key (`max`), the least turn
-   among the classes at it (`maxturn`), the lowest birth sequence among the classes at both (`floor`), the largest
-   key of a class holding a never-dispatched member (`nmax`, -INFINITY when none) and the smallest key (`min`). `cls` is the
+   flow_ix_* banner). A class is the members of one site with one tuple (turn, the three fitness fields, and
+   `stub`, whether its members are written stubs), which weigh the same to the bit and take one turn; the treap
+   holds one node per class, in search order by the tuple and heap order by `prio`, carrying the class's key and,
+   over its subtree, the largest key (`max`), the least turn among the classes at it (`maxturn`), the lowest birth
+   sequence among the classes at both (`floor`), the largest key of a class holding a never-dispatched member
+   (`nmax`, -INFINITY when none) and the smallest key of a resident class (`min`, INFINITY when none, since the
+   pager's tail sells residents only). `cls` is the
    class's members in a heap by birth sequence, `ncls` and `nnever` how many there are and how many were never
    dispatched; all of these are read off the representative, the class's oldest member, only. */
 typedef struct FlowIxTreap {
@@ -116,6 +118,7 @@ typedef struct FlowIxTreap {
     int64_t notch, maxturn;
     double replay, surv;
     int rung;
+    unsigned char stub;
     uint64_t seq, floor;
     uint64_t prio;
     struct FlowIxNode *cls;
@@ -507,9 +510,11 @@ typedef struct Flow {
        ranks it, and its recipe: the decision blob, the candidate, drive and commitment fields, the routed records
        it has not delivered, the log of those it has, and its reply trail. What a replay of that recipe re-derives
        is given back, and its register holds only stand-ins for the parks the host can still answer
-       (pending_stand_ins). It is out of the order's index and the host-owed list, so no query picks or sells it.
-       A stub whose sale wrote it (`sold`) keeps its host-owed mark and stands on the written list, which the pick
-       weighs beside the index; its pick restores it in place (engine.c). */
+       (pending_stand_ins). It is out of the host-owed list and out of the pager's tail, so no query sells it.
+       A stub whose sale wrote it (`sold`) keeps its host-owed mark and stands on the written list; while it is not
+       host-owed it stands in the order's index in a class of its own (FlowIxTreap's `stub`), so the pick reads it
+       as it reads a resident member, and its pick restores it in place (engine.c). An unwritten stub is in no
+       query. */
     int cold;
     FlowSold *sold;
     /* Is the fork assembling this sibling (flow_assembly_begin to flow_assembly_end)? It is then out of the order's
@@ -878,7 +883,8 @@ typedef struct Flow {
        (members out of the index, re-admitted by flow_wake_owed_holding). NULL-linked, owned by flow.c. */
     struct Flow *away_prev, *away_next;
     struct Flow *owed_prev, *owed_next;
-    /* …and the written list (stubs whose sale wrote them, flow.c's g_rest_head), which the pick weighs. */
+    /* …and the written list (stubs whose sale wrote them, flow.c's g_rest_head), which a wake and the disk tier
+       read. */
     struct Flow *rest_prev, *rest_next;
     /* Its links on its family's list of indexed observed-class members (flow.c's flow_observed_class), and whether
        it stands on it. Owned by flow.c. */
@@ -1782,6 +1788,12 @@ int64_t flow_observed_ask_members_max(void);
    the index's own work beside `scan<Entry>Weights`, the members it weighed. Never reset; may be differenced. */
 int64_t flow_ix_entries(void);
 int64_t flow_ix_asks(void);
+/* What flow_pick's sampled oracle compared, in a dev build (zero in release, where it does not run): the asks
+   compared with a walk of the order, the most written stubs in the order at one of them, and the digest of the
+   index's answers (`walk` 0) and of the walk's (`walk` 1), low 52 bits. Lifetime, never reset. */
+int64_t flow_pick_oracle_asks(void);
+int64_t flow_pick_oracle_stubs_max(void);
+int64_t flow_pick_oracle_digest(int walk);
 
 /* Lifetime count of rank changes (raises of frontier_rank_changed): the denominator of the hook's rescan count.
  * The hook rescans when `flow_frontier_gen() != g_seen_gen || cur != g_seen_cur` (engine.c), so its cadence is
@@ -2208,11 +2220,14 @@ void  flow_release_bulk(JSContext *ctx, Flow *f);
    read. One sale at a time, asserted. flow_release frees a stub's remainder like any member's.
    A stub the sale wrote (`sold`, set before begin) is on the written list with its host-owed mark kept, and
    keeps what its restore reads and the bytes do not hold: its delta's frozen chain, its DOM base, its pin blob,
-   its program rows and cursor, and its snapshot references. */
+   its program rows and cursor, and its snapshot references. The end puts a written stub that is not host-owed in
+   the order's index, in a stub class, under the key begin read. */
 void  flow_sale_begin(Flow *f);
 void  flow_sale_end(Flow *f, JSValue stand_ins);
-/* The flow.c half of a written stub's restore, once engine.c has read its bulk back: it is resident again, off
-   the written list and in the order's index (it was picked, so it is not host-owed), with its rank unmoved. */
+/* The flow.c halves of a written stub's restore: begin takes it out of the order's index before engine.c reads
+   its bulk back, and end makes it resident again, off the written list and back in the index in a resident
+   class (it was picked, so it is not host-owed), with its rank unmoved. */
+void  flow_restore_begin(Flow *f);
 void  flow_restore_end(Flow *f);
 /* Frees a written member's bytes, in memory or on the disk tier, and the graph's anchors. */
 void  flow_sold_free(JSContext *ctx, FlowSold *s);

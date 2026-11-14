@@ -358,12 +358,12 @@ struct FlowSite {
     int64_t seen;
     int64_t priced;
     long members;               /* live members whose `at` names it */
-    /* Its node in its family's site heap, set while it holds an indexed member (`ix_bin`), and in the family's
-       tail heap under the same flag (`ix_bm`), its node in the family's never-dispatched heap (`ix_bnin`), the root
-       of its members' class treap, and its node in one query's queue. */
+    /* Its node in its family's site heap, set while it holds an indexed member (`ix_bin`), in the family's tail
+       heap while it holds an indexed resident member (`ix_bmin`, `ix_bm`), its node in the family's
+       never-dispatched heap (`ix_bnin`), the root of its members' class treap, and its node in one query's queue. */
     FlowIxNode ix_b, ix_bn, ix_bm, ix_q;
     FlowIxTreap *ix_members;
-    unsigned char ix_bin, ix_bnin;
+    unsigned char ix_bin, ix_bmin, ix_bnin;
     /* Its observed-class members (flow_obs_link) in two heaps by fitness, the largest and the negated smallest at
        the roots, their count, and its nodes in its family's two observed heaps, set under `ix_obin`. */
     FlowIxNode *obs_max, *obs_min;
@@ -546,7 +546,7 @@ static void flow_site_leave(Flow *f) {
     DCHECK(st != NULL && st->members > 0, "a member left a class it does not stand in, or one counting no member");
     f->at = NULL;
     if (--st->members > 0) return;
-    DCHECK(!st->ix_bin && !st->ix_bnin && !st->ix_members && !st->ix_obin && !st->obs_max && !st->obs_min &&
+    DCHECK(!st->ix_bin && !st->ix_bmin && !st->ix_bnin && !st->ix_members && !st->ix_obin && !st->obs_max && !st->obs_min &&
                st->obs_n == 0,
            "a class lost its last member while still filed in the order's index — every member leaves the index "
            "before it leaves its class");
@@ -742,7 +742,7 @@ static void ix_push(FlowIxNode **root, FlowIxNode *x);
 static void ix_unlink(FlowIxNode **root, FlowIxNode *x);
 static FlowAcct *g_ix_fams;   /* the families holding an indexed member, linked through `ix_fprev`/`ix_fnext` */
 static long g_ix_fams_n;      /* …how many */
-static long g_ix_n;           /* members in the index: the frontier's members not host-owed */
+static long g_ix_n;           /* members in the index: the runnable order (flow_in_order) */
 static long g_ix_never_n;     /* …of those, the ones never dispatched (`picks == 0`) */
 static uint64_t g_ix_seq;     /* the last treap sequence number flow_new gave a member; never reused */
 static Flow *g_owed_head;     /* the host-owed members, out of the index; see flow_owed_link */
@@ -2889,6 +2889,7 @@ void flow_sold_free(JSContext *ctx, FlowSold *s) {
 
 /* A written stub never picked, released with the registry: its bytes and what it kept for its restore. */
 static void flow_stub_release(JSContext *ctx, Flow *f) {
+    if (f->ix_in) flow_ix_remove(f);
     flow_rest_unlink(f);
     flow_sold_free(ctx, f->sold); f->sold = NULL;
     cow_delta_release(ctx, (CowDelta *)f->delta); f->delta = NULL;
@@ -2908,6 +2909,14 @@ Flow *flow_sold_worst(const Flow *keep, bool (*ok)(const Flow *m)) {
         if (!worst || w < ww) { worst = m; ww = w; }
     }
     return worst;
+}
+
+void flow_restore_begin(Flow *f) {
+    DCHECK(f != NULL && f->cold && f->sold != NULL && f->bulk_released && !f->held && f != g_running &&
+               g_sale_of == NULL && f->ix_in == !f->owed,
+           "a restore began on a member that is not a written stub, or one whose index state disagrees with its "
+           "host-owed mark");
+    if (f->ix_in) flow_ix_remove(f);
 }
 
 void flow_restore_end(Flow *f) {
@@ -2981,8 +2990,8 @@ void flow_sale_begin(Flow *f) {
     if (f->sold) flow_rest_link(f);
     f->cold = 1;
     g_cold_n++;
-    /* The eligible set lost a member, as when one is held: a stub is out of the index while it is cold, and a
-       written one is weighed by the pick off its own list. */
+    /* The eligible set lost a member for the length of the sale, as when one is held; a written one not host-owed
+       comes back into the index as a stub when the sale ends. */
     frontier_rank_changed();
 }
 
@@ -3013,6 +3022,9 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
     }
 #endif
     g_sale_of = NULL;
+    /* A written stub keeps its rank: its key stood still across the sale (asserted above), so it is indexed as it
+       stood, in a stub class, and a sale moves no pick. */
+    if (f->sold && !f->owed) flow_ix_insert(f);
 }
 
 /* The part of a release a park record does not read (flow.h): the compile, the continuations and frames, the
@@ -5051,6 +5063,7 @@ static int ix_t_cmp(const FlowIxTreap *a, const FlowIxTreap *b) {
     if (a->rung != b->rung) return a->rung < b->rung ? -1 : 1;
     if (a->replay != b->replay) return a->replay < b->replay ? -1 : 1;
     if (a->surv != b->surv) return a->surv < b->surv ? -1 : 1;
+    if (a->stub != b->stub) return a->stub < b->stub ? -1 : 1;
     return 0;
 }
 
@@ -5067,7 +5080,7 @@ static void ix_t_fold(FlowIxTreap *n, const FlowIxTreap *c) {
 }
 
 static void ix_t_fix(FlowIxTreap *n) {
-    n->max = n->key; n->maxturn = n->notch; n->min = n->key; n->floor = n->seq;
+    n->max = n->key; n->maxturn = n->notch; n->min = n->stub ? INFINITY : n->key; n->floor = n->seq;
     n->nmax = n->nnever > 0 ? n->key : -INFINITY;
     ix_t_fold(n, n->l); ix_t_fold(n, n->r);
 }
@@ -5122,19 +5135,20 @@ static void ix_t_remove(FlowIxTreap **root, FlowIxTreap *x) {
    with that class's turn and age), so it bounds every member standing there. */
 static void flow_ix_site_sync(FlowSite *st) {
     FlowAcct *fam = st->fam;
-    if (st->ix_bin) {
-        ix_unlink(&fam->ix_sites, &st->ix_b); ix_unlink(&fam->ix_msites, &st->ix_bm); st->ix_bin = 0;
-    }
+    if (st->ix_bin) { ix_unlink(&fam->ix_sites, &st->ix_b); st->ix_bin = 0; }
+    if (st->ix_bmin) { ix_unlink(&fam->ix_msites, &st->ix_bm); st->ix_bmin = 0; }
     if (st->ix_bnin) { ix_unlink(&fam->ix_nsites, &st->ix_bn); st->ix_bnin = 0; }
     if (st->ix_members) {
         const FlowIxTreap *t = st->ix_members;
         double x = site_key(st, t->max);
         ix_set(&st->ix_b, x, x, t->max, t->maxturn, t->floor);
         ix_push(&fam->ix_sites, &st->ix_b); st->ix_bin = 1;
-        /* And in the tail heap, keyed on the negated site-relative half over the treap's smallest key, so the
-           max-heap's order is the ascending order of the site's least member. */
-        ix_set(&st->ix_bm, -site_key(st, t->min), -site_key(st, t->min), -site_key(st, t->min), 0, 0);
-        ix_push(&fam->ix_msites, &st->ix_bm);
+        /* And in the tail heap, keyed on the negated site-relative half over the treap's smallest resident key,
+           so the max-heap's order is the ascending order of the site's least resident member. */
+        if (t->min < INFINITY) {
+            ix_set(&st->ix_bm, -site_key(st, t->min), -site_key(st, t->min), -site_key(st, t->min), 0, 0);
+            ix_push(&fam->ix_msites, &st->ix_bm); st->ix_bmin = 1;
+        }
         if (t->nmax > -INFINITY) {
             ix_set(&st->ix_bn, site_key(st, t->nmax), 0.0, 0.0, 0, 0);
             ix_push(&fam->ix_nsites, &st->ix_bn); st->ix_bnin = 1;
@@ -5227,16 +5241,18 @@ static void ix_t_stamp(Flow *f) {
     f->ix_t.replay = f->cand_replay;
     f->ix_t.surv = f->cand_surv;
     f->ix_t.rung = f->cand_rung;
+    f->ix_t.stub = (unsigned char)f->cold;
 }
 
 static void flow_ix_insert(Flow *f) {
     FlowSite *st;
     FlowIxTreap *c;
     DCHECK(f != NULL && !f->ix_in && !flow_host_owed(f) && f->family != NULL && f->acct != NULL &&
-           f->at != NULL && f->ix_t.seq != 0,
-           "a member entered the order's index twice, while host-owed, without the site and family its key is "
-           "read against, or without the sequence number flow_new gives it — the index holds exactly the members not "
-           "host-owed, each once");
+           f->at != NULL && f->ix_t.seq != 0 && !f->held && !f->assembling &&
+           (!f->cold || (f->sold != NULL && f->bulk_released && f != g_sale_of)),
+           "a member entered the order's index twice, while host-owed, held or assembling, as a stub its sale did not "
+           "write or one still being sold, without the site and family its key is read against, or without the "
+           "sequence number flow_new gives it — the index holds exactly the runnable order, each member once");
     st = f->at;
     DCHECK(st->fam == f->family,
            "a member stands at a site in another family's ledger — flow_stand_at and the fork resolve a site in the "
@@ -5291,6 +5307,7 @@ static void flow_ix_rekey(Flow *f) {
     fresh.key = flow_index_key(f); fresh.notch = flow_service_notch(f);
     fresh.replay = f->cand_replay; fresh.surv = f->cand_surv;
     fresh.rung = f->cand_rung;
+    fresh.stub = (unsigned char)f->cold;
     if (fresh.key == f->ix_t.key && ix_t_cmp(&fresh, &f->ix_t) == 0) return;
     flow_ix_remove(f);
     flow_ix_insert(f);
@@ -5483,16 +5500,19 @@ static void ix_mq_push(FlowIxNode **q, FlowIxNode *n, double lb, uint64_t seq, u
     ix_push(q, n);
 }
 
-/* A treap subtree as a tail entry, bounded below by its smallest key at its family's coordinate. */
+/* A treap subtree as a tail entry, bounded below by its smallest resident key at its family's coordinate; a
+   subtree of written stubs alone holds nothing the pager sells and is not entered. */
 static void ix_mq_push_tree(FlowIxNode **q, const FlowIxNode *parent, FlowIxTreap *n, const FlowSite *st) {
     FlowIxNode *e = &IX_TREAP_FLOW(n)->ix_qt;
+    if (n->min == INFINITY) return;
     ix_mq_push(q, e, acct_family_coord(IX_TREAP_FLOW(n)->family) + site_key(st, n->min), 0, IX_Q_TREE);
     DCHECK(!ix_above(e, parent), "a treap subtree's lower bound in the order's tail query ranks below the entry it "
                                  "was opened from — a site's tail key or a parent's `min` is stale against its "
                                  "treap");
 }
 
-/* The indexed minimum: the lowest-weight member not host-owed, `exclude` skipped, best-first over lower bounds.
+/* The indexed resident minimum: the lowest-weight resident member not host-owed, `exclude` skipped, best-first
+   over lower bounds (a written stub is sold already, so its class is not entered).
    Every entry's key bounds every member below it from below, in flow_order_key's composition over operands no
    larger than any member's (rounding to nearest is monotone in each), and a member's own entry is its weight
    exactly, so the first member entry taken is the minimum. The pager's tail (flow_worst); `entries` counts the
@@ -5502,8 +5522,7 @@ static Flow *flow_ix_tail(const Flow *exclude, int64_t *entries, int64_t *weighe
     FlowAcct *fam;
     for (fam = g_ix_fams; fam; fam = fam->ix_fnext) {
         FlowIxNode *top = fam->ix_msites;
-        DCHECK(top != NULL, "a family on the order's list has an empty tail heap — flow_ix_site_sync files a "
-                            "site in both heaps under one flag");
+        if (!top) continue;   /* every member it holds in the index is a written stub */
         ix_mq_push(&q, &IX_MSITE(top)->ix_q, acct_family_coord(fam) - top->key, 0, IX_Q_SITE);
     }
     while (q) {
@@ -5523,9 +5542,9 @@ static Flow *flow_ix_tail(const Flow *exclude, int64_t *entries, int64_t *weighe
             FlowSite *br = (FlowSite *)((char *)e - offsetof(FlowSite, ix_q));
             FlowIxTreap *t = br->ix_members;
             FlowAcct *f = IX_TREAP_FLOW(t)->family;
-            DCHECK(br->ix_bin && t != NULL && br->ix_bm.key == -site_key(br, t->min),
-                   "a site in the order's tail heap holds no member, or its key is not its negated optimism at its "
-                   "treap's `min` — flow_ix_site_sync files it from both");
+            DCHECK(br->ix_bmin && t != NULL && t->min < INFINITY && br->ix_bm.key == -site_key(br, t->min),
+                   "a site in the order's tail heap holds no resident member, or its key is not its negated optimism "
+                   "at its treap's `min` — flow_ix_site_sync files it from both");
             ix_mq_push_tree(&q, e, t, br);
             for (int side = 0; side < 2; side++) {
                 FlowIxNode *c = side ? br->ix_bm.r : br->ix_bm.l;
@@ -5537,9 +5556,10 @@ static Flow *flow_ix_tail(const Flow *exclude, int64_t *entries, int64_t *weighe
                                          "member ranks below its parent's");
             }
         } else {
-            Flow *r = (Flow *)((char *)e - offsetof(Flow, ix_qt)), *m = r;
-            /* The class through its oldest member that is not the excluded one. */
-            if (m == exclude) {
+            Flow *r = (Flow *)((char *)e - offsetof(Flow, ix_qt)), *m = r->ix_t.stub ? NULL : r;
+            /* The class through its oldest member that is not the excluded one; a class of written stubs only
+               through its subtrees. */
+            if (m && m == exclude) {
                 FlowIxNode *top = r->ix_t.cls, *l = top->l, *rt = top->r;
                 FlowIxNode *n2 = !l ? rt : !rt ? l : (ix_above(l, rt) ? l : rt);
                 m = n2 ? IX_CLASS_FLOW(n2) : NULL;
@@ -5653,11 +5673,13 @@ void flow_set_host_owed(Flow *f) {
 void flow_clear_host_owed(Flow *f) {
     DCHECK(f != NULL, "a host event cleared the mark of no flow at all");
     /* A clear reaches marked and unmarked members alike (the host answers whoever it reaches), and only a marked one
-       comes back into the order's index. A stub is on neither list: a written one's clear makes it pickable. */
+       comes back into the order's index. A stub is on neither list: a written one's clear makes it pickable, in
+       its stub class. */
     int was_owed = flow_host_owed(f) && !f->cold;
+    int stub_owed = flow_host_owed(f) && f->cold && f->sold != NULL && f != g_sale_of;
     if (was_owed) flow_owed_unlink(f);
     f->owed = 0;
-    if (was_owed) flow_ix_insert(f);
+    if (was_owed || stub_owed) flow_ix_insert(f);
     /* And this direction needs it as much: a clear makes eligible a flow the scheduler's last pick could not
        consider, and the pick and the preempt hook do not run at the same instant. A clear landing during the picked
        flow's first step (flow_deliver_one_reply settles the shared document-script slot for every flow waiting on
@@ -5716,15 +5738,16 @@ void flow_wake_owed_holding(const JSValue *recs, int n) {
     /* And the written stubs that kept their mark: a stub's register is its stand-ins (pending_stand_ins), keyed
        under their pairs, so a fill or a refusal writes them as it writes every resident record; a record named
        outside the stub is its bytes' own (flow_sold_names), which the write answers in place. A woken stub
-       stays on the written list, which the pick weighs once it is not owed; its restore moves each stand-in's
-       answer onto the register it reads back (pending_restore). */
+       stays on the written list and enters the order's index in its stub class; its restore moves each
+       stand-in's answer onto the register it reads back (pending_restore). */
     for (m = g_rest_head; m; m = m->rest_next) {
-        DCHECK(m->cold && m->sold != NULL && !m->ix_in && m->owed_prev == NULL && m->owed_next == NULL &&
-                   g_owed_head != m,
-               "a member on the written list is not a written stub, or stands in the order's index or on the "
-               "host-owed list");
+        DCHECK(m->cold && m->sold != NULL && (m == g_sale_of || m->ix_in == !m->owed) && m->owed_prev == NULL &&
+                   m->owed_next == NULL && g_owed_head != m,
+               "a member on the written list is not a written stub, stands on the host-owed list, or stands in the "
+               "order's index other than exactly while it is not host-owed");
         if (!m->owed || !(flow_register_holds(m, recs, n) || flow_sold_names(m, recs, n))) continue;
         m->owed = 0;
+        if (m != g_sale_of) flow_ix_insert(m);   /* one being sold is indexed as its sale ends */
         woke++;
     }
     /* A re-admission changes the eligible set, the ranking change the preempt hook's rival cache keys on. */
@@ -5962,6 +5985,64 @@ static Flow *flow_pick_walk(FlowScan why) {
 static int64_t g_ix_entries;   /* lifetime: queue entries the index's asks took, published as `scanIndexEntries` */
 static int64_t g_ix_asks;      /* lifetime: the runnable asks those entries were taken for, `scanIndexAsks` */
 
+#if APICLIENT_DEV
+/* Is `m` in the runnable order, read off its own fields and not off the index: a resident member neither held,
+   assembling nor host-owed, or a written stub not host-owed and not being sold. What the index holds, as the
+   oracles below re-derive it. */
+static int flow_in_order(const Flow *m) {
+    if (m->held || m->assembling || flow_host_owed(m)) return 0;
+    return !m->cold || (m->sold != NULL && m != g_sale_of);
+}
+
+/* The runnable ask answered by walking every member with the order's comparator: the maximum of the members in
+   the order but `exclude`, then the seed's rule (it keeps the thread unless that maximum ranks strictly above it
+   birth order aside), the seed folded in only while it is in the order. flow_pick's oracle and flow_ix_check's. */
+static const Flow *flow_pick_oracle(const Flow *seed, const Flow *exclude, long *stubs) {
+    const Flow *best = NULL;
+    *stubs = 0;
+    for (int i = 0; i < g_flows_n; i++) {
+        const Flow *m = g_flows[i];
+        if (m == exclude || !flow_in_order(m)) continue;
+        if (m->cold) (*stubs)++;
+        if (!best || flow_order_above(m, best)) best = m;
+    }
+    if (seed && flow_in_order(seed) && (!best || !flow_order_unseats(best, seed))) best = seed;
+    return best;
+}
+
+/* What flow_pick's sampled oracle compared (`pickOracle*`, dev only): the asks, the most written stubs standing in
+   the order at one of them, and FNV-1a over the birth sequence each side answered, so equal digests over armed
+   asks say the index answered every sampled ask as the walk did. */
+static int64_t g_oracle_asks, g_oracle_stubs_max;
+static uint64_t g_oracle_ix_digest = 14695981039346656037ULL, g_oracle_walk_digest = 14695981039346656037ULL;
+static void oracle_fold(uint64_t *d, const Flow *f) {
+    uint64_t b = f ? f->ix_t.seq : 0;
+    for (int i = 0; i < 8; i++) { *d ^= (b >> (8 * i)) & 0xff; *d *= 1099511628211ULL; }
+}
+#endif
+int64_t flow_pick_oracle_asks(void) {
+#if APICLIENT_DEV
+    return g_oracle_asks;
+#else
+    return 0;
+#endif
+}
+int64_t flow_pick_oracle_stubs_max(void) {
+#if APICLIENT_DEV
+    return g_oracle_stubs_max;
+#else
+    return 0;
+#endif
+}
+int64_t flow_pick_oracle_digest(int walk) {
+#if APICLIENT_DEV
+    return (int64_t)((walk ? g_oracle_walk_digest : g_oracle_ix_digest) & ((1ULL << 52) - 1));
+#else
+    (void)walk;
+    return 0;
+#endif
+}
+
 /* The dispatch ask's two rows of what the tie-break did (the plateau and starvation counters), over the index's
    answer. `never_tie` (a never-dispatched member stands at exactly `bw`) is asked of the index only where a row
    reads it, and `g_ix_never_n` (one stands at all) is the walk's `never != NULL`; the incumbent is not among them,
@@ -6040,19 +6121,24 @@ static Flow *flow_pick(const Flow *seed, const Flow *exclude, FlowScan why) {
                                 "member, and only the rival ask excludes");
         flow_count_plateau(seed, &a, &g_ix_entries);
     }
-    /* A written stub keeps its rank (its order key stood still across its sale), so it is weighed beside the
-       index's answer by the order the index keeps, as if it stood there: above an answer by the whole order, and
-       above the seed only birth order aside, the tie an incumbent keeps. So a sale moves no pick; its pick
-       restores it (engine.c).
-       Named residual. Not covered: the written stubs are weighed one by one, O(written stubs not host-owed) per
-       ask. Next diff builds: a written stub in the order's index as a class of its own, out of the tail query.
-       Absence shows as: `scanOtherWeights` and the dispatch scans' weights per ask rising with `cold`. */
-    for (Flow *m = g_rest_head; m; m = m->rest_next) {
-        if (m == exclude || flow_host_owed(m)) continue;
-        DCHECK(m->cold && m->sold != NULL, "a member on the written list is not a written stub");
-        g_scan_weights[why]++;
-        if (!a.best || (a.best == seed ? flow_order_unseats(m, seed) : flow_order_above(m, a.best))) a.best = m;
+#if APICLIENT_DEV
+    /* The index's answer against a walk of every member, written stubs included, at a sampled cadence: every ask
+       while the frontier is small and one in 64 past that, so a dev run of a large frontier stays near the index's
+       cost. Uncounted, like flow_ix_check: no scan row moves. */
+    if (g_flows_n <= 256 || (g_ix_asks & 63) == 0) {
+        long stubs = 0;
+        const Flow *want = flow_pick_oracle(seed, exclude, &stubs);
+        DCHECKF(a.best == want,
+                "the order's index answered a runnable ask differently from a walk of the order (index slot %d, walk "
+                "slot %d, %ld written stub(s) in the order) — a stub class's key or aggregate is stale, or a "
+                "transition left a member in or out of the index against flow_in_order",
+                a.best ? a.best->reg_i : -1, want ? want->reg_i : -1, stubs);
+        g_oracle_asks++;
+        if (stubs > g_oracle_stubs_max) g_oracle_stubs_max = stubs;
+        oracle_fold(&g_oracle_ix_digest, a.best);
+        oracle_fold(&g_oracle_walk_digest, want);
     }
+#endif
     return a.best;
 }
 
@@ -6101,13 +6187,13 @@ static void flow_ix_check(void) {
             continue;
         }
         if (m->cold) {
-            DCHECK(!m->ix_in && (m->sold || !flow_host_owed(m)) && m->bulk_released &&
+            DCHECK(m->ix_in == flow_in_order(m) && (m->sold || !flow_host_owed(m)) && m->bulk_released &&
                        (m->sold != NULL) == (m->rest_prev != NULL || g_rest_head == m),
-                   "a stub stands in the order's index, is marked host-owed without being written, holds its bulk, "
-                   "or stands on the written list exactly when it is not written");
-            continue;
-        }
-        if (flow_host_owed(m)) {
+                   "a stub stands in the order's index other than exactly while it is written and not host-owed, is "
+                   "marked host-owed without being written, holds its bulk, or stands on the written list exactly "
+                   "when it is not written");
+            if (!m->ix_in) continue;
+        } else if (flow_host_owed(m)) {
             DCHECK(!m->ix_in, "a host-owed member stands in the order's index — the runnable ask would offer it");
             owed++;
             continue;
@@ -6144,7 +6230,8 @@ static void flow_ix_check(void) {
                 ix_t_fix(&fresh);
                 DCHECK((!t->l || (t->l->up == t && ix_t_before(t->l, t) && t->l->prio <= t->prio)) &&
                        (!t->r || (t->r->up == t && ix_t_before(t, t->r) && t->r->prio <= t->prio)) &&
-                       t->max == fresh.max && t->maxturn == fresh.maxturn && t->min == fresh.min &&
+                       t->stub == m->cold && t->max == fresh.max && t->maxturn == fresh.maxturn &&
+                       t->min == fresh.min &&
                        t->floor == fresh.floor && t->nmax == fresh.nmax && (t->up != NULL || st->ix_members == t) &&
                        t->cls == x && x->up == NULL,
                        "a class treap of the order's index lost its search order, its heap order, its parent links, "
@@ -6174,12 +6261,14 @@ static void flow_ix_check(void) {
                    "of order");
             {
                 const FlowIxNode *mn = &st->ix_bm;
-                DCHECK(mn->key == -site_key(st, tr->min) &&
-                           (!mn->l || (mn->l->up == mn && !ix_above(mn->l, mn))) &&
-                           (!mn->r || (mn->r->up == mn && !ix_above(mn->r, mn))) &&
-                           ix_s(mn->l) >= ix_s(mn->r) && mn->s == ix_s(mn->r) + 1,
-                       "a site of the order's index stands in its family's tail heap under a key other than its "
-                       "negated optimism at its treap's `min`, or out of order or leftist shape there");
+                DCHECK(st->ix_bmin == (tr->min < INFINITY) &&
+                           (!st->ix_bmin || (mn->key == -site_key(st, tr->min) &&
+                                             (!mn->l || (mn->l->up == mn && !ix_above(mn->l, mn))) &&
+                                             (!mn->r || (mn->r->up == mn && !ix_above(mn->r, mn))) &&
+                                             ix_s(mn->l) >= ix_s(mn->r) && mn->s == ix_s(mn->r) + 1)),
+                       "a site of the order's index stands in its family's tail heap other than exactly while it "
+                       "holds a resident member, under a key other than its negated optimism at its treap's `min`, "
+                       "or out of order or leftist shape there");
             }
         }
     }
@@ -6226,7 +6315,7 @@ static void flow_ix_check(void) {
         for (int i = 0; i < g_flows_n; i++) {
             const Flow *m = g_flows[i];
             double w;
-            if (m == ref || flow_host_owed(m) || m->held || m->cold) continue;
+            if (m == ref || !flow_in_order(m)) continue;
             w = flow_weight(m);
             if (!ex || w > ew || (w == ew && flow_order_above(m, ex))) { ex = m; ew = w; }
         }
