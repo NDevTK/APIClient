@@ -33315,6 +33315,10 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* Whether `v` owns a WebAssembly store, or a module record, for cold_park_born_count. */
+static bool tf_wasm_store_is(JSValueConst v) { return wasm_store_of(v) != NULL; }
+static bool tf_wasm_module_record_is(JSValueConst v) { return wasm_module_record_part(v, WASM_RECORD_BYTES) != NULL; }
+
 /* The rows of the park and resume sessions. */
 TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     /* THE PROBES, DECLARED ONCE. This was a 46-term conjunction and a separate printf listing 43 of them, which
@@ -33364,8 +33368,14 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
        document's WindowProxy, which each arm renames. */
     int cold_park_cross_named = g_sess == SESS_PARK && cow_host_rec_named_crossed() > 0;
     /* This document's WebAssembly memory (`wmem`), born after the seal, was written by content in a born record,
-       by its class's record layout: its store (`wst`) has parts no name reaches, and does not stop it. */
+       by its class's record layout; and its store (`wst`) was too, with the store's instance and the module
+       record the instance borrows its parts from. */
     int cold_park_cross_memory = g_sess == SESS_PARK && cold_park_born_count(wasm_memory_is) > 0;
+    int cold_park_cross_store = g_sess == SESS_PARK && cold_park_born_count(tf_wasm_store_is) > 0 &&
+                                cold_park_born_count(tf_wasm_module_record_is) > 0;
+    /* A member every part of which is written in the cross-session form, which a same-build resume could restore
+       without replay. */
+    int cold_park_cross_restorable = g_sess == SESS_PARK && tf_cross.restorable > 0;
     int cold_resumed_cross_pins = g_sess == SESS_RESUME && g_cr.same_build && g_cr.pin_blobs > 0 &&
                                   g_cr.cross_identical == tf_cross_read &&
                                   g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
@@ -34002,6 +34012,8 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "park-cross-map", cold_park_cross_map, "cmap.delete", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-named", cold_park_cross_named, "coldNameT", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-memory", cold_park_cross_memory, "wasmMemoryNew(1)", SESS_PARK, .gate = "park-wrote" },
+        { "park-cross-store", cold_park_cross_store, "wasmStoreNew()", SESS_PARK, .gate = "park-wrote" },
+        { "park-cross-restorable", cold_park_cross_restorable, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-scripts", cold_park_scripts, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "resumed", cold_resumed_any, "state.code", SESS_RESUME },
         { "resumed-segs", cold_resumed_segs, "state.code", SESS_RESUME, .gate = "resumed" },
