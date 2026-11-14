@@ -1549,23 +1549,32 @@ static struct { int listed; long gave; int relisted; int floor; int spilled; lon
    schedule and work are the act's run's (engine/build.mjs's pressure parity stage compares the two). */
 static int g_tf_pressure_none;
 
-/* The allocator at its floor, for `salefloor`'s act: the address-space limit is lowered to what is mapped now
-   and every free chunk is taken, so until tf_floor_lift each allocation is refused unless address space is given
-   back first. Returns 1 once an allocation is seen refused, 0 if one still succeeds, 2 on a host with no
-   address-space limit to place (the wasm vehicle, a sanitized build). */
+/* The allocator at its floor, for `salefloor`'s act: the limit on what the allocator may take from the system is
+   lowered to what it holds now (natively the address-space limit to what is mapped; in wasm dlmalloc's footprint
+   limit to its footprint, since linear memory is its only source) and every free chunk is taken, so until
+   tf_floor_lift each allocation is refused unless memory is given back first. Returns 1 once an allocation is
+   seen refused, 0 if one still succeeds, 2 on a sanitized build, whose allocator is the sanitizer's. */
 typedef struct TfFloorBlock { struct TfFloorBlock *next; } TfFloorBlock;
-static struct { struct rlimit was; TfFloorBlock *held; } g_tf_floor;
+static struct { struct rlimit was; size_t limit_was; TfFloorBlock *held; } g_tf_floor;
+#if defined(__EMSCRIPTEN__)
+size_t malloc_footprint(void);            /* emscripten's dlmalloc, weak aliases of its dlmalloc_* entries */
+size_t malloc_footprint_limit(void);
+size_t malloc_set_footprint_limit(size_t bytes);
+#endif
 
 static int tf_floor_place(void) {
-#if defined(__EMSCRIPTEN__) || defined(__SANITIZE_ADDRESS__) || \
-    (defined(__has_feature) && __has_feature(address_sanitizer))
+#if defined(__SANITIZE_ADDRESS__) || (defined(__has_feature) && __has_feature(address_sanitizer))
     return 2;
+#else
+    TfFloorBlock *probe;
+#if defined(__EMSCRIPTEN__)
+    g_tf_floor.limit_was = malloc_footprint_limit();
+    malloc_set_footprint_limit(malloc_footprint());
 #else
     volatile char stack_room[256 * 1024];   /* the sale's own stack, mapped before the limit is its size */
     unsigned long pages = 0;
     FILE *statm = fopen("/proc/self/statm", "r");
     struct rlimit rl;
-    TfFloorBlock *probe;
 
     CHECK(statm != NULL && fscanf(statm, "%lu", &pages) == 1, "the native host could not read its mapped size");
     fclose(statm);
@@ -1574,6 +1583,7 @@ static int tf_floor_place(void) {
     rl = g_tf_floor.was;
     rl.rlim_cur = (rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE);
     CHECK(setrlimit(RLIMIT_AS, &rl) == 0, "the native host could not lower its address-space limit to its size");
+#endif
     for (size_t sz = 64 * 1024; sz >= sizeof(TfFloorBlock); sz /= 2) {
         TfFloorBlock *b;
 
@@ -1589,9 +1599,12 @@ static int tf_floor_place(void) {
 }
 
 static void tf_floor_lift(void) {
-#if !(defined(__EMSCRIPTEN__) || defined(__SANITIZE_ADDRESS__) || \
-      (defined(__has_feature) && __has_feature(address_sanitizer)))
+#if !(defined(__SANITIZE_ADDRESS__) || (defined(__has_feature) && __has_feature(address_sanitizer)))
+#if defined(__EMSCRIPTEN__)
+    malloc_set_footprint_limit(g_tf_floor.limit_was);
+#else
     CHECK(setrlimit(RLIMIT_AS, &g_tf_floor.was) == 0, "the native host could not restore its address-space limit");
+#endif
     while (g_tf_floor.held) {
         TfFloorBlock *b = g_tf_floor.held;
 
