@@ -1763,11 +1763,10 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
         ParkVals pv = { 0 };
         uint8_t *b;
         size_t len = 0;
-        int maps;
 
         cow_slot_each(NULL, s, park_slot_roots, &pv);
         cow_state_cross_each(pending_ctx(), NULL, s, park_val_take, &pv);
-        maps = cow_map_cross_each(pending_ctx(), NULL, s, park_val_take, &pv);
+        cow_map_cross_each(pending_ctx(), NULL, s, park_val_take, &pv);
         b = park_slot_bytes(&pv, UINT32_MAX, "heap slot", &own, &len);
         park_vals_free(&pv);
         if (b) {
@@ -1783,7 +1782,6 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
             park_hex_bytes(b, len);
             free(b);
             g_parked_census.heapsegs++;
-            g_parked_census.map_entries += maps;
         } else {
             park_map_put(&g_park_heap_segs, s, PARK_SEG_UNWRITABLE);
         }
@@ -1816,7 +1814,6 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     ParkVals pv = { 0 };
     const void *top;
     bool chain_ok;
-    int maps;
 
     DCHECK(cow_baseline_shown(), "a member's heap slots were written while the heap shows a flow's writes — a "
                                  "shared object's body would carry them into every member that names it");
@@ -1830,10 +1827,9 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     if (top && !*chain_id) *chain_id = PARK_SEG_UNWRITABLE;
     cow_slot_each(d, NULL, park_slot_roots, &pv);
     cow_state_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
-    maps = cow_map_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
+    cow_map_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
     *head = park_slot_bytes(&pv, cow_delta_fork_gen(d), "heap slot", k, head_len);
     park_vals_free(&pv);
-    if (*head) g_parked_census.map_entries += maps;   /* the caller writes every head this answers */
     return chain_ok && *head != NULL;
 }
 

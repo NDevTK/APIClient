@@ -727,9 +727,6 @@ typedef struct {
        document, and members' blobs, a field of the flow record before it, one per member that holds one. */
     long pinsegs, pinblobs;
     long registers;   /* 'e': members' pending registers (cold.c's park_register), one per member that holds one */
-    /* The Set/Map record entries the written 'h' and 'p' records carry (cow_map_cross_each): entries, not records,
-       so park_doc_agrees does not sum them. */
-    long map_entries;
 } ColdParked;
 void cold_parked(ColdParked *out);
 

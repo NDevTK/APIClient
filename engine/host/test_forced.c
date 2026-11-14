@@ -2737,7 +2737,7 @@ static const char *HTML_COLD =
     "</script>"
     /* A shared Map's records per flow (solver/cow.c's map entries): one arm overwrites a record and adds one, the
        other deletes one and adds one, and each reads the collection back in iteration order. Refined on
-       `cfg.admin`. The parked members hold these entries, so the park's 'h' and 'p' records carry them. */
+       `cfg.admin`. The parked members hold these entries, so the park hands them to its 'h' and 'p' records. */
     "<script>"
     "if (cfg.admin) { cmap.set('k', 3); cmap.set('t', 4); } else { cmap.delete('d'); cmap.set('f', 5); }"
     "fetch('/api/cmap/' + (cfg.admin ? 't' : 'f') + '?v=' + Array.from(cmap).join('.'));"
@@ -33201,9 +33201,9 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     /* A component record whose layout states a cross-session form (solver/cow.h's CowRecordCross) was handed to
        the park's heap records: the WebAssembly memory's size and chunks, which this document's module writes. */
     int cold_park_cross_hostrec = g_sess == SESS_PARK && cow_host_rec_crossed() > 0;
-    /* A Set/Map record entry is carried by a written heap record: this document's shared Map, which each arm
-       mutates (cold.h's ColdParked.map_entries). */
-    int cold_park_cross_map = g_sess == SESS_PARK && g_cp.map_entries > 0;
+    /* A Set/Map record entry of this document's shared Map, which each arm mutates, was handed to the park's heap
+       records (cow_map_cross_each). Whether a record holding one is written is the other gaps' question. */
+    int cold_park_cross_map = g_sess == SESS_PARK && cow_map_crossed(0) > 0;
     int cold_resumed_cross_pins = g_sess == SESS_RESUME && g_cr.same_build && g_cr.pin_blobs > 0 &&
                                   g_cr.cross_identical == tf_cross_read &&
                                   g_cr.cross_differs == 0 && g_cr.cross_refused == 0;

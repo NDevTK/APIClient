@@ -3159,10 +3159,8 @@ void cow_state_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, vo
    then restores nothing. `w->at` counts every entry, as the other two walks' indices do. */
 static long g_map_crossed[2];
 long cow_map_crossed(int weak) { return g_map_crossed[weak != 0]; }
-typedef struct { CowStateWalk w; int handed; } CowMapWalk;
 static void cow_map_chunk(CowEntry *e, int n, void *arg) {
-    CowMapWalk *m = arg;
-    CowStateWalk *w = &m->w;
+    CowStateWalk *w = arg;
 
     for (int i = 0; i < n; i++, w->at++) {
         int weak, live;
@@ -3179,7 +3177,6 @@ static void cow_map_chunk(CowEntry *e, int n, void *arg) {
         w->put(JS_NewInt32(w->ctx, e[i].map_pos), w->arg);
         w->put(JS_NewInt32(w->ctx, !weak ? 0 : live ? 1 : 2), w->arg);
         g_map_crossed[weak]++;
-        m->handed++;
         if (!live) continue;
         w->put(JS_DupValue(w->ctx, cow_map_key(&e[i])), w->arg);
         w->put(JS_DupValue(w->ctx, cow_map_base(&e[i])), w->arg);
@@ -3187,12 +3184,11 @@ static void cow_map_chunk(CowEntry *e, int n, void *arg) {
     }
 }
 
-int cow_map_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),
-                       void *arg) {
-    CowMapWalk m = { { ctx, put, arg, 0 }, 0 };
+void cow_map_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),
+                        void *arg) {
+    CowStateWalk w = { ctx, put, arg, 0 };
 
     DCHECK(seg != NULL || d != NULL, "a map entry walk was asked of neither a delta's head nor a segment");
-    if (seg) cow_seg_each(seg, cow_map_chunk, &m);
-    else cow_map_chunk(d->e, d->n, &m);
-    return m.handed;
+    if (seg) cow_seg_each(seg, cow_map_chunk, &w);
+    else cow_map_chunk(d->e, d->n, &w);
 }

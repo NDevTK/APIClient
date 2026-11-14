@@ -661,8 +661,8 @@ void cow_state_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, vo
    operation (0 add, 1 overwrite, 2 delete), the position a delete's inverse restores (JS_MAP_POS_TAIL
    otherwise), its holding (0 strong, 1 weak, 2 weak with its key collected, a no-op either way it is applied),
    then for a held key the key, the value before and the value after (undefined where the operation has none).
-   Answers how many it handed; cow_map_crossed(weak) is the lifetime count of each holding handed. */
-int  cow_map_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),
+   cow_map_crossed(weak) is the lifetime count of entries handed, strong (0) or weak (1). */
+void cow_map_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),
                         void *arg);
 long cow_map_crossed(int weak);
 /* `d`'s nearest frozen segment and a segment's own base, NULL past the chain's end: identities, borrowed. */
