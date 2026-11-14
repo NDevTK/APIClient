@@ -48593,8 +48593,9 @@ static void fg_act_root(FGWriter *w, FGBuf *out, void *a)
     JSAsyncFunctionData *as = a;
     uint32_t i;
 
-    DCHECK(as != NULL && JS_GC_TYPE(&as->header) == JS_GC_OBJ_TYPE_ASYNC_FUNCTION,
-           "flow graph: an activation root is not an async activation");
+    CHECK(as != NULL, "flow graph: an activation root names no activation");
+    const int gc_type = JS_GC_TYPE(&as->header);
+    DCHECK(gc_type == JS_GC_OBJ_TYPE_ASYNC_FUNCTION, "flow graph: an activation root is not an async activation");
     if (fg_map_get(&w->acts, as, &i)) { fg_u8(out, 'F'); fg_u32(out, i); return; }
     if (as->is_active && w->survey) { fg_gap(w, out, FG_GAP_ACT, 0); return; }
     if (as->is_active) {
