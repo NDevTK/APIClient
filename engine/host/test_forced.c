@@ -2168,6 +2168,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cqsheetrest.h"
 #include "fixture/decodecharge.h"
 #include "fixture/decrest.h"
+#include "fixture/orphantimer.h"
 #include "fixture/splitunits.h"
 #include "fixture/xhrtext.h"
 #include "fixture/isarraytype.h"
@@ -3058,6 +3059,7 @@ TF_DOCS[] = {
     { "cqsheetrest", HTML_CQSHEETREST },
     { "decodecharge", HTML_DECODECHARGE },
     { "decrest", HTML_DECREST },
+    { "orphantimer", HTML_ORPHANTIMER },
     { "splitunits", HTML_SPLITUNITS },
     { "xhrtext", HTML_XHRTEXT },
     { "isarraytype", HTML_ISARRAYTYPE },
@@ -21195,6 +21197,22 @@ TF_UNIT void probes_decodecharge(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 1);
 }
 
+/* The row of the `orphantimer` document (fixture/orphantimer.h): the interval's third task ran and the uncalled
+   function was driven. A seed held until no timer is active is never offered on this page, because its interval
+   is re-armed by every task it runs. */
+TF_UNIT void probes_orphantimer(const char *js, Probe *tab, int *n) {
+    const char *why = NULL;
+    int tt = 1;
+
+    fold_row(&tt, &why, param_value_is(js, "/api/ot/tick", "n", "3"),
+             "NOT REACHED: no /api/ot/tick?n=3 record, so the interval did not run its third task");
+    fold_row(&tt, &why, !!strstr(js, "\"/api/ot/drive\""),
+             "no /api/ot/drive record: the function nothing calls was never driven while the page's interval was "
+             "active, so the orphan seed waited for a clock that never stops");
+    const Probe rows[] = { { "orphan-under-timer", tt, "otNeverCalled", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, 1);
+}
+
 /* The row of the `decrest` document (fixture/decrest.h): the program's answer reached its record, and no turn of the
    document held the thread for a quantum between two offers (`sliceOverrunGapWork`), so the decode of the
    script's reply rested inside its 2,097,152 bytes. */
@@ -35404,6 +35422,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_cqsheetrest);
     PROBES_DOC(probes_decodecharge);
     PROBES_DOC(probes_decrest);
+    PROBES_DOC(probes_orphantimer);
     PROBES_DOC(probes_splitunits);
     PROBES_DOC(probes_xhrtext);
     PROBES_DOC(probes_isarraytype);
