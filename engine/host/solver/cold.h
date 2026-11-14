@@ -919,11 +919,10 @@ void cold_set_residue_writer(uint64_t digest);
    writer: its heap delta by entry kind (`heap cell|coro|map|state`, a component record's by the site that
    captures its layout, and `heap slot` when its slots were not written, beside `heap slot ` and each
    cross-session gap that stopped them), `dom`, `frame`, `agents`,
-   `register`, `pins`, and the cross-session graph survey of its values (`graph ` and the survey's gap name).
+   `register`, `pins`, the parts of its flow record no record writes (`record ` and the part, cold.c's
+   park_cross_record), and the cross-session graph survey of its values (`graph ` and the survey's gap name).
    The survey reads a shared object as the heap holds it with no member switched in, so it names kinds, not
-   contents. Named residual. Not covered: the rest of a member's record (its timers, program rows, source cuts,
-   user acts) is not asked. Next diff builds: each such part's kind beside the cross-session writer of the
-   parts above. Absence shows as: a member whose gaps are all built still failing its restore. */
+   contents. */
 typedef struct { long unstarted, restorable, replays; } ColdParkCross;
 void cold_park_cross(ColdParkCross *out);
 /* How many objects this document's park wrote by content in its born records ('b') that `is` answers true for:

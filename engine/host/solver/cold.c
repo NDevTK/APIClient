@@ -1919,6 +1919,24 @@ static void park_pins(Flow *f)
     g_parked_census.pinblobs++;
 }
 
+/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: `record scalars`
+   (its event loop's unit and step, its replies' and timers' readings, its compile and report state, the provenance
+   of its path, its visits and address parks: every started member holds them), `record program rows` (its program
+   sequence and cursor), `record source cuts` (the sources its history read, the cuts and log the @S search keeps),
+   `record user acts`, `record assumptions` (the absent reads and environment unknowns it is priced by), `record
+   reply trail` and `record register standing` (each request's place in the outstanding set). */
+static void park_cross_record(const Flow *f, ParkCrossKinds *k)
+{
+    park_cross_kind(k, "record scalars");
+    if (f->dyn_n) park_cross_kind(k, "record program rows");
+    if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on || f->standby_of)
+        park_cross_kind(k, "record source cuts");
+    if (f->user_acts_n || f->typing_due || f->scroll_asked_n) park_cross_kind(k, "record user acts");
+    if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_cross_kind(k, "record assumptions");
+    if (f->trail) park_cross_kind(k, "record reply trail");
+    if (!JS_IsUndefined(f->pending) && pending_count(f->pending)) park_cross_kind(k, "record register standing");
+}
+
 /* One member into the census: `k` holds the kinds its writers already found unwritten, `slots` whether its heap
    slots were written. */
 static void park_cross_census(Flow *f, ParkCrossKinds *kinds, bool slots)
@@ -1963,6 +1981,7 @@ static void park_cross_census(Flow *f, ParkCrossKinds *kinds, bool slots)
     for (int a = 0; a < f->n_agents; a++)
         if (f->agents[a].frame || f->agents[a].parked) park_cross_kind(&k, "frame");
     if (f->n_agents != 1) park_cross_kind(&k, "agents");
+    park_cross_record(f, &k);
     {
         JSValue vals[3 + 8];
         int n = 0;
