@@ -1701,7 +1701,8 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-async-owed", "/api/sl-keep-owed", "/api/sl-ctor-owed",
                                         "/api/sl-catch-owed", "/api/sl-pexec-owed", "/api/sl-asyncfn-owed",
                                         "/api/sl-root-owed", "/api/sl-apply-owed",
-                                        "/api/sl-asyncres-owed", "/api/sl-find-owed", "/api/sl-cell-owed" };
+                                        "/api/sl-asyncres-owed", "/api/sl-find-owed", "/api/sl-cell-owed",
+                                        "/api/sl-swap-owed" };
 
     if (g_tf_pressure_none) return urls;
     for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(owed); i++) {
@@ -2997,6 +2998,7 @@ TF_DOCS[] = {
     { "saleasyncres", HTML_SALEASYNCRES },
     { "salefind", HTML_SALEFIND },
     { "salecell", HTML_SALECELL },
+    { "saleswap", HTML_SALESWAP },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20207,7 +20209,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    disk tier, a restore read one back, and the owing member reported. sale-cell-*: as sale-forced-returns, for a
    member whose head holds a closure cell made before its fork, its report reading the cell back.
    sale-asyncres-written: the census's survey of a sold member's parked reaction met no await continuation's
-   resume frame or resolving function without a writer. */
+   resume frame or resolving function without a writer. sale-swap-*: as sale-forced-returns, for a member whose
+   head holds an await continuation's activation swap, its report reading the resumed body's write. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -20223,9 +20226,9 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int ft = 1, ot = 1, ct = 1, lt = 1, yt = 1, kt = 1, rt = 1, ht = 1, pr = 1, pm = 1, pl = 1, pt = 1;
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
-    int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, fw = 1, fr = 1, cw = 1, cr = 1;
+    int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, fw = 1, fr = 1, cw = 1, cr = 1, sw = 1, sr = 1;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *fwwhy = NULL;
-    const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL;
+    const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
 
     fold_row(&lt, &lwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
@@ -20415,6 +20418,25 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                               param_value_is(js, "/api/sl-cell-busy", "c", "2"),
              "NOT REACHED: no /api/sl-cell-busy?n=100000&c=2 record, so the member sold holding the cell did not "
              "return within the session, or read the cell back as other than its own second write");
+    {
+        const char *scs = cat ? strstr(cat, "\"coro\":") : NULL;
+
+        fold_row(&sw, &swwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && scs &&
+                                  strtol(scs + strlen("\"coro\":"), NULL, 10) > 0,
+                 "NOT ARMED: the act sold nothing, or no sold member's delta held a coroutine swap "
+                 "(`saleCensus.coro`)");
+    }
+    fold_row(&sw, &swwhy, gk_end && !tf_span_has(gk, gk_end, "\"delta coroutine\"")
+                              && !tf_span_has(gk, gk_end, "\"activation unframed\""),
+             "a sale waited on `delta coroutine` or `activation unframed`, or the result carries no `waitsGapKinds`: "
+             "an await continuation's activation swap in a sold member's head was not written");
+    fold_row(&sr, &srwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
+    fold_row(&sr, &srwhy, wrote > 0 && restored > 0,
+             "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+    fold_row(&sr, &srwhy, param_value_is(js, "/api/sl-swap-busy", "n", "100000") &&
+                              param_value_is(js, "/api/sl-swap-busy", "s", "1"),
+             "NOT REACHED: no /api/sl-swap-busy?n=100000&s=1 record, so the member sold holding the swap did not "
+             "return within the session, or read the resumed body's write as other than its own");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -20494,6 +20516,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-find-returns", fr, "slFdOwe", SESS_EXPLORE, frwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
+        { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },
+        { "sale-swap-returns", sr, "slSwOwe", SESS_EXPLORE, srwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },

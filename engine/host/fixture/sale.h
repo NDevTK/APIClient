@@ -9,8 +9,9 @@
    allocations are refused unless the sale funds them. `saleasync`: `sale`'s shape where the owing arm first
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
-   `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind` and `salecell`
-   are described at their constants. Fifteen of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including this file. */
+   `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell` and
+   `saleswap` are described at their constants. Sixteen of test_forced.c's exploring documents (TF_DOCS); each ends
+   with TF_CANVAS_INK, which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -264,6 +265,32 @@ static const char HTML_SALECELL[] =
     "  slClBump();"
     TF_SALE_BUSY
     "  fetch('/api/sl-cell-busy?n=' + slN + '&c=' + slClBump());"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm first resumes an async body suspended before the fork at an await, which it
+   completes, so the member sold beside the owing one holds that await continuation's activation swap in its delta
+   head (cow_capture_async_fork), its clone completed; its busy loop runs in a second script, and its report reads
+   the body's write. */
+static const char HTML_SALESWAP[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slSwGo, slSwGate = new Promise(function (r) { slSwGo = r; }), slSwS = 0;"
+    "(async function () { await slSwGate; slSwS = 1; })();"
+    "var slSwOwe = location.hash === '#owe';"
+    "if (slSwOwe) {"
+    "  fetch('/api/sl-swap-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-swap-done?b=' + t.length); });"
+    "} else {"
+    "  slSwGo();"
+    "}"
+    "</script>"
+    "<script>"
+    "if (!slSwOwe) {"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-swap-busy?n=' + slN + '&s=' + slSwS);"
     "}"
     "</script>"
     TF_CANVAS_INK
