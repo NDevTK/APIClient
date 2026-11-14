@@ -17,6 +17,7 @@
 #include "core/dom/node.h"   /* node_of and node_wrap: a wrapper is named by its node */
 #include "solver/dom_seal.h"   /* …and the node by the seal's name for it */
 #include "solver/source_cut.h" /* a member's read sources and cuts, the 'z' and 't' records */
+#include "solver/reply_record.h"   /* the reply records a member's register names, the 'R' records */
 #include "check.h"
 
 #include <errno.h>
@@ -1044,12 +1045,13 @@ static void park_doc_agrees(void)
                g_parked_census.pinsegs + g_parked_census.pinblobs + g_parked_census.registers +
                g_parked_census.scalars + g_parked_census.assumed + g_parked_census.program_bodies +
                g_parked_census.cuts + g_parked_census.program_rows + g_parked_census.sources +
-               g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid;
+               g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
+               g_parked_census.replies;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
-            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld. A record kind was written without counting itself, so every host "
+            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1058,7 +1060,8 @@ static void park_doc_agrees(void)
             g_parked_census.heads, g_parked_census.scripts, g_parked_census.pinsegs, g_parked_census.pinblobs,
             g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed,
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
-            g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid);
+            g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
+            g_parked_census.replies);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -2263,6 +2266,74 @@ static void park_cross_record(const Flow *f, ParkCrossKinds *k)
     if (f->cand_src) park_cross_kind(k, "record candidate");
 }
 
+/* The reply records a member's register names (solver/reply_record.h), each written once per document before the
+   member's record: `R<id>,<method>,<mode>,<referrer policy>,<referrer>,<url>,<credentials>,<has body>,<body
+   digest>,<askers>,<reach>,<prov>,<driven>,<how>,<reply>`, its strings in hex (`-` for none), the digest as 64 hex
+   digits and the reply as one cross-session graph at the baseline's floor. A reply no name reaches is the
+   member's gap `register reply record` and its kind. */
+static ParkPtrMap g_park_replies;
+static void park_reply_render(ParkPut put, void *arg, uint64_t id, const ReplyRecordKey *k, const char *askers,
+                              int reach, int prov, int driven, int how)
+{
+    static const char H[] = "0123456789abcdef";
+    char b[48], dig[2 * REPLY_BODY_DIGEST_LEN + 1];
+    int w = snprintf(b, sizeof b, "R%llu", (unsigned long long)id);
+
+    put(b, (size_t)w, arg);
+    park_put_name(put, arg, k->method);
+    park_put_name(put, arg, k->mode);
+    park_put_name(put, arg, k->referrer_policy);
+    park_put_name(put, arg, k->referrer);
+    park_put_name(put, arg, k->url);
+    park_put_name(put, arg, k->credentials);
+    for (int i = 0; i < REPLY_BODY_DIGEST_LEN; i++) {
+        dig[2 * i] = H[k->body_digest[i] >> 4];
+        dig[2 * i + 1] = H[k->body_digest[i] & 15];
+    }
+    dig[2 * REPLY_BODY_DIGEST_LEN] = 0;
+    w = snprintf(b, sizeof b, ",%d,", k->has_body);
+    put(b, (size_t)w, arg);
+    put(dig, 2 * REPLY_BODY_DIGEST_LEN, arg);
+    park_put_name(put, arg, askers);
+    w = snprintf(b, sizeof b, ",%d,%d,%d,%d", reach, prov, driven, how);
+    put(b, (size_t)w, arg);
+}
+static void park_rec_reply(uint64_t id, ParkCrossKinds *k)
+{
+    const ReplyRecord *r;
+    ReplyRecordKey key;
+    ParkVals pv = { 0 };
+    uint8_t *b;
+    size_t len;
+
+    if (park_map_get(&g_park_replies, PARK_SERIAL_KEY(id))) return;
+    r = reply_record_by_id(id);
+    park_vals_put(&pv, reply_record_reply(pending_ctx(), r));
+    b = park_slot_bytes(&pv, 0, "register reply record", k, &len);
+    park_vals_free(&pv);
+    if (!b) return;
+    park_map_put(&g_park_replies, PARK_SERIAL_KEY(id), 1);
+    reply_record_key(r, &key);
+    park_open_rec();
+    park_reply_render(park_put_doc, NULL, id, &key, reply_record_askers(r), reply_record_reach(r),
+                      reply_record_prov(r), reply_record_driven(r), (int)reply_record_how(r));
+    park_str(",");
+    park_hex_bytes(b, len);
+    free(b);
+    g_parked_census.replies++;
+}
+/* Every reply record `f`'s register names, before the register's own record. */
+static void park_register_replies(const Flow *f, ParkCrossKinds *k)
+{
+    for (int i = 0, n = JS_IsUndefined(f->pending) ? 0 : pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
+
+        JS_FreeValue(pending_ctx(), e);
+        if (id) park_rec_reply(id, k);
+    }
+}
+
 /* The member's paid parses (flow.h's flow_paid_at), one 'P' record after its 'l': `P<n>`, then each as
    `,<kind>,<key>,<len>,<amount>`, a program body's key as its 'y' ordinal and a sheet's as its content digest. A
    body no 'y' record names is a gap and writes no 'P'. */
@@ -2534,6 +2605,7 @@ void cold_park_flow(Flow *f)
     /* The heap slots it stands on, in the cross-session form: shared parts before its record, its head after. */
     if (f->started) slots = park_heap_slots(f, &cross_kinds, &slot_head, &slot_head_len, &slot_chain, &slot_count);
     if (f->started) reg = park_register(f, &cross_kinds, &reg_len, &standing, &standing_n);
+    if (reg) park_register_replies(f, &cross_kinds);
     park_rows_shared(f, &cross_kinds);
     /* THE REWARD TRAVELS WITH THE FLOW because the ONE global frontier is ordered by it across sessions —
        §scheduler's "a high-value flow suspended last week resumes ahead of a low-value fresh one today".
@@ -3336,13 +3408,23 @@ static bool park_standing_same(JSValueConst reg, const char *standing, int n)
     return true;
 }
 
+/* The reply records the 'R' records rebuilt: each one's id in the session that wrote it against the id this
+   session's store issued it. */
+typedef struct { uint64_t *from, *to; long n, cap; } ParkReplies;
+static uint64_t park_reply_id(const ParkReplies *pr, uint64_t from)
+{
+    for (long i = 0; i < pr->n; i++)
+        if (pr->from[i] == from) return pr->to[i];
+    return 0;
+}
+
 /* A 'b', 'h', 'p' or 'e' record read at a resume (cold.h's ColdResumed): under the same build, rebuilt against this
    session's seal with born objects named in `born`, then written again and compared with the record's bytes; an
    'h' or 'p' record's delta is rebuilt from what the read built and compared again (park_delta_check), and an 'e'
    record's register against its standing (park_standing_same). What the read builds is stamped above the baseline
    generation. */
 static void park_slot_check(JSContext *ctx, char kind, const char *q, const char *end, ParkBorn *born,
-                            ParkHeapSegs *hs, ColdResumed *c)
+                            ParkHeapSegs *hs, const ParkReplies *pr, ColdResumed *c)
 {
     const char *hex = q;
     uint8_t *bytes, *again;
@@ -3416,6 +3498,16 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, below, count, roots, n_roots, hs, c);
         if (kind == 'e' && n_roots == 1 && park_standing_same(roots[0], standing, standing_n)) c->standings_same++;
         else if (kind == 'e') c->standings_differ++;
+        for (int i = 0, n = kind == 'e' && n_roots == 1 && JS_IsArray(roots[0]) ? pending_count(roots[0]) : 0; i < n;
+             i++) {
+            JSValue e = pending_entry(roots[0], i);
+            uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
+
+            JS_FreeValue(ctx, e);
+            if (!id) continue;
+            CHECK(park_reply_id(pr, id) != 0, "cold: a register names a reply record no 'R' record before it wrote");
+            c->register_replies++;
+        }
     }
     for (uint32_t i = 0; i < n_roots; i++) JS_FreeValue(ctx, roots[i]);
     free(roots);
@@ -3638,6 +3730,20 @@ static int64_t park_next_i64(const char **q, const char *end, int64_t lo, int64_
     *q = park_comma(*q);
     return park_field_i64(q, end, lo, hi);
 }
+/* `,<unsigned decimal>` at *q, every 64-bit value admitted. */
+static uint64_t park_next_u64(const char **q, const char *end)
+{
+    const char *s = park_comma(*q);
+    char *ep;
+    unsigned long long v;
+
+    CHECK(s < end && *s >= '0' && *s <= '9', "cold: a park record's number is missing");
+    errno = 0;
+    v = strtoull(s, &ep, 10);
+    CHECK(errno == 0 && ep > s && ep <= end, "cold: a park record's number is out of range");
+    *q = ep;
+    return v;
+}
 /* `,<hex>` as an owned string, or NULL for `,-` when `dash` admits one. */
 static char *park_next_text(const char **q, const char *end, bool dash)
 {
@@ -3829,8 +3935,8 @@ static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in,
     CHECK(kind && key && len && amount, "cold: OOM reading a member's paid parses");
     for (int i = 0; i < n; i++) {
         kind[i] = (int)park_next_i64(&q, end, FLOW_PAID_SHEET_UNITS, FLOW_PAID_DECODE_BYTES);
-        key[i] = (uint64_t)park_next_i64(&q, end, kind[i] == FLOW_PAID_SHEET_UNITS ? 0 : 1,
-                                         kind[i] == FLOW_PAID_SHEET_UNITS ? INT64_MAX : (int64_t)in->n);
+        key[i] = kind[i] == FLOW_PAID_SHEET_UNITS ? park_next_u64(&q, end)
+                                                  : (uint64_t)park_next_i64(&q, end, 1, (int64_t)in->n);
         len[i] = (uint64_t)park_next_i64(&q, end, 0, INT64_MAX);
         amount[i] = (uint64_t)park_next_i64(&q, end, 0, INT64_MAX);
         for (int j = 0; j < i; j++)
@@ -3842,6 +3948,82 @@ static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in,
     c->paid++;
     free(w.b);
     free(kind); free(key); free(len); free(amount);
+}
+
+/* An 'R' record (park_rec_reply): read with CHECK; under the same build its reply is read against this session's
+   seal, added to this session's store (solver/reply_record.h) under the id the store issues, and written again
+   and compared with the record's bytes. */
+static void park_reply_read(JSContext *ctx, const char *p, const char *end, ParkBorn *born, ParkReplies *pr,
+                            ColdResumed *c)
+{
+    const char *q = p + 1, *hex;
+    uint64_t id = (uint64_t)park_field_i64(&q, end, 1, INT64_MAX);
+    char *str[6], *askers;
+    ReplyRecordKey k = { 0 };
+    int reach, prov, driven, how;
+
+    CHECK(park_reply_id(pr, id) == 0, "cold: two 'R' records name one reply record");
+    for (int i = 0; i < 6; i++) str[i] = park_next_text(&q, end, true);
+    k = (ReplyRecordKey){ str[0], str[1], str[2], str[3], str[4], str[5], (int)park_next_i64(&q, end, 0, 1), { 0 } };
+    q = park_comma(q);
+    CHECK(end - q > 2 * REPLY_BODY_DIGEST_LEN && q[2 * REPLY_BODY_DIGEST_LEN] == ',',
+          "cold: an 'R' record's body digest is not 64 hex digits");
+    for (int i = 0; i < REPLY_BODY_DIGEST_LEN; i++) {
+        int hi = park_hexval(q[2 * i]), lo = park_hexval(q[2 * i + 1]);
+
+        CHECK(hi >= 0 && lo >= 0, "cold: an 'R' record's body digest is not lower-case hex");
+        k.body_digest[i] = (uint8_t)(hi << 4 | lo);
+    }
+    q += 2 * REPLY_BODY_DIGEST_LEN;
+    askers = park_next_text(&q, end, true);
+    reach = (int)park_next_i64(&q, end, PROV_OBSERVED, PROV_FORCED);
+    prov = (int)park_next_i64(&q, end, PROV_OBSERVED, PROV_FORCED);
+    driven = (int)park_next_i64(&q, end, 0, 1);
+    how = (int)park_next_i64(&q, end, REPLY_HOW_SENT, REPLY_HOW_UNKNOWN);
+    hex = park_comma(q);
+    CHECK(str[0] && str[1] && str[2] && str[3] && str[4] && str[5] && askers && *askers &&
+              ((end - hex) & 1) == 0 && end - hex >= 8,
+          "cold: an 'R' record's key, askers or reply is missing");
+    c->replies++;
+    if (!c->same_build) {
+        c->replies_skipped++;
+    } else {
+        uint8_t *bytes = (uint8_t *)park_unhex(hex, end), *again;
+        size_t len = (size_t)(end - hex) / 2, again_len = 0;
+        uint32_t n_roots, gen = JS_FlowGen();
+        JSValue reply = JS_UNDEFINED;
+        const JSFlowGraphCross rx = { park_born_name, park_born_value, NULL, born, false, park_script_name,
+                                      park_body_value, park_host_name, park_host_object };
+        const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, false, park_script_name, NULL,
+                                      park_host_name, NULL };
+        ParkBuf w = { 0 };
+
+        memcpy(&n_roots, bytes, 4);
+        CHECK(n_roots == 1, "cold: an 'R' record's reply is not one value");
+        JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
+        CHECK(JS_FlowGraphCrossRead(ctx, bytes, len, &rx, &reply, 1) >= 0 && (JS_IsObject(reply) || JS_IsNull(reply)),
+              "cold: an 'R' record's reply does not read in this instance as a reply record or the network error");
+        JS_SetFlowGen(gen);
+        if (pr->n == pr->cap) {
+            pr->cap = pr->cap ? pr->cap * 2 : 16;
+            pr->from = realloc(pr->from, sizeof *pr->from * (size_t)pr->cap);
+            pr->to = realloc(pr->to, sizeof *pr->to * (size_t)pr->cap);
+            CHECK(pr->from && pr->to, "cold: OOM holding a resume's reply records");
+        }
+        pr->from[pr->n] = id;
+        pr->to[pr->n++] = reply_record_add(ctx, &k, askers, reach, prov, driven, (ReplyHow)how, reply);
+        born->limit = born->n;
+        again = JS_FlowGraphCrossWrite(ctx, &reply, 1, 0, &wx, &again_len);
+        park_reply_render(park_put_buf, &w, id, &k, askers, reach, prov, driven, how);
+        park_put_hexn(park_put_buf, &w, (const char *)again, again_len);
+        park_render_compare(&w, p, end, &c->replies_identical, &c->replies_differ);
+        JS_FreeValue(ctx, reply);
+        free(again);
+        free(bytes);
+        free(w.b);
+    }
+    for (int i = 0; i < 6; i++) free(str[i]);
+    free(askers);
 }
 
 /* An 'x' record (park_rec_decision): read with CHECK against the chain the flow's own record stood it on, rebuilt
@@ -3943,6 +4125,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     ParkHeapSegs heap_segs = { 0 };
     /* The program bodies the 'y' records rebuilt and the cuts the 'z' records read, by document ordinal. */
     ParkRowsIn rows_in = { 0 };
+    ParkReplies replies = { 0 };
 
     /* THIS IS AN APPEND, NOT A SEED, and the two used to be one act. It asserted the frontier was EMPTY and
        assigned its park-local ordinals into it as though the document were the whole of what exists — which is
@@ -4262,6 +4445,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'l') {
             DCHECK(last_flow != NULL, "a park document holds program rows before any flow record");
             park_rows_read(ctx, p, end, &rows_in, c);
+        } else if (kind == 'R') {
+            park_reply_read(ctx, p, end, &born, &replies, c);
         } else if (kind == 'P') {
             DCHECK(last_flow != NULL, "a park document holds a member's paid parses before any flow record");
             park_paid_read(p, end, &rows_in, c);
@@ -4329,7 +4514,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'b' || kind == 'h' || kind == 'p' || kind == 'e') {
             DCHECK((kind != 'p' && kind != 'e') || last_flow != NULL,
                    "a member's heap head or register record precedes every flow record");
-            park_slot_check(ctx, kind, q, end, &born, &heap_segs, c);
+            park_slot_check(ctx, kind, q, end, &born, &heap_segs, &replies, c);
         } else if (kind == 'q' || kind == 'n') {
             DCHECK(kind != 'n' || last_flow != NULL, "a member's path constraint record precedes every flow record");
             park_pins_check(kind, q, end, &pins, c);
@@ -4579,7 +4764,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "WITNESS VERIFICATIONS ('v'), "
                   "ORPHAN FUNCTION LOCATORS ('o'), SENDING-TIMELINE COMMITMENTS ('r'), "
                   "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), PROGRAM BODIES AND ROWS ('y', 'l') "
-                  "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x'), PAID PARSES ('P') and GAP SETS ('i') and "
+                  "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x'), PAID PARSES ('P'), REPLY RECORDS ('R') and "
+                  "GAP SETS ('i') and "
                   "nothing else. A 'd' record "
                   "is a DISCOVERY PROBE written by a session in which the engine seeded its own document "
                   "fetches; that flow kind no longer exists, so this residue predates the change or came from "
@@ -4594,6 +4780,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     free(seg);
     for (uint32_t i = 0; i < rows_in.n; i++) dyn_body_unref(rows_in.b[i]);
     free(rows_in.b);
+    free(replies.from);
+    free(replies.to);
     DCHECK(flows > 0,
            "a parked frontier rebuilt no flows at all — the document held segments with nobody standing on "
            "them, so the whole residue it was written to save is unreachable");
@@ -4671,21 +4859,23 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
                     c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
-                    c->paid,
+                    c->paid + c->replies,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
-            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld. A "
+            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
             c->segs + c->flows + c->cands + c->cands_withdrawn + c->worlds + c->orphans + c->commits +
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
-                c->program_rows + c->sources + c->gapsets + c->decisions + c->paid,
+                c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
-            c->program_rows, c->sources, c->gapsets, c->decisions, c->paid);
+            c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies);
+    DCHECK(c->replies == c->replies_identical + c->replies_differ + c->replies_skipped,
+           "an 'R' record was counted with no outcome");
     DCHECK(c->decisions == c->decisions_identical + c->decisions_differ, "an 'x' record was counted with no outcome");
     DCHECK(c->paid == c->paid_identical + c->paid_differ, "a 'P' record was counted with no outcome");
     DCHECK(c->gapsets == flows && c->gapsets == c->gapsets_identical + c->gapsets_differ,
@@ -4802,6 +4992,7 @@ void cold_free(void)
     g_park_scripts_n = 0;
     park_map_free(&g_park_bodies);
     park_map_free(&g_park_cuts);
+    park_map_free(&g_park_replies);
     g_park_body_n = g_park_cut_n = 0;
     park_map_free(&g_park_heap_segs);
     g_park_heap_seg_n = 0;

@@ -73,6 +73,8 @@ int         reply_record_driven(const ReplyRecord *r);
 ReplyHow    reply_record_how(const ReplyRecord *r);
 /* The recorded reply, owned by the caller. */
 JSValue     reply_record_reply(JSContext *ctx, const ReplyRecord *r);
+/* The record's key, its strings borrowed from the store. */
+void        reply_record_key(const ReplyRecord *r, ReplyRecordKey *k);
 
 /* A flow's reply trail: the records its path has taken, newest first, as a chain of refcounted rows so a fork
    shares its parent's rows. A row is the park's per-path ordinal (`slot`), the record's id and the flow's

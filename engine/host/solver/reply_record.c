@@ -54,10 +54,9 @@ typedef struct ReplyKeyNode {
     long n, cap;
 } ReplyKeyNode;
 
-/* Named residual. Not covered: a record has no cross-session name, and its reply stays resident for the life of
-   the instance. Next diff builds: the store's writer for the cold tier, which names a record by the digest of
-   the bytes it writes and relocates them under RAM pressure. Absence shows as: a trail row another session
-   cannot resolve, and instance memory that grows with the bytes of every reply answered. */
+/* Named residual. Not covered: a record's reply stays resident for the life of the instance (the cold tier's 'R'
+   record crosses it to another session, solver/cold.c). Next diff builds: the store's relocation of a record's
+   bytes under RAM pressure. Absence shows as: instance memory that grows with the bytes of every reply answered. */
 struct ReplyRecord {
     uint64_t id;
     ReplyKeyNode *key;
@@ -236,6 +235,13 @@ int         reply_record_prov(const ReplyRecord *r)   { return r->prov; }
 int         reply_record_driven(const ReplyRecord *r) { return r->driven; }
 ReplyHow    reply_record_how(const ReplyRecord *r)    { return r->how; }
 JSValue     reply_record_reply(JSContext *ctx, const ReplyRecord *r) { return JS_DupValue(ctx, r->reply); }
+void reply_record_key(const ReplyRecord *r, ReplyRecordKey *k) {
+    const ReplyKeyNode *n = r->key;
+
+    *k = (ReplyRecordKey){ n->method, n->mode, n->referrer_policy, n->referrer, n->url, n->credentials, n->has_body,
+                           { 0 } };
+    memcpy(k->body_digest, n->body_digest, sizeof k->body_digest);
+}
 
 struct ReplyTrailRow {
     ReplyTrailRow *up;

@@ -735,6 +735,7 @@ typedef struct {
     long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), its last record */
     long decisions;   /* 'x': its decision state beyond its chain (park_rec_decision), after its 'u' */
     long paid;        /* 'P': its paid parses (park_rec_paid), after its 'l', one per member that holds any */
+    long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
 } ColdParked;
 void cold_parked(ColdParked *out);
 
@@ -1052,6 +1053,10 @@ typedef struct {
     long decisions, decisions_identical, decisions_differ;
     /* The 'P' records, read with CHECK (a body by its 'y' ordinal) and rendered again identical or not. */
     long paid, paid_identical, paid_differ;
+    /* The 'R' records: under the same build, each added to this session's store and its reply written again
+       identical to the record's bytes or not; skipped under another. `register_replies` counts the parks of the
+       'e' records read that name one, each resolved to the record an 'R' rebuilt. */
+    long replies, replies_identical, replies_differ, replies_skipped, register_replies;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */
