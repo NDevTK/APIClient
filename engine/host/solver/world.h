@@ -180,6 +180,17 @@ uint32_t world_mint_doc(uint32_t parent);
    continued. Worlds of another document or session answer false. */
 bool world_descends_from(WorldId w, WorldId a);
 
+/* What world_descends_from has cost: questions asked of the minted table, the chain steps those questions took,
+   the most one question took, and the deepest world minted (a root is depth 0). `asks` and `steps` are lifetime
+   counts of this agent, reset by nothing, so two reads may be differenced; the other two are high-water marks. */
+typedef struct {
+    uint64_t asks;
+    uint64_t steps;
+    uint32_t steps_max;
+    uint32_t depth_max;
+} WorldAncestryCensus;
+WorldAncestryCensus world_ancestry_census(void);
+
 /* MINT a root world, for a flow created in this instance from the baseline. */
 WorldId world_mint(void);
 

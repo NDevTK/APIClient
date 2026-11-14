@@ -2273,6 +2273,7 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
         /* …and the gate those asks passed, read at the same instant. */
         EngineOrphanGateCensus gate;
         JSOrphanWalkCost orphanWalk;
+        WorldAncestryCensus ancestry;
         /* …and what became of the tasks those deliveries queued: a listener running fewer times than delivered
            covers "the spec declined it" (§9.3.3 step 8.1), "no Document left to fire at" (§7.5.10 step 5) and
            "the scheduler lost the task", and only the last is a defect. */
@@ -2291,6 +2292,7 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
         gate = engine_orphan_gate_census();
         orphanExits = engine_orphan_exits();
         orphanWalk = JS_OrphanWalkCost(JS_GetRuntime(ctx));
+        ancestry = world_ancestry_census();
         /* The orphan exits partition the asks; asserted here, where all four terms are in one hand (engine.c
            asserts it again at engine_step_unit_runs). An equality because all four are released together at
            engine_session_close. */
@@ -2379,6 +2381,14 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                                 the question (engine_orphan_seed's residual). */
                              "\"_orphanWalks\":%llu,\"_orphanWalkEntries\":%llu,"
                              "\"_orphanWalksFull\":%llu,\"_orphanWalkFullCandidates\":%llu,"
+                             /* …and the entries the running timeline could see, the walk's charged input; the
+                                rest of `_orphanWalkEntries` is other timelines' closures. Then what the minted
+                                table's ancestry question cost every caller (world.h's WorldAncestryCensus):
+                                `_worldAncestrySteps / _worldAncestryAsks` is the mean chain one question walks
+                                and `_worldAncestryStepsMax` the longest, read against `_worldDepthMax`. */
+                             "\"_orphanWalkVisible\":%llu,"
+                             "\"_worldAncestryAsks\":%llu,\"_worldAncestrySteps\":%llu,"
+                             "\"_worldAncestryStepsMax\":%u,\"_worldDepthMax\":%u,"
                              "\"_wfq\":%s,"
                              /* The subsystem censuses, each one nested object for `_wfq`'s reason; a reader
                                 compares within a census, never across (result.h). The nesting does not state any
@@ -2446,6 +2456,9 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                      (unsigned long long)orphanWalk.walks, (unsigned long long)orphanWalk.entries,
                      (unsigned long long)orphanWalk.walks_full,
                      (unsigned long long)orphanWalk.full_candidates,
+                     (unsigned long long)orphanWalk.visible,
+                     (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
+                     ancestry.steps_max, ancestry.depth_max,
                      wfq, cold, heap, swap, forkAt, absent,
                      place.asks, place.served, place.walks, place.placements,
                      place.origin_asks, place.origin_served, place.origin_derived,

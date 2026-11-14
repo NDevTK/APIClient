@@ -2130,6 +2130,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/shadowattachrest.h"
 #include "fixture/htmlbytesrest.h"
 #include "fixture/compilestrrest.h"
+#include "fixture/orphandeep.h"
 #include "fixture/compilererest.h"
 #include "fixture/compilelabelrest.h"
 #include "fixture/compileparenrest.h"
@@ -3012,6 +3013,7 @@ TF_DOCS[] = {
     { "shadowattachrest", HTML_SHADOWATTACHREST },
     { "htmlbytesrest", HTML_HTMLBYTESREST },
     { "compilestrrest", HTML_COMPILESTRREST },
+    { "orphandeep", HTML_ORPHANDEEP },
     { "compilererest", HTML_COMPILERE_REST },
     { "compilelabelrest", HTML_COMPILELABELREST },
     { "compileparenrest", HTML_COMPILEPARENREST },
@@ -21005,6 +21007,39 @@ TF_UNIT void probes_decrest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 1);
 }
 
+/* The rows of the `orphandeep` document (fixture/orphandeep.h). orphan-deep-ancestry: the looping arm reached its
+   end 256 fork edges deep and an orphan drive ran, and no ancestry question the document asked took more chain
+   steps than 3 ceil(log2(D + 1)), D the deepest world minted (world.h's WorldAncestryCensus). A question that
+   walks the parent chain costs the distance to the root, so the orphan take's walk over closures built along a
+   deep lineage costs entries times depth, charged as entries. */
+TF_UNIT void probes_orphandeep(const char *js, Probe *tab, int *n) {
+    const char *why = NULL;
+    int tt = 1;
+    const char *aat = strstr(js, "\"_worldAncestryAsks\":"), *sat = strstr(js, "\"_worldAncestrySteps\":");
+    const char *mat = strstr(js, "\"_worldAncestryStepsMax\":"), *dat = strstr(js, "\"_worldDepthMax\":");
+    long long asks = aat ? strtoll(aat + strlen("\"_worldAncestryAsks\":"), NULL, 10) : -1;
+    long long steps = sat ? strtoll(sat + strlen("\"_worldAncestrySteps\":"), NULL, 10) : -1;
+    long long smax = mat ? strtoll(mat + strlen("\"_worldAncestryStepsMax\":"), NULL, 10) : -1;
+    long long depth = dat ? strtoll(dat + strlen("\"_worldDepthMax\":"), NULL, 10) : -1;
+    long long lg = 0;
+
+    while (depth >= 0 && (1LL << lg) < depth + 1) lg++;
+    fold_row(&tt, &why, param_value_is(js, "/api/od/end", "n", "256"),
+             "NOT REACHED: no /api/od/end?n=256 record, so the arm that took every iteration's other branch did not "
+             "finish the loop");
+    fold_row(&tt, &why, !!strstr(js, "\"/api/od/drive\""),
+             "NOT REACHED: no /api/od/drive record, so no orphan take handed over the loop's uncalled body");
+    fold_row(&tt, &why, asks > 0 && steps >= 0 && smax >= 0 && depth >= 256,
+             "the result document carries no `_worldAncestryAsks`, `_worldAncestrySteps`, "
+             "`_worldAncestryStepsMax` or `_worldDepthMax`, or no world was minted 256 fork edges deep");
+    fold_row(&tt, &why, smax >= 0 && smax <= 3 * lg && steps <= asks * 3 * lg,
+             "an ancestry question walked more chain steps than 3 ceil(log2(D + 1)): the question is answered by "
+             "the parent chain, so its cost grows with the depth of the world it is asked at and the orphan walk "
+             "asking it per closure holds the thread for entries times depth");
+    const Probe row[] = { { "orphan-deep-ancestry", tt, "odDeep", SESS_EXPLORE, why } };
+    probes_append(tab, n, row, 1);
+}
+
 /* The rows of the `mixinrest` document (fixture/mixinrest.h). mixin-<k>-rests, for append (ap), replaceWith (rw)
    and replaceChildren (rc): the arm's call with the box of 100,002 elements and a string rests inside itself
    (`sliceOverrunGapWork` under one quantum, a fact of the whole document), and the arm then reads the box in the
@@ -35099,6 +35134,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_shadowattachrest);
     PROBES_DOC(probes_htmlbytesrest);
     PROBES_DOC(probes_compilerest);
+    PROBES_DOC(probes_orphandeep);
     PROBES_DOC(probes_jsonstrrest);
     PROBES_DOC(probes_cqsheetrest);
     PROBES_DOC(probes_decodecharge);

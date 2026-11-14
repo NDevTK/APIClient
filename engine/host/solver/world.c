@@ -42,6 +42,7 @@ typedef struct {
     bool     forked;    /* a child was minted from it: it is a retired fork point and names no flow */
     bool     held;      /* a live flow's world is this one */
     uint32_t live_kids; /* children that are still live */
+    uint32_t depth;     /* fork edges between it and its root */
 } MintedWorld;
 
 /* A SEGMENT this instance holds for a world minted somewhere ELSE. Sparse — only worlds that actually reached
@@ -252,6 +253,7 @@ static void world_gone_reset(void);             /* defined with the buffer it em
 
 static MintedWorld *g_minted;
 static uint32_t     g_minted_n, g_minted_cap;
+static WorldAncestryCensus g_ancestry;
 
 static ForeignSegment *g_segs;
 static int             g_segs_n, g_segs_cap;
@@ -402,6 +404,10 @@ static WorldId mint(WorldId parent)
     }
     memset(&g_minted[g_minted_n], 0, sizeof g_minted[g_minted_n]);
     g_minted[g_minted_n].parent = parent;
+    if (!world_is_none(parent)) {
+        g_minted[g_minted_n].depth = g_minted[parent.serial - 1].depth + 1;
+        if (g_minted[g_minted_n].depth > g_ancestry.depth_max) g_ancestry.depth_max = g_minted[g_minted_n].depth;
+    }
     /* MINTED FOR A FLOW, ALWAYS — mint() is reached from flow_add and from the fork's re-mint of the arm that
        keeps running, and nothing else may mint one. So a row is born HELD, and world_flow_gone is the only
        thing that clears it without retiring the row. */
@@ -729,15 +735,24 @@ static bool world_anc_holds(const WorldId *anc, int n, WorldId needle)
 bool world_descends_from(WorldId w, WorldId a)
 {
     WorldId p;
+    uint32_t steps = 0;
+    bool found = false;
 
     if (world_eq(w, a)) return true;
     if (w.doc != g_doc || w.session != g_session || a.doc != g_doc || a.session != g_session) return false;
     DCHECK(w.serial != 0 && w.serial <= g_minted_n,
            "a world never minted here was asked about its ancestry — the walk indexes the minted table by serial");
-    for (p = g_minted[w.serial - 1].parent; !world_is_none(p); p = g_minted[p.serial - 1].parent)
-        if (world_eq(p, a)) return true;
-    return false;
+    for (p = g_minted[w.serial - 1].parent; !found && !world_is_none(p); p = g_minted[p.serial - 1].parent) {
+        steps++;
+        found = world_eq(p, a);
+    }
+    g_ancestry.asks++;
+    g_ancestry.steps += steps;
+    if (steps > g_ancestry.steps_max) g_ancestry.steps_max = steps;
+    return found;
 }
+
+WorldAncestryCensus world_ancestry_census(void) { return g_ancestry; }
 
 WorldRel world_vec_relate(const char *a, const char *b)
 {
