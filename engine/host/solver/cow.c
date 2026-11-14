@@ -3030,6 +3030,14 @@ void cow_host_rec_site_of(const CowRecord *rec, const char **file, int *line) {
     *line = s->line;
 }
 
+bool cow_host_rec_crosses(const CowRecord *rec) {
+    DCHECK(rec != NULL, "a component record's layout was asked whether it crosses, and there is none");
+    return rec->host != NULL;
+}
+static bool cow_entry_crosses(const CowEntry *e) {
+    return cow_state_crosses(e->state_kind) || (e->state_kind == COW_STATE_HOST_REC && cow_host_rec_crosses(e->rec));
+}
+
 bool cow_state_kind_crosses(int kind) {
     DCHECKF(kind >= 0 && kind < COW_STATE_KIND_N, "a state kind %d outside COW_STATE_KINDS was asked whether it "
             "crosses a session", kind);
@@ -3051,14 +3059,47 @@ static void cow_state_put_bytes(const void *p, size_t n, void *arg) {
     }
 }
 static void cow_state_take(JSValue v, void *arg) { CowStateWalk *w = arg; w->put(v, w->arg); }
+/* A crossing component record's fields (cow.h's cow_state_cross_each): its target by its owner and its place.
+   `g_host_rec_crossed` is a lifetime count of the entries handed over. */
+static long g_host_rec_crossed;
+long cow_host_rec_crossed(void) { return g_host_rec_crossed; }
+static void cow_host_rec_cross_put(CowStateWalk *w, const CowEntry *e) {
+    const CowRecordCross *x = e->rec->host;
+    uint32_t place = x->place(e->obj, e->target);
+
+    DCHECKF(place != 0, "a component record of layout `%s` is not among its owner's records — its capture names "
+            "storage its owner does not hold", x->name);
+    g_host_rec_crossed++;
+    w->put(JS_NewString(w->ctx, x->name), w->arg);
+    w->put(JS_NewInt64(w->ctx, place), w->arg);
+    for (int h = 0; h < 2; h++) {
+        const uint8_t *blob = h ? e->a_cur : e->a_base;
+        uint8_t *bytes;
+
+        w->put(JS_NewBool(w->ctx, blob != NULL), w->arg);
+        if (!blob) continue;
+        bytes = reclaim_malloc(e->rec->size ? e->rec->size : 1);
+        CHECK(bytes, "cow: OOM writing a component record's cross-session form");
+        memcpy(bytes, blob, e->rec->size);
+        for (int v = 0; v < e->rec->n_val; v++) memset(bytes + e->rec->val_off[v], 0, sizeof(JSValue));
+        w->put(JS_NewArrayBufferCopy(w->ctx, bytes, e->rec->size), w->arg);
+        free(bytes);
+        for (int v = 0; v < e->rec->n_val; v++)
+            w->put(JS_DupValue(w->ctx, *(const JSValue *)(blob + e->rec->val_off[v])), w->arg);
+    }
+}
 static void cow_state_chunk(CowEntry *e, int n, void *arg) {
     CowStateWalk *w = arg;
 
     for (int i = 0; i < n; i++, w->at++) {
-        if (!e[i].is_state || !cow_state_crosses(e[i].state_kind)) continue;
+        if (!e[i].is_state || !cow_entry_crosses(&e[i])) continue;
         w->put(JS_NewInt32(w->ctx, -1 - e[i].state_kind), w->arg);
         w->put(JS_NewInt32(w->ctx, w->at), w->arg);
         w->put(JS_DupValue(w->ctx, e[i].obj), w->arg);
+        if (e[i].state_kind == COW_STATE_HOST_REC) {
+            cow_host_rec_cross_put(w, &e[i]);
+            continue;
+        }
         if (e[i].state_kind == COW_STATE_ASYNC) {
             JSStateBlobIO io = { .put = cow_state_put_bytes, .take = cow_state_take, .arg = w };
 

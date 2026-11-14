@@ -268,6 +268,17 @@ void      cow_capture_host_state_at(JSContext *ctx, JSValueConst owner, void *p,
  * leaves no entry and a write through the read pointer does not compile. A slot write asserts the capture in
  * cow_record_set. The accessors take only the object, so the context is the session's (cow_set_ctx). */
 typedef JSRecordLayout CowRecord;   /* quickjs.h's layout; the byte capture takes only one with no `fields` */
+/* A component record's cross-session statement, its layout's `host`: the layout's name and the record's place
+   among its owner's records (nonzero), so an entry names its target by the owner and the place, never by
+   address. A layout states one only when its bytes hold no pointer, so the bytes cross as they are.
+   Named residual. Not covered: a layout whose plain bytes hold a pointer (a string, a type, a module) has no
+   statement and does not cross. Next diff builds: each such pointer field declared beside the layout with the
+   name its target has in another process. Absence shows as: `heap state hostRec <site>` rows in the cross
+   census for those layouts' capture sites. */
+typedef struct CowRecordCross {
+    const char *name;
+    uint32_t (*place)(JSValueConst owner, const void *p);
+} CowRecordCross;
 
 /* WHICH COMPONENT ASKED — the per-site half of this unit's ask count, and the one question `cowStateAsks`
  * cannot be made to answer however many kinds cow.h's list grows.
@@ -593,6 +604,10 @@ typedef struct {
 } CowSerialCensus;
 /* Whether state kind `kind` is the component record's, whose census rows are named per layout. */
 bool cow_state_kind_is_host_rec(int kind);
+/* Whether a component record of layout `rec` has a cross-session form (its CowRecordCross), and the lifetime
+   count of such records cow_state_cross_each has handed over. */
+bool cow_host_rec_crosses(const CowRecord *rec);
+long cow_host_rec_crossed(void);
 /* The first reached capture site whose layout is `rec` (`file`'s basename and its line), for a census row. */
 void cow_host_rec_site_of(const CowRecord *rec, const char **file, int *line);
 uint32_t cow_delta_fork_gen(const CowDelta *d);   /* the generation its last fork stamped (0: never forked) */
@@ -631,7 +646,9 @@ void cow_slot_each(const CowDelta *d, const void *seg, void (*visit)(const CowSl
    `put` takes (a reference each): the negated kind less one, the entry's index, the owner, then the kind's
    fields. A body's entered mark: its base and current bytes (-1 for a half holding none). A shared async
    object's settlement: for each half whether it holds a blob, then that blob's chunks (a length and its bytes
-   four at a time) and values in JS_AsyncStateWrite's order.
+   four at a time) and values in JS_AsyncStateWrite's order. A component record whose layout crosses
+   (cow_host_rec_crosses): its layout's name, its place, then for each half whether it holds a blob, then the
+   blob's bytes as an ArrayBuffer with its value slots zeroed, and its values in `val_off` order.
    cow_state_kind_crosses says which kinds these are, so a census names the others. */
 bool cow_state_kind_crosses(int kind);
 void cow_state_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),

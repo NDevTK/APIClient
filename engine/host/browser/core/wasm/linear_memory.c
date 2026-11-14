@@ -25,10 +25,6 @@ typedef struct {
     size_t n_regions, cap_regions;
 } WasmLinearMemory;
 
-/* Neither record owns a JSValue. */
-static const CowRecord SIZE_REC = { sizeof(WasmMemorySize), NULL, 0 };
-static const CowRecord CHUNK_REC = { WASM_MEMORY_CHUNK, NULL, 0 };
-
 #define CHUNKS_PER_PAGE (WASM_PAGE_SIZE / WASM_MEMORY_CHUNK)
 _Static_assert(WASM_PAGE_SIZE % WASM_MEMORY_CHUNK == 0, "a page is a whole number of chunks");
 
@@ -41,6 +37,26 @@ static WasmLinearMemory *memory_of(JSValueConst v)
     DCHECK(m != NULL, "a WebAssembly memory operation was handed something that is not a memory instance");
     return m;
 }
+
+/* A record's place in its memory, for its cross-session form (solver/cow.h's CowRecordCross): the size is the
+   one place 1, a chunk is its index plus one. */
+static uint32_t size_place(JSValueConst owner, const void *p)
+{
+    return p == &memory_of(owner)->size ? 1 : 0;
+}
+static uint32_t chunk_place(JSValueConst owner, const void *p)
+{
+    const WasmLinearMemory *m = memory_of(owner);
+
+    for (size_t k = 0; k < m->n_chunks; k++)
+        if (m->chunks[k] == p) return (uint32_t)(k + 1);
+    return 0;
+}
+/* Neither record owns a JSValue or holds a pointer: a page count, and a chunk of the memory's bytes. */
+static const CowRecordCross SIZE_CROSS = { "wasm memory size", size_place };
+static const CowRecordCross CHUNK_CROSS = { "wasm memory chunk", chunk_place };
+static const CowRecord SIZE_REC = { sizeof(WasmMemorySize), NULL, 0, .host = &SIZE_CROSS };
+static const CowRecord CHUNK_REC = { WASM_MEMORY_CHUNK, NULL, 0, .host = &CHUNK_CROSS };
 
 static void memory_release(WasmLinearMemory *m)
 {

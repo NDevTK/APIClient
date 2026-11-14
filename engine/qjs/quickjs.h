@@ -1185,6 +1185,7 @@ struct JSRecordLayout {
     int n_fields;
     size_t (*self_size)(const void *rec);  /* a flexible record's size from its own header; NULL when fixed */
     bool runtime_memory;                   /* the runtime's allocator rather than the C allocator */
+    const void *host;                      /* the host's own statement about the layout, NULL for none */
 };
 
 typedef void JSClassFinalizer(JSRuntime *rt, JSValueConst val);

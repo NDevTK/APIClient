@@ -1937,6 +1937,7 @@ static void park_cross_census(Flow *f, ParkCrossKinds *kinds, bool slots)
                     int line;
                     char sk[160];
 
+                    if (cow_host_rec_crosses(c.host_recs[r])) continue;
                     cow_host_rec_site_of(c.host_recs[r], &file, &line);
                     snprintf(sk, sizeof sk, "heap state hostRec %s:%d", file, line);
                     park_cross_kind(&k, sk);

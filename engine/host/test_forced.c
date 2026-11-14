@@ -33126,6 +33126,9 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
        park, and at the resume of the same build every 'q' and 'n' record rebuilt and written again byte for byte. */
     int cold_park_cross_pins = g_sess == SESS_PARK && g_cp.pinblobs > 0;
     int cold_park_cross_reg = g_sess == SESS_PARK && g_cp.registers > 0;
+    /* A component record whose layout states a cross-session form (solver/cow.h's CowRecordCross) was handed to
+       the park's heap records: the WebAssembly memory's size and chunks, which this document's module writes. */
+    int cold_park_cross_hostrec = g_sess == SESS_PARK && cow_host_rec_crossed() > 0;
     int cold_resumed_cross_pins = g_sess == SESS_RESUME && g_cr.same_build && g_cr.pin_blobs > 0 &&
                                   g_cr.cross_identical == tf_cross_read &&
                                   g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
@@ -33752,6 +33755,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "park-cross-slots", cold_park_cross_slots, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-pins", cold_park_cross_pins, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-register", cold_park_cross_reg, "state.code", SESS_PARK, .gate = "park-wrote" },
+        { "park-cross-hostrec", cold_park_cross_hostrec, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-scripts", cold_park_scripts, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "resumed", cold_resumed_any, "state.code", SESS_RESUME },
         { "resumed-segs", cold_resumed_segs, "state.code", SESS_RESUME, .gate = "resumed" },
