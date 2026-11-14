@@ -727,6 +727,7 @@ typedef struct {
        document, and members' blobs, a field of the flow record before it, one per member that holds one. */
     long pinsegs, pinblobs;
     long registers;   /* 'e': members' pending registers (cold.c's park_register), one per member that holds one */
+    long scalars;     /* 'u': the flow record's scalars (park_rec_scalars), one per parked flow, after its 'k' */
 } ColdParked;
 void cold_parked(ColdParked *out);
 
@@ -1025,6 +1026,9 @@ typedef struct {
        one its standing describes (park_standing_same) or not, or unread (its read was refused). The three sum to
        `registers`. */
     long standings_same, standings_differ, standings_unread;
+    /* The 'u' records read, one per flow: each read within its fields' bounds, then written again identical to the
+       record's bytes or not. The two sum to `scalars`. */
+    long scalars, scalars_identical, scalars_differ;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */

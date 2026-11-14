@@ -185,6 +185,19 @@ typedef struct FlowAgent {
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #undef FLOW_PATH_COUNTER_FIELD
+/* The scalars of a member's flow record that no other record carries, written whole by the cold tier (cold.c's 'u'
+   record) as (type, field, least, greatest): its event loop's unit and step, its replies' and timers' readings,
+   its compile, report and close-request state, its host-owed and paint marks, the provenance of its path, its
+   visits and address parks. A Flow scalar a same-build restore installs and no other record writes is a line here;
+   the bounds are the values the field takes, so a record outside them is refused. */
+#define FLOW_RECORD_SCALARS(X) \
+    X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
+    X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
+    X(int, reporting, 0, 1) X(int, close_req, 0, 1) X(int, close_req_none, 0, 1) X(int, persist_wrote, 0, 1) \
+    X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
+    X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) X(int, path_pinned, 0, 1) \
+    X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) X(uint32_t, replies_taken, 0, UINT32_MAX) \
+    X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads

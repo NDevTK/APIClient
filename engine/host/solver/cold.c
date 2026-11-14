@@ -17,6 +17,7 @@
 #include "solver/dom_seal.h"   /* …and the node by the seal's name for it */
 #include "check.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -779,6 +780,42 @@ static void park_rec_counters(const Flow *f)
     g_parked_census.counters++;
 }
 
+/* The record's scalars (flow.h's FLOW_RECORD_SCALARS), one 'u' record immediately after the 'k' record and bound to
+   the same flow by position: every field in that list's order, signed decimal. The reader refuses a value outside
+   the field's bounds, writes the values again and compares them with the record's bytes. */
+#define PARK_SCALAR_N (0 FLOW_RECORD_SCALARS(PARK_SCALAR_ONE))
+#define PARK_SCALAR_ONE(type, name, lo, hi) + 1
+static void park_scalars_text(const int64_t *v, char *buf, size_t cap)
+{
+    size_t w = 0;
+
+    for (int i = 0; i < PARK_SCALAR_N; i++) {
+        int n = snprintf(buf + w, cap - w, "%s%lld", i ? "," : "", (long long)v[i]);
+
+        CHECK(n > 0 && (size_t)n < cap - w, "cold: a flow record's scalars outgrew their text");
+        w += (size_t)n;
+    }
+}
+static void park_rec_scalars(const Flow *f)
+{
+    int64_t v[PARK_SCALAR_N];
+    char rec[24 * PARK_SCALAR_N + 2];
+    int i = 0;
+
+#define PARK_SCALAR_WRITE(type, name, lo, hi)                                                                  \
+    DCHECKF((int64_t)f->name >= (int64_t)(lo) && (int64_t)f->name <= (int64_t)(hi),                            \
+            "a member's `" #name "` holds %lld, outside the bounds FLOW_RECORD_SCALARS states for it",         \
+            (long long)(int64_t)f->name);                                                                      \
+    v[i++] = (int64_t)f->name;
+    FLOW_RECORD_SCALARS(PARK_SCALAR_WRITE)
+#undef PARK_SCALAR_WRITE
+    rec[0] = 'u';
+    park_scalars_text(v, rec + 1, sizeof rec - 1);
+    park_open_rec();
+    park_str(rec);
+    g_parked_census.scalars++;
+}
+
 static void park_rec_orphan(const Flow *f)
 {
     char rec[17];
@@ -922,18 +959,19 @@ static void park_doc_agrees(void)
                g_parked_census.worlds + g_parked_census.orphans + g_parked_census.commits +
                g_parked_census.delivers + g_parked_census.counters + g_parked_census.born +
                g_parked_census.heapsegs + g_parked_census.heads + g_parked_census.scripts +
-               g_parked_census.pinsegs + g_parked_census.pinblobs + g_parked_census.registers;
+               g_parked_census.pinsegs + g_parked_census.pinblobs + g_parked_census.registers +
+               g_parked_census.scalars;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
-            "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld. A record kind "
+            "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld. A record kind "
             "was written without counting itself, so every host that asks what this residue carries is told a "
             "kind that ran did not, and a census nobody can check is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
             g_parked_census.worlds, g_parked_census.orphans, g_parked_census.commits,
             g_parked_census.delivers, g_parked_census.counters, g_parked_census.born, g_parked_census.heapsegs,
             g_parked_census.heads, g_parked_census.scripts, g_parked_census.pinsegs, g_parked_census.pinblobs,
-            g_parked_census.registers);
+            g_parked_census.registers, g_parked_census.scalars);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -1925,15 +1963,13 @@ static void park_pins(Flow *f)
     g_parked_census.pinblobs++;
 }
 
-/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: `record scalars`
-   (its event loop's unit and step, its replies' and timers' readings, its compile and report state, the provenance
-   of its path, its visits and address parks: every started member holds them), `record program rows` (its program
+/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k` (its scalars are
+   the 'u' record's, park_rec_scalars): `record program rows` (its program
    sequence and cursor), `record source cuts` (the sources its history read, the cuts and log the @S search keeps),
    `record user acts`, `record assumptions` (the absent reads and environment unknowns it is priced by) and `record
    reply trail`. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
-    park_cross_kind(k, "record scalars");
     if (f->dyn_n) park_cross_kind(k, "record program rows");
     if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on || f->standby_of)
         park_cross_kind(k, "record source cuts");
@@ -2197,6 +2233,7 @@ void cold_park_flow(Flow *f)
         break;
     }
     park_rec_counters(f);
+    park_rec_scalars(f);
     /* …AND WHICH FUNCTION THIS FLOW IS DRIVING, if it is driving one. See park_rec_orphan for why this is a
        field bound by position and not a third arm of the choice above.
        THE LOCATOR NAMES THE FUNCTION THE FLOW ACTUALLY HOLDS, checked here rather than assumed from the stamp:
@@ -3442,6 +3479,32 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                restored from its serialized delta (cold.h's residual) would be armed as restored and asserted. */
             flow_resume_arm(last_flow, &pc, false);
             c->counters++;
+        } else if (kind == 'u') {
+            /* The scalars of the flow written immediately before (park_rec_scalars): read, bounded, written again.
+               A replay re-derives them by re-execution, so they are compared, never assigned. */
+            int64_t v[PARK_SCALAR_N];
+            char again[24 * PARK_SCALAR_N + 2];
+            int i = 0;
+
+            DCHECK(last_flow != NULL && c->scalars < c->counters,
+                   "a park document holds a flow record's scalars before its path counters");
+#define PARK_SCALAR_READ(type, name, lo, hi)                                                                   \
+            if (i) q = park_comma(q);                                                                          \
+            errno = 0;                                                                                         \
+            v[i] = (int64_t)strtoll(q, &ep, 10);                                                               \
+            CHECK(ep != q && errno == 0 && v[i] >= (int64_t)(lo) && v[i] <= (int64_t)(hi),                     \
+                  "cold: a 'u' record's `" #name "` is missing or outside its bounds");                       \
+            q = ep;                                                                                            \
+            i++;
+            FLOW_RECORD_SCALARS(PARK_SCALAR_READ)
+#undef PARK_SCALAR_READ
+            CHECK(q == end, "cold: a 'u' record holds more scalars than FLOW_RECORD_SCALARS names");
+            park_scalars_text(v, again, sizeof again);
+            if (strlen(again) == (size_t)(end - (p + 1)) && !memcmp(again, p + 1, strlen(again)))
+                c->scalars_identical++;
+            else
+                c->scalars_differ++;
+            c->scalars++;
         } else if (kind == 'o') {
             /* THE FUNCTION A DRIVEN ORPHAN WAS DRIVING, put back on the flow it belonged to — which is the flow
                written immediately before it, the same binding an unmade delivery uses and for the same reason.
@@ -3839,21 +3902,25 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             c->heapsegs + c->heads, c->deltas_identical + c->deltas_differs + c->deltas_unread);
     DCHECKF(recs == c->segs + c->flows + c->cands + c->cands_withdrawn +
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
-                    c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers,
+                    c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
-            "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld. A "
+            "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
+            "u %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
             c->segs + c->flows + c->cands + c->cands_withdrawn + c->worlds + c->orphans + c->commits +
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
-                c->pin_blobs + c->registers,
+                c->pin_blobs + c->registers + c->scalars,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
-            c->scripts, c->pin_segs, c->pin_blobs, c->registers);
+            c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars);
     DCHECK(c->counters == flows,
            "the rebuild landed a flow without its path counters, or read counters for no flow — the park writes "
            "one 'k' record after every flow's own record");
+    DCHECK(c->scalars == flows && c->scalars == c->scalars_identical + c->scalars_differ,
+           "the rebuild landed a flow without its record's scalars, or counted a 'u' record with no outcome — the "
+           "park writes one after every flow's 'k' record");
     return flows;
 }
 
