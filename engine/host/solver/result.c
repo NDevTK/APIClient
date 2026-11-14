@@ -2034,6 +2034,7 @@ char *result_cold_json(void) {
 char *result_heap_json(JSContext *ctx) {
     JSLiveCounts live;
     JSGCCycleStats gc;
+    JSFlowWorkLedger ledger;
     JSRuntime *rt;
     /* Who holds the child realms, taken in one call beside the three counts it explains (see navigable.h).
        Gauges: the identity holds within one sample and none may be differenced. -1 for min and max is the
@@ -2069,8 +2070,10 @@ char *result_heap_json(JSContext *ctx) {
        `gcSaleBatches` batches, and `gcSaleObjects` the JS objects live at each batch's sale, summed.
        `gcCollections` counts whole-heap collections; `gcScoped` the collections over one release scope's
        neighbourhood, and `gcScopedWork` their work. `gcBirths` counts the births a crossing is counted from, and
-       `gcInput` the JS objects live at the begin of each whole-heap collection answering one, summed. */
+       `gcInput` the JS objects live at the begin of each whole-heap collection answering one, summed; `gcBirthWork`
+       is the engine work those births retired as their share of the collector's (quickjs.h's JSFlowWorkLedger). */
     JS_GCCycleStats(rt, &gc);
+    JS_FlowWorkLedgerRead(&ledger);
     navigable_realm_refs(NULL, &rmin, &rmax, &rtotal);   /* `live` is navigable_realm_count() one line down */
     if (!realm_holders_census(&hold))
         return NULL;   /* refused at the RAM floor: an absent census, which the caller's loop answers */
@@ -2116,7 +2119,7 @@ char *result_heap_json(JSContext *ctx) {
                  "\"gcDecrefStepMax\":%llu,\"gcScanStepMax\":%llu,\"gcFreeStepMax\":%llu,"
                  "\"gcSliceWorkMax\":%lld,\"gcSaleWork\":%llu,\"gcSaleBatches\":%lld,"
                  "\"gcSaleObjects\":%lld,\"gcScoped\":%llu,\"gcScopedWork\":%llu,"
-                 "\"gcBirths\":%llu,\"gcInput\":%llu}",
+                 "\"gcBirths\":%llu,\"gcInput\":%llu,\"gcBirthWork\":%llu}",
                  (long long)live.malloc_count, (long long)live.malloc_size, (long long)live.atoms,
                  (long long)live.objects, (long long)live.hashed_shapes,
                  navigable_realm_count(), navigable_realm_made(), navigable_realm_peak(),
@@ -2134,7 +2137,8 @@ char *result_heap_json(JSContext *ctx) {
                  (unsigned long long)gc.free_step_max, engine_gc_slice_work_max(),
                  engine_gc_sale_work(), engine_gc_sale_batches(), engine_gc_sale_objects(),
                  (unsigned long long)gc.scoped, (unsigned long long)gc.scoped_work,
-                 (unsigned long long)gc.births_life, (unsigned long long)gc.input);
+                 (unsigned long long)gc.births_life, (unsigned long long)gc.input,
+                 (unsigned long long)ledger.births);
     free(rsites_json);
     return heap;
 }

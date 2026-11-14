@@ -602,9 +602,6 @@ struct Flow;
 int64_t engine_reply_clock(const struct Flow *f);
 int64_t engine_reply_due(const struct Flow *f);
 void engine_reply_wait(struct Flow *f, int64_t work);
-/* The births at which a path from the baseline owes its first path collection: the population it begins with is
-   the JS objects live at the session's seal (engine.c's engine_path_births_due). */
-int64_t engine_path_births_first(void);
 
 /* The disk tier a written stub's bytes and a frozen heap segment's entries move to at the RAM floor and are read
    back from within the session (engine.c's engine_reclaim_tail, engine_sale_restore, cow.c's chain fill): a file
@@ -625,9 +622,9 @@ int  engine_spill_write(const EngineSpillPart *parts, int n, uint64_t *key);
 void engine_spill_read(uint64_t key, size_t off, uint8_t *buf, size_t len);
 /* Forgets what the disk tier holds under `key`, `len` bytes (a written stub released with its bytes there). */
 void engine_spill_drop(uint64_t key, size_t len);
-/* The work residency caused, banked apart from engine_service_work: the collector's past a path collection's
-   price and all of a residency-owed one (solver/engine.c's engine_collect_slice), and the host work of residency
-   spans (core/timing/thread_work.h), lifetime. */
+/* The work residency caused, banked apart from engine_service_work: the collector's in a residency-owed collection
+   (solver/engine.c's engine_collect_slice), and the host work of residency spans (core/timing/thread_work.h),
+   lifetime. */
 int64_t engine_residency_work(void);
 /* Lifetime: root module rows whose parse finished, the source bytes of those bodies, and root modules evaluated
    from a record another flow's parse produced. */

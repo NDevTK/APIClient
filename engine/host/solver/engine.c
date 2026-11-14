@@ -5621,40 +5621,7 @@ static int64_t g_service_work;
 static int64_t g_step_open_work;
 static int64_t g_step_open_compile;   /* …and on quickjs's compile-work counter */
 static int64_t g_step_open_frameless; /* …and on its frameless-work counter */
-static uint64_t g_step_open_births;   /* …and on quickjs's count of the program's births */
 static int g_in_step;
-
-/* The JS objects live when the session's baseline was sealed, which every path's population model begins from. */
-static uint64_t g_gc_path_base;
-static bool g_gc_path_base_set;
-
-int64_t engine_path_births_first(void) {
-    DCHECK(g_gc_path_base_set, "a flow was made before its session sealed the baseline its births are counted over");
-    return (int64_t)JS_GCPathOwe(g_gc_path_base);
-}
-
-/* JSFlowControlHooks.births: the running member's path has borne the JS objects its next path collection is owed at.
-   The collection is owed and priced here, over the path's own population (the objects live at the seal and every
-   birth since), so whether and at what price a crossing owes one is a function of the member's path, whatever
-   other members' births and residency did to the heap. The collector runs it at its next slice and banks the price
-   as service (engine_collect_slice).
-   Named residual. Not covered: the frees the path made, which leave its population model counting every object it
-   bore, because an object its arms share is freed by whichever drops it last. Next diff builds: a path's frees of
-   objects only its own delta holds, counted at the free. Absence shows as: a path collection priced above the
-   collector work it does on a document whose objects die young. */
-static void engine_path_births_due(void) {
-    Flow *f = flow_running();
-    int64_t births;
-
-    DCHECK(f != NULL && g_in_step > 0, "a path's births reached its crossing with no member stepping — the scheduler "
-                                       "arms the count at a step's opening and disarms it at its close");
-    births = f->pc.gc_births + (int64_t)(JS_FlowBirthsLife() - g_step_open_births);
-    DCHECKF(births == f->pc.gc_due, "a member's births reached the crossing armed at %lld with %lld borne — the arm "
-            "and the count read one counter", (long long)f->pc.gc_due, (long long)births);
-    JS_GCOwePath(JS_GetRuntime(g_sess_ctx), JS_GCPathPrice(g_gc_path_base + (uint64_t)births));
-    f->pc.gc_due = births + (int64_t)JS_GCPathOwe(g_gc_path_base + (uint64_t)births);
-    JS_FlowBirthsArm(f->pc.gc_due - births);
-}
 
 /* See engine.h. The open step's part is the fork's coordinate at a branch (engine_sibling_assemble). */
 int64_t engine_reply_clock(const Flow *f) {
@@ -5807,7 +5774,6 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
         sib->pc.path_work += g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
                           - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile);
         sib->pc.framed_work += engine_step_framed();
-        sib->pc.gc_births += (int64_t)(JS_FlowBirthsLife() - g_step_open_births);
     }
     sib->started = 1;                 /* hot: resume from the blobs (and the cloned frame, when there is one) */
     /* The clone is of the parent's selected agent's base, so the arm selects that agent; every other agent's
@@ -12710,7 +12676,8 @@ static const JSFlowControlHooks FC_EXPLORE = { .branch = engine_branch_hook, .ou
                                                .budget_period = ENGINE_QUANTUM_ASK_EVERY,
                                                .work = engine_work_hook,
                                                .parse_units_per_byte = THREAD_WORK_UNITS_PER_BYTE_SCRIPT,
-                                               .stand = engine_stand_rest, .births = engine_path_births_due };
+                                               .stand = engine_stand_rest,
+                                               .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS };
 static const JSFlowControlHooks FC_VERIFY  = { .preempt = preempt_hook,      /* candidate re-fire: no fork, still preemptible */
                                                .budget = engine_budget_hook, /* and the same slice: a candidate
                                                                                 holds the thread as any flow does */
@@ -12720,7 +12687,8 @@ static const JSFlowControlHooks FC_VERIFY  = { .preempt = preempt_hook,      /* 
                                                                                 sink reading a duration must see the
                                                                                 one the explore run saw */
                                                .parse_units_per_byte = THREAD_WORK_UNITS_PER_BYTE_SCRIPT,
-                                               .stand = engine_stand_rest, .births = engine_path_births_due };
+                                               .stand = engine_stand_rest,
+                                               .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS };
 static const JSFlowControlHooks FC_OFF     = { 0 };
 
 /* The wall clock, which times nothing the scheduler decides on: the cooperative slice and the WFQ's aging charge
@@ -14434,14 +14402,6 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
            "alternative seedings");
     /* The baseline is whole before either seeding: a park names its build by it and a resume compares it. */
     cold_set_baseline_digest(engine_baseline_seal(ctx));
-    {
-        JSLiveCounts lc;
-
-        JS_GetLiveCounts(JS_GetRuntime(ctx), &lc);
-        DCHECK(lc.objects >= 0, "the runtime counts a negative number of live JS objects at the seal");
-        g_gc_path_base = (uint64_t)lc.objects;
-        g_gc_path_base_set = true;
-    }
     /* A residue refused whole for an older name spelling seeds the boot flow, as no residue does. */
     if (!(recipes && *recipes && cold_resume(ctx, recipes)))
         flow_add(ctx, JS_UNDEFINED, WORLD_NONE);   /* the first flow: the page's scripts, empty decision vector */
@@ -14891,9 +14851,6 @@ static int engine_sched_slice(void) {
             g_step_open_work = step_work0;
             g_step_open_compile = step_compile0;
             g_step_open_frameless = step_frameless0;
-            /* And the births the step bears, counted to the member's next crossing from the same opening. */
-            g_step_open_births = JS_FlowBirthsLife();
-            JS_FlowBirthsArm(cur->pc.gc_due - cur->pc.gc_births);
             /* The stand's count from the same opening: the step's charge reads everything banked from here, and
                what already stands in the interpreter is in it as framed work. */
             JS_FlowStandArm(cur->pc.stand_next - cur->pc.framed_work - (int64_t)JS_FlowPeekRetiredWork());
@@ -15056,8 +15013,6 @@ static int engine_sched_slice(void) {
                into this flow's delta and queues its task on this flow, so its allocations may sell the tail like
                the step's. Nothing since flow_step holds a position in the frontier, and the sale never takes the
                running flow. */
-            if (flow_running() == cur) cur->pc.gc_births += (int64_t)(JS_FlowBirthsLife() - g_step_open_births);
-            JS_FlowBirthsArm(INT64_MAX);
             g_in_step--;
             engine_reclaim_set(prev_reclaim);
             /* The charge, billed to the flow that ran: `flow_age_running` bills whoever the registry says is
@@ -15607,9 +15562,9 @@ void engine_turn_witness(EngineTurnWitness *out)
 }
 long long engine_gc_us(void) { return (long long)g_gc_us; }
 
-/* The collector work residency caused, in the instance's unit: the scoped collections a sale owes, the whole-heap
-   ones only RAM pressure owed (JS_GCOwe), and a path collection's work past its price (engine_collect_slice). It is
-   never a flow's or the instance's service, so a run that relocated nothing has the same schedule and service.
+/* The collector work residency caused, in the instance's unit: the scoped collections a sale owes and the
+   whole-heap ones only RAM pressure owed (JS_GCOwe), engine_collect_slice's. It is never a flow's or the
+   instance's service, so a run that relocated nothing has the same schedule and service.
    Lifetime. engine_residency_work adds the host work residency spans re-derived (thread_work_residency_units). */
 static int64_t g_residency_work;
 /* The collector work this collector slice did, in the instance's unit and whoever's it is, kept across a host turn
@@ -15620,12 +15575,10 @@ int64_t engine_residency_work(void) { return g_residency_work + (int64_t)thread_
 /* A slice the collector holds: it begins an owed collection, then takes steps of rest_unit_items(REST_UNIT_GC_WORK)
    units until nothing is owed or the slice's collector work reaches the quantum, going on from one finished
    collection to the next owed, offering the host its turn after each step (quantum_step_turn_point). No flow
-   runs in it. Work is
-   priced at THREAD_WORK_UNITS_PER_KI_GC. A collection that answers members' own crossings (a path one) is banked in
-   the instance's currency at their prices, each a function of its member's path (engine_path_births_due), rounded
-   once at its finish, so Level 1 sees the same service whatever is resident; its work past the price, which the
-   resident population caused, is residency work (g_residency_work), as all of a collection residency owed is. It
-   answers YIELD: every flow is where it was. */
+   runs in it. Work is priced at THREAD_WORK_UNITS_PER_KI_GC. A collection the births' crossing owed is banked
+   nowhere: each birth retired its share on its flow's clock (THREAD_WORK_UNITS_PER_KI_BIRTHS), so the schedule and the
+   service are what the paths bore whenever the collection runs. One residency owed is residency work
+   (g_residency_work). It answers YIELD: every flow is where it was. */
 static int engine_collect_slice(JSRuntime *rt) {
     const uint64_t budget = rest_unit_items(REST_UNIT_GC_WORK);
     int64_t t0 = quantum_thread_us();
@@ -15641,35 +15594,23 @@ static int engine_collect_slice(JSRuntime *rt) {
         JS_GCBegin(rt);
     w0 = st.work;
     do {
-        uint64_t units, within0, within1, price;
-        bool path;
+        uint64_t units;
+        bool crossing;
 
         /* Whose this step is, read while the collection stands: the step that finishes it leaves it idle. */
         JS_GCCycleStats(rt, &st);
         DCHECK(st.step != 0, "a collector step was about to be taken with no collection standing");
-        path = st.path;
-        price = st.price;
-        within0 = st.cycle_work < price ? st.cycle_work : price;
+        crossing = st.crossing;
         done = JS_GCStep(rt, budget);
         JS_GCCycleStats(rt, &st);
         DCHECKF(st.work >= w0, "the collector's lifetime work fell from %llu to %llu across one step",
                 (unsigned long long)w0, (unsigned long long)st.work);
-        within1 = st.cycle_work < price ? st.cycle_work : price;
         units = ((st.work - w0) * THREAD_WORK_UNITS_PER_KI_GC + 1023) / 1024;
-        {
-            /* The step's work past the price is residency's; a path collection's price is service, at its finish. */
-            uint64_t svc = path && done ? (price * THREAD_WORK_UNITS_PER_KI_GC + 1023) / 1024 : 0;
-            uint64_t past = st.work - w0 - (path ? within1 - within0 : 0);
-            uint64_t res = (past * THREAD_WORK_UNITS_PER_KI_GC + 1023) / 1024;
-
-            DCHECKF(svc <= (uint64_t)(INT64_MAX - g_service_work) && res <= (uint64_t)(INT64_MAX - g_residency_work) &&
-                        units <= (uint64_t)(INT64_MAX - g_collect_slice_units),
-                    "banking %llu collector units would overflow a work counter (service %lld, residency %lld, "
-                    "slice %lld)", (unsigned long long)units, (long long)g_service_work, (long long)g_residency_work,
-                    (long long)g_collect_slice_units);
-            g_service_work += (int64_t)svc;
-            g_residency_work += (int64_t)res;
-        }
+        DCHECKF(units <= (uint64_t)(INT64_MAX - g_residency_work) &&
+                    units <= (uint64_t)(INT64_MAX - g_collect_slice_units),
+                "banking %llu collector units would overflow a work counter (residency %lld, slice %lld)",
+                (unsigned long long)units, (long long)g_residency_work, (long long)g_collect_slice_units);
+        if (!crossing) g_residency_work += (int64_t)units;
         g_collect_slice_units += (int64_t)units;
         if (g_pressure_batch > 0) g_gc_sale_work += st.work - w0;   /* a sold batch awaits this collection */
         w0 = st.work;

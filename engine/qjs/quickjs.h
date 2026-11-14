@@ -686,13 +686,6 @@ JS_EXTERN bool JS_GCOwed(JSRuntime *rt);
 /* Owe a collection in a driven runtime now, whatever the threshold says: the embedder has a reason of its own (RAM
    pressure). The next step it drives begins it. */
 JS_EXTERN void JS_GCOwe(JSRuntime *rt);
-/* A path collection, owed in a driven runtime by one flow's crossing and priced at `price` units of collector work:
-   the next whole-heap collection answers it and is priced at what every crossing owed since the last one began. */
-JS_EXTERN void JS_GCOwePath(JSRuntime *rt, uint64_t price);
-/* A path's population model, one formula for both owers: the births after which a collection over `population`
-   JS objects owes the next (half again, up to the minimum threshold while they are few), and its price. */
-JS_EXTERN uint64_t JS_GCPathOwe(uint64_t population);
-JS_EXTERN uint64_t JS_GCPathPrice(uint64_t population);
 /* A residency span, for an embedder moving a holder of its own out of the heap and back (a sold flow's release and
    its restore): a JS object born inside one is the embedder's rebuild, not the program's, so it counts toward no
    threshold crossing (JSGCCycleStats' `residency_births`). Spans nest. */
@@ -720,19 +713,20 @@ typedef struct JSGCCycleStats {
     uint64_t free_step_max;                    /* lifetime: the most work one step of a freeing did */
     uint64_t object_work_max;                  /* lifetime: the most work one object's visit did */
     uint64_t scoped, scoped_work;              /* lifetime: scoped collections finished, and their work */
-    /* The standing collection answers the program's own threshold crossing: a whole-heap one begun while the
-       crossing was owed. A scoped one, or one only JS_GCOwe owed, answers the embedder's residency. */
-    bool path;
+    /* The standing collection answers the growth's threshold crossing: a whole-heap one begun while the crossing
+       was owed, whose work the births retired. A scoped one, or one only JS_GCOwe owed, answers the embedder's
+       residency. */
+    bool crossing;
     uint64_t host;         /* lifetime: whole-heap collections only JS_GCOwe owed, finished */
-    /* The program's JS object births since the last path collection and the count that owes the next one, the
-       survivors that collection left (live and absent objects), the objects absent now (JS_FlowGraphSettle), and the
-       births inside residency spans (lifetime). */
-    uint64_t births, births_owe, survivors;
+    /* The program's JS object births less its deaths since the last crossing collection began and the growth that
+       owes the next one, the survivors that collection left (live and absent objects), the objects absent now
+       (JS_FlowGraphSettle), and the births inside residency spans (lifetime). */
+    int64_t growth;
+    uint64_t births_owe, survivors;
     int64_t absent;
     uint64_t residency_births;
-    /* The work the standing (or last) collection did so far, and the work a path collection is priced at: the
-       prices of the crossings it answers (JS_GCOwePath), 0 for any other. */
-    uint64_t cycle_work, price;
+    /* The work the standing (or last) collection did so far. */
+    uint64_t cycle_work;
     /* Lifetime: the births counted toward a crossing, and the JS objects live at the begin of each whole-heap
        collection that answers one, summed. */
     uint64_t births_life, input;
@@ -2328,10 +2322,10 @@ typedef struct JSFlowControlHooks {
        crossing, so where it is called is a function of the path, after `work` has banked and before `preempt` is
        asked. The host moves the flow's stand to the code it is executing and re-arms the count. NULL declines. */
     void (*stand)(JSContext *ctx);
-    /* The running flow's path has borne the JS objects JS_FlowBirthsArm armed: called at the birth that reaches the
-       count, before the object exists, in a driven runtime. The host owes and prices the flow's path collection
-       (JS_GCOwePath) and re-arms; it allocates nothing. NULL with no flow to count for. */
-    void (*births)(void);
+    /* Work 1024 JS object births retire in a driven runtime, in the same unit: their share of the cycle collections
+       the heap's growth owes, which the embedder's collector steps run unbilled. 0 retires none. The conversion is
+       the host's (core/timing/thread_work.h states it). */
+    uint32_t birth_units_per_ki;
 } JSFlowControlHooks;
 JS_EXTERN void JS_SetFlowControlHooks(const JSFlowControlHooks *hooks);
 /* Re-arm the budget's dispatch countdown to a whole period: the scheduler calls it where a slice opens, so the
@@ -2353,10 +2347,6 @@ JS_EXTERN void JS_FlowRetireWork(uint64_t units);
    An arm at or below zero raises the rest at once; the count keeps falling below zero until it is re-armed. */
 JS_EXTERN void JS_FlowStandArm(int64_t left);
 JS_EXTERN int64_t JS_FlowStandLeft(void);
-/* The program's JS object births in a driven runtime on this thread, over the process, and the births left before
-   JSFlowControlHooks.births is called (positive; INT64_MAX arms none). */
-JS_EXTERN uint64_t JS_FlowBirthsLife(void);
-JS_EXTERN void JS_FlowBirthsArm(int64_t left);
 /* The retired-work count standing in the interpreter, unbanked and unchanged: what a budget adds to the work
    already banked to know the running flow's whole work so far. */
 JS_EXTERN uint64_t JS_FlowPeekRetiredWork(void);
@@ -2398,11 +2388,12 @@ JS_EXTERN uint64_t JS_FlowCodegenRestsLife(void);
    back-edges); the two after it are its non-opcode shares. The compile shares count only retired units (none in a
    residency span): `script_tokenize` a parse that can hand the thread back, `tokenize_unrested` one that cannot
    (pd_can_yield false), `compile_paid` JS_FlowChargeCompileWork's. `json_tokenize` is JSON.parse's tokenizer.
-   `host` is every JS_FlowRetireWork unit. */
+   `host` is every JS_FlowRetireWork unit, and `births` what JS object births retired
+   (JSFlowControlHooks.birth_units_per_ki). */
 typedef struct JSFlowWorkLedger {
     uint64_t dispatch, machine_steps, regexp_backedges;
     uint64_t script_tokenize, tokenize_unrested, json_tokenize, regexp_compile, codegen, compile_paid;
-    uint64_t host;
+    uint64_t host, births;
 } JSFlowWorkLedger;
 JS_EXTERN void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out);
 
@@ -4006,7 +3997,7 @@ JS_EXTERN void JS_FlowGraphPutBytes(JSFlowGraph *g, uint8_t *bytes, size_t len);
    that something outside the write still names, and everything such a one names in turn (by the collector's
    mark edges, and a resolving function's pair), is read back by JS_FlowGraphReadFlow as itself; the write's
    reference on every other is given back. Returns how many it kept. A released write is read only once settled.
-   The objects given back are absent (JSGCCycleStats), which a path collection counts among its survivors as a run
+   The objects given back are absent (JSGCCycleStats), which a crossing collection counts among its survivors as a run
    that wrote none would hold them live, until the read, inside a residency span, rebuilds them or the graph is
    freed unread. */
 JS_EXTERN uint32_t JS_FlowGraphSettle(JSContext *ctx, JSFlowGraph *g);

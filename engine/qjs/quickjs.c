@@ -258,19 +258,18 @@ typedef struct JSGCCycle {
     uint32_t floor;
     size_t seed, seed_end, scopes_after;
     uint64_t work_begin;
-    /* A collection is owed: the allocation threshold was crossed in a runtime whose embedder drives the steps
+    /* A collection is owed: the heap's growth crossed the threshold in a runtime whose embedder drives the steps
        (JSRuntime.gc_driven), or (`owed_host`) the embedder owed one for a reason of its own (JS_GCOwe). Both are
-       cleared when a whole-heap collection begins. `path` is whether the standing whole-heap collection answers
-       the program's own crossing: only such a collection moves the threshold, so where the next one is owed is a
-       function of the program's path and not of what the embedder's residency released. */
-    bool owed, owed_host, path;
-    /* The program's JS object births since the last path collection, births inside a residency span left out
-       (JS_GCResidencyBegin), against `births_owe`, which that collection set from its survivors, the live objects
-       with those a settled flow write holds out of the heap (`absent`, JS_FlowGraphSettle). They owe a collection
-       only in a runtime no embedder drives; in a driven one each flow's own crossing owes it (JS_GCOwePath).
-       `price` is the work a standing path collection is priced at, and `price_owed` what the crossings owed since
-       it began are priced at, which the next one takes. */
-    uint64_t births, births_owe, survivors, price, price_owed, residency_births;
+       cleared when a whole-heap collection begins. `crossing` is whether the standing whole-heap collection
+       answers the growth's crossing: only such a collection moves the threshold, so where the next one is owed
+       depends on the program's births and deaths and not on what the embedder's residency released. */
+    bool owed, owed_host, crossing;
+    /* The program's JS object births less its JS object deaths since the last crossing collection began
+       (gc_growth_death), births and deaths the embedder's residency made left out, against `births_owe`, which
+       that collection set from its survivors, the live objects with those a settled flow write holds out of the
+       heap (`absent`, JS_FlowGraphSettle). `growth_begin` is the count the standing crossing collection began at. */
+    int64_t growth, growth_begin;
+    uint64_t births_owe, survivors, residency_births;
     int64_t absent;
     uint32_t residency;
     /* Which collection the trial counts belong to; raised at every begin and restart, never 0. */
@@ -3308,25 +3307,18 @@ JSValue JS_DupValueRT(JSRuntime *rt, JSValueConst v)
 /* The fewest live JS objects a whole-heap collection is owed at. A heuristic placeholder, not a measured value:
    upstream QuickJS's first threshold of 256 KiB, read at 64 bytes an object. */
 #define JS_GC_OBJ_THRESHOLD_MIN 4096
-/* The collector work (JS_GCStep's unit) a path collection is priced at per object of its path population. A
-   placeholder, not a value: the `gcchurn` fixture's @GCSTEP line read 25509 units over 4000 objects freed (6.4 each,
-   three visits apiece), and a survivor is visited twice. What sets it is the same quotient over real sites' path
-   collections, the census's gcWork over the population their trials began with. */
-#define JS_GC_WORK_PER_OBJECT 4
 
-/* The program's JS object births on this thread, over the process (JS_FlowBirthsLife), and the births left before
-   the running flow's next crossing (JS_FlowBirthsArm), whose zero calls the embedder's hook. */
-static _Thread_local uint64_t g_flow_births_life;
-static _Thread_local int64_t g_flow_births_left = INT64_MAX;
-static _Thread_local void (*g_flow_births_due)(void);
+static void js_flow_birth_retire(void);
 
-/* Asked before a JS object is born. Whether a collection is owed is a function of the flow's path: it counts the
-   program's own births, never the live objects or the allocator's bytes, which move with what the embedder's
-   residency released and rebuilt and differ between builds and hosts. In a driven runtime the births are counted on
-   the running flow's path and its crossing owes the collection (JS_GCOwePath); otherwise the runtime's own count
-   since the last path collection does. Memory pressure is the embedder's other signal (JS_GCOwe). A birth inside an
-   unpriced span (an assert's condition) owes nothing, since a release build has no such birth, and one inside a
-   residency span is the embedder's rebuild. */
+/* Asked before a JS object is born. A whole-heap collection is owed once the heap's growth since the last one, the
+   births less the deaths, reaches half its survivors (gc_births_owe), so its input, those survivors and that
+   growth, is at most three objects a birth, and an object that dies by its count owes none: only what stays live,
+   uncollected cycles among it, grows the input. A driven runtime retires each birth's share of that work on the
+   running flow's clock (JSFlowControlHooks.birth_units_per_ki) and owes the collection to its embedder's next step
+   instead of running it. It counts the program's own objects, never the allocator's bytes, which move with what
+   the embedder's residency released and rebuilt and differ between builds and hosts. Memory pressure is the
+   embedder's other signal (JS_GCOwe). A birth inside an unpriced span (an assert's condition) owes nothing, since a
+   release build has no such birth, and one inside a residency span is the embedder's rebuild. */
 static void js_trigger_gc(JSRuntime *rt)
 {
     bool force_gc;
@@ -3337,25 +3329,23 @@ static void js_trigger_gc(JSRuntime *rt)
         rt->gc_cycle.residency_births++;
         return;
     }
-    rt->gc_cycle.births++;
+    rt->gc_cycle.growth++;
     rt->gc_cycle.births_life++;
     if (rt->gc_driven) {
-        g_flow_births_life++;
-        if (unlikely(--g_flow_births_left == 0)) {
-            DCHECK(g_flow_births_due != NULL, "a flow's births reached the crossing it armed with no hook installed");
-            g_flow_births_due();
-        }
+        js_flow_birth_retire();
+        if ((uint64_t)rt->gc_cycle.growth >= rt->gc_cycle.births_owe && rt->gc_cycle.growth > 0)
+            rt->gc_cycle.owed = true;
         return;
     }
 #ifdef FORCE_GC_AT_MALLOC
     force_gc = true;
 #else
-    force_gc = rt->gc_cycle.births >= rt->gc_cycle.births_owe;
+    force_gc = rt->gc_cycle.growth > 0 && (uint64_t)rt->gc_cycle.growth >= rt->gc_cycle.births_owe;
 #endif
     if (force_gc) {
 #ifdef ENABLE_DUMPS // JS_DUMP_GC
         if (check_dump_flag(rt, JS_DUMP_GC)) {
-            printf("GC: births=%llu\n", (unsigned long long)rt->gc_cycle.births);
+            printf("GC: growth=%lld\n", (long long)rt->gc_cycle.growth);
         }
 #endif
         /* Crossed by a finalizer of the collection that is freeing its cycles: that collection answers it,
@@ -3367,9 +3357,28 @@ static void js_trigger_gc(JSRuntime *rt)
     }
 }
 
-/* A path collection finished. In a runtime no embedder drives, the next one is owed once the program has borne
-   JS_GCPathOwe of the JS objects that survived this one, the live objects with those the embedder holds written out
-   of the heap. In a driven one a flow's crossing made while this one stood owes the next. */
+/* The growth after which a collection that left `survivors` owes the next: half again, up to the minimum
+   threshold while they are few. Either way the survivors are at most twice the growth. */
+static uint64_t gc_births_owe(uint64_t survivors)
+{
+    return survivors + (survivors >> 1) > JS_GC_OBJ_THRESHOLD_MIN ? survivors >> 1
+                                                                   : JS_GC_OBJ_THRESHOLD_MIN - survivors;
+}
+
+/* A JS object died: the heap's growth falls, unless the death is a collection's own freeing (which the growth's
+   reset at its finish answers), a release scope's (the embedder's sale, whose rebuild is a residency span's), a
+   residency span's or an unpriced span's. */
+static inline void gc_growth_death(JSRuntime *rt)
+{
+    const JSGCCycle *c = &rt->gc_cycle;
+
+    if (c->residency == 0 && !c->scope_open && !c->in_free_step && !APICLIENT_UNPRICED_OPEN())
+        rt->gc_cycle.growth--;
+}
+
+/* A crossing collection finished: the next is owed once the heap has grown by gc_births_owe of the JS objects
+   that survived this one, the live objects with those the embedder holds written out of the heap. The growth
+   since this one began counts toward it, since the survivors include what it made. */
 static void gc_cycle_finished(JSRuntime *rt)
 {
     JSGCCycle *c = &rt->gc_cycle;
@@ -3379,36 +3388,11 @@ static void gc_cycle_finished(JSRuntime *rt)
             "absent ones", (long long)rt->js_obj_live, (long long)c->absent);
     s = (uint64_t)rt->js_obj_live + (uint64_t)c->absent;
     c->collections++;
-    c->owed = c->price_owed > 0;   /* a crossing made while this one stood owes the next */
     c->survivors = s;
-    c->births = 0;
+    c->growth -= c->growth_begin;
     if (c->births_owe != UINT64_MAX)
-        c->births_owe = JS_GCPathOwe(s);
-}
-
-uint64_t JS_GCPathOwe(uint64_t population)
-{
-    return population + (population >> 1) > JS_GC_OBJ_THRESHOLD_MIN ? population >> 1
-                                                                     : JS_GC_OBJ_THRESHOLD_MIN - population;
-}
-
-uint64_t JS_GCPathPrice(uint64_t population) { return population * JS_GC_WORK_PER_OBJECT; }
-
-void JS_GCOwePath(JSRuntime *rt, uint64_t price)
-{
-    DCHECK(rt->gc_driven && price > 0, "a path crossing was owed in a runtime its embedder does not drive, or at "
-                                       "no price");
-    rt->gc_cycle.owed = true;
-    rt->gc_cycle.price_owed += price;
-}
-
-uint64_t JS_FlowBirthsLife(void) { return g_flow_births_life; }
-
-void JS_FlowBirthsArm(int64_t left)
-{
-    DCHECKF(left > 0, "a flow's births were armed %lld short of its crossing — the crossing's hook re-arms past it",
-            (long long)left);
-    g_flow_births_left = left;
+        c->births_owe = gc_births_owe(s);
+    c->owed = rt->gc_driven && c->growth > 0 && (uint64_t)c->growth >= c->births_owe;
 }
 
 /* max overhead for size >= 64: 12.5% */
@@ -4290,7 +4274,7 @@ uint64_t JS_GetDumpFlags(JSRuntime *rt)
 #endif
 }
 
-/* The births since the last path collection that owe the next one; -1 disables automatic collection. */
+/* The growth since the last crossing collection that owes the next one; -1 disables automatic collection. */
 size_t JS_GetGCThreshold(JSRuntime *rt) {
     return (size_t)rt->gc_cycle.births_owe;
 }
@@ -10549,6 +10533,7 @@ static void free_object(JSRuntime *rt, JSObject *p)
     p->u.func.home_object = NULL;
 
     rt->js_obj_live--;
+    gc_growth_death(rt);
     remove_gc_object(rt, &p->header);
     if (rt->gc_phase == JS_GC_PHASE_REMOVE_CYCLES && JS_REF_COUNT(p) != 0) {
         list_add_tail(&p->header.link, &rt->gc_cycle.zombies);
@@ -11327,11 +11312,9 @@ static void gc_trial_begin(JSRuntime *rt, bool whole)
     init_list_head(&c->scan_done);
     c->step = JS_GC_CYCLE_DECREF;
     c->scoped = !whole;
-    DCHECK(c->price_owed == 0 || c->owed, "path crossings are priced with no collection owed for them");
-    c->path = whole && c->owed;
-    c->price = c->path ? c->price_owed : 0;
-    if (c->path) {
-        c->price_owed = 0;
+    c->crossing = whole && c->owed;
+    if (c->crossing) {
+        c->growth_begin = c->growth;
         c->input += (uint64_t)rt->js_obj_live;
     }
     c->work_begin = c->work;
@@ -11748,7 +11731,7 @@ static bool gc_step(JSRuntime *rt, uint64_t budget, bool rests)
             /* The allocation threshold is a whole-heap trial's to move: this one surveyed one neighbourhood. */
             c->scoped_done++;
             c->scoped_work += c->work - c->work_begin;
-        } else if (c->path) {
+        } else if (c->crossing) {
             gc_cycle_finished(rt);
         } else {
             /* The embedder's: a crossing made while it stood is still owed, as it is in a run that owed none. */
@@ -11787,7 +11770,7 @@ void JS_GCCycleStats(JSRuntime *rt, JSGCCycleStats *out)
 {
     out->step = (int)rt->gc_cycle.step;
     out->owed = rt->gc_cycle.owed;
-    out->path = rt->gc_cycle.step != JS_GC_CYCLE_IDLE && !rt->gc_cycle.scoped && rt->gc_cycle.path;
+    out->crossing = rt->gc_cycle.step != JS_GC_CYCLE_IDLE && !rt->gc_cycle.scoped && rt->gc_cycle.crossing;
     out->host = rt->gc_cycle.host_done;
     out->work = rt->gc_cycle.work;
     out->steps = rt->gc_cycle.steps;
@@ -11800,13 +11783,12 @@ void JS_GCCycleStats(JSRuntime *rt, JSGCCycleStats *out)
     out->object_work_max = rt->gc_cycle.object_work_max;
     out->scoped = rt->gc_cycle.scoped_done;
     out->scoped_work = rt->gc_cycle.scoped_work;
-    out->births = rt->gc_cycle.births;
+    out->growth = rt->gc_cycle.growth;
     out->births_owe = rt->gc_cycle.births_owe;
     out->survivors = rt->gc_cycle.survivors;
     out->absent = rt->gc_cycle.absent;
     out->residency_births = rt->gc_cycle.residency_births;
     out->cycle_work = rt->gc_cycle.work - rt->gc_cycle.work_begin;
-    out->price = rt->gc_cycle.price;
     out->births_life = rt->gc_cycle.births_life;
     out->input = rt->gc_cycle.input;
 }
@@ -26682,10 +26664,14 @@ static inline void js_flow_frameless_charge(JSRuntime *rt, uint64_t units)
     else
         js_flow_stand_retire(units);
 }
+/* The running flow's births' share of the collector work not yet a whole unit, in 1024ths: it starts at zero where a
+   flow is switched in (JS_FlowDiscardRetiredWork), so what a flow's births retire is a function of its path. */
+static _Thread_local uint32_t g_flow_birth_frac;
 uint64_t JS_FlowDiscardRetiredWork(void)
 {
     uint64_t u = g_flow_work_retired;
     g_flow_work_retired = 0;
+    g_flow_birth_frac = 0;
     return u;
 }
 uint64_t JS_FlowTakeRetiredWork(void) { return JS_FlowDiscardRetiredWork(); }
@@ -26695,11 +26681,27 @@ uint64_t JS_FlowPeekRetiredWork(void) { return g_flow_work_retired; }
 /* The non-opcode shares of the retired work, lifetime over the thread (JS_FlowWorkLedgerRead). */
 static _Thread_local uint64_t g_work_machine_steps, g_work_regexp_backedges, g_work_tokenize,
                               g_work_tokenize_unrested, g_work_json_tokenize, g_work_regexp_compile, g_work_codegen,
-                              g_work_compile_paid, g_work_host;
+                              g_work_compile_paid, g_work_host, g_work_births;
 void JS_FlowRetireWork(uint64_t units)
 {
     if (APICLIENT_UNPRICED_OPEN()) return;
     g_work_host += units;
+    g_flow_work_retired += units;
+    js_flow_frameless_charge(g_flow_base_gen != NULL ? g_flow_base_rt : NULL, units);
+}
+/* A JS object's birth in a driven runtime retires its share of the collections the heap's growth owes
+   (js_trigger_gc), at the host's rate (JSFlowControlHooks.birth_units_per_ki). Its caller has left unpriced and
+   residency births out. */
+static void js_flow_birth_retire(void)
+{
+    uint64_t units;
+
+    g_flow_birth_frac += g_flow_control.birth_units_per_ki;
+    if (g_flow_birth_frac < 1024)
+        return;
+    units = g_flow_birth_frac >> 10;
+    g_flow_birth_frac &= 1023;
+    g_work_births += units;
     g_flow_work_retired += units;
     js_flow_frameless_charge(g_flow_base_gen != NULL ? g_flow_base_rt : NULL, units);
 }
@@ -27349,7 +27351,6 @@ void JS_SetFlowGen(uint32_t gen) { g_flow_gen = gen; }
 void JS_SetFlowControlHooks(const JSFlowControlHooks *h)
 {
     g_flow_control = *h;
-    g_flow_births_due = h->births;
     flow_budget_arm();
 }
 void JS_FlowBudgetArm(void) { flow_budget_arm(); }
@@ -50568,7 +50569,7 @@ int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue 
 
     /* A settled write's rebuild is residency: one birth per written object, a named one's body into a scratch. */
     DCHECK(!g->named_objs || c->residency > 0, "flow graph: a settled write was read outside a residency span, so "
-                                               "its rebuild would owe a path collection");
+                                               "its rebuild would count toward the births' crossing");
     ret = fg_read(ctx, g, vals, frames, parked, acts);
     DCHECKF(!g->named_objs || c->residency_births - born0 == g->n_objs, "flow graph: a settled write's read bore "
             "%llu JS objects where it wrote %u", (unsigned long long)(c->residency_births - born0), g->n_objs);
@@ -67268,6 +67269,7 @@ void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out)
     out->codegen = g_work_codegen;
     out->compile_paid = g_work_compile_paid;
     out->host = g_work_host;
+    out->births = g_work_births;
 }
 
 /* One unit of a pass's input, retired as engine work in the opcode unit: a pass processes it as the dispatch

@@ -17,17 +17,18 @@
    rest: the author match's parse of a sheet's emission. */
 enum {
     PASS_OPCODE, PASS_STEP_MACHINE, PASS_REGEXP_MATCH, PASS_SCRIPT_TOKENIZE, PASS_SCRIPT_TOKENIZE_WHOLE,
-    PASS_JSON_TOKENIZE, PASS_REGEXP_COMPILE, PASS_CODEGEN, PASS_COMPILE_PAID, PASS_HOST_OTHER, PASS_CSS_PARSE_CSSOM,
+    PASS_JSON_TOKENIZE, PASS_REGEXP_COMPILE, PASS_CODEGEN, PASS_COMPILE_PAID, PASS_COLLECTOR_BIRTHS, PASS_HOST_OTHER,
+    PASS_CSS_PARSE_CSSOM,
     PASS_THREAD_WORK0,
     PASS_N = PASS_THREAD_WORK0 + THREAD_WORK_N - 1
 };
 static const char *const PASS_NAMES[PASS_N] = {
     "opcode", "step-machine", "regexp-match", "script-tokenize", "script-tokenize-whole", "json-tokenize",
-    "regexp-compile", "codegen", "compile-paid", "host-other", "css-parse-cssom",
+    "regexp-compile", "codegen", "compile-paid", "collector-births", "host-other", "css-parse-cssom",
     "decode", "html-parse", "css-parse-cascade", "xml-parse", "constraint", "orphan-walk", "intl", "layout-box",
     "layout-line", "selector-match", "dom-walk", "cssom-build", "style-ask",
 };
-_Static_assert(THREAD_WORK_SCRIPT_PARSE == 0 && THREAD_WORK_STYLE_ASK == THREAD_WORK_N - 1 && PASS_N == 24,
+_Static_assert(THREAD_WORK_SCRIPT_PARSE == 0 && THREAD_WORK_STYLE_ASK == THREAD_WORK_N - 1 && PASS_N == 25,
                "PASS_NAMES spells core/timing/thread_work.h's kinds after script parse in their order");
 
 #define STRETCH_ATTRIBUTE_WORK (ENGINE_QUANTUM_WORK / 100)
@@ -62,6 +63,7 @@ static void ledger_read(uint64_t out[PASS_N])
     out[PASS_REGEXP_COMPILE] = l.regexp_compile;
     out[PASS_CODEGEN] = l.codegen;
     out[PASS_COMPILE_PAID] = l.compile_paid;
+    out[PASS_COLLECTOR_BIRTHS] = l.births;
     for (int k = THREAD_WORK_SCRIPT_PARSE + 1; k < THREAD_WORK_N; k++) {
         out[PASS_THREAD_WORK0 + k - 1] = kinds[k];
         hosted += kinds[k];

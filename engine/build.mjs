@@ -7381,8 +7381,8 @@ function pressureParityStages(bin, runs) {
    (engine/regimeparity.mjs's compareSlicing). A host turn every microsecond (`--host-turn-us 1`) moves no slice
    boundary, so its twin keeps the pick digest, the steps and the instance's work as well as the stand series and
    the steps' work. A slice of other work (`--slice-work`, at two odd sizes) moves where steps end, so its twins keep
-   only what is a function of the members' paths, the stand series, the steps' work and the service (the steps' work
-   with the path collections' prices, solver/engine.c's engine_path_births_due), and only between two runs that
+   only what is a function of the members' paths, the stand series, the steps' work and the service (the steps' work,
+   births' collector shares included, solver/engine.c's engine_collect_slice), and only between two runs that
    drained. A difference is a DEFECT: something moved where a slice or a turn ended. */
 const SLICE_TWIN_WORKS = [7919, 31013];
 const SLICE_TWIN_HOST_TURN = { what: "a host turn every microsecond", args: ["--host-turn-us", "1"],

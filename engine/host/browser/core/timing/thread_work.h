@@ -35,11 +35,17 @@
    until the same reading from a real site whose walks run. */
 #define THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES 266
 /* The cycle collector, per 1024 units of its work (quickjs.h's JS_GCStep: an object or edge visited, an object
-   freed), banked by solver/engine.c's engine_collect_slice in the instance's currency rather than a flow's,
-   since the collection is no flow's. The `gcchurn` fixture (bff7adf2, dev, load ~20) spent 122,291 us of
-   collector slices on 8,139,551 units, 15.0 ns each, against 64.6 ns a unit of stepUs over stepWork in the same
-   census, so 0.233 units. */
+   freed): what solver/engine.c's engine_collect_slice counts a slice's quantum and residency's collections in.
+   The `gcchurn` fixture (bff7adf2, dev, load ~20) spent 122,291 us of collector slices on 8,139,551 units, 15.0 ns
+   each, against 64.6 ns a unit of stepUs over stepWork in the same census, so 0.233 units. */
 #define THREAD_WORK_UNITS_PER_KI_GC 238
+/* What 1024 JS object births retire on their flow's clock (quickjs.h's JSFlowControlHooks.birth_units_per_ki): their
+   share of the whole-heap collections the heap's growth owes (quickjs.c's js_trigger_gc). A placeholder, not a
+   value: on gitpod's recorded replay (8ac4dbdb, release) a collection did 9.08 units of collector work per live JS
+   object at its begin, and that run's heap, taken at the begins of its 671 collections, reaches its thresholds of
+   half again eight times over 31,257,720 births, 5,594,297 objects of input: 386 units per 1024 births at this
+   collector rate. What sets it is the census's gcWork over gcBirths on real sites run with this trigger. */
+#define THREAD_WORK_UNITS_PER_KI_BIRTHS 386
 /* An Intl host question (core/intl/intl_host.h), priced by the bytes it asks with, which both hosts are asked
    with alike: 20,000 time zone offset questions asked with 220,000 bytes took 20,314 us at load ~16 (1d05ecec,
    dev), against 0.13 us a unit of stepUs over stepWork in the same census, so 727 units per KiB. */
