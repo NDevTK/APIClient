@@ -2742,6 +2742,10 @@ static const char *HTML_COLD =
     "if (cfg.admin) { cmap.set('k', 3); cmap.set('t', 4); } else { cmap.delete('d'); cmap.set('f', 5); }"
     "fetch('/api/cmap/' + (cfg.admin ? 't' : 'f') + '?v=' + Array.from(cmap).join('.'));"
     "</script>"
+    /* HTML §7.2.2.1 "Opening and closing windows"' name setter per flow: each arm renames this navigable, which
+       writes its WindowProxy's record (core/frame/window_proxy.c), so the park hands that record with its pointer
+       fields named. */
+    "<script>window.name = cfg.admin ? 'coldNameT' : 'coldNameF';</script>"
     /* AND ONE EXTERNAL SCRIPT THIS FIXTURE'S ZONE REFUSES TO ASK FOR, WHICH IS THE ONE CURSOR THIS ENGINE
        CANNOT PASS AND THEREFORE THE FIRST HALF OF `park-remoteop`. That row asks whether a flow parked
        ACROSS a cross-agent operation resumes, and it reads 0 for a reason no peer and no second instance
@@ -33204,6 +33208,9 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     /* A Set/Map record entry of this document's shared Map, which each arm mutates, was handed to the park's heap
        records (cow_map_cross_each). Whether a record holding one is written is the other gaps' question. */
     int cold_park_cross_map = g_sess == SESS_PARK && cow_map_crossed(0) > 0;
+    /* A component record whose layout names its pointer fields was handed to the park's heap records: this
+       document's WindowProxy, which each arm renames. */
+    int cold_park_cross_named = g_sess == SESS_PARK && cow_host_rec_named_crossed() > 0;
     int cold_resumed_cross_pins = g_sess == SESS_RESUME && g_cr.same_build && g_cr.pin_blobs > 0 &&
                                   g_cr.cross_identical == tf_cross_read &&
                                   g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
@@ -33832,6 +33839,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "park-cross-register", cold_park_cross_reg, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-hostrec", cold_park_cross_hostrec, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-map", cold_park_cross_map, "cmap.delete", SESS_PARK, .gate = "park-wrote" },
+        { "park-cross-named", cold_park_cross_named, "coldNameT", SESS_PARK, .gate = "park-wrote" },
         { "park-scripts", cold_park_scripts, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "resumed", cold_resumed_any, "state.code", SESS_RESUME },
         { "resumed-segs", cold_resumed_segs, "state.code", SESS_RESUME, .gate = "resumed" },

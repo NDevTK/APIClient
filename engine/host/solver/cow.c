@@ -2520,6 +2520,7 @@ static void cow_entry_objects(const void *seg, const CowEntry *e, bool applied, 
         if (JS_IsObject(*vals[i])) visit(seg, *vals[i], arg);
 }
 
+static bool cow_entry_crosses(const CowEntry *e);
 static void cow_entry_serial(const CowEntry *e, void (*val)(JSValueConst v, void *arg), void *arg,
                              CowSerialCensus *out) {
     if (e->is_gendata) { out->coro++; return; }
@@ -2536,7 +2537,7 @@ static void cow_entry_serial(const CowEntry *e, void (*val)(JSValueConst v, void
             int r = 0;
 
             while (r < out->host_rec_n && out->host_recs[r] != e->rec) r++;
-            if (r == out->host_rec_n) {
+            if (r == out->host_rec_n && !cow_entry_crosses(e)) {
                 if (r < (int)(sizeof out->host_recs / sizeof out->host_recs[0])) out->host_recs[out->host_rec_n++] = e->rec;
                 else out->host_recs_more = 1;
             }
@@ -3061,8 +3062,28 @@ bool cow_host_rec_crosses(const CowRecord *rec) {
     DCHECK(rec != NULL, "a component record's layout was asked whether it crosses, and there is none");
     return rec->host != NULL;
 }
+bool cow_record_name_cstr(JSContext *ctx, const void *rec, const void *field, JSValue *out) {
+    const char *s = *(const char *const *)field;
+
+    (void)rec;
+    if (out) *out = s ? JS_NewString(ctx, s) : JS_NULL;
+    return true;
+}
+/* Whether every declared field of each half a component record entry holds has a name in another process. */
+static bool cow_host_rec_named(const CowEntry *e) {
+    const CowRecordCross *x = e->rec->host;
+
+    for (int h = 0; h < 2; h++) {
+        const uint8_t *blob = h ? e->a_cur : e->a_base;
+
+        for (int i = 0; blob && i < x->n_names; i++)
+            if (!x->names[i].name(NULL, blob, blob + x->names[i].off, NULL)) return false;
+    }
+    return true;
+}
 static bool cow_entry_crosses(const CowEntry *e) {
-    return cow_state_crosses(e->state_kind) || (e->state_kind == COW_STATE_HOST_REC && cow_host_rec_crosses(e->rec));
+    return cow_state_crosses(e->state_kind) ||
+           (e->state_kind == COW_STATE_HOST_REC && cow_host_rec_crosses(e->rec) && cow_host_rec_named(e));
 }
 
 bool cow_state_kind_crosses(int kind) {
@@ -3088,8 +3109,9 @@ static void cow_state_put_bytes(const void *p, size_t n, void *arg) {
 static void cow_state_take(JSValue v, void *arg) { CowStateWalk *w = arg; w->put(v, w->arg); }
 /* A crossing component record's fields (cow.h's cow_state_cross_each): its target by its owner and its place.
    `g_host_rec_crossed` is a lifetime count of the entries handed over. */
-static long g_host_rec_crossed;
+static long g_host_rec_crossed, g_host_rec_named_crossed;
 long cow_host_rec_crossed(void) { return g_host_rec_crossed; }
+long cow_host_rec_named_crossed(void) { return g_host_rec_named_crossed; }
 static void cow_host_rec_cross_put(CowStateWalk *w, const CowEntry *e) {
     const CowRecordCross *x = e->rec->host;
     uint32_t place = x->place(e->obj, e->target);
@@ -3097,6 +3119,7 @@ static void cow_host_rec_cross_put(CowStateWalk *w, const CowEntry *e) {
     DCHECKF(place != 0, "a component record of layout `%s` is not among its owner's records — its capture names "
             "storage its owner does not hold", x->name);
     g_host_rec_crossed++;
+    if (x->n_names) g_host_rec_named_crossed++;
     w->put(JS_NewString(w->ctx, x->name), w->arg);
     w->put(JS_NewInt64(w->ctx, place), w->arg);
     for (int h = 0; h < 2; h++) {
@@ -3109,10 +3132,19 @@ static void cow_host_rec_cross_put(CowStateWalk *w, const CowEntry *e) {
         CHECK(bytes, "cow: OOM writing a component record's cross-session form");
         memcpy(bytes, blob, e->rec->size);
         for (int v = 0; v < e->rec->n_val; v++) memset(bytes + e->rec->val_off[v], 0, sizeof(JSValue));
+        for (int v = 0; v < x->n_names; v++) memset(bytes + x->names[v].off, 0, x->names[v].size);
         w->put(JS_NewArrayBufferCopy(w->ctx, bytes, e->rec->size), w->arg);
         free(bytes);
         for (int v = 0; v < e->rec->n_val; v++)
             w->put(JS_DupValue(w->ctx, *(const JSValue *)(blob + e->rec->val_off[v])), w->arg);
+        for (int v = 0; v < x->n_names; v++) {
+            JSValue name = JS_UNDEFINED;
+
+            if (!x->names[v].name(w->ctx, blob, blob + x->names[v].off, &name))
+                DFAILF("layout `%s`'s field at offset %u has no name, and cow_entry_crosses said it had", x->name,
+                       (unsigned)x->names[v].off);
+            w->put(name, w->arg);
+        }
     }
 }
 static void cow_state_chunk(CowEntry *e, int n, void *arg) {

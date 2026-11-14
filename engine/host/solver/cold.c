@@ -1933,15 +1933,16 @@ static void park_cross_census(Flow *f, ParkCrossKinds *kinds, bool slots)
                 park_cross_kind(&k, sk);
             } else if (c.states[i] && !cow_state_kind_crosses(i)) {
                 /* A component record is named by the site that captures its layout, so the next writer is
-                   chosen by which component members hold. */
+                   chosen by which component members hold; `unnamed` is a layout that states a cross-session form
+                   whose record names a target with no name in another process. */
                 for (int r = 0; r < c.host_rec_n; r++) {
                     const char *file;
                     int line;
                     char sk[160];
 
-                    if (cow_host_rec_crosses(c.host_recs[r])) continue;
                     cow_host_rec_site_of(c.host_recs[r], &file, &line);
-                    snprintf(sk, sizeof sk, "heap state hostRec %s:%d", file, line);
+                    snprintf(sk, sizeof sk, "heap state hostRec %s:%d%s", file, line,
+                             cow_host_rec_crosses(c.host_recs[r]) ? " unnamed" : "");
                     park_cross_kind(&k, sk);
                 }
                 if (c.host_recs_more) park_cross_kind(&k, "heap state hostRec more");

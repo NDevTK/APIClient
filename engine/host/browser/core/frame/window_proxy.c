@@ -323,7 +323,113 @@ static int g_wp_location_setter_id = -1;
 #define WP_OFF(f) (uint16_t)offsetof(ProxyData, f)
 static const uint16_t PROXY_VALS[] = { WP_OFF(window), WP_OFF(parent), WP_OFF(opener), WP_OFF(container),
                                        WP_OFF(name_val), WP_OFF(created) };
-static const CowRecord PROXY_REC = { sizeof(ProxyData), PROXY_VALS, 6 };
+
+/* The record's cross-session form (solver/cow.h's CowRecordCross): every pointer and id field by the name its
+   target has in another process of the same build. A proxy is its owner's one record. */
+static uint32_t proxy_place(JSValueConst owner, const void *p)
+{
+    return p == JS_GetOpaque(owner, g_proxy_class) ? 1 : 0;
+}
+/* `realm` is borrowed from `window` and written with it, so it is named by whether it is set: the realm is the one
+   whose global `window` is. */
+static bool proxy_name_realm(JSContext *ctx, const void *rec, const void *field, JSValue *out)
+{
+    const ProxyData *p = rec;
+
+    (void)field;
+    DCHECK((p->realm != NULL) == JS_IsObject(p->window),
+           "a WindowProxy's realm and its Window are not written together — the realm is borrowed from the Window");
+    if (out) *out = JS_NewBool(ctx, p->realm != NULL);
+    return true;
+}
+/* An origin by what recreates the same record in another process: this agent's own one (origin_agent, adopted from
+   the trusted zone's statement) as "agent", and a peer document's tuple origin by its §7.1.1 serialization, which
+   is how origin_parse minted it and which no document.domain of this agent rewrites. `top_level_origin` may also
+   be the record `origin` names, as "origin", so the two stay one record.
+   Named residual. Not covered: an opaque origin other than the agent's, a tuple origin of a document this agent
+   hosts other than the agent's record (its domain is that record's state, so a second record of the tuple would
+   not see a later document.domain), and a top-level origin that is neither the agent's nor `origin`'s record.
+   Next diff builds: such an origin named by the document that minted it. Absence shows as: `heap state hostRec
+   window_proxy.c:<capture line> unnamed` in the cross census. */
+static bool proxy_name_origin_of(JSContext *ctx, const ProxyData *p, const Origin *o, JSValue *out)
+{
+    const char *name;
+
+    if (o == NULL) name = NULL;
+    else if (o == origin_agent()) name = "agent";
+    else if (!world_doc_hosted(p->doc) && !origin_is_opaque(o) && o == p->origin) name = origin_serialized(o);
+    else return false;
+    if (out) *out = name ? JS_NewString(ctx, name) : JS_NULL;
+    return true;
+}
+static bool proxy_name_origin(JSContext *ctx, const void *rec, const void *field, JSValue *out)
+{
+    DCHECK(*(const Origin *const *)field != NULL, "a WindowProxy carries no origin");
+    return proxy_name_origin_of(ctx, rec, *(const Origin *const *)field, out);
+}
+static bool proxy_name_top_level_origin(JSContext *ctx, const void *rec, const void *field, JSValue *out)
+{
+    const ProxyData *p = rec;
+    const Origin *o = *(const Origin *const *)field;
+
+    if (o != NULL && o == p->origin && o != origin_agent()) {
+        if (!proxy_name_origin_of(NULL, p, o, NULL)) return false;
+        if (out) *out = JS_NewString(ctx, "origin");
+        return true;
+    }
+    return proxy_name_origin_of(ctx, p, o, out);
+}
+/* `doc` by its document name (solver/world.h's world_doc_name), which the creating history mints alike in every
+   process; `creator` by its world's name (world_name), null for a navigable made outside any flow. */
+static bool proxy_name_doc(JSContext *ctx, const void *rec, const void *field, JSValue *out)
+{
+    uint32_t doc = *(const uint32_t *)field;
+
+    (void)rec;
+    DCHECK(doc != 0, "a WindowProxy names no active document");
+    if (out) *out = JS_NewString(ctx, world_doc_name(doc));
+    return true;
+}
+static bool proxy_name_creator(JSContext *ctx, const void *rec, const void *field, JSValue *out)
+{
+    WorldId w;
+    char *name;
+
+    (void)rec;
+    memcpy(&w, field, sizeof w);
+    if (!out) return true;
+    if (world_is_none(w)) { *out = JS_NULL; return true; }
+    name = world_name(w);
+    *out = JS_NewString(ctx, name);
+    free(name);
+    return true;
+}
+#define WP_NAME(f, fn) { WP_OFF(f), (uint16_t)sizeof(((ProxyData *)0)->f), fn }
+static const CowRecordName PROXY_NAMES[] = {
+    WP_NAME(realm, proxy_name_realm),
+    WP_NAME(url, cow_record_name_cstr),
+    WP_NAME(origin, proxy_name_origin),
+    WP_NAME(remote_container, cow_record_name_cstr),
+    WP_NAME(remote_ancestor_origins, cow_record_name_cstr),
+    WP_NAME(remote_frame_owner, cow_record_name_cstr),
+    WP_NAME(name, cow_record_name_cstr),
+    WP_NAME(creator_policy.csp, cow_record_name_cstr),
+    WP_NAME(creator_policy.csp_report_only, cow_record_name_cstr),
+    WP_NAME(creator_policy.self_origin, cow_record_name_cstr),
+    WP_NAME(creator_policy.embedder.endpoint, cow_record_name_cstr),
+    WP_NAME(creator_policy.embedder.report_only_endpoint, cow_record_name_cstr),
+    WP_NAME(creator_policy.integrity_policy, cow_record_name_cstr),
+    WP_NAME(creator_policy.referrer_policy, cow_record_name_cstr),
+    WP_NAME(creator_base_url, cow_record_name_cstr),
+    WP_NAME(top_level_url, cow_record_name_cstr),
+    WP_NAME(top_level_origin, proxy_name_top_level_origin),
+    WP_NAME(doc, proxy_name_doc),
+    WP_NAME(creator, proxy_name_creator),
+};
+#undef WP_NAME
+static const CowRecordCross PROXY_CROSS = { "window proxy", proxy_place, PROXY_NAMES,
+                                            (int)(sizeof PROXY_NAMES / sizeof PROXY_NAMES[0]) };
+static const CowRecord PROXY_REC = { sizeof(ProxyData), PROXY_VALS, 6, .host = &PROXY_CROSS };
 
 /* The read accessor answers the flow's view as a const record and captures nothing; proxy_for_write captures before
    it answers a mutable one, and every write holds that pointer. `origin` is a POD pointer and `doc` a POD id inside

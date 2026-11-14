@@ -268,17 +268,30 @@ void      cow_capture_host_state_at(JSContext *ctx, JSValueConst owner, void *p,
  * leaves no entry and a write through the read pointer does not compile. A slot write asserts the capture in
  * cow_record_set. The accessors take only the object, so the context is the session's (cow_set_ctx). */
 typedef JSRecordLayout CowRecord;   /* quickjs.h's layout; the byte capture takes only one with no `fields` */
-/* A component record's cross-session statement, its layout's `host`: the layout's name and the record's place
-   among its owner's records (nonzero), so an entry names its target by the owner and the place, never by
-   address. A layout states one only when its bytes hold no pointer, so the bytes cross as they are.
-   Named residual. Not covered: a layout whose plain bytes hold a pointer (a string, a type, a module) has no
-   statement and does not cross. Next diff builds: each such pointer field declared beside the layout with the
-   name its target has in another process. Absence shows as: `heap state hostRec <site>` rows in the cross
-   census for those layouts' capture sites. */
+/* A field of a crossing record's bytes that holds a pointer or a process-local id, and the name its target has in
+   another process of the same build. `name` answers whether the target has one and, given `out`, hands it as one
+   value, a reference the caller owns (`ctx` may be NULL without `out`). The field's `size` bytes are zeroed in
+   the image that crosses. */
+typedef struct CowRecordName {
+    uint16_t off, size;
+    bool (*name)(JSContext *ctx, const void *rec, const void *field, JSValue *out);
+} CowRecordName;
+/* A component record's cross-session statement, its layout's `host`: the layout's name, the record's place among
+   its owner's records (nonzero), so an entry names its target by the owner and the place, never by address, and
+   `names`, every field of its bytes that holds a pointer or a process-local id. A record whose `names` all answer
+   crosses; one whose field names a target with no name in another process does not, and the census names it
+   `unnamed`.
+   Named residual. Not covered: a layout whose pointer fields are not declared (a string, a type, a module) has no
+   statement and does not cross. Next diff builds: each such layout's `names`. Absence shows as: `heap state
+   hostRec <site>` rows in the cross census for those layouts' capture sites. */
 typedef struct CowRecordCross {
     const char *name;
     uint32_t (*place)(JSValueConst owner, const void *p);
+    const CowRecordName *names;
+    int n_names;
 } CowRecordCross;
+/* A CowRecordName for a `char *` field: its bytes as a string, or null. */
+bool cow_record_name_cstr(JSContext *ctx, const void *rec, const void *field, JSValue *out);
 
 /* WHICH COMPONENT ASKED — the per-site half of this unit's ask count, and the one question `cowStateAsks`
  * cannot be made to answer however many kinds cow.h's list grows.
@@ -597,8 +610,8 @@ void cow_delta_head_stats(const CowDelta *d, long *entries, long *bytes);
    unit is entries, not the host struct, because a serialized entry is a name and a value, not a CowEntry. */
 typedef struct {
     long head, chain, segs, slots, cells, coro, maps, states[16], host_bytes, host_bytes_head;
-    /* The distinct layouts of its component records (`states`' hostRec row), up to the array's width;
-       `host_recs_more` says a further one was met. */
+    /* The distinct layouts of its component records that do not cross (`states`' hostRec row counts them all),
+       up to the array's width; `host_recs_more` says a further one was met. */
     const CowRecord *host_recs[16];
     int host_rec_n, host_recs_more;
 } CowSerialCensus;
@@ -608,6 +621,8 @@ bool cow_state_kind_is_host_rec(int kind);
    count of such records cow_state_cross_each has handed over. */
 bool cow_host_rec_crosses(const CowRecord *rec);
 long cow_host_rec_crossed(void);
+/* …and of those, the records whose layout declares named fields (CowRecordCross's `names`). */
+long cow_host_rec_named_crossed(void);
 /* The first reached capture site whose layout is `rec` (`file`'s basename and its line), for a census row. */
 void cow_host_rec_site_of(const CowRecord *rec, const char **file, int *line);
 uint32_t cow_delta_fork_gen(const CowDelta *d);   /* the generation its last fork stamped (0: never forked) */
