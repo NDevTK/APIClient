@@ -2134,6 +2134,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/compiletplrest.h"
 #include "fixture/jsonstrrest.h"
 #include "fixture/cqsheetrest.h"
+#include "fixture/decodecharge.h"
 #include "fixture/splitunits.h"
 #include "fixture/xhrtext.h"
 #include "fixture/isarraytype.h"
@@ -3012,6 +3013,7 @@ TF_DOCS[] = {
     { "compiletplrest", HTML_COMPILETPLREST },
     { "jsonstrrest", HTML_JSONSTRREST },
     { "cqsheetrest", HTML_CQSHEETREST },
+    { "decodecharge", HTML_DECODECHARGE },
     { "splitunits", HTML_SPLITUNITS },
     { "xhrtext", HTML_XHRTEXT },
     { "isarraytype", HTML_ISARRAYTYPE },
@@ -20914,6 +20916,24 @@ TF_UNIT void probes_cqsheetrest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 1);
 }
 
+/* The row of the `decodecharge` document (fixture/decodecharge.h): text()'s answer reached its record, and the
+   process's decode spans counted the body's 1,000,000 bytes, so Encoding §6's UTF-8 decode is charged as decode
+   work like §6.1's decode. */
+TF_UNIT void probes_decodecharge(const char *js, Probe *tab, int *n) {
+    const char *why = NULL, *at = strstr(js, "\"twDecodeBytes\":");
+    long bytes = at ? strtol(at + strlen("\"twDecodeBytes\":"), NULL, 10) : -1;
+    int tt = 1;
+
+    fold_row(&tt, &why, !!strstr(js, "\"/api/dec-charge\""), "NOT REACHED: text()'s record is absent");
+    fold_row(&tt, &why, param_value_is(js, "/api/dec-charge", "n", "1000000"),
+             "text() did not answer the body's 1,000,000 characters");
+    fold_row(&tt, &why, bytes >= 0, "the result document carries no `twDecodeBytes`");
+    fold_row(&tt, &why, bytes >= 1000000,
+             "the decode spans counted fewer bytes than text()'s body: Encoding §6's UTF-8 decode ran uncharged");
+    const Probe rows[] = { { "decode-charged", tt, "/api/dec-charge", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, 1);
+}
+
 /* The rows of the `mixinrest` document (fixture/mixinrest.h). mixin-<k>-rests, for append (ap), replaceWith (rw)
    and replaceChildren (rc): the arm's call with the box of 100,002 elements and a string rests inside itself
    (`sliceOverrunGapWork` under one quantum, a fact of the whole document), and the arm then reads the box in the
@@ -35004,6 +35024,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_compilerest);
     PROBES_DOC(probes_jsonstrrest);
     PROBES_DOC(probes_cqsheetrest);
+    PROBES_DOC(probes_decodecharge);
     PROBES_DOC(probes_splitunits);
     PROBES_DOC(probes_xhrtext);
     PROBES_DOC(probes_isarraytype);
