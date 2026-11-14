@@ -21,6 +21,7 @@
 #include "core/html/html_parse.h"   /* the ONE place a Document is parsed — the destroy asserts it was that one */
 #include "core/dom/node_interface.h"
 #include "solver/attr_shadow.h"     /* …and the taint slots keyed on the dying element go with it */
+#include "solver/dom_seal.h"        /* …and the seal's name for the dying node */
 
 /* THE TWO ARMS ARE THE TWO WAYS lexbor's KEY IS NOT AN IDENTITY — see node_interface.h for the measurement of
  * each. The doctype is answered by TYPE, which covers one whatever built it: this engine's createDocumentType,
@@ -301,6 +302,7 @@ static lxb_dom_interface_t *dom_node_interface_destroy(lxb_dom_interface_t *intr
      * calls them, and the forget is one line inside it. Nothing has to be added anywhere for a new caller to
      * be covered, which is the only property that makes this statement true rather than currently true. */
     node_wrap_forget(node);
+    dom_seal_forget(node);
     r = dom_node_interface_free(intrfc);
     if (!g_second_tree_draining) {
         g_second_tree_draining = 1;

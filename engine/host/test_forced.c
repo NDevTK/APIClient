@@ -9280,6 +9280,136 @@ TF_UNIT void flow_graph_cross_body_selftest(void)
     JS_FreeRuntime(rt);
 }
 
+/* @GRAPHRT over host objects across two sealed runtimes: a host class whose objects stand for things of the host's
+   own (as a DOM wrapper stands for its node), named by the host (JSFlowGraphCross.host_name). A graph naming one
+   thing twice, with an expando, and a second thing is written in the cross-session form in the first runtime and
+   read in the second, whose host answers its own object for each name: the rebuilt graph names those objects,
+   keeps the identity relation and the expando, and written again gives the same bytes. A second runtime whose
+   host has no thing of the second name refuses the read, and a thing the host names in-process only is a
+   `processLocal host` gap. */
+static JSClassID g_tf_xhost_class;
+static int g_tf_xhost_things[3];
+typedef struct { JSValue obj[2]; int answers; } TfXHost;
+static uint32_t tf_xhost_name(JSValueConst v, void *opaque)
+{
+    const int *t = JS_GetOpaque(v, g_tf_xhost_class);
+
+    (void)opaque;
+    if (!t) return 0;
+    return t == &g_tf_xhost_things[2] ? JS_FLOW_GRAPH_HOST_UNNAMED : (uint32_t)(t - g_tf_xhost_things) + 1;
+}
+static JSValue tf_xhost_object(JSContext *ctx, JSClassID class_id, uint32_t name, void *opaque)
+{
+    const TfXHost *h = opaque;
+
+    (void)ctx;
+    if (class_id != g_tf_xhost_class || name == 0 || name > (uint32_t)h->answers) return JS_UNDEFINED;
+    return JS_DupValue(ctx, h->obj[name - 1]);
+}
+/* A sealed runtime with the host class registered and, after the seal, the host's object for each of `n` things. */
+static JSContext *tf_xhost_runtime(JSValue *obj, int n)
+{
+    JSContext *ctx = tf_xbody_runtime();
+    JSClassDef def = { "XHostThing" };
+
+    JS_NewClassID(JS_GetRuntime(ctx), &g_tf_xhost_class);
+    CHECK(JS_NewClass(JS_GetRuntime(ctx), g_tf_xhost_class, &def) == 0,
+          "the host object witness could not register its class");
+    JS_SetFlowGen(5);
+    for (int i = 0; i < n; i++) {
+        obj[i] = JS_NewObjectClass(ctx, g_tf_xhost_class);
+        CHECK(!JS_IsException(obj[i]), "the host object witness could not make a thing's object");
+        JS_SetOpaque(obj[i], &g_tf_xhost_things[i]);
+    }
+    return ctx;
+}
+static void tf_xhost_down(JSContext *ctx, JSValue *obj, int n)
+{
+    JSRuntime *rt = JS_GetRuntime(ctx);
+
+    for (int i = 0; i < n; i++) JS_FreeValue(ctx, obj[i]);
+    JS_SetFlowGen(0);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+TF_UNIT void flow_graph_host_selftest(void)
+{
+    JSValue t[3], u[2], w[1], root, back[1] = { JS_UNDEFINED }, v;
+    JSContext *ctx = tf_xhost_runtime(t, 3), *ctx2, *ctx3;
+    const JSFlowGraphCross x = { tf_xbody_born_name, tf_xbody_born_value, NULL, NULL, false, tf_xbody_script_name,
+                                 NULL, tf_xhost_name, NULL };
+    TfXHost h2 = { { JS_UNDEFINED, JS_UNDEFINED }, 2 }, h3 = { { JS_UNDEFINED, JS_UNDEFINED }, 1 };
+    JSFlowGraphCross rx2 = x, rx3 = x;
+    JSFlowGraph *s;
+    uint8_t *bytes, *again = NULL;
+    size_t len, again_len = 0;
+    char name[96];
+    uint32_t gaps, refs;
+    int rc2, rc3, same, ident, unnamed;
+
+    root = JS_NewObject(ctx);
+    CHECK(JS_SetPropertyStr(ctx, t[0], "tag", JS_NewString(ctx, "x")) >= 0 &&
+          JS_SetPropertyStr(ctx, root, "a", JS_DupValue(ctx, t[0])) >= 0 &&
+          JS_SetPropertyStr(ctx, root, "b", JS_DupValue(ctx, t[0])) >= 0 &&
+          JS_SetPropertyStr(ctx, root, "c", JS_DupValue(ctx, t[1])) >= 0,
+          "the host object witness could not build its graph");
+    s = JS_FlowGraphCrossSurvey(ctx, &root, 1, 0, &x);
+    gaps = JS_FlowGraphGap(ctx, s, UINT32_MAX, name, sizeof name, &refs);
+    JS_FlowGraphFree(ctx, s);
+    CHECKF(gaps == 0, "the host object witness's graph has %u gap kind(s) where every thing is named", gaps);
+    bytes = JS_FlowGraphCrossWrite(ctx, &root, 1, 0, &x, &len);
+    s = JS_FlowGraphCrossSurvey(ctx, &t[2], 1, 0, &x);
+    gaps = JS_FlowGraphGap(ctx, s, UINT32_MAX, name, sizeof name, &refs);
+    if (gaps) JS_FlowGraphGap(ctx, s, 0, name, sizeof name, &refs);
+    unnamed = gaps == 1 && !strcmp(name, "processLocal host");
+    JS_FlowGraphFree(ctx, s);
+
+    ctx2 = tf_xhost_runtime(u, 2);
+    h2.obj[0] = u[0]; h2.obj[1] = u[1];
+    rx2.opaque = &h2; rx2.host_object = tf_xhost_object;
+    JS_SetFlowGen(9);
+    rc2 = JS_FlowGraphCrossRead(ctx2, bytes, len, &rx2, back, 1);
+    ident = 0;
+    if (rc2 == 0) {
+        JSValue a = JS_GetPropertyStr(ctx2, back[0], "a"), b = JS_GetPropertyStr(ctx2, back[0], "b");
+        JSValue c = JS_GetPropertyStr(ctx2, back[0], "c");
+        const char *tag;
+
+        v = JS_GetPropertyStr(ctx2, u[0], "tag");
+        tag = JS_ToCString(ctx2, v);
+        ident = JS_VALUE_GET_PTR(a) == JS_VALUE_GET_PTR(u[0]) && JS_VALUE_GET_PTR(b) == JS_VALUE_GET_PTR(u[0]) &&
+                JS_VALUE_GET_PTR(c) == JS_VALUE_GET_PTR(u[1]) && tag && !strcmp(tag, "x");
+        JS_FreeCString(ctx2, tag);
+        JS_FreeValue(ctx2, v); JS_FreeValue(ctx2, a); JS_FreeValue(ctx2, b); JS_FreeValue(ctx2, c);
+        again = JS_FlowGraphCrossWrite(ctx2, back, 1, 0, &x, &again_len);
+        JS_FreeValue(ctx2, back[0]);
+    }
+    same = rc2 == 0 && again && again_len == len && !memcmp(again, bytes, len);
+    tf_xhost_down(ctx2, u, 2);
+
+    ctx3 = tf_xhost_runtime(w, 1);
+    h3.obj[0] = w[0];
+    rx3.opaque = &h3; rx3.host_object = tf_xhost_object;
+    JS_SetFlowGen(9);
+    back[0] = JS_UNDEFINED;
+    rc3 = JS_FlowGraphCrossRead(ctx3, bytes, len, &rx3, back, 1);
+    tf_xhost_down(ctx3, w, 1);
+
+    printf("@GRAPHRT {\"hostBytes\":%zu,\"identical\":%d,\"hostIdentity\":%d,\"absentRefused\":%d,"
+           "\"unnamedGap\":%d}\n", len, same, ident, rc3 < 0, unnamed);
+    CHECK(rc2 == 0, "a graph of host objects was refused by a runtime whose host has every thing it names");
+    CHECK(ident, "a graph of host objects read in another runtime does not name that runtime's objects for its "
+          "things, or lost an identity relation or an expando");
+    CHECK(same, "a graph of host objects rebuilt from the cross-session form did not write the same bytes");
+    CHECK(rc3 < 0, "a runtime whose host has no thing of a name the graph holds read the graph");
+    CHECKF(unnamed, "a survey of a thing its host names in-process only found %u gap kind(s), the first `%s`, "
+           "where it owes one `processLocal host`", gaps, gaps ? name : "");
+    free(bytes);
+    free(again);
+    JS_FreeValue(ctx, root);
+    tf_xhost_down(ctx, t, 3);
+}
+
 /* @GRAPHRT over an Error's call sites, on a runtime of its own: an Error thrown from a nested function above the
    floor parks its frames as CallSite records in its stack slot. The Error is written, rebuilt and written again;
    the bytes must agree, and the rebuilt Error's rendered `stack` must be the original's. */
@@ -49045,6 +49175,7 @@ int main(int argc, char **argv) {
     flow_graph_closure_selftest();
     flow_graph_buffer_selftest();
     flow_graph_cross_body_selftest();
+    flow_graph_host_selftest();
     flow_graph_callsite_selftest();
     flow_graph_brand_selftest();
     flow_graph_promise_selftest();

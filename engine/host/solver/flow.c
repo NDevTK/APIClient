@@ -10,6 +10,7 @@
 #include "solver/decide.h"     /* …and its suspended decision vector */
 #include "solver/concolic.h"   /* …and its suspended path constraint */
 #include "solver/cold.h"       /* …and the park document written out of all of them */
+#include "solver/dom_seal.h"   /* …and the seal's names for the document's nodes */
 #include "solver/reclaim.h"   /* the engine's own allocations ask for a flow back before they fail */
 #include "solver/world.h"    /* …and whether two sending timelines it committed to can both be true */
 #include "solver/source_cut.h" /* …and the time-travel points its history holds */
@@ -3303,6 +3304,7 @@ void flow_registry_free(JSContext *ctx) {
     /* And the park document written out of this frontier, the frontier's own residue, released here for the same
        reason: the host has read it out of the result document before any teardown runs. */
     cold_free();
+    dom_seal_free();
     /* And the ledger count the ask census cold_free just reset is read against, reset on the next line: the two
        are comparable only while they describe one document. The flows are already gone, so no member holds a row
        this stops counting. */

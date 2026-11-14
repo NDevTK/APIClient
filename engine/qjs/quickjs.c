@@ -47383,7 +47383,8 @@ void JS_FlowReachEnd(JSFlowReach *out)
 /* JS_FlowGraph* — see quickjs.h. Host memory throughout, spelled `(free)`/`(realloc)` for the reason the reach
    census gives: a write runs where a runtime allocation could ask for a sale. */
 enum { FG_PLAIN = 1, FG_ARRAY = 2, FG_ERROR = 3, FG_RECORD = 4, FG_CLOSURE = 5, FG_BRAND = 6, FG_PROMISE = 7,
-       FG_RESOLVER = 8, FG_CDATA = 9, FG_MAP = 10, FG_CFUNC = 11, FG_ABUF = 12 };
+       FG_RESOLVER = 8, FG_CDATA = 9, FG_MAP = 10, FG_CFUNC = 11, FG_ABUF = 12,
+       FG_HOST = 13 };
 /* A Map's or Set's [[MapData]] slot, made as the constructor makes it (defined with the collections). */
 static int js_map_state_init(JSContext *ctx, JSValueConst obj, int magic);
 /* Whether `id` is a class whose objects are a brand over ordinary properties: registered by the host, with no
@@ -47408,8 +47409,9 @@ enum { FG_GAP_CLASS = 1, FG_GAP_TAG, FG_GAP_SYMBOL_KEY, FG_GAP_PROP_KIND, FG_GAP
        FG_GAP_PROCESS_LOCAL, FG_GAP_HOST_BLOCK };
 /* What a cross-session survey (JSFlowGraphRoots.cross_session) found named only within this process: an object
    anchor born after the seal and shared with a sibling, one born at generation 0 after the seal, a symbol no build
-   predefines, a function body, a realm or a closed cell the seal did not name. */
-enum { FG_PL_SHARED_BORN, FG_PL_UNSEALED, FG_PL_SYMBOL, FG_PL_BODY, FG_PL_REALM, FG_PL_CELL };
+   predefines, a function body, a realm or a closed cell the seal did not name, and a host's object for a thing
+   the host names in this process only (JSFlowGraphCross.host_name). */
+enum { FG_PL_SHARED_BORN, FG_PL_UNSEALED, FG_PL_SYMBOL, FG_PL_BODY, FG_PL_REALM, FG_PL_CELL, FG_PL_HOST };
 /* An FG_GAP_FRAME_BASE id past the FLOW_BASE_* kinds: a base standing in a direct eval's parse (JSEvalHold). */
 enum { FG_BASE_HOLDS_EVAL = 3 };
 typedef struct { const void *k; uint32_t v; } FGSlot;
@@ -47429,6 +47431,11 @@ struct JSFlowGraph {
     const void **cfns;
     uint8_t *cfn_kinds;
     uint32_t n_cfns, cap_cfns;
+    /* The host's objects the graph writes by content (FG_HOST), in written order, each with its class and the
+       host's cross-session name for its thing (JSFlowGraphCross.host_name); one counted reference each. */
+    JSValue *hosts;
+    uint32_t *host_names;
+    uint32_t n_hosts, cap_hosts;
     uint32_t n_anchors, n_roots, n_objs, n_cells, n_realms;
     uint32_t cap_anchors, cap_cells;
     FGGap *gaps;
@@ -48015,6 +48022,24 @@ static uint32_t fg_anchor(FGWriter *w, JSValueConst v)
     return i;
 }
 
+/* The host's cross-session name for the thing object `v` is its object for (JSFlowGraphCross.host_name): 0 for
+   none, JS_FLOW_GRAPH_HOST_UNNAMED for a thing the host names in this process only. A cross-session write only. */
+static uint32_t fg_host_name(FGWriter *w, JSValueConst v)
+{
+    return w->cross && w->x && w->x->host_name ? w->x->host_name(v, w->x->opaque) : 0;
+}
+static void fg_host_add(FGWriter *w, JSValueConst v, uint32_t name)
+{
+    JSFlowGraph *g = w->g;
+    uint32_t i = g->n_hosts, cap = g->cap_hosts;
+
+    g->hosts = fg_room(g->hosts, i, &cap, sizeof *g->hosts);
+    g->host_names = fg_room(g->host_names, i, &g->cap_hosts, sizeof *g->host_names);
+    g->hosts[i] = js_dup(v);
+    g->host_names[i] = name;
+    g->n_hosts++;
+}
+
 static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
 {
     switch (JS_VALUE_GET_TAG(v)) {
@@ -48053,7 +48078,9 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
             return;
         }
         if (!fg_map_get(&w->objs, p, &i)) {
-            uint8_t kind = p->class_id == JS_CLASS_OBJECT ? FG_PLAIN : p->class_id == JS_CLASS_ARRAY ? FG_ARRAY
+            uint32_t host = fg_host_name(w, v);
+            uint8_t kind = host ? FG_HOST
+                         : p->class_id == JS_CLASS_OBJECT ? FG_PLAIN : p->class_id == JS_CLASS_ARRAY ? FG_ARRAY
                          : p->class_id == JS_CLASS_ERROR ? FG_ERROR
                          : js_class_has_bytecode(p->class_id) ? FG_CLOSURE
                          : p->class_id == JS_CLASS_PROMISE ? FG_PROMISE
@@ -48065,6 +48092,7 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
                          : p->class_id == JS_CLASS_ARRAY_BUFFER ? FG_ABUF
                          : w->ctx->rt->class_array[p->class_id].record ? FG_RECORD
                          : fg_class_is_brand(w->ctx->rt, p->class_id) && p->u.opaque == NULL ? FG_BRAND : 0;
+            if (host == JS_FLOW_GRAPH_HOST_UNNAMED) { fg_cross_gap(w, out, FG_PL_HOST); return; }
             if (kind == 0 && w->survey) { fg_gap(w, out, FG_GAP_CLASS, p->class_id); return; }
             if (kind == 0) {
                 DCHECKF(false, "flow graph: a private object of class %d is on a parked graph and has no writer — give "
@@ -48080,6 +48108,7 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
             w->order[i] = p;
             w->kinds[i] = kind;
             fg_map_put(&w->objs, p, i);
+            if (kind == FG_HOST) fg_host_add(w, v, host);
         }
         fg_u8(out, 'O'); fg_u32(out, i);
         return;
@@ -48445,7 +48474,8 @@ static void fg_abuf(FGWriter *w, FGBuf *out, JSObject *p)
    layout writes its record ahead of them, so a rebuilt one holds it before its exotic methods are asked. A
    branded host object (fg_class_is_brand) is its class and its properties, and a Promise or a promise resolving
    function writes its record first (fg_promise, fg_resolver), a Map or Set its records (fg_map), an ArrayBuffer
-   its slots and bytes (fg_abuf). A weak key or target has no writer yet. */
+   its slots and bytes (fg_abuf). A host's object for a named thing (FG_HOST) is its prototype and properties,
+   the thing itself named in the cross-session header. A weak key or target has no writer yet. */
 static void fg_body(FGWriter *w, FGBuf *out, uint32_t id)
 {
     JSObject *p = w->order[id];
@@ -48613,7 +48643,8 @@ static const void *fg_code_at(int64_t off, uint8_t kind)
 /* The cross-session form's header, before the graph's own bytes: the root count, then each anchor ('g', a
    baseline name and the shape the reader checks it against; 'y' and a predefined atom; 'b' and a born name; 'c', a
    body born after the seal: its program's name, its locator high and low, and its shape), each baseline cell's
-   name, each realm's, and each C address the graph names by its kind and fg_code_offset. */
+   name, each realm's, each C address the graph names by its kind and fg_code_offset, and each host object's
+   class and name. */
 uint8_t *JS_FlowGraphCrossWrite(JSContext *ctx, const JSValueConst *roots, int n, uint32_t floor,
                                 const JSFlowGraphCross *x, size_t *len)
 {
@@ -48669,6 +48700,11 @@ uint8_t *JS_FlowGraphCrossWrite(JSContext *ctx, const JSValueConst *roots, int n
         int64_t off = fg_code_offset(g->cfns[i], g->cfn_kinds[i]);
         fg_u8(&o, g->cfn_kinds[i]);
         fg_put(&o, &off, sizeof off);
+    }
+    fg_u32(&o, g->n_hosts);
+    for (uint32_t i = 0; i < g->n_hosts; i++) {
+        fg_u32(&o, JS_VALUE_GET_OBJ(g->hosts[i])->class_id);
+        fg_u32(&o, g->host_names[i]);
     }
     fg_put(&o, g->bytes.b, g->bytes.len);
     JS_FlowGraphFree(ctx, g);
@@ -48777,6 +48813,25 @@ int JS_FlowGraphCrossRead(JSContext *ctx, const uint8_t *bytes, size_t len, cons
         if ((t != 't' && t != 'd') || off == 0) goto done;
         g->cfns[g->n_cfns] = fg_code_at(off, t);
         g->cfn_kinds[g->n_cfns] = t;
+    }
+    FGX_U32(k);
+    if (k > len) goto done;
+    g->hosts = fg_grow(NULL, sizeof *g->hosts * (k + 1));
+    g->host_names = fg_grow(NULL, sizeof *g->host_names * (k + 1));
+    for (; g->n_hosts < k; g->n_hosts++) {
+        uint32_t cid, v;
+        JSValue a;
+
+        FGX_U32(cid);
+        FGX_U32(v);
+        if (v == 0 || v == JS_FLOW_GRAPH_HOST_UNNAMED || !x || !x->host_object) goto done;
+        a = x->host_object(ctx, cid, v, x->opaque);
+        if (JS_VALUE_GET_TAG(a) != JS_TAG_OBJECT || JS_VALUE_GET_OBJ(a)->class_id != cid) {
+            JS_FreeValue(ctx, a);
+            goto done;
+        }
+        g->hosts[g->n_hosts] = a;
+        g->host_names[g->n_hosts] = v;
     }
     fg_put(&g->bytes, p, (size_t)(end - p));
     g->cross = x;
@@ -48958,7 +49013,7 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
                                          "asyncGeneratorDrive", "anchor", "callHoldsEval", "asyncResume" };
     static const char *const field[] = { "strbuf", "props", "slots", "buf", "atom", "array", "shared", "maprec",
                                          "reexec", "tree", "cache", "machine", "views", "subSequence" };
-    static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell" };
+    static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell", "host" };
     char name[ATOM_GET_STR_BUF_SIZE];
     int id = gap->id;
     size_t n, k;
@@ -49883,7 +49938,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
 {
     FGReader r = { 0 };
     const uint8_t *kinds;
-    uint32_t n, n_bases;
+    uint32_t n, n_bases, n_host = 0;
     JSValue *scratch;
 
     CHECK(g->n_gaps == 0, "flow graph: a survey's graph was handed to the reader — it holds placeholders for what no "
@@ -49903,7 +49958,9 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     for (uint32_t i = 0; i < r.n_objs; i++) {
         JSClassID cid = kinds[i] == FG_ERROR ? JS_CLASS_ERROR : JS_CLASS_OBJECT;
 
-        CHECK(kinds[i] >= FG_PLAIN && kinds[i] <= FG_ABUF, "flow graph: an object kind this reader does not know");
+        CHECK(kinds[i] >= FG_PLAIN && kinds[i] <= FG_HOST, "flow graph: an object kind this reader does not know");
+        CHECK(kinds[i] != FG_HOST || n_host < g->n_hosts,
+              "flow graph: a graph names more host objects than its cross-session header resolved");
         if (kinds[i] >= FG_RECORD) {
             cid = fg_r32(&r);
             CHECK(cid < ctx->rt->class_count &&
@@ -49916,10 +49973,13 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
                        : kinds[i] == FG_MAP ? cid == JS_CLASS_MAP || cid == JS_CLASS_SET
                        : kinds[i] == FG_CFUNC ? cid == JS_CLASS_C_FUNCTION
                        : kinds[i] == FG_ABUF ? cid == JS_CLASS_ARRAY_BUFFER
+                       : kinds[i] == FG_HOST ? cid == JS_VALUE_GET_OBJ(g->hosts[n_host])->class_id
                        : fg_class_is_brand(ctx->rt, cid)),
                   "flow graph: an object names a class its kind does not allow in this runtime");
         }
-        r.objs[i] = kinds[i] == FG_ARRAY ? JS_NewArray(ctx) : JS_NewObjectProtoClass(ctx, JS_NULL, cid);
+        r.objs[i] = kinds[i] == FG_ARRAY ? JS_NewArray(ctx)
+                  : kinds[i] == FG_HOST ? js_dup(g->hosts[n_host++])
+                  : JS_NewObjectProtoClass(ctx, JS_NULL, cid);
         if (kinds[i] == FG_CLOSURE && !JS_IsException(r.objs[i])) {
             /* the allocation clears only the union's first word, and a collection may mark the shell before
                its body is read: js_bytecode_function_mark reads the home object first */
@@ -49937,6 +49997,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
             r.objs[i] = js_dup(JS_MKPTR(JS_TAG_OBJECT, g->named_objs[i]));
         }
     }
+    CHECK(n_host == g->n_hosts, "flow graph: a cross-session header resolved host objects the graph names none of");
     n = fg_r32(&r);
     CHECK(n == g->n_roots, "flow graph: the serialized root count disagrees with the graph's");
     for (uint32_t i = 0; i < n; i++) roots[i] = fg_rvalue(&r);
@@ -49987,7 +50048,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
             CHECK(JS_DefinePropertyValue(ctx, o, JS_ATOM_length, len, lfl) >= 0,
                   "flow graph: a rebuilt array refused its length");
         } else {
-            fg_rprops(&r, o, kinds[i] == FG_RECORD ? JS_PROP_NO_EXOTIC : 0);
+            fg_rprops(&r, o, kinds[i] == FG_RECORD || kinds[i] == FG_HOST ? JS_PROP_NO_EXOTIC : 0);
         }
         if (kinds[i] == FG_ERROR) {
             JSObject *ep = JS_VALUE_GET_OBJ(o);
@@ -50093,6 +50154,8 @@ void JS_FlowGraphFree(JSContext *ctx, JSFlowGraph *g)
     for (uint32_t i = 0; i < g->n_realms; i++) JS_FreeContext(g->realms[i]);
     (free)(g->realms);
     (free)(g->cfns); (free)(g->cfn_kinds);
+    for (uint32_t i = 0; i < g->n_hosts; i++) JS_FreeValue(ctx, g->hosts[i]);
+    (free)(g->hosts); (free)(g->host_names);
     (free)(g->gaps);
     (free)(g->anchors); (free)(g->bytes.b); (free)(g);
 }

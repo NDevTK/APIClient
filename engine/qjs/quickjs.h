@@ -3985,7 +3985,13 @@ JS_EXTERN void JS_FlowGraphFrameCensus(const JSFlowGraph *g, JSFlowGraphFrames *
    it would build by content is shared too and is a gap (cells have no born names). A body born after the seal is
    named by its program and its locator (JS_OrphanHash's): `script_name` answers the caller's name for compiled
    program `script` (JS_CompiledScriptGet's index), 0 for none, which leaves the body a gap; the read asks
-   `body_value` for the body at a locator of the program so named (a new reference, JS_UNDEFINED for none). */
+   `body_value` for the body at a locator of the program so named (a new reference, JS_UNDEFINED for none). An
+   object that is a host's object for a thing of its own (a DOM node's wrapper) is named by that thing:
+   `host_name` answers the host's cross-session name for it, 0 for an object that is no such object and
+   JS_FLOW_GRAPH_HOST_UNNAMED for one whose thing has no name, which is a gap; the write builds its prototype and
+   properties by content onto the object the read's `host_object` answers for that class and name (a new
+   reference, JS_UNDEFINED for none, which refuses the read). */
+#define JS_FLOW_GRAPH_HOST_UNNAMED UINT32_MAX
 typedef struct JSFlowGraphCross {
     uint32_t (*born_name)(JSValueConst v, void *opaque);
     JSValue (*born_value)(uint32_t name, void *opaque);   /* the read's: a new reference, JS_UNDEFINED for none */
@@ -3994,6 +4000,8 @@ typedef struct JSFlowGraphCross {
     bool defines_shared;
     uint32_t (*script_name)(uint32_t script, void *opaque);
     JSValue (*body_value)(uint32_t name, uint64_t locator, void *opaque);
+    uint32_t (*host_name)(JSValueConst v, void *opaque);
+    JSValue (*host_object)(JSContext *ctx, JSClassID class_id, uint32_t name, void *opaque);
 } JSFlowGraphCross;
 /* The programs JS_FlowCompileStep compiled in a realm the baseline seal names, each (realm, flags, name, source)
    once, in compile order: what another process of this build parses again, evaluating nothing, to hold the same

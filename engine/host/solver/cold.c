@@ -13,6 +13,8 @@
 #include "solver/engine.h"    /* the one entry a rebuilt routed delivery goes back through — see the 'm' arm */
 #include "core/timing/hr_time.h"   /* the session start the current time's example is built on — the 'g' record */
 #include "core/dom/document_name_index.h"   /* the name index recounted after a resume */
+#include "core/dom/node.h"   /* node_of and node_wrap: a wrapper is named by its node */
+#include "solver/dom_seal.h"   /* …and the node by the seal's name for it */
 #include "check.h"
 
 #include <stdio.h>
@@ -1544,6 +1546,30 @@ static JSValue park_body_value(uint32_t name, uint64_t locator, void *opaque)
     return b;
 }
 
+/* A DOM wrapper is the node's object, so it is named by its node: the seal's name for it (dom_seal.h), and
+   JS_FLOW_GRAPH_HOST_UNNAMED for a node the seal did not find (one a flow created, an attribute, another
+   document's). Named residual. Not covered: a node created after the seal has no cross-session name. Next diff
+   builds: a flow's DOM delta in the cross-session form, naming its created nodes by their place in it. Absence
+   shows as: `processLocal host` gaps in the cross census. */
+static uint32_t park_host_name(JSValueConst v, void *opaque)
+{
+    const lxb_dom_node_t *n = node_of(v);
+    uint32_t name;
+
+    (void)opaque;
+    if (!n) return 0;
+    name = dom_seal_name(n);
+    return name ? name : JS_FLOW_GRAPH_HOST_UNNAMED;
+}
+/* The read's half: the wrapper this session has, or makes, for the node the seal named `name`. */
+static JSValue park_host_object(JSContext *ctx, JSClassID class_id, uint32_t name, void *opaque)
+{
+    lxb_dom_node_t *n = dom_seal_node(name);
+
+    (void)class_id; (void)opaque;
+    return n ? node_wrap(ctx, n) : JS_UNDEFINED;
+}
+
 static void park_hex_bytes(const uint8_t *b, size_t n);
 /* Every compiled program this document does not hold yet, as 'j' records. */
 static void park_scripts_flush(void)
@@ -1654,7 +1680,7 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
     JS_FlowGraphFree(ctx, g);
     if (fresh.n) {
         const JSFlowGraphCross x = { park_born_name, NULL, park_born_built, &g_park_born, true, park_script_name,
-                                     NULL };
+                                     NULL, park_host_name, NULL };
         JSFlowGraph *s = JS_FlowGraphCrossSurvey(ctx, fresh.v, fresh.n, 0, &x);
 
         ok = park_cross_survey_gaps(s, "heap slot born", k) == 0;
@@ -1680,7 +1706,8 @@ static uint8_t *park_slot_bytes(const ParkVals *pv, uint32_t floor, const char *
                                 size_t *len)
 {
     JSContext *ctx = pending_ctx();
-    const JSFlowGraphCross x = { park_born_name, NULL, NULL, &g_park_born, false, park_script_name, NULL };
+    const JSFlowGraphCross x = { park_born_name, NULL, NULL, &g_park_born, false, park_script_name, NULL,
+                                 park_host_name, NULL };
     JSFlowGraph *s;
     bool ok;
 
@@ -2732,7 +2759,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     CHECK(roots != NULL, "the cold tier could not hold a cross-session record's roots");
     {
         const JSFlowGraphCross rx = { park_born_name, park_born_value, kind == 'b' ? park_born_built : NULL, born,
-                                      false, park_script_name, park_body_value };
+                                      false, park_script_name, park_body_value, park_host_name, park_host_object };
         int rc;
 
         JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
@@ -2746,7 +2773,8 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     }
     {
         /* A 'b' record's own objects are not names while it is written again, as they were not at the park. */
-        const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, kind == 'b', park_script_name, NULL };
+        const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, kind == 'b', park_script_name, NULL,
+                                      park_host_name, NULL };
         uint32_t floor = kind == 'h' ? UINT32_MAX : 0;
         JSFlowGraph *s;
         bool gaps;

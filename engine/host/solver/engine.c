@@ -14,6 +14,7 @@
 #include "core/fetch/scheme_fetch.h"   /* Fetch §4.3 Scheme fetch: who answers a park's address — this agent
                                           or the host — asked once, at the one place a park takes one */
 #include "solver/engine.h"
+#include "solver/dom_seal.h"   /* the seal's names for the root document's nodes */
 #include "quickjs-step.h"   /* a host answer is taken by a step machine, and a throw ends it JS_STEP_ABRUPT */
 #include "core/html/unhandled_rejection.h"   /* HTML §8.1.4.7 Unhandled promise rejections: "notify about
                                                 rejected promises" runs at every microtask checkpoint */
@@ -13974,7 +13975,8 @@ static void engine_rejection_console(JSContext *ctx, JSValueConst reason, Reject
 }
 
 /* The pre-boot baseline's digest (cold.h's cold_set_baseline_digest): JS_BaselineSeal's over the heap, then the
-   root document's tree in tree order, each node's type, its qualified name and attributes or its data. */
+   root document's tree in tree order, each node's type, its qualified name and attributes or its data. The same
+   tree is named node by node (dom_seal_tree). */
 static uint64_t engine_fold(uint64_t h, const void *p, size_t n) {
     const uint8_t *b = p;
     for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 1099511628211ULL;
@@ -13983,6 +13985,8 @@ static uint64_t engine_fold(uint64_t h, const void *p, size_t n) {
 static uint64_t engine_baseline_seal(JSContext *ctx) {
     lxb_dom_node_t *root = lxb_dom_interface_node(document_associated(ctx));
     uint64_t h = JS_BaselineSeal(JS_GetRuntime(ctx));
+
+    dom_seal_tree(root);
 
     for (lxb_dom_node_t *n = root; n != NULL;) {
         const lxb_char_t *v;
