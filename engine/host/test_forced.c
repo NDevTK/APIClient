@@ -9312,6 +9312,110 @@ TF_UNIT void flow_graph_cross_body_selftest(void)
     JS_FreeRuntime(rt);
 }
 
+/* @GRAPHRT over a sealed symbol across two runtimes of one build: each makes the same symbol before its seal, which
+   names it (JS_BaselineSeal), so an object born after the seal holding it as a key and as a value is written in the
+   cross-session form in the first and read in the second as holding the second's own symbol, and written again
+   it gives the same bytes. A symbol made after the seal has no such name, and the survey records its gap. */
+static JSContext *tf_xsym_runtime(JSValue *sym)
+{
+    JSRuntime *rt;
+    JSContext *ctx;
+
+    JS_SetFlowGen(0);
+    rt = JS_NewRuntime();
+    CHECK(rt != NULL, "the sealed symbol witness could not make a runtime");
+    JS_SetGCThreshold(rt, (size_t)-1);
+    ctx = JS_NewContext(rt);
+    CHECK(ctx != NULL, "the sealed symbol witness could not make a context");
+    *sym = JS_NewSymbol(ctx, "coldSealed", false);
+    CHECK(!JS_IsException(*sym), "the sealed symbol witness could not make its symbol");
+    JS_BaselineSeal(JS_GetRuntime(ctx));
+    return ctx;
+}
+/* An object born after the seal with `sym` as its key "k" stands under and as its value `v`. */
+static JSValue tf_xsym_holder(JSContext *ctx, JSValueConst sym)
+{
+    JSValue o;
+    JSAtom a = JS_ValueToAtom(ctx, sym);
+
+    JS_SetFlowGen(5);
+    o = JS_NewObject(ctx);
+    CHECK(!JS_IsException(o) && a != JS_ATOM_NULL &&
+          JS_SetProperty(ctx, o, a, JS_NewInt32(ctx, 7)) >= 0 &&
+          JS_SetPropertyStr(ctx, o, "v", JS_DupValue(ctx, sym)) >= 0,
+          "the sealed symbol witness could not build its holder");
+    JS_FreeAtom(ctx, a);
+    return o;
+}
+static uint32_t tf_xsym_gaps(JSContext *ctx, JSValueConst root, const JSFlowGraphCross *x)
+{
+    JSFlowGraph *s = JS_FlowGraphCrossSurvey(ctx, &root, 1, 0, x);
+    uint32_t n = JS_FlowGraphGap(ctx, s, UINT32_MAX, NULL, 0, &(uint32_t){ 0 });
+
+    JS_FlowGraphFree(ctx, s);
+    return n;
+}
+TF_UNIT void flow_graph_cross_symbol_selftest(void)
+{
+    const JSFlowGraphCross x = { tf_xbody_born_name, tf_xbody_born_value, NULL, NULL, false, NULL, NULL };
+    JSValue s1, s2, late, obj, late_obj, back[1] = { JS_UNDEFINED }, k, v;
+    JSContext *c1 = tf_xsym_runtime(&s1), *c2 = NULL;
+    JSAtom a2;
+    uint8_t *bytes, *again = NULL;
+    size_t len, again_len = 0;
+    int rc, same, key_ok = 0, val_ok = 0;
+    uint32_t late_gaps;
+
+    obj = tf_xsym_holder(c1, s1);
+    CHECKF(tf_xsym_gaps(c1, obj, &x) == 0, "a holder of a symbol the seal named has %u gap kinds in the "
+           "cross-session survey", tf_xsym_gaps(c1, obj, &x));
+    late = JS_NewSymbol(c1, "coldLate", false);
+    late_obj = tf_xsym_holder(c1, late);
+    late_gaps = tf_xsym_gaps(c1, late_obj, &x);
+    bytes = JS_FlowGraphCrossWrite(c1, &obj, 1, 0, &x, &len);
+    c2 = tf_xsym_runtime(&s2);
+    JS_SetFlowGen(9);
+    rc = JS_FlowGraphCrossRead(c2, bytes, len, &x, back, 1);
+    if (rc == 0) {
+        a2 = JS_ValueToAtom(c2, s2);
+        k = JS_GetProperty(c2, back[0], a2);
+        v = JS_GetPropertyStr(c2, back[0], "v");
+        key_ok = JS_VALUE_GET_TAG(k) == JS_TAG_INT && JS_VALUE_GET_INT(k) == 7;
+        val_ok = JS_IsStrictEqual(c2, v, s2);
+        again = JS_FlowGraphCrossWrite(c2, back, 1, 0, &x, &again_len);
+        JS_FreeValue(c2, k);
+        JS_FreeValue(c2, v);
+        JS_FreeAtom(c2, a2);
+    }
+    same = rc == 0 && again && again_len == len && !memcmp(again, bytes, len);
+    printf("@GRAPHRT {\"sealedSymbolBytes\":%zu,\"identical\":%d,\"key\":%d,\"value\":%d,\"lateGaps\":%u}\n",
+           len, same, key_ok, val_ok, late_gaps);
+    CHECK(rc == 0, "a holder of a sealed symbol written in the cross-session form was refused by a runtime whose "
+          "seal names the same symbol");
+    CHECK(key_ok && val_ok, "a holder rebuilt from the cross-session form does not hold the reading runtime's own "
+          "sealed symbol as its key and its value");
+    CHECK(same, "a holder of a sealed symbol rebuilt from the cross-session form did not write the same bytes");
+    CHECKF(late_gaps == 1, "a holder of a symbol made after the seal has %u gap kinds, not the one symbol gap",
+           late_gaps);
+    free(bytes);
+    free(again);
+    JS_FreeValue(c2, back[0]);
+    JS_FreeValue(c2, s2);
+    JS_FreeValue(c1, obj);
+    JS_FreeValue(c1, late_obj);
+    JS_FreeValue(c1, late);
+    JS_FreeValue(c1, s1);
+    JS_SetFlowGen(0);
+    {
+        JSRuntime *r1 = JS_GetRuntime(c1), *r2 = JS_GetRuntime(c2);
+
+        JS_FreeContext(c1);
+        JS_FreeRuntime(r1);
+        JS_FreeContext(c2);
+        JS_FreeRuntime(r2);
+    }
+}
+
 /* @GRAPHRT over host objects across two sealed runtimes: a host class whose objects stand for things of the host's
    own (as a DOM wrapper stands for its node), named by the host (JSFlowGraphCross.host_name). A graph naming one
    thing twice, with an expando, and a second thing is written in the cross-session form in the first runtime and
@@ -49319,6 +49423,7 @@ int main(int argc, char **argv) {
     flow_graph_closure_selftest();
     flow_graph_buffer_selftest();
     flow_graph_cross_body_selftest();
+    flow_graph_cross_symbol_selftest();
     flow_graph_host_selftest();
     flow_graph_callsite_selftest();
     flow_graph_brand_selftest();

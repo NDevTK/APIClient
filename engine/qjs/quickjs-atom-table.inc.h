@@ -734,6 +734,7 @@ static void JS_FreeAtomStruct(JSRuntime *rt, JSAtomStruct *p)
             }
         }
     }
+    if (rt->baseline && p->atom_type == JS_ATOM_TYPE_SYMBOL) js_baseline_forget_symbol(rt, p);
     /* insert in free atom list */
     rt->atom_array[i] = atom_set_free(rt->atom_free_index);
     rt->atom_free_index = i;

@@ -3913,10 +3913,11 @@ JS_EXTERN void JS_FlowReachEnd(JSFlowReach *out);
 JS_EXTERN void JS_FlowGenCensus(JSRuntime *rt, long *gen0_objs, long *gen0_bytes, long *born_objs, long *born_bytes);
 /* The pre-boot baseline sealed, once per runtime, before the first flow: every object, closed cell, function body
    and realm born at generation 0 and live now takes a name, its ordinal in the runtime's object list plus one,
-   which a later process of the same build sealing the same inputs gives the same object. Answers a digest of the
+   which a later process of the same build sealing the same inputs gives the same object, and every symbol live now
+   that no build predefines takes one too, its ordinal among them in atom-table order. Answers a digest of the
    sealed state (each named thing's kind, class, prototype, extensibility, own keys with their attributes and
-   values, a body's code, by content, with a named thing as its name), so two seals that agree on it agree on every
-   name. A name dies with its object.
+   values, a body's code, by content, with a named thing as its name, and each symbol's description and index), so
+   two seals that agree on it agree on every name. A name dies with its object.
    Named residual. Not covered: a host record's bytes (a class's opaque record) are not in the digest. Next diff
    builds: each record folded by its JSRecordLayout, a named pointer as its name. Absence shows as: a same-build
    resume over a baseline whose host records differ while its objects agree. */

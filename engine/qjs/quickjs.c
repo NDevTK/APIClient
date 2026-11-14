@@ -3156,6 +3156,7 @@ static void add_gc_object(JSRuntime *rt, JSGCObjectHeader *h,
                           JSGCObjectTypeEnum type);
 static void remove_gc_object(JSRuntime *rt, JSGCObjectHeader *h);
 static void js_baseline_forget(JSRuntime *rt, JSGCObjectHeader *h);
+static void js_baseline_forget_symbol(JSRuntime *rt, const JSAtomStruct *p);
 static void js_baseline_free(JSRuntime *rt);
 static void js_compiled_free(JSRuntime *rt);
 static void js_compiled_note(JSContext *ctx, const char *src, size_t len, const char *name, int flags,
@@ -47516,11 +47517,16 @@ static void fg_map_put(FGMap *m, const void *k, uint32_t v)
 }
 
 /* JS_BaselineSeal — see quickjs.h. `objs` holds each named thing by its name less one, NULL once it died; the map
-   is never shrunk, so a lookup is confirmed against `objs` (a dead thing's address may be reused). */
+   is never shrunk, so a lookup is confirmed against `objs` (a dead thing's address may be reused). `syms` is the
+   same for the symbols live at the seal (JS_ATOM_TYPE_SYMBOL, past the predefined atoms), each by its atom
+   index, JS_ATOM_NULL once it died. */
 typedef struct JSBaseline {
     JSGCObjectHeader **objs;
     uint32_t n;
     FGMap names;
+    JSAtom *syms;
+    uint32_t n_syms;
+    FGMap sym_names;
 } JSBaseline;
 
 static bool bl_namable(JSGCObjectHeader *gp)
@@ -47542,6 +47548,19 @@ static void js_baseline_forget(JSRuntime *rt, JSGCObjectHeader *h)
 {
     uint32_t v = bl_name(rt->baseline, h);
     if (v) rt->baseline->objs[v - 1] = NULL;
+}
+/* A symbol's seal name, 0 for one the seal did not name or that died since. */
+static uint32_t bl_sym_name(JSRuntime *rt, const JSAtomStruct *p)
+{
+    const JSBaseline *b = rt->baseline;
+    uint32_t v;
+    return p && fg_map_get(&b->sym_names, p, &v) && b->syms[v - 1] != JS_ATOM_NULL &&
+           rt->atom_array[b->syms[v - 1]] == p ? v : 0;
+}
+static void js_baseline_forget_symbol(JSRuntime *rt, const JSAtomStruct *p)
+{
+    uint32_t v = bl_sym_name(rt, p);
+    if (v) rt->baseline->syms[v - 1] = JS_ATOM_NULL;
 }
 static uint64_t bl_fold(uint64_t h, const void *p, size_t n)
 {
@@ -47669,6 +47688,19 @@ uint64_t JS_BaselineSeal(JSRuntime *rt)
     }
     h = bl_u32(h, b->n);
     for (uint32_t i = 0; i < b->n; i++) h = bl_thing(rt, b, h, b->objs[i]);
+    /* The symbols in atom-table order, each folded by its kind, description and index, so two seals that agree
+       on the digest give each the same name. */
+    cap = 0;
+    for (int i = JS_ATOM_END; i < rt->atom_size; i++) {
+        JSAtomStruct *p = rt->atom_array[i];
+
+        if (atom_is_free(p) || p->atom_type != JS_ATOM_TYPE_SYMBOL) continue;
+        b->syms = fg_room(b->syms, b->n_syms, &cap, sizeof *b->syms);
+        b->syms[b->n_syms++] = (JSAtom)i;
+        fg_map_put(&b->sym_names, p, b->n_syms);
+    }
+    h = bl_u32(h, b->n_syms);
+    for (uint32_t i = 0; i < b->n_syms; i++) h = bl_atom(rt, h, b->syms[i]);
     rt->baseline = b;
     return h;
 }
@@ -47684,6 +47716,8 @@ static void js_baseline_free(JSRuntime *rt)
     if (!rt->baseline) return;
     (free)(rt->baseline->objs);
     (free)(rt->baseline->names.s);
+    (free)(rt->baseline->syms);
+    (free)(rt->baseline->sym_names.s);
     (free)(rt->baseline);
     rt->baseline = NULL;
 }
@@ -47967,7 +48001,9 @@ static bool fg_cross_named(FGWriter *w, FGBuf *out, JSValueConst v)
 
     if (!w->cross) return true;
     if (JS_VALUE_GET_TAG(v) == JS_TAG_SYMBOL) {
-        if (js_get_atom_index(w->ctx->rt, JS_VALUE_GET_PTR(v)) < JS_ATOM_END) return true;
+        if (js_get_atom_index(w->ctx->rt, JS_VALUE_GET_PTR(v)) < JS_ATOM_END ||
+            bl_sym_name(w->ctx->rt, JS_VALUE_GET_PTR(v)))
+            return true;
         pl = FG_PL_SYMBOL;
     } else if (JS_BaselineName(w->ctx->rt, v) || fg_born_name(w, v)) {
         return true;
@@ -48675,7 +48711,8 @@ static const void *fg_code_at(int64_t off, uint8_t kind)
     return (const void *)(a + (uintptr_t)off);
 }
 /* The cross-session form's header, before the graph's own bytes: the root count, then each anchor ('g', a
-   baseline name and the shape the reader checks it against; 'y' and a predefined atom; 'b' and a born name; 'c', a
+   baseline name and the shape the reader checks it against; 'y' and a predefined atom; 's' and a symbol's seal
+   name; 'b' and a born name; 'c', a
    body born after the seal: its program's name, its locator high and low, and its shape), each baseline cell's
    name, each realm's, each C address the graph names by its kind and fg_code_offset, and each host object's
    class and name. */
@@ -48695,8 +48732,13 @@ uint8_t *JS_FlowGraphCrossWrite(JSContext *ctx, const JSValueConst *roots, int n
 
         if (JS_VALUE_GET_TAG(a) == JS_TAG_SYMBOL) {
             v = js_get_atom_index(rt, JS_VALUE_GET_PTR(a));
-            DCHECK(v < JS_ATOM_END, "flow graph: a cross-session anchor is a symbol no build predefines");
-            fg_u8(&o, 'y');
+            if (v < JS_ATOM_END) {
+                fg_u8(&o, 'y');
+            } else {
+                v = bl_sym_name(rt, JS_VALUE_GET_PTR(a));
+                DCHECK(v != 0, "flow graph: a cross-session anchor is a symbol neither predefined nor sealed");
+                fg_u8(&o, 's');
+            }
         } else if ((v = JS_BaselineName(rt, a)) != 0) {
             fg_u8(&o, 'g');
             fg_u32(&o, v);
@@ -48775,6 +48817,9 @@ int JS_FlowGraphCrossRead(JSContext *ctx, const uint8_t *bytes, size_t len, cons
             if (v == JS_ATOM_NULL || v >= JS_ATOM_END ||
                 rt->atom_array[v]->atom_type != JS_ATOM_TYPE_SYMBOL) goto done;
             a = JS_AtomToValue(ctx, v);
+        } else if (t == 's') {
+            if (v == 0 || v > rt->baseline->n_syms || rt->baseline->syms[v - 1] == JS_ATOM_NULL) goto done;
+            a = JS_AtomToValue(ctx, rt->baseline->syms[v - 1]);
         } else if (t == 'g') {
             uint32_t shape;
             FGX_U32(shape);
