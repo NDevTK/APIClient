@@ -344,10 +344,12 @@ static void *cow_delta_alloc(void *p, size_t n) {
    swap has to look at it. */
 /* `out` names the segment's entries on the disk tier while `e` is NULL (cow_chain_spill), 0 while they are here.
    `out_split` is their component bytes and records, taken at the move, so a census reads a moved segment without
-   reading the tier: its entries are frozen and the blocks they own stay here. */
+   reading the tier: its entries are frozen and the blocks they own stay here. `pin` counts the pinned deltas based
+   on it and the segments based on it that a pin reaches (cow_delta_pin), so a pin reaches it exactly while `pin`
+   is non-zero, and reaches every segment below one it reaches. */
 typedef struct { long pod, rec, rec_n; } CowSegSplit;
 typedef struct CowSeg { CowEntry *e; int n; struct CowSeg *base; int refcount; uint32_t split; uint64_t out;
-                        CowSegSplit out_split; } CowSeg;
+                        CowSegSplit out_split; int pin; } CowSeg;
 /* head_applied: IS THIS DELTA'S HEAD ON THE LIVE HEAP RIGHT NOW. `g_cow_installed` states that for the frozen
    CHAIN and nothing stated it for the HEAD, so two functions here asked `g_current` instead — and `g_current`
    is a ROUTE ("where do captures go"), not an applied-state. The two are one fact only while the scheduler is
@@ -363,7 +365,7 @@ typedef struct CowSeg { CowEntry *e; int n; struct CowSeg *base; int refcount; u
    in its own words. So the delta states it, both ends assert it, and the proxy is gone rather than kept
    beside it. */
 struct CowDelta { CowEntry *e; int n, cap; uint32_t fork_gen; int *hash; int hash_cap; CowSeg *base;
-                  int head_applied; };
+                  int head_applied; int pins; };
 
 /* THE CHAIN CURRENTLY APPLIED TO THE HEAP — a property of the heap, not of any flow, exactly as the DOM's is of
    the document. A switch moves it to the incoming flow's chain by walking to the two chains' lowest common
@@ -374,6 +376,37 @@ static CowSeg *g_cow_installed = NULL;
 static long g_seg_live, g_seg_entries_live;
 /* …and of those, the segments whose entries are on the disk tier, with their entries, and the moves each way. */
 static long g_seg_out, g_seg_out_entries, g_seg_spills, g_seg_fills;
+/* …and the segments whose entries are here that no pin reaches (cow_chain_loose). */
+static long g_seg_loose;
+
+/* A pin's reach over a chain (cow_delta_pin): `s` gains or loses one holder, and a segment whose count leaves or
+   reaches zero passes the change to the one below it. A segment whose entries are here counts in `g_seg_loose`
+   exactly while its count is zero. */
+static void cow_seg_reach_add(CowSeg *s) {
+    for (; s; s = s->base) {
+        if (s->pin++ > 0) return;
+        if (!s->out) g_seg_loose--;
+    }
+}
+static void cow_seg_reach_drop(CowSeg *s) {
+    for (; s; s = s->base) {
+        DCHECK(s->pin > 0, "a pin's reach was dropped from a segment it does not reach");
+        if (--s->pin > 0) return;
+        if (!s->out) g_seg_loose++;
+    }
+}
+
+void cow_delta_pin(CowDelta *d, int by) {
+    DCHECK(d != NULL && (by == 1 || by == -1) && (by > 0 || d->pins > 0),
+           "a delta was pinned by other than one, or unpinned past zero");
+    d->pins += by;
+    if (d->base && d->pins == (by > 0 ? 1 : 0)) {
+        if (by > 0) cow_seg_reach_add(d->base);
+        else cow_seg_reach_drop(d->base);
+    }
+}
+
+long cow_chain_loose(void) { return g_seg_loose; }
 void cow_chain_stats(long *segs, long *entries) {
     if (segs) *segs = g_seg_live;
     if (entries) *entries = g_seg_entries_live;
@@ -2205,9 +2238,15 @@ CowDelta *cow_delta_fork(JSContext *ctx, CowDelta *src) {
     seg->e = src->e; seg->n = src->n; seg->base = src->base; seg->refcount = 2;   /* running flow + sibling */
     seg->split = 0;
     seg->out = 0;
-    g_seg_live++; g_seg_entries_live += seg->n;
+    seg->pin = 0;
+    g_seg_live++; g_seg_entries_live += seg->n; g_seg_loose++;
     src->e = NULL; src->n = 0; src->cap = 0;   /* fresh empty head for the running flow */
     free(src->hash); src->hash = NULL; src->hash_cap = 0;
+    /* A pinned source's reach moves onto the new segment, which reaches everything its old base did. */
+    if (src->pins > 0) {
+        cow_seg_reach_add(seg);
+        if (seg->base) cow_seg_reach_drop(seg->base);
+    }
     src->base = d->base = seg;
     if (applied) {
         g_cow_installed = seg;                 /* the frozen head is part of the applied chain now */
@@ -2275,6 +2314,9 @@ static void cow_seg_unref(JSContext *ctx, CowSeg *s) {
                "a frozen heap segment was freed while the heap was still SHOWING it — the installed chain would "
                "point into freed memory and the next context switch walks it, and every write in the segment "
                "stays standing in the baseline with nothing left that can unapply it");
+        DCHECK(s->pin == 0, "a frozen segment a pin reaches was freed — a pinned delta or a segment above it "
+                            "still holds it");
+        if (!s->out) g_seg_loose--;
         if (s->out) {
             CowRelease r = { ctx };
 
@@ -2394,6 +2436,8 @@ void cow_delta_release(JSContext *ctx, CowDelta *d) {
            "a COW delta was released with its head still on the heap — freeing the entries leaves this flow's "
            "writes standing in the shared baseline with nothing that can unapply them, and every other flow "
            "reads them as baseline from then on; switch the flow out first");
+    DCHECK(d->pins == 0, "a pinned delta was released — its owner unpins it when it stops being a chain a "
+                         "switch-in may apply");
     /* THE DEEPEST SEGMENT THAT SURVIVES. A segment dies exactly when this delta held its last reference, and the
        dying set is a contiguous prefix from `d->base` down — freeing one drops its own reference on the one
        below it. Everything from `surv` down has another holder and must not be touched at all. */
@@ -2671,13 +2715,21 @@ void cow_chain_split_stub(const CowDelta *d, CowChainBytes *acc) {
     }
 }
 
+#if APICLIENT_DEV
 void cow_chain_mark_resident(const CowDelta *d) {
     DCHECK(g_split_gen != 0, "a chain was marked resident before its census began");
     for (CowSeg *s = d->base; s != NULL && s->split != g_split_gen; s = s->base) s->split = g_split_gen;
 }
 
-bool cow_chain_spillable(const CowDelta *d) {
+bool cow_chain_spillable_marked(const CowDelta *d) {
     for (const CowSeg *s = d->base; s != NULL && s->split != g_split_gen; s = s->base)
+        if (!s->out) return true;
+    return false;
+}
+#endif
+
+bool cow_chain_spillable(const CowDelta *d) {
+    for (const CowSeg *s = d->base; s != NULL && s->pin == 0; s = s->base)
         if (!s->out) return true;
     return false;
 }
@@ -2685,13 +2737,14 @@ bool cow_chain_spillable(const CowDelta *d) {
 /* The entries are written as the bytes they are: each keeps the references it owns, counted, and what they point
    at stays resident, so the move frees the entry array and changes no object's life. */
 bool cow_chain_spill(const CowDelta *d) {
-    for (CowSeg *s = d->base; s != NULL && s->split != g_split_gen; s = s->base) {
+    for (CowSeg *s = d->base; s != NULL && s->pin == 0; s = s->base) {
         EngineSpillPart part;
 
         CowChainBytes sum;
 
         if (s->out) continue;
-        DCHECK(s != g_cow_installed, "a segment the heap is showing was not marked resident before a chain spill");
+        DCHECK(s != g_cow_installed, "a segment the heap is showing is reached by no pin — the running flow's "
+                                     "delta is pinned while it is resident");
         memset(&sum, 0, sizeof sum);
         cow_split_chunk(s->e, s->n, &sum);
         part = (EngineSpillPart){ (const uint8_t *)s->e, (size_t)s->n * sizeof(CowEntry) };
@@ -2699,6 +2752,7 @@ bool cow_chain_spill(const CowDelta *d) {
             s->out = 0;
             return false;
         }
+        g_seg_loose--;
         s->out_split.pod = sum.pod;
         s->out_split.rec = sum.rec;
         s->out_split.rec_n = sum.rec_other.n;
@@ -2723,6 +2777,7 @@ void cow_chain_fill(CowDelta *d) {
         engine_spill_drop(s->out, len);
         s->out = 0;
         s->e = e;
+        if (s->pin == 0) g_seg_loose++;
         g_seg_out--; g_seg_out_entries -= s->n; g_seg_fills++;
     }
 }

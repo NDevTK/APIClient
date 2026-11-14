@@ -5844,7 +5844,7 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
     sib->replies_landed = parent->replies_landed;
     sib->timers_at_step_end = parent->timers_at_step_end;
     sib->unit_seq = parent->unit_seq;
-    sib->delta = cow_delta_fork(ctx, (CowDelta *)parent->delta);   /* O(1) shared base segment, then diverges */
+    flow_delta_attach(sib, cow_delta_fork(ctx, (CowDelta *)parent->delta));   /* O(1) shared base, then diverges */
     /* Generator-state swaps built by clone_deep_flow for this fork, recorded on the sibling's delta so the shared
        generator object resolves to the sibling's own cloned execution state while it runs. */
     for (int i = 0; i < g_genfork_n; i++)
@@ -12537,7 +12537,7 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
     thread_work_note_discarded(JS_FlowDiscardRetiredWork());
     /* And its stand's next rest, counted from its coordinate (engine_stand_rest). */
     JS_FlowStandArm(f->pc.stand_next - f->pc.framed_work);
-    if (!f->delta) f->delta = cow_delta_new();
+    if (!f->delta) flow_delta_attach(f, cow_delta_new());
     cow_set_current((CowDelta *)f->delta);
     cow_apply(ctx, (CowDelta *)f->delta);
     dom_buf_load(f->dom, f->dom_n, f->dom_cap);   /* attach this flow's DOM head (NULL/0 for a fresh flow = empty) */
@@ -12939,8 +12939,20 @@ static int g_in_step;
 static int engine_reclaim_set(int v) { int prev = g_reclaim_allowed; g_reclaim_allowed = v; return prev; }
 
 /* The flow being switched in, while its delta is applied: not yet the running flow (flow_set_running comes after
-   the apply), and the one member a sale may not take, since its chain is half-installed in the heap. */
+   the apply), and the one member a sale may not take, since its chain is half-installed in the heap. Its chain is
+   pinned for as long (cow_delta_pin), so no chain spill moves a segment it stands on; engine_reclaim_keep_end
+   unpins the delta engine_reclaim_keep_begin pinned, which the switch-in may have created where there was none. */
 static const Flow *g_reclaim_keep;
+static CowDelta *engine_reclaim_keep_begin(const Flow *f) {
+    DCHECK(g_reclaim_keep == NULL && f != NULL, "a switch-in was kept out of the sale inside another");
+    g_reclaim_keep = f;
+    if (f->delta) cow_delta_pin((CowDelta *)f->delta, 1);
+    return (CowDelta *)f->delta;
+}
+static void engine_reclaim_keep_end(CowDelta *pinned) {
+    if (pinned) cow_delta_pin(pinned, -1);
+    g_reclaim_keep = NULL;
+}
 
 /* WHAT EACH SOLD MEMBER WOULD COST TO BRING BACK, BOTH WAYS — read at the sale, before anything is released. A
    replay re-runs the member's lifetime work (the sum of its agents' charges, inherited at every fork); a
@@ -13405,23 +13417,55 @@ long engine_chain_rec_json(char *buf, size_t cap) {
     return acc.rec / 1024;
 }
 
-/* The pager's second disk-tier move picks a written stub by a frozen segment of its chain no chain a switch-in may
-   apply reaches; its first, by its write's bytes still here (flow_sold_least_resident). */
+/* The pager's second disk-tier move picks a written stub by a frozen segment of its chain no pin reaches (cow.h's
+   cow_delta_pin: every chain a switch-in may apply is pinned); its first, by its write's bytes still here
+   (flow_sold_least_resident). */
 static bool sale_chain_spillable(const Flow *m) { return cow_chain_spillable(m->delta); }
 
-/* A frozen segment of the chain of the least valuable written stub that has one no resident chain reaches, moved
-   to the disk tier (cow.h's cow_chain_spill). Every chain a switch-in may apply is marked first: each resident
-   member's, `keep`'s (a stub a restore is switching in), and each foreign world's. Allocates nothing. */
+/* The chain spill's asks with a disk tier installed, and those a loose segment made walk the written list. */
+static long g_chain_asks, g_chain_walks;
+
+/* A frozen segment of the chain of the least valuable written stub that has one no pin reaches, moved to the disk
+   tier (cow.h's cow_chain_spill). With no loose segment (cow_chain_loose) no stub has one, so the ask reads
+   nothing. Allocates nothing.
+   Named residual. Not covered: while a loose segment stands, the ask walks the written list for the least
+   valuable stub standing on one. Next diff builds: the written stubs over a loose segment in an index of the
+   pager's shape, filed where a segment's reach or residence flips. Absence shows as: `chainPickWalks` near
+   `chainPickAsks` with `cold` large, and gdb samples in flow_sold_worst under engine_chain_spill. */
 static int engine_chain_spill(const Flow *keep) {
     Flow *w;
 
     if (g_spill == NULL) return 0;
-    cow_chain_split_begin();
-    for (int m = 0; m < flow_count(); m++) {
-        const Flow *f = flow_at(m);
-        if ((!flow_cold(f) || f == keep) && f->delta) cow_chain_mark_resident(f->delta);
+    g_chain_asks++;
+#if APICLIENT_DEV
+    /* The pins' reach against a split census's marks over every chain a switch-in may apply (each resident
+       member's, `keep`'s, each foreign world's), at flow_pick's sampled cadence: every written stub's chain is
+       spillable by both or by neither. */
+    {
+        static long asks;
+
+        if (flow_count() <= 256 || (++asks & 63) == 0) {
+            cow_chain_split_begin();
+            for (int m = 0; m < flow_count(); m++) {
+                const Flow *f = flow_at(m);
+                if ((!flow_cold(f) || f == keep) && f->delta) cow_chain_mark_resident(f->delta);
+            }
+            world_segments_mark_resident();
+            for (int m = 0; m < flow_count(); m++) {
+                const Flow *f = flow_at(m);
+
+                if (!flow_cold(f) || f->sold == NULL || f == keep) continue;
+                DCHECK(cow_chain_spillable_marked(f->delta) == cow_chain_spillable(f->delta) &&
+                           (cow_chain_loose() > 0 || !cow_chain_spillable(f->delta)),
+                       "a written stub's chain is spillable by the pins and not by a census of the chains a "
+                       "switch-in may apply, or the other way, or with no loose segment counted — a delta that "
+                       "may be switched in is not pinned, or one pinned is not");
+            }
+        }
     }
-    world_segments_mark_resident();
+#endif
+    if (cow_chain_loose() == 0) return 0;
+    g_chain_walks++;
     w = flow_sold_worst(keep, sale_chain_spillable);
     return w != NULL && cow_chain_spill(w->delta);
 }
@@ -13863,9 +13907,10 @@ Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const stru
     DCHECK(path != NULL, "an arm was forked off a snapshot with no frozen path to stand on");
     {
         int prev_reclaim = engine_reclaim_set(1);
-        g_reclaim_keep = standby;
+        CowDelta *kept = engine_reclaim_keep_begin(standby);
+
         flow_switch_in(ctx, standby);
-        g_reclaim_keep = NULL;
+        engine_reclaim_keep_end(kept);
         engine_reclaim_set(prev_reclaim);
     }
     in_program = flow_frame(standby) != NULL;
@@ -14759,9 +14804,10 @@ static int engine_sched_slice(void) {
                armed across it with `best` kept out of the sale. */
             {
                 int prev_reclaim = engine_reclaim_set(1);
-                g_reclaim_keep = best;
+                CowDelta *kept = engine_reclaim_keep_begin(best);
+
                 flow_switch_in(ctx, best);
-                g_reclaim_keep = NULL;
+                engine_reclaim_keep_end(kept);
                 engine_reclaim_set(prev_reclaim);
             }
             solve_flow_begin(best);   /* the substitution is live only while its own flow runs */
@@ -15832,6 +15878,9 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;
     cow_chain_out_stats(&out->chain_out_segs, &out->chain_out_bytes, &out->chain_spilled, &out->chain_filled);
+    out->chain_pick_asks = g_chain_asks;
+    out->chain_pick_walks = g_chain_walks;
+    out->chain_loose = cow_chain_loose();
     out->sale_unfunded = g_sale_unfunded;
     out->sold_restores = g_sold_restores;
     out->sold_waits_unfunded = g_sold_waits_unfunded;

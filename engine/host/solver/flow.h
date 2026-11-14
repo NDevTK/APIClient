@@ -2248,6 +2248,10 @@ void  flow_sale_end(Flow *f, JSValue stand_ins);
    class (it was picked, so it is not host-owed), with its rank unmoved. */
 void  flow_restore_begin(Flow *f);
 void  flow_restore_end(Flow *f);
+/* Gives resident member `f`, which holds none, delta `d` (a CowDelta), pinned (cow.h's cow_delta_pin): a resident
+   member's chain is one a switch-in may apply, so flow.c pins it while the member is resident (flow_sale_begin
+   unpins it, flow_restore_end pins it again, flow_release_bulk unpins it before the release). */
+void  flow_delta_attach(Flow *f, void *d);
 /* Frees a written member's bytes, in memory or on the disk tier, and the graph's anchors. */
 void  flow_sold_free(JSContext *ctx, FlowSold *s);
 /* The written stub of least weight, other than `keep`, that `ok` answers for (engine.c: a segment of its chain

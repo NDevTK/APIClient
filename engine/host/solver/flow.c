@@ -2982,6 +2982,13 @@ static void flow_holds_drop(Flow *f) {
     f->holds_n = 0;
 }
 
+void flow_delta_attach(Flow *f, void *d) {
+    DCHECK(f != NULL && f->delta == NULL && d != NULL && !f->cold,
+           "a delta was attached to no member, over another, or to a stub — a stub's chain is pinned at its restore");
+    f->delta = d;
+    cow_delta_pin((CowDelta *)d, 1);
+}
+
 void flow_sold_free(JSContext *ctx, FlowSold *s) {
     if (s->spill_key) engine_spill_drop(s->spill_key, s->g_n + s->head_n + (size_t)s->track_n);
     for (int i = 0; i < s->n_cells; i++) JS_VarRefUnref(ctx, s->cells[i]);
@@ -3038,6 +3045,7 @@ void flow_restore_end(Flow *f) {
     DCHECK(g_restore_of == f, "a restore ended on a member no restore began on");
     g_restore_of = NULL;
     flow_rest_unlink(f);
+    cow_delta_pin((CowDelta *)f->delta, 1);
     f->cold = 0;
     f->bulk_released = 0;
     g_cold_n--;
@@ -3102,6 +3110,8 @@ void flow_sale_begin(Flow *f) {
     /* A written stub keeps its mark, so the wake of a record its stand-ins hold is the event that makes its pick
        due (flow_wake_owed_holding). */
     if (f->sold) flow_rest_link(f);
+    /* A stub's chain is no chain a switch-in applies until its restore (cow_delta_pin). */
+    if (f->delta) cow_delta_pin((CowDelta *)f->delta, -1);
     f->cold = 1;
     g_cold_n++;
     /* The eligible set lost a member for the length of the sale, as when one is held; a written one not host-owed
@@ -3199,6 +3209,7 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
         DCHECK(f->delta != NULL && f->dom_n == 0, "a written stub holds no delta, or a DOM head its bytes do not");
         cow_delta_head_drop(ctx, (CowDelta *)f->delta);
     } else {
+        if (f->delta && !f->cold) cow_delta_pin((CowDelta *)f->delta, -1);
         cow_delta_release(ctx, (CowDelta *)f->delta); f->delta = NULL;
     }
     /* The head before the chain below it: a head node inserted under a segment's node is that node's child, and a

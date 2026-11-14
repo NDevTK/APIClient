@@ -331,6 +331,7 @@ void world_registry_free(JSContext *ctx)
 {
     int i;
     for (i = 0; i < g_segs_n; i++) {
+        cow_delta_pin(g_segs[i].delta, -1);
         cow_delta_release(ctx, g_segs[i].delta);
         free(g_segs[i].vector);   /* the segment's cross-tier name is the segment's, and dies with it */
     }
@@ -957,10 +958,12 @@ int world_segments_held(void)
     return g_segs_n;
 }
 
+#if APICLIENT_DEV
 void world_segments_mark_resident(void) {
     for (int i = 0; i < g_segs_n; i++)
         if (g_segs[i].delta) cow_chain_mark_resident(g_segs[i].delta);
 }
+#endif
 
 CowDelta *world_segment(JSContext *ctx, WorldId w, const WorldId *ancestry, int n_anc)
 {
@@ -1037,6 +1040,8 @@ CowDelta *world_segment(JSContext *ctx, WorldId w, const WorldId *ancestry, int 
     }
     g_segs[g_segs_n].id = w;
     g_segs[g_segs_n].delta = d;
+    /* A delivery switches the segment in, so its chain is pinned while the table holds it (cow_delta_pin). */
+    cow_delta_pin(d, 1);
     /* ITS CROSS-TIER NAME, TAKEN HERE BECAUSE HERE IS WHERE IT IS TRUE. The vector this segment was
        materialized from is the operation that produced it, and world_segment is a pure function of it — so
        keeping it is keeping the recipe (world.h). Re-deriving it at the park is not available: the ancestry
@@ -1204,6 +1209,7 @@ void world_release(JSContext *ctx, WorldId w)
        also what makes the BROADCAST the trusted zone performs free: every instance but the one holding a
        segment does nothing. */
     if (!s) return;
+    cow_delta_pin(s->delta, -1);
     cow_delta_release(ctx, s->delta);
     free(s->vector);
     /* REMOVED IN PLACE, NOT SWAPPED DOWN FROM THE TAIL. The table's order is MATERIALIZATION order and that is
