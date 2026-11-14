@@ -1122,6 +1122,36 @@ void *decide_blob_new(void *seg) {
     return b;
 }
 
+void decide_blob_state(const void *blob, int *cursor, uint64_t *mint_h, int *mints, const int **owed, int *owed_n) {
+    const DecideBlob *b = blob;
+
+    DCHECK(b != NULL, "a parked decision state was read of a flow that has none");
+    *cursor = b->c;
+    *mint_h = b->mint_h;
+    *mints = b->mints;
+    *owed = b->owed;
+    *owed_n = b->owed_n;
+}
+
+void *decide_blob_at(void *seg, int cursor, uint64_t mint_h, int mints, const int *owed, int owed_n) {
+    DecideBlob *b = decide_blob_new(seg);
+    int n = seg ? ((DecSeg *)seg)->below + ((DecSeg *)seg)->n : 0;
+
+    DCHECK(cursor >= 0 && cursor <= n && mints >= 0 && owed_n >= 0,
+           "a decision state was rebuilt with its cursor outside its chain or a negative count");
+    for (int i = 0; i < owed_n; i++)
+        DCHECK(owed[i] >= 0 && owed[i] < cursor && (i == 0 || owed[i] > owed[i - 1]),
+               "a decision state was rebuilt owing a slot at or past its cursor, or out of order");
+    b->c = cursor;
+    b->mint_h = mint_h;
+    b->mints = mints;
+    b->owed_n = owed_n;
+    b->owed = owed_n ? reclaim_malloc((size_t)owed_n * sizeof *b->owed) : NULL;
+    CHECK(!owed_n || b->owed, "decide: OOM rebuilding a parked flow's owed arrivals");
+    if (owed_n) memcpy(b->owed, owed, (size_t)owed_n * sizeof *b->owed);
+    return b;
+}
+
 #if APICLIENT_DEV
 /* Slot `i` of the chain under `top`: its arm and the question it answers. */
 static void dec_chain_slot(const DecSeg *top, int i, signed char *arm, uint32_t *key) {

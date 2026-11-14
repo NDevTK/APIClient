@@ -596,6 +596,12 @@ void        decide_seg_set_park_id(const void *seg, long id);
    the flow's arms are already recorded — it replays them from the top as it re-runs the document, and forks
    normally the moment the cursor reaches the end of what the recipe knew. */
 void       *decide_blob_new(void *seg);
+/* A parked flow's decision state beyond its chain: its cursor, the mint history it stands at (decide_history_name)
+   and the arrival slots it owes, borrowed (cold.c's 'x' record writes them). decide_blob_at is the same-build
+   rebuild of that state over `seg`, the owed slots copied; it asserts the cursor within the chain and each owed
+   slot below it, ascending. */
+void decide_blob_state(const void *blob, int *cursor, uint64_t *mint_h, int *mints, const int **owed, int *owed_n);
+void *decide_blob_at(void *seg, int cursor, uint64_t mint_h, int mints, const int *owed, int owed_n);
 /* The loaded flow's decision state moved onto `path` (a frozen path's blob, decide_freeze_path) at the loaded flow's
    cursor: an arm of a snapshot standing on the path a descendant of that snapshot's instant froze, replaying the
    descendant's arms from where the snapshot stood. The path's slots below the cursor are the loaded flow's own

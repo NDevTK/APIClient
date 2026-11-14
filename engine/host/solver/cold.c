@@ -818,6 +818,34 @@ static void park_rec_scalars(const Flow *f)
     g_parked_census.scalars++;
 }
 
+/* The member's decision state beyond its chain (decide.h's decide_blob_state), one 'x' record after its 'u' when it
+   holds a blob: `x<cursor>,<mint history>,<mints>,<owed>`, then each owed arrival slot. The chain is the 's'
+   records' and the flow record's ordinal. */
+static void park_decision_text(int cur, uint64_t h, int mints, const int *owed, int n, char *buf, size_t cap)
+{
+    size_t w = (size_t)snprintf(buf, cap, "x%d,%016llx,%d,%d", cur, (unsigned long long)h, mints, n);
+
+    for (int i = 0; i < n && w < cap; i++) w += (size_t)snprintf(buf + w, cap - w, ",%d", owed[i]);
+    CHECK(w < cap, "cold: a member's decision state outgrew its text");
+}
+static size_t park_decision_cap(int n) { return 64 + 12 * (size_t)n; }
+static void park_rec_decision(const Flow *f)
+{
+    int cur, mints, n;
+    uint64_t h;
+    const int *owed;
+    char *rec;
+
+    decide_blob_state(f->dec_blob, &cur, &h, &mints, &owed, &n);
+    rec = malloc(park_decision_cap(n));
+    CHECK(rec != NULL, "cold: OOM writing a member's decision state");
+    park_decision_text(cur, h, mints, owed, n, rec, park_decision_cap(n));
+    park_open_rec();
+    park_str(rec);
+    free(rec);
+    g_parked_census.decisions++;
+}
+
 /* The assumed application state and environment arms the path rests on (flow.h's `assumed_reads`, `assumed_slots`
    and `env_slots`), one 'a' record after the flow's 'u' record when it holds any: `a<reads>,<slots>,<envs>`, then
    each read's name in hex, then each slot and each environment slot as `<slot>,<hex name>`, ascending. The writer
@@ -1016,12 +1044,12 @@ static void park_doc_agrees(void)
                g_parked_census.pinsegs + g_parked_census.pinblobs + g_parked_census.registers +
                g_parked_census.scalars + g_parked_census.assumed + g_parked_census.program_bodies +
                g_parked_census.cuts + g_parked_census.program_rows + g_parked_census.sources +
-               g_parked_census.gapsets;
+               g_parked_census.gapsets + g_parked_census.decisions;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
-            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld. A record kind was written without counting itself, so every host "
+            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1030,7 +1058,7 @@ static void park_doc_agrees(void)
             g_parked_census.heads, g_parked_census.scripts, g_parked_census.pinsegs, g_parked_census.pinblobs,
             g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed,
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
-            g_parked_census.sources, g_parked_census.gapsets);
+            g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -2503,6 +2531,7 @@ void cold_park_flow(Flow *f)
     }
     park_rec_counters(f);
     park_rec_scalars(f);
+    if (f->dec_blob) park_rec_decision(f);
     if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_rec_assumed(f);
     if (f->dyn_n) park_rec_rows(f, &cross_kinds);
     if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on) park_rec_sources(f);
@@ -3735,6 +3764,49 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     free(w.b);
 }
 
+/* An 'x' record (park_rec_decision): read with CHECK against the chain the flow's own record stood it on, rebuilt
+   through decide_blob_at, read back and written again, then compared and released. */
+static void park_decision_read(const char *p, const char *end, const Flow *fl, ColdResumed *c)
+{
+    const char *q = p + 1, *t;
+    int cur, mints, n, got_cur, got_mints, got_n;
+    uint64_t h = 0, got_h;
+    long entries, bytes;
+    int *owed;
+    const int *got_owed;
+    void *blob;
+    char *again;
+
+    decide_blob_stats(fl->dec_blob, &entries, &bytes);
+    cur = (int)park_field_i64(&q, end, 0, entries);
+    q = park_comma(q);
+    for (t = q; t < end && t - q < 16; t++) {
+        int v = park_hexval(*t);
+
+        CHECK(v >= 0, "cold: an 'x' record's mint history is not lower-case hex");
+        h = h << 4 | (uint64_t)v;
+    }
+    CHECK(t - q == 16, "cold: an 'x' record's mint history is not sixteen hex digits");
+    q = t;
+    mints = (int)park_next_i64(&q, end, 0, INT32_MAX);
+    n = (int)park_next_i64(&q, end, 0, cur);
+    owed = calloc((size_t)n + 1, sizeof *owed);
+    CHECK(owed != NULL, "cold: OOM reading a member's decision state");
+    for (int i = 0; i < n; i++) owed[i] = (int)park_next_i64(&q, end, i ? owed[i - 1] + 1 : 0, cur - 1);
+    CHECK(q == end, "cold: an 'x' record holds more than its count states");
+    blob = decide_blob_at((void *)decide_blob_seg(fl->dec_blob), cur, h, mints, owed, n);
+    decide_blob_state(blob, &got_cur, &got_h, &got_mints, &got_owed, &got_n);
+    again = malloc(park_decision_cap(got_n));
+    CHECK(again != NULL, "cold: OOM writing a member's decision state again");
+    park_decision_text(got_cur, got_h, got_mints, got_owed, got_n, again, park_decision_cap(got_n));
+    if (strlen(again) == (size_t)(end - p) && !memcmp(again, p, strlen(again))) c->decisions_identical++;
+    else c->decisions_differ++;
+    c->decisions++;
+    free(again);
+    decide_blob_free(blob);
+    free(owed);
+}
+
 /* The one place a resumed member's restore or replay is decided, from its gap set (`gaps` -1 for a member that
    never ran): a member this build wrote with no gap is restored from its records; one with a gap, one that never
    ran and one another build wrote replay their recipes. */
@@ -4095,6 +4167,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             DCHECK(last_flow != NULL && c->assumed < c->scalars,
                    "a park document holds a flow record's assumptions before its scalars");
             park_assumed_read(p, end, c);
+        } else if (kind == 'x') {
+            DCHECK(last_flow != NULL && last_flow->dec_blob != NULL && c->decisions < c->scalars,
+                   "a park document holds a decision state before its flow's scalars, or for a flow with no chain");
+            park_decision_read(p, end, last_flow, c);
         } else if (kind == 'i') {
             DCHECK(last_flow != NULL && c->gapsets < c->counters,
                    "a park document holds a member's gap set before its flow record");
@@ -4420,7 +4496,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "WITNESS VERIFICATIONS ('v'), "
                   "ORPHAN FUNCTION LOCATORS ('o'), SENDING-TIMELINE COMMITMENTS ('r'), "
                   "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), PROGRAM BODIES AND ROWS ('y', 'l') "
-                  "SOURCE CUTS AND SOURCES ('z', 't') and GAP SETS ('i') and nothing else. A 'd' record "
+                  "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x') and GAP SETS ('i') and nothing else. A 'd' record "
                   "is a DISCOVERY PROBE written by a session in which the engine seeded its own document "
                   "fetches; that flow kind no longer exists, so this residue predates the change or came from "
                   "another writer");
@@ -4510,21 +4586,22 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     DCHECKF(recs == c->segs + c->flows + c->cands + c->cands_withdrawn +
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
-                    c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets,
+                    c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
-            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld. A "
+            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
             c->segs + c->flows + c->cands + c->cands_withdrawn + c->worlds + c->orphans + c->commits +
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
-                c->program_rows + c->sources + c->gapsets,
+                c->program_rows + c->sources + c->gapsets + c->decisions,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
-            c->program_rows, c->sources, c->gapsets);
+            c->program_rows, c->sources, c->gapsets, c->decisions);
+    DCHECK(c->decisions == c->decisions_identical + c->decisions_differ, "an 'x' record was counted with no outcome");
     DCHECK(c->gapsets == flows && c->gapsets == c->gapsets_identical + c->gapsets_differ,
            "the rebuild landed a member without its gap set, or counted an 'i' record with no outcome — the park "
            "writes one as every member's last record");

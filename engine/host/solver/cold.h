@@ -733,6 +733,7 @@ typedef struct {
        read sources, cuts and delivery log (cold.c's park_rec_rows, park_rec_sources), after its 'a'. */
     long program_bodies, cuts, program_rows, sources;
     long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), its last record */
+    long decisions;   /* 'x': its decision state beyond its chain (park_rec_decision), after its 'u' */
 } ColdParked;
 void cold_parked(ColdParked *out);
 
@@ -941,7 +942,7 @@ char *cold_park_cross_gaps_json(void);
    its recipe, though cold_resume decides the build (ColdResumed's `same_build`), rebuilds the deltas the park
    wrote (its `deltas_*`) and decides each member from its gap set (cold.c's park_member_restores, counted as
    `restores_owed`). The next diff installs a member park_member_restores restores (its delta chain and head,
-   register, pins, scalars, assumptions, program rows, sources, and a decision blob past its recorded path) and
+   register, pins, scalars, assumptions, program rows, sources, and its decision state by decide_blob_at) and
    deletes its replay; a compile parked in the flow's world (quickjs.h's compile carrier) is among what a
    restore rebuilds. Its absence shows as resume work that grows with each
    flow's recorded prefix, beside `resumedSameBuild` 1.
@@ -1046,6 +1047,8 @@ typedef struct {
     /* The 'i' records, one per member, rendered again identical or not; the members that never ran, the members
        with a gap, and those park_member_restores decides to restore (the same build, no gap). */
     long gapsets, gapsets_identical, gapsets_differ, members_unstarted, members_gapped, restores_owed;
+    /* The 'x' records, each rebuilt over its flow's chain (decide_blob_at), read back identical or not. */
+    long decisions, decisions_identical, decisions_differ;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */
