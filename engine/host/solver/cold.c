@@ -1438,7 +1438,8 @@ static void park_cross_val_none(JSValueConst v, void *arg) { (void)v; (void)arg;
                                (`x`: that one has a part no name reaches and is unwritten);
      p<seg-id|-|x>,<hex>       the parked member's own head's slot entries, a field of the flow record before it.
    Each <hex> is a JS_FlowGraphCrossWrite over PARK_SLOT_ROOTS values per slot entry, then the state entries that
-   cross (cow_state_cross_each), each led by a negative kind where a slot entry's index stands. The heap shows the
+   cross (cow_state_cross_each) and the Set/Map record entries (cow_map_cross_each), each led by a negative kind
+   where a slot entry's index stands. The heap shows the
    baseline while
    they are written (cow_baseline_shown), so a shared object's body is the one every member's entries apply over. */
 enum { PARK_SLOT_ROOTS = 13 };
@@ -1762,9 +1763,11 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
         ParkVals pv = { 0 };
         uint8_t *b;
         size_t len = 0;
+        int maps;
 
         cow_slot_each(NULL, s, park_slot_roots, &pv);
         cow_state_cross_each(pending_ctx(), NULL, s, park_val_take, &pv);
+        maps = cow_map_cross_each(pending_ctx(), NULL, s, park_val_take, &pv);
         b = park_slot_bytes(&pv, UINT32_MAX, "heap slot", &own, &len);
         park_vals_free(&pv);
         if (b) {
@@ -1780,6 +1783,7 @@ static uint32_t park_heap_chain(const void *seg, ParkCrossKinds *k)
             park_hex_bytes(b, len);
             free(b);
             g_parked_census.heapsegs++;
+            g_parked_census.map_entries += maps;
         } else {
             park_map_put(&g_park_heap_segs, s, PARK_SEG_UNWRITABLE);
         }
@@ -1812,6 +1816,7 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     ParkVals pv = { 0 };
     const void *top;
     bool chain_ok;
+    int maps;
 
     DCHECK(cow_baseline_shown(), "a member's heap slots were written while the heap shows a flow's writes — a "
                                  "shared object's body would carry them into every member that names it");
@@ -1825,8 +1830,10 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     if (top && !*chain_id) *chain_id = PARK_SEG_UNWRITABLE;
     cow_slot_each(d, NULL, park_slot_roots, &pv);
     cow_state_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
+    maps = cow_map_cross_each(pending_ctx(), d, NULL, park_val_take, &pv);
     *head = park_slot_bytes(&pv, cow_delta_fork_gen(d), "heap slot", k, head_len);
     park_vals_free(&pv);
+    if (*head) g_parked_census.map_entries += maps;   /* the caller writes every head this answers */
     return chain_ok && *head != NULL;
 }
 
@@ -1923,7 +1930,6 @@ static void park_cross_census(Flow *f, ParkCrossKinds *kinds, bool slots)
         if (c.slots && !slots) park_cross_kind(&k, "heap slot");
         if (c.cells) park_cross_kind(&k, "heap cell");
         if (c.coro) park_cross_kind(&k, "heap coro");
-        if (c.maps) park_cross_kind(&k, "heap map");
         for (int i = 0; states && i < cow_state_kind_count(); i++)
             if (c.states[i] && !cow_state_kind_crosses(i) && !cow_state_kind_is_host_rec(i)) {
                 char sk[48];

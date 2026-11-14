@@ -2531,9 +2531,10 @@ static const char *HTML_MIN =
  * a second session rather than becoming a frontier this fixture cannot finish measuring. */
 static const char *HTML_COLD =
     "<!doctype html><html><body>"
-    /* The WebAssembly memory and store below are minted here, before the fork, so both arms share them. */
+    /* The WebAssembly memory and store and the Map below are minted here, before the fork, so both arms share
+       them. */
     "<script>var cfg = { admin: state.admin }; var wmem = wasmMemoryNew(1); wasmMemoryStore(wmem, 300, 7);"
-    " var wst = wasmStoreNew(); wasmStoreOp(wst, 'tset', 1, 4);</script>"
+    " var wst = wasmStoreNew(); wasmStoreOp(wst, 'tset', 1, 4); var cmap = new Map([['k', 1], ['d', 2]]);</script>"
     "<script>"
     "var acc = 0; for (var i = 0; i < 6; i++) { acc += i; }"                       /* back-edges: a preempt mid-body, so a parked flow is FRAMED */
     "if (cfg.admin) { fetch('/api/cold/admin?a=' + acc); }"                        /* the fork: two arms, two decision chains, and an endpoint per arm */
@@ -2733,6 +2734,13 @@ static const char *HTML_COLD =
     " catch (e) { return e.name + '.' + (e instanceof Error) + '.' + (e instanceof TypeError); } }"
     "fetch('/api/werr/g?v=' + werr([0,97,115,109,2,0,0,0]) + '_' + werr([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,"
     "1,0,8,1,0,10,5,1,3,0,0,11]));"
+    "</script>"
+    /* A shared Map's records per flow (solver/cow.c's map entries): one arm overwrites a record and adds one, the
+       other deletes one and adds one, and each reads the collection back in iteration order. Refined on
+       `cfg.admin`. The parked members hold these entries, so the park's 'h' and 'p' records carry them. */
+    "<script>"
+    "if (cfg.admin) { cmap.set('k', 3); cmap.set('t', 4); } else { cmap.delete('d'); cmap.set('f', 5); }"
+    "fetch('/api/cmap/' + (cfg.admin ? 't' : 'f') + '?v=' + Array.from(cmap).join('.'));"
     "</script>"
     /* AND ONE EXTERNAL SCRIPT THIS FIXTURE'S ZONE REFUSES TO ASK FOR, WHICH IS THE ONE CURSOR THIS ENGINE
        CANNOT PASS AND THEREFORE THE FIRST HALF OF `park-remoteop`. That row asks whether a flow parked
@@ -33193,6 +33201,9 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     /* A component record whose layout states a cross-session form (solver/cow.h's CowRecordCross) was handed to
        the park's heap records: the WebAssembly memory's size and chunks, which this document's module writes. */
     int cold_park_cross_hostrec = g_sess == SESS_PARK && cow_host_rec_crossed() > 0;
+    /* A Set/Map record entry is carried by a written heap record: this document's shared Map, which each arm
+       mutates (cold.h's ColdParked.map_entries). */
+    int cold_park_cross_map = g_sess == SESS_PARK && g_cp.map_entries > 0;
     int cold_resumed_cross_pins = g_sess == SESS_RESUME && g_cr.same_build && g_cr.pin_blobs > 0 &&
                                   g_cr.cross_identical == tf_cross_read &&
                                   g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
@@ -33820,6 +33831,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "park-cross-pins", cold_park_cross_pins, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-register", cold_park_cross_reg, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-hostrec", cold_park_cross_hostrec, "state.code", SESS_PARK, .gate = "park-wrote" },
+        { "park-cross-map", cold_park_cross_map, "cmap.delete", SESS_PARK, .gate = "park-wrote" },
         { "park-scripts", cold_park_scripts, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "resumed", cold_resumed_any, "state.code", SESS_RESUME },
         { "resumed-segs", cold_resumed_segs, "state.code", SESS_RESUME, .gate = "resumed" },

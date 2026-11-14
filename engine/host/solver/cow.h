@@ -636,7 +636,7 @@ int    cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, si
 /* The cross-session writer's reads of a delta (solver/cold.c). A property slot entry: its index among the entries
    of its head or segment, whether the slot existed before the write, the recorded state of `cur` (COW_CUR_*), the
    owner, the key, and the two descriptors, all borrowed. Not covered: a cell, map, coroutine or state entry, which
-   cow_slot_each skips and cold.c's census names. */
+   cow_slot_each skips (cow_state_cross_each and cow_map_cross_each hand the state and map entries that cross). */
 typedef struct {
     int index, existed, cur_state;
     JSValueConst obj;
@@ -656,6 +656,15 @@ void cow_slot_each(const CowDelta *d, const void *seg, void (*visit)(const CowSl
 bool cow_state_kind_crosses(int kind);
 void cow_state_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),
                           void *arg);
+/* Each Set/Map record entry of `d`'s head or of frozen segment `seg`, as the values `put` takes (a reference
+   each): -1 less cow_state_kind_count() (a lead no state kind takes), the entry's index, the collection, its
+   operation (0 add, 1 overwrite, 2 delete), the position a delete's inverse restores (JS_MAP_POS_TAIL
+   otherwise), its holding (0 strong, 1 weak, 2 weak with its key collected, a no-op either way it is applied),
+   then for a held key the key, the value before and the value after (undefined where the operation has none).
+   Answers how many it handed; cow_map_crossed(weak) is the lifetime count of each holding handed. */
+int  cow_map_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),
+                        void *arg);
+long cow_map_crossed(int weak);
 /* `d`'s nearest frozen segment and a segment's own base, NULL past the chain's end: identities, borrowed. */
 const void *cow_delta_chain(const CowDelta *d);
 const void *cow_seg_below(const void *seg);

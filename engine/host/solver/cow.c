@@ -3153,3 +3153,46 @@ void cow_state_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, vo
     if (seg) cow_seg_each(seg, cow_state_chunk, &w);
     else cow_state_chunk(d->e, d->n, &w);
 }
+
+/* The cross-session form of a Set/Map record entry (cow.h's cow_map_cross_each). Its operands are read through
+   cow_map_key/_base/_cur, so a weak entry's come out of its cell; a collected key hands none, since the entry
+   then restores nothing. `w->at` counts every entry, as the other two walks' indices do. */
+static long g_map_crossed[2];
+long cow_map_crossed(int weak) { return g_map_crossed[weak != 0]; }
+typedef struct { CowStateWalk w; int handed; } CowMapWalk;
+static void cow_map_chunk(CowEntry *e, int n, void *arg) {
+    CowMapWalk *m = arg;
+    CowStateWalk *w = &m->w;
+
+    for (int i = 0; i < n; i++, w->at++) {
+        int weak, live;
+
+        if (!e[i].is_map) continue;
+        weak = e[i].map_weak != NULL;
+        live = cow_map_live(&e[i]);
+        DCHECKF(e[i].map_op >= COW_MAP_ADD && e[i].map_op <= COW_MAP_DELETE,
+                "a Set/Map record entry holds operation %d, none of add, overwrite and delete", e[i].map_op);
+        w->put(JS_NewInt32(w->ctx, -1 - COW_STATE_KIND_N), w->arg);
+        w->put(JS_NewInt32(w->ctx, w->at), w->arg);
+        w->put(JS_DupValue(w->ctx, e[i].obj), w->arg);
+        w->put(JS_NewInt32(w->ctx, e[i].map_op), w->arg);
+        w->put(JS_NewInt32(w->ctx, e[i].map_pos), w->arg);
+        w->put(JS_NewInt32(w->ctx, !weak ? 0 : live ? 1 : 2), w->arg);
+        g_map_crossed[weak]++;
+        m->handed++;
+        if (!live) continue;
+        w->put(JS_DupValue(w->ctx, cow_map_key(&e[i])), w->arg);
+        w->put(JS_DupValue(w->ctx, cow_map_base(&e[i])), w->arg);
+        w->put(JS_DupValue(w->ctx, cow_map_cur(&e[i])), w->arg);
+    }
+}
+
+int cow_map_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void (*put)(JSValue v, void *arg),
+                       void *arg) {
+    CowMapWalk m = { { ctx, put, arg, 0 }, 0 };
+
+    DCHECK(seg != NULL || d != NULL, "a map entry walk was asked of neither a delta's head nor a segment");
+    if (seg) cow_seg_each(seg, cow_map_chunk, &m);
+    else cow_map_chunk(d->e, d->n, &m);
+    return m.handed;
+}
