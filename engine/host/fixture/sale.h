@@ -10,9 +10,9 @@
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
-   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp` and `salerf` are described at
-   their constants. Twenty-two of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK,
-   which test_forced.c defines before including this file. */
+   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf` and `salestore` are
+   described at their constants. Twenty-three of test_forced.c's exploring documents (TF_DOCS); each ends with
+   TF_CANVAS_INK, which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -409,6 +409,25 @@ static const char HTML_SALERF[] =
     "} else {"
     "  for (var slRfJ = 0; slRfJ < 50000; slRfJ++) slRfR[slRfJ](slRfJ);"
     "  slRfP[49999].then(function (v) { fetch('/api/sl-rf-busy?v=' + v); });"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm first reads `localStorage` (HTML's Storage interface), so the member's Storage
+   object is born in its own flow, stores an item in it, and reports the item after the busy loop. */
+static const char HTML_SALESTORE[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slStOwe = location.hash === '#owe';"
+    "if (slStOwe) {"
+    "  fetch('/api/sl-store-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-store-done?b=' + t.length); });"
+    "} else {"
+    "  var slStS = localStorage;"
+    "  slStS.setItem('slk', 'slv');"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-store-busy?n=' + slN + '&v=' + slStS.getItem('slk') + '&c=' + slStS.length);"
     "}"
     "</script>"
     TF_CANVAS_INK

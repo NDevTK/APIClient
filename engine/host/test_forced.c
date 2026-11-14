@@ -1725,7 +1725,8 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-root-owed", "/api/sl-apply-owed",
                                         "/api/sl-asyncres-owed", "/api/sl-find-owed", "/api/sl-cell-owed",
                                         "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed",
-                                        "/api/sl-spread-owed", "/api/sl-cdp-owed", "/api/sl-rf-owed" };
+                                        "/api/sl-spread-owed", "/api/sl-cdp-owed", "/api/sl-rf-owed",
+                                        "/api/sl-store-owed" };
 
     urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
@@ -3031,6 +3032,7 @@ TF_DOCS[] = {
     { "salespread", HTML_SALESPREAD },
     { "salecdp", HTML_SALECDP },
     { "salerf", HTML_SALERF },
+    { "salestore", HTML_SALESTORE },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20251,7 +20253,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    parsed from the query, its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*, for a
    member sold in a Proxy's getOwnPropertyDescriptor trap an object spread called. sale-cdp-*: as sale-find-*, for a
    member sold in a keyed read an object spread's machine requested, the machine's read in flight. sale-rf-*: as
-   sale-find-*, for a member sold resting in a promise resolving function's machine. */
+   sale-find-*, for a member sold resting in a promise resolving function's machine. sale-store-*: as
+   sale-forced-returns, for a member holding a Storage object born in its own flow. */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -20279,6 +20282,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int cdw = 1, cdr = 1;
     int rfw = 1, rfr = 1;
     const char *rfwwhy = NULL, *rfrwhy = NULL;
+    const char *stwwhy = NULL, *strwhy = NULL;
+    int stw = 1, str = 1;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
@@ -20561,6 +20566,23 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "return within the session and fulfil the last one");
     }
     {
+        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;
+        const char *unarmed = "NOT ARMED: the act sold nothing";
+
+        fold_row(&stw, &stwwhy, armed, unarmed);
+        fold_row(&stw, &stwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class Storage #"),
+                 "a sale waited on a Storage object (`class Storage`), or the result carries no `waitsGapKinds`: the "
+                 "member's own Storage was not written");
+        fold_row(&str, &strwhy, armed, unarmed);
+        fold_row(&str, &strwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&str, &strwhy, param_value_is(js, "/api/sl-store-busy", "n", "100000")
+                                    && param_value_is(js, "/api/sl-store-busy", "v", "slv")
+                                    && param_value_is(js, "/api/sl-store-busy", "c", "1"),
+                 "NOT REACHED: no /api/sl-store-busy?n=100000&v=slv&c=1 record, so the member holding its own Storage "
+                 "did not return within the session reading the item it stored");
+    }
+    {
         const char *scc = cat ? strstr(cat, "\"cells\":") : NULL;
 
         fold_row(&cw, &cwwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && scc &&
@@ -20725,6 +20747,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-cdp-returns", cdr, "slCdOwe", SESS_EXPLORE, cdrwhy },
         { "sale-rf-written", rfw, "slRfOwe", SESS_EXPLORE, rfwwhy },
         { "sale-rf-returns", rfr, "slRfOwe", SESS_EXPLORE, rfrwhy },
+        { "sale-store-written", stw, "slStOwe", SESS_EXPLORE, stwwhy },
+        { "sale-store-returns", str, "slStOwe", SESS_EXPLORE, strwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },
