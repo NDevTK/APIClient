@@ -477,6 +477,16 @@ typedef struct Flow {
     /* Has this drive seeded the drive of its listener again (engine.c's engine_orphan_redrive)? Once per flow:
        the re-drive is the next event in this flow's world, and an arm forked later carries its own. */
     int redrive_seeded;
+    /* The orphan take this flow rests inside (quickjs.h's JS_OrphanWalkNew), owned, NULL when none is open, with the
+       function-object generation it began at and the entries and lists its stints have read. Rebuilt by the next
+       ask rather than copied, so an arm and a cold rebuild start none; released with the bulk (flow.c's
+       flow_release_bulk). */
+    JSOrphanWalk *orphan_walk;
+    uint32_t orphan_walk_gen;
+    /* What a memo answer this flow rests inside still owes, in the walk's entries and lists (engine.c's
+       engine_orphan_memo_pay); 0 when none. Not copied to an arm. */
+    uint64_t orphan_memo_owed;
+    uint64_t orphan_walk_read;
     /* Is the typing act of the member this drive was just assembled to call still to be performed? A seeded or
        re-driven drive is a sibling whose own timeline begins at its first dispatch, so the person's typing is
        performed there (engine.c's engine_orphan_type), once its substitution is installed and before the call's

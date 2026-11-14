@@ -470,7 +470,7 @@ struct JSRuntime {
     /* …AND WHO WANTS TO BE TOLD AS IT HAPPENS — JS_SetOrphanBornHook. The generation above answers "could the
        set have grown"; this is for the part of the set no later walk can see, a body whose only closure is
        released with the frame that built it. NULL on every runtime until a host installs one. */
-    /* HOW MANY TAKES CAME FROM JS_OrphanTakeOne's PREFERRED pass — the one witness that walk's order is doing
+    /* How many takes came from JS_OrphanWalkStep's preferred set — the one witness that walk's order is doing
        anything at all. Without it a run in which no body carries `spells_net_entry` is byte-identical to a run
        with no order in it, so a reader could not tell an order that fired from an order whose preferred
        population was empty, and the two take opposite work: the first says read the addresses, the second says
@@ -499,10 +499,12 @@ struct JSRuntime {
     uint64_t orphan_walk_entries;
     uint64_t orphan_walk_visible;   /* …of which the running timeline can see (JSOrphanWalkCost's `visible`) */
     uint64_t orphan_walk_lists;     /* timeline lists those walks looked up (JSOrphanWalkCost's `lists`) */
+    uint64_t orphan_walks_abandoned; /* …freed before they ended (JSOrphanWalkCost's `abandoned`) */
+    uint64_t orphan_walks_open;     /* …begun and neither ended nor freed, a gauge */
     uint64_t orphan_walks_full;
     uint64_t orphan_walk_full_candidates;
     /* HOW MANY TAKES EACH SCRIPT HAS ALREADY HAD, AND THE QUOTA EVERY SCRIPT IS CURRENTLY ENTITLED TO — the
-       FAIRNESS half of JS_OrphanTakeOne's order, which the preference bit alone does not supply. The walk
+       FAIRNESS half of JS_OrphanWalkStep's order, which the preference bit alone does not supply. The walk
        enumerates the function objects in CREATION ORDER, so without this the whole orphan budget goes to
        whichever chunk a bundle happened to evaluate first: measured on app.gitpod.io, 179 drives in 75 seconds
        all landed inside the HLS player its `@mux` chunk ships, while the request builders of the same page sat
@@ -1536,7 +1538,7 @@ typedef struct JSFunctionBytecode {
        IT IS SET AT `restart:` AND NOWHERE ELSE. Every way of entering a bytecode body — the C entry, each of
        the trampoline's three pushes, the coroutine resume — converges on that one label before it executes an
        opcode, so a call shape added later cannot forget to mark, because there is no marking to remember.
-       IT IS ALSO SET BY JS_OrphanTakeOne, which is what makes an orphan a work item taken once rather than a
+       It is also set by JS_OrphanWalkStep, which is what makes an orphan a work item taken once rather than a
        question re-asked: see that function for why that is not a seen-set.
        IT IS PER TIMELINE: every set goes through js_body_mark_entered, which has the time-travel hooks capture
        this byte in the running flow's delta first, so a timeline that never ran or took the body reads 0 and
@@ -1544,7 +1546,7 @@ typedef struct JSFunctionBytecode {
        field. */
     uint8_t entered;
     /* THIS BODY'S SOURCE RESOLVED A NETWORK DOOR'S OWN ENTRY NAME AGAINST THE GLOBAL OBJECT — the one fact
-       about a function that is knowable BEFORE it has ever run, and the reason `JS_OrphanTakeOne` can order its
+       about a function that is knowable BEFORE it has ever run, and the reason `JS_OrphanWalkStep` can order its
        candidates at all. A body nothing ever called has no frame, no operand and no moment, so every other
        thing this engine knows about it is a fact about its CALLERS; this is a fact about its TEXT, recorded by
        the compiler at the instant it established that nothing binds the identifier.
@@ -19391,7 +19393,7 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
     p->u.func.function_bytecode = b;
     p->u.func.home_object = NULL;
     p->u.func.var_refs = NULL;
-    /* A NEW FUNCTION OBJECT EXISTS, which is the ONE event that can add to the set JS_OrphanTakeOne enumerates —
+    /* A new function object exists, which is the one event that can add to the set JS_OrphanWalkStep enumerates —
        and this is the one line every function object in this runtime passes through, whether it came from a
        fresh compile or from an enclosing body running for the first time and instantiating a body that had no
        closure until now. Nothing else can add one: executing a body only marks it entered, taking one only
@@ -88336,6 +88338,8 @@ JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt)
     c.entries = rt->orphan_walk_entries;
     c.visible = rt->orphan_walk_visible;
     c.lists = rt->orphan_walk_lists;
+    c.abandoned = rt->orphan_walks_abandoned;
+    c.open = rt->orphan_walks_open;
     c.walks_full = rt->orphan_walks_full;
     c.full_candidates = rt->orphan_walk_full_candidates;
     return c;
@@ -88365,11 +88369,13 @@ void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *opaque)
    delta that may already hold them. */
 /* The orphan index: one node per function object with a body, on its timeline stamp's list in creation order and
    numbered in creation order across all lists (`seq`), with an open-addressed map from the object's address to its
-   node, deleted by backward shift so no probe chain breaks. */
+   node, deleted by backward shift so no probe chain breaks. A node a resting take pins (`pins`) outlives its
+   object as a tombstone, `p` NULL and still linked, until the last pin is dropped. */
 typedef struct JSOrphanFnNode {
     struct list_head link;
     JSObject *p;
     uint64_t seq;
+    uint32_t pins;
 } JSOrphanFnNode;
 
 /* One timeline stamp's list. A stamp's entry lives as long as the runtime: a timeline whose closures all died keeps
@@ -88460,6 +88466,7 @@ static void js_orphan_fn_add(JSRuntime *rt, JSObject *p)
     CHECK(n != NULL, "quickjs: OOM adding a function object to the orphan index");
     n->p = p;
     n->seq = rt->orphan_fn_seq++;
+    n->pins = 0;
     list_add_tail(&n->link, &orphan_tl_of(rt, p->u.func.timeline)->fns);
     for (i = orphan_fn_slot(rt, p); rt->orphan_fn_map[i]; i = (i + 1) & (rt->orphan_fn_map_cap - 1))
         DCHECK(rt->orphan_fn_map[i]->p != p, "a function object entered the orphan index twice");
@@ -88492,8 +88499,12 @@ static void js_orphan_fn_remove(JSRuntime *rt, JSObject *p)
     n = rt->orphan_fn_map[i];
     CHECK(n != NULL, "quickjs: a function object with a body was freed and is not in the orphan index — a site that "
                      "sets `u.func.function_bytecode` did not add it, and the take would read the freed object");
-    list_del(&n->link);
-    js_free_rt(rt, n);
+    if (n->pins) {
+        n->p = NULL;
+    } else {
+        list_del(&n->link);
+        js_free_rt(rt, n);
+    }
     rt->orphan_fn_map[i] = NULL;
     rt->orphan_fn_n--;
     /* Backward shift: a later entry of the probe chain whose home slot does not lie in (i, j] moves into the hole. */
@@ -88570,7 +88581,7 @@ static uint32_t orphan_script_takes_of(JSRuntime *rt, JSAtom script)
 }
 
 /* ONE TAKE CHARGED TO ONE SCRIPT, CALLED AFTER THE WALK HAS FINISHED. It allocates, which is why it is not
-   called at the line that takes: `JS_OrphanTakeOne` asserts its own malloc count is unchanged across the walk,
+   called at the line that takes: `JS_OrphanWalkStep` asserts its own malloc count is unchanged across the walk,
    and that assert is about the VISITOR but is written over the whole span, so a table growth inside it would
    fire it on a correct take.
    A FAILED GROWTH IS NOT FATAL AND IS NOT SILENT EITHER. The quota is an ORDER: a script whose take goes
@@ -88608,194 +88619,217 @@ static void orphan_script_take_record(JSRuntime *rt, JSAtom script)
     rt->orphan_takes_memo_valid = false;
 }
 
-int JS_OrphanTakeOne(JSContext *ctx, JSOrphanVisitFn *visit, void *opaque)
+/* A take in progress (quickjs.h's JS_OrphanWalkNew): the running timeline's chain, copied at the take's start, the
+   list being read and the node its next stint reads first, and the best candidate of each set so far. Between two
+   stints the cursor and the two bests are pinned (`pins`), so a finalizer that runs between them leaves each node
+   linked as a tombstone, and the walk resumes where it rested whatever was freed. A world the running one forked
+   into continues every timeline of the copied chain, so every entry the walk reads stays visible. */
+struct JSOrphanWalk {
+    uint32_t *chain;
+    uint32_t chain_n;
+    int k;                          /* -1 for the baseline's list, else the index into `chain` */
+    const JSOrphanTimeline *tl;     /* list `k`, NULL before it is looked up */
+    JSOrphanFnNode *at;             /* the node the next stint reads first; NULL at the head of `tl` */
+    JSOrphanFnNode *best[2];        /* every candidate's best, and the preferred set's */
+    uint32_t best_q[2];
+    uint64_t candidates;
+    int early;                      /* a preferred candidate at no takes was found */
+    int ended;                      /* a step answered 0 or 1 */
+};
+
+static void orphan_node_pin(JSOrphanFnNode *n)
+{
+    if (n) n->pins++;
+}
+
+/* Answers 1 when the unpin freed a tombstone. */
+static int orphan_node_unpin(JSRuntime *rt, JSOrphanFnNode *n)
+{
+    if (!n) return 0;
+    DCHECK(n->pins > 0, "an orphan index node was unpinned more times than it was pinned");
+    if (--n->pins || n->p) return 0;
+    list_del(&n->link);
+    js_free_rt(rt, n);
+    return 1;
+}
+
+JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx)
+{
+    JSRuntime *rt = ctx->rt;
+    const uint32_t *chain = NULL;
+    uint32_t chain_n = g_time_travel.timeline_chain ? g_time_travel.timeline_chain(&chain) : 0;
+    JSOrphanWalk *w = js_mallocz_rt(rt, sizeof *w);
+
+    CHECK(w != NULL, "quickjs: OOM beginning an orphan take");
+    if (chain_n) {
+        w->chain = js_malloc_rt(rt, sizeof *w->chain * chain_n);
+        CHECK(w->chain != NULL, "quickjs: OOM copying the running timeline's chain for an orphan take");
+        memcpy(w->chain, chain, sizeof *w->chain * chain_n);
+    }
+    w->chain_n = chain_n;
+    w->k = -1;
+    rt->orphan_walks++;
+    rt->orphan_walks_open++;
+    return w;
+}
+
+void JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w)
+{
+    if (!w) return;
+    if (!w->ended) { rt->orphan_walks_open--; rt->orphan_walks_abandoned++; }
+    orphan_node_unpin(rt, w->at);
+    orphan_node_unpin(rt, w->best[0]);
+    orphan_node_unpin(rt, w->best[1]);
+    js_free_rt(rt, w->chain);
+    js_free_rt(rt, w);
+}
+
+/* Whether a best kept across rests is still a candidate: its object alive and its body still never entered in the
+   running timeline. */
+static bool orphan_walk_best_holds(const JSOrphanFnNode *n)
+{
+    JSObject *p;
+    JSFunctionBytecode *b;
+
+    return !n || (n->p && orphan_candidate(&n->p->header, &p, &b));
+}
+
+/* The walk starts again from the baseline's list: a best stopped being a candidate during a rest, so the minimum
+   over what is left is in the prefix already read. */
+static void orphan_walk_restart(JSRuntime *rt, JSOrphanWalk *w)
+{
+    for (int s = 0; s < 2; s++) { orphan_node_unpin(rt, w->best[s]); w->best[s] = NULL; w->best_q[s] = 0; }
+    DCHECK(w->at == NULL, "an orphan take restarted with its cursor pinned");
+    w->k = -1; w->tl = NULL; w->candidates = 0; w->early = 0;
+}
+
+/* The order over the candidates (a body the running timeline can see and has never entered, orphan_candidate) is
+   an order, never a bound: every candidate is in the fallback set and the preferred set is the cut of those whose
+   compile resolved a door's entry name (`spells_net_entry`), so every body the walk can hand over it still does and
+   only when moves. Within a set the minimum is kept by (the script's take count, creation number), the fairness
+   over scripts `orphan_script_takes` states, so a tie keeps creation order whichever list is read first. A
+   preferred candidate at no takes stops its list, and later lists are read only up to its creation number, since
+   nothing past it can displace it. The lists are the baseline's and those of the running timeline and every
+   timeline it continues, exactly the stamps orphan_visible admits, so the walk's input is a function of the running
+   flow's path. Nothing in a stint allocates: a GC object created while a list is walked would join that list. */
+int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
+                      JSOrphanVisitFn *visit, void *opaque)
 {
     JSRuntime *rt = ctx->rt;
     struct list_head *el;
-    int n = 0;
-    /* THE SCRIPT THE TAKE WAS CHARGED TO, CARRIED OUT OF THE WALK — the charge itself allocates and so cannot
-       be made at the line that takes; see orphan_script_take_record. JS_ATOM_NULL is a legitimate script key,
-       so `n` and not this value is what says a take happened. */
-    JSAtom took_script = JS_ATOM_NULL;
-    /* THE BEST CANDIDATE IN EACH SET, WHICH IS WHAT ONE WALK HOLDS WHERE FOUR HELD NOTHING. Index 1 is the
-       PREFERRED set (a body that spells a door's entry) and index 0 is every candidate; a preferred candidate
-       is in both, which is why the fallback arm is reachable only when the preferred one is empty rather than
-       by a second filter. `best_q` is that set's lowest per-script take count so far and the comparison is
-       STRICT, which is what keeps a tie on the earliest candidate in creation order. */
-    JSObject *best_p[2] = { NULL, NULL };
-    JSFunctionBytecode *best_b[2] = { NULL, NULL };
-    uint32_t best_q[2] = { 0, 0 };
-    uint64_t best_s[2] = { 0, 0 };
-    const uint32_t *chain = NULL;
-    uint32_t chain_n;
-    int k;
-    /* AND WHAT THIS WALK SAW, FOR THE FOUR PRICE ROWS ON THE RUNTIME. `early` is the preferred-zero exit, which
-       is what makes `candidates` a FLOOR rather than the population — the fields' comment carries why only a
-       full walk may be summed. Neither is read by the take: they are published and nothing branches on them. */
-    long candidates = 0;
-    int early = 0;
+    uint64_t n_read = 0;
+    int took = 0, s;
 #if APICLIENT_DEV
-    size_t mc0 = rt->malloc_state.malloc_count;
+    size_t mc0 = rt->malloc_state.malloc_count, freed = 0;
+#else
+    size_t freed = 0;
 #endif
 
-    DCHECK(visit != NULL, "JS_OrphanTakeOne was given no visitor — the orphan would be marked taken and handed "
-                          "to nobody, which is the one way to lose it permanently");
-    /* TWO PASSES OVER ONE POPULATION, WHICH IS AN ORDER AND NOT A BOUND. The candidate test is `orphan_candidate`
-       below and BOTH passes ask exactly it; the only thing that differs is that the first pass additionally
-       requires `spells_net_entry`. So every body this walk would ever have handed over it still hands over, and
-       all that moves is WHEN — nothing is dropped, no candidate is decided not to happen, and there is no
-       seen-set here beyond the pre-existing `entered` mark that makes a body a work item taken once.
-       Why an order is owed: this walk enumerates the function objects (`rt->orphan_tl_map`) in creation order, a
-       property of which chunk a bundle happened to evaluate first. On
-       app.gitpod.io — an application whose entire API surface is 131 protobuf RPC methods — 179 drives in 75
-       seconds of engine time all landed inside the HLS video player its `@mux` chunk ships: every fork site the
-       census recorded names `BYTERANGE`, `encryptedFragments`, `canSkipUntil`, `skippedSegments`, `videoCodec`,
-       `deltaPTS`, `fragments.length`. The run learned 194 addresses and NOT ONE was an endpoint; the fetch and
-       xhr doors read zero; and the compiler had meanwhile resolved the free identifier `fetch` against the
-       global 92 TIMES, so the bundle's request builders were sitting in the same heap, unreached, while the
-       walk spent the thread on a media library.
-       IT IS NOT A SCORE AND NOT A NAME MATCH. The bit is one fact the COMPILER established — nothing binds this
-       identifier, and a door declared it — so no text is matched here, no heuristic ranks anything, and a
-       minified bundle's meaningless names are never read. A body that spells a door's entry is a body whose
-       drive CAN reach that door; a body that spells none cannot, through that door, however it is named. */
-    /* THE SCAN THAT MAKES THE SECOND HALF OF THIS ORDER — FAIRNESS OVER SCRIPTS, for the reason
-       `orphan_script_takes`'s own field states. It reads the SMALLEST per-script take count among the
-       candidates each pass can take and takes the EARLIEST candidate standing at it, so a page's drives are
-       spread across its chunks instead of going to whichever one the heap allocated first. Ties keep HEAP
-       ORDER, which is the order the take had before this existed.
-       ONE WALK AND NOT FOUR, WHICH IS A CORRECTION TO THIS FUNCTION'S OWN EARLIER SHAPE — AND THE RETIRED
-       ARGUMENT IS REWRITTEN RATHER THAN DELETED BECAUSE IT IS THE ONE A READER RE-DERIVES. It read: TWO WALKS
-       AND NOT ONE, DELIBERATELY — a single walk could remember the best candidate and visit it at the end, and
-       that would move the `visit` OUTSIDE the list iteration, which is the one thing the assert at the bottom
-       of this function exists to make impossible to get wrong, and an assert whose hazard has been engineered
-       away is a non-check with a reassuring transcript. Every clause of that is true ABOUT THE ASSERT and it
-       inverts §Fix-the-ROOT: making an impossible state impossible is what this project prefers to asserting
-       against a reachable one. The assert does not go away here — it moves to the end of the walk, where the
-       hazard it names is still real, and its message says which half is now structural.
-       WHAT THE SECOND WALK COST, MEASURED RATHER THAN ARGUED, AND WHY IT IS THIS SEAM'S DOMINANT NUMBER. The
-       retired clause priced it as "one more pass over the heap per take and nothing else". Per TAKE this
-       function performed up to FOUR enumerations of `rt->gc_obj_list` — a quota scan and a take walk, twice,
-       once per preference pass — and the host asks for a take at `seed-one-orphan-flow`, which over two drives
-       of one release artifact on app.gitpod.io was 56 of 90 and 175 of 218 of EVERY cooperative-slice overrun
-       in the run, with 55 and 173 of those offering the preempt hook NO ASK AT ALL. A C activation with no step
-       boundary in it is §C-stack's all-seamless arm. The same two drives also say the generation memo at this
-       walk's caller cannot be the answer: `orphanAskMemo` read ZERO of 87 and ZERO of 228 asks while
-       `orphanAskTook` read 86 and 227, so essentially every ask is a PRODUCTIVE walk and no cache can skip a
-       walk that succeeds.
-       THE SETS ARE UNCHANGED, WHICH IS WHAT MAKES THIS AN ORDER AND NOT A BOUND. The fallback set is every
-       candidate and the preferred set is the cut of those that spell a door's entry, exactly as the two passes
-       had them; the minimum is still the smallest per-script take count WITHIN each set, and a tie is still
-       kept by the earliest candidate in creation order because the comparison is strict. So every body this walk
-       would ever have handed over it still hands over, nothing is decided not to happen, and all that moves is
-       how many times the list is read to decide it.
-       THE EARLY EXIT IS THE OLD SCAN'S AND IS KEPT, on the PREFERRED set only: a preferred candidate whose
-       script has no takes at all stands at the lowest value the quota can reach and is the earliest such in
-       creation order, so nothing later in the list can displace it and the rest of the walk cannot change which
-       body is handed over. The fallback set has no such exit here because reaching it means the preferred set
-       is empty, which is the rare case and the one the old fallback pass walked twice anyway. */
-    /* The lists walked are the baseline's (stamp 0) and those of the running timeline and every timeline it
-       continues, which are exactly the stamps orphan_visible admits, so every entry visited is visible and the
-       walk's input is a function of the running flow's path: its lineage and the closures it built. A minimum is
-       kept by (take count, creation number), so the order over the lists is creation order whichever list is read
-       first; a list is read only up to the creation number of the preferred zero already found, past which nothing
-       can displace it. */
-    chain_n = g_time_travel.timeline_chain ? g_time_travel.timeline_chain(&chain) : 0;
-    rt->orphan_walks++;
-    for (k = -1; k < (int)chain_n; k++) {
-        const JSOrphanTimeline *tl = orphan_tl_find(rt, k < 0 ? 0 : chain[k]);
+    DCHECK(visit != NULL && read != NULL && budget > 0 && !w->ended,
+           "an orphan take's stint was given no visitor, no count to report or no budget, or its take had ended");
+    /* The pinned cursor stays linked as a tombstone if its object died during the rest. */
+    DCHECK(!w->tl == !w->at, "an orphan take rested inside a list with no node to resume at, or outside one with "
+                             "a node pinned");
+    el = w->at ? &w->at->link : NULL;
+    for (;;) {
+        JSOrphanFnNode *nd;
+        struct list_head *next;
+        JSObject *p;
+        JSFunctionBytecode *b;
+        uint32_t t;
 
-        DCHECK(k < 0 || chain[k] != 0, "the running timeline's chain names the baseline, which the walk reads first");
-        rt->orphan_walk_lists++;
-        if (!tl) continue;
-        list_for_each(el, &tl->fns) {
-            const JSOrphanFnNode *nd = list_entry(el, JSOrphanFnNode, link);
-            JSGCObjectHeader *gp = &nd->p->header;
-            JSObject *p;
-            JSFunctionBytecode *b;
-            uint32_t t;
-
-            if (early && nd->seq > best_s[1]) break;
-            rt->orphan_walk_entries++;
-            DCHECK(orphan_visible(gp), "the orphan walk read an entry of a timeline the running one does not "
-                                       "continue — the host's timeline chain and its continuation test disagree");
-            rt->orphan_walk_visible++;
-            if (!orphan_candidate(gp, &p, &b)) continue;
-            candidates++;
-            t = orphan_script_takes_of(rt, b->filename);
-            if (!best_p[0] || t < best_q[0] || (t == best_q[0] && nd->seq < best_s[0])) {
-                best_p[0] = p; best_b[0] = b; best_q[0] = t; best_s[0] = nd->seq;
+        if (!w->tl) {
+            if (w->k >= (int)w->chain_n) {
+                /* Every list read. A best that died or was entered during a rest restarts the walk, charged as
+                   read again. */
+                if (!orphan_walk_best_holds(w->best[0]) || !orphan_walk_best_holds(w->best[1])) {
+                    orphan_walk_restart(rt, w);
+                    continue;
+                }
+                break;
             }
-            if (b->spells_net_entry && (!best_p[1] || t < best_q[1] || (t == best_q[1] && nd->seq < best_s[1]))) {
-                best_p[1] = p; best_b[1] = b; best_q[1] = t; best_s[1] = nd->seq;
-            }
-            if (best_p[1] && !best_q[1]) { early = 1; break; }
+            DCHECK(w->k < 0 || w->chain[w->k] != 0,
+                   "the running timeline's chain names the baseline, which the walk reads first");
+            if (n_read >= budget) break;
+            rt->orphan_walk_lists++;
+            n_read++;
+            w->tl = orphan_tl_find(rt, w->k < 0 ? 0 : w->chain[w->k]);
+            if (!w->tl) { w->k++; continue; }
+            el = w->tl->fns.next;
         }
+        if (el == &w->tl->fns) { w->tl = NULL; w->k++; continue; }
+        nd = list_entry(el, JSOrphanFnNode, link);
+        if (n_read >= budget) break;
+        next = el->next;
+        if (nd == w->at) { freed += orphan_node_unpin(rt, nd); w->at = NULL; }
+        el = next;
+        if (!nd->p) continue;   /* a tombstone another rest pinned */
+        if (w->early && nd->seq > w->best[1]->seq) { w->tl = NULL; w->k++; continue; }
+        rt->orphan_walk_entries++;
+        n_read++;
+        DCHECK(orphan_visible(&nd->p->header), "the orphan walk read an entry of a timeline the running one does "
+                                               "not continue — the host's timeline chain and its continuation "
+                                               "test disagree");
+        rt->orphan_walk_visible++;
+        if (!orphan_candidate(&nd->p->header, &p, &b)) continue;
+        w->candidates++;
+        t = orphan_script_takes_of(rt, b->filename);
+        for (s = 0; s < 2; s++) {
+            if (s == 1 && !b->spells_net_entry) break;
+            if (w->best[s] && (t > w->best_q[s] || (t == w->best_q[s] && nd->seq > w->best[s]->seq))) continue;
+            orphan_node_pin(nd);
+            freed += orphan_node_unpin(rt, w->best[s]);
+            w->best[s] = nd; w->best_q[s] = t;
+        }
+        if (w->best[1] && !w->best_q[1]) { w->early = 1; w->tl = NULL; w->k++; }
     }
-    /* THE POPULATION IS SUMMED ONLY WHERE THE WALK COULD ANSWER FOR IT. An early exit has seen a FLOOR of the
-       candidate set, so folding it in would publish a floor as a mean; the exit is the preference working and
-       the honest row for it is the one it is left out of. */
-    if (!early) { rt->orphan_walks_full++; rt->orphan_walk_full_candidates += (uint64_t)candidates; }
+    *read = n_read;
 #if APICLIENT_DEV
-    /* THE ONE HAZARD THE WALK ITSELF STILL HAS, ASSERTED AT THE END OF THE WALK AND NOT AT THE END OF THE
-       FUNCTION. A GC object created while this list is being iterated is inserted into the very list the
-       iteration is walking, so the walk either visits it or runs off a freed link — and the two questions the
-       walk asks (the candidate test and the script's take count) allocate nothing, which is what this states.
-       THE VISITOR'S HALF OF THIS CONTRACT IS RETIRED BY CONSTRUCTION AND THE RETIRED WORDING IS KEPT, because a
-       reader who re-derives it from the hazard above will re-impose it. It read: "A visitor RECORDS (a dup
-       costs no allocation) and acts after the take returns". The take now happens AFTER this walk has ended, so
-       a visitor that allocates cannot reach a live iteration of this list at all; what it must still not do is
-       anything that frees the object it was handed, which it holds a reference to for the length of the call. */
-    DCHECK(rt->malloc_state.malloc_count == mc0,
-           "the orphan walk allocated inside the runtime while the object list was being walked — a GC object "
-           "created here is inserted into the very list this walk is iterating, so the walk either visits it "
-           "or runs off a freed link. Neither of the two questions this walk asks may allocate: the candidate "
-           "test reads fields and the per-script take count reads a table it never grows");
+    DCHECK(rt->malloc_state.malloc_count + freed == mc0,
+           "an orphan take's stint allocated inside the runtime — a GC object created here joins a list the walk "
+           "is reading, so the walk either visits it or runs off a freed link");
+#else
+    (void)freed;
 #endif
-    /* THE TAKE, OUTSIDE THE WALK, PREFERRED SET FIRST. `n` stops the second arm, so exactly one body is handed
-       over per call and the caller's next step walks again for the next one. */
-    for (int prefer = 1; prefer >= 0 && !n; prefer--) {
-        if (!best_p[prefer]) continue;
-        if (prefer) rt->orphan_preferred_takes++;
-        js_body_mark_entered(ctx, best_b[prefer]);   /* TAKEN in this timeline: a second closure of it here is not a second orphan */
-        took_script = best_b[prefer]->filename;
-        visit(ctx, JS_MKPTR(JS_TAG_OBJECT, best_p[prefer]), best_b[prefer]->arg_count, opaque);
-        n = 1;
+    if (w->tl || w->k < (int)w->chain_n) {
+        /* Rest: the next stint reads `el` first, a node of `tl` (the loop leaves a list at its head). */
+        JSOrphanFnNode *cur = w->tl ? list_entry(el, JSOrphanFnNode, link) : NULL;
+
+        if (cur != w->at) {
+            DCHECK(w->at == NULL, "an orphan take rested past its cursor without unpinning it");
+            orphan_node_pin(cur);
+            w->at = cur;
+        }
+        return -1;
     }
-    /* THE CONSERVATION THE PREFERENCE OWES, AND THE ONE WAY THIS ORDER GOES WRONG. A preference is only an
-       ORDER if its population is the WHOLE population; a predicate that accidentally excludes a body from both
-       sets turns a reordering into a silent cap on the candidate set, and nothing downstream could say so — a
-       body never handed over is indistinguishable from a bundle that does not ship it, which is exactly the
-       three-state zero `orphansDriven` already has to warn its readers about.
-       WHAT IS ASSERTED IS THE SUBSET AND NOT THE TAKE, WHICH IS A CORRECTION TO THE TWO ASSERTS THIS REPLACES
-       AND THE REASON THEY ARE NAMED HERE IS THAT A READER WILL OTHERWISE RE-ADD ONE. They were
-       `!quota_seen || n` (the quota scan and the take walk agreed about one list) and `prefer || !saw || n`
-       (the fallback pass took what it saw). The first is gone BY CONSTRUCTION: there is one reading of the list
-       now, so two readings cannot disagree. The second is gone the same way and that is exactly why it may not
-       be rewritten over this shape — `saw` would be `best_p[0] != NULL`, every candidate sets `best_p[0]`
-       unconditionally, and the take arm three lines above reads that same pointer, so `!saw || n` is a
-       comparison of the code with itself and is the non-check §Offensive-programming calls an assert whose two
-       sides cannot disagree.
-       SO THE INVARIANT MOVES TO THE ONE PROPERTY THAT IS STILL INDEPENDENTLY MAINTAINED: the preferred set is a
-       SUBSET of the fallback set, so a preferred best implies a fallback best and cannot stand BELOW it. That
-       is two values built by two separate conditions in the walk, and it is precisely what a future edit
-       breaks — a filter added to the fallback arm, or a preferred arm reading a different take count — which is
-       the silent cap the paragraph above is about. */
-    DCHECK(!best_p[1] || best_p[0],
-           "JS_OrphanTakeOne found a candidate that spells a door's entry and no candidate at all — the "
-           "preferred set is the cut of the fallback set that spells one, so a member of it that is not a "
-           "member of the whole is a body the fallback arm can no longer reach and an orphan this walk will "
-           "lose whenever the preferred arm declines");
-    DCHECK(!best_p[1] || best_q[1] >= best_q[0],
-           "JS_OrphanTakeOne's preferred minimum stands BELOW its overall minimum — the preferred set is a "
-           "subset, so its smallest per-script take count cannot be smaller than the smallest over every "
-           "candidate, and a preferred arm reading a take count the fallback arm does not read is how the "
-           "quota stops being one budget over both");
-    /* THE CHARGE, AFTER THE WALK AND AFTER THE ASSERT THAT FORBIDS ALLOCATING DURING IT. It is not conditional
-       on which SET the body came from: the quota is ONE budget over both, so a script whose door-spelling
-       bodies the preferred set has been drawing from is correctly treated as having had its turn when the
-       fallback set is the one taken from. */
-    if (n) orphan_script_take_record(rt, took_script);
-    return n;
+    w->ended = 1;
+    rt->orphan_walks_open--;
+    /* The population is summed only by a walk that read every list to its end: an early exit saw a floor. */
+    if (!w->early) { rt->orphan_walks_full++; rt->orphan_walk_full_candidates += w->candidates; }
+    DCHECK(!w->best[1] || w->best[0],
+           "an orphan take found a candidate that spells a door's entry and no candidate at all — the preferred set "
+           "is a cut of the fallback set, so a body outside the whole is one the fallback arm can never reach");
+    DCHECK(!w->best[1] || w->best_q[1] >= w->best_q[0],
+           "an orphan take's preferred minimum stands below its overall minimum — the preferred set is a subset, so "
+           "a preferred arm reading a take count the fallback arm does not is how the quota stops being one budget");
+    /* The take, preferred set first: one body per take, since each becomes a flow. */
+    for (s = 1; s >= 0 && !took; s--) {
+        JSObject *bp, *cp;
+        JSFunctionBytecode *bb, *cb;
+
+        if (!w->best[s]) continue;
+        DCHECK(orphan_candidate(&w->best[s]->p->header, &cp, &cb),
+               "an orphan take's best is not a candidate at the take — the end of the walk restarts it when one "
+               "stopped being a candidate during a rest");
+        bp = w->best[s]->p;
+        bb = bp->u.func.function_bytecode;
+        if (s) rt->orphan_preferred_takes++;
+        js_body_mark_entered(ctx, bb);   /* taken in this timeline: a second closure of it here is no orphan */
+        visit(ctx, JS_MKPTR(JS_TAG_OBJECT, bp), bb->arg_count, opaque);
+        orphan_script_take_record(rt, bb->filename);
+        took = 1;
+    }
+    return took;
 }
 
 /* FNV-1a, 64 bits. Sixty-four and not thirty-two because this is an IDENTITY and not a bucket index: a bundle
@@ -88879,7 +88913,7 @@ uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn)
     DCHECK(js_class_has_bytecode(p->class_id) && p->u.func.function_bytecode &&
            p->u.func.function_bytecode->byte_code_buf,
            "the cross-session name of an orphan was asked of a function with no bytecode body — a C function, a "
-           "bound function and a Proxy are never handed over by JS_OrphanTakeOne, so a caller that reached here "
+           "bound function and a Proxy are never handed over by JS_OrphanWalkStep, so a caller that reached here "
            "with one is naming something the resume can never take back");
     return orphan_hash_body(ctx->rt, p->u.func.function_bytecode);
 }
@@ -89341,7 +89375,7 @@ static uint64_t regexp_site_hash(JSRegExp *re)
  * tag. The list is what a reader greps to find which classes are named, so it is kept current.
  *
  * WHY -1 IS AN ANSWER AND NOT A FAILURE, AND WHY THIS FUNCTION EXISTS AT ALL BESIDE JS_OrphanHash. That
- * function composes the same locator and is handed only what JS_OrphanTakeOne chose, so it DCHECKs on a value
+ * function composes the same locator and is handed only what JS_OrphanWalkStep chose, so it DCHECKs on a value
  * with no bytecode body and is right to. This one is asked of EVERY operand of every comparison a page makes,
  * where a C function, a bound function and a Proxy are ordinary input — `arr.some(f.bind(this))` is a line
  * real bundles write, and an assert on it would hand any document an abort switch. `JS_IsFunction` cannot tell

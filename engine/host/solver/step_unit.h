@@ -198,6 +198,8 @@
     X(ORPHAN_SEED,        "seed-one-orphan-flow", BELOW)                          \
     X(ORPHAN_ROUTE,       "hand-a-parked-drive-its-function", BELOW)              \
     X(ORPHAN_RETIRE,      "retire-an-orphan-of-a-destroyed-document", BELOW)      \
+    /* a take's walk gave the thread back between two stints (engine.c)      */ \
+    X(ORPHAN_WALK_RESTED, "rest-inside-an-orphan-take", BELOW)                    \
     X(ORPHAN_RESUME,      "resume-a-parked-orphan-drive", ABOVE)                  \
     /* the same call held for its record and built below the owed rest,      */ \
     /* where nothing left to run reaches the recorded seed (engine.c)         */ \

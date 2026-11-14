@@ -3190,6 +3190,9 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
        strings go with one release. */
     pending_free(ctx, &f->pending);
     cow_release_scope_end();
+    /* An orphan take it rests inside ends unfinished; the flow's next ask, if it has one, walks again. */
+    JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
+    f->orphan_walk = NULL;
     /* A written stub keeps its frozen chain, its DOM base and its pin blob for its restore; its head is in the
        bytes and its DOM head is empty (the sale writes none other). */
     if (f->sold) {
@@ -7892,9 +7895,10 @@ void flow_remove(JSContext *ctx, Flow *f) {
     DCHECK(f->dyn == NULL && f->dyn_cand == NULL && f->dyn_type == NULL && f->dyn_url == NULL &&
            f->dyn_el == NULL && f->dyn_doc == NULL && f->dyn_realm == NULL && f->dyn_id == NULL &&
            f->dyn_run == NULL &&
-           f->dyn_token == NULL && f->dyn_pos == NULL && f->dec_blob == NULL && f->pin_blob == NULL,
-           "a flow was removed with its lazily-loaded chunk bodies or its suspended decision/pin blobs still "
-           "attached — the flow's own allocations, freed by nothing else");
+           f->dyn_token == NULL && f->dyn_pos == NULL && f->dec_blob == NULL && f->pin_blob == NULL &&
+           f->orphan_walk == NULL,
+           "a flow was removed with its lazily-loaded chunk bodies, its suspended decision/pin blobs or an orphan "
+           "take still attached — the flow's own allocations, freed by nothing else");
     /* The slot is read off the member (flow.h's `reg_i`), so a departure costs no scan of the frontier; the array is
        arrival order, the queue weight order, and no comparison reads a slot. The guard is a CHECK: `f->reg_i` decides
        which slot gets overwritten, a write into the registry in every build, and a swap-remove at a slot that does

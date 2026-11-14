@@ -28,7 +28,7 @@
    calibration box, so 6 units per KiB. A key is the predicate's spelling and grows with the path that built
    it, which is why a probe is priced by its bytes and not per call. */
 #define THREAD_WORK_UNITS_PER_KIB_CONSTRAINT 6
-/* The orphan take walks the running timeline's lists of function objects (quickjs.c's JS_OrphanTakeOne), so it is
+/* The orphan take walks the running timeline's lists of function objects (quickjs.c's JS_OrphanWalkStep), so it is
    priced per 1024 entries and lists read: 112 ns an entry on the live `platform` fixture at load ~35 (scratchpad
    level1w_walkrate.sh: 59876243 entries over 6.72 s of thread CPU), read as about half that unloaded, measured
    on the walk that read every timeline's entries and asked each its ancestry. */

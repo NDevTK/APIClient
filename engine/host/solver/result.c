@@ -1916,6 +1916,9 @@ char *result_cold_json(void) {
         METRIC_SET(tw_cssom_build_spans, tw.spans[THREAD_WORK_CSSOM_BUILD]);
         METRIC_SET(tw_cssom_build_bytes, (long long)tw.bytes[THREAD_WORK_CSSOM_BUILD]);
         METRIC_SET(tw_cssom_build_us, tw.cpu_us[THREAD_WORK_CSSOM_BUILD]);
+        METRIC_SET(tw_orphan_walk_spans, tw.spans[THREAD_WORK_ORPHAN_WALK]);
+        METRIC_SET(tw_orphan_walk_bytes, (long long)tw.bytes[THREAD_WORK_ORPHAN_WALK]);
+        METRIC_SET(tw_orphan_walk_us, tw.cpu_us[THREAD_WORK_ORPHAN_WALK]);
     }
     METRIC_SET_OBJECT(step_unit_overruns, over);
     METRIC_SET_OBJECT(step_unit_overrun_seamless_arms, seam);
@@ -2302,22 +2305,20 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
         orphanExits = engine_orphan_exits();
         orphanWalk = JS_OrphanWalkCost(JS_GetRuntime(ctx));
         ancestry = world_ancestry_census();
-        /* The orphan exits partition the asks; asserted here, where all four terms are in one hand (engine.c
-           asserts it again at engine_step_unit_runs). An equality because all four are released together at
-           engine_session_close. */
-        DCHECK(orphanExits.memo + orphanExits.empty + orphanExits.took == orphansAsked,
+        /* The orphan exits partition the asks: the memo, an empty walk, a take, and a walk that is still resting
+           (`open`) or was freed before it ended (`abandoned`). Asserted here, where the terms are in one hand
+           (engine.c asserts it again at engine_step_unit_runs). */
+        DCHECK((uint64_t)(orphanExits.memo + orphanExits.empty + orphanExits.took) + orphanWalk.abandoned +
+                   orphanWalk.open == (uint64_t)orphansAsked,
                "the orphan surface's exits do not account for every ask this document is about to publish — "
                "the total is raised at engine_orphan_seed's entry past the forking gate and each part at "
-               "exactly one of its exits, so a difference is an exit that records nothing and the residue a "
-               "reader computes from these rows has silently stopped being the memo and the empty walk");
-        /* One walk per ask that walked: `JS_OrphanTakeOne` enumerates the object list exactly once per call and is
-           called once per ask the generation memo did not answer, so the walk count is the memo's complement.
-           Asserted here, where the QuickJS-side count and the host's exit counts are in one hand. */
-        DCHECK(orphanWalk.walks == (uint64_t)(orphanExits.empty + orphanExits.took),
-               "the orphan walk count does not equal the asks that walked — one take is one enumeration of the "
-               "object list and the memo answers the rest, so a difference means either a call enumerated the "
-               "list more than once or an ask walked without being charged to an exit, and every price this "
-               "document publishes per walk is then over the wrong denominator");
+               "exactly one of its exits, so a difference is an exit that records nothing");
+        /* One walk per ask the generation memo did not answer (JS_OrphanWalkNew counts it), whichever way it
+           ended. */
+        DCHECK(orphanWalk.walks == (uint64_t)(orphanExits.empty + orphanExits.took) + orphanWalk.abandoned +
+                   orphanWalk.open,
+               "the orphan walk count does not equal the asks that walked — a take begins one walk and the memo "
+               "answers the rest, so every price this document publishes per walk is over the wrong denominator");
         engine_routed_task_census(routedEnds);
         out = composef("{\"fetchCallSites\":%s,\"securitySinks\":%s,\"pageErrors\":%s,"
                              /* The ones this engine named and then took back — beside `pageErrors` because the two
@@ -2396,6 +2397,8 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                                 `_worldAncestrySteps / _worldAncestryAsks` is the mean chain one question walks
                                 and `_worldAncestryStepsMax` the longest, read against `_worldDepthMax`. */
                              "\"_orphanWalkVisible\":%llu,"
+                             /* …and the walks freed before they ended, and those resting now (a gauge). */
+                             "\"_orphanWalksAbandoned\":%llu,\"_orphanWalksOpen\":%llu,"
                              "\"_worldAncestryAsks\":%llu,\"_worldAncestrySteps\":%llu,"
                              "\"_worldAncestryStepsMax\":%u,\"_worldDepthMax\":%u,"
                              "\"_wfq\":%s,"
@@ -2466,6 +2469,7 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                      (unsigned long long)orphanWalk.walks_full,
                      (unsigned long long)orphanWalk.full_candidates,
                      (unsigned long long)orphanWalk.visible,
+                     (unsigned long long)orphanWalk.abandoned, (unsigned long long)orphanWalk.open,
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,
                      wfq, cold, heap, swap, forkAt, absent,

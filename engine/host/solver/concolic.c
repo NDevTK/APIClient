@@ -10846,7 +10846,7 @@ JSValue concolic_string_concat(JSContext *ctx, JSValue a, JSValue b)
    it against a door's ask rows, which endpoint_init resets; solver/rung_entry.c against an arm of
    `stepUnitRuns`, which nothing resets. Neither may forward to the other, and their order means nothing: they
    report over disjoint name tables.
-   Exactly one answers the engine: QuickJS orders its orphan candidates (JS_OrphanTakeOne) by whether driving a
+   Exactly one answers the engine: QuickJS orders its orphan candidates (JS_OrphanWalkStep) by whether driving a
    body could reach a network door, which endpoint.c's edges answer; a rung's entry (`requestAnimationFrame`,
    `setTimeout`, `requestIdleCallback`) composes no address. So it is not `a || b`: OR-ing would prefer every
    body that touches a timer, most of a real bundle, and the order would be the heap order again. */

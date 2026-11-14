@@ -510,6 +510,11 @@ METRIC(tw_style_ask_input, "twStyleAskInput", LIFETIME, "ask", PROCESS, "core/ti
 METRIC(tw_cssom_build_spans, "twCssomBuildSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_cssom_build_bytes, "twCssomBuildInput", LIFETIME, "byte", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_cssom_build_us, "twCssomBuildUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)
+/* …and the index entries and timeline lists an orphan take's stints read (solver/engine.c's engine_orphan_take),
+   with their spans' own CPU. */
+METRIC(tw_orphan_walk_spans, "twOrphanWalkSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)
+METRIC(tw_orphan_walk_bytes, "twOrphanWalkInput", LIFETIME, "entry", PROCESS, "core/timing/thread_work.c", INT)
+METRIC(tw_orphan_walk_us, "twOrphanWalkUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)
 /* …and which arm each overrunning turn was in: `stepUnitRuns` restricted to `sliceOverruns`'
    turns. An arm whose two counts are equal is a step that cannot rest (solver/engine.h's
    `over_arms`). */

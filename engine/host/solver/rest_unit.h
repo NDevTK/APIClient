@@ -123,7 +123,11 @@ typedef enum {
     /* One byte of a queue an Encoding §6 or §6.1 hook reads in stints (core/encoding/encoding.h's EncHookRun):
        a script reply's decode, which solver/engine.c runs at the row before its compile. Cost: one byte through
        a decoder, charged as core/timing/thread_work.h's decode by the same input. */
-    REST_UNIT_DECODE_BYTES
+    REST_UNIT_DECODE_BYTES,
+    /* One index entry or timeline list an orphan take reads (quickjs.h's JS_OrphanWalkStep), which
+       solver/engine.c's take reads in stints of this many. Cost: a candidate test and a take-count read, charged as
+       core/timing/thread_work.h's orphan walk by the same input. */
+    REST_UNIT_ORPHAN_ENTRIES
 } RestUnitKind;
 
 /* How many items of `kind` one rest point covers; at least 1 (asserted). It takes only the kind, which is

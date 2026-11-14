@@ -3060,7 +3060,7 @@ typedef struct JSConcolicHooks {
        fact, because which name a component installs itself under is that component's and a table of them here
        would be the drifting second copy a generated-from-the-declaration audit forbids, drifting in the
        direction where a name that stopped matching reads as a corpus of programs none of which spells it.
-       WHAT THE ENGINE DOES WITH THE ANSWER IS AN ORDER AND NEVER A BOUND: `JS_OrphanTakeOne` prefers a body
+       What the engine does with the answer is an order and never a bound: `JS_OrphanWalkStep` prefers a body
        that carries the bit and still hands over every other body afterwards, so nothing is dropped, nothing is
        capped and no candidate is decided not to happen — only WHEN each is taken moves. The reason it must be
        an order at all is measured: that walk enumerates `rt->gc_obj_list` in HEAP ALLOCATION ORDER, so on a
@@ -3553,18 +3553,21 @@ JS_EXTERN int      JS_FlowIsCall(const JSValue *flow);
    end SKIPPED the next row in silence. Ask the question you mean; both are one read of the same field, so they
    cannot come apart. */
 JS_EXTERN int      JS_FlowIsProgram(const JSValue *flow);
-/* ONE ORPHAN — the next function object on this runtime's heap whose BODY no call frame has ever begun, handed
-   over with the callee's own declared formal parameter count. See JS_OrphanTakeOne in quickjs.c for what an
-   orphan is, why the heap is where they are enumerated from, why taking one is not a seen-set, and why this
-   hands over ONE rather than the set: its consumer turns each into a FLOW, so a take of N mints N flows inside
-   one C loop that has no back-edge and therefore no suspend point, and the scheduler cannot re-rank, return to
-   its host or page its tail across the burst. One per call makes the scheduler's own loop the only loop over
-   orphans, and needs no queue anywhere — between two calls the remaining orphans are the heap.
-   `visit` is called from inside the walk of the object list and MUST NOT ALLOCATE A GC OBJECT — it records (a
-   JS_DupValue costs no allocation) and acts once the take has returned; a dev build asserts it. `fn` is
-   BORROWED. Returns 1 if one was handed over, 0 if this heap holds none. */
+/* AN ORPHAN TAKE: the function object, among those the running timeline can see, whose body no call frame has
+   begun, handed over with its declared formal parameter count; quickjs.c's JS_OrphanWalkStep states the order. One
+   body per take, because its consumer turns each into a flow. A take is a resting pass: `New` begins it over the
+   running timeline's chain and counts a walk; each `Step` reads at most `budget` index entries and lists (adding
+   them to `*read`'s fresh count) and answers -1 when the take is not over, 1 when it ended handing a body to
+   `visit`, 0 when it ended with none. Between two steps the runtime may run anything, the asking flow's code
+   included: a closure built behind the cursor waits for the next take, and a best that died or was entered
+   restarts the walk. `visit` must not allocate; `fn` is borrowed. `Free` ends a take, finished or not (an
+   unfinished one counts as abandoned, JSOrphanWalkCost). */
 typedef void JSOrphanVisitFn(JSContext *ctx, JSValueConst fn, int arg_count, void *opaque);
-JS_EXTERN int      JS_OrphanTakeOne(JSContext *ctx, JSOrphanVisitFn *visit, void *opaque);
+typedef struct JSOrphanWalk JSOrphanWalk;
+JS_EXTERN JSOrphanWalk *JS_OrphanWalkNew(JSContext *ctx);
+JS_EXTERN int      JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t *read,
+                                     JSOrphanVisitFn *visit, void *opaque);
+JS_EXTERN void     JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w);
 /* The timeline handle a bytecode function object was built under (JSTimeTravelHooks.timeline_handle), 0 for one
    built outside any flow. `fn` must be an object with a bytecode body. */
 JS_EXTERN uint32_t JS_FunctionTimeline(JSValueConst fn);
@@ -3588,6 +3591,9 @@ typedef struct {
                                   its own path built), which is every entry the walk reads */
     uint64_t lists;            /* timeline lists those walks looked up: the baseline's and one per timeline of
                                   the running one's chain; with `visible`, the walk's price */
+    uint64_t abandoned;        /* walks freed before they ended */
+    uint64_t open;             /* walks begun and neither ended nor freed: a gauge, so `walks` is the sum of
+                                  `open`, `abandoned` and the walks that ended */
 } JSOrphanWalkCost;
 JS_EXTERN JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt);
 /* HOW MANY OF THAT WALK'S TAKES CAME FROM ITS PREFERRED PASS — a body whose source resolved a network door's own
@@ -3767,7 +3773,7 @@ JS_EXTERN JSValue  JS_SymbolRegistryKey(JSContext *ctx, JSValueConst v);
  * which a replay reproduces by reproducing the prefix.
  *
  * IT ANSWERS ABSENT RATHER THAN ASSERTING, WHICH IS THE WHOLE DIFFERENCE BETWEEN IT AND JS_OrphanHash. That
- * function is handed only values JS_OrphanTakeOne chose and DCHECKs on anything else; this one is handed every
+ * function is handed only values JS_OrphanWalkStep chose and DCHECKs on anything else; this one is handed every
  * operand of every comparison a page makes, so a C function, a bound function and a Proxy reach it as ordinary
  * input — `arr.some(f.bind(this))` is not a defect and an assert here would be a page-held abort switch on it.
  * -1 is "this engine has no creation name for this value", the same answer JS_IntrinsicName's -1 is, and it is

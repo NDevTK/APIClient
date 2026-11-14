@@ -3115,7 +3115,7 @@ static void edge_declare(EndpointEdge *e, const char *who, const char *entry,
 /* The compile report, matched against one edge. `name` is bytes valid for this call only (quickjs converts the atom
    into its own frame's buffer, keeping this seam free of a runtime-lifetime atom reference the leak report at
    JS_FreeRuntime would name), so a match is a compare, never a keep. An edge that has not declared has a NULL
-   `entry` and matches nothing. It also answers whether this edge claims the name as a use, since `JS_OrphanTakeOne`
+   `entry` and matches nothing. It also answers whether this edge claims the name as a use, since `JS_OrphanWalkStep`
    orders its candidates by it and the entry name's owner is here. A `typeof` read answers no and still raises its
    own row: `typeof fetch === "function"` is a feature detect, and driving the body that spells it reaches the
    guard, never the call, so claiming it would order capability probes ahead of request builders. The census keeps

@@ -103,6 +103,12 @@
    656 of the quantum's 54000, and a byte's cost does not depend on the document. */
 #define REST_UNIT_DECODE_BYTES_N   16384u
 
+/* Entries and lists an orphan take reads per rest point, 16384. The floor is the cost of asking, which a few
+   thousand candidate tests amortize. The ceiling is bound (2): at the orphan walk's rate 16384 charge
+   16 * THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES units, a small part of the quantum, and an entry's cost does not
+   depend on the document. */
+#define REST_UNIT_ORPHAN_ENTRIES_N   16384u
+
 size_t rest_unit_items(RestUnitKind kind)
 {
     size_t n = 0;
@@ -123,6 +129,7 @@ size_t rest_unit_items(RestUnitKind kind)
     case REST_UNIT_PAINT_OFFERS: n = REST_UNIT_PAINT_OFFERS_N; break;
     case REST_UNIT_CSSOM_INPUT: n = REST_UNIT_CSSOM_INPUT_N; break;
     case REST_UNIT_DECODE_BYTES: n = REST_UNIT_DECODE_BYTES_N; break;
+    case REST_UNIT_ORPHAN_ENTRIES: n = REST_UNIT_ORPHAN_ENTRIES_N; break;
     }
     /* No `default:` arm, so clang's -Wswitch (on by default) warns about a kind with no case here; such a
        kind, or an integer cast into the enum, leaves `n` at zero and fails the check below. */

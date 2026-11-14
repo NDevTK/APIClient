@@ -1,6 +1,6 @@
 /* THE ORPHAN-REST DOCUMENT: the boot program builds ORPHANREST_N closures of one body nobody calls, so every orphan
    take a flow of this document asks reads that many index entries of the boot timeline's list (quickjs.c's
-   JS_OrphanTakeOne), and a walk over them is more than a work quantum of orphan-walk work. `orphRestDrive`, created first
+   JS_OrphanWalkStep), and a walk over them is more than a work quantum of orphan-walk work. `orphRestDrive`, created first
    and spelling `fetch`, is the walk's preferred take; the closures' body is taken next, and every later walk reads
    the whole list and finds nothing, so the walk must offer a suspend point inside the list for no turn to hold the
    thread for a quantum.
