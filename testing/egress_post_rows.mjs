@@ -155,10 +155,14 @@ const ROWS = [
     ['its content type', got('POST', '/api/xhr-post').map((a) => a.type).join('|'), 'application/json'],
     ['the request the reply\'s value names', got('GET', '/api/xhr-read').map((a) => a.query).join('|'), '?n=1'],
     /* An XMLHttpRequest is asked by request id, once per flow that sends it, so the asks are counted as a set:
-       one send, and every other ask answered from it. */
+       one send, and every other ask answered from it. An unforced flow's ask is admitted and coalesced
+       (`answered-locally/default`); a forced world's or a drive's, a candidate run re-running the document
+       among them, is refused and served from the send's record (`answered-locally/record <refusal>`). The
+       note lists the distinct answers that are neither. */
     ['the sends the zone made', sends('POST', '/api/xhr-post').filter((e) => e.how === 'sent').length, 1],
-    ['every other ask answered from that send', said(sends('POST', '/api/xhr-post')).split(' | ')
-      .every((w) => w === 'sent/default' || w === 'answered-locally/default'), true]]],
+    ['answers not from that send', distinct(said(sends('POST', '/api/xhr-post')).split(' | ')
+      .filter((w) => w !== 'sent/default' && w !== 'answered-locally/default' &&
+                     !w.startsWith('answered-locally/record '))) || 'none', 'none']]],
   ['an XMLHttpRequest body of bytes arrives as those bytes',
    [['POST /api/xhr-bin', got('POST', '/api/xhr-bin').length, 1],
     ['its bytes in hex', got('POST', '/api/xhr-bin').map((a) => a.hex).join('|'), '00ff0180']]],
