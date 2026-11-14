@@ -883,9 +883,13 @@ typedef struct Flow {
        (members out of the index, re-admitted by flow_wake_owed_holding). NULL-linked, owned by flow.c. */
     struct Flow *away_prev, *away_next;
     struct Flow *owed_prev, *owed_next;
-    /* …and the written list (stubs whose sale wrote them, flow.c's g_rest_head), which a wake and the disk tier
-       read. */
+    /* …and the written list (stubs whose sale wrote them, flow.c's g_rest_head), which the disk tier reads. */
     struct Flow *rest_prev, *rest_next;
+    /* While it is a written stub that is host-owed: its entries in the record index a wake asks (flow.c's
+       FlowHold), one per record its register holds and one per record its bytes name, `holds_n` of them. Owned
+       by flow.c. */
+    struct FlowHold *holds;
+    int holds_n;
     /* Its links on its family's list of indexed observed-class members (flow.c's flow_observed_class), and whether
        it stands on it. Owned by flow.c. */
     struct Flow *obs_prev, *obs_next;

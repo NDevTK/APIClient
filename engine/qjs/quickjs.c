@@ -48745,6 +48745,13 @@ bool JS_FlowGraphNames(const JSFlowGraph *g, JSValueConst v)
     return false;
 }
 
+uint32_t JS_FlowGraphNamedObjects(const JSFlowGraph *g, const void *const **objs)
+{
+    DCHECK(!g->holding, "flow graph: a write was asked what it names before its settle decided it");
+    *objs = (const void *const *)g->named_list;
+    return g->n_named;
+}
+
 JSFlowGraph *JS_FlowGraphWrite(JSContext *ctx, const JSValueConst *roots, int n, uint32_t floor)
 {
     JSFlowGraphRoots r = { .vals = roots, .n_vals = n };

@@ -3993,6 +3993,9 @@ JS_EXTERN void JS_FlowGraphPutBytes(JSFlowGraph *g, uint8_t *bytes, size_t len);
 JS_EXTERN uint32_t JS_FlowGraphSettle(JSContext *ctx, JSFlowGraph *g);
 /* Whether a settled flow write reads `v` back as itself (an object the settle found named outside it). */
 JS_EXTERN bool JS_FlowGraphNames(const JSFlowGraph *g, JSValueConst v);
+/* The objects a settled flow write reads back as themselves (the set JS_FlowGraphNames asks), borrowed from the
+   write, which holds a reference on each until it is freed; returns how many. */
+JS_EXTERN uint32_t JS_FlowGraphNamedObjects(const JSFlowGraph *g, const void *const **objs);
 /* A flow's roots, each list in the caller's order: its values, its bases (JS_FlowNew's and JS_FlowNewCall's
    handles), its rings of parked bases (JS_TakeParkedFlows' handles, none NULL), and the async activations it
    names outside its values (the clone JSTimeTravelHooks.async_fork installs for a flow), each written by

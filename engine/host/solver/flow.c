@@ -137,6 +137,7 @@ static int64_t g_departures_teardown = 0;
 static Flow *g_running = NULL;   /* the flow currently holding the worker (the scheduler sets it) */
 /* The written stubs (flow.h's `sold`), each standing until its pick restores it or the registry releases it. */
 static Flow *g_rest_head;
+static size_t g_holds_n;   /* entries in the written stubs' record index (FlowHold, below) */
 /* How many times the thread changed hands (flow_set_running), for the life of the process: never reset, so two
    readings that agree name one tenure of one flow and not two tenures of it with another flow's between. */
 static uint64_t g_running_switches = 0;
@@ -1174,9 +1175,9 @@ void flow_registry_init(const char *doc_name) {
            "registry without taking the first one down");
     /* And the order's index drained with it: every departure takes its member out (flow_remove), so a drained
        frontier leaves no family listed, no member counted and no host-owed member waiting to be re-admitted. */
-    DCHECK(g_ix_fams == NULL && g_ix_n == 0 && g_ix_never_n == 0 && g_owed_head == NULL,
-           "the flow registry is coming up over an order's index that still holds members — a departure that "
-           "skipped flow_ix_remove, whose bucket and family nodes are about to be freed under the index");
+    DCHECK(g_ix_fams == NULL && g_ix_n == 0 && g_ix_never_n == 0 && g_owed_head == NULL && g_holds_n == 0,
+           "the flow registry is coming up over an order's index or a record index that still holds members — a "
+           "departure that skipped flow_ix_remove or flow_holds_drop, whose nodes are about to be freed under it");
     g_flows = NULL; g_flows_n = 0; g_flows_cap = 0; g_gen = 0; g_running = NULL;
     /* The queue's clock comes up with the queue, at SFQ's v(0) = 0. Left standing, it would place this frontier's
        first from-baseline flows at the coordinate another document's leader reached: a lifetime quantity read as
@@ -2877,6 +2878,84 @@ static void flow_rest_unlink(Flow *f) {
     f->rest_prev = f->rest_next = NULL;
 }
 
+/* The record index of the host-owed written stubs: by a record's object, the stubs whose register holds it or whose
+   bytes name it, so a wake reads the stubs its records name rather than the written list. Chains keyed on the
+   object's address, which stays the record's while it is filed, since the register and the write each hold a
+   reference on it. Plain malloc: a refusal through the reclaim edge would sell a flow inside the index's update. */
+typedef struct FlowHold { const void *rec; Flow *f; struct FlowHold *next, **pprev; } FlowHold;
+static FlowHold **g_holds;
+static size_t g_holds_cap;
+
+static size_t hold_slot(const void *rec, size_t cap) {
+    uint64_t z = (uint64_t)(uintptr_t)rec + 0x9e3779b97f4a7c15ull;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return (size_t)((z ^ (z >> 31)) & (cap - 1));
+}
+
+static void hold_put(FlowHold **tab, size_t cap, FlowHold *h) {
+    size_t s = hold_slot(h->rec, cap);
+    h->next = tab[s];
+    if (h->next) h->next->pprev = &h->next;
+    tab[s] = h;
+    h->pprev = &tab[s];
+}
+
+static void hold_link(FlowHold *h) {
+    if (2 * (g_holds_n + 1) > g_holds_cap) {
+        size_t cap = g_holds_cap ? 2 * g_holds_cap : 1024;
+        FlowHold **t = calloc(cap, sizeof *t);
+        CHECK(t != NULL, "flow: OOM growing the written stubs' record index");
+        for (size_t j = 0; j < g_holds_cap; j++)
+            for (FlowHold *o = g_holds[j], *nx; o; o = nx) { nx = o->next; hold_put(t, cap, o); }
+        free(g_holds);
+        g_holds = t; g_holds_cap = cap;
+    }
+    hold_put(g_holds, g_holds_cap, h);
+    g_holds_n++;
+}
+
+/* Files `f`, a written stub keeping its host-owed mark, under each record its register holds and its bytes name. */
+static void flow_holds_index(Flow *f) {
+    const void *const *named;
+    uint32_t nn = JS_FlowGraphNamedObjects(f->sold->g, &named);
+    int nr = pending_count(f->pending), k = 0;
+
+    DCHECK(f->cold && f->owed && f->holds == NULL && f->holds_n == 0,
+           "a member was filed in the record index that is not a host-owed written stub, or was filed twice");
+    if (nr + (int64_t)nn == 0) return;
+    f->holds = malloc(sizeof *f->holds * ((size_t)nr + nn));
+    CHECK(f->holds != NULL, "flow: OOM filing a written stub in the record index");
+    for (int i = 0; i < nr; i++, k++) {
+        JSValue e = pending_entry(f->pending, i);
+
+        DCHECK(JS_VALUE_GET_TAG(e) == JS_TAG_OBJECT, "a written stub's register holds an entry that is no record");
+        f->holds[k].rec = JS_VALUE_GET_PTR(e);
+        JS_FreeValue(pending_ctx(), e);
+        f->holds[k].f = f;
+        hold_link(&f->holds[k]);
+    }
+    for (uint32_t i = 0; i < nn; i++, k++) {
+        f->holds[k].rec = named[i];
+        f->holds[k].f = f;
+        hold_link(&f->holds[k]);
+    }
+    f->holds_n = k;
+}
+
+static void flow_holds_drop(Flow *f) {
+    for (int i = 0; i < f->holds_n; i++) {
+        FlowHold *h = &f->holds[i];
+
+        *h->pprev = h->next;
+        if (h->next) h->next->pprev = h->pprev;
+        g_holds_n--;
+    }
+    free(f->holds);
+    f->holds = NULL;
+    f->holds_n = 0;
+}
+
 void flow_sold_free(JSContext *ctx, FlowSold *s) {
     if (s->spill_key) engine_spill_drop(s->spill_key, s->g_n + s->head_n + (size_t)s->track_n);
     for (int i = 0; i < s->n_cells; i++) JS_VarRefUnref(ctx, s->cells[i]);
@@ -2890,6 +2969,7 @@ void flow_sold_free(JSContext *ctx, FlowSold *s) {
 /* A written stub never picked, released with the registry: its bytes and what it kept for its restore. */
 static void flow_stub_release(JSContext *ctx, Flow *f) {
     if (f->ix_in) flow_ix_remove(f);
+    if (f->holds) flow_holds_drop(f);
     flow_rest_unlink(f);
     flow_sold_free(ctx, f->sold); f->sold = NULL;
     cow_delta_release(ctx, (CowDelta *)f->delta); f->delta = NULL;
@@ -2917,6 +2997,7 @@ void flow_restore_begin(Flow *f) {
            "a restore began on a member that is not a written stub, or one whose index state disagrees with its "
            "host-owed mark");
     if (f->ix_in) flow_ix_remove(f);
+    if (f->holds) flow_holds_drop(f);
 }
 
 void flow_restore_end(Flow *f) {
@@ -3023,8 +3104,10 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
 #endif
     g_sale_of = NULL;
     /* A written stub keeps its rank: its key stood still across the sale (asserted above), so it is indexed as it
-       stood, in a stub class, and a sale moves no pick. */
+       stood, in a stub class, and a sale moves no pick; one keeping its host-owed mark is filed under the records
+       whose wake makes its pick due. */
     if (f->sold && !f->owed) flow_ix_insert(f);
+    else if (f->sold) flow_holds_index(f);
 }
 
 /* The part of a release a park record does not read (flow.h): the compile, the continuations and frames, the
@@ -5678,6 +5761,7 @@ void flow_clear_host_owed(Flow *f) {
     int was_owed = flow_host_owed(f) && !f->cold;
     int stub_owed = flow_host_owed(f) && f->cold && f->sold != NULL && f != g_sale_of;
     if (was_owed) flow_owed_unlink(f);
+    if (stub_owed && f->holds) flow_holds_drop(f);
     f->owed = 0;
     if (was_owed || stub_owed) flow_ix_insert(f);
     /* And this direction needs it as much: a clear makes eligible a flow the scheduler's last pick could not
@@ -5737,18 +5821,66 @@ void flow_wake_owed_holding(const JSValue *recs, int n) {
     }
     /* And the written stubs that kept their mark: a stub's register is its stand-ins (pending_stand_ins), keyed
        under their pairs, so a fill or a refusal writes them as it writes every resident record; a record named
-       outside the stub is its bytes' own (flow_sold_names), which the write answers in place. A woken stub
+       outside the stub is its bytes' own (flow_sold_names), which the write answers in place. Both are filed in
+       the record index at the sale's end, so the stubs are read off it by the records written. A woken stub
        stays on the written list and enters the order's index in its stub class; its restore moves each
        stand-in's answer onto the register it reads back (pending_restore). */
-    for (m = g_rest_head; m; m = m->rest_next) {
-        DCHECK(m->cold && m->sold != NULL && (m == g_sale_of || m->ix_in == !m->owed) && m->owed_prev == NULL &&
-                   m->owed_next == NULL && g_owed_head != m,
-               "a member on the written list is not a written stub, stands on the host-owed list, or stands in the "
-               "order's index other than exactly while it is not host-owed");
-        if (!m->owed || !(flow_register_holds(m, recs, n) || flow_sold_names(m, recs, n))) continue;
-        m->owed = 0;
-        if (m != g_sale_of) flow_ix_insert(m);   /* one being sold is indexed as its sale ends */
-        woke++;
+    DCHECK(g_sale_of == NULL, "a wake ran inside a sale — the sold member is filed in the record index only as its "
+                              "sale ends, so its wake would be lost");
+#if APICLIENT_DEV
+    /* The index's answer against a walk of the written list, at a sampled cadence (flow_pick's): the stubs the
+       walk would wake, counted before the index wakes any. */
+    static int64_t wakes;
+    long want = -1;
+    if (g_cold_n <= 256 || (++wakes & 15) == 0) {
+        want = 0;
+        for (m = g_rest_head; m; m = m->rest_next)
+            want += m->owed && (flow_register_holds(m, recs, n) || flow_sold_names(m, recs, n));
+    }
+#endif
+    {
+        Flow **hit = NULL;
+        int nh = 0, caph = 0;
+
+        for (int k = 0; k < n && g_holds; k++) {
+            const void *p;
+
+            if (JS_VALUE_GET_TAG(recs[k]) != JS_TAG_OBJECT) continue;
+            p = JS_VALUE_GET_PTR(recs[k]);
+            for (FlowHold *h = g_holds[hold_slot(p, g_holds_cap)]; h; h = h->next) {
+                if (h->rec != p || !h->f->owed) continue;
+                DCHECK(pending_get_int(recs[k], PEND_HAVE_VALUE) || pending_entry_declined(recs[k]),
+                       "a written stub was woken by a record that carries neither an answer nor a refusal");
+                if (nh == caph) {
+                    Flow **g = realloc(hit, sizeof *g * (size_t)(caph = caph ? 2 * caph : 16));
+                    CHECK(g != NULL, "flow: OOM listing the written stubs a wake reaches");
+                    hit = g;
+                }
+                h->f->owed = 0;   /* once per stub, however many of its records the wake names */
+                hit[nh++] = h->f;
+            }
+        }
+        for (int i = 0; i < nh; i++) {
+            m = hit[i];
+            DCHECK(m->cold && m->sold != NULL && !m->ix_in && (m->rest_prev != NULL || g_rest_head == m),
+                   "the record index woke a member that is not a written stub on the written list, or one already "
+                   "in the order's index");
+            flow_holds_drop(m);
+            flow_ix_insert(m);
+            woke++;
+        }
+        free(hit);
+#if APICLIENT_DEV
+        if (want >= 0) {
+            long left = 0;
+            for (m = g_rest_head; m; m = m->rest_next)
+                left += m->owed && (flow_register_holds(m, recs, n) || flow_sold_names(m, recs, n));
+            DCHECKF(nh == want && left == 0,
+                    "the record index woke %d written stub(s) where a walk of the written list wakes %ld, and %ld "
+                    "it names stay host-owed — a stub's register or bytes changed after it was filed, or a "
+                    "transition filed or dropped it against its mark", nh, want, left);
+        }
+#endif
     }
     /* A re-admission changes the eligible set, the ranking change the preempt hook's rival cache keys on. */
     if (woke) frontier_rank_changed();
@@ -7531,6 +7663,8 @@ void flow_remove(JSContext *ctx, Flow *f) {
        A second caller (an eviction, a cancelled candidate, a frontier trim) that skipped the release would leak the
        flow's delta, DOM head, queued jobs and suspended frame with nothing naming the owner, so a field added to Flow
        gets a line in flow_release and a line here, and the skipped release crashes at the removal. */
+    DCHECK(f->holds == NULL && f->holds_n == 0,
+           "a flow was removed still filed in the written stubs' record index — its entries would dangle in a chain");
     DCHECK(f->delta == NULL && f->dom == NULL && f->dom_base == NULL,
            "a flow was removed with its COW state still attached — flow_finish unapplies the heap delta and the DOM "
            "head before they can be freed");
