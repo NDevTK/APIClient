@@ -48471,6 +48471,8 @@ static void fg_abuf(FGWriter *w, FGBuf *out, JSObject *p)
         fg_u32(out, s->image_pos);
         fg_cstr(out, s->codec);
     }
+}
+
 /* An await continuation's resolving function (ECMA-262 §27.10.5.3 Await, steps 3 and 5): the activation it resumes,
    by its index among the resume frames this write wrote. One whose activation stands on no written frame (an
    activation suspended at its await) is its class's gap. */
