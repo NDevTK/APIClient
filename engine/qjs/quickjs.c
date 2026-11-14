@@ -88522,9 +88522,9 @@ static void js_orphan_fn_remove(JSRuntime *rt, JSObject *p)
    one continues. Every entry of the index is a function object with a body. A closure another timeline built is
    not reachable from this one: driving it would run that timeline's environment under this flow's delta, whose
    capture skips objects created after its fork. A stamp of 0 is the baseline every timeline shares. */
-static bool orphan_visible(JSGCObjectHeader *gp)
+static bool orphan_visible(const JSGCObjectHeader *gp)
 {
-    JSObject *p = (JSObject *)gp;
+    const JSObject *p = (const JSObject *)gp;
 
     DCHECK(JS_GC_TYPE(gp) == JS_GC_OBJ_TYPE_JS_OBJECT && js_class_has_bytecode(p->class_id),
            "the orphan index holds an entry that is not a function object with a body");
@@ -88533,13 +88533,13 @@ static bool orphan_visible(JSGCObjectHeader *gp)
 }
 
 /* Whether a visible entry is a body the take may hand over. */
-static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionBytecode **pb)
+static bool orphan_is_candidate(const JSGCObjectHeader *gp)
 {
-    JSObject *p;
-    JSFunctionBytecode *b;
+    const JSObject *p;
+    const JSFunctionBytecode *b;
 
     if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_JS_OBJECT) return false;
-    p = (JSObject *)gp;
+    p = (const JSObject *)gp;
     if (!js_class_has_bytecode(p->class_id)) return false;
     b = p->u.func.function_bytecode;
     if (!b || !b->byte_code_buf || b->entered) return false;
@@ -88550,7 +88550,15 @@ static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionByte
            "a function object carries no timeline but was created at a fork generation above the baseline — it "
            "was built while the generation stamp was up and no flow was switched in, so no take can say which "
            "timeline its environment belongs to");
-    *pp = p; *pb = b;
+    return true;
+}
+
+/* orphan_is_candidate, answering the candidate's object and body for a caller that takes it. */
+static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionBytecode **pb)
+{
+    if (!orphan_is_candidate(gp)) return false;
+    *pp = (JSObject *)gp;
+    *pb = (*pp)->u.func.function_bytecode;
     return true;
 }
 
@@ -88814,11 +88822,11 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
            "a preferred arm reading a take count the fallback arm does not is how the quota stops being one budget");
     /* The take, preferred set first: one body per take, since each becomes a flow. */
     for (s = 1; s >= 0 && !took; s--) {
-        JSObject *bp, *cp;
-        JSFunctionBytecode *bb, *cb;
+        JSObject *bp;
+        JSFunctionBytecode *bb;
 
         if (!w->best[s]) continue;
-        DCHECK(orphan_candidate(&w->best[s]->p->header, &cp, &cb),
+        DCHECK(orphan_is_candidate(&w->best[s]->p->header),
                "an orphan take's best is not a candidate at the take — the end of the walk restarts it when one "
                "stopped being a candidate during a rest");
         bp = w->best[s]->p;
