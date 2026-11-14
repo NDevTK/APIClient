@@ -50383,6 +50383,9 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
                 as = g->named_acts[r.n_acts];
                 CHECK(!as->is_active, "flow graph: a named activation the bytes wrote completed is active");
             } else {
+                /* no holder until the root's reference below: the count lives in the allocator's block header,
+                   which a fresh block keeps from its last occupant */
+                JS_REF_COUNT(as) = 0;
                 add_gc_object(ctx->rt, &as->header, JS_GC_OBJ_TYPE_ASYNC_FUNCTION);
             }
             k = r.n_acts;
