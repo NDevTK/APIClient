@@ -2153,6 +2153,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/htmlbytesrest.h"
 #include "fixture/compilestrrest.h"
 #include "fixture/orphandeep.h"
+#include "fixture/orphanrest.h"
 #include "fixture/compilererest.h"
 #include "fixture/compilelabelrest.h"
 #include "fixture/compileparenrest.h"
@@ -3039,6 +3040,7 @@ TF_DOCS[] = {
     { "htmlbytesrest", HTML_HTMLBYTESREST },
     { "compilestrrest", HTML_COMPILESTRREST },
     { "orphandeep", HTML_ORPHANDEEP },
+    { "orphanrest", HTML_ORPHANREST },
     { "compilererest", HTML_COMPILERE_REST },
     { "compilelabelrest", HTML_COMPILELABELREST },
     { "compileparenrest", HTML_COMPILEPARENREST },
@@ -21172,6 +21174,41 @@ TF_UNIT void probes_orphandeep(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, row, 2);
 }
 
+/* The row of the `orphanrest` document (fixture/orphanrest.h): the boot program's answer and the preferred drive
+   reached their records, a walk that ran to the end of its lists read the ORPHANREST_N closures, and no turn of
+   the document retired a quantum with no suspend point (`sliceOverrunSeamless`) or held the thread for one between
+   two offers (`sliceOverrunGapWork`), so the orphan walk rested inside the list. */
+_Static_assert((uint64_t)ORPHANREST_N * THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES / 1024 >= (uint64_t)(2 * ENGINE_QUANTUM_WORK),
+               "fixture/orphanrest.h's closures charge under two quanta of orphan-walk work at the walk's rate, so "
+               "orphan-walk-rest would read green with no rest inside the walk: raise ORPHANREST_N");
+TF_UNIT void probes_orphanrest(const char *js, Probe *tab, int *n) {
+    const char *why = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
+    const char *fat = strstr(js, "\"_orphanWalksFull\":"), *eat = strstr(js, "\"_orphanWalkEntries\":");
+    const char *sat = strstr(js, "\"sliceOverrunSeamless\":");
+    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    long seamless = sat ? strtol(sat + strlen("\"sliceOverrunSeamless\":"), NULL, 10) : -1;
+    long long full = fat ? strtoll(fat + strlen("\"_orphanWalksFull\":"), NULL, 10) : -1;
+    long long entries = eat ? strtoll(eat + strlen("\"_orphanWalkEntries\":"), NULL, 10) : -1;
+    int tt = 1;
+
+    fold_row(&tt, &why, param_value_is(js, "/api/orphrest/end", "n", ORPHANREST_STR(ORPHANREST_N)),
+             "NOT REACHED: no /api/orphrest/end record with the box's length, so the boot program did not finish");
+    fold_row(&tt, &why, !!strstr(js, "\"/api/orphrest/drive\""),
+             "NOT REACHED: no /api/orphrest/drive record, so no orphan take handed over the preferred body");
+    fold_row(&tt, &why, full >= 1 && entries >= ORPHANREST_N,
+             "the result document carries no `_orphanWalksFull` or `_orphanWalkEntries`, or no walk ran to the end "
+             "of its lists over the box's closures");
+    fold_row(&tt, &why, gap >= 0 && seamless >= 0,
+             "the result document carries no `sliceOverrunGapWork` or `sliceOverrunSeamless`");
+    fold_row(&tt, &why, seamless == 0,
+             "a turn retired a quantum or more with no suspend point offered: an orphan walk over the box's "
+             "closures read its lists in one activation");
+    fold_row(&tt, &why, gap >= 0 && gap < ENGINE_QUANTUM_WORK,
+             "a turn held the thread for a quantum or more between two offers");
+    const Probe rows[] = { { "orphan-walk-rest", tt, "/api/orphrest/end", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, 1);
+}
+
 /* The rows of the `mixinrest` document (fixture/mixinrest.h). mixin-<k>-rests, for append (ap), replaceWith (rw)
    and replaceChildren (rc): the arm's call with the box of 100,002 elements and a string rests inside itself
    (`sliceOverrunGapWork` under one quantum, a fact of the whole document), and the arm then reads the box in the
@@ -35274,6 +35311,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_htmlbytesrest);
     PROBES_DOC(probes_compilerest);
     PROBES_DOC(probes_orphandeep);
+    PROBES_DOC(probes_orphanrest);
     PROBES_DOC(probes_jsonstrrest);
     PROBES_DOC(probes_cqsheetrest);
     PROBES_DOC(probes_decodecharge);
