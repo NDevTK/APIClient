@@ -1696,6 +1696,16 @@ static void tf_keep_watch(void) {
    bill as it stands after. It stops when no member but that one is resident; `sale` then asks the edge once more,
    whose exit at the floor moves a written stub's bytes to the disk tier, and `salefloor` asks it until it answers
    at the floor, each answer a move to the disk tier. A held member is never sold. */
+/* `salemany`'s act (fixture/sale.h): at every payment whose bill lists /api/sl-many-owed, sells every member but
+   the one switched in, as tf_sale_act does once; `payments` such bills, `gave` the members given back. */
+static struct { long payments, gave; } g_tf_many;
+static const char *tf_sale_many_act(const char *urls) {
+    if (g_tf_pressure_none || !strstr(urls, "/api/sl-many-owed")) return urls;
+    g_tf_many.payments++;
+    while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_many.gave++;
+    return engine_pending_fetches();
+}
+
 static const char *tf_sale_act(const char *urls) {
     static const char *const owed[] = { "/api/sl-forced-owed", "/api/sl-own-owed", "/api/sl-floor-owed",
                                         "/api/sl-async-owed", "/api/sl-keep-owed", "/api/sl-ctor-owed",
@@ -1704,6 +1714,7 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-asyncres-owed", "/api/sl-find-owed", "/api/sl-cell-owed",
                                         "/api/sl-swap-owed", "/api/sl-dispatch-owed" };
 
+    urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
     for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(owed); i++) {
         const int at_floor = i == 2;
@@ -3001,6 +3012,7 @@ TF_DOCS[] = {
     { "salecell", HTML_SALECELL },
     { "saleswap", HTML_SALESWAP },
     { "saledispatch", HTML_SALEDISPATCH },
+    { "salemany", HTML_SALEMANY },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20214,7 +20226,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sale-asyncres-written: the census's survey of a sold member's parked reaction met no await continuation's
    resume frame or resolving function without a writer. sale-swap-*: as sale-forced-returns, for a member whose
    head holds an await continuation's activation swap, its report reading the resumed body's write.
-   sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch machine called. */
+   sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch machine called.
+   sale-many-index: in salemany, a pick the dev oracle compared stood over a thousand written stubs, and the
+   index answered every compared ask as a walk of the order did. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -20231,8 +20245,10 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
     int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, fw = 1, fr = 1, cw = 1, cr = 1, sw = 1, sr = 1, dw = 1, dr = 1;
+    int mi = 1;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
+    const char *miwhy = NULL;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
 
     fold_row(&lt, &lwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
@@ -20459,6 +20475,18 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                               param_value_is(js, "/api/sl-swap-busy", "s", "1"),
              "NOT REACHED: no /api/sl-swap-busy?n=100000&s=1 record, so the member sold holding the swap did not "
              "return within the session, or read the resumed body's write as other than its own");
+    {
+        const long asks = tf_census_row(js, "_wfq", "pickOracleAsks");
+        const long stubs = tf_census_row(js, "_wfq", "pickOracleStubsMax");
+
+        fold_row(&mi, &miwhy, g_tf_many.gave > 0 && stubs >= 1000 && asks > 0,
+                 "NOT ARMED: the act sold nothing, or no pick the dev oracle compared stood over a thousand written "
+                 "stubs (`pickOracleStubsMax`, `pickOracleAsks`)");
+        fold_row(&mi, &miwhy, tf_census_row(js, "_wfq", "pickOracleIndexDigest") ==
+                                  tf_census_row(js, "_wfq", "pickOracleWalkDigest"),
+                 "the index's answers to the compared asks digest differently from a walk of the order's members, "
+                 "written stubs included: the index and the linear pick disagree on some ask");
+    }
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -20536,6 +20564,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-asyncres-written", rw, "slArOwe", SESS_EXPLORE, rwwhy },
         { "sale-find-written", fw, "slFdOwe", SESS_EXPLORE, fwwhy },
         { "sale-find-returns", fr, "slFdOwe", SESS_EXPLORE, frwhy },
+        { "sale-many-index", mi, "slManyB", SESS_EXPLORE, miwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },

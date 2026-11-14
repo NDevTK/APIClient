@@ -10,8 +10,9 @@
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
-   `saleswap` and `saledispatch` are described at their constants. Seventeen of test_forced.c's exploring
-   documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including this file. */
+   `saleswap`, `saledispatch` and `salemany` are described at their constants. Eighteen of test_forced.c's
+   exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including
+   this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -312,6 +313,20 @@ static const char HTML_SALEDISPATCH[] =
     "    fetch('/api/sl-dispatch-busy?n=' + n); });"
     "  slDpT.dispatchEvent(new Event('sl'));"
     "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* Eleven forks on `location.hash`, so up to 2048 arms, each owing one request and reporting once it has the reply.
+   Its act (test_forced.c's tf_sale_many_act) sells every resident member but the one switched in at every payment
+   that bills the owed request, so the pick ranges over thousands of written stubs. */
+static const char HTML_SALEMANY[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slManyB = 0;"
+    "for (var slManyI = 1; slManyI <= 11; slManyI++) if (location.hash.charCodeAt(slManyI) === 97) slManyB++;"
+    "fetch('/api/sl-many-owed?b=' + slManyB).then(function (r) { return r.text(); })"
+    "  .then(function (t) { fetch('/api/sl-many-done?b=' + slManyB + '&t=' + t.length); });"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
