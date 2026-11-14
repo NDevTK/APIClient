@@ -52,13 +52,23 @@ static const JSRecordField INSTANCE_FIELDS[] = {
     SPACE_FIELD(datas)
 };
 /* A rebuilt instance's bytes: each index space as long as its module and imports make it, the imports within it,
-   and its store a store. */
+   its store a store, and every address it has placed one of its store's. */
+static bool space_valid(const size_t *a, size_t n, const WasmList *l)
+{
+    for (size_t i = 0; i < n; i++)
+        if (a[i] != SIZE_MAX && a[i] >= l->n) return false;
+    return true;
+}
 static bool instance_valid(const void *rec)
 {
     const WasmInstance *inst = rec;
     const WasmModule *m = inst->module;
+    const WasmStore *s = wasm_store_of(inst->store);
 
-    return wasm_store_of(inst->store) != NULL && m != NULL &&
+    return s != NULL && m != NULL && space_valid(inst->funcs, inst->n_funcs, &s->funcs) &&
+           space_valid(inst->globals, inst->n_globals, &s->globals) &&
+           space_valid(inst->tables, inst->n_tables, &s->tables) && space_valid(inst->mems, inst->n_mems, &s->mems) &&
+           space_valid(inst->elems, inst->n_elems, &s->elems) && space_valid(inst->datas, inst->n_datas, &s->datas) &&
            inst->n_funcs == inst->imported_funcs + m->n_func_types &&
            inst->n_globals == inst->imported_globals + m->n_globals &&
            inst->n_tables == inst->imported_tables + m->n_tables &&
@@ -103,12 +113,13 @@ WasmStore *wasm_instance_store(const WasmInstance *inst)
     return s;
 }
 
-/* An index space of `n` addresses, unset. */
+/* An index space of `n` addresses, each unset (SIZE_MAX) until allocmodule places it. */
 static size_t *space(JSContext *ctx, size_t n)
 {
     size_t *a = n < SIZE_MAX / sizeof *a ? js_malloc(ctx, (n + 1) * sizeof *a) : NULL;
 
     CHECK(a != NULL, "a WebAssembly instance's index spaces could not be allocated: out of memory");
+    for (size_t i = 0; i < n; i++) a[i] = SIZE_MAX;
     return a;
 }
 
