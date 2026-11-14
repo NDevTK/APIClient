@@ -47,7 +47,7 @@ typedef struct {
     size_t types;
 } WasmStoreValType;
 
-/* §4.2.10's global instance: its §4.2.2 global type and its value. */
+/* §4.2.10's global instance: its §2.3.14 global type and its value. */
 typedef struct {
     WasmValue value;
     WasmStoreValType type;
