@@ -1149,6 +1149,10 @@ typedef struct JSClassExoticMethods {
        Returns 0 to REFUSE (the caller's false), 1 to let the ordinary prevent-extensions proceed, or -1 with an
        exception pending. It runs NO PAGE CODE — every caller reaches it from C. */
     int (*prevent_extensions)(JSContext *ctx, JSValueConst obj);
+    /* Whether the hooks above answer from the object's own properties and its class alone, holding nothing about
+       the object anywhere else: then an object of the class with no opaque is its class and its own properties,
+       which the flow graph writes and rebuilds as a branded object (fg_class_is_brand). */
+    bool state_is_own_properties;
 } JSClassExoticMethods;
 
 /* A host record's layout: the one statement of what a C record owns, read by everything that frees, marks,

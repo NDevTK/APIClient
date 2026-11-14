@@ -897,6 +897,8 @@ static const JSClassExoticMethods STORAGE_EXOTIC = {
        null-prototype object this component owns, and every prototype on the chain carries only members this
        engine installed. That is what lets the engine's own accessor walks run these hooks from C. */
     .get_own_property_no_user_code = true,
+    /* Every hook reads the map through the slot record under the private Symbol, an own property. */
+    .state_is_own_properties = true,
 };
 
 /* ---- construction and install ---------------------------------------------------------------------------- */

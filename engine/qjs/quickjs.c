@@ -47428,17 +47428,18 @@ enum { FG_PLAIN = 1, FG_ARRAY = 2, FG_ERROR = 3, FG_RECORD = 4, FG_CLOSURE = 5, 
 /* A Map's or Set's [[MapData]] slot, made as the constructor makes it (defined with the collections). */
 static int js_map_state_init(JSContext *ctx, JSValueConst obj, int magic);
 /* Whether `id` is a class whose objects are a brand over ordinary properties: registered by the host, with no
-   finalizer, mark, record, call or exotic methods. Host classes only, because a predefined class keeps state in
-   the object's union whether or not it declares a hook, and a host class's only state outside its properties is
-   the opaque, which the writer asks of each object. */
+   finalizer, mark, record or call, and exotic methods only where they declare that they answer from the
+   object's own properties (JSClassExoticMethods.state_is_own_properties). Host classes only, because a
+   predefined class keeps state in the object's union whether or not it declares a hook, and a host class's only
+   state outside its properties is the opaque, which the writer asks of each object. */
 static bool fg_class_is_brand(JSRuntime *rt, JSClassID id)
 {
     const JSClass *c;
 
     if (id < JS_CLASS_INIT_COUNT || id >= rt->class_count) return false;
     c = &rt->class_array[id];
-    return c->class_id == id && !c->finalizer && !c->gc_mark && !c->record && !c->call && !c->exotic &&
-           !c->is_realm_value_slot;
+    return c->class_id == id && !c->finalizer && !c->gc_mark && !c->record && !c->call &&
+           (!c->exotic || c->exotic->state_is_own_properties) && !c->is_realm_value_slot;
 }
 static const char *js_ab_codec_intern(JSRuntime *rt, const uint8_t *name, uint32_t len);
 /* A parked graph this writer cannot write whole would resume as a different heap, so the release build stops
@@ -49386,7 +49387,8 @@ static JSAtom fg_rkey(FGReader *r)
 /* A cell fg_cell wrote, defined beside the closures that hold them. */
 static JSVarRef *fg_rcell(FGReader *r);
 /* fg_props' record: the live count, then each key, its attributes and its value, defined on `o` in order. */
-/* `extra` is JS_PROP_NO_EXOTIC for a record object, whose own slots are written as the shape holds them. */
+/* `extra` is JS_PROP_NO_EXOTIC for a record object, a host's object or a branded object, whose own slots are
+   written as the shape holds them. */
 static void fg_rprops(FGReader *r, JSValueConst o, int extra)
 {
     uint32_t np = fg_r32(r);
@@ -50482,7 +50484,8 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
             CHECK(JS_DefinePropertyValue(ctx, o, JS_ATOM_length, len, lfl) >= 0,
                   "flow graph: a rebuilt array refused its length");
         } else {
-            fg_rprops(&r, o, kinds[i] == FG_RECORD || kinds[i] == FG_HOST ? JS_PROP_NO_EXOTIC : 0);
+            fg_rprops(&r, o, kinds[i] == FG_RECORD || kinds[i] == FG_HOST || kinds[i] == FG_BRAND
+                                 ? JS_PROP_NO_EXOTIC : 0);
         }
         if (kinds[i] == FG_ERROR) {
             JSObject *ep = JS_VALUE_GET_OBJ(o);
