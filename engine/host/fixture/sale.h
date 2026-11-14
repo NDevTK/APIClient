@@ -9,9 +9,9 @@
    allocations are refused unless the sale funds them. `saleasync`: `sale`'s shape where the owing arm first
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
-   `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell` and
-   `saleswap` are described at their constants. Sixteen of test_forced.c's exploring documents (TF_DOCS); each ends
-   with TF_CANVAS_INK, which test_forced.c defines before including this file. */
+   `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
+   `saleswap` and `saledispatch` are described at their constants. Seventeen of test_forced.c's exploring
+   documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -291,6 +291,26 @@ static const char HTML_SALESWAP[] =
     "if (!slSwOwe) {"
     TF_SALE_BUSY
     "  fetch('/api/sl-swap-busy?n=' + slN + '&s=' + slSwS);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm's loop runs in an event listener dispatchEvent called, so the member sold
+   beside the owing one stands in a frame the DOM §2.9 dispatch machine waits on. */
+static const char HTML_SALEDISPATCH[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slDpOwe = location.hash === '#owe';"
+    "if (slDpOwe) {"
+    "  fetch('/api/sl-dispatch-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-dispatch-done?b=' + t.length); });"
+    "} else {"
+    "  var slDpT = new EventTarget();"
+    "  slDpT.addEventListener('sl', function () { var n = 0;"
+    "    for (var i = 0; i < 200000; i++) n += i & 1;"
+    "    fetch('/api/sl-dispatch-busy?n=' + n); });"
+    "  slDpT.dispatchEvent(new Event('sl'));"
     "}"
     "</script>"
     TF_CANVAS_INK
