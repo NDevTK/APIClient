@@ -3400,6 +3400,8 @@ typedef struct JSDispatchState {
 
 /* WHAT THIS MACHINE OWNS. The call buffer is in here because a fork mid-listener must not hand two arms one
    invocation — that is exactly what the visit contract is for. */
+/* Every value of the state, its sub-records' included; the bytes it does not name are cursors and flags, which
+   is what the definitions' plain_rest states. */
 static void js_dispatch_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     JSDispatchState *s = st;
@@ -4583,7 +4585,7 @@ activation:
 
 static const JSTrampStepDef js_dispatch_def = {
     sizeof(JSDispatchState), js_dispatch_step, js_dispatch_fini, DISPATCH_ARG, .catches_abrupt = 1, .visit = js_dispatch_visit,
-    .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS
+    .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1
 };
 /* HTML §6.5 Activation behavior of elements' click(). The SAME machine — the method's step 4 IS a dispatch, and
    giving it its own would be two implementations of §2.9 that could disagree about listener order, the handler
@@ -4592,7 +4594,7 @@ static const JSTrampStepDef js_dispatch_def = {
    DOM" and defines no method at all.) */
 static const JSTrampStepDef js_click_def = {
     sizeof(JSDispatchState), js_dispatch_step, js_dispatch_fini, CLICK_SYNTH, .catches_abrupt = 1, .visit = js_dispatch_visit,
-    .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS
+    .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1
 };
 
 void event_target_install_click(JSContext *ctx, JSValueConst target)
@@ -4722,7 +4724,7 @@ int event_target_fire_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_ca
 
 static const JSTrampStepDef js_dispatch_pair_def = {
     sizeof(JSDispatchState), js_dispatch_step, js_dispatch_fini, DISPATCH_PAIR, .catches_abrupt = 1, .visit = js_dispatch_visit,
-    .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS
+    .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1
 };
 
 /* §2.7's INTERFACE PROTOTYPE OBJECT, FOR ONE REALM — built at the end of the file because the dispatch machine

@@ -222,11 +222,14 @@ void report_exception_work_start_error_info(ReportExceptionWork *w, JSValue info
 
 void report_exception_work_start(ReportExceptionWork *w)
 {
+    int i;
+
     w->stage = RX_EXTRACT;
     w->info = JS_UNDEFINED;
     w->phase = 0;
     w->ev = JS_UNDEFINED;
-    w->cb[0] = w->cb[1] = w->cb[2] = w->cb[3] = JS_UNDEFINED;
+    STEP_CB_FOREACH(w->cb, i)
+        w->cb[i] = JS_UNDEFINED;
 }
 
 void report_exception_work_visit(JSContext *ctx, ReportExceptionWork *w, JSStepVisit *v)
@@ -234,7 +237,7 @@ void report_exception_work_visit(JSContext *ctx, ReportExceptionWork *w, JSStepV
     int i;
     v->val(ctx, &w->info);
     v->val(ctx, &w->ev);
-    for (i = 0; i < 4; i++)
+    STEP_CB_FOREACH(w->cb, i)
         v->val(ctx, &w->cb[i]);
 }
 

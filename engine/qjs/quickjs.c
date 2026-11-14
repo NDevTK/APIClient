@@ -49181,7 +49181,7 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
     static const char *const frame[] = { "call", "async", "generator", "asyncGeneratorCreate",
                                          "asyncGeneratorDrive", "anchor", "callHoldsEval", "asyncResume" };
     static const char *const field[] = { "strbuf", "props", "slots", "buf", "atom", "array", "shared", "maprec",
-                                         "reexec", "tree", "cache", "machine", "views", "subSequence" };
+                                         "reexec", "tree", "machine", "views", "subSequence" };
     static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell", "host" };
     char name[ATOM_GET_STR_BUF_SIZE];
     int id = gap->id;
@@ -49847,7 +49847,11 @@ static void fg_mr_array(JSContext *ctx, void **slot, size_t size, int n, int cap
     for (int i = 0; i < n; i++) each(ctx, a + size * (size_t)i, (JSStepVisit *)&fg_step_read);
     *slot = a;
 }
-static const JSStepVisit fg_step_read = { .val = fg_mr_val, .array = fg_mr_array };
+static void fg_mr_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
+    (void)ctx; (void)destroy;
+    *slot = NULL;
+}
+static const JSStepVisit fg_step_read = { .val = fg_mr_val, .array = fg_mr_array, .cache = fg_mr_cache };
 
 /* A machine (fg_machine), rebuilt as tramp_step_state_clone builds a copy: its bytes, then its arguments and
    the header's owned values read where the copy takes references, the borrowed slots dead at rest, and its
@@ -87143,7 +87147,7 @@ static FGWriter *g_fg_frames;
 enum { FG_FRAME_CALL, FG_FRAME_ASYNC, FG_FRAME_GENERATOR, FG_FRAME_AGEN_CREATE, FG_FRAME_AGEN_DRIVE, FG_FRAME_ANCHOR,
        FG_FRAME_CALL_EVAL, FG_FRAME_ASYNC_RESUME };
 enum { FG_SF_STRBUF, FG_SF_PROPS, FG_SF_SLOTS, FG_SF_BUF, FG_SF_ATOM, FG_SF_ARRAY, FG_SF_SHARED, FG_SF_MAPREC,
-       FG_SF_REEXEC, FG_SF_TREE, FG_SF_CACHE, FG_SF_MACHINE, FG_SF_VIEWS, FG_SF_SUBSEQ };
+       FG_SF_REEXEC, FG_SF_TREE, FG_SF_MACHINE, FG_SF_VIEWS, FG_SF_SUBSEQ };
 
 /* A part of a frame with no writer: a survey records it, and a strict write stops on it by the survey's name. */
 static void fg_frame_gap(FGWriter *w, int what, int id, const void *ref)
@@ -87187,8 +87191,8 @@ static void fg_frame_mark(JSRuntime *rt, JSGCObjectHeader *gp)
 }
 static void fg_mark_nothing(JSRuntime *rt, JSGCObjectHeader *gp) { (void)rt; (void)gp; }
 
-/* A step declaration's fields by kind. A value, and an array of values, are slots the machine writer has
-   (fg_machine); a held machine is surveyed as one and is a gap of its holder. `g_fg_sf_noted` counts the gaps
+/* A step declaration's fields by kind. A value, an array of values and a re-derivable cache are slots the machine
+   writer has (fg_machine); a held machine is surveyed as one and is a gap of its holder. `g_fg_sf_noted` counts the gaps
    noted, so fg_frame_machine knows whether the machine it surveys has any. */
 static void fg_frame_machine(FGWriter *w, JSStepHdr *h);
 static const JSStepVisit fg_step_fields;
@@ -87228,7 +87232,7 @@ static void fg_sf_tree(JSContext *ctx, void **root, void **cursors[], int ncurso
     (void)ctx; (void)root; (void)cursors; (void)ncursors; (void)ops; fg_sf_note(FG_SF_TREE);
 }
 static void fg_sf_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
-    (void)ctx; (void)slot; (void)destroy; fg_sf_note(FG_SF_CACHE);
+    (void)ctx; (void)slot; (void)destroy;
 }
 static const JSStepVisit fg_step_fields = {
     .val = fg_sf_val, .strbuf = fg_sf_strbuf, .props = fg_sf_props, .slots = fg_sf_slots, .buf = fg_sf_buf,
@@ -87331,8 +87335,8 @@ static void fg_recw_other(void *u, const char *role) {
 static const ContRecFieldsVisit fg_recw = { fg_recw_val, fg_recw_val, fg_recw_atom, fg_recw_pod, fg_rec_none,
                                             fg_recw_desc_out, fg_recw_other };
 
-/* A step machine's declared fields in the strict write: a value, and an array of values as its count, its
-   capacity and its live elements. Every other kind is a gap fg_frame_machine has refused. */
+/* A step machine's declared fields in the strict write: a value, an array of values as its count, its capacity and
+   its live elements, and a cache as nothing. Every other kind is a gap fg_frame_machine has refused. */
 static FGBuf *g_fg_mout;
 static const JSStepVisit fg_step_write;
 static void fg_mw_val(JSContext *ctx, JSValue *slot) { (void)ctx; fg_value(g_fg_frames, g_fg_mout, *slot); }
@@ -87346,10 +87350,15 @@ static void fg_mw_array(JSContext *ctx, void **slot, size_t size, int n, int cap
     fg_u32(g_fg_mout, (uint32_t)cap);
     for (int i = 0; i < n; i++) each(ctx, (uint8_t *)*slot + size * (size_t)i, (JSStepVisit *)&fg_step_write);
 }
-static const JSStepVisit fg_step_write = { .val = fg_mw_val, .array = fg_mw_array };
+/* A re-derivable cache is shed, as a fork sheds it (JSStepVisit.cache): nothing is written, and the read leaves
+   the slot NULL for the machine's next step to rebuild. */
+static void fg_mw_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
+    (void)ctx; (void)slot; (void)destroy;
+}
+static const JSStepVisit fg_step_write = { .val = fg_mw_val, .array = fg_mw_array, .cache = fg_mw_cache };
 
-/* Whether fg_machine writes `h`: plain past its header, resting, and every declared field a value or an array of
-   values. The answer fg_frame_machine's survey reaches by noting gaps, asked without noting any. */
+/* Whether fg_machine writes `h`: plain past its header, resting, and every declared field a value, an array of
+   values or a cache. The answer fg_frame_machine's survey reaches by noting gaps, asked without noting any. */
 static bool g_fg_mcheck_ok;
 static const JSStepVisit fg_step_check;
 static void fg_mc_no(void) { g_fg_mcheck_ok = false; }
@@ -87380,7 +87389,7 @@ static void fg_mc_tree(JSContext *ctx, void **root, void **cursors[], int ncurso
     (void)ctx; (void)root; (void)cursors; (void)ncursors; (void)ops; fg_mc_no();
 }
 static void fg_mc_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
-    (void)ctx; (void)slot; (void)destroy; fg_mc_no();
+    (void)ctx; (void)slot; (void)destroy;
 }
 static const JSStepVisit fg_step_check = {
     .val = fg_mc_val, .strbuf = fg_mc_strbuf, .props = fg_mc_props, .slots = fg_mc_slots, .buf = fg_mc_buf,
