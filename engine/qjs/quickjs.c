@@ -457,13 +457,16 @@ struct JSRuntime {
        when it has not. Wraps at 2^32 as a MONOTONE COUNTER is entitled to — a host compares it for INEQUALITY
        only, so a wrap costs one redundant walk and never a skipped one. */
     uint32_t orphan_gen;
-    /* The function objects the orphan take enumerates: every object of a bytecode class whose body is set, linked
-       in creation order (js_orphan_fn_add at each site that sets `u.func.function_bytecode`, js_orphan_fn_remove in
-       its finalizer), with an address map from object to node. The take reads this population rather than the
-       whole heap, of which these objects are a small part. */
-    struct list_head orphan_fns;
+    /* The function objects the orphan take enumerates: every object of a bytecode class whose body is set, one
+       list per timeline stamp (`u.func.timeline`) in creation order, each node numbered by `orphan_fn_seq`
+       (js_orphan_fn_add at each site that sets the body and its stamp, js_orphan_fn_remove in its finalizer), with
+       an address map from object to node and a map from stamp to list. A take walks only the lists of the
+       timelines the running one continues. */
+    struct JSOrphanTimeline **orphan_tl_map;
+    uint32_t orphan_tl_map_cap, orphan_tl_n;
     struct JSOrphanFnNode **orphan_fn_map;
     uint32_t orphan_fn_map_cap, orphan_fn_n;
+    uint64_t orphan_fn_seq;
     /* …AND WHO WANTS TO BE TOLD AS IT HAPPENS — JS_SetOrphanBornHook. The generation above answers "could the
        set have grown"; this is for the part of the set no later walk can see, a body whose only closure is
        released with the frame that built it. NULL on every runtime until a host installs one. */
@@ -479,7 +482,7 @@ struct JSRuntime {
        take. That residual states the question in its own words: "how many live, never-entered, non-program
        JSFunctionBytecode exist at ask time", and that it is what separates the TWO READINGS of a `driven` 0 —
        a page that ships no uncalled code, and a frontier that never reached the question.
-       `walks` AND `entries` ARE THE PRICE. The walk enumerates the function objects (`orphan_fns`), so
+       `walks` AND `entries` ARE THE PRICE. The walk enumerates the function objects (`orphan_tl_map`'s lists), so
        `entries / walks` is the mean number of them one take reads. Both are LIFETIME counts and may be differenced across two censuses of one run.
        `walks_full` AND `full_candidates` ARE THE POPULATION, AND THE SPLIT IS NOT DECORATION. This walk EXITS
        EARLY when a preferred candidate's script stands at the lowest quota, so a walk that exited has seen a
@@ -495,6 +498,7 @@ struct JSRuntime {
     uint64_t orphan_walks;
     uint64_t orphan_walk_entries;
     uint64_t orphan_walk_visible;   /* …of which the running timeline can see (JSOrphanWalkCost's `visible`) */
+    uint64_t orphan_walk_lists;     /* timeline lists those walks looked up (JSOrphanWalkCost's `lists`) */
     uint64_t orphan_walks_full;
     uint64_t orphan_walk_full_candidates;
     /* HOW MANY TAKES EACH SCRIPT HAS ALREADY HAD, AND THE QUOTA EVERY SCRIPT IS CURRENTLY ENTITLED TO — the
@@ -2639,6 +2643,7 @@ static void js_c_function_mark(JSRuntime *rt, JSValueConst val,
 static void js_bytecode_function_finalizer(JSRuntime *rt, JSValueConst val);
 static void js_orphan_fn_add(JSRuntime *rt, JSObject *p);
 static void js_orphan_fn_remove(JSRuntime *rt, JSObject *p);
+static void js_orphan_index_free(JSRuntime *rt);
 static void js_bytecode_function_mark(JSRuntime *rt, JSValueConst val,
                                 JS_MarkFunc *mark_func);
 static void js_bound_function_finalizer(JSRuntime *rt, JSValueConst val);
@@ -4145,7 +4150,6 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     init_list_head(&rt->context_list);
     init_list_head(&rt->agent_list);
     init_list_head(&rt->gc_obj_list);
-    init_list_head(&rt->orphan_fns);
     init_list_head(&rt->gc_zero_ref_count_list);
     init_list_head(&rt->gc_ctx_sweep_list);
     init_list_head(&rt->net_site_bodies);
@@ -5300,10 +5304,10 @@ void JS_FreeRuntime(JSRuntime *rt)
        script name for the life of the runtime for no reader, and releasing them would release a reference this
        table never took — so the only thing owed is the array. */
     js_free_rt(rt, rt->orphan_script_takes);
-    DCHECKF(rt->orphan_fn_n == 0 && list_empty(&rt->orphan_fns),
+    DCHECKF(rt->orphan_fn_n == 0,
             "the runtime went down with %u function object(s) still in the orphan index — every one is freed with "
             "the heap above and its finalizer unlinks it", (unsigned)rt->orphan_fn_n);
-    js_free_rt(rt, rt->orphan_fn_map);
+    js_orphan_index_free(rt);
     js_free_rt(rt, rt->class_array);
     list_for_each_safe(el, el1, &rt->agent_list) {
         JSAgentRecord *agent = list_entry(el, JSAgentRecord, link);
@@ -19387,7 +19391,6 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
     p->u.func.function_bytecode = b;
     p->u.func.home_object = NULL;
     p->u.func.var_refs = NULL;
-    js_orphan_fn_add(ctx->rt, p);
     /* A NEW FUNCTION OBJECT EXISTS, which is the ONE event that can add to the set JS_OrphanTakeOne enumerates —
        and this is the one line every function object in this runtime passes through, whether it came from a
        fresh compile or from an enclosing body running for the first time and instantiating a body that had no
@@ -19407,6 +19410,7 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
        reason the mint belongs at THIS line, which is the sentence above it. */
     p->u.func.creation_ord = js_mint_creation_ord(ctx);
     p->u.func.timeline = js_timeline_handle();
+    js_orphan_fn_add(ctx->rt, p);
     if (b->closure_var_count) {
         var_refs = js_mallocz(ctx, sizeof(var_refs[0]) * b->closure_var_count);
         if (!var_refs)
@@ -49465,11 +49469,11 @@ static void fg_rclosure(FGReader *r, JSObject *p)
     CHECK(JS_VALUE_GET_TAG(bv) == JS_TAG_FUNCTION_BYTECODE, "flow graph: a closure's body is not a function body");
     b = JS_VALUE_GET_PTR(bv);
     p->u.func.function_bytecode = b;   /* the anchor's dup is the closure's reference */
-    js_orphan_fn_add(r->ctx->rt, p);
     CHECK(JS_IsNull(home) || JS_IsObject(home), "flow graph: a closure's home object is neither absent nor an object");
     p->u.func.home_object = JS_IsObject(home) ? JS_VALUE_GET_OBJ(home) : NULL;
     p->u.func.creation_ord = fg_r32(r);
     p->u.func.timeline = fg_r32(r);
+    js_orphan_fn_add(r->ctx->rt, p);
     p->is_constructor = fg_r8(r) != 0;
     if (fg_r8(r) == 'N') { p->u.func.var_refs = NULL; return; }
     p->u.func.var_refs = js_mallocz(r->ctx, sizeof(JSVarRef *) * (b->closure_var_count ? b->closure_var_count : 1));
@@ -88170,6 +88174,7 @@ JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt)
     c.walks = rt->orphan_walks;
     c.entries = rt->orphan_walk_entries;
     c.visible = rt->orphan_walk_visible;
+    c.lists = rt->orphan_walk_lists;
     c.walks_full = rt->orphan_walks_full;
     c.full_candidates = rt->orphan_walk_full_candidates;
     return c;
@@ -88197,16 +88202,74 @@ void JS_SetOrphanBornHook(JSRuntime *rt, JSOrphanBornFn *hook, void *opaque)
    compiled as a function because that is how the interpreter runs them, and the scheduler already owns running
    them — calling one as an orphan would run a whole script a second time, with its side effects, against a
    delta that may already hold them. */
-/* The orphan index (JSRuntime's `orphan_fns`): one node per function object with a body, in creation order, and an
-   open-addressed map from the object's address to its node, deleted by backward shift so no probe chain breaks. */
+/* The orphan index: one node per function object with a body, on its timeline stamp's list in creation order and
+   numbered in creation order across all lists (`seq`), with an open-addressed map from the object's address to its
+   node, deleted by backward shift so no probe chain breaks. */
 typedef struct JSOrphanFnNode {
     struct list_head link;
     JSObject *p;
+    uint64_t seq;
 } JSOrphanFnNode;
+
+/* One timeline stamp's list. A stamp's entry lives as long as the runtime: a timeline whose closures all died keeps
+   an empty list, one lookup in a walk. */
+typedef struct JSOrphanTimeline {
+    uint32_t handle;
+    struct list_head fns;
+} JSOrphanTimeline;
 
 static uint32_t orphan_fn_slot(const JSRuntime *rt, const JSObject *p)
 {
     return (uint32_t)(((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ULL >> 32) & (rt->orphan_fn_map_cap - 1);
+}
+
+static uint32_t orphan_tl_slot(uint32_t handle, uint32_t cap)
+{
+    return (uint32_t)(((uint64_t)handle * 0x9E3779B97F4A7C15ULL) >> 32) & (cap - 1);
+}
+
+/* The list of stamp `handle`, or NULL when no function object was ever stamped with it. */
+static JSOrphanTimeline *orphan_tl_find(const JSRuntime *rt, uint32_t handle)
+{
+    uint32_t i;
+
+    if (!rt->orphan_tl_map_cap) return NULL;
+    for (i = orphan_tl_slot(handle, rt->orphan_tl_map_cap); rt->orphan_tl_map[i];
+         i = (i + 1) & (rt->orphan_tl_map_cap - 1))
+        if (rt->orphan_tl_map[i]->handle == handle) return rt->orphan_tl_map[i];
+    return NULL;
+}
+
+/* The list of stamp `handle`, made empty on its first stamp. */
+static JSOrphanTimeline *orphan_tl_of(JSRuntime *rt, uint32_t handle)
+{
+    JSOrphanTimeline *tl = orphan_tl_find(rt, handle);
+    uint32_t i;
+
+    if (tl) return tl;
+    if ((rt->orphan_tl_n + 1) * 2 > rt->orphan_tl_map_cap) {
+        uint32_t cap = rt->orphan_tl_map_cap ? rt->orphan_tl_map_cap * 2 : 64;
+        JSOrphanTimeline **map = js_mallocz_rt(rt, sizeof(*map) * cap);
+
+        CHECK(map != NULL, "quickjs: OOM growing the orphan index's timeline map");
+        for (uint32_t k = 0; k < rt->orphan_tl_map_cap; k++) {
+            if (!rt->orphan_tl_map[k]) continue;
+            for (i = orphan_tl_slot(rt->orphan_tl_map[k]->handle, cap); map[i]; i = (i + 1) & (cap - 1)) {}
+            map[i] = rt->orphan_tl_map[k];
+        }
+        js_free_rt(rt, rt->orphan_tl_map);
+        rt->orphan_tl_map = map;
+        rt->orphan_tl_map_cap = cap;
+    }
+    tl = js_malloc_rt(rt, sizeof *tl);
+    CHECK(tl != NULL, "quickjs: OOM adding a timeline to the orphan index");
+    tl->handle = handle;
+    init_list_head(&tl->fns);
+    for (i = orphan_tl_slot(handle, rt->orphan_tl_map_cap); rt->orphan_tl_map[i];
+         i = (i + 1) & (rt->orphan_tl_map_cap - 1)) {}
+    rt->orphan_tl_map[i] = tl;
+    rt->orphan_tl_n++;
+    return tl;
 }
 
 static void js_orphan_fn_add(JSRuntime *rt, JSObject *p)
@@ -88216,6 +88279,7 @@ static void js_orphan_fn_add(JSRuntime *rt, JSObject *p)
 
     DCHECK(js_class_has_bytecode(p->class_id) && p->u.func.function_bytecode != NULL,
            "a function object entered the orphan index with no body or of a class that has none");
+    /* The stamp is read here, so the list is chosen by it: every caller stamps `u.func.timeline` first. */
     if ((rt->orphan_fn_n + 1) * 2 > rt->orphan_fn_map_cap) {
         uint32_t cap = rt->orphan_fn_map_cap ? rt->orphan_fn_map_cap * 2 : 1024;
         JSOrphanFnNode **old = rt->orphan_fn_map;
@@ -88234,11 +88298,26 @@ static void js_orphan_fn_add(JSRuntime *rt, JSObject *p)
     n = js_malloc_rt(rt, sizeof *n);
     CHECK(n != NULL, "quickjs: OOM adding a function object to the orphan index");
     n->p = p;
-    list_add_tail(&n->link, &rt->orphan_fns);
+    n->seq = rt->orphan_fn_seq++;
+    list_add_tail(&n->link, &orphan_tl_of(rt, p->u.func.timeline)->fns);
     for (i = orphan_fn_slot(rt, p); rt->orphan_fn_map[i]; i = (i + 1) & (rt->orphan_fn_map_cap - 1))
         DCHECK(rt->orphan_fn_map[i]->p != p, "a function object entered the orphan index twice");
     rt->orphan_fn_map[i] = n;
     rt->orphan_fn_n++;
+}
+
+/* Frees the index's maps and timeline lists at the runtime's end, every node already unlinked by its finalizer. */
+static void js_orphan_index_free(JSRuntime *rt)
+{
+    for (uint32_t i = 0; i < rt->orphan_tl_map_cap; i++) {
+        if (!rt->orphan_tl_map[i]) continue;
+        DCHECK(list_empty(&rt->orphan_tl_map[i]->fns),
+               "a timeline's orphan list still holds a node with the address map empty — a node was unlinked from "
+               "one and not the other");
+        js_free_rt(rt, rt->orphan_tl_map[i]);
+    }
+    js_free_rt(rt, rt->orphan_tl_map);
+    js_free_rt(rt, rt->orphan_fn_map);
 }
 
 static void js_orphan_fn_remove(JSRuntime *rt, JSObject *p)
@@ -88281,7 +88360,7 @@ static bool orphan_visible(JSGCObjectHeader *gp)
            g_time_travel.timeline_continues(p->u.func.timeline);
 }
 
-/* Whether an entry orphan_visible admitted is a body the take may hand over. */
+/* Whether a visible entry is a body the take may hand over. */
 static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionBytecode **pb)
 {
     JSObject *p;
@@ -88385,6 +88464,10 @@ int JS_OrphanTakeOne(JSContext *ctx, JSOrphanVisitFn *visit, void *opaque)
     JSObject *best_p[2] = { NULL, NULL };
     JSFunctionBytecode *best_b[2] = { NULL, NULL };
     uint32_t best_q[2] = { 0, 0 };
+    uint64_t best_s[2] = { 0, 0 };
+    const uint32_t *chain = NULL;
+    uint32_t chain_n;
+    int k;
     /* AND WHAT THIS WALK SAW, FOR THE FOUR PRICE ROWS ON THE RUNTIME. `early` is the preferred-zero exit, which
        is what makes `candidates` a FLOOR rather than the population — the fields' comment carries why only a
        full walk may be summed. Neither is read by the take: they are published and nothing branches on them. */
@@ -88401,7 +88484,7 @@ int JS_OrphanTakeOne(JSContext *ctx, JSOrphanVisitFn *visit, void *opaque)
        requires `spells_net_entry`. So every body this walk would ever have handed over it still hands over, and
        all that moves is WHEN — nothing is dropped, no candidate is decided not to happen, and there is no
        seen-set here beyond the pre-existing `entered` mark that makes a body a work item taken once.
-       Why an order is owed: this walk enumerates the function objects (`rt->orphan_fns`) in creation order, a
+       Why an order is owed: this walk enumerates the function objects (`rt->orphan_tl_map`) in creation order, a
        property of which chunk a bundle happened to evaluate first. On
        app.gitpod.io — an application whose entire API surface is 131 protobuf RPC methods — 179 drives in 75
        seconds of engine time all landed inside the HLS video player its `@mux` chunk ships: every fork site the
@@ -88449,24 +88532,43 @@ int JS_OrphanTakeOne(JSContext *ctx, JSOrphanVisitFn *visit, void *opaque)
        creation order, so nothing later in the list can displace it and the rest of the walk cannot change which
        body is handed over. The fallback set has no such exit here because reaching it means the preferred set
        is empty, which is the rare case and the one the old fallback pass walked twice anyway. */
+    /* The lists walked are the baseline's (stamp 0) and those of the running timeline and every timeline it
+       continues, which are exactly the stamps orphan_visible admits, so every entry visited is visible and the
+       walk's input is a function of the running flow's path: its lineage and the closures it built. A minimum is
+       kept by (take count, creation number), so the order over the lists is creation order whichever list is read
+       first; a list is read only up to the creation number of the preferred zero already found, past which nothing
+       can displace it. */
+    chain_n = g_time_travel.timeline_chain ? g_time_travel.timeline_chain(&chain) : 0;
     rt->orphan_walks++;
-    list_for_each(el, &rt->orphan_fns) {
-        JSGCObjectHeader *gp = &list_entry(el, JSOrphanFnNode, link)->p->header;
-        JSObject *p;
-        JSFunctionBytecode *b;
-        uint32_t t;
+    for (k = -1; k < (int)chain_n; k++) {
+        const JSOrphanTimeline *tl = orphan_tl_find(rt, k < 0 ? 0 : chain[k]);
 
-        rt->orphan_walk_entries++;
-        if (!orphan_visible(gp)) continue;
-        rt->orphan_walk_visible++;
-        if (!orphan_candidate(gp, &p, &b)) continue;
-        candidates++;
-        t = orphan_script_takes_of(rt, b->filename);
-        if (!best_p[0] || t < best_q[0]) { best_p[0] = p; best_b[0] = b; best_q[0] = t; }
-        if (b->spells_net_entry && (!best_p[1] || t < best_q[1])) {
-            best_p[1] = p; best_b[1] = b; best_q[1] = t;
+        DCHECK(k < 0 || chain[k] != 0, "the running timeline's chain names the baseline, which the walk reads first");
+        rt->orphan_walk_lists++;
+        if (!tl) continue;
+        list_for_each(el, &tl->fns) {
+            const JSOrphanFnNode *nd = list_entry(el, JSOrphanFnNode, link);
+            JSGCObjectHeader *gp = &nd->p->header;
+            JSObject *p;
+            JSFunctionBytecode *b;
+            uint32_t t;
+
+            if (early && nd->seq > best_s[1]) break;
+            rt->orphan_walk_entries++;
+            DCHECK(orphan_visible(gp), "the orphan walk read an entry of a timeline the running one does not "
+                                       "continue — the host's timeline chain and its continuation test disagree");
+            rt->orphan_walk_visible++;
+            if (!orphan_candidate(gp, &p, &b)) continue;
+            candidates++;
+            t = orphan_script_takes_of(rt, b->filename);
+            if (!best_p[0] || t < best_q[0] || (t == best_q[0] && nd->seq < best_s[0])) {
+                best_p[0] = p; best_b[0] = b; best_q[0] = t; best_s[0] = nd->seq;
+            }
+            if (b->spells_net_entry && (!best_p[1] || t < best_q[1] || (t == best_q[1] && nd->seq < best_s[1]))) {
+                best_p[1] = p; best_b[1] = b; best_q[1] = t; best_s[1] = nd->seq;
+            }
+            if (best_p[1] && !best_q[1]) { early = 1; break; }
         }
-        if (best_p[1] && !best_q[1]) { early = 1; break; }
     }
     /* THE POPULATION IS SUMMED ONLY WHERE THE WALK COULD ANSWER FOR IT. An early exit has seen a FLOOR of the
        candidate set, so folding it in would publish a floor as a mean; the exit is the preference working and

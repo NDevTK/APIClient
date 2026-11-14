@@ -5588,6 +5588,12 @@ int engine_flow_timeline_continues(uint32_t handle) {
     return f != NULL && world_descends_from(f->world, engine_timeline_world(handle));
 }
 
+uint32_t engine_flow_timeline_chain(const uint32_t **chain) {
+    Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
+
+    return f ? world_chain(f->world, chain) : 0;
+}
+
 /* Whether a flow whose world is `w` can reach the closure `fn`: it was built outside every flow, or in `w`'s
    timeline or one `w` descends from. A closure another timeline built holds that timeline's environment. */
 static int engine_world_reaches_fn(WorldId w, JSValueConst fn) {
@@ -6939,10 +6945,10 @@ long engine_orphan_scripts(void) {
 static uint32_t g_orphan_gen_seen;
 static WorldId  g_orphan_gen_world;
 static int      g_orphan_gen_valid;
-/* …and the entries that walk could see, which a memo answer is priced at: the walk it stands for would see them. */
+/* …and the entries and lists that walk read, which a memo answer is priced at: the walk it stands for reads them. */
 static uint64_t g_orphan_gen_visible;
 
-/* Charges an orphan ask its walk's price, the index entries the running timeline can see, as the seed's act (the
+/* Charges an orphan ask its walk's price, the index entries and timeline lists it read, as the seed's act (the
    walk is the act whatever it finds, so its work is FLOW_SITE_ACT's even when the step falls through to a rung of the
    page's own loop). */
 static void engine_orphan_walk_charge(uint64_t visible) {
@@ -7539,7 +7545,7 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     }
     /* Named residual. An empty walk is not "this bundle ships no uncalled code": the take can hand over only a
        body with a live function object of its own (JS_OrphanTakeOne walks the runtime's function objects,
-       `orphan_fns`, and reads `p->u.func.function_bytecode`). Not covered: a body whose only closure was released, the
+       `orphan_tl_map`, reading `p->u.func.function_bytecode`). Not covered: a body whose only closure was released, the
        ordinary shape of a minified bundle's inner helpers. Its bytecode survives only while its enclosing chain's
        root is held (`cpool` is a parent-to-child edge and JSFunctionBytecode has no parent pointer), and for a
        document script the root is the program function object flow_step's completion arm releases through
@@ -7561,23 +7567,22 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     /* The memo is recorded only by an empty walk: a one-at-a-time take leaves the rest of the set standing at
        the same generation (seeding a flow creates no function object), so recording it after a successful take
        would declare a heap of untaken orphans empty for the session. */
-    /* The walk is priced by the entries this timeline can see, the input its cost grows with on this path: the
-       index also holds closures other timelines built, whose number is the schedule's. A memo answer is priced as
-       the walk it stands for, so whether the slot still held this member's walk moves nothing.
+    /* The walk is priced by what it reads, which is a function of this path: the timeline lists of this world's
+       chain (one per world it descends from, and the baseline's) and the entries on them, the closures this
+       timeline can see. A memo answer is priced as the walk it stands for, so whether the slot still held this
+       member's walk moves nothing.
        Named residual. Not covered: a dead closure of this timeline the collector has not freed is still seen, and
        a walk that exits early on a preferred candidate stops where the runtime-wide take counts place it. Next
        diff builds: the index pruned at a closure's death on this path, and the per-script quota as this path's
        takes. Absence shows as: a member of a drained document retiring a few units more or less at a slice twin,
        at a step that asked for an orphan.
-       Named residual. Not covered: the walk steps over every entry of the index, each with an O(log depth)
-       ancestry question, and charges only the visible ones, and it runs in one C activation however many it
-       visits. Next diff builds: an index per timeline, walked over the baseline's list and the running world's
-       ancestors' in creation order so every entry visited is one charged, as a step machine that rests at the
-       work quantum. Absence shows as: `_orphanWalkEntries` far above `_orphanWalkVisible`, or a
-       `sliceOverrunGapWork` at a step whose unit is seed-one-orphan-flow. */
-    uint64_t visible0 = JS_OrphanWalkCost(JS_GetRuntime(ctx)).visible;
+       Named residual. Not covered: the walk runs in one C activation however many entries and lists it reads.
+       Next diff builds: the walk as a step machine that parks its list and node position and rests at the work
+       quantum. Absence shows as: a `sliceOverrunGapWork` at a step whose unit is seed-one-orphan-flow. */
+    const JSOrphanWalkCost cost0 = JS_OrphanWalkCost(JS_GetRuntime(ctx));
     int took = JS_OrphanTakeOne(ctx, engine_orphan_record, &t);
-    const uint64_t visible = JS_OrphanWalkCost(JS_GetRuntime(ctx)).visible - visible0;
+    const JSOrphanWalkCost cost1 = JS_OrphanWalkCost(JS_GetRuntime(ctx));
+    const uint64_t visible = (cost1.visible - cost0.visible) + (cost1.lists - cost0.lists);
     engine_orphan_walk_charge(visible);
     if (!took) {
         g_orphan_gen_seen = gen; g_orphan_gen_world = f->world; g_orphan_gen_valid = 1;

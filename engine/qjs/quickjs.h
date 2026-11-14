@@ -2564,6 +2564,10 @@ typedef struct JSTimeTravelHooks {
        from it. Both NULL, as in a host that installs no flows, stamps 0 and filters nothing. */
     uint32_t (*timeline_handle)(void);
     int (*timeline_continues)(uint32_t handle);
+    /* The running flow's timeline handle and those of every timeline it continues, nearest first, into `*chain`,
+       borrowed until the next call; returns how many (0 outside a flow). The orphan take walks exactly these
+       stamps' closures and the baseline's, and asserts each against `timeline_continues`. */
+    uint32_t (*timeline_chain)(const uint32_t **chain);
     /* Capture a function body's `entered` mark, the byte at `mark` inside the bytecode `body` names (a
        JS_TAG_FUNCTION_BYTECODE value the entry may hold), before the running flow first sets it, so a timeline
        that never ran or took the body reads 0. */
@@ -3581,8 +3585,9 @@ typedef struct {
     uint64_t walks_full;       /* …of which ran to the end of the list rather than exiting early */
     uint64_t full_candidates;  /* candidates seen by THOSE walks only — see above for why not by all of them */
     uint64_t visible;          /* …of the entries, those the running timeline can see (a baseline closure or one
-                                  its own path built): the walk's price, which other timelines' closures leave
-                                  unmoved */
+                                  its own path built), which is every entry the walk reads */
+    uint64_t lists;            /* timeline lists those walks looked up: the baseline's and one per timeline of
+                                  the running one's chain; with `visible`, the walk's price */
 } JSOrphanWalkCost;
 JS_EXTERN JSOrphanWalkCost JS_OrphanWalkCost(JSRuntime *rt);
 /* HOW MANY OF THAT WALK'S TAKES CAME FROM ITS PREFERRED PASS — a body whose source resolved a network door's own

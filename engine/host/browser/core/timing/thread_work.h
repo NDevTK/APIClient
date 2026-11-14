@@ -28,9 +28,10 @@
    calibration box, so 6 units per KiB. A key is the predicate's spelling and grows with the path that built
    it, which is why a probe is priced by its bytes and not per call. */
 #define THREAD_WORK_UNITS_PER_KIB_CONSTRAINT 6
-/* The orphan take walks the runtime's whole object list (quickjs.c's JS_OrphanTakeOne), so it is priced per 1024
-   heap entries visited: 112 ns an entry on the live `platform` fixture at load ~35 (scratchpad
-   level1w_walkrate.sh: 59876243 entries over 6.72 s of thread CPU), read as about half that unloaded. */
+/* The orphan take walks the running timeline's lists of function objects (quickjs.c's JS_OrphanTakeOne), so it is
+   priced per 1024 entries and lists read: 112 ns an entry on the live `platform` fixture at load ~35 (scratchpad
+   level1w_walkrate.sh: 59876243 entries over 6.72 s of thread CPU), read as about half that unloaded, measured
+   on the walk that read every timeline's entries and asked each its ancestry. */
 #define THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES 256
 /* The cycle collector, per 1024 units of its work (quickjs.h's JS_GCStep: an object or edge visited, an object
    freed), banked by solver/engine.c's engine_collect_slice in the instance's currency rather than a flow's,
@@ -87,7 +88,7 @@ typedef enum {
     THREAD_WORK_CSS_PARSE,      /* bytes a style sheet parse tokenized (core/css/css_style_declaration.c) */
     THREAD_WORK_XML_PARSE,      /* bytes an XML parse step consumed (core/xml/xml_parse.c's xml_parse_step) */
     THREAD_WORK_CONSTRAINT,     /* a path-constraint key hashed for a probe (solver/concolic.c's cons_hash) */
-    THREAD_WORK_ORPHAN_WALK,    /* heap entries an orphan take visited (solver/engine.c's engine_orphan_seed) */
+    THREAD_WORK_ORPHAN_WALK,    /* entries and lists an orphan take read (solver/engine.c's engine_orphan_seed) */
     THREAD_WORK_INTL,           /* an Intl host question's bytes (core/intl/intl_host.h) */
     THREAD_WORK_LAYOUT_BOX,     /* a §9.4.1 question body run, charged per question answered (layout_job.c) */
     THREAD_WORK_LAYOUT_LINE,    /* a line box fill or intrinsic run's items taken (layout_job.c's spends) */
@@ -112,7 +113,7 @@ void thread_work_begin(ThreadWorkSpan *s);
    dev and a release build. */
 void thread_work_end(ThreadWorkSpan *s, ThreadWorkKind kind, uint64_t bytes);
 
-/* Charge `bytes` of `kind` (heap entries for THREAD_WORK_ORPHAN_WALK) to the running flow's clock at the kind's
+/* Charge `bytes` of `kind` (entries and lists for THREAD_WORK_ORPHAN_WALK) to the running flow's clock at the kind's
    rate per 1024 (rounded down), through the
    interpreter's retired-work count (quickjs.h's JS_FlowRetireWork). Script parse is charged by quickjs's
    tokenizer itself and is not a kind this takes. With no flow running the charge is discarded at the next

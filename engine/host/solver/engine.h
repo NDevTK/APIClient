@@ -1054,9 +1054,11 @@ uint64_t engine_flow_timeline(void);
 /* Install as JSTimeTravelHooks.timeline_handle and .timeline_continues: the timeline engine_flow_timeline reads, as
    its world's serial (every flow's world is minted by this instance in this session), or 0 when no flow runs; and
    whether that timeline is the world a handle names or descends from it (world_descends_from). Host time
-   continues no timeline. */
+   continues no timeline. And, as .timeline_chain, the handles of that world and every world it descends from,
+   nearest first (world_chain). */
 uint32_t engine_flow_timeline_handle(void);
 int      engine_flow_timeline_continues(uint32_t handle);
+uint32_t engine_flow_timeline_chain(const uint32_t **chain);
 
 /* How many times the dispatch loop context-switched between flows, reported because an interleaving scheduler
    and a FIFO one agree on easy pages, so the interleave has to be observable on its own. Then the jobs queued

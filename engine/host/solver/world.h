@@ -192,6 +192,10 @@ typedef struct {
 } WorldAncestryCensus;
 WorldAncestryCensus world_ancestry_census(void);
 
+/* The serials of `w` and of every world it descends from, nearest first, into `*serials`, borrowed until the next
+   call; returns how many. O(depth of `w`). `w` was minted by this instance in this session. */
+uint32_t world_chain(WorldId w, const uint32_t **serials);
+
 /* MINT a root world, for a flow created in this instance from the baseline. */
 WorldId world_mint(void);
 

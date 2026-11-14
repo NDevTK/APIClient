@@ -788,6 +788,32 @@ bool world_descends_from(WorldId w, WorldId a)
 
 WorldAncestryCensus world_ancestry_census(void) { return g_ancestry; }
 
+uint32_t world_chain(WorldId w, const uint32_t **serials)
+{
+    static uint32_t *buf;
+    static uint32_t cap;
+    uint32_t n = 0, v;
+
+    DCHECK(w.doc == g_doc && w.session == g_session && w.serial != 0 && w.serial <= g_minted_n,
+           "the chain of a world this instance did not mint in this session was asked for — its edges are another "
+           "table's");
+    if (g_minted[w.serial - 1].depth + 1 > cap) {
+        uint32_t c = cap ? cap : 64;
+        uint32_t *g;
+
+        while (c < g_minted[w.serial - 1].depth + 1) c *= 2;
+        g = realloc(buf, (size_t)c * sizeof *g);
+        CHECK(g != NULL, "world registry: OOM growing a world chain");
+        buf = g;
+        cap = c;
+    }
+    for (v = w.serial; v != 0; v = g_minted[v - 1].parent.serial) buf[n++] = v;
+    DCHECK(n == g_minted[w.serial - 1].depth + 1, "a world's chain is not its depth plus one long — the depth "
+                                                   "recorded at mint and the fork edges disagree");
+    *serials = buf;
+    return n;
+}
+
 WorldRel world_vec_relate(const char *a, const char *b)
 {
     const WorldId *anc_a, *anc_b;
