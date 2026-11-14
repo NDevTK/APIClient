@@ -22,10 +22,6 @@ typedef struct {
     size_t n_chunks, cap_chunks;
 } WasmRefs;
 
-/* Neither record owns a JSValue. */
-static const CowRecord LENGTH_REC = { sizeof(WasmRefsLength), NULL, 0 };
-static const CowRecord CHUNK_REC = { WASM_REFS_CHUNK * sizeof(WasmValue), NULL, 0 };
-
 static JSClassID g_class;
 
 static WasmRefs *refs_of(JSValueConst v)
@@ -35,6 +31,27 @@ static WasmRefs *refs_of(JSValueConst v)
     DCHECK(r != NULL, "a WebAssembly reference vector operation was handed something that is not one");
     return r;
 }
+
+/* A record's place in its vector, for its cross-session form (solver/cow.h's CowRecordCross): the length is the
+   one place 1, a chunk is its index plus one. */
+static uint32_t length_place(JSValueConst owner, const void *p)
+{
+    return p == &refs_of(owner)->length ? 1 : 0;
+}
+static uint32_t chunk_place(JSValueConst owner, const void *p)
+{
+    const WasmRefs *r = refs_of(owner);
+
+    for (size_t k = 0; k < r->n_chunks; k++)
+        if (r->chunks[k] == p) return (uint32_t)(k + 1);
+    return 0;
+}
+/* Neither record owns a JSValue or holds a pointer: a length, and elements whose references are function
+   addresses. */
+static const CowRecordCross LENGTH_CROSS = { "wasm refs length", length_place };
+static const CowRecordCross CHUNK_CROSS = { "wasm refs chunk", chunk_place };
+static const CowRecord LENGTH_REC = { sizeof(WasmRefsLength), NULL, 0, .host = &LENGTH_CROSS };
+static const CowRecord CHUNK_REC = { WASM_REFS_CHUNK * sizeof(WasmValue), NULL, 0, .host = &CHUNK_CROSS };
 
 static void refs_release(WasmRefs *r)
 {

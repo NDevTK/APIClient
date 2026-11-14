@@ -18,14 +18,48 @@ static JSClassID g_class;
 static const uint16_t TABLE_VALS[] = { offsetof(WasmTableInstance, refs) };
 static const uint16_t ELEM_VALS[] = { offsetof(WasmElemInstance, refs) };
 static const uint16_t MEM_VALS[] = { 0 };
-static const CowRecord COUNT_REC = { sizeof(size_t), NULL, 0 };
+/* A record's place in its store, for its cross-session form (solver/cow.h's CowRecordCross): a list's count is
+   the list's ordinal, an entry its address plus one. A count, a global (its value's bits and a type index) and a
+   data segment (indices and a length) hold no pointer. */
+static uint32_t list_place(const WasmList *l, const void *p, size_t size)
+{
+    for (size_t c = 0; c < l->n_chunks; c++) {
+        const uint8_t *b = l->chunks[c];
+
+        if ((const uint8_t *)p >= b && (const uint8_t *)p < b + WASM_LIST_CHUNK * size)
+            return (uint32_t)(c * WASM_LIST_CHUNK + (size_t)((const uint8_t *)p - b) / size + 1);
+    }
+    return 0;
+}
+static uint32_t count_place(JSValueConst owner, const void *p)
+{
+    const WasmStore *s = wasm_store_of(owner);
+    const WasmList *lists[] = { &s->funcs, &s->globals, &s->tables, &s->mems, &s->elems, &s->datas, &s->instances,
+                                &s->types };
+
+    for (size_t k = 0; k < sizeof lists / sizeof *lists; k++)
+        if (p == &lists[k]->n) return (uint32_t)(k + 1);
+    return 0;
+}
+static uint32_t global_place(JSValueConst owner, const void *p)
+{
+    return list_place(&wasm_store_of(owner)->globals, p, sizeof(WasmGlobalInstance));
+}
+static uint32_t data_place(JSValueConst owner, const void *p)
+{
+    return list_place(&wasm_store_of(owner)->datas, p, sizeof(WasmDataInstance));
+}
+static const CowRecordCross COUNT_CROSS = { "wasm store count", count_place };
+static const CowRecordCross GLOBAL_CROSS = { "wasm store global", global_place };
+static const CowRecordCross DATA_CROSS = { "wasm store data", data_place };
+static const CowRecord COUNT_REC = { sizeof(size_t), NULL, 0, .host = &COUNT_CROSS };
 static const CowRecord FUNC_REC = { sizeof(WasmFuncInstance), NULL, 0 };
-static const CowRecord GLOBAL_REC = { sizeof(WasmGlobalInstance), NULL, 0 };
+static const CowRecord GLOBAL_REC = { sizeof(WasmGlobalInstance), NULL, 0, .host = &GLOBAL_CROSS };
 static const CowRecord TABLE_REC = { sizeof(WasmTableInstance), TABLE_VALS, 1 };
 static const CowRecord MEM_REC = { sizeof(JSValue), MEM_VALS, 1 };
 static const CowRecord INSTANCE_REC = { sizeof(JSValue), MEM_VALS, 1 };
 static const CowRecord ELEM_REC = { sizeof(WasmElemInstance), ELEM_VALS, 1 };
-static const CowRecord DATA_REC = { sizeof(WasmDataInstance), NULL, 0 };
+static const CowRecord DATA_REC = { sizeof(WasmDataInstance), NULL, 0, .host = &DATA_CROSS };
 static const CowRecord POINTER_REC = { sizeof(void *), NULL, 0 };
 
 /* Entry `i` of `l`, of `size` bytes, which must exist. */
