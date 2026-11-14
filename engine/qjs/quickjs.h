@@ -3969,14 +3969,16 @@ JS_EXTERN int JS_FlowGraphRead(JSContext *ctx, const JSFlowGraph *g, JSValue *ro
 JS_EXTERN size_t JS_FlowGraphBytes(const JSFlowGraph *g, const uint8_t **bytes);
 JS_EXTERN uint32_t JS_FlowGraphAnchors(const JSFlowGraph *g, const JSValue **anchors);
 JS_EXTERN void JS_FlowGraphFree(JSContext *ctx, JSFlowGraph *g);
-/* The same over a flow's roots (JSFlowGraphRoots, below): its values and its bases, each base written with the
-   heap frames stashed on it. JS_FlowGraphReadFlow rebuilds the values into `vals` and each base into `frames`, in
-   the order written, as a suspended flow the caller owns (JS_FlowResume, JS_FlowFree), and each activation root
-   into `acts`, one counted reference each (JS_AsyncDataUnref). A part of a frame the writer has no body for is a
-   DFAIL naming it as the sale census does. */
+/* The same over a flow's roots (JSFlowGraphRoots, below): its values, its bases and its rings of parked bases,
+   each base written with the heap frames stashed on it and a parked one with its park. JS_FlowGraphReadFlow
+   rebuilds the values into `vals`, each base into `frames` as a suspended flow the caller owns (JS_FlowResume,
+   JS_FlowFree), each ring into `parked` as a detached set the caller owns (JS_PutParkedFlows,
+   JS_FreeParkedFlows), all in the order written, and each activation root into `acts`, one counted reference each
+   (JS_AsyncDataUnref). A part of a frame the writer has no body for is a DFAIL naming it as the sale census does. */
 struct JSFlowGraphRoots;
 JS_EXTERN JSFlowGraph *JS_FlowGraphWriteFlow(JSContext *ctx, const struct JSFlowGraphRoots *roots, uint32_t floor);
-JS_EXTERN int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames, void **acts);
+JS_EXTERN int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames, void **parked,
+                                   void **acts);
 /* A flow write's bytes taken out for a disk tier and put back before its read: the caller owns them in between,
    allocated with the C library's malloc, and the graph keeps its anchors, cells and holds, which name objects of
    this process, so the bytes are read back only within it. */

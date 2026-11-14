@@ -227,6 +227,7 @@ typedef struct FlowSold {
     int track_n;
     int n_vals;   /* the graph's value roots */
     int framed;   /* the one agent held a frame, the graph's one base */
+    int parked;   /* the flow held a ring of parked bases, the graph's one ring (Flow::parked) */
     void **cells;   /* the head's closure cells (JSVarRef), one counted reference each */
     int n_cells;
     int n_acts;     /* the graph's activation roots, the head's activation swaps in the order it names them */

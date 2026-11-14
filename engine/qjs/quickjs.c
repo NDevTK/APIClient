@@ -48708,6 +48708,8 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
     fg_u32(&g->bytes, (uint32_t)r->n_vals);
     if (rbuf.len) fg_put(&g->bytes, rbuf.b, rbuf.len);
     fg_u32(&g->bytes, g->frames.bases);
+    fg_u32(&g->bytes, (uint32_t)r->n_frames);
+    fg_u32(&g->bytes, (uint32_t)r->n_parked);
     if (w.fbuf.len) fg_put(&g->bytes, w.fbuf.b, w.fbuf.len);
     fg_put(&g->bytes, abuf.b, abuf.len);
     if (bbuf.len) fg_put(&g->bytes, bbuf.b, bbuf.len);
@@ -48782,7 +48784,8 @@ static uint32_t fg_cross_shape(JSValueConst a)
          : 0x80000000u | (uint32_t)((JSFunctionBytecode *)JS_VALUE_GET_PTR(a))->byte_code_len;
 }
 
-static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames, void **acts);
+static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames, void **parked,
+                   void **acts);
 
 /* The thing the seal named `name`, if it is alive and of GC type `type`. */
 static JSGCObjectHeader *bl_thing_at(JSRuntime *rt, uint32_t name, int type)
@@ -49011,7 +49014,7 @@ int JS_FlowGraphCrossRead(JSContext *ctx, const uint8_t *bytes, size_t len, cons
     }
     fg_put(&g->bytes, p, (size_t)(end - p));
     g->cross = x;
-    ret = fg_read(ctx, g, roots, NULL, NULL);
+    ret = fg_read(ctx, g, roots, NULL, NULL, NULL);
 done:
 #undef FGX_U32
     JS_FlowGraphFree(ctx, g);
@@ -50195,8 +50198,9 @@ static void fg_rchain_cells(JSAsyncFunctionState *s)
     }
 }
 
-/* Defined beside JSReactionFlow, the record a call-root base is embedded in. */
+/* Defined beside JSReactionFlow, the record a call-root base is embedded in, as is a reaction's park. */
 static JSAsyncFunctionState *fg_rbase_step_root(FGReader *r);
+static void fg_rpark(FGReader *r, JSAsyncFunctionState *s, struct list_head *ring);
 
 static JSAsyncFunctionState *fg_rbase_bytecode(FGReader *r)
 {
@@ -50243,12 +50247,23 @@ static JSAsyncFunctionState *fg_rbase_bytecode(FGReader *r)
     return s;
 }
 
-static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames, void **acts)
+/* One base by its kind (fg_frame_base). */
+static JSAsyncFunctionState *fg_rbase(FGReader *r)
+{
+    uint8_t kind = fg_r8(r);
+
+    CHECK(kind == 'b' || kind == 'r', "flow graph: a base carries a kind this reader does not know");
+    return kind == 'b' ? fg_rbase_bytecode(r) : fg_rbase_step_root(r);
+}
+
+static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames, void **parked,
+                   void **acts)
 {
     FGReader r = { 0 };
     const uint8_t *kinds;
-    uint32_t n, n_bases, n_host = 0;
+    uint32_t n, n_bases, n_fr, n_rings, n_host = 0;
     JSValue *scratch;
+    JSAsyncFunctionState **bases;
 
     CHECK(g->n_gaps == 0, "flow graph: a survey's graph was handed to the reader — it holds placeholders for what no "
                           "writer could write, so it is not a graph");
@@ -50315,15 +50330,29 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     CHECK(n == g->n_roots, "flow graph: the serialized root count disagrees with the graph's");
     for (uint32_t i = 0; i < n; i++) roots[i] = fg_rvalue(&r);
     n_bases = fg_r32(&r);
-    CHECK(n_bases == g->frames.bases, "flow graph: the serialized base count disagrees with the graph's");
-    CHECK(n_bases == 0 || frames != NULL, "flow graph: a graph holding a flow's bases was handed to a reader of "
-                                          "values");
-    for (uint32_t i = 0; i < n_bases; i++) {
-        uint8_t kind = fg_r8(&r);
+    n_fr = fg_r32(&r);
+    n_rings = fg_r32(&r);
+    CHECK(n_bases == g->frames.bases && n_fr <= n_bases,
+          "flow graph: the serialized base counts disagree with the graph's");
+    CHECK((n_fr == 0 || frames != NULL) && (n_rings == 0 || parked != NULL),
+          "flow graph: a graph holding a flow's bases or rings was handed to a reader of values");
+    bases = calloc(n_bases ? n_bases : 1, sizeof *bases);
+    CHECK(bases != NULL, "flow graph: OOM rebuilding a graph's base table");
+    n = 0;
+    for (; n < n_fr; n++) frames[n] = (JSValue *)(bases[n] = fg_rbase(&r));
+    for (uint32_t k = 0; k < n_rings; k++) {   /* each ring: its member count, then each member and its park */
+        struct list_head ring;
+        uint32_t m = fg_r32(&r);
 
-        CHECK(kind == 'b' || kind == 'r', "flow graph: a base carries a kind this reader does not know");
-        frames[i] = (JSValue *)(kind == 'b' ? fg_rbase_bytecode(&r) : fg_rbase_step_root(&r));
+        CHECK(m > 0 && m <= n_bases - n, "flow graph: a ring's member count is outside the bases written");
+        init_list_head(&ring);
+        for (uint32_t j = 0; j < m; j++, n++) {
+            bases[n] = fg_rbase(&r);
+            fg_rpark(&r, bases[n], &ring);
+        }
+        parked[k] = js_parked_ring_detach(&ring);
     }
+    CHECK(n == n_bases, "flow graph: the bases read are not the ones its frames and rings count");
     n = fg_r32(&r);
     CHECK(n == 0 || acts != NULL, "flow graph: a graph holding activation roots was handed to a reader of values");
     for (uint32_t i = 0; i < n; i++) {   /* each activation root (fg_act_root), one more holder */
@@ -50423,7 +50452,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     CHECK(r.n_acts == g->n_acts, "flow graph: the resume frames read are not the activations the graph counts");
     fg_rresolve(&r);
     for (uint32_t i = 0; i < n_bases; i++) {   /* each base's function now holds its body */
-        const JSStackFrame *sf = &((JSAsyncFunctionState *)frames[i])->frame;
+        const JSStackFrame *sf = &bases[i]->frame;
         const JSObject *fp = JS_VALUE_GET_OBJ(sf->cur_func);
         const JSFunctionBytecode *b = js_class_has_bytecode(fp->class_id) ? fp->u.func.function_bytecode : NULL;
 
@@ -50431,7 +50460,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
                   || (b != NULL && sf->cur_pc >= b->byte_code_buf && sf->cur_pc <= b->byte_code_buf + b->byte_code_len),
               "flow graph: a rebuilt base's function is not the one its frame was written against");
         /* and each heap frame's, whose closure the graph may have built after the frame (a private function) */
-        for (TrampFrame *t = ((JSAsyncFunctionState *)frames[i])->tramp_top; t; t = t->up) {
+        for (TrampFrame *t = bases[i]->tramp_top; t; t = t->up) {
             const JSStackFrame *tsf = tramp_live_sf(t);
             const JSFunctionBytecode *tb;
 
@@ -50444,8 +50473,9 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
                                 : tb == t->b,
                   "flow graph: a rebuilt heap frame's function is not the one its frame was written against");
         }
-        fg_rchain_cells((JSAsyncFunctionState *)frames[i]);
+        fg_rchain_cells(bases[i]);
     }
+    (free)(bases);
     if (g->cross && g->cross->built)
         for (uint32_t i = 0; i < r.n_objs; i++) g->cross->built(r.objs[i], g->cross->opaque);
     for (uint32_t i = 0; i < r.n_objs; i++) JS_FreeValue(ctx, r.objs[i]);
@@ -50458,8 +50488,11 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     return 0;
 }
 
-int JS_FlowGraphRead(JSContext *ctx, const JSFlowGraph *g, JSValue *roots) { return fg_read(ctx, g, roots, NULL, NULL); }
-int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames, void **acts)
+int JS_FlowGraphRead(JSContext *ctx, const JSFlowGraph *g, JSValue *roots)
+{
+    return fg_read(ctx, g, roots, NULL, NULL, NULL);
+}
+int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames, void **parked, void **acts)
 {
     DCHECK(g->bytes.b != NULL || g->bytes.len == 0,
            "a flow graph was read while its bytes were taken out (JS_FlowGraphTakeBytes) and not put back");
@@ -50470,7 +50503,7 @@ int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue 
     /* A settled write's rebuild is residency: one birth per written object, a named one's body into a scratch. */
     DCHECK(!g->named_objs || c->residency > 0, "flow graph: a settled write was read outside a residency span, so "
                                                "its rebuild would owe a path collection");
-    ret = fg_read(ctx, g, vals, frames, acts);
+    ret = fg_read(ctx, g, vals, frames, parked, acts);
     DCHECKF(!g->named_objs || c->residency_births - born0 == g->n_objs, "flow graph: a settled write's read bore "
             "%llu JS objects where it wrote %u", (unsigned long long)(c->residency_births - born0), g->n_objs);
     gc_absent(ctx->rt, -(int64_t)g->absent);
@@ -87516,6 +87549,22 @@ static const char *fg_park_site(const JSAsyncFunctionState *s)
     return "unnamed";
 }
 
+/* A parked base's park record (flow_park_write), after its base and chain: 'p' and the realm the park resumes
+   in. The site is the base's kind (a reaction parks its call root; an async resume parks its activation's base),
+   so the reader re-derives the site's three functions and its handle from the base it rebuilt. */
+static void fg_park(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s)
+{
+    if (s->park_fn != js_reaction_park_resume) {
+        fg_frame_gap(w, FG_GAP_PARK, 0, fg_park_site(s));
+        return;
+    }
+    DCHECK(s->base_kind == FLOW_BASE_STEP_ROOT && s->park_free_fn == js_reaction_park_free
+               && s->park_clone_fn == js_reaction_park_clone && s->park_opaque == (void *)s && s->park_ctx != NULL,
+           "flow graph: a reaction's park record is not the one reaction_flow_step writes over its call root");
+    fg_u8(out, 'p');
+    fg_u32(out, fg_realm(w, s->park_ctx));
+}
+
 /* A bytecode base: 'b', its body (an anchor), its function and receiver, the count it was called with and the
    count its frame holds, its flags (a pending throw, strict mode, a constructor call, a live point on its
    chain), its program counter as an offset into the body, its live slots from the first argument, and its cells
@@ -87850,7 +87899,22 @@ static JSAsyncFunctionState *fg_rbase_step_root(FGReader *r)
     return s;
 }
 
-/* One base: its record by its kind, its park, each heap frame stashed on it with what waits on that frame, and
+/* A ring member's park record (fg_park), over the call-root base just rebuilt: the reaction's park, as
+   reaction_flow_step writes it, appended to `ring` in the order written. */
+static void fg_rpark(FGReader *r, JSAsyncFunctionState *s, struct list_head *ring)
+{
+    uint32_t ri;
+
+    CHECK(fg_r8(r) == 'p' && s->base_kind == FLOW_BASE_STEP_ROOT,
+          "flow graph: a ring member carries no park record, or one over a base its site does not park");
+    ri = fg_r32(r);
+    CHECK(ri < r->g->n_realms, "flow graph: a park's realm is no realm the graph holds");
+    flow_park_write(r->g->realms[ri], s, js_reaction_park_resume, js_reaction_park_free, js_reaction_park_clone,
+                    (JSReactionFlow *)s);
+    list_add_tail(&s->park_link, ring);
+}
+
+/* One base: its record by its kind, each heap frame stashed on it with what waits on that frame, its park, and
    for a survey the values the unwritten parts hold. A base's kind names the record it is embedded in. */
 static void fg_frame_base(FGWriter *w, JSAsyncFunctionState *s)
 {
@@ -87863,7 +87927,6 @@ static void fg_frame_base(FGWriter *w, JSAsyncFunctionState *s)
     if (s->base_kind == FLOW_BASE_BYTECODE) fg_base_bytecode(w, &w->fbuf, s);
     else if (s->base_kind == FLOW_BASE_STEP_ROOT) fg_base_step_root(w, &w->fbuf, s);
     else fg_frame_gap(w, FG_GAP_FRAME_BASE, s->base_kind, NULL);
-    if (s->park_fn) fg_frame_gap(w, FG_GAP_PARK, 0, fg_park_site(s));
     for (TrampFrame *t = s->tramp_top; t; t = t->up, depth++) {
         JSAsyncGeneratorData *agd = tramp_agen_data(t);
 
@@ -87883,6 +87946,7 @@ static void fg_frame_base(FGWriter *w, JSAsyncFunctionState *s)
             fg_frame_gap(w, FG_GAP_REQUESTER, t->seq_req_kind, NULL);
     }
     if (s->base_kind != FLOW_BASE_ASYNC_CALL && s->tramp_top) fg_chain_calls(w, &w->fbuf, s, depth);
+    if (s->park_fn) fg_park(w, &w->fbuf, s);   /* after the chain, which the base's reader reads with it */
     fr->heap += depth;
     if (depth > fr->depth) fr->depth = depth;
     if (!w->survey) return;
@@ -87904,15 +87968,30 @@ static void fg_frame_base(FGWriter *w, JSAsyncFunctionState *s)
     }
 }
 
+/* The bases a flow was handed, unparked, then each ring of parked bases: its member count, then each member in
+   the ring's order (the pump's), its park record after its base. */
 static void fg_frames(FGWriter *w, const JSFlowGraphRoots *r)
 {
     DCHECK(g_fg_frames == NULL, "flow graph: a frame survey was begun inside another — its walk state is one static");
     g_fg_frames = w;
-    for (int i = 0; i < r->n_frames; i++) fg_frame_base(w, (JSAsyncFunctionState *)r->frames[i]);
+    for (int i = 0; i < r->n_frames; i++) {
+        JSAsyncFunctionState *s = (JSAsyncFunctionState *)r->frames[i];
+
+        DCHECK(s->park_fn == NULL, "flow graph: a flow's own base is parked — a parked base stands in a ring");
+        fg_frame_base(w, s);
+    }
     for (int i = 0; i < r->n_parked; i++) {
         struct list_head *first = r->parked[i], *el = first;
+        uint32_t m = 0;
+
+        DCHECK(first != NULL, "flow graph: a ring root is NULL — a flow with no parks hands no ring");
+        do { m++; el = el->next; } while (el != first);
+        fg_u32(&w->fbuf, m);
         do {
-            fg_frame_base(w, list_entry(el, JSAsyncFunctionState, park_link));
+            JSAsyncFunctionState *s = list_entry(el, JSAsyncFunctionState, park_link);
+
+            DCHECK(s->park_fn != NULL, "flow graph: a ring holds a base that is not parked");
+            fg_frame_base(w, s);
             el = el->next;
         } while (el != first);
     }
