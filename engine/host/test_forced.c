@@ -1722,7 +1722,8 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-catch-owed", "/api/sl-pexec-owed", "/api/sl-asyncfn-owed",
                                         "/api/sl-root-owed", "/api/sl-apply-owed",
                                         "/api/sl-asyncres-owed", "/api/sl-find-owed", "/api/sl-cell-owed",
-                                        "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed" };
+                                        "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed",
+                                        "/api/sl-spread-owed" };
 
     urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
@@ -3024,6 +3025,7 @@ TF_DOCS[] = {
     { "saledispatch", HTML_SALEDISPATCH },
     { "salemany", HTML_SALEMANY },
     { "saleusp", HTML_SALEUSP },
+    { "salespread", HTML_SALESPREAD },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20244,7 +20246,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sale-many-spill-index: in salemany, the pager's pick of the stub whose bytes go to the disk tier stood over
    a thousand written stubs and read at most four per family it read off an index.
    sale-usp-*: as sale-find-*, for a member sold resting at the fork URLSearchParams.get asked of a list parsed
-   from the query, its report reading the arm that holds the tuple. */
+   from the query, its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*, for a member
+   sold in a Proxy's getOwnPropertyDescriptor trap an object spread called. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -20261,8 +20264,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
     int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, rr = 1, fw = 1, fr = 1, cw = 1, cr = 1, sw = 1, sr = 1;
-    int dw = 1, dr = 1, mi = 1, ms = 1, uw = 1, ur = 1;
-    const char *uwwhy = NULL, *urwhy = NULL;
+    int dw = 1, dr = 1, mi = 1, ms = 1, uw = 1, ur = 1, pw = 1, pq = 1;
+    const char *uwwhy = NULL, *urwhy = NULL, *pwwhy = NULL, *pqwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL;
@@ -20484,6 +20487,27 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "did not return within the session on the arm whose query holds the tuple");
     }
     {
+        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
+                          tf_hist_above(js, "\"hFrameHeap\":[", 1) > 0;
+        const char *unarmed = "NOT ARMED: the act sold nothing, or no sold member held a heap frame (`hFrameHeap`), so "
+                              "none was sold in the trap";
+
+        fold_row(&pw, &pwwhy, armed, unarmed);
+        fold_row(&pw, &pwwhy, gk_end && !tf_span_has(gk, gk_end, "CopyDataProperties, the object spread\"")
+                                  && !tf_span_has(gk, gk_end, "\"stepField props\"")
+                                  && !tf_span_has(gk, gk_end, "\"stepField array\"")
+                                  && !tf_span_has(gk, gk_end, "\"stepField views\""),
+                 "a sale waited on the spread's machine, a `props` or `array` field or an unaudited state (`views`), "
+                 "or the result carries no `waitsGapKinds`: the machine the trap's frame waits on was not written");
+        fold_row(&pq, &pqwhy, armed, unarmed);
+        fold_row(&pq, &pqwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&pq, &pqwhy, param_value_is(js, "/api/sl-spread-busy", "n", "100000")
+                                  && param_value_is(js, "/api/sl-spread-busy", "a", "5"),
+                 "NOT REACHED: no /api/sl-spread-busy?n=100000&a=5 record, so the member sold in the trap did not "
+                 "return within the session with its count and the copied property");
+    }
+    {
         const char *scc = cat ? strstr(cat, "\"cells\":") : NULL;
 
         fold_row(&cw, &cwwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && scc &&
@@ -20633,6 +20657,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-dispatch-returns", dr, "slDpOwe", SESS_EXPLORE, drwhy },
         { "sale-usp-written", uw, "slUsOwe", SESS_EXPLORE, uwwhy },
         { "sale-usp-returns", ur, "slUsOwe", SESS_EXPLORE, urwhy },
+        { "sale-spread-written", pw, "slSpOwe", SESS_EXPLORE, pwwhy },
+        { "sale-spread-returns", pq, "slSpOwe", SESS_EXPLORE, pqwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },

@@ -10,9 +10,9 @@
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
-   `saleswap`, `saledispatch`, `salemany` and `saleusp` are described at their constants. Nineteen of test_forced.c's
-   exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before including
-   this file. */
+   `saleswap`, `saledispatch`, `salemany`, `saleusp` and `salespread` are described at their constants. Twenty of
+   test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines before
+   including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -347,6 +347,27 @@ static const char HTML_SALEUSP[] =
     "  var slUsG = slUsP.get('q') === null ? 0 : 1;"
     TF_SALE_BUSY
     "  fetch('/api/sl-usp-busy?n=' + slN + '&g=' + slUsG);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm's loop runs in the getOwnPropertyDescriptor trap of a Proxy, made before the
+   fork, that an object spread reads (ECMA-262's CopyDataProperties), so the member sold beside the owing
+   one stands in a frame the spread's machine waits on while it holds the source's key snapshot. */
+static const char HTML_SALESPREAD[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slSpN = 0, slSpOwe = location.hash === '#owe';"
+    "var slSpSrc = new Proxy({ a: 5 }, { getOwnPropertyDescriptor: function (t, k) {"
+    "  for (var i = 0; i < 200000; i++) slSpN += i & 1;"
+    "  return Reflect.getOwnPropertyDescriptor(t, k); } });"
+    "if (slSpOwe) {"
+    "  fetch('/api/sl-spread-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-spread-done?b=' + t.length); });"
+    "} else {"
+    "  var slSpO = { ...slSpSrc };"
+    "  fetch('/api/sl-spread-busy?n=' + slSpN + '&a=' + slSpO.a);"
     "}"
     "</script>"
     TF_CANVAS_INK
