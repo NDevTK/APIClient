@@ -559,7 +559,7 @@ static char *park_unhex(const char *p, const char *end)
     size_t n = (size_t)(end - p), i;
     char *out;
 
-    DCHECK(n > 0 && (n & 1) == 0,
+    CHECK(n > 0 && (n & 1) == 0,
            "a hex field of the park document is empty or has an odd number of digits — it was truncated on the "
            "way out or split on the way back. Half an @S breakout substitutes nothing while still reporting as "
            "a candidate that was tried; half a routed record is a message that decodes to bytes no peer sent");
@@ -567,7 +567,7 @@ static char *park_unhex(const char *p, const char *end)
     CHECK(out, "the cold tier could not rebuild a parked candidate's text");
     for (i = 0; i < n; i += 2) {
         int hi = park_hexval(p[i]), lo = park_hexval(p[i + 1]);
-        DCHECK(hi >= 0 && lo >= 0,
+        CHECK(hi >= 0 && lo >= 0,
                "a hex field of the park document is not lower-case hex — this file wrote it and nothing else "
                "may, so the document did not come from this engine's park");
         out[i / 2] = (char)((hi << 4) | lo);
@@ -816,6 +816,58 @@ static void park_rec_scalars(const Flow *f)
     g_parked_census.scalars++;
 }
 
+/* The assumed application state and environment arms the path rests on (flow.h's `assumed_reads`, `assumed_slots`
+   and `env_slots`), one 'a' record after the flow's 'u' record when it holds any: `a<reads>,<slots>,<envs>`, then
+   each read's name in hex, then each slot and each environment slot as `<slot>,<hex name>`, ascending. The writer
+   and the reader's comparison render through one function, so the two cannot spell it differently. */
+typedef void (*ParkPut)(const char *s, size_t n, void *arg);
+static void park_put_doc(const char *s, size_t n, void *arg) { (void)arg; park_raw(s, n); }
+static void park_put_num(ParkPut put, void *arg, long long v)
+{
+    char b[24];
+    int n = snprintf(b, sizeof b, ",%lld", v);
+
+    put(b, (size_t)n, arg);
+}
+static void park_put_hex(ParkPut put, void *arg, const char *s)
+{
+    static const char H[] = "0123456789abcdef";
+
+    put(",", 1, arg);
+    for (const unsigned char *c = (const unsigned char *)s; *c; c++) {
+        char pair[2] = { H[*c >> 4], H[*c & 15] };
+        put(pair, 2, arg);
+    }
+}
+static void park_assumed_render(ParkPut put, void *arg, int nr, const char *const *rn, int ns, const int *sl,
+                                const char *const *sn, int ne, const int *el, const char *const *en)
+{
+    char head[48];
+    int n = snprintf(head, sizeof head, "a%d,%d,%d", nr, ns, ne);
+
+    put(head, (size_t)n, arg);
+    for (int i = 0; i < nr; i++) park_put_hex(put, arg, rn[i]);
+    for (int i = 0; i < ns; i++) { park_put_num(put, arg, sl[i]); park_put_hex(put, arg, sn[i]); }
+    for (int i = 0; i < ne; i++) { park_put_num(put, arg, el[i]); park_put_hex(put, arg, en[i]); }
+}
+static void park_rec_assumed(const Flow *f)
+{
+    for (int i = 0; i < f->assumed_reads; i++)
+        DCHECK(f->assumed_read_names[i] && *f->assumed_read_names[i], "an assumed read has no name");
+    for (int i = 0; i < f->assumed_slots_n; i++)
+        DCHECK(f->assumed_slot_names[i] && *f->assumed_slot_names[i] && f->assumed_slots[i] >= 0 &&
+                   (i == 0 || f->assumed_slots[i] > f->assumed_slots[i - 1]),
+               "an assumed slot has no name, or the slots are not ascending");
+    for (int i = 0; i < f->env_slots_n; i++)
+        DCHECK(f->env_slot_names[i] && *f->env_slot_names[i] && f->env_slots[i] >= 0 &&
+                   (i == 0 || f->env_slots[i] > f->env_slots[i - 1]),
+               "an environment slot has no name, or the slots are not ascending");
+    park_open_rec();
+    park_assumed_render(park_put_doc, NULL, f->assumed_reads, f->assumed_read_names, f->assumed_slots_n,
+                        f->assumed_slots, f->assumed_slot_names, f->env_slots_n, f->env_slots, f->env_slot_names);
+    g_parked_census.assumed++;
+}
+
 static void park_rec_orphan(const Flow *f)
 {
     char rec[17];
@@ -960,18 +1012,18 @@ static void park_doc_agrees(void)
                g_parked_census.delivers + g_parked_census.counters + g_parked_census.born +
                g_parked_census.heapsegs + g_parked_census.heads + g_parked_census.scripts +
                g_parked_census.pinsegs + g_parked_census.pinblobs + g_parked_census.registers +
-               g_parked_census.scalars;
+               g_parked_census.scalars + g_parked_census.assumed;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
-            "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld. A record kind "
+            "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, a %ld. A record kind "
             "was written without counting itself, so every host that asks what this residue carries is told a "
             "kind that ran did not, and a census nobody can check is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
             g_parked_census.worlds, g_parked_census.orphans, g_parked_census.commits,
             g_parked_census.delivers, g_parked_census.counters, g_parked_census.born, g_parked_census.heapsegs,
             g_parked_census.heads, g_parked_census.scripts, g_parked_census.pinsegs, g_parked_census.pinblobs,
-            g_parked_census.registers, g_parked_census.scalars);
+            g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -1966,15 +2018,13 @@ static void park_pins(Flow *f)
 /* The parts of a started member's flow record a restore rebuilds and no record writes, into `k` (its scalars are
    the 'u' record's, park_rec_scalars): `record program rows` (its program
    sequence and cursor), `record source cuts` (the sources its history read, the cuts and log the @S search keeps),
-   `record user acts`, `record assumptions` (the absent reads and environment unknowns it is priced by) and `record
-   reply trail`. */
+   `record user acts` and `record reply trail`. Its scalars and assumptions are the 'u' and 'a' records'. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
     if (f->dyn_n) park_cross_kind(k, "record program rows");
     if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on || f->standby_of)
         park_cross_kind(k, "record source cuts");
     if (f->user_acts_n || f->typing_due || f->scroll_asked_n) park_cross_kind(k, "record user acts");
-    if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_cross_kind(k, "record assumptions");
     if (f->trail) park_cross_kind(k, "record reply trail");
 }
 
@@ -2234,6 +2284,7 @@ void cold_park_flow(Flow *f)
     }
     park_rec_counters(f);
     park_rec_scalars(f);
+    if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_rec_assumed(f);
     /* …AND WHICH FUNCTION THIS FLOW IS DRIVING, if it is driving one. See park_rec_orphan for why this is a
        field bound by position and not a third arm of the choice above.
        THE LOCATOR NAMES THE FUNCTION THE FLOW ACTUALLY HOLDS, checked here rather than assumed from the stamp:
@@ -2532,7 +2583,7 @@ const char *cold_park_json(void)
    did not write, and reading past it would silently take the NEXT field's digits as this one's. */
 static const char *park_comma(const char *p)
 {
-    DCHECK(*p == ',', "a park record is missing a field separator — the record was not written by this engine, "
+    CHECK(*p == ',', "a park record is missing a field separator — the record was not written by this engine, "
                       "or it was split by a character the grammar forbids");
     return p + 1;
 }
@@ -3180,6 +3231,88 @@ static void park_program(JSContext *ctx, const char *q, const char *end, ParkPro
     pp->prog[pp->n++] = prog;
 }
 
+/* An 'a' record (park_rec_assumed): each count, name and slot read with CHECK, the names interned as the writer's
+   were (flow_priced_name), the slots ascending, then rendered again and compared with the record's bytes. A replay
+   re-derives them by re-execution, so they are compared, never assigned. */
+typedef struct { char *b; size_t n, cap; } ParkBuf;
+static void park_put_buf(const char *s, size_t n, void *arg)
+{
+    ParkBuf *w = arg;
+
+    if (w->n + n + 1 > w->cap) {
+        w->cap = (w->n + n + 1) * 2;
+        w->b = realloc(w->b, w->cap);
+        CHECK(w->b != NULL, "cold: OOM rendering an 'a' record again");
+    }
+    memcpy(w->b + w->n, s, n);
+    w->n += n;
+    w->b[w->n] = 0;
+}
+static long park_field_num(const char **q, const char *end, long least)
+{
+    char *ep;
+    long v;
+
+    CHECK(*q < end && **q >= '0' && **q <= '9', "cold: an 'a' record's number is missing");
+    errno = 0;
+    v = strtol(*q, &ep, 10);
+    CHECK(errno == 0 && ep <= end && v >= least && v <= INT32_MAX, "cold: an 'a' record's number is out of range");
+    *q = ep;
+    return v;
+}
+static const char *park_field_name(const char **q, const char *end)
+{
+    const char *f = park_comma(*q), *e = memchr(f, ',', (size_t)(end - f));
+    char *name;
+    const char *interned;
+
+    if (!e) e = end;
+    name = park_unhex(f, e);
+    CHECK(*name && strlen(name) * 2 == (size_t)(e - f), "cold: an 'a' record's name is empty or holds a NUL");
+    interned = flow_priced_name(name);
+    free(name);
+    *q = e;
+    return interned;
+}
+static void park_assumed_read(const char *p, const char *end, ColdResumed *c)
+{
+    const char *q = p + 1;
+    int nr, ns, ne;
+    const char **rn, **sn, **en;
+    int *sl, *el;
+    ParkBuf w = { 0 };
+
+    nr = (int)park_field_num(&q, end, 0);
+    q = park_comma(q);
+    ns = (int)park_field_num(&q, end, 0);
+    q = park_comma(q);
+    ne = (int)park_field_num(&q, end, 0);
+    CHECK(nr + ns + ne > 0 && nr <= end - p && ns <= end - p && ne <= end - p,
+          "cold: an 'a' record states no assumption, or more than its bytes can hold");
+    rn = calloc((size_t)nr + 1, sizeof *rn); sn = calloc((size_t)ns + 1, sizeof *sn);
+    en = calloc((size_t)ne + 1, sizeof *en);
+    sl = calloc((size_t)ns + 1, sizeof *sl); el = calloc((size_t)ne + 1, sizeof *el);
+    CHECK(rn && sn && en && sl && el, "cold: OOM reading an 'a' record");
+    for (int i = 0; i < nr; i++) rn[i] = park_field_name(&q, end);
+    for (int i = 0; i < ns; i++) {
+        q = park_comma(q);
+        sl[i] = (int)park_field_num(&q, end, i ? sl[i - 1] + 1 : 0);
+        sn[i] = park_field_name(&q, end);
+    }
+    for (int i = 0; i < ne; i++) {
+        q = park_comma(q);
+        el[i] = (int)park_field_num(&q, end, i ? el[i - 1] + 1 : 0);
+        en[i] = park_field_name(&q, end);
+    }
+    CHECK(q == end, "cold: an 'a' record holds more than its counts state");
+    park_assumed_render(park_put_buf, &w, nr, rn, ns, sl, sn, ne, el, en);
+    if (w.n == (size_t)(end - p) && !memcmp(w.b, p, w.n)) c->assumed_identical++;
+    else c->assumed_differ++;
+    c->assumed++;
+    free(w.b);
+    free(rn); free(sn); free(en); free(sl); free(el);
+}
+
 /* The records of one park document after its generation record, rebuilt as flows appended to the frontier and
    counted into `c`; answers how many it landed. The namespace they resume into is already installed: cold_resume
    installs a session's from the document's first record before it hands the rest over. */
@@ -3505,6 +3638,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             else
                 c->scalars_differ++;
             c->scalars++;
+        } else if (kind == 'a') {
+            DCHECK(last_flow != NULL && c->assumed < c->scalars,
+                   "a park document holds a flow record's assumptions before its scalars");
+            park_assumed_read(p, end, c);
         } else if (kind == 'o') {
             /* THE FUNCTION A DRIVEN ORPHAN WAS DRIVING, put back on the flow it belonged to — which is the flow
                written immediately before it, the same binding an unmade delivery uses and for the same reason.
@@ -3902,19 +4039,20 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             c->heapsegs + c->heads, c->deltas_identical + c->deltas_differs + c->deltas_unread);
     DCHECKF(recs == c->segs + c->flows + c->cands + c->cands_withdrawn +
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
-                    c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars,
+                    c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
-            "u %ld. A "
+            "u %ld, a %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
             c->segs + c->flows + c->cands + c->cands_withdrawn + c->worlds + c->orphans + c->commits +
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
-                c->pin_blobs + c->registers + c->scalars,
+                c->pin_blobs + c->registers + c->scalars + c->assumed,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
-            c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars);
+            c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed);
+    DCHECK(c->assumed == c->assumed_identical + c->assumed_differ, "an 'a' record was counted with no outcome");
     DCHECK(c->counters == flows,
            "the rebuild landed a flow without its path counters, or read counters for no flow — the park writes "
            "one 'k' record after every flow's own record");
