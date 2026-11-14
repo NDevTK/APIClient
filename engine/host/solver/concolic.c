@@ -1162,11 +1162,13 @@ static uint32_t cons_hash(const char *k) {
     return h;
 }
 /* The one probe, over the head's index or a segment's (a segment's index is the head's, handed over unchanged
-   at the freeze). Returns the entry index or -1. */
-static int cons_index_find(const Cons *e, const int *hash, int cap, const char *key) {
+   at the freeze), with `kh` the key's cons_hash: a lookup hashes its key once for every index it probes, so a
+   lookup costs the key's length plus one unit per index read. Returns the entry index or -1. */
+static int cons_index_find(const Cons *e, const int *hash, int cap, const char *key, uint32_t kh) {
     uint32_t m, h;
     if (!hash) return -1;
-    m = (uint32_t)cap - 1; h = cons_hash(key) & m;
+    thread_work_charge(THREAD_WORK_CONSTRAINT, 1);
+    m = (uint32_t)cap - 1; h = kh & m;
     while (hash[h]) {
         if (!strcmp(e[hash[h] - 1].key, key)) return hash[h] - 1;
         h = (h + 1) & m;
@@ -1193,24 +1195,29 @@ static void cons_hash_rebuild(void) {   /* size to >= 2*n (power of two), re-ins
 }
 /* The whole constraint this flow can see, nearest-first: the head, then each frozen segment from the newest
    down. A head entry shadows the segment entry it was copied up from, so the fact this arm narrowed answers. */
-static const Cons *cons_lookup(const char *key) {
+static const Cons *cons_chain_find(const char *key, uint32_t kh) {
     ConsSeg *s;
-    int i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key);
-    if (i >= 0) return &g_pins[i];
     for (s = g_pins_base; s; s = s->base) {
-        i = cons_index_find(s->e, s->hash, s->hash_cap, key);
+        int i = cons_index_find(s->e, s->hash, s->hash_cap, key, kh);
         if (i >= 0) return &s->e[i];
     }
     return NULL;
+}
+static const Cons *cons_lookup(const char *key) {
+    uint32_t kh = cons_hash(key);
+    int i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
+    if (i >= 0) return &g_pins[i];
+    return cons_chain_find(key, kh);
 }
 /* The writable entry for `key`: the head's, copying the chain's fact up into the head the first time this flow
    narrows one it inherited. Every field copies up: a fact dropped here would vanish whenever a context switch
    fell between the gate that proved it and the request that carries the value. */
 static Cons *cons_entry(const char *key) {
     const Cons *below;
-    int i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key);
+    uint32_t kh = cons_hash(key);
+    int i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
     if (i >= 0) return &g_pins[i];
-    below = cons_lookup(key);   /* the head misses, so this is the chain's entry or nothing */
+    below = cons_chain_find(key, kh);   /* the head misses, so this is the chain's entry or nothing */
     if (g_pins_n >= g_pins_cap) {
         int nc = g_pins_cap ? g_pins_cap * 2 : 8;
         Cons *np = reclaim_realloc(g_pins, (size_t)nc * sizeof(Cons));
@@ -1332,7 +1339,7 @@ static Cons *cons_entry(const char *key) {
     g_pins_n++;
     if (!g_pins_hash || g_pins_hash_cap < g_pins_n * 2) cons_hash_rebuild();
     else cons_hash_put(g_pins_n - 1);
-    DCHECK(cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key) == g_pins_n - 1,
+    DCHECK(cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh) == g_pins_n - 1,
            "a constraint entry is not findable through the index that was just given it — a later read of the "
            "same fact would fork a branch this flow has already decided");
     return &g_pins[g_pins_n - 1];
@@ -2809,7 +2816,7 @@ static void cons_each_entry(const Cons *seg, int i, const int *hash, int cap, Co
     const Cons *seen;
 
     DCHECK(e->key != NULL, "a constraint entry holds no key — cons_entry writes the key before anything else");
-    DCHECKF(cons_index_find(seg, hash, cap, e->key) == i,
+    DCHECKF(cons_index_find(seg, hash, cap, e->key, cons_hash(e->key)) == i,
             "the constraint key `%s` is not the entry its own segment's index answers — a key held twice in one "
             "segment is two facts about one value, and a lookup answers whichever the probe reaches first",
             e->key);
