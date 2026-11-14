@@ -344,13 +344,13 @@ static bool proxy_name_realm(JSContext *ctx, const void *rec, const void *field,
 }
 /* An origin by what recreates the same record in another process: this agent's own one (origin_agent, adopted from
    the trusted zone's statement) as "agent", and a peer document's tuple origin by its §7.1.1 serialization, which
-   is how origin_parse minted it and which no document.domain of this agent rewrites. `top_level_origin` may also
-   be the record `origin` names, as "origin", so the two stay one record.
-   Named residual. Not covered: an opaque origin other than the agent's, a tuple origin of a document this agent
-   hosts other than the agent's record (its domain is that record's state, so a second record of the tuple would
-   not see a later document.domain), and a top-level origin that is neither the agent's nor `origin`'s record.
-   Next diff builds: such an origin named by the document that minted it. Absence shows as: `heap state hostRec
-   window_proxy.c:<capture line> unnamed` in the cross census. */
+   is how origin_parse minted it and which no document.domain of this agent rewrites. `top_level_origin` is
+   HTML §8.1.3.1 "Environments"' top-level origin, never a document's origin here, so a tuple one with no domain
+   is its serialization too; equal to `origin`'s record it is "origin", so the two stay one record.
+   Named residual. Not covered: an opaque origin other than the agent's, and a tuple origin of a document this
+   agent hosts other than the agent's record (its domain is that record's state, so a second record of the tuple
+   would not see a later document.domain). Next diff builds: such an origin named by the document that minted
+   it. Absence shows as: `heap state hostRec window_proxy.c:<capture line> unnamed` in the cross census. */
 static bool proxy_name_origin_of(JSContext *ctx, const ProxyData *p, const Origin *o, JSValue *out)
 {
     const char *name;
@@ -375,6 +375,10 @@ static bool proxy_name_top_level_origin(JSContext *ctx, const void *rec, const v
     if (o != NULL && o == p->origin && o != origin_agent()) {
         if (!proxy_name_origin_of(NULL, p, o, NULL)) return false;
         if (out) *out = JS_NewString(ctx, "origin");
+        return true;
+    }
+    if (o != NULL && o != origin_agent() && !origin_is_opaque(o) && origin_effective_domain(o) == origin_host(o)) {
+        if (out) *out = JS_NewString(ctx, origin_serialized(o));
         return true;
     }
     return proxy_name_origin_of(ctx, p, o, out);
