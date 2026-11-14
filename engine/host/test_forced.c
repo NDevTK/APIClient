@@ -20242,18 +20242,17 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    member whose head holds a closure cell made before its fork, its report reading the cell back.
    sale-asyncres-written: the census's survey of a sold member's parked reaction met no await continuation's
    resume frame or resolving function without a writer. sale-asyncres-returns: as sale-forced-returns, for the
-   member sold in that parked reaction, its report reading the count the resumed body computed. sale-swap-*: as sale-forced-returns, for a member whose
-   head holds an await continuation's activation swap, its report reading the resumed body's write.
-   sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch machine called.
-   sale-many-index: in salemany, a pick the dev oracle compared stood over a thousand written stubs, and the
-   index answered every compared ask as a walk of the order did.
-   sale-many-spill-index: in salemany, the pager's pick of the stub whose bytes go to the disk tier stood over
-   a thousand written stubs and read at most four per family it read off an index.
-   sale-usp-*: as sale-find-*, for a member sold resting at the fork URLSearchParams.get asked of a list parsed
-   from the query, its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*, for a member
-   sold in a Proxy's getOwnPropertyDescriptor trap an object spread called.
-   sale-many-chain-index: in salemany, the chain spill's pick stood over a thousand written stubs, set stubs aside
-   and had cow.c wake some, and the dev oracle compared its answers with a walk of the written list. */
+   member sold in that parked reaction, its report reading the count the resumed body computed. sale-swap-*: as
+   sale-forced-returns, for a member whose head holds an await continuation's activation swap, its report reading
+   the resumed body's write. sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch
+   machine called. sale-usp-*: as sale-find-*, for a member sold resting at the fork URLSearchParams.get asked of
+   a list parsed from the query, its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*,
+   for a member sold in a Proxy's getOwnPropertyDescriptor trap an object spread called. */
+/* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
+   index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
+   stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
+   read off an index. sale-many-chain-index: the chain spill's pick stood over a thousand written stubs, set stubs
+   aside and had cow.c wake some, and the dev oracle compared its answers with a walk of the written list. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
