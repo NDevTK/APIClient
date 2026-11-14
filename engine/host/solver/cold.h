@@ -926,6 +926,9 @@ void cold_set_residue_writer(uint64_t digest);
    parts above. Absence shows as: a member whose gaps are all built still failing its restore. */
 typedef struct { long unstarted, restorable, replays; } ColdParkCross;
 void cold_park_cross(ColdParkCross *out);
+/* How many objects this document's park wrote by content in its born records ('b') that `is` answers true for:
+   each is named in another process of the same build by its ordinal there. */
+long cold_park_born_count(bool (*is)(JSValueConst v));
 /* …its `gaps` as a JSON object, `{}` for none; the caller frees it. */
 char *cold_park_cross_gaps_json(void);
 

@@ -1661,9 +1661,10 @@ static uint32_t park_cross_survey_gaps(JSFlowGraph *g, const char *prefix, ParkC
 }
 
 /* Name every object the seal does not hold that `pv` reaches as an anchor at `floor` and the born table does not
-   name, whatever its generation (a host-made object born after the seal is at generation 0): one 'b' record
-   writes them, and everything they reach by content, once. False, with the gaps in `k`, when one of them has a
-   part no name reaches. */
+   name, whatever its generation (a host-made object born after the seal is at generation 0): each one's 'b' record
+   writes it, and everything it reaches by content that an earlier one did not, once. Each is written on its own,
+   so one with a part no name reaches leaves the others' records written. False, with the gaps in `k`, when one of
+   them has such a part. */
 static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKinds *k)
 {
     JSContext *ctx = pending_ctx();
@@ -1672,6 +1673,8 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
     const JSValue *anchors;
     uint32_t n = JS_FlowGraphAnchors(g, &anchors);
     ParkVals fresh = { 0 };
+    const JSFlowGraphCross x = { park_born_name, NULL, park_born_built, &g_park_born, true, park_script_name,
+                                 NULL, park_host_name, NULL };
     bool ok = true;
 
     for (uint32_t i = 0; i < n; i++)
@@ -1679,23 +1682,25 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
             !park_born_name(anchors[i], &g_park_born))
             park_vals_put(&fresh, JS_DupValue(ctx, anchors[i]));
     JS_FlowGraphFree(ctx, g);
-    if (fresh.n) {
-        const JSFlowGraphCross x = { park_born_name, NULL, park_born_built, &g_park_born, true, park_script_name,
-                                     NULL, park_host_name, NULL };
-        JSFlowGraph *s = JS_FlowGraphCrossSurvey(ctx, fresh.v, fresh.n, 0, &x);
+    for (int i = 0; i < fresh.n; i++) {
+        JSFlowGraph *s;
+        size_t len;
+        uint8_t *b;
 
-        ok = park_cross_survey_gaps(s, "heap slot born", k) == 0;
-        JS_FlowGraphFree(ctx, s);
-        if (ok) {
-            size_t len;
-            uint8_t *b = JS_FlowGraphCrossWrite(ctx, fresh.v, fresh.n, 0, &x, &len);
-
-            park_open_rec();
-            park_str("b");
-            park_hex_bytes(b, len);
-            free(b);
-            g_parked_census.born++;
+        if (park_born_name(fresh.v[i], &g_park_born)) continue;   /* an earlier one's record wrote it */
+        s = JS_FlowGraphCrossSurvey(ctx, &fresh.v[i], 1, 0, &x);
+        if (park_cross_survey_gaps(s, "heap slot born", k)) {
+            JS_FlowGraphFree(ctx, s);
+            ok = false;
+            continue;
         }
+        JS_FlowGraphFree(ctx, s);
+        b = JS_FlowGraphCrossWrite(ctx, &fresh.v[i], 1, 0, &x, &len);
+        park_open_rec();
+        park_str("b");
+        park_hex_bytes(b, len);
+        free(b);
+        g_parked_census.born++;
     }
     park_vals_free(&fresh);
     return ok;
@@ -1997,6 +2002,14 @@ static void park_cross_census(Flow *f, ParkCrossKinds *kinds, bool slots)
 }
 
 void cold_park_cross(ColdParkCross *out) { *out = g_cross; }
+
+long cold_park_born_count(bool (*is)(JSValueConst v))
+{
+    long n = 0;
+
+    for (uint32_t i = 0; i < g_park_born.n; i++) n += is(g_park_born.objs[i]);
+    return n;
+}
 
 char *cold_park_cross_gaps_json(void)
 {

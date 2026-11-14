@@ -33228,6 +33228,9 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     /* A component record whose layout names its pointer fields was handed to the park's heap records: this
        document's WindowProxy, which each arm renames. */
     int cold_park_cross_named = g_sess == SESS_PARK && cow_host_rec_named_crossed() > 0;
+    /* This document's WebAssembly memory (`wmem`), born after the seal, was written by content in a born record,
+       by its class's record layout: its store (`wst`) has parts no name reaches, and does not stop it. */
+    int cold_park_cross_memory = g_sess == SESS_PARK && cold_park_born_count(wasm_memory_is) > 0;
     int cold_resumed_cross_pins = g_sess == SESS_RESUME && g_cr.same_build && g_cr.pin_blobs > 0 &&
                                   g_cr.cross_identical == tf_cross_read &&
                                   g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
@@ -33863,6 +33866,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "park-cross-hostrec", cold_park_cross_hostrec, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-map", cold_park_cross_map, "cmap.delete", SESS_PARK, .gate = "park-wrote" },
         { "park-cross-named", cold_park_cross_named, "coldNameT", SESS_PARK, .gate = "park-wrote" },
+        { "park-cross-memory", cold_park_cross_memory, "wasmMemoryNew(1)", SESS_PARK, .gate = "park-wrote" },
         { "park-scripts", cold_park_scripts, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "resumed", cold_resumed_any, "state.code", SESS_RESUME },
         { "resumed-segs", cold_resumed_segs, "state.code", SESS_RESUME, .gate = "resumed" },
