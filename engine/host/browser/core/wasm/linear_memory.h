@@ -5,8 +5,8 @@
  * shared baseline. The size in pages is a record of its own, captured before §4.7.1's growmem changes it.
  * The instance is owned by a JS object of an internal class (no interface: JS API §5.3's Memory object, when it
  * is installed, references this one), which every delta entry holds, so a parked flow's chunks outlive every
- * other reference. Chunk storage is allocated as memory grows and never moves or shrinks; storage another flow
- * grew into reads zero in a flow that never wrote it, because every write over the baseline is captured.
+ * other reference. A chunk's storage is allocated at its first store and never moves or shrinks; storage another
+ * flow wrote reads zero in a flow that never wrote it, because every write over the baseline is captured.
  * Addresses and lengths are the page's input: an access past the flow's size is answered false, never
  * asserted. */
 #ifndef ENGINE_HOST_BROWSER_CORE_WASM_LINEAR_MEMORY_H

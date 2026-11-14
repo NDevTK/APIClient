@@ -13,16 +13,15 @@ typedef struct {
     uint64_t pages;
 } WasmMemorySize;
 
-/* The instance. `chunks[i]` is chunk i's storage, carved from `regions`, each one growmem's allocation;
-   `n_chunks` is how many exist for any flow, which only the largest grow so far decides. */
+/* The instance. `chunks[i]` is chunk i's storage, allocated at its first store and NULL until then (zeros in
+   every flow); `n_chunks` is how many the largest grow so far admits for any flow, and the `cap_chunks -
+   n_chunks` slots after them are NULL, so the class's layout (MEMORY_LAYOUT) states the array by its capacity. */
 typedef struct {
     WasmMemorySize size;
     bool addr64, has_max;
     uint64_t max;
     uint8_t **chunks;
     size_t n_chunks, cap_chunks;
-    uint8_t **regions;
-    size_t n_regions, cap_regions;
 } WasmLinearMemory;
 
 #define CHUNKS_PER_PAGE (WASM_PAGE_SIZE / WASM_MEMORY_CHUNK)
@@ -58,54 +57,41 @@ static const CowRecordCross CHUNK_CROSS = { "wasm memory chunk", chunk_place };
 static const CowRecord SIZE_REC = { sizeof(WasmMemorySize), NULL, 0, .host = &SIZE_CROSS };
 static const CowRecord CHUNK_REC = { WASM_MEMORY_CHUNK, NULL, 0, .host = &CHUNK_CROSS };
 
+/* The object's record, by which the runtime frees it and the flow graph writes it by content: the chunk array,
+   whose elements are chunks laid out as CHUNK_REC. */
+static uint32_t memory_cap(const void *rec)
+{
+    return (uint32_t)((const WasmLinearMemory *)rec)->cap_chunks;
+}
+static const JSRecordField MEMORY_FIELDS[] = {
+    { offsetof(WasmLinearMemory, chunks), JS_REC_PTR_ARRAY, 0, memory_cap, &CHUNK_REC },
+};
+static const JSRecordLayout MEMORY_LAYOUT = { sizeof(WasmLinearMemory), NULL, 0, MEMORY_FIELDS, 1 };
+
+/* The one record no object owns yet: wasm_memory_new's refusal. */
 static void memory_release(WasmLinearMemory *m)
 {
-    size_t i;
-
-    for (i = 0; i < m->n_regions; i++) free(m->regions[i]);
-    free(m->regions);
+    for (size_t i = 0; i < m->cap_chunks; i++) free(m->chunks[i]);
     free(m->chunks);
     free(m);
 }
 
-static void memory_finalizer(JSRuntime *rt, JSValue val)
-{
-    JSClassID id = 0;
-    WasmLinearMemory *m = JS_GetAnyOpaque(val, &id);
-
-    (void)rt;
-    if (m != NULL) memory_release(m);
-}
-
-/* Chunk storage for the first `pages` pages, shared by every flow: zeroed storage for the chunks not yet
-   allocated, as one region. False where it cannot be allocated. */
+/* Chunk slots for the first `pages` pages, shared by every flow, each NULL until its first store. False where the
+   slots cannot be allocated, or a capacity the layout's count cannot state is asked for. */
 static bool reserve(WasmLinearMemory *m, uint64_t pages)
 {
-    uint64_t want = pages * CHUNKS_PER_PAGE, add, i;
-    uint8_t *region;
+    uint64_t want = pages * CHUNKS_PER_PAGE;
 
     if (want <= m->n_chunks) return true;
-    add = want - m->n_chunks;
-    if (want > SIZE_MAX / sizeof *m->chunks || add > SIZE_MAX / WASM_MEMORY_CHUNK) return false;
+    if (want > UINT32_MAX || want > SIZE_MAX / sizeof *m->chunks) return false;
     if (want > m->cap_chunks) {
         uint8_t **grown = realloc(m->chunks, (size_t)want * sizeof *m->chunks);
 
         if (grown == NULL) return false;
+        memset(grown + m->cap_chunks, 0, ((size_t)want - m->cap_chunks) * sizeof *grown);
         m->chunks = grown;
         m->cap_chunks = (size_t)want;
     }
-    if (m->n_regions == m->cap_regions) {
-        size_t cap = m->cap_regions ? m->cap_regions * 2 : 4;
-        uint8_t **grown = realloc(m->regions, cap * sizeof *m->regions);
-
-        if (grown == NULL) return false;
-        m->regions = grown;
-        m->cap_regions = cap;
-    }
-    region = calloc((size_t)add, WASM_MEMORY_CHUNK);
-    if (region == NULL) return false;
-    m->regions[m->n_regions++] = region;
-    for (i = 0; i < add; i++) m->chunks[m->n_chunks + i] = region + (size_t)i * WASM_MEMORY_CHUNK;
     m->n_chunks = (size_t)want;
     return true;
 }
@@ -182,7 +168,8 @@ bool wasm_memory_load(JSValueConst mem, uint64_t addr, size_t n, uint8_t *out)
 
         if (k > n - done) k = n - done;
         DCHECK(at / WASM_MEMORY_CHUNK < m->n_chunks, "a WebAssembly memory's size runs past its chunk storage");
-        memcpy(out + done, m->chunks[at / WASM_MEMORY_CHUNK] + off, k);
+        if (m->chunks[at / WASM_MEMORY_CHUNK] == NULL) memset(out + done, 0, k);
+        else memcpy(out + done, m->chunks[at / WASM_MEMORY_CHUNK] + off, k);
         done += k;
     }
     return true;
@@ -202,6 +189,13 @@ bool wasm_memory_store(JSValueConst mem, uint64_t addr, size_t n, const uint8_t 
         if (k > n - done) k = n - done;
         DCHECK(at / WASM_MEMORY_CHUNK < m->n_chunks, "a WebAssembly memory's size runs past its chunk storage");
         chunk = m->chunks[at / WASM_MEMORY_CHUNK];
+        if (chunk == NULL) {
+            /* Zeros, which is what every flow reads there, so it is shared storage and only the capture below
+               is the flow's. */
+            chunk = calloc(1, WASM_MEMORY_CHUNK);
+            CHECK(chunk != NULL, "a WebAssembly memory chunk could not be allocated: out of memory");
+            m->chunks[at / WASM_MEMORY_CHUNK] = chunk;
+        }
         cow_capture_host_record(mem, chunk, &CHUNK_REC);
         memcpy(chunk + off, in + done, k);
         done += k;
@@ -217,7 +211,8 @@ bool wasm_memory_growable(JSValueConst mem, uint64_t delta)
     /* §4.7.1's growmem steps 2 to 5: i' within the maximum, and within 2^(|at|-16) pages. */
     if (delta > bound || old > bound - delta) return false;
     if (m->has_max && old + delta > m->max) return false;
-    return old + delta <= SIZE_MAX / WASM_PAGE_SIZE;
+    /* …and within what this host can address and the record's chunk count (memory_cap) states. */
+    return old + delta <= SIZE_MAX / WASM_PAGE_SIZE && old + delta <= UINT32_MAX / CHUNKS_PER_PAGE;
 }
 
 uint64_t wasm_memory_grow(JSValueConst mem, uint64_t delta)
@@ -234,7 +229,7 @@ uint64_t wasm_memory_grow(JSValueConst mem, uint64_t delta)
 
 void wasm_memory_init(JSContext *ctx)
 {
-    JSClassDef def = { .class_name = "WebAssemblyMemoryInstance", .finalizer = memory_finalizer };
+    JSClassDef def = { .class_name = "WebAssemblyMemoryInstance", .record = &MEMORY_LAYOUT };
 
     DCHECK(g_class == 0, "wasm_memory_init ran twice — the memory instance's class is declared once per agent");
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
