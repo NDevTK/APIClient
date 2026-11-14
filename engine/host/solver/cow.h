@@ -558,7 +558,8 @@ long cow_chain_bytes(void);
    reaches it, else under the first stub reaching it, its bytes split into its entries, the component bytes
    (HOST, BODY) and the component records (HOST_REC) they own. Allocates nothing. The records are also split by
    their owner's class (the first COW_SPLIT_REC_CLASSES classes met; the rest in `rec_other`), each with the records
-   whose flow side equals their baseline: a write that left the record as it found it. */
+   whose flow side equals their baseline: a write that left the record as it found it. A segment on the disk tier
+   is read from what its move recorded, never from the tier, and its records are all in `rec_other`. */
 #define COW_SPLIT_REC_CLASSES 48
 typedef struct { uint32_t cls; long n, bytes, same_n, same_bytes; } CowRecClass;
 typedef struct {

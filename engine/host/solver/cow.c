@@ -342,8 +342,12 @@ static void *cow_delta_alloc(void *p, size_t n) {
    the whole history and every switch between them replayed all of it. A frozen segment is never written again,
    so two flows that reach the same segment agree about everything from there down and neither the fork nor the
    swap has to look at it. */
-/* `out` names the segment's entries on the disk tier while `e` is NULL (cow_chain_spill), 0 while they are here. */
-typedef struct CowSeg { CowEntry *e; int n; struct CowSeg *base; int refcount; uint32_t split; uint64_t out; } CowSeg;
+/* `out` names the segment's entries on the disk tier while `e` is NULL (cow_chain_spill), 0 while they are here.
+   `out_split` is their component bytes and records, taken at the move, so a census reads a moved segment without
+   reading the tier: its entries are frozen and the blocks they own stay here. */
+typedef struct { long pod, rec, rec_n; } CowSegSplit;
+typedef struct CowSeg { CowEntry *e; int n; struct CowSeg *base; int refcount; uint32_t split; uint64_t out;
+                        CowSegSplit out_split; } CowSeg;
 /* head_applied: IS THIS DELTA'S HEAD ON THE LIVE HEAP RIGHT NOW. `g_cow_installed` states that for the frozen
    CHAIN and nothing stated it for the HEAD, so two functions here asked `g_current` instead — and `g_current`
    is a ROUTE ("where do captures go"), not an applied-state. The two are one fact only while the scheduler is
@@ -2641,9 +2645,14 @@ static void cow_split_chunk(CowEntry *e, int n, void *arg) {
         }
     }
 }
+/* A moved segment's records count under `rec_other`: their owners' classes were read off entries now on the tier. */
 static void cow_seg_split_bytes(const CowSeg *s, CowChainBytes *acc) {
     acc->entries += (long)sizeof *s + (s->out ? 0 : (long)s->n * (long)sizeof(CowEntry));
-    cow_seg_each(s, cow_split_chunk, acc);
+    if (!s->out) { cow_split_chunk(s->e, s->n, acc); return; }
+    acc->pod += s->out_split.pod;
+    acc->rec += s->out_split.rec;
+    acc->rec_other.n += s->out_split.rec_n;
+    acc->rec_other.bytes += s->out_split.rec;
 }
 
 void cow_chain_split_resident(const CowDelta *d, CowChainBytes *acc) {
@@ -2679,13 +2688,21 @@ bool cow_chain_spill(const CowDelta *d) {
     for (CowSeg *s = d->base; s != NULL && s->split != g_split_gen; s = s->base) {
         EngineSpillPart part;
 
+        CowChainBytes sum;
+
         if (s->out) continue;
         DCHECK(s != g_cow_installed, "a segment the heap is showing was not marked resident before a chain spill");
+        memset(&sum, 0, sizeof sum);
+        cow_split_chunk(s->e, s->n, &sum);
         part = (EngineSpillPart){ (const uint8_t *)s->e, (size_t)s->n * sizeof(CowEntry) };
         if (engine_spill_write(&part, 1, &s->out) != 0) {
             s->out = 0;
             return false;
         }
+        s->out_split.pod = sum.pod;
+        s->out_split.rec = sum.rec;
+        s->out_split.rec_n = sum.rec_other.n;
+        for (int k = 0; k < sum.n_cls; k++) s->out_split.rec_n += sum.cls[k].n;
         free(s->e);
         s->e = NULL;
         g_seg_out++; g_seg_out_entries += s->n; g_seg_spills++;
