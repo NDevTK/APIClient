@@ -15,7 +15,8 @@ typedef struct {
 } WasmRefsLength;
 
 /* `chunks[i]` holds elements [i * WASM_REFS_CHUNK, (i + 1) * WASM_REFS_CHUNK); `n_chunks` is how many exist for
-   any flow, which only the longest vector so far decides. */
+   any flow, which only the longest vector so far decides, and the `cap_chunks - n_chunks` slots after them are
+   NULL, so the class's layout (REFS_LAYOUT) states the array by its capacity. */
 typedef struct {
     WasmRefsLength length;
     WasmValue **chunks;
@@ -53,6 +54,17 @@ static const CowRecordCross CHUNK_CROSS = { "wasm refs chunk", chunk_place };
 static const CowRecord LENGTH_REC = { sizeof(WasmRefsLength), NULL, 0, .host = &LENGTH_CROSS };
 static const CowRecord CHUNK_REC = { WASM_REFS_CHUNK * sizeof(WasmValue), NULL, 0, .host = &CHUNK_CROSS };
 
+/* The object's record, by which the runtime frees it and the flow graph writes it by content: the chunk array,
+   whose elements are chunks laid out as CHUNK_REC. */
+static uint32_t refs_cap(const void *rec)
+{
+    return (uint32_t)((const WasmRefs *)rec)->cap_chunks;
+}
+static const JSRecordField REFS_FIELDS[] = {
+    { offsetof(WasmRefs, chunks), JS_REC_PTR_ARRAY, 0, refs_cap, &CHUNK_REC },
+};
+static const JSRecordLayout REFS_LAYOUT = { sizeof(WasmRefs), NULL, 0, REFS_FIELDS, 1 };
+
 static void refs_release(WasmRefs *r)
 {
     size_t i;
@@ -60,15 +72,6 @@ static void refs_release(WasmRefs *r)
     for (i = 0; i < r->n_chunks; i++) free(r->chunks[i]);
     free(r->chunks);
     free(r);
-}
-
-static void refs_finalizer(JSRuntime *rt, JSValue val)
-{
-    JSClassID id = 0;
-    WasmRefs *r = JS_GetAnyOpaque(val, &id);
-
-    (void)rt;
-    if (r != NULL) refs_release(r);
 }
 
 /* Zeroed chunks, shared by every flow, for the first `n` elements; false where they cannot be allocated. */
@@ -84,6 +87,7 @@ static bool reserve(WasmRefs *r, uint64_t n)
         WasmValue **grown = realloc(r->chunks, cap * sizeof *grown);
 
         if (grown == NULL) return false;
+        memset(grown + r->cap_chunks, 0, (cap - r->cap_chunks) * sizeof *grown);
         r->chunks = grown;
         r->cap_chunks = cap;
     }
@@ -173,7 +177,7 @@ void wasm_refs_drop(JSValueConst v)
 
 void wasm_refs_init(JSContext *ctx)
 {
-    JSClassDef def = { .class_name = "WebAssemblyReferenceVector", .finalizer = refs_finalizer };
+    JSClassDef def = { .class_name = "WebAssemblyReferenceVector", .record = &REFS_LAYOUT };
 
     DCHECK(g_class == 0, "wasm_refs_init ran twice; the reference vector's class is declared once per agent");
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
