@@ -43,6 +43,7 @@ typedef struct {
     bool     held;      /* a live flow's world is this one */
     uint32_t live_kids; /* children that are still live */
     uint32_t depth;     /* fork edges between it and its root */
+    uint32_t jump;      /* serial of an ancestor (itself for a root), placed by mint's skew-binary rule */
 } MintedWorld;
 
 /* A SEGMENT this instance holds for a world minted somewhere ELSE. Sparse — only worlds that actually reached
@@ -404,8 +405,17 @@ static WorldId mint(WorldId parent)
     }
     memset(&g_minted[g_minted_n], 0, sizeof g_minted[g_minted_n]);
     g_minted[g_minted_n].parent = parent;
+    /* The jump pointer of Myers' skew-binary random-access list ("An applicative random-access stack", 1983):
+       a child jumps two of its parent's jumps when those two span equal depths, and to its parent otherwise, so
+       the jumps from any world span the skew-binary decomposition of its depth and world_level_ancestor reaches
+       any depth above it in O(log depth) steps. A root jumps to itself. */
+    g_minted[g_minted_n].jump = g_minted_n + 1;
     if (!world_is_none(parent)) {
-        g_minted[g_minted_n].depth = g_minted[parent.serial - 1].depth + 1;
+        const MintedWorld *p = &g_minted[parent.serial - 1], *j = &g_minted[p->jump - 1];
+
+        g_minted[g_minted_n].depth = p->depth + 1;
+        g_minted[g_minted_n].jump =
+            p->depth - j->depth == j->depth - g_minted[j->jump - 1].depth ? j->jump : parent.serial;
         if (g_minted[g_minted_n].depth > g_ancestry.depth_max) g_ancestry.depth_max = g_minted[g_minted_n].depth;
     }
     /* MINTED FOR A FLOW, ALWAYS — mint() is reached from flow_add and from the fork's re-mint of the arm that
@@ -732,24 +742,48 @@ static bool world_anc_holds(const WorldId *anc, int n, WorldId needle)
     return false;
 }
 
-bool world_descends_from(WorldId w, WorldId a)
+/* The serial of the ancestor-or-self of the world at serial `v` that stands at depth `d`, which is at most v's
+   depth. Each step takes v's jump when it does not pass `d` and v's parent otherwise; mint's rule bounds the
+   steps by 3 ceil(log2(depth + 1)), asserted here. */
+static uint32_t world_level_ancestor(uint32_t v, uint32_t d)
 {
-    WorldId p;
+    const uint32_t d0 = g_minted[v - 1].depth;
     uint32_t steps = 0;
-    bool found = false;
 
-    if (world_eq(w, a)) return true;
-    if (w.doc != g_doc || w.session != g_session || a.doc != g_doc || a.session != g_session) return false;
-    DCHECK(w.serial != 0 && w.serial <= g_minted_n,
-           "a world never minted here was asked about its ancestry — the walk indexes the minted table by serial");
-    for (p = g_minted[w.serial - 1].parent; !found && !world_is_none(p); p = g_minted[p.serial - 1].parent) {
+    DCHECK(d <= d0, "a level ancestor was asked for below the world it climbs from");
+    while (g_minted[v - 1].depth > d) {
+        const MintedWorld *m = &g_minted[v - 1];
+
+        DCHECK(m->jump != 0 && m->jump < v && m->parent.doc == g_doc && m->parent.serial != 0 &&
+               m->parent.serial < v,
+               "a fork edge or jump pointer names a world not minted before its child — the chain is corrupt");
+        v = g_minted[m->jump - 1].depth >= d ? m->jump : m->parent.serial;
         steps++;
-        found = world_eq(p, a);
     }
-    g_ancestry.asks++;
+#if APICLIENT_DEV
+    {
+        uint32_t lg = 0;
+
+        while ((1ull << lg) < (uint64_t)d0 + 1) lg++;
+        DCHECKF(steps <= 3 * lg, "a level-ancestor climb from depth %u to %u took %u steps, over 3 "
+                "ceil(log2(%u + 1)) = %u: mint placed a jump pointer off the skew-binary rule",
+                d0, d, steps, d0, 3 * lg);
+    }
+#endif
     g_ancestry.steps += steps;
     if (steps > g_ancestry.steps_max) g_ancestry.steps_max = steps;
-    return found;
+    return v;
+}
+
+bool world_descends_from(WorldId w, WorldId a)
+{
+    if (world_eq(w, a)) return true;
+    if (w.doc != g_doc || w.session != g_session || a.doc != g_doc || a.session != g_session) return false;
+    DCHECK(w.serial != 0 && w.serial <= g_minted_n && a.serial != 0 && a.serial <= g_minted_n,
+           "a world never minted here was asked about its ancestry — the climb indexes the minted table by serial");
+    g_ancestry.asks++;
+    return g_minted[a.serial - 1].depth <= g_minted[w.serial - 1].depth &&
+           world_level_ancestor(w.serial, g_minted[a.serial - 1].depth) == a.serial;
 }
 
 WorldAncestryCensus world_ancestry_census(void) { return g_ancestry; }
@@ -786,7 +820,7 @@ WorldRel world_vec_relate(const char *a, const char *b)
 WorldRel world_vec_relate_held(const char *vec, WorldId w)
 {
     const WorldId *anc;
-    WorldId a, p;
+    WorldId a;
 
     DCHECK(vec != NULL && *vec,
            "a live timeline was compared against a peer's addressee with no vector — the answer decides "
@@ -825,21 +859,13 @@ WorldRel world_vec_relate_held(const char *vec, WorldId w)
        A fork retires the point it branched at and mints a child for both arms, so the world a peer answered
        from stops naming any flow the first time that timeline branches; its descendants are that answering
        timeline CONTINUED and are exactly the flows the addressee still speaks for. */
-    for (p = g_minted[w.serial - 1].parent; !world_is_none(p); p = g_minted[p.serial - 1].parent) {
-        DCHECK(p.doc == g_doc && p.serial != 0 && p.serial <= g_minted_n,
-               "a fork edge names a world outside this document's minted table — the chain is corrupt");
-        if (world_eq(p, a)) return WORLD_REL_ANCESTOR;
-    }
+    if (world_descends_from(w, a)) return WORLD_REL_ANCESTOR;
     /* AND THE OTHER DIRECTION, ANSWERED RATHER THAN ASSUMED AWAY. A live world is a LEAF — an ancestor is a
-       retired fork point by construction — so this loop is expected to find nothing, and it is walked anyway
-       because "expected to find nothing" is a claim about the caller's operand and not about this table: the
-       assert above states the invariant, and a relation that quietly reported CONTRADICT where the table says
-       DESCENDANT would refuse a flow on a reading nothing had made. */
-    for (p = g_minted[a.serial - 1].parent; !world_is_none(p); p = g_minted[p.serial - 1].parent) {
-        DCHECK(p.doc == g_doc && p.serial != 0 && p.serial <= g_minted_n,
-               "a fork edge names a world outside this document's minted table — the chain is corrupt");
-        if (world_eq(p, w)) return WORLD_REL_DESCENDANT;
-    }
+       retired fork point by construction — so this is expected to answer false, and it is asked anyway
+       because "expected to find nothing" is a claim about the caller's operand and not about this table: a
+       relation that quietly reported CONTRADICT where the table says DESCENDANT would refuse a flow on a
+       reading nothing had made. */
+    if (world_descends_from(a, w)) return WORLD_REL_DESCENDANT;
     return WORLD_REL_CONTRADICT;
 }
 

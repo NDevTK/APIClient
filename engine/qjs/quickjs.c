@@ -88268,7 +88268,9 @@ static void js_orphan_fn_remove(JSRuntime *rt, JSObject *p)
 }
 
 /* Whether the running timeline can see this index entry: a closure built outside every flow, or by a timeline this
-   one continues. Every entry of the index is a function object with a body. */
+   one continues. Every entry of the index is a function object with a body. A closure another timeline built is
+   not reachable from this one: driving it would run that timeline's environment under this flow's delta, whose
+   capture skips objects created after its fork. A stamp of 0 is the baseline every timeline shares. */
 static bool orphan_visible(JSGCObjectHeader *gp)
 {
     JSObject *p = (JSObject *)gp;
@@ -88279,6 +88281,7 @@ static bool orphan_visible(JSGCObjectHeader *gp)
            g_time_travel.timeline_continues(p->u.func.timeline);
 }
 
+/* Whether an entry orphan_visible admitted is a body the take may hand over. */
 static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionBytecode **pb)
 {
     JSObject *p;
@@ -88290,17 +88293,12 @@ static bool orphan_candidate(JSGCObjectHeader *gp, JSObject **pp, JSFunctionByte
     b = p->u.func.function_bytecode;
     if (!b || !b->byte_code_buf || b->entered) return false;
     if (b->is_program) return false;
-    /* A closure another timeline built is not reachable from this one: driving it would run that timeline's
-       environment under this flow's delta, whose capture skips objects created after its fork. A stamp of 0 is a
-       closure built outside every flow, which is the baseline every timeline shares. `entered` above is this
-       timeline's (js_body_mark_entered), so a body another timeline ran or took is still a candidate here. */
+    /* `entered` above is this timeline's (js_body_mark_entered), so a body another timeline ran or took is still
+       a candidate here. */
     DCHECK(p->u.func.timeline != 0 || p->flow_gen == 0,
            "a function object carries no timeline but was created at a fork generation above the baseline — it "
            "was built while the generation stamp was up and no flow was switched in, so no take can say which "
            "timeline its environment belongs to");
-    if (p->u.func.timeline != 0 && g_time_travel.timeline_continues &&
-        !g_time_travel.timeline_continues(p->u.func.timeline))
-        return false;
     *pp = p; *pb = b;
     return true;
 }
@@ -88459,7 +88457,8 @@ int JS_OrphanTakeOne(JSContext *ctx, JSOrphanVisitFn *visit, void *opaque)
         uint32_t t;
 
         rt->orphan_walk_entries++;
-        if (orphan_visible(gp)) rt->orphan_walk_visible++;
+        if (!orphan_visible(gp)) continue;
+        rt->orphan_walk_visible++;
         if (!orphan_candidate(gp, &p, &b)) continue;
         candidates++;
         t = orphan_script_takes_of(rt, b->filename);

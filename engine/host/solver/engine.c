@@ -7568,7 +7568,13 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        a walk that exits early on a preferred candidate stops where the runtime-wide take counts place it. Next
        diff builds: the index pruned at a closure's death on this path, and the per-script quota as this path's
        takes. Absence shows as: a member of a drained document retiring a few units more or less at a slice twin,
-       at a step that asked for an orphan. */
+       at a step that asked for an orphan.
+       Named residual. Not covered: the walk steps over every entry of the index, each with an O(log depth)
+       ancestry question, and charges only the visible ones, and it runs in one C activation however many it
+       visits. Next diff builds: an index per timeline, walked over the baseline's list and the running world's
+       ancestors' in creation order so every entry visited is one charged, as a step machine that rests at the
+       work quantum. Absence shows as: `_orphanWalkEntries` far above `_orphanWalkVisible`, or a
+       `sliceOverrunGapWork` at a step whose unit is seed-one-orphan-flow. */
     uint64_t visible0 = JS_OrphanWalkCost(JS_GetRuntime(ctx)).visible;
     int took = JS_OrphanTakeOne(ctx, engine_orphan_record, &t);
     const uint64_t visible = JS_OrphanWalkCost(JS_GetRuntime(ctx)).visible - visible0;

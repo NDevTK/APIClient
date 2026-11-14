@@ -177,7 +177,8 @@ const char *world_doc_name(uint32_t doc);
    instance and creates children of its own. */
 uint32_t world_mint_doc(uint32_t parent);
 /* Whether `w` is `a` or one of its descendants in this instance's minted table: the timeline `a` named
-   continued. Worlds of another document or session answer false. */
+   continued. Worlds of another document or session answer false. O(log depth of `w`): a climb by the minted
+   table's jump pointers to `a`'s depth, so a caller may ask it per entry of a walk. */
 bool world_descends_from(WorldId w, WorldId a);
 
 /* What world_descends_from has cost: questions asked of the minted table, the chain steps those questions took,
