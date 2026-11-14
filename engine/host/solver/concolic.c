@@ -1152,8 +1152,8 @@ static int g_pin_any;
 /* …and the type facet latch (tyf_out_of). */
 static int g_type_facet_any;
 
-/* FNV-1a over a constraint key, priced by its bytes: the probe is the store's one primitive and its cost is the
-   key's length, which grows with the path that spelled it. */
+/* FNV-1a over a constraint key, priced by its bytes: a lookup hashes its key once, and that cost is the key's
+   length, which grows with the path that spelled it. */
 static uint32_t cons_hash(const char *k) {
     const char *p = k;
     uint32_t h = 2166136261u;
