@@ -49210,7 +49210,7 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
     static const char *const frame[] = { "call", "async", "generator", "asyncGeneratorCreate",
                                          "asyncGeneratorDrive", "anchor", "callHoldsEval", "asyncResume" };
     static const char *const field[] = { "strbuf", "slots", "atom", "array", "shared", "maprec",
-                                         "reexec", "tree", "machine", "views", "subSequence" };
+                                         "reexec", "tree", "machine", "views" };
     static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell", "host" };
     char name[ATOM_GET_STR_BUF_SIZE];
     int id = gap->id;
@@ -49914,8 +49914,9 @@ static const JSStepVisit fg_step_read = { .val = fg_mr_val, .props = fg_mr_props
                                           .array = fg_mr_array, .cache = fg_mr_cache };
 
 /* A machine (fg_machine), rebuilt as tramp_step_state_clone builds a copy: its bytes, then its arguments and
-   the header's owned values read where the copy takes references, the borrowed slots dead at rest, and its
-   declared fields; on the runtime's census once whole. Its requester link is NULL until fg_rlinks sets it. */
+   the header's owned values read where the copy takes references, its in-flight key, no parse, the borrowed
+   slots dead, and its declared fields; on the runtime's census once whole. Its requester link is NULL until
+   fg_rlinks sets it. */
 static JSStepHdr *fg_rmachine(FGReader *r)
 {
     JSContext *ctx = r->ctx;
@@ -49952,6 +49953,8 @@ static JSStepHdr *fg_rmachine(FGReader *r)
     h->keys_pred = fg_rvalue(r);
     h->unknown_operand = fg_rvalue(r);
     h->prog_src = fg_rvalue(r);
+    h->get_atom = fg_r8(r) ? fg_rkey(r) : JS_ATOM_NULL;
+    h->prog_compile = NULL;
     h->desc_get = h->desc_set = h->fork_over = JS_UNDEFINED;
     h->cb_coerce[0] = h->cb_coerce[1] = h->cb_coerce[2] = JS_UNDEFINED;
     h->fork_op = NULL;
@@ -87242,7 +87245,7 @@ static FGWriter *g_fg_frames;
 enum { FG_FRAME_CALL, FG_FRAME_ASYNC, FG_FRAME_GENERATOR, FG_FRAME_AGEN_CREATE, FG_FRAME_AGEN_DRIVE, FG_FRAME_ANCHOR,
        FG_FRAME_CALL_EVAL, FG_FRAME_ASYNC_RESUME };
 enum { FG_SF_STRBUF, FG_SF_SLOTS, FG_SF_ATOM, FG_SF_ARRAY, FG_SF_SHARED, FG_SF_MAPREC,
-       FG_SF_REEXEC, FG_SF_TREE, FG_SF_MACHINE, FG_SF_VIEWS, FG_SF_SUBSEQ };
+       FG_SF_REEXEC, FG_SF_TREE, FG_SF_MACHINE, FG_SF_VIEWS };
 
 /* A part of a frame with no writer: a survey records it, and a strict write stops on it by the survey's name. */
 static void fg_frame_gap(FGWriter *w, int what, int id, const void *ref)
@@ -87344,30 +87347,32 @@ static const JSStepVisit fg_step_fields = {
     .maprec = fg_sf_maprec, .reexec = fg_sf_reexec, .tree = fg_sf_tree, .cache = fg_sf_cache
 };
 
-/* Whether a machine rests with no sub-sequence of its header in flight: every phase at its start, no fork asked,
-   no coercion, delegate, descriptor answer, parse or property key held. The header's borrowed slots (cb_coerce,
-   desc_get, desc_set, fork_over) are dead there, so the machine writer leaves them out. */
-static bool fg_step_at_rest(const JSStepHdr *h)
+/* A machine linked on a parked chain holds no request input: the driver takes a fork's operands and kind, a
+   define's descriptor shape, a descriptor read's answer shape and a delegate before the dispatch that can
+   suspend (do_step_run), as tramp_step_state_clone's copy relies on. What a sub-sequence holds across a park is
+   its cursors and counts (bytes), its values (the header's owned slots), its key (get_atom) and a parse (a
+   cache), so the writer has every one; the borrowed request buffer (cb_coerce) and operands are dead. A machine
+   another machine holds (a forwarded delegate) is not the driver's, and is a gap of its holder. */
+static void fg_step_requests_taken(const JSStepHdr *h)
 {
-    return !(h->len_phase | h->spc_phase | h->num_phase | h->str_phase | h->get_phase | h->cs_phase |
-             h->exec_phase | h->prog_phase | h->keys_phase | h->desc_phase | h->coercing | h->fork_phase |
-             h->fork_kind)
-           && h->keys_probe == KEYS_PROBE_UNASKED && h->delegate == NULL && h->desc_facts == NULL
-           && h->prog_compile == NULL && h->get_atom == JS_ATOM_NULL;
+    DCHECKF(h->fork_op == NULL && h->fork_kind == JS_FORK_KIND_NONE && h->desc_flags == 0
+                && h->desc_facts == NULL && h->delegate == NULL,
+            "flow graph: a parked %s holds a request input the driver takes before it can suspend (fork op %s, "
+            "fork kind %d, descriptor flags %d, descriptor answer %s, delegate %s)",
+            h->def->algorithm ? h->def->algorithm : "machine", h->fork_op ? "set" : "none", (int)h->fork_kind,
+            h->desc_flags, h->desc_facts ? "set" : "none", h->delegate ? "set" : "none");
 }
 
-/* A step machine and each delegate it holds, by its declaration: a gap when a field, its resting header or its
-   undeclared bytes (JSTrampStepDef.plain_rest) has no writer. */
+/* A step machine by its declaration: a gap when a field or its undeclared bytes (JSTrampStepDef.plain_rest) has
+   no writer. Its in-flight key is surveyed as fg_machine writes it. */
 static void fg_frame_machine(FGWriter *w, JSStepHdr *h)
 {
-    for (; h; h = h->delegate) {
-        const uint32_t noted = g_fg_sf_noted;
+    const uint32_t noted = g_fg_sf_noted;
 
-        if (!h->def->plain_rest) fg_sf_note(FG_SF_VIEWS);
-        if (!fg_step_at_rest(h)) fg_sf_note(FG_SF_SUBSEQ);
-        h->def->visit(w->ctx, h, (JSStepVisit *)&fg_step_fields);
-        if (g_fg_sf_noted != noted || h->delegate) fg_frame_gap(w, FG_GAP_STEP, 0, h->def);
-    }
+    if (!h->def->plain_rest) fg_sf_note(FG_SF_VIEWS);
+    if (h->get_atom != JS_ATOM_NULL) fg_key(w, &w->fvals, h->get_atom);
+    h->def->visit(w->ctx, h, (JSStepVisit *)&fg_step_fields);
+    if (g_fg_sf_noted != noted) fg_frame_gap(w, FG_GAP_STEP, 0, h->def);
 }
 
 /* A declared record's fields all have an operation in the record writer (fg_rec): `other` marks one that has
@@ -87486,9 +87491,9 @@ static void fg_mw_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *
 static const JSStepVisit fg_step_write = { .val = fg_mw_val, .props = fg_mw_props, .buf = fg_mw_buf,
                                            .array = fg_mw_array, .cache = fg_mw_cache };
 
-/* Whether fg_machine writes `h`: plain past its header, resting, and every declared field a value, an absent
-   array or one of values, a buffer, a key snapshot or a cache. The answer fg_frame_machine's survey reaches by
-   noting gaps, asked without noting any. */
+/* Whether fg_machine writes `h`: plain past its header, and every declared field a value, an absent array or one
+   of values, a buffer, a key snapshot or a cache. The answer fg_frame_machine's survey reaches by noting gaps,
+   asked without noting any. */
 static bool g_fg_mcheck_ok;
 static const JSStepVisit fg_step_check;
 static void fg_mc_no(void) { g_fg_mcheck_ok = false; }
@@ -87526,16 +87531,17 @@ static const JSStepVisit fg_step_check = {
 };
 static bool fg_machine_writable(JSContext *ctx, JSStepHdr *h)
 {
-    if (!h->def->plain_rest || !fg_step_at_rest(h)) return false;
+    if (!h->def->plain_rest) return false;
     g_fg_mcheck_ok = true;
     h->def->visit(ctx, h, (JSStepVisit *)&fg_step_check);
     return g_fg_mcheck_ok;
 }
 
-/* A resting machine (fg_step_at_rest) whose undeclared bytes are plain (plain_rest): its definition and its
-   argument count, the state's bytes as tramp_step_state_clone's byte copy reads them, then every value the
-   clone takes a second reference to (its arguments and the header's owned values, in the clone's order) and its
-   declared fields. The requester link is the chain's (fg_links). */
+/* A parked machine whose undeclared bytes are plain (plain_rest): its definition and its argument count, the
+   state's bytes as tramp_step_state_clone's byte copy reads them, then every value the clone takes a second
+   reference to (its arguments and the header's owned values, in the clone's order), the key a read holds in
+   flight, and its declared fields. A held parse is shed, as the clone sheds it. The requester link is the
+   chain's (fg_links). */
 static void fg_machine(FGWriter *w, FGBuf *out, JSStepHdr *h)
 {
     const size_t sz = STEP_ARGV_OFFSET(h->def->size);
@@ -87543,6 +87549,7 @@ static void fg_machine(FGWriter *w, FGBuf *out, JSStepHdr *h)
 
     DCHECK(fg_machine_writable(w->ctx, h) && h->argc >= 0 && g_fg_frames == w,
            "flow graph: a write reached a machine fg_machine_writable refuses");
+    fg_step_requests_taken(h);
     fg_put(out, &h->def, sizeof h->def);
     fg_u32(out, (uint32_t)h->argc);
     fg_put(out, h, sz);
@@ -87559,6 +87566,8 @@ static void fg_machine(FGWriter *w, FGBuf *out, JSStepHdr *h)
     fg_value(w, out, h->keys_pred);
     fg_value(w, out, h->unknown_operand);
     fg_value(w, out, h->prog_src);
+    fg_u8(out, h->get_atom != JS_ATOM_NULL);
+    if (h->get_atom != JS_ATOM_NULL) fg_key(w, out, h->get_atom);
     g_fg_mout = out;
     h->def->visit(w->ctx, h, (JSStepVisit *)&fg_step_write);
     g_fg_mout = saved;
@@ -87608,7 +87617,10 @@ static void fg_frame_links(FGWriter *w, JSContext *ctx, void *st, uint8_t kind)
     g_tramp_mark_func = fg_mark_nothing;
     while (next.st != NULL && next.kind != CONT_NONE) {
         w->g->frames.links++;
-        if (next.kind == CONT_STEP || next.kind == CONT_STEP_YIELD) fg_frame_machine(w, next.st);
+        if (next.kind == CONT_STEP || next.kind == CONT_STEP_YIELD) {
+            fg_step_requests_taken(next.st);
+            fg_frame_machine(w, next.st);
+        }
         else if (!fg_cont_written(next.kind, next.st)) fg_frame_gap(w, FG_GAP_CONT, next.kind, NULL);
         tramp_cont_mark_one(ctx, next.st, next.kind, &next);
     }
@@ -87715,7 +87727,7 @@ static bool fg_frame_async_resume_written(const TrampFrame *t)
 }
 
 /* Whether a heap frame is an operation's anchor at the top of its chain (ANCHOR_NEW: no body, the record or
-   resting machine its cont_state holds, its caller's realm) whose record or machine has a writer. */
+   parked machine its cont_state holds, its caller's realm) whose record or machine has a writer. */
 static bool fg_frame_anchor_written(JSContext *ctx, TrampFrame *t, bool top)
 {
     if (!top || t->async_data || t->gen_data || tramp_agen_data(t) || t->local_buf) return false;
