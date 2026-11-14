@@ -1808,9 +1808,10 @@ void platform_document_install(JSContext *ctx, JSValueConst global, lxb_html_doc
        `navigable.create` notice carried, derived from the request URL, so an off-origin redirect leaves it a
        principal its own document contradicts, consistently, where no same-origin check inside it can see.
        §7.4.5 takes a navigation's origin from the response's URL for this reason. The block is guarded because
-       the check is a URL parse and an origin serialization, which a DCHECK condition may not contain. */
+       the check is a URL parse and an origin serialization, which a DCHECK condition may not contain, and runs in
+       an unpriced span because the parse decodes the host, work a release build neither runs nor charges. */
 #if APICLIENT_DEV
-    {
+    APICLIENT_UNPRICED_BLOCK {
         UrlRecord u;
         bool parsed;
 

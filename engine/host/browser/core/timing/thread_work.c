@@ -86,7 +86,7 @@ void thread_work_end(ThreadWorkSpan *s, ThreadWorkKind kind, uint64_t bytes)
     }
     if (g_depth > 0) g_inner_input[g_depth - 1] |= g_inner_input[g_depth];
 #endif
-    if (JS_FlowResidencyOpen()) return;
+    if (JS_FlowResidencyOpen() || APICLIENT_UNPRICED_OPEN()) return;
     g_spans[kind]++;
     g_bytes[kind] += bytes;
     g_cpu_us[kind] += took - g_inner[g_depth];

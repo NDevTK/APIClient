@@ -107,7 +107,9 @@ typedef struct {
 } ThreadWorkSpan;
 
 void thread_work_begin(ThreadWorkSpan *s);
-/* Ends the span begun with `s`, counting `bytes` and its own CPU under `kind`. Spans end in reverse order. */
+/* Ends the span begun with `s`, counting `bytes` and its own CPU under `kind`. Spans end in reverse order. Inside
+   a residency span or an unpriced span (an assert's condition) it counts nothing, so the census is the same in a
+   dev and a release build. */
 void thread_work_end(ThreadWorkSpan *s, ThreadWorkKind kind, uint64_t bytes);
 
 /* Charge `bytes` of `kind` (heap entries for THREAD_WORK_ORPHAN_WALK) to the running flow's clock at the kind's
