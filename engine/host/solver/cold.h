@@ -734,6 +734,7 @@ typedef struct {
     long program_bodies, cuts, program_rows, sources;
     long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), its last record */
     long decisions;   /* 'x': its decision state beyond its chain (park_rec_decision), after its 'u' */
+    long paid;        /* 'P': its paid parses (park_rec_paid), after its 'l', one per member that holds any */
 } ColdParked;
 void cold_parked(ColdParked *out);
 
@@ -1049,6 +1050,8 @@ typedef struct {
     long gapsets, gapsets_identical, gapsets_differ, members_unstarted, members_gapped, restores_owed;
     /* The 'x' records, each rebuilt over its flow's chain (decide_blob_at), read back identical or not. */
     long decisions, decisions_identical, decisions_differ;
+    /* The 'P' records, read with CHECK (a body by its 'y' ordinal) and rendered again identical or not. */
+    long paid, paid_identical, paid_differ;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */

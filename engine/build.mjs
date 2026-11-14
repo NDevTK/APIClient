@@ -2988,7 +2988,7 @@ const COLDRESUME_FIELDS = ["segs", "flows", "cands", "orphans", "worlds", "commi
                            "cutsIdentical", "cutsDiffer", "programRows", "rowsIdentical", "rowsDiffer", "sources",
                            "sourcesIdentical", "sourcesDiffer", "gapsets", "gapsetsIdentical",
                            "gapsetsDiffer", "membersUnstarted", "membersGapped", "restoresOwed", "decisions",
-                           "decisionsIdentical", "decisionsDiffer"];
+                           "decisionsIdentical", "decisionsDiffer", "paid", "paidIdentical", "paidDiffer"];
 /* THE ORPHAN-DRIVE CENSUS, SPELLED AS THE RESULT DOCUMENT SPELLS IT — the
    same two producers reach a reader twice (this line, and `result_json`'s `_orphansDriven`/`_orphansAsked`
    which bridge.js asserts and the popup renders), so a reader who learns the names off `@RESULT` reads them

@@ -1044,12 +1044,12 @@ static void park_doc_agrees(void)
                g_parked_census.pinsegs + g_parked_census.pinblobs + g_parked_census.registers +
                g_parked_census.scalars + g_parked_census.assumed + g_parked_census.program_bodies +
                g_parked_census.cuts + g_parked_census.program_rows + g_parked_census.sources +
-               g_parked_census.gapsets + g_parked_census.decisions;
+               g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
-            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld. A record kind was written without counting itself, so every host "
+            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1058,7 +1058,7 @@ static void park_doc_agrees(void)
             g_parked_census.heads, g_parked_census.scripts, g_parked_census.pinsegs, g_parked_census.pinblobs,
             g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed,
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
-            g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions);
+            g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -2247,13 +2247,63 @@ static void park_rec_sources(const Flow *f)
     free(cur);
 }
 
-/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: `record user acts`
-   and `record reply trail`. Its scalars, assumptions, program rows and sources are the 'u', 'a', 'l' and 't'
+/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts, reply
+   trail, function, orphan claim, queued jobs, a compile standing on a row's body, a drive's fields and a
+   candidate's. Its scalars, assumptions, program rows, paid parses and sources are the 'u', 'a', 'l', 'P' and 't'
    records'. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
     if (f->user_acts_n || f->typing_due || f->scroll_asked_n) park_cross_kind(k, "record user acts");
     if (f->trail || f->trail_seen) park_cross_kind(k, "record reply trail");
+    if (!JS_IsUndefined(f->fn)) park_cross_kind(k, "record function");
+    if (!JS_IsUndefined(f->orphan_claim_fn)) park_cross_kind(k, "record orphan claim");
+    if (flow_jobs_held(f)) park_cross_kind(k, "record jobs");
+    if (f->in_compile) park_cross_kind(k, "record compile");
+    if (f->orphan) park_cross_kind(k, "record drive");
+    if (f->cand_src) park_cross_kind(k, "record candidate");
+}
+
+/* The member's paid parses (flow.h's flow_paid_at), one 'P' record after its 'l': `P<n>`, then each as
+   `,<kind>,<key>,<len>,<amount>`, a program body's key as its 'y' ordinal and a sheet's as its content digest. A
+   body no 'y' record names is a gap and writes no 'P'. */
+typedef struct { int n; const int *kind; const uint64_t *key, *len, *amount; } ParkPaid;
+static void park_paid_render(ParkPut put, void *arg, const ParkPaid *pp)
+{
+    char b[96];
+    int w = snprintf(b, sizeof b, "P%d", pp->n);
+
+    put(b, (size_t)w, arg);
+    for (int i = 0; i < pp->n; i++) {
+        w = snprintf(b, sizeof b, ",%d,%llu,%llu,%llu", pp->kind[i], (unsigned long long)pp->key[i],
+                     (unsigned long long)pp->len[i], (unsigned long long)pp->amount[i]);
+        put(b, (size_t)w, arg);
+    }
+}
+static void park_rec_paid(const Flow *f, ParkCrossKinds *k)
+{
+    int n = flow_paid_n(f), *kind = calloc((size_t)n + 1, sizeof *kind);
+    uint64_t *key = calloc((size_t)n + 1, sizeof *key), *len = calloc((size_t)n + 1, sizeof *len);
+    uint64_t *amount = calloc((size_t)n + 1, sizeof *amount);
+    bool named = true;
+
+    CHECK(kind && key && len && amount, "cold: OOM writing a member's paid parses");
+    for (int i = 0; i < n; i++) {
+        FlowPaidKind pk;
+
+        flow_paid_at(f, i, &pk, &key[i], &len[i], &amount[i]);
+        kind[i] = (int)pk;
+        if (pk == FLOW_PAID_SHEET_UNITS) continue;
+        key[i] = park_map_get(&g_park_bodies, PARK_SERIAL_KEY(key[i]));
+        if (!key[i]) named = false;
+    }
+    if (named) {
+        park_open_rec();
+        park_paid_render(park_put_doc, NULL, &(ParkPaid){ n, kind, key, len, amount });
+        g_parked_census.paid++;
+    } else {
+        park_cross_kind(k, "record paid parses body unnamed");
+    }
+    free(kind); free(key); free(len); free(amount);
 }
 
 /* The member's gap set as its census found it, the member's last record: `i-` for a member that never ran, else
@@ -2534,6 +2584,7 @@ void cold_park_flow(Flow *f)
     if (f->dec_blob) park_rec_decision(f);
     if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_rec_assumed(f);
     if (f->dyn_n) park_rec_rows(f, &cross_kinds);
+    if (flow_paid_n(f)) park_rec_paid(f, &cross_kinds);
     if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on) park_rec_sources(f);
     /* …AND WHICH FUNCTION THIS FLOW IS DRIVING, if it is driving one. See park_rec_orphan for why this is a
        field bound by position and not a third arm of the choice above.
@@ -3764,6 +3815,35 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     free(w.b);
 }
 
+/* A 'P' record (park_rec_paid): read with CHECK, a program body's key an ordinal of the 'y' records before it,
+   rendered again and compared. */
+static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in, ColdResumed *c)
+{
+    const char *q = p + 1;
+    int n = (int)park_field_i64(&q, end, 1, end - p);
+    int *kind = calloc((size_t)n, sizeof *kind);
+    uint64_t *key = calloc((size_t)n, sizeof *key), *len = calloc((size_t)n, sizeof *len);
+    uint64_t *amount = calloc((size_t)n, sizeof *amount);
+    ParkBuf w = { 0 };
+
+    CHECK(kind && key && len && amount, "cold: OOM reading a member's paid parses");
+    for (int i = 0; i < n; i++) {
+        kind[i] = (int)park_next_i64(&q, end, FLOW_PAID_SHEET_UNITS, FLOW_PAID_DECODE_BYTES);
+        key[i] = (uint64_t)park_next_i64(&q, end, kind[i] == FLOW_PAID_SHEET_UNITS ? 0 : 1,
+                                         kind[i] == FLOW_PAID_SHEET_UNITS ? INT64_MAX : (int64_t)in->n);
+        len[i] = (uint64_t)park_next_i64(&q, end, 0, INT64_MAX);
+        amount[i] = (uint64_t)park_next_i64(&q, end, 0, INT64_MAX);
+        for (int j = 0; j < i; j++)
+            CHECK(kind[j] != kind[i] || key[j] != key[i] || len[j] != len[i], "cold: a 'P' record names a parse twice");
+    }
+    CHECK(q == end, "cold: a 'P' record holds more than its count states");
+    park_paid_render(park_put_buf, &w, &(ParkPaid){ n, kind, key, len, amount });
+    park_render_compare(&w, p, end, &c->paid_identical, &c->paid_differ);
+    c->paid++;
+    free(w.b);
+    free(kind); free(key); free(len); free(amount);
+}
+
 /* An 'x' record (park_rec_decision): read with CHECK against the chain the flow's own record stood it on, rebuilt
    through decide_blob_at, read back and written again, then compared and released. */
 static void park_decision_read(const char *p, const char *end, const Flow *fl, ColdResumed *c)
@@ -4182,6 +4262,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'l') {
             DCHECK(last_flow != NULL, "a park document holds program rows before any flow record");
             park_rows_read(ctx, p, end, &rows_in, c);
+        } else if (kind == 'P') {
+            DCHECK(last_flow != NULL, "a park document holds a member's paid parses before any flow record");
+            park_paid_read(p, end, &rows_in, c);
         } else if (kind == 't') {
             DCHECK(last_flow != NULL, "a park document holds a member's sources before any flow record");
             park_sources_read(p, end, &rows_in, c);
@@ -4496,7 +4579,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "WITNESS VERIFICATIONS ('v'), "
                   "ORPHAN FUNCTION LOCATORS ('o'), SENDING-TIMELINE COMMITMENTS ('r'), "
                   "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), PROGRAM BODIES AND ROWS ('y', 'l') "
-                  "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x') and GAP SETS ('i') and nothing else. A 'd' record "
+                  "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x'), PAID PARSES ('P') and GAP SETS ('i') and "
+                  "nothing else. A 'd' record "
                   "is a DISCOVERY PROBE written by a session in which the engine seeded its own document "
                   "fetches; that flow kind no longer exists, so this residue predates the change or came from "
                   "another writer");
@@ -4586,22 +4670,24 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     DCHECKF(recs == c->segs + c->flows + c->cands + c->cands_withdrawn +
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
-                    c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions,
+                    c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
+                    c->paid,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
-            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld. A "
+            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
             c->segs + c->flows + c->cands + c->cands_withdrawn + c->worlds + c->orphans + c->commits +
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
-                c->program_rows + c->sources + c->gapsets + c->decisions,
+                c->program_rows + c->sources + c->gapsets + c->decisions + c->paid,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
-            c->program_rows, c->sources, c->gapsets, c->decisions);
+            c->program_rows, c->sources, c->gapsets, c->decisions, c->paid);
     DCHECK(c->decisions == c->decisions_identical + c->decisions_differ, "an 'x' record was counted with no outcome");
+    DCHECK(c->paid == c->paid_identical + c->paid_differ, "a 'P' record was counted with no outcome");
     DCHECK(c->gapsets == flows && c->gapsets == c->gapsets_identical + c->gapsets_differ,
            "the rebuild landed a member without its gap set, or counted an 'i' record with no outcome — the park "
            "writes one as every member's last record");

@@ -192,7 +192,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 /* The scalars of a member's flow record that no other record carries, written whole by the cold tier (cold.c's 'u'
    record) as (type, field, least, greatest): its event loop's unit and step, its replies' and timers' readings,
    its compile, report and close-request state, its host-owed and paint marks, the provenance of its path, its
-   visits and address parks. A Flow scalar a same-build restore installs and no other record writes is a line here;
+   visits and address parks, and its first agent's work. A Flow scalar a same-build restore installs and no other record writes is a line here;
    the bounds are the values the field takes, so a record outside them is refused. */
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
@@ -201,7 +201,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) X(int, path_pinned, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) X(uint32_t, replies_taken, 0, UINT32_MAX) \
-    X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX)
+    X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
+    X(uint64_t, agents[0].work, 0, INT64_MAX)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads
@@ -2012,6 +2013,11 @@ const Flow *flow_running_cascade_writes(uint64_t *gen);
 typedef enum { FLOW_PAID_SHEET_UNITS, FLOW_PAID_COMPILE_WORK, FLOW_PAID_DECODE_BYTES } FlowPaidKind;
 uint64_t flow_running_paid(FlowPaidKind kind, uint64_t key, uint64_t len);
 void     flow_running_pay(FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t amount);
+/* The cold tier's reads and writes of `f`'s paid parses (cold.c's 'P' record): how many it holds, the `i`th, and
+   one added to a member being restored, which holds no entry of that kind, key and length yet. */
+int      flow_paid_n(const Flow *f);
+void     flow_paid_at(const Flow *f, int i, FlowPaidKind *kind, uint64_t *key, uint64_t *len, uint64_t *amount);
+void     flow_paid_put(Flow *f, FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t amount);
 /* A just-seeded drive's product count (flow.h's `orphan_seen`), re-keyed and raised as a rank change. */
 void  flow_set_orphan_seen(Flow *f, int64_t seen);
 /* The member stands at a code site (FlowSite's identity): a code position named by quickjs's JS_RunningSiteHash

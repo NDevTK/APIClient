@@ -1416,6 +1416,28 @@ void flow_running_pay(FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t am
     grown[g_running->paid_n++] = (struct FlowPaid){ kind, key, len, amount };
 }
 
+int flow_paid_n(const Flow *f) { return f->paid_n; }
+
+void flow_paid_at(const Flow *f, int i, FlowPaidKind *kind, uint64_t *key, uint64_t *len, uint64_t *amount)
+{
+    DCHECK(i >= 0 && i < f->paid_n, "a paid parse was read past the flow's list");
+    *kind = f->paid[i].kind;
+    *key = f->paid[i].key;
+    *len = f->paid[i].len;
+    *amount = f->paid[i].amount;
+}
+
+void flow_paid_put(Flow *f, FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t amount)
+{
+    struct FlowPaid *grown;
+
+    DCHECK(flow_paid_of(f, kind, key, len) == NULL, "a restored member was handed one paid parse twice");
+    grown = reclaim_realloc(f->paid, (size_t)(f->paid_n + 1) * sizeof *grown);
+    CHECK(grown != NULL, "engine: OOM restoring a flow's paid parse");
+    f->paid = grown;
+    grown[f->paid_n++] = (struct FlowPaid){ kind, key, len, amount };
+}
+
 /* A fork's arm or a snapshot's: the paid parses of the prefix it continues. */
 static void flow_paid_inherit(Flow *sib, const Flow *from)
 {
