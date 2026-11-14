@@ -93,6 +93,11 @@ uint64_t flow_work_seq_next(void) {
            "items compare by a value that is neither one's arrival");
     return g_work_seq++;
 }
+
+void flow_work_seq_past(uint64_t stamp) {
+    DCHECK(stamp < 9007199254740992ull, "a restored stamp is past what a JS number names exactly");
+    if (g_work_seq <= stamp) g_work_seq = stamp + 1;
+}
 /* Every member this instance has ever admitted to the frontier and every one it has let go: lifetime counters that
  * say whether the order is deciding anything. `g_rank_changes` is not this count: frontier_rank_changed is called
  * at the clock write (frontier_vt_serve), the fitness observations (flow_observe_replay/_survival/_rung), a site's
@@ -2317,6 +2322,17 @@ int flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const cha
    service, since the service is the code site's. */
 static void flow_priced_moved(Flow *f) {
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
+}
+
+void flow_priced_restore(Flow *f, int nr, const char *const *rn, int ns, const int *sl, const char *const *sn, int ne,
+                         const int *el, const char *const *en) {
+    DCHECK(f->assumed_reads == 0 && f->assumed_slots_n == 0 && f->env_slots_n == 0,
+           "a restored member's priced decisions were installed over ones it holds");
+    for (int i = 0; i < nr; i++) flow_name_push(&f->assumed_read_names, i, flow_priced_name(rn[i]));
+    f->assumed_reads = nr;
+    for (int i = 0; i < ns; i++) flow_assumed_slot_push(f, sl[i], flow_priced_name(sn[i]));
+    for (int i = 0; i < ne; i++) flow_env_slot_push(f, el[i], flow_priced_name(en[i]));
+    flow_priced_moved(f);
 }
 
 /* Records `slot` in the running flow's list `*v`/`*n` unless it holds it: a sibling's own fork slot is recorded at

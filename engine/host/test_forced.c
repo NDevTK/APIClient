@@ -33973,7 +33973,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     int cold_res_orphan_at = g_sess == SESS_RESUME && resumes_built > 0 && resumes_off == 0;
     /* The path counters at both ends: every rebuilt member is handed its parked counters. A replaying member's
        agreement with them is counted (standMet, standLeft) and asserted only of a restored member (flow.c's
-       flow_resume_meet), and no member is restored yet. Each flow's record scalars travel beside its counters
+       flow_resume_meet), and every member whose gap set is empty is restored. Each flow's record scalars travel beside its counters
        and are read back identical, and so are its decision state, assumptions, program rows, paid parses,
        sources and the reply records its register names where it holds any. */
     long stand_armed = 0, stand_met = 0, stand_left = 0;
@@ -33985,7 +33985,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
                          g_cr.program_rows > 0 && g_cr.rows_differ == 0 && g_cr.cuts_differ == 0 &&
                          g_cr.sources_differ == 0 && g_cr.gapsets == g_cr.counters && g_cr.gapsets_differ == 0 &&
                          g_cr.decisions > 0 && g_cr.decisions_differ == 0 && g_cr.paid > 0 && g_cr.paid_differ == 0 &&
-                         g_cr.replies > 0 && g_cr.replies_differ == 0;
+                         g_cr.replies > 0 && g_cr.replies_differ == 0 && g_cr.restored == g_cr.restores_owed;
     /* AND THE QUESTION A PEER ASKED, HANDED BACK RATHER THAN CARRIED. `park-remoteop` is the row about the
        refusal that used to abort here: a park that MET a STARTED cross-agent operation — a program mid-run with
        the zone's rendezvous token on its row — and returned it. A 0 is not a flake and not a reason to soften
@@ -50484,7 +50484,7 @@ int main(int argc, char **argv) {
                "\"membersUnstarted\":%ld,\"membersGapped\":%ld,\"restoresOwed\":%ld,\"decisions\":%ld,"
                "\"decisionsIdentical\":%ld,\"decisionsDiffer\":%ld,\"paid\":%ld,\"paidIdentical\":%ld,"
                "\"paidDiffer\":%ld,\"replies\":%ld,\"repliesIdentical\":%ld,\"repliesDiffer\":%ld,"
-               "\"repliesSkipped\":%ld,\"registerReplies\":%ld}\n",
+               "\"repliesSkipped\":%ld,\"registerReplies\":%ld,\"restored\":%ld}\n",
                g_cr.segs, g_cr.flows, g_cr.cands, g_cr.orphans, g_cr.worlds,
                g_cr.commits, g_cr.delivers, g_cr.counters, met, unmet, stand_armed, stand_met, stand_left,
                g_cr.cross_identical, g_cr.cross_differs, g_cr.cross_refused, g_cr.cross_skipped, g_cr.scripts,
@@ -50498,7 +50498,7 @@ int main(int argc, char **argv) {
                g_cr.members_unstarted, g_cr.members_gapped, g_cr.restores_owed, g_cr.decisions,
                g_cr.decisions_identical, g_cr.decisions_differ, g_cr.paid, g_cr.paid_identical, g_cr.paid_differ,
                g_cr.replies, g_cr.replies_identical, g_cr.replies_differ, g_cr.replies_skipped,
-               g_cr.register_replies);
+               g_cr.register_replies, g_cr.restored);
         free(unread_kinds);
     }
 

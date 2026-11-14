@@ -322,6 +322,43 @@ void source_cut_drop(SourceCut *c) {
 
 Flow *source_cut_standby(const SourceCut *c) { return c->standby; }
 
+SourceCut *source_cut_rebuilt(char *const *srcs, int n, int served) {
+    SourceCut *c = reclaim_calloc(1, sizeof *c);
+
+    DCHECK(n > 0 && (served == 0 || served == 1), "a cut was rebuilt over no source, or with a served mark not a bit");
+    CHECK(c != NULL, "source_cut: OOM rebuilding a cut");
+    c->serial = ++g_cut_serials;
+    c->refs = 1;
+    c->served = served;
+    for (int i = 0; i < n; i++) strv_push(&c->srcs, &c->n, srcs[i]);
+    return c;
+}
+
+void source_cut_restore(Flow *f, char *const *read, int nr, SourceCut *const *cuts, int nc, char *const *due, int nd,
+                        const char *const *log, const int *log_cur, int nl, int hold_on, int hold_end,
+                        const char *const *held, const int *held_cur, int nh) {
+    DCHECK(f->src_read_n == 0 && f->cuts_n == 0 && f->cut_due_n == 0 && f->deliv_log == NULL && f->hold == NULL &&
+               !f->hold_on && f->standby_of == NULL,
+           "a member's sources were restored over sources it already holds");
+    DCHECK(hold_on || (hold_end == 0 && nh == 0), "a member's sources were restored with held deliveries and no hold");
+    for (int i = 0; i < nr; i++) strv_push(&f->src_read, &f->src_read_n, read[i]);
+    if (nc) {
+        f->cuts = reclaim_malloc((size_t)nc * sizeof *f->cuts);
+        CHECK(f->cuts != NULL, "source_cut: OOM restoring a member's cuts");
+    }
+    for (int i = 0; i < nc; i++) {
+        source_cut_hold(cuts[i]);
+        f->cuts[f->cuts_n++] = cuts[i];
+    }
+    for (int i = 0; i < nd; i++) strv_push(&f->cut_due, &f->cut_due_n, due[i]);
+    if (nl) f->deliv_log = log_new();
+    for (int i = 0; i < nl; i++) log_push(f->deliv_log, log[i], log_cur[i]);
+    f->hold_on = hold_on;
+    f->hold_end = hold_end;
+    if (nh) f->hold = log_new();
+    for (int i = 0; i < nh; i++) log_push(f->hold, held[i], held_cur[i]);
+}
+
 Flow *source_cut_next_shed(int all, const Flow *keep) {
     DCHECK(g_dead_n >= 0, "more cuts were counted as unreferenced than were ever dropped to zero");
     if (!all && g_dead_n == 0) return NULL;

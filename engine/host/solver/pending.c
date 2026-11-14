@@ -1744,6 +1744,26 @@ void pending_restore(JSValueConst reg, JSValueConst stand_ins, const uint8_t *tr
     DCHECK(k == ns, "a sold register's stand-ins outnumber its keyed records");
 }
 
+void pending_restore_crossed(JSValueConst reg, const uint8_t *track, int n)
+{
+    DCHECK(n == (JS_IsObject(reg) ? pend_len(reg) : 0),
+           "a rebuilt register holds another number of records than its record's standing names");
+    for (int i = 0; i < n; i++) {
+        JSValue e = pending_entry(reg, i);
+
+        if (track[i] != 0 && !pending_get_int(e, PEND_HAVE_VALUE) && !pending_entry_declined(e)) {
+            if (pending_index_tracked(e)) {
+                pending_index_ref(e);
+            } else {
+                pending_index_track(e);
+                if (track[i] == 2) pend_index_sync(e, PEND_URL);
+                DCHECK(track[i] != 2 || pending_index_keyed(e), "a rebuilt record did not key under its pair");
+            }
+        }
+        JS_FreeValue(pend_ctx(), e);
+    }
+}
+
 JSValue pending_unshare(JSValueConst reg, int i)
 {
     JSValue src = pending_entry(reg, i);

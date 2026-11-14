@@ -82,6 +82,14 @@ int source_cut_log_n(const struct SourceCutLog *l);
 const char *source_cut_log_rec(const struct SourceCutLog *l, int i);
 int source_cut_log_cur(const struct SourceCutLog *l, int i);
 
+/* The cold tier's restore (cold.c): a cut whose standby was shed, rebuilt from its 'z' record with one reference
+   the caller holds; and a restored member's read sources, cuts (each held once more), parked asks, delivery log
+   and hold, onto a member holding none. */
+SourceCut *source_cut_rebuilt(char *const *srcs, int n, int served);
+void source_cut_restore(Flow *f, char *const *read, int nr, SourceCut *const *cuts, int nc, char *const *due, int nd,
+                        const char *const *log, const int *log_cur, int nl, int hold_on, int hold_end,
+                        const char *const *held, const int *held_cur, int nh);
+
 /* An arm was forked off a standby for a candidate (engine_cut_arm). */
 void source_cut_count_arm(void);
 /* Lifetime counts: cuts taken, asks withdrawn because the read was re-entered unparked, standbys shed, candidate

@@ -940,18 +940,13 @@ long cold_park_born_count(bool (*is)(JSValueConst v));
 /* …its `gaps` as a JSON object, `{}` for none; the caller frees it. */
 char *cold_park_cross_gaps_json(void);
 
-/* Named residual. Not covered: a same-build resume restores no member from its records, so every resume replays
-   its recipe, though cold_resume decides the build (ColdResumed's `same_build`), rebuilds the deltas the park
-   wrote (its `deltas_*`) and decides each member from its gap set (cold.c's park_member_restores, counted as
-   `restores_owed`). The next diff installs a member park_member_restores restores (its delta chain and head,
-   register, pins, scalars, assumptions, program rows, sources, and its decision state by decide_blob_at) and
-   deletes its replay; a compile parked in the flow's world (quickjs.h's compile carrier) is among what a
-   restore rebuilds. Its absence shows as resume work that grows with each
-   flow's recorded prefix, beside `resumedSameBuild` 1.
+/* A same-build resume restores each member park_member_restores decides to (ColdResumed's `restored`) from its
+   records, and every other member replays its recipe.
    Named residual. Not covered: a replay re-issues its prefix's requests and the live zone or peer answers
-   them; the park document holds no reply record. The next diff writes one record per prefix request and
-   serves it at its recorded slot before the zone is asked. Its absence shows as a resumed flow leaving its
-   path where a recorded reply does not arrive. */
+   them; the park document holds only the reply records a register names ('R'), which the store takes and no
+   replay is served from. The next diff serves a replay's prefix request at its recorded slot from its record
+   before the zone is asked. Its absence shows as a resumed flow leaving its path where a recorded reply does
+   not arrive. */
 
 /* WHAT THE LAST cold_resume REBUILT, PER RECORD KIND — the observable that says which ARMS of the grammar ran.
    `@RESUMED <n>` is printed for the extension because a line on stdout is the only channel that zone has, and
@@ -1016,10 +1011,8 @@ typedef struct {
     /* The 'b', 'h' and 'p' records read, and what became of each: under the same build, read against this
        session's seal and written again, identical to the record's bytes or not, or refused by the read (a name
        this seal holds no thing of its kind for); under another build, skipped. The four outcomes sum to the
-       three kinds. Named residual. Not covered: a read record is checked and dropped, and the delta an 'h' or
-       'p' read rebuilds (the `deltas_*` below) is compared and released, never installed as the member's. Next
-       diff builds: the rebuilt delta installed on a restorable member in place of its replay. Absence shows as:
-       `parkCrossRestorable` members still replaying in the session that resumes them. */
+       three kinds. A head read back as written is installed on the member it belongs to when that member is
+       restored, and released otherwise. */
     long born, heapsegs, heads;
     /* …and the 'q' and 'n' records, the path constraint's segments and members' blobs, whose outcomes are
        summands of the same four: read, written again (concolic_pins_seg_write) and compared. */
@@ -1049,6 +1042,9 @@ typedef struct {
     /* The 'i' records, one per member, rendered again identical or not; the members that never ran, the members
        with a gap, and those park_member_restores decides to restore (the same build, no gap). */
     long gapsets, gapsets_identical, gapsets_differ, members_unstarted, members_gapped, restores_owed;
+    /* …and those it restored: each part its records rebuilt installed on the member (cold.c's park_member_install),
+       which resumes where its parked path stood without replaying it. */
+    long restored;
     /* The 'x' records, each rebuilt over its flow's chain (decide_blob_at), read back identical or not. */
     long decisions, decisions_identical, decisions_differ;
     /* The 'P' records, read with CHECK (a body by its 'y' ordinal) and rendered again identical or not. */

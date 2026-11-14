@@ -3342,12 +3342,66 @@ static bool park_vals_same(JSContext *ctx, const ParkVals *pv, const JSValue *ro
     return true;
 }
 
+/* What one member's records rebuilt, held from its flow record to its 'i' record, where park_member_restores
+   decides: installed on the member it restores, released for one that replays. Owned; empty for a part the
+   member's records do not hold. `unread` counts the parts its records hold that this resume did not rebuild as
+   written (a refused read, a delta or register that read back otherwise). */
+typedef struct {
+    Flow *f;
+    FlowPathCounters pc;
+    int64_t scalars[PARK_SCALAR_N];
+    void *dec_blob, *pin_blob;
+    CowDelta *head;
+    JSValue reg;
+    uint8_t *standing;
+    int standing_n, unread;
+    int nr, ns, ne, *sl, *el;
+    const char **rn, **sn, **en;   /* interned (flow_priced_name) */
+    ParkRows rows;
+    DynBody **row_body;
+    uint32_t *row_doc;
+    uint64_t *row_realm;
+    lxb_dom_element_t **row_el;
+    char **row_url;
+    int paid_n, *paid_kind;
+    uint64_t *paid_key, *paid_len, *paid_amount;
+    bool sources;
+    int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end, *src_cur;
+    char **src_read, **src_due, **src_text;
+    struct SourceCut **src_cut;
+} ParkMember;
+
+static void park_strs_free(char **v, int n)
+{
+    for (int i = 0; i < n; i++) free(v[i]);
+    free(v);
+}
+/* Gives back what `m` holds and empties it for the next member. */
+static void park_member_free(JSContext *ctx, ParkMember *m)
+{
+    if (m->dec_blob) decide_blob_free(m->dec_blob);
+    if (m->pin_blob) concolic_pins_blob_free(m->pin_blob);
+    if (m->head) cow_delta_release(ctx, m->head);
+    JS_FreeValue(ctx, m->reg);
+    free(m->standing);
+    free(m->rn); free(m->sn); free(m->en);
+    free(m->sl); free(m->el);
+    free(m->rows.row); free(m->row_body); free(m->row_doc); free(m->row_realm); free(m->row_el);
+    park_strs_free(m->row_url, m->rows.n);
+    free(m->paid_kind); free(m->paid_key); free(m->paid_len); free(m->paid_amount);
+    park_strs_free(m->src_read, m->src_nr); park_strs_free(m->src_due, m->src_nd);
+    park_strs_free(m->src_text, m->src_nl + m->src_nh);
+    free(m->src_cur); free(m->src_cut);
+    memset(m, 0, sizeof *m);
+    m->reg = JS_UNDEFINED;
+}
+
 /* The delta an 'h' or 'p' record names, rebuilt from its roots (cow.h's cow_seg_cross_read) over the segment
    `below` (-1 the baseline, -2 one that was not written, -3 none: the record's read was refused), then walked
    again as the park walked it and compared with the roots (park_vals_same). An 'h' record's segment is kept in
    `hs` for the records above it; a head is released after the comparison. */
 static void park_delta_check(JSContext *ctx, char kind, long below, int count, const JSValue *roots,
-                             uint32_t n_roots, ParkHeapSegs *hs, ColdResumed *c)
+                             uint32_t n_roots, ParkHeapSegs *hs, ParkMember *m, ColdResumed *c)
 {
     const void *base = below >= 0 ? hs->seg[below] : NULL, *seg = NULL;
     CowDelta *head = NULL;
@@ -3365,12 +3419,17 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
         cow_slot_each(head, seg, park_slot_roots, &pv);
         cow_state_cross_each(ctx, head, seg, park_val_take, &pv);
         cow_map_cross_each(ctx, head, seg, park_val_take, &pv);
-        if (park_vals_same(ctx, &pv, roots, n_roots)) c->deltas_identical++;
-        else c->deltas_differs++;
+        if (park_vals_same(ctx, &pv, roots, n_roots)) {
+            c->deltas_identical++;
+            if (head) { m->head = head; head = NULL; }
+        } else {
+            c->deltas_differs++;
+        }
         park_vals_free(&pv);
     } else if (gap) {
         park_unread(c, gap);
     }
+    if (kind == 'p' && !m->head) m->unread++;
     if (head) cow_delta_release(ctx, head);
     if (kind != 'h') return;
     if (hs->n == hs->cap) {
@@ -3424,7 +3483,7 @@ static uint64_t park_reply_id(const ParkReplies *pr, uint64_t from)
    record's register against its standing (park_standing_same). What the read builds is stamped above the baseline
    generation. */
 static void park_slot_check(JSContext *ctx, char kind, const char *q, const char *end, ParkBorn *born,
-                            ParkHeapSegs *hs, const ParkReplies *pr, ColdResumed *c)
+                            ParkHeapSegs *hs, const ParkReplies *pr, ParkMember *m, ColdResumed *c)
 {
     const char *hex = q;
     uint8_t *bytes, *again;
@@ -3472,8 +3531,8 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     }
     if (!read) {
         c->cross_refused++;
-        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -3, count, NULL, 0, hs, c);
-        if (kind == 'e') c->standings_unread++;
+        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -3, count, NULL, 0, hs, m, c);
+        if (kind == 'e') { c->standings_unread++; m->unread++; }
         free(roots); free(bytes);
         return;
     }
@@ -3492,12 +3551,23 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         JS_FlowGraphFree(ctx, s);
         again = gaps ? NULL : JS_FlowGraphCrossWrite(ctx, roots, (int)n_roots, floor, &wx, &again_len);
         born->limit = born->n;
-        if (again && again_len == len && !memcmp(again, bytes, len)) c->cross_identical++;
+        bool same = again && again_len == len && !memcmp(again, bytes, len);
+
+        if (same) c->cross_identical++;
         else c->cross_differs++;
         free(again);
-        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, below, count, roots, n_roots, hs, c);
+        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, below, count, roots, n_roots, hs, m, c);
         if (kind == 'e' && n_roots == 1 && park_standing_same(roots[0], standing, standing_n)) c->standings_same++;
-        else if (kind == 'e') c->standings_differ++;
+        else if (kind == 'e') { c->standings_differ++; same = false; }
+        if (kind == 'e' && same) {
+            m->reg = JS_DupValue(ctx, roots[0]);
+            m->standing = malloc((size_t)standing_n);
+            CHECK(m->standing != NULL, "cold: OOM holding a register's standing");
+            for (int i = 0; i < standing_n; i++) m->standing[i] = (uint8_t)(standing[i] - '0');
+            m->standing_n = standing_n;
+        } else if (kind == 'e') {
+            m->unread++;
+        }
         for (int i = 0, n = kind == 'e' && n_roots == 1 && JS_IsArray(roots[0]) ? pending_count(roots[0]) : 0; i < n;
              i++) {
             JSValue e = pending_entry(roots[0], i);
@@ -3519,8 +3589,10 @@ typedef struct { void **seg; long n, cap; } ParkPinSegs;
 
 /* A 'q' or 'n' record read at a resume (cold.h's ColdResumed): under the same build, rebuilt over the segment
    it names, written again and compared with the record's bytes. A segment is kept for the records after it and
-   a blob is dropped after the comparison. A malformed field or a segment no earlier record built is a refusal. */
-static void park_pins_check(char kind, const char *q, const char *end, ParkPinSegs *ps, ColdResumed *c)
+   a blob read back identical is held on its member `m`. A malformed field or a segment no earlier record built is
+   a refusal. */
+static void park_pins_check(char kind, const char *q, const char *end, ParkPinSegs *ps, ParkMember *m,
+                            ColdResumed *c)
 {
     void *below = NULL, *built;
     uint8_t *bytes, *again;
@@ -3555,10 +3627,13 @@ static void park_pins_check(char kind, const char *q, const char *end, ParkPinSe
     built = kind == 'q' ? concolic_pins_seg_read(bytes, len, below) : concolic_pins_blob_read(bytes, len, below);
     if (!built) { free(bytes); c->cross_refused++; return; }
     again = kind == 'q' ? concolic_pins_seg_write(built, &again_len) : concolic_pins_blob_write(built, &again_len);
-    if (again_len == len && !memcmp(again, bytes, len)) c->cross_identical++;
+    bool same = again_len == len && !memcmp(again, bytes, len);
+
+    if (same) c->cross_identical++;
     else c->cross_differs++;
     free(again);
     free(bytes);
+    if (kind == 'n' && same) { m->pin_blob = built; return; }
     if (kind == 'n') { concolic_pins_blob_free(built); return; }
     if (ps->n == ps->cap) {
         ps->cap = ps->cap ? ps->cap * 2 : 32;
@@ -3667,7 +3742,7 @@ static const char *park_field_name(const char **q, const char *end)
     *q = e;
     return interned;
 }
-static void park_assumed_read(const char *p, const char *end, ColdResumed *c)
+static void park_assumed_read(const char *p, const char *end, ParkMember *m, ColdResumed *c)
 {
     const char *q = p + 1;
     int nr, ns, ne;
@@ -3699,10 +3774,18 @@ static void park_assumed_read(const char *p, const char *end, ColdResumed *c)
     }
     CHECK(q == end, "cold: an 'a' record holds more than its counts state");
     park_assumed_render(park_put_buf, &w, nr, rn, ns, sl, sn, ne, el, en);
-    if (w.n == (size_t)(end - p) && !memcmp(w.b, p, w.n)) c->assumed_identical++;
-    else c->assumed_differ++;
     c->assumed++;
+    bool same = w.n == (size_t)(end - p) && !memcmp(w.b, p, w.n);
+
     free(w.b);
+    if (same) {
+        c->assumed_identical++;
+        m->nr = nr; m->ns = ns; m->ne = ne;
+        m->rn = rn; m->sn = sn; m->en = en; m->sl = sl; m->el = el;
+        return;
+    }
+    c->assumed_differ++;
+    m->unread++;
     free(rn); free(sn); free(en); free(sl); free(el);
 }
 
@@ -3711,7 +3794,7 @@ static void park_assumed_read(const char *p, const char *end, ColdResumed *c)
    document already held. Each name is resolved in this instance and named again (a document by world_doc_intern,
    a realm and an element through the seal, a body through its digest), so a record read back identical is one
    whose names all resolve here. Compared, not installed: installing them is the same-build restore's work. */
-typedef struct { DynBody **b; uint32_t n, cap; uint32_t cuts; } ParkRowsIn;
+typedef struct { DynBody **b; uint32_t n, cap; uint32_t cuts; struct SourceCut **cut; } ParkRowsIn;
 static int64_t park_field_i64(const char **q, const char *end, int64_t lo, int64_t hi)
 {
     const char *s = *q;
@@ -3813,17 +3896,21 @@ static void park_cut_read(const char *p, const char *end, ParkRowsIn *in, ColdRe
     park_cut_render(park_put_buf, &w, served, n, srcs);
     park_render_compare(&w, p, end, &c->cuts_identical, &c->cuts_differ);
     c->cuts++;
-    in->cuts++;
+    in->cut = realloc(in->cut, sizeof *in->cut * (in->cuts + 1));
+    CHECK(in->cut != NULL, "cold: OOM holding a resumed document's source cuts");
+    in->cut[in->cuts++] = source_cut_rebuilt(srcs, n, served);
     for (int i = 0; i < n; i++) free(srcs[i]);
     free(srcs);
     free(w.b);
 }
-static void park_rows_read(JSContext *ctx, const char *p, const char *end, const ParkRowsIn *in, ColdResumed *c)
+static void park_rows_read(JSContext *ctx, const char *p, const char *end, const ParkRowsIn *in, ParkMember *m,
+                           ColdResumed *c)
 {
     const char *q = p + 1;
     ParkRows r;
     char **names;
     ParkBuf w = { 0 };
+    long same = 0, differ = 0;
 
     r.script_i = (int)park_field_i64(&q, end, 0, INT32_MAX);
     r.last_compiled = (int)park_next_i64(&q, end, -1, INT32_MAX);
@@ -3835,7 +3922,13 @@ static void park_rows_read(JSContext *ctx, const char *p, const char *end, const
           "cold: an 'l' record's cursor stands outside its rows");
     r.row = calloc((size_t)r.n, sizeof *r.row);
     names = calloc((size_t)r.n * 2, sizeof *names);
-    CHECK(r.row && names, "cold: OOM reading a member's program rows");
+    m->row_body = calloc((size_t)r.n, sizeof *m->row_body);
+    m->row_doc = calloc((size_t)r.n, sizeof *m->row_doc);
+    m->row_realm = calloc((size_t)r.n, sizeof *m->row_realm);
+    m->row_el = calloc((size_t)r.n, sizeof *m->row_el);
+    m->row_url = calloc((size_t)r.n, sizeof *m->row_url);
+    CHECK(r.row && names && m->row_body && m->row_doc && m->row_realm && m->row_el && m->row_url,
+          "cold: OOM reading a member's program rows");
     for (int i = 0; i < r.n; i++) {
         ParkRow *row = &r.row[i];
         uint32_t realm, el;
@@ -3851,14 +3944,17 @@ static void park_rows_read(JSContext *ctx, const char *p, const char *end, const
         names[2 * i] = park_next_text(&q, end, true);
         names[2 * i + 1] = park_next_text(&q, end, true);
         for (int j = 0; j < i; j++) CHECK(r.row[j].id != row->id, "cold: an 'l' record names one row twice");
-        row->doc = names[2 * i] ? world_doc_name(world_doc_intern(names[2 * i])) : NULL;
+        m->row_doc[i] = names[2 * i] ? world_doc_intern(names[2 * i]) : 0;
+        row->doc = names[2 * i] ? world_doc_name(m->row_doc[i]) : NULL;
         row->url = names[2 * i + 1];
         CHECK(!row->url || *row->url, "cold: an 'l' record's address is empty");
+        m->row_body[i] = in->b[row->body - 1];
         if (realm) {
             JSContext *rc = JS_BaselineRealm(JS_GetRuntime(ctx), realm);
 
             CHECK(rc != NULL, "cold: an 'l' record names a realm this instance's seal does not");
             row->realm = JS_BaselineRealmName(rc);
+            m->row_realm[i] = JS_GetContextSerial(rc);
         }
         if (el) {
             lxb_dom_node_t *nd = dom_seal_node(el);
@@ -3866,18 +3962,25 @@ static void park_rows_read(JSContext *ctx, const char *p, const char *end, const
             CHECK(nd != NULL && nd->type == LXB_DOM_NODE_TYPE_ELEMENT,
                   "cold: an 'l' record names an element this instance's seal does not");
             row->el = dom_seal_name(nd);
+            m->row_el[i] = lxb_dom_interface_element(nd);
         }
     }
     CHECK(q == end, "cold: an 'l' record holds more than its count states");
     park_rows_render(park_put_buf, &w, &r);
-    park_render_compare(&w, p, end, &c->rows_identical, &c->rows_differ);
+    park_render_compare(&w, p, end, &same, &differ);
+    c->rows_identical += same;
+    c->rows_differ += differ;
     c->program_rows++;
-    for (int i = 0; i < 2 * r.n; i++) free(names[i]);
+    for (int i = 0; i < r.n; i++) {
+        free(names[2 * i]);
+        m->row_url[i] = names[2 * i + 1];
+    }
     free(names);
-    free(r.row);
     free(w.b);
+    m->rows = r;
+    if (differ) m->unread++;
 }
-static void park_sources_read(const char *p, const char *end, const ParkRowsIn *in, ColdResumed *c)
+static void park_sources_read(const char *p, const char *end, const ParkRowsIn *in, ParkMember *m, ColdResumed *c)
 {
     const char *q = p + 1;
     ParkSources s;
@@ -3912,18 +4015,29 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     s.log = (const char *const *)text; s.held = (const char *const *)text + s.nl;
     s.log_cur = cur; s.held_cur = cur + s.nl;
     park_sources_render(park_put_buf, &w, &s);
-    park_render_compare(&w, p, end, &c->sources_identical, &c->sources_differ);
+    {
+        long same = 0, differ = 0;
+
+        park_render_compare(&w, p, end, &same, &differ);
+        c->sources_identical += same;
+        c->sources_differ += differ;
+        if (differ) m->unread++;
+    }
     c->sources++;
-    for (int i = 0; i < s.nr; i++) free(read[i]);
-    for (int i = 0; i < s.nd; i++) free(due[i]);
-    for (int i = 0; i < s.nl + s.nh; i++) free(text[i]);
-    free(read); free(due); free(text); free(cut); free(cur);
+    m->sources = true;
+    m->src_nr = s.nr; m->src_nc = s.nc; m->src_nd = s.nd; m->src_nl = s.nl; m->src_nh = s.nh;
+    m->hold_on = s.hold_on; m->hold_end = s.hold_end;
+    m->src_read = read; m->src_due = due; m->src_text = text; m->src_cur = cur;
+    m->src_cut = calloc((size_t)s.nc + 1, sizeof *m->src_cut);
+    CHECK(m->src_cut != NULL, "cold: OOM holding a member's cuts");
+    for (int i = 0; i < s.nc; i++) m->src_cut[i] = in->cut[cut[i] - 1];
+    free(cut);
     free(w.b);
 }
 
 /* A 'P' record (park_rec_paid): read with CHECK, a program body's key an ordinal of the 'y' records before it,
    rendered again and compared. */
-static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in, ColdResumed *c)
+static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in, ParkMember *m, ColdResumed *c)
 {
     const char *q = p + 1;
     int n = (int)park_field_i64(&q, end, 1, end - p);
@@ -3944,10 +4058,20 @@ static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in,
     }
     CHECK(q == end, "cold: a 'P' record holds more than its count states");
     park_paid_render(park_put_buf, &w, &(ParkPaid){ n, kind, key, len, amount });
-    park_render_compare(&w, p, end, &c->paid_identical, &c->paid_differ);
+    {
+        long same = 0, differ = 0;
+
+        park_render_compare(&w, p, end, &same, &differ);
+        c->paid_identical += same;
+        c->paid_differ += differ;
+        if (differ) m->unread++;
+    }
     c->paid++;
     free(w.b);
-    free(kind); free(key); free(len); free(amount);
+    /* A body's key is this session's name for the body its ordinal names. */
+    for (int i = 0; i < n; i++)
+        if (kind[i] != FLOW_PAID_SHEET_UNITS) key[i] = dyn_body_id(in->b[key[i] - 1]);
+    m->paid_n = n; m->paid_kind = kind; m->paid_key = key; m->paid_len = len; m->paid_amount = amount;
 }
 
 /* An 'R' record (park_rec_reply): read with CHECK; under the same build its reply is read against this session's
@@ -4028,7 +4152,7 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
 
 /* An 'x' record (park_rec_decision): read with CHECK against the chain the flow's own record stood it on, rebuilt
    through decide_blob_at, read back and written again, then compared and released. */
-static void park_decision_read(const char *p, const char *end, const Flow *fl, ColdResumed *c)
+static void park_decision_read(const char *p, const char *end, const Flow *fl, ParkMember *m, ColdResumed *c)
 {
     const char *q = p + 1, *t;
     int cur, mints, n, got_cur, got_mints, got_n;
@@ -4061,11 +4185,16 @@ static void park_decision_read(const char *p, const char *end, const Flow *fl, C
     again = malloc(park_decision_cap(got_n));
     CHECK(again != NULL, "cold: OOM writing a member's decision state again");
     park_decision_text(got_cur, got_h, got_mints, got_owed, got_n, again, park_decision_cap(got_n));
-    if (strlen(again) == (size_t)(end - p) && !memcmp(again, p, strlen(again))) c->decisions_identical++;
-    else c->decisions_differ++;
+    if (strlen(again) == (size_t)(end - p) && !memcmp(again, p, strlen(again))) {
+        c->decisions_identical++;
+        m->dec_blob = blob;
+    } else {
+        c->decisions_differ++;
+        m->unread++;
+        decide_blob_free(blob);
+    }
     c->decisions++;
     free(again);
-    decide_blob_free(blob);
     free(owed);
 }
 
@@ -4073,8 +4202,9 @@ static void park_decision_read(const char *p, const char *end, const Flow *fl, C
    never ran): a member this build wrote with no gap is restored from its records; one with a gap, one that never
    ran and one another build wrote replay their recipes. */
 static bool park_member_restores(const ColdResumed *c, int gaps) { return c->same_build && gaps == 0; }
-/* An 'i' record (park_rec_gaps), read with CHECK, rendered again and compared, then decided. */
-static void park_gaps_read(const char *p, const char *end, ColdResumed *c)
+/* An 'i' record (park_rec_gaps), read with CHECK, rendered again and compared; answers the gap count, -1 for a
+   member that never ran. */
+static int park_gaps_read(const char *p, const char *end, ColdResumed *c)
 {
     const char *q = p + 1;
     int n = -1;
@@ -4096,6 +4226,130 @@ static void park_gaps_read(const char *p, const char *end, ColdResumed *c)
     for (int i = 0; i < n; i++) free(kinds[i]);
     free(kinds);
     free(w.b);
+    return n;
+}
+
+/* A member park_member_restores restores: each part its records rebuilt installed on its flow, which then stands
+   where its parked path stood with its parked counters, armed as restored (flow_resume_arm). A part its records
+   hold that did not read back as written is refused, since its gap set says the park wrote it whole; a part no
+   record holds is asserted absent, so the member holds nothing its records did not state. A park a register shares
+   with another member's is renamed into this session's reply records once (`renamed`).
+   Named residual. Not covered: a register record still outstanding at the park (standing 1 or 2) is tracked
+   again, so the zone is asked for it in this session too. Next diff builds: the request's record of its send
+   crossing with the register, so its reply is awaited rather than asked. Absence shows as: a restored member's
+   prefix request leaving in both sessions. */
+static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies *pr, ParkPtrMap *renamed,
+                                ColdResumed *c)
+{
+    Flow *f = m->f;
+    uint64_t stamp = 0;
+    int i = 0, owed, paint;
+
+    CHECK(m->unread == 0, "cold: a member with no gap holds a record this resume did not rebuild as it was written");
+    CHECK(m->dec_blob != NULL, "cold: a started member's records hold no decision state");
+    DCHECK(f->started && f->dyn_n == 0 && JS_IsUndefined(f->pending) && f->delta == NULL && flow_paid_n(f) == 0 &&
+               JS_IsUndefined(f->fn) && !f->orphan && f->cand_src == NULL && f->n_agents == 1 && !f->resume_armed,
+           "a member was restored that its seed, a drive, a candidate or another arm already wrote");
+    decide_blob_free(f->dec_blob);
+    f->dec_blob = m->dec_blob;
+    m->dec_blob = NULL;
+    if (m->pin_blob) {
+        concolic_pins_blob_free(f->pin_blob);
+        f->pin_blob = m->pin_blob;
+        m->pin_blob = NULL;
+    }
+    f->delta = m->head;
+    m->head = NULL;
+    if (!JS_IsUndefined(m->reg)) {
+        for (int k = 0, n = pending_count(m->reg); k < n; k++) {
+            JSValue e = pending_entry(m->reg, k);
+            uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID), seq = (uint64_t)pending_get_int(e, PEND_WORK_SEQ);
+
+            if (id && !park_map_get(renamed, JS_VALUE_GET_PTR(e))) {
+                pending_set_int(e, PEND_REPLY_ID, (int64_t)park_reply_id(pr, id));
+                park_map_put(renamed, JS_VALUE_GET_PTR(e), 1);
+            }
+            if (seq > stamp) stamp = seq;
+            JS_FreeValue(ctx, e);
+        }
+        f->pending = m->reg;
+        m->reg = JS_UNDEFINED;
+        pending_restore_crossed(f->pending, m->standing, m->standing_n);
+    }
+    paint = f->paint_owed;
+#define PARK_SCALAR_PUT(type, name, lo, hi) f->name = (type)m->scalars[i++];
+    FLOW_RECORD_SCALARS(PARK_SCALAR_PUT)
+#undef PARK_SCALAR_PUT
+    CHECK(f->cur_agent < f->n_agents, "cold: a 'u' record selects an agent its member does not run");
+    owed = f->owed;
+    f->owed = 0;
+    if (owed) flow_set_host_owed(f);
+    if (paint) f->paint_owed = 1;   /* the newborn's mark flow_new laid when the host asks every world */
+    if (f->unit_seq > stamp) stamp = f->unit_seq;
+    if (m->nr + m->ns + m->ne)
+        flow_priced_restore(f, m->nr, m->rn, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
+    if (m->row_body) {
+        const int n = m->rows.n;
+
+        f->dyn = reclaim_malloc((size_t)n * sizeof *f->dyn);
+        f->dyn_cand = reclaim_malloc((size_t)n);
+        f->dyn_type = reclaim_malloc((size_t)n);
+        f->dyn_pos = reclaim_malloc((size_t)n);
+        f->dyn_url = reclaim_malloc((size_t)n * sizeof *f->dyn_url);
+        f->dyn_el = reclaim_malloc((size_t)n * sizeof *f->dyn_el);
+        f->dyn_doc = reclaim_malloc((size_t)n * sizeof *f->dyn_doc);
+        f->dyn_realm = reclaim_malloc((size_t)n * sizeof *f->dyn_realm);
+        f->dyn_id = reclaim_malloc((size_t)n * sizeof *f->dyn_id);
+        f->dyn_run = reclaim_malloc((size_t)n * sizeof *f->dyn_run);
+        f->dyn_token = reclaim_malloc((size_t)n * sizeof *f->dyn_token);
+        CHECK(f->dyn && f->dyn_cand && f->dyn_type && f->dyn_pos && f->dyn_url && f->dyn_el && f->dyn_doc &&
+                  f->dyn_realm && f->dyn_id && f->dyn_run && f->dyn_token,
+              "cold: OOM restoring a member's program rows");
+        for (int k = 0; k < n; k++) {
+            const ParkRow *r = &m->rows.row[k];
+
+            f->dyn[k] = dyn_body_ref(m->row_body[k]);
+            f->dyn_cand[k] = (unsigned char)r->cand;
+            f->dyn_type[k] = (unsigned char)r->type;
+            f->dyn_pos[k] = (unsigned char)r->pos;
+            f->dyn_url[k] = m->row_url[k];
+            m->row_url[k] = NULL;
+            f->dyn_el[k] = m->row_el[k];
+            f->dyn_doc[k] = m->row_doc[k];
+            f->dyn_realm[k] = m->row_realm[k];
+            f->dyn_id[k] = r->id;
+            f->dyn_run[k] = r->run;
+            f->dyn_token[k] = NULL;
+            if (r->id > stamp) stamp = r->id;
+            if (r->run > stamp) stamp = r->run;
+        }
+        f->dyn_n = f->dyn_cap = n;
+        f->script_i = m->rows.script_i;
+        f->last_compiled = m->rows.last_compiled;
+        f->imm_at = m->rows.imm_at;
+        f->imm_next = m->rows.imm_next;
+        f->spin_row = m->rows.spin_row;
+    }
+    for (int k = 0; k < m->paid_n; k++)
+        flow_paid_put(f, (FlowPaidKind)m->paid_kind[k], m->paid_key[k], m->paid_len[k], m->paid_amount[k]);
+    if (m->sources)
+        source_cut_restore(f, m->src_read, m->src_nr, m->src_cut, m->src_nc, m->src_due, m->src_nd,
+                           (const char *const *)m->src_text, m->src_cur, m->src_nl, m->hold_on, m->hold_end,
+                           (const char *const *)m->src_text + m->src_nl, m->src_cur + m->src_nl, m->src_nh);
+    flow_work_seq_past(stamp);
+    flow_resume_arm(f, &m->pc, true);
+    f->pc = m->pc;
+    c->restored++;
+    park_member_free(ctx, m);
+}
+
+/* A member that replays its recipe: seeded with the document's programs, armed with its parked counters to compare
+   against, and what its records rebuilt released. */
+static void park_member_replay(JSContext *ctx, ParkMember *m)
+{
+    flow_seed(m->f);
+    flow_resume_arm(m->f, &m->pc, false);
+    park_member_free(ctx, m);
 }
 
 /* The records of one park document after its generation record, rebuilt as flows appended to the frontier and
@@ -4126,6 +4380,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     /* The program bodies the 'y' records rebuilt and the cuts the 'z' records read, by document ordinal. */
     ParkRowsIn rows_in = { 0 };
     ParkReplies replies = { 0 };
+    /* The member whose records are being read, from its flow record to its 'i' record, and the parks the restored
+       registers have renamed into this session's reply records. */
+    ParkMember m = { .reg = JS_UNDEFINED };
+    ParkPtrMap renamed = { 0 };
 
     /* THIS IS AN APPEND, NOT A SEED, and the two used to be one act. It asserted the frontier was EMPTY and
        assigned its park-local ordinals into it as though the document were the whole of what exists — which is
@@ -4291,9 +4549,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             fl->started = 1;
             fl->dec_blob = decide_blob_new(sid >= 0 ? seg[sid] : NULL);
             fl->pin_blob = concolic_pins_blob_empty();
-            flow_seed(fl);
             flows++; c->flows++;
             last_flow = fl;
+            DCHECK(m.f == NULL, "a park document's member record began before the last one's gap set ended it");
+            m.f = fl;
         } else if (kind == 'r') {
             /* WHICH SENDING TIMELINE THE FLOW WRITTEN BEFORE THIS ONE IS IN — put back before any of its
                unmade deliveries are, because it is what decides which of them this timeline may make. The
@@ -4396,9 +4655,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             FLOW_PATH_COUNTERS(PARK_COUNTER_READ)
 #undef PARK_COUNTER_READ
             DCHECK(q == end, "a park document's 'k' record holds more counters than FLOW_PATH_COUNTERS names");
-            /* A replay re-derives the counters by re-execution, so they are compared, never assigned; a member
-               restored from its serialized delta (cold.h's residual) would be armed as restored and asserted. */
-            flow_resume_arm(last_flow, &pc, false);
+            /* Held for the member's gap set: a replay re-derives them by re-execution and compares, a restore
+               assigns them (park_member_install). */
+            DCHECK(m.f == last_flow, "a park document's 'k' record follows no member's flow record");
+            m.pc = pc;
             c->counters++;
         } else if (kind == 'u') {
             /* The scalars of the flow written immediately before (park_rec_scalars): read, bounded, written again.
@@ -4421,38 +4681,45 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
 #undef PARK_SCALAR_READ
             CHECK(q == end, "cold: a 'u' record holds more scalars than FLOW_RECORD_SCALARS names");
             park_scalars_text(v, again, sizeof again);
-            if (strlen(again) == (size_t)(end - (p + 1)) && !memcmp(again, p + 1, strlen(again)))
+            if (strlen(again) == (size_t)(end - (p + 1)) && !memcmp(again, p + 1, strlen(again))) {
                 c->scalars_identical++;
-            else
+                memcpy(m.scalars, v, sizeof v);
+            } else {
                 c->scalars_differ++;
+                m.unread++;
+            }
             c->scalars++;
         } else if (kind == 'a') {
             DCHECK(last_flow != NULL && c->assumed < c->scalars,
                    "a park document holds a flow record's assumptions before its scalars");
-            park_assumed_read(p, end, c);
+            park_assumed_read(p, end, &m, c);
         } else if (kind == 'x') {
             DCHECK(last_flow != NULL && last_flow->dec_blob != NULL && c->decisions < c->scalars,
                    "a park document holds a decision state before its flow's scalars, or for a flow with no chain");
-            park_decision_read(p, end, last_flow, c);
+            park_decision_read(p, end, last_flow, &m, c);
         } else if (kind == 'i') {
-            DCHECK(last_flow != NULL && c->gapsets < c->counters,
+            int gaps;
+
+            DCHECK(last_flow != NULL && c->gapsets < c->counters && m.f == last_flow,
                    "a park document holds a member's gap set before its flow record");
-            park_gaps_read(p, end, c);
+            gaps = park_gaps_read(p, end, c);
+            if (park_member_restores(c, gaps)) park_member_install(ctx, &m, &replies, &renamed, c);
+            else park_member_replay(ctx, &m);
         } else if (kind == 'y') {
             park_body_read(p, end, &rows_in, c);
         } else if (kind == 'z') {
             park_cut_read(p, end, &rows_in, c);
         } else if (kind == 'l') {
             DCHECK(last_flow != NULL, "a park document holds program rows before any flow record");
-            park_rows_read(ctx, p, end, &rows_in, c);
+            park_rows_read(ctx, p, end, &rows_in, &m, c);
         } else if (kind == 'R') {
             park_reply_read(ctx, p, end, &born, &replies, c);
         } else if (kind == 'P') {
             DCHECK(last_flow != NULL, "a park document holds a member's paid parses before any flow record");
-            park_paid_read(p, end, &rows_in, c);
+            park_paid_read(p, end, &rows_in, &m, c);
         } else if (kind == 't') {
             DCHECK(last_flow != NULL, "a park document holds a member's sources before any flow record");
-            park_sources_read(p, end, &rows_in, c);
+            park_sources_read(p, end, &rows_in, &m, c);
         } else if (kind == 'o') {
             /* THE FUNCTION A DRIVEN ORPHAN WAS DRIVING, put back on the flow it belonged to — which is the flow
                written immediately before it, the same binding an unmade delivery uses and for the same reason.
@@ -4514,10 +4781,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'b' || kind == 'h' || kind == 'p' || kind == 'e') {
             DCHECK((kind != 'p' && kind != 'e') || last_flow != NULL,
                    "a member's heap head or register record precedes every flow record");
-            park_slot_check(ctx, kind, q, end, &born, &heap_segs, &replies, c);
+            park_slot_check(ctx, kind, q, end, &born, &heap_segs, &replies, &m, c);
         } else if (kind == 'q' || kind == 'n') {
             DCHECK(kind != 'n' || last_flow != NULL, "a member's path constraint record precedes every flow record");
-            park_pins_check(kind, q, end, &pins, c);
+            park_pins_check(kind, q, end, &pins, &m, c);
+            if (kind == 'n' && c->same_build && !m.pin_blob) m.unread++;
         } else if (kind == 'v') {
             /* A WITNESS VERIFICATION COMES BACK AS ITS SUBSTITUTION, ITS KEY AND ITS PATH — park_rec_vfy's
                fields, rebuilt as a 'c' record's flow is. It needs no re-binding: it is no search's, and its key
@@ -4577,9 +4845,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             fl->started = 1;
             fl->dec_blob = decide_blob_new(sid >= 0 ? seg[sid] : NULL);
             fl->pin_blob = concolic_pins_blob_empty();
-            flow_seed(fl);   /* named first: its seed's parks are this tool's act */
             flows++;
             last_flow = fl;
+            DCHECK(m.f == NULL, "a park document's member record began before the last one's gap set ended it");
+            m.f = fl;   /* seeded at its gap set, named first: its seed's parks are this tool's act */
         } else if (kind == 'c') {
             /* AN @S CANDIDATE SESSION COMES BACK AS ITS SUBSTITUTION AND ITS PATH — see park_rec_cand for what
                crosses and, just as load-bearing, which two candidate fields deliberately do not. Everything the
@@ -4747,11 +5016,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             fl->pin_blob = concolic_pins_blob_empty();
             /* THE FLOW IS COUNTED HERE AND ITS KIND WAS COUNTED ABOVE, because a 'c' record now lands in one
                of two kinds and only the branch that chose knows which. `flows` is the merge's own total and a
-               withdrawn record still produced a member, so it rises either way. It is seeded once the
-               substitution is read or withdrawn, since the seed's parks are graded by it. */
-            flow_seed(fl);
+               withdrawn record still produced a member, so it rises either way. It is seeded at its gap set,
+               after the substitution is read or withdrawn, since the seed's parks are graded by it. */
             flows++;
             last_flow = fl;
+            DCHECK(m.f == NULL, "a park document's member record began before the last one's gap set ended it");
+            m.f = fl;
         } else {
             /* 'd' IS NOT AN ARM ANY MORE AND IS NOT SILENTLY IGNORED EITHER. It named an engine-seeded
                DISCOVERY PROBE — one flow per candidate document address — and active discovery is the trusted
@@ -4780,8 +5050,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     free(seg);
     for (uint32_t i = 0; i < rows_in.n; i++) dyn_body_unref(rows_in.b[i]);
     free(rows_in.b);
+    for (uint32_t i = 0; i < rows_in.cuts; i++) source_cut_drop(rows_in.cut[i]);
+    free(rows_in.cut);
     free(replies.from);
     free(replies.to);
+    park_map_free(&renamed);
+    DCHECK(m.f == NULL, "a park document ended inside a member's records — every member's last record is its gap set");
     DCHECK(flows > 0,
            "a parked frontier rebuilt no flows at all — the document held segments with nobody standing on "
            "them, so the whole residue it was written to save is unreachable");

@@ -899,6 +899,10 @@ int     pending_track_states(JSValueConst reg, uint8_t **out);
    sibling still naming it), takes its stand-in's answer, value, reply id and work sequence where the reply came
    while the member was cold, or is tracked and keyed afresh. The stand-ins are the caller's to free after. */
 void    pending_restore(JSValueConst reg, JSValueConst stand_ins, const uint8_t *track, int n);
+/* The same for a register the cold tier rebuilt in another session (cold.c's 'e' record), which no stand-in
+   covers: each unanswered record outstanding at the park is tracked again, and keyed when it was keyed; a record
+   another restored register already tracks is named again. */
+void    pending_restore_crossed(JSValueConst reg, const uint8_t *track, int n);
 
 /* GIVE THIS REGISTER ITS OWN COPY OF ENTRY `i`, replacing the shared record in the slot. Returns the copy,
    owned. There is exactly one field that must DIFFER between two arms — the unanswered synchronous request's

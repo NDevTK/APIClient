@@ -1129,6 +1129,13 @@ void flow_job_push_arrived(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSV
    the two share a clock: an order over arrival is the one §8.1.7.1 "Definitions" and §8.1.7.3 "Processing
    model" step 2.1 admit that no page can starve. Not a bound; only two stamps are ever compared. */
 uint64_t flow_work_seq_next(void);
+/* The clock moved past `stamp`, one a member the cold tier restores carries from the session that issued it, so
+   every stamp issued after it is younger than all of that member's. */
+void flow_work_seq_past(uint64_t stamp);
+/* A member the cold tier restores (cold.c's 'a' record) takes its priced reads, assumed slots and environment
+   slots, ascending, holding none, and stands in the class of its priced count. */
+void flow_priced_restore(Flow *f, int nr, const char *const *rn, int ns, const int *sl, const char *const *sn, int ne,
+                         const int *el, const char *const *en);
 /* Does this flow hold a task older than the row at its cursor? §8.1.7.3 step 2.1's choice, answered from the
    stamps. `row_seq` is the cursor row's `dyn_run` (its arrival as a runnable item, never its name); the caller
    passes it because only the caller has established that a row exists (`seq_compiles`). Answers 0 when no task
