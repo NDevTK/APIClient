@@ -87367,13 +87367,14 @@ static void fg_step_requests_taken(const JSStepHdr *h)
 }
 
 /* A step machine by its declaration: a gap when a field or its undeclared bytes (JSTrampStepDef.plain_rest) has
-   no writer. Its in-flight key is surveyed as fg_machine writes it. */
+   no writer. A survey surveys its in-flight key as fg_machine writes it; a strict write walks this too
+   (fg_frame_links) and writes the key with the machine, for the reason fg_sf_props gives. */
 static void fg_frame_machine(FGWriter *w, JSStepHdr *h)
 {
     const uint32_t noted = g_fg_sf_noted;
 
     if (!h->def->plain_rest) fg_sf_note(FG_SF_VIEWS);
-    if (h->get_atom != JS_ATOM_NULL) fg_key(w, &w->fvals, h->get_atom);
+    if (w->survey && h->get_atom != JS_ATOM_NULL) fg_key(w, &w->fvals, h->get_atom);
     h->def->visit(w->ctx, h, (JSStepVisit *)&fg_step_fields);
     if (g_fg_sf_noted != noted) fg_frame_gap(w, FG_GAP_STEP, 0, h->def);
 }
