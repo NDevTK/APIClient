@@ -286,6 +286,9 @@ typedef struct JSGCCycle {
     uint64_t scoped_done, scoped_work;
     /* Whole-heap collections the embedder owed (JS_GCOwe) that answered no crossing, finished. */
     uint64_t host_done;
+    /* Lifetime: the births counted toward a crossing (`births`, never reset), and the JS objects live at the begin
+       of each whole-heap collection that answers one, summed: the input the program's births owed the collector. */
+    uint64_t births_life, input;
 } JSGCCycle;
 
 typedef struct JSMallocState {
@@ -3335,6 +3338,7 @@ static void js_trigger_gc(JSRuntime *rt)
         return;
     }
     rt->gc_cycle.births++;
+    rt->gc_cycle.births_life++;
     if (rt->gc_driven) {
         g_flow_births_life++;
         if (unlikely(--g_flow_births_left == 0)) {
@@ -11326,7 +11330,10 @@ static void gc_trial_begin(JSRuntime *rt, bool whole)
     DCHECK(c->price_owed == 0 || c->owed, "path crossings are priced with no collection owed for them");
     c->path = whole && c->owed;
     c->price = c->path ? c->price_owed : 0;
-    if (c->path) c->price_owed = 0;
+    if (c->path) {
+        c->price_owed = 0;
+        c->input += (uint64_t)rt->js_obj_live;
+    }
     c->work_begin = c->work;
     if (whole)
         c->owed = c->owed_host = false;
@@ -11800,6 +11807,8 @@ void JS_GCCycleStats(JSRuntime *rt, JSGCCycleStats *out)
     out->residency_births = rt->gc_cycle.residency_births;
     out->cycle_work = rt->gc_cycle.work - rt->gc_cycle.work_begin;
     out->price = rt->gc_cycle.price;
+    out->births_life = rt->gc_cycle.births_life;
+    out->input = rt->gc_cycle.input;
 }
 
 /* The collection driven to its end in one call, for a host with no scheduler and for teardown. A scoped trial

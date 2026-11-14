@@ -733,6 +733,9 @@ typedef struct JSGCCycleStats {
     /* The work the standing (or last) collection did so far, and the work a path collection is priced at: the
        prices of the crossings it answers (JS_GCOwePath), 0 for any other. */
     uint64_t cycle_work, price;
+    /* Lifetime: the births counted toward a crossing, and the JS objects live at the begin of each whole-heap
+       collection that answers one, summed. */
+    uint64_t births_life, input;
 } JSGCCycleStats;
 JS_EXTERN void JS_GCCycleStats(JSRuntime *rt, JSGCCycleStats *out);
 JS_EXTERN bool JS_IsLiveObject(JSRuntime *rt, JSValueConst obj);
