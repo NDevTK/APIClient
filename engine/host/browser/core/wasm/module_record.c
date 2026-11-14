@@ -43,6 +43,20 @@ WasmModuleRecord *wasm_module_record_of(JSValueConst owner)
     return r;
 }
 
+uint32_t wasm_module_record_types_name(JSValueConst keep, const WasmTypes *types)
+{
+    const WasmModuleRecord *r = JS_GetOpaque(keep, g_class);
+
+    return r != NULL && types == &r->v.ctx.types ? 1 : 0;
+}
+
+const WasmTypes *wasm_module_record_types_named(JSValueConst keep, uint32_t name)
+{
+    const WasmModuleRecord *r = JS_GetOpaque(keep, g_class);
+
+    return r != NULL && name == 1 ? &r->v.ctx.types : NULL;
+}
+
 JSValue wasm_module_record_new(JSContext *ctx, size_t n, WasmTypeRegistry *registry)
 {
     WasmModuleRecord *r;

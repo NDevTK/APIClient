@@ -144,7 +144,7 @@ static int instantiate_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         JS_FreeValue(ctx, cb_result);
         b = JS_GetUint8Array(ctx, &n, step_arg(&s->hdr, 0));
         if (b == NULL && JS_HasException(ctx)) return JS_STEP_ABRUPT;
-        if (JS_IsUndefined(s->record)) s->record = wasm_module_record_new(ctx, n, store->registry);
+        if (JS_IsUndefined(s->record)) s->record = wasm_module_record_new(ctx, n, wasm_agent_registry());
         r = wasm_module_record_of(s->record);
         if (!wasm_module_record_copied(r, s->at)) {
             wasm_module_record_step(r, &s->at, b, n);

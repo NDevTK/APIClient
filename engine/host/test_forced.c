@@ -484,7 +484,6 @@ static JSValue js_wasm_memory_load(JSContext *ctx, JSValueConst this_val, int ar
    funcrefs), element segments 0 and 1 (two references each), data segments 0 and 1 (three bytes each) and memory
    0 (one page); wasmStoreOp(store, op, i, v) writes or reads one record through the store's own accessors and
    answers a number. */
-static WasmTypeRegistry *wasm_agent_types(void);
 static JSValue js_wasm_store_new(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     /* The data segments' instance, of a module with nothing in it, whose bytes no op reads. */
     static const WasmModule empty;
@@ -492,7 +491,7 @@ static JSValue js_wasm_store_new(JSContext *ctx, JSValueConst this_val, int argc
     static const WasmTypes no_types;
     static const uint8_t no_bytes[3];
     static const size_t no_imports[4];
-    WasmStore *s = wasm_store_new(ctx, wasm_agent_types());
+    WasmStore *s = wasm_store_new(ctx);
     JSValue inst = wasm_instance_new(s, &empty, no_bytes, &no_side, &no_types, JS_UNDEFINED, no_imports);
     WasmGlobalInstance g = { { 0, 0 }, { { WASM_TYPE_I32, false, 0, 0 }, SIZE_MAX }, true };
     WasmStoreValType funcref = { { WASM_TYPE_REF, true, WASM_HEAP_FUNC, 0 }, SIZE_MAX };
@@ -7055,9 +7054,10 @@ static void wasm_side_table_walk(const char *src, const WasmModule *m, const uin
     free(open);
 }
 
-/* The one agent of the wasm selftests: every module is validated against its type registry, so a type's identity
-   is comparable across all of them (core/wasm/type_registry.h), and interleaved validations share it. */
-static WasmTypeRegistry *wasm_agent_types(void)
+/* The type registry of the wasm selftests that run with no agent: every module they validate interns in it, so a
+   type's identity is comparable across all of them (core/wasm/type_registry.h), and interleaved validations share
+   it. A selftest with an agent validates against the agent's (wasm_agent_registry). */
+static WasmTypeRegistry *wasm_unit_types(void)
 {
     static WasmTypeRegistry r;
     static bool ready;
@@ -7084,7 +7084,7 @@ static void wasm_testsuite_validate(void)
         wasm_module_decoder_init(&d, (const uint8_t *)row->bytes, row->len);
         CHECKF(wasm_module_decoder_run(&d) == WASM_DECODE_DONE, "the testsuite module %s does not decode", row->src);
         wasm_module_validator_init(&v, wasm_module_decoder_module(&d), (const uint8_t *)row->bytes,
-                                   wasm_agent_types());
+                                   wasm_unit_types());
         st = wasm_module_validator_run(&v);
         wasm_module_validator_message(&v, st, got, sizeof got);
         if (row->kind == WASM_ROW_MODULE) {
@@ -7120,7 +7120,7 @@ TF_UNIT void wasm_module_validator_selftest(void)
         wasm_module_decoder_init(&d, (const uint8_t *)row->bytes, row->len);
         CHECKF(wasm_module_decoder_run(&d) == WASM_DECODE_DONE, "the side table row %s does not decode", row->src);
         wasm_module_validator_init(&v, wasm_module_decoder_module(&d), (const uint8_t *)row->bytes,
-                                   wasm_agent_types());
+                                   wasm_unit_types());
         CHECKF(wasm_module_validator_run(&v) == WASM_VALIDATE_DONE, "the side table row %s is refused", row->src);
         t = wasm_module_validator_side_table(&v);
         CHECKF(t->n_blocks == row->n, "the side table of %s has %zu blocks, not %zu", row->src, t->n_blocks, row->n);
@@ -7143,7 +7143,7 @@ TF_UNIT void wasm_module_validator_selftest(void)
         CHECKF(ds == WASM_DECODE_DONE, "the WebAssembly validation row %s does not decode (%s)", row->src,
                wasm_decode_status_message(ds));
         wasm_module_validator_init(&alone[i], wasm_module_decoder_module(&dec[i]), (const uint8_t *)row->bytes,
-                                   wasm_agent_types());
+                                   wasm_unit_types());
         st_alone[i] = wasm_module_validator_run(&alone[i]);
         wasm_module_validator_message(&alone[i], st_alone[i], got, sizeof got);
         CHECKF(st_alone[i] != WASM_VALIDATE_MORE, "the validation of %s returned MORE from its run", row->src);
@@ -7155,7 +7155,7 @@ TF_UNIT void wasm_module_validator_selftest(void)
                    "the invalid WebAssembly module %s was answered \"%s\"; valid.ml answers \"%s\"", row->src,
                    st_alone[i] == WASM_VALIDATE_DONE ? "valid" : got, row->expect);
         wasm_module_validator_init(&together[i], wasm_module_decoder_module(&dec[i]), (const uint8_t *)row->bytes,
-                                   wasm_agent_types());
+                                   wasm_unit_types());
         st_together[i] = WASM_VALIDATE_MORE;
     }
     do {
@@ -7326,9 +7326,9 @@ static void wasm_spectest_begin(WasmSpectest *h, WasmStore *s)
     wasm_module_decoder_init(&h->d, (const uint8_t *)WASM_SPECTEST_TYPES, WASM_SPECTEST_TYPES_LEN);
     CHECK(wasm_module_decoder_run(&h->d) == WASM_DECODE_DONE, "the spectest host's types do not decode");
     wasm_module_validator_init(&h->v, wasm_module_decoder_module(&h->d), (const uint8_t *)WASM_SPECTEST_TYPES,
-                               wasm_agent_types());
+                               wasm_agent_registry());
     CHECK(wasm_module_validator_run(&h->v) == WASM_VALIDATE_DONE, "the spectest host's types are invalid");
-    types = wasm_store_add_types(s, &h->v.ctx.types);
+    types = wasm_store_add_types(s, &h->v.ctx.types, JS_UNDEFINED);
     for (k = 0; k < 7; k++) {
         WasmFuncInstance f = { true, SIZE_MAX, SIZE_MAX, (uint32_t)k, types, k };
 
@@ -7444,11 +7444,11 @@ static void wasm_link_selftest(JSContext *ctx)
     WasmExecStatus st;
     size_t i;
 
-    store = wasm_store_new(ctx, wasm_agent_types());
+    store = wasm_store_new(ctx);
     wasm_spectest_begin(&host, store);
     wasm_module_decoder_init(&ed, eb, WASM_LINK_EXPORTER_LEN);
     CHECK(wasm_module_decoder_run(&ed) == WASM_DECODE_DONE, "the link rows' exporter does not decode");
-    wasm_module_validator_init(&ev, &ed.module, eb, wasm_agent_types());
+    wasm_module_validator_init(&ev, &ed.module, eb, wasm_agent_registry());
     CHECK(wasm_module_validator_run(&ev) == WASM_VALIDATE_DONE, "the link rows' exporter is invalid");
     e = wasm_selftest_instantiate(store, &ed.module, eb, &ev, NULL, 0, &st);
     CHECK(st == WASM_EXEC_DONE, "the link rows' exporter did not instantiate");
@@ -7472,7 +7472,7 @@ static void wasm_link_selftest(JSContext *ctx)
         }
         wasm_module_decoder_init(&d, bytes, row->len);
         CHECKF(wasm_module_decoder_run(&d) == WASM_DECODE_DONE, "the link row %s does not decode", row->src);
-        wasm_module_validator_init(&v, &d.module, bytes, wasm_agent_types());
+        wasm_module_validator_init(&v, &d.module, bytes, wasm_agent_registry());
         CHECKF(wasm_module_validator_run(&v) == WASM_VALIDATE_DONE, "the link row %s is invalid", row->src);
         externs = wasm_resolve_imports(&host, names, insts, 1, &d.module, bytes);
         inst = wasm_selftest_instantiate(store, &d.module, bytes, &v, externs, d.module.n_imports, &st);
@@ -7541,10 +7541,10 @@ static void wasm_host_call_selftest(JSContext *ctx)
 
     wasm_module_decoder_init(&d, bytes, WASM_HOST_CALLER_LEN);
     CHECK(wasm_module_decoder_run(&d) == WASM_DECODE_DONE, "the host call module does not decode");
-    wasm_module_validator_init(&v, &d.module, bytes, wasm_agent_types());
+    wasm_module_validator_init(&v, &d.module, bytes, wasm_agent_registry());
     CHECK(wasm_module_validator_run(&v) == WASM_VALIDATE_DONE, "the host call module is invalid");
-    store = wasm_store_new(ctx, wasm_agent_types());
-    types = wasm_store_add_types(store, &v.ctx.types);
+    store = wasm_store_new(ctx);
+    types = wasm_store_add_types(store, &v.ctx.types, JS_UNDEFINED);
     for (k = 0; k < 2; k++) {
         WasmExecStatus st;
 
@@ -7608,13 +7608,13 @@ static void wasm_cross_instance_selftest(JSContext *ctx)
     WasmStore *store;
     size_t k, i;
 
-    store = wasm_store_new(ctx, wasm_agent_types());
+    store = wasm_store_new(ctx);
     for (k = 0; k < 2; k++) {
         WasmExecStatus st;
 
         wasm_module_decoder_init(&d[k], bytes[k], len[k]);
         CHECKF(wasm_module_decoder_run(&d[k]) == WASM_DECODE_DONE, "cross-instance module %zu does not decode", k);
-        wasm_module_validator_init(&v[k], wasm_module_decoder_module(&d[k]), bytes[k], wasm_agent_types());
+        wasm_module_validator_init(&v[k], wasm_module_decoder_module(&d[k]), bytes[k], wasm_agent_registry());
         CHECKF(wasm_module_validator_run(&v[k]) == WASM_VALIDATE_DONE, "cross-instance module %zu is invalid", k);
         inst[k] = wasm_selftest_instantiate(store, wasm_module_decoder_module(&d[k]), bytes[k], &v[k], NULL, 0,
                                             &st);
@@ -7679,7 +7679,7 @@ static WasmExecModule *wasm_exec_module(WasmExecModule *mods, size_t *n_mods, si
     x->module = module;
     wasm_module_decoder_init(&x->d, (const uint8_t *)mod->bytes, mod->len);
     CHECKF(wasm_module_decoder_run(&x->d) == WASM_DECODE_DONE, "the module of %s does not decode", src);
-    wasm_module_validator_init(&x->v, &x->d.module, (const uint8_t *)mod->bytes, wasm_agent_types());
+    wasm_module_validator_init(&x->v, &x->d.module, (const uint8_t *)mod->bytes, wasm_agent_registry());
     CHECKF(wasm_module_validator_run(&x->v) == WASM_VALIDATE_DONE, "the module of %s is invalid", src);
     return x;
 }
@@ -7741,7 +7741,7 @@ static void wasm_exec_script(JSContext *ctx, size_t i, size_t n)
         if (WASM_EXEC_ROWS[j].instance + 1 > slots) slots = WASM_EXEC_ROWS[j].instance + 1;
     CHECK(mods != NULL, "a testsuite script's modules could not be allocated");
     for (k = 0; k < 3; k++) {
-        w[k].store = wasm_store_new(ctx, wasm_agent_types());
+        w[k].store = wasm_store_new(ctx);
         wasm_spectest_begin(&w[k].host, w[k].store);
         w[k].insts = calloc(slots, sizeof *w[k].insts);
         w[k].names = calloc(n - i + 1, sizeof *w[k].names);
@@ -7827,7 +7827,7 @@ static void wasm_exec_script(JSContext *ctx, size_t i, size_t n)
  * that reallocated could not extend in place, and a table's first element across a grow by 1000. */
 static void wasm_store_stable_selftest(JSContext *ctx)
 {
-    WasmStore *store = wasm_store_new(ctx, wasm_agent_types());
+    WasmStore *store = wasm_store_new(ctx);
     WasmGlobalInstance g = { { 7, 0 }, { { WASM_TYPE_I32, false, 0, 0 }, SIZE_MAX }, true };
     WasmStoreValType funcref = { { WASM_TYPE_REF, true, WASM_HEAP_FUNC, 0 }, SIZE_MAX };
     WasmLimits limits = { false, false, 1, 0 };
@@ -7879,14 +7879,14 @@ TF_UNIT void wasm_interpreter_selftest(JSContext *ctx)
 
         wasm_module_decoder_init(&d, bytes, row->len);
         CHECKF(wasm_module_decoder_run(&d) == WASM_DECODE_DONE, "the invoke row %s does not decode", row->src);
-        wasm_module_validator_init(&v, wasm_module_decoder_module(&d), bytes, wasm_agent_types());
+        wasm_module_validator_init(&v, wasm_module_decoder_module(&d), bytes, wasm_agent_registry());
         CHECKF(wasm_module_validator_run(&v) == WASM_VALIDATE_DONE, "the invoke row %s is invalid", row->src);
         for (e = 0; e < d.module.n_exports; e++)
             if (d.module.exports[e].name_size == strlen(row->export_name)
                 && memcmp(bytes + d.module.exports[e].name_offset, row->export_name, strlen(row->export_name)) == 0)
                 func = d.module.exports[e].index;
         CHECKF(func != SIZE_MAX, "the invoke row %s has no export %s", row->src, row->export_name);
-        store = wasm_store_new(ctx, wasm_agent_types());
+        store = wasm_store_new(ctx);
         inst = wasm_selftest_instantiate(store, &d.module, bytes, &v, NULL, 0, &st);
         CHECKF(st == WASM_EXEC_DONE, "%s: the instantiation answered \"%s\"", row->src, wasm_exec_status_message(st));
         st = wasm_interpreter_begin(&it, inst, func, NULL, 0);

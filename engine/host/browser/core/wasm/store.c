@@ -8,10 +8,12 @@
 #include "core/agent_state.h"
 #include "core/wasm/instance.h"
 #include "core/wasm/linear_memory.h"
+#include "core/wasm/module_record.h"
 #include "core/wasm/reference_vector.h"
 #include "solver/cow.h"
 
 static JSClassID g_class;
+static WasmTypeRegistry g_registry;
 
 /* Each entry's layout, the JSValues it owns being what the finalizer and gc_mark release and walk. Zeroed storage
    is the integer 0, which owns nothing, so an entry captured before its first write restores as no value. */
@@ -60,7 +62,93 @@ static const CowRecord MEM_REC = { sizeof(JSValue), MEM_VALS, 1 };
 static const CowRecord INSTANCE_REC = { sizeof(JSValue), MEM_VALS, 1 };
 static const CowRecord ELEM_REC = { sizeof(WasmElemInstance), ELEM_VALS, 1 };
 static const CowRecord DATA_REC = { sizeof(WasmDataInstance), NULL, 0, .host = &DATA_CROSS };
-static const CowRecord POINTER_REC = { sizeof(void *), NULL, 0 };
+static const uint16_t TYPES_VALS[] = { offsetof(WasmTypeSpace, keep) };
+static const CowRecord TYPES_REC = { sizeof(WasmTypeSpace), TYPES_VALS, 1 };
+
+/* The store's record, by which the runtime frees and marks it and a flow graph writes it by content: its
+   context as a realm, its owner, and each list's chunks, every chunk laid out as WASM_LIST_CHUNK entries of its
+   list. A type space's identities are named by the module record they are borrowed from. */
+_Static_assert(WASM_LIST_CHUNK == 64, "a chunk's layout below states 64 entries");
+#define R8(M, k) M((k)) M((k) + 1) M((k) + 2) M((k) + 3) M((k) + 4) M((k) + 5) M((k) + 6) M((k) + 7)
+#define R64(M) R8(M, 0) R8(M, 8) R8(M, 16) R8(M, 24) R8(M, 32) R8(M, 40) R8(M, 48) R8(M, 56)
+#define TABLE_VAL(k) (uint16_t)((k) * sizeof(WasmTableInstance) + offsetof(WasmTableInstance, refs)),
+#define ELEM_VAL(k) (uint16_t)((k) * sizeof(WasmElemInstance) + offsetof(WasmElemInstance, refs)),
+#define VALUE_VAL(k) (uint16_t)((k) * sizeof(JSValue)),
+#define TYPES_VAL(k) (uint16_t)((k) * sizeof(WasmTypeSpace) + offsetof(WasmTypeSpace, keep)),
+#define TYPES_FIELD(k) \
+    { (uint16_t)((k) * sizeof(WasmTypeSpace) + offsetof(WasmTypeSpace, types)), JS_REC_BORROWED, 0, NULL, NULL, \
+      &TYPES_BORROW },
+static uint32_t types_name(const void *rec, const void *field)
+{
+    const WasmTypeSpace *e = (const void *)((const uint8_t *)field - offsetof(WasmTypeSpace, types));
+
+    (void)rec;
+    return wasm_module_record_types_name(e->keep, e->types);
+}
+static void *types_resolve(const void *rec, const void *field, uint32_t name)
+{
+    const WasmTypeSpace *e = (const void *)((const uint8_t *)field - offsetof(WasmTypeSpace, types));
+
+    (void)rec;
+    return (void *)wasm_module_record_types_named(e->keep, name);
+}
+static const JSRecordBorrow TYPES_BORROW = { "wasm type space", types_name, types_resolve };
+static const uint16_t TABLE_CHUNK_VALS[] = { R64(TABLE_VAL) };
+static const uint16_t ELEM_CHUNK_VALS[] = { R64(ELEM_VAL) };
+static const uint16_t VALUE_CHUNK_VALS[] = { R64(VALUE_VAL) };
+static const uint16_t TYPES_CHUNK_VALS[] = { R64(TYPES_VAL) };
+static const JSRecordField TYPES_CHUNK_FIELDS[] = { R64(TYPES_FIELD) };
+static const JSRecordLayout FUNC_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmFuncInstance), NULL, 0 };
+static const JSRecordLayout GLOBAL_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmGlobalInstance), NULL, 0 };
+static const JSRecordLayout TABLE_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmTableInstance), TABLE_CHUNK_VALS, 64 };
+static const JSRecordLayout VALUE_CHUNK = { WASM_LIST_CHUNK * sizeof(JSValue), VALUE_CHUNK_VALS, 64 };
+static const JSRecordLayout ELEM_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmElemInstance), ELEM_CHUNK_VALS, 64 };
+static const JSRecordLayout DATA_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmDataInstance), NULL, 0 };
+static const JSRecordLayout TYPES_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmTypeSpace), TYPES_CHUNK_VALS, 64,
+                                            TYPES_CHUNK_FIELDS, 64 };
+#define LIST_CAP(l) \
+    static uint32_t l##_cap(const void *rec) { return (uint32_t)((const WasmStore *)rec)->l.cap_chunks; }
+LIST_CAP(funcs) LIST_CAP(globals) LIST_CAP(tables) LIST_CAP(mems) LIST_CAP(elems) LIST_CAP(datas)
+LIST_CAP(instances) LIST_CAP(types)
+#define LIST_FIELD(l, chunk) { offsetof(WasmStore, l.chunks), JS_REC_PTR_ARRAY, 0, l##_cap, &chunk },
+static const JSRecordField STORE_FIELDS[] = {
+    { offsetof(WasmStore, ctx), JS_REC_REALM, 0, NULL, NULL },
+    { offsetof(WasmStore, owner), JS_REC_OWNER, 0, NULL, NULL },
+    LIST_FIELD(funcs, FUNC_CHUNK) LIST_FIELD(globals, GLOBAL_CHUNK) LIST_FIELD(tables, TABLE_CHUNK)
+    LIST_FIELD(mems, VALUE_CHUNK) LIST_FIELD(elems, ELEM_CHUNK) LIST_FIELD(datas, DATA_CHUNK)
+    LIST_FIELD(instances, VALUE_CHUNK) LIST_FIELD(types, TYPES_CHUNK)
+};
+/* A rebuilt store's bytes: each list's chunks are its first `n_chunks` slots, and its entries fit them; every
+   address an entry holds names an entry of its list. */
+static bool list_valid(const WasmList *l)
+{
+    if (l->n_chunks > l->cap_chunks || l->n > l->n_chunks * WASM_LIST_CHUNK ||
+        (l->cap_chunks != 0) != (l->chunks != NULL))
+        return false;
+    for (size_t c = 0; c < l->cap_chunks; c++)
+        if ((l->chunks[c] != NULL) != (c < l->n_chunks)) return false;
+    return true;
+}
+static bool store_valid(const void *rec)
+{
+    const WasmStore *s = rec;
+    const WasmList *lists[] = { &s->funcs, &s->globals, &s->tables, &s->mems, &s->elems, &s->datas, &s->instances,
+                                &s->types };
+
+    if (s->ctx == NULL) return false;
+    for (size_t k = 0; k < sizeof lists / sizeof *lists; k++)
+        if (!list_valid(lists[k])) return false;
+    for (size_t i = 0; i < s->funcs.n; i++) {
+        const WasmFuncInstance *f = wasm_store_func(s, i);
+
+        if ((!f->is_host && f->inst >= s->instances.n) || f->types >= s->types.n) return false;
+    }
+    for (size_t i = 0; i < s->datas.n; i++)
+        if (wasm_store_data(s, i)->inst >= s->instances.n) return false;
+    return true;
+}
+static const JSRecordLayout STORE_LAYOUT = { sizeof(WasmStore), NULL, 0, STORE_FIELDS,
+                                             (int)(sizeof STORE_FIELDS / sizeof *STORE_FIELDS), .valid = store_valid };
 
 /* Entry `i` of `l`, of `size` bytes, which must exist. */
 static void *list_at(const WasmList *l, size_t i, size_t size, const char *what)
@@ -82,9 +170,12 @@ static void *list_append(WasmStore *s, WasmList *l, const CowRecord *rec)
             size_t cap = l->cap_chunks ? l->cap_chunks * 2 : 4;
             uint8_t **grown;
 
-            CHECK(cap <= SIZE_MAX / sizeof *grown, "a WebAssembly store list could not grow: out of memory");
+            /* The layout's count is a uint32 (STORE_FIELDS). */
+            CHECK(cap <= UINT32_MAX && cap <= SIZE_MAX / sizeof *grown,
+                  "a WebAssembly store list could not grow: out of memory");
             grown = realloc(l->chunks, cap * sizeof *grown);
             CHECK(grown != NULL, "a WebAssembly store list could not grow: out of memory");
+            memset(grown + l->cap_chunks, 0, (cap - l->cap_chunks) * sizeof *grown);
             l->chunks = grown;
             l->cap_chunks = cap;
         }
@@ -97,15 +188,6 @@ static void *list_append(WasmStore *s, WasmList *l, const CowRecord *rec)
     cow_capture_host_record(s->owner, e, rec);
     l->n++;
     return e;
-}
-
-static void list_free(WasmList *l)
-{
-    size_t i;
-
-    for (i = 0; i < l->n_chunks; i++) free(l->chunks[i]);
-    free(l->chunks);
-    memset(l, 0, sizeof *l);
 }
 
 const WasmFuncInstance *wasm_store_func(const WasmStore *s, size_t a)
@@ -145,7 +227,7 @@ WasmInstance *wasm_store_instance(const WasmStore *s, size_t a)
 
 const WasmTypes *wasm_store_types(const WasmStore *s, size_t a)
 {
-    return *(const WasmTypes **)list_at(&s->types, a, sizeof(const WasmTypes *), "type space");
+    return ((const WasmTypeSpace *)list_at(&s->types, a, sizeof(WasmTypeSpace), "type space"))->types;
 }
 
 void wasm_global_set(WasmStore *s, size_t a, WasmValue v)
@@ -232,63 +314,35 @@ size_t wasm_store_add_instance(WasmStore *s, JSValueConst owner)
     return s->instances.n - 1;
 }
 
-size_t wasm_store_add_types(WasmStore *s, const WasmTypes *types)
+size_t wasm_store_add_types(WasmStore *s, const WasmTypes *types, JSValueConst keep)
 {
-    DCHECK(types != NULL && types->registry == s->registry, "a WebAssembly type space was added to a store whose "
-           "type registry it is not interned in");
-    *(const WasmTypes **)list_append(s, &s->types, &POINTER_REC) = types;
+    WasmTypeSpace *e;
+
+    DCHECK(types != NULL && types->registry == &g_registry, "a WebAssembly type space was added to a store and is "
+           "not interned in the agent's type registry");
+    DCHECK(JS_IsUndefined(keep) || wasm_module_record_types_name(keep, types) != 0, "a WebAssembly type space was "
+           "added with a keeper that does not hold it");
+    e = list_append(s, &s->types, &TYPES_REC);
+    e->types = types;
+    cow_record_set(s->ctx, s->owner, e, &TYPES_REC, &e->keep, JS_DupValue(s->ctx, keep));
     return s->types.n - 1;
 }
 
-/* Mark and release the objects the entries own. */
-static void store_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+WasmTypeRegistry *wasm_agent_registry(void)
 {
-    JSClassID id = 0;
-    const WasmStore *s = JS_GetAnyOpaque(val, &id);
-    size_t i;
-
-    if (s == NULL) return;
-    for (i = 0; i < s->tables.n; i++) JS_MarkValue(rt, wasm_store_table(s, i)->refs, mark_func);
-    for (i = 0; i < s->elems.n; i++) JS_MarkValue(rt, wasm_store_elem(s, i)->refs, mark_func);
-    for (i = 0; i < s->mems.n; i++) JS_MarkValue(rt, wasm_store_mem(s, i), mark_func);
-    for (i = 0; i < s->instances.n; i++)
-        JS_MarkValue(rt, *(JSValue *)list_at(&s->instances, i, sizeof(JSValue), "module instance"), mark_func);
+    DCHECK(g_class != 0, "the agent's WebAssembly type registry was asked for outside the store class's life");
+    return &g_registry;
 }
 
-static void store_finalizer(JSRuntime *rt, JSValue val)
-{
-    JSClassID id = 0;
-    WasmStore *s = JS_GetAnyOpaque(val, &id);
-    size_t i;
-
-    if (s == NULL) return;
-    for (i = 0; i < s->tables.n; i++) JS_FreeValueRT(rt, wasm_store_table(s, i)->refs);
-    for (i = 0; i < s->elems.n; i++) JS_FreeValueRT(rt, wasm_store_elem(s, i)->refs);
-    for (i = 0; i < s->mems.n; i++) JS_FreeValueRT(rt, wasm_store_mem(s, i));
-    for (i = 0; i < s->instances.n; i++)
-        JS_FreeValueRT(rt, *(JSValue *)list_at(&s->instances, i, sizeof(JSValue), "module instance"));
-    list_free(&s->funcs);
-    list_free(&s->globals);
-    list_free(&s->tables);
-    list_free(&s->mems);
-    list_free(&s->elems);
-    list_free(&s->datas);
-    list_free(&s->instances);
-    list_free(&s->types);
-    free(s);
-}
-
-WasmStore *wasm_store_new(JSContext *ctx, WasmTypeRegistry *registry)
+WasmStore *wasm_store_new(JSContext *ctx)
 {
     WasmStore *s;
 
     DCHECK(ctx != NULL && g_class != 0, "a WebAssembly store was made before wasm_store_class_init declared its "
            "class");
-    DCHECK(registry != NULL, "a WebAssembly store was made with no type registry");
     s = calloc(1, sizeof *s);
     CHECK(s != NULL, "a WebAssembly store could not be allocated: out of memory");
     s->ctx = ctx;
-    s->registry = registry;
     s->owner = JS_NewObjectProtoClass(ctx, JS_NULL, g_class);
     CHECK(!JS_IsException(s->owner), "a WebAssembly store's owner object could not be allocated: out of memory");
     JS_SetOpaque(s->owner, s);
@@ -308,15 +362,18 @@ void wasm_store_release(WasmStore *s)
 
 void wasm_store_class_init(JSContext *ctx)
 {
-    JSClassDef def = { .class_name = "WebAssemblyStore", .finalizer = store_finalizer, .gc_mark = store_gc_mark };
+    JSClassDef def = { .class_name = "WebAssemblyStore", .record = &STORE_LAYOUT };
 
     DCHECK(g_class == 0, "wasm_store_class_init ran twice; the store's class is declared once per agent");
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
     JS_NewClass(JS_GetRuntime(ctx), g_class, &def);
     agent_state_class("wasm_store", &g_class, "§4.2.3's store class");
+    wasm_type_registry_init(&g_registry);
+    agent_state_zeroed("wasm_store", g_registry, "§3.2.11's agent type registry");
 }
 
 void wasm_store_class_free(void)
 {
+    wasm_type_registry_free(&g_registry);
     g_class = 0;
 }

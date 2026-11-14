@@ -190,7 +190,7 @@ static WasmExecStatus allocate(WasmInstantiation *run)
         JS_FreeValue(store->ctx, owner);
         run->inst = wasm_store_instance(store, run->addr);
         run->inst->addr = run->addr;
-        run->type_space = wasm_store_add_types(store, run->types);
+        run->type_space = wasm_store_add_types(store, run->types, run->keep);
         memset(run->passed, 0, sizeof run->passed);
         return enter(run, I_ALLOC_IMPORTS);
     case I_ALLOC_IMPORTS: {
