@@ -1027,6 +1027,8 @@ typedef struct {
     long scripts, scripts_compiled, scripts_refused, scripts_skipped, bodies;
 } ColdResumed;
 void cold_resumed(ColdResumed *out);
+/* …and why its `deltas_unread` were, as a JSON object of kind to count, `{}` for none; the caller frees it. */
+char *cold_resumed_unread_json(void);
 /* The build verdict of `recipes` (an admitted park document) against this session's build and the host's
    record `writer` of the binary that wrote it (NULL when the host recorded none), raising exactly one of
    `c`'s build_unstated, writer_disagrees, binary_differs, baseline_differs or same_build. */

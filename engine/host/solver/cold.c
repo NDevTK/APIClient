@@ -2816,8 +2816,42 @@ static int park_count_field(const char **q, const char *end)
     return (int)n;
 }
 
+/* Why the last resume's delta reads left a record unread, each kind with its count (cold.h's
+   cold_resumed_unread_json): `refused` (its read was), `below unwritten`, `below unread`, or the reader's gap. */
+typedef struct { const char *kind; long n; } ParkUnread;
+static ParkUnread *g_unread;
+static int g_unread_n;
+static void park_unread(ColdResumed *c, const char *kind)
+{
+    int i;
+
+    c->deltas_unread++;
+    for (i = 0; i < g_unread_n && strcmp(g_unread[i].kind, kind); i++)
+        ;
+    if (i == g_unread_n) {
+        g_unread = realloc(g_unread, sizeof *g_unread * (size_t)(g_unread_n + 1));
+        CHECK(g_unread != NULL, "cold: OOM tallying why a delta was unread");
+        g_unread[g_unread_n++] = (ParkUnread){ kind, 0 };
+    }
+    g_unread[i].n++;
+}
+char *cold_resumed_unread_json(void)
+{
+    size_t cap = 3, w;
+    char *b;
+
+    for (int i = 0; i < g_unread_n; i++) cap += strlen(g_unread[i].kind) + 32;
+    b = malloc(cap);
+    CHECK(b != NULL, "cold: OOM rendering why deltas were unread");
+    w = (size_t)snprintf(b, cap, "{");
+    for (int i = 0; i < g_unread_n; i++)
+        w += (size_t)snprintf(b + w, cap - w, "%s\"%s\":%ld", i ? "," : "", g_unread[i].kind, g_unread[i].n);
+    snprintf(b + w, cap - w, "}");
+    return b;
+}
+
 /* The delta an 'h' or 'p' record names, rebuilt from its roots (cow.h's cow_seg_cross_read) over the segment
-   `below` (-1 the baseline, -2 one that was not written), then written again through the walks the park wrote it
+   `below` (-1 the baseline, -2 one that was not written, -3 none: the record's read was refused), then written again through the walks the park wrote it
    with and compared with the record's bytes (`bytes`, `len`, at `floor`). An 'h' record's segment is kept in `hs`
    for the records above it; a head is released after the comparison. */
 static void park_delta_check(JSContext *ctx, char kind, long below, int count, const JSValue *roots,
@@ -2831,8 +2865,8 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
     uint8_t *again = NULL;
     size_t again_len = 0;
 
-    if (below == -2 || (below >= 0 && !base)) {
-        c->deltas_unread++;
+    if (below <= -2 || (below >= 0 && !base)) {
+        park_unread(c, below == -3 ? "refused" : below == -2 ? "below unwritten" : "below unread");
     } else if (kind == 'h') {
         seg = cow_seg_cross_read(ctx, base, roots, (int)n_roots, count, &gap);
     } else {
@@ -2851,7 +2885,7 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
         else c->deltas_differs++;
         free(again);
     } else if (gap) {
-        c->deltas_unread++;
+        park_unread(c, gap);
     }
     if (head) cow_delta_release(ctx, head);
     if (kind != 'h') return;
@@ -2911,7 +2945,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     }
     if (!read) {
         c->cross_refused++;
-        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -2, count, NULL, 0, NULL, 0, 0, born, hs, c);
+        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -3, count, NULL, 0, NULL, 0, 0, born, hs, c);
         free(roots); free(bytes);
         return;
     }
@@ -3775,6 +3809,7 @@ int cold_resume(JSContext *ctx, const char *recipes)
            "the cold tier was asked to resume an empty park document — a document with no residue DELETES its "
            "cold entry, so a caller reaching here has confused 'fully explored' with 'paged out'");
     memset(&g_resumed, 0, sizeof g_resumed);
+    free(g_unread); g_unread = NULL; g_unread_n = 0;
     /* The host's record of the residue's writer is this resume's, so it is taken off the setter here. */
     writer_stated = g_residue_writer_stated;
     writer = g_residue_writer;
@@ -3846,6 +3881,7 @@ void cold_free(void)
     g_park_stream_digest = 0xcbf29ce484222325ull;
 #endif
     free(g_park_json); g_park_json = NULL;   /* the transport is a render of the records; it dies with them */
+    free(g_unread); g_unread = NULL; g_unread_n = 0;
     /* THE ORDINAL COUNTER GOES BACK TO ZERO WITH THE DOCUMENT IT NUMBERED, and the names it handed out died
        with the segments (decide.c's `park_id`), which flow_registry_free has just asserted are all gone. */
     g_park_segs = 0;

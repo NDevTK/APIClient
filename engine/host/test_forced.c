@@ -50141,6 +50141,7 @@ int main(int argc, char **argv) {
         /* …and the path counters, with how many rebuilt members' replays reached their parked stand series' move
            count and agreed with it or left it (flow.h's flow_resume_stand). */
         long stand_armed = 0, stand_met = 0, stand_left = 0;
+        char *unread_kinds = cold_resumed_unread_json();
 
         flow_resume_stand(&stand_armed, &stand_met, &stand_left);
         printf("@COLDRESUME {\"segs\":%ld,\"flows\":%ld,\"cands\":%ld,\"orphans\":%ld,\"worlds\":%ld,"
@@ -50149,12 +50150,14 @@ int main(int argc, char **argv) {
                "\"crossDiffers\":%ld,\"crossRefused\":%ld,\"crossSkipped\":%ld,\"scripts\":%ld,"
                "\"scriptsCompiled\":%ld,\"scriptsRefused\":%ld,\"scriptsSkipped\":%ld,\"bodies\":%ld,"
                "\"pinSegs\":%ld,\"pinBlobs\":%ld,\"registers\":%ld,\"deltasIdentical\":%ld,"
-               "\"deltasDiffers\":%ld,\"deltasUnread\":%ld}\n",
+               "\"deltasDiffers\":%ld,\"deltasUnread\":%ld,\"deltasUnreadKinds\":%s}\n",
                g_cr.segs, g_cr.flows, g_cr.cands, g_cr.orphans, g_cr.worlds,
                g_cr.commits, g_cr.delivers, g_cr.counters, met, unmet, stand_armed, stand_met, stand_left,
                g_cr.cross_identical, g_cr.cross_differs, g_cr.cross_refused, g_cr.cross_skipped, g_cr.scripts,
                g_cr.scripts_compiled, g_cr.scripts_refused, g_cr.scripts_skipped, g_cr.bodies, g_cr.pin_segs,
-               g_cr.pin_blobs, g_cr.registers, g_cr.deltas_identical, g_cr.deltas_differs, g_cr.deltas_unread);
+               g_cr.pin_blobs, g_cr.registers, g_cr.deltas_identical, g_cr.deltas_differs, g_cr.deltas_unread,
+               unread_kinds);
+        free(unread_kinds);
     }
 
     /* One result document — both surfaces and the scheduler's interleave count — serialized directly from the
