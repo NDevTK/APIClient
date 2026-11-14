@@ -20234,7 +20234,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    disk tier, a restore read one back, and the owing member reported. sale-cell-*: as sale-forced-returns, for a
    member whose head holds a closure cell made before its fork, its report reading the cell back.
    sale-asyncres-written: the census's survey of a sold member's parked reaction met no await continuation's
-   resume frame or resolving function without a writer. sale-swap-*: as sale-forced-returns, for a member whose
+   resume frame or resolving function without a writer. sale-asyncres-returns: as sale-forced-returns, for the
+   member sold in that parked reaction, its report reading the count the resumed body computed. sale-swap-*: as sale-forced-returns, for a member whose
    head holds an await continuation's activation swap, its report reading the resumed body's write.
    sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch machine called.
    sale-many-index: in salemany, a pick the dev oracle compared stood over a thousand written stubs, and the
@@ -20256,9 +20257,9 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int ft = 1, ot = 1, ct = 1, lt = 1, yt = 1, kt = 1, rt = 1, ht = 1, pr = 1, pm = 1, pl = 1, pt = 1;
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
-    int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, fw = 1, fr = 1, cw = 1, cr = 1, sw = 1, sr = 1, dw = 1, dr = 1;
-    int mi = 1, ms = 1;
-    const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *fwwhy = NULL;
+    int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, rr = 1, fw = 1, fr = 1, cw = 1, cr = 1, sw = 1, sr = 1;
+    int dw = 1, dr = 1, mi = 1, ms = 1;
+    const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
@@ -20402,17 +20403,25 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
              "pushed did not return within the session with its count");
     {
         const char *gg = strstr(js, "\"graphGapSales\":{"), *gg_end = gg ? strchr(gg, '}') : NULL;
+        const char *pk = cat ? strstr(cat, "\"parks\":") : NULL;
+        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && gg_end && pk &&
+                          strtol(pk + strlen("\"parks\":"), NULL, 10) > 0;
+        const char *unarmed = "NOT ARMED: the act sold nothing, or no sale's census reached a parked base (`parks` "
+                              "in `saleCensus`), so no member was sold in a parked reaction";
 
-        fold_row(&rw, &rwwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && gg_end &&
-                                  tf_span_has(gg, gg_end, "\"park reaction\""),
-                 "NOT ARMED: the act sold nothing, or no sale's census surveyed a reaction's parked base "
-                 "(`graphGapSales` names no `park reaction`), so no resume frame was surveyed");
+        fold_row(&rw, &rwwhy, armed, unarmed);
         fold_row(&rw, &rwwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame asyncResume\"")
                                   && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe")
                                   && !tf_span_has(gg, gg_end, "\"frame asyncResume\"")
                                   && !tf_span_has(gg, gg_end, "\"class AsyncFunctionRe"),
                  "a sale or its census's survey of its parked ring met `frame asyncResume` or an await "
                  "continuation's resolving function's class: the frame an await continuation pushed was not written");
+        fold_row(&rr, &rrwhy, armed, unarmed);
+        fold_row(&rr, &rrwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&rr, &rrwhy, param_value_is(js, "/api/sl-asyncres-busy", "n", "100000"),
+                 "NOT REACHED: no /api/sl-asyncres-busy?n=100000 record, so the member sold in the parked reaction "
+                 "did not return within the session with its count");
     }
     {
         const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
@@ -20587,6 +20596,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-anchor-written", an, "slForced", SESS_EXPLORE, anwhy },
         { "sale-apply-returns", ap, "slApOwe", SESS_EXPLORE, apwhy },
         { "sale-asyncres-written", rw, "slArOwe", SESS_EXPLORE, rwwhy },
+        { "sale-asyncres-returns", rr, "slArOwe", SESS_EXPLORE, rrwhy },
         { "sale-find-written", fw, "slFdOwe", SESS_EXPLORE, fwwhy },
         { "sale-find-returns", fr, "slFdOwe", SESS_EXPLORE, frwhy },
         { "sale-many-index", mi, "slManyB", SESS_EXPLORE, miwhy },
