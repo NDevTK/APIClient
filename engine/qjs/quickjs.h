@@ -3963,11 +3963,12 @@ JS_EXTERN uint32_t JS_FlowGraphAnchors(const JSFlowGraph *g, const JSValue **anc
 JS_EXTERN void JS_FlowGraphFree(JSContext *ctx, JSFlowGraph *g);
 /* The same over a flow's roots (JSFlowGraphRoots, below): its values and its bases, each base written with the
    heap frames stashed on it. JS_FlowGraphReadFlow rebuilds the values into `vals` and each base into `frames`, in
-   the order written, as a suspended flow the caller owns (JS_FlowResume, JS_FlowFree). A part of a frame the
-   writer has no body for is a DFAIL naming it as the sale census does. */
+   the order written, as a suspended flow the caller owns (JS_FlowResume, JS_FlowFree), and each activation root
+   into `acts`, one counted reference each (JS_AsyncDataUnref). A part of a frame the writer has no body for is a
+   DFAIL naming it as the sale census does. */
 struct JSFlowGraphRoots;
 JS_EXTERN JSFlowGraph *JS_FlowGraphWriteFlow(JSContext *ctx, const struct JSFlowGraphRoots *roots, uint32_t floor);
-JS_EXTERN int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames);
+JS_EXTERN int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames, void **acts);
 /* A flow write's bytes taken out for a disk tier and put back before its read: the caller owns them in between,
    allocated with the C library's malloc, and the graph keeps its anchors, cells and holds, which name objects of
    this process, so the bytes are read back only within it. */
@@ -3985,12 +3986,15 @@ JS_EXTERN uint32_t JS_FlowGraphSettle(JSContext *ctx, JSFlowGraph *g);
 /* Whether a settled flow write reads `v` back as itself (an object the settle found named outside it). */
 JS_EXTERN bool JS_FlowGraphNames(const JSFlowGraph *g, JSValueConst v);
 /* A flow's roots, each list in the caller's order: its values, its bases (JS_FlowNew's and JS_FlowNewCall's
-   handles) and its rings of parked bases (JS_TakeParkedFlows' handles, none NULL). All borrowed. */
+   handles), its rings of parked bases (JS_TakeParkedFlows' handles, none NULL), and the async activations it
+   names outside its values (the clone JSTimeTravelHooks.async_fork installs for a flow), each written by
+   its index among the activations its bases' resume frames stand on. All borrowed. */
 typedef struct JSFlowGraphRoots {
     const JSValueConst *vals;
     JSValue *const *frames;
     void *const *parked;
-    int n_vals, n_frames, n_parked;
+    void *const *acts;
+    int n_vals, n_frames, n_parked, n_acts;
     /* The roots' holders give their references back before the read (a sale): JS_FlowGraphWriteFlow holds what
        it builds until JS_FlowGraphSettle, and the read needs the settle. Unset, the read is a clone beside a
        live original. */

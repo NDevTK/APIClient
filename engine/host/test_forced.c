@@ -9774,7 +9774,7 @@ TF_UNIT void flow_graph_frame_selftest(void)
     roots.frames = &flow;
     g1 = JS_FlowGraphWriteFlow(ctx, &roots, 2);
     JS_SetFlowGen(9);
-    CHECK(JS_FlowGraphReadFlow(ctx, g1, NULL, &back) == 0 && back != NULL,
+    CHECK(JS_FlowGraphReadFlow(ctx, g1, NULL, &back, NULL) == 0 && back != NULL,
           "the frame graph witness could not rebuild its flow");
     roots.frames = &back;
     g2 = JS_FlowGraphWriteFlow(ctx, &roots, 2);
@@ -9847,7 +9847,7 @@ TF_UNIT void flow_graph_chain_selftest(void)
     g1 = JS_FlowGraphWriteFlow(ctx, &roots, 2);
     JS_FlowGraphFrameCensus(g1, &fr);
     JS_SetFlowGen(9);
-    CHECK(JS_FlowGraphReadFlow(ctx, g1, NULL, &back) == 0 && back != NULL,
+    CHECK(JS_FlowGraphReadFlow(ctx, g1, NULL, &back, NULL) == 0 && back != NULL,
           "the chain graph witness could not rebuild its flow");
     roots.frames = &back;
     g2 = JS_FlowGraphWriteFlow(ctx, &roots, 2);
@@ -9927,7 +9927,7 @@ TF_UNIT void flow_graph_root_selftest(void)
     g1 = JS_FlowGraphWriteFlow(ctx, &roots, 2);
     JS_FlowGraphFrameCensus(g1, &fr);
     JS_SetFlowGen(9);
-    CHECK(JS_FlowGraphReadFlow(ctx, g1, NULL, &back) == 0 && back != NULL,
+    CHECK(JS_FlowGraphReadFlow(ctx, g1, NULL, &back, NULL) == 0 && back != NULL,
           "the call-root graph witness could not rebuild its flow");
     roots.frames = &back;
     g2 = JS_FlowGraphWriteFlow(ctx, &roots, 2);

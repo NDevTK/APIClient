@@ -633,21 +633,24 @@ void cow_delta_serial_census(const CowDelta *d, void (*val)(JSValueConst v, void
 /* A sold member's head, written and read back within the session (solver/engine.c's sale and its restore). The
    head is the part of a delta its member alone holds; the frozen chain below it stays referenced by the stub.
    An entry is written as its values, handed to `take` in entry order with a reference the callee owns, a
-   closure cell's cell to `take_cell` the same way, and the rest of it as bytes. A target and a record layout
-   are written as the pointers they are, so the bytes are read only in the process that wrote them. Every kind
-   but a property slot, a closure cell, a component's bytes or record and a shared async object's settlement is
-   unwritten: `gaps` names each such entry of a parked head ("delta map", "delta " and a state kind), and the
-   write asserts there is none. */
+   closure cell's cell to `take_cell` the same way, an await continuation's per-flow activation to `take_act`
+   borrowed (the caller's graph writes it, JSFlowGraphRoots.acts), and the rest of it as bytes. A target, a
+   record layout and an activation the stub's values hold are written as the pointers they are, so the bytes are
+   read only in the process that wrote them. Every kind but a property slot, a closure cell, a component's bytes
+   or record, a shared async object's settlement and an await continuation's activation swap is unwritten:
+   `gaps` names each such entry of a parked head ("delta map", "delta coroutine", "delta " and a state kind),
+   and the write asserts there is none. */
 void   cow_delta_head_gaps(const CowDelta *d, void (*gap)(const char *kind, void *arg), void *arg);
 size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSValue v, void *arg),
-                            void (*take_cell)(void *cell, void *arg), void *arg, uint8_t **bytes);
+                            void (*take_cell)(void *cell, void *arg), void (*take_act)(void *act, void *arg),
+                            void *arg, uint8_t **bytes);
 /* The head freed and the chain kept: the delta then holds no entry of its own. The head is not applied. */
 void   cow_delta_head_drop(JSContext *ctx, CowDelta *d);
 /* The head rebuilt into a delta that holds none, from the bytes cow_delta_head_write wrote, the values read back
-   in the order it handed them (`vals`, n of them) and the cells it handed (`cells`, all of them), whose
-   references it takes. Returns how many values it took. */
+   in the order it handed them (`vals`, n of them), and the cells and activations it handed (`cells`, `acts`, all
+   of them), whose references it takes. Returns how many values it took. */
 int    cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_t n, JSValue *vals, int n_vals,
-                           void *const *cells, int n_cells);
+                           void *const *cells, int n_cells, void *const *acts, int n_acts);
 
 /* The cross-session writer's reads of a delta (solver/cold.c). A property slot entry: its index among the entries
    of its head or segment, whether the slot existed before the write, the recorded state of `cur` (COW_CUR_*), the

@@ -47434,7 +47434,7 @@ static const char *js_ab_codec_intern(JSRuntime *rt, const uint8_t *name, uint32
 #define FG_NO_WRITER() CHECK_FAIL("flow graph: a parked graph holds a value or object no writer can write")
 enum { FG_GAP_CLASS = 1, FG_GAP_TAG, FG_GAP_SYMBOL_KEY, FG_GAP_PROP_KIND, FG_GAP_WEAK, FG_GAP_OPEN_CELL,
        FG_GAP_FRAME_BASE, FG_GAP_FRAME, FG_GAP_CONT, FG_GAP_REQUESTER, FG_GAP_STEP, FG_GAP_STEP_FIELD, FG_GAP_PARK,
-       FG_GAP_PROCESS_LOCAL, FG_GAP_HOST_BLOCK, FG_GAP_BORROWED };
+       FG_GAP_PROCESS_LOCAL, FG_GAP_HOST_BLOCK, FG_GAP_BORROWED, FG_GAP_ACT };
 /* What a cross-session survey (JSFlowGraphRoots.cross_session) found named only within this process: an object
    anchor born after the seal and shared with a sibling, one born at generation 0 after the seal, a symbol no build
    predefines, a function body, a realm or a closed cell the seal did not name, and a host's object for a thing
@@ -48577,6 +48577,37 @@ static void fg_await_fn(FGWriter *w, FGBuf *out, JSObject *p)
     FG_NO_WRITER();
 }
 
+/* An activation root (JSFlowGraphRoots.acts), joining the graph's activations (JSFlowGraph.acts) as a resume frame's
+   does: 'F' and its index when this write wrote it already, or 'D' and the record of a completed one (its context
+   removed, ECMA-262 §27.10.5.2 AsyncBlockStart step 1.e, which leaves its claim and its promise's resolving
+   functions). One still active on no frame this write holds (suspended at an await, or resumed on a base it was
+   not handed) is a gap. */
+static void fg_act_root(FGWriter *w, FGBuf *out, void *a)
+{
+    JSAsyncFunctionData *as = a;
+    uint32_t i;
+
+    DCHECK(as != NULL && JS_GC_TYPE(&as->header) == JS_GC_OBJ_TYPE_ASYNC_FUNCTION,
+           "flow graph: an activation root is not an async activation");
+    if (fg_map_get(&w->acts, as, &i)) { fg_u8(out, 'F'); fg_u32(out, i); return; }
+    if (as->is_active && w->survey) { fg_gap(w, out, FG_GAP_ACT, 0); return; }
+    if (as->is_active) {
+        DCHECK(false, "flow graph: an active activation root stands on no resume frame of this write — give an "
+               "activation suspended at its await a writer");
+        FG_NO_WRITER();
+    }
+    fg_u8(out, 'D');
+    fg_u8(out, as->claim_arm);
+    fg_u32(out, as->claim_fork_gen);
+    fg_put(out, &as->claim_timeline, sizeof as->claim_timeline);
+    fg_put(out, &as->mint_timeline, sizeof as->mint_timeline);
+    fg_value(w, out, as->resolving_funcs[0]);
+    fg_value(w, out, as->resolving_funcs[1]);
+    fg_map_put(&w->acts, as, w->g->n_acts);
+    w->g->acts = fg_room(w->g->acts, w->g->n_acts, &w->g->cap_acts, sizeof *w->g->acts);
+    w->g->acts[w->g->n_acts++] = as;
+}
+
 /* An object's body: its prototype, whether it is extensible, and its own data properties (fg_props). An array
    writes first whether its elements are dense ('F': stored apart, written as a count and the values) or ordinary
    properties ('S'), then its length's attributes and value, then the properties after the length slot. An Error
@@ -48643,17 +48674,19 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
                              const JSFlowGraphCross *x)
 {
     FGWriter w = { 0 };
-    FGBuf rbuf = { 0 }, bbuf = { 0 };
+    FGBuf rbuf = { 0 }, abuf = { 0 }, bbuf = { 0 };
     JSFlowGraph *g = calloc(1, sizeof *g);
 
     CHECK(g != NULL, "flow graph: OOM allocating a serialized graph");
-    DCHECK(!r->cross_session || (!hold && r->n_frames == 0 && r->n_parked == 0),
+    DCHECK(!r->cross_session || (!hold && r->n_frames == 0 && r->n_parked == 0 && r->n_acts == 0),
            "a flow graph was asked for its cross-session form over frames or as a held write — the cross-session "
            "writer of frames is not built (solver/cold.h's residual)");
     DCHECK(!x || r->cross_session, "a flow graph was handed born names outside a cross-session write");
     w.ctx = ctx; w.floor = floor; w.g = g; w.survey = survey; w.cross = r->cross_session; w.x = x;
     for (int i = 0; i < r->n_vals; i++) fg_value(&w, &rbuf, r->vals[i]);
     if (r->n_frames || r->n_parked) fg_frames(&w, r);
+    fg_u32(&abuf, (uint32_t)r->n_acts);
+    for (int i = 0; i < r->n_acts; i++) fg_act_root(&w, &abuf, r->acts[i]);
     for (uint32_t i = 0; i < w.n_order; i++) fg_body(&w, &bbuf, i);
     g->n_roots = (uint32_t)r->n_vals;
     g->n_objs = w.n_order;
@@ -48665,6 +48698,7 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
     if (rbuf.len) fg_put(&g->bytes, rbuf.b, rbuf.len);
     fg_u32(&g->bytes, g->frames.bases);
     if (w.fbuf.len) fg_put(&g->bytes, w.fbuf.b, w.fbuf.len);
+    fg_put(&g->bytes, abuf.b, abuf.len);
     if (bbuf.len) fg_put(&g->bytes, bbuf.b, bbuf.len);
     if (x && x->built && !survey)
         for (uint32_t i = 0; i < w.n_order; i++) x->built(JS_MKPTR(JS_TAG_OBJECT, w.order[i]), x->opaque);
@@ -48683,7 +48717,7 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
                 JS_REF_COUNT(g->held_cells[w.cells.s[j].v])++;
             }
     }
-    (free)(rbuf.b); (free)(bbuf.b); (free)(w.fbuf.b); (free)(w.order); (free)(w.kinds);
+    (free)(rbuf.b); (free)(abuf.b); (free)(bbuf.b); (free)(w.fbuf.b); (free)(w.order); (free)(w.kinds);
     for (uint32_t i = 0; i < w.n_held; i++) (free)(w.held[i]);
     (free)(w.held); (free)(w.objs.s); (free)(w.strs.s); (free)(w.anch.s); (free)(w.cells.s); (free)(w.cell_anch.s);
     (free)(w.shared.s); (free)(w.fvals.b); (free)(w.frame_sfs.s); (free)(w.coros.s); (free)(w.cfn_ix.s);
@@ -48730,7 +48764,7 @@ static uint32_t fg_cross_shape(JSValueConst a)
          : 0x80000000u | (uint32_t)((JSFunctionBytecode *)JS_VALUE_GET_PTR(a))->byte_code_len;
 }
 
-static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames);
+static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames, void **acts);
 
 /* The thing the seal named `name`, if it is alive and of GC type `type`. */
 static JSGCObjectHeader *bl_thing_at(JSRuntime *rt, uint32_t name, int type)
@@ -48959,7 +48993,7 @@ int JS_FlowGraphCrossRead(JSContext *ctx, const uint8_t *bytes, size_t len, cons
     }
     fg_put(&g->bytes, p, (size_t)(end - p));
     g->cross = x;
-    ret = fg_read(ctx, g, roots, NULL);
+    ret = fg_read(ctx, g, roots, NULL, NULL);
 done:
 #undef FGX_U32
     JS_FlowGraphFree(ctx, g);
@@ -49183,6 +49217,7 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
         DCHECKF(id >= 0 && id < (int)countof(pl), "flow graph: a gap names process-local kind %d", id);
         snprintf(buf, cap, "processLocal %s", pl[id]);
         break;
+    case FG_GAP_ACT:          snprintf(buf, cap, "activation unframed"); break;
     default:
         DCHECKF(false, "flow graph: a gap of kind %d has no name", gap->what);
         snprintf(buf, cap, "?");
@@ -50186,7 +50221,7 @@ static JSAsyncFunctionState *fg_rbase_bytecode(FGReader *r)
     return s;
 }
 
-static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames)
+static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue **frames, void **acts)
 {
     FGReader r = { 0 };
     const uint8_t *kinds;
@@ -50266,6 +50301,44 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
 
         CHECK(kind == 'b' || kind == 'r', "flow graph: a base carries a kind this reader does not know");
         frames[i] = (JSValue *)(kind == 'b' ? fg_rbase_bytecode(&r) : fg_rbase_step_root(&r));
+    }
+    n = fg_r32(&r);
+    CHECK(n == 0 || acts != NULL, "flow graph: a graph holding activation roots was handed to a reader of values");
+    for (uint32_t i = 0; i < n; i++) {   /* each activation root (fg_act_root), one more holder */
+        uint8_t m = fg_r8(&r);
+        uint32_t k;
+
+        CHECK(m == 'F' || m == 'D', "flow graph: an activation root carries a kind this reader does not know");
+        if (m == 'F') {
+            k = fg_r32(&r);
+            CHECK(k < r.n_acts, "flow graph: an activation root names no activation read before it");
+        } else {
+            JSAsyncFunctionData *as = js_mallocz(ctx, sizeof *as);
+
+            CHECK(as != NULL, "flow graph: OOM rebuilding a completed activation");
+            CHECK(r.n_acts < g->n_acts, "flow graph: an activation root past the activations the graph counts");
+            as->is_active = false;
+            as->claim_arm = fg_r8(&r);
+            as->claim_fork_gen = fg_r32(&r);
+            memcpy(&as->claim_timeline, fg_take(&r, sizeof as->claim_timeline), sizeof as->claim_timeline);
+            memcpy(&as->mint_timeline, fg_take(&r, sizeof as->mint_timeline), sizeof as->mint_timeline);
+            as->resolving_funcs[0] = fg_rvalue(&r);
+            as->resolving_funcs[1] = fg_rvalue(&r);
+            if (g->named_acts && g->named_acts[r.n_acts]) {
+                /* something outside the write still names it (JS_FlowGraphSettle): taken as itself */
+                JS_FreeValue(ctx, as->resolving_funcs[0]);
+                JS_FreeValue(ctx, as->resolving_funcs[1]);
+                js_free(ctx, as);
+                as = g->named_acts[r.n_acts];
+                CHECK(!as->is_active, "flow graph: a named activation the bytes wrote completed is active");
+            } else {
+                add_gc_object(ctx->rt, &as->header, JS_GC_OBJ_TYPE_ASYNC_FUNCTION);
+            }
+            k = r.n_acts;
+            r.acts[r.n_acts++] = as;
+        }
+        JS_REF_COUNT(r.acts[k])++;
+        acts[i] = r.acts[k];
     }
     for (uint32_t i = 0; i < r.n_objs; i++) {
         JSValue o = scratch && g->named_objs[i] ? scratch[i] : r.objs[i], proto = fg_rvalue(&r);
@@ -50363,8 +50436,8 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     return 0;
 }
 
-int JS_FlowGraphRead(JSContext *ctx, const JSFlowGraph *g, JSValue *roots) { return fg_read(ctx, g, roots, NULL); }
-int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames)
+int JS_FlowGraphRead(JSContext *ctx, const JSFlowGraph *g, JSValue *roots) { return fg_read(ctx, g, roots, NULL, NULL); }
+int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames, void **acts)
 {
     DCHECK(g->bytes.b != NULL || g->bytes.len == 0,
            "a flow graph was read while its bytes were taken out (JS_FlowGraphTakeBytes) and not put back");
@@ -50375,7 +50448,7 @@ int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue 
     /* A settled write's rebuild is residency: one birth per written object, a named one's body into a scratch. */
     DCHECK(!g->named_objs || c->residency > 0, "flow graph: a settled write was read outside a residency span, so "
                                                "its rebuild would owe a path collection");
-    ret = fg_read(ctx, g, vals, frames);
+    ret = fg_read(ctx, g, vals, frames, acts);
     DCHECKF(!g->named_objs || c->residency_births - born0 == g->n_objs, "flow graph: a settled write's read bore "
             "%llu JS objects where it wrote %u", (unsigned long long)(c->residency_births - born0), g->n_objs);
     gc_absent(ctx->rt, -(int64_t)g->absent);

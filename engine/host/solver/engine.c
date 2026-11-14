@@ -13413,9 +13413,10 @@ static int sale_tally_json(char *b, size_t cap, const char *key, const SaleTally
 
 /* The values a written member's bytes hold, each a reference the list owns: its function, its register, its
    drive's claim, its agent's jobs (SALE_WRITE_FIXED), then its delta head's values in the order
-   cow_delta_head_write hands them; and the head's closure cells, likewise. */
+   cow_delta_head_write hands them; and the head's closure cells, likewise; and its activations, borrowed, which
+   the graph writes as roots beside the values. */
 enum { SALE_WRITE_FIXED = 4 };
-typedef struct { JSValue *v; int n, cap; void **c; int nc, capc; } SaleVals;
+typedef struct { JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; } SaleVals;
 static void sale_val_take(JSValue v, void *arg) {
     SaleVals *l = arg;
     if (l->n == l->cap) {
@@ -13434,9 +13435,19 @@ static void sale_cell_take(void *cell, void *arg) {
     }
     l->c[l->nc++] = cell;
 }
+static void sale_act_take(void *act, void *arg) {
+    SaleVals *l = arg;
+    if (l->na == l->capa) {
+        void **g = realloc(l->a, sizeof *g * (size_t)(l->capa = l->capa ? l->capa * 2 : 4));
+        CHECK(g != NULL, "engine: OOM gathering a sold member's activations for its write");
+        l->a = g;
+    }
+    l->a[l->na++] = act;
+}
 static void sale_vals_free(SaleVals *l) {
     for (int i = 0; i < l->n; i++) JS_FreeValue(g_sess_ctx, l->v[i]);
     free(l->v);
+    free(l->a);
     for (int i = 0; i < l->nc; i++) JS_VarRefUnref(g_sess_ctx, l->c[i]);
     free(l->c);
 }
@@ -13514,9 +13525,10 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
         gaps++;
     }
     if (hg.n == 0 && f->delta)
-        *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take, vals,
-                                       head);
-    gr = (JSFlowGraphRoots){ .vals = vals->v, .frames = frames, .n_vals = vals->n, .n_frames = frames[0] != NULL };
+        *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take,
+                                       sale_act_take, vals, head);
+    gr = (JSFlowGraphRoots){ .vals = vals->v, .frames = frames, .acts = vals->a, .n_vals = vals->n,
+                             .n_frames = frames[0] != NULL, .n_acts = vals->na };
     g = JS_FlowGraphSurvey(g_sess_ctx, &gr, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0);
     n_gaps = JS_FlowGraphGap(g_sess_ctx, g, UINT32_MAX, name, sizeof name, &refs);
     for (uint32_t i = 0; i < n_gaps; i++) {
@@ -13537,8 +13549,8 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
 static FlowSold *sale_write(Flow *f, SaleVals *vals, uint8_t *head, size_t head_n) {
     FlowSold *s = calloc(1, sizeof *s);
     JSValue *frames[1] = { f->agents[0].frame };
-    JSFlowGraphRoots gr = { .vals = vals->v, .frames = frames, .n_vals = vals->n, .n_frames = frames[0] != NULL,
-                            .released = true };
+    JSFlowGraphRoots gr = { .vals = vals->v, .frames = frames, .acts = vals->a, .n_vals = vals->n,
+                            .n_frames = frames[0] != NULL, .n_acts = vals->na, .released = true };
 
     CHECK(s != NULL, "engine: OOM writing a sold member");
     DCHECK(f->delta != NULL && head != NULL, "a member was written with no delta head to write");
@@ -13550,6 +13562,7 @@ static FlowSold *sale_write(Flow *f, SaleVals *vals, uint8_t *head, size_t head_
     s->n_cells = vals->nc;
     vals->c = NULL;
     vals->nc = vals->capc = 0;
+    s->n_acts = vals->na;
     s->framed = frames[0] != NULL;
     s->track_n = pending_track_states(f->pending, &s->track);
     return s;
@@ -13560,6 +13573,7 @@ static FlowSold *sale_write(Flow *f, SaleVals *vals, uint8_t *head, size_t head_
 static void engine_sale_restore(JSContext *ctx, Flow *f) {
     FlowSold *s = f->sold;
     JSValue *vals, *frames[1] = { NULL };
+    void **acts;
     JSValue stand_ins = f->pending;
     JSRuntime *rt = JS_GetRuntime(ctx);
     int used;
@@ -13571,23 +13585,26 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     cow_chain_fill((CowDelta *)f->delta);
     /* Through the refusal edge, armed across the switch-in with this member kept out of the sale. */
     vals = reclaim_malloc(sizeof *vals * (size_t)s->n_vals);
-    CHECK(vals != NULL, "engine: OOM reading a sold member back");
+    acts = reclaim_malloc(sizeof *acts * (size_t)(s->n_acts ? s->n_acts : 1));
+    CHECK(vals != NULL && acts != NULL, "engine: OOM reading a sold member back");
     /* A restore is residency: its births owe no collection (JS_FlowGraphReadFlow). */
     JS_GCResidencyBegin(rt);
-    CHECK(JS_FlowGraphReadFlow(ctx, s->g, vals, frames) == 0, "engine: a sold member's graph did not read back");
+    CHECK(JS_FlowGraphReadFlow(ctx, s->g, vals, frames, acts) == 0,
+          "engine: a sold member's graph did not read back");
     f->fn = vals[0];
     f->pending = vals[1];
     f->orphan_claim_fn = vals[2];
     f->agents[0].jobs = vals[3];
     used = cow_delta_head_read(ctx, (CowDelta *)f->delta, s->head, s->head_n, vals + SALE_WRITE_FIXED,
-                               s->n_vals - SALE_WRITE_FIXED, s->cells, s->n_cells);
-    s->n_cells = 0;   /* the head's entries took the cells' references */
+                               s->n_vals - SALE_WRITE_FIXED, s->cells, s->n_cells, acts, s->n_acts);
+    s->n_cells = 0;   /* the head's entries took the cells' and the activations' references */
     CHECK(used == s->n_vals - SALE_WRITE_FIXED, "engine: a sold member's head took another number of values than "
                                                 "its write handed");
     if (s->framed) f->agents[0].frame = frames[0];
     pending_restore(f->pending, stand_ins, s->track, s->track_n);
     pending_free(ctx, &stand_ins);
     free(vals);
+    free(acts);
     flow_sold_free(ctx, s);
     f->sold = NULL;
     g_restored++;

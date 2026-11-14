@@ -2581,14 +2581,14 @@ void cow_delta_serial_census(const CowDelta *d, void (*val)(JSValueConst v, void
     }
 }
 
-/* The written head (cow.h). An entry's bytes: its kind ('P' slot, 'H' component bytes or a body mark, 'R'
-   component record, 'A' a shared async object's settlement), then its kind's fields; its values go to `take` in
-   the order the reader takes them. */
+/* The written head (cow.h). An entry's bytes: its kind ('P' slot, 'C' closure cell, 'H' component bytes or a body
+   mark, 'R' component record, 'A' a shared async object's settlement, 'G' an await continuation's activation
+   swap), then its kind's fields; its values go to `take` in the order the reader takes them. */
 #define COW_GAP_NAME(id, name) "delta " name,
 static const char *const g_cow_state_gap[] = { COW_STATE_KINDS(COW_GAP_NAME) };
 #undef COW_GAP_NAME
 static const char *cow_entry_unwritten(const CowEntry *e) {
-    if (e->is_gendata) return "delta coroutine";
+    if (e->is_gendata) return e->is_gendata == 2 ? NULL : "delta coroutine";
     if (e->is_map) return "delta map";
     if (e->is_state)
         return e->state_kind == COW_STATE_HOST || e->state_kind == COW_STATE_BODY ||
@@ -2771,7 +2771,8 @@ static void cow_rec_vals(JSContext *ctx, const CowRecord *rec, const void *blob,
 }
 
 size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSValue v, void *arg),
-                            void (*take_cell)(void *cell, void *arg), void *arg, uint8_t **bytes) {
+                            void (*take_cell)(void *cell, void *arg), void (*take_act)(void *act, void *arg),
+                            void *arg, uint8_t **bytes) {
     CowBytes o = { 0 };
     int32_t n;
 
@@ -2781,14 +2782,23 @@ size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSVa
     cow_bytes_put(&o, &n, sizeof n);
     for (int i = 0; i < d->n; i++) {
         const CowEntry *e = &d->e[i];
-        uint8_t kind = e->vref ? 'C' : !e->is_state ? 'P' : e->state_kind == COW_STATE_HOST_REC ? 'R'
-                     : e->state_kind == COW_STATE_ASYNC ? 'A' : 'H';
+        uint8_t kind = e->is_gendata ? 'G' : e->vref ? 'C' : !e->is_state ? 'P'
+                     : e->state_kind == COW_STATE_HOST_REC ? 'R' : e->state_kind == COW_STATE_ASYNC ? 'A' : 'H';
 
         DCHECKF(cow_entry_unwritten(e) == NULL, "a sold member's head was written holding an entry of kind %s, "
                 "which has no writer — the sale writes only a head cow_delta_head_gaps found whole",
                 cow_entry_unwritten(e));
         cow_bytes_put(&o, &kind, 1);
         take(JS_DupValue(ctx, e->obj), arg);
+        if (kind == 'G') {
+            /* the activation the continuation names with this head off the heap (the closure's own, or a frozen
+               segment's clone, either held by what the stub keeps), and this flow's clone, which the graph writes */
+            DCHECK(e->is_gendata == 2 && e->g0 != NULL && e->g1 != NULL && e->g0 != e->g1,
+                   "an activation swap's entry names no pair of distinct activations");
+            cow_bytes_put(&o, &e->g0, sizeof e->g0);
+            take_act(e->g1, arg);
+            continue;
+        }
         if (kind == 'C') {
             /* a closure cell: the cell itself (a baseline cell, which the stub keeps), its baseline value, and
                what this flow left in it once recorded */
@@ -2875,10 +2885,10 @@ static void *cow_read_blob(CowRead *r, size_t n) {
 }
 
 int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_t n, JSValue *vals, int n_vals,
-                        void *const *cells, int n_cells) {
+                        void *const *cells, int n_cells, void *const *acts, int n_acts) {
     CowRead r = { bytes, bytes + n };
     int32_t count;
-    int v = 0, c = 0;
+    int v = 0, c = 0, a = 0;
 
     DCHECK(d != NULL && d->n == 0 && d->e == NULL && !d->head_applied,
            "a head was read into a delta that already holds one, or whose head is on the heap");
@@ -2897,11 +2907,18 @@ int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_
 
         cow_entry_init(e);
         cow_read_take(&r, &kind, 1);
-        CHECK(kind == 'P' || kind == 'C' || kind == 'H' || kind == 'R' || kind == 'A',
+        CHECK(kind == 'P' || kind == 'C' || kind == 'H' || kind == 'R' || kind == 'A' || kind == 'G',
               "cow: a sold member's head names an entry kind it has no reader for");
         CHECK(v < n_vals, "cow: a sold member's head holds more values than were read back");
         e->obj = vals[v++];
-        if (kind == 'C') {
+        if (kind == 'G') {
+            CHECK(a < n_acts, "cow: a sold member's activation swap names an activation its write did not hand");
+            cow_read_take(&r, &e->g0, sizeof e->g0);
+            /* the entry made as cow_capture_async_fork makes it, without counting a swap: this is the same one */
+            e->is_gendata = 2;
+            e->g1 = acts[a++];   /* the read's reference, which the entry adopts as the clone's own */
+            cow_gd_ref(e, e->g1);   /* and the one behind the mark edge the closure reports while applied */
+        } else if (kind == 'C') {
             int32_t cs;
             cow_read_take(&r, &cs, sizeof cs);
             CHECK(c < n_cells && v + 2 <= n_vals && (cs == COW_CUR_UNRECORDED || cs == COW_CUR_PRESENT),
@@ -2962,8 +2979,8 @@ int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_
         }
         d->n = i + 1;
     }
-    CHECK(r.p == r.end && c == n_cells, "cow: a sold member's head has bytes past its last entry, or names fewer "
-                                        "cells than its write handed");
+    CHECK(r.p == r.end && c == n_cells && a == n_acts, "cow: a sold member's head has bytes past its last entry, or "
+                                                       "names fewer cells or activations than its write handed");
     if (d->n) cow_hash_rebuild(d);
     cow_capture_end();
     return v;

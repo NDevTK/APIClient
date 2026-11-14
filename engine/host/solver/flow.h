@@ -213,6 +213,7 @@ typedef struct FlowSold {
     int framed;   /* the one agent held a frame, the graph's one base */
     void **cells;   /* the head's closure cells (JSVarRef), one counted reference each */
     int n_cells;
+    int n_acts;     /* the graph's activation roots, the head's activation swaps in the order it names them */
     uint64_t spill_key;   /* the disk tier's key while the bytes are there, 0 while they are resident */
     size_t g_n;           /* the graph's byte length while they are there */
 } FlowSold;
