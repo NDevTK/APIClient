@@ -1353,6 +1353,7 @@ static void js_prop_desc_visit(JSContext *ctx, void *elem, JSStepVisit *v)
 }
 static void js_prop_dkey_visit(JSContext *ctx, void *elem, JSStepVisit *v) { v->atom(ctx, (JSAtom *)elem); }
 
+/* The bytes this does not name are the walk's counts and cursors, which its definitions' plain_rest states. */
 static void js_prop_walk_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     JSPropWalk *s = st;

@@ -49201,7 +49201,7 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
     static const char *const base[] = { "bytecode", "stepRoot", "asyncCall", "holdsEval" };
     static const char *const frame[] = { "call", "async", "generator", "asyncGeneratorCreate",
                                          "asyncGeneratorDrive", "anchor", "callHoldsEval", "asyncResume" };
-    static const char *const field[] = { "strbuf", "props", "slots", "atom", "array", "shared", "maprec",
+    static const char *const field[] = { "strbuf", "slots", "atom", "array", "shared", "maprec",
                                          "reexec", "tree", "machine", "views", "subSequence" };
     static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell", "host" };
     char name[ATOM_GET_STR_BUF_SIZE];
@@ -49868,6 +49868,22 @@ static void fg_mr_array(JSContext *ctx, void **slot, size_t size, int n, int cap
     for (int i = 0; i < n; i++) each(ctx, a + size * (size_t)i, (JSStepVisit *)&fg_step_read);
     *slot = a;
 }
+/* A key snapshot, its count the one the state's byte copy names it by; each key one counted atom. */
+static void fg_mr_props(JSContext *ctx, JSPropertyEnum **slot, uint32_t n) {
+    FGReader *r = g_fg_reader;
+    JSPropertyEnum *a;
+
+    *slot = NULL;
+    if (!fg_r8(r)) return;
+    CHECK(fg_r32(r) == n, "flow graph: a machine's serialized key snapshot is not the length its declaration names");
+    a = js_malloc(ctx, sizeof *a * (n ? n : 1));
+    CHECK(a != NULL, "flow graph: OOM rebuilding a machine's key snapshot");
+    for (uint32_t i = 0; i < n; i++) {
+        a[i].is_enumerable = fg_r8(r) != 0;
+        a[i].atom = fg_rkey(r);
+    }
+    *slot = a;
+}
 /* The state's byte copy holds the length its declaration names the buffer by (an allocation `cap`), which the
    bytes must agree with. */
 static void fg_mr_buf(JSContext *ctx, void **slot, size_t bytes) {
@@ -49886,8 +49902,8 @@ static void fg_mr_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *
     (void)ctx; (void)destroy;
     *slot = NULL;
 }
-static const JSStepVisit fg_step_read = { .val = fg_mr_val, .buf = fg_mr_buf, .array = fg_mr_array,
-                                          .cache = fg_mr_cache };
+static const JSStepVisit fg_step_read = { .val = fg_mr_val, .props = fg_mr_props, .buf = fg_mr_buf,
+                                          .array = fg_mr_array, .cache = fg_mr_cache };
 
 /* A machine (fg_machine), rebuilt as tramp_step_state_clone builds a copy: its bytes, then its arguments and
    the header's owned values read where the copy takes references, the borrowed slots dead at rest, and its
@@ -78737,12 +78753,13 @@ static const char *const js_obj_spread_steps[];
 static const char *const js_obj_defprops_steps[];
 static const JSTrampStepDef js_obj_values_def     = { sizeof(JSPropWalk), js_prop_walk_step, js_prop_walk_fini, PROPWALK_VALUES, .visit = js_prop_walk_visit,
                         .algorithm = "20.1.2.24 Object.values, which is 7.3.23 EnumerableOwnProperties with kind value",
-                        .steps = js_enum_own_props_steps };
+                        .steps = js_enum_own_props_steps, .plain_rest = 1 };
 static const JSTrampStepDef js_obj_keys_def       = { sizeof(JSPropWalk), js_prop_walk_step, js_prop_walk_fini, PROPWALK_KEYS, .visit = js_prop_walk_visit,
                         .algorithm = "20.1.2.19 Object.keys, which is 7.3.23 EnumerableOwnProperties with kind key",
-                        .steps = js_enum_own_props_steps };
+                        .steps = js_enum_own_props_steps, .plain_rest = 1 };
 static const JSTrampStepDef js_obj_descs_def      = { sizeof(JSPropWalk), js_prop_walk_step, js_prop_walk_fini, PROPWALK_DESCS, .visit = js_prop_walk_visit,
-                        .algorithm = "20.1.2.9 Object.getOwnPropertyDescriptors", .steps = js_obj_descs_steps };
+                        .algorithm = "20.1.2.9 Object.getOwnPropertyDescriptors",
+                        .steps = js_obj_descs_steps, .plain_rest = 1 };
 static int js_reflect_prop_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_reflect_prop_fini(JSContext *ctx, void *st, bool take_result);
 static void js_reflect_prop_visit(JSContext *ctx, void *st, JSStepVisit *v);
@@ -78765,17 +78782,18 @@ static const JSTrampStepDef js_reflect_del_def    = { sizeof(JSReflectProp), js_
                                                      .steps = js_reflect_del_steps, .result_types = JS_LANG_TYPE_BOOLEAN };
 static const JSTrampStepDef js_obj_entries_def    = { sizeof(JSPropWalk), js_prop_walk_step, js_prop_walk_fini, PROPWALK_ENTRIES, .visit = js_prop_walk_visit,
                         .algorithm = "20.1.2.5 Object.entries, which is 7.3.23 EnumerableOwnProperties with kind key+value",
-                        .steps = js_enum_own_props_steps };
+                        .steps = js_enum_own_props_steps, .plain_rest = 1 };
 static const JSTrampStepDef js_obj_assign_def     = { sizeof(JSPropWalk), js_prop_walk_step, js_prop_walk_fini, PROPWALK_ASSIGN, .visit = js_prop_walk_visit,
-                        .algorithm = "20.1.2.1 Object.assign", .steps = js_obj_assign_steps };
+                        .algorithm = "20.1.2.1 Object.assign", .steps = js_obj_assign_steps, .plain_rest = 1 };
 static const JSTrampStepDef js_obj_defprops_def   = { sizeof(JSPropWalk), js_prop_walk_step, js_prop_walk_fini, PROPWALK_DEFPROPS, .visit = js_prop_walk_visit,
                         .algorithm = "20.1.2.3 Object.defineProperties, which is 20.1.2.3.1 ObjectDefineProperties",
-                        .steps = js_obj_defprops_steps };
+                        .steps = js_obj_defprops_steps, .plain_rest = 1 };
 static const JSTrampStepDef js_obj_create_def     = { sizeof(JSPropWalk), js_prop_walk_step, js_prop_walk_fini, PROPWALK_OBJCREATE, .visit = js_prop_walk_visit,
                         .algorithm = "20.1.2.2 Object.create, whose step 3 is 20.1.2.3.1 ObjectDefineProperties",
-                        .steps = js_obj_defprops_steps };
+                        .steps = js_obj_defprops_steps, .plain_rest = 1 };
 static const JSTrampStepDef js_obj_spread_def     = { sizeof(JSPropWalk), js_prop_walk_step, js_prop_walk_fini, PROPWALK_SPREAD, .visit = js_prop_walk_visit,
-                        .algorithm = "7.3.25 CopyDataProperties, the object spread", .steps = js_obj_spread_steps };
+                        .algorithm = "7.3.25 CopyDataProperties, the object spread",
+                        .steps = js_obj_spread_steps, .plain_rest = 1 };
 static const char *const js_array_flat_steps[];
 static const char *const js_array_flatMap_steps[];
 static const JSTrampStepDef js_array_flat_def      = { sizeof(JSArrayFlat), js_array_flat_step, js_array_flat_fini, ARRAYFLAT_FLAT, .visit = js_array_flat_visit,
@@ -87215,7 +87233,7 @@ static void js_reaction_park_free(JSContext *ctx, void *opaque)
 static FGWriter *g_fg_frames;
 enum { FG_FRAME_CALL, FG_FRAME_ASYNC, FG_FRAME_GENERATOR, FG_FRAME_AGEN_CREATE, FG_FRAME_AGEN_DRIVE, FG_FRAME_ANCHOR,
        FG_FRAME_CALL_EVAL, FG_FRAME_ASYNC_RESUME };
-enum { FG_SF_STRBUF, FG_SF_PROPS, FG_SF_SLOTS, FG_SF_ATOM, FG_SF_ARRAY, FG_SF_SHARED, FG_SF_MAPREC,
+enum { FG_SF_STRBUF, FG_SF_SLOTS, FG_SF_ATOM, FG_SF_ARRAY, FG_SF_SHARED, FG_SF_MAPREC,
        FG_SF_REEXEC, FG_SF_TREE, FG_SF_MACHINE, FG_SF_VIEWS, FG_SF_SUBSEQ };
 
 /* A part of a frame with no writer: a survey records it, and a strict write stops on it by the survey's name. */
@@ -87260,17 +87278,26 @@ static void fg_frame_mark(JSRuntime *rt, JSGCObjectHeader *gp)
 }
 static void fg_mark_nothing(JSRuntime *rt, JSGCObjectHeader *gp) { (void)rt; (void)gp; }
 
-/* A step declaration's fields by kind. A value, an array of values, an owned byte buffer and a re-derivable cache
-   are slots the machine writer has (fg_machine); a held machine is surveyed as one and is a gap of its holder. `g_fg_sf_noted` counts the gaps
-   noted, so fg_frame_machine knows whether the machine it surveys has any. */
+/* A step declaration's fields by kind. A value, an array of values, an owned byte buffer, a key snapshot, an
+   absent array and a re-derivable cache are slots the machine writer has (fg_machine); a held machine is
+   surveyed as one and is a gap of its holder. `g_fg_sf_noted` counts the gaps noted, so fg_frame_machine knows
+   whether the machine it surveys has any. */
 static void fg_frame_machine(FGWriter *w, JSStepHdr *h);
 static const JSStepVisit fg_step_fields;
 static uint32_t g_fg_sf_noted;
 static void fg_sf_note(int kind) { g_fg_sf_noted++; fg_frame_gap(g_fg_frames, FG_GAP_STEP_FIELD, kind, NULL); }
 static void fg_sf_val(JSContext *ctx, JSValue *slot) { (void)ctx; (void)slot; }
 static void fg_sf_strbuf(JSContext *ctx, StringBuffer *slot) { (void)ctx; (void)slot; fg_sf_note(FG_SF_STRBUF); }
+/* A survey surveys a key snapshot's keys as fg_key writes them, so a key with no writer is its own gap. A strict
+   write walks these fields too (fg_frame_links) and writes the keys with the machine (fg_mw_props), so this walk
+   writes none: a string fg_key interned into a buffer the graph leaves out would be named by index where the
+   machine writes it. */
 static void fg_sf_props(JSContext *ctx, JSPropertyEnum **slot, uint32_t n) {
-    (void)ctx; (void)slot; (void)n; fg_sf_note(FG_SF_PROPS);
+    FGWriter *w = g_fg_frames;
+
+    (void)ctx;
+    if (*slot && w->survey)
+        for (uint32_t i = 0; i < n; i++) fg_key(w, &w->fvals, (*slot)[i].atom);
 }
 static void fg_sf_slots(JSContext *ctx, ValueSlot **slot, int64_t cap, int64_t from, int64_t to) {
     (void)ctx; (void)slot; (void)cap; (void)from; (void)to; fg_sf_note(FG_SF_SLOTS);
@@ -87286,7 +87313,7 @@ static void fg_sf_machine(JSContext *ctx, void **slot) {
 static void fg_sf_array(JSContext *ctx, void **slot, size_t size, int n, int cap,
                         void (*each)(JSContext *, void *, JSStepVisit *)) {
     (void)cap;
-    if (each != js_step_visit_value_elem || size != sizeof(JSValue)) fg_sf_note(FG_SF_ARRAY);
+    if (*slot && (each != js_step_visit_value_elem || size != sizeof(JSValue))) fg_sf_note(FG_SF_ARRAY);
     if (*slot)
         for (int i = 0; i < n; i++) each(ctx, (uint8_t *)*slot + size * (size_t)i, (JSStepVisit *)&fg_step_fields);
 }
@@ -87404,21 +87431,34 @@ static void fg_recw_other(void *u, const char *role) {
 static const ContRecFieldsVisit fg_recw = { fg_recw_val, fg_recw_val, fg_recw_atom, fg_recw_pod, fg_rec_none,
                                             fg_recw_desc_out, fg_recw_other };
 
-/* A step machine's declared fields in the strict write: a value, an array of values as its count, its capacity and
-   its live elements, an owned buffer as its declared length and bytes, and a cache as nothing. Every other kind is
-   a gap fg_frame_machine has refused. */
+/* A step machine's declared fields in the strict write: a value, an array as whether it is present and, for an
+   array of values, its count, its capacity and its live elements, an owned buffer as its declared length and
+   bytes, a key snapshot as its keys, and a cache as nothing. Every other kind is a gap fg_frame_machine has
+   refused. */
 static FGBuf *g_fg_mout;
 static const JSStepVisit fg_step_write;
 static void fg_mw_val(JSContext *ctx, JSValue *slot) { (void)ctx; fg_value(g_fg_frames, g_fg_mout, *slot); }
 static void fg_mw_array(JSContext *ctx, void **slot, size_t size, int n, int cap,
                         void (*each)(JSContext *, void *, JSStepVisit *)) {
-    DCHECK(each == js_step_visit_value_elem && size == sizeof(JSValue) && n <= cap,
-           "flow graph: a strict write reached a machine's array of something other than values");
     fg_u8(g_fg_mout, *slot != NULL);
     if (!*slot) return;
+    DCHECK(each == js_step_visit_value_elem && size == sizeof(JSValue) && n <= cap,
+           "flow graph: a strict write reached a machine's array of something other than values");
     fg_u32(g_fg_mout, (uint32_t)n);
     fg_u32(g_fg_mout, (uint32_t)cap);
     for (int i = 0; i < n; i++) each(ctx, (uint8_t *)*slot + size * (size_t)i, (JSStepVisit *)&fg_step_write);
+}
+/* A key snapshot of `n` (JSStepVisit.props), as a fork copies it (js_step_visit_dup_props): absent, or its count
+   and each key's enumerable bit and key. */
+static void fg_mw_props(JSContext *ctx, JSPropertyEnum **slot, uint32_t n) {
+    (void)ctx;
+    fg_u8(g_fg_mout, *slot != NULL);
+    if (!*slot) return;
+    fg_u32(g_fg_mout, n);
+    for (uint32_t i = 0; i < n; i++) {
+        fg_u8(g_fg_mout, (*slot)[i].is_enumerable);
+        fg_key(g_fg_frames, g_fg_mout, (*slot)[i].atom);
+    }
 }
 /* An owned buffer of `bytes` (JSStepVisit.buf), which a fork copies whole (js_step_visit_dup_buf): absent, or
    its length and bytes. */
@@ -87435,19 +87475,18 @@ static void fg_mw_buf(JSContext *ctx, void **slot, size_t bytes) {
 static void fg_mw_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
     (void)ctx; (void)slot; (void)destroy;
 }
-static const JSStepVisit fg_step_write = { .val = fg_mw_val, .buf = fg_mw_buf, .array = fg_mw_array,
-                                           .cache = fg_mw_cache };
+static const JSStepVisit fg_step_write = { .val = fg_mw_val, .props = fg_mw_props, .buf = fg_mw_buf,
+                                           .array = fg_mw_array, .cache = fg_mw_cache };
 
-/* Whether fg_machine writes `h`: plain past its header, resting, and every declared field a value, an array of
-   values, a buffer or a cache. The answer fg_frame_machine's survey reaches by noting gaps, asked without noting any. */
+/* Whether fg_machine writes `h`: plain past its header, resting, and every declared field a value, an absent
+   array or one of values, a buffer, a key snapshot or a cache. The answer fg_frame_machine's survey reaches by
+   noting gaps, asked without noting any. */
 static bool g_fg_mcheck_ok;
 static const JSStepVisit fg_step_check;
 static void fg_mc_no(void) { g_fg_mcheck_ok = false; }
 static void fg_mc_val(JSContext *ctx, JSValue *slot) { (void)ctx; (void)slot; }
 static void fg_mc_strbuf(JSContext *ctx, StringBuffer *slot) { (void)ctx; (void)slot; fg_mc_no(); }
-static void fg_mc_props(JSContext *ctx, JSPropertyEnum **slot, uint32_t n) {
-    (void)ctx; (void)slot; (void)n; fg_mc_no();
-}
+static void fg_mc_props(JSContext *ctx, JSPropertyEnum **slot, uint32_t n) { (void)ctx; (void)slot; (void)n; }
 static void fg_mc_slots(JSContext *ctx, ValueSlot **slot, int64_t cap, int64_t from, int64_t to) {
     (void)ctx; (void)slot; (void)cap; (void)from; (void)to; fg_mc_no();
 }
@@ -87456,8 +87495,8 @@ static void fg_mc_atom(JSContext *ctx, JSAtom *slot) { (void)ctx; (void)slot; fg
 static void fg_mc_machine(JSContext *ctx, void **slot) { (void)ctx; if (*slot) fg_mc_no(); }
 static void fg_mc_array(JSContext *ctx, void **slot, size_t size, int n, int cap,
                         void (*each)(JSContext *, void *, JSStepVisit *)) {
-    (void)ctx; (void)slot; (void)n; (void)cap;
-    if (each != js_step_visit_value_elem || size != sizeof(JSValue)) fg_mc_no();
+    (void)ctx; (void)n; (void)cap;
+    if (*slot && (each != js_step_visit_value_elem || size != sizeof(JSValue))) fg_mc_no();
 }
 static void fg_mc_shared(JSContext *ctx, void **slot, int *refs, void (*destroy)(JSContext *, void *)) {
     (void)ctx; (void)slot; (void)refs; (void)destroy; fg_mc_no();
