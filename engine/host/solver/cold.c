@@ -4275,6 +4275,12 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
         f->pending = m->reg;
         m->reg = JS_UNDEFINED;
         pending_restore_crossed(f->pending, m->standing, m->standing_n);
+        for (int k = 0; k < m->standing_n; k++) {
+            JSValue e = pending_entry(f->pending, k);
+
+            c->restored_tracked += m->standing[k] && !pending_get_int(e, PEND_HAVE_VALUE) && !pending_entry_declined(e);
+            JS_FreeValue(ctx, e);
+        }
     }
     paint = f->paint_owed;
 #define PARK_SCALAR_PUT(type, name, lo, hi) f->name = (type)m->scalars[i++];
@@ -4339,7 +4345,9 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
     flow_work_seq_past(stamp);
     flow_resume_arm(f, &m->pc, true);
     f->pc = m->pc;
+    engine_rows_restored(f);
     c->restored++;
+    c->restored_parks += f->park_slots;
     park_member_free(ctx, m);
 }
 

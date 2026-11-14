@@ -10151,6 +10151,14 @@ static int  g_completed = -1;
         if (leave_f_->script_i > g_deepest_left) g_deepest_left = leave_f_->script_i;                      \
         leave_f_->script_i++;                                                                              \
     } while (0)
+void engine_rows_restored(const Flow *f)
+{
+    DCHECK(f->resume_restored && f->script_i <= f->dyn_n && f->last_compiled < f->dyn_n,
+           "a member that is not a restored one, or whose cursor stands outside its rows, was censused as restored");
+    if (f->script_i - 1 > g_deepest_left) g_deepest_left = f->script_i - 1;
+    if (f->last_compiled > g_deepest) g_deepest = f->last_compiled;
+}
+
 /* The counts those two maxima cannot carry (one member or every member at program 5 reads the same), written at the
    same line: program starts, partitioned by the started row's kind into the @S search's candidate re-fires and
    everything else. The two take opposite work (a page script starting is coverage; a candidate starting is a PoC's

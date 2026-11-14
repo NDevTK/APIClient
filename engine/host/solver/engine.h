@@ -797,6 +797,10 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin)
    record is a new arrival: the ledger is process-lifetime and a park crosses a process, so a residue resumed
    and never delivered is a loss this census states. */
 void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin);
+/* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
+   it left and the deepest program it started are this document's, raised into the row census (the deepest row
+   left, the deepest program started) as ENGINE_LEAVE_ROW and the compile raise them for a cursor moved here. */
+void engine_rows_restored(const struct Flow *f);
 
 /* Inbound: a cross-agent operation (core/frame/remote_op.h) another instance's flow is parked on, routed here
    because this instance holds the document it names. It is attached to every live timeline, because one

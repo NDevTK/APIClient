@@ -50500,6 +50500,30 @@ int main(int argc, char **argv) {
                g_cr.replies, g_cr.replies_identical, g_cr.replies_differ, g_cr.replies_skipped,
                g_cr.register_replies, g_cr.restored);
         free(unread_kinds);
+        /* The restored members as this session leaves them: the work charged to them here past the prefix their
+           parked counters state, the parks they made beyond the ones their records state, and what they emitted
+           in this session. A member that departed is not walked, so `present` says whether the sums are whole. */
+        {
+            long present = 0, parks = 0, emitted = 0;
+            int64_t prefix = 0, charged = 0;
+            double val = 0.0;
+
+            for (int i = 0; flow_at(i); i++) {
+                const Flow *rf = flow_at(i);
+
+                if (!rf->resume_restored) continue;
+                present++;
+                prefix += rf->resume_pc.path_work;
+                charged += rf->pc.path_work - rf->resume_pc.path_work;
+                parks += rf->park_slots;
+                val += rf->val;
+                emitted += rf->val > 0.0;
+            }
+            printf("@COLDRESTORED {\"restored\":%ld,\"present\":%ld,\"prefixWork\":%lld,\"chargedWork\":%lld,"
+                   "\"parksStated\":%ld,\"parksNow\":%ld,\"tracked\":%ld,\"emitters\":%ld,\"emitted\":%.17g}\n",
+                   g_cr.restored, present, (long long)prefix, (long long)charged, g_cr.restored_parks, parks,
+                   g_cr.restored_tracked, emitted, val);
+        }
     }
 
     /* One result document — both surfaces and the scheduler's interleave count — serialized directly from the

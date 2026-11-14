@@ -1045,6 +1045,9 @@ typedef struct {
     /* …and those it restored: each part its records rebuilt installed on the member (cold.c's park_member_install),
        which resumes where its parked path stood without replaying it. */
     long restored;
+    /* …and, over those, the parks their records state (their `park_slots`) and their register records still
+       outstanding at the park, which pending_restore_crossed tracks again. */
+    long restored_parks, restored_tracked;
     /* The 'x' records, each rebuilt over its flow's chain (decide_blob_at), read back identical or not. */
     long decisions, decisions_identical, decisions_differ;
     /* The 'P' records, read with CHECK (a body by its 'y' ordinal) and rendered again identical or not. */
