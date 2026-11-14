@@ -33526,7 +33526,8 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
                                   g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
     int cold_resumed_cross_reg = g_sess == SESS_RESUME && g_cr.same_build && g_cr.registers > 0 &&
                                  g_cr.cross_identical == tf_cross_read &&
-                                 g_cr.cross_differs == 0 && g_cr.cross_refused == 0;
+                                 g_cr.cross_differs == 0 && g_cr.cross_refused == 0 &&
+                                 g_cr.standings_same == g_cr.registers;
     /* The programs whose bodies the cross-session records name, written at the park. Their read by locator is
        flow_graph_cross_body_selftest's, in every session: this fixture writes no record holding a body yet, since
        each such record has another gap. */
@@ -50201,13 +50202,14 @@ int main(int argc, char **argv) {
                "\"crossDiffers\":%ld,\"crossRefused\":%ld,\"crossSkipped\":%ld,\"scripts\":%ld,"
                "\"scriptsCompiled\":%ld,\"scriptsRefused\":%ld,\"scriptsSkipped\":%ld,\"bodies\":%ld,"
                "\"pinSegs\":%ld,\"pinBlobs\":%ld,\"registers\":%ld,\"deltasIdentical\":%ld,"
-               "\"deltasDiffers\":%ld,\"deltasUnread\":%ld,\"deltasUnreadKinds\":%s}\n",
+               "\"deltasDiffers\":%ld,\"deltasUnread\":%ld,\"deltasUnreadKinds\":%s,\"standingsSame\":%ld,"
+               "\"standingsDiffer\":%ld,\"standingsUnread\":%ld}\n",
                g_cr.segs, g_cr.flows, g_cr.cands, g_cr.orphans, g_cr.worlds,
                g_cr.commits, g_cr.delivers, g_cr.counters, met, unmet, stand_armed, stand_met, stand_left,
                g_cr.cross_identical, g_cr.cross_differs, g_cr.cross_refused, g_cr.cross_skipped, g_cr.scripts,
                g_cr.scripts_compiled, g_cr.scripts_refused, g_cr.scripts_skipped, g_cr.bodies, g_cr.pin_segs,
                g_cr.pin_blobs, g_cr.registers, g_cr.deltas_identical, g_cr.deltas_differs, g_cr.deltas_unread,
-               unread_kinds);
+               unread_kinds, g_cr.standings_same, g_cr.standings_differ, g_cr.standings_unread);
         free(unread_kinds);
     }
 

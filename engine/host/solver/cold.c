@@ -1843,19 +1843,25 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
     return chain_ok && *head != NULL;
 }
 
-/* The member's pending register (flow.h's `pending`) in the cross-session form, `e<hex>`, a field of the flow
-   record before it: one JS_FlowGraphCrossWrite over the register array at the head's floor. NULL, with the gap
-   kinds in `k`, when a part of it has no name; an empty register is not written. */
-static uint8_t *park_register(Flow *f, ParkCrossKinds *k, size_t *len)
+/* The member's pending register (flow.h's `pending`) in the cross-session form, `e<standing>,<hex>`, a field of
+   the flow record before it: each record's standing in the outstanding set as one digit (pending_track_states,
+   as a sale records it), then one JS_FlowGraphCrossWrite over the register array at the head's floor. NULL, with
+   the gap kinds in `k`, when a part of it has no name; an empty register is not written. `*standing` is malloc'd,
+   one byte per record. */
+static uint8_t *park_register(Flow *f, ParkCrossKinds *k, size_t *len, uint8_t **standing, int *standing_n)
 {
     ParkVals pv = { 0 };
     uint8_t *b;
 
+    *standing = NULL;
+    *standing_n = 0;
     if (JS_IsUndefined(f->pending) || pending_count(f->pending) == 0) return NULL;
     park_vals_put(&pv, JS_DupValue(pending_ctx(), f->pending));
     b = park_slot_bytes(&pv, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0, "register", k, len);
     park_vals_free(&pv);
-    if (!b) park_cross_kind(k, "register");
+    if (!b) { park_cross_kind(k, "register"); return NULL; }
+    *standing_n = pending_track_states(f->pending, standing);
+    DCHECK(*standing_n == pending_count(f->pending), "a register's standing names another number of records");
     return b;
 }
 
@@ -1923,8 +1929,8 @@ static void park_pins(Flow *f)
    (its event loop's unit and step, its replies' and timers' readings, its compile and report state, the provenance
    of its path, its visits and address parks: every started member holds them), `record program rows` (its program
    sequence and cursor), `record source cuts` (the sources its history read, the cuts and log the @S search keeps),
-   `record user acts`, `record assumptions` (the absent reads and environment unknowns it is priced by), `record
-   reply trail` and `record register standing` (each request's place in the outstanding set). */
+   `record user acts`, `record assumptions` (the absent reads and environment unknowns it is priced by) and `record
+   reply trail`. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
     park_cross_kind(k, "record scalars");
@@ -1934,7 +1940,6 @@ static void park_cross_record(const Flow *f, ParkCrossKinds *k)
     if (f->user_acts_n || f->typing_due || f->scroll_asked_n) park_cross_kind(k, "record user acts");
     if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_cross_kind(k, "record assumptions");
     if (f->trail) park_cross_kind(k, "record reply trail");
-    if (!JS_IsUndefined(f->pending) && pending_count(f->pending)) park_cross_kind(k, "record register standing");
 }
 
 /* One member into the census: `k` holds the kinds its writers already found unwritten, `slots` whether its heap
@@ -2057,8 +2062,9 @@ void cold_park_flow(Flow *f)
     char rec[64];
     ParkCrossKinds cross_kinds = { .n = 0 };
     bool slots = true;
-    uint8_t *slot_head = NULL, *reg = NULL;
+    uint8_t *slot_head = NULL, *reg = NULL, *standing = NULL;
     size_t slot_head_len = 0, reg_len = 0;
+    int standing_n = 0;
     uint32_t slot_chain = 0;
     int slot_count = 0;
 
@@ -2145,7 +2151,7 @@ void cold_park_flow(Flow *f)
     id = seg ? park_emit_chain(seg) : -1;
     /* The heap slots it stands on, in the cross-session form: shared parts before its record, its head after. */
     if (f->started) slots = park_heap_slots(f, &cross_kinds, &slot_head, &slot_head_len, &slot_chain, &slot_count);
-    if (f->started) reg = park_register(f, &cross_kinds, &reg_len);
+    if (f->started) reg = park_register(f, &cross_kinds, &reg_len, &standing, &standing_n);
     /* THE REWARD TRAVELS WITH THE FLOW because the ONE global frontier is ordered by it across sessions —
        §scheduler's "a high-value flow suspended last week resumes ahead of a low-value fresh one today".
        It is what the flow's fork FAMILY emitted (solver/flow.h's flow_reward), which is history and not a live
@@ -2293,8 +2299,11 @@ void cold_park_flow(Flow *f)
     if (reg) {
         park_open_rec();
         park_str("e");
+        for (int i = 0; i < standing_n; i++) park_raw(&"012"[standing[i]], 1);
+        park_str(",");
         park_hex_bytes(reg, reg_len);
         free(reg);
+        free(standing);
         g_parked_census.registers++;
     }
     if (f->pin_blob) park_pins(f);
@@ -2911,10 +2920,38 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
     hs->seg[hs->n++] = seg;
 }
 
-/* A 'b', 'h' or 'p' record read at a resume (cold.h's ColdResumed): under the same build, rebuilt against this
+/* An 'e' record's standing field (park_register): one digit 0-2 per record, then a comma. */
+static int park_standing_field(const char **q, const char *end)
+{
+    const char *start = *q, *p = start;
+
+    while (p < end && *p >= '0' && *p <= '2') p++;
+    CHECK(p < end && *p == ',' && p > start,
+          "cold: an 'e' record's standing is not a digit 0-2 per record ended by a comma");
+    *q = p + 1;
+    return (int)(p - start);
+}
+/* Whether the register an 'e' record's read built is the one its standing describes: one digit per record, and a
+   record keyed at the park (2) is one pending_stand_ins could key, holding a slot and no reply. */
+static bool park_standing_same(JSValueConst reg, const char *standing, int n)
+{
+    if (!JS_IsArray(reg) || pending_count(reg) != n) return false;
+    for (int i = 0; i < n; i++) {
+        JSValue e = pending_entry(reg, i);
+        bool ok = standing[i] != '2' ||
+                  (pending_get_int(e, PEND_SLOT) > 0 && !pending_get_int(e, PEND_HAVE_VALUE));
+
+        JS_FreeValue(pending_ctx(), e);
+        if (!ok) return false;
+    }
+    return true;
+}
+
+/* A 'b', 'h', 'p' or 'e' record read at a resume (cold.h's ColdResumed): under the same build, rebuilt against this
    session's seal with born objects named in `born`, then written again and compared with the record's bytes; an
-   'h' or 'p' record's delta is rebuilt from what the read built and compared again (park_delta_check). What the
-   read builds is stamped above the baseline generation. */
+   'h' or 'p' record's delta is rebuilt from what the read built and compared again (park_delta_check), and an 'e'
+   record's register against its standing (park_standing_same). What the read builds is stamped above the baseline
+   generation. */
 static void park_slot_check(JSContext *ctx, char kind, const char *q, const char *end, ParkBorn *born,
                             ParkHeapSegs *hs, ColdResumed *c)
 {
@@ -2924,7 +2961,8 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     uint32_t n_roots, before = born->n, gen = JS_FlowGen();
     JSValue *roots;
     long below = -1;
-    int count = 0;
+    int count = 0, standing_n = 0;
+    const char *standing = NULL;
     bool read;
 
     if (kind == 'b') c->born++; else if (kind == 'h') c->heapsegs++; else if (kind == 'e') c->registers++;
@@ -2941,6 +2979,10 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     if (kind == 'h' || kind == 'p') {
         below = park_seg_field(&hex, end, hs->n);
         count = park_count_field(&hex, end);
+    }
+    if (kind == 'e') {
+        standing = hex;
+        standing_n = park_standing_field(&hex, end);
     }
     bytes = (uint8_t *)park_unhex(hex, end);
     len = (size_t)(end - hex) / 2;
@@ -2960,6 +3002,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     if (!read) {
         c->cross_refused++;
         if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -3, count, NULL, 0, hs, c);
+        if (kind == 'e') c->standings_unread++;
         free(roots); free(bytes);
         return;
     }
@@ -2982,6 +3025,8 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         else c->cross_differs++;
         free(again);
         if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, below, count, roots, n_roots, hs, c);
+        if (kind == 'e' && n_roots == 1 && park_standing_same(roots[0], standing, standing_n)) c->standings_same++;
+        else if (kind == 'e') c->standings_differ++;
     }
     for (uint32_t i = 0; i < n_roots; i++) JS_FreeValue(ctx, roots[i]);
     free(roots);
@@ -3786,6 +3831,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             "the rebuild read %ld cross-session record(s) and accounts for %ld outcomes",
             c->born + c->heapsegs + c->heads + c->pin_segs + c->pin_blobs + c->registers,
             c->cross_identical + c->cross_differs + c->cross_refused + c->cross_skipped);
+    DCHECKF(!c->same_build || c->registers == c->standings_same + c->standings_differ + c->standings_unread,
+            "the rebuild read %ld register record(s) and accounts for %ld standings", c->registers,
+            c->standings_same + c->standings_differ + c->standings_unread);
     DCHECKF(!c->same_build || c->heapsegs + c->heads == c->deltas_identical + c->deltas_differs + c->deltas_unread,
             "the rebuild read %ld heap segment and head record(s) and accounts for %ld rebuilt deltas",
             c->heapsegs + c->heads, c->deltas_identical + c->deltas_differs + c->deltas_unread);

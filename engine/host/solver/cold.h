@@ -1021,6 +1021,10 @@ typedef struct {
        unread (a refused read, a segment below it unread, or an entry no reader takes). The three sum to the two
        kinds. */
     long deltas_identical, deltas_differs, deltas_unread;
+    /* The 'e' records read under the same build, as the register standing they state: the read register is the
+       one its standing describes (park_standing_same) or not, or unread (its read was refused). The three sum to
+       `registers`. */
+    long standings_same, standings_differ, standings_unread;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */
