@@ -90099,6 +90099,8 @@ typedef struct JSPromiseResolveFn {
     JSValue cb[2];      /* [0] the operand of the `then` read; [1] the resolution step 2.i fulfils with */
 } JSPromiseResolveFn;
 _Static_assert(offsetof(JSPromiseResolveFn, hdr) == 0, "JSStepHdr must be first in JSPromiseResolveFn");
+_Static_assert(sizeof(JSPromiseResolveFn) == sizeof(JSStepHdr) + 2 * sizeof(JSValue),
+               "a field added to JSPromiseResolveFn is audited for its definition's plain_rest");
 
 /* WHICH STEP OF THE PAIR EACH STAGE RESTS AT. ONE machine, TWO algorithms — which of them this is comes from the
    CLASS, so one list names both and the reject half never reaches any stage past PRF_HEAD.
@@ -90518,7 +90520,8 @@ static const JSTrampStepDef js_promise_resolvefn_def = {
     .visit = js_promise_resolvefn_visit,
     .algorithm = "27.5.1.3 CreateResolvingFunctions ( toResolve ) -- its rejectSteps / resolveSteps closures, "
                  "and 27.5.2.2 NewPromiseResolveThenableJob's own decision for a `then` that cannot be called",
-    .steps = js_promise_resolvefn_steps
+    .steps = js_promise_resolvefn_steps,
+    .plain_rest = 1   /* past the header the state is cb[0] and cb[1], both declared */
 };
 
 static JSValue js_promise_resolve_function_call(JSContext *ctx,
