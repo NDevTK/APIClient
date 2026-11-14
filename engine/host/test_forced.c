@@ -836,6 +836,8 @@ typedef struct { const char *at; const char *type; const char *body; } TfServed;
                   RXM_A256 RXM_A256 RXM_A256 RXM_A256 RXM_A256 RXM_A256 RXM_A256 RXM_A256
 #define RXM_A65536 RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096 \
                    RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096 RXM_A4096
+/* fixture/decrest.h's string literal: 2,097,152 characters, four of these by macro repetition. */
+#define DECREST_A524288 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536
 /* fixture/linkrest.h's style sheet: 10,000 rules `.lrNNNN{width:1px}` by macro repetition, then the one its
    element matches. */
 #define LINKREST_R(p) ".lr" p "{width:1px}"
@@ -914,6 +916,8 @@ static const TfServed TF_SERVED[] = {
       "var rxwR = /" RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 RXM_A65536 "b/;"
       "postMessage(rxwR.test('a'.repeat(327680) + 'b') && !rxwR.test('a'.repeat(327680))"
       " && rxwR.source.length === 327681);" },
+    { "https://x.test/chunk/decrest.js", "text/javascript",
+      "var decS = '" DECREST_A524288 DECREST_A524288 DECREST_A524288 DECREST_A524288 "';" },
     { "https://x.test/chunk/replyprog.js", "text/javascript",  "fetch('/api/progran');" },
     { "https://x.test/chunk/nrframe.js",   "text/javascript",  "parent.fetch('/api/nr-frame-ran');" },
     { "https://x.test/chunk/xsrow.js",     "text/javascript",  "fetch('/api/xsrow?n=' + window.__xsn);" },
@@ -2135,6 +2139,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/jsonstrrest.h"
 #include "fixture/cqsheetrest.h"
 #include "fixture/decodecharge.h"
+#include "fixture/decrest.h"
 #include "fixture/splitunits.h"
 #include "fixture/xhrtext.h"
 #include "fixture/isarraytype.h"
@@ -3014,6 +3019,7 @@ TF_DOCS[] = {
     { "jsonstrrest", HTML_JSONSTRREST },
     { "cqsheetrest", HTML_CQSHEETREST },
     { "decodecharge", HTML_DECODECHARGE },
+    { "decrest", HTML_DECREST },
     { "splitunits", HTML_SPLITUNITS },
     { "xhrtext", HTML_XHRTEXT },
     { "isarraytype", HTML_ISARRAYTYPE },
@@ -20934,6 +20940,25 @@ TF_UNIT void probes_decodecharge(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, 1);
 }
 
+/* The row of the `decrest` document (fixture/decrest.h): the program's answer reached its record, and no turn of the
+   document held the thread for a quantum between two offers (`sliceOverrunGapWork`), so the decode of the
+   script's reply rested inside its 2,097,152 bytes. */
+TF_UNIT void probes_decrest(const char *js, Probe *tab, int *n) {
+    const char *why = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
+    long gap = at ? strtol(at + strlen("\"sliceOverrunGapWork\":"), NULL, 10) : -1;
+    int tt = 1;
+
+    fold_row(&tt, &why, !!strstr(js, "\"/api/dec-rest\""), "NOT REACHED: the program's record is absent");
+    fold_row(&tt, &why, param_value_is(js, "/api/dec-rest", "n", "2097152"),
+             "the program's answer is not the literal's 2,097,152 characters");
+    fold_row(&tt, &why, gap >= 0, "the result document carries no `sliceOverrunGapWork`");
+    fold_row(&tt, &why, gap >= 0 && gap < ENGINE_QUANTUM_WORK,
+             "a turn held the thread for a quantum or more between two offers: the decode of a classic script's "
+             "reply of 2,097,152 bytes ran with no suspend point offered");
+    const Probe rows[] = { { "decode-rest", tt, "/api/dec-rest", SESS_EXPLORE, why } };
+    probes_append(tab, n, rows, 1);
+}
+
 /* The rows of the `mixinrest` document (fixture/mixinrest.h). mixin-<k>-rests, for append (ap), replaceWith (rw)
    and replaceChildren (rc): the arm's call with the box of 100,002 elements and a string rests inside itself
    (`sliceOverrunGapWork` under one quantum, a fact of the whole document), and the arm then reads the box in the
@@ -35025,6 +35050,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_jsonstrrest);
     PROBES_DOC(probes_cqsheetrest);
     PROBES_DOC(probes_decodecharge);
+    PROBES_DOC(probes_decrest);
     PROBES_DOC(probes_splitunits);
     PROBES_DOC(probes_xhrtext);
     PROBES_DOC(probes_isarraytype);
