@@ -732,6 +732,7 @@ typedef struct {
     /* 'y' and 'z': program bodies and source cuts, once per document; 'l' and 't': a member's program rows and its
        read sources, cuts and delivery log (cold.c's park_rec_rows, park_rec_sources), after its 'a'. */
     long program_bodies, cuts, program_rows, sources;
+    long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), its last record */
 } ColdParked;
 void cold_parked(ColdParked *out);
 
@@ -937,11 +938,12 @@ long cold_park_born_count(bool (*is)(JSValueConst v));
 char *cold_park_cross_gaps_json(void);
 
 /* Named residual. Not covered: a same-build resume restores no member from its records, so every resume replays
-   its recipe, though cold_resume decides the build (ColdResumed's `same_build`) and rebuilds the deltas the park
-   wrote (its `deltas_*`). The next diff has cold_resume restore a member whose census names no gap when
-   `same_build` holds, keeping the recipe for a different build or a member with a gap; the flow record's parts
-   cold.c's park_cross_record still names need their writers first, and a compile parked in the flow's world (quickjs.h's
-   compile carrier) is among what a restore rebuilds. Its absence shows as resume work that grows with each
+   its recipe, though cold_resume decides the build (ColdResumed's `same_build`), rebuilds the deltas the park
+   wrote (its `deltas_*`) and decides each member from its gap set (cold.c's park_member_restores, counted as
+   `restores_owed`). The next diff installs a member park_member_restores restores (its delta chain and head,
+   register, pins, scalars, assumptions, program rows, sources, and a decision blob past its recorded path) and
+   deletes its replay; a compile parked in the flow's world (quickjs.h's compile carrier) is among what a
+   restore rebuilds. Its absence shows as resume work that grows with each
    flow's recorded prefix, beside `resumedSameBuild` 1.
    Named residual. Not covered: a replay re-issues its prefix's requests and the live zone or peer answers
    them; the park document holds no reply record. The next diff writes one record per prefix request and
@@ -1041,6 +1043,9 @@ typedef struct {
     long cuts, cuts_identical, cuts_differ;
     long program_rows, rows_identical, rows_differ;
     long sources, sources_identical, sources_differ;
+    /* The 'i' records, one per member, rendered again identical or not; the members that never ran, the members
+       with a gap, and those park_member_restores decides to restore (the same build, no gap). */
+    long gapsets, gapsets_identical, gapsets_differ, members_unstarted, members_gapped, restores_owed;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */

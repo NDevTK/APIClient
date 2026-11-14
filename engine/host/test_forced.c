@@ -33839,7 +33839,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     cold_res_stand     = g_sess == SESS_RESUME && g_cr.counters > 0 && stand_armed == g_cr.counters &&
                          g_cr.scalars_identical == g_cr.counters && g_cr.assumed_differ == 0 &&
                          g_cr.program_rows > 0 && g_cr.rows_differ == 0 && g_cr.cuts_differ == 0 &&
-                         g_cr.sources_differ == 0;
+                         g_cr.sources_differ == 0 && g_cr.gapsets == g_cr.counters && g_cr.gapsets_differ == 0;
     /* AND THE QUESTION A PEER ASKED, HANDED BACK RATHER THAN CARRIED. `park-remoteop` is the row about the
        refusal that used to abort here: a park that MET a STARTED cross-agent operation — a program mid-run with
        the zone's rendezvous token on its row — and returned it. A 0 is not a flake and not a reason to soften
@@ -50287,11 +50287,14 @@ int main(int argc, char **argv) {
            THEY ARE NO LONGER PARK-SIDE ONLY, and the sentence that used to end this comment said they were:
            ColdResumed counts both now, so @COLDRESUME carries the other end and build.mjs pairs them like
            every other kind instead of reporting them as records WRITTEN with nothing to compare against. */
+        ColdParkCross pc;
+
+        cold_park_cross(&pc);
         printf("@COLDPARK {\"records\":%ld,\"segs\":%ld,\"flows\":%ld,\"cands\":%ld,\"orphans\":%ld,"
                "\"worlds\":%ld,\"commits\":%ld,\"delivers\":%ld,\"counters\":%ld,\"scalars\":%ld,\"assumed\":%ld,"
-               "\"bytes\":%zu,\"store\":\"%s\"}\n",
+               "\"restorable\":%ld,\"bytes\":%zu,\"store\":\"%s\"}\n",
                cold_park_records(), g_cp.segs, g_cp.flows, g_cp.cands, g_cp.orphans, g_cp.worlds,
-               g_cp.commits, g_cp.delivers, g_cp.counters, g_cp.scalars, g_cp.assumed,
+               g_cp.commits, g_cp.delivers, g_cp.counters, g_cp.scalars, g_cp.assumed, pc.restorable,
                cold_park_bytes(), cold_park_path ? cold_park_path : "-");
     }
     if (cold_resume_path) {
@@ -50329,7 +50332,8 @@ int main(int argc, char **argv) {
                "\"scalarsDiffer\":%ld,\"assumed\":%ld,\"assumedIdentical\":%ld,\"assumedDiffer\":%ld,"
                "\"programBodies\":%ld,\"cuts\":%ld,\"cutsIdentical\":%ld,\"cutsDiffer\":%ld,\"programRows\":%ld,"
                "\"rowsIdentical\":%ld,\"rowsDiffer\":%ld,\"sources\":%ld,\"sourcesIdentical\":%ld,"
-               "\"sourcesDiffer\":%ld}\n",
+               "\"sourcesDiffer\":%ld,\"gapsets\":%ld,\"gapsetsIdentical\":%ld,\"gapsetsDiffer\":%ld,"
+               "\"membersUnstarted\":%ld,\"membersGapped\":%ld,\"restoresOwed\":%ld}\n",
                g_cr.segs, g_cr.flows, g_cr.cands, g_cr.orphans, g_cr.worlds,
                g_cr.commits, g_cr.delivers, g_cr.counters, met, unmet, stand_armed, stand_met, stand_left,
                g_cr.cross_identical, g_cr.cross_differs, g_cr.cross_refused, g_cr.cross_skipped, g_cr.scripts,
@@ -50339,7 +50343,8 @@ int main(int argc, char **argv) {
                g_cr.scalars_identical, g_cr.scalars_differ, g_cr.assumed, g_cr.assumed_identical,
                g_cr.assumed_differ, g_cr.program_bodies, g_cr.cuts, g_cr.cuts_identical, g_cr.cuts_differ,
                g_cr.program_rows, g_cr.rows_identical, g_cr.rows_differ, g_cr.sources, g_cr.sources_identical,
-               g_cr.sources_differ);
+               g_cr.sources_differ, g_cr.gapsets, g_cr.gapsets_identical, g_cr.gapsets_differ,
+               g_cr.members_unstarted, g_cr.members_gapped, g_cr.restores_owed);
         free(unread_kinds);
     }
 

@@ -2977,7 +2977,7 @@ function programCursorReading(b) {
    makes an absent name THROW (this file's own field contract) instead of being compared as undefined, which
    is the same refusal `store` gets one line down. */
 const COLDPARK_FIELDS = ["records", "segs", "flows", "cands", "orphans", "worlds", "commits", "delivers",
-                         "counters", "bytes"];
+                         "counters", "restorable", "bytes"];
 const COLDRESUME_FIELDS = ["segs", "flows", "cands", "orphans", "worlds", "commits", "delivers", "counters",
                            "orphansMet", "orphansUnmet", "standArmed", "standMet", "standLeft", "crossIdentical",
                            "crossDiffers", "crossRefused", "crossSkipped", "scripts", "scriptsCompiled",
@@ -2986,7 +2986,8 @@ const COLDRESUME_FIELDS = ["segs", "flows", "cands", "orphans", "worlds", "commi
                            "standingsDiffer", "standingsUnread", "scalars", "scalarsIdentical", "scalarsDiffer",
                            "assumed", "assumedIdentical", "assumedDiffer", "programBodies", "cuts",
                            "cutsIdentical", "cutsDiffer", "programRows", "rowsIdentical", "rowsDiffer", "sources",
-                           "sourcesIdentical", "sourcesDiffer"];
+                           "sourcesIdentical", "sourcesDiffer", "gapsets", "gapsetsIdentical",
+                           "gapsetsDiffer", "membersUnstarted", "membersGapped", "restoresOwed"];
 /* THE ORPHAN-DRIVE CENSUS, SPELLED AS THE RESULT DOCUMENT SPELLS IT — the
    same two producers reach a reader twice (this line, and `result_json`'s `_orphansDriven`/`_orphansAsked`
    which bridge.js asserts and the popup renders), so a reader who learns the names off `@RESULT` reads them
@@ -3188,7 +3189,8 @@ function coldRoundTrip(v1, v2, store) {
   const kinds = [["segs", park.segs, res.segs], ["flows", park.flows, res.flows],
                  ["cands", park.cands, res.cands], ["orphans", park.orphans, res.orphans],
                  ["worlds", park.worlds, res.worlds], ["commits", park.commits, res.commits],
-                 ["delivers", park.delivers, res.delivers], ["counters", park.counters, res.counters]];
+                 ["delivers", park.delivers, res.delivers], ["counters", park.counters, res.counters],
+                 ["restorable", park.restorable, res.restoresOwed]];
   const lost = kinds.filter(([, p, r]) => p > 0 && r < p).map(([k]) => k);
   const never = kinds.filter(([, p]) => p === 0).map(([k]) => k);
   return `${park.records} record(s) / ${park.bytes} B parked into ` +
