@@ -302,6 +302,11 @@ typedef struct FlowAcct {
     FlowIxNode *ix_sites, *ix_nsites, *ix_msites;
     struct FlowAcct *ix_fprev, *ix_fnext;
     unsigned char ix_listed;
+    /* The pager's index (the flow_sx_* banner), meaningful only on a root: the heap of its sites holding a written
+       stub whose bytes are here, lowest first, and its links on the list of families that index holds. */
+    FlowIxNode *sx_sites;
+    struct FlowAcct *sx_fprev, *sx_fnext;
+    unsigned char sx_listed;
     Flow *away_head;
     /* The family's indexed observed-class members (flow_observed_class) and their count, meaningful only on a
        root: linked where a member enters the index, unlinked where it leaves or stops being of the class. The
@@ -371,6 +376,11 @@ struct FlowSite {
     long obs_n;
     FlowIxNode ix_ob, ix_obm;
     unsigned char ix_obin;
+    /* The written stubs standing here whose bytes are here (the flow_sx_* banner), lowest in the order at the root,
+       and this site's node in its family's heap of such sites, set under `sx_bin`. */
+    FlowIxNode *sx_members;
+    FlowIxNode ix_sxb;
+    unsigned char sx_bin;
 };
 
 /* The node census, counted where a node's lifetime begins and ends and asserted at the frontier's teardown, as for
@@ -548,7 +558,7 @@ static void flow_site_leave(Flow *f) {
     f->at = NULL;
     if (--st->members > 0) return;
     DCHECK(!st->ix_bin && !st->ix_bmin && !st->ix_bnin && !st->ix_members && !st->ix_obin && !st->obs_max && !st->obs_min &&
-               st->obs_n == 0,
+               st->obs_n == 0 && !st->sx_members && !st->sx_bin,
            "a class lost its last member while still filed in the order's index — every member leaves the index "
            "before it leaves its class");
     for (pp = &st->fam->sites[site_slot(st->code->kind, st->code->key, st->seen, st->priced, st->fam->sites_cap)];
@@ -603,7 +613,7 @@ static void acct_unref(FlowAcct *a) {
            and a family leaves the list with its last site, both before the departure that drops the last
            reference. */
         DCHECK(!a->ix_sites && !a->ix_nsites && !a->ix_msites && !a->ix_listed && !a->away_head && !a->obs_head &&
-                   a->obs_n == 0 && !a->ix_osites && !a->ix_omsites,
+                   a->obs_n == 0 && !a->ix_osites && !a->ix_omsites && !a->sx_sites && !a->sx_listed,
                "a fork-tree node was freed while the order's index still links it — flow_remove takes a member out "
                "of the index before acct_depart, so a node reaching its free is no member's family");
         acct_free_sites(a);
@@ -741,6 +751,12 @@ static int flow_outweighs_observed(const Flow *f);
 static void ix_set(FlowIxNode *n, double key, double x, double ikey, int64_t turn, uint64_t seq);
 static void ix_push(FlowIxNode **root, FlowIxNode *x);
 static void ix_unlink(FlowIxNode **root, FlowIxNode *x);
+/* The pager's index of the written stubs whose bytes are here (the flow_sx_* banner), forward-declared likewise. */
+static void flow_sx_insert(Flow *f);
+static void flow_sx_remove(Flow *f);
+static void flow_sx_site_sync(FlowSite *st);
+static FlowAcct *g_sx_fams;   /* the families the pager's index holds, linked through `sx_fprev`/`sx_fnext` */
+static long g_sx_n;           /* the stubs it holds */
 static FlowAcct *g_ix_fams;   /* the families holding an indexed member, linked through `ix_fprev`/`ix_fnext` */
 static long g_ix_fams_n;      /* …how many */
 static long g_ix_n;           /* members in the index: the runnable order (flow_in_order) */
@@ -1175,7 +1191,8 @@ void flow_registry_init(const char *doc_name) {
            "registry without taking the first one down");
     /* And the order's index drained with it: every departure takes its member out (flow_remove), so a drained
        frontier leaves no family listed, no member counted and no host-owed member waiting to be re-admitted. */
-    DCHECK(g_ix_fams == NULL && g_ix_n == 0 && g_ix_never_n == 0 && g_owed_head == NULL && g_holds_n == 0,
+    DCHECK(g_ix_fams == NULL && g_ix_n == 0 && g_ix_never_n == 0 && g_owed_head == NULL && g_holds_n == 0 &&
+               g_sx_fams == NULL && g_sx_n == 0,
            "the flow registry is coming up over an order's index or a record index that still holds members — a "
            "departure that skipped flow_ix_remove or flow_holds_drop, whose nodes are about to be freed under it");
     g_flows = NULL; g_flows_n = 0; g_flows_cap = 0; g_gen = 0; g_running = NULL;
@@ -1747,14 +1764,16 @@ void flow_user_acts_copy(Flow *dst, const Flow *src)
 
 /* Move `f` to class `to` in its own family: off its old class's treap and onto the new one's. */
 static void flow_site_move(Flow *f, FlowSite *to) {
-    int in = f->ix_in;
+    int in = f->ix_in, sx = f->sx_in;
     DCHECK(f->at != NULL && to->fam == f->family,
            "a member was moved to a site with no site to leave, or into another family's ledger");
     if (to == f->at) return;
     if (in) flow_ix_remove(f);
+    if (sx) flow_sx_remove(f);
     flow_site_leave(f);
     flow_site_join(f, to);
     if (in) flow_ix_insert(f);
+    if (sx) flow_sx_insert(f);
     frontier_rank_changed();
 }
 
@@ -1764,7 +1783,10 @@ static void flow_code_charge(FlowCodeSite *c, int64_t us) {
     c->served += us;
     g_site_work += us;
     if (c->kind == FLOW_SITE_COMPILE) g_compile_site_work += us;
-    for (FlowSite *st = c->classes; st; st = st->cnext) flow_ix_site_sync(st);
+    for (FlowSite *st = c->classes; st; st = st->cnext) {
+        flow_ix_site_sync(st);
+        if (st->sx_bin) flow_sx_site_sync(st);
+    }
     frontier_rank_changed();
 }
 
@@ -2872,6 +2894,7 @@ static void flow_rest_link(Flow *f) {
     g_rest_n++;
 }
 static const Flow *g_sale_of;   /* the member a sale is open on, NULL between sales */
+static const Flow *g_restore_of;   /* the written stub a restore is reading back, NULL between restores */
 static void flow_rest_unlink(Flow *f) {
     DCHECK(f->rest_prev != NULL || g_rest_head == f, "a stub left the written list without standing on it");
     if (f->rest_prev) f->rest_prev->rest_next = f->rest_next;
@@ -2972,6 +2995,7 @@ void flow_sold_free(JSContext *ctx, FlowSold *s) {
 /* A written stub never picked, released with the registry: its bytes and what it kept for its restore. */
 static void flow_stub_release(JSContext *ctx, Flow *f) {
     if (f->ix_in) flow_ix_remove(f);
+    if (f->sx_in) flow_sx_remove(f);
     if (f->holds) flow_holds_drop(f);
     flow_rest_unlink(f);
     flow_sold_free(ctx, f->sold); f->sold = NULL;
@@ -2999,14 +3023,20 @@ void flow_restore_begin(Flow *f) {
                g_sale_of == NULL && f->ix_in == !f->owed,
            "a restore began on a member that is not a written stub, or one whose index state disagrees with its "
            "host-owed mark");
+    DCHECK(g_restore_of == NULL && f->sx_in == !f->sold->spill_key,
+           "a restore began inside another, or on a stub the pager's index files against where its bytes are");
     if (f->ix_in) flow_ix_remove(f);
+    if (f->sx_in) flow_sx_remove(f);
     if (f->holds) flow_holds_drop(f);
+    g_restore_of = f;
 }
 
 void flow_restore_end(Flow *f) {
     DCHECK(f != NULL && f->cold && f->sold == NULL && f->bulk_released && !f->ix_in && !flow_host_owed(f) &&
                f != g_running && g_sale_of == NULL,
            "a restore ended on a member that is not a stub its pick read back, or one still host-owed");
+    DCHECK(g_restore_of == f, "a restore ended on a member no restore began on");
+    g_restore_of = NULL;
     flow_rest_unlink(f);
     f->cold = 0;
     f->bulk_released = 0;
@@ -3111,6 +3141,8 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
        whose wake makes its pick due. */
     if (f->sold && !f->owed) flow_ix_insert(f);
     else if (f->sold) flow_holds_index(f);
+    /* And its bytes are here, so the pager's disk-tier pick reads it, host-owed or not. */
+    if (f->sold) flow_sx_insert(f);
 }
 
 /* The part of a release a park record does not read (flow.h): the compile, the continuations and frames, the
@@ -4937,31 +4969,6 @@ static int flow_order_above(const Flow *a, const Flow *b) {
     return flow_order_cmp(&ka, &kb) > 0;
 }
 
-/* The pager's disk-tier ask (flow_sold_least_resident): the asks, the written stubs they read, the families they
-   read off an index, and the most written stubs standing at one ask. Lifetime, and a high-water mark. */
-static int64_t g_spick_asks, g_spick_reads, g_spick_fams, g_spick_standing_max;
-int64_t flow_sold_pick_asks(void) { return g_spick_asks; }
-int64_t flow_sold_pick_reads(void) { return g_spick_reads; }
-int64_t flow_sold_pick_families(void) { return g_spick_fams; }
-int64_t flow_sold_pick_standing_max(void) { return g_spick_standing_max; }
-
-Flow *flow_sold_least_resident(const Flow *keep) {
-    Flow *least = NULL;
-    FlowOrderKey lk = { 0 };
-
-    g_spick_asks++;
-    if (g_rest_n > g_spick_standing_max) g_spick_standing_max = g_rest_n;
-    for (Flow *m = g_rest_head; m; m = m->rest_next) {
-        FlowOrderKey k;
-
-        g_spick_reads++;
-        if (m == keep || m->sold->spill_key != 0) continue;
-        k = flow_order_key(m);
-        if (!least || flow_order_cmp(&k, &lk) < 0) { least = m; lk = k; }
-    }
-    return least;
-}
-
 /* Does `a` rank strictly above the incumbent `seed`, birth order aside: the one condition on which the thread moves
    off a member that holds it. */
 static int flow_order_unseats(const Flow *a, const Flow *seed) {
@@ -5123,31 +5130,40 @@ static void ix_set(FlowIxNode *n, double key, double x, double ikey, int64_t tur
     n->key = key; n->x = x; n->ikey = ikey; n->turn = turn; n->seq = seq;
 }
 
-/* Meld two leftist heaps and return the root (whose `up` the caller sets). The recursion runs down the two right
-   spines, each at most log2(n + 1) long in a leftist heap, so its depth is a property of the heap's size. */
-static FlowIxNode *ix_meld(FlowIxNode *a, FlowIxNode *b) {
+/* A heap's order: whether `a` stands nearer the root than `b`. The order's own heaps are ordered by ix_above; the
+   pager's (the flow_sx_* banner) by sx_first. */
+typedef int (*IxFirst)(const FlowIxNode *a, const FlowIxNode *b);
+
+/* Meld two leftist heaps of one order and return the root (whose `up` the caller sets). The recursion runs down the
+   two right spines, each at most log2(n + 1) long in a leftist heap, so its depth is a property of the heap's
+   size. */
+static FlowIxNode *ix_meld_by(FlowIxNode *a, FlowIxNode *b, IxFirst first) {
     FlowIxNode *t;
     if (!a) return b;
     if (!b) return a;
-    if (ix_above(b, a)) { t = a; a = b; b = t; }
-    a->r = ix_meld(a->r, b);
+    if (first(b, a)) { t = a; a = b; b = t; }
+    a->r = ix_meld_by(a->r, b, first);
     a->r->up = a;
     if (ix_s(a->l) < ix_s(a->r)) { t = a->l; a->l = a->r; a->r = t; }
     a->s = ix_s(a->r) + 1;
     return a;
 }
 
+static FlowIxNode *ix_meld(FlowIxNode *a, FlowIxNode *b) { return ix_meld_by(a, b, ix_above); }
+
 /* Push `x`, whose key ix_set wrote. */
-static void ix_push(FlowIxNode **root, FlowIxNode *x) {
+static void ix_push_by(FlowIxNode **root, FlowIxNode *x, IxFirst first) {
     x->l = x->r = x->up = NULL; x->s = 1;
-    *root = ix_meld(*root, x);
+    *root = ix_meld_by(*root, x, first);
     (*root)->up = NULL;
 }
 
+static void ix_push(FlowIxNode **root, FlowIxNode *x) { ix_push_by(root, x, ix_above); }
+
 /* Take an arbitrary node out: its two subtrees are melded into its place, and the null-path lengths above are
    repaired until one stops changing. Heap order needs no repair, since the meld ranks no higher than the node. */
-static void ix_unlink(FlowIxNode **root, FlowIxNode *x) {
-    FlowIxNode *p = x->up, *m = ix_meld(x->l, x->r);
+static void ix_unlink_by(FlowIxNode **root, FlowIxNode *x, IxFirst first) {
+    FlowIxNode *p = x->up, *m = ix_meld_by(x->l, x->r, first);
     if (m) m->up = p;
     if (!p) {
         DCHECK(*root == x, "a node with no parent was taken out of a heap it is not the root of");
@@ -5164,6 +5180,8 @@ static void ix_unlink(FlowIxNode **root, FlowIxNode *x) {
     }
     x->l = x->r = x->up = NULL;
 }
+
+static void ix_unlink(FlowIxNode **root, FlowIxNode *x) { ix_unlink_by(root, x, ix_above); }
 
 /* The classes' treap. Search order is the operand tuple; two members with one tuple at one site weigh the same to
    the bit and take one turn (flow_order_key reads nothing else of a member), so a class is one node and its members
@@ -5410,10 +5428,13 @@ static void flow_ix_remove(Flow *f) {
     flow_ix_site_sync(st);
 }
 
+static void flow_sx_rekey(Flow *f);
 /* After a write to an operand of the member's key or tuple. A host-owed member is out of the index and is keyed
-   afresh when it comes back, and a write that left them all standing moves nothing. */
+   afresh when it comes back, and a write that left them all standing moves nothing; the pager's index re-keys a
+   stub it holds, host-owed or not. */
 static void flow_ix_rekey(Flow *f) {
     FlowIxTreap fresh;
+    flow_sx_rekey(f);
     if (!f->ix_in) return;
     fresh.key = flow_index_key(f); fresh.notch = flow_service_notch(f);
     fresh.replay = f->cand_replay; fresh.surv = f->cand_surv;
@@ -5435,6 +5456,164 @@ static void flow_ix_first_pick(Flow *f) {
     g_ix_never_n--;
     ix_t_fix_up(c);
     flow_ix_site_sync(f->at);
+}
+
+/* The pager's index: the written stubs whose bytes are here (on the written list, host-owed or not, no restore
+   reading them back), for engine_reclaim_tail's first disk-tier move, the stub lowest in the order. It has the
+   order's index's shape over the other population: each site's stubs in a leftist heap ordered by sx_first over
+   (fitness key, turn, birth sequence), which is the order's ascending order inside one site since the optimism
+   is non-decreasing in the key; each family's sites in a heap by their root's optimism, then the same fields,
+   which is the ascending order inside one family since the family's coordinate is a common addend; and the
+   families on one list, compared by flow_order_key at the ask. A site's optimism moves with its code site's
+   service (flow_code_charge re-files it); a member's key and turn with flow_ix_rekey's writers. The nodes are
+   embedded, so no step allocates. */
+#define SX_SITE(n) ((FlowSite *)((char *)(n) - offsetof(FlowSite, ix_sxb)))
+#define SX_FLOW(n) ((Flow *)((char *)(n) - offsetof(Flow, ix_sx)))
+
+/* Whether `a` ranks strictly below `b` in the order, over a node's copy of the key: the optimism (`key`, for a
+   member its fitness key, whose optimism is monotone in it), the fitness key, the greater turn, the younger
+   member. */
+static int sx_first(const FlowIxNode *a, const FlowIxNode *b) {
+    if (a->key != b->key) return a->key < b->key;
+    if (a->ikey != b->ikey) return a->ikey < b->ikey;
+    if (a->turn != b->turn) return a->turn > b->turn;
+    return a->seq > b->seq;
+}
+
+/* Re-file a site in its family's heap after its stubs or its code site's service moved, and the family on the
+   list after its heap did. */
+static void flow_sx_site_sync(FlowSite *st) {
+    FlowAcct *fam = st->fam;
+
+    if (st->sx_bin) { ix_unlink_by(&fam->sx_sites, &st->ix_sxb, sx_first); st->sx_bin = 0; }
+    if (st->sx_members) {
+        const FlowIxNode *r = st->sx_members;
+        double x = site_key(st, r->ikey);
+
+        ix_set(&st->ix_sxb, x, x, r->ikey, r->turn, r->seq);
+        ix_push_by(&fam->sx_sites, &st->ix_sxb, sx_first);
+        st->sx_bin = 1;
+    }
+    if (fam->sx_sites && !fam->sx_listed) {
+        fam->sx_fprev = NULL; fam->sx_fnext = g_sx_fams;
+        if (g_sx_fams) g_sx_fams->sx_fprev = fam;
+        g_sx_fams = fam; fam->sx_listed = 1;
+    } else if (!fam->sx_sites && fam->sx_listed) {
+        if (fam->sx_fprev) fam->sx_fprev->sx_fnext = fam->sx_fnext; else g_sx_fams = fam->sx_fnext;
+        if (fam->sx_fnext) fam->sx_fnext->sx_fprev = fam->sx_fprev;
+        fam->sx_fprev = fam->sx_fnext = NULL; fam->sx_listed = 0;
+    }
+}
+
+/* Whether `f` is of the pager's population: a written stub on the written list, no sale or restore open on it,
+   its bytes here. */
+static int flow_sx_eligible(const Flow *f) {
+    return f->cold && f->sold != NULL && (f->rest_prev != NULL || g_rest_head == f) && f != g_sale_of &&
+           f != g_restore_of && f->sold->spill_key == 0;
+}
+
+static void flow_sx_insert(Flow *f) {
+    double k;
+
+    DCHECK(f != NULL && !f->sx_in && flow_sx_eligible(f) && f->at != NULL && f->at->fam == f->family,
+           "a member entered the pager's index twice, or is not a written stub on the written list with its bytes "
+           "here and no sale or restore open on it, or stands at no site of its own family");
+    k = flow_index_key(f);
+    ix_set(&f->ix_sx, k, k, k, flow_service_notch(f), f->ix_t.seq);
+    ix_push_by(&f->at->sx_members, &f->ix_sx, sx_first);
+    f->sx_in = 1;
+    g_sx_n++;
+    flow_sx_site_sync(f->at);
+}
+
+static void flow_sx_remove(Flow *f) {
+    DCHECK(f != NULL && f->sx_in && f->at != NULL, "a member left the pager's index without standing in it");
+    ix_unlink_by(&f->at->sx_members, &f->ix_sx, sx_first);
+    f->sx_in = 0;
+    g_sx_n--;
+    flow_sx_site_sync(f->at);
+}
+
+static void flow_sx_rekey(Flow *f) {
+    if (!f->sx_in || (f->ix_sx.ikey == flow_index_key(f) && f->ix_sx.turn == flow_service_notch(f))) return;
+    flow_sx_remove(f);
+    flow_sx_insert(f);
+}
+
+void flow_sold_spilled(Flow *f) {
+    DCHECK(f != NULL && f->sx_in && f->sold != NULL && f->sold->spill_key != 0,
+           "a stub's bytes moved to the disk tier that the pager's index did not hold, or that did not move");
+    flow_sx_remove(f);
+}
+
+/* The pager's ask's census (flow.h), and in a dev build the asks its oracle compared. */
+static int64_t g_spick_asks, g_spick_reads, g_spick_fams, g_spick_standing_max, g_spick_oracle_asks;
+int64_t flow_sold_pick_asks(void) { return g_spick_asks; }
+int64_t flow_sold_pick_reads(void) { return g_spick_reads; }
+int64_t flow_sold_pick_families(void) { return g_spick_fams; }
+int64_t flow_sold_pick_standing_max(void) { return g_spick_standing_max; }
+int64_t flow_sold_pick_oracle_asks(void) { return g_spick_oracle_asks; }
+
+static void sx_weigh(Flow *m, Flow **least, FlowOrderKey *lk) {
+    FlowOrderKey k = flow_order_key(m);
+
+    g_spick_reads++;
+    if (!*least || flow_order_cmp(&k, lk) < 0) { *least = m; *lk = k; }
+}
+
+Flow *flow_sold_least_resident(const Flow *keep) {
+    Flow *least = NULL;
+    FlowOrderKey lk = { 0 };
+
+    DCHECK(g_sale_of == NULL, "the pager's disk-tier pick was asked inside a sale — the refusal edge is latched "
+                              "while one runs");
+    g_spick_asks++;
+    if (g_rest_n > g_spick_standing_max) g_spick_standing_max = g_rest_n;
+    for (FlowAcct *fam = g_sx_fams; fam; fam = fam->sx_fnext) {
+        const FlowIxNode *top = fam->sx_sites, *r = SX_SITE(top)->sx_members;
+
+        g_spick_fams++;
+        if (SX_FLOW(r) != keep) { sx_weigh(SX_FLOW(r), &least, &lk); continue; }
+        /* `keep` is the family's lowest: the next is a child of it in its site's heap, or the root of a child of
+           its site in the family's. */
+        if (r->l) sx_weigh(SX_FLOW(r->l), &least, &lk);
+        if (r->r) sx_weigh(SX_FLOW(r->r), &least, &lk);
+        if (top->l) sx_weigh(SX_FLOW(SX_SITE(top->l)->sx_members), &least, &lk);
+        if (top->r) sx_weigh(SX_FLOW(SX_SITE(top->r)->sx_members), &least, &lk);
+    }
+#if APICLIENT_DEV
+    /* The index's answer against a walk of the written list in the order's own comparison, at flow_pick's sampled
+       cadence, with every filing checked against the member's mark and key. */
+    {
+        static int64_t asks;
+        Flow *walk = NULL;
+        FlowOrderKey wk = { 0 };
+        long n = 0;
+
+        if (g_rest_n <= 256 || (++asks & 63) == 0) {
+            g_spick_oracle_asks++;
+            for (Flow *m = g_rest_head; m; m = m->rest_next) {
+                FlowOrderKey k;
+
+                DCHECK(m->sx_in == flow_sx_eligible(m) &&
+                           (!m->sx_in || (m->ix_sx.ikey == flow_index_key(m) &&
+                                          m->ix_sx.turn == flow_service_notch(m))),
+                       "a written stub's filing in the pager's index disagrees with where its bytes are, or its "
+                       "key or turn moved without flow_ix_rekey");
+                n += m->sx_in;
+                if (!m->sx_in || m == keep) continue;
+                k = flow_order_key(m);
+                if (!walk || flow_order_cmp(&k, &wk) < 0) { walk = m; wk = k; }
+            }
+            DCHECKF(walk == least && n == g_sx_n,
+                    "the pager's index answered the stub of birth sequence %llu where a walk of the written list "
+                    "answers %llu, or files %ld stubs against the walk's %ld",
+                    least ? (unsigned long long)least->ix_t.seq : 0ULL,
+                    walk ? (unsigned long long)walk->ix_t.seq : 0ULL, g_sx_n, n);
+        }
+    }
+#endif
+    return least;
 }
 
 /* What one ask of the index answered: the maximum (`best`, `bw`) with the incumbent folded in, whether the
@@ -7691,8 +7870,9 @@ void flow_remove(JSContext *ctx, Flow *f) {
        A second caller (an eviction, a cancelled candidate, a frontier trim) that skipped the release would leak the
        flow's delta, DOM head, queued jobs and suspended frame with nothing naming the owner, so a field added to Flow
        gets a line in flow_release and a line here, and the skipped release crashes at the removal. */
-    DCHECK(f->holds == NULL && f->holds_n == 0,
-           "a flow was removed still filed in the written stubs' record index — its entries would dangle in a chain");
+    DCHECK(f->holds == NULL && f->holds_n == 0 && !f->sx_in,
+           "a flow was removed still filed in the written stubs' record index or the pager's index — its entries "
+           "would dangle");
     DCHECK(f->delta == NULL && f->dom == NULL && f->dom_base == NULL,
            "a flow was removed with its COW state still attached — flow_finish unapplies the heap delta and the DOM "
            "head before they can be freed");

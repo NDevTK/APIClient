@@ -116,11 +116,13 @@ METRIC(restored_spilled, "restoredSpilled", LIFETIME, "member", PROCESS, "solver
 /* …and the pager's pick of the written stub whose bytes go first (flow.c's flow_sold_least_resident): its asks,
    the written stubs they read, the families they read off an index, and the most written stubs standing at one
    ask. `soldPickReads` per `soldPickAsks` against `soldPickStandingMax` says whether the pick reads its population
-   or an index over it. */
+   or an index over it: the index reads one stub per family it holds, four for the family whose lowest is kept. */
 METRIC(sold_pick_asks, "soldPickAsks", LIFETIME, "ask", PROCESS, "solver/flow.c", INT)
 METRIC(sold_pick_reads, "soldPickReads", LIFETIME, "member", PROCESS, "solver/flow.c", INT)
 METRIC(sold_pick_families, "soldPickFamilies", LIFETIME, "family", PROCESS, "solver/flow.c", INT)
 METRIC(sold_pick_standing_max, "soldPickStandingMax", MAXIMUM, "member", PROCESS, "solver/flow.c", INT)
+/* …and, in a dev build, the asks it compared with a walk of the written list (zero in release, which does not). */
+METRIC(sold_pick_oracle_asks, "soldPickOracleAsks", LIFETIME, "ask", PROCESS, "solver/flow.c", INT)
 /* …and the frozen heap segments only written stubs stood on whose entries the pager moved to the disk tier at the
    floor (cow.c's cow_chain_spill), the ones a restore read back, and those on the tier now with their entries'
    bytes. `chainSpilled` is an exit of `pagedAsks`. */

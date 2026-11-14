@@ -1672,6 +1672,7 @@ char *result_cold_json(void) {
     METRIC_SET(sold_pick_reads, flow_sold_pick_reads());
     METRIC_SET(sold_pick_families, flow_sold_pick_families());
     METRIC_SET(sold_pick_standing_max, flow_sold_pick_standing_max());
+    METRIC_SET(sold_pick_oracle_asks, flow_sold_pick_oracle_asks());
     METRIC_SET(chain_spilled, e.chain_spilled);
     METRIC_SET(chain_filled, e.chain_filled);
     METRIC_SET(chain_out_segs, e.chain_out_segs);

@@ -13264,6 +13264,7 @@ static int engine_sale_spill(Flow *f) {
         return 0;
     }
     DCHECK(s->spill_key != 0, "the disk tier stored a written stub's bytes and named the entry 0");
+    flow_sold_spilled(f);
     s->g_n = gn;
     free(gb);
     free(s->head); s->head = NULL;

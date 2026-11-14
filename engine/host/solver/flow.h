@@ -876,6 +876,10 @@ typedef struct Flow {
     FlowIxTreap ix_t;
     FlowIxNode ix_qt, ix_qs, ix_c;   /* …and its node in its class's heap, keyed on its birth sequence */
     unsigned char ix_in;
+    /* While it is a written stub whose bytes are here and no sale or restore is open on it: its node in its site's
+       heap in the pager's index (flow.c's flow_sx_* banner), and whether it stands there. Owned by flow.c. */
+    FlowIxNode ix_sx;
+    unsigned char sx_in;
     /* Held out of the pick for good (flow_set_held): a snapshot another flow forks from, never stepped itself. */
     unsigned char held;
     /* Its links in two populations the index re-keys or re-admits as a whole: its family's away list (members
@@ -2238,15 +2242,19 @@ void  flow_sold_free(JSContext *ctx, FlowSold *s);
 /* The written stub of least weight, other than `keep`, that `ok` answers for (engine.c: a segment of its chain
    movable): the one whose chain the pager moves to the disk tier first; NULL when none stands. */
 Flow *flow_sold_worst(const Flow *keep, bool (*ok)(const Flow *m));
-/* The written stub lowest in the order (flow_order_cmp), other than `keep`, whose bytes are resident: the one whose
-   write the pager moves to the disk tier first (engine.c's engine_reclaim_tail); NULL when none stands. Counted
-   for the census: the asks, the written stubs they read, the families they read off an index, and the most
-   written stubs standing at one ask (lifetime, and a high-water mark). */
+/* The written stub lowest in the order (flow_order_cmp), other than `keep`, whose bytes are here: the one whose
+   write the pager moves to the disk tier first (engine.c's engine_reclaim_tail), read off the pager's index (flow.c's
+   flow_sx_* banner); NULL when none stands. Not inside a sale. flow_sold_spilled is told when a stub's bytes have
+   moved (its `spill_key` set), and takes it out of that index. Counted for the census: the asks, the written stubs
+   they read, the families they read off the index, the most written stubs standing at one ask (lifetime, and a
+   high-water mark), and in a dev build the asks compared with a walk of the written list (zero in release). */
 Flow *flow_sold_least_resident(const Flow *keep);
+void  flow_sold_spilled(Flow *f);
 int64_t flow_sold_pick_asks(void);
 int64_t flow_sold_pick_reads(void);
 int64_t flow_sold_pick_families(void);
 int64_t flow_sold_pick_standing_max(void);
+int64_t flow_sold_pick_oracle_asks(void);
 int   flow_cold(const Flow *f);
 /* The stubs standing, and the stubs that have left the registry (flow_remove): every member ever sold is one or
    the other. */
