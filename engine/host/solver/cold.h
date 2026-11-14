@@ -931,14 +931,13 @@ long cold_park_born_count(bool (*is)(JSValueConst v));
 /* …its `gaps` as a JSON object, `{}` for none; the caller frees it. */
 char *cold_park_cross_gaps_json(void);
 
-/* Named residual. Not covered: a same-build resume restores no serialized COW delta, so every resume replays
-   its recipe, though cold_resume now decides the build (ColdResumed's `same_build`). The next diff has
-   cold_park write each flow's delta in the cross-session form (anchors and cells by their baseline names,
-   JS_BaselineName; bodies and functions by their cross-session names) and cold_resume restore it when
-   `same_build` holds, keeping the recipe for a different build; the delta includes a compile parked in the
-   flow's world (quickjs.h's compile carrier, on a program body, an agent's program or a direct eval's frame),
-   which the replay now reaches again. Its absence shows as resume work that grows with each flow's recorded
-   prefix, beside `resumedSameBuild` 1.
+/* Named residual. Not covered: a same-build resume restores no member from its records, so every resume replays
+   its recipe, though cold_resume decides the build (ColdResumed's `same_build`) and rebuilds the deltas the park
+   wrote (its `deltas_*`). The next diff has cold_resume restore a member whose census names no gap when
+   `same_build` holds, keeping the recipe for a different build or a member with a gap; the flow record's parts
+   (cold.c's park_cross_record) need their writers first, and a compile parked in the flow's world (quickjs.h's
+   compile carrier) is among what a restore rebuilds. Its absence shows as resume work that grows with each
+   flow's recorded prefix, beside `resumedSameBuild` 1.
    Named residual. Not covered: a replay re-issues its prefix's requests and the live zone or peer answers
    them; the park document holds no reply record. The next diff writes one record per prefix request and
    serves it at its recorded slot before the zone is asked. Its absence shows as a resumed flow leaving its
