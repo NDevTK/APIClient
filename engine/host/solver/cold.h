@@ -729,6 +729,9 @@ typedef struct {
     long registers;   /* 'e': members' pending registers (cold.c's park_register), one per member that holds one */
     long scalars;     /* 'u': the flow record's scalars (park_rec_scalars), one per parked flow, after its 'k' */
     long assumed;     /* 'a': its assumptions (park_rec_assumed), after its 'u', one per flow that holds any */
+    /* 'y' and 'z': program bodies and source cuts, once per document; 'l' and 't': a member's program rows and its
+       read sources, cuts and delivery log (cold.c's park_rec_rows, park_rec_sources), after its 'a'. */
+    long program_bodies, cuts, program_rows, sources;
 } ColdParked;
 void cold_parked(ColdParked *out);
 
@@ -937,7 +940,7 @@ char *cold_park_cross_gaps_json(void);
    its recipe, though cold_resume decides the build (ColdResumed's `same_build`) and rebuilds the deltas the park
    wrote (its `deltas_*`). The next diff has cold_resume restore a member whose census names no gap when
    `same_build` holds, keeping the recipe for a different build or a member with a gap; the flow record's parts
-   (cold.c's park_cross_record) need their writers first, and a compile parked in the flow's world (quickjs.h's
+   cold.c's park_cross_record still names need their writers first, and a compile parked in the flow's world (quickjs.h's
    compile carrier) is among what a restore rebuilds. Its absence shows as resume work that grows with each
    flow's recorded prefix, beside `resumedSameBuild` 1.
    Named residual. Not covered: a replay re-issues its prefix's requests and the live zone or peer answers
@@ -1032,6 +1035,12 @@ typedef struct {
     long scalars, scalars_identical, scalars_differ;
     /* …and the 'a' records, likewise: read with CHECK, rendered again identical to the record's bytes or not. */
     long assumed, assumed_identical, assumed_differ;
+    /* The 'y' bodies read (each its digest's bytes, CHECKed), and the 'z', 'l' and 't' records: read with CHECK, the
+       names resolved in this instance (document, realm, element, body, cut), rendered again identical or not. */
+    long program_bodies;
+    long cuts, cuts_identical, cuts_differ;
+    long program_rows, rows_identical, rows_differ;
+    long sources, sources_identical, sources_differ;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */

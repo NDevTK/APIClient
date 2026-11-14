@@ -4807,27 +4807,6 @@ int engine_host_decline(JSContext *ctx, uint32_t req, const char *reason) {
        nobody is waiting on the answer"). */
     return 0;
 }
-/* What kind of program a queued body is. One queue, because all of them are code the page caused to run (or, for
-   the last, the host asked to run); the kind decides whether the program may fail to compile and whether
-   anything reads its completion value.
-   - DYN_PAGE_SCRIPT, DYN_CANDIDATE, DYN_JAVASCRIPT_URL: page programs.
-   - DYN_CROSS_AGENT_OP: the engine's own text, so a compile failure is this engine's bug, and its completion is
-     the answer a peer's flow is parked on.
-   - DYN_SCRIPT_SRC: an external script's address, holding the position its program will run at (HTML
-     §4.12.1.1's order for every document of this agent; §13.2.6.4.8 The "text" insertion mode blocks on a
-     parser-blocking script). The flow waits at it (flow_step), and the reply replaces the address with source
-     text and the kind with DYN_PAGE_SCRIPT (flow_deliver_one_reply).
-   - DYN_SCRIPT_FAILED: an element whose §4.12.1.1 result is "null (representing an error)"; it runs nothing,
-     and "execute the script element" step 4 fires `error` at it when the cursor reaches its position, so
-     `onerror` is ordered by where the element stands, not when the reply landed. Its body is its address, the
-     account of which load failed.
-   - DYN_VALUE_DUMP: a host instrument's program (testing/render_diff.js's collector, across the ABI). A compile
-     failure is the instrument's bug; the completion is dumped as JSON with unknowns on their examples
-     (solver/value_dump.h) for the host to drain. A row, not a C evaluation between steps (preempt_hook asserts
-     that no slice-less evaluation consults the policy), attached to every live timeline, since each flow's DOM
-     answers differently and each record carries its world. */
-typedef enum { DYN_PAGE_SCRIPT = 0, DYN_CANDIDATE, DYN_JAVASCRIPT_URL, DYN_CROSS_AGENT_OP,
-               DYN_SCRIPT_SRC, DYN_SCRIPT_FAILED, DYN_VALUE_DUMP } DynKind;
 
 /* Is any of this flow's pending fetches deliverable? A flow with only host-owed entries has no work and stalls
    rather than spinning on a delivery that would resolve nothing. */

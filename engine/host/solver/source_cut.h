@@ -73,6 +73,15 @@ Flow *source_cut_standby(const SourceCut *c);
    none is left. The caller releases it (engine.c), which detaches it from its cut. */
 Flow *source_cut_next_shed(int all, const Flow *keep);
 
+/* The cold tier's reads (cold.c's 'z' and 't' records): a cut's serial, unique for the process's life, whether a
+   search has held it, and its sources (borrowed); a log's entries in delivery order, each with its cursor. */
+uint64_t source_cut_serial(const SourceCut *c);
+int source_cut_served(const SourceCut *c);
+int source_cut_srcs(const SourceCut *c, char *const **srcs);
+int source_cut_log_n(const struct SourceCutLog *l);
+const char *source_cut_log_rec(const struct SourceCutLog *l, int i);
+int source_cut_log_cur(const struct SourceCutLog *l, int i);
+
 /* An arm was forked off a standby for a candidate (engine_cut_arm). */
 void source_cut_count_arm(void);
 /* Lifetime counts: cuts taken, asks withdrawn because the read was re-entered unparked, standbys shed, candidate

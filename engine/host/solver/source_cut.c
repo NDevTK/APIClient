@@ -9,6 +9,7 @@
 /* `standby` is the held member, NULL once shed; `srcs` the sources it stands before, owned. A cut with a standby is
    on the live list, which the shedding walks; a cut is freed when it has neither a standby nor a reference. */
 struct SourceCut {
+    uint64_t serial;   /* minted at the cut, never reused, so a written cut is named apart from a later one */
     Flow *standby;
     int refs;
     int served;   /* a search has held it (source_cut_hold_search) */
@@ -25,6 +26,7 @@ struct SourceCutLog {
 };
 
 static SourceCut *g_live;
+static uint64_t g_cut_serials;
 /* How many cuts on the live list nothing refers to: the pick asks for one every iteration, so the walk is paid only
    when there is one. */
 static int g_dead_n;
@@ -199,6 +201,7 @@ void source_cut_leave(Flow *f, Flow *standby) {
            "a cut was made for a flow with no read parked on one, or over a member that is already a standby");
     c = reclaim_calloc(1, sizeof *c);
     CHECK(c != NULL, "source_cut: OOM making a cut");
+    c->serial = ++g_cut_serials;
     c->standby = standby;
     c->srcs = f->cut_due;
     c->n = f->cut_due_n;
@@ -325,6 +328,21 @@ Flow *source_cut_next_shed(int all, const Flow *keep) {
     for (SourceCut *c = g_live; c; c = c->next)
         if ((all || c->refs == 0) && c->standby != keep) return c->standby;
     return NULL;
+}
+
+uint64_t source_cut_serial(const SourceCut *c) { return c->serial; }
+int source_cut_served(const SourceCut *c) { return c->served; }
+int source_cut_srcs(const SourceCut *c, char *const **srcs) { *srcs = c->srcs; return c->n; }
+int source_cut_log_n(const struct SourceCutLog *l) { return l ? l->n : 0; }
+const char *source_cut_log_rec(const struct SourceCutLog *l, int i)
+{
+    DCHECK(l != NULL && i >= 0 && i < l->n, "a delivery log entry was read outside the log");
+    return l->rec[i];
+}
+int source_cut_log_cur(const struct SourceCutLog *l, int i)
+{
+    DCHECK(l != NULL && i >= 0 && i < l->n, "a delivery log entry was read outside the log");
+    return l->cur[i];
 }
 
 void source_cut_count_arm(void) { g_census.arms++; }

@@ -4067,6 +4067,8 @@ JS_EXTERN uint32_t JS_CompiledScriptCount(JSRuntime *rt);
 JS_EXTERN void JS_CompiledScriptGet(JSRuntime *rt, uint32_t i, JSCompiledScriptView *out);
 /* The realm the seal named `name`, NULL when it names none (or it died). */
 JS_EXTERN JSContext *JS_BaselineRealm(JSRuntime *rt, uint32_t name);
+/* The seal's name for `realm`, 0 when it named none (born after the seal): JS_BaselineRealm's inverse. */
+JS_EXTERN uint32_t JS_BaselineRealmName(JSContext *realm);
 /* A compiled program's entry plus one (0 for a program of no recorded compile), and the body of its nest at
    `locator` (a new reference, JS_UNDEFINED for none). */
 JS_EXTERN uint32_t JS_ProgramScript(JSValueConst program);

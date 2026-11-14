@@ -11,10 +11,12 @@
 #include "solver/pending.h"   /* the session's context, which a flow's JS-valued queues are read through */
 #include "solver/dyn_body.h"  /* …and the program text, which is SHARED and so is counted once, not per flow */
 #include "solver/engine.h"    /* the one entry a rebuilt routed delivery goes back through — see the 'm' arm */
+#include "core/loader/script_type.h"   /* the script types an 'l' record's row takes */
 #include "core/timing/hr_time.h"   /* the session start the current time's example is built on — the 'g' record */
 #include "core/dom/document_name_index.h"   /* the name index recounted after a resume */
 #include "core/dom/node.h"   /* node_of and node_wrap: a wrapper is named by its node */
 #include "solver/dom_seal.h"   /* …and the node by the seal's name for it */
+#include "solver/source_cut.h" /* a member's read sources and cuts, the 'z' and 't' records */
 #include "check.h"
 
 #include <errno.h>
@@ -1012,18 +1014,22 @@ static void park_doc_agrees(void)
                g_parked_census.delivers + g_parked_census.counters + g_parked_census.born +
                g_parked_census.heapsegs + g_parked_census.heads + g_parked_census.scripts +
                g_parked_census.pinsegs + g_parked_census.pinblobs + g_parked_census.registers +
-               g_parked_census.scalars + g_parked_census.assumed;
+               g_parked_census.scalars + g_parked_census.assumed + g_parked_census.program_bodies +
+               g_parked_census.cuts + g_parked_census.program_rows + g_parked_census.sources;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
-            "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, a %ld. A record kind "
-            "was written without counting itself, so every host that asks what this residue carries is told a "
-            "kind that ran did not, and a census nobody can check is a census anybody can state",
+            "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
+            "a %ld, y %ld, z %ld, l %ld, t %ld. A record kind was written without counting itself, so every host "
+            "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
+            "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
             g_parked_census.worlds, g_parked_census.orphans, g_parked_census.commits,
             g_parked_census.delivers, g_parked_census.counters, g_parked_census.born, g_parked_census.heapsegs,
             g_parked_census.heads, g_parked_census.scripts, g_parked_census.pinsegs, g_parked_census.pinblobs,
-            g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed);
+            g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed,
+            g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
+            g_parked_census.sources);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -2015,17 +2021,210 @@ static void park_pins(Flow *f)
     g_parked_census.pinblobs++;
 }
 
-/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k` (its scalars are
-   the 'u' record's, park_rec_scalars): `record program rows` (its program
-   sequence and cursor), `record source cuts` (the sources its history read, the cuts and log the @S search keeps),
-   `record user acts` and `record reply trail`. Its scalars and assumptions are the 'u' and 'a' records'. */
+/* A member's program sequence (flow.h's `dyn` table and cursor) and its read sources (solver/source_cut.h), in the
+   cross-session form. Each body and each cut is written once per document, before the first member's record that
+   names it, keyed by its serial (a freed one's address is a later one's): `y<digest>,<text hex>` and
+   `z<served>,<n>,<source hex>...`. A member's 'l' and 't' records follow its 'a' and name them by document
+   ordinal. Every name resolves in the resuming instance: a document by its name, a realm and an element by the
+   seal's names, a body by its digest. A row the form cannot name is a gap of the member and writes no 'l'. */
+static ParkPtrMap g_park_bodies, g_park_cuts;
+static uint32_t g_park_body_n, g_park_cut_n;
+#define PARK_SERIAL_KEY(serial) ((const void *)(uintptr_t)(serial))
+
+/* One program row, by the names the record states: the body's ordinal, the document's name (NULL for none), the
+   realm's and the element's seal names (0 for none), the row's id and arrival stamp, its address (NULL inline). */
+typedef struct {
+    uint32_t body, realm, el;
+    int cand, type, pos;
+    const char *doc, *url;
+    uint64_t id, run;
+} ParkRow;
+typedef struct { int script_i, last_compiled, imm_at, imm_next, n; uint64_t spin_row; ParkRow *row; } ParkRows;
+
+static void park_put_hexn(ParkPut put, void *arg, const char *s, size_t n)
+{
+    static const char H[] = "0123456789abcdef";
+
+    put(",", 1, arg);
+    for (size_t i = 0; i < n; i++) {
+        char pair[2] = { H[(unsigned char)s[i] >> 4], H[(unsigned char)s[i] & 15] };
+        put(pair, 2, arg);
+    }
+}
+static void park_put_name(ParkPut put, void *arg, const char *s)
+{
+    if (s) park_put_hex(put, arg, s);
+    else put(",-", 2, arg);
+}
+static void park_rows_render(ParkPut put, void *arg, const ParkRows *r)
+{
+    char b[160];
+    int n = snprintf(b, sizeof b, "l%d,%d,%d,%d,%llu,%d", r->script_i, r->last_compiled, r->imm_at, r->imm_next,
+                     (unsigned long long)r->spin_row, r->n);
+
+    put(b, (size_t)n, arg);
+    for (int i = 0; i < r->n; i++) {
+        const ParkRow *w = &r->row[i];
+
+        n = snprintf(b, sizeof b, ",%u,%d,%d,%d,%u,%u,%llu,%llu", w->body, w->cand, w->type, w->pos, w->realm, w->el,
+                     (unsigned long long)w->id, (unsigned long long)w->run);
+        put(b, (size_t)n, arg);
+        park_put_name(put, arg, w->doc);
+        park_put_name(put, arg, w->url);
+    }
+}
+
+/* A cut: whether a search has held it, then its sources. */
+static void park_cut_render(ParkPut put, void *arg, int served, int n, char *const *srcs)
+{
+    char b[32];
+    int k = snprintf(b, sizeof b, "z%d,%d", served, n);
+
+    put(b, (size_t)k, arg);
+    for (int i = 0; i < n; i++) park_put_hex(put, arg, srcs[i]);
+}
+
+/* A member's sources: `t<read>,<cuts>,<due>,<log>,<hold_on>,<hold_end>,<held>`, then each read source, each cut's
+   ordinal, each source a read is parked to cut before, each delivery as `<cursor>,<record hex>`, each held one. */
+typedef struct {
+    int nr, nc, nd, nl, hold_on, hold_end, nh;
+    char *const *read, *const *due;
+    const uint32_t *cut;
+    const char *const *log, *const *held;
+    const int *log_cur, *held_cur;
+} ParkSources;
+static void park_sources_render(ParkPut put, void *arg, const ParkSources *s)
+{
+    char b[96];
+    int n = snprintf(b, sizeof b, "t%d,%d,%d,%d,%d,%d,%d", s->nr, s->nc, s->nd, s->nl, s->hold_on, s->hold_end, s->nh);
+
+    put(b, (size_t)n, arg);
+    for (int i = 0; i < s->nr; i++) park_put_hex(put, arg, s->read[i]);
+    for (int i = 0; i < s->nc; i++) park_put_num(put, arg, s->cut[i]);
+    for (int i = 0; i < s->nd; i++) park_put_hex(put, arg, s->due[i]);
+    for (int i = 0; i < s->nl; i++) { park_put_num(put, arg, s->log_cur[i]); park_put_hex(put, arg, s->log[i]); }
+    for (int i = 0; i < s->nh; i++) { park_put_num(put, arg, s->held_cur[i]); park_put_hex(put, arg, s->held[i]); }
+}
+
+/* The realm whose serial is `serial`, NULL for none live. */
+static JSContext *park_realm_of_serial(uint64_t serial)
+{
+    JSContext *r = NULL;
+
+    while ((r = JS_NextRealm(JS_GetRuntime(pending_ctx()), r)) != NULL)
+        if (JS_GetContextSerial(r) == serial) return r;
+    return NULL;
+}
+
+/* The bodies and cuts `f` names that this document does not hold yet, written before its record. A body whose
+   reply is still decoding has no text to write and is a gap. */
+static void park_rows_shared(const Flow *f, ParkCrossKinds *k)
+{
+    for (int i = 0; i < f->dyn_n; i++) {
+        const DynBody *b = f->dyn[i];
+        char head[24];
+
+        if (!dyn_body_decoded(b)) { park_cross_kind(k, "record program rows body decoding"); continue; }
+        if (park_map_get(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(b)))) continue;
+        park_map_put(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(b)), ++g_park_body_n);
+        snprintf(head, sizeof head, "y%016llx,", (unsigned long long)dyn_body_digest(b));
+        park_open_rec();
+        park_str(head);
+        park_hex_bytes((const uint8_t *)dyn_body_text(b), dyn_body_len(b));
+        g_parked_census.program_bodies++;
+    }
+    DCHECK(f->standby_of == NULL, "a held snapshot was parked — every park sheds the standbys first");
+    for (int i = 0; i < f->cuts_n; i++) {
+        const struct SourceCut *c = f->cuts[i];
+        char *const *srcs;
+        int n = source_cut_srcs(c, &srcs);
+
+        DCHECK(source_cut_standby(c) == NULL, "a parked member's cut still holds its standby — every park sheds it");
+        if (park_map_get(&g_park_cuts, PARK_SERIAL_KEY(source_cut_serial(c)))) continue;
+        park_map_put(&g_park_cuts, PARK_SERIAL_KEY(source_cut_serial(c)), ++g_park_cut_n);
+        park_open_rec();
+        park_cut_render(park_put_doc, NULL, source_cut_served(c), n, srcs);
+        g_parked_census.cuts++;
+    }
+}
+
+/* The member's 'l' record, or its gaps: a row whose body, realm or element has no cross-session name. */
+static void park_rec_rows(const Flow *f, ParkCrossKinds *k)
+{
+    ParkRows r = { f->script_i, f->last_compiled, f->imm_at, f->imm_next, f->dyn_n, f->spin_row, NULL };
+    int gaps = 0;
+
+    r.row = calloc((size_t)f->dyn_n, sizeof *r.row);
+    CHECK(r.row != NULL, "cold: OOM writing a member's program rows");
+    for (int i = 0; i < f->dyn_n; i++) {
+        ParkRow *w = &r.row[i];
+        JSContext *realm = f->dyn_realm[i] ? park_realm_of_serial(f->dyn_realm[i]) : NULL;
+
+        DCHECK(f->dyn_token[i] == NULL, "a parked row holds a rendezvous token — the park hands every question back");
+        w->body = dyn_body_decoded(f->dyn[i]) ? park_map_get(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(f->dyn[i])))
+                                              : 0;
+        DCHECK(w->body || !dyn_body_decoded(f->dyn[i]), "a member's decoded body was not written before its rows");
+        w->cand = f->dyn_cand[i];
+        w->type = f->dyn_type[i];
+        w->pos = f->dyn_pos[i];
+        w->doc = f->dyn_doc[i] ? world_doc_name(f->dyn_doc[i]) : NULL;
+        w->url = f->dyn_url[i];
+        DCHECK(!w->url || *w->url, "a program row's address is empty");
+        w->id = f->dyn_id[i];
+        w->run = f->dyn_run[i];
+        w->realm = realm ? JS_BaselineRealmName(realm) : 0;
+        w->el = f->dyn_el[i] ? dom_seal_name(lxb_dom_interface_node(f->dyn_el[i])) : 0;
+        if (!w->body) gaps++;
+        if (f->dyn_realm[i] && !realm) { park_cross_kind(k, "record program rows realm gone"); gaps++; }
+        else if (realm && !w->realm) { park_cross_kind(k, "record program rows realm unnamed"); gaps++; }
+        if (f->dyn_el[i] && !w->el) { park_cross_kind(k, "record program rows element unnamed"); gaps++; }
+    }
+    if (!gaps) {
+        park_open_rec();
+        park_rows_render(park_put_doc, NULL, &r);
+        g_parked_census.program_rows++;
+    }
+    free(r.row);
+}
+
+static void park_rec_sources(const Flow *f)
+{
+    int nl = source_cut_log_n(f->deliv_log), nh = f->hold_on ? source_cut_log_n(f->hold) : 0;
+    uint32_t *cut = calloc((size_t)f->cuts_n + 1, sizeof *cut);
+    const char **log = calloc((size_t)(nl + nh) + 1, sizeof *log);
+    int *cur = calloc((size_t)(nl + nh) + 1, sizeof *cur);
+    ParkSources s;
+
+    CHECK(cut && log && cur, "cold: OOM writing a member's sources");
+    DCHECK(f->hold_on || (f->hold == NULL && f->hold_end == 0), "a member holds no delivery hold and a hold's log");
+    for (int i = 0; i < f->cuts_n; i++) {
+        cut[i] = park_map_get(&g_park_cuts, PARK_SERIAL_KEY(source_cut_serial(f->cuts[i])));
+        DCHECK(cut[i] != 0, "a member's cut was not written before its sources");
+    }
+    for (int i = 0; i < nl + nh; i++) {
+        const struct SourceCutLog *l = i < nl ? f->deliv_log : f->hold;
+
+        log[i] = source_cut_log_rec(l, i < nl ? i : i - nl);
+        cur[i] = source_cut_log_cur(l, i < nl ? i : i - nl);
+    }
+    for (int i = 0; i < nl + nh; i++) DCHECK(*log[i] && cur[i] >= 0, "a delivery log entry has no record or cursor");
+    s = (ParkSources){ f->src_read_n, f->cuts_n, f->cut_due_n, nl, f->hold_on, f->hold_end, nh, f->src_read,
+                       f->cut_due, cut, log, log + nl, cur, cur + nl };
+    park_open_rec();
+    park_sources_render(park_put_doc, NULL, &s);
+    g_parked_census.sources++;
+    free(cut);
+    free(log);
+    free(cur);
+}
+
+/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: `record user acts`
+   and `record reply trail`. Its scalars, assumptions, program rows and sources are the 'u', 'a', 'l' and 't'
+   records'. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
-    if (f->dyn_n) park_cross_kind(k, "record program rows");
-    if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on || f->standby_of)
-        park_cross_kind(k, "record source cuts");
     if (f->user_acts_n || f->typing_due || f->scroll_asked_n) park_cross_kind(k, "record user acts");
-    if (f->trail) park_cross_kind(k, "record reply trail");
+    if (f->trail || f->trail_seen) park_cross_kind(k, "record reply trail");
 }
 
 /* One member into the census: `k` holds the kinds its writers already found unwritten, `slots` whether its heap
@@ -2238,6 +2437,7 @@ void cold_park_flow(Flow *f)
     /* The heap slots it stands on, in the cross-session form: shared parts before its record, its head after. */
     if (f->started) slots = park_heap_slots(f, &cross_kinds, &slot_head, &slot_head_len, &slot_chain, &slot_count);
     if (f->started) reg = park_register(f, &cross_kinds, &reg_len, &standing, &standing_n);
+    park_rows_shared(f, &cross_kinds);
     /* THE REWARD TRAVELS WITH THE FLOW because the ONE global frontier is ordered by it across sessions —
        §scheduler's "a high-value flow suspended last week resumes ahead of a low-value fresh one today".
        It is what the flow's fork FAMILY emitted (solver/flow.h's flow_reward), which is history and not a live
@@ -2285,6 +2485,8 @@ void cold_park_flow(Flow *f)
     park_rec_counters(f);
     park_rec_scalars(f);
     if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_rec_assumed(f);
+    if (f->dyn_n) park_rec_rows(f, &cross_kinds);
+    if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on) park_rec_sources(f);
     /* …AND WHICH FUNCTION THIS FLOW IS DRIVING, if it is driving one. See park_rec_orphan for why this is a
        field bound by position and not a third arm of the choice above.
        THE LOCATOR NAMES THE FUNCTION THE FLOW ACTUALLY HOLDS, checked here rather than assumed from the stamp:
@@ -3313,6 +3515,207 @@ static void park_assumed_read(const char *p, const char *end, ColdResumed *c)
     free(rn); free(sn); free(en); free(sl); free(el);
 }
 
+/* The 'y', 'z', 'l' and 't' records (park_rows_shared, park_rec_rows, park_rec_sources), read with CHECK: every
+   number within the range its field takes, every name present and free of NUL, every ordinal naming a record the
+   document already held. Each name is resolved in this instance and named again (a document by world_doc_intern,
+   a realm and an element through the seal, a body through its digest), so a record read back identical is one
+   whose names all resolve here. Compared, not installed: installing them is the same-build restore's work. */
+typedef struct { DynBody **b; uint32_t n, cap; uint32_t cuts; } ParkRowsIn;
+static int64_t park_field_i64(const char **q, const char *end, int64_t lo, int64_t hi)
+{
+    const char *s = *q;
+    char *ep;
+    long long v;
+
+    CHECK(s < end && (*s == '-' || (*s >= '0' && *s <= '9')), "cold: a park record's number is missing");
+    errno = 0;
+    v = strtoll(s, &ep, 10);
+    CHECK(errno == 0 && ep > s && ep <= end && v >= lo && v <= hi, "cold: a park record's number is out of range");
+    *q = ep;
+    return v;
+}
+static int64_t park_next_i64(const char **q, const char *end, int64_t lo, int64_t hi)
+{
+    *q = park_comma(*q);
+    return park_field_i64(q, end, lo, hi);
+}
+/* `,<hex>` as an owned string, or NULL for `,-` when `dash` admits one. */
+static char *park_next_text(const char **q, const char *end, bool dash)
+{
+    const char *f = park_comma(*q), *e = memchr(f, ',', (size_t)(end - f));
+    char *s;
+
+    if (!e) e = end;
+    *q = e;
+    if (dash && e - f == 1 && *f == '-') return NULL;
+    s = park_unhex(f, e);
+    CHECK(strlen(s) * 2 == (size_t)(e - f), "cold: a park record's name holds a NUL");
+    return s;
+}
+static void park_body_read(const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
+{
+    const char *q = p + 1, *t = q;
+    uint64_t digest = 0;
+    size_t len;
+    char *text;
+    DynBody *b;
+
+    for (; t < end && t - q < 16; t++) {
+        int h = park_hexval(*t);
+
+        CHECK(h >= 0, "cold: a 'y' record's digest is not lower-case hex");
+        digest = digest << 4 | (uint64_t)h;
+    }
+    CHECK(t - q == 16 && t < end && *t == ',' && ((end - t - 1) & 1) == 0,
+          "cold: a 'y' record is not a sixteen-digit digest and whole bytes of text");
+    t++;
+    len = (size_t)(end - t) / 2;
+    text = malloc(len + 1);
+    CHECK(text != NULL, "cold: OOM reading a program body");
+    for (size_t i = 0; i < len; i++) {
+        int hi = park_hexval(t[2 * i]), lo = park_hexval(t[2 * i + 1]);
+
+        CHECK(hi >= 0 && lo >= 0, "cold: a 'y' record's text is not lower-case hex");
+        text[i] = (char)(hi << 4 | lo);
+    }
+    b = dyn_body_new(text, len);
+    free(text);
+    CHECK(b != NULL, "cold: OOM rebuilding a program body");
+    CHECK(dyn_body_digest(b) == digest, "cold: a 'y' record's text is not the bytes its digest names");
+    if (in->n == in->cap) {
+        in->cap = in->cap ? in->cap * 2 : 16;
+        in->b = realloc(in->b, sizeof *in->b * in->cap);
+        CHECK(in->b != NULL, "cold: OOM holding a resumed document's program bodies");
+    }
+    in->b[in->n++] = b;
+    c->program_bodies++;
+}
+static void park_render_compare(const ParkBuf *w, const char *p, const char *end, long *same, long *differ)
+{
+    if (w->n == (size_t)(end - p) && !memcmp(w->b, p, w->n)) (*same)++;
+    else (*differ)++;
+}
+static void park_cut_read(const char *p, const char *end, ParkRowsIn *in, ColdResumed *c)
+{
+    const char *q = p + 1;
+    int served = (int)park_field_i64(&q, end, 0, 1), n = (int)park_next_i64(&q, end, 1, end - p);
+    char **srcs = calloc((size_t)n, sizeof *srcs);
+    ParkBuf w = { 0 };
+
+    CHECK(srcs != NULL, "cold: OOM reading a source cut");
+    for (int i = 0; i < n; i++) srcs[i] = park_next_text(&q, end, false);
+    CHECK(q == end, "cold: a 'z' record holds more than its count states");
+    park_cut_render(park_put_buf, &w, served, n, srcs);
+    park_render_compare(&w, p, end, &c->cuts_identical, &c->cuts_differ);
+    c->cuts++;
+    in->cuts++;
+    for (int i = 0; i < n; i++) free(srcs[i]);
+    free(srcs);
+    free(w.b);
+}
+static void park_rows_read(JSContext *ctx, const char *p, const char *end, const ParkRowsIn *in, ColdResumed *c)
+{
+    const char *q = p + 1;
+    ParkRows r;
+    char **names;
+    ParkBuf w = { 0 };
+
+    r.script_i = (int)park_field_i64(&q, end, 0, INT32_MAX);
+    r.last_compiled = (int)park_next_i64(&q, end, -1, INT32_MAX);
+    r.imm_at = (int)park_next_i64(&q, end, -1, INT32_MAX);
+    r.imm_next = (int)park_next_i64(&q, end, 0, INT32_MAX);
+    r.spin_row = (uint64_t)park_next_i64(&q, end, 0, INT64_MAX);
+    r.n = (int)park_next_i64(&q, end, 1, end - p);
+    CHECK(r.script_i <= r.n && r.last_compiled < r.n && r.imm_at <= r.n + 1 && r.imm_next <= r.n + 1,
+          "cold: an 'l' record's cursor stands outside its rows");
+    r.row = calloc((size_t)r.n, sizeof *r.row);
+    names = calloc((size_t)r.n * 2, sizeof *names);
+    CHECK(r.row && names, "cold: OOM reading a member's program rows");
+    for (int i = 0; i < r.n; i++) {
+        ParkRow *row = &r.row[i];
+        uint32_t realm, el;
+
+        row->body = (uint32_t)park_next_i64(&q, end, 1, in->n);
+        row->cand = (int)park_next_i64(&q, end, 0, DYN_KIND_N - 1);
+        row->type = (int)park_next_i64(&q, end, 0, SCRIPT_TYPE_SPECULATIONRULES);
+        row->pos = (int)park_next_i64(&q, end, DYN_POS_APPEND, DYN_POS_IMMEDIATE);
+        realm = (uint32_t)park_next_i64(&q, end, 0, UINT32_MAX);
+        el = (uint32_t)park_next_i64(&q, end, 0, UINT32_MAX);
+        row->id = (uint64_t)park_next_i64(&q, end, 1, INT64_MAX);
+        row->run = (uint64_t)park_next_i64(&q, end, 1, INT64_MAX);
+        names[2 * i] = park_next_text(&q, end, true);
+        names[2 * i + 1] = park_next_text(&q, end, true);
+        for (int j = 0; j < i; j++) CHECK(r.row[j].id != row->id, "cold: an 'l' record names one row twice");
+        row->doc = names[2 * i] ? world_doc_name(world_doc_intern(names[2 * i])) : NULL;
+        row->url = names[2 * i + 1];
+        CHECK(!row->url || *row->url, "cold: an 'l' record's address is empty");
+        if (realm) {
+            JSContext *rc = JS_BaselineRealm(JS_GetRuntime(ctx), realm);
+
+            CHECK(rc != NULL, "cold: an 'l' record names a realm this instance's seal does not");
+            row->realm = JS_BaselineRealmName(rc);
+        }
+        if (el) {
+            lxb_dom_node_t *nd = dom_seal_node(el);
+
+            CHECK(nd != NULL && nd->type == LXB_DOM_NODE_TYPE_ELEMENT,
+                  "cold: an 'l' record names an element this instance's seal does not");
+            row->el = dom_seal_name(nd);
+        }
+    }
+    CHECK(q == end, "cold: an 'l' record holds more than its count states");
+    park_rows_render(park_put_buf, &w, &r);
+    park_render_compare(&w, p, end, &c->rows_identical, &c->rows_differ);
+    c->program_rows++;
+    for (int i = 0; i < 2 * r.n; i++) free(names[i]);
+    free(names);
+    free(r.row);
+    free(w.b);
+}
+static void park_sources_read(const char *p, const char *end, const ParkRowsIn *in, ColdResumed *c)
+{
+    const char *q = p + 1;
+    ParkSources s;
+    char **read, **due, **text;
+    uint32_t *cut;
+    int *cur;
+    ParkBuf w = { 0 };
+
+    s.nr = (int)park_field_i64(&q, end, 0, end - p);
+    s.nc = (int)park_next_i64(&q, end, 0, end - p);
+    s.nd = (int)park_next_i64(&q, end, 0, end - p);
+    s.nl = (int)park_next_i64(&q, end, 0, end - p);
+    s.hold_on = (int)park_next_i64(&q, end, 0, 1);
+    s.hold_end = (int)park_next_i64(&q, end, 0, INT32_MAX);
+    s.nh = (int)park_next_i64(&q, end, 0, end - p);
+    CHECK(s.hold_on || (s.hold_end == 0 && s.nh == 0), "cold: a 't' record holds deliveries with no hold");
+    read = calloc((size_t)s.nr + 1, sizeof *read);
+    due = calloc((size_t)s.nd + 1, sizeof *due);
+    text = calloc((size_t)(s.nl + s.nh) + 1, sizeof *text);
+    cut = calloc((size_t)s.nc + 1, sizeof *cut);
+    cur = calloc((size_t)(s.nl + s.nh) + 1, sizeof *cur);
+    CHECK(read && due && text && cut && cur, "cold: OOM reading a member's sources");
+    for (int i = 0; i < s.nr; i++) read[i] = park_next_text(&q, end, false);
+    for (int i = 0; i < s.nc; i++) cut[i] = (uint32_t)park_next_i64(&q, end, 1, in->cuts);
+    for (int i = 0; i < s.nd; i++) due[i] = park_next_text(&q, end, false);
+    for (int i = 0; i < s.nl + s.nh; i++) {
+        cur[i] = (int)park_next_i64(&q, end, 0, INT32_MAX);
+        text[i] = park_next_text(&q, end, false);
+    }
+    CHECK(q == end, "cold: a 't' record holds more than its counts state");
+    s.read = read; s.due = due; s.cut = cut;
+    s.log = (const char *const *)text; s.held = (const char *const *)text + s.nl;
+    s.log_cur = cur; s.held_cur = cur + s.nl;
+    park_sources_render(park_put_buf, &w, &s);
+    park_render_compare(&w, p, end, &c->sources_identical, &c->sources_differ);
+    c->sources++;
+    for (int i = 0; i < s.nr; i++) free(read[i]);
+    for (int i = 0; i < s.nd; i++) free(due[i]);
+    for (int i = 0; i < s.nl + s.nh; i++) free(text[i]);
+    free(read); free(due); free(text); free(cut); free(cur);
+    free(w.b);
+}
+
 /* The records of one park document after its generation record, rebuilt as flows appended to the frontier and
    counted into `c`; answers how many it landed. The namespace they resume into is already installed: cold_resume
    installs a session's from the document's first record before it hands the rest over. */
@@ -3338,6 +3741,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     /* The path constraint segments the 'q' records rebuilt. */
     ParkPinSegs pins = { 0 };
     ParkHeapSegs heap_segs = { 0 };
+    /* The program bodies the 'y' records rebuilt and the cuts the 'z' records read, by document ordinal. */
+    ParkRowsIn rows_in = { 0 };
 
     /* THIS IS AN APPEND, NOT A SEED, and the two used to be one act. It asserted the frontier was EMPTY and
        assigned its park-local ordinals into it as though the document were the whole of what exists — which is
@@ -3642,6 +4047,16 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             DCHECK(last_flow != NULL && c->assumed < c->scalars,
                    "a park document holds a flow record's assumptions before its scalars");
             park_assumed_read(p, end, c);
+        } else if (kind == 'y') {
+            park_body_read(p, end, &rows_in, c);
+        } else if (kind == 'z') {
+            park_cut_read(p, end, &rows_in, c);
+        } else if (kind == 'l') {
+            DCHECK(last_flow != NULL, "a park document holds program rows before any flow record");
+            park_rows_read(ctx, p, end, &rows_in, c);
+        } else if (kind == 't') {
+            DCHECK(last_flow != NULL, "a park document holds a member's sources before any flow record");
+            park_sources_read(p, end, &rows_in, c);
         } else if (kind == 'o') {
             /* THE FUNCTION A DRIVEN ORPHAN WAS DRIVING, put back on the flow it belonged to — which is the flow
                written immediately before it, the same binding an unmade delivery uses and for the same reason.
@@ -3952,7 +4367,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "FOREIGN WORLD SEGMENTS ('w'), SEGMENTS ('s'), FLOWS ('f'), @S CANDIDATE SESSIONS ('c'), "
                   "WITNESS VERIFICATIONS ('v'), "
                   "ORPHAN FUNCTION LOCATORS ('o'), SENDING-TIMELINE COMMITMENTS ('r'), "
-                  "UNMADE ROUTED DELIVERIES ('m'), and HEAP SLOTS ('b', 'h', 'p') and nothing else. A 'd' record "
+                  "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), PROGRAM BODIES AND ROWS ('y', 'l') "
+                  "and SOURCE CUTS AND SOURCES ('z', 't') and nothing else. A 'd' record "
                   "is a DISCOVERY PROBE written by a session in which the engine seeded its own document "
                   "fetches; that flow kind no longer exists, so this residue predates the change or came from "
                   "another writer");
@@ -3964,6 +4380,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
        document holding a prefix whose only user did not survive to be written. */
     for (k = 0; k < seg_n; k++) decide_seg_release(seg[k]);
     free(seg);
+    for (uint32_t i = 0; i < rows_in.n; i++) dyn_body_unref(rows_in.b[i]);
+    free(rows_in.b);
     DCHECK(flows > 0,
            "a parked frontier rebuilt no flows at all — the document held segments with nobody standing on "
            "them, so the whole residue it was written to save is unreachable");
@@ -4039,20 +4457,26 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             c->heapsegs + c->heads, c->deltas_identical + c->deltas_differs + c->deltas_unread);
     DCHECKF(recs == c->segs + c->flows + c->cands + c->cands_withdrawn +
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
-                    c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed,
+                    c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
+                    c->program_bodies + c->cuts + c->program_rows + c->sources,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
-            "u %ld, a %ld. A "
+            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
             c->segs + c->flows + c->cands + c->cands_withdrawn + c->worlds + c->orphans + c->commits +
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
-                c->pin_blobs + c->registers + c->scalars + c->assumed,
+                c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
+                c->program_rows + c->sources,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
-            c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed);
+            c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
+            c->program_rows, c->sources);
     DCHECK(c->assumed == c->assumed_identical + c->assumed_differ, "an 'a' record was counted with no outcome");
+    DCHECK(c->cuts == c->cuts_identical + c->cuts_differ && c->program_rows == c->rows_identical + c->rows_differ &&
+               c->sources == c->sources_identical + c->sources_differ,
+           "a 'z', 'l' or 't' record was counted with no outcome");
     DCHECK(c->counters == flows,
            "the rebuild landed a flow without its path counters, or read counters for no flow — the park writes "
            "one 'k' record after every flow's own record");
@@ -4158,6 +4582,9 @@ void cold_free(void)
     memset(&g_cross, 0, sizeof g_cross);
     park_born_free(&g_park_born);   /* …and the cross-session form's names */
     g_park_scripts_n = 0;
+    park_map_free(&g_park_bodies);
+    park_map_free(&g_park_cuts);
+    g_park_body_n = g_park_cut_n = 0;
     park_map_free(&g_park_heap_segs);
     g_park_heap_seg_n = 0;
     park_map_free(&g_park_pin_segs);

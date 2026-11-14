@@ -47877,6 +47877,12 @@ JSContext *JS_BaselineRealm(JSRuntime *rt, uint32_t name)
     return gp && JS_GC_TYPE(gp) == JS_GC_OBJ_TYPE_JS_CONTEXT ? (JSContext *)gp : NULL;
 }
 
+uint32_t JS_BaselineRealmName(JSContext *realm)
+{
+    DCHECK(realm->rt->baseline != NULL, "a baseline realm's name was asked before the seal named anything");
+    return bl_name(realm->rt->baseline, realm);
+}
+
 uint32_t JS_ProgramScript(JSValueConst program)
 {
     DCHECK(JS_VALUE_GET_TAG(program) == JS_TAG_OBJECT && js_class_has_bytecode(JS_VALUE_GET_OBJ(program)->class_id),

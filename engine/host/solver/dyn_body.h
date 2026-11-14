@@ -20,9 +20,9 @@
  * WHY NOT A JS STRING, which is what that rule reaches for first. Two facts about THIS column and not that
  * one: (1) every reader hands the text to `JS_FlowNew`/`JS_FlowCompileModule` as a `const char *`, so a JSString
  * would be converted back with `JS_ToCString` — a full copy at EVERY compile, which is the cost this file
- * exists to remove, moved rather than deleted; (2) a row never crosses a park, because the cold tier stores a
- * RECIPE and a resumed flow re-queues its rows from the replayed document (solver/flow.h), so the one thing a
- * JS value buys that a C allocation cannot is a thing this column does not need. What the JS heap WOULD have
+ * exists to remove, moved rather than deleted; (2) a body crosses a park as its bytes and digest (cold.c's 'y'
+ * record), once per document, never through the JS heap's cross-session graph, so the one thing a JS value buys
+ * that a C allocation cannot is a thing this column does not need. What the JS heap WOULD have
  * bought is visibility, and `dyn_body_total_bytes` gives that back to the census directly instead of leaving
  * the bytes in @HEAP's unattributed residual.
  *

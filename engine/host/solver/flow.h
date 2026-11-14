@@ -740,8 +740,8 @@ typedef struct Flow {
        interposes rows below the cursor and §7.5.10's destroy removes them, so anything outside this table names
        a row by this id, never by position (flow_dyn_row_by_id searches by value). Minted from one global clock
        and never reused, because sibling arms mint independently and a register entry a fork shares
-       (solver/pending.h) must resolve to the same row in each. A fork copies it. Not parked: a resumed flow
-       replays its document and its rows take fresh names. Ids of one flow's rows are not contiguous. The row's
+       (solver/pending.h) must resolve to the same row in each. A fork copies it. The park writes it as it
+       stands (cold.c's 'l' record); a replay's rows take fresh names. Ids of one flow's rows are not contiguous. The row's
        arrival stamp is `dyn_run`, not this: the name is fixed at creation and may never move. */
     uint64_t *dyn_id;
     /* When the row became a runnable work item: the number flow_step's ladder hands flow_task_precedes. A
@@ -755,7 +755,7 @@ typedef struct Flow {
        re-mint it, and so does §13.2.7 step 5.1's spin (flow_step, once per row, `spin_row`), whose
        continuation is a new task. It is written once per readiness and never moved, so the set of items
        outranking a job is fixed at the job's birth: an order, not a bound. Zero is no stamp (flow.c's g_work_seq starts at 1), which
-       lets the ladder DCHECK a live row's stamp. Not parked, for `dyn_id`'s reason. */
+       lets the ladder DCHECK a live row's stamp. Parked as `dyn_id` is. */
     uint64_t *dyn_run;
     /* The rendezvous token of the peer parked on the row, for the one kind of row that owes an answer: a
        cross-agent operation's answer is its program's completion, so the token belongs to the row. Per row
@@ -764,7 +764,7 @@ typedef struct Flow {
        sent; a DYN_CROSS_AGENT_OP row without a token is a peer suspended forever, so the kind and the token are
        written together at the one queue entry allowed to create that kind. */
     char **dyn_token;
-    /* What kind each program is (a DynKind, engine.c). A page script that does not compile asserts; the other
+    /* What kind each program is (a DynKind, engine.h). A page script that does not compile asserts; the other
        kinds are ordinary when they do not. Most @S candidates do not compile in most sink contexts, which is a
        parked search rather than a @WHY, and a `javascript:` URL that does not compile is HTML §7.4.2.3.2's
        abrupt evaluation, which produces no Document. A separate column so the page-script assert stays armed
@@ -788,8 +788,8 @@ typedef struct Flow {
        whole run, and the run is a work item spanning scheduler steps, so the element travels with the row. NULL
        is the spec's own answer for a program no element caused (a string handler, a chunk reply, a
        `javascript:` URL, an @S candidate, a cross-agent operation).
-       A borrowed node pointer that may never cross a park: a resumed flow replays its document and re-queues its
-       rows. A snapshot fork copies it, sound because the sibling holds a reference on the node's DOM segment. */
+       A borrowed node pointer, which the park writes as the seal's name for the node (cold.c's 'l' record). A
+       snapshot fork copies it, sound because the sibling holds a reference on the node's DOM segment. */
     lxb_dom_element_t **dyn_el;
     /* Whether each row is a task or the synchronous tail of the program that caused it (a DynPos, engine.h). The
        microtask checkpoint is placed against it: HTML §8.1.4.4 "Calling scripts" performs the checkpoint when
