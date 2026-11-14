@@ -8,6 +8,7 @@
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/wasm/linear_memory.h"
+#include "core/wasm/module_record.h"
 #include "core/wasm/reference_vector.h"
 
 enum {
@@ -18,34 +19,62 @@ enum {
 
 static JSClassID g_class;
 
-static void instance_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+/* The instance's record: its store and keeper, the four parts it borrows from the keeper by their part numbers,
+   and its index spaces by their lengths. */
+static uint32_t part_of(const void *rec, const void *field)
 {
-    JSClassID id = 0;
-    const WasmInstance *inst = JS_GetAnyOpaque(val, &id);
+    size_t off = (size_t)((const uint8_t *)field - (const uint8_t *)rec);
 
-    if (inst != NULL) JS_MarkValue(rt, inst->keep, mark_func);
+    return off == offsetof(WasmInstance, module) ? WASM_RECORD_MODULE : off == offsetof(WasmInstance, bytes)
+         ? WASM_RECORD_BYTES : off == offsetof(WasmInstance, side) ? WASM_RECORD_SIDE : WASM_RECORD_TYPES;
 }
-
-static void instance_finalizer(JSRuntime *rt, JSValue val)
+static uint32_t part_name(const void *rec, const void *field)
 {
-    JSClassID id = 0;
-    WasmInstance *inst = JS_GetAnyOpaque(val, &id);
+    uint32_t part = part_of(rec, field);
 
-    if (inst == NULL) return;
-    JS_FreeValueRT(rt, inst->keep);
-    js_free_rt(rt, inst->funcs);
-    js_free_rt(rt, inst->globals);
-    js_free_rt(rt, inst->tables);
-    js_free_rt(rt, inst->mems);
-    js_free_rt(rt, inst->elems);
-    js_free_rt(rt, inst->datas);
-    js_free_rt(rt, inst);
+    return *(const void *const *)field == wasm_module_record_part(((const WasmInstance *)rec)->keep, part) ? part : 0;
 }
+static void *part_resolve(const void *rec, const void *field, uint32_t name)
+{
+    return name == part_of(rec, field) ? (void *)wasm_module_record_part(((const WasmInstance *)rec)->keep, name)
+                                       : NULL;
+}
+static const JSRecordBorrow PART_BORROW = { "wasm module record part", part_name, part_resolve };
+#define SPACE_COUNT(n) static uint32_t n##_count(const void *rec) { return (uint32_t)((const WasmInstance *)rec)->n; }
+SPACE_COUNT(n_funcs) SPACE_COUNT(n_globals) SPACE_COUNT(n_tables) SPACE_COUNT(n_mems) SPACE_COUNT(n_elems)
+SPACE_COUNT(n_datas)
+#define SPACE_FIELD(a) { offsetof(WasmInstance, a), JS_REC_POD_ARRAY, sizeof(size_t), n_##a##_count, NULL },
+#define PART_FIELD(p) { offsetof(WasmInstance, p), JS_REC_BORROWED, 0, NULL, NULL, &PART_BORROW },
+static const uint16_t INSTANCE_VALS[] = { offsetof(WasmInstance, store), offsetof(WasmInstance, keep) };
+static const JSRecordField INSTANCE_FIELDS[] = {
+    PART_FIELD(module) PART_FIELD(bytes) PART_FIELD(side) PART_FIELD(types)
+    SPACE_FIELD(funcs) SPACE_FIELD(globals) SPACE_FIELD(tables) SPACE_FIELD(mems) SPACE_FIELD(elems)
+    SPACE_FIELD(datas)
+};
+/* A rebuilt instance's bytes: each index space as long as its module and imports make it, the imports within it,
+   and its store a store. */
+static bool instance_valid(const void *rec)
+{
+    const WasmInstance *inst = rec;
+    const WasmModule *m = inst->module;
+
+    return wasm_store_of(inst->store) != NULL && m != NULL &&
+           inst->n_funcs == inst->imported_funcs + m->n_func_types &&
+           inst->n_globals == inst->imported_globals + m->n_globals &&
+           inst->n_tables == inst->imported_tables + m->n_tables &&
+           inst->n_mems == inst->imported_mems + m->n_memories && inst->n_elems == m->n_elems &&
+           inst->n_datas == m->n_datas && inst->n_funcs >= inst->imported_funcs &&
+           inst->n_globals >= inst->imported_globals && inst->n_tables >= inst->imported_tables &&
+           inst->n_mems >= inst->imported_mems;
+}
+static const JSRecordLayout INSTANCE_LAYOUT = {
+    sizeof(WasmInstance), INSTANCE_VALS, 2, INSTANCE_FIELDS, (int)(sizeof INSTANCE_FIELDS / sizeof *INSTANCE_FIELDS),
+    NULL, true, .valid = instance_valid
+};
 
 void wasm_instance_class_init(JSContext *ctx)
 {
-    JSClassDef def = { .class_name = "WebAssemblyModuleInstance", .finalizer = instance_finalizer,
-                       .gc_mark = instance_gc_mark };
+    JSClassDef def = { .class_name = "WebAssemblyModuleInstance", .record = &INSTANCE_LAYOUT };
 
     DCHECK(g_class == 0, "wasm_instance_class_init ran twice; the instance class is declared once per agent");
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
@@ -64,6 +93,14 @@ WasmInstance *wasm_instance_of(JSValueConst owner)
 
     DCHECK(inst != NULL, "a WebAssembly module instance was read from an object that owns none");
     return inst;
+}
+
+WasmStore *wasm_instance_store(const WasmInstance *inst)
+{
+    WasmStore *s = wasm_store_of(inst->store);
+
+    DCHECK(s != NULL, "a WebAssembly module instance is in no store");
+    return s;
 }
 
 /* An index space of `n` addresses, unset. */
@@ -87,7 +124,7 @@ JSValue wasm_instance_new(WasmStore *store, const WasmModule *m, const uint8_t *
            "its module");
     inst = js_mallocz(ctx, sizeof *inst);
     CHECK(inst != NULL, "a WebAssembly instance could not be allocated: out of memory");
-    inst->store = store;
+    inst->store = JS_DupValue(ctx, store->owner);
     inst->addr = SIZE_MAX;
     inst->module = m;
     inst->bytes = bytes;
@@ -98,12 +135,18 @@ JSValue wasm_instance_new(WasmStore *store, const WasmModule *m, const uint8_t *
     inst->imported_globals = imported[1];
     inst->imported_tables = imported[2];
     inst->imported_mems = imported[3];
-    inst->funcs = space(ctx, imported[0] + m->n_func_types);
-    inst->globals = space(ctx, imported[1] + m->n_globals);
-    inst->tables = space(ctx, imported[2] + m->n_tables);
-    inst->mems = space(ctx, imported[3] + m->n_memories);
-    inst->elems = space(ctx, m->n_elems);
-    inst->datas = space(ctx, m->n_datas);
+    inst->n_funcs = imported[0] + m->n_func_types;
+    inst->n_globals = imported[1] + m->n_globals;
+    inst->n_tables = imported[2] + m->n_tables;
+    inst->n_mems = imported[3] + m->n_memories;
+    inst->n_elems = m->n_elems;
+    inst->n_datas = m->n_datas;
+    inst->funcs = space(ctx, inst->n_funcs);
+    inst->globals = space(ctx, inst->n_globals);
+    inst->tables = space(ctx, inst->n_tables);
+    inst->mems = space(ctx, inst->n_mems);
+    inst->elems = space(ctx, inst->n_elems);
+    inst->datas = space(ctx, inst->n_datas);
     owner = JS_NewObjectProtoClass(ctx, JS_NULL, g_class);
     CHECK(!JS_IsException(owner), "a WebAssembly instance's owner object could not be allocated: out of memory");
     JS_SetOpaque(owner, inst);

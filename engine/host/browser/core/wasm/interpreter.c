@@ -156,10 +156,9 @@ static size_t func_addr(WasmInterpreter *it, uint64_t x)
 
 static void begin(WasmInterpreter *it, WasmInstance *inst)
 {
-    DCHECK(it != NULL && inst != NULL && inst->store != NULL, "a WebAssembly invocation began without its "
-                                                              "instance");
+    DCHECK(it != NULL && inst != NULL, "a WebAssembly invocation began without its instance");
     memset(it, 0, sizeof *it);
-    it->store = inst->store;
+    it->store = wasm_instance_store(inst);
 }
 
 WasmExecStatus wasm_interpreter_begin_expr(WasmInterpreter *it, WasmInstance *inst, WasmExpr e)
@@ -190,8 +189,8 @@ WasmExecStatus wasm_interpreter_begin(WasmInterpreter *it, WasmInstance *inst, s
     begin(it, inst);
     DCHECKF(func < inst->imported_funcs + inst->module->n_codes, "a WebAssembly invocation names function %zu, "
             "past the instance's %zu", func, inst->imported_funcs + inst->module->n_codes);
-    fi = wasm_store_func(inst->store, inst->funcs[func]);
-    t = &wasm_store_types(inst->store, fi->types)->module->types[fi->type];
+    fi = wasm_store_func(it->store, inst->funcs[func]);
+    t = &wasm_store_types(it->store, fi->types)->module->types[fi->type];
     DCHECKF(n_args == t->n_params, "a WebAssembly invocation passed %zu arguments to a function of %zu "
             "parameters", n_args, t->n_params);
     it->n_results = (uint32_t)t->n_results;

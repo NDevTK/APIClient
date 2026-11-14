@@ -25,16 +25,19 @@
 
 /* §4.2.6's module instance: each index space's store addresses, an import's the address it was given. Its owner
    is an object of the agent's instance class, which the store's instance list holds; nothing writes the record
-   after §4.7.1's allocmodule, so the flows that fork after it share it. */
+   after §4.7.1's allocmodule, so the flows that fork after it share it. The class declares its layout, by which
+   the runtime frees and marks it and a flow graph writes it by content, the four borrowed parts named by the
+   module record they are borrowed from (module_record.h's parts). */
 struct WasmInstance {
-    WasmStore *store;            /* borrowed, and the module with its bytes, side table and type identities */
+    JSValue store;               /* owned: the owner of the store the instance is in (wasm_instance_store) */
     size_t addr;                 /* this instance's own address in the store */
-    const WasmModule *module;
+    const WasmModule *module;    /* borrowed, as are its bytes, side table and type identities */
     const uint8_t *bytes;
     const WasmSideTable *side;
     const WasmTypes *types;
     JSValue keep;                /* owned: what keeps the four above alive, or undefined where the caller does */
     size_t *funcs, *globals, *tables, *mems, *elems, *datas;   /* owned: per index, its store address */
+    size_t n_funcs, n_globals, n_tables, n_mems, n_elems, n_datas;
     size_t imported_funcs, imported_globals, imported_tables, imported_mems;
 };
 
@@ -88,6 +91,8 @@ void wasm_instantiation_free(WasmInstantiation *run);
 
 /* The instance owned by `owner`, an object of the agent's instance class (asserted). */
 WasmInstance *wasm_instance_of(JSValueConst owner);
+/* The store `inst` is in. */
+WasmStore *wasm_instance_store(const WasmInstance *inst);
 /* A new instance record of module `m` in `store` with `imported` function, global, table and memory imports,
    its index spaces sized and unset and its address SIZE_MAX, as the reference to its owner. */
 JSValue wasm_instance_new(WasmStore *store, const WasmModule *m, const uint8_t *bytes, const WasmSideTable *side,

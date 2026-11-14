@@ -25,6 +25,7 @@
 #include "core/wasm/linear_memory.h" /* WebAssembly Core §4.2.9's per-flow memory */
 #include "core/wasm/interpreter.h" /* WebAssembly Core §4.6's interpreter core */
 #include "core/wasm/instance.h"    /* WebAssembly Core §4.7.2's instantiation */
+#include "core/wasm/module_record.h" /* WebAssembly JS API §5's compile of a module record */
 #include "core/wasm/reference_vector.h" /* WebAssembly Core §4.2.8 and §4.2.12: references per flow */
 #include "core/wasm/wasm_js.h"     /* the WebAssembly JS API's machines */
 #include "fixture/wasm_valid.h"     /* the rows that validator answers */
@@ -485,14 +486,22 @@ static JSValue js_wasm_memory_load(JSContext *ctx, JSValueConst this_val, int ar
    0 (one page); wasmStoreOp(store, op, i, v) writes or reads one record through the store's own accessors and
    answers a number. */
 static JSValue js_wasm_store_new(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
-    /* The data segments' instance, of a module with nothing in it, whose bytes no op reads. */
-    static const WasmModule empty;
-    static const WasmSideTable no_side;
-    static const WasmTypes no_types;
-    static const uint8_t no_bytes[3];
+    /* The data segments' instance, of a compiled module with nothing in it (its record the instance's keeper, so a
+       flow graph names what the instance borrows), whose bytes no op reads. */
+    static const uint8_t empty[8] = { 0, 'a', 's', 'm', 1, 0, 0, 0 };
     static const size_t no_imports[4];
     WasmStore *s = wasm_store_new(ctx);
-    JSValue inst = wasm_instance_new(s, &empty, no_bytes, &no_side, &no_types, JS_UNDEFINED, no_imports);
+    JSValue rec = wasm_module_record_new(ctx, sizeof empty, wasm_agent_registry()), inst;
+    WasmModuleRecord *r = wasm_module_record_of(rec);
+    size_t at = 0;
+    WasmCompile c;
+
+    while ((c = wasm_module_record_step(r, &at, empty, sizeof empty)) == WASM_COMPILE_MORE) {}
+    CHECK(c == WASM_COMPILE_DONE, "wasmStoreNew: the empty module does not compile");
+    inst = wasm_instance_new(s, wasm_module_record_part(rec, WASM_RECORD_MODULE), r->bytes,
+                             wasm_module_record_part(rec, WASM_RECORD_SIDE),
+                             wasm_module_record_part(rec, WASM_RECORD_TYPES), rec, no_imports);
+    JS_FreeValue(ctx, rec);
     WasmGlobalInstance g = { { 0, 0 }, { { WASM_TYPE_I32, false, 0, 0 }, SIZE_MAX }, true };
     WasmStoreValType funcref = { { WASM_TYPE_REF, true, WASM_HEAP_FUNC, 0 }, SIZE_MAX };
     WasmLimits two = { false, false, 2, 0 }, one = { false, false, 1, 0 };

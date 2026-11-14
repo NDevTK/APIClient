@@ -48,10 +48,11 @@ WasmModuleRecord *wasm_module_record_of(JSValueConst owner);
    the caller reads them now, read while the copy is taken and of the record's length (asserted); a holder
    reading back a copy step reads the bytes the performing holder read (asserted). */
 WasmCompile wasm_module_record_step(WasmModuleRecord *r, size_t *at, const uint8_t *src, size_t n);
-/* The name a store gives `types` borrowed from `keep` (store.h's WasmTypeSpace): 1 when `keep` is a module
-   record and `types` its type identities, 0 otherwise; and the identities a name gives back, NULL for none. */
-uint32_t wasm_module_record_types_name(JSValueConst keep, const WasmTypes *types);
-const WasmTypes *wasm_module_record_types_named(JSValueConst keep, uint32_t name);
+/* The parts of a compiled record that instances and stores borrow, each named by its number: its module, its
+   bytes, its side table and its type identities. */
+enum { WASM_RECORD_MODULE = 1, WASM_RECORD_BYTES, WASM_RECORD_SIDE, WASM_RECORD_TYPES };
+/* Part `part` of the record `keep` owns, NULL when `keep` owns none or `part` is no part. */
+const void *wasm_module_record_part(JSValueConst keep, uint32_t part);
 /* Whether the holder at cursor `at` has taken the whole copy of the source bytes. */
 bool wasm_module_record_copied(const WasmModuleRecord *r, size_t at);
 /* Whether the holder at cursor `at` has taken the step that ended the decode. */

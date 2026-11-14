@@ -83,14 +83,14 @@ static uint32_t types_name(const void *rec, const void *field)
     const WasmTypeSpace *e = (const void *)((const uint8_t *)field - offsetof(WasmTypeSpace, types));
 
     (void)rec;
-    return wasm_module_record_types_name(e->keep, e->types);
+    return e->types == wasm_module_record_part(e->keep, WASM_RECORD_TYPES) ? WASM_RECORD_TYPES : 0;
 }
 static void *types_resolve(const void *rec, const void *field, uint32_t name)
 {
     const WasmTypeSpace *e = (const void *)((const uint8_t *)field - offsetof(WasmTypeSpace, types));
 
     (void)rec;
-    return (void *)wasm_module_record_types_named(e->keep, name);
+    return name == WASM_RECORD_TYPES ? (void *)wasm_module_record_part(e->keep, name) : NULL;
 }
 static const JSRecordBorrow TYPES_BORROW = { "wasm type space", types_name, types_resolve };
 static const uint16_t TABLE_CHUNK_VALS[] = { R64(TABLE_VAL) };
@@ -308,7 +308,8 @@ size_t wasm_store_add_instance(WasmStore *s, JSValueConst owner)
 {
     JSValue *slot;
 
-    DCHECK(wasm_instance_of(owner)->store == s, "a WebAssembly module instance was added to a store not its own");
+    DCHECK(wasm_instance_store(wasm_instance_of(owner)) == s, "a WebAssembly module instance was added to a store "
+           "not its own");
     slot = list_append(s, &s->instances, &INSTANCE_REC);
     cow_record_set(s->ctx, s->owner, slot, &INSTANCE_REC, slot, JS_DupValue(s->ctx, owner));
     return s->instances.n - 1;
@@ -320,8 +321,8 @@ size_t wasm_store_add_types(WasmStore *s, const WasmTypes *types, JSValueConst k
 
     DCHECK(types != NULL && types->registry == &g_registry, "a WebAssembly type space was added to a store and is "
            "not interned in the agent's type registry");
-    DCHECK(JS_IsUndefined(keep) || wasm_module_record_types_name(keep, types) != 0, "a WebAssembly type space was "
-           "added with a keeper that does not hold it");
+    DCHECK(JS_IsUndefined(keep) || wasm_module_record_part(keep, WASM_RECORD_TYPES) == types, "a WebAssembly type "
+           "space was added with a keeper that does not hold it");
     e = list_append(s, &s->types, &TYPES_REC);
     e->types = types;
     cow_record_set(s->ctx, s->owner, e, &TYPES_REC, &e->keep, JS_DupValue(s->ctx, keep));
