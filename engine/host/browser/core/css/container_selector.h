@@ -49,9 +49,10 @@ bool container_selector_unit_extent(lxb_dom_element_t *el, bool vertical, CssPx 
    the collection may not nest another element's (core/css/css_style_declaration.c). */
 void container_selector_extents(lxb_dom_element_t *el);
 
-/* The layout every container query of `el` and of its ancestors can read, asked under a resting drive: the
-   content box of each ancestor that is a size query container, on each axis it accepts. False ("not yet") with
-   the question suspended on the job when one was deferred. */
+/* What every container query of `el` and of its ancestors can read, asked under a resting drive: each ancestor's
+   author match (core/css/css_style_declaration.h's cssom_match_ask), whose computed values say whether it is a
+   size query container, and the content box of each that is, on each axis it accepts. False ("not yet") when a
+   match parked or a layout question was suspended on the job. */
 bool container_selector_extents_ask(lxb_dom_element_t *el);
 
 #endif

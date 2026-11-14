@@ -3798,27 +3798,14 @@ CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)
     return sheets;
 }
 
-bool cssom_style_ask(lxb_dom_element_t *el)
+/* `el`'s author match over `sheets` under the resting drive, asked inside the collection bracket, which it
+   closes. */
+static bool cssd_match_ask(lxb_dom_element_t *el, CssAuthorSheets *sheets)
 {
-    CssAuthorSheets *sheets;
     CssMatchResult *match;
     bool closed;
 
-    DCHECK(el != NULL, "an element's style was asked for no element");
-    if (!layout_job_rests_innermost()) return true;
-    DCHECK(!g_collecting_sheets, "a resting author match was asked inside another element's collection");
-    g_collecting_sheets = true;
-    sheets = cssd_author_sheets(node_root(lxb_dom_interface_node(el)), true);
-    if (sheets == NULL) {
-        g_collecting_sheets = false;
-        return false;
-    }
-    /* The query containers a CSS Conditional 5 §5.4 condition reads, asked before this collection begins. */
-    if (css_author_sheets_container_queries(sheets)) {
-        g_collecting_sheets = false;
-        if (!container_selector_extents_ask(el)) return false;
-        g_collecting_sheets = true;
-    }
+    DCHECK(g_collecting_sheets, "a resting author match was asked outside the collection bracket");
     closed = css_cascade_pass_match_ask(el, sheets, &match);
     if (!closed && match == NULL && css_cascade_pass_match_paid(el)) {
         cssd_match_rederive(el, sheets);
@@ -3833,6 +3820,46 @@ bool cssom_style_ask(lxb_dom_element_t *el)
     }
     g_collecting_sheets = false;
     return closed;
+}
+
+/* The root's sheet set, asked inside the collection bracket it opens; NULL, with the bracket closed, when its
+   emission parked. */
+static CssAuthorSheets *cssd_sheets_ask(lxb_dom_element_t *el)
+{
+    CssAuthorSheets *sheets;
+
+    DCHECK(!g_collecting_sheets, "a resting author match was asked inside another element's collection");
+    g_collecting_sheets = true;
+    sheets = cssd_author_sheets(node_root(lxb_dom_interface_node(el)), true);
+    if (sheets == NULL) g_collecting_sheets = false;
+    return sheets;
+}
+
+bool cssom_style_ask(lxb_dom_element_t *el)
+{
+    CssAuthorSheets *sheets;
+
+    DCHECK(el != NULL, "an element's style was asked for no element");
+    if (!layout_job_rests_innermost()) return true;
+    sheets = cssd_sheets_ask(el);
+    if (sheets == NULL) return false;
+    /* The query containers a CSS Conditional 5 §5.4 condition reads, asked before this collection begins. */
+    if (css_author_sheets_container_queries(sheets)) {
+        g_collecting_sheets = false;
+        if (!container_selector_extents_ask(el)) return false;
+        g_collecting_sheets = true;
+    }
+    return cssd_match_ask(el, sheets);
+}
+
+bool cssom_match_ask(lxb_dom_element_t *el)
+{
+    CssAuthorSheets *sheets;
+
+    DCHECK(el != NULL, "an element's author match was asked for no element");
+    if (!layout_job_rests_innermost()) return true;
+    sheets = cssd_sheets_ask(el);
+    return sheets != NULL && cssd_match_ask(el, sheets);
 }
 
 /* THE CASCADE's answer for one property, from the element's cascaded style. What comes out is the cascaded

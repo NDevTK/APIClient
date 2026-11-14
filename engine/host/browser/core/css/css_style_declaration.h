@@ -34,6 +34,11 @@ char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
    read builds the match in place. */
 bool cssom_style_ask(lxb_dom_element_t *el);
 
+/* cssom_style_ask without its query container walk, for that walk itself (core/css/container_selector.h), which
+   asks each ancestor from the root down so that an ancestor's own query containers, the ancestors above it, are
+   asked before it is. With no resting drive innermost it answers true, as cssom_style_ask does. */
+bool cssom_match_ask(lxb_dom_element_t *el);
+
 /* The author origin's sheet set for `root` (core/css/css_author_sheets.h), borrowed from the layout job's
    cascade record, which holds it; built whole at its first ask. */
 struct CssAuthorSheets;

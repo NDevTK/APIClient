@@ -9,8 +9,10 @@
 #include "core/css/css_computed_value.h"
 #include "core/css/css_container.h"
 #include "core/css/css_logical.h"
+#include "core/css/css_style_declaration.h"   /* cssom_match_ask */
 #include "core/dom/element_view.h"
 #include "core/layout/containment.h"
+#include "core/layout/layout_job.h"   /* the served bracket over an asked ancestor's reads */
 #include "core/layout/used_value.h"
 
 /* The physical axes `c` accepts container size queries on. §5.1: `size` "establishes a query container for
@@ -97,17 +99,42 @@ void container_selector_extents(lxb_dom_element_t *el)
     }
 }
 
+/* From the root down, so each ancestor's query containers, the ancestors above it, are asked before its own
+   match is: its author match first, since cs_accepted_axes reads its computed values and the `display` of it and
+   its ancestors, then its content box on each axis it accepts. Under a resting drive innermost those reads are
+   served by the asks; under any other drive they compute what they read. */
 bool container_selector_extents_ask(lxb_dom_element_t *el)
 {
-    lxb_dom_element_t *c;
+    lxb_dom_element_t **chain = NULL, *c;
+    size_t n = 0, cap = 0, i;
+    bool ready = true, served = layout_job_rests_innermost();
     CssPx px;
 
     DCHECK(el != NULL, "a query container's extents were asked for no element");
     for (c = css_parent_element(el); c != NULL; c = css_parent_element(c)) {
-        unsigned axes = cs_accepted_axes(c);
+        if (n == cap) {
+            lxb_dom_element_t **grown = realloc(chain, (cap = cap ? cap * 2 : 16) * sizeof *chain);
 
-        if ((axes & CONTAINER_AXIS_HORIZONTAL) && !used_value_content_ask(c, false, &px)) return false;
-        if ((axes & CONTAINER_AXIS_VERTICAL) && !used_value_content_ask(c, true, &px)) return false;
+            CHECK(grown != NULL, "css: OOM collecting a query container walk's ancestors");
+            chain = grown;
+        }
+        chain[n++] = c;
     }
-    return true;
+    for (i = n; ready && i-- > 0;) {
+        LayoutJobServed sv;
+        unsigned axes;
+
+        c = chain[i];
+        if (!cssom_match_ask(c)) {
+            ready = false;
+            break;
+        }
+        if (served) layout_job_served_begin(&sv, "container_selector_extents_ask's cssom_match_ask");
+        axes = cs_accepted_axes(c);
+        if (served) layout_job_served_end(&sv);
+        ready = (!(axes & CONTAINER_AXIS_HORIZONTAL) || used_value_content_ask(c, false, &px)) &&
+                (!(axes & CONTAINER_AXIS_VERTICAL) || used_value_content_ask(c, true, &px));
+    }
+    free(chain);
+    return ready;
 }
