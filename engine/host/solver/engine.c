@@ -15170,7 +15170,7 @@ static int engine_sched_slice(void) {
                     const char *bodytxt = NULL;
                     size_t bodyn = 0;
                     int si = cur ? cur->script_i : -1;
-                    if (cur && si >= 0 && si < cur->dyn_n) {
+                    if (cur && si >= 0 && si < cur->dyn_n && dyn_body_decoded(cur->dyn[si])) {
                         bodytxt = dyn_body_text(cur->dyn[si]);
                         bodyn = dyn_body_len(cur->dyn[si]);
                     }
