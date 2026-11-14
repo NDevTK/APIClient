@@ -3304,6 +3304,70 @@ static void *cow_in_byte(int32_t b) {
     return blob;
 }
 
+/* The crossing layouts declared for the read (cow.h's cow_record_cross_declare), by name: layouts are statics of
+   their components, so the list holds what every agent of this build declares. */
+static const CowRecord **g_cross_layouts;
+static int g_cross_layouts_n;
+void cow_record_cross_declare(const CowRecord *rec) {
+    const CowRecordCross *x = rec->host;
+
+    DCHECK(x != NULL && x->name != NULL && x->place != NULL && x->at != NULL,
+           "a layout was declared for the cross-session read with no cross-session statement or no inverse place");
+    for (int i = 0; i < g_cross_layouts_n; i++) {
+        if (g_cross_layouts[i] == rec) return;
+        DCHECKF(strcmp(((const CowRecordCross *)g_cross_layouts[i]->host)->name, x->name) != 0,
+                "two crossing layouts share the name `%s`, so a read could not tell which one a record is", x->name);
+    }
+    g_cross_layouts = realloc(g_cross_layouts, sizeof *g_cross_layouts * (size_t)(g_cross_layouts_n + 1));
+    CHECK(g_cross_layouts != NULL, "cow: OOM declaring a crossing layout");
+    g_cross_layouts[g_cross_layouts_n++] = rec;
+}
+static const CowRecord *cow_record_cross_named(const char *name) {
+    for (int i = 0; i < g_cross_layouts_n; i++)
+        if (!strcmp(((const CowRecordCross *)g_cross_layouts[i]->host)->name, name)) return g_cross_layouts[i];
+    return NULL;
+}
+
+/* A component record entry's fields after its owner (cow_host_rec_cross_put's): its layout by name, its target by
+   the owner and the place, and each half's image with its values. A layout whose bytes hold named fields has no
+   inverse of a name yet and is a gap. */
+static bool cow_cross_host_rec(CowCrossIn *in, CowEntry *e, const char **gap) {
+    JSContext *ctx = in->ctx;
+    const char *name = JS_ToCString(ctx, cow_in_next(in));
+    const CowRecord *rec;
+    const CowRecordCross *x;
+    JSValueConst at;
+    int64_t place = 0;
+
+    CHECK(name != NULL, "cow: a cross-session component record names its layout with no string");
+    rec = cow_record_cross_named(name);
+    JS_FreeCString(ctx, name);
+    CHECK(rec != NULL, "cow: a cross-session component record names a layout this build declares none of");
+    x = rec->host;
+    at = cow_in_next(in);
+    CHECK(JS_IsNumber(at) && JS_ToInt64(ctx, &place, at) == 0 && place >= 1 && place <= UINT32_MAX &&
+              JS_IsObject(e->obj),
+          "cow: a cross-session component record names no place, or no owner");
+    if (x->n_names) { *gap = "hostRec named"; return false; }
+    e->rec = rec;
+    e->target = e->state_key = x->at(e->obj, (uint32_t)place);
+    CHECK(e->target != NULL, "cow: a cross-session component record names a place its owner does not hold");
+    for (int h = 0; h < 2; h++) {
+        size_t n = 0;
+        uint8_t *image, *blob;
+
+        if (!cow_in_bool(in)) continue;
+        image = JS_GetArrayBuffer(ctx, &n, cow_in_next(in));
+        CHECK(image != NULL && n == rec->size, "cow: a cross-session component record's image is not its layout's size");
+        blob = reclaim_malloc(rec->size);
+        CHECK(blob != NULL, "cow: OOM reading a component record's cross-session form");
+        memcpy(blob, image, rec->size);
+        for (int v = 0; v < rec->n_val; v++) *(JSValue *)(blob + rec->val_off[v]) = JS_DupValue(ctx, cow_in_next(in));
+        *(h ? &e->a_cur : &e->a_base) = blob;
+    }
+    return true;
+}
+
 /* One entry from `in` into `e`, its index into `*index`. False, with `*gap`, for a kind this reader has none for;
    `e` is then whole enough for cow_entries_free. */
 static bool cow_cross_entry(CowCrossIn *in, CowEntry *e, int *index, const char **gap) {
@@ -3361,7 +3425,7 @@ static bool cow_cross_entry(CowCrossIn *in, CowEntry *e, int *index, const char 
           "cow: a cross-session record leads an entry with a kind no walk writes");
     e->is_state = 1;
     e->state_kind = -1 - lead;
-    if (e->state_kind == COW_STATE_HOST_REC) { *gap = "hostRec"; return false; }
+    if (e->state_kind == COW_STATE_HOST_REC) return cow_cross_host_rec(in, e, gap);
     if (e->state_kind == COW_STATE_BODY) {
         CHECK(JS_VALUE_GET_TAG(e->obj) == JS_TAG_FUNCTION_BYTECODE,
               "cow: a cross-session body mark names no bytecode");

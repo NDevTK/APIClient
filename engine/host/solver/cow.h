@@ -280,7 +280,9 @@ typedef struct CowRecordName {
    its owner's records (nonzero), so an entry names its target by the owner and the place, never by address, and
    `names`, every field of its bytes that holds a pointer or a process-local id. A record whose `names` all answer
    crosses; one whose field names a target with no name in another process does not, and the census names it
-   `unnamed`.
+   `unnamed`. `at` is `place`'s inverse, the record at a place among the owner's records (NULL for none), which a
+   cross-session read names its target by; a layout is found by its name once cow_record_cross_declare has
+   declared it.
    Named residual. Not covered: a layout whose pointer fields are not declared (a string, a type, a module) has no
    statement and does not cross. Next diff builds: each such layout's `names`. Absence shows as: `heap state
    hostRec <site>` rows in the cross census for those layouts' capture sites. */
@@ -289,7 +291,11 @@ typedef struct CowRecordCross {
     uint32_t (*place)(JSValueConst owner, const void *p);
     const CowRecordName *names;
     int n_names;
+    void *(*at)(JSValueConst owner, uint32_t place);
 } CowRecordCross;
+/* A crossing layout declared for the cross-session read, at its component's class declaration; declaring it again
+   is a no-op, and two layouts may not share a name. */
+void cow_record_cross_declare(const CowRecord *rec);
 /* A CowRecordName for a `char *` field: its bytes as a string, or null. */
 bool cow_record_name_cstr(JSContext *ctx, const void *rec, const void *field, JSValue *out);
 
@@ -695,8 +701,8 @@ bool cow_baseline_shown(void);
    (`vals`, borrowed: each entry takes its own references), and the entry count the writer stated
    (cow_entry_count). Every field must have its walk's type and every index must be within the count once; a record
    that does not is refused with CHECK. NULL, with the kind this reader has none for in `gap`, for an entry no walk
-   writes (`entry unwritten`), a component record (CowRecordCross names no inverse of a place) or a weak entry whose
-   key was collected. The segment holds one reference (cow_seg_cross_release); the head is a delta of its own
+   writes (`entry unwritten`), a component record whose layout names fields (`hostRec named`: no inverse of a name
+   yet) or a weak entry whose key was collected. The segment holds one reference (cow_seg_cross_release); the head is a delta of its own
    (cow_delta_release), unapplied, whose fork generation is `fork_gen`. */
 int         cow_entry_count(const CowDelta *d, const void *seg);
 const void *cow_seg_cross_read(JSContext *ctx, const void *below, const JSValue *vals, int n, int count,

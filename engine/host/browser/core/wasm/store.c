@@ -51,9 +51,32 @@ static uint32_t data_place(JSValueConst owner, const void *p)
 {
     return list_place(&wasm_store_of(owner)->datas, p, sizeof(WasmDataInstance));
 }
-static const CowRecordCross COUNT_CROSS = { "wasm store count", count_place };
-static const CowRecordCross GLOBAL_CROSS = { "wasm store global", global_place };
-static const CowRecordCross DATA_CROSS = { "wasm store data", data_place };
+static void *list_place_at(const WasmList *l, uint32_t place, size_t size)
+{
+    size_t k = (size_t)place - 1;
+
+    return place >= 1 && k / WASM_LIST_CHUNK < l->n_chunks ? l->chunks[k / WASM_LIST_CHUNK] + k % WASM_LIST_CHUNK * size
+                                                           : NULL;
+}
+static void *count_at(JSValueConst owner, uint32_t place)
+{
+    WasmStore *s = wasm_store_of(owner);
+    WasmList *lists[] = { &s->funcs, &s->globals, &s->tables, &s->mems, &s->elems, &s->datas, &s->instances,
+                          &s->types };
+
+    return place >= 1 && place <= sizeof lists / sizeof *lists ? &lists[place - 1]->n : NULL;
+}
+static void *global_at(JSValueConst owner, uint32_t place)
+{
+    return list_place_at(&wasm_store_of(owner)->globals, place, sizeof(WasmGlobalInstance));
+}
+static void *data_at(JSValueConst owner, uint32_t place)
+{
+    return list_place_at(&wasm_store_of(owner)->datas, place, sizeof(WasmDataInstance));
+}
+static const CowRecordCross COUNT_CROSS = { "wasm store count", count_place, .at = count_at };
+static const CowRecordCross GLOBAL_CROSS = { "wasm store global", global_place, .at = global_at };
+static const CowRecordCross DATA_CROSS = { "wasm store data", data_place, .at = data_at };
 static const CowRecord COUNT_REC = { sizeof(size_t), NULL, 0, .host = &COUNT_CROSS };
 static const CowRecord FUNC_REC = { sizeof(WasmFuncInstance), NULL, 0 };
 static const CowRecord GLOBAL_REC = { sizeof(WasmGlobalInstance), NULL, 0, .host = &GLOBAL_CROSS };
@@ -369,6 +392,9 @@ void wasm_store_class_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
     JS_NewClass(JS_GetRuntime(ctx), g_class, &def);
     agent_state_class("wasm_store", &g_class, "§4.2.3's store class");
+    cow_record_cross_declare(&COUNT_REC);
+    cow_record_cross_declare(&GLOBAL_REC);
+    cow_record_cross_declare(&DATA_REC);
     wasm_type_registry_init(&g_registry);
     agent_state_zeroed("wasm_store", g_registry, "§3.2.11's agent type registry");
 }

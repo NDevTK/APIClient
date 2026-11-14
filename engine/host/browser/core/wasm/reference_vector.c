@@ -47,10 +47,20 @@ static uint32_t chunk_place(JSValueConst owner, const void *p)
         if (r->chunks[k] == p) return (uint32_t)(k + 1);
     return 0;
 }
+static void *length_at(JSValueConst owner, uint32_t place)
+{
+    return place == 1 ? &refs_of(owner)->length : NULL;
+}
+static void *chunk_at(JSValueConst owner, uint32_t place)
+{
+    const WasmRefs *r = refs_of(owner);
+
+    return place >= 1 && place <= r->n_chunks ? r->chunks[place - 1] : NULL;
+}
 /* Neither record owns a JSValue or holds a pointer: a length, and elements whose references are function
    addresses. */
-static const CowRecordCross LENGTH_CROSS = { "wasm refs length", length_place };
-static const CowRecordCross CHUNK_CROSS = { "wasm refs chunk", chunk_place };
+static const CowRecordCross LENGTH_CROSS = { "wasm refs length", length_place, .at = length_at };
+static const CowRecordCross CHUNK_CROSS = { "wasm refs chunk", chunk_place, .at = chunk_at };
 static const CowRecord LENGTH_REC = { sizeof(WasmRefsLength), NULL, 0, .host = &LENGTH_CROSS };
 static const CowRecord CHUNK_REC = { WASM_REFS_CHUNK * sizeof(WasmValue), NULL, 0, .host = &CHUNK_CROSS };
 
@@ -183,6 +193,8 @@ void wasm_refs_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
     JS_NewClass(JS_GetRuntime(ctx), g_class, &def);
     agent_state_class("wasm_refs", &g_class, "§4.2.8's and §4.2.12's reference vector class");
+    cow_record_cross_declare(&LENGTH_REC);
+    cow_record_cross_declare(&CHUNK_REC);
 }
 
 void wasm_refs_free(void)

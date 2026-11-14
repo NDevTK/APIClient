@@ -431,8 +431,12 @@ static const CowRecordName PROXY_NAMES[] = {
     WP_NAME(creator, proxy_name_creator),
 };
 #undef WP_NAME
+static void *proxy_at(JSValueConst owner, uint32_t place)
+{
+    return place == 1 ? JS_GetOpaque(owner, g_proxy_class) : NULL;
+}
 static const CowRecordCross PROXY_CROSS = { "window proxy", proxy_place, PROXY_NAMES,
-                                            (int)(sizeof PROXY_NAMES / sizeof PROXY_NAMES[0]) };
+                                            (int)(sizeof PROXY_NAMES / sizeof PROXY_NAMES[0]), proxy_at };
 static const CowRecord PROXY_REC = { sizeof(ProxyData), PROXY_VALS, 6, .host = &PROXY_CROSS };
 
 /* The read accessor answers the flow's view as a const record and captures nothing; proxy_for_write captures before
@@ -3953,6 +3957,7 @@ void window_proxy_init(JSContext *ctx)
     DCHECK(origin_agent() != NULL, "§7.2.1's surface was declared in an agent with no origin");
     JS_NewClassID(rt, &g_proxy_class);
     JS_NewClass(rt, g_proxy_class, &d);
+    cow_record_cross_declare(&PROXY_REC);
     proxy_capture_names(ctx);
     /* The pool entries are the agent's (a declaration is a runtime registration, and every realm's members carry
        the same ids); only the objects are per realm. */

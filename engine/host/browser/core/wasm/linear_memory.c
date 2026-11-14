@@ -51,9 +51,19 @@ static uint32_t chunk_place(JSValueConst owner, const void *p)
         if (m->chunks[k] == p) return (uint32_t)(k + 1);
     return 0;
 }
+static void *size_at(JSValueConst owner, uint32_t place)
+{
+    return place == 1 ? &memory_of(owner)->size : NULL;
+}
+static void *chunk_at(JSValueConst owner, uint32_t place)
+{
+    const WasmLinearMemory *m = memory_of(owner);
+
+    return place >= 1 && place <= m->n_chunks ? m->chunks[place - 1] : NULL;
+}
 /* Neither record owns a JSValue or holds a pointer: a page count, and a chunk of the memory's bytes. */
-static const CowRecordCross SIZE_CROSS = { "wasm memory size", size_place };
-static const CowRecordCross CHUNK_CROSS = { "wasm memory chunk", chunk_place };
+static const CowRecordCross SIZE_CROSS = { "wasm memory size", size_place, .at = size_at };
+static const CowRecordCross CHUNK_CROSS = { "wasm memory chunk", chunk_place, .at = chunk_at };
 static const CowRecord SIZE_REC = { sizeof(WasmMemorySize), NULL, 0, .host = &SIZE_CROSS };
 static const CowRecord CHUNK_REC = { WASM_MEMORY_CHUNK, NULL, 0, .host = &CHUNK_CROSS };
 
@@ -235,6 +245,8 @@ void wasm_memory_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
     JS_NewClass(JS_GetRuntime(ctx), g_class, &def);
     agent_state_class("wasm_memory", &g_class, "§4.2.9's memory instance class");
+    cow_record_cross_declare(&SIZE_REC);
+    cow_record_cross_declare(&CHUNK_REC);
 }
 
 void wasm_memory_free(void)
