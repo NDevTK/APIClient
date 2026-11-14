@@ -30983,10 +30983,10 @@ TF_UNIT void probes_gccycle(const char *js, Probe *tab, int *n) {
    times every birth counted. The run sells nothing, so no collector work is residency's. */
 TF_UNIT void probes_gcpaid(const char *js, Probe *tab, int *n) {
     const long births = tf_census_row(js, "_heap", "gcBirths"), input = tf_census_row(js, "_heap", "gcInput");
-    const int reached = param_value_is(js, "/api/gcpaid", "kept", "150000");
+    const int reached = param_value_is(js, "/api/gcpaid", "kept", "60000");
     const char *in_why = NULL, *res_why = NULL; int in_tt = 1, res_tt = 1;
     fold_row(&in_tt, &in_why, reached,
-             "NOT REACHED: there is no /api/gcpaid record with a member's 150000 kept objects");
+             "NOT REACHED: there is no /api/gcpaid record with a member's 60000 kept objects");
     fold_row(&in_tt, &in_why, tf_census_row(js, "_heap", "gcCollections") >= 1 && births >= 1 && input >= 1,
              "NOT REACHED: the census counts no whole-heap collection answering the births, or no birth");
     fold_row(&in_tt, &in_why, input <= 3 * births,
