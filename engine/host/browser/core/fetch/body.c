@@ -116,6 +116,17 @@ static void body_spans_free(JSRuntime *rt, BodyState *b)
     b->spancap = 0;
 }
 
+static const JSRecordField BODY_SPAN_FIELDS[] = {
+#define X(f) { offsetof(BodySpan, f), JS_REC_CSTR, 0, NULL, NULL },
+    BODY_SPAN_OWNED(X)
+#undef X
+};
+const JSRecordLayout body_span_layout = { sizeof(BodySpan), NULL, 0, BODY_SPAN_FIELDS,
+                                          (int)(sizeof BODY_SPAN_FIELDS / sizeof BODY_SPAN_FIELDS[0]),
+                                          .runtime_memory = true };
+uint32_t body_state_bytes_count(const BodyState *b) { return b->bytes ? (uint32_t)(b->len + 1) : 0; }
+uint32_t body_state_span_count(const BodyState *b) { return (uint32_t)b->spancap; }
+
 void body_state_mark(JSRuntime *rt, BodyState *b, JS_MarkFunc *mark_func)
 {
     /* THE VALUE ARMS ONLY, AND THE OTHER TWO ARMS ARE EMPTY ON PURPOSE. A buffer and the span record hold no
@@ -244,6 +255,7 @@ static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
                    surface publishes it as a byte the request sends. quickjs.c's js_ab_span_push refuses the
                    same way for the same reason. */
                 CHECK(grown != NULL, "body: OOM recording which bytes of a request body are unknown input");
+                memset(grown + b->spancap, 0, (size_t)(want - b->spancap) * sizeof *grown);
                 b->span = grown;
                 b->spancap = want;
             }

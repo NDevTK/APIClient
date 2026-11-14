@@ -94,34 +94,28 @@ enum { RESPONSE_TYPE_DEFAULT = 0, RESPONSE_TYPE_BASIC, RESPONSE_TYPE_CORS, RESPO
 static const char *const RESPONSE_TYPE_NAME[] = { "default", "basic", "cors", "error", "opaque",
                                                   "opaqueredirect" };
 
-/* THE COLLECTOR RUNS AFTER THE RELEASE COLUMN, so neither this nor the mark below may reach the record
-   through an id its own release has already given back — core/agent_state.h's closing paragraph. The class is
-   a fact the collector ALREADY HAS: it dispatched to these two THROUGH it. */
-static void response_finalizer(JSRuntime *rt, JSValue val)
+/* The record a Response's object holds, by which the runtime marks and frees it and the flow graph writes it by
+   content: the URL list, the Headers object and the body's two values, the status message, and the body's bytes
+   and spans (body.h's body_span_layout). */
+#define RD_OFF(f) (uint16_t)offsetof(ResponseData, f)
+static const uint16_t RESPONSE_VALS[] = { RD_OFF(url_list), RD_OFF(headers), RD_OFF(body.stream),
+                                          RD_OFF(body.unknown) };
+static uint32_t response_bytes_count(const void *rec)
 {
-    JSClassID id;
-    ResponseData *d = JS_GetAnyOpaque(val, &id);
-    if (d) {
-        JS_FreeValueRT(rt, d->headers);
-        JS_FreeValueRT(rt, d->url_list);
-        body_state_free(rt, &d->body);
-        js_free_rt(rt, d->status_text); js_free_rt(rt, d);
-    }
+    return body_state_bytes_count(&((const ResponseData *)rec)->body);
 }
-
-/* The Headers object and the URL list a Response holds are JSValues in the class opaque, which the collector
-   cannot see through — and a Headers can reach back (nothing today, but the cycle is the collector's problem to
-   be told about, not the component's to promise will not form). This list is the SAME list the finalizer above
-   frees, for the reason CLAUDE.md §Architecture gives: a field added to one and not the other is caught by
-   reading the two together. */
-static void response_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+static uint32_t response_span_count(const void *rec)
 {
-    JSClassID id;
-    ResponseData *d = JS_GetAnyOpaque(val, &id);
-    if (d) JS_MarkValue(rt, d->headers, mark_func);
-    if (d) JS_MarkValue(rt, d->url_list, mark_func);
-    if (d) body_state_mark(rt, &d->body, mark_func);
+    return body_state_span_count(&((const ResponseData *)rec)->body);
 }
+static const JSRecordField RESPONSE_FIELDS[] = {
+    { RD_OFF(status_text), JS_REC_CSTR, 0, NULL, NULL },
+    { RD_OFF(body.bytes), JS_REC_POD_ARRAY, 1, response_bytes_count, NULL },
+    { RD_OFF(body.span), JS_REC_INLINE_ARRAY, 0, response_span_count, &body_span_layout },
+};
+static const JSRecordLayout RESPONSE_LAYOUT = { sizeof(ResponseData), RESPONSE_VALS, 4, RESPONSE_FIELDS, 3,
+                                                .runtime_memory = true };
+#undef RD_OFF
 
 static ResponseData *response_of(JSValueConst v) { return JS_GetOpaque(v, g_response_class); }
 
@@ -847,7 +841,7 @@ static const IdlStepDecl js_response_ctor_decl = {
 
 void response_init(JSContext *ctx)
 {
-    JSClassDef def = { "Response", .finalizer = response_finalizer, .gc_mark = response_gc_mark };
+    JSClassDef def = { "Response", .record = &RESPONSE_LAYOUT };
     JSRuntime *rt = JS_GetRuntime(ctx);
     /* `optional BodyInit? body = null, optional ResponseInit init = {}`. The dictionary's members are listed in
        the order Web IDL reads them, which is lexicographic and not the order §5.5 uses them in. */

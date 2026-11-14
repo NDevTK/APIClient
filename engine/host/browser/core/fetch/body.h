@@ -203,6 +203,15 @@ void body_install(JSContext *ctx, JSValueConst proto, int handle);
    and its finalizer are where this belongs. */
 void body_state_mark(JSRuntime *rt, BodyState *b, JS_MarkFunc *mark_func);
 
+/* The same list, for an including interface whose class declares a record layout (quickjs.h's JSRecordLayout),
+   on the engine's allocator: the state's two values (`stream`, `unknown`) are among the record's `val_off`,
+   `bytes` is a POD array of body_state_bytes_count bytes (its NUL included), and `span` an inline array of
+   body_state_span_count spans laid out by body_span_layout, counted by capacity, whose slots past `nspan` are
+   zero. */
+extern const JSRecordLayout body_span_layout;
+uint32_t body_state_bytes_count(const BodyState *b);
+uint32_t body_state_span_count(const BodyState *b);
+
 /* THE SAME LIST, FOR A HOLDER THAT IS A STEP STATE RATHER THAN A CLASS OPAQUE — the declaration of everything
  * a BodyState owns, handed to the one list quickjs-step.h's `visit` contract is about.
  *
