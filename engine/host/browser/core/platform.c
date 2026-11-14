@@ -1849,6 +1849,10 @@ void platform_document_install(JSContext *ctx, JSValueConst global, lxb_html_doc
             PLATFORM[i].install(ctx, global, doc);
 
 #if APICLIENT_DEV
+    /* The audit below is a dev build's second derivation, so it runs in an unpriced span: its exposure questions
+       parse URLs (§3.3.13 [SecureContext]'s potentially trustworthy test), whose host decode a release build
+       neither runs nor charges. */
+    APICLIENT_UNPRICED_BLOCK {
     /* Web IDL §3.8's descriptor walk over the global, now that this column has finished. core/realm.c also runs it
        at the end of the per-realm intrinsics, which ends a worker realm's construction but not a Window's. It runs
        before the witness loop because it names the identifier that reached the global the wrong way (an
@@ -1895,6 +1899,7 @@ void platform_document_install(JSContext *ctx, JSValueConst global, lxb_html_doc
                 "answer false here and answers true. `%s` installs it unconditionally; the install states its "
                 "exposure as data (the `_exposed` installers' IdlExposure parameter), never as an `if`",
                 PLATFORM_WITNESS[i].name, PLATFORM_WITNESS[i].name, PLATFORM_WITNESS[i].component);
+    }
     }
 #endif
 }
