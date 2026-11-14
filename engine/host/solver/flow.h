@@ -2235,10 +2235,18 @@ void  flow_restore_begin(Flow *f);
 void  flow_restore_end(Flow *f);
 /* Frees a written member's bytes, in memory or on the disk tier, and the graph's anchors. */
 void  flow_sold_free(JSContext *ctx, FlowSold *s);
-/* The written stub of least weight, other than `keep`, that `ok` answers for (engine.c: its bytes resident, or a
-   segment of its chain movable): the one whose memory the pager moves to the disk tier first; NULL when none
-   stands. */
+/* The written stub of least weight, other than `keep`, that `ok` answers for (engine.c: a segment of its chain
+   movable): the one whose chain the pager moves to the disk tier first; NULL when none stands. */
 Flow *flow_sold_worst(const Flow *keep, bool (*ok)(const Flow *m));
+/* The written stub lowest in the order (flow_order_cmp), other than `keep`, whose bytes are resident: the one whose
+   write the pager moves to the disk tier first (engine.c's engine_reclaim_tail); NULL when none stands. Counted
+   for the census: the asks, the written stubs they read, the families they read off an index, and the most
+   written stubs standing at one ask (lifetime, and a high-water mark). */
+Flow *flow_sold_least_resident(const Flow *keep);
+int64_t flow_sold_pick_asks(void);
+int64_t flow_sold_pick_reads(void);
+int64_t flow_sold_pick_families(void);
+int64_t flow_sold_pick_standing_max(void);
 int   flow_cold(const Flow *f);
 /* The stubs standing, and the stubs that have left the registry (flow_remove): every member ever sold is one or
    the other. */

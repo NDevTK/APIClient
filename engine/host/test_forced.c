@@ -1696,13 +1696,23 @@ static void tf_keep_watch(void) {
    bill as it stands after. It stops when no member but that one is resident; `sale` then asks the edge once more,
    whose exit at the floor moves a written stub's bytes to the disk tier, and `salefloor` asks it until it answers
    at the floor, each answer a move to the disk tier. A held member is never sold. */
+/* The written stubs whose bytes are here rather than on the disk tier. */
+static int tf_bytes_resident(void) {
+    int n = 0;
+    for (int i = 0; flow_at(i); i++) n += flow_cold(flow_at(i)) && flow_at(i)->sold && !flow_at(i)->sold->spill_key;
+    return n;
+}
+
 /* `salemany`'s act (fixture/sale.h): at every payment whose bill lists /api/sl-many-owed, sells every member but
-   the one switched in, as tf_sale_act does once; `payments` such bills, `gave` the members given back. */
-static struct { long payments, gave; } g_tf_many;
+   the one switched in, as tf_sale_act does once, then asks the edge while a written stub's bytes are here, each
+   answer at the floor a move of one stub's bytes to the disk tier; `payments` such bills, `gave` the members given
+   back, `moved` the answers after them. */
+static struct { long payments, gave, moved; } g_tf_many;
 static const char *tf_sale_many_act(const char *urls) {
     if (g_tf_pressure_none || !strstr(urls, "/api/sl-many-owed")) return urls;
     g_tf_many.payments++;
     while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_many.gave++;
+    while (tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) g_tf_many.moved++;
     return engine_pending_fetches();
 }
 
@@ -20228,7 +20238,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    head holds an await continuation's activation swap, its report reading the resumed body's write.
    sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch machine called.
    sale-many-index: in salemany, a pick the dev oracle compared stood over a thousand written stubs, and the
-   index answered every compared ask as a walk of the order did. */
+   index answered every compared ask as a walk of the order did.
+   sale-many-spill-index: in salemany, the pager's pick of the stub whose bytes go to the disk tier stood over
+   a thousand written stubs and read at most four per family it read off an index. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -20245,10 +20257,10 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *awhy = NULL, *kwhy = NULL, *rwhy = NULL, *hwhy = NULL, *gk = strstr(js, "\"waitsGapKinds\":{");
     const char *prwhy = NULL, *pmwhy = NULL, *plwhy = NULL, *ptwhy = NULL, *awwhy = NULL, *arwhy = NULL;
     int aw = 1, ar = 1, rs = 1, an = 1, ap = 1, rw = 1, fw = 1, fr = 1, cw = 1, cr = 1, sw = 1, sr = 1, dw = 1, dr = 1;
-    int mi = 1;
+    int mi = 1, ms = 1;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
-    const char *miwhy = NULL;
+    const char *miwhy = NULL, *mswhy = NULL;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
 
     fold_row(&lt, &lwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
@@ -20487,6 +20499,19 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "the index's answers to the compared asks digest differently from a walk of the order's members, "
                  "written stubs included: the index and the linear pick disagree on some ask");
     }
+    {
+        const long asks = tf_census_row(js, "_cold", "soldPickAsks");
+        const long reads = tf_census_row(js, "_cold", "soldPickReads");
+        const long fams = tf_census_row(js, "_cold", "soldPickFamilies");
+
+        fold_row(&ms, &mswhy, g_tf_many.moved > 0 && asks > 0 &&
+                                  tf_census_row(js, "_cold", "soldPickStandingMax") >= 1000,
+                 "NOT ARMED: the act moved no written stub's bytes, or no pick of one stood over a thousand written "
+                 "stubs (`soldPickAsks`, `soldPickStandingMax`)");
+        fold_row(&ms, &mswhy, reads <= 4 * fams,
+                 "the pager's pick of the stub whose bytes go to the disk tier read more than four written stubs "
+                 "per family it read off an index (`soldPickReads`, `soldPickFamilies`): it walks the written list");
+    }
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -20565,6 +20590,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-find-written", fw, "slFdOwe", SESS_EXPLORE, fwwhy },
         { "sale-find-returns", fr, "slFdOwe", SESS_EXPLORE, frwhy },
         { "sale-many-index", mi, "slManyB", SESS_EXPLORE, miwhy },
+        { "sale-many-spill-index", ms, "slManyB", SESS_EXPLORE, mswhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },

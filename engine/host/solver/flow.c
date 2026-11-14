@@ -2864,10 +2864,12 @@ static void flow_rows_release(Flow *f);
 
 /* The stubs standing and the stubs departed (flow.h). */
 static int g_cold_n;
+static long g_rest_n;   /* the written list's length */
 static void flow_rest_link(Flow *f) {
     f->rest_prev = NULL; f->rest_next = g_rest_head;
     if (g_rest_head) g_rest_head->rest_prev = f;
     g_rest_head = f;
+    g_rest_n++;
 }
 static const Flow *g_sale_of;   /* the member a sale is open on, NULL between sales */
 static void flow_rest_unlink(Flow *f) {
@@ -2876,6 +2878,7 @@ static void flow_rest_unlink(Flow *f) {
     else g_rest_head = f->rest_next;
     if (f->rest_next) f->rest_next->rest_prev = f->rest_prev;
     f->rest_prev = f->rest_next = NULL;
+    g_rest_n--;
 }
 
 /* The record index of the host-owed written stubs: by a record's object, the stubs whose register holds it or whose
@@ -4932,6 +4935,31 @@ static int flow_order_cmp(const FlowOrderKey *a, const FlowOrderKey *b) {
 static int flow_order_above(const Flow *a, const Flow *b) {
     FlowOrderKey ka = flow_order_key(a), kb = flow_order_key(b);
     return flow_order_cmp(&ka, &kb) > 0;
+}
+
+/* The pager's disk-tier ask (flow_sold_least_resident): the asks, the written stubs they read, the families they
+   read off an index, and the most written stubs standing at one ask. Lifetime, and a high-water mark. */
+static int64_t g_spick_asks, g_spick_reads, g_spick_fams, g_spick_standing_max;
+int64_t flow_sold_pick_asks(void) { return g_spick_asks; }
+int64_t flow_sold_pick_reads(void) { return g_spick_reads; }
+int64_t flow_sold_pick_families(void) { return g_spick_fams; }
+int64_t flow_sold_pick_standing_max(void) { return g_spick_standing_max; }
+
+Flow *flow_sold_least_resident(const Flow *keep) {
+    Flow *least = NULL;
+    FlowOrderKey lk = { 0 };
+
+    g_spick_asks++;
+    if (g_rest_n > g_spick_standing_max) g_spick_standing_max = g_rest_n;
+    for (Flow *m = g_rest_head; m; m = m->rest_next) {
+        FlowOrderKey k;
+
+        g_spick_reads++;
+        if (m == keep || m->sold->spill_key != 0) continue;
+        k = flow_order_key(m);
+        if (!least || flow_order_cmp(&k, &lk) < 0) { least = m; lk = k; }
+    }
+    return least;
 }
 
 /* Does `a` rank strictly above the incumbent `seed`, birth order aside: the one condition on which the thread moves

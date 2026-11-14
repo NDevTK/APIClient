@@ -13359,9 +13359,8 @@ long engine_chain_rec_json(char *buf, size_t cap) {
     return acc.rec / 1024;
 }
 
-/* The pager's two disk-tier moves pick a written stub by what it still holds here: its write's bytes, or a frozen
-   segment of its chain no chain a switch-in may apply reaches. */
-static bool sale_bytes_resident(const Flow *m) { return m->sold->spill_key == 0; }
+/* The pager's second disk-tier move picks a written stub by a frozen segment of its chain no chain a switch-in may
+   apply reaches; its first, by its write's bytes still here (flow_sold_least_resident). */
 static bool sale_chain_spillable(const Flow *m) { return cow_chain_spillable(m->delta); }
 
 /* A frozen segment of the chain of the least valuable written stub that has one no resident chain reaches, moved
@@ -13748,7 +13747,7 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
        are the only copy of its state within this build, so they are relocated, never given back. */
     if (!tail) {
         const Flow *keep = g_reclaim_keep ? g_reclaim_keep : flow_running();
-        Flow *w = flow_sold_worst(keep, sale_bytes_resident);
+        Flow *w = flow_sold_least_resident(keep);
 
         if (w && engine_sale_spill(w)) {
             g_sold_spilled++;
