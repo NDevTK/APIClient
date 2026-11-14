@@ -49201,7 +49201,7 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
     static const char *const base[] = { "bytecode", "stepRoot", "asyncCall", "holdsEval" };
     static const char *const frame[] = { "call", "async", "generator", "asyncGeneratorCreate",
                                          "asyncGeneratorDrive", "anchor", "callHoldsEval", "asyncResume" };
-    static const char *const field[] = { "strbuf", "props", "slots", "buf", "atom", "array", "shared", "maprec",
+    static const char *const field[] = { "strbuf", "props", "slots", "atom", "array", "shared", "maprec",
                                          "reexec", "tree", "machine", "views", "subSequence" };
     static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell", "host" };
     char name[ATOM_GET_STR_BUF_SIZE];
@@ -49868,11 +49868,26 @@ static void fg_mr_array(JSContext *ctx, void **slot, size_t size, int n, int cap
     for (int i = 0; i < n; i++) each(ctx, a + size * (size_t)i, (JSStepVisit *)&fg_step_read);
     *slot = a;
 }
+/* The state's byte copy holds the length its declaration names the buffer by (an allocation `cap`), which the
+   bytes must agree with. */
+static void fg_mr_buf(JSContext *ctx, void **slot, size_t bytes) {
+    FGReader *r = g_fg_reader;
+    void *b;
+
+    *slot = NULL;
+    if (!fg_r8(r)) return;
+    CHECK(fg_r32(r) == bytes, "flow graph: a machine's serialized buffer is not the length its declaration names");
+    b = js_malloc(ctx, bytes ? bytes : 1);
+    CHECK(b != NULL, "flow graph: OOM rebuilding a machine's buffer");
+    memcpy(b, fg_take(r, bytes), bytes);
+    *slot = b;
+}
 static void fg_mr_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
     (void)ctx; (void)destroy;
     *slot = NULL;
 }
-static const JSStepVisit fg_step_read = { .val = fg_mr_val, .array = fg_mr_array, .cache = fg_mr_cache };
+static const JSStepVisit fg_step_read = { .val = fg_mr_val, .buf = fg_mr_buf, .array = fg_mr_array,
+                                          .cache = fg_mr_cache };
 
 /* A machine (fg_machine), rebuilt as tramp_step_state_clone builds a copy: its bytes, then its arguments and
    the header's owned values read where the copy takes references, the borrowed slots dead at rest, and its
@@ -87200,7 +87215,7 @@ static void js_reaction_park_free(JSContext *ctx, void *opaque)
 static FGWriter *g_fg_frames;
 enum { FG_FRAME_CALL, FG_FRAME_ASYNC, FG_FRAME_GENERATOR, FG_FRAME_AGEN_CREATE, FG_FRAME_AGEN_DRIVE, FG_FRAME_ANCHOR,
        FG_FRAME_CALL_EVAL, FG_FRAME_ASYNC_RESUME };
-enum { FG_SF_STRBUF, FG_SF_PROPS, FG_SF_SLOTS, FG_SF_BUF, FG_SF_ATOM, FG_SF_ARRAY, FG_SF_SHARED, FG_SF_MAPREC,
+enum { FG_SF_STRBUF, FG_SF_PROPS, FG_SF_SLOTS, FG_SF_ATOM, FG_SF_ARRAY, FG_SF_SHARED, FG_SF_MAPREC,
        FG_SF_REEXEC, FG_SF_TREE, FG_SF_MACHINE, FG_SF_VIEWS, FG_SF_SUBSEQ };
 
 /* A part of a frame with no writer: a survey records it, and a strict write stops on it by the survey's name. */
@@ -87245,8 +87260,8 @@ static void fg_frame_mark(JSRuntime *rt, JSGCObjectHeader *gp)
 }
 static void fg_mark_nothing(JSRuntime *rt, JSGCObjectHeader *gp) { (void)rt; (void)gp; }
 
-/* A step declaration's fields by kind. A value, an array of values and a re-derivable cache are slots the machine
-   writer has (fg_machine); a held machine is surveyed as one and is a gap of its holder. `g_fg_sf_noted` counts the gaps
+/* A step declaration's fields by kind. A value, an array of values, an owned byte buffer and a re-derivable cache
+   are slots the machine writer has (fg_machine); a held machine is surveyed as one and is a gap of its holder. `g_fg_sf_noted` counts the gaps
    noted, so fg_frame_machine knows whether the machine it surveys has any. */
 static void fg_frame_machine(FGWriter *w, JSStepHdr *h);
 static const JSStepVisit fg_step_fields;
@@ -87260,7 +87275,7 @@ static void fg_sf_props(JSContext *ctx, JSPropertyEnum **slot, uint32_t n) {
 static void fg_sf_slots(JSContext *ctx, ValueSlot **slot, int64_t cap, int64_t from, int64_t to) {
     (void)ctx; (void)slot; (void)cap; (void)from; (void)to; fg_sf_note(FG_SF_SLOTS);
 }
-static void fg_sf_buf(JSContext *ctx, void **slot, size_t bytes) { (void)ctx; (void)slot; (void)bytes; fg_sf_note(FG_SF_BUF); }
+static void fg_sf_buf(JSContext *ctx, void **slot, size_t bytes) { (void)ctx; (void)slot; (void)bytes; }
 static void fg_sf_atom(JSContext *ctx, JSAtom *slot) { (void)ctx; (void)slot; fg_sf_note(FG_SF_ATOM); }
 static void fg_sf_machine(JSContext *ctx, void **slot) {
     (void)ctx;
@@ -87390,7 +87405,8 @@ static const ContRecFieldsVisit fg_recw = { fg_recw_val, fg_recw_val, fg_recw_at
                                             fg_recw_desc_out, fg_recw_other };
 
 /* A step machine's declared fields in the strict write: a value, an array of values as its count, its capacity and
-   its live elements, and a cache as nothing. Every other kind is a gap fg_frame_machine has refused. */
+   its live elements, an owned buffer as its declared length and bytes, and a cache as nothing. Every other kind is
+   a gap fg_frame_machine has refused. */
 static FGBuf *g_fg_mout;
 static const JSStepVisit fg_step_write;
 static void fg_mw_val(JSContext *ctx, JSValue *slot) { (void)ctx; fg_value(g_fg_frames, g_fg_mout, *slot); }
@@ -87404,15 +87420,26 @@ static void fg_mw_array(JSContext *ctx, void **slot, size_t size, int n, int cap
     fg_u32(g_fg_mout, (uint32_t)cap);
     for (int i = 0; i < n; i++) each(ctx, (uint8_t *)*slot + size * (size_t)i, (JSStepVisit *)&fg_step_write);
 }
+/* An owned buffer of `bytes` (JSStepVisit.buf), which a fork copies whole (js_step_visit_dup_buf): absent, or
+   its length and bytes. */
+static void fg_mw_buf(JSContext *ctx, void **slot, size_t bytes) {
+    (void)ctx;
+    DCHECK(bytes <= UINT32_MAX, "flow graph: a machine's buffer is longer than the writer's length field");
+    fg_u8(g_fg_mout, *slot != NULL);
+    if (!*slot) return;
+    fg_u32(g_fg_mout, (uint32_t)bytes);
+    fg_put(g_fg_mout, *slot, bytes);
+}
 /* A re-derivable cache is shed, as a fork sheds it (JSStepVisit.cache): nothing is written, and the read leaves
    the slot NULL for the machine's next step to rebuild. */
 static void fg_mw_cache(JSContext *ctx, void **slot, void (*destroy)(JSContext *, void *)) {
     (void)ctx; (void)slot; (void)destroy;
 }
-static const JSStepVisit fg_step_write = { .val = fg_mw_val, .array = fg_mw_array, .cache = fg_mw_cache };
+static const JSStepVisit fg_step_write = { .val = fg_mw_val, .buf = fg_mw_buf, .array = fg_mw_array,
+                                           .cache = fg_mw_cache };
 
 /* Whether fg_machine writes `h`: plain past its header, resting, and every declared field a value, an array of
-   values or a cache. The answer fg_frame_machine's survey reaches by noting gaps, asked without noting any. */
+   values, a buffer or a cache. The answer fg_frame_machine's survey reaches by noting gaps, asked without noting any. */
 static bool g_fg_mcheck_ok;
 static const JSStepVisit fg_step_check;
 static void fg_mc_no(void) { g_fg_mcheck_ok = false; }
@@ -87424,7 +87451,7 @@ static void fg_mc_props(JSContext *ctx, JSPropertyEnum **slot, uint32_t n) {
 static void fg_mc_slots(JSContext *ctx, ValueSlot **slot, int64_t cap, int64_t from, int64_t to) {
     (void)ctx; (void)slot; (void)cap; (void)from; (void)to; fg_mc_no();
 }
-static void fg_mc_buf(JSContext *ctx, void **slot, size_t bytes) { (void)ctx; (void)slot; (void)bytes; fg_mc_no(); }
+static void fg_mc_buf(JSContext *ctx, void **slot, size_t bytes) { (void)ctx; (void)slot; (void)bytes; }
 static void fg_mc_atom(JSContext *ctx, JSAtom *slot) { (void)ctx; (void)slot; fg_mc_no(); }
 static void fg_mc_machine(JSContext *ctx, void **slot) { (void)ctx; if (*slot) fg_mc_no(); }
 static void fg_mc_array(JSContext *ctx, void **slot, size_t size, int n, int cap,

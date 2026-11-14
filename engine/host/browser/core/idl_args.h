@@ -955,6 +955,10 @@ typedef struct {
        JSTrampStepDef.script_forbidden). Asked only at the body's own stages, never the pool's or the
        [CEReactions] epilogue's. */
     const char *(*script_forbidden)(int stage, const void *state);
+    /* 1 where every byte of this member's state that `visit` does not name is plain data a byte copy keeps (no
+       borrowed view or pointer the body reads at rest before writing it). The pool's own state is audited so,
+       and its definition states JSTrampStepDef.plain_rest from this; 0 = not audited. */
+    uint8_t     plain_rest;
 } IdlStepDecl;
 
 /* Declare where the optional arguments start. Per §3.6, `undefined` passed for an optional argument with no

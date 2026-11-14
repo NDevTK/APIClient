@@ -724,8 +724,10 @@ static int usp_lookup_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     return rc;
 }
 
+/* The state past its visit is the walk's position and phase bytes. */
 static const IdlStepDecl USP_LOOKUP_DECL = {
-    usp_lookup_step, sizeof(UspLookupState), usp_lookup_visit, NULL, USP_LOOKUP_ALGORITHM, UL_STEPS
+    .body = usp_lookup_step, .state_size = sizeof(UspLookupState), .visit = usp_lookup_visit,
+    .algorithm = USP_LOOKUP_ALGORITHM, .steps = UL_STEPS, .plain_rest = 1
 };
 
 /* URL §6.2's delete(name, value), set(name, value), getAll(name) and sort(): walks of this's list in which each

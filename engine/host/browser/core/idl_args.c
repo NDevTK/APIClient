@@ -6882,6 +6882,11 @@ static int idl_method_id_all(JSContext *ctx, const IdlArgType *types, int nargs,
        Nowhere ELSE does this machine catch — an argument coercion's throw and the member body's own request
        propagate exactly as before, which js_idl_args_step_inner re-raises at its top. */
     idl_def(idx)->catches_abrupt = 1;
+    /* The pool's own state is plain past what js_idl_args_visit names: positions, phases, the overload entry,
+       the dictionary walk's borrowed statics (its declaration, interned names, narrowing) and its scratch
+       `ask`, which only the header's fork_op borrows while a fork is in flight, never at rest. The member's
+       body state is the member's own audit. */
+    idl_def(idx)->plain_rest = !decl || decl->plain_rest;
     /* THE WHOLE DECLARATION, FINISHED BEFORE THE REGISTRATION — and "finished" has to mean the list the machine
        will actually rest against, not a placeholder that reads like one.
        This said "DECLARED BEFORE THE REGISTRATION, WHICH IS THE WHOLE POINT" while admitting in its own next
