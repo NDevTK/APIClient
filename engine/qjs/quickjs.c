@@ -88326,7 +88326,9 @@ static uint64_t orphan_hash_u32(uint64_t h, uint32_t v)
    served at two URLs (`app.js?v=1` and `?v=2`, a CDN mirror) names its bodies once, and a bundle whose bytes
    changed names none of the old ones. A position is an ordinal, and it names a member here because the bytes it
    indexes are immutable: the same content puts the same body at the same offset. The body's own text is not
-   folded, since the content digest already fixes it. Its spelling is JS_ORPHAN_LOCATOR_SPELLING. */
+   folded, since the content digest already fixes it. A program (the nest's root) folds a marker after its
+   position, since a function declared at the script's first character has the same position. Its spelling is
+   JS_ORPHAN_LOCATOR_SPELLING, which no program's name is written under: a program is never a drive. */
 static uint64_t orphan_hash_body(JSRuntime *rt, JSFunctionBytecode *b)
 {
     uint64_t h = 0xcbf29ce484222325ULL;
@@ -88341,6 +88343,7 @@ static uint64_t orphan_hash_body(JSRuntime *rt, JSFunctionBytecode *b)
     h = orphan_hash_u32(h, (uint32_t)b->script_digest);
     h = orphan_hash_u32(h, (uint32_t)(b->line_num - b->script_line0));
     h = orphan_hash_u32(h, (uint32_t)b->col_num);
+    if (b->is_program) h = orphan_hash_u32(h, UINT32_MAX);
     b->locator = h;
     return h;
 }
