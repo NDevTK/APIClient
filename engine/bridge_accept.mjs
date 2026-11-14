@@ -8,17 +8,25 @@
 import { readFileSync } from "node:fs";
 import { createContext } from "node:vm";
 import { fileURLToPath } from "node:url";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { filesIndexedDB } from "./indexeddb_files.mjs";
 import { loadZone, processSiteRpc } from "./zone.mjs";
 
 let zone = null;
 
 /* The zone, loaded once per process. `_globalStoreReady` never settles, so bridge.js's start-up kick never drives
-   a pool here. */
+   a pool here. Its IndexedDB is a store of files in a directory of its own (engine/indexeddb_files.mjs), removed
+   at exit: bridge.js configures the renderers' disk tier over it at load, as the offscreen document does. */
 function bridgeZone() {
   if (zone) return zone;
+  const idbDir = mkdtempSync(join(tmpdir(), "bridge-accept-idb-"));
+  process.on("exit", () => rmSync(idbDir, { recursive: true, force: true }));
   const sandbox = { console, fetch, URL, TextDecoder, TextEncoder, setTimeout, clearTimeout, MessageChannel,
                     AbortController, AbortSignal, atob, swRpc: processSiteRpc,
-                    _globalStoreReady: new Promise(() => {}) };
+                    _globalStoreReady: new Promise(() => {}),
+                    indexedDB: filesIndexedDB(idbDir) };
   sandbox.self = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.module = { exports: {} };
