@@ -13432,8 +13432,8 @@ static int engine_chain_spill(const Flow *keep) {
     g_chain_asks++;
 #if APICLIENT_DEV
     /* The pins' reach against a split census's marks over every chain a switch-in may apply (each resident
-       member's, `keep`'s, each foreign world's), at flow_pick's sampled cadence: every written stub's chain is
-       spillable by both or by neither. */
+       member's, `keep`'s, each foreign world's, the one the heap shows), at flow_pick's sampled cadence: every
+       written stub's chain is spillable by both or by neither. */
     {
         static long asks;
 
@@ -13444,6 +13444,7 @@ static int engine_chain_spill(const Flow *keep) {
                 if ((!flow_cold(f) || f == keep) && f->delta) cow_chain_mark_resident(f->delta);
             }
             world_segments_mark_resident();
+            cow_chain_mark_installed();
             for (int m = 0; m < flow_count(); m++) {
                 const Flow *f = flow_at(m);
 

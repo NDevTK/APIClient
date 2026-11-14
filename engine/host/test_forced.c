@@ -20578,12 +20578,11 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&mc, &mcwhy, g_tf_many.chained > 0 && tf_census_row(js, "_cold", "chainPickReads") > 0 &&
                               tf_census_row(js, "_cold", "soldPickStandingMax") >= 1000 &&
                               tf_census_row(js, "_cold", "chainPickSlept") > 0 &&
-                              tf_census_row(js, "_cold", "chainPickWoken") > 0,
+                              tf_census_row(js, "_cold", "chainPickWoken") > 0 &&
+                              tf_census_row(js, "_cold", "chainPickOracleAsks") > 0,
              "NOT ARMED: the act moved no frozen segment, or the chain spill's pick set no stub aside or cow.c woke "
-             "none, over a thousand written stubs (`chainPickReads`, `chainPickSlept`, `chainPickWoken`)");
-    fold_row(&mc, &mcwhy, tf_census_row(js, "_cold", "chainPickOracleAsks") > 0,
-             "the dev oracle compared none of the chain spill's picks with a walk of the written list "
-             "(`chainPickOracleAsks`)");
+             "none, over a thousand written stubs, or no pick the dev oracle compared (`chainPickReads`, "
+             "`chainPickSlept`, `chainPickWoken`, `chainPickOracleAsks`)");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),

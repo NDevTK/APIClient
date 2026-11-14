@@ -371,7 +371,9 @@ struct CowDelta { CowEntry *e; int n, cap; uint32_t fork_gen; int *hash; int has
 
 /* THE CHAIN CURRENTLY APPLIED TO THE HEAP — a property of the heap, not of any flow, exactly as the DOM's is of
    the document. A switch moves it to the incoming flow's chain by walking to the two chains' lowest common
-   segment and touching only what lies above; the shared suffix is left alone. */
+   segment and touching only what lies above; the shared suffix is left alone. The heap is the chain's owner while
+   it shows it: it pins it (cow_installed_set), so no chain spill moves a segment an unapply will read, whoever
+   owned the chain before. */
 static CowSeg *g_cow_installed = NULL;
 /* WHAT THE CHAIN IS HOLDING — see cow.h. Counted at the two points a segment's lifetime begins and ends (the
    fork that freezes one, and the unref that frees it), so the pair cannot drift from the thing it counts. */
@@ -410,6 +412,16 @@ void cow_delta_pin(CowDelta *d, int by) {
 }
 
 long cow_chain_loose(void) { return g_seg_loose; }
+
+/* The heap shows `want` now: its pin moves there from the chain it showed, reached first so a segment both share
+   never reads as loose between the two. */
+static void cow_installed_set(CowSeg *want) {
+    CowSeg *was = g_cow_installed;
+
+    if (want) cow_seg_reach_add(want);
+    g_cow_installed = want;
+    if (was) cow_seg_reach_drop(was);
+}
 
 /* A frozen segment's life begins: counted live, and loose, since its entries are here and nothing pins it yet.
    Both constructors (the fork's freeze and a cross-session rebuild) call it, as cow_seg_unref is the one end. */
@@ -2325,7 +2337,7 @@ CowDelta *cow_delta_fork(JSContext *ctx, CowDelta *src) {
     }
     src->base = d->base = seg;
     if (applied) {
-        g_cow_installed = seg;                 /* the frozen head is part of the applied chain now */
+        cow_installed_set(seg);                /* the frozen head is part of the applied chain now */
         cow_apply_entries(ctx, seg->e, seg->n, /* re-apply -> the running flow continues byte-identically */
                           "cow_delta_fork: the head this fork has just frozen");
     }
@@ -2482,7 +2494,7 @@ static void cow_install_chain(JSContext *ctx, CowSeg *want) {
     for (s = want; s != common; s = s->base)
         touched += s->n;
     cow_apply_seg_until(ctx, want, common);
-    g_cow_installed = want;
+    cow_installed_set(want);
     g_swap_count++;
     g_swap_entries += touched;
     if (touched > g_swap_max) g_swap_max = touched;
@@ -2802,6 +2814,11 @@ void cow_chain_mark_resident(const CowDelta *d) {
     for (CowSeg *s = d->base; s != NULL && s->split != g_split_gen; s = s->base) s->split = g_split_gen;
 }
 
+void cow_chain_mark_installed(void) {
+    DCHECK(g_split_gen != 0, "the installed chain was marked before its census began");
+    for (CowSeg *s = g_cow_installed; s != NULL && s->split != g_split_gen; s = s->base) s->split = g_split_gen;
+}
+
 bool cow_chain_spillable_marked(const CowDelta *d) {
     for (const CowSeg *s = d->base; s != NULL && s->split != g_split_gen; s = s->base)
         if (!s->out) return true;
@@ -2824,8 +2841,11 @@ bool cow_chain_spill(const CowDelta *d) {
         CowChainBytes sum;
 
         if (s->out) continue;
-        DCHECK(s != g_cow_installed, "a segment the heap is showing is reached by no pin — the running flow's "
-                                     "delta is pinned while it is resident");
+#if APICLIENT_DEV
+        for (const CowSeg *h = g_cow_installed; h; h = h->base)
+            DCHECK(h != s, "a segment of the chain the heap shows is reached by no pin — cow_installed_set pins it "
+                           "while it is installed, and an unapply reads its entries");
+#endif
         memset(&sum, 0, sizeof sum);
         cow_split_chunk(s->e, s->n, &sum);
         part = (EngineSpillPart){ (const uint8_t *)s->e, (size_t)s->n * sizeof(CowEntry) };

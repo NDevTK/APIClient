@@ -587,14 +587,15 @@ void cow_chain_split_stub(const CowDelta *d, CowChainBytes *acc);
 /* A frozen segment's entries move to the disk tier (engine.h's EngineSpillStore) at the RAM floor, from a segment
    only written stubs stand on, and come back at the restore of a stub standing on it. Every chain a switch-in may
    apply is pinned by its owner (cow_delta_pin, +1 or -1, counted: each resident member's delta, the one a restore
-   is switching in, each foreign world's), and a pin reaches every segment of its chain; a pinned delta is not
-   released. cow_chain_loose counts the segments whose entries are here that no pin reaches; cow_chain_spillable
+   is switching in, each foreign world's), and so is the chain the heap shows, by cow.c; a pin reaches every segment
+   of its chain; a pinned delta is not released. cow_chain_loose counts the segments whose entries are here that no pin reaches; cow_chain_spillable
    answers whether `d`'s chain holds one, and cow_chain_spill moves the nearest such one, false when there is none
    or the tier refused. The entries keep every reference they own, counted, so nothing they name is freed; they
    are read back only in this process. cow_chain_fill reads every segment of `d`'s chain back; a walk that only
    reads or releases a segment's entries reads it a chunk at a time. `out_stats`: segments on the tier now and
    their entries' bytes (gauges), and segments moved out and read back (lifetime). In a dev build the reach of a
-   split census's marks (cow_chain_mark_resident) is the oracle for the pins' (cow_chain_spillable_marked). */
+   split census's marks (cow_chain_mark_resident, cow_chain_mark_installed) is the oracle for the pins'
+   (cow_chain_spillable_marked). */
 void cow_delta_pin(CowDelta *d, int by);
 long cow_chain_loose(void);
 /* A waiter on a chain none of whose segments is loose (the pager's chain index: flow.c's flow_chain_least sets a
@@ -609,6 +610,7 @@ void cow_chain_unwait(CowWait *w);
 void cow_chain_woken(CowWait *w);
 #if APICLIENT_DEV
 void cow_chain_mark_resident(const CowDelta *d);
+void cow_chain_mark_installed(void);
 bool cow_chain_spillable_marked(const CowDelta *d);
 #endif
 bool cow_chain_spillable(const CowDelta *d);
