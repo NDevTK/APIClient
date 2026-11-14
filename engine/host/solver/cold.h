@@ -732,7 +732,7 @@ typedef struct {
     /* 'y' and 'z': program bodies and source cuts, once per document; 'l' and 't': a member's program rows and its
        read sources, cuts and delivery log (cold.c's park_rec_rows, park_rec_sources), after its 'a'. */
     long program_bodies, cuts, program_rows, sources;
-    long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), its last record */
+    long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), after its flow record */
     long decisions;   /* 'x': its decision state beyond its chain (park_rec_decision), after its 'u' */
     long paid;        /* 'P': its paid parses (park_rec_paid), after its 'l', one per member that holds any */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */

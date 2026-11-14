@@ -852,6 +852,20 @@ static void park_rec_decision(const Flow *f)
    each read's name in hex, then each slot and each environment slot as `<slot>,<hex name>`, ascending. The writer
    and the reader's comparison render through one function, so the two cannot spell it differently. */
 typedef void (*ParkPut)(const char *s, size_t n, void *arg);
+typedef struct { char *b; size_t n, cap; } ParkBuf;
+static void park_put_buf(const char *s, size_t n, void *arg)
+{
+    ParkBuf *w = arg;
+
+    if (w->n + n + 1 > w->cap) {
+        w->cap = (w->n + n + 1) * 2;
+        w->b = realloc(w->b, w->cap);
+        CHECK(w->b != NULL, "cold: OOM rendering a park record");
+    }
+    memcpy(w->b + w->n, s, n);
+    w->n += n;
+    w->b[w->n] = 0;
+}
 static void park_put_doc(const char *s, size_t n, void *arg) { (void)arg; park_raw(s, n); }
 static void park_put_num(ParkPut put, void *arg, long long v)
 {
@@ -2180,8 +2194,9 @@ static void park_rows_shared(const Flow *f, ParkCrossKinds *k)
     }
 }
 
-/* The member's 'l' record, or its gaps: a row whose body, realm or element has no cross-session name. */
-static void park_rec_rows(const Flow *f, ParkCrossKinds *k)
+/* The member's 'l' record rendered into `out` (left empty), or its gaps: a row whose body, realm or element has no
+   cross-session name. */
+static void park_rec_rows(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
 {
     ParkRows r = { f->script_i, f->last_compiled, f->imm_at, f->imm_next, f->dyn_n, f->spin_row, NULL };
     int gaps = 0;
@@ -2211,11 +2226,7 @@ static void park_rec_rows(const Flow *f, ParkCrossKinds *k)
         else if (realm && !w->realm) { park_cross_kind(k, "record program rows realm unnamed"); gaps++; }
         if (f->dyn_el[i] && !w->el) { park_cross_kind(k, "record program rows element unnamed"); gaps++; }
     }
-    if (!gaps) {
-        park_open_rec();
-        park_rows_render(park_put_doc, NULL, &r);
-        g_parked_census.program_rows++;
-    }
+    if (!gaps) park_rows_render(park_put_buf, out, &r);
     free(r.row);
 }
 
@@ -2269,8 +2280,8 @@ static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 /* The reply records a member's register names (solver/reply_record.h), each written once per document before the
    member's record: `R<id>,<method>,<mode>,<referrer policy>,<referrer>,<url>,<credentials>,<has body>,<body
    digest>,<askers>,<reach>,<prov>,<driven>,<how>,<reply>`, its strings in hex (`-` for none), the digest as 64 hex
-   digits and the reply as one cross-session graph at the baseline's floor. A reply no name reaches is the
-   member's gap `register reply record` and its kind. */
+   digits and the reply as one cross-session graph at the baseline's floor, in ascending id. A reply no name
+   reaches is the member's gap `register reply record` and its kind. */
 static ParkPtrMap g_park_replies;
 static void park_reply_render(ParkPut put, void *arg, uint64_t id, const ReplyRecordKey *k, const char *askers,
                               int reach, int prov, int driven, int how)
@@ -2306,13 +2317,13 @@ static void park_rec_reply(uint64_t id, ParkCrossKinds *k)
     uint8_t *b;
     size_t len;
 
-    if (park_map_get(&g_park_replies, PARK_SERIAL_KEY(id))) return;
+    DCHECK(!park_map_get(&g_park_replies, PARK_SERIAL_KEY(id)), "a reply record was asked to be written twice");
     r = reply_record_by_id(id);
     park_vals_put(&pv, reply_record_reply(pending_ctx(), r));
     b = park_slot_bytes(&pv, 0, "register reply record", k, &len);
     park_vals_free(&pv);
+    park_map_put(&g_park_replies, PARK_SERIAL_KEY(id), b ? 1 : 2);
     if (!b) return;
-    park_map_put(&g_park_replies, PARK_SERIAL_KEY(id), 1);
     reply_record_key(r, &key);
     park_open_rec();
     park_reply_render(park_put_doc, NULL, id, &key, reply_record_askers(r), reply_record_reach(r),
@@ -2322,21 +2333,54 @@ static void park_rec_reply(uint64_t id, ParkCrossKinds *k)
     free(b);
     g_parked_census.replies++;
 }
-/* Every reply record `f`'s register names, before the register's own record. */
+/* The reply records `f`'s register names, before the register's own record, with every record below the highest
+   of them not yet asked: the store's records are written in ascending id, so the ids the resuming store issues
+   keep the order they arrived in, which a trail's rows and engine_trail_arrivals compare by. A named record whose
+   reply was not written is the member's gap. */
+static uint64_t g_park_reply_hi;
+static bool park_register_names(const Flow *f, uint64_t id)
+{
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        bool is = (uint64_t)pending_get_int(e, PEND_REPLY_ID) == id;
+
+        JS_FreeValue(pending_ctx(), e);
+        if (is) return true;
+    }
+    return false;
+}
 static void park_register_replies(const Flow *f, ParkCrossKinds *k)
 {
+    uint64_t hi = 0, lo = g_park_reply_hi;
+
     for (int i = 0, n = JS_IsUndefined(f->pending) ? 0 : pending_count(f->pending); i < n; i++) {
         JSValue e = pending_entry(f->pending, i);
         uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
 
         JS_FreeValue(pending_ctx(), e);
-        if (id) park_rec_reply(id, k);
+        if (id > hi) hi = id;
+    }
+    for (uint64_t id = lo + 1; id <= hi; id++) {
+        ParkCrossKinds other = { .n = 0 };
+
+        park_rec_reply(id, park_register_names(f, id) ? k : &other);
+        park_kinds_free(&other);
+    }
+    if (hi > g_park_reply_hi) g_park_reply_hi = hi;
+    /* A named record an earlier member's write could not carry: its kinds went to that member. */
+    for (int i = 0, n = JS_IsUndefined(f->pending) ? 0 : pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
+
+        JS_FreeValue(pending_ctx(), e);
+        if (id && id <= lo && park_map_get(&g_park_replies, PARK_SERIAL_KEY(id)) == 2)
+            park_cross_kind(k, "register reply record unwritten");
     }
 }
 
-/* The member's paid parses (flow.h's flow_paid_at), one 'P' record after its 'l': `P<n>`, then each as
-   `,<kind>,<key>,<len>,<amount>`, a program body's key as its 'y' ordinal and a sheet's as its content digest. A
-   body no 'y' record names is a gap and writes no 'P'. */
+/* The member's paid parses (flow.h's flow_paid_at), one 'P' record after its 'l', rendered into `out`: `P<n>`, then
+   each as `,<kind>,<key>,<len>,<amount>`, a program body's key as its 'y' ordinal and a sheet's as its content
+   digest. A body no 'y' record names is a gap and renders nothing. */
 typedef struct { int n; const int *kind; const uint64_t *key, *len, *amount; } ParkPaid;
 static void park_paid_render(ParkPut put, void *arg, const ParkPaid *pp)
 {
@@ -2350,7 +2394,7 @@ static void park_paid_render(ParkPut put, void *arg, const ParkPaid *pp)
         put(b, (size_t)w, arg);
     }
 }
-static void park_rec_paid(const Flow *f, ParkCrossKinds *k)
+static void park_rec_paid(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
 {
     int n = flow_paid_n(f), *kind = calloc((size_t)n + 1, sizeof *kind);
     uint64_t *key = calloc((size_t)n + 1, sizeof *key), *len = calloc((size_t)n + 1, sizeof *len);
@@ -2367,18 +2411,14 @@ static void park_rec_paid(const Flow *f, ParkCrossKinds *k)
         key[i] = park_map_get(&g_park_bodies, PARK_SERIAL_KEY(key[i]));
         if (!key[i]) named = false;
     }
-    if (named) {
-        park_open_rec();
-        park_paid_render(park_put_doc, NULL, &(ParkPaid){ n, kind, key, len, amount });
-        g_parked_census.paid++;
-    } else {
-        park_cross_kind(k, "record paid parses body unnamed");
-    }
+    if (named) park_paid_render(park_put_buf, out, &(ParkPaid){ n, kind, key, len, amount });
+    else park_cross_kind(k, "record paid parses body unnamed");
     free(kind); free(key); free(len); free(amount);
 }
 
-/* The member's gap set as its census found it, the member's last record: `i-` for a member that never ran, else
-   `i<n>` and each gap's name in hex, so the resume decides restore or replay in one place (park_member_restores). */
+/* The member's gap set as its census found it, the record after its flow record: `i-` for a member that never ran,
+   else `i<n>` and each gap's name in hex, so the resume decides restore or replay in one place
+   (park_member_restores) before any other record of the member. */
 static void park_gaps_render(ParkPut put, void *arg, int n, char *const *kinds)
 {
     char b[24];
@@ -2520,6 +2560,7 @@ void cold_park_flow(Flow *f)
     int standing_n = 0;
     uint32_t slot_chain = 0;
     int slot_count = 0;
+    ParkBuf rows_rec = { 0 }, paid_rec = { 0 };
 
     DCHECK(f != NULL, "the cold tier was asked to write the recipe of no flow at all");
     /* THE NAMESPACE THE RESIDUE RESUMES INTO IS THE FIRST THING IN IT. Before any segment ordinal and before
@@ -2607,6 +2648,9 @@ void cold_park_flow(Flow *f)
     if (f->started) reg = park_register(f, &cross_kinds, &reg_len, &standing, &standing_n);
     if (reg) park_register_replies(f, &cross_kinds);
     park_rows_shared(f, &cross_kinds);
+    /* The records a census finds gaps in are rendered before the flow record, so its gap set can follow it. */
+    if (f->dyn_n) park_rec_rows(f, &cross_kinds, &rows_rec);
+    if (flow_paid_n(f)) park_rec_paid(f, &cross_kinds, &paid_rec);
     /* THE REWARD TRAVELS WITH THE FLOW because the ONE global frontier is ordered by it across sessions —
        §scheduler's "a high-value flow suspended last week resumes ahead of a low-value fresh one today".
        It is what the flow's fork FAMILY emitted (solver/flow.h's flow_reward), which is history and not a live
@@ -2651,12 +2695,23 @@ void cold_park_flow(Flow *f)
         g_parked_census.flows++;
         break;
     }
+    park_cross_census(f, &cross_kinds, slots);
     park_rec_counters(f);
     park_rec_scalars(f);
     if (f->dec_blob) park_rec_decision(f);
     if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_rec_assumed(f);
-    if (f->dyn_n) park_rec_rows(f, &cross_kinds);
-    if (flow_paid_n(f)) park_rec_paid(f, &cross_kinds);
+    if (rows_rec.n) {
+        park_open_rec();
+        park_raw(rows_rec.b, rows_rec.n);
+        g_parked_census.program_rows++;
+    }
+    if (paid_rec.n) {
+        park_open_rec();
+        park_raw(paid_rec.b, paid_rec.n);
+        g_parked_census.paid++;
+    }
+    free(rows_rec.b);
+    free(paid_rec.b);
     if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on) park_rec_sources(f);
     /* …AND WHICH FUNCTION THIS FLOW IS DRIVING, if it is driving one. See park_rec_orphan for why this is a
        field bound by position and not a third arm of the choice above.
@@ -2768,7 +2823,6 @@ void cold_park_flow(Flow *f)
         g_parked_census.registers++;
     }
     if (f->pin_blob) park_pins(f);
-    park_cross_census(f, &cross_kinds, slots);
     park_doc_agrees();
     f->paged = 1;   /* its recipe exists: flow_release may now let its parked continuation go (flow.h) */
 }
@@ -3342,12 +3396,13 @@ static bool park_vals_same(JSContext *ctx, const ParkVals *pv, const JSValue *ro
     return true;
 }
 
-/* What one member's records rebuilt, held from its flow record to its 'i' record, where park_member_restores
-   decides: installed on the member it restores, released for one that replays. Owned; empty for a part the
-   member's records do not hold. `unread` counts the parts its records hold that this resume did not rebuild as
+/* What one member's records rebuilt, held from its flow record to the next member's (or the document's end):
+   installed on a member park_member_restores restores at its gap set, released for one that replays. Owned; empty
+   for a part the member's records do not hold. `unread` counts the parts its records hold that this resume did not rebuild as
    written (a refused read, a delta or register that read back otherwise). */
 typedef struct {
     Flow *f;
+    bool restores;   /* park_member_restores' answer at the member's gap set */
     FlowPathCounters pc;
     int64_t scalars[PARK_SCALAR_N];
     void *dec_blob, *pin_blob;
@@ -3702,20 +3757,6 @@ static void park_program(JSContext *ctx, const char *q, const char *end, ParkPro
 /* An 'a' record (park_rec_assumed): each count, name and slot read with CHECK, the names interned as the writer's
    were (flow_priced_name), the slots ascending, then rendered again and compared with the record's bytes. A replay
    re-derives them by re-execution, so they are compared, never assigned. */
-typedef struct { char *b; size_t n, cap; } ParkBuf;
-static void park_put_buf(const char *s, size_t n, void *arg)
-{
-    ParkBuf *w = arg;
-
-    if (w->n + n + 1 > w->cap) {
-        w->cap = (w->n + n + 1) * 2;
-        w->b = realloc(w->b, w->cap);
-        CHECK(w->b != NULL, "cold: OOM rendering an 'a' record again");
-    }
-    memcpy(w->b + w->n, s, n);
-    w->n += n;
-    w->b[w->n] = 0;
-}
 static long park_field_num(const char **q, const char *end, long least)
 {
     char *ep;
@@ -4124,6 +4165,9 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
 
         memcpy(&n_roots, bytes, 4);
         CHECK(n_roots == 1, "cold: an 'R' record's reply is not one value");
+        CHECK(pr->n == 0 || id > pr->from[pr->n - 1],
+              "cold: an 'R' record names an older reply than the one before it — the park writes them in ascending "
+              "id, so the ids this store issues keep their arrival order");
         JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
         CHECK(JS_FlowGraphCrossRead(ctx, bytes, len, &rx, &reply, 1) >= 0 && (JS_IsObject(reply) || JS_IsNull(reply)),
               "cold: an 'R' record's reply does not read in this instance as a reply record or the network error");
@@ -4351,13 +4395,14 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
     park_member_free(ctx, m);
 }
 
-/* A member that replays its recipe: seeded with the document's programs, armed with its parked counters to compare
-   against, and what its records rebuilt released. */
-static void park_member_replay(JSContext *ctx, ParkMember *m)
+/* The end of a member's records, at the next member's flow record or the document's end: a member that restores is
+   installed, and what a replaying member's records rebuilt is released. */
+static void park_member_end(JSContext *ctx, ParkMember *m, const ParkReplies *pr, ParkPtrMap *renamed,
+                            ColdResumed *c)
 {
-    flow_seed(m->f);
-    flow_resume_arm(m->f, &m->pc, false);
-    park_member_free(ctx, m);
+    if (!m->f) return;
+    if (m->restores) park_member_install(ctx, m, pr, renamed, c);
+    else park_member_free(ctx, m);
 }
 
 /* The records of one park document after its generation record, rebuilt as flows appended to the frontier and
@@ -4553,13 +4598,13 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                a world no peer can be holding and its segment is materialized from that peer's baseline, which
                is the truth about a flow that is re-running the document from its first script. The ancestry
                that is NOT carried is the ended session's fork edges, and they belong to flows that are gone. */
+            park_member_end(ctx, &m, &replies, &renamed, c);
             fl = park_flow_add(ctx, val, before, flows);
             fl->started = 1;
             fl->dec_blob = decide_blob_new(sid >= 0 ? seg[sid] : NULL);
             fl->pin_blob = concolic_pins_blob_empty();
             flows++; c->flows++;
             last_flow = fl;
-            DCHECK(m.f == NULL, "a park document's member record began before the last one's gap set ended it");
             m.f = fl;
         } else if (kind == 'r') {
             /* WHICH SENDING TIMELINE THE FLOW WRITTEN BEFORE THIS ONE IS IN — put back before any of its
@@ -4663,10 +4708,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             FLOW_PATH_COUNTERS(PARK_COUNTER_READ)
 #undef PARK_COUNTER_READ
             DCHECK(q == end, "a park document's 'k' record holds more counters than FLOW_PATH_COUNTERS names");
-            /* Held for the member's gap set: a replay re-derives them by re-execution and compares, a restore
-               assigns them (park_member_install). */
-            DCHECK(m.f == last_flow, "a park document's 'k' record follows no member's flow record");
+            /* A replay re-derives them by re-execution and compares; a restore assigns them (park_member_install). */
+            DCHECK(m.f == last_flow && c->gapsets == c->counters + 1,
+                   "a park document's 'k' record follows no member's gap set");
             m.pc = pc;
+            if (!m.restores) flow_resume_arm(last_flow, &pc, false);
             c->counters++;
         } else if (kind == 'u') {
             /* The scalars of the flow written immediately before (park_rec_scalars): read, bounded, written again.
@@ -4708,11 +4754,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'i') {
             int gaps;
 
-            DCHECK(last_flow != NULL && c->gapsets < c->counters && m.f == last_flow,
-                   "a park document holds a member's gap set before its flow record");
+            DCHECK(last_flow != NULL && c->gapsets == c->counters && m.f == last_flow,
+                   "a park document holds a member's gap set anywhere but right after its flow record");
             gaps = park_gaps_read(p, end, c);
-            if (park_member_restores(c, gaps)) park_member_install(ctx, &m, &replies, &renamed, c);
-            else park_member_replay(ctx, &m);
+            m.restores = park_member_restores(c, gaps);
+            if (!m.restores) flow_seed(last_flow);
         } else if (kind == 'y') {
             park_body_read(p, end, &rows_in, c);
         } else if (kind == 'z') {
@@ -4812,6 +4858,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             CHECK(sid < seg_n,
                   "engine: a parked witness verification stands on a decision segment this document never wrote "
                   "— the ordinal is a subscript into the rebuild's segment table in every build");
+            park_member_end(ctx, &m, &replies, &renamed, c);
             fl = park_flow_add(ctx, val, before, flows);
             fl->cand_src = park_unhex(xb, q);
             q = park_comma(q);
@@ -4855,7 +4902,6 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             fl->pin_blob = concolic_pins_blob_empty();
             flows++;
             last_flow = fl;
-            DCHECK(m.f == NULL, "a park document's member record began before the last one's gap set ended it");
             m.f = fl;   /* seeded at its gap set, named first: its seed's parks are this tool's act */
         } else if (kind == 'c') {
             /* AN @S CANDIDATE SESSION COMES BACK AS ITS SUBSTITUTION AND ITS PATH — see park_rec_cand for what
@@ -4895,6 +4941,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "ordinal is a subscript into the rebuild's segment table in every build. On wasm an "
                   "out-of-range load returns a value rather than trapping, so this candidate's payload would "
                   "be replayed over arms read out of an address no segment of this document occupies");
+            park_member_end(ctx, &m, &replies, &renamed, c);
             fl = park_flow_add(ctx, val, before, flows);
             fl->cand_src = park_unhex(xb, q);
             q = park_comma(q);
@@ -5028,7 +5075,6 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                after the substitution is read or withdrawn, since the seed's parks are graded by it. */
             flows++;
             last_flow = fl;
-            DCHECK(m.f == NULL, "a park document's member record began before the last one's gap set ended it");
             m.f = fl;
         } else {
             /* 'd' IS NOT AN ARM ANY MORE AND IS NOT SILENTLY IGNORED EITHER. It named an engine-seeded
@@ -5051,6 +5097,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         }
         p = (*end == ';') ? end + 1 : end;
     }
+    park_member_end(ctx, &m, &replies, &renamed, c);   /* the last member, before the tables it names go */
     /* THE REBUILDER'S REFERENCES GO BACK, leaving every segment held by the flows that stand on it and by the
        segments above it. One that nothing references is freed here — which is the honest outcome for a
        document holding a prefix whose only user did not survive to be written. */
@@ -5063,7 +5110,6 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     free(replies.from);
     free(replies.to);
     park_map_free(&renamed);
-    DCHECK(m.f == NULL, "a park document ended inside a member's records — every member's last record is its gap set");
     DCHECK(flows > 0,
            "a parked frontier rebuilt no flows at all — the document held segments with nobody standing on "
            "them, so the whole residue it was written to save is unreachable");
@@ -5162,7 +5208,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     DCHECK(c->paid == c->paid_identical + c->paid_differ, "a 'P' record was counted with no outcome");
     DCHECK(c->gapsets == flows && c->gapsets == c->gapsets_identical + c->gapsets_differ,
            "the rebuild landed a member without its gap set, or counted an 'i' record with no outcome — the park "
-           "writes one as every member's last record");
+           "writes one right after every member's flow record");
     DCHECK(c->assumed == c->assumed_identical + c->assumed_differ, "an 'a' record was counted with no outcome");
     DCHECK(c->cuts == c->cuts_identical + c->cuts_differ && c->program_rows == c->rows_identical + c->rows_differ &&
                c->sources == c->sources_identical + c->sources_differ,
@@ -5275,6 +5321,7 @@ void cold_free(void)
     park_map_free(&g_park_bodies);
     park_map_free(&g_park_cuts);
     park_map_free(&g_park_replies);
+    g_park_reply_hi = 0;
     g_park_body_n = g_park_cut_n = 0;
     park_map_free(&g_park_heap_segs);
     g_park_heap_seg_n = 0;
