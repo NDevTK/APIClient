@@ -20872,7 +20872,7 @@ typedef struct JSArrayFind {
     JSValue test;            /* the predicate's result while its ToBoolean is asked, else JS_UNINITIALIZED */
     int64_t len, k, end;
     int dir, mode;
-    JSValue cb_args[5];      /* [thisArg, fn, val, index, O] */
+    JSValue cb_args[5];      /* [thisArg, fn, val, index, O]: written before each push, dead at rest */
 } JSArrayFind;
 
 #include "quickjs-call-c-function.inc.h"
@@ -24258,14 +24258,14 @@ typedef struct JSArrayEvery {
     int64_t len, k, n;
     int special, pending_k;
     int present;             /* HasProperty(O, k): the plain-array forms skip holes, so they must ask first */
-    JSValueConst func, this_arg;
     /* cb_args is the callback's operand buffer OWNED BY THE STATE — the callback args must NOT go on the
        caller's stack (its stack_size is compiler-computed for the caller's own needs) and must NOT need a
        bytecode-less continuation frame (the exception handler rightly assumes every frame has bytecode). Layout
        mirrors a method call so the driver reads it directly: [0]=this_arg [1]=func [2..4]=(val,index,obj);
        call_argv = &cb_args[2], tramp_first=-2, call_argc=3. All entries are BORROWED (val/obj from this state,
        func/this_arg from the header's captured invocation), so do_return skips its `cargv = sp - cargc`
-       arg-free for a callback frame. The ORIGINAL call's operand shape lives in hdr. */
+       arg-free for a callback frame. The ORIGINAL call's operand shape lives in hdr. Written before each push
+       and read by nothing after it (a callee with a continuation copies its arguments), so it is dead at rest. */
     JSValue cb_args[5];
     JSValue ta_dest;      /* filter|TA: the species-created destination, held across the per-element stores (owned) */
     JSValue def_val;      /* the element being WRITTEN into the result, held across the write (owned) */
@@ -75978,9 +75978,7 @@ static int js_array_every_seed(JSContext *ctx, JSArrayEvery *s, JSValue in,
                                 &s->ret, out_cb, out_argc);
     }
     JS_FreeValue(ctx, in);
-    s->func = step_arg(&s->hdr, 0);
-    s->this_arg = step_arg(&s->hdr, 1);
-    if (check_function(ctx, s->func))
+    if (check_function(ctx, step_arg(&s->hdr, 0)))
         return -1;
 
     switch (s->special) {
@@ -76099,8 +76097,8 @@ static int js_array_every_vstep(JSContext *ctx, void *st, JSValue cb_result, JSV
             s->pending_k = s->k++;
             s->hdr.stage = ACB_CALL;
             /* cb_args is [this, func, val, idx, obj] — already the method-call shape the driver wants */
-            s->cb_args[0] = s->this_arg;
-            s->cb_args[1] = s->func;
+            s->cb_args[0] = step_arg(&s->hdr, 1);
+            s->cb_args[1] = step_arg(&s->hdr, 0);
             s->cb_args[2] = s->val;
             s->cb_args[3] = js_int64(s->pending_k);
             s->cb_args[4] = s->obj;
@@ -77140,28 +77138,28 @@ static void js_array_tostring_visit(JSContext *ctx, void *st, JSStepVisit *v);
    table would be a second list to keep in sync and a magic number that silently repoints when a row is inserted. */
 static const JSTrampStepDef js_array_find_def          = { sizeof(JSArrayFind), js_array_find_step, js_array_find_fini, ArrayFind , .visit = js_array_find_visit,
                                                         .algorithm = "23.1.3.9 Array.prototype.find",
-                                                        .steps = js_array_find_steps, .forwards_unknown_receiver = 1 };
+                                                        .steps = js_array_find_steps, .forwards_unknown_receiver = 1, .plain_rest = 1 };
 static const JSTrampStepDef js_array_findIndex_def     = { sizeof(JSArrayFind), js_array_find_step, js_array_find_fini, ArrayFindIndex , .visit = js_array_find_visit,
                                                         .algorithm = "23.1.3.10 Array.prototype.findIndex",
-                                                        .steps = js_array_findIndex_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_NUMBER };
+                                                        .steps = js_array_findIndex_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_NUMBER, .plain_rest = 1 };
 static const JSTrampStepDef js_array_findLast_def      = { sizeof(JSArrayFind), js_array_find_step, js_array_find_fini, ArrayFindLast , .visit = js_array_find_visit,
                                                         .algorithm = "23.1.3.11 Array.prototype.findLast",
-                                                        .steps = js_array_findLast_steps, .forwards_unknown_receiver = 1 };
+                                                        .steps = js_array_findLast_steps, .forwards_unknown_receiver = 1, .plain_rest = 1 };
 static const JSTrampStepDef js_array_findLastIndex_def = { sizeof(JSArrayFind), js_array_find_step, js_array_find_fini, ArrayFindLastIndex , .visit = js_array_find_visit,
                                                         .algorithm = "23.1.3.12 Array.prototype.findLastIndex",
-                                                        .steps = js_array_findLastIndex_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_NUMBER };
+                                                        .steps = js_array_findLastIndex_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_NUMBER, .plain_rest = 1 };
 static const JSTrampStepDef js_ta_find_def             = { sizeof(JSArrayFind), js_array_find_step, js_array_find_fini, ArrayFind | FIND_TA , .visit = js_array_find_visit,
                                                         .algorithm = "23.2.3.11 %TypedArray%.prototype.find",
-                                                        .steps = js_ta_find_steps };
+                                                        .steps = js_ta_find_steps, .plain_rest = 1 };
 static const JSTrampStepDef js_ta_findIndex_def        = { sizeof(JSArrayFind), js_array_find_step, js_array_find_fini, ArrayFindIndex | FIND_TA , .visit = js_array_find_visit,
                                                         .algorithm = "23.2.3.12 %TypedArray%.prototype.findIndex",
-                                                        .steps = js_ta_findIndex_steps, .result_types = JS_LANG_TYPE_NUMBER };
+                                                        .steps = js_ta_findIndex_steps, .result_types = JS_LANG_TYPE_NUMBER, .plain_rest = 1 };
 static const JSTrampStepDef js_ta_findLast_def         = { sizeof(JSArrayFind), js_array_find_step, js_array_find_fini, ArrayFindLast | FIND_TA , .visit = js_array_find_visit,
                                                         .algorithm = "23.2.3.13 %TypedArray%.prototype.findLast",
-                                                        .steps = js_ta_findLast_steps };
+                                                        .steps = js_ta_findLast_steps, .plain_rest = 1 };
 static const JSTrampStepDef js_ta_findLastIndex_def    = { sizeof(JSArrayFind), js_array_find_step, js_array_find_fini, ArrayFindLastIndex | FIND_TA , .visit = js_array_find_visit,
                                                         .algorithm = "23.2.3.14 %TypedArray%.prototype.findLastIndex",
-                                                        .steps = js_ta_findLastIndex_steps, .result_types = JS_LANG_TYPE_NUMBER };
+                                                        .steps = js_ta_findLastIndex_steps, .result_types = JS_LANG_TYPE_NUMBER, .plain_rest = 1 };
 static const JSTrampStepDef js_re_replace_def          = { sizeof(JSReRep), js_re_rep_vstep, js_re_rep_fini, 0, .visit = js_re_rep_visit,
                                                      .algorithm = "22.2.6.11 RegExp.prototype [ @@replace ]",
                                                      .steps = js_re_replace_steps };
@@ -77241,31 +77239,31 @@ static const JSTrampStepDef js_str_replaceAll_def      = { sizeof(JSStrReplace),
                                                      .result_types_primitive_arg0 = JS_LANG_TYPE_STRING };
 static const JSTrampStepDef js_array_every_def     = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_every, .visit = js_array_every_visit,
                                                      .algorithm = "23.1.3.6 Array.prototype.every",
-                                                     .steps = js_array_every_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_BOOLEAN };
+                                                     .steps = js_array_every_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_BOOLEAN, .plain_rest = 1 };
 static const JSTrampStepDef js_array_some_def      = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_some, .visit = js_array_every_visit,
                                                      .algorithm = "23.1.3.29 Array.prototype.some",
-                                                     .steps = js_array_some_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_BOOLEAN };
+                                                     .steps = js_array_some_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_BOOLEAN, .plain_rest = 1 };
 static const JSTrampStepDef js_array_forEach_def   = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_forEach, .visit = js_array_every_visit,
                                                      .algorithm = "23.1.3.15 Array.prototype.forEach",
-                                                     .steps = js_array_forEach_steps, .forwards_unknown_receiver = 1 };
+                                                     .steps = js_array_forEach_steps, .forwards_unknown_receiver = 1, .plain_rest = 1 };
 static const JSTrampStepDef js_array_map_def       = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_map, .visit = js_array_every_visit,
                                                      .algorithm = "23.1.3.21 Array.prototype.map",
-                                                     .steps = js_array_map_steps, .forwards_unknown_receiver = 1 };
+                                                     .steps = js_array_map_steps, .forwards_unknown_receiver = 1, .plain_rest = 1 };
 static const JSTrampStepDef js_array_filter_def    = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_filter, .visit = js_array_every_visit,
                                                      .algorithm = "23.1.3.8 Array.prototype.filter",
-                                                     .steps = js_array_filter_steps, .forwards_unknown_receiver = 1 };
+                                                     .steps = js_array_filter_steps, .forwards_unknown_receiver = 1, .plain_rest = 1 };
 static const JSTrampStepDef js_ta_every_def        = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_every | special_TA, .visit = js_array_every_visit,
                                                      .algorithm = "23.2.3.8 %TypedArray%.prototype.every",
-                                                     .steps = js_ta_every_steps, .result_types = JS_LANG_TYPE_BOOLEAN };
+                                                     .steps = js_ta_every_steps, .result_types = JS_LANG_TYPE_BOOLEAN, .plain_rest = 1 };
 static const JSTrampStepDef js_ta_some_def         = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_some | special_TA, .visit = js_array_every_visit,
                                                      .algorithm = "23.2.3.28 %TypedArray%.prototype.some",
-                                                     .steps = js_ta_some_steps, .result_types = JS_LANG_TYPE_BOOLEAN };
+                                                     .steps = js_ta_some_steps, .result_types = JS_LANG_TYPE_BOOLEAN, .plain_rest = 1 };
 static const JSTrampStepDef js_ta_forEach_def      = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_forEach | special_TA, .visit = js_array_every_visit,
                                                      .algorithm = "23.2.3.15 %TypedArray%.prototype.forEach",
-                                                     .steps = js_ta_forEach_steps };
+                                                     .steps = js_ta_forEach_steps, .plain_rest = 1 };
 static const JSTrampStepDef js_ta_map_def          = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_map | special_TA, .visit = js_array_every_visit,
                                                      .algorithm = "23.2.3.22 %TypedArray%.prototype.map",
-                                                     .steps = js_ta_map_steps };
+                                                     .steps = js_ta_map_steps, .plain_rest = 1 };
 /* Declared where the machine is; the definitions below name them, and a definition sits with its
    siblings rather than with the algorithm it belongs to. */
 static const char *const js_ta_sort_steps[];
@@ -78753,7 +78751,7 @@ static const JSTrampStepDef js_ta_reduceR_def    = { sizeof(JSArrayReduce), js_a
                                                     .steps = js_ta_reduceR_steps };
 static const JSTrampStepDef js_ta_filter_def       = { sizeof(JSArrayEvery), js_array_every_vstep, js_array_every_vfini, special_filter | special_TA, .visit = js_array_every_visit,
                                                      .algorithm = "23.2.3.10 %TypedArray%.prototype.filter",
-                                                     .steps = js_ta_filter_steps };
+                                                     .steps = js_ta_filter_steps, .plain_rest = 1 };
 
 /* Designated initializers, so each row states WHICH id it serves. Inserting a builtin cannot silently repoint an
    existing registration the way a positional table would. */
