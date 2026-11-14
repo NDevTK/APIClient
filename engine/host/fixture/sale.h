@@ -10,9 +10,9 @@
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
-   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread` and `salecdp` are described at their
-   constants. Twenty-one of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which
-   test_forced.c defines before including this file. */
+   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp` and `salerf` are described at
+   their constants. Twenty-two of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK,
+   which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -389,6 +389,26 @@ static const char HTML_SALECDP[] =
     "} else {"
     "  var slCdO = { ...slCdS };"
     "  fetch('/api/sl-cdp-busy?a=' + slCdO.k99999 + '&b=' + slCdO.k99998);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm calls 50000 promise resolving functions made before the fork (ECMA-262's
+   CreateResolvingFunctions), so the member sold beside the owing one can rest at the top of its chain in a
+   resolving function's machine; its report is a reaction to the last promise. */
+static const char HTML_SALERF[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slRfR = [], slRfP = [];"
+    "for (var slRfI = 0; slRfI < 50000; slRfI++) slRfP.push(new Promise(function (r) { slRfR.push(r); }));"
+    "var slRfOwe = location.hash === '#owe';"
+    "if (slRfOwe) {"
+    "  fetch('/api/sl-rf-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-rf-done?b=' + t.length); });"
+    "} else {"
+    "  for (var slRfJ = 0; slRfJ < 50000; slRfJ++) slRfR[slRfJ](slRfJ);"
+    "  slRfP[49999].then(function (v) { fetch('/api/sl-rf-busy?v=' + v); });"
     "}"
     "</script>"
     TF_CANVAS_INK
