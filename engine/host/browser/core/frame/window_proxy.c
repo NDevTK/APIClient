@@ -408,28 +408,165 @@ static bool proxy_name_creator(JSContext *ctx, const void *rec, const void *fiel
     free(name);
     return true;
 }
-#define WP_NAME(f, fn) { WP_OFF(f), (uint16_t)sizeof(((ProxyData *)0)->f), fn }
+
+/* The inverses, in the resuming process (cow.h's CowRecordName `unname`). Each refuses with CHECK a value its name
+   could not have handed; a document and a world resolve in this instance's own tables, and an origin is this
+   agent's own or a peer's tuple, which by construction is never a document this agent hosts. */
+static char *proxy_strdup(const char *s);
+static const char *proxy_unname_str(JSContext *ctx, JSValueConst name)
+{
+    size_t n;
+    const char *s;
+
+    CHECK(JS_IsString(name), "window proxy: a cross-session record names a field with neither a string nor null");
+    s = JS_ToCStringLen(ctx, &n, name);
+    CHECK(s != NULL, "window proxy: OOM reading a cross-session record's field");
+    CHECK(strlen(s) == n, "window proxy: a cross-session record's string field holds a NUL");
+    return s;
+}
+static void proxy_unname_cstr(JSContext *ctx, void *rec, void *field, JSValueConst name)
+{
+    const char *s;
+
+    (void)rec;
+    if (JS_IsNull(name)) { *(char **)field = NULL; return; }
+    s = proxy_unname_str(ctx, name);
+    *(char **)field = proxy_strdup(s);
+    JS_FreeCString(ctx, s);
+}
+static void proxy_unname_realm(JSContext *ctx, void *rec, void *field, JSValueConst name)
+{
+    const ProxyData *p = rec;
+    JSContext *r = NULL;
+
+    CHECK(JS_IsBool(name) && JS_VALUE_GET_BOOL(name) == JS_IsObject(p->window),
+          "window proxy: a cross-session record's realm is not stated by whether it holds a Window");
+    while (JS_IsObject(p->window) && (r = JS_NextRealm(JS_GetRuntime(ctx), r)) != NULL) {
+        JSValue g = JS_GetGlobalObject(r);
+        bool same = JS_VALUE_GET_PTR(g) == JS_VALUE_GET_PTR(p->window);
+
+        JS_FreeValue(r, g);
+        if (same) break;
+    }
+    CHECK(!JS_IsObject(p->window) || r != NULL,
+          "window proxy: a cross-session record's Window is the global object of no realm of this agent");
+    *(JSContext **)field = r;
+}
+/* "agent", or a peer's tuple origin by the serialization proxy_name_origin_of handed. */
+static const Origin *proxy_unname_origin_of(JSContext *ctx, const ProxyData *p, JSValueConst name)
+{
+    const char *s;
+    const Origin *o;
+
+    if (JS_IsNull(name)) return NULL;
+    s = proxy_unname_str(ctx, name);
+    if (!strcmp(s, "agent")) {
+        o = origin_agent();
+    } else {
+        CHECK(!world_doc_hosted(p->doc),
+              "window proxy: a cross-session record names a serialized origin for a document this agent hosts");
+        o = origin_parse(s);
+        CHECK(!origin_is_opaque(o) && !strcmp(origin_serialized(o), s),
+              "window proxy: a cross-session record's origin is not a tuple origin's serialization");
+    }
+    JS_FreeCString(ctx, s);
+    return o;
+}
+static void proxy_unname_origin(JSContext *ctx, void *rec, void *field, JSValueConst name)
+{
+    const Origin *o = proxy_unname_origin_of(ctx, rec, name);
+
+    CHECK(o != NULL, "window proxy: a cross-session record names no origin");
+    *(const Origin **)field = o;
+}
+static void proxy_unname_top_level_origin(JSContext *ctx, void *rec, void *field, JSValueConst name)
+{
+    const ProxyData *p = rec;
+    const Origin *o;
+    const char *s;
+
+    if (JS_IsString(name)) {
+        s = proxy_unname_str(ctx, name);
+        if (!strcmp(s, "origin")) {
+            CHECK(p->origin != origin_agent(),
+                  "window proxy: a cross-session record's top-level origin names an origin field that is the agent's");
+            JS_FreeCString(ctx, s);
+            *(const Origin **)field = p->origin;
+            return;
+        }
+        if (strcmp(s, "agent")) {
+            o = origin_parse(s);
+            CHECK(!origin_is_opaque(o) && !strcmp(origin_serialized(o), s),
+                  "window proxy: a cross-session record's top-level origin is not a tuple origin's serialization");
+            JS_FreeCString(ctx, s);
+            *(const Origin **)field = o;
+            return;
+        }
+        JS_FreeCString(ctx, s);
+    }
+    CHECK(JS_IsNull(name) || JS_IsString(name), "window proxy: a cross-session record's top-level origin is no name");
+    *(const Origin **)field = JS_IsNull(name) ? NULL : origin_agent();
+}
+static void proxy_unname_doc(JSContext *ctx, void *rec, void *field, JSValueConst name)
+{
+    const char *s = proxy_unname_str(ctx, name);
+    uint32_t doc;
+
+    (void)rec;
+    CHECK(*s, "window proxy: a cross-session record names its document with an empty name");
+    doc = world_doc_intern(s);
+    JS_FreeCString(ctx, s);
+    memcpy(field, &doc, sizeof doc);
+}
+/* A world's head, `<doc>:<generation>:<serial>` (world.h's world_name), with a nonzero serial and no ancestry. */
+static void proxy_unname_creator(JSContext *ctx, void *rec, void *field, JSValueConst name)
+{
+    WorldId w = WORLD_NONE;
+    const WorldId *anc;
+    const char *s, *serial;
+    size_t gen;
+
+    (void)rec;
+    if (!JS_IsNull(name)) {
+        s = proxy_unname_str(ctx, name);
+        serial = strrchr(s, ':');
+        gen = serial ? (size_t)(serial - s) : 0;
+        while (gen > 0 && s[gen - 1] != ':') gen--;
+        CHECK(serial != NULL && gen > 1 && s + gen < serial && !strchr(s, ',') && serial[1] &&
+                  strspn(serial + 1, "0123456789") == strlen(serial + 1) && strtoul(serial + 1, NULL, 10) != 0 &&
+                  strspn(s + gen, "0123456789") == (size_t)(serial - (s + gen)),
+              "window proxy: a cross-session record's creator is not a world's head");
+        CHECK(world_parse(s, &w, &anc) == 0 && !world_is_none(w),
+              "window proxy: a cross-session record's creator names a world with an ancestry");
+        JS_FreeCString(ctx, s);
+    }
+    memcpy(field, &w, sizeof w);
+}
+/* `doc` and `creator` first, so the origins' inverses read the document they are stated for. */
+#define WP_NAME(f, fn, un) { WP_OFF(f), (uint16_t)sizeof(((ProxyData *)0)->f), fn, un }
+#define WP_CSTR(f) WP_NAME(f, cow_record_name_cstr, proxy_unname_cstr)
 static const CowRecordName PROXY_NAMES[] = {
-    WP_NAME(realm, proxy_name_realm),
-    WP_NAME(url, cow_record_name_cstr),
-    WP_NAME(origin, proxy_name_origin),
-    WP_NAME(remote_container, cow_record_name_cstr),
-    WP_NAME(remote_ancestor_origins, cow_record_name_cstr),
-    WP_NAME(remote_frame_owner, cow_record_name_cstr),
-    WP_NAME(name, cow_record_name_cstr),
-    WP_NAME(creator_policy.csp, cow_record_name_cstr),
-    WP_NAME(creator_policy.csp_report_only, cow_record_name_cstr),
-    WP_NAME(creator_policy.self_origin, cow_record_name_cstr),
-    WP_NAME(creator_policy.embedder.endpoint, cow_record_name_cstr),
-    WP_NAME(creator_policy.embedder.report_only_endpoint, cow_record_name_cstr),
-    WP_NAME(creator_policy.integrity_policy, cow_record_name_cstr),
-    WP_NAME(creator_policy.referrer_policy, cow_record_name_cstr),
-    WP_NAME(creator_base_url, cow_record_name_cstr),
-    WP_NAME(top_level_url, cow_record_name_cstr),
-    WP_NAME(top_level_origin, proxy_name_top_level_origin),
-    WP_NAME(doc, proxy_name_doc),
-    WP_NAME(creator, proxy_name_creator),
+    WP_NAME(doc, proxy_name_doc, proxy_unname_doc),
+    WP_NAME(creator, proxy_name_creator, proxy_unname_creator),
+    WP_NAME(realm, proxy_name_realm, proxy_unname_realm),
+    WP_CSTR(url),
+    WP_NAME(origin, proxy_name_origin, proxy_unname_origin),
+    WP_CSTR(remote_container),
+    WP_CSTR(remote_ancestor_origins),
+    WP_CSTR(remote_frame_owner),
+    WP_CSTR(name),
+    WP_CSTR(creator_policy.csp),
+    WP_CSTR(creator_policy.csp_report_only),
+    WP_CSTR(creator_policy.self_origin),
+    WP_CSTR(creator_policy.embedder.endpoint),
+    WP_CSTR(creator_policy.embedder.report_only_endpoint),
+    WP_CSTR(creator_policy.integrity_policy),
+    WP_CSTR(creator_policy.referrer_policy),
+    WP_CSTR(creator_base_url),
+    WP_CSTR(top_level_url),
+    WP_NAME(top_level_origin, proxy_name_top_level_origin, proxy_unname_top_level_origin),
 };
+#undef WP_CSTR
 #undef WP_NAME
 static void *proxy_at(JSValueConst owner, uint32_t place)
 {

@@ -271,10 +271,13 @@ typedef JSRecordLayout CowRecord;   /* quickjs.h's layout; the byte capture take
 /* A field of a crossing record's bytes that holds a pointer or a process-local id, and the name its target has in
    another process of the same build. `name` answers whether the target has one and, given `out`, hands it as one
    value, a reference the caller owns (`ctx` may be NULL without `out`). The field's `size` bytes are zeroed in
-   the image that crosses. */
+   the image that crosses. `unname` is its inverse in the reading process: it writes the field of `rec` from the
+   value `name` handed (borrowed), after the record's values and the fields named before it are in place, and
+   refuses with CHECK a value `name` could not have handed, because a record is storage input. */
 typedef struct CowRecordName {
     uint16_t off, size;
     bool (*name)(JSContext *ctx, const void *rec, const void *field, JSValue *out);
+    void (*unname)(JSContext *ctx, void *rec, void *field, JSValueConst name);
 } CowRecordName;
 /* A component record's cross-session statement, its layout's `host`: the layout's name, the record's place among
    its owner's records (nonzero), so an entry names its target by the owner and the place, never by address, and
@@ -702,8 +705,7 @@ bool cow_baseline_shown(void);
    (`vals`, borrowed: each entry takes its own references), and the entry count the writer stated
    (cow_entry_count). Every field must have its walk's type and every index must be within the count once; a record
    that does not is refused with CHECK. NULL, with the kind this reader has none for in `gap`, for an entry no walk
-   writes (`entry unwritten`), a component record whose layout names fields (`hostRec named`: no inverse of a name
-   yet) or a weak entry whose key was collected. The segment holds one reference (cow_seg_cross_release); the head is a delta of its own
+   writes (`entry unwritten`) or a weak entry whose key was collected. The segment holds one reference (cow_seg_cross_release); the head is a delta of its own
    (cow_delta_release), unapplied, whose fork generation is `fork_gen`. */
 int         cow_entry_count(const CowDelta *d, const void *seg);
 const void *cow_seg_cross_read(JSContext *ctx, const void *below, const JSValue *vals, int n, int count,
