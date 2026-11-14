@@ -41,8 +41,8 @@
  *
  * THE OWNERSHIP CONTRACT, in one sentence each:
  *   - `dyn_body_new`  makes a body from text it COPIES; the caller owns the one reference it gets back.
- *   - `dyn_body_adopt` makes a body from a malloc'd buffer it TAKES; it consumes that buffer on every path,
- *     including failure, so a caller never frees what it handed over.
+ *   - `dyn_body_adopt_reply` makes a body from a reply's malloc'd bytes it TAKES; it consumes them on every
+ *     path, including failure, so a caller never frees what it handed over.
  *   - `dyn_body_ref`   takes one more reference and answers the same body.
  *   - `dyn_body_unref` gives one back; the text is freed when the last one is.
  * A holder of a reference may read the text for as long as it holds it, and may never write it. */
@@ -53,6 +53,7 @@
 #include <stdint.h>
 
 #include "quickjs.h"   /* a HELD PARSE is a JSValue; see dyn_body_parse_hold below */
+#include "core/encoding/encoding.h"   /* EncHook */
 
 /* OPAQUE, so that the text cannot be reached without going through the accessor and the refcount cannot be
    reached at all. It is also what makes the conversion enforceable: `free(f->dyn[k])` on a column of these is
@@ -76,12 +77,20 @@ typedef struct DynBody DynBody;
    callers CHECK, because a program that cannot be stored is a program the sequence silently would not run. */
 DynBody *dyn_body_new(const char *text, size_t len);
 
-/* One body over `text` ITSELF, which this call owns from here on: `len` is its length and `text[len]` must be
-   the NUL guard. `text` MAY contain embedded NULs — see the paragraph above — and that is the one thing this
-   entry's assertion no longer says otherwise. Consumes `text` on every path — on failure it is freed and NULL
-   is answered — so the decode paths that already hold a malloc'd source text hand it over without a second
-   copy of a megabyte. */
-DynBody *dyn_body_adopt(char *text, size_t len);
+/* One body over a script reply's undecoded `bytes[0 .. n)`, which this call owns from here on (freed on failure,
+   NULL answered), to be decoded by `hook` (core/encoding/encoding.h; `fallback_encoding` for ENC_HOOK_DECODE)
+   in stints at the row before its compile, so a reply of any size is decoded with rests between stints. Until
+   the decode ends the body has no text: text, length and digest assert it. */
+DynBody *dyn_body_adopt_reply(char *bytes, size_t n, EncHook hook, int fallback_encoding);
+/* Whether the body has its text: every entry but dyn_body_adopt_reply makes one that has. */
+int dyn_body_decoded(const DynBody *b);
+/* The decode's record: the reply bytes read by the furthest stint any world ran (all of them once decoded).
+   Stints end at multiples of their unit, so a world paying the record pays it in the same pieces. */
+uint64_t dyn_body_decode_done(const DynBody *b);
+/* One stint of the decode, `max` bytes (solver/rest_unit.h's REST_UNIT_DECODE_BYTES), charged as decode work by
+   the bytes it read; the stint that ends it writes the text, length and digest and frees the bytes. Answers
+   whether the body has its text. */
+int dyn_body_decode_stint(DynBody *b, size_t max);
 
 DynBody *dyn_body_ref(DynBody *b);
 void     dyn_body_unref(DynBody *b);
@@ -133,9 +142,9 @@ uint64_t dyn_body_digest(const DynBody *b);
    read the bit and then forgot to set it would report every later parse of those bytes as a first. */
 int dyn_body_note_parsed(DynBody *b);
 /* WHETHER THIS BUFFER WAS DECODED FOR ONE FLOW'S OWN DELIVERY — the population in which the answer above
-   CANNOT be observed, published so the floor has a bound. `dyn_body_adopt`'s two callers are both a reply
-   arriving into ONE flow, which decodes the response for that timeline and adopts the result; a sibling parked
-   on the same row takes its own delivery and adopts a SECOND buffer over the same bytes. So a repeat within
+   CANNOT be observed, published so the floor has a bound. `dyn_body_adopt_reply`'s two callers are both a
+   reply arriving into ONE flow, which adopts the response's bytes for that timeline; a sibling parked on the same
+   row takes its own delivery and adopts a SECOND buffer over the same bytes. So a repeat within
    this population is real and unobservable, and a count of parses of such bodies is how much of the total a
    reader must treat as unmeasured rather than as measured-zero. `dyn_body_new`'s bodies are a COPY the caller
    made and may be referenced by many rows, which is where the answer above has its force. */

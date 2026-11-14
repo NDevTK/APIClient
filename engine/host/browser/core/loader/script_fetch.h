@@ -58,6 +58,9 @@ bool script_fetch_status_ok(int status);
  * exist in the section it names, and 5.4, 5.5 and 5.6 all can (step 5 holds eight). */
 char *script_fetch_classic_source_text(const char *body_bytes, size_t n, const char *content_type,
                                        int fallback_encoding, size_t *out_n);
+/* Steps 5.3-5.4 alone: the encoding step 5.5's decode is given as its fallback, for a caller that decodes
+   `bodyBytes` in stints (core/encoding/encoding.h's EncHookRun) rather than whole. */
+int script_fetch_classic_encoding(const char *content_type, int fallback_encoding);
 
 /* "Fetch a single module script" step 13, the processResponseConsumeBody steps, given `bodyBytes`:
  *   13.7.1  "Let sourceText be the result of UTF-8 decoding bodyBytes."

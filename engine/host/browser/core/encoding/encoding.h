@@ -138,6 +138,25 @@ char *encoding_utf8_decode(const char *p, size_t n, size_t *out_n);
    WELL-FORMED UTF-8; `*out_n` is its length, which is not strlen when a U+0000 decoded. */
 char *encoding_utf8_decode_without_bom(const char *p, size_t n, size_t *out_n);
 
+/* One §6 or §6.1 hook's decode held between stints, for a caller whose queue the page sizes: §4.1's process a
+   queue over one decoder instance, in "replacement" mode, run a stint at a time so the caller rests between
+   stints. The three hooks above are one run driven to its end in one stint. The run does not own the queue: the
+   caller passes the same `p[0 .. n)` to every call, and it holds still between them. */
+typedef enum { ENC_HOOK_DECODE, ENC_HOOK_UTF8_DECODE, ENC_HOOK_UTF8_DECODE_WITHOUT_BOM } EncHook;
+typedef struct EncHookRun EncHookRun;
+/* Begins `hook` over `p[0 .. n)` (steps before process a queue: the BOM read and which decoder); `fallback_encoding`
+   is read for ENC_HOOK_DECODE only. The caller owns the run. */
+EncHookRun *encoding_hook_run_new(EncHook hook, int fallback_encoding, const char *p, size_t n);
+/* Reads the queue to the next multiple of `max` (> 3) bytes or to its end, charged as decode work by the bytes
+   read (a BOM with the first stint), flushing at the end. Answers 1 once the run has ended; asserts it had not. */
+int encoding_hook_run_stint(EncHookRun *run, const char *p, size_t n, size_t max);
+/* Bytes of the queue read so far, a BOM included. */
+size_t encoding_hook_run_read(const EncHookRun *run);
+/* An ended run's output, in the hooks' answer shape; frees the run. */
+char *encoding_hook_run_take(EncHookRun *run, size_t *out_n);
+/* Frees a run and what it decoded so far; NULL is nothing. */
+void encoding_hook_run_free(EncHookRun *run);
+
 /* Infra's "scalar value string" — a string whose code points are all scalar values — over the UTF-8 BYTES a C
    component holds one as, which it is exactly when those bytes are well-formed UTF-8. This is what a standard's
    own `Assert: … is a scalar value string` is written as, so it is a DCHECK's condition: it allocates a scratch

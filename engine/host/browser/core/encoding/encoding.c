@@ -34,6 +34,7 @@
  * deleted prose is a COORDINATE, it teaches nothing the shape above does not, and quoted beside a spec citation
  * it is indistinguishable — to a reader and to engine/citegen.mjs alike — from a quotation of the standard. */
 #include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -804,7 +805,9 @@ static int dec_process_item(EncDecoder *d, uint8_t b, EncBuf *o)
    and the hooks are the callers with no realm, no receiver and no flow to rest on. §7.2's decode() writes a
    "While true:" of its OWN — it reads an item, tests `do not flush` against end-of-queue, and throws a
    TypeError where this returns an error — so it is a DIFFERENT ALGORITHM of the standard's and it is a step
-   machine. One `process an item`, two loops, because the standard has one `process an item` and two loops. */
+   machine. One `process an item`, two loops, because the standard has one `process an item` and two loops.
+   Answers -1 for an error, 1 when the decoder answered finished (the bytes after it are not read), and 0 once
+   `p[0 .. len)` is read. */
 static int decoder_run(EncDecoder *d, const uint8_t *p, size_t len, EncBuf *o)
 {
     size_t i = 0;
@@ -814,7 +817,7 @@ static int decoder_run(EncDecoder *d, const uint8_t *p, size_t len, EncBuf *o)
         int r = dec_process_item(d, b, o);
 
         if (r == DEC_ITEM_ERROR) return -1;
-        if (r == DEC_ITEM_FINISHED) return 0;
+        if (r == DEC_ITEM_FINISHED) return 1;
     }
     return 0;
 }
@@ -851,7 +854,7 @@ static int decoder_flush(EncDecoder *d, EncBuf *o)
         /* This is the NON-fatal arm — the fatal one returned above — and "replacement" has no error to hand
            back, so a failure here would mean the mode was not the one this branch is. */
         int r2 = decoder_run(d, NULL, 0, o);
-        DCHECK(r2 == 0, "the flush's pushback answered a decoder error in \"replacement\" error mode, which "
+        DCHECK(r2 >= 0, "the flush's pushback answered a decoder error in \"replacement\" error mode, which "
                         "pushes U+FFFD and continues rather than returning one");
         (void)r2;
     }
@@ -1403,64 +1406,151 @@ int encoding_buffer_source(JSContext *ctx, JSValueConst v, const uint8_t **pp, s
 
 /* ---- §6's HOOKS FOR STANDARDS, OVER BYTES -----------------------------------------------------------------
  *
- * A decoder INSTANCE is what the standard passes to "process a queue", and these build one on the stack: the
- * hook runs a whole byte sequence to its end and keeps nothing between calls, which is the one shape the
- * heap-allocated streaming decoder exists for and this does not need. */
-
-/* §4.1's process a queue, with an instance of `enc`'s decoder, over `p[0 .. n)`, in "replacement" mode, to the
-   end of the queue: the one drive of a decoder every §6 and §6.1 hook makes, so no two hooks can disagree about a
-   sequence. `read` is the bytes the hook read from its queue, a BOM it discarded included, and is what the drive
-   charges as THREAD_WORK_DECODE. Answers malloc'd, NUL-terminated, well-formed UTF-8 with `*out_n` its length
-   (not strlen when a U+0000 decoded). */
-static char *hook_process_queue(EncodingId enc, const char *p, size_t n, size_t read, size_t *out_n)
-{
+ * Every hook is §4.1's process a queue over one decoder instance in "replacement" mode, held on an EncHookRun:
+ * the hooks below drive one to its end in a single stint, and a caller whose input the page sizes drives it in
+ * stints (encoding_hook_run_stint) and rests between them. */
+struct EncHookRun {
     EncDecoder d;
-    EncBuf o = { 0 };
-    ThreadWorkSpan tw;
-    int r;
+    EncBuf o;
+    size_t read;       /* bytes of the queue read, a discarded BOM included */
+    size_t uncharged;  /* of those, the bytes no stint has charged yet: the BOM until the first stint */
+    char ended;        /* the queue was read to its end, or the decoder answered finished, and flushed */
+};
 
-    DCHECKF((p != NULL || n == 0) && read >= n && read - n <= 3,
-            "a hook decoded %zu bytes of a queue it read %zu of — a hook reads its queue whole, less a BOM of "
-            "at most three bytes", n, read);
-    thread_work_begin(&tw);
-    memset(&d, 0, sizeof d);
-    d.enc = enc;
-    d.fatal = 0;                       /* every hook here runs "replacement", which is what makes U+FFFD */
-    decoder_reset(&d);
-    r = decoder_run(&d, (const uint8_t *)p, n, &o);
-    DCHECK(r == 0, "a decode in \"replacement\" error mode answered an error — that mode pushes U+FFFD and "
-                   "continues, so there is nothing for it to answer with");
-    (void)r;
-    /* The end of the queue: an input that stops inside a sequence is one error, so a trailing `%C3` is one
-       U+FFFD rather than nothing. */
-    r = decoder_flush(&d, &o);
-    DCHECK(r == 0, "the end-of-queue flush of a \"replacement\" decode answered an error, which only the "
-                   "\"fatal\" mode can produce");
-    (void)r;
-    /* The terminator is a guard beside the length, which stays the truth: a decoded U+0000 is a character. */
-    {
-        char *g = lexbor_realloc(o.b, o.n + 1);
-        CHECK(g, "encoding: OOM terminating a decode");
-        o.b = g;
-        o.b[o.n] = 0;
-    }
-    if (out_n) *out_n = o.n;
-    thread_work_end(&tw, THREAD_WORK_DECODE, read);
-    thread_work_charge(THREAD_WORK_DECODE, read);
-    return o.b;
-}
-
-/* §6 "Hooks for standards"' UTF-8 decode: "Let buffer be the result of peeking three bytes from ioQueue,
-   converted to a byte sequence. If buffer is 0xEF 0xBB 0xBF, then read three bytes from ioQueue. (Do nothing
-   with those bytes.) Process a queue with an instance of UTF-8's decoder, ioQueue, output, and "replacement".
-   Return output." Peeking three bytes of a shorter queue answers what is there, so the length test is part of
-   the comparison. */
-char *encoding_utf8_decode(const char *p, size_t n, size_t *out_n)
+/* Steps 1-2 of the hook: which decoder, and how many BOM bytes are read and discarded. */
+static void hook_run_init(EncHookRun *run, EncHook hook, int fallback_encoding, const char *p, size_t n)
 {
     static const char BOM[3] = { (char)0xEF, (char)0xBB, (char)0xBF };
-    size_t eat = n >= sizeof BOM && memcmp(p, BOM, sizeof BOM) == 0 ? sizeof BOM : 0;
+    int enc = ENC_UTF_8;
+    size_t eat = 0;
 
-    return hook_process_queue(ENC_UTF_8, p + eat, n - eat, n, out_n);
+    DCHECK(p != NULL || n == 0, "a hook was handed a null queue with a length");
+    memset(run, 0, sizeof *run);
+    if (hook == ENC_HOOK_DECODE) {
+        /* §6.1 "Legacy hooks for standards"' decode: "Let BOMEncoding be the result of BOM sniffing ioQueue. If
+           BOMEncoding is non-null: Set encoding to BOMEncoding. Read three bytes from ioQueue, if BOMEncoding
+           is UTF-8; otherwise read two bytes. (Do nothing with those bytes.)" */
+        int bom = encoding_bom_sniff(p, n);
+
+        DCHECK(fallback_encoding >= 0 && fallback_encoding < ENC_COUNT,
+               "a decode was given a fallback that is not an encoding in this registry — §4.2's get an encoding "
+               "is what a caller turns a label into one with, and its failure is the caller's own answer");
+        enc = bom >= 0 ? bom : fallback_encoding;
+        eat = bom < 0 ? 0 : bom == ENC_UTF_8 ? 3u : 2u;
+    } else if (hook == ENC_HOOK_UTF8_DECODE) {
+        /* §6's UTF-8 decode: "Let buffer be the result of peeking three bytes from ioQueue, converted to a byte
+           sequence. If buffer is 0xEF 0xBB 0xBF, then read three bytes from ioQueue. (Do nothing with those
+           bytes.)" Peeking three bytes of a shorter queue answers what is there. */
+        eat = n >= sizeof BOM && memcmp(p, BOM, sizeof BOM) == 0 ? sizeof BOM : 0;
+    } else {
+        DCHECK(hook == ENC_HOOK_UTF8_DECODE_WITHOUT_BOM, "a hook this file does not define was asked to run");
+    }
+    run->d.enc = (EncodingId)enc;
+    run->d.fatal = 0;                  /* every hook here runs "replacement", which is what makes U+FFFD */
+    decoder_reset(&run->d);
+    run->read = run->uncharged = eat;
+}
+
+/* One stint of process a queue over `p[0 .. n)`, the queue the run began over: it reads to the next multiple of
+   `max` bytes of the queue (a BOM counting as read) or to the end, and is charged as THREAD_WORK_DECODE by the
+   bytes it read, a BOM with the first stint, so a run's charges are a function of the queue and `max`. The
+   stint that reads the queue's end flushes it. Answers whether the run has ended. */
+static int hook_run_stint(EncHookRun *run, const char *p, size_t n, size_t max)
+{
+    ThreadWorkSpan tw;
+    size_t from = run->read, to, next;
+    int r;
+
+    DCHECKF(!run->ended && from <= n && max > 3,
+            "a hook stint was asked of a run that ended, past its queue (%zu of %zu), or of fewer bytes than a "
+            "BOM", from, n);
+    next = (from / max + 1) * max;
+    to = next >= n || next < from ? n : next;
+    thread_work_begin(&tw);
+    r = decoder_run(&run->d, (const uint8_t *)p + from, to - from, &run->o);
+    DCHECK(r >= 0, "a decode in \"replacement\" error mode answered an error — that mode pushes U+FFFD and "
+                   "continues, so there is nothing for it to answer with");
+    run->read = to;
+    if (r == 1 || to == n) {
+        /* The end of the queue: an input that stops inside a sequence is one error, so a trailing `%C3` is one
+           U+FFFD rather than nothing. */
+        r = decoder_flush(&run->d, &run->o);
+        DCHECK(r == 0, "the end-of-queue flush of a \"replacement\" decode answered an error, which only the "
+                       "\"fatal\" mode can produce");
+        run->ended = 1;
+    }
+    thread_work_end(&tw, THREAD_WORK_DECODE, to - from + run->uncharged);
+    thread_work_charge(THREAD_WORK_DECODE, to - from + run->uncharged);
+    run->uncharged = 0;
+    return run->ended;
+}
+
+/* The ended run's output: malloc'd, NUL-terminated, well-formed UTF-8 with `*out_n` its length (not strlen when
+   a U+0000 decoded; the terminator is a guard beside the length). */
+static char *hook_run_take(EncHookRun *run, size_t *out_n)
+{
+    char *g;
+
+    DCHECK(run->ended, "a hook's output was taken before its queue was read to its end");
+    g = lexbor_realloc(run->o.b, run->o.n + 1);
+    CHECK(g, "encoding: OOM terminating a decode");
+    g[run->o.n] = 0;
+    if (out_n) *out_n = run->o.n;
+    run->o.b = NULL;
+    return g;
+}
+
+static char *hook_decode_whole(EncHook hook, int fallback_encoding, const char *p, size_t n, size_t *out_n)
+{
+    EncHookRun run;
+
+    hook_run_init(&run, hook, fallback_encoding, p, n);
+    (void)hook_run_stint(&run, p, n, SIZE_MAX);
+    return hook_run_take(&run, out_n);
+}
+
+EncHookRun *encoding_hook_run_new(EncHook hook, int fallback_encoding, const char *p, size_t n)
+{
+    EncHookRun *run = malloc(sizeof *run);
+
+    CHECK(run, "encoding: OOM beginning a hook's decode");
+    hook_run_init(run, hook, fallback_encoding, p, n);
+    return run;
+}
+
+int encoding_hook_run_stint(EncHookRun *run, const char *p, size_t n, size_t max)
+{
+    DCHECK(run != NULL, "a hook stint was asked of no run");
+    return hook_run_stint(run, p, n, max);
+}
+
+size_t encoding_hook_run_read(const EncHookRun *run)
+{
+    DCHECK(run != NULL, "a hook run's progress was asked of no run");
+    return run->read;
+}
+
+char *encoding_hook_run_take(EncHookRun *run, size_t *out_n)
+{
+    char *text;
+
+    DCHECK(run != NULL, "a hook's output was taken from no run");
+    text = hook_run_take(run, out_n);
+    free(run);
+    return text;
+}
+
+void encoding_hook_run_free(EncHookRun *run)
+{
+    if (run == NULL) return;
+    dec_buf_free(&run->o);
+    free(run);
+}
+
+/* §6 "Hooks for standards"' UTF-8 decode, whole. */
+char *encoding_utf8_decode(const char *p, size_t n, size_t *out_n)
+{
+    return hook_decode_whole(ENC_HOOK_UTF8_DECODE, 0, p, n, out_n);
 }
 
 /* §6.1's BOM SNIFF — the table, in the order the standard writes it, and -1 for its null. The 0xFF 0xFE row is
@@ -1478,27 +1568,16 @@ int encoding_bom_sniff(const char *p, size_t n)
     return -1;
 }
 
-/* §6.1 "Legacy hooks for standards"' decode. The sniff decides the encoding and how many bytes the BOM is; the
-   fallback is used only when there is no BOM at all, which is the sentence "the byte order mark is more
-   authoritative than anything else" written as code. */
+/* §6.1 "Legacy hooks for standards"' decode, whole. */
 char *encoding_decode(const char *p, size_t n, int fallback_encoding, size_t *out_n)
 {
-    int bom = encoding_bom_sniff(p, n);
-    size_t eat = bom < 0 ? 0 : bom == ENC_UTF_8 ? 3u : 2u;
-
-    DCHECK(fallback_encoding >= 0 && fallback_encoding < ENC_COUNT,
-           "a decode was given a fallback that is not an encoding in this registry — §4.2's get an encoding is "
-           "what a caller turns a label into one with, and its failure is the caller's own answer to substitute "
-           "rather than a value to pass through");
-    /* "Read three bytes from ioQueue, if BOMEncoding is UTF-8; otherwise read two bytes": consumed, not decoded. */
-    return hook_process_queue((EncodingId)(bom >= 0 ? bom : fallback_encoding), p + eat, n - eat, n, out_n);
+    return hook_decode_whole(ENC_HOOK_DECODE, fallback_encoding, p, n, out_n);
 }
 
-/* §6's UTF-8 decode without BOM: "Process a queue with an instance of UTF-8's decoder, ioQueue, output, and
-   "replacement". Return output." */
+/* §6's UTF-8 decode without BOM, whole. */
 char *encoding_utf8_decode_without_bom(const char *p, size_t n, size_t *out_n)
 {
-    return hook_process_queue(ENC_UTF_8, p, n, n, out_n);
+    return hook_decode_whole(ENC_HOOK_UTF8_DECODE_WITHOUT_BOM, 0, p, n, out_n);
 }
 
 bool encoding_is_scalar_value_string(const char *p, size_t n)

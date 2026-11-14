@@ -1956,10 +1956,11 @@ void  flow_running_cascade_written(void);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
 /* How much of a shared parse the running flow's path has charged, by kind: the work units of one style sheet
    emission's parse, named by its content digest and length (core/css/css_style_declaration.c's parse table), or
-   the compile work of one program body, named by its id with `len` 0 (solver/engine.c's compile payment). 0 for
+   the compile work of one program body, named by its id with `len` 0 (solver/engine.c's compile payment), or
+   the reply bytes of one program body's decode, named likewise (solver/engine.c's row decode). 0 for
    none, and 0 with no flow running, whose charge is discarded. `pay` raises the amount, which only grows; with no
    flow running it records nothing. */
-typedef enum { FLOW_PAID_SHEET_UNITS, FLOW_PAID_COMPILE_WORK } FlowPaidKind;
+typedef enum { FLOW_PAID_SHEET_UNITS, FLOW_PAID_COMPILE_WORK, FLOW_PAID_DECODE_BYTES } FlowPaidKind;
 uint64_t flow_running_paid(FlowPaidKind kind, uint64_t key, uint64_t len);
 void     flow_running_pay(FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t amount);
 /* A just-seeded drive's product count (flow.h's `orphan_seen`), re-keyed and raised as a rank change. */

@@ -7,6 +7,7 @@
 #include "check.h"
 #include "solver/dyn_body.h"
 #include "solver/reclaim.h"
+#include "core/encoding/encoding.h"
 
 struct DynBody {
     long   refs;   /* holders; the text is freed with the last one */
@@ -18,7 +19,7 @@ struct DynBody {
        become a fixpoint or a seen-set gating work. `own_decode` is written once at creation from WHICH ENTRY
        made the body and is a fact about the buffer's provenance rather than about any flow. */
     char   parsed;      /* some flow of this process has finished parsing these bytes */
-    char   own_decode;  /* the buffer came from `dyn_body_adopt` — one flow's own decode of a reply */
+    char   own_decode;  /* the body came from `dyn_body_adopt_reply` — one flow's own reply */
     uint64_t digest;    /* FNV-1a 64 over `text[0 .. len)`, taken at the wrap; the bytes never change after it */
     /* THE PARSE OF `text`, AND THE KEY IT WAS COMPILED UNDER — see dyn_body.h for the whole contract. Unlike
        the two census bytes above, this IS read to decide something: whether a timeline reaching these bytes
@@ -48,6 +49,13 @@ struct DynBody {
     uint32_t   marks_n, marks_cap;
     uint64_t   done, at;
     char       ended, failed;
+    /* The decode a reply's body owes before it has text (dyn_body_adopt_reply): the reply's bytes (`raw`,
+       `raw_n`, owned) and the run reading them (`run`, owned). All three are NULL/0 once the decode has ended,
+       which is when `text`, `len` and `digest` are written; `run` is the predicate. */
+    char        *raw;
+    size_t       raw_n;
+    EncHookRun  *run;
+    uint64_t     decode_read;   /* the bytes the ended decode read, its record's end */
 };
 
 /* THE INSTANCE'S TOTAL, kept incrementally rather than walked, because the walk that would answer it is the
@@ -64,6 +72,15 @@ static uint64_t g_dyn_body_ids;
 /* The body whose compile stint is running, which the stint's marks are recorded on (dyn_body_compile_mark). */
 static DynBody *g_mark_body;
 
+/* FNV-1a 64 over `text[0 .. len)`, the body's content digest. */
+static uint64_t dyn_body_fold(const char *text, size_t len)
+{
+    uint64_t h = 0xcbf29ce484222325ULL;
+
+    for (size_t i = 0; i < len; i++) { h ^= (unsigned char)text[i]; h *= 0x100000001b3ULL; }
+    return h;
+}
+
 /* `own_decode` IS A PARAMETER AND NOT A DEFAULT THE ENTRIES OVERWRITE, because the two entries are the two
    values and a default would make ONE of them the one a later entry silently inherits. It is the only field
    here whose value depends on which entry was used, so it is the one field this helper may not choose. */
@@ -77,8 +94,7 @@ static DynBody *dyn_body_wrap(char *text, size_t len, int own_decode)
     b->text = text;
     b->parsed = 0;
     b->own_decode = (char)(own_decode != 0);
-    b->digest = 0xcbf29ce484222325ULL;
-    for (size_t i = 0; i < len; i++) { b->digest ^= (unsigned char)text[i]; b->digest *= 0x100000001b3ULL; }
+    b->digest = dyn_body_fold(text, len);
     /* NO PARSE YET, AND THE PAIR IS WRITTEN TOGETHER at the one site that mints a body, so the predicate
        (`parse_realm`) and the value it guards cannot begin life disagreeing. */
     b->parse = JS_UNDEFINED;
@@ -95,6 +111,10 @@ static DynBody *dyn_body_wrap(char *text, size_t len, int own_decode)
     b->marks_n = b->marks_cap = 0;
     b->done = b->at = 0;
     b->ended = b->failed = 0;
+    b->raw = NULL;
+    b->raw_n = 0;
+    b->run = NULL;
+    b->decode_read = 0;
     g_dyn_body_bytes += (long)len + 1;
     g_dyn_body_live++;
     return b;
@@ -120,29 +140,56 @@ DynBody *dyn_body_new(const char *text, size_t len)
     return dyn_body_wrap(copy, len, /*own_decode*/0);
 }
 
-DynBody *dyn_body_adopt(char *text, size_t len)
+DynBody *dyn_body_adopt_reply(char *bytes, size_t n, EncHook hook, int fallback_encoding)
 {
-    DCHECK(text != NULL,
-           "a program's source text was adopted from nothing — the decode that produces one answers a "
-           "malloc'd buffer or fails, and a failure is CHECKed at the decode rather than handed on");
-    /* THE GUARD IS ASSERTED, THE LENGTH IS NOT DERIVED FROM IT. This assertion used to read `strlen(text) ==
-       len`, and that was the truncation stated as an invariant: it fired on a bundle that legitimately
-       contains a U+0000 (ECMAScript §11.1 "Source Text" permits every code point from U+0000 up), which is
-       what it was FOR — it named the missing length so it could be built, and the queue now carries one end to
-       end. What is left to assert is the one thing a holder may still rely on: there is a NUL AT `len`, so a
-       C read that walks off the end stops at the boundary this file owns rather than in the allocator's.
-       BOTH SIDES, because this is where a length and a NUL-terminated read can disagree: a caller that meant
-       `strlen` and passed something shorter would leave the guard byte inside its own text and the body would
-       report a length whose last byte is not the program's. `text[len]` is the only byte in the buffer whose
-       value this file gets to state. */
-    DCHECK(text[len] == '\0',
-           "a program's source text was adopted with no NUL at its stated length — the body carries (text, "
-           "len) and every reader takes the pair, but the guard byte is what stops a C read that walks past "
-           "the end inside this allocation instead of in the heap after it");
-    /* ONE FLOW'S OWN DECODE OF A REPLY — both callers of this entry are a response arriving into a single
-       timeline, so a sibling parked on the same row adopts a SECOND buffer over the same bytes. dyn_body.h's
-       `is_own_decode` is what publishes that population, because a repeat inside it cannot be observed. */
-    return dyn_body_wrap(text, len, /*own_decode*/1);
+    char *none = (char *)reclaim_malloc(1);
+    DynBody *b;
+
+    DCHECK(bytes != NULL, "a reply's body was adopted from no bytes — an empty reply is an empty sequence");
+    if (!none) { free(bytes); return NULL; }
+    none[0] = '\0';
+    b = dyn_body_wrap(none, 0, /*own_decode*/1);
+    if (!b) { free(bytes); return NULL; }
+    b->raw = bytes;
+    b->raw_n = n;
+    b->run = encoding_hook_run_new(hook, fallback_encoding, bytes, n);
+    g_dyn_body_bytes += (long)n;
+    return b;
+}
+
+int dyn_body_decoded(const DynBody *b)
+{
+    DCHECK(b != NULL && b->refs > 0, "a decode was asked of no body, or after its last holder released it");
+    DCHECK((b->run != NULL) == (b->raw != NULL), "a body's decode run and the bytes it reads disagree");
+    return b->run == NULL;
+}
+
+uint64_t dyn_body_decode_done(const DynBody *b)
+{
+    DCHECK(b != NULL && b->refs > 0, "a decode record was asked of no body, or after its last holder released it");
+    return b->run != NULL ? encoding_hook_run_read(b->run) : b->decode_read;
+}
+
+int dyn_body_decode_stint(DynBody *b, size_t max)
+{
+    size_t n = 0;
+    char *text;
+
+    DCHECK(!dyn_body_decoded(b), "a decode stint was asked of a body that has its text");
+    if (!encoding_hook_run_stint(b->run, b->raw, b->raw_n, max)) return 0;
+    b->decode_read = encoding_hook_run_read(b->run);
+    text = encoding_hook_run_take(b->run, &n);
+    b->run = NULL;
+    g_dyn_body_bytes -= (long)b->raw_n + (long)b->len + 1;
+    free(b->raw);
+    b->raw = NULL;
+    b->raw_n = 0;
+    free(b->text);
+    b->text = text;
+    b->len = n;
+    b->digest = dyn_body_fold(text, n);
+    g_dyn_body_bytes += (long)n + 1;
+    return 1;
 }
 
 /* Gives back what a compile in flight held: the realm reference and the name copy. */
@@ -211,13 +258,15 @@ void dyn_body_unref(DynBody *b)
         JS_FlowCompileDrop(b->compile_realm, &b->compile);
         dyn_body_compile_key_release(b);
     }
-    g_dyn_body_bytes -= (long)b->len + 1;
+    g_dyn_body_bytes -= (long)b->len + 1 + (long)b->raw_n;
     g_dyn_body_live--;
     DCHECK(g_dyn_body_bytes >= 0 && g_dyn_body_live >= 0,
            "the program-text census went negative — every body adds its bytes once when it is made and "
            "removes them once when its last holder releases it, so a negative total is a body freed by "
            "something that is not this file");
     free(b->marks);
+    encoding_hook_run_free(b->run);
+    free(b->raw);
     free(b->text);
     free(b);
 }
@@ -230,12 +279,14 @@ const char *dyn_body_text(const DynBody *b)
     DCHECK(b->refs > 0,
            "a program's source text was read after its last holder released it — the buffer is freed with "
            "that release, so this read is of memory the allocator has given away");
+    DCHECK(b->run == NULL, "a program's source text was read before its reply's decode ended");
     return b->text;
 }
 
 uint64_t dyn_body_digest(const DynBody *b)
 {
     DCHECK(b != NULL && b->refs > 0, "a program's digest was asked of no body, or after its last holder released it");
+    DCHECK(b->run == NULL, "a program's digest was asked before its reply's decode ended");
     return b->digest;
 }
 
@@ -243,6 +294,7 @@ size_t dyn_body_len(const DynBody *b)
 {
     DCHECK(b != NULL, "a program's length was asked of no body");
     DCHECK(b->refs > 0, "a program's length was asked after its last holder released it");
+    DCHECK(b->run == NULL, "a program's length was asked before its reply's decode ended");
     return b->len;
 }
 

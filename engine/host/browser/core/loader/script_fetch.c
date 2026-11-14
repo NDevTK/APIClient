@@ -95,17 +95,11 @@ static char *script_fetch_source_text(char *source, size_t n, size_t *out_n, con
     return source;
 }
 
-char *script_fetch_classic_source_text(const char *body_bytes, size_t n, const char *content_type,
-                                       int fallback_encoding, size_t *out_n)
+int script_fetch_classic_encoding(const char *content_type, int fallback_encoding)
 {
     MimeType mt;
     int encoding;
-    size_t src_n = 0;
-    char *source;
 
-    DCHECK(body_bytes != NULL || n == 0,
-           "a classic script's body reached the decode as a null pointer with a length — the two describe one "
-           "byte sequence, and a caller with no body at all passes an empty one");
     /* Step 5.3: "Let potentialMIMETypeForEncoding be the result of extracting a MIME type given response's
        header list." A response with no `Content-Type` at all is Fetch's "values is null", which is FAILURE —
        and failure is a value step 5.4 takes, so it is passed on as one rather than short-circuited here.
@@ -120,6 +114,19 @@ char *script_fetch_classic_source_text(const char *body_bytes, size_t n, const c
     encoding = mime_type_legacy_extract_encoding(mime_type_extract(&mt, content_type) ? &mt : NULL,
                                                  fallback_encoding);
     mime_type_free(&mt);
+    return encoding;
+}
+
+char *script_fetch_classic_source_text(const char *body_bytes, size_t n, const char *content_type,
+                                       int fallback_encoding, size_t *out_n)
+{
+    int encoding = script_fetch_classic_encoding(content_type, fallback_encoding);
+    size_t src_n = 0;
+    char *source;
+
+    DCHECK(body_bytes != NULL || n == 0,
+           "a classic script's body reached the decode as a null pointer with a length — the two describe one "
+           "byte sequence, and a caller with no body at all passes an empty one");
     /* Step 5.5: "Let sourceText be the result of decoding bodyBytes to Unicode, using encoding as the fallback
        encoding", with the note "the decode algorithm overrides encoding if the file contains a BOM" — which is
        Encoding §6.1's own step 1-2 and the reason the whole byte sequence goes in rather than a BOM-trimmed

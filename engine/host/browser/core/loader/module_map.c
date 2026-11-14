@@ -105,6 +105,10 @@ static char *mm_module_source(JSContext *ctx, JSValueConst reply, const char *ur
     if (!js) return NULL;
     bv = fetch_reply_body(ctx, reply);
     body = fetch_body_bytes(ctx, bv, &body_n);
+    /* Named residual. Not covered: an imported module's source is decoded whole here, inside the delivery of its
+       reply. Next diff builds: the decode run in stints on the module map entry before its record's compile, as
+       solver/engine.c's row_decode runs a `<script src>` row's. Absence shows as: a deliver-one-reply stretch
+       over the work quantum whose pass is decode, on a page that imports a large chunk. */
     src = script_fetch_module_source_text((const char *)body, body_n, out_n);
     JS_FreeValue(ctx, bv);
     return src;

@@ -278,6 +278,9 @@
     /* work other worlds' stints ran (either entry): no stint ran, so no     */    \
     /* stint identity above counts it, and the row has not started.          */    \
     X(COMPILE_PAID_RESTED, "compile-paid-rested", ABOVE)                          \
+    /* A rest between two pieces of a row's reply decode, before its compile  */  \
+    /* (solver/engine.c's row_decode): the row has not started.               */  \
+    X(DECODE_RESTED, "decode-rested", ABOVE)                                      \
     /* AND THE ROW THAT NEVER HAD A PROGRAM TO COMPILE, which is a different  */ \
     /* event and not a shade of the one above: `program-did-not-compile` is a */ \
     /* PARSER verdict on bytes that arrived, and this is HTML §4.12.1.1       */ \

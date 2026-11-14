@@ -119,7 +119,11 @@ typedef enum {
        (core/html/html_link.c), a unit ending at the rule whose input crosses it. Cost: the rules'
        serialization and their objects, charged as core/timing/thread_work.h's CSSOM build by the same input;
        a rule's own block is as long as the sheet chooses, so bound (2) is asserted around each unit. */
-    REST_UNIT_CSSOM_INPUT
+    REST_UNIT_CSSOM_INPUT,
+    /* One byte of a queue an Encoding §6 or §6.1 hook reads in stints (core/encoding/encoding.h's EncHookRun):
+       a script reply's decode, which solver/engine.c runs at the row before its compile. Cost: one byte through
+       a decoder, charged as core/timing/thread_work.h's decode by the same input. */
+    REST_UNIT_DECODE_BYTES
 } RestUnitKind;
 
 /* How many items of `kind` one rest point covers; at least 1 (asserted). It takes only the kind, which is

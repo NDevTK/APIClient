@@ -4865,7 +4865,11 @@ static int flow_reply_held(const Flow *f) {
    sniff can overrule the label); a module script is UTF-8 whatever the response says. `doc_ctx` is the realm of
    the program's document, read only on the classic arm (§4.12.1.1: "if el's type is `module`, this encoding
    will be ignored"). `bodyBytes` is the raw byte sequence (§2.2.5, crossing as bytes per fetch.h), read with no
-   transform in between. Returns malloc'd source text the caller frees; `*out_n` is its length. */
+   transform in between. Returns malloc'd source text the caller frees; `*out_n` is its length.
+   Named residual. Not covered: its one caller, a fetch() or XHR reply that is a program, decodes whole inside the
+   delivery, because engine_queue_fetched_script takes text. Next diff builds: that entry taking a body from
+   reply_source_body, whose decode then runs at the row. Absence shows as: a deliver-one-reply stretch over the
+   work quantum whose pass is decode, on a page that fetches a large script. */
 static char *reply_source_text(JSContext *ctx, JSValueConst reply, ScriptType stype, JSContext *doc_ctx,
                                size_t *out_n)
 {
@@ -4891,10 +4895,43 @@ static char *reply_source_text(JSContext *ctx, JSValueConst reply, ScriptType st
     return src;
 }
 
-/* The program queue carries `len` bytes, NUL or not: `dyn_body_adopt` takes the decode's `(src, src_n)`, the row
-   keeps both, and flow_step hands both to JS_FlowNew / JS_FlowCompileModule, so the length never becomes a `strlen`
+/* The same §8.1.4.2 step for a `<script src>` row: a body over a copy of the reply's bytes whose decode (the
+   algorithm reply_source_text picks, with the classic arm's encoding computed here) runs at the row before its
+   compile, in stints (row_decode), so a reply of any size is decoded with rests between them. Answers a body
+   with one reference, NULL when it cannot allocate. */
+static DynBody *reply_source_body(JSContext *ctx, JSValueConst reply, ScriptType stype, JSContext *doc_ctx)
+{
+    JSValue bv = fetch_reply_body(ctx, reply);
+    size_t body_len = 0;
+    const uint8_t *body = fetch_body_bytes(ctx, bv, &body_len);
+    char *bytes = malloc(body_len ? body_len : 1);
+    DynBody *b = NULL;
+
+    DCHECK(body != NULL || body_len == 0, "a reply's body bytes are a null pointer with a length");
+    if (bytes != NULL) {
+        if (body_len) memcpy(bytes, body, body_len);
+        if (stype == SCRIPT_TYPE_MODULE) {
+            b = dyn_body_adopt_reply(bytes, body_len, ENC_HOOK_UTF8_DECODE, 0);
+        } else {
+            HeaderList hl = { 0 };
+            char *content_type;
+
+            fetch_reply_header_list(ctx, reply, &hl);
+            content_type = header_list_get(&hl, "content-type");   /* NULL is Fetch's "values is null" = failure */
+            b = dyn_body_adopt_reply(bytes, body_len, ENC_HOOK_DECODE,
+                                     script_fetch_classic_encoding(content_type, document_encoding(doc_ctx)));
+            free(content_type);
+            header_list_free(&hl);
+        }
+    }
+    JS_FreeValue(ctx, bv);
+    return b;
+}
+
+/* The program queue carries `len` bytes, NUL or not: a body keeps its decode's `(text, len)`, the row keeps the
+   body, and flow_step hands both to JS_FlowNew / JS_FlowCompileModule, so the length never becomes a `strlen`
    before the compiler. Real scripts contain U+0000 (ECMAScript §11.1 Source Text), and running one only to its
-   first NUL would be a silently shorter program. dyn_body_adopt's invariant is about the guard byte. */
+   first NUL would be a silently shorter program. */
 
 /* A reply that is a program joins the sequence, so the delivery below reaches queue entries defined past it.
    Declared rather than moved: the queue belongs beside the other queue entries, the delivery beside the
@@ -5123,8 +5160,6 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                un-marked every flow whose register names the address, so one host fetch answers every waiting
                member. */
             int di = flow_dyn_row_by_id(f, (uint64_t)pending_get_int(p, PEND_SCRIPT_ROW));
-            size_t src_n = 0;
-            char *src;
             DCHECK(di >= 0,
                    "an external document script replied for a row this flow does not hold — the entry was delivered "
                    "into another flow, or a destroy took its row and not the entry");
@@ -5139,8 +5174,8 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
             DCHECK(script_type_executes((ScriptType)f->dyn_type[di]),
                    "an external document script replied for a row whose type executes nothing — only an executing "
                    "`<script>` becomes a DYN_SCRIPT_SRC row");
-            src = reply_source_text(ctx, pv, (ScriptType)f->dyn_type[di], doc_realm(f->dyn_doc[di]), &src_n);
-            CHECK(src, "engine: OOM storing an external document script");
+            DynBody *nb = reply_source_body(ctx, pv, (ScriptType)f->dyn_type[di], doc_realm(f->dyn_doc[di]));
+            CHECK(nb, "engine: OOM storing an external document script");
             /* The address moves out of the body column into the address column, at the one moment it can: the
                row's body is its URL until here. §8.1.4.2 creates the script with the response's URL ("creating a
                classic script given sourceText, settingsObject, response's URL, options, mutedErrors, and url"),
@@ -5156,8 +5191,6 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                 /* The row names a live body at every point of the swap: the replacement is built before the old
                    one is released, so nothing walking this flow's rows (a census, a release, a sale) can read a
                    freed buffer. */
-                DynBody *nb = dyn_body_adopt(src, src_n);   /* the decode above already made this buffer */
-                CHECK(nb, "engine: OOM adopting an external document script's source text");
                 /* The one place a body is read as a C string says so: a DYN_SCRIPT_SRC row's body is its
                    address, a NUL-terminated string, while a program body is (text, len) and may hold U+0000. An
                    address whose length is not its `strlen` came by some route other than the two that queue
@@ -5187,8 +5220,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
             ScriptType st = (ScriptType)pending_get_int(p, PEND_SCRIPT_TYPE);
             JSValue uv = pending_get(p, PEND_URL);
             const char *u;
-            size_t src_n = 0;
-            char *src;
+            DynBody *b;
             DCHECK(script_type_executes(st),
                    "an injected <script src> replied for a park whose type executes nothing — §4.12.1.1 fetches only "
                    "for the two executing types");
@@ -5200,9 +5232,8 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                    "program below would be created with its document's base URL as its own");
             u = JS_ToCString(ctx, uv);
             CHECK(u != NULL, "engine: OOM reading an injected script's address off its park");
-            src = reply_source_text(ctx, pv, st, doc_realm(doc), &src_n);
-            /* The decode answers NULL when it cannot allocate. */
-            CHECK(src, "engine: OOM storing an injected script");
+            b = reply_source_body(ctx, pv, st, doc_realm(doc));
+            CHECK(b, "engine: OOM storing an injected script");
             /* §8.1.4.2's created script is based on the response's URL, so the program carries the address its
                bytes came from: the base for a nested `import('./chunk.js')`, and for a module the module map key. */
             {
@@ -5210,14 +5241,11 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                    switches on it when the sequence reaches the row. */
                 JSValue ev = pending_get(p, PEND_SCRIPT_EL);
                 lxb_dom_node_t *en = node_of(ev);
-                /* Adopted, not copied (solver/dyn_body.h); the row is the body's first holder. */
-                DynBody *b;
+                /* The row is the body's first holder (solver/dyn_body.h). */
                 DCHECK(en != NULL && en->type == LXB_DOM_NODE_TYPE_ELEMENT,
                        "an injected <script src> replied for a park carrying no element — the park writes the "
                        "element's wrapper and this is the only reader, so a record without one is a record "
                        "something that is not that park pushed");
-                b = dyn_body_adopt(src, src_n);
-                CHECK(b, "engine: OOM adopting an injected script's source text");
                 /* The networking task source (§8.1.7.4 Generic task sources): §8.1.7.1 Definitions, "When an
                    algorithm fetches a resource, if the fetching occurs in a non-blocking fashion then the
                    processing of the resource once some or all of the resource is available is performed by a
@@ -9904,6 +9932,41 @@ static int compile_paid_stint(DynBody *pb, JSContext *realm, const char *name, i
     flow_running_pay(FLOW_PAID_COMPILE_WORK, id, 0, dyn_body_compile_done(pb));
     return r;
 }
+/* A row's reply decode for the running flow (reply_source_body): the flow pays the body's record first, in the
+   pieces the record's stints read, then runs stints past it, and offers a rest after each piece but the last
+   (the offer a compile's paid record makes, which asks the policy with no flow base), so its charges and rest
+   points are the same whichever world decoded first. Answers 1 once the body has its text, 0 when the policy
+   took the thread. */
+static int row_decode(DynBody *pb) {
+    uint64_t id = dyn_body_id(pb), unit = rest_unit_items(REST_UNIT_DECODE_BYTES);
+    uint64_t paid = flow_running_paid(FLOW_PAID_DECODE_BYTES, id, 0);
+
+    DCHECK(flow_running() != NULL, "a row's reply decode ran with no flow running");
+    for (;;) {
+        uint64_t done = dyn_body_decode_done(pb);
+
+        DCHECKF(paid <= done, "the running flow paid %llu bytes of a decode whose record ends at %llu — a record "
+                "only grows", (unsigned long long)paid, (unsigned long long)done);
+        if (paid < done) {
+            uint64_t next = (paid / unit + 1) * unit;
+
+            if (next > done) next = done;
+            thread_work_charge(THREAD_WORK_DECODE, next - paid);
+            paid = next;
+        } else {
+            DCHECK(!dyn_body_decoded(pb), "a decoded body's record was paid whole and asked for a stint");
+            rest_unit_begin(REST_UNIT_DECODE_BYTES);
+            (void)dyn_body_decode_stint(pb, (size_t)unit);
+            rest_unit_end();
+            DCHECKF(dyn_body_decode_done(pb) > done, "a decode stint read nothing past the record's %llu bytes",
+                    (unsigned long long)done);
+            paid = dyn_body_decode_done(pb);
+        }
+        flow_running_pay(FLOW_PAID_DECODE_BYTES, id, 0, paid);
+        if (dyn_body_decoded(pb) && paid == dyn_body_decode_done(pb)) return 1;
+        if (JS_FlowCompileOffer()) return 0;
+    }
+}
 /* The width of the byte total as a build failure: the runtime check in engine_step_unit_runs is a DCHECKF, compiled
    out in release, the build real pages are measured on. Both the accumulator and the field it is copied into, since
    narrowing either loses the run. */
@@ -10365,8 +10428,12 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
             nu.arm = NEXT_PARSE_SPIN;
         } else {
             nu.arm = NEXT_START_PROGRAM;
-            nu.site_kind = FLOW_SITE_COMPILE;
-            nu.site = dyn_body_digest(f->dyn[f->script_i]);
+            /* A row still owed its reply's decode has no digest yet: it stands at its compile once the decode
+               ends (row_decode's caller). */
+            if (dyn_body_decoded(f->dyn[f->script_i])) {
+                nu.site_kind = FLOW_SITE_COMPILE;
+                nu.site = dyn_body_digest(f->dyn[f->script_i]);
+            }
         }
         return nu;
     }
@@ -10765,8 +10832,19 @@ static int flow_step(JSContext *ctx, Flow *f) {
                inline or external, with a type and an address, so §4.12.1.1's immediate interposition has a position
                (engine_queue_into). */
             if (f->script_i < f->dyn_n) {
-                body = dyn_body_text(f->dyn[f->script_i]);
-                body_n = dyn_body_len(f->dyn[f->script_i]);
+                DynBody *rb = f->dyn[f->script_i];
+
+                /* HTML §8.1.4.2's decode of a `<script src>` reply, owed by the row (reply_source_body), runs when
+                   the row starts and before its compile, resting between pieces. */
+                if (nu.arm == NEXT_START_PROGRAM && !dyn_body_decoded(rb)) {
+                    if (!row_decode(rb)) {
+                        g_step_unit = STEP_UNIT_DECODE_RESTED;
+                        return 0;
+                    }
+                    engine_stand_running(f, FLOW_SITE_COMPILE, dyn_body_digest(rb));
+                }
+                body = dyn_body_decoded(rb) ? dyn_body_text(rb) : NULL;
+                body_n = dyn_body_decoded(rb) ? dyn_body_len(rb) : 0;
                 kind = flow_dyn_kind(f);
                 /* engine_queue_into asserts the row types where rows are made. */
                 DCHECK(script_type_is_sequenced(stype),
@@ -10858,8 +10936,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    took step 4 above. The guard also carries the assertion's premise: an address body is non-NULL, so
                    without it the DCHECK would pass on the row it is written about. */
                 if (!seq_awaits && kind != DYN_SCRIPT_FAILED) {
-                    DCHECK(body != NULL,
-                           "a row reached the compile with no body — engine_queue_into asserts one, and the two "
+                    DCHECK(body != NULL || (nu.arm != NEXT_START_PROGRAM && !dyn_body_decoded(f->dyn[f->script_i])),
+                           "a row reached the compile with no body — engine_queue_into asserts one, the two "
+                           "address-bodied kinds are taken by the branches above, and a reply's decode ends before "
+                           "a start reads it; the two "
                            "address-bodied kinds are taken by the branches above");
                     /* The one state that falls through to the compile, recorded as a value the ladder below reads. */
                     seq_compiles = 1;

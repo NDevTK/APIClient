@@ -98,6 +98,11 @@
    quantum overruns, and the bracket asserts it. */
 #define REST_UNIT_CSSOM_INPUT_N   16384u
 
+/* Bytes a hook's decode reads per rest point, 16 KiB, the HTML loaders' unit for the same response bytes one
+   stage earlier. The floor is the cost of asking. The ceiling is bound (2): at the decode rate 16 KiB charges
+   656 of the quantum's 54000, and a byte's cost does not depend on the document. */
+#define REST_UNIT_DECODE_BYTES_N   16384u
+
 size_t rest_unit_items(RestUnitKind kind)
 {
     size_t n = 0;
@@ -117,6 +122,7 @@ size_t rest_unit_items(RestUnitKind kind)
     case REST_UNIT_GC_WORK:     n = REST_UNIT_GC_WORK_N;     break;
     case REST_UNIT_PAINT_OFFERS: n = REST_UNIT_PAINT_OFFERS_N; break;
     case REST_UNIT_CSSOM_INPUT: n = REST_UNIT_CSSOM_INPUT_N; break;
+    case REST_UNIT_DECODE_BYTES: n = REST_UNIT_DECODE_BYTES_N; break;
     }
     /* No `default:` arm, so clang's -Wswitch (on by default) warns about a kind with no case here; such a
        kind, or an integer cast into the enum, leaves `n` at zero and fails the check below. */
