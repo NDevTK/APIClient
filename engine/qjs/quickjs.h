@@ -1169,13 +1169,28 @@ typedef enum JSRecordKind {
     JS_REC_VALUE_IF,      /* JSValue: owned where `count` answers nonzero, and not a value otherwise */
     JS_REC_INTERNED,      /* const char *: a name the runtime interns and owns (js_ab_codec_intern), or NULL */
     JS_REC_NULL,          /* a pointer the record holds only before an object owns it, NULL from then on */
+    JS_REC_REALM,         /* JSContext *: a realm the record borrows, which outlives it */
+    JS_REC_OWNER,         /* JSValue: the object whose record this is, not owned; a class's own layout only */
+    JS_REC_BORROWED,      /* a pointer the record borrows, to a target `borrow` names, or NULL */
 } JSRecordKind;
+/* A borrowed pointer's names (JS_REC_BORROWED): `name` answers the target's name, nonzero and the same in another
+   process of this build, or 0 for a target with none, which a flow graph cannot write. `resolve` answers the
+   target a rebuilt record names, or NULL for a name with no target here, which refuses the record; it runs once
+   every record of the graph is rebuilt, so it may read values the record holds. Both are given the record that
+   holds the field and the field's address in it. A name is never an address: what it resolves to is the
+   resolver's own. */
+typedef struct JSRecordBorrow {
+    const char *what;
+    uint32_t (*name)(const void *rec, const void *field);
+    void *(*resolve)(const void *rec, const void *field, uint32_t name);
+} JSRecordBorrow;
 typedef struct JSRecordField {
     uint16_t off;
     uint8_t kind;                          /* JSRecordKind */
     uint32_t elem_size;                    /* JS_REC_POD_ARRAY's element size; 0 for every other kind */
     uint32_t (*count)(const void *rec);    /* the array kinds' length and JS_REC_VALUE_IF's liveness */
     const JSRecordLayout *sub;             /* the record kinds' element layout */
+    const JSRecordBorrow *borrow;          /* JS_REC_BORROWED's names */
 } JSRecordField;
 struct JSRecordLayout {
     size_t size;
@@ -1186,6 +1201,9 @@ struct JSRecordLayout {
     size_t (*self_size)(const void *rec);  /* a flexible record's size from its own header; NULL when fixed */
     bool runtime_memory;                   /* the runtime's allocator rather than the C allocator */
     const void *host;                      /* the host's own statement about the layout, NULL for none */
+    /* Whether a rebuilt record's plain bytes agree with each other and its fields, which a flow graph read
+       checks (they are input); NULL where any bytes are a record. */
+    bool (*valid)(const void *rec);
 };
 
 typedef void JSClassFinalizer(JSRuntime *rt, JSValueConst val);
