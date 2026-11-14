@@ -407,6 +407,13 @@ void cow_delta_pin(CowDelta *d, int by) {
 }
 
 long cow_chain_loose(void) { return g_seg_loose; }
+
+/* A frozen segment's life begins: counted live, and loose, since its entries are here and nothing pins it yet.
+   Both constructors (the fork's freeze and a cross-session rebuild) call it, as cow_seg_unref is the one end. */
+static void cow_seg_born(CowSeg *s) {
+    DCHECK(s->pin == 0 && s->out == 0 && s->n > 0, "a segment was born pinned, on the disk tier, or empty");
+    g_seg_live++; g_seg_entries_live += s->n; g_seg_loose++;
+}
 void cow_chain_stats(long *segs, long *entries) {
     if (segs) *segs = g_seg_live;
     if (entries) *entries = g_seg_entries_live;
@@ -2239,7 +2246,7 @@ CowDelta *cow_delta_fork(JSContext *ctx, CowDelta *src) {
     seg->split = 0;
     seg->out = 0;
     seg->pin = 0;
-    g_seg_live++; g_seg_entries_live += seg->n; g_seg_loose++;
+    cow_seg_born(seg);
     src->e = NULL; src->n = 0; src->cap = 0;   /* fresh empty head for the running flow */
     free(src->hash); src->hash = NULL; src->hash_cap = 0;
     /* A pinned source's reach moves onto the new segment, which reaches everything its old base did. */
@@ -2317,6 +2324,7 @@ static void cow_seg_unref(JSContext *ctx, CowSeg *s) {
         DCHECK(s->pin == 0, "a frozen segment a pin reaches was freed — a pinned delta or a segment above it "
                             "still holds it");
         if (!s->out) g_seg_loose--;
+        DCHECK(g_seg_loose >= 0, "a segment's free took the loose count below zero — a constructor did not count it");
         if (s->out) {
             CowRelease r = { ctx };
 
@@ -3562,7 +3570,7 @@ const void *cow_seg_cross_read(JSContext *ctx, const void *below, const JSValue 
         CHECK(seg != NULL, "cow: OOM rebuilding a cross-session heap segment");
         *seg = (CowSeg){ .e = e, .n = count, .base = (CowSeg *)below, .refcount = 1 };
         if (seg->base) seg->base->refcount++;
-        g_seg_live++; g_seg_entries_live += seg->n;
+        cow_seg_born(seg);
     }
     cow_capture_end();
     return seg;
