@@ -1018,8 +1018,9 @@ typedef struct {
     long registers;   /* …and the 'e' records, members' pending registers, read as a 'p' is */
     long cross_identical, cross_differs, cross_refused, cross_skipped;
     /* The 'h' and 'p' records read under the same build, as deltas: each rebuilt into a segment or a head
-       (cow_seg_cross_read) and written again identical to the record's bytes or not, or unread (a refused read, a
-       segment below it unread, or an entry no reader takes). The three sum to the two kinds. */
+       (cow_seg_cross_read) and walked again as the park walked it, handing the values its read built or not, or
+       unread (a refused read, a segment below it unread, or an entry no reader takes). The three sum to the two
+       kinds. */
     long deltas_identical, deltas_differs, deltas_unread;
     /* The 'j' records read: under the same build, each parsed again in its realm or refused (a realm this seal
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'

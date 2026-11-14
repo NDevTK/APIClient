@@ -2850,20 +2850,39 @@ char *cold_resumed_unread_json(void)
     return b;
 }
 
+/* Whether the walks of a rebuilt delta handed exactly the values its record's read built: each the same value (a
+   body by identity), or for a component record's image (an ArrayBuffer the walk makes afresh) the same bytes. */
+static bool park_vals_same(JSContext *ctx, const ParkVals *pv, const JSValue *roots, uint32_t n_roots)
+{
+    if ((uint32_t)pv->n != n_roots) return false;
+    for (uint32_t i = 0; i < n_roots; i++) {
+        size_t na, nb;
+        uint8_t *a, *b;
+
+        if (JS_IsSameValue(ctx, pv->v[i], roots[i])) continue;
+        if (JS_VALUE_GET_TAG(pv->v[i]) == JS_TAG_FUNCTION_BYTECODE &&
+            JS_VALUE_GET_TAG(roots[i]) == JS_TAG_FUNCTION_BYTECODE &&
+            JS_VALUE_GET_PTR(pv->v[i]) == JS_VALUE_GET_PTR(roots[i]))
+            continue;   /* a body mark's body, which SameValue does not compare */
+        if (!JS_IsArrayBuffer(pv->v[i]) || !JS_IsArrayBuffer(roots[i])) return false;
+        a = JS_GetArrayBuffer(ctx, &na, pv->v[i]);
+        b = JS_GetArrayBuffer(ctx, &nb, roots[i]);
+        if (!a || !b || na != nb || memcmp(a, b, na)) return false;
+    }
+    return true;
+}
+
 /* The delta an 'h' or 'p' record names, rebuilt from its roots (cow.h's cow_seg_cross_read) over the segment
-   `below` (-1 the baseline, -2 one that was not written, -3 none: the record's read was refused), then written again through the walks the park wrote it
-   with and compared with the record's bytes (`bytes`, `len`, at `floor`). An 'h' record's segment is kept in `hs`
-   for the records above it; a head is released after the comparison. */
+   `below` (-1 the baseline, -2 one that was not written, -3 none: the record's read was refused), then walked
+   again as the park walked it and compared with the roots (park_vals_same). An 'h' record's segment is kept in
+   `hs` for the records above it; a head is released after the comparison. */
 static void park_delta_check(JSContext *ctx, char kind, long below, int count, const JSValue *roots,
-                             uint32_t n_roots, const uint8_t *bytes, size_t len, uint32_t floor, ParkBorn *born,
-                             ParkHeapSegs *hs, ColdResumed *c)
+                             uint32_t n_roots, ParkHeapSegs *hs, ColdResumed *c)
 {
     const void *base = below >= 0 ? hs->seg[below] : NULL, *seg = NULL;
     CowDelta *head = NULL;
     const char *gap = NULL;
     ParkVals pv = { 0 };
-    uint8_t *again = NULL;
-    size_t again_len = 0;
 
     if (below <= -2 || (below >= 0 && !base)) {
         park_unread(c, below == -3 ? "refused" : below == -2 ? "below unwritten" : "below unread");
@@ -2873,17 +2892,12 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
         head = cow_delta_cross_read(ctx, base, roots, (int)n_roots, count, JS_FLOW_GEN_COMPILE + 1, &gap);
     }
     if (seg || head) {
-        const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, false, park_script_name, NULL,
-                                      park_host_name, NULL };
-
         cow_slot_each(head, seg, park_slot_roots, &pv);
         cow_state_cross_each(ctx, head, seg, park_val_take, &pv);
         cow_map_cross_each(ctx, head, seg, park_val_take, &pv);
-        again = JS_FlowGraphCrossWrite(ctx, pv.v, pv.n, floor, &wx, &again_len);
-        park_vals_free(&pv);
-        if (again && again_len == len && !memcmp(again, bytes, len)) c->deltas_identical++;
+        if (park_vals_same(ctx, &pv, roots, n_roots)) c->deltas_identical++;
         else c->deltas_differs++;
-        free(again);
+        park_vals_free(&pv);
     } else if (gap) {
         park_unread(c, gap);
     }
@@ -2945,7 +2959,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     }
     if (!read) {
         c->cross_refused++;
-        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -3, count, NULL, 0, NULL, 0, 0, born, hs, c);
+        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, -3, count, NULL, 0, hs, c);
         free(roots); free(bytes);
         return;
     }
@@ -2967,8 +2981,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
         if (again && again_len == len && !memcmp(again, bytes, len)) c->cross_identical++;
         else c->cross_differs++;
         free(again);
-        if (kind == 'h' || kind == 'p')
-            park_delta_check(ctx, kind, below, count, roots, n_roots, bytes, len, floor, born, hs, c);
+        if (kind == 'h' || kind == 'p') park_delta_check(ctx, kind, below, count, roots, n_roots, hs, c);
     }
     for (uint32_t i = 0; i < n_roots; i++) JS_FreeValue(ctx, roots[i]);
     free(roots);

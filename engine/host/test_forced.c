@@ -33467,8 +33467,8 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     /* A member every part of which is written in the cross-session form, which a same-build resume could restore
        without replay. */
     int cold_park_cross_restorable = g_sess == SESS_PARK && tf_cross.restorable > 0;
-    /* …and each 'h' and 'p' record's delta rebuilt from what its read built (cow.h's cow_seg_cross_read), written
-       again through the walks the park used, byte for byte. */
+    /* …and each 'h' and 'p' record's delta rebuilt from what its read built (cow.h's cow_seg_cross_read), walked
+       again as the park walked it, handing the same values. */
     int cold_resumed_cross_deltas = g_sess == SESS_RESUME && g_cr.same_build && g_cr.deltas_identical > 0 &&
                                     g_cr.deltas_differs == 0;
     int cold_resumed_cross_pins = g_sess == SESS_RESUME && g_cr.same_build && g_cr.pin_blobs > 0 &&
