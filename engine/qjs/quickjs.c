@@ -6359,10 +6359,11 @@ static void js_record_field_check(const JSRecordField *f, const JSRecordLayout *
     DCHECKF((size_t)f->off + js_record_field_size(f->kind) <= l->size,
             "a record layout names a field at offset %u past the end of its %zu-byte record", (unsigned)f->off,
             l->size);
-    DCHECKF(f->kind <= JS_REC_BORROWED && (array || f->kind == JS_REC_VALUE_IF) == (f->count != NULL) &&
+    DCHECKF(f->kind <= JS_REC_CACHE && (array || f->kind == JS_REC_VALUE_IF) == (f->count != NULL) &&
             rec == (f->sub != NULL) && (f->kind == JS_REC_POD_ARRAY) == (f->elem_size != 0) &&
             (f->kind == JS_REC_BORROWED) == (f->borrow != NULL) &&
-            (!f->borrow || (f->borrow->what && f->borrow->name && f->borrow->resolve)),
+            (!f->borrow || (f->borrow->what && f->borrow->name && f->borrow->resolve)) &&
+            (f->kind == JS_REC_CACHE) == (f->cache != NULL) && (!f->cache || (f->cache->release && f->cache->rebuild)),
             "a record layout's field at offset %u (kind %d) lacks the count, sub-layout, element size or names its "
             "kind needs, or carries one it does not", (unsigned)f->off, (int)f->kind);
     DCHECKF(f->kind != JS_REC_OWNER || top, "a record layout's field at offset %u is its owner's reference in a "
@@ -6404,6 +6405,9 @@ static void js_record_release(JSRuntime *rt, void *rec, const JSRecordLayout *l)
         case JS_REC_REALM:
         case JS_REC_OWNER:
         case JS_REC_BORROWED:
+            continue;
+        case JS_REC_CACHE:
+            if (ptr) f->cache->release(rt, ptr);
             continue;
         case JS_REC_CSTR:
         case JS_REC_POD_ARRAY:
@@ -6465,7 +6469,7 @@ static void js_record_mark(JSRuntime *rt, const void *rec, const JSRecordLayout 
             if (ptr) js_record_mark(rt, ptr, f->sub, mark_func);
             break;
         case JS_REC_CSTR: case JS_REC_POD_ARRAY: case JS_REC_CSTR_ARRAY: case JS_REC_INTERNED: case JS_REC_NULL:
-        case JS_REC_REALM: case JS_REC_OWNER: case JS_REC_BORROWED:
+        case JS_REC_REALM: case JS_REC_OWNER: case JS_REC_BORROWED: case JS_REC_CACHE:
             break;
         }
     }
@@ -48276,8 +48280,8 @@ static void fg_props(FGWriter *w, FGBuf *out, JSObject *p, int from)
 
 /* A host record by its layout (quickjs.h's JSRecordLayout): a flexible record's size, then the record's bytes
    with every owned slot zeroed, then its values, then each pointer field by its kind with the count it holds: a
-   realm by the graph's realm table, a borrowed pointer by its layout's name for it, and an owner's reference as
-   nothing, since it is the object the body belongs to. */
+   realm by the graph's realm table, a borrowed pointer by its layout's name for it, and an owner's reference and a
+   derived state as nothing, since one is the object the body belongs to and the other is derived again. */
 static void fg_cstr(FGBuf *out, const char *c)
 {
     if (!c) { fg_u8(out, 'N'); return; }
@@ -48312,6 +48316,7 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
                     "says it gives up before an object owns it", (unsigned)f->off);
             continue;
         }
+        if (f->kind == JS_REC_CACHE) continue;   /* derived again at the read */
         if (f->kind == JS_REC_OWNER) {
             DCHECKF(w->rec_owner && JS_VALUE_GET_TAG(*(const JSValue *)(b + f->off)) == JS_TAG_OBJECT &&
                         JS_VALUE_GET_OBJ(*(const JSValue *)(b + f->off)) == w->rec_owner,
@@ -48350,7 +48355,7 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
                 break;
             }
             case JS_REC_CSTR: case JS_REC_RECORD: case JS_REC_VALUE_IF: case JS_REC_INTERNED: case JS_REC_NULL:
-            case JS_REC_REALM: case JS_REC_OWNER: case JS_REC_BORROWED:
+            case JS_REC_REALM: case JS_REC_OWNER: case JS_REC_BORROWED: case JS_REC_CACHE:
                 DCHECKF(false, "flow graph: a record field of kind %d reached the array arm", (int)f->kind);
             }
         }
@@ -49217,7 +49222,8 @@ typedef struct {
        checks its bytes, checked after that. */
     struct { void **slot; const void *rec; const JSRecordBorrow *borrow; uint32_t name; } *borrows;
     struct { const void *rec; const JSRecordLayout *l; } *checks;
-    uint32_t n_borrows, cap_borrows, n_checks, cap_checks;
+    struct { void **slot; const void *rec; const JSRecordCache *cache; } *caches;
+    uint32_t n_borrows, cap_borrows, n_checks, cap_checks, n_caches, cap_caches;
 } FGReader;
 static void fg_rpromise(FGReader *r, JSObject *p);
 static void fg_rresolver(FGReader *r, JSObject *p);
@@ -49617,6 +49623,13 @@ static void fg_rrecord_into(FGReader *r, void *rec, size_t sz, const JSRecordLay
         }
         if (f->kind == JS_REC_CSTR) { *slot = fg_rcstr(r, l); continue; }
         if (f->kind == JS_REC_NULL) continue;   /* the zeroed bytes it was written as */
+        if (f->kind == JS_REC_CACHE) {   /* zeroed until every record is rebuilt (fg_rresolve) */
+            r->caches = fg_room(r->caches, r->n_caches, &r->cap_caches, sizeof *r->caches);
+            r->caches[r->n_caches].slot = slot;
+            r->caches[r->n_caches].rec = rec;
+            r->caches[r->n_caches++].cache = f->cache;
+            continue;
+        }
         if (f->kind == JS_REC_OWNER) {
             CHECK(r->rec_owner != NULL, "flow graph: a record names its owner where no object owns it");
             *(JSValue *)(b + f->off) = JS_MKPTR(JS_TAG_OBJECT, r->rec_owner);
@@ -49672,7 +49685,7 @@ static void fg_rrecord_into(FGReader *r, void *rec, size_t sz, const JSRecordLay
                     ((void **)arr)[k] = t == 'P' ? fg_rrecord(r, f->sub) : NULL;
                     break;
                 case JS_REC_CSTR: case JS_REC_RECORD: case JS_REC_VALUE_IF: case JS_REC_INTERNED: case JS_REC_NULL:
-                case JS_REC_REALM: case JS_REC_OWNER: case JS_REC_BORROWED:
+                case JS_REC_REALM: case JS_REC_OWNER: case JS_REC_BORROWED: case JS_REC_CACHE:
                     DCHECKF(false, "flow graph: a record field of kind %d reached the array arm", (int)f->kind);
                 }
             }
@@ -49682,9 +49695,9 @@ static void fg_rrecord_into(FGReader *r, void *rec, size_t sz, const JSRecordLay
         const JSRecordField *f = &l->fields[i];
         bool counted = f->kind != JS_REC_RECORD && f->count &&
                        (f->kind == JS_REC_VALUE_IF || *(void **)(b + f->off) != NULL);
-        DCHECKF(!counted || f->count(rec) == written[i],
-                "flow graph: a rebuilt record's field at offset %u holds %u entries and its layout counts %u",
-                (unsigned)f->off, written[i], counted ? f->count(rec) : 0);
+        /* The count is read from the record's plain bytes, which are input, and every accessor trusts it. */
+        CHECK(!counted || f->count(rec) == written[i],
+              "flow graph: a rebuilt record's field holds another number of entries than its layout counts");
     }
     if (l->valid) {
         r->checks = fg_room(r->checks, r->n_checks, &r->cap_checks, sizeof *r->checks);
@@ -49692,10 +49705,15 @@ static void fg_rrecord_into(FGReader *r, void *rec, size_t sz, const JSRecordLay
         r->checks[r->n_checks++].l = l;
     }
 }
-/* Every rebuilt record's borrowed pointers, resolved by their layouts' names, then every record whose layout
-   checks its bytes, checked: a name with no target here and bytes that disagree are input, refused. */
+/* Every rebuilt record's derived state, derived again, then its borrowed pointers, resolved by their layouts'
+   names (a part of a derived state among them), then every record whose layout checks its bytes, checked: a
+   derivation that fails, a name with no target here and bytes that disagree are input, refused. */
 static void fg_rresolve(FGReader *r)
 {
+    for (uint32_t i = 0; i < r->n_caches; i++) {
+        *r->caches[i].slot = r->caches[i].cache->rebuild(r->caches[i].rec);
+        CHECK(*r->caches[i].slot != NULL, "flow graph: a rebuilt record's derived state could not be derived");
+    }
     for (uint32_t i = 0; i < r->n_borrows; i++) {
         void **slot = r->borrows[i].slot;
 
@@ -50341,7 +50359,7 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     (free)(scratch);
     for (uint32_t i = 0; i < r.n_strs; i++) JS_FreeValue(ctx, r.strs[i]);
     (free)(r.objs); (free)(r.strs); (free)(r.cells); (free)(r.shared); (free)(r.acts);
-    (free)(r.borrows); (free)(r.checks);
+    (free)(r.borrows); (free)(r.checks); (free)(r.caches);
     return 0;
 }
 

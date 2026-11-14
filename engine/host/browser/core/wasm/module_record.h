@@ -6,7 +6,12 @@
  * shares it: the machine that minted it and each copy a fork makes of that machine walk the same steps, each by
  * its own cursor. The step at the record's frontier is performed, an earlier one is read back, and both are
  * charged alike, so a flow's work and rest points do not depend on which holder ran first. Once compiled the
- * record is immutable, and module instances (instance.h) share it too. */
+ * record is immutable, and module instances (instance.h) share it too. The compile interns in the agent's type
+ * registry (store.h's wasm_agent_registry). The decode and validation are a state derived from the bytes and the
+ * frontier, so the class's layout writes only those and a flow graph's read compiles again to the frontier.
+ * Named residual. Not covered: that compile runs to the frontier in one pass of the read, not a step a quantum.
+ * Next diff builds: the derived state rebuilt by the first holder that steps it, a step at a time. Absence shows
+ * as: a flow graph read whose time grows with the size of a module it holds. */
 #ifndef ENGINE_HOST_BROWSER_CORE_WASM_MODULE_RECORD_H
 #define ENGINE_HOST_BROWSER_CORE_WASM_MODULE_RECORD_H
 
@@ -25,22 +30,25 @@ typedef enum { WASM_COMPILE_MORE = 0, WASM_COMPILE_DONE, WASM_COMPILE_MALFORMED,
    is. */
 #define WASM_COPY_CHUNK 4096u
 
+/* The compile's state after the record's steps, a function of the bytes and the frontier. */
 typedef struct {
-    uint8_t *bytes;              /* owned: the copy of the source bytes, a chunk taken by each copy step */
-    size_t n;
     WasmModuleDecoder d;         /* the decode, then the module it answered */
     WasmModuleValidator v;       /* the validation, then the side table and the type identities */
-    WasmTypeRegistry *registry;  /* borrowed: the agent's, which the validation interns in */
     WasmCompile state;
     WasmDecodeStatus decoded;    /* the decode's answer, MORE until it gives one */
     WasmValidateStatus validated;
-    size_t steps;                /* the steps performed so far: the frontier every holder's cursor is at or below */
     size_t decode_steps;         /* the steps up to and including the one that ended the decode, once it has */
+} WasmModuleCompile;
+
+typedef struct {
+    uint8_t *bytes;              /* owned: the copy of the source bytes, a chunk taken by each copy step */
+    size_t n;
+    size_t steps;                /* the steps performed so far: the frontier every holder's cursor is at or below */
+    WasmModuleCompile *c;        /* owned: the compile at the frontier */
 } WasmModuleRecord;
 
-/* A record for a copy of `n` source bytes, to compile into `registry`'s identities (borrowed, outliving the
-   record), as the reference to its owner. Its first holder's cursor is 0. */
-JSValue wasm_module_record_new(JSContext *ctx, size_t n, WasmTypeRegistry *registry);
+/* A record for a copy of `n` source bytes, as the reference to its owner. Its first holder's cursor is 0. */
+JSValue wasm_module_record_new(JSContext *ctx, size_t n);
 /* The record owned by `owner`, an object of the agent's module record class (asserted). */
 WasmModuleRecord *wasm_module_record_of(JSValueConst owner);
 /* Step `*at` of the compile for the holder whose cursor that is, which it advances: MORE, then DONE or a refusal

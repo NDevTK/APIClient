@@ -491,7 +491,7 @@ static JSValue js_wasm_store_new(JSContext *ctx, JSValueConst this_val, int argc
     static const uint8_t empty[8] = { 0, 'a', 's', 'm', 1, 0, 0, 0 };
     static const size_t no_imports[4];
     WasmStore *s = wasm_store_new(ctx);
-    JSValue rec = wasm_module_record_new(ctx, sizeof empty, wasm_agent_registry()), inst;
+    JSValue rec = wasm_module_record_new(ctx, sizeof empty), inst;
     WasmModuleRecord *r = wasm_module_record_of(rec);
     size_t at = 0;
     WasmCompile c;

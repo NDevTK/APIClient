@@ -144,7 +144,7 @@ static int instantiate_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         JS_FreeValue(ctx, cb_result);
         b = JS_GetUint8Array(ctx, &n, step_arg(&s->hdr, 0));
         if (b == NULL && JS_HasException(ctx)) return JS_STEP_ABRUPT;
-        if (JS_IsUndefined(s->record)) s->record = wasm_module_record_new(ctx, n, wasm_agent_registry());
+        if (JS_IsUndefined(s->record)) s->record = wasm_module_record_new(ctx, n);
         r = wasm_module_record_of(s->record);
         if (!wasm_module_record_copied(r, s->at)) {
             wasm_module_record_step(r, &s->at, b, n);
@@ -173,13 +173,15 @@ static int instantiate_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     case INST_IMPORTS:
         JS_FreeValue(ctx, cb_result);
         r = wasm_module_record_of(s->record);
-        if (r->d.module.n_imports != 0) {
+        if (r->c->d.module.n_imports != 0) {
             JS_ThrowTypeError(ctx, "WebAssembly instantiation: the module has imports and there is no import "
                                    "object");
             return JS_STEP_ABRUPT;
         }
-        if (wasm_instantiation_begin(&s->run, store, &r->d.module, r->bytes, wasm_module_validator_side_table(&r->v),
-                                     &r->v.ctx.types, NULL, 0, s->record) != WASM_EXEC_MORE)
+        if (wasm_instantiation_begin(&s->run, store, wasm_module_record_part(s->record, WASM_RECORD_MODULE), r->bytes,
+                                     wasm_module_record_part(s->record, WASM_RECORD_SIDE),
+                                     wasm_module_record_part(s->record, WASM_RECORD_TYPES), NULL, 0, s->record)
+            != WASM_EXEC_MORE)
             return instantiate_throw(ctx, WASM_EXEC_NO_ROOM, "out of memory");
         s->running = true;
         s->hdr.stage = INST_INSTANTIATE;

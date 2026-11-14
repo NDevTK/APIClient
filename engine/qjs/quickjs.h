@@ -1172,6 +1172,7 @@ typedef enum JSRecordKind {
     JS_REC_REALM,         /* JSContext *: a realm the record borrows, which outlives it */
     JS_REC_OWNER,         /* JSValue: the object whose record this is, not owned; a class's own layout only */
     JS_REC_BORROWED,      /* a pointer the record borrows, to a target `borrow` names, or NULL */
+    JS_REC_CACHE,         /* an owned pointer to state derived from the rest of the record (`cache`), or NULL */
 } JSRecordKind;
 /* A borrowed pointer's names (JS_REC_BORROWED): `name` answers the target's name, nonzero and the same in another
    process of this build, or 0 for a target with none, which a flow graph cannot write. `resolve` answers the
@@ -1184,6 +1185,12 @@ typedef struct JSRecordBorrow {
     uint32_t (*name)(const void *rec, const void *field);
     void *(*resolve)(const void *rec, const void *field, uint32_t name);
 } JSRecordBorrow;
+/* A derived state's statement (JS_REC_CACHE): a flow graph writes none of it, and `rebuild` derives it again from
+   the rebuilt record before any borrowed pointer resolves (NULL refuses the record); `release` frees it. */
+typedef struct JSRecordCache {
+    void (*release)(JSRuntime *rt, void *cache);
+    void *(*rebuild)(const void *rec);
+} JSRecordCache;
 typedef struct JSRecordField {
     uint16_t off;
     uint8_t kind;                          /* JSRecordKind */
@@ -1191,6 +1198,7 @@ typedef struct JSRecordField {
     uint32_t (*count)(const void *rec);    /* the array kinds' length and JS_REC_VALUE_IF's liveness */
     const JSRecordLayout *sub;             /* the record kinds' element layout */
     const JSRecordBorrow *borrow;          /* JS_REC_BORROWED's names */
+    const JSRecordCache *cache;            /* JS_REC_CACHE's derivation */
 } JSRecordField;
 struct JSRecordLayout {
     size_t size;
