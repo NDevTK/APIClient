@@ -4001,8 +4001,8 @@ JS_EXTERN uint64_t JS_BaselineSeal(JSRuntime *rt);
 /* `v`'s baseline name, 0 when it has none (not an object, cell, body or realm, born after the seal, or dead). */
 JS_EXTERN uint32_t JS_BaselineName(JSRuntime *rt, JSValueConst v);
 /* A PARKED FLOW'S PRIVATE GRAPH AS BYTES: the objects reachable from `roots` that were born after `floor`, written
-   by content, with every object born at or before it held as a counted anchor the graph keeps (in a session, the
-   live shared state is its own name). JS_FlowGraphRead rebuilds the roots into `roots` (n of them, as written)
+   by content, with every object born at or before it and every string held as a counted anchor the graph keeps
+   (in a session, the live shared state and an immutable string are their own names). JS_FlowGraphRead rebuilds the roots into `roots` (n of them, as written)
    over fresh objects that resolve each anchor to the object it names, so writing the rebuilt roots again gives
    the same bytes and the same anchors. A class or value the writer has no body for is a DFAIL naming it. */
 typedef struct JSFlowGraph JSFlowGraph;
@@ -4027,7 +4027,8 @@ JS_EXTERN int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals
 JS_EXTERN uint8_t *JS_FlowGraphTakeBytes(JSFlowGraph *g, size_t *len);
 JS_EXTERN void JS_FlowGraphPutBytes(JSFlowGraph *g, uint8_t *bytes, size_t len);
 /* The host bytes a graph asks for beside its serialized bytes (its anchors, cells, realms, holds and the settle's
-   named lists), at each array's capacity: what a write keeps in RAM after its bytes move to a disk tier. */
+   named lists), at each array's capacity, and the flat strings it anchors that no other holder keeps: what a
+   write keeps in RAM after its bytes move to a disk tier. */
 JS_EXTERN size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g);
 /* A flow write's settle, once every holder the flow itself had has given its reference back (a sale's release),
    inside the release scope that owes the cycles it lets go. An object or closed cell the write built by content

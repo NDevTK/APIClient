@@ -48151,8 +48151,9 @@ static void fg_put(FGBuf *b, const void *p, size_t n)
 static void fg_u8(FGBuf *b, uint8_t v) { fg_put(b, &v, 1); }
 static void fg_u32(FGBuf *b, uint32_t v) { fg_put(b, &v, 4); }
 
-/* Strings are written by content: a string's identity is not observable, so two equal strings are one entry,
-   and a rebuilt graph writes the same bytes whichever JSString each value or key resolved to. */
+/* A key, and in the cross-session form a string value, is written by content: a string's identity is not
+   observable, so two equal strings are one entry, and a rebuilt graph writes the same bytes whichever JSString
+   each resolved to. */
 typedef struct { const uint8_t *u; uint32_t len, h, v; uint8_t wide; } FGStr;
 typedef struct { FGStr *s; size_t cap, n; } FGStrMap;
 static bool fg_str_get(const FGStrMap *m, const FGStr *k, uint32_t *v)
@@ -48387,12 +48388,19 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
     /* a frame's handler for a `try` (OP_catch): an offset into the frame's own body, which the graph names */
     case JS_TAG_CATCH_OFFSET: fg_u8(out, 'H'); fg_u32(out, (uint32_t)JS_VALUE_GET_INT(v)); return;
     case JS_TAG_FLOAT64: { double d = JS_VALUE_GET_FLOAT64(v); fg_u8(out, 'D'); fg_put(out, &d, 8); return; }
-    case JS_TAG_STRING: fg_string(w, out, JS_VALUE_GET_STRING(v)); return;
+    /* Within a session a string, flat or rope, is an anchor, as a body is: it is immutable and its identity is not
+       observable, so the live string is its own name, and a write over a string other holders share neither
+       copies nor reads its units. A cross-session write has no live string to name and writes it by content. */
+    case JS_TAG_STRING:
+        if (!w->cross) { fg_u8(out, 'A'); fg_u32(out, fg_anchor(w, v)); return; }
+        fg_string(w, out, JS_VALUE_GET_STRING(v));
+        return;
     case JS_TAG_STRING_ROPE: {
         JSStringRope *r = JS_VALUE_GET_PTR(v);
         uint8_t *u;
         uint32_t got;
 
+        if (!w->cross) { fg_u8(out, 'A'); fg_u32(out, fg_anchor(w, v)); return; }
         /* held before it is written from, so a refused write frees it with the writer */
         w->held = fg_grow(w->held, sizeof *w->held * (w->n_held + 1));
         u = fg_grow(NULL, ((size_t)r->len << r->is_wide_char) + 1);
@@ -51063,6 +51071,12 @@ size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g)
     if (g->named_cells) n += ((size_t)g->n_held_cells + 1) * p;
     if (g->named_list) n += ((size_t)g->n_named + 1) * p;
     if (g->named_acts) n += ((size_t)g->n_acts + 1) * p;
+    for (uint32_t i = 0; i < g->n_anchors; i++) {   /* a flat string no holder but this graph keeps */
+        JSString *str = JS_VALUE_GET_TAG(g->anchors[i]) == JS_TAG_STRING ? JS_VALUE_GET_STRING(g->anchors[i]) : NULL;
+
+        if (str && str->kind == JS_STRING_KIND_NORMAL && JS_REF_COUNT(str) == 1)
+            n += sizeof *str + ((size_t)str->len << str->is_wide_char);
+    }
     return n;
 }
 uint32_t JS_FlowGraphAnchors(const JSFlowGraph *g, const JSValue **anchors) { *anchors = g->anchors; return g->n_anchors; }

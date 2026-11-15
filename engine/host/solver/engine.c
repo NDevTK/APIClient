@@ -13233,7 +13233,8 @@ static void engine_reclaim_keep_end(CowDelta *pinned) {
    replay re-runs the member's lifetime work (the sum of its agents' charges, inherited at every fork); a
    serialized delta writes what it changed: its heap entries (head and chain), the host records they saved, the
    objects born on its own path since its last fork and reachable from its roots, its DOM entries and created
-   nodes, and its frames' live slots. `full` counts the chain the member stands on; `own` leaves the chain out,
+   nodes, and its frames' live slots; a string it reaches is an anchor (JS_FlowGraphWrite), so its units are
+   counted apart (`privStrBytes`) and in neither estimate. `full` counts the chain the member stands on; `own` leaves the chain out,
    because a frozen segment is shared by siblings and is written once. Bytes are this census's estimate: an
    entry is a name and a value (SALE_ENTRY_BYTES), a created node SALE_NODE_BYTES. Log2 buckets. */
 enum { SALE_HIST = 48, SALE_ENTRY_BYTES = 24, SALE_NODE_BYTES = 64 };
@@ -13411,9 +13412,9 @@ static void engine_sale_census_record(const Flow *f, SaleCensus *c) {
 
     sale_graph_record(c->g);
     c->g = NULL;
-    own = (hc.head + f->dom_n) * SALE_ENTRY_BYTES + r.priv_bytes + r.priv_string_bytes + dc.head_bytes
+    own = (hc.head + f->dom_n) * SALE_ENTRY_BYTES + r.priv_bytes + dc.head_bytes
           + r.coro_slots * (long)sizeof(JSValue) + hc.host_bytes_head;
-    full = r.priv_bytes + r.priv_string_bytes + r.coro_slots * (long)sizeof(JSValue) + hc.host_bytes
+    full = r.priv_bytes + r.coro_slots * (long)sizeof(JSValue) + hc.host_bytes
            + (hc.head + hc.chain + f->dom_n + dc.chain) * SALE_ENTRY_BYTES + dc.str_bytes + dc.created_nodes * SALE_NODE_BYTES
            + dc.created_text_bytes;
     g_sale_census.n++;
@@ -13615,11 +13616,11 @@ void engine_spill_drop(uint64_t key, size_t len) {
    this session, by this process. Answers 0 when the store refused them, which leaves the stub as it was.
    Its heap chain's segments no resident chain reaches move separately (engine_chain_spill); its constraint chain's
    move with its bytes (concolic_pins_chain_spill).
-   Named residual. Not covered: a stub's DOM base, DOM head entries and its pin blob's head, its graph's anchors,
-   cells and holds, the component bytes and records its moved segments' entries own, and segments a resident chain
-   also reaches stay resident. Next diff builds: the component blocks written beside their segment's entries. Absence
-   shows as: `pagedFloor` rising with `floorChainStubPodKiB`, `floorChainStubRecKiB` and `floorStubHeldKiB` a
-   large part of `floorLiveKiB`. */
+   Named residual. Not covered: a stub's DOM base, DOM head entries and its pin blob's head, its graph's anchors
+   (the strings only it holds among them), cells and holds, the component bytes and records its moved segments'
+   entries own, and segments a resident chain also reaches stay resident. Next diff builds: the component blocks
+   written beside their segment's entries. Absence shows as: `pagedFloor` rising with `floorChainStubPodKiB`,
+   `floorChainStubRecKiB` and `floorStubHeldKiB` a large part of `floorLiveKiB`. */
 static int engine_sale_spill(Flow *f) {
     FlowSold *s = f->sold;
     EngineSpillPart parts[3];
