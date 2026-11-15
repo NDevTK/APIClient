@@ -376,7 +376,7 @@ lxb_selectors_descendant(lxb_selectors_t *selectors,
     node = node->parent;
 
     while (node != NULL) {
-        if (node->type == LXB_DOM_NODE_TYPE_ELEMENT
+        if ((node->type == LXB_DOM_NODE_TYPE_ELEMENT || node == selectors->scope)
             && lxb_selectors_match(selectors, entry, node))
         {
             return node;
@@ -463,7 +463,8 @@ lxb_selectors_child(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
 {
     root = root->parent;
 
-    if (root != NULL && root->type == LXB_DOM_NODE_TYPE_ELEMENT
+    if (root != NULL
+        && (root->type == LXB_DOM_NODE_TYPE_ELEMENT || root == selectors->scope)
         && lxb_selectors_match(selectors, entry, root))
     {
         return root;
@@ -643,12 +644,15 @@ lxb_selectors_find(lxb_selectors_t *selectors, lxb_dom_node_t *root,
     /* CLEARED AT ENTRY AND NOT BY lxb_selectors_clean, which runs BEFORE this call returns -- a field the
        caller is about to read may not be cleared under it. */
     selectors->unknown = false;
+    /* A find over a tree states no scoping root. */
+    selectors->scope = NULL;
 
     return lxb_selectors_tree(selectors, root);
 }
 
 lxb_status_t
 lxb_selectors_match_node(lxb_selectors_t *selectors, lxb_dom_node_t *node,
+                         const lxb_dom_node_t *scope,
                          const lxb_css_selector_list_t *list,
                          lxb_selectors_cb_f cb, void *ctx)
 {
@@ -678,10 +682,12 @@ lxb_selectors_match_node(lxb_selectors_t *selectors, lxb_dom_node_t *node,
     selectors->status = LXB_STATUS_OK;
     /* CLEARED AT ENTRY AND NOT BY lxb_selectors_clean, which runs below, BEFORE this call returns. */
     selectors->unknown = false;
+    selectors->scope = scope;
 
     status = lxb_selectors_run(selectors, node);
 
     lxb_selectors_clean(selectors);
+    selectors->scope = NULL;
 
     return status;
 }
@@ -1437,6 +1443,15 @@ lxb_selectors_match(lxb_selectors_t *selectors, lxb_selectors_entry_t *entry,
     lxb_selectors_predicate_t class_pred;
     const lexbor_str_t *host_trg;
 
+    /* Selectors 4 §8.4: "A virtual scoping root is featureless and cannot be the subject of the selector." The
+       ancestor walks hand a non-element here only when it is the scoping root, so the only simple selector it
+       satisfies is the `:scope` that represents it. */
+    if (node->type != LXB_DOM_NODE_TYPE_ELEMENT) {
+        return node == selectors->scope
+               && entry->selector->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS
+               && entry->selector->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_SCOPE;
+    }
+
     switch (entry->selector->type) {
         case LXB_CSS_SELECTOR_TYPE_ANY:
             return true;
@@ -2031,7 +2046,15 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
             return lxb_dom_document_root(node->owner_document) == node;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_SCOPE:
-            break;
+            /* Selectors 4 §8.4: ":scope represents this scoping root"; "If there is no scoping root then :scope
+               represents the root of the tree the element is in (equivalent to :host in a shadow tree, or
+               :root otherwise)". A shadow tree's host is outside the tree, so no element of it is that root. */
+            if (selectors->scope != NULL) {
+                return node == selectors->scope;
+            }
+
+            return node->parent != NULL
+                   && node->parent->type == LXB_DOM_NODE_TYPE_DOCUMENT;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET:
             break;

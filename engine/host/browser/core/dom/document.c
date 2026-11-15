@@ -534,7 +534,7 @@ enum { QS_PRED_FALSE = 0, QS_PRED_TRUE, QS_PRED_OUTCOMES };
 
 typedef struct {
     SelectorList *compiled;   /* Selectors 4 §17.1's parsed selector, shared by reference with every forked arm */
-    lxb_dom_node_t *root, *cursor;
+    lxb_dom_node_t *root, *cursor;   /* `root` is `this`: the query's subtree and Selectors 4 §8.4's scoping root */
     JSValue arr;      /* QS_ALL's collected matches (owned) */
     uint32_t n;
     /* The fork this walk is asking, kept until its answer is consumed: the predicate (its `over` owned, as
@@ -629,7 +629,7 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         int arm, rc;
 
         if (!step_fork_pending(hdr)) {
-            matched = selector_match_node(s->cursor, s->compiled->list, NULL, &u);
+            matched = selector_match_node(s->cursor, s->root, s->compiled->list, NULL, &u);
             /* A definite answer: every node of every document that put no unknown in an attribute. */
             if (!u.undetermined) break;
             /* An undetermined answer this fork cannot realise, which selector_match_node has already aborted on

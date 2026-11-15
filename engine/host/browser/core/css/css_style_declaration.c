@@ -1731,14 +1731,14 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                    selector_match_node aborts naming the reader to convert if a match would fork. */
                 if (rests) {
                     SelectorUndet u;
-                    bool hit = selector_match_node(self, st->selector, &spec, &u);
+                    bool hit = selector_match_node(self, NULL, st->selector, &spec, &u);
 
                     if (u.undetermined && u.forkable) {
                         layout_job_decline(&u);
                         goto out;
                     }
                     if (!hit) continue;
-                } else if (!selector_match_node(self, st->selector, &spec, NULL)) {
+                } else if (!selector_match_node(self, NULL, st->selector, &spec, NULL)) {
                     continue;
                 }
                 /* CSS Conditional 5 §5.4: "Style declarations within the @container rule are filtered by its

@@ -496,7 +496,7 @@ lxb_dom_document_style_attach_by_element(lxb_dom_document_t *document,
 {
     lxb_dom_document_css_t *css = document->css;
 
-    return lxb_selectors_match_node(css->selectors, lxb_dom_interface_node(element),
+    return lxb_selectors_match_node(css->selectors, lxb_dom_interface_node(element), NULL,
                                     style->selector, lxb_dom_document_style_attach_cb, style);
 }
 

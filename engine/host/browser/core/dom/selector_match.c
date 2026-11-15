@@ -568,7 +568,7 @@ static lxb_status_t sel_text_cb(const lxb_char_t *data, size_t len, void *vctx)
 }
 #endif
 
-bool selector_match_node(lxb_dom_node_t *node, const lxb_css_selector_list_t *list,
+bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, const lxb_css_selector_list_t *list,
                          lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet)
 {
     SelHit h = { false, 0 };
@@ -613,7 +613,7 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_css_selector_list_t *li
     /* lxb_selectors_match_node, not a subtree find: a combinator is resolved by walking UP from the candidate
        through the whole document, so §1.3's scoped matching still holds when the caller filters the results to
        a subtree — `el.querySelectorAll('div p')` finds a <p> under `el` whose <div> ancestor is OUTSIDE it. */
-    lxb_selectors_match_node(g_arena, node, list, sel_hit_cb, &h);
+    lxb_selectors_match_node(g_arena, node, scope, list, sel_hit_cb, &h);
     g_in_match = false;
 
     /* THE THIRD ANSWER, HANDED TO A CALLER THAT SAID IT COULD KEEP IT. `g_arena->unknown` is Kleene's value
