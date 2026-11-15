@@ -48156,8 +48156,9 @@ typedef struct {
 /* The promise family's bodies, defined beside its records. */
 static void fg_promise(FGWriter *w, FGBuf *out, JSObject *p);
 static void fg_resolver(FGWriter *w, FGBuf *out, JSObject *p);
-/* A survey's frames, defined beside the base records it reads. */
+/* A survey's frames, defined beside the base records it reads, and the writer its walk is under (one at a time). */
 static void fg_frames(FGWriter *w, const JSFlowGraphRoots *r);
+static FGWriter *g_fg_frames;
 
 /* A survey's record of a case with no writer, and the placeholder that marks the graph unreadable. */
 static void fg_gap_ref(FGWriter *w, FGBuf *out, int what, int id, const void *ref)
@@ -87656,7 +87657,6 @@ static void js_reaction_park_free(JSContext *ctx, void *opaque)
    strings and numbers of a part with no writer are not written, so a survey's bytes leave those slots out. Next
    diff builds: that part's writer, which writes each slot and follows each link it owns. Absence shows as:
    `requester` gaps, and a `frame`, `cont` or `step` gap for each unwritten part. */
-static FGWriter *g_fg_frames;
 enum { FG_FRAME_CALL, FG_FRAME_ASYNC, FG_FRAME_GENERATOR, FG_FRAME_AGEN_CREATE, FG_FRAME_AGEN_DRIVE, FG_FRAME_ANCHOR,
        FG_FRAME_CALL_EVAL, FG_FRAME_ASYNC_RESUME };
 enum { FG_SF_STRBUF, FG_SF_SLOTS, FG_SF_ATOM, FG_SF_ARRAY, FG_SF_SHARED, FG_SF_MAPREC,
