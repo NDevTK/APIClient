@@ -2,8 +2,8 @@
  "spec": "CSS Color Module Level 4",
  "key": "csscolor4",
  "base": "https://drafts.csswg.org/css-color-4/",
- "specUpdated": "1 September 2026",
- "fetched": "2026-09-03",
+ "specUpdated": "12 November 2026",
+ "fetched": "2026-11-15",
  "sections": {
   "1": {
    "title": "Introduction",
@@ -345,47 +345,62 @@
    "page": "",
    "id": "alpha"
   },
+  "11.1": {
+   "title": "Introduction to Converting Colors",
+   "page": "",
+   "id": "color-convert-intro"
+  },
+  "11.2": {
+   "title": "Algorithm for Converting Colors",
+   "page": "",
+   "id": "color-convert-algorithm"
+  },
   "13.1": {
+   "title": "Interpolation and color gamuts",
+   "page": "",
+   "id": "interpolate-gamut"
+  },
+  "13.2": {
    "title": "Component-wise Linear Interpolation",
    "page": "",
    "id": "component-wise-linear-interpolation"
   },
-  "13.2": {
+  "13.3": {
    "title": "Color Space for Interpolation",
    "page": "",
    "id": "interpolation-space"
   },
-  "13.3": {
+  "13.4": {
    "title": "Interpolating with Missing Components",
    "page": "",
    "id": "interpolation-missing"
   },
-  "13.4": {
+  "13.5": {
    "title": "Interpolating with Alpha",
    "page": "",
    "id": "interpolation-alpha"
   },
-  "13.5": {
+  "13.6": {
    "title": "Hue Interpolation",
    "page": "",
    "id": "hue-interpolation"
   },
-  "13.5.1": {
+  "13.6.1": {
    "title": "shorter",
    "page": "",
    "id": "hue-shorter"
   },
-  "13.5.2": {
+  "13.6.2": {
    "title": "longer",
    "page": "",
    "id": "hue-longer"
   },
-  "13.5.3": {
+  "13.6.3": {
    "title": "increasing",
    "page": "",
    "id": "hue-increasing"
   },
-  "13.5.4": {
+  "13.6.4": {
    "title": "decreasing",
    "page": "",
    "id": "hue-decreasing"
@@ -567,9 +582,6 @@
   }
  },
  "dfns": {
-  "a98 rgb": [
-   "10.6"
-  ],
   "absolute color": [
    "4.1"
   ],
@@ -582,11 +594,14 @@
   "alpha component": [
    "4"
   ],
+  "alpha value": [
+   "4.2"
+  ],
   "analogous components": [
-   "13.3"
+   "13.4"
   ],
   "analogous set": [
-   "13.3"
+   "13.4"
   ],
   "binary search gamut map with local minde": [
    "14.2.2"
@@ -619,17 +634,17 @@
    "4"
   ],
   "color interpolation method": [
-   "13.2"
+   "13.3"
   ],
   "color progress": [
-   "13.1"
+   "13.2"
   ],
   "color quantities": [
-   "13.1"
+   "13.2"
   ],
   "color space": [
    "2",
-   "13.2"
+   "13.3"
   ],
   "colorspace params": [
    "10.1"
@@ -640,8 +655,11 @@
   "computed colors": [
    "15"
   ],
+  "construct an edgeseeker lookup table": [
+   "14.2.4"
+  ],
   "convert a color": [
-   "11"
+   "11.2"
   ],
   "css gamut mapped": [
    "14.2"
@@ -652,596 +670,11 @@
   "cylindrical polar color": [
    "4"
   ],
-  "data dfn type type data export id typedef color alpha value alpha value": [
-   "4.2"
-  ],
-  "data dfn type value data export id valdef color accentcolor accentcolor": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color accentcolortext accentcolortext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color activeborder activeborder": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color activecaption activecaption": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color activetext activetext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color aliceblue aliceblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color antiquewhite antiquewhite": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color appworkspace appworkspace": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color aqua aqua": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color aquamarine aquamarine": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color azure azure": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color background background": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color beige beige": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color bisque bisque": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color black black": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color blanchedalmond blanchedalmond": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color blue blue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color blueviolet blueviolet": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color brown brown": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color burlywood burlywood": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color buttonborder buttonborder": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color buttonface buttonface": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color buttonhighlight buttonhighlight": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color buttonshadow buttonshadow": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color buttontext buttontext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color cadetblue cadetblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color canvas canvas": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color canvastext canvastext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color captiontext captiontext": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color chartreuse chartreuse": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color chocolate chocolate": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color coral coral": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color cornflowerblue cornflowerblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color cornsilk cornsilk": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color crimson crimson": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color currentcolor currentcolor": [
-   "6.4"
-  ],
-  "data dfn type value data export id valdef color cyan cyan": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkblue darkblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkcyan darkcyan": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkgoldenrod darkgoldenrod": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkgray darkgray": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkgreen darkgreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkgrey darkgrey": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkkhaki darkkhaki": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkmagenta darkmagenta": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkolivegreen darkolivegreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkorange darkorange": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkorchid darkorchid": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkred darkred": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darksalmon darksalmon": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkseagreen darkseagreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkslateblue darkslateblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkslategray darkslategray": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkslategrey darkslategrey": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkturquoise darkturquoise": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color darkviolet darkviolet": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color deeppink deeppink": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color deepskyblue deepskyblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color dimgray dimgray": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color dimgrey dimgrey": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color dodgerblue dodgerblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color field field": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color fieldtext fieldtext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color firebrick firebrick": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color floralwhite floralwhite": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color forestgreen forestgreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color fuchsia fuchsia": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color gainsboro gainsboro": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color ghostwhite ghostwhite": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color gold gold": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color goldenrod goldenrod": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color gray gray": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color graytext graytext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color green green": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color greenyellow greenyellow": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color grey grey": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color highlight highlight": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color highlighttext highlighttext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color honeydew honeydew": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color hotpink hotpink": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color inactiveborder inactiveborder": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color inactivecaption inactivecaption": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color inactivecaptiontext inactivecaptiontext": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color indianred indianred": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color indigo indigo": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color infobackground infobackground": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color infotext infotext": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color ivory ivory": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color khaki khaki": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lavender lavender": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lavenderblush lavenderblush": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lawngreen lawngreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lemonchiffon lemonchiffon": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightblue lightblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightcoral lightcoral": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightcyan lightcyan": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightgoldenrodyellow lightgoldenrodyellow": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightgray lightgray": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightgreen lightgreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightgrey lightgrey": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightpink lightpink": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightsalmon lightsalmon": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightseagreen lightseagreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightskyblue lightskyblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightslategray lightslategray": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightslategrey lightslategrey": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightsteelblue lightsteelblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lightyellow lightyellow": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color lime lime": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color limegreen limegreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color linen linen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color linktext linktext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color magenta magenta": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mark mark": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color marktext marktext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color maroon maroon": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mediumaquamarine mediumaquamarine": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mediumblue mediumblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mediumorchid mediumorchid": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mediumpurple mediumpurple": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mediumseagreen mediumseagreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mediumslateblue mediumslateblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mediumspringgreen mediumspringgreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mediumturquoise mediumturquoise": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mediumvioletred mediumvioletred": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color menu menu": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color menutext menutext": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color midnightblue midnightblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mintcream mintcream": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color mistyrose mistyrose": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color moccasin moccasin": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color navajowhite navajowhite": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color navy navy": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color none none": [
-   "4.4"
-  ],
-  "data dfn type value data export id valdef color oldlace oldlace": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color olive olive": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color olivedrab olivedrab": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color orange orange": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color orangered orangered": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color orchid orchid": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color palegoldenrod palegoldenrod": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color palegreen palegreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color paleturquoise paleturquoise": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color palevioletred palevioletred": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color papayawhip papayawhip": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color peachpuff peachpuff": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color peru peru": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color pink pink": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color plum plum": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color powderblue powderblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color purple purple": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color rebeccapurple rebeccapurple": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color red red": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color rosybrown rosybrown": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color royalblue royalblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color saddlebrown saddlebrown": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color salmon salmon": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color sandybrown sandybrown": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color scrollbar scrollbar": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color seagreen seagreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color seashell seashell": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color selecteditem selecteditem": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color selecteditemtext selecteditemtext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color sienna sienna": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color silver silver": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color skyblue skyblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color slateblue slateblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color slategray slategray": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color slategrey slategrey": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color snow snow": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color springgreen springgreen": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color steelblue steelblue": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color tan tan": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color teal teal": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color thistle thistle": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color threeddarkshadow threeddarkshadow": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color threedface threedface": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color threedhighlight threedhighlight": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color threedlightshadow threedlightshadow": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color threedshadow threedshadow": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color tomato tomato": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color transparent transparent": [
-   "6.3"
-  ],
-  "data dfn type value data export id valdef color turquoise turquoise": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color violet violet": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color visitedtext visitedtext": [
-   "6.2"
-  ],
-  "data dfn type value data export id valdef color wheat wheat": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color white white": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color whitesmoke whitesmoke": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color window window": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color windowframe windowframe": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color windowtext windowtext": [
-   "20.5"
-  ],
-  "data dfn type value data export id valdef color yellow yellow": [
-   "6.1"
-  ],
-  "data dfn type value data export id valdef color yellowgreen yellowgreen": [
-   "6.1"
-  ],
   "deprecated color": [
    "20.5"
   ],
-  "display p3": [
-   "10.4"
-  ],
-  "display p3 linear": [
-   "10.5"
+  "edgeseeker gamut map": [
+   "14.2.4"
   ],
   "equivalent colors": [
    "12"
@@ -1253,7 +686,7 @@
    "5.2"
   ],
   "host syntax": [
-   "13.2"
+   "13.3"
   ],
   "hsl ()": [
    "7"
@@ -1265,7 +698,7 @@
    "16.2.1"
   ],
   "hue interpolation method": [
-   "13.2"
+   "13.3"
   ],
   "hwb ()": [
    "8"
@@ -1349,7 +782,7 @@
    "4.5"
   ],
   "polar color space": [
-   "13.2"
+   "13.3"
   ],
   "powerless color component": [
    "4.4.1"
@@ -1361,10 +794,7 @@
    "10.1"
   ],
   "prepare a color col1 for conversion": [
-   "11"
-  ],
-  "prophoto rgb": [
-   "10.7"
+   "11.2"
   ],
   "quirky color": [
    "20.5"
@@ -1373,7 +803,7 @@
    "14.2.6"
   ],
   "rectangular color space": [
-   "13.2"
+   "13.3"
   ],
   "rectangular orthogonal color": [
    "4"
@@ -1423,12 +853,6 @@
   "white point": [
    "2"
   ],
-  "xyz d50": [
-   "10.9"
-  ],
-  "xyz d65": [
-   "10.9"
-  ],
   "xyz params": [
    "10.1"
   ],
@@ -1443,15 +867,23 @@
    "9.3": 2,
    "9.4": 2
   },
+  "alpha value": {
+   "7": 4,
+   "5.1": 7,
+   "9.3": 4,
+   "9.4": 4,
+   "10.1": 2,
+   "16.1.2": 2
+  },
   "carried forward": {
-   "13.3": 2
+   "13.4": 2
   },
   "color ()": {
    "16.5": 2,
    "20.5": 8
   },
   "color space": {
-   "12": 4,
+   "12": 11,
    "23": 2,
    "15.4": 2,
    "16.2.2": 2
@@ -1460,14 +892,7 @@
    "10.1": 2
   },
   "cylindrical polar color": {
-   "11": 3
-  },
-  "display p3": {
-   "10.1": 2,
-   "10.5": 2
-  },
-  "display p3 linear": {
-   "13.2": 2
+   "11.2": 3
   },
   "hex color": {
    "20.5": 3
@@ -1477,6 +902,7 @@
    "23": 2
   },
   "hsl ()": {
+   "12": 2,
    "4.1": 4,
    "4.1.2": 2,
    "16.2.2": 2,
@@ -1488,13 +914,14 @@
    "20.5": 3
   },
   "hwb ()": {
+   "12": 2,
    "4.1": 3,
    "16.2.2": 3,
    "20.5": 2
   },
   "interpolation color space": {
-   "13.2": 5,
-   "13.3": 4
+   "13.3": 5,
+   "13.4": 4
   },
   "invalid color": {
    "10.1": 5
@@ -1511,14 +938,15 @@
    "4.4": 2
   },
   "missing color components": {
-   "11": 3,
-   "12": 4,
+   "12": 11,
    "23": 3,
    "4.4.1": 2,
-   "13.3": 10,
+   "11.2": 3,
+   "13.4": 10,
    "16.2.2": 6
   },
   "named colors": {
+   "12": 2,
    "15.1": 2,
    "16.2": 2
   },
@@ -1528,6 +956,9 @@
   "oklch ()": {
    "4.1": 2
   },
+  "opacity value": {
+   "17": 2
+  },
   "opaque black": {
    "10.1": 2
   },
@@ -1535,14 +966,11 @@
    "10.1": 2
   },
   "powerless color component": {
+   "12": 4,
    "23": 3
   },
-  "prophoto rgb": {
-   "10.10": 3,
-   "10.11": 3
-  },
   "rectangular orthogonal color": {
-   "11": 2
+   "11.2": 2
   },
   "rgb ()": {
    "4.1": 3,
@@ -1553,10 +981,6 @@
    "4.1": 3,
    "16.2.2": 6,
    "20.5": 3
-  },
-  "srgb linear": {
-   "23": 2,
-   "13.2": 2
   },
   "system color": {
    "4.1": 2
