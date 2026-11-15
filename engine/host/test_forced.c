@@ -2425,6 +2425,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clobber.h"
 #include "fixture/srcreach.h"
 #include "fixture/cutboot.h"
+#include "fixture/envbeside.h"
 #include "fixture/candstarve.h"
 #include "fixture/cutshed.h"
 #include "fixture/cutname.h"
@@ -3358,6 +3359,7 @@ TF_DOCS[] = {
     { "srcreach", HTML_SRCREACH },
     { "srcreachneg", HTML_SRCREACHNEG },
     { "cutboot", HTML_CUTBOOT },
+    { "envbeside", HTML_ENVBESIDE },
     { "candstarve", HTML_CANDSTARVE },
     { "cutshed", HTML_CUTSHED, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "cutname", HTML_CUTNAME },
@@ -27504,6 +27506,25 @@ TF_UNIT void probes_cutboot(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `envbeside` document (fixture/envbeside.h): the markup search over the decoded fragment fires
+   though the delivered string stands beside an environment unknown. */
+TF_UNIT void probes_envbeside(const char *js, Probe *tab, int *n) {
+    char hs[1024] = "";
+    int has = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    const char *fw_why = NULL; int fw_tt = 1;
+
+    fold_row(&fw_tt, &fw_why, has,
+             "NOT REACHED: no innerHTML @S record carries a source rooted in location.hash, so the decoded fragment "
+             "never reached the markup write tainted");
+    fold_row(&fw_tt, &fw_why, has && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "the innerHTML <- location.hash search did not fire a PoC: a candidate's write beside Math.random() is "
+             "unknown through the environment alone, and solve.c's cand_sink_cstr measures its example");
+    const Probe rows[] = {
+        { "eb-fired", fw_tt, "'ebOut'", SESS_EXPLORE, fw_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `candstarve` document (fixture/candstarve.h): the markup search over the decoded fragment fires
    while the family that detected it emits on every task, from an arm of the fragment's snapshot. */
 TF_UNIT void probes_candstarve(const char *js, Probe *tab, int *n) {
@@ -36644,6 +36665,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_clobber);
     PROBES_DOC(probes_srcreach);
     PROBES_DOC(probes_cutboot);
+    PROBES_DOC(probes_envbeside);
     PROBES_DOC(probes_candstarve);
     PROBES_DOC(probes_cutshed);
     PROBES_DOC(probes_protobody);
