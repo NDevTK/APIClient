@@ -2901,9 +2901,11 @@ static const char *HTML_COLD =
        be keyed on it by equality rather than by a shape, and a later address that happens to resemble it
        cannot be refused by accident. */
     /* A request whose reply is in flight at the park: the zone holds it in the park session (tf_cold_late_hold),
-       so a member waiting below parks with it outstanding, and its reply is what the next request waits on. */
-    "<script>fetch('/api/cold/inflight?a=' + (cfg.admin ? 't' : 'f'))"
-    ".then(function () { fetch('/api/cold/landed?a=' + (cfg.admin ? 't' : 'f')); });</script>"
+       so a member of the arm that asks waits for it at its due point and parks with it outstanding, and its reply
+       is what the next request waits on. One arm asks, so the other's members go on to the orphan drives the park
+       moment waits for. */
+    "<script>if (cfg.admin) { fetch('/api/cold/inflight')"
+    ".then(function () { fetch('/api/cold/landed'); }); }</script>"
     "<script src=/api/cold/held.js></script>"
     /* A request a member waiting at the external script makes only after its coordinate, through the arm that
        takes the script's network error: what a restored member's lineage is compared on (resumed-whole-same). */
