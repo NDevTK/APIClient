@@ -1,4 +1,4 @@
-/* THE EMITTING-FRONTIER FRAGMENT DOCUMENT: the decoded fragment is read, about four million units of work run
+/* The emitting-frontier fragment document: the decoded fragment is read, about four million units of work run
    before it is written to markup, and the page then requests a new address on every task for as long as it runs,
    so the family exploring it emits without end. A candidate forked off the snapshot taken before the fragment's
    read needs many quanta of service between that read and the sink, and gets them only while it ranks as an arm
