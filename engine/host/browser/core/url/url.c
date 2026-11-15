@@ -1929,13 +1929,67 @@ static unsigned url_prefix_decided(UrlPrefixState s, const UrlRecord *page)
     return m;
 }
 
+static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page);
+
+/* The members a setter derivation (url_set_unknown) writes, as bits: URL §6.1 URL class's setter steps, and §6.2
+   URLSearchParams class's update steps for `query=`. `protocol=` can drop a default port, so it writes the host
+   and port too; `host=` parses a port when its value carries one. A blob URL's origin, which `pathname=` would
+   write, is never decided (url_prefix_decided). The href always changes. */
+static const struct { const char *op; unsigned writes; } URL_SETTER_WRITES[] = {
+    { "protocol=", 1u << URL_PROTOCOL | 1u << URL_ORIGIN | 1u << URL_HOST | 1u << URL_PORT },
+    { "username=", 1u << URL_USERNAME },
+    { "password=", 1u << URL_PASSWORD },
+    { "host=",     1u << URL_HOST | 1u << URL_HOSTNAME | 1u << URL_PORT | 1u << URL_ORIGIN },
+    { "hostname=", 1u << URL_HOST | 1u << URL_HOSTNAME | 1u << URL_ORIGIN },
+    { "port=",     1u << URL_PORT | 1u << URL_HOST | 1u << URL_ORIGIN },
+    { "pathname=", 1u << URL_PATHNAME },
+    { "search=",   1u << URL_SEARCH },
+    { "hash=",     1u << URL_HASH },
+    { "query=",    1u << URL_SEARCH },
+};
+
+/* url_record_page_decided's answer for a record a setter derived: the members the record it ran on decides,
+   less those the setter writes, with `page` that record's. A record known before the write was handed to the
+   setter as its serialization, which parses back to it whole. `href=` parses its value with no base. */
+static unsigned url_setter_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page)
+{
+    const JSValue *ops;
+
+    if (concolic_kept_operands(rec, "href=", &ops) == 2) {
+        size_t len;
+        char *in = url_page_prefix(ctx, ops[1], &len);
+        unsigned m = url_prefix_decided(url_prefix_parse(in, len, NULL, page), page);
+
+        free(in);
+        return m;
+    }
+    for (size_t i = 0; i < sizeof URL_SETTER_WRITES / sizeof *URL_SETTER_WRITES; i++) {
+        unsigned m;
+
+        if (concolic_kept_operands(rec, URL_SETTER_WRITES[i].op, &ops) != 2) continue;
+        if (concolic_is(ops[0])) {
+            m = url_record_page_decided(ctx, ops[0], page);
+        } else {
+            const char *ser = JS_ToCString(ctx, ops[0]);
+
+            DCHECK(JS_IsString(ops[0]), "a URL setter derivation ran on neither an unknown record nor a serialization");
+            CHECK(ser != NULL, "url: OOM reading a known record's serialization");
+            m = url_parse(page, ser, strlen(ser), NULL) ? ~(1u << URL_HREF) : 0;
+            JS_FreeCString(ctx, ser);
+            DCHECK(m == 0 || page->scheme, "a URL serialization parsed back with no scheme");
+            if (m && !strcmp(page->scheme, "blob")) m &= ~(1u << URL_ORIGIN);   /* §4.7 reads a blob's off its path */
+        }
+        return m & ~(URL_SETTER_WRITES[i].writes | 1u << URL_HREF);
+    }
+    DFAIL("an unknown URL record was minted by no derivation url.c keeps — url_construct_unknown and "
+          "url_set_unknown are its only mints, so a third must keep its operands and answer here");
+    return 0;
+}
+
 /* The members of the unknown URL record `rec` its page bytes decide (url_prefix_decided), with `page`
    (initialised here; the caller frees) the record those bytes build: the input's page bytes parsed against its
-   base, where an unknown base's own page bytes stand for it and decide only what they decide of the base.
-   Named residual. Not covered: a record a setter derived (url_set_unknown), whose members this answers as
-   undecided. Next diff builds: each setter's own carry of the members it keeps, as url_record_host_open walks
-   them. How its absence shows: a member of `u` after `u.search = x` forks where `new URL(...)` of the same bytes
-   does not. */
+   base, where an unknown base's own page bytes stand for it and decide only what they decide of the base, or for
+   a record a setter derived, the members it keeps (url_setter_page_decided). */
 static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRecord *page)
 {
     const JSValue *ops;
@@ -1948,7 +2002,8 @@ static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
     UrlPrefixState st;
 
     url_record_init(page);
-    if (!n || !(concolic_is(ops[0]) || JS_IsString(ops[0]))) return 0;
+    if (!n) return url_setter_page_decided(ctx, rec, page);
+    if (!(concolic_is(ops[0]) || JS_IsString(ops[0]))) return 0;
     url_record_init(&b);
     if (n > 1 && concolic_is(ops[1])) {
         char *bd = url_page_prefix(ctx, ops[1], &len);
