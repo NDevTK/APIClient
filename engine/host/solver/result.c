@@ -1843,6 +1843,8 @@ char *result_cold_json(void) {
     METRIC_SET(stack_empty, c.stack_empty);
     METRIC_SET(can_deliver, c.can_deliver);
     METRIC_SET(pend_kib, c.pend_bytes / 1024);
+    METRIC_SET(flow_kib, c.flow_bytes / 1024);
+    METRIC_SET(rows_kib, c.rows_bytes / 1024);
     METRIC_SET(misc_kib, c.misc_bytes / 1024);
     {
         LayoutJobHeld lj;
@@ -1853,8 +1855,8 @@ char *result_cold_json(void) {
         METRIC_SET(layout_sheds, lj.sheds);
         METRIC_SET(layout_shed_kib, (long)(lj.shed_bytes / 1024));
         METRIC_SET(layout_shed_placement_kib, (long)(lj.shed_placement_bytes / 1024));
-        METRIC_SET(per_flow_kib, (c.dec_bytes + c.head_bytes + c.dom_head_bytes + c.pend_bytes + c.misc_bytes +
-                                  (long)lj.bytes) / 1024);
+        METRIC_SET(per_flow_kib, (c.dec_bytes + c.head_bytes + c.dom_head_bytes + c.pend_bytes + c.flow_bytes +
+                                  c.rows_bytes + c.misc_bytes + (long)lj.bytes) / 1024);
     }
     METRIC_SET(seg_kib, c.seg_bytes / 1024);
     METRIC_SET(dom_seg_kib, c.dom_seg_bytes / 1024);

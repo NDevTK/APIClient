@@ -415,7 +415,9 @@ typedef struct {
        does not finish never releases its register, so a rising `pend_ready` beside `finished 0` is one fact and
        not two. A REPORT AND NEVER A BOUND (§NO BOUNDS): nothing reads it, no arm branches on it. */
     long pend_ready;
-    long misc_bytes;         /* the Flow struct, its candidate substitution, a routed record, the blob headers */
+    long flow_bytes;         /* the Flow structs */
+    long rows_bytes;         /* each member's program table (flow.h's flow_rows_bytes), the bodies excluded */
+    long misc_bytes;         /* a member's candidate substitution and its fired request's key */
 
     /* SHARED rows — counted ONCE for the whole frontier, because a frozen segment is referenced by every flow
        that forked below it. A pager that wrote these per flow would multiply the sharing back out. */

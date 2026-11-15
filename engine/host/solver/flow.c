@@ -3392,6 +3392,21 @@ void flow_release(JSContext *ctx, Flow *f) {
     flow_remove(ctx, f);
 }
 
+size_t flow_rows_bytes(const Flow *f) {
+    size_t b = (size_t)f->dyn_cap * (sizeof *f->dyn + sizeof *f->dyn_cand + sizeof *f->dyn_type +
+                                     sizeof *f->dyn_url + sizeof *f->dyn_el + sizeof *f->dyn_doc +
+                                     sizeof *f->dyn_realm + sizeof *f->dyn_id + sizeof *f->dyn_run +
+                                     sizeof *f->dyn_token + sizeof *f->dyn_pos);
+
+    DCHECK(f->dyn_n <= f->dyn_cap && (f->dyn_n == 0 || (f->dyn_url != NULL && f->dyn_token != NULL)),
+           "a flow holds program rows past its table's capacity, or rows with no address or token column");
+    for (int k = 0; k < f->dyn_n; k++) {
+        if (f->dyn_url[k]) b += strlen(f->dyn_url[k]) + 1;
+        if (f->dyn_token[k]) b += strlen(f->dyn_token[k]) + 1;
+    }
+    return b;
+}
+
 /* The program rows, every column. The body column gives a reference back (above); the element column frees only
    itself: a row's `script` element is a borrowed node of the document's tree, owned by that tree or, for a node a
    flow created, by the flow's DOM delta, which dom_buf_free discarded. */

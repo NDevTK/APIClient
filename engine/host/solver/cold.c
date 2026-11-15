@@ -236,7 +236,8 @@ void cold_census(ColdCensus *out)
            add here was `strlen` over every row of every flow, which both multiplied the sharing back out and
            made the census itself a pass over every byte of every bundle the frontier holds. */
 
-        out->misc_bytes += (long)sizeof(Flow);
+        out->flow_bytes += (long)sizeof(Flow);
+        out->rows_bytes += (long)flow_rows_bytes(f);
         if (f->cand_src) out->misc_bytes += (long)strlen(f->cand_src) + 1;
         if (f->cand_payload) out->misc_bytes += (long)strlen(f->cand_payload) + 1;
         if (f->fire.kind == FIRE_REQUEST) out->misc_bytes += (long)strlen(fire_target_key(&f->fire)) + 1;

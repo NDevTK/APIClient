@@ -2380,6 +2380,10 @@ int   flow_fetches_for_document(const Flow *f, uint32_t doc);
  * the removal above gives. Not pure. */
 void  flow_abort_document_load(Flow *f, uint32_t doc);
 
+/* The bytes `f`'s program table holds itself: every column at its capacity, and the address and token strings
+ * its rows copy. The bodies are shared (dyn_body.h) and counted once for the instance, not here. */
+size_t flow_rows_bytes(const Flow *f);
+
 /* Which row of `f`'s sequence is called `id`, or -1 when this flow holds none (see `dyn_id`). Pure, so it may
  * stand in a DCHECK, and it asserts nothing itself: each of its three callers (the two halves of a document
  * script's delivery and §7.5.10's removal walk) says what its own -1 means. */
