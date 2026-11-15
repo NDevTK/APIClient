@@ -7265,11 +7265,14 @@ static JSValue engine_attacker_drop_event(JSContext *ctx, uint64_t hash, int pos
 /* A person's click on the target of the click listener `fn`: HTML §8.1.8.3 Event firing's "firing a click event"
    there, a trusted PointerEvent dispatched along its path (DOM §2.9 Dispatching events), so every click listener
    on the path runs in capture, target and bubble order and the target's activation behaviour after them.
-   Named residual. Not covered: the pointerdown, mousedown, focus, pointerup and mouseup a pointing device fires
-   before the click, and every act other than a click, which still calls its one listener with unknowns. Next diff
-   builds: the other acts as their events dispatched at their targets, keyed by target and type. Absence shows as:
-   a page whose mousedown or focus listener sets what its click listener reads, never reaching what that order
-   reaches. */
+   Named residual. Not covered: the press and release a pointing device performs around the click, and the click
+   a mouse fires (pointerType "mouse", pointerId 1, detail 1 in Chrome 155, where this synthetic one carries "",
+   -1 and 0); and every act other than a click, which still calls its one listener with unknowns. Next diff builds:
+   the press as Pointer Events' handle native mouse down (pointerdown, mousedown, then the focusing steps on a
+   click focusable target unless mousedown was canceled) and, at a later task boundary, the release as handle
+   native mouse up and click, the order Chrome 155 fires; then the other acts as their events dispatched at their
+   targets, keyed by target and type. Absence shows as: a click listener that reads what a pointerdown or focus
+   listener set, or the click's detail, reaching the value no person's click gives it. */
 static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
     JSValue view, target = listener_act_target(ctx, fn, &view), ev, dispatcher, *base;
     JSValueConst argv[3];
