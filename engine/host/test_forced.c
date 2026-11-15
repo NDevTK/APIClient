@@ -20286,14 +20286,15 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch machine called. sale-usp-*:
    as sale-find-*, for a member sold resting at the fork URLSearchParams.get asked of a list parsed from the query,
    its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*, for a member sold in a Proxy's
-   getOwnPropertyDescriptor trap an object spread called. sale-cdp-*: as sale-find-*, for a member sold in a keyed
-   read an object spread's machine requested, the machine's read in flight. sale-rf-*: as sale-find-*, for a member
-   sold resting in a promise resolving function's machine. sale-store-*: as sale-forced-returns, for a member
-   holding a Storage object born in its own flow. sale-take-world: a member sold resting in
-   Iterator.prototype.take's limit coercion closed nothing in any world of the member owing the reply, which
-   reported after a throw of its own. sale-await-*: as sale-find-*, for a member sold holding an activation
-   suspended at its await that only the await continuation's closures name. sale-indexof-*, sale-pairs-*: as
-   sale-find-*, for a member sold in a getter Array.prototype.indexOf read, or at a Web IDL pair iterator's next. */
+   getOwnPropertyDescriptor trap an object spread called. */
+/* sale-cdp-*: as sale-find-*, for a member sold in a keyed read an object spread's machine requested, the machine's
+   read in flight. sale-rf-*: as sale-find-*, for a member sold resting in a promise resolving function's machine.
+   sale-store-*: as sale-forced-returns, for a member holding a Storage object born in its own flow.
+   sale-take-world: a member sold resting in Iterator.prototype.take's limit coercion closed nothing in any world of
+   the member owing the reply, which reported after a throw of its own. sale-await-*: as sale-find-*, for a member
+   sold holding an activation suspended at its await that only the await continuation's closures name.
+   sale-indexof-*, sale-pairs-*: as sale-find-*, for a member sold in a getter Array.prototype.indexOf read, or at a
+   Web IDL pair iterator's next. */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
