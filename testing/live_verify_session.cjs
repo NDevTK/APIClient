@@ -20,6 +20,7 @@
 //   query-gated     the payload is the query, behind the fragment gate `#dev` the attack places beside it: FIRED
 //   query-ungated   negative control: the same page, an attack without the gate: no hit
 //   query-keyed     the payload is the query's `q` tuple, which its serializer percent-encodes: FIRED
+//   name            the payload is the window's name, which the attack's open step states: FIRED
 // Each probe carries the engine's `poc` and `attack` as solver/solve.c and solver/attack.c write them for the
 // case's page: the payload holds the witness (solver/solve.h) with the marker the extension minted, read from its
 // `prefs` store, and the address places it as the engine's reads answer it (URL §1.3's fragment and special-query
@@ -46,6 +47,7 @@ const PAGES = {
   "/query.html": `<div id=out></div><script>out.innerHTML=decodeURIComponent(location.search.slice(1));</script>`,
   "/gate.html": `<div id=out></div><script>if(location.hash==="#dev") out.innerHTML=decodeURIComponent(location.search.slice(1));</script>`,
   "/keyed.html": `<div id=out></div><script>out.innerHTML=new URLSearchParams(location.search).get("q");</script>`,
+  "/name.html": `<div id=out></div><script>out.innerHTML=window.name;</script>`,
 };
 /* The engine's payload under the extension's witness marker, and its bytes at each component (deliver_value's
    encode sets): the witness holds none of the fragment or special-query sets' code points. */
@@ -83,6 +85,8 @@ const CASES = {
                      expect: (st, v) => !FIRED.test(v) && st.hits.length === 0 },
   "query-keyed": { page: "/keyed.html", delivery: "address", deliveryPrefix: "?", deliveryKey: "q", tail: "KEYED",
                    perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
+  name: { page: "/name.html", delivery: "navigable-name", tail: null, named: true, perform: false,
+          expect: (st, v) => FIRED.test(v) && hit(st) },
 };
 
 /* The person's steps, performed by this test in the delivered page as the person's input, from the acts and
@@ -168,10 +172,11 @@ async function runCase(name) {
       if (marker === null) await sleep(250);
     }
     if (!/^[1-9][0-9]{14}$/.test(String(marker))) throw new Error("no witness marker in the prefs store: " + marker);
-    const probe = { poc: payloadOf(marker), source: "{hash}", sinkName: "innerHTML", sourceUrl: base + c.page,
+    const probe = { poc: payloadOf(marker), source: c.named ? "window.name" : "{hash}", sinkName: "innerHTML", sourceUrl: base + c.page,
                     pageUrl: base + c.page, findingId: "live-verify-session-" + name, delivery: c.delivery,
                     attack: [{ step: "open", address: base + c.page + (c.tail ? tails(marker)[c.tail] : "") +
-                                                (c.suffix || "") }] };
+                                                (c.suffix || ""),
+                               ...(c.named ? { name: payloadOf(marker) } : {}) }] };
     if (c.acts) probe.acts = c.acts;
     if (c.deliveryPrefix) probe.deliveryPrefix = c.deliveryPrefix;
     if (c.deliveryKey) probe.deliveryKey = c.deliveryKey;

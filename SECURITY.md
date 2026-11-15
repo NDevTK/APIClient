@@ -814,7 +814,9 @@ the payload's code ran in a document of the delivered origin, not that the sink 
   `startExploitProbe` keys each session by a `crypto.randomUUID`. Every delivery opens the address of the
   record's `attack` (`solver/attack.c`): the engine composes it from the reads its fired world answered, every
   address source already placed, and the zone composes none of it. An `address` delivery produces a PoC from
-  it. A `cross-document-message` delivery whose acts are
+  it, and a `navigable-name` delivery produces one from the open step's `name`, the bytes the engine's read of
+  `window.name` answered: the attacker page opens the address under that name (HTML §7.2.2.1 "Opening and
+  closing windows"). A `cross-document-message` delivery whose acts are
   messages on one route, with data, from one origin under the attacker site (or none stated) produces one too
   (`_messagePosts`): the attacker page opens the victim and posts the acts' data in order every 250 ms over the
   wait, or embeds it and posts after its load, each post targeting the victim's origin, and the attacker page

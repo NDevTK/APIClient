@@ -288,9 +288,10 @@ function docSinkPinned(g, f) {
 function docSinkAttack(a, f) {
   if (!(Array.isArray(a) && a.length === 1)) return f + " is not a one-step array";
   const s = a[0];
-  if (!(docIsRecord(s) && Object.keys(s).join(",") === "step,address" && s.step === "open" &&
-        typeof s.address === "string"))
-    return f + "[0] is not {step: open, address}";
+  const keys = docIsRecord(s) ? Object.keys(s).join(",") : null;
+  if (!((keys === "step,address" || (keys === "step,address,name" && typeof s.name === "string")) &&
+        s.step === "open" && typeof s.address === "string"))
+    return f + "[0] is not {step: open, address} with an optional string name";
   let u = null;
   try { u = new URL(s.address); } catch (_) { u = null; }   // engine text: a non-URL is a refusal, not a throw
   return u !== null && (u.protocol === "https:" || u.protocol === "http:") && u.href === s.address

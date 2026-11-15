@@ -1704,22 +1704,25 @@ function _messagePosts(acts) {
            data: msgs.map(function (a) { return a.data; }) };
 }
 
-/* The address the engine's attack opens (solver/attack.c): the victim's address with every address source the
-   fired world delivered already placed, the bytes its reads answered, so this layer composes none of it. A pin
-   on another mechanism is not yet a step of the attack, so it is answered as a reason. Answers {url} or {why}. */
+/* The open step of the engine's attack (solver/attack.c): the victim's address with every address source the
+   fired world delivered already placed, and the window name it is opened under where a source delivers one,
+   the bytes its reads answered, so this layer composes none of it. A pin on another mechanism is not yet a step
+   of the attack, so it is answered as a reason. Answers {url, name} (name null for none) or {why}. */
 function _attackAddress(attack, pinnedSources) {
   if (!Array.isArray(attack))
     return { why: "the engine build that recorded this finding states no attack, so there is no address to open." };
-  DCHECK(attack.length === 1 && attack[0].step === "open" && typeof attack[0].address === "string",
+  DCHECK(attack.length === 1 && attack[0].step === "open" && typeof attack[0].address === "string" &&
+         (!("name" in attack[0]) || typeof attack[0].name === "string"),
          "an attack arrived that is not the one open step the engine states — bridge.js docSinkAttack admits no other");
+  var name = "name" in attack[0] ? attack[0].name : null;
   for (var i = 0; i < (pinnedSources || []).length; i++) {
     var g = pinnedSources[i];
-    if (g.delivery !== "address")
+    if (g.delivery !== "address" && !(g.delivery === "navigable-name" && name !== null))
       return { why: "the path reaching this sink pinned `" + g.source + "` to " + JSON.stringify(g.equals)
                     + ", which the attacker sets by the `" + g.delivery + "` delivery the engine's attack does not "
                     + "state as a step yet." };
   }
-  return { url: attack[0].address };
+  return { url: attack[0].address, name: name };
 }
 
 function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack,
@@ -1763,13 +1766,15 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
     return out;
   }
   if (delivery === "navigable-name") {
-    // HTML §7.2.2.1: the attacker's page opens the victim under the payload as its name.
-    // Named residual: the delivery is named, not performed. Not covered: opening the victim from the attacker
-    // page with the payload as the window name. The next diff performs it as window.open(pageUrl, payload)
-    // from that page. Its absence shows as every navigable-name finding reporting this sentence and no hit.
-    out.delivery = "the attacker names the victim's window with the payload, then navigates it to the page";
-    out.why = "this source is the WINDOW NAME: the attacker's page sets it by opening or embedding the victim "
-            + "under that name, and this layer does not perform that yet.";
+    /* HTML §7.2.2.1 "Opening and closing windows": the attacker page opens the victim under the name the
+       engine's attack states, the bytes its read of window.name answered. */
+    DCHECK(opened.name !== null, "a navigable-name PoC arrived whose attack names no window — solver/attack.c "
+                                 + "states the name of every navigable-name delivery the fired world made");
+    out.targetUrl = pageUrl;
+    out.targetOrigin = new URL(pageUrl).origin;
+    out.deliveryComponent = "name";
+    out.pocJs = "window.open(" + JSON.stringify(pageUrl) + ", " + JSON.stringify(opened.name) + ");";
+    out.delivery = "the attacker page opens the victim's address under the payload as the window's name";
     return out;
   }
   if (delivery === "address") {
@@ -2028,6 +2033,7 @@ function startExploitProbe(msg) {
        `buildLiveDelivery` states it on the arm that placed the payload — so it is ASSERTED rather than
        defaulted; a `||` here would be this zone choosing a component on a producer's behalf. */
     DCHECK(_poc.deliveryComponent === "fragment" || _poc.deliveryComponent === "query" ||
+           _poc.deliveryComponent === "name" ||
            (_poc.deliveryComponent === "typing" && typeof _poc.typedText === "object") ||
            (_poc.deliveryComponent === "message" && (_poc.route === "opener" || _poc.route === "frame")),
            "a delivery arm produced a pocJs without naming which component of the address it placed the "
