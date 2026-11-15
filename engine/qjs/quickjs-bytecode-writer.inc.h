@@ -382,7 +382,7 @@ static int bc_atom_to_idx(BCWriterState *s, uint32_t *pres, JSAtom atom)
         goto fail;
 
     v = s->idx_to_atom_count++;
-    /* THE TABLE HOLDS A REFERENCE. JS_WriteObjectAtoms reads every entry after the whole graph is written, and
+    /* The table holds a reference. JS_WriteObjectAtoms reads every entry after the whole graph is written, and
        an object the writer owns and frees on the way (a serializable interface's `serialized` record, pushed
        with own_val) can take the last reference to an atom of its shape with it. */
     s->idx_to_atom[v] = JS_DupAtom(s->ctx, atom + s->first_atom);
