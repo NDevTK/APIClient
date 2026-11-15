@@ -9316,16 +9316,26 @@ void concolic_init(JSContext *ctx) {
            "mask has bits — the member past the width would shift out, so concolic_root_whose_any would answer "
            "NO for a provenance its own mint stated and that population would silently stop being "
            "distinguishable from every other. Widen the field with the list");
-    if (g_concolic_class == 0) {
-        JS_NewClassID(rt, &g_concolic_class);
-        DCHECK(g_concolic_class != 0, "concolic: class id allocation returned 0 — runtime class table exhausted");
-    }
-    if (!JS_IsRegisteredClass(rt, g_concolic_class)) {
-        JSClassDef def = { "Concolic", .call = concolic_call_c_entry, .exotic = &g_concolic_exotic,
-                           .record = &CONCOLIC_LAYOUT };
-        int r = JS_NewClass(rt, g_concolic_class, &def);
-        CHECK(r == 0, "concolic: JS_NewClass failed — cannot register the solver's value type");
-    }
+    concolic_value_class_init(rt);
+}
+
+void concolic_value_class_init(JSRuntime *rt)
+{
+    JSClassDef def = { "Concolic", .call = concolic_call_c_entry, .exotic = &g_concolic_exotic,
+                       .record = &CONCOLIC_LAYOUT };
+
+    DCHECK(g_concolic_class == 0, "the Concolic value class was minted while another runtime's id stands — the "
+                                  "host gives it back (concolic_value_class_free) once that runtime is freed");
+    JS_NewClassID(rt, &g_concolic_class);
+    DCHECK(g_concolic_class != 0 && !JS_IsRegisteredClass(rt, g_concolic_class),
+           "the Concolic value class's id names no fresh slot of this runtime's class table");
+    CHECK(JS_NewClass(rt, g_concolic_class, &def) == 0, "concolic: JS_NewClass failed — cannot register the "
+                                                       "solver's value type");
+}
+
+void concolic_value_class_free(void)
+{
+    g_concolic_class = 0;
 }
 
 /* The holder's end of the source registry: solver/engine.h's release column, run after the whole platform.
@@ -9489,7 +9499,9 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
     JSValue obj;
     Concolic *c;
 
-    DCHECK(g_concolic_class != 0, "concolic_new before concolic_init — the class is unregistered");
+    DCHECK(JS_IsRegisteredClass(JS_GetRuntime(ctx), g_concolic_class),
+           "a concolic value was minted in a runtime its value class is not registered in — the agent's "
+           "bring-up calls concolic_value_class_init before its first realm mints one");
     /* `src` and `root` are present together or absent together: a value with a provenance is a source read
        (its own root) or derived from something that had one. A `src` with no `root` would be a report naming a
        source and stating that no navigation delivers it. */

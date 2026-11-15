@@ -50188,6 +50188,9 @@ TF_UNIT void second_agent_selftest(const char *origin)
     concolic_declare_browser_only();
     rt2 = JS_NewRuntime();
     CHECK(rt2 != NULL, "a second agent's JSRuntime could not be created");
+    /* The value class, though no solver comes up: this agent's realm intrinsics mint concolic values (Screen's
+       members are the display's), and a class id is a slot in one runtime's table. */
+    concolic_value_class_init(rt2);
     JS_SetMaxStackSize(rt2, 4 * 1024 * 1024);   /* the value this host gives its first runtime */
     ctx2 = JS_NewContext(rt2);
     CHECK(ctx2 != NULL, "a second agent's first realm could not be created");
@@ -50322,6 +50325,7 @@ TF_UNIT void second_agent_selftest(const char *origin)
     JS_RunGC(rt2);
     JS_FreeContext(ctx2);
     JS_FreeRuntime(rt2);
+    concolic_value_class_free();
     /* AND THIS AGENT'S OWN DECLARATION CYCLE, ENDED BY THE TWO ENTRIES THAT END ONE — neither of which is
        the platform's agent column or a realm's. This agent ran a declare column, so it owes both, and both
        were written for a successor: idl_args_pool_free gives back the step-id map because "a next agent in
@@ -51436,6 +51440,7 @@ int main(int argc, char **argv) {
     JS_RunGC(rt);   /* collect flow-local garbage from the runs before teardown */
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
+    concolic_value_class_free();   /* the id named a slot of the runtime just freed */
     /* AFTER JS_FreeRuntime, and it is the one teardown line whose ORDER is part of its meaning: what
        this releases is part of a step DEFINITION, which JS_RegisterStepDef borrows and requires to
        outlive the runtime — JS_FreeRuntime's own [stepleak] report reads `def->steps` to name each

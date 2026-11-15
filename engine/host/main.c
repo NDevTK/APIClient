@@ -1722,6 +1722,7 @@ QJS_EXPORT void qjs_teardown(void)
     if (g_rt) JS_RunGC(g_rt);
     if (g_ctx) { JS_FreeContext(g_ctx); g_ctx = NULL; }
     if (g_rt)  { JS_FreeRuntime(g_rt);  g_rt  = NULL; }
+    concolic_value_class_free();   /* the id named a slot of the runtime just freed */
     /* After JS_FreeRuntime, because the order is part of the meaning: JS_RegisterStepDef borrows a step definition
        that must outlive the runtime (its [stepleak] report reads `def->steps` to name each unfinished machine), and
        each IDL pool block holds a definition the runtime borrowed. */

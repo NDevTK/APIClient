@@ -3486,6 +3486,7 @@ int main(int argc, char **argv)
     wpt_children_free();
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
+    concolic_value_class_free();   /* the id named a slot of the runtime just freed */
     /* After JS_FreeRuntime, and the order is part of the meaning: this releases step definitions, which
        JS_RegisterStepDef borrows and requires to outlive the runtime (JS_FreeRuntime's [stepleak] report reads
        `def->steps` to name each unfinished machine by its step). The IDL pool's blocks hold such definitions. */

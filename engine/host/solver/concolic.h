@@ -16,8 +16,14 @@
 #include "quickjs-step.h"   /* JS_LANG_TYPE_*, which the type facet names */
 #include "solver/rel_op.h"   /* the four relations a bound can be stated in — see concolic_bound */
 
-/* Register the Concolic class in ctx's runtime (once, at engine init). */
+/* The solver's agent bring-up: the metrics block, then the value class in ctx's runtime. */
 void concolic_init(JSContext *ctx);
+/* The Concolic value class, minted out of `rt`'s own class-id allocator and registered there: once per runtime,
+   before any realm of it can mint a value, by every agent whose components mint one (a browser-only agent
+   included), and given back by concolic_value_class_free once that runtime is freed. A class id is a slot in one
+   runtime's table, so another runtime's names a different class or none. */
+void concolic_value_class_init(JSRuntime *rt);
+void concolic_value_class_free(void);
 /* THE AGENT'S HALF, UNDONE — solver/engine.h's release column. What a C static holds here for the whole agent:
    the SOURCE REGISTRY's array (whose rows are the declaring components' claims, given back at their own
    releases, which this asserts and which it NAMES the delinquent component of) and the installed @S
