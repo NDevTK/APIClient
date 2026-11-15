@@ -49274,7 +49274,9 @@ static void fg_settle_edge(JSRuntime *rt, JSGCObjectHeader *gp)
     (void)rt;
     if (!fg_settle_reaches(st, gp)) return;
     if (st->closing) { if (fg_map_get(&st->ix, gp, &i)) fg_settle_name(st, i); return; }
-    st->in[fg_settle_add(st, gp, 0)]++;
+    /* The add can grow `in`, so the index is taken before the array is read: C leaves the two unsequenced. */
+    i = fg_settle_add(st, gp, 0);
+    st->in[i]++;
 }
 /* The promise family's record a resolving pair shares, and the references on it, defined beside its type. */
 static const void *fg_res_rec(JSObject *p);
