@@ -1586,6 +1586,11 @@ static void flow_paid_inherit(Flow *sib, const Flow *from)
 static int64_t g_credit_calls = 0, g_credit_paid = 0, g_credit_dropped = 0;
 static double  g_credit_paid_value = 0.0;
 double flow_credit_paid_value(void) { return g_credit_paid_value; }
+/* The paid credits whose flow a sale wrote and a restore read back at least once (Flow::restored): what the
+   members the tier returned went on to find. Lifetime; a report no term reads. */
+static int64_t g_credit_restored = 0;
+static double  g_credit_restored_value = 0.0;
+int64_t flow_credit_restored(double *value) { *value = g_credit_restored_value; return g_credit_restored; }
 
 /* Credit the running flow with newly emitted value (a new @H endpoint or @S PoC): its family's reward rises by `v`
    and nothing else of the account moves, so a flow outranks another by what it produced net of the work it was
@@ -1623,6 +1628,7 @@ int flow_credit_emit(double v) {
     g_running->family->earned += v;
     g_credit_paid++;   /* and the arm that reached an account: the ledger write and its count are one event */
     g_credit_paid_value += v;
+    if (g_running->restored) { g_credit_restored++; g_credit_restored_value += v; }
     /* And the frontier's clock, because the ledger it reads has just grown. This is frontier_vt_serve's one
        event, and it makes v(t) a continuing relation: without it every account never served would stand at the
        largest ledger as of its last pick, and be passed by the findings the producer makes during the slice it
@@ -3235,6 +3241,7 @@ void flow_restore_end(Flow *f) {
     cow_delta_pin((CowDelta *)f->delta, 1);
     f->cold = 0;
     f->bulk_released = 0;
+    f->restored = 1;
     g_cold_n--;
     flow_ix_insert(f);
     frontier_rank_changed();

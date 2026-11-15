@@ -202,6 +202,10 @@ METRIC(member_rework_work, "memberReworkWork", GAUGE, "unit", PROCESS, "solver/e
 /* …and the distinct program tables among the members, against the members holding a row (flow_owned_add): a
    fork's arm shares its parent's table until either writes its rows. */
 METRIC(row_tables, "rowTables", GAUGE, "table", PROCESS, "solver/flow.c", INT)
+/* …and the paid credits made by members a restore read back, with their value rounded down (flow_credit_restored):
+   what the tier's members found after their return. */
+METRIC(restored_credits, "restoredCredits", LIFETIME, "credit", PROCESS, "solver/flow.c", INT)
+METRIC(restored_credit_value, "restoredCreditValue", LIFETIME, "point", PROCESS, "solver/flow.c", INT)
 METRIC(row_table_holders, "rowTableHolders", GAUGE, "member", PROCESS, "solver/flow.c", INT)
 METRIC(concolic_records, "concolicRecords", GAUGE, "record", PROCESS, "solver/engine.c", INT)
 METRIC(concolic_kib, "concolicKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)

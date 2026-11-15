@@ -1752,6 +1752,12 @@ char *result_cold_json(void) {
     METRIC_SET_OBJECT(member_born, born);
     METRIC_SET_OBJECT(member_rework_bits, rework);
     METRIC_SET(member_rework_work, rework_work);
+    {
+        double restored_value;
+
+        METRIC_SET(restored_credits, flow_credit_restored(&restored_value));
+        METRIC_SET(restored_credit_value, (long)restored_value);
+    }
     METRIC_SET(row_tables, engine_row_tables(&table_holders));
     METRIC_SET(row_table_holders, table_holders);
     METRIC_SET(concolic_records, engine_concolic_records_json(conc, sizeof conc));

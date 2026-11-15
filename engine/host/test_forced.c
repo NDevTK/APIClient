@@ -21420,6 +21420,14 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&rt1, &rtwhy, rt_n >= 1 && rt_n < rt_h,
              "every member holding a program row holds a table of its own (`rowTables` against `rowTableHolders`): "
              "a fork copied its parent's rows though neither arm wrote one since");
+    /* …and the member a sale wrote and a restore read back is credited with what it reports after its return. */
+    const char *rcwhy3 = NULL;
+    int rc3 = 1;
+    fold_row(&rc3, &rcwhy3, restored > 0 && param_value_is(js, "/api/sl-forced-done", "b", "22"),
+             "NOT ARMED: no sold member was restored, or the restored member did not report");
+    fold_row(&rc3, &rcwhy3, tf_census_row(js, "_cold", "restoredCredits") > 0,
+             "the restored member's report was credited to no member the census counts as restored "
+             "(`restoredCredits`)");
     fold_row(&mh, &mhwhy, mh_rw0 < mh_n && tf_census_row(js, "_cold", "memberReworkWork") > 0,
              "every member stands where it was born (`memberReworkBits` row 0, `memberReworkWork`), though the "
              "page runs on after its fork");
@@ -21432,6 +21440,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const Probe rows[] = {
         { "census-member-heads", mh, "slFloor", SESS_EXPLORE, mhwhy },
         { "rows-shared", rt1, "slFloor", SESS_EXPLORE, rtwhy },
+        { "sale-restored-credited", rc3, "slForced", SESS_EXPLORE, rcwhy3 },
         { "sale-floor-owners", ow, "slFloor", SESS_EXPLORE, owwhy },
         { "sale-floor-sells", xt, "slFloor", SESS_EXPLORE, xwhy },
         { "sale-floor-funds-next", fn, "slFloor", SESS_EXPLORE, fnwhy },
