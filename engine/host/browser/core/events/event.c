@@ -562,9 +562,17 @@ JSValue event_new(JSContext *ctx, const char *type, bool bubbles, bool cancelabl
 JSValue event_new_untrusted(JSContext *ctx, const char *type, bool bubbles, bool cancelable)
 {
     JSValue t = JS_NewString(ctx, type);
-    JSValue ev = event_make(ctx, t, bubbles, cancelable, false, /*trusted*/ false);
+    JSValue ev = event_new_untrusted_of(ctx, t, bubbles, cancelable);
     JS_FreeValue(ctx, t);
     return ev;
+}
+
+JSValue event_new_untrusted_of(JSContext *ctx, JSValueConst type, bool bubbles, bool cancelable)
+{
+    DCHECK(JS_IsString(type) || concolic_is(type),
+           "an event was constructed over a type that is neither a string nor unknown external input — a "
+           "constructor's `DOMString type` conversion produces one of the two");
+    return event_make(ctx, type, bubbles, cancelable, false, /*trusted*/ false);
 }
 
 /* §2.2 the read-only attributes, every one over a SLOT rather than over a property the page can assign.

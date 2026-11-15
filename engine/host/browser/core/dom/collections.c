@@ -1019,10 +1019,15 @@ static int js_coll_named_item(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     *presult = JS_UNDEFINED;
     DCHECK(hdr->stage == COLL_NAMED_WALK && argc == 1,
            "§4.2.10.2's `namedItem` reached its body in a stage or with an argument count it does not have");
-    if (concolic_is(argv[0]))
+    if (concolic_is(argv[0])) {
         DFAIL("§4.2.10.2's namedItem was handed an unknown key: build the walk's fork over the key's domain, the "
               "question the keyed entry's GP_KEYDOMAIN asks of key_domain_step");
-    name = JS_ToCStringLen(ctx, &n, argv[0]);   /* a real string by now */
+        /* The release arm: the key denotes its shape, as an unknown name does at getAttribute. */
+        name = concolic_name_cstr(ctx, argv[0]);
+        n = name ? strlen(name) : 0;
+    } else {
+        name = JS_ToCStringLen(ctx, &n, argv[0]);   /* `DOMString key`, a string when it is not unknown */
+    }
     if (!name) return JS_STEP_ABRUPT;
     more = coll_named_rest(ctx, hdr->this_val, name, n, st, &r);
     JS_FreeCString(ctx, name);

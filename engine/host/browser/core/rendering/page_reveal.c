@@ -135,7 +135,6 @@ static JSValue js_pr_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
 {
     JSValueConst init = argc > 1 ? argv[1] : JS_UNDEFINED;
     JSValue transition, ev;
-    const char *type;
     bool bubbles, cancelable;
 
     (void)magic;
@@ -143,10 +142,7 @@ static JSValue js_pr_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
                       "is the declaration's");
     bubbles = idl_dict_bool(ctx, init, "bubbles");
     cancelable = idl_dict_bool(ctx, init, "cancelable");
-    type = JS_ToCString(ctx, argv[0]);   /* a real string by now: this cannot reach the page */
-    if (!type) return JS_EXCEPTION;
-    ev = event_new_untrusted(ctx, type, bubbles, cancelable);   /* §2.2: what the PAGE constructs is untrusted */
-    JS_FreeCString(ctx, type);
+    ev = event_new_untrusted_of(ctx, argv[0], bubbles, cancelable);   /* §2.2: what the PAGE constructs is untrusted */
     /* THE MEMBER ARRIVES CONVERTED, so this read decides nothing and asserts what the declaration promised.
        §3.2.17 (ES-to-IDL list) step 4.1.5 placed the IDL's own `= null` for an absent member and step 4.1.4.1
        ran §3.2.15's brand over a present one, so the two shapes that can be here are the IDL null and a

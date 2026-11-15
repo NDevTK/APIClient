@@ -237,16 +237,12 @@ static JSValue js_ev_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
 {
     JSValueConst init = argc > 1 ? argv[1] : JS_UNDEFINED;
     JSValue ev, media;
-    const char *type;
 
     (void)magic;
     DCHECK(argc >= 1, "MediaQueryListEvent's constructor reached its body with no type — §3.6 step 5's "
                       "TypeError is the declaration's");
-    type = JS_ToCString(ctx, argv[0]);   /* a real string by now: this cannot reach the page */
-    if (!type) return JS_EXCEPTION;
-    ev = event_new_untrusted(ctx, type, idl_dict_bool(ctx, init, "bubbles"),
-                             idl_dict_bool(ctx, init, "cancelable"));   /* §2.2: constructed IS untrusted */
-    JS_FreeCString(ctx, type);
+    ev = event_new_untrusted_of(ctx, argv[0], idl_dict_bool(ctx, init, "bubbles"),
+                                idl_dict_bool(ctx, init, "cancelable"));   /* §2.2: constructed IS untrusted */
     media = idl_dict_get(ctx, init, "media");
     /* `CSSOMString media = ""` — the dictionary's declared default, which an absent member takes. */
     if (!JS_IsString(media)) { JS_FreeValue(ctx, media); media = JS_NewString(ctx, ""); }

@@ -370,7 +370,6 @@ static JSValue js_pre_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
 {
     JSValueConst init = argc > 1 ? argv[1] : JS_UNDEFINED;
     JSValue promise, reason, ev;
-    const char *type;
     bool bubbles, cancelable;
 
     (void)magic;
@@ -378,10 +377,7 @@ static JSValue js_pre_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
         return JS_ThrowTypeError(ctx, "PromiseRejectionEvent constructor requires a type");
     bubbles = idl_dict_bool(ctx, init, "bubbles");
     cancelable = idl_dict_bool(ctx, init, "cancelable");
-    type = JS_ToCString(ctx, argv[0]);   /* a real string by now: this cannot reach the page */
-    if (!type) return JS_EXCEPTION;
-    ev = event_new_untrusted(ctx, type, bubbles, cancelable);   /* §2.2: what the PAGE constructs is untrusted */
-    JS_FreeCString(ctx, type);
+    ev = event_new_untrusted_of(ctx, argv[0], bubbles, cancelable);   /* §2.2: what the PAGE constructs is untrusted */
     promise = idl_dict_get(ctx, init, "promise");
     reason = idl_dict_get(ctx, init, "reason");
     ev = pre_new(ctx, ev, promise, reason);

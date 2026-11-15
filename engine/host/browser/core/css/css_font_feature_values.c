@@ -510,9 +510,10 @@ static JSValue js_ffv_member(JSContext *ctx, JSValueConst this_val, int argc, JS
     DCHECK(argc >= 1, "a CSSFontFeatureValuesMap member that takes a key reached its body with none — the key "
                       "is a required argument of every one of them, so §3.6's argument-count check refuses a "
                       "shorter call first");
-    /* A REAL STRING BY NOW: the declaration converted it. §3.7.11.7/.8/.10 each say "Let key be keyArg
-       converted to an IDL value of type keyType", and keyType is §12.2's `CSSOMString`. */
-    key = JS_ToCString(ctx, argv[0]);
+    /* §3.7.11.7/.8/.10 each say "Let key be keyArg converted to an IDL value of type keyType", and keyType is
+       §12.2's `CSSOMString`, which the declaration converted: a string, or unknown external input, whose key is
+       its shape (concolic_name_cstr), so two calls over one source name one entry. */
+    key = concolic_name_cstr(ctx, argv[0]);
     if (!key) return JS_EXCEPTION;
     at = ffv_index_of(ctx, this_val, key);
     switch (magic) {

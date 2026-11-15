@@ -41,6 +41,19 @@
 #include "solver/reclaim.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
+/* An event type's bytes, which §2.7 and §2.9 compare as a listener's type: the converted DOMString, or an unknown
+   type's shape (concolic_name_cstr), so a listener added under one unknown and an event built over the same
+   unknown name one type. Named residual. Not covered: an unknown type equal to a concrete listener type, a
+   world neither side forks. Next diff builds: the comparison asked over the unknown at the listener walk, one
+   arm per listener type at the target. Absence shows as: `new Event(u)` never reaching a "click" listener in
+   the world where u is "click". NULL for a value that is neither, and with an exception pending on failure.
+   Free with JS_FreeCString. */
+static const char *event_type_cstr(JSContext *ctx, JSValueConst type)
+{
+    if (!JS_IsString(type) && !concolic_is(type)) return NULL;
+    return concolic_name_cstr(ctx, type);
+}
+
 /* The two shapes every DOM member in this file has. Spelled once so a member declares its IDL, not a bitmask. */
 static const IdlArgType IDL_1STR[1] = { IDL_DOMSTRING };
 static const IdlArgType IDL_2STR[2] = { IDL_DOMSTRING, IDL_DOMSTRING };
@@ -1418,7 +1431,10 @@ static int ael_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueC
        The two extra clauses were the same absent conversion this member's callback position used to have. */
     if (JS_IsNull(argv[1]))
         return JS_STEP_DONE;
-    type = JS_ToCString(ctx, argv[0]);   /* a real string by now: this cannot reach the page */
+    type = event_type_cstr(ctx, argv[0]);   /* `DOMString type`: a string or unknown external input */
+    DCHECK(type != NULL || JS_HasException(ctx),
+           "add/removeEventListener's type reached its body as neither a string nor unknown external input — "
+           "the declaration's DOMString conversion produces one of the two");
     if (!type) return -1;
     r = (magic == 0) ? add_listener_with_type(ctx, event_target_receiver(ctx, hdr->this_val), argv[1], type,
                                               s->capture != 0, s->once != 0, s->passive, s->signal)
@@ -4210,7 +4226,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                to look an operation up on. */
             s->eh_index = -1;
             if (JS_VALUE_GET_PTR(fn) == JS_VALUE_GET_PTR(g_handler_marker)) {
-                const char *t = JS_IsString(s->type) ? JS_ToCString(ctx, s->type) : NULL;
+                const char *t = event_type_cstr(ctx, s->type);
                 JS_FreeValue(ctx, fn);
                 /* HTML §8.1.8.1 steps 2-3: GETTING THE CURRENT VALUE of the event handler, and returning when
                    it is null. It is performed here rather than inside the algorithm because §2.9's inner
@@ -4253,7 +4269,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                re-enters this dispatch cannot see itself. Removing it after would let a re-entrant fire run it
                a second time, which is the exact bug `once` exists to prevent. */
             if (rec_flag(ctx, rec, "once")) {
-                const char *t = JS_IsString(s->type) ? JS_ToCString(ctx, s->type) : NULL;
+                const char *t = event_type_cstr(ctx, s->type);
                 if (t) { listener_remove_record(ctx, s->cur, t, rec); JS_FreeCString(ctx, t); }
             }
             /* §2.9 "inner invoke" steps 2.6 and 2.8: "Let global be listener callback's associated realm's
@@ -4346,7 +4362,7 @@ compile_handler:
                    this whole block is a predicate that answers false. */
                 if (s->ehc.stage != 0 || handler_compile_owed(ctx, s->lcb)) {
                     JSValue compiled = JS_UNDEFINED;
-                    const char *t = JS_IsString(s->type) ? JS_ToCString(ctx, s->type) : NULL;
+                    const char *t = event_type_cstr(ctx, s->type);
 
                     DCHECK(t != NULL,
                            "§8.1.8.1 step 3's compile was reached for a dispatch whose event type is not a "
@@ -4572,7 +4588,7 @@ report_throw:
             s->in_shadow_tree = event_path_invocation_target_in_shadow_tree(ctx, item);
             JS_FreeValue(ctx, item);
             event_set_current(ctx, s->ev, s->cur);
-            type = JS_IsString(s->type) ? JS_ToCString(ctx, s->type) : NULL;
+            type = event_type_cstr(ctx, s->type);
             s->arr = type ? listener_snapshot(ctx, s->cur, type) : JS_NewArray(ctx);
             if (type) JS_FreeCString(ctx, type);
             s->n = arr_len(ctx, s->arr);

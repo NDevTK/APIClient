@@ -148,21 +148,18 @@ static JSValue js_tpl_enum_get(JSContext *ctx, JSValueConst this_val, int magic)
 static JSValue js_tpl_enum_set(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
 {
     lxb_dom_element_t *el = element_of_value(this_val);
-    const char *s;
 
     DCHECK(magic >= 0 && magic < (int)(sizeof(DSD_ENUM) / sizeof(DSD_ENUM[0])),
            "a §4.12.3 enumerated reflection was installed with a magic the table does not name");
     if (!el || !lxb_html_tree_node_is(lxb_dom_interface_node(el), LXB_TAG_TEMPLATE))
         return JS_ThrowTypeError(ctx, "an HTMLTemplateElement member was written on something that is not a "
                                       "<template> element");
-    /* A real string by now: the declaration's IDL_DOMSTRING ran the page's `toString` before this body. */
-    DCHECK(JS_IsString(val), "a reflected DOMString reached its setter unconverted — the declaration is what "
-                             "converts it, and running the page's toString from here is the "
-                             "drive-to-completion the flow machinery exists to avoid");
-    s = JS_ToCString(ctx, val);
-    if (!s) return JS_EXCEPTION;
-    element_attr_set(ctx, this_val, DSD_ENUM[magic].attr, s);
-    JS_FreeCString(ctx, s);
+    /* The declaration's IDL_DOMSTRING ran the page's `toString` before this body, and passes unknown external input
+       through as itself, which the attribute write carries with its source (element_attr_set_value). */
+    DCHECK(JS_IsString(val) || concolic_is(val),
+           "a reflected DOMString reached its setter unconverted — the declaration is what converts it, and "
+           "running the page's toString from here is the drive-to-completion the flow machinery exists to avoid");
+    element_attr_set_value(ctx, this_val, DSD_ENUM[magic].attr, val);
     return JS_UNDEFINED;
 }
 

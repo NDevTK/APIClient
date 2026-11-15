@@ -375,7 +375,7 @@ static JSValue js_nnm_get_named(JSContext *ctx, JSValueConst this_val, int argc,
     DCHECK(argc == 1, "§4.9.1's `getNamedItem` reached its body with an argument count its declaration does "
                       "not produce — `qualifiedName` is required, so §3.6's argument-count check refuses a "
                       "bare getNamedItem() before this body runs");
-    name = JS_ToCString(ctx, argv[0]);   /* a real string by now */
+    name = concolic_name_cstr(ctx, argv[0]);   /* an unknown name denotes its shape, as getAttribute's does */
     if (!name) return JS_EXCEPTION;
     r = nnm_named(ctx, this_val, name);
     JS_FreeCString(ctx, name);

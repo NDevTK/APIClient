@@ -35,6 +35,9 @@ JSValue event_new(JSContext *ctx, const char *type, bool bubbles, bool cancelabl
    was §3.2.2, which is "Elements in the DOM"; and it named mouse_event_new_synthetic for as long as this
    engine had no PointerEvent to create.) */
 JSValue event_new_untrusted(JSContext *ctx, const char *type, bool bubbles, bool cancelable);
+/* The same over the type a constructor's `DOMString type` converted — a string or unknown external input, stored
+   as itself as Event's own constructor stores it. */
+JSValue event_new_untrusted_of(JSContext *ctx, JSValueConst type, bool bubbles, bool cancelable);
 
 /* §2.2's INITIALISE, with a DERIVED interface's prototype in place of Event.prototype — the base half of a
    subclass's constructor. `new MessageEvent(type, init)` runs Event's constructor steps and then its own, so
