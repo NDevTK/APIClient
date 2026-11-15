@@ -49,6 +49,8 @@ void c_alloc_census(CAllocCensus *out)
 
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
+/* The sanitizer owns malloc and its placement, so there is no policy to set. */
+void c_alloc_arena_only(int on) { (void)on; }
 
 size_t c_alloc_span_take(size_t *refused)
 {
@@ -100,6 +102,24 @@ static size_t g_span_base, g_span_peak, g_span_refused;
 static void c_alloc_span_refused(size_t n)
 {
     if (g_span_open && n > g_span_refused) g_span_refused = n;
+}
+
+#if !defined(__EMSCRIPTEN__)
+/* glibc's cap on blocks it maps on their own, its default, restored when c_alloc_arena_only ends. */
+#define C_ALLOC_MMAP_MAX 65536
+#endif
+static int g_arena_only;
+
+void c_alloc_arena_only(int on)
+{
+    DCHECKF(g_arena_only != on, "the allocator's arena-only policy was set to %d while it already stood there — "
+            "the act that closes it would reopen the mapped path inside the act that opened it", on);
+    g_arena_only = on;
+#if !defined(__EMSCRIPTEN__)
+    CHECK(mallopt(M_MMAP_MAX, on ? 0 : C_ALLOC_MMAP_MAX) == 1,
+          "the allocator refused its cap on mapped blocks — a composition at rest would ask for address space "
+          "that no sale gives back");
+#endif
 }
 
 #if !defined(__EMSCRIPTEN__)

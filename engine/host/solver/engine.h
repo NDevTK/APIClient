@@ -529,18 +529,19 @@ void engine_set_ram_share(unsigned permille);
 /* A host's forced pressure act: at every slice's pressure point every resting layout job pressure may shed is shed,
    whatever the live bytes, so a fixture can compare a run that re-derives with its no-pressure twin. */
 void engine_force_layout_shed(void);
-/* Before a composition between steps, whose allocations cannot sell a flow: sell at rest (engine_reclaim_at_rest)
-   until `bytes` can be allocated, or nothing is left to sell. Returns 1 once `bytes` fits, 0 at the floor. The
-   caller holds no position in the frontier. */
-int engine_headroom_at_rest(size_t bytes);
-/* One composition between steps ran `attempts` times before it fitted or met the floor: the census's
-   restCompositions, restComposeAttempts and restComposeAttemptsMax. */
-void engine_note_rest_composition(long attempts);
-/* One attempt of a composition between steps was refused: `ask` is its allocation span (solver/c_alloc.h's
-   c_alloc_span_take), `refused` the largest request refused inside it, both 0 where no span is measured. The
-   census's restRefusals, restRefusedBits (engine_rest_refused_json: refusals by the request's bit length) and
-   the last refusal's sizes (solver/ram_limit.h's ram_sizes_read, read at the refusal). */
-void engine_note_rest_refusal(size_t ask, size_t refused);
+/* A composition between steps (the census lines, the result document), whose allocations cannot sell a flow
+   because its walks hold the frontier with the safepoint closed. `compose` builds the whole of it from the
+   allocator's free chunks (solver/c_alloc.h's c_alloc_arena_only) and answers 1, or answers 0 having released
+   every piece when a block was refused; `need` is the caller's record of the last fitted composition's allocation
+   span, which funds the first attempt and is rewritten when one fits. Each attempt is funded first: the platform's
+   limit is read again and members are sold or moved at rest (engine_reclaim_at_rest) until one block of the target
+   fits, the target doubling past every refused attempt's span, so the attempts are bounded by the need's bit
+   length. Returns 1 once composed; 0 when an attempt made at the floor was refused too, where the caller's CHECK is
+   the answer. The census's restCompositions, restComposeAttempts and restComposeAttemptsMax count the attempts,
+   and restRefusals, restRefusedBits (engine_rest_refused_json, by the refused request's bit length) and the last
+   refusal's sizes (solver/ram_limit.h's ram_sizes_read, read at it) the refused ones. The caller holds no position
+   in the frontier. */
+int engine_compose_at_rest(int (*compose)(void *arg), void *arg, size_t *need);
 #define ENGINE_REST_REFUSED_JSON_MAX 2048
 void engine_rest_refused_json(char *buf, size_t cap);
 /* Whether this whole frontier was written out rather than drained. The instance teardown's asserts (main.c)
@@ -1336,7 +1337,7 @@ typedef struct {
     long pressure_sold;     /* …those sold by RAM pressure at rest (engine_set_ram_share), `<= sold`, asserted */
     long pressure_collects; /* whole-heap cycle collections RAM pressure owed: the one before a session's first
                                sale. A sale's own collections are @HEAP's `gcScoped` */
-    long rest_compositions; /* compositions between steps (engine_note_rest_composition) */
+    long rest_compositions; /* compositions between steps (engine_compose_at_rest) */
     long rest_compose_attempts;     /* …the attempts they took, `>= rest_compositions` */
     long rest_compose_attempts_max; /* …and the most one composition took */
     long rest_refusals;     /* attempts of those an allocation refused (engine_note_rest_refusal) */

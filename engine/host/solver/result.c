@@ -3,7 +3,6 @@
 #include <string.h>
 
 #include "check.h"
-#include "solver/c_alloc.h"   /* c_alloc_span_*: the ask the refusal loop proves room for */
 #include "solver/compose.h"   /* every census below is sized by what it writes — see composef */
 #include "solver/result.h"
 #include "solver/c_alloc.h"   /* the C heap's running total against the allocator's reading, per census */
@@ -2221,35 +2220,30 @@ char *result_heap_walk_json(JSContext *ctx) {
    so no host assembles structure again. */
 char *result_json(JSContext *ctx) { return result_json_census(ctx, NULL); }
 
-/* See result.h. Every row of one document describes one instant, so the composition never sells mid-walk: an
-   attempt the allocator refused is dropped whole, flows are sold at rest until that attempt's measured ask fits,
-   and it is composed again, until it fits or nothing is left to sell. The ask is the attempt's allocation span
-   (c_alloc_span_take), every entry of the malloc family counted, and `need` is the last fitted composition's,
-   proved available before the next composes. The probe proves one block of the ask, which the composition's
-   many blocks need not fit into (a growing buffer holds its old and new block at once), so an attempt refused at
-   an ask already proven sells one more member: every retry sells, and the attempts end at the floor. */
+/* One attempt of result_json_at_rest's composition (engine_compose_at_rest's `compose`). */
+typedef struct {
+    JSContext *ctx;
+    const ResultCensus *c;   /* borrowed until an attempt is refused */
+    char *js;
+} ResultAtRest;
+
+static int result_compose_at_rest(void *arg) {
+    ResultAtRest *r = arg;
+
+    r->js = result_json_census(r->ctx, r->c);
+    /* A sale changes the frontier the borrowed census describes, so a retry composes its own. */
+    if (!r->js) r->c = NULL;
+    return r->js != NULL;
+}
+
+/* See result.h. Every row of one document describes one instant, so the composition never sells mid-walk; `need`
+   is the last fitted composition's span. */
 char *result_json_at_rest(JSContext *ctx, const ResultCensus *c) {
     static size_t need;
-    size_t proven = 0;   /* the last refused attempt's ask, proven to fit before this attempt */
-    long attempts = 0;
-    char *js;
-    engine_headroom_at_rest(need);
-    for (;;) {
-        size_t ask, refused;
-        attempts++;
-        c_alloc_span_open();
-        js = result_json_census(ctx, c);
-        ask = c_alloc_span_take(&refused);
-        if (js) { need = ask; break; }
-        engine_note_rest_refusal(ask, refused);
-        /* The floor: the caller's CHECK answers. */
-        if (ask <= proven ? !engine_reclaim_at_rest() : !engine_headroom_at_rest(ask)) break;
-        if (ask > proven) proven = ask;
-        /* A sale changed the frontier the borrowed census describes, so the retry composes its own. */
-        c = NULL;
-    }
-    engine_note_rest_composition(attempts);
-    return js;
+    ResultAtRest r = { ctx, c, NULL };
+
+    engine_compose_at_rest(result_compose_at_rest, &r, &need);
+    return r.js;
 }
 
 void result_census_free(ResultCensus *c) {

@@ -34,6 +34,13 @@ size_t c_alloc_span_take(size_t *refused);
 /* Whether this build measures a span: not under a sanitizer. */
 int    c_alloc_span_measured(void);
 
+/* While `on`, the allocator answers every request from its free chunks or by extending its arena, never with a
+   mapping of the block's own: what a sale or a move at rest gives back is free chunks inside the arena, and a
+   mapped block grows only by new address space, so a composition funded by them must take its blocks where they
+   are. Natively glibc's M_MMAP_MAX, 0 while on; emscripten's dlmalloc maps nothing, so there it changes nothing.
+   Not nested (asserted). */
+void c_alloc_arena_only(int on);
+
 typedef struct CAllocCensus {
     size_t    arena;
     long long residue;

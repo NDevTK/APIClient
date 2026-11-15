@@ -1203,7 +1203,7 @@ static long g_pressure_sold;
 /* The cycle collections pressure owed, and the count of finished collections it last sold at (UINT64_MAX before the
    first sale of the session). */
 static long g_pressure_collects;
-/* Compositions between steps (engine_note_rest_composition), the attempts they took, and the most one took. */
+/* Compositions between steps (engine_compose_at_rest), the attempts they took, and the most one took. */
 static long g_rest_compositions, g_rest_compose_attempts, g_rest_compose_attempts_max;
 /* The attempts of those an allocation refused (engine_note_rest_refusal): how many, their refused requests by the
    bucket of the request's bit length (0 for an attempt that measured none), and the last one's ask, request, the
@@ -14623,13 +14623,16 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
     }
 }
 
-/* See engine.h. The probe is a plain allocation, freed at once: what it proves is that the address space holds
-   `bytes` now, which is what the composition after it spends. */
-int engine_headroom_at_rest(size_t bytes) {
+/* Sells or moves at rest until one block of `bytes` can be allocated where the composition will take its blocks
+   (c_alloc_arena_only), or nothing is left to sell: 1 once it fits, 0 at the floor. The probe is freed at once;
+   what it proves is that the allocator holds `bytes` together now. */
+static int engine_headroom_at_rest(size_t bytes) {
     for (;;) {
         void *p;
         if (bytes == 0) return 1;
+        c_alloc_arena_only(1);
         p = malloc(bytes);   /* a probe: the sale below is the one this loop makes, at rest */
+        c_alloc_arena_only(0);
         if (p) { free(p); return 1; }
         if (!engine_reclaim_at_rest()) {
             /* The floor: the composition's own CHECK answers. Reached only with nothing left to sell, so a frontier
@@ -14644,7 +14647,7 @@ int engine_headroom_at_rest(size_t bytes) {
     }
 }
 
-void engine_note_rest_refusal(size_t ask, size_t refused) {
+static void engine_note_rest_refusal(size_t ask, size_t refused) {
     int bits = 0;
     size_t fp = c_alloc_footprint(), live = c_alloc_live();
 
@@ -14668,11 +14671,45 @@ void engine_rest_refused_json(char *buf, size_t cap) {
     CHECK(n > 0 && (size_t)n < cap, "engine: the refused rest compositions' histogram outgrew its buffer");
 }
 
-void engine_note_rest_composition(long attempts) {
+/* See engine.h. A refused attempt's span undercounts what it needed (a small request the free chunks could not
+   answer asks the arena for more than itself, and the blocks it took from free chunks raise no footprint), so a
+   target that only matched the last ask could be refused at the same point again; doubling it bounds the attempts
+   by the need's bit length. The limit is read again before each funding because the ceiling the last slice armed
+   moves with the memory cgroup's other charges and the cache its kernel would reclaim. */
+int engine_compose_at_rest(int (*compose)(void *arg), void *arg, size_t *need) {
+    size_t fund;
+    long attempts = 0;
+    int ok, at_floor;
+
+    DCHECK(compose != NULL && need != NULL, "a composition between steps was asked with no composer or no need");
+    fund = *need;
+    engine_ram_limit_read();
+    at_floor = !engine_headroom_at_rest(fund);
+    for (;;) {
+        size_t ask = 0, refused = 0;
+
+        attempts++;
+        if (c_alloc_span_measured()) c_alloc_span_open();
+        c_alloc_arena_only(1);
+        ok = compose(arg);
+        c_alloc_arena_only(0);
+        if (c_alloc_span_measured()) ask = c_alloc_span_take(&refused);
+        if (ok) {
+            *need = ask;
+            break;
+        }
+        engine_note_rest_refusal(ask, refused);
+        if (at_floor) break;
+        fund = ask > 2 * fund ? ask : 2 * fund;
+        if (fund == 0) fund = 1;
+        engine_ram_limit_read();
+        at_floor = !engine_headroom_at_rest(fund);
+    }
     DCHECK(attempts >= 1, "a composition between steps was noted with no attempt at all");
     g_rest_compositions++;
     g_rest_compose_attempts += attempts;
     if (attempts > g_rest_compose_attempts_max) g_rest_compose_attempts_max = attempts;
+    return ok;
 }
 
 /* The seam between two vocabularies for one fact. core/html/unhandled_rejection.h names the two spec steps it
@@ -16547,6 +16584,24 @@ void engine_set_park_hook(int (*want_park)(void)) { g_park_hook = want_park; }
  * which a line-stream host cannot re-derive without a second copy of the cadence: the result document is composed
  * only when the frontier drains or stalls, which a real page's never does, so test_forced.c's `--abi` arm spends
  * this return on `qjs_emit_partial` to stream its findings too. */
+/* The five census lines one sample composes (engine_census_emit), as engine_compose_at_rest's `compose`: all five,
+   or none and 0 when the allocator refused one. */
+typedef struct { char *swap, *cold, *heap, *wfq, *forks; } CensusLines;
+
+static int census_lines_compose(void *arg) {
+    CensusLines *l = arg;
+
+    l->swap = result_swap_json();
+    l->cold = result_cold_json();
+    l->heap = result_heap_json(g_sess_ctx);
+    l->wfq = result_wfq_json();
+    l->forks = decide_fork_json();
+    if (l->swap && l->cold && l->heap && l->wfq && l->forks) return 1;
+    free(l->swap); free(l->cold); free(l->heap); free(l->wfq); free(l->forks);
+    *l = (CensusLines){ NULL };
+    return 0;
+}
+
 int engine_census_emit(ResultCensus *keep)
 {
     static int64_t next = ENGINE_PROGRESS_WORK;
@@ -16581,33 +16636,20 @@ int engine_census_emit(ResultCensus *keep)
        running flow's cursor, the switched-in candidate's sink and payload): `deepest` and `completed` answer the
        cursor's question about the document, and the @S array carries every candidate's sink and payload. */
     {
+        static size_t need;
+        CensusLines l = { NULL };
         char *swap, *cold, *heap, *wfq, *forks;
-        int sold;
+        /* The composers walk the frontier with the safepoint closed, so an allocation they are refused cannot sell
+           a flow and answers an absent census instead (composef's NULL, JSON_BUF_AT_REST): the whole census is
+           dropped, funded at rest and composed again (engine_compose_at_rest). */
+        const int composed = engine_compose_at_rest(census_lines_compose, &l, &need);
 
-        /* The RAM floor's refusal loop, as for the result document (main.c's result_json_at_rest): the composers
-           walk the frontier with the safepoint closed, so an allocation they are refused cannot sell a flow and
-           answers an absent census instead (composef's NULL, JSON_BUF_AT_REST). The whole census is then dropped,
-           one flow is sold at rest, and it is composed again, until it fits or nothing is left to sell. */
-        for (;;) {
-            size_t ask = 0, refused = 0;
-
-            if (c_alloc_span_measured()) c_alloc_span_open();
-            swap = result_swap_json();
-            cold = result_cold_json();
-            heap = result_heap_json(g_sess_ctx);
-            wfq = result_wfq_json();
-            forks = decide_fork_json();
-            if (c_alloc_span_measured()) ask = c_alloc_span_take(&refused);
-            if (swap && cold && heap && wfq && forks) break;
-            free(swap); free(cold); free(heap); free(wfq); free(forks);
-            engine_note_rest_refusal(ask, refused);
-            sold = engine_reclaim_at_rest();
-            CHECK(sold,
-                  "a census could not be composed and the frontier has nothing left to sell — these five lines "
-                  "are the whole of what this host says about the frontier it is draining, and a run that "
-                  "continues without one reports its cost, its heap and its order as an absence that reads "
-                  "exactly like a zero");
-        }
+        CHECK(composed,
+              "a census could not be composed and the frontier has nothing left to sell — these five lines "
+              "are the whole of what this host says about the frontier it is draining, and a run that "
+              "continues without one reports its cost, its heap and its order as an absence that reads "
+              "exactly like a zero");
+        swap = l.swap; cold = l.cold; heap = l.heap; wfq = l.wfq; forks = l.forks;
         /* One print per marker, because a marker is what a reader matches on: build.mjs greps
          * `^@COLD (\{.*\})$` and `^@WFQ (\{.*\})$`, and one format string carrying five would bury four markers
          * mid-emission. The marker stays a literal at the head of its own format string, which is why the ordinal
