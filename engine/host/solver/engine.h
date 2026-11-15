@@ -499,8 +499,9 @@ void engine_host_baseline(void);
 void engine_join_document(JSContext *cctx, uint32_t doc, char **bodies, char **srcs,
                           const ScriptType *types, const ScriptSchedule *sched, lxb_dom_element_t **els,
                           int n, EngineArrival arrival);
-/* Request the RAM-to-disk park. The host sees the pressure; the engine takes it at the next step boundary with
-   no flow switched in, writes the park document (cold_park_json, published in the result) and answers
+/* Request the RAM-to-disk park. The host sees the pressure; the engine takes it at the first slice that schedules
+   flows (a collection owed or standing takes the steps before it, each a collector slice answering
+   ENGINE_STEP_YIELD), writes the park document (cold_park_json, published in the result) and answers
    ENGINE_STEP_DONE, and the flows' memory goes with the instance the host then tears down. Nothing is dropped:
    the residue comes back through the same admission step it left by. Requires a live session (asserted). */
 void engine_request_park(void);

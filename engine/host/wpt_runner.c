@@ -3400,18 +3400,25 @@ int main(int argc, char **argv)
     engine_sched_begin(ctx, g_prog_bodies, g_prog_srcs, g_prog_types, /*sched*/NULL, /*els*/NULL, g_prog_n,
                        /*forking*/0, NULL);
     for (;;) {
+        long long gc_slices0 = engine_gc_slices();
         int r = engine_sched_step();
         int did;
 
-        /* The step after a park request takes it (engine.h's engine_request_park: at the next boundary with no
-           flow switched in, the top of the next slice), so the run is over when it returns. Still owed are the
-           park's own announcements, emitted between writing the residue and closing the session. Requests are not
-           answered: the session is closed, and engine_host_answer into a closed frontier delivers to nobody. */
+        /* A park request is taken by the first slice that schedules flows (engine.h's engine_request_park); a
+           collection owed or standing takes the steps before it, each a collector slice that runs no flow and
+           answers YIELD. So until DONE the host steps again and pays nothing: no flow ran to owe anything. Once the
+           park is taken, still owed are its own announcements, emitted between writing the residue and closing
+           the session. Requests are not answered: the session is closed, and engine_host_answer into a closed
+           frontier delivers to nobody. */
         if (g_parking) {
-            DCHECK(r == ENGINE_STEP_DONE,
-                   "this host asked the engine to write its frontier out and the step that followed did not "
-                   "take the park — the residue is still live, so the teardown below is about to release "
-                   "flows whose recipes were never written");
+            if (r != ENGINE_STEP_DONE) {
+                DCHECKF(engine_gc_slices() == gc_slices0 + 1,
+                        "this host asked the engine to write its frontier out and the step that followed answered "
+                        "%d through %lld collector slices rather than one — a slice that schedules flows takes "
+                        "the park, so this step ran flows over a frontier the host is about to release",
+                        r, engine_gc_slices() - gc_slices0);
+                continue;
+            }
             wpt_drain_notices(ctx);
             break;
         }
