@@ -900,8 +900,9 @@ int     pending_track_states(JSValueConst reg, uint8_t **out);
    while the member was cold, or is tracked and keyed afresh. The stand-ins are the caller's to free after. */
 void    pending_restore(JSValueConst reg, JSValueConst stand_ins, const uint8_t *track, int n);
 /* The same for a register the cold tier rebuilt in another session (cold.c's 'e' record), which no stand-in
-   covers: each unanswered record outstanding at the park is tracked again, and keyed when it was keyed; a record
-   another restored register already tracks is named again. */
+   covers: each unanswered record outstanding at the park is tracked again, and keyed when it was keyed (`track`
+   2, or 3 when it was in flight at the zone, which keys it awaited: pending_index_await); a record another
+   restored register already tracks is named again. */
 void    pending_restore_crossed(JSValueConst reg, const uint8_t *track, int n);
 
 /* GIVE THIS REGISTER ITS OWN COPY OF ENTRY `i`, replacing the shared record in the slot. Returns the copy,

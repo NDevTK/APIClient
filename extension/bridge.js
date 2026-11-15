@@ -6227,9 +6227,13 @@ async function engineFinalize(eng) {
      unanswered by anyone. */
   for (const [token, to] of _remoteOps) if (to.asker === eng) _remoteOps.delete(token);
   eng.held.clear();
-  /* Outstanding requests go the same way: the flows parked on them went with the instance, and their addresses
-     are in the residue just written, so a resumed recipe re-issues them against current sources. The promises
-     still settle into records nothing reads. */
+  /* Outstanding requests go the same way: the flows parked on them went with the instance, and a resumed recipe
+     re-issues their addresses against current sources. The promises still settle into records nothing reads.
+     Named residual. Not covered: a send in flight when its instance parked is dropped here, so a restored
+     member's record awaited from it (the engine's engine_pending_awaits, which this zone does not read) is never
+     answered. Next diff builds: a parked instance's in-flight sends kept per principal and identity past its
+     teardown and answered on the resumed instance's await list. Absence shows as: a restored member resting on
+     an await for the rest of its session. */
   eng._inflight.clear();
   /* A crashed instance is not torn down: `qjs_teardown` walks the engine's gc_obj_list to report leaks, a
      finding about a runtime that ran, and a dead renderer cannot serve another call (renderer-host's assert

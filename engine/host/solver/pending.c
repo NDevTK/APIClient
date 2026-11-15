@@ -1756,9 +1756,10 @@ void pending_restore_crossed(JSValueConst reg, const uint8_t *track, int n)
                 pending_index_ref(e);
             } else {
                 pending_index_track(e);
-                if (track[i] == 2) pend_index_sync(e, PEND_URL);
-                DCHECK(track[i] != 2 || pending_index_keyed(e), "a rebuilt record did not key under its pair");
+                if (track[i] >= 2) pend_index_sync(e, PEND_URL);
+                DCHECK(track[i] < 2 || pending_index_keyed(e), "a rebuilt record did not key under its pair");
             }
+            if (track[i] == 3) pending_index_await(e);
         }
         JS_FreeValue(pend_ctx(), e);
     }

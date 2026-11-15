@@ -93,6 +93,12 @@ typedef struct PendRequestKey {
    the node outlives every record that named it (see `answered` below), so it cannot borrow a register's
    bytes. */
 void pending_index_key(JSValueConst rec, const PendRequestKey *k);
+/* Whether `rec` is keyed under a pair the zone has been shown since the pair last had no member: its request
+   is in flight at the zone, which keeps one send per pair while the pair is listed. */
+int pending_index_in_flight(JSValueConst rec);
+/* `rec`, keyed, was in flight at the zone when an earlier session parked it: its pair is awaited from that
+   send (engine_pending_awaits) and never listed to be sent, until the pair next has no member. */
+void pending_index_await(JSValueConst rec);
 /* THE REPLY LANDED — it leaves the outstanding set for good, and its pair remembers that it did. */
 void pending_index_answered(JSValueConst rec);
 /* THE TRUSTED ZONE REFUSED IT — it leaves the outstanding set for good, and NEITHER COUNTER MOVES.
@@ -166,6 +172,8 @@ JSValue      pending_index_node_member(const PendIndexNode *n, int i);
    a zone answers only a line it was shown. Emptied when the last member leaves. */
 void         pending_index_node_note_line(PendIndexNode *n, const char *line, size_t len);
 int          pending_index_node_listed(const PendIndexNode *n, const char *line);
+/* Whether the pair is awaited from an earlier session's send (pending_index_await). */
+int          pending_index_node_awaited(const PendIndexNode *n);
 
 /* THE PAIR A REPLY ANSWERS, or NULL for one this frontier never parked on. */
 PendIndexNode *pending_index_find(const PendRequestKey *k);

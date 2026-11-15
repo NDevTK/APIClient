@@ -9,6 +9,7 @@
 #include "solver/solve.h"     /* …and the @S sink table a parked candidate's class is re-bound through */
 #include "solver/witness_verify.h"   /* …and the queue a rebuilt witness verification registers its key in */
 #include "solver/pending.h"   /* the session's context, which a flow's JS-valued queues are read through */
+#include "solver/pending_index.h"   /* whether a register record was in flight at the zone at the park */
 #include "solver/dyn_body.h"  /* …and the program text, which is SHARED and so is counted once, not per flow */
 #include "solver/engine.h"    /* the one entry a rebuilt routed delivery goes back through — see the 'm' arm */
 #include "core/loader/script_type.h"   /* the script types an 'l' record's row takes */
@@ -2023,7 +2024,8 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
 
 /* The member's pending register (flow.h's `pending`) in the cross-session form, `e<standing>,<hex>`, a field of
    the flow record before it: each record's standing in the outstanding set as one digit (pending_track_states,
-   as a sale records it), then one JS_FlowGraphCrossWrite over the register array at the head's floor. NULL, with
+   as a sale records it, and 3 for a keyed record in flight at the zone: pending_index_in_flight), then one
+   JS_FlowGraphCrossWrite over the register array at the head's floor. NULL, with
    the gap kinds in `k`, when a part of it has no name; an empty register is not written. `*standing` is malloc'd,
    one byte per record. */
 static uint8_t *park_register(Flow *f, ParkCrossKinds *k, size_t *len, uint8_t **standing, int *standing_n)
@@ -2040,6 +2042,12 @@ static uint8_t *park_register(Flow *f, ParkCrossKinds *k, size_t *len, uint8_t *
     if (!b) { park_cross_kind(k, "register"); return NULL; }
     *standing_n = pending_track_states(f->pending, standing);
     DCHECK(*standing_n == pending_count(f->pending), "a register's standing names another number of records");
+    for (int i = 0; i < *standing_n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+
+        if ((*standing)[i] == 2 && pending_index_in_flight(e)) (*standing)[i] = 3;
+        JS_FreeValue(pending_ctx(), e);
+    }
     return b;
 }
 
@@ -2853,7 +2861,7 @@ void cold_park_flow(Flow *f)
     if (reg) {
         park_open_rec();
         park_str("e");
-        for (int i = 0; i < standing_n; i++) park_raw(&"012"[standing[i]], 1);
+        for (int i = 0; i < standing_n; i++) park_raw(&"0123"[standing[i]], 1);
         park_str(",");
         park_hex_bytes(reg, reg_len);
         free(reg);
@@ -3458,25 +3466,25 @@ static void park_delta_check(JSContext *ctx, char kind, long below, int count, c
     hs->seg[hs->n++] = seg;
 }
 
-/* An 'e' record's standing field (park_register): one digit 0-2 per record, then a comma. */
+/* An 'e' record's standing field (park_register): one digit 0-3 per record, then a comma. */
 static int park_standing_field(const char **q, const char *end)
 {
     const char *start = *q, *p = start;
 
-    while (p < end && *p >= '0' && *p <= '2') p++;
+    while (p < end && *p >= '0' && *p <= '3') p++;
     CHECK(p < end && *p == ',' && p > start,
-          "cold: an 'e' record's standing is not a digit 0-2 per record ended by a comma");
+          "cold: an 'e' record's standing is not a digit 0-3 per record ended by a comma");
     *q = p + 1;
     return (int)(p - start);
 }
 /* Whether the register an 'e' record's read built is the one its standing describes: one digit per record, and a
-   record keyed at the park (2) is one pending_stand_ins could key, holding a slot and no reply. */
+   record keyed at the park (2, or 3 in flight) is one pending_stand_ins could key, holding a slot and no reply. */
 static bool park_standing_same(JSValueConst reg, const char *standing, int n)
 {
     if (!JS_IsArray(reg) || pending_count(reg) != n) return false;
     for (int i = 0; i < n; i++) {
         JSValue e = pending_entry(reg, i);
-        bool ok = standing[i] != '2' ||
+        bool ok = standing[i] < '2' ||
                   (pending_get_int(e, PEND_SLOT) > 0 && !pending_get_int(e, PEND_HAVE_VALUE));
 
         JS_FreeValue(pending_ctx(), e);
@@ -4312,11 +4320,9 @@ static bool park_gaps_take(int *gaps, const ColdResumed *c)
    where its parked path stood with its parked counters, armed as restored (flow_resume_arm). A part its records
    hold that did not read back as written is refused, since its gap set says the park wrote it whole; a part no
    record holds is asserted absent, so the member holds nothing its records did not state. A park a register shares
-   with another member's is renamed into this session's reply records once (`renamed`).
-   Named residual. Not covered: a register record still outstanding at the park (standing 1 or 2) is tracked
-   again, so the zone is asked for it in this session too. Next diff builds: the request's record of its send
-   crossing with the register, so its reply is awaited rather than asked. Absence shows as: a restored member's
-   prefix request leaving in both sessions. */
+   with another member's is renamed into this session's reply records once (`renamed`). A record outstanding at
+   the park is tracked again: asked of the zone when the zone was never shown it (standing 1 or 2), and awaited
+   from the zone's send when it was in flight (3), so a request sent before the park is never sent again. */
 static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies *pr, ParkPtrMap *renamed,
                                 ColdResumed *c)
 {
@@ -4357,7 +4363,10 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
         for (int k = 0; k < m->standing_n; k++) {
             JSValue e = pending_entry(f->pending, k);
 
-            c->restored_tracked += m->standing[k] && !pending_get_int(e, PEND_HAVE_VALUE) && !pending_entry_declined(e);
+            const bool owed = m->standing[k] && !pending_get_int(e, PEND_HAVE_VALUE) && !pending_entry_declined(e);
+
+            c->restored_tracked += owed && m->standing[k] < 3;
+            c->restored_awaited += owed && m->standing[k] == 3;
             JS_FreeValue(ctx, e);
         }
     }

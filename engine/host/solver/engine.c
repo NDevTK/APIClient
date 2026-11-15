@@ -4008,17 +4008,25 @@ static int pend_line_absorbs(const PendLineFold *judged, const char *askers, JSV
    line is `METHOD<TAB>DESTINATION<TAB>INITIATOR<TAB>PROVENANCE<TAB>PINNED<TAB>DRIVEN<TAB>CREDENTIALS<TAB>MODE<TAB>
    REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>ADDRESS<TAB>ASKERS<TAB>URL`, HEADERS and BODY being the key's
    digest words and ASKERS the comma-joined names of the documents whose parks the line folds
-   (engine_asker_name), each once. */
-const char *engine_pending_fetches(void) {
-    static char *join, *askers;
-    static size_t cap, acap;
+   (engine_asker_name), each once. `awaits` selects the requests awaited from an earlier session's send
+   (pending_index_node_awaited) instead of those to be sent; the two lists partition the keyed records. */
+typedef struct { char *join, *askers; size_t cap, acap; } PendJoin;
+static const char *pending_join(PendJoin *pj, bool awaits) {
     size_t n_out = 0;
-    long listed = 0;
+    long listed = 0, other = 0;
     PendIndexNode *node;
 
-    if (!join) { cap = 256; join = reclaim_malloc(cap); CHECK(join, "engine: OOM joining the pending requests"); }
-    if (!askers) { acap = 64; askers = reclaim_malloc(acap); CHECK(askers, "engine: OOM joining a request's askers"); }
-    join[0] = 0;
+    if (!pj->join) {
+        pj->cap = 256;
+        pj->join = reclaim_malloc(pj->cap);
+        CHECK(pj->join, "engine: OOM joining the pending requests");
+    }
+    if (!pj->askers) {
+        pj->acap = 64;
+        pj->askers = reclaim_malloc(pj->acap);
+        CHECK(pj->askers, "engine: OOM joining a request's askers");
+    }
+    pj->join[0] = 0;
     for (node = pending_index_first(); node; node = pending_index_next(node)) {
         int n_mem = pending_index_node_count(node);
         const char *m = pending_index_node_method(node), *o = pending_index_node_mode(node);
@@ -4029,6 +4037,10 @@ const char *engine_pending_fetches(void) {
         size_t a_n = 0;
 
         if (n_mem == 0) continue;   /* every record answered, refused or dropped; the node keeps its history */
+        if ((pending_index_node_awaited(node) != 0) != awaits) {
+            other += n_mem;
+            continue;
+        }
         pending_index_node_key(node, &nk);
         /* The line grammar, asked once of the identity every member shares: URL Standard §4.4 URL parsing removes
            all ASCII tab and newline, and a method is an RFC 9110 §5.6.2 token, so a line breaking either never
@@ -4058,7 +4070,7 @@ const char *engine_pending_fetches(void) {
                "URL) and its refusal is indistinguishable from a network failure, so this flow would park for the "
                "rest of the session on an answer that can only be `blocked`. The park that created this entry did "
                "not run §4.3 — route it through pending_park_request (this file)");
-        askers[0] = 0;
+        pj->askers[0] = 0;
         for (int i = 0; i < n_mem; i++) {
             JSValue pe = pending_index_node_member(node, i);
             const char *asker = engine_asker_name(pe);
@@ -4067,9 +4079,9 @@ const char *engine_pending_fetches(void) {
             pend_line_fold(&fold, i == 0, pe);
             /* The asker set is the union of the members' documents, so the zone judges the one reply against
                every document it fills. */
-            if (!asker_set_has(askers, a_n, asker, al)) {
-                if (a_n) join_put(&askers, &a_n, &acap, ",", 1);
-                join_put(&askers, &a_n, &acap, asker, al);
+            if (!asker_set_has(pj->askers, a_n, asker, al)) {
+                if (a_n) join_put(&pj->askers, &a_n, &pj->acap, ",", 1);
+                join_put(&pj->askers, &a_n, &pj->acap, asker, al);
             }
             JS_FreeValue(pending_ctx(), pe);
         }
@@ -4082,24 +4094,35 @@ const char *engine_pending_fetches(void) {
             f[4] = engine_pinned_token(fold.pinned); f[5] = engine_driven_token(fold.driven);
             f[6] = fetch_credentials_token(fold.cred); f[7] = o; f[8] = rp; f[9] = r;
             f[10] = nk.headers; f[11] = nk.body;
-            f[12] = fetch_address_token(fold.address); f[13] = askers;
+            f[12] = fetch_address_token(fold.address); f[13] = pj->askers;
             for (int k = 0; k < 14; k++) {
-                if (k == 1) join_put(&join, &n_out, &cap, fold.dst, fold.dl);
-                else        join_put(&join, &n_out, &cap, f[k], strlen(f[k]));
-                join_put(&join, &n_out, &cap, "\t", 1);
+                if (k == 1) join_put(&pj->join, &n_out, &pj->cap, fold.dst, fold.dl);
+                else        join_put(&pj->join, &n_out, &pj->cap, f[k], strlen(f[k]));
+                join_put(&pj->join, &n_out, &pj->cap, "\t", 1);
             }
-            join_put(&join, &n_out, &cap, u, strlen(u));
+            join_put(&pj->join, &n_out, &pj->cap, u, strlen(u));
             /* The line as written, so a refusal naming it can be told from one this join never wrote. */
-            pending_index_node_note_line(node, join + at, n_out - at);
-            join_put(&join, &n_out, &cap, "\n", 1);
+            pending_index_node_note_line(node, pj->join + at, n_out - at);
+            join_put(&pj->join, &n_out, &pj->cap, "\n", 1);
         }
     }
-    /* Every keyed record was listed exactly once: the gauge rises where a record joins a node and falls where it
-       leaves one (solver/pending_index.c), so a difference is a member this walk skipped or counted twice. */
-    DCHECKF(listed == pending_index_keyed_now(),
-            "the pending-request join listed %ld outstanding record(s) and the outstanding set holds %ld — the "
-            "walk and the set's own gauge read one population", listed, pending_index_keyed_now());
-    return join;
+    /* Every keyed record was walked exactly once, onto this list or the other: the gauge rises where a record
+       joins a node and falls where it leaves one (solver/pending_index.c), so a difference is a member this walk
+       skipped or counted twice. */
+    DCHECKF(listed + other == pending_index_keyed_now(),
+            "the pending-request join walked %ld outstanding record(s) and the outstanding set holds %ld — the "
+            "walk and the set's own gauge read one population", listed + other, pending_index_keyed_now());
+    return pj->join;
+}
+
+const char *engine_pending_fetches(void) {
+    static PendJoin pj;
+    return pending_join(&pj, false);
+}
+
+const char *engine_pending_awaits(void) {
+    static PendJoin pj;
+    return pending_join(&pj, true);
 }
 
 /* Whether `w` is a key digest word: "-" or 64 lowercase hex digits. */
@@ -16058,10 +16081,9 @@ void engine_set_provider(int (*provide)(JSContext *ctx), int (*holds)(const char
 static int (*g_provider_host_holds)(const char *record);
 void engine_set_provider_host_holds(int (*holds)(const char *record)) { g_provider_host_holds = holds; }
 
-/* Whether every line of the bill is one the provider says it owes and will write later. Inline because release
-   type-checks a DCHECK's condition and calls nothing. */
-static inline int provider_holds_bill(void) {
-    const char *b = engine_pending_fetches();
+/* Whether every line of `b`, the bill or the await list, is one the provider says it owes and will write later.
+   Inline because release type-checks a DCHECK's condition and calls nothing. */
+static inline int provider_holds_list(const char *b) {
     int all = 1;
 
     while (*b && all) {
@@ -16078,7 +16100,7 @@ static inline int provider_holds_bill(void) {
 }
 
 /* Whether every outstanding host request is one the provider says it owes and will answer later. Inline for
-   provider_holds_bill's reason. */
+   provider_holds_list's reason. */
 static inline int provider_holds_host_requests(void) {
     const char *b = engine_host_requests();
     int all = 1;
@@ -16295,7 +16317,10 @@ static void run_scheduler(JSContext *ctx, char **bodies, char **srcs, const Scri
                 DCHECK(provider_holds_host_requests(),
                        "the smoke host paid and a host request is still outstanding that it does not hold — this "
                        "provider answers every other record it is handed, so the blocked flow will never resume");
-                DCHECK(provider_holds_bill(),
+                DCHECK(provider_holds_list(engine_pending_awaits()),
+                       "the smoke host paid and a request awaited from its earlier send is still owed that it "
+                       "does not hold — the restored member waits on it for the rest of the session");
+                DCHECK(provider_holds_list(engine_pending_fetches()),
                        "the smoke host paid and a reply is still owed that it does not hold — the same silence one "
                        "register over: the flow that issued this fetch keeps its snapshot and its continuation and "
                        "is never handed the body, so everything the page does behind that reply is missing from "

@@ -1051,8 +1051,9 @@ typedef struct {
        which resumes where its parked path stood without replaying it. */
     long restored;
     /* …and, over those, the parks their records state (their `park_slots`) and their register records still
-       outstanding at the park, which pending_restore_crossed tracks again. */
-    long restored_parks, restored_tracked;
+       outstanding at the park, which pending_restore_crossed tracks again: asked of the zone, or awaited from its
+       send when they were in flight at the park. */
+    long restored_parks, restored_tracked, restored_awaited;
     /* The 'x' records, each rebuilt over its flow's chain (decide_blob_at), read back identical or not. */
     long decisions, decisions_identical, decisions_differ;
     /* The 'P' records, read with CHECK (a body by its 'y' ordinal) and rendered again identical or not. */

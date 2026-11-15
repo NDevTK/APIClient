@@ -421,10 +421,10 @@ void engine_arrival_token(EngineArrival a, char *buf, size_t cap);
 
 /* Install how the host pays what it owes, for the one-call driver (engine_run), which has no caller to return a
    stall to. The provider fills what engine_pending_fetches and engine_host_requests name and answers how many
-   entries it filled. run_scheduler calls it after every engine_sched_step and asserts nothing was left
-   outstanding but what `holds` (NULL: nothing) says it owes and writes at a later payment, as the trusted zone
-   writes an answer at its due point; `holds` takes one engine_pending_fetches line. A stall with `filled == 0`
-   ends the run, since nothing this host holds will move it. */
+   entries it filled, and what engine_pending_awaits names from the sends it took before. run_scheduler calls it
+   after every engine_sched_step and asserts nothing was left outstanding but what `holds` (NULL: nothing) says
+   it owes and writes at a later payment, as the trusted zone writes an answer at its due point; `holds` takes
+   one line of either list. A stall with `filled == 0` ends the run, since nothing this host holds will move it. */
 void engine_set_provider(int (*provide)(JSContext *ctx), int (*holds)(const char *line));
 /* What the provider owes of engine_host_requests and answers at a later payment, asked of one `id<TAB>asker<TAB>op`
    record by the same completeness check (NULL: nothing), as `holds` is asked of the bill. */
@@ -1020,6 +1020,11 @@ char *engine_record_head(const char *op, const char *doc, const struct Flow *f);
  * never empty and holds no TAB or comma. No other field can hold a TAB (URL Standard §4.4 URL parsing strips
  * tabs, a method is an RFC 9110 §5.6.2 token, the vocabularies are lowercase ASCII); the join asserts them. */
 const char *engine_pending_fetches(void);
+/* The requests the frontier awaits from a send the zone took in an earlier session (a restored member's record in
+   flight at the park, cold.c's 'e' standing 3), in the same grammar and never on engine_pending_fetches: the zone
+   answers each from that send (engine_provide) or refuses it (engine_decline), and never sends it again. The
+   buffer is valid until the next call. */
+const char *engine_pending_awaits(void);
 /* Split one engine_pending_fetches line where it was joined, so hosts do not each re-derive the grammar. `line`
    is the host's own mutable copy of one line without its newline; each TAB becomes a NUL and the fifteen fields
    are returned pointing into it. Every out-parameter is required (asserted): a host that skipped the

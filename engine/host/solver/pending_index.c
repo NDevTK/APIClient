@@ -41,6 +41,7 @@ struct PendIndexNode {
     long              answered;
     char            **lines;   /* the join's lines for it since it last had no member; owned */
     int               n_lines, cap_lines;
+    int               awaited;   /* a member was in flight when an earlier session parked it; cleared with the lines */
     PendIndexNode    *hnext;   /* the by-pair chain */
     PendIndexNode    *anext;   /* every node, in creation order — the join's walk */
 };
@@ -278,7 +279,10 @@ static void pend_unkey(PendIndexMember *m)
             n->n_mem--;
             m->node = NULL;
             /* With no member left nothing is owed an answer, so no line listed for it can be answered. */
-            if (n->n_mem == 0) pend_node_lines_clear(n);
+            if (n->n_mem == 0) {
+                pend_node_lines_clear(n);
+                n->awaited = 0;
+            }
             /* THE GAUGE FALLS HERE AND NOWHERE ELSE, which is what makes it the count of records the host may
                still be shown rather than a fourth thing that has to be kept in step by hand: this is the one
                line a record's membership of a pair ever ends on, and every end above it — answered, declined,
@@ -433,6 +437,20 @@ void pending_index_key(JSValueConst rec, const PendRequestKey *k)
        they are the same event read as a rate and as a level, and the once-only DCHECK above is what stops the
        level being raised twice for one record. */
     g_keyed_n++;
+}
+
+int pending_index_in_flight(JSValueConst rec)
+{
+    PendIndexMember *m = pend_member(rec);
+    return m != NULL && m->node != NULL && m->node->n_lines > 0;
+}
+
+void pending_index_await(JSValueConst rec)
+{
+    PendIndexMember *m = pend_member(rec);
+
+    DCHECK(m != NULL && m->node != NULL, "a record was awaited from an earlier send before it was keyed");
+    m->node->awaited = 1;
 }
 
 void pending_index_answered(JSValueConst rec)
@@ -595,6 +613,11 @@ int pending_index_node_listed(const PendIndexNode *n, const char *line)
     for (int i = 0; i < n->n_lines; i++)
         if (!strcmp(n->lines[i], line)) return 1;
     return 0;
+}
+int pending_index_node_awaited(const PendIndexNode *n)
+{
+    DCHECK(n != NULL, "whether a request is awaited was asked of no node");
+    return n->awaited;
 }
 long pending_index_node_answered(const PendIndexNode *n)
 {
