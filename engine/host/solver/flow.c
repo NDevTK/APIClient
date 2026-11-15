@@ -3509,8 +3509,89 @@ void flow_release(JSContext *ctx, Flow *f) {
     flow_remove(ctx, f);
 }
 
+/* A shared program table's count of the members naming it, and the census generation that last counted it. */
+struct FlowRowsShare { int refs; unsigned census_gen; };
+static unsigned g_rows_census_gen;
+
+void flow_rows_census_begin(void) {
+    if (++g_rows_census_gen == 0) g_rows_census_gen = 1;
+}
+
+void flow_rows_share(Flow *sib, Flow *parent) {
+    DCHECK(sib->dyn_n == 0 && sib->dyn_cap == 0 && sib->dyn == NULL && sib->dyn_share == NULL,
+           "a table was shared onto a member that already holds program rows");
+    if (parent->dyn_n == 0) return;
+    if (!parent->dyn_share) {
+        parent->dyn_share = reclaim_calloc(1, sizeof *parent->dyn_share);
+        CHECK(parent->dyn_share, "flow: OOM sharing a program table");
+        parent->dyn_share->refs = 1;
+    }
+    parent->dyn_share->refs++;
+    sib->dyn_share = parent->dyn_share;
+    sib->dyn = parent->dyn; sib->dyn_cand = parent->dyn_cand; sib->dyn_type = parent->dyn_type;
+    sib->dyn_url = parent->dyn_url; sib->dyn_el = parent->dyn_el; sib->dyn_doc = parent->dyn_doc;
+    sib->dyn_realm = parent->dyn_realm; sib->dyn_id = parent->dyn_id; sib->dyn_run = parent->dyn_run;
+    sib->dyn_token = parent->dyn_token; sib->dyn_pos = parent->dyn_pos;
+    sib->dyn_n = parent->dyn_n; sib->dyn_cap = parent->dyn_cap;
+}
+
+/* Drops `f`'s name for a shared table without touching the columns, which the other members still name. */
+static void flow_rows_unshare(Flow *f) {
+    DCHECK(f->dyn_share && f->dyn_share->refs >= 2, "a member let go of a table it does not share");
+    f->dyn_share->refs--;
+    f->dyn_share = NULL;
+    f->dyn = NULL; f->dyn_cand = NULL; f->dyn_type = NULL; f->dyn_url = NULL; f->dyn_el = NULL; f->dyn_doc = NULL;
+    f->dyn_realm = NULL; f->dyn_id = NULL; f->dyn_run = NULL; f->dyn_token = NULL; f->dyn_pos = NULL;
+    f->dyn_n = f->dyn_cap = 0;
+}
+
+void flow_rows_own(Flow *f) {
+    const Flow from = *f;
+    int n = f->dyn_n, cap = f->dyn_cap;
+
+    if (!f->dyn_share) return;
+    if (f->dyn_share->refs == 1) { free(f->dyn_share); f->dyn_share = NULL; return; }
+    flow_rows_unshare(f);
+    f->dyn = reclaim_malloc((size_t)cap * sizeof *f->dyn);
+    f->dyn_cand = reclaim_malloc((size_t)cap);
+    f->dyn_type = reclaim_malloc((size_t)cap);
+    f->dyn_url = reclaim_malloc((size_t)cap * sizeof *f->dyn_url);
+    f->dyn_el = reclaim_malloc((size_t)cap * sizeof *f->dyn_el);
+    f->dyn_doc = reclaim_malloc((size_t)cap * sizeof *f->dyn_doc);
+    f->dyn_realm = reclaim_malloc((size_t)cap * sizeof *f->dyn_realm);
+    f->dyn_id = reclaim_malloc((size_t)cap * sizeof *f->dyn_id);
+    f->dyn_run = reclaim_malloc((size_t)cap * sizeof *f->dyn_run);
+    f->dyn_token = reclaim_malloc((size_t)cap * sizeof *f->dyn_token);
+    f->dyn_pos = reclaim_malloc((size_t)cap);
+    CHECK(f->dyn && f->dyn_cand && f->dyn_type && f->dyn_url && f->dyn_el && f->dyn_doc && f->dyn_realm &&
+          f->dyn_id && f->dyn_run && f->dyn_token && f->dyn_pos, "flow: OOM giving a member its own program rows");
+    memcpy(f->dyn_cand, from.dyn_cand, (size_t)n);
+    memcpy(f->dyn_type, from.dyn_type, (size_t)n);
+    memcpy(f->dyn_el, from.dyn_el, (size_t)n * sizeof *f->dyn_el);
+    memcpy(f->dyn_doc, from.dyn_doc, (size_t)n * sizeof *f->dyn_doc);
+    memcpy(f->dyn_realm, from.dyn_realm, (size_t)n * sizeof *f->dyn_realm);
+    memcpy(f->dyn_id, from.dyn_id, (size_t)n * sizeof *f->dyn_id);
+    memcpy(f->dyn_run, from.dyn_run, (size_t)n * sizeof *f->dyn_run);
+    memcpy(f->dyn_pos, from.dyn_pos, (size_t)n);
+    for (int k = 0; k < n; k++) {
+        f->dyn[k] = dyn_body_ref(from.dyn[k]);
+        f->dyn_url[k] = from.dyn_url[k] ? reclaim_strdup(from.dyn_url[k]) : NULL;
+        f->dyn_token[k] = from.dyn_token[k] ? reclaim_strdup(from.dyn_token[k]) : NULL;
+        CHECK((!from.dyn_url[k] || f->dyn_url[k]) && (!from.dyn_token[k] || f->dyn_token[k]),
+              "flow: OOM copying a program row's address or token");
+    }
+    f->dyn_n = n;
+    f->dyn_cap = cap;
+}
+
 size_t flow_rows_bytes(const Flow *f) {
-    size_t b = (size_t)f->dyn_cap * (sizeof *f->dyn + sizeof *f->dyn_cand + sizeof *f->dyn_type +
+    size_t b;
+
+    if (f->dyn_share) {
+        if (f->dyn_share->census_gen == g_rows_census_gen) return 0;
+        f->dyn_share->census_gen = g_rows_census_gen;
+    }
+    b = (size_t)f->dyn_cap * (sizeof *f->dyn + sizeof *f->dyn_cand + sizeof *f->dyn_type +
                                      sizeof *f->dyn_url + sizeof *f->dyn_el + sizeof *f->dyn_doc +
                                      sizeof *f->dyn_realm + sizeof *f->dyn_id + sizeof *f->dyn_run +
                                      sizeof *f->dyn_token + sizeof *f->dyn_pos);
@@ -3546,11 +3627,17 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
     acc->paid += c_alloc_block(f->paid);
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
                  flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn);
-    acc->rows += c_alloc_block(f->dyn) + c_alloc_block(f->dyn_cand) + c_alloc_block(f->dyn_type) +
-                 c_alloc_block(f->dyn_url) + c_alloc_block(f->dyn_el) + c_alloc_block(f->dyn_doc) +
-                 c_alloc_block(f->dyn_realm) + c_alloc_block(f->dyn_id) + c_alloc_block(f->dyn_run) +
-                 c_alloc_block(f->dyn_token) + c_alloc_block(f->dyn_pos);
-    for (int k = 0; k < f->dyn_n; k++) acc->rows += c_alloc_block(f->dyn_url[k]) + c_alloc_block(f->dyn_token[k]);
+    if (!f->dyn_share || f->dyn_share->census_gen != g_rows_census_gen) {
+        if (f->dyn_share) {
+            f->dyn_share->census_gen = g_rows_census_gen;
+            acc->rows += c_alloc_block(f->dyn_share);
+        }
+        acc->rows += c_alloc_block(f->dyn) + c_alloc_block(f->dyn_cand) + c_alloc_block(f->dyn_type) +
+                     c_alloc_block(f->dyn_url) + c_alloc_block(f->dyn_el) + c_alloc_block(f->dyn_doc) +
+                     c_alloc_block(f->dyn_realm) + c_alloc_block(f->dyn_id) + c_alloc_block(f->dyn_run) +
+                     c_alloc_block(f->dyn_token) + c_alloc_block(f->dyn_pos);
+        for (int k = 0; k < f->dyn_n; k++) acc->rows += c_alloc_block(f->dyn_url[k]) + c_alloc_block(f->dyn_token[k]);
+    }
     acc->other += flow_strv_blocks(f->src_read, f->src_read_n) + flow_strv_blocks(f->cut_due, f->cut_due_n) +
                   c_alloc_block(f->cuts) + c_alloc_block(f->orphan_chain) + c_alloc_block(f->orphan_chain_doc) +
                   (f->orphan_acts ? flow_strv_blocks(f->orphan_acts, f->orphan_chain_n) : 0) +
@@ -3565,6 +3652,8 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
    itself: a row's `script` element is a borrowed node of the document's tree, owned by that tree or, for a node a
    flow created, by the flow's DOM delta, which dom_buf_free discarded. */
 static void flow_rows_release(Flow *f) {
+    if (f->dyn_share && f->dyn_share->refs >= 2) { flow_rows_unshare(f); return; }
+    free(f->dyn_share); f->dyn_share = NULL;
     for (int k = 0; k < f->dyn_n; k++) { dyn_body_unref(f->dyn[k]); free(f->dyn_token[k]); free(f->dyn_url[k]); }
     free(f->dyn); f->dyn = NULL;
     free(f->dyn_cand); f->dyn_cand = NULL;
@@ -8456,6 +8545,7 @@ int flow_programs_remove_for_document(Flow *f, uint32_t doc) {
 
     /* And the columns, compacted in place. `w` never runs ahead of `k`, so the predicate is always asked about a
        slot no write has reached, and the criterion is re-asked rather than recorded into a side table. */
+    flow_rows_own(f);
     for (int k = 0; k < f->dyn_n; k++) {
         if (prog_row_removed_by_destroy(f, k, doc)) {
             /* A row that owes an answer may not vanish: a non-NULL token is a peer instance suspended on this row's

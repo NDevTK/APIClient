@@ -2247,6 +2247,7 @@ static void engine_retract_span(JSContext *ctx, Flow *only)
                    "a flow's operation queue survived the retraction that emptied it — the park is about to "
                    "abort on a question this instance has already told the zone it is handing back");
         }
+        if (f->dyn_n > 0) flow_rows_own(f);
         for (k = 0; k < f->dyn_n; k++) {
             if (!f->dyn_token[k]) continue;
             held = 1;
@@ -5167,6 +5168,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                            "an external document script's row carries no element — §4.12.1.1 fires `error` at el, "
                            "and both seams that queue such rows (engine_queue_docscript_url, the seed's address arm) "
                            "take the element");
+                    flow_rows_own(f);
                     f->dyn_cand[di] = DYN_SCRIPT_FAILED;
                     /* The row is runnable from now: §4.12.1.1 step 4 is what this step runs at it, and HTML
                        §13.2.6.4.8 The "text" insertion mode waits until "the script's ready to be
@@ -5254,6 +5256,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                        "an external document script's row holds an address containing U+0000 — the URL body is read "
                        "as a NUL-terminated string, so the row was filled by something other than "
                        "engine_queue_docscript_url or the seed");
+                flow_rows_own(f);
                 f->dyn_url[di] = reclaim_strdup(dyn_body_text(f->dyn[di]));
                 CHECK(f->dyn_url[di], "engine: OOM keeping an external script's address as its base URL");
                 dyn_body_unref(f->dyn[di]);
@@ -5973,87 +5976,9 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     /* The answer token travels with the queue: the sibling resumes the operation's program and owes the same peer
        an answer of its own (engine_host_answer records the extras). The token and the document asked are on the
        program's row (`dyn_token`, `dyn_doc`, flow.h), so the queue copy below carries them. */
-    if (parent->dyn_n) {              /* inherit the lazy chunks loaded up to the branch */
-        sib->dyn = reclaim_malloc((size_t)parent->dyn_n * sizeof(DynBody *)); CHECK(sib->dyn, "engine: OOM fork dyn");
-        /* The table's columns come with the bodies; a column added to the queue is an obligation at every clone,
-           free and finish site. The kinds, so an inherited dead breakout is not re-armed as a page script. */
-        sib->dyn_cand = reclaim_malloc((size_t)parent->dyn_n); CHECK(sib->dyn_cand, "engine: OOM fork dyn flags");
-        /* Which of §8.1.4.4 Calling scripts' two algorithms runs each, so a module row is not handed to the
-           classic entry on one arm. */
-        sib->dyn_type = reclaim_malloc((size_t)parent->dyn_n);
-        CHECK(sib->dyn_type, "engine: OOM fork dyn script types");
-        /* The address each program's bytes came from: §8.1.4.2's created-script base URL and a module row's
-           module map key. */
-        sib->dyn_url = reclaim_malloc((size_t)parent->dyn_n * sizeof(char *));
-        CHECK(sib->dyn_url, "engine: OOM fork dyn script addresses");
-        /* The `script` element each row is the program of (§4.12.1.1's "execute the script element" switches on
-           el; §3.1.7 `currentScript`). Copied, not duplicated: the element is the same node in the same tree,
-           reachable through the DOM base segment the parent's fork froze. */
-        sib->dyn_el = reclaim_malloc((size_t)parent->dyn_n * sizeof(lxb_dom_element_t *));
-        CHECK(sib->dyn_el, "engine: OOM fork dyn script elements");
-        /* The document each row belongs to, so a child navigable's script is not compiled in the session's
-           realm. */
-        sib->dyn_doc = reclaim_malloc((size_t)parent->dyn_n * sizeof(uint32_t));
-        CHECK(sib->dyn_doc, "engine: OOM fork dyn documents");
-        sib->dyn_realm = reclaim_malloc((size_t)parent->dyn_n * sizeof(uint64_t));
-        CHECK(sib->dyn_realm, "engine: OOM fork dyn realms");
-        /* Each row's name, copied, never re-minted: a register entry outstanding at the fork is shared by both
-           arms (solver/pending.h) and names its row, so a fresh name would leave it resolving to nothing in one
-           arm. */
-        sib->dyn_id = reclaim_malloc((size_t)parent->dyn_n * sizeof(uint64_t));
-        CHECK(sib->dyn_id, "engine: OOM fork dyn row names");
-        /* When each row became runnable, copied for the name's reason: an inherited row arrived when the
-           parent's did, and a fresh stamp would let an arm change its place in the arrival order by being forked.
-           The re-mint belongs to readiness, owned by flow_deliver_one_reply. */
-        sib->dyn_run = reclaim_malloc((size_t)parent->dyn_n * sizeof(uint64_t));
-        CHECK(sib->dyn_run, "engine: OOM fork dyn row arrival stamps");
-        /* The rendezvous token of any row still owing an answer: the arm answers the same peer under the same
-           token. */
-        sib->dyn_token = reclaim_malloc((size_t)parent->dyn_n * sizeof(char *));
-        CHECK(sib->dyn_token, "engine: OOM fork dyn tokens");
-        /* Whether each row is a task or the synchronous tail of the program that caused it: the arm inherits the
-           parent's cursor and owed microtask checkpoint, so an inherited row must keep its order against that
-           checkpoint. */
-        sib->dyn_pos = reclaim_malloc((size_t)parent->dyn_n);
-        CHECK(sib->dyn_pos, "engine: OOM fork dyn positions");
-        /* The ten arrays are one table with one length, allocated, grown and freed together, so a missing column
-           is asserted rather than defaulted: a zero kind is DYN_PAGE_SCRIPT, a real kind, and would compile a
-           candidate or an address (DYN_SCRIPT_SRC) as a page script. */
-        DCHECK(parent->dyn_cand != NULL && parent->dyn_type != NULL && parent->dyn_url != NULL &&
-               parent->dyn_el != NULL && parent->dyn_doc != NULL && parent->dyn_realm != NULL &&
-               parent->dyn_id != NULL &&
-               parent->dyn_run != NULL && parent->dyn_token != NULL && parent->dyn_pos != NULL,
-               "a flow holds queued programs with no kind, script type, address, document, name, arrival "
-               "stamp, token or position column — the ten arrays are one table and are allocated together, so "
-               "the arm would "
-               "inherit bodies whose kind, evaluation algorithm, resolution base, realm, identity, waiting "
-               "peer or place against the microtask checkpoint are lost");
-        for (int i = 0; i < parent->dyn_n; i++) {
-            /* The program text is referenced, not copied: a program's bytes are the same on every timeline that
-               holds it and no flow writes them (solver/dyn_body.h), so a fork costs `dyn_n` pointers rather than
-               the total script bytes. */
-            sib->dyn[i] = dyn_body_ref(parent->dyn[i]);
-            sib->dyn_cand[i] = parent->dyn_cand[i];
-            sib->dyn_type[i] = parent->dyn_type[i];
-            sib->dyn_el[i] = parent->dyn_el[i];
-            sib->dyn_doc[i] = parent->dyn_doc[i];
-            sib->dyn_realm[i] = parent->dyn_realm[i];
-            sib->dyn_id[i] = parent->dyn_id[i];
-            sib->dyn_run[i] = parent->dyn_run[i];
-            sib->dyn_pos[i] = parent->dyn_pos[i];
-            sib->dyn_url[i] = NULL;
-            if (parent->dyn_url[i]) {
-                sib->dyn_url[i] = reclaim_strdup(parent->dyn_url[i]);
-                CHECK(sib->dyn_url[i], "engine: OOM forking an external script's address");
-            }
-            sib->dyn_token[i] = NULL;
-            if (parent->dyn_token[i]) {
-                sib->dyn_token[i] = reclaim_strdup(parent->dyn_token[i]);
-                CHECK(sib->dyn_token[i], "engine: OOM forking a cross-agent operation's rendezvous token");
-            }
-        }
-        sib->dyn_n = sib->dyn_cap = parent->dyn_n;
-    }
+    /* The lazy chunks loaded up to the branch: the arm names its parent's table, and whichever of the two writes
+       its rows first takes columns of its own (flow_rows_own). The bodies are shared in any case (dyn_body.h). */
+    flow_rows_share(sib, parent);
     /* The lifecycle is not copied: it lives on each Document as a heap write, so the sibling inherits every
        document's readiness through the delta it forks.
        Replies in flight, queued jobs, unstarted operations, unmade deliveries and sender commitments are all
@@ -8376,6 +8301,7 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
             "a cross-agent operation's program named the %s task source — it is the continuation of a peer's "
             "synchronous read, which no task queue holds",
             task_source_name(src));
+    flow_rows_own(f);
     if (f->dyn_n >= f->dyn_cap) {
         f->dyn_cap = f->dyn_cap ? f->dyn_cap * 2 : 8;
         f->dyn = realloc(f->dyn, (size_t)f->dyn_cap * sizeof(DynBody *));
@@ -9313,6 +9239,7 @@ static void flow_answer_perform(JSContext *ctx, Flow *f, JSValueConst cv)
     DCHECK(row >= 0 && row < f->dyn_n,
            "a cross-agent operation was answered from a cursor that is not on the queue — the kind that selected "
            "this call was read from the same row");
+    flow_rows_own(f);
     token = f->dyn_token[row];
     DCHECK(token != NULL,
            "a cross-agent operation's program completed with no rendezvous token on its row — the token is the only "
@@ -11336,6 +11263,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     int queued = g_rendering_hook != NULL && g_rendering_hook(ctx, true);
 
                     f->spin_row = f->dyn_id[f->script_i];
+                    flow_rows_own(f);
                     f->dyn_run[f->script_i] = flow_work_seq_next();
                     g_step_unit = queued ? STEP_UNIT_PARSE_SPIN_RENDERING : STEP_UNIT_PARSE_SPIN;
                     return 0;
@@ -13770,6 +13698,7 @@ static void engine_owners_walk(EngineOwners *w) {
     w->js = (long)lc.malloc_size;
     w->reserve = (long)g_sale_held;
     cow_chain_split_begin();
+    flow_rows_census_begin();
     for (int m = 0; m < flow_count(); m++) {
         const Flow *f = flow_at(m);
         if (!flow_cold(f) && f->delta) cow_chain_split_resident(f->delta, &w->resident);

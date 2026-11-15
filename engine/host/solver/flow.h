@@ -813,6 +813,11 @@ typedef struct Flow {
        task and the checkpoint falls before it. Position alone cannot say which: an immediate row and an
        appended one both land at the cursor when the queue was empty. */
     unsigned char *dyn_pos;
+    /* Whether the columns above are shared: NULL while this flow owns them alone, else the count every flow
+       naming the same columns holds one of (a fork's arm takes its parent's table this way, so a member that has
+       not written its rows since its birth costs no row of its own). Every write to the table goes through
+       flow_rows_own first, which gives the writer columns of its own. Owned by flow.c. */
+    struct FlowRowsShare *dyn_share;
     void *delta;           /* this flow's isolated heap COW delta (CowDelta*), applied while running */
     void *dom; int dom_n, dom_cap;   /* this flow's isolated DOM COW delta head buffer (dom_cow), swapped with the
                                         heap delta at every context switch, so each flow sees its own document and a
@@ -2386,8 +2391,15 @@ int   flow_fetches_for_document(const Flow *f, uint32_t doc);
 void  flow_abort_document_load(Flow *f, uint32_t doc);
 
 /* The bytes `f`'s program table holds itself: every column at its capacity, and the address and token strings
- * its rows copy. The bodies are shared (dyn_body.h) and counted once for the instance, not here. */
+ * its rows copy. The bodies are shared (dyn_body.h) and counted once for the instance, not here; a table several
+ * members share is counted at the first of them a census reaches after flow_rows_census_begin. */
 size_t flow_rows_bytes(const Flow *f);
+void  flow_rows_census_begin(void);
+/* `sib`, which holds no rows, takes `parent`'s program table as a shared one (a fork's arm). */
+void  flow_rows_share(Flow *sib, Flow *parent);
+/* Gives `f` columns of its own before it writes its program table: a copy of a shared table's rows (each body
+   referenced, each address and token copied), or nothing where it owns them already. */
+void  flow_rows_own(Flow *f);
 
 /* What a member holds by itself in the C heap, in c_alloc_live's unit (solver/c_alloc.h's c_alloc_block): its
  * Flow, its agents' array, its fork-tree node while it owns one (with the node's code-site ledger), its paid

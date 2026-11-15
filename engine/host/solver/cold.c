@@ -43,6 +43,7 @@ bool cold_census(ColdCensus *out)
     DCHECK(out != NULL, "the snapshot census was asked to fill nothing");
     memset(out, 0, sizeof *out);
 
+    flow_rows_census_begin();   /* a table several members share is counted once */
     for (i = 0; (f = flow_at(i)) != NULL; i++) {
         long e = 0, b = 0;
 
@@ -4374,6 +4375,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
     if (m->row_body) {
         const int n = m->rows.n;
 
+        DCHECK(f->dyn == NULL && f->dyn_share == NULL, "a rebuilt member already holds program rows");
         f->dyn = reclaim_malloc((size_t)n * sizeof *f->dyn);
         f->dyn_cand = reclaim_malloc((size_t)n);
         f->dyn_type = reclaim_malloc((size_t)n);
