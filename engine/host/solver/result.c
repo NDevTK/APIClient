@@ -1801,6 +1801,7 @@ char *result_cold_json(void) {
     METRIC_SET(paged_shed, e.paged_shed);
     METRIC_SET(paged_sales, e.paged_sales);
     METRIC_SET(paged_reserve, e.paged_reserve);
+    METRIC_SET(paged_withdrawn, e.paged_withdrawn);
     METRIC_SET(pressure_sold, e.pressure_sold);
     METRIC_SET(pressure_collects, e.pressure_collects);
     DCHECK(e.rest_compose_attempts >= e.rest_compositions,

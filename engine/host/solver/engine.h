@@ -1399,7 +1399,8 @@ typedef struct {
     long paged_reqs;         /* synchronous requests a sale took with it */
     /* Whether the allocator's refusal edge reached the pager at all, which a zero `sold` cannot say:
        `paged_over + paged_unarmed + paged_floor + paged_shed + paged_sales + sold_spilled + chain_spilled +
-       paged_reserve == paged_asks` and `paged_sales == sold`, asserted at engine_frontier_census. */
+       paged_reserve + paged_withdrawn == paged_asks` and `paged_sales == sold`, asserted at
+       engine_frontier_census. */
     long paged_asks;         /* times the allocator's refusal edge reached this engine (engine_reclaim_tail) */
     long paged_over;         /* …declined because the request exceeds the instance's whole limit */
     long paged_unarmed;      /* …declined because the reclaim safepoint was not armed (outside the flow step) */
@@ -1407,6 +1408,7 @@ typedef struct {
     long paged_shed;         /* …answered by shedding a held snapshot (solver/source_cut.h) */
     long paged_sales;        /* …answered by a sale of the frontier's tail */
     long paged_reserve;      /* …answered by giving the sale's block to the asker, with nothing left to sell */
+    long paged_withdrawn;    /* …answered by a sale withdrawn when the allocator refused it inside its block */
     long sale_unfunded;       /* sales that found no reserve held and ran without their census */
     /* Each sale's one outcome (engine.c), summing to `sold`: written for an in-session restore, or waiting for
        the session's park because it ran unfunded, met a part with no writer, or holds a named reason. */

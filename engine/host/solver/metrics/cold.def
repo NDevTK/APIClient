@@ -330,6 +330,7 @@ METRIC(paged_floor, "pagedFloor", LIFETIME, "ask", PROCESS, "solver/engine.c", I
 METRIC(paged_shed, "pagedShed", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
 METRIC(paged_sales, "pagedSales", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
 METRIC(paged_reserve, "pagedReserve", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
+METRIC(paged_withdrawn, "pagedWithdrawn", LIFETIME, "ask", PROCESS, "solver/engine.c", INT)
 /* …and the sales RAM pressure made at rest before any refusal (solver/engine.h's engine_set_ram_share), with the
    limit, where it came from, and the share that decided them, the limit as pressure last read it (a memory cgroup's
    headroom moves with the other processes it charges). `ramLimitSource` is a one-arm histogram naming the source (a census row is a count or counts), and its "none" arm is a process with no known

@@ -1182,7 +1182,8 @@ static long g_flows_sold_flows, g_flows_sold_cands;
    engine_frontier_census so an exit added later without a counter fires there; a sale exit sells one member,
    so `sales == sold`. Instance totals like
    `g_flows_sold`, never per session: the question is whether the edge has ever fired. */
-static long g_reclaim_asks, g_reclaim_over, g_reclaim_unarmed, g_reclaim_floor, g_reclaim_shed, g_reclaim_sales;
+static long g_reclaim_asks, g_reclaim_over, g_reclaim_unarmed, g_reclaim_floor, g_reclaim_shed, g_reclaim_sales,
+    g_reclaim_withdrawn;
 /* RAM pressure's policy (engine.h's engine_set_ram_share): the share in permille, the limit it is a share of (0:
    none known, so pressure sells nothing), and the sales it made, a subset of `g_flows_sold`. */
 static unsigned g_ram_share = ENGINE_RAM_SHARE_DEFAULT;
@@ -13889,12 +13890,12 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
    bytes or its recipe hold. A member whose every part has a writer is written (sale_write) and its pick
    restores it within the session; any other waits for the session's park, which writes its recipe
    (cold_park_flow). No request is cancelled. A funded sale whose census or survey the allocator refuses inside
-   the block it gave back is withdrawn before anything leaves the member: it stays resident and the refused need
-   sizes the next block; one whose write is refused after the hand-backs waits as an unfunded one.
+   the block it gave back is withdrawn before anything leaves the member, answering 0: it stays resident and the
+   refused need sizes the next block; one whose write is refused after the hand-backs waits as an unfunded one.
    Named residual. Not covered: a member with a gap or a named reason (sale_unwritable) is not written, and its
    return re-executes its recipe next session. Next diff builds: the writers the outcome's gap tally names, most
    sales first. Absence shows as: `soldWaitsGap` and `soldWaitsOther` above zero beside `soldRestores`. */
-static void engine_sale_release(Flow *tail) {
+static int engine_sale_release(Flow *tail) {
     /* Which population is sold, read before the sale: `cand_src` is the whole question (solver/engine.h). */
     const int was_cand = tail->cand_src != NULL;
     const int funded = engine_sale_reserve_give();
@@ -13917,7 +13918,7 @@ static void engine_sale_release(Flow *tail) {
         g_sale_refused++;
         engine_sale_reserve_retake(funded);
         JS_GCResidencyEnd(JS_GetRuntime(g_sess_ctx));
-        return;
+        return 0;
     }
     if (funded) {
         engine_sale_census_record(tail, &census);
@@ -13973,6 +13974,7 @@ static void engine_sale_release(Flow *tail) {
             "takes exactly one", g_sold_restores, g_sold_waits_unfunded, g_sold_waits_gap, g_sold_waits_other,
             g_flows_sold);
     JS_GCResidencyEnd(JS_GetRuntime(g_sess_ctx));
+    return 1;
 }
 
 static void engine_shed_standby(JSContext *ctx, Flow *s);
@@ -14068,10 +14070,10 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
        walks the shared heap and document chains down only as far as the segments this flow held the last reference
        on. A tail flow's dying prefix cannot be a segment the running flow stands on (a shared segment has a second
        reference), so the release moves nothing in the live heap or document. */
-    g_reclaim_sales++;
     /* A withdrawn sale still gave its block back, which is what the asker retries on; the next ask finds the
        member again, under a block its refused need sized or unfunded. */
-    engine_sale_release(tail);
+    if (engine_sale_release(tail)) g_reclaim_sales++;
+    else g_reclaim_withdrawn++;
     return 1;
 }
 
@@ -16044,6 +16046,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->paged_unarmed      = g_reclaim_unarmed;
     out->paged_floor        = g_reclaim_floor;
     out->paged_reserve      = g_reclaim_reserve;
+    out->paged_withdrawn    = g_reclaim_withdrawn;
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;
     cow_chain_out_stats(&out->chain_out_segs, &out->chain_out_bytes, &out->chain_spilled, &out->chain_filled);
@@ -16172,19 +16175,19 @@ void engine_frontier_census(EngineFrontierCensus *out)
             "%ld at engine_queue_fetched_script) — a door queued a program through a second compile door",
             out->net_prog_fetch_queued, out->net_prog_xhr_queued, out->net_prog_queued);
     /* And the refusal edge's own partition, which makes a zero `sold` readable: every engine_reclaim_tail call
-       leaves by one of eight exits (a request past the whole limit, declined because the safepoint is unarmed,
+       leaves by one of nine exits (a request past the whole limit, declined because the safepoint is unarmed,
        answered at the floor, a held snapshot shed, a sale, a written stub's bytes or a chain segment moved to the
-       disk tier, the sale's block given), so the arms are the whole of the asks, and this catches a ninth exit
-       added without a counter. `asks` alone separates "the allocator never refused" from "the pager
+       disk tier, the sale's block given, a sale withdrawn), so the arms are the whole of the asks, and this catches
+       a tenth exit added without a counter. `asks` alone separates "the allocator never refused" from "the pager
        was consulted and could do nothing". A sale exit sells one flow, and a shed at the edge is one of the sheds
        `cuts_shed` counts. */
     DCHECKF(out->paged_over + out->paged_unarmed + out->paged_floor + out->paged_shed + out->paged_sales +
-                out->sold_spilled + out->chain_spilled + out->paged_reserve == out->paged_asks,
+                out->sold_spilled + out->chain_spilled + out->paged_reserve + out->paged_withdrawn == out->paged_asks,
             "the census's reclaim rows do not partition the allocator's asks (%ld past the limit + %ld unarmed + %ld "
             "at the floor + %ld shed + %ld sales + %ld written stubs spilled + %ld chain segments spilled + %ld "
-            "blocks given against %ld) — engine_reclaim_tail has eight exits that each count themselves",
-            out->paged_over, out->paged_unarmed, out->paged_floor, out->paged_shed, out->paged_sales,
-            out->sold_spilled, out->chain_spilled, out->paged_reserve, out->paged_asks);
+            "blocks given + %ld sales withdrawn against %ld) — engine_reclaim_tail has nine exits that each count "
+            "themselves", out->paged_over, out->paged_unarmed, out->paged_floor, out->paged_shed, out->paged_sales,
+            out->sold_spilled, out->chain_spilled, out->paged_reserve, out->paged_withdrawn, out->paged_asks);
     DCHECKF(out->paged_sales == out->sold,
             "the census counts %ld sale exits against %ld flows sold — engine_sale_release runs once per sale exit",
             out->paged_sales, out->sold);

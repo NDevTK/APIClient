@@ -20507,8 +20507,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
 /* sale-body-floor-funded: in salebody, the owed reply's record was built with the allocator at its floor, a member
    was sold to fund it, and it holds the whole body. sale-body-floor-reports: the owing member reported the body's
    length. sale-wide-floor-refused: in salewide, a sale at the floor whose storage outgrew the block it gave back
-   was refused (`saleRefused`) rather than stopping the run. sale-wide-floor-sized: that refusal's need sized the
-   next block above the first (`saleNeedMaxKiB`). */
+   was refused (`saleRefused`) and withdrawn with the member resident (`pagedWithdrawn`) rather than stopping the
+   run. sale-wide-floor-sized: that refusal's need sized the next block above the first (`saleNeedMaxKiB`). */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -20851,6 +20851,9 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&wf, &wfwhy, tf_census_row(js, "_cold", "saleRefused") > 0,
              "no sale at the floor was refused (`saleRefused`): the wide member's storage fit the block it gave back, "
              "so the row did not ask a sale for more than it was funded");
+    fold_row(&wf, &wfwhy, tf_census_row(js, "_cold", "pagedWithdrawn") > 0,
+             "no refused sale was withdrawn before its hand-backs (`pagedWithdrawn`), so the member did not stay "
+             "resident through the refusal");
     ws = wf;
     wswhy = wfwhy;
     fold_row(&ws, &wswhy, tf_census_row(js, "_cold", "saleNeedMaxKiB") > 4096,
