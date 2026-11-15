@@ -23146,7 +23146,12 @@ static void *tramp_chain_unwind(JSContext *ctx, void *st, uint8_t kind, JSStepEn
             st = js_iter_consume_abandon_upto(ctx, st, end, &kind);
             continue;
         }
-        if (kind == CONT_ITER_HELPER_FWD)  { js_iter_helper_abandon(ctx, st); return NULL; }
+        if (kind == CONT_ITER_HELPER_FWD) {
+            /* a release ends no step of the helper's: the flag its drive raised is the drive's to lower, and the
+               helper is an object of the worlds the released flow stood in, which it writes no longer */
+            if (end != JS_STEP_END_RELEASE) js_iter_helper_abandon(ctx, st);
+            return NULL;
+        }
         /* THE HAND-OVER IS (requester, kind, SHAPE) — a hop that tears a link down without saying what shape the
            next requester's call has leaves the caller reading a shape from wherever it happened to have one, and
            that is a shape belonging to a different call. A link kind added above without stating it FIRES here
@@ -23551,7 +23556,7 @@ enum { ITHP_START = 0, ITHP_DROP_SKIP, ITHP_EMIT, ITHP_FLATMAP_SRC, ITHP_FLATMAP
 static int js_iter_helper_step(JSContext *ctx, JSIteratorHelperData *it, JSValue res, JSValue *out);
 /* A lazy helper's CALLBACK threw. The helper object is GC-owned (it IS the JS-visible iterator), so there is
    nothing to free — only the re-entrancy flag its step raised, exactly as the helper's own abrupt arm clears it.
-   Its source is closed by the helper's own return/throw, not here. */
+   Its source is closed by the helper's own return/throw, not here. A release does not call it. */
 static void js_iter_helper_abandon(JSContext *ctx, void *st)
 {
     ((JSIteratorHelperData *)st)->executing = 0;
