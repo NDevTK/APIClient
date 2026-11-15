@@ -295,6 +295,11 @@ const char *document_base_url(JSContext *ctx);
    §7.4.4's "let newURL be document's URL" and §8.1's blob origin are all about the ADDRESS, and every one of
    them read `document_base_url` while the two happened to be the same string. BORROWED. */
 const char *document_url(JSContext *ctx);
+/* HTML §8.1.3.1 "Environments"' creation URL of this realm's environment: the address the document's navigation
+   answered, distinct from document_url once the page rewrote it ("this URL might be distinct from its global
+   object's associated Document's URL, due to mechanisms such as history.pushState() which modify the latter").
+   BORROWED. */
+const char *document_creation_url(JSContext *ctx);
 /* THE SAME §2.4.3 ANSWER FOR ONE DOCUMENT rather than for the running realm — what DOM §4.4's `baseURI` reads
    ("this's node document's document base URL") and what HTML §2.6.1's URL reflections resolve against
    ("relative to element's node document"). A second Document of this agent — a DOMParser parse, an XHR

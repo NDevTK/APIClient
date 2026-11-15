@@ -194,6 +194,10 @@ typedef struct Document {
     JSValue              ancestor_origin_strings;   /* the internal list, as an Array of serialized origins */
     /* The document's address (see DocAddress): bytes and value are one field and one capture. */
     DocAddress           addr;
+    /* HTML §8.1.3.1 "Environments"' creation URL of this Document's environment: the address its navigation
+       answered, which pushState, replaceState and a fragment navigation leave as it was. Interned with the address
+       (one of `addrs`), written once by document_install, NULL for a document with no browsing context. */
+    const char          *creation;
     /* HTML §2.4.3's document base URL, which is not the address. Two algorithms: `frozen`/`frozen_el` are §4.2.3's
      * frozen base URL and its base element; `about` is §7.4's about base URL, which the fallback base URL answers
      * with for a Document a creator made at `about:blank` or `about:srcdoc` (without it a relative URL in a srcless
@@ -2135,6 +2139,15 @@ const char *document_url(JSContext *ctx)
 
     DCHECK(d->addr.bytes[0] != '\0', "this realm's document address was read before its document was installed");
     return d->addr.bytes;
+}
+
+const char *document_creation_url(JSContext *ctx)
+{
+    Document *d = doc_here(ctx);
+
+    DCHECK(d->creation != NULL && d->creation[0] != '\0',
+           "an environment's creation URL was read of a document document_install did not install");
+    return d->creation;
 }
 
 lxb_dom_element_t *document_frozen_base_element(const lxb_dom_document_t *dom)
@@ -5097,6 +5110,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
        `xml` there is DOM §4.5's type. */
     d = doc_rec_new(ctx, dom, url, DOCUMENT_IFACE_DOCUMENT, kind, about_base_url, is_iframe_srcdoc);
     d->doc = doc_id;
+    d->creation = d->addr.bytes;
     /* CSP §2.2's self-origin becomes a record here, where a document's facts stop being bytes a host stated and
        become the types the algorithms are written over. origin_parse is core/url/origin.h's transport for this:
        "null" states an opaque origin and mints one, which is what a sandboxed document's `'self'` is measured

@@ -34,7 +34,9 @@ static void attack_place(void *ud, const char *src, const char *kind, const char
 char *attack_json(JSContext *ctx)
 {
     JsonBuf b = { 0 };
-    char *address = reclaim_strdup(document_url(ctx)), *out;
+    /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
+       answered, and a page that rewrote its URL before the fire rewrote it after that open. */
+    char *address = reclaim_strdup(document_creation_url(ctx)), *out;
 
     CHECK(address != NULL, "attack: OOM composing a PoC's address");
     DCHECK(concolic_candidate_delivered(), "an attack was composed for a world whose candidate has not delivered");
