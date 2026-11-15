@@ -4,7 +4,7 @@
  * It replaces the main realm's `fetch`, the one call speakAsHost makes for every send extension/lib/safe-fetch.js
  * lets out, so the policy, redirects (each hop is its own send), CORS, cache and coalescing all still run.
  * A send is keyed by (method, URL without fragment, sha256 of its body). `record` answers a recorded key from
- * the store and fetches and stores any other. `replay` never reaches the network: an unrecorded key is answered
+ * the store and fetches and stores any other, and a recorded 429 or 503 (RETRY_LATER) is fetched again. `replay` never reaches the network: an unrecorded key is answered
  * as Node's fetch answers a network failure (TypeError `fetch failed` with a cause), so the zone meets it on its
  * real path, and it is logged as a miss. A network error met while recording is replayed the same way.
  * Store: `<store>/blobs/<sha256>.gz` holds each body once; `<store>/pages/<page>/<sha256(key)>.json` one
@@ -60,6 +60,11 @@ function log(row) { if (LOG !== null) appendFileSync(LOG, JSON.stringify(row) + 
 /* Fetch §2.2.3 "Statuses"' null body statuses, whose Response has no body. */
 const NULL_BODY = new Set([101, 103, 204, 205, 304]);
 
+/* The statuses that state the server refused this request for now rather than answered it: RFC 6585 §4 429 Too
+   Many Requests ("rate limiting") and RFC 9110 §15.6.4 503 Service Unavailable ("will likely be alleviated after
+   some delay"). A recording holding one recorded the refusal, so `record` asks again. */
+const RETRY_LATER = new Set([429, 503]);
+
 function answer(entry) {
   if (entry.error !== undefined) throw new TypeError('fetch failed', { cause: new Error(entry.error) });
   const body = entry.body === null || NULL_BODY.has(entry.status) ? null
@@ -96,8 +101,9 @@ globalThis.fetch = async function benchWire(input, init) {
   if (init && init.signal && init.signal.aborted) throw new DOMException('This operation was aborted', 'AbortError');
   const k = keyOf(input, init);
   const p = entryPath(k);
-  if (existsSync(p)) {
-    const entry = JSON.parse(readFileSync(p, 'utf8'));
+  const stored = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null;
+  if (stored !== null && !(MODE === 'record' && RETRY_LATER.has(stored.status))) {
+    const entry = stored;
     log({ wire: MODE, hit: true, method: k.method, url: k.url,
           ...(entry.error !== undefined ? { error: entry.error } : { status: entry.status }) });
     return answer(entry);

@@ -478,7 +478,11 @@ export function manifest(store) {
     const digest = createHash('sha256').update(JSON.stringify(entries.map((e) =>
       [e.key, e.status ?? null, e.error ?? null, e.body ?? null]))).digest('hex');
     const dates = entries.map((e) => e.recordedAt).sort();
-    rows.push({ id: page.id, url: page.url, recorded: true, from: dates[0], to: dates[dates.length - 1],
+    const seedUrl = new URL(page.url); seedUrl.hash = '';
+    const seed = entries.find((e) => e.key.method === 'GET' && e.key.url === seedUrl.href && e.key.bodySha === null);
+    rows.push({ id: page.id, url: page.url, recorded: true,
+                seed: seed === undefined ? null : seed.error !== undefined ? { error: seed.error } : { status: seed.status },
+                from: dates[0], to: dates[dates.length - 1],
                 replies: entries.length, errors: entries.filter((e) => e.error !== undefined).length,
                 bodyBytes: entries.reduce((n, e) => n + (e.bytes || 0), 0), sha256: digest });
   }
@@ -524,7 +528,13 @@ async function run(o) {
   const ledger = o.ledger !== 'off';
   const pages = pagesOf(o);
   const rows = manifest(store).filter((r) => pages.some((p) => p.id === r.id));
-  for (const r of rows) if (!r.recorded) throw new Error(`${r.id} has no recording in ${store}`);
+  for (const r of rows) {
+    if (!r.recorded) throw new Error(`${r.id} has no recording in ${store}`);
+    /* A run over a page whose own document was refused or failed measures the refusal, not the page. */
+    if (r.seed === null || r.seed.error !== undefined || r.seed.status >= 400)
+      throw new Error(`${r.id}'s recording holds no document for ${r.url} (its seed reply is ` +
+                      `${JSON.stringify(r.seed)}), so a run of it would read nothing of the page; record it again`);
+  }
   mkdirSync(join(out, 'logs'), { recursive: true });
   const meta = { revision: snap.revision, binSha256: snap.binSha256, snap: resolve(o.snap), bin: snap.bin, budgets, runs, memCapMiB, ledger,
                  store, storeDigest: storeDigest(manifest(store)), pages: pages.map((p) => p.id),
