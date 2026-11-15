@@ -8193,12 +8193,14 @@ static bool engine_drive_is_act(JSContext *ctx, const Flow *f) {
                                               : engine_is_listener(ctx, f->orphan_claim_fn);
 }
 
-/* A drive of a listener act whose record no longer holds its act (a replay off its recorded path) builds its call
-   once the acts at this boundary have been asked; on its record the act rung builds it where the record took the
-   act (engine_listener_act). Not behind the orphan gate, since an act claims nothing about other callers; a
-   seed's drive still is (the gated rung in flow_step). */
+/* A drive of a listener act whose record holds no slot of its act (a replay off its recorded path) builds its call
+   once the acts at this boundary have been asked; while the record holds one, the act rung builds it at the
+   boundary the record took the act at (engine_listener_act), which no reading of the cursor here can tell from
+   an earlier boundary of the same act, since both slots carry one key. Not behind the orphan gate, since an act
+   claims nothing about other callers; a seed's drive still is (the gated rung in flow_step). */
 static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
     if (!g_sess_forking || !engine_drive_is_act(ctx, f)) return 0;
+    if (decide_arrival_held(LISTENER_ACT_WHY, f->orphan_chain[f->orphan_claim_at])) return 0;
     return engine_orphan_resume(ctx, f, 1);
 }
 

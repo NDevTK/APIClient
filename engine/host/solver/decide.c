@@ -1507,6 +1507,24 @@ int decide_arrival_recorded(const char *why, uint64_t what) {
     return -1;
 }
 
+/* See decide.h. Every slot to the end, not only the run at the cursor: one arrival's slots at two task boundaries
+   carry one key, so whether the record still speaks about it is a question about the whole remainder. */
+int decide_arrival_held(const char *why, uint64_t what) {
+    uint32_t asked = dec_arrival_hash(why, &what, sizeof what), k, r;
+    int i;
+
+    DCHECK(g_running, "whether an arrival is held was asked while no flow's decision state was loaded");
+    for (i = 0; i < g_owed_n; i++) {
+        (void)dec_at(g_owed[i], &k, &r);
+        if (k == asked) return 1;
+    }
+    for (i = g_c; i < dec_total(); i++) {
+        (void)dec_at(i, &k, &r);
+        if (k == asked) return 1;
+    }
+    return 0;
+}
+
 /* See decide.h. */
 void decide_leave_path(void) {
     DCHECK(g_running && g_c < dec_total(), "a flow was taken off its recorded path with no recorded slot at its cursor");
