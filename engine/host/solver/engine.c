@@ -7412,10 +7412,11 @@ static bool engine_is_listener(JSContext *ctx, JSValueConst fn) {
 
 /* listener_act_next's skip for a lookup by body: every listener whose body's locator is not `hash`. */
 typedef struct { JSContext *ctx; uint64_t hash; } ListenerBody;
-static bool listener_body_other(void *arg, JSValueConst fn, const char *act) {
+static bool listener_body_other(void *arg, JSValueConst fn, const char *act, const char *key) {
     const ListenerBody *k = arg;
 
     (void)act;
+    (void)key;
     return JS_OrphanHash(k->ctx, fn) != k->hash;
 }
 
@@ -7458,10 +7459,11 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
     if (f->orphan_want && JS_IsUndefined(f->orphan_claim_fn) && orphan_member_repeats(f, f->orphan_claim_at)) {
         ListenerBody k = { ctx, f->orphan_chain[f->orphan_claim_at] };
         JSValue fn;
-        char *act = listener_act_next(ctx, listener_body_other, &k, &fn);
+        char *key, *act = listener_act_next(ctx, listener_body_other, &k, &fn, &key);
 
         if (!act) return 0;   /* not registered yet at this point of the replay */
         free(act);
+        free(key);
         f->orphan_claim_fn = fn;
         f->orphan_argc = JS_FunctionArgCount(fn);
     }
@@ -7864,20 +7866,28 @@ static bool scroll_already_asked(void *arg, lxb_dom_element_t *t) {
     return asked;
 }
 
-/* The key a listener act's question is recorded under: the body's locator and the act. malloc'd. */
-static char *listener_act_key(uint64_t hash, const char *act) {
+/* The key a listener act's question is recorded under: the click at its dispatch target where the walk named one
+   (`dispatched`, listener_act_next), so every click listener of a target shares one ask; else the body's locator
+   and the act, for an act that calls its one listener. malloc'd. */
+static char *listener_act_key(uint64_t hash, const char *act, const char *dispatched) {
     size_t n = strlen(act) + 18;
-    char *key = reclaim_malloc(n);
+    char *key;
 
+    if (dispatched) {
+        key = reclaim_strdup(dispatched);
+        CHECK(key, "engine: OOM naming a listener act");
+        return key;
+    }
+    key = reclaim_malloc(n);
     CHECK(key, "engine: OOM naming a listener act");
     snprintf(key, n, "%016llx%s", (unsigned long long)hash, act);
     return key;
 }
 
 /* Skips a listener act this flow was asked about since its page code last ran. */
-static bool listener_act_asked(void *arg, JSValueConst fn, const char *act) {
+static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, const char *dispatched) {
     const ActSkip *k = arg;
-    char *key = listener_act_key(JS_OrphanHash(k->ctx, fn), act);
+    char *key = listener_act_key(JS_OrphanHash(k->ctx, fn), act, dispatched);
     bool asked = flow_act_asked(k->f, key);
 
     free(key);
@@ -7891,18 +7901,17 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act) {
  * itself, are offered like the first. The act's arm is a drive of the listener (engine_drive_mint) standing at the
  * listener's code site, so the arms of every boundary share one service count there and the frontier orders them;
  * the other arm keeps this flow's work. Returns 1 when the question was asked; 0 when every act was asked.
- * A click is dispatched along its path (engine_act_click_call); every other act calls its one listener.
- * Named residual. Not covered: an act is asked per listener, so two click listeners on one path are two acts whose
- * arms dispatch the same click; and the walk that finds it, charged by the nodes and entries it reads
+ * A click is dispatched along its path (engine_act_click_call) and asked once per target, whichever of its click
+ * listeners the walk meets first; every other act calls its one listener and is asked per listener.
+ * Named residual. Not covered: the walk that finds the act, charged by the nodes and entries it reads
  * (core/events/listener_act.c), re-reads the registrations from the start at every ask and holds the thread to
- * its end. Next diff builds: acts keyed by target and type, from an index of the registrations in the walk's
- * order, read from where the world's last ask stopped and resting at the work quantum. Absence shows as: two
- * `act-on-a-listener-target` arms per click on a target holding two click listeners; and a step holding the
- * thread past its quantum at `act-on-a-listener-target` on a page with many listeners. */
+ * its end. Next diff builds: an index of the registrations in the walk's order, read from where the world's last
+ * ask stopped and resting at the work quantum. Absence shows as: a step holding the thread past its quantum at
+ * `act-on-a-listener-target` on a page with many listeners. */
 static int engine_listener_act(JSContext *ctx, Flow *f) {
     ActSkip skip = { ctx, f };
     JSValue fn;
-    char *act;
+    char *act, *dispatched;
     uint64_t hash;
     int recorded;
     bool mine;
@@ -7917,12 +7926,17 @@ static int engine_listener_act(JSContext *ctx, Flow *f) {
         /* The walk's charge, banked to the act's site as the orphan walk's is to the seed's. */
         const uint64_t frameless0 = JS_FlowFramelessWorkLife();
 
-        act = listener_act_next(ctx, listener_act_asked, &skip, &fn);
+        act = listener_act_next(ctx, listener_act_asked, &skip, &fn, &dispatched);
         flow_act_bank_running(STEP_UNIT_LISTENER_ACT, (int64_t)(JS_FlowFramelessWorkLife() - frameless0));
     }
     if (!act) return 0;
+    DCHECK((dispatched != NULL) == (strstr(act, "\"kind\":\"click\"") != NULL),
+           "a listener act's walk keyed a click per listener, or an act that calls one listener per target — "
+           "engine_orphan_call dispatches exactly the click acts along their path");
     hash = JS_OrphanHash(ctx, fn);
-    flow_act_asked_push(f, listener_act_key(hash, act));   /* before the fork, so both arms stand in the answer */
+    /* before the fork, so both arms stand in the answer */
+    flow_act_asked_push(f, listener_act_key(hash, act, dispatched));
+    free(dispatched);
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LISTENER_ACT);
     /* A replay meeting the act its record took here, as engine_orphan_seed_taken meets a seed: arm 0 consumes the
        slot, and arm 1 is this flow when it is the drive waiting for this body (handed over by the route, or by

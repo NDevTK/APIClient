@@ -21,9 +21,10 @@
 #include "solver/reclaim.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-/* The user-interface event types a page user causes by acting on a node. A click is stated as itself, because a
-   live verifier performs it through HTMLElement's click(); a drop is the person dropping a file (HTML §6.11.5);
-   every other listed type is dispatched. */
+/* The user-interface event types a page user causes by acting on a node. A click is stated as itself, because it
+   is one event dispatched along its target's path (solver/engine.c's engine_act_click_call) and a live verifier
+   performs it as the browser's trusted input; a drop is the person dropping a file (HTML §6.11.5); every other
+   listed type is dispatched. */
 static const char *const ACT_TYPES[] = {
     "click", "dblclick", "auxclick", "contextmenu", "mousedown", "mouseup", "mouseover", "mouseout",
     "mouseenter", "mouseleave", "pointerdown", "pointerup", "pointerover", "pointerout", "focus", "blur",
@@ -209,22 +210,54 @@ JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn)
     return typed ? node_wrap_peek(u) : JS_UNDEFINED;
 }
 
-/* The act a person causing a `type` event on node `u` (the document or one of its elements) states for its
-   listener `fn`, or NULL where `type` is no act's or no locator names `u`. malloc'd. */
-static char *node_act(JSContext *ctx, JSValueConst fn, lxb_dom_node_t *u, lxb_dom_node_t *doc, const char *type)
+/* The act's `target` locator for node `u`, the document or one of its elements, or NULL where none names it.
+   malloc'd. */
+static char *node_locator(JSContext *ctx, lxb_dom_node_t *u, lxb_dom_node_t *doc)
 {
-    char *loc, *act;
+    char *loc;
+
+    if (u == doc) {
+        loc = reclaim_strdup("document");
+        CHECK(loc, "listener act: OOM spelling the document's locator");
+        return loc;
+    }
+    return (loc = locator_by_id(ctx, u, doc)) ? loc : locator_by_path(u);
+}
+
+/* The act a person causing a `type` event on node `u`, located by `loc`, states for its listener `fn`, or NULL
+   where `type` is no act's. malloc'd. */
+static char *node_act_at(JSContext *ctx, JSValueConst fn, lxb_dom_node_t *u, const char *loc, const char *type)
+{
     const char *kind;
 
     if (!act_type_ok(type)) return NULL;
-    if (u == doc) loc = reclaim_strdup("document");
-    else if (!(loc = locator_by_id(ctx, u, doc))) loc = locator_by_path(u);
-    if (!loc) return NULL;
     kind = !strcmp(type, "click") ? "click" : !strcmp(type, "drop") ? "drop"
          : typing_type(type) && input_value_user_types(ctx, node_wrap_peek(u)) ? "input" : "dispatch";
-    act = act_json(ctx, fn, kind, type, loc);
+    return act_json(ctx, fn, kind, type, loc);
+}
+
+/* node_act_at for `u`, or NULL where no locator names it. malloc'd. */
+static char *node_act(JSContext *ctx, JSValueConst fn, lxb_dom_node_t *u, lxb_dom_node_t *doc, const char *type)
+{
+    char *loc, *act;
+
+    if (!act_type_ok(type) || !(loc = node_locator(ctx, u, doc))) return NULL;
+    act = node_act_at(ctx, fn, u, loc, type);
     free(loc);
     return act;
+}
+
+/* The key a click's ask is recorded under: the click at the node it is dispatched at, located by `loc` (the
+   document for a Window listener, listener_act_target), so every click listener on that target shares it.
+   malloc'd. */
+static char *click_key(const char *loc)
+{
+    size_t n = strlen(loc) + 48;
+    char *key = lexbor_malloc(n);
+
+    CHECK(key, "listener act: OOM spelling a click's key");
+    snprintf(key, n, "{\"kind\":\"click\",\"target\":\"%s\",\"type\":\"click\"}", loc);
+    return key;
 }
 
 /* The act that runs `fn`, a `type` listener on the Window, or NULL where no page user or attacker causes one.
@@ -311,16 +344,16 @@ typedef struct {
     JSValueConst *seen;
     size_t seen_n, seen_cap;
     uint64_t read;
-    bool (*skip)(void *arg, JSValueConst fn, const char *act);
+    bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key);
     void *arg;
     JSValue fn;
-    char *act;
+    char *act, *key;
 } ActWalk;
 
 static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
 {
     ActWalk *w = arg;
-    char *act;
+    char *act, *key;
 
     w->read++;
     if (!JS_FunctionHasBody(cb)) return false;
@@ -335,24 +368,37 @@ static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
         w->seen_cap = cap;
     }
     w->seen[w->seen_n++] = cb;
-    act = w->u ? node_act(w->ctx, cb, w->u, w->doc, type) : window_act(w->ctx, cb, type);
+    if (w->u) {
+        char *loc = act_type_ok(type) ? node_locator(w->ctx, w->u, w->doc) : NULL;
+
+        if (!loc) return false;
+        act = node_act_at(w->ctx, cb, w->u, loc, type);
+        key = !strcmp(type, "click") ? click_key(loc) : NULL;
+        free(loc);
+    } else {
+        act = window_act(w->ctx, cb, type);
+        key = act && !strcmp(type, "click") ? click_key("document") : NULL;
+    }
     if (!act) return false;
-    if (w->skip(w->arg, cb, act)) { free(act); return false; }
+    if (w->skip(w->arg, cb, act, key)) { free(act); free(key); return false; }
     w->fn = JS_DupValue(w->ctx, cb);
     w->act = act;
+    w->key = key;
     return true;
 }
 
-char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act), void *arg,
-                        JSValue *fn)
+char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key),
+                        void *arg, JSValue *fn, char **key)
 {
     lxb_dom_document_t *d = document_associated(ctx);
-    ActWalk w = { ctx, NULL, NULL, NULL, 0, 0, 0, skip, arg, JS_UNDEFINED, NULL };
+    ActWalk w = { ctx, NULL, NULL, NULL, 0, 0, 0, skip, arg, JS_UNDEFINED, NULL, NULL };
     JSValueConst win;
     bool found = false;
 
-    DCHECK(skip != NULL && fn != NULL, "a listener act walk was asked with no skip predicate or nowhere to put it");
+    DCHECK(skip != NULL && fn != NULL && key != NULL,
+           "a listener act walk was asked with no skip predicate or nowhere to put what it finds");
     *fn = JS_UNDEFINED;
+    *key = NULL;
     if (d == NULL) return NULL;
     w.doc = lxb_dom_interface_node(d);
     for (lxb_dom_node_t *u = w.doc; u && !found; u = shadow_root_next_in_shadow_including(ctx, u, w.doc)) {
@@ -369,5 +415,6 @@ char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn,
     thread_work_charge(THREAD_WORK_DOM_WALK, w.read);
     DCHECK(found == (w.act != NULL), "a listener act walk stopped with no act, or found one and went on");
     *fn = w.fn;
+    *key = w.key;
     return w.act;
 }
