@@ -186,6 +186,9 @@ METRIC(floor_chain_stub_rec_by_class, "floorChainStubRecByClass", GAUGE, "KiB", 
    runtime's backing and its objects' C records, the members' own blocks, the written stubs, the heap, DOM,
    constraint and decision state in heads and chains, the program text and the reserve. */
 METRIC(floor_owners_kib, "floorOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
+/* …and the same partition at this census, of the live bytes it sums to (engine_live_owners_json). */
+METRIC(live_kib, "liveKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(live_owners_kib, "liveOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
 METRIC(forks, "forks", LIFETIME, "fork", AGENT, "solver/engine.c", INT)
 /* `resumed` is the positive statement that a rebuild ran, always present: `resumed: 0` says
    no residue was handed over, so zeroes beside it are not a verdict. `resumedSegs`/`Flows`/

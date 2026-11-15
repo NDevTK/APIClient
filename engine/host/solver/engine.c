@@ -13698,7 +13698,8 @@ static int engine_sale_spill(Flow *f) {
     return 1;
 }
 
-/* The owners the RAM floor's census partitions the C heap's live bytes among (engine.h's `floorOwnersKiB`), each
+/* The owners an owner census partitions the C heap's live bytes among (engine.h's `floorOwnersKiB` and
+   `liveOwnersKiB`), each
    counted once: the JS runtime's backing requests and the C records its objects own, the members' own blocks
    (flow.h's FlowOwnedBytes), the written stubs' records (FlowSold, its head, track, cells and moved DOM head) and
    graphs by what their blocks hold (quickjs.h's JSFlowGraphBlocks), the heap deltas' heads and the frozen chain with
@@ -13719,39 +13720,39 @@ static const char *const FLOOR_OWN_NAMES[FLOOR_OWN_N] = {
     "cowChain", "domHeads", "domChain", "pins", "pinChain", "decs", "decChain", "dyn", "reserve", "unnamed",
 };
 
-/* What held memory at the RAM floor's last answer, in bytes (engine.h's `floor_*` rows): the C heap's live bytes
-   and footprint, the runtime's share, the sale reserve held, the written stubs standing and those on the disk
-   tier, their writes' bytes still resident, what their records and graphs keep beside those bytes wherever the
-   bytes are (`held`), the frozen heap chain split by who stands on it, and the live bytes by owner (`own`). A walk
-   of the registry, the chains and the runtime's objects that allocates nothing, since it runs where the allocator
-   has refused. */
-static struct {
+/* What held memory at one sample, in bytes: the C heap's live bytes and footprint, the runtime's share, the sale
+   reserve held, the written stubs standing and those on the disk tier, their writes' bytes still resident, what
+   their records and graphs keep beside those bytes wherever the bytes are (`held`), the frozen heap chain split by
+   who stands on it, and the live bytes by owner (`own`). engine_owners_walk fills one; the RAM floor keeps its last
+   answer's (engine.h's `floor_*` rows) and a census takes its own (`liveOwnersKiB`). */
+typedef struct {
     long live, footprint, js, reserve, stubs, spilled, sold, held;
-    CowChainBytes resident, stub;
+    CowChainBytes resident, stub, heads;
     long own[FLOOR_OWN_N];
-} g_floor;
+} EngineOwners;
+static EngineOwners g_floor;
 
-static void engine_floor_census(void) {
-    static CowChainBytes heads;
+/* A walk of the registry, the chains and the runtime's objects into `w` that allocates nothing, since the floor
+   runs it where the allocator has refused. */
+static void engine_owners_walk(EngineOwners *w) {
     JSRuntime *rt = JS_GetRuntime(g_sess_ctx);
     FlowOwnedBytes ob;
     JSFlowGraphBlocks gb;
     JSLiveCounts lc;
     long seg, ent, bytes, named = 0;
 
-    memset(&g_floor, 0, sizeof g_floor);
-    memset(&heads, 0, sizeof heads);
+    memset(w, 0, sizeof *w);
     memset(&ob, 0, sizeof ob);
     memset(&gb, 0, sizeof gb);
-    g_floor.live = (long)c_alloc_live();
-    g_floor.footprint = (long)c_alloc_footprint();
+    w->live = (long)c_alloc_live();
+    w->footprint = (long)c_alloc_footprint();
     JS_GetLiveCounts(rt, &lc);
-    g_floor.js = (long)lc.malloc_size;
-    g_floor.reserve = (long)g_sale_held;
+    w->js = (long)lc.malloc_size;
+    w->reserve = (long)g_sale_held;
     cow_chain_split_begin();
     for (int m = 0; m < flow_count(); m++) {
         const Flow *f = flow_at(m);
-        if (!flow_cold(f) && f->delta) cow_chain_split_resident(f->delta, &g_floor.resident);
+        if (!flow_cold(f) && f->delta) cow_chain_split_resident(f->delta, &w->resident);
     }
     for (int m = 0; m < flow_count(); m++) {
         const Flow *f = flow_at(m);
@@ -13759,72 +13760,84 @@ static void engine_floor_census(void) {
         const uint8_t *b;
 
         flow_owned_add(f, &ob);
-        if (f->delta) cow_delta_head_split(f->delta, &heads);
-        g_floor.own[FLOOR_OWN_DOM_HEADS] += (long)c_alloc_block(f->dom);
-        if (f->pin_blob) g_floor.own[FLOOR_OWN_PINS] += (long)concolic_pins_blob_blocks(f->pin_blob);
+        if (f->delta) cow_delta_head_split(f->delta, &w->heads);
+        w->own[FLOOR_OWN_DOM_HEADS] += (long)c_alloc_block(f->dom);
+        if (f->pin_blob) w->own[FLOOR_OWN_PINS] += (long)concolic_pins_blob_blocks(f->pin_blob);
         if (f->dec_blob) {
             decide_blob_stats(f->dec_blob, &ent, &bytes);
-            g_floor.own[FLOOR_OWN_DECS] += bytes;
+            w->own[FLOOR_OWN_DECS] += bytes;
         }
         if (!flow_cold(f) || s == NULL) continue;
         DCHECK(f->delta != NULL, "a written stub stands on no delta — its restore reads its chain");
-        g_floor.stubs++;
-        if (s->spill_key) g_floor.spilled++;
-        else g_floor.sold += (long)(JS_FlowGraphBytes(s->g, &b) + s->head_n + (size_t)s->track_n);
-        g_floor.held += (long)(sizeof *s + JS_FlowGraphHeldBytes(s->g) + sizeof *s->cells * (size_t)s->n_cells);
-        g_floor.own[FLOOR_OWN_STUBS] += (long)(c_alloc_block(s) + c_alloc_block(s->head) + c_alloc_block(s->track) +
-                                               c_alloc_block(s->cells) + c_alloc_block(s->dom));
+        w->stubs++;
+        if (s->spill_key) w->spilled++;
+        else w->sold += (long)(JS_FlowGraphBytes(s->g, &b) + s->head_n + (size_t)s->track_n);
+        w->held += (long)(sizeof *s + JS_FlowGraphHeldBytes(s->g) + sizeof *s->cells * (size_t)s->n_cells);
+        w->own[FLOOR_OWN_STUBS] += (long)(c_alloc_block(s) + c_alloc_block(s->head) + c_alloc_block(s->track) +
+                                          c_alloc_block(s->cells) + c_alloc_block(s->dom));
         JS_FlowGraphBlocksAdd(s->g, c_alloc_block, &gb);
-        cow_chain_split_stub(f->delta, &g_floor.stub);
+        cow_chain_split_stub(f->delta, &w->stub);
     }
-    g_floor.own[FLOOR_OWN_JS] = (long)lc.backing_size;
-    g_floor.own[FLOOR_OWN_JS_RECORDS] = (long)JS_RecordHeldBlocks(rt, c_alloc_block);
-    g_floor.own[FLOOR_OWN_FLOWS] = (long)ob.flow;
-    g_floor.own[FLOOR_OWN_AGENTS] = (long)ob.agents;
-    g_floor.own[FLOOR_OWN_ACCTS] = (long)ob.acct;
-    g_floor.own[FLOOR_OWN_PAID] = (long)ob.paid;
-    g_floor.own[FLOOR_OWN_CANDS] = (long)ob.cand;
-    g_floor.own[FLOOR_OWN_ROWS] = (long)ob.rows;
-    g_floor.own[FLOOR_OWN_MEMBER_OTHER] = (long)ob.other;
-    g_floor.own[FLOOR_OWN_STUB_GRAPHS] = (long)gb.graph;
-    g_floor.own[FLOOR_OWN_STUB_BYTES] = (long)gb.bytes;
-    g_floor.own[FLOOR_OWN_STUB_ANCHORS] = (long)gb.anchors;
-    g_floor.own[FLOOR_OWN_STUB_HOLDS] = (long)gb.holds;
-    g_floor.own[FLOOR_OWN_STUB_OTHER] = (long)gb.other;
-    g_floor.own[FLOOR_OWN_COW_HEADS] = heads.entries + heads.pod + heads.rec;
-    g_floor.own[FLOOR_OWN_COW_CHAIN] = g_floor.resident.entries + g_floor.resident.pod + g_floor.resident.rec +
-                                       g_floor.stub.entries + g_floor.stub.pod + g_floor.stub.rec;
-    g_floor.own[FLOOR_OWN_DOM_CHAIN] = dom_cow_chain_bytes();
+    w->own[FLOOR_OWN_JS] = (long)lc.backing_size;
+    w->own[FLOOR_OWN_JS_RECORDS] = (long)JS_RecordHeldBlocks(rt, c_alloc_block);
+    w->own[FLOOR_OWN_FLOWS] = (long)ob.flow;
+    w->own[FLOOR_OWN_AGENTS] = (long)ob.agents;
+    w->own[FLOOR_OWN_ACCTS] = (long)ob.acct;
+    w->own[FLOOR_OWN_PAID] = (long)ob.paid;
+    w->own[FLOOR_OWN_CANDS] = (long)ob.cand;
+    w->own[FLOOR_OWN_ROWS] = (long)ob.rows;
+    w->own[FLOOR_OWN_MEMBER_OTHER] = (long)ob.other;
+    w->own[FLOOR_OWN_STUB_GRAPHS] = (long)gb.graph;
+    w->own[FLOOR_OWN_STUB_BYTES] = (long)gb.bytes;
+    w->own[FLOOR_OWN_STUB_ANCHORS] = (long)gb.anchors;
+    w->own[FLOOR_OWN_STUB_HOLDS] = (long)gb.holds;
+    w->own[FLOOR_OWN_STUB_OTHER] = (long)gb.other;
+    w->own[FLOOR_OWN_COW_HEADS] = w->heads.entries + w->heads.pod + w->heads.rec;
+    w->own[FLOOR_OWN_COW_CHAIN] = w->resident.entries + w->resident.pod + w->resident.rec +
+                                  w->stub.entries + w->stub.pod + w->stub.rec;
+    w->own[FLOOR_OWN_DOM_CHAIN] = dom_cow_chain_bytes();
     concolic_chain_stats(&seg, &ent, &bytes);
-    g_floor.own[FLOOR_OWN_PIN_CHAIN] = bytes;
+    w->own[FLOOR_OWN_PIN_CHAIN] = bytes;
     decide_chain_stats(&seg, &ent, &bytes);
-    g_floor.own[FLOOR_OWN_DEC_CHAIN] = bytes;
-    g_floor.own[FLOOR_OWN_DYN] = dyn_body_total_bytes();
-    g_floor.own[FLOOR_OWN_RESERVE] = (long)g_sale_held;
-    for (int k = 0; k < FLOOR_OWN_UNNAMED; k++) named += g_floor.own[k];
+    w->own[FLOOR_OWN_DEC_CHAIN] = bytes;
+    w->own[FLOOR_OWN_DYN] = dyn_body_total_bytes();
+    w->own[FLOOR_OWN_RESERVE] = (long)g_sale_held;
+    for (int k = 0; k < FLOOR_OWN_UNNAMED; k++) named += w->own[k];
     /* Every owner is a disjoint set of live blocks, so the named ones cannot exceed what the allocator holds. */
-    DCHECKF(named <= g_floor.live, "the RAM floor's owners name %ld bytes of a C heap holding %ld live — an owner "
-            "counted a block another also counts, or one the allocator does not hold", named, g_floor.live);
-    g_floor.own[FLOOR_OWN_UNNAMED] = g_floor.live - named;
+    DCHECKF(named <= w->live, "the C heap's owners name %ld bytes of a heap holding %ld live — an owner counted a "
+            "block another also counts, or one the allocator does not hold", named, w->live);
+    w->own[FLOOR_OWN_UNNAMED] = w->live - named;
 }
 
-void engine_floor_owners_json(char *buf, size_t cap) {
+static void engine_floor_census(void) { engine_owners_walk(&g_floor); }
+
+/* `w`'s owners as KiB rows, `unnamed` the remainder, so the rows sum to `w->live` in KiB exactly. */
+static void engine_owners_json(const EngineOwners *w, char *buf, size_t cap) {
     size_t hi = 0;
     long kib = 0;
 
-    DCHECK(buf != NULL && cap > 2, "the floor's owner census was composed into nothing");
+    DCHECK(buf != NULL && cap > 2, "an owner census was composed into nothing");
     buf[hi++] = '{';
     for (int k = 0; k < FLOOR_OWN_N; k++) {
-        /* KiB each, with `unnamed` the remainder, so the row sums to `floorLiveKiB` exactly. */
-        long v = k < FLOOR_OWN_UNNAMED ? g_floor.own[k] / 1024 : g_floor.live / 1024 - kib;
-        int w = snprintf(buf + hi, cap - hi, "%s\"%s\":%ld", k ? "," : "", FLOOR_OWN_NAMES[k], v);
+        long v = k < FLOOR_OWN_UNNAMED ? w->own[k] / 1024 : w->live / 1024 - kib;
+        int n = snprintf(buf + hi, cap - hi, "%s\"%s\":%ld", k ? "," : "", FLOOR_OWN_NAMES[k], v);
 
-        DCHECKF(w > 0 && (size_t)w < cap - hi, "the floor's owner census overran its %zu bytes at row %d", cap, k);
-        hi += (size_t)w;
+        DCHECKF(n > 0 && (size_t)n < cap - hi, "an owner census overran its %zu bytes at row %d", cap, k);
+        hi += (size_t)n;
         kib += v;
     }
     buf[hi++] = '}';
     buf[hi] = 0;
+}
+
+void engine_floor_owners_json(char *buf, size_t cap) { engine_owners_json(&g_floor, buf, cap); }
+
+long engine_live_owners_json(char *buf, size_t cap) {
+    static EngineOwners now;
+
+    engine_owners_walk(&now);
+    engine_owners_json(&now, buf, cap);
+    return now.live / 1024;
 }
 
 /* `acc`'s component records by owner class, as `"Class":[records,KiB,unwrittenRecords,unwrittenKiB]` (cow.h's

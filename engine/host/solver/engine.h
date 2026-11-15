@@ -1291,6 +1291,9 @@ void engine_floor_rec_json(char *buf, size_t cap);
    `unnamed` the remainder no owner names, so the rows sum to `floorLiveKiB` (every row 0 before the first floor). */
 #define ENGINE_FLOOR_OWNERS_JSON_MAX 1024
 void engine_floor_owners_json(char *buf, size_t cap);
+/* The same partition taken now, into `buf`; returns the live KiB its rows sum to. One walk of the registry, the
+   chains and the runtime's objects. */
+long engine_live_owners_json(char *buf, size_t cap);
 /* The same split now, over every frozen chain a member stands on (a segment once); returns their KiB. */
 long engine_chain_rec_json(char *buf, size_t cap);
 /* The record entries freezes have frozen (cow.h's cow_rec_frozen), by owner class; returns the entries, sets `kib`

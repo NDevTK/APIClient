@@ -145,7 +145,7 @@ const coldFields = sourceFact(() => censusDefRowSet(["cold"],
    "outOfProgramsAtTheLadderUnits", "programCursors",
    "programsAhead", "epDoors", "epAddressClass", "epWitnessClass",
    "ramLimitSource", "saleCensus", "parkCrossGaps", "floorChainStubRecByClass", "recFrozenByClass", "chainRecByClass",
-   "restRefusedBits", "floorOwnersKiB"],
+   "restRefusedBits", "floorOwnersKiB", "liveOwnersKiB"],
   "the @COLD reader states which rows it requires of the frontier census, and it takes that set from the " +
   "composer's declaration rather than from a list beside it"));
 /* Checks that `parts` sum to `total` within one census, before any reading quotes them. The engine asserts
@@ -3524,14 +3524,16 @@ function censusReading(out) {
       }
     /* The floor's live bytes by owner partition `floorLiveKiB` exactly: every row is a KiB count of at least 0 and
        the engine writes `unnamed` as the remainder (solver/engine.c's engine_floor_owners_json). */
-    for (const x of [c.a, c.b]) {
-      const rows = Object.entries(x.floorOwnersKiB);
-      if (!rows.length || rows.some(([, v]) => !Number.isInteger(v) || v < 0) ||
-          rows.reduce((t, [, v]) => t + v, 0) !== x.floorLiveKiB)
-        throw new Error(`[build] the @COLD census's floorOwnersKiB ${JSON.stringify(x.floorOwnersKiB)} does not ` +
-                        `partition floorLiveKiB ${x.floorLiveKiB}: each owner is a KiB count of at least 0 and ` +
-                        `\`unnamed\` is the remainder`);
-    }
+    /* So does this census's own partition `liveKiB`. */
+    for (const x of [c.a, c.b])
+      for (const [obj, total] of [["floorOwnersKiB", "floorLiveKiB"], ["liveOwnersKiB", "liveKiB"]]) {
+        const rows = Object.entries(x[obj]);
+        if (!rows.length || rows.some(([, v]) => !Number.isInteger(v) || v < 0) ||
+            rows.reduce((t, [, v]) => t + v, 0) !== x[total])
+          throw new Error(`[build] the @COLD census's ${obj} ${JSON.stringify(x[obj])} does not partition ` +
+                          `${total} ${x[total]}: each owner is a KiB count of at least 0 and \`unnamed\` is the ` +
+                          `remainder`);
+      }
     /* THE MEMBER-SIDE SUBSET CHAIN, CHECKED HERE FOR THE REASON THE @WFQ PAIRS ARE CHECKED IN THEIR OWN
        READER: solver/result.c asserts `can_deliver <= stack_empty <= flows` in a DCHECK that is compiled out
        of a release build, and this reader still runs on that build's bytes. The three rows are one walk of one
