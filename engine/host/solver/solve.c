@@ -457,10 +457,9 @@ const char *solve_witness(void)
     return g_witness;
 }
 
-/* The fire oracle at the witness's post. Only firing proves a PoC, so the finding is recorded the instant the
-   witness runs and not at flow completion: a flow owes nobody completion, and flow_remove frees a sold flow's
-   substitution without passing solve_flow_end. A post outside a candidate flow is the page's own and proves
-   nothing. Inside one, the fire is the running search's only when the posting code came from one of its own
+/* The fire oracle at the witness's post, recorded the instant the witness runs: a flow owes nobody completion,
+   and flow_remove frees a sold flow's substitution without passing solve_flow_end. A post outside a candidate
+   flow is the page's own and proves nothing. Inside one, the fire is the running search's only when the posting code came from one of its own
    writes: a program its markup or URL oracle queued (fire_js, reached only past candidate_write), or the
    evaluation an admitted eval write handed over in place (`cand_eval_owned`).
    Named residual. Not covered: an eval write's function called after a later witness write (`new Function` kept
