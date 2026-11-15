@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include "solver/flow.h"
 
-/* Tag `f`, a started member not switched in and not yet tagged, with the next lineage; answers it. */
+/* Tag `f`, a started member not yet tagged, with the next lineage; answers it. */
 uint32_t lineage_tag(Flow *f);
 /* A request of `method` to `url` was parked on `f` (engine.c's pending_park_request); recorded when `f` is tagged. */
 void lineage_request(const Flow *f, const char *method, const char *url);

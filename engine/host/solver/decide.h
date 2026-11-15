@@ -606,6 +606,8 @@ void *decide_blob_at(void *seg, int cursor, uint64_t mint_h, int mints, const in
    and the state beyond it (cursor, mint history, owed arrivals). Equal for a member at its park and the member a
    same-build resume rebuilt from its records, since those carry each of these exactly. */
 uint64_t decide_blob_digest(const void *blob);
+/* …and of the running flow's live decision state, the digest decide_suspend's blob would have. */
+uint64_t decide_running_digest(void);
 /* The loaded flow's decision state moved onto `path` (a frozen path's blob, decide_freeze_path) at the loaded flow's
    cursor: an arm of a snapshot standing on the path a descendant of that snapshot's instant froze, replaying the
    descendant's arms from where the snapshot stood. The path's slots below the cursor are the loaded flow's own

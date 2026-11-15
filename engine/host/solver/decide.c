@@ -1137,25 +1137,37 @@ static uint64_t dec_fold(uint64_t h, uint64_t v) {
     for (int i = 0; i < 8; i++) { h ^= (v >> (8 * i)) & 0xff; h *= 1099511628211ULL; }
     return h;
 }
-uint64_t decide_blob_digest(const void *blob) {
-    const DecideBlob *b = blob;
+/* The digest of a decision state as its parts: the frozen chain under `seg`, then `n` head slots, then the state
+   beyond them. */
+static uint64_t dec_digest(const DecSeg *seg, const signed char *e, const uint32_t *k, const uint32_t *r, int n,
+                           int c, uint64_t mint_h, int mints, const int *owed, int owed_n) {
     uint64_t h = 14695981039346656037ULL;
     int depth = 0, d;
     const DecSeg **chain;
 
-    DCHECK(b != NULL, "a decision state's digest was asked of a flow that has none");
-    for (const DecSeg *s = b->seg; s; s = s->base) depth++;
+    for (const DecSeg *s = seg; s; s = s->base) depth++;
     chain = malloc((size_t)(depth ? depth : 1) * sizeof *chain);
     CHECK(chain != NULL, "decide: OOM walking a decision chain for its digest");
     d = depth;
-    for (const DecSeg *s = b->seg; s; s = s->base) chain[--d] = s;
+    for (const DecSeg *s = seg; s; s = s->base) chain[--d] = s;
     for (d = 0; d < depth; d++)
         for (int i = 0; i < chain[d]->n; i++)
             h = dec_fold(dec_fold(dec_fold(h, (uint64_t)(uint8_t)chain[d]->e[i]), chain[d]->k[i]), chain[d]->r[i]);
     free(chain);
-    h = dec_fold(dec_fold(dec_fold(h, (uint64_t)b->c), b->mint_h), (uint64_t)b->mints);
-    for (int i = 0; i < b->owed_n; i++) h = dec_fold(h, (uint64_t)b->owed[i]);
+    for (int i = 0; i < n; i++) h = dec_fold(dec_fold(dec_fold(h, (uint64_t)(uint8_t)e[i]), k[i]), r[i]);
+    h = dec_fold(dec_fold(dec_fold(h, (uint64_t)c), mint_h), (uint64_t)mints);
+    for (int i = 0; i < owed_n; i++) h = dec_fold(h, (uint64_t)owed[i]);
     return h;
+}
+uint64_t decide_blob_digest(const void *blob) {
+    const DecideBlob *b = blob;
+
+    DCHECK(b != NULL, "a decision state's digest was asked of a flow that has none");
+    return dec_digest(b->seg, NULL, NULL, NULL, 0, b->c, b->mint_h, b->mints, b->owed, b->owed_n);
+}
+uint64_t decide_running_digest(void) {
+    DCHECK(g_running, "the running flow's decision digest was asked with no flow's decision state installed");
+    return dec_digest(g_dec_base, g_dec, g_dec_k, g_dec_r, g_dec_n, g_c, g_mint_h, g_mints, g_owed, g_owed_n);
 }
 
 void *decide_blob_at(void *seg, int cursor, uint64_t mint_h, int mints, const int *owed, int owed_n) {

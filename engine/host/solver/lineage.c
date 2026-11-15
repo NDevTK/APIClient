@@ -2,6 +2,7 @@
 #include "solver/lineage.h"
 #include "solver/decide.h"
 #include "check.h"
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,15 +11,18 @@ static Lineage *g_lin;
 static int g_lin_n, g_lin_cap;
 
 uint32_t lineage_tag(Flow *f) {
-    DCHECK(f != NULL && f->started && f->dec_blob != NULL && f != flow_running() && f->lineage == 0,
-           "a member was tagged that never ran, holds the thread or is already tagged — the tag reads the decision "
-           "state a member rests on, which only a started member not switched in holds");
+    const bool running = f == flow_running();
+
+    DCHECK(f != NULL && f->started && (running ? f->dec_blob == NULL : f->dec_blob != NULL) && f->lineage == 0,
+           "a member was tagged that never ran or is already tagged, or whose decision state is neither parked nor "
+           "live — a flow holding the thread has its state in decide.c and every other started member a blob");
     if (g_lin_n == g_lin_cap) {
         Lineage *grown = realloc(g_lin, sizeof *grown * (size_t)(g_lin_cap = g_lin_cap ? 2 * g_lin_cap : 64));
         CHECK(grown != NULL, "lineage: OOM growing the tagged members");
         g_lin = grown;
     }
-    g_lin[g_lin_n] = (Lineage){ decide_blob_digest(f->dec_blob), NULL, 0, 0, 1 };
+    g_lin[g_lin_n] = (Lineage){ running ? decide_running_digest() : decide_blob_digest(f->dec_blob),
+                                NULL, 0, 0, 1 };
     f->lineage = (uint32_t)++g_lin_n;
     return f->lineage;
 }
