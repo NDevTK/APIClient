@@ -2539,6 +2539,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/freezeunk.h"
 #include "fixture/headerkey.h"
 #include "fixture/blobunk.h"
+#include "fixture/cssescunk.h"
 #include "fixture/globalcall.h"
 #include "fixture/dynfuncsink.h"
 #include "fixture/joincompose.h"
@@ -3474,6 +3475,7 @@ TF_DOCS[] = {
     { "freezeunk", HTML_FREEZEUNK },
     { "headerkey", HTML_HEADERKEY },
     { "blobunk", HTML_BLOBUNK },
+    { "cssescunk", HTML_CSSESCUNK },
     { "globalcall", HTML_GLOBALCALL },
     { "dynfuncsink", HTML_DYNFUNCSINK },
     { "joincompose", HTML_JOINCOMPOSE },
@@ -31536,6 +31538,20 @@ TF_UNIT void probes_blobunk(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `cssescunk` document (fixture/cssescunk.h): CSSOM §8.1 escape() over a fragment's unknown is
+   derived over it, so a gate on its result forks. */
+TF_UNIT void probes_cssescunk(const char *js, Probe *tab, int *n) {
+    int hit = !!strstr(js, "\"/api/ce-escape/hit\""), miss = !!strstr(js, "\"/api/ce-escape/miss\"");
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, hit || miss, "NOT REACHED: neither arm of the escape() gate emitted");
+    fold_row(&tt, &why, hit && miss, "only one arm of the escape() gate ran: §8.1 over the unknown answered a "
+                                     "concrete string");
+    const Probe rows[] = {
+        { "ce-escape", tt, "/api/ce-escape/hit", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `inlineflex` document (fixture/inlineflex.h). */
 TF_UNIT void probes_inlineflex(const char *js, Probe *tab, int *n) {
     /* css-flexbox-1 §8.5 "Flex Container Baselines": an `inline-flex` on a line beside text. */
@@ -36551,6 +36567,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_freezeunk);
     PROBES_DOC(probes_headerkey);
     PROBES_DOC(probes_blobunk);
+    PROBES_DOC(probes_cssescunk);
     PROBES_DOC(probes_globalcall);
     PROBES_DOC(probes_dynfuncsink);
     PROBES_DOC(probes_joincompose);
