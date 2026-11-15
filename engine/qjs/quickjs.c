@@ -24625,10 +24625,10 @@ static const JSTrampStepDef js_ta_ctor_defs[JS_TYPED_ARRAY_COUNT];
    an opcode and settles a capability. `this_val` is the constructor and `promise_resolve` its `resolve`;
    `result_promise` and `resolving_funcs` the aggregate capability, and `values`, `resolve_element_env` and
    `elem_promises` the per-call arrays built from `constructor.resolve`'s answer: a copy takes none of these
-   (js_promise_all_clone_fresh builds the sibling's own, and `cap_owed` asks for its capability on its first
-   step). Each of the page's calls and reads (`C.resolve`, the `then` attach, the finalize drive, the result
-   unpack, the keyed walk's [[OwnPropertyKeys]], [[GetOwnProperty]] and Get) is a phase whose operands this
-   record holds across the suspension. */
+   (js_promise_all_clone_fresh builds the sibling's own, and `cap_owed` asks for its capability at the first
+   entry that needs it, PA_OWED_*). Each of the page's calls and reads (`C.resolve`, the `then` attach, the
+   finalize drive, the result unpack, the keyed walk's [[OwnPropertyKeys]], [[GetOwnProperty]] and Get) is a
+   phase whose operands this record holds across the suspension. */
 static void js_promise_all_clone_fresh(JSContext *ctx, const struct JSPromiseAll *os, struct JSPromiseAll *ns);
 #define JS_PROMISE_ALL_FIELDS(F)                                                                               \
     F(OWN_VAL, JSValue, iter)                                                                                  \
@@ -24641,7 +24641,7 @@ static void js_promise_all_clone_fresh(JSContext *ctx, const struct JSPromiseAll
     F(FRESH, JSValue, resolve_element_env) /* [remainingElementsCount] */                                      \
     F(FRESH, JSValue, elem_promises)   /* the element wrappers [0..index), re-attached by a sibling */         \
     F(POD, int, reattach_pending)     /* a sibling's elements still to re-attach on its first step */          \
-    F(POD, uint8_t, cap_owed)         /* a sibling asks for its own capability on its first step */            \
+    F(POD, uint8_t, cap_owed)         /* a sibling asks for its own capability where it first needs it */      \
     F(POD, int, index)                /* next element index */                                                 \
     F(POD, int, magic)                /* PROMISE_MAGIC_*: how an element's rejection is handled */             \
     F(POD, uint8_t, finalizing)       /* the aggregate resolve/reject is being driven on the chain */          \
@@ -24657,6 +24657,7 @@ static void js_promise_all_clone_fresh(JSContext *ctx, const struct JSPromiseAll
     F(OWN_VAL, JSValue, res_obj)      /* the iterator result whose `done`/`value` reads are out */             \
     F(POD, uint8_t, res_ph)           /* 0 none, 1 `done` read out, 2 `value` read out */                      \
     F(OWN_VAL, JSValue, owed_res)     /* a sibling's delivery parked behind its capability (UNINITIALIZED) */  \
+    F(POD, uint8_t, owed_entry)       /* PA_OWED_*: the entry a sibling's capability request resumes */        \
     F(OWN_VAL, JSValue, att_promise)  /* the element wrapper the `then` attach is on */                        \
     F(POD, int, att_index)                                                                                     \
     F(POD, uint8_t, attaching)        /* 1 the attach's `then` read is out, 2 its call holds our closures */   \
@@ -24677,6 +24678,11 @@ static void js_promise_all_clone_fresh(JSContext *ctx, const struct JSPromiseAll
     F(POD, uint8_t, key_ph)           /* KEY_PH_* */                                                           \
     F(CLONE_HOOK, js_promise_all_clone_fresh, fresh)
 CONT_RECORD_DEFINE(JSPromiseAll, js_promise_all, JS_PROMISE_ALL_FIELDS)
+/* The entry a forked sibling's owed capability request resumes (JSPromiseAll.owed_entry). The capability is
+   asked for at the first entry that needs it: the step, the attach call (which builds closures over it; `owed_res`
+   holds the `then` its read answered), the finalize drive (its argument is on the state already) or the reject
+   settle (`owed_res` holds the throw, which is live again when the settle runs). */
+enum { PA_OWED_STEP = 0, PA_OWED_ATTACH, PA_OWED_FINALIZE, PA_OWED_SETTLE };
 /* The keyed walk's phases. START is "nothing asked yet"; the three _SENT phases each name the request whose
    answer the next entry is consuming, which is what makes the walk resumable at any point in it. */
 enum { KEY_PH_START = 0, KEY_PH_OWNKEYS_SENT, KEY_PH_WALK, KEY_PH_DESC_SENT, KEY_PH_GET_SENT };
@@ -29706,6 +29712,15 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             {
                 JSPromiseAll *ps = (JSPromiseAll *)cont_st;
                 JSValue err = JS_GetException(ctx);
+                if (unlikely(ps->cap_owed)) {   /* a sibling rejects before its first step asked for it */
+                    DCHECK(JS_IsUninitialized(ps->owed_res),
+                           "a Promise combinator owes its capability at its reject settle with a delivery parked");
+                    CONT_OWN_MOVE(&ps->owed_res, err);
+                    ps->owed_entry = PA_OWED_SETTLE;
+                    ps->cap_owed = 0;
+                    tramp_cap_ctor = ps->this_val; tramp_cap_outer = ps; tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
+                    goto do_promise_cap_tramp;
+                }
                 DCHECK(sp + 3 <= TRAMP_SP_LIMIT(sf),
                        "combinator settle: operand push exceeds the frame's compiled stack_size");
                 *sp++ = JS_UNDEFINED;                          /* this */
@@ -36177,7 +36192,25 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 s->resolving_funcs[1] = tramp_cap_funcs[1]; tramp_cap_funcs[1] = JS_UNDEFINED;
                 cont_st = s;
                 ret_val = JS_UNINITIALIZED;
-                goto do_promise_all_step;
+                switch (s->owed_entry) {
+                case PA_OWED_ATTACH:
+                    s->owed_entry = PA_OWED_STEP;
+                    ret_val = s->owed_res;
+                    CONT_OWN_FORGET_AS(&s->owed_res, JS_UNINITIALIZED);
+                    goto do_promise_all_attach_call;
+                case PA_OWED_FINALIZE:
+                    s->owed_entry = PA_OWED_STEP;
+                    goto do_promise_all_finalize;
+                case PA_OWED_SETTLE:
+                    s->owed_entry = PA_OWED_STEP;
+                    JS_Throw(ctx, s->owed_res);
+                    CONT_OWN_FORGET_AS(&s->owed_res, JS_UNINITIALIZED);
+                    goto do_promise_all_settle;
+                default:
+                    DCHECKF(s->owed_entry == PA_OWED_STEP, "a Promise combinator's capability request names "
+                            "entry %d, which no PA_OWED_* value is", s->owed_entry);
+                    goto do_promise_all_step;
+                }
             }
 
         do_promise_all_have_cap:
@@ -36252,6 +36285,19 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSPromiseAll *pa = (JSPromiseAll *)cont_st;
                 JSValue pre, prj;
                 cont_st = NULL;
+                /* A sibling forked during the `then` read owes its capability, which the closures and the
+                   aggregate's rejection both read: it is asked for first, and the read's answer waits for it. */
+                if (unlikely(pa->cap_owed)) {
+                    DCHECK(pa->attaching == 1 && JS_IsUninitialized(pa->owed_res),
+                           "a Promise combinator owes its capability at an attach call it did not read, or "
+                           "holds a parked delivery there");
+                    CONT_OWN_MOVE(&pa->owed_res, ret_val);
+                    ret_val = JS_UNINITIALIZED;
+                    pa->owed_entry = PA_OWED_ATTACH;
+                    pa->cap_owed = 0;
+                    tramp_cap_ctor = pa->this_val; tramp_cap_outer = pa; tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
+                    goto do_promise_cap_tramp;
+                }
                 /* 7.3.20 Invoke ( value, propertyKey [ , argList ] ) is GetV then ? Call, and 7.3.13
                    Call ( func, thisValue [ , argList ] ) step 2 is "If IsCallable(func) is false, throw a
                    TypeError exception" — which for a combinator is an abrupt completion that REJECTS the
@@ -36475,6 +36521,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     /* `s` is RE-DERIVED, not inherited: the close-finish arm jumps in from outside this block, so
                        the block's own local is indeterminate on that path. cont_st is what every entry sets. */
                     s = (JSPromiseAll *)cont_st;
+                    if (unlikely(s->cap_owed)) {   /* a sibling settles before its first step asked for it */
+                        s->owed_entry = PA_OWED_FINALIZE;
+                        s->cap_owed = 0;
+                        tramp_cap_ctor = s->this_val; tramp_cap_outer = s; tramp_cap_kind = CONT_PROMISE_ALL_RECAP;
+                        goto do_promise_cap_tramp;
+                    }
                     /* FINALIZE: call resolving_funcs[fin_is_reject](fin_arg) — the aggregate settle. A user
                        Promise subclass's resolve/reject is user code of ANY kind, so it goes to the convergence
                        point like every other call: "a native (C) resolve has no loop" was true of the native one
@@ -91521,8 +91573,8 @@ static int js_promise_all_attach_args(JSContext *ctx, JSPromiseAll *s, int index
 
     *out_re = JS_UNDEFINED; *out_rj = JS_UNDEFINED;
     DCHECK(!s->cap_owed && JS_IsFunction(ctx, s->resolving_funcs[0]) && JS_IsFunction(ctx, s->resolving_funcs[1]),
-           "a Promise combinator builds an element's closures before it holds its own capability: a sibling "
-           "forked during the `then` read must acquire the capability it owes before the attach call");
+           "a Promise combinator builds an element's closures before it holds its own capability, which a forked "
+           "sibling's attach call asks for first");
     if (s->magic == PROMISE_MAGIC_race) {
         *out_re = js_dup(s->resolving_funcs[0]);
         *out_rj = js_dup(s->resolving_funcs[1]);
