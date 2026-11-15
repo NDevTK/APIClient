@@ -51,14 +51,13 @@ static int js_create_module_bytecode_function(JSContext *ctx, JSModuleDef *m)
     p = JS_VALUE_GET_OBJ(func_obj);
     p->u.func.function_bytecode = b;
     JS_REF_COUNT(b)++;
-    js_orphan_fn_add(ctx->rt, p);
+    js_orphan_fn_add(ctx->rt, p, js_timeline_handle());
     p->u.func.home_object = NULL;
     p->u.func.var_refs = NULL;
     /* A MODULE'S OWN FUNCTION OBJECT IS NOT A CLOSURE THE PAGE CREATED, so it takes no creation ordinal: it is
        built once per module by the loader rather than by a body the page ran, and JS_CreationName's 0 answers
        ABSENT for it. Written rather than left alone because the allocation does not zero this field. */
     p->u.func.creation_ord = 0;
-    p->u.func.timeline = js_timeline_handle();
     if (b->closure_var_count) {
         var_refs = js_mallocz(ctx, sizeof(var_refs[0]) * b->closure_var_count);
         if (!var_refs)

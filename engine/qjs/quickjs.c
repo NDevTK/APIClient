@@ -461,9 +461,9 @@ struct JSRuntime {
     uint32_t orphan_gen;
     /* The function objects the orphan take enumerates: every object of a bytecode class whose body is set, one
        list per timeline stamp (`u.func.timeline`) in creation order, each node numbered by `orphan_fn_seq`
-       (js_orphan_fn_add at each site that sets the body and its stamp, js_orphan_fn_remove in its finalizer), with
-       an address map from object to node and a map from stamp to list. A take walks only the lists of the
-       timelines the running one continues. */
+       (js_orphan_fn_add, which writes the stamp, at each site that sets the body; js_orphan_fn_remove in its
+       finalizer), with an address map from object to node and a map from stamp to list. A take walks only the
+       lists of the timelines the running one continues. */
     struct JSOrphanTimeline **orphan_tl_map;
     uint32_t orphan_tl_map_cap, orphan_tl_n;
     struct JSOrphanFnNode **orphan_fn_map;
@@ -2645,7 +2645,7 @@ static void js_c_function_finalizer(JSRuntime *rt, JSValueConst val);
 static void js_c_function_mark(JSRuntime *rt, JSValueConst val,
                                JS_MarkFunc *mark_func);
 static void js_bytecode_function_finalizer(JSRuntime *rt, JSValueConst val);
-static void js_orphan_fn_add(JSRuntime *rt, JSObject *p);
+static void js_orphan_fn_add(JSRuntime *rt, JSObject *p, uint32_t timeline);
 static void js_orphan_fn_remove(JSRuntime *rt, JSObject *p);
 static void js_orphan_index_free(JSRuntime *rt);
 static void js_bytecode_function_mark(JSRuntime *rt, JSValueConst val,
@@ -19402,8 +19402,7 @@ static JSValue js_closure2(JSContext *ctx, JSValue func_obj,
        a second copy of the contract beside one of them is the shape that drifts; what this comment owes is the
        reason the mint belongs at THIS line, which is the sentence above it. */
     p->u.func.creation_ord = js_mint_creation_ord(ctx);
-    p->u.func.timeline = js_timeline_handle();
-    js_orphan_fn_add(ctx->rt, p);
+    js_orphan_fn_add(ctx->rt, p, js_timeline_handle());
     if (b->closure_var_count) {
         var_refs = js_mallocz(ctx, sizeof(var_refs[0]) * b->closure_var_count);
         if (!var_refs)
@@ -49677,14 +49676,17 @@ static void fg_rclosure(FGReader *r, JSObject *p)
     CHECK(JS_IsNull(home) || JS_IsObject(home), "flow graph: a closure's home object is neither absent nor an object");
     p->u.func.home_object = JS_IsObject(home) ? JS_VALUE_GET_OBJ(home) : NULL;
     p->u.func.creation_ord = fg_r32(r);
-    p->u.func.timeline = fg_r32(r);
-    if (r->g->cross && p->u.func.timeline != 0 && p->u.func.timeline != JS_TIMELINE_UNPLACED) {
-        CHECK(r->g->cross->timeline_handle != NULL,
-              "flow graph: a cross-session closure names a timeline and its read names none");
-        p->u.func.timeline = r->g->cross->timeline_handle(p->u.func.timeline, r->g->cross->opaque);
-        DCHECK(p->u.func.timeline != 0, "a cross-session read stamped a flow's closure with the baseline");
+    {
+        uint32_t timeline = fg_r32(r);
+
+        if (r->g->cross && timeline != 0 && timeline != JS_TIMELINE_UNPLACED) {
+            CHECK(r->g->cross->timeline_handle != NULL,
+                  "flow graph: a cross-session closure names a timeline and its read names none");
+            timeline = r->g->cross->timeline_handle(timeline, r->g->cross->opaque);
+            DCHECK(timeline != 0, "a cross-session read stamped a flow's closure with the baseline");
+        }
+        js_orphan_fn_add(r->ctx->rt, p, timeline);
     }
-    js_orphan_fn_add(r->ctx->rt, p);
     p->is_constructor = fg_r8(r) != 0;
     if (fg_r8(r) == 'N') { p->u.func.var_refs = NULL; return; }
     p->u.func.var_refs = js_mallocz(r->ctx, sizeof(JSVarRef *) * (b->closure_var_count ? b->closure_var_count : 1));
@@ -88758,14 +88760,16 @@ static JSOrphanTimeline *orphan_tl_of(JSRuntime *rt, uint32_t handle)
     return tl;
 }
 
-static void js_orphan_fn_add(JSRuntime *rt, JSObject *p)
+/* Stamps `p` with `timeline` and files it in that stamp's list: the stamp and the list are written together, so
+   no site can file an object under a value its field held before. */
+static void js_orphan_fn_add(JSRuntime *rt, JSObject *p, uint32_t timeline)
 {
     JSOrphanFnNode *n;
     uint32_t i;
 
     DCHECK(js_class_has_bytecode(p->class_id) && p->u.func.function_bytecode != NULL,
            "a function object entered the orphan index with no body or of a class that has none");
-    /* The stamp is read here, so the list is chosen by it: every caller stamps `u.func.timeline` first. */
+    p->u.func.timeline = timeline;
     if ((rt->orphan_fn_n + 1) * 2 > rt->orphan_fn_map_cap) {
         uint32_t cap = rt->orphan_fn_map_cap ? rt->orphan_fn_map_cap * 2 : 1024;
         JSOrphanFnNode **old = rt->orphan_fn_map;
@@ -89094,6 +89098,9 @@ int JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t budget, uint64_t
         if (w->early && nd->seq > w->best[1]->seq) { w->tl = NULL; w->k++; continue; }
         rt->orphan_walk_entries++;
         n_read++;
+        DCHECK(nd->p->u.func.timeline == w->tl->handle,
+               "an orphan index entry sits in the list of a stamp other than its own — js_orphan_fn_add writes the "
+               "stamp and the list together, so something wrote `u.func.timeline` after the add");
         DCHECK(orphan_visible(&nd->p->header), "the orphan walk read an entry of a timeline the running one does "
                                                "not continue — the host's timeline chain and its continuation "
                                                "test disagree");
