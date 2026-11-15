@@ -13165,18 +13165,24 @@ static int sale_log2(double v) {
     return b;
 }
 /* The sold member's roots, gathered for the graph survey as the reach walk is fed them: its values, its agents'
-   frames and its rings of parked bases. Borrowed, alive for the length of the census. */
+   frames and its rings of parked bases. Borrowed, alive for the length of the census. `refused`: the sale's own
+   storage for them was refused (the allocator is at its floor and a sale asks nothing to sell), so the census
+   withdraws the sale. */
 typedef struct {
     JSValueConst *v;
     JSValue **frames;
     void **parked;
     size_t n, cap, n_frames, n_parked;
+    int refused;
 } SaleRoots;
 static void sale_root(SaleRoots *r, JSValueConst v) {
+    if (r->refused) return;
     if (r->n == r->cap) {
-        JSValueConst *g = realloc(r->v, sizeof *g * (r->cap = r->cap ? r->cap * 2 : 64));
-        CHECK(g != NULL, "engine: OOM gathering a sold member's roots for the graph survey");
+        size_t cap = r->cap ? r->cap * 2 : 64;
+        JSValueConst *g = realloc(r->v, sizeof *g * cap);
+        if (g == NULL) { r->refused = 1; return; }
         r->v = g;
+        r->cap = cap;
     }
     r->v[r->n++] = v;
 }
@@ -13269,8 +13275,11 @@ static int engine_sale_census_measure(const Flow *f, SaleCensus *c) {
 
     roots.frames = malloc(sizeof *roots.frames * (size_t)(f->n_agents + 1));
     roots.parked = malloc(sizeof *roots.parked * (size_t)(f->n_agents + 1));
-    CHECK(roots.frames != NULL && roots.parked != NULL, "engine: OOM gathering a sold member's frames for the "
-                                                        "graph survey");
+    if (roots.frames == NULL || roots.parked == NULL) {
+        free(roots.frames);
+        free(roots.parked);
+        return 0;
+    }
     for (int i = 0; i < f->n_agents; i++) work += (int64_t)f->agents[i].work;
     JS_FlowReachBegin(g_sess_ctx, f->delta ? cow_delta_fork_gen(f->delta) : 0);
     sale_reach_val(f->fn, &roots);
@@ -13293,7 +13302,7 @@ static int engine_sale_census_measure(const Flow *f, SaleCensus *c) {
     memset(&c->hc, 0, sizeof c->hc);
     if (f->delta) cow_delta_serial_census(f->delta, sale_reach_val, &roots, &c->hc);
     JS_FlowReachEnd(&c->r);
-    c->g = c->r.refused ? NULL : sale_graph_survey(f, &roots);
+    c->g = c->r.refused || roots.refused ? NULL : sale_graph_survey(f, &roots);
     free(roots.v);
     free(roots.frames);
     free(roots.parked);
