@@ -37022,32 +37022,44 @@ static int fixture_whole_same(long *emitting, const char **why) {
     }
     for (int i = 0; i < lineage_count(); i++) {
         const char *const *reqs;
-        int n = lineage_requests(i, &reqs), found = 0, same = 0;
+        int n = lineage_requests(i, &reqs), found = 0, there = 0, apart = -1;
+        const char *theirs = "", *theirs_end = theirs;
         char hex[24];
 
         if (n > 0) (*emitting)++;
         snprintf(hex, sizeof hex, "%016llx", (unsigned long long)lineage_chain(i));
         for (const char *l = g_whole_ref; *l; ) {
             const char *eol = strchr(l, '\n'), *q = l + 16;
-            int k = 0;
 
-            CHECK(eol != NULL && eol - l >= 16, "the whole run's lineage file holds a line that is not one");
-            if (!strncmp(l, hex, 16)) {
-                found++;
-                for (same = 1; q < eol && k < n; k++) {
-                    size_t len = strlen(reqs[k]);
-                    if (*q != '\t' || (size_t)(eol - q - 1) < len || strncmp(q + 1, reqs[k], len) ||
-                        (q[1 + len] != '\t' && q + 1 + len != eol)) { same = 0; break; }
-                    q += 1 + len;
+            CHECK(eol != NULL && eol - l >= 16 && (l[16] == '\t' || l + 16 == eol),
+                  "the whole run's lineage file holds a line that is not one");
+            if (!strncmp(l, hex, 16) && found++ == 0) {
+                /* The whole run's requests, one field each, against this lineage's in the same byte order. */
+                for (int k = 0; q < eol || k < n; k++) {
+                    const char *f = q < eol ? q + 1 : eol, *fe = f;
+
+                    while (fe < eol && *fe != '\t') fe++;
+                    if (q < eol) there++;
+                    if (apart < 0 && (k >= n || q >= eol || strlen(reqs[k]) != (size_t)(fe - f) ||
+                                      strncmp(reqs[k], f, (size_t)(fe - f)))) {
+                        apart = k;
+                        theirs = f;
+                        theirs_end = fe;
+                    }
+                    q = fe;
                 }
-                if (q != eol || k != n) same = 0;
             }
             l = eol + 1;
         }
-        if (found != 1 || !same) {
-            snprintf(buf, sizeof buf, "restored member %d (decision state %s, %d requests here) is %s in the whole "
-                     "run", i, hex, n, found == 0 ? "not a tagged member" : found > 1 ? "several tagged members"
-                                       : "a member whose lineage parked other requests");
+        if (found != 1 || apart >= 0) {
+            if (found != 1)
+                snprintf(buf, sizeof buf, "restored member %d (decision state %s) is %d tagged members of the "
+                         "whole run, not one", i, hex, found);
+            else
+                snprintf(buf, sizeof buf, "restored member %d (decision state %s) parked %d requests here and %d in "
+                         "the whole run, first apart at %d: `%s` here, `%.*s` there", i, hex, n, there, apart,
+                         apart < n ? reqs[apart] : "(none)", theirs_end > theirs ? (int)(theirs_end - theirs) : 6,
+                         theirs_end > theirs ? theirs : "(none)");
             *why = buf;
             ok = 0;
             break;
