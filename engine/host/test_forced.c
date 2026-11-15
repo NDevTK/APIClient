@@ -20544,7 +20544,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
    read off an index. sale-many-chain-index: the chain spill's pick stood over a thousand written stubs, set stubs
-   aside and had cow.c wake some, and the dev oracle compared its answers with a walk of the written list. */
+   aside and had cow.c wake some, and the dev oracle compared its answers with a walk of the written list.
+   sale-many-pin-spill: a frozen path-constraint segment only written stubs stood on moved to the disk tier with a
+   stub's bytes (`pinSegSpilled`), and a restore read one back (`pinSegFilled`). */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -20584,7 +20586,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *ajwwhy = NULL, *ajrwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
-    const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
+    const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL, *mpwhy = NULL;
+    int mp = 1;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
 
     fold_row(&lt, &lwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
@@ -21086,6 +21089,11 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
              "NOT ARMED: the act moved no frozen segment, or the chain spill's pick set no stub aside or cow.c woke "
              "none, over a thousand written stubs, or no pick the dev oracle compared (`chainPickReads`, "
              "`chainPickSlept`, `chainPickWoken`, `chainPickOracleAsks`)");
+    fold_row(&mp, &mpwhy, g_tf_many.moved > 0 && tf_census_row(js, "_cold", "pinSegSpilled") > 0,
+             "the act moved written stubs' bytes to the disk tier and no frozen path-constraint segment went with "
+             "them (`pinSegSpilled`): the constraint chain only stubs stand on stays resident at the floor");
+    fold_row(&mp, &mpwhy, tf_census_row(js, "_cold", "pinSegFilled") > 0,
+             "no restore read a moved path-constraint segment back (`pinSegFilled`)");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -21167,6 +21175,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-many-index", mi, "slManyB", SESS_EXPLORE, miwhy },
         { "sale-many-spill-index", ms, "slManyB", SESS_EXPLORE, mswhy },
         { "sale-many-chain-index", mc, "slManyB", SESS_EXPLORE, mcwhy },
+        { "sale-many-pin-spill", mp, "slManyB", SESS_EXPLORE, mpwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },
