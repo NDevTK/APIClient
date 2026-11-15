@@ -75,6 +75,7 @@
 #include "solver/quantum.h"   /* quantum_set_host_turn_us: `--host-turn-us` */
 #include "solver/rest_unit.h" /* the collector step's budget, which the `gccycle` row is stated against */
 #include "solver/cow.h"
+#include "solver/realm_holders.h"   /* the heap census's realm holders, which `censusblock`'s act watches */
 #include "core/loader/cookie_jar.h"   /* the root document's own Set-Cookie, received at the baseline */
 #include "core/loader/document_scripts.h"
 #include "core/paint/display_list.h"   /* CSS 2.1 §E.2 "Painting order"'s ink, whose ORDER is its whole
@@ -1836,19 +1837,32 @@ static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
     engine_frontier_census(&g_tf_rest.lifted);
 }
 
-/* `censusblock`'s act (fixture/sale.h): at each payment whose bill lists /api/cb-owed, takes the order's census
-   inside a block watch (solver/c_alloc.h). `members` is the largest frontier a census was taken over and `block` the
-   largest single request that census asked. */
-static struct { long members; size_t block; } g_tf_cblock;
+/* `censusblock`'s act (fixture/sale.h): at each payment whose bill lists /api/cb-owed, takes the order's census and
+   the realm-holder census each inside a block watch (solver/c_alloc.h). `members` is the largest frontier the order's
+   census was taken over and `block` the largest single request it asked; `segs` the most frozen segments the
+   realm-holder census walked, `realm_block` its largest request and `realm_taken` whether it answered. */
+static struct { long members, segs; size_t block, realm_block; int realm_taken; } g_tf_cblock;
 static void tf_census_block_act(const char *urls) {
     static WfqCensus w;
+    RealmHolders hold;
+    long segs = 0, entries = 0;
     size_t outer, got;
+    int taken;
 
     if (!strstr(urls, "/api/cb-owed")) return;
     outer = c_alloc_block_watch_open();
     flow_wfq_census(&w);
     got = c_alloc_block_watch_take(outer);
     if (w.members > g_tf_cblock.members) { g_tf_cblock.members = w.members; g_tf_cblock.block = got; }
+    cow_chain_stats(&segs, &entries);
+    outer = c_alloc_block_watch_open();
+    taken = realm_holders_census(&hold);
+    got = c_alloc_block_watch_take(outer);
+    if (segs > g_tf_cblock.segs) {
+        g_tf_cblock.segs = segs;
+        g_tf_cblock.realm_block = got;
+        g_tf_cblock.realm_taken = taken;
+    }
 }
 
 static const char *tf_sale_act(const char *urls) {
@@ -21267,6 +21281,16 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&cbk, &cbwhy, g_tf_cblock.block <= 4096,
              "the census asked the allocator for one block over a page: an array, table or buffer sized by the "
              "frontier, which at the RAM floor only new address space can answer");
+    /* And the heap census's realm-holder walk over more frozen segments than a page of its old memo held. */
+    const char *cbrwhy = NULL;
+    int cbr = 1;
+
+    fold_row(&cbr, &cbrwhy, c_alloc_span_measured() && g_tf_cblock.segs > 4096 / 32 && g_tf_cblock.realm_taken,
+             "NOT ARMED: the realm-holder census never answered over more than 128 frozen segments, or this build "
+             "does not watch the allocator");
+    fold_row(&cbr, &cbrwhy, g_tf_cblock.realm_block <= 4096,
+             "the realm-holder census asked the allocator for one block over a page: its per-segment memo is "
+             "sized by the frontier's segments, which at the RAM floor only new address space can answer");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -21374,6 +21398,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-rest-funded", rcm, "slRestB", SESS_EXPLORE, rcwhy },
         { "sale-rest-one-round", row1, "slRestB", SESS_EXPLORE, rowhy },
         { "census-block-page", cbk, "cbB", SESS_EXPLORE, cbwhy },
+        { "census-block-realms", cbr, "cbB", SESS_EXPLORE, cbrwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },
