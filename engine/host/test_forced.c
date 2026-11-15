@@ -778,6 +778,9 @@ static void fixture_ask_remote_op(JSContext *ctx);
 /* The members tagged at the park moment (--cold-park, --cold-whole) and the restored members a resume tagged at its
    first consultation, -1 before the tag; and the comparison of their lineages (defined beside the hooks that tag). */
 static int g_moment_tagged = -1, g_resume_tagged = -1;
+/* The exploring members standing at the park moment on the arm of the document's memory.grow that went against its
+   example (the assumption), counted at the tag: the timelines a resume runs to that arm's read-back. */
+static int g_moment_grow_assumed;
 static int fixture_whole_same(long *emitting, const char **why);
 static void fixture_route_peer_post(JSContext *ctx);
 /* The zone's sends of HTML_COLD's in-flight request, defined beside the session flag they read. */
@@ -35566,15 +35569,25 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
                  WSTORE[k].what);
     }
     /* The instantiation row: the start function's memory.grow forked, and each outcome's flow read back its own
-       memory, the success's 1 at byte 0 and a second page, the assumption's 255 and no second page. */
+       memory, the success's 1 at byte 0 and a second page, the assumption's 255 and no second page. The
+       assumption's arm is priced behind the observed world, so whether it is served before the park moment is
+       the schedule's: the park session asks that it reached the read-back or stands in the residue, and the
+       resume, which runs the residue on, that it reached it. */
     const char *winst_why = NULL;
     int winst_ok = 1;
     fold_row(&winst_ok, &winst_why, param_value_count_of(js, "/api/winst/g", "v", "1.0") > 0,
              "the grow's success arm did not reach the read-back: no /api/winst/g value is 1.0, so the instantiation "
              "did not complete (core/wasm/wasm_js.c's machine) or its start function's grow did not succeed");
-    fold_row(&winst_ok, &winst_why, param_value_count_of(js, "/api/winst/g", "v", "255.-1") > 0,
-             "the grow's assumption arm did not reach the read-back: no /api/winst/g value is 255.-1, so the "
-             "machine's INST_CHOOSE did not fork the outcome through step_fork_run");
+    fold_row(&winst_ok, &winst_why,
+             param_value_count_of(js, "/api/winst/g", "v", "255.-1") > 0 ||
+                 (g_sess == SESS_PARK && g_moment_grow_assumed > 0),
+             g_sess == SESS_PARK
+                 ? "the grow's assumption arm neither reached the read-back (no /api/winst/g value is 255.-1) nor "
+                   "stood in the residue (no exploring member at the park moment took the memory.grow against its "
+                   "example), so the machine's INST_CHOOSE did not fork the outcome through step_fork_run"
+                 : "the grow's assumption arm did not reach the read-back: no /api/winst/g value is 255.-1, so the "
+                   "machine's INST_CHOOSE did not fork the outcome through step_fork_run, or the resume did not run "
+                   "the residue's member standing on it");
     fold_row(&winst_ok, &winst_why,
              param_value_count_of(js, "/api/winst/g", "v", "1.0") + param_value_count_of(js, "/api/winst/g", "v",
                                                                                           "255.-1")
@@ -37905,13 +37918,23 @@ static void fixture_ask_remote_op(JSContext *ctx) {
    can take the park without this hook returning 1. */
 /* Every started member standing at the park moment, tagged (solver/lineage.h) once, at the consultation that latches
    it: the members --cold-park writes and --cold-whole runs on. */
+static void tf_grow_env_arm(FlowPricedKind kind, const char *name, void *ud) {
+    if (kind == FLOW_PRICED_ENV_ARM && !strncmp(name, "WebAssembly memory.grow@", 24)) ++*(int *)ud;
+}
+
 static void fixture_moment_tag(void) {
     Flow *f;
 
     if (g_moment_tagged >= 0) return;
     g_moment_tagged = 0;
-    for (int i = 0; (f = flow_at(i)) != NULL; i++)
+    for (int i = 0; (f = flow_at(i)) != NULL; i++) {
+        int grow = 0;
+
         if (f->started) { lineage_tag(f); g_moment_tagged++; }
+        /* A candidate records no endpoint (solve_flow_begin), so only an exploring member's read-back is a row. */
+        flow_priced_each(f, tf_grow_env_arm, &grow);
+        if (grow && !f->cand_payload) g_moment_grow_assumed++;
+    }
 }
 
 static int fixture_want_park(void) {
@@ -37981,7 +38004,7 @@ static int fixture_resume_hook(void) {
 }
 
 /* The whole run's lineages, as --cold-whole writes them and --cold-resume reads them (`--cold-whole-ref`): one line
-   per tagged member, its decision-state digest in hex, then each request its lineage parked, tab-separated. */
+   per tagged member, its identity in hex, then each request its lineage parked, tab-separated. */
 static char *g_whole_ref;
 static void tf_whole_store(const char *path) {
     FILE *f = fopen(path, "wb");
@@ -37992,7 +38015,7 @@ static void tf_whole_store(const char *path) {
         const char *const *reqs;
         int n = lineage_requests(i, &reqs);
 
-        fprintf(f, "%016llx", (unsigned long long)lineage_chain(i));
+        fprintf(f, "%016llx", (unsigned long long)lineage_identity(i));
         for (int k = 0; k < n; k++) fprintf(f, "\t%s", reqs[k]);
         fputc('\n', f);
     }
@@ -38023,7 +38046,7 @@ static char *tf_whole_load(const char *path) {
 }
 
 /* Whether every restored member's lineage parked in this session exactly the requests the same member's lineage
-   parked in the whole run, the member found there as the one tagged on its decision state, and whether one of them
+   parked in the whole run, the member found there as the one tagged with its identity, and whether one of them
    parked any (`*emitting`). `why` is rewritten at each call. */
 static int fixture_whole_same(long *emitting, const char **why) {
     static char buf[512];
@@ -38046,7 +38069,7 @@ static int fixture_whole_same(long *emitting, const char **why) {
         char hex[24];
 
         if (n > 0) (*emitting)++;
-        snprintf(hex, sizeof hex, "%016llx", (unsigned long long)lineage_chain(i));
+        snprintf(hex, sizeof hex, "%016llx", (unsigned long long)lineage_identity(i));
         for (const char *l = g_whole_ref; *l; ) {
             const char *eol = strchr(l, '\n'), *q = l + 16;
 
@@ -38072,10 +38095,10 @@ static int fixture_whole_same(long *emitting, const char **why) {
         }
         if (found != 1 || apart >= 0) {
             if (found != 1)
-                snprintf(buf, sizeof buf, "restored member %d (decision state %s) is %d tagged members of the "
+                snprintf(buf, sizeof buf, "restored member %d (identity %s) is %d tagged members of the "
                          "whole run, not one", i, hex, found);
             else
-                snprintf(buf, sizeof buf, "restored member %d (decision state %s) parked %d requests here and %d in "
+                snprintf(buf, sizeof buf, "restored member %d (identity %s) parked %d requests here and %d in "
                          "the whole run, first apart at %d: `%s` here, `%.*s` there", i, hex, n, there, apart,
                          apart < n ? reqs[apart] : "(none)", theirs_end > theirs ? (int)(theirs_end - theirs) : 6,
                          theirs_end > theirs ? theirs : "(none)");
@@ -51851,7 +51874,7 @@ int main(int argc, char **argv) {
     }
 
     /* The lineages this session tagged (solver/lineage.h): the members at the park moment, or a resume's restored
-       members, each as its decision-state digest and the requests its lineage parked after the tag. */
+       members, each as its identity and the requests its lineage parked after the tag. */
     /* The zone's in-flight request: lines shown, held at the session's end, answered after the moment, sent. */
     if (cold_doc)
         printf("@COLDZONE {\"inflightShown\":%ld,\"inflightHeld\":%d,\"inflightPaid\":%ld,\"inflightResent\":%ld,"
@@ -51863,7 +51886,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < lineage_count(); i++) {
             const char *const *reqs;
 
-            printf("%s[\"%016llx\",%d]", i ? "," : "", (unsigned long long)lineage_chain(i),
+            printf("%s[\"%016llx\",%d]", i ? "," : "", (unsigned long long)lineage_identity(i),
                    lineage_requests(i, &reqs));
         }
         printf("]}\n");
