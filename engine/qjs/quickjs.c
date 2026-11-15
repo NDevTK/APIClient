@@ -47629,7 +47629,8 @@ enum { FG_PL_SHARED_BORN, FG_PL_UNSEALED, FG_PL_SYMBOL, FG_PL_BODY, FG_PL_REALM,
 enum { FG_BASE_HOLDS_EVAL = 3 };
 typedef struct { const void *k; uint32_t v; } FGSlot;
 typedef struct { FGSlot *s; size_t cap, n; } FGMap;
-typedef struct { uint8_t *b; size_t len, cap; } FGBuf;
+/* `count`: a survey's buffer, which keeps its length and no bytes, since a survey's graph is never read. */
+typedef struct { uint8_t *b; size_t len, cap; bool count; } FGBuf;
 /* What a survey found no writer for, with its count: an FG_GAP_* shape and the id within it, or for a step
    machine its declaration and for a park its site's name (`ref`, a static either way). */
 typedef struct { int what, id; const void *ref; uint32_t n; } FGGap;
@@ -48100,6 +48101,7 @@ JSValue JS_ProgramBody(JSContext *ctx, JSValueConst program, uint64_t locator)
 }
 static void fg_put(FGBuf *b, const void *p, size_t n)
 {
+    if (b->count) { b->len += n; return; }
     if (b->len + n > b->cap) {
         b->cap = (b->len + n) * 2 + 64;
         b->b = fg_grow(b->b, b->cap);
@@ -48518,9 +48520,10 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
 
     if (l->self_size) fg_u32(out, (uint32_t)sz);
     fg_put(out, rec, sz);   /* the image, its value and field slots then zeroed where it landed */
-    img = out->b + out->len - sz;
-    for (int i = 0; i < l->n_val; i++) memset(img + l->val_off[i], 0, sizeof(JSValue));
-    for (int i = 0; i < l->n_fields; i++) memset(img + l->fields[i].off, 0, js_record_field_size(l->fields[i].kind));
+    img = out->count ? NULL : out->b + out->len - sz;
+    for (int i = 0; img && i < l->n_val; i++) memset(img + l->val_off[i], 0, sizeof(JSValue));
+    for (int i = 0; img && i < l->n_fields; i++)
+        memset(img + l->fields[i].off, 0, js_record_field_size(l->fields[i].kind));
     for (int i = 0; i < l->n_val; i++) fg_value(w, out, *(const JSValue *)(b + l->val_off[i]));
     for (int i = 0; i < l->n_fields; i++) {
         const JSRecordField *f = &l->fields[i];
@@ -49007,6 +49010,7 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
         fg_refuse = &esc;
     }
     w->ctx = ctx; w->floor = floor; w->g = g; w->survey = survey; w->cross = r->cross_session; w->x = x;
+    w->rbuf.count = w->abuf.count = w->bbuf.count = w->fbuf.count = w->fvals.count = g->bytes.count = survey;
     for (int i = 0; i < r->n_vals; i++) fg_value(w, &w->rbuf, r->vals[i]);
     if (r->n_frames || r->n_parked) fg_frames(w, r);
     fg_u32(&w->abuf, (uint32_t)r->n_acts);
@@ -50976,7 +50980,7 @@ uint8_t *JS_FlowGraphTakeBytes(JSFlowGraph *g, size_t *len)
 {
     uint8_t *b = g->bytes.b;
 
-    DCHECK(b != NULL || g->bytes.len == 0, "a flow graph's bytes were taken out twice");
+    DCHECK(b != NULL || g->bytes.len == 0 || g->bytes.count, "a flow graph's bytes were taken out twice");
     *len = g->bytes.len;
     g->bytes.b = NULL;
     g->bytes.cap = 0;
