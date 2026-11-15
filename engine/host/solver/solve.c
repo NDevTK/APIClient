@@ -3111,21 +3111,20 @@ static void emit_delivery(JsonBuf *b, JSContext *ctx, const Cand *e, const char 
    how far its search got and the constraint every candidate had to survive; for `innerHTML` fed from
    `location.hash` the fragment set contains `<`, which is a constraint and not a claim that the sink is safe,
    since a page that decodes its fragment breaks out with the same candidate. */
-char *solve_json_array(JSContext *ctx) {
-    JsonBuf b = JSON_BUF_AT_REST;   /* composed between steps: a refusal makes it absent */
+int solve_json_array(JsonBuf *b, JSContext *ctx) {
     int n = 0;
-    json_buf_raw(&b, "[");
+    json_buf_raw(b, "[");
     for (int i = 0; i < g_sinks_n; i++) {
         const SinkClass *sc = sink_class(g_sinks[i].cls);
         const PolicyContainer *pc = document_policy(ctx);
 
-        if (n++) json_buf_raw(&b, ",");
-        json_buf_raw(&b, "{"); json_buf_key(&b, "sink"); json_buf_str(&b, sc->name);
-        json_buf_raw(&b, ","); json_buf_key(&b, "source"); json_buf_str(&b, g_sinks[i].source);
-        json_buf_raw(&b, ","); json_buf_key(&b, "poc"); json_buf_str(&b, g_sinks[i].poc);
+        if (n++) json_buf_raw(b, ",");
+        json_buf_raw(b, "{"); json_buf_key(b, "sink"); json_buf_str(b, sc->name);
+        json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, g_sinks[i].source);
+        json_buf_raw(b, ","); json_buf_key(b, "poc"); json_buf_str(b, g_sinks[i].poc);
         /* Every PoC carries its reproduction envelope, starting with what makes it run, from the sink's own fire
            oracle (see SINKS). */
-        json_buf_raw(&b, ","); json_buf_key(&b, "firesOn"); json_buf_str(&b, sc->fires_on);
+        json_buf_raw(b, ","); json_buf_key(b, "firesOn"); json_buf_str(b, sc->fires_on);
         /* A firing breakout in the model is not yet a working exploit: it must run under the page's actual policy,
            and an inline `onerror` is dead under `script-src 'self'`. The finding stays and carries what blocks it
            ("sink real, CSP blocks"). The PoC is the `source` §6.7.3.3 is asked about, with a NULL element because
@@ -3147,16 +3146,16 @@ char *solve_json_array(JSContext *ctx) {
                                                      poc ? strlen(poc) : 0);
 
             if (!allowed) {
-                json_buf_raw(&b, ","); json_buf_key(&b, "cspBlocks");
-                json_buf_str(&b, policy_container_csp(pc));
+                json_buf_raw(b, ","); json_buf_key(b, "cspBlocks");
+                json_buf_str(b, policy_container_csp(pc));
             }
         }
         /* The same rule one algorithm earlier: under `require-trusted-types-for 'script'` an innerHTML assignment
            throws before the markup is parsed. The value is the sink group the CSP names, which is what a reader
            adds a policy for. */
         if (sc->tt >= 0 && trusted_types_required(ctx, (TrustedTypeKind)sc->tt, /*include_report_only*/ false)) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "trustedTypes");
-            json_buf_str(&b, "script");
+            json_buf_raw(b, ","); json_buf_key(b, "trustedTypes");
+            json_buf_str(b, "script");
         }
         /* The delivery, including whether this is a two-stage plant-then-load PoC: a `plant` delivery is two-stage
            and every other is a single load, so no separate `stored` field states the same fact twice.
@@ -3171,12 +3170,12 @@ char *solve_json_array(JSContext *ctx) {
                   "solve: a fire-verified @S finding is being emitted with no search behind it — record_sink "
                   "asserts the twin at the moment the PoC is stored, so an absent one here means the pending "
                   "list was rewritten under a finding and the report is about to state a cost it cannot read");
-            json_buf_raw(&b, ","); json_buf_key(&b, "searched");
-            snprintf(t, sizeof t, "%d", tw->tried); json_buf_raw(&b, t);
-            emit_delivery_probed(&b, tw);
+            json_buf_raw(b, ","); json_buf_key(b, "searched");
+            snprintf(t, sizeof t, "%d", tw->tried); json_buf_raw(b, t);
+            emit_delivery_probed(b, tw);
             /* And the measured constraint the PoC was built under, which tells anyone reproducing it by hand which
                bytes the browser would have eaten. */
-            emit_delivery(&b, ctx, tw, g_sinks[i].root, cand_delivers(tw, dv, sizeof dv), g_sinks[i].poc,
+            emit_delivery(b, ctx, tw, g_sinks[i].root, cand_delivers(tw, dv, sizeof dv), g_sinks[i].poc,
                           g_sinks[i].pre);
         }
         /* The acts after the delivery they follow: a fire verified under an engine drive of a listener
@@ -3187,13 +3186,13 @@ char *solve_json_array(JSContext *ctx) {
         /* The attacker sources beside the root the fired run delivered, each a value the reproduction composes
            into the same delivery. */
         if (g_sinks[i].gates) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "pinnedSources"); json_buf_raw(&b, g_sinks[i].gates);
+            json_buf_raw(b, ","); json_buf_key(b, "pinnedSources"); json_buf_raw(b, g_sinks[i].gates);
         }
         if (g_sinks[i].acts) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "acts"); json_buf_raw(&b, g_sinks[i].acts);
+            json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, g_sinks[i].acts);
         }
-        json_buf_raw(&b, ","); json_buf_key(&b, "attack"); json_buf_raw(&b, g_sinks[i].attack);
-        json_buf_raw(&b, "}");
+        json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, g_sinks[i].attack);
+        json_buf_raw(b, "}");
     }
     /* The live flows of each search, walked once for the population assert below; dev-only, as the assert is. */
     long *live_of = NULL;
@@ -3209,40 +3208,40 @@ char *solve_json_array(JSContext *ctx) {
     for (int i = 0; i < g_pending_n; i++) {
         char t[32];
         if (solved(g_pending[i].sink, g_pending[i].src)) continue;
-        if (n++) json_buf_raw(&b, ",");
-        json_buf_raw(&b, "{"); json_buf_key(&b, "sink"); json_buf_str(&b, sink_name(g_pending[i].sink));
-        json_buf_raw(&b, ","); json_buf_key(&b, "source"); json_buf_str(&b, g_pending[i].src);
-        json_buf_raw(&b, ","); json_buf_key(&b, "search"); json_buf_str(&b, "parked");
-        json_buf_raw(&b, ","); json_buf_key(&b, "tried");
-        snprintf(t, sizeof t, "%d", g_pending[i].tried); json_buf_raw(&b, t);
+        if (n++) json_buf_raw(b, ",");
+        json_buf_raw(b, "{"); json_buf_key(b, "sink"); json_buf_str(b, sink_name(g_pending[i].sink));
+        json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, g_pending[i].src);
+        json_buf_raw(b, ","); json_buf_key(b, "search"); json_buf_str(b, "parked");
+        json_buf_raw(b, ","); json_buf_key(b, "tried");
+        snprintf(t, sizeof t, "%d", g_pending[i].tried); json_buf_raw(b, t);
         /* `resumed`: how many of those runs came back from a previous session, the term of solve.h's `tried`
            arithmetic that has no row in `payloads`. It is what makes `reached` readable beside a probes-only
            list, so the consumer states it from this number instead of re-deriving it. Unconditional; 0 says every
            run this search has had is a row below. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "resumed");
-        snprintf(t, sizeof t, "%d", g_pending[i].resumed); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "resumed");
+        snprintf(t, sizeof t, "%d", g_pending[i].resumed); json_buf_raw(b, t);
         /* `resumedWithdrawn`: how many came back and were refused before they could run, because this build's
            carrier declaration contradicts their payload (solve_resume_candidate). Neither `tried` nor `resumed`
            moves for them, so without this a search whose every parked candidate was refused reads like one that
            nothing was parked for. Unconditional; 0 says the residue and this build agree about the source. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "resumedWithdrawn");
-        snprintf(t, sizeof t, "%d", g_pending[i].resumed_withdrawn); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "resumedWithdrawn");
+        snprintf(t, sizeof t, "%d", g_pending[i].resumed_withdrawn); json_buf_raw(b, t);
         /* `reached`: how many runs got here, which `tried` cannot state; `reached:0` is a document not explored
            far enough, anything else a breakout that arrived and did not work. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "reached");
-        snprintf(t, sizeof t, "%d", g_pending[i].reached); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "reached");
+        snprintf(t, sizeof t, "%d", g_pending[i].reached); json_buf_raw(b, t);
         /* `turns`: at `turns:0` this search's candidates have never held the thread, and at `turns:N` they ran and
            did not reach the sink, a WFQ question against a distance question. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "turns");
-        snprintf(t, sizeof t, "%d", g_pending[i].turns); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "turns");
+        snprintf(t, sizeof t, "%d", g_pending[i].turns); json_buf_raw(b, t);
         /* `candEnds`: how many of this search's flows have ended, which makes every zero below readable as a
            question about a path or about the schedule. `candEnds:0` beside a zero below means no flow has ended,
            so nothing was shown to be turned away and the work is thread. `candEnds:N` means at least one flow
            ended short of that point, and no more: it counts flow finishes while `tried` counts seeds, so N ends
            against N seeds can be one candidate that forked N times. Only `candEnds > 0` beside `tried:0` is
            impossible. Unconditional; 0 is the load-bearing value. Not a rung and not a credit. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "candEnds");
-        snprintf(t, sizeof t, "%d", g_pending[i].ends); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "candEnds");
+        snprintf(t, sizeof t, "%d", g_pending[i].ends); json_buf_raw(b, t);
         /* And the rest of the population (Cand's `forked`): arms forked, flows retired as contradicted by their
            delivery or otherwise, and the live remainder, so `tried + candForked == candEnds + candContradicted +
            candRetired + candLive` closes on one document. `candLive:0` is a search none of whose flows is
@@ -3258,14 +3257,14 @@ char *solve_json_array(JSContext *ctx) {
                     "frontier — a birth or an exit of a candidate flow is not counted at its edge",
                     g_pending[i].tried, g_pending[i].forked, g_pending[i].ends, g_pending[i].contradicted,
                     g_pending[i].retired, live, live_of[i]);
-            json_buf_raw(&b, ","); json_buf_key(&b, "candForked");
-            snprintf(t, sizeof t, "%ld", g_pending[i].forked); json_buf_raw(&b, t);
-            json_buf_raw(&b, ","); json_buf_key(&b, "candContradicted");
-            snprintf(t, sizeof t, "%d", g_pending[i].contradicted); json_buf_raw(&b, t);
-            json_buf_raw(&b, ","); json_buf_key(&b, "candRetired");
-            snprintf(t, sizeof t, "%d", g_pending[i].retired); json_buf_raw(&b, t);
-            json_buf_raw(&b, ","); json_buf_key(&b, "candLive");
-            snprintf(t, sizeof t, "%ld", live); json_buf_raw(&b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "candForked");
+            snprintf(t, sizeof t, "%ld", g_pending[i].forked); json_buf_raw(b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "candContradicted");
+            snprintf(t, sizeof t, "%d", g_pending[i].contradicted); json_buf_raw(b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "candRetired");
+            snprintf(t, sizeof t, "%d", g_pending[i].retired); json_buf_raw(b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "candLive");
+            snprintf(t, sizeof t, "%ld", live); json_buf_raw(b, t);
         }
         /* `substituted` and `sinkStrings` split `turns:N,reached:0,survived:0` into the states it was saying at
            once:
@@ -3278,38 +3277,38 @@ char *solve_json_array(JSContext *ctx) {
                                               payload's own transform or routing.
            Both are unconditional, 0 being a real value. `sinkStrings` counts strings handed to any sink, not
            arrivals: `sinkStrings:400` is not four hundred arrivals. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "substituted");
-        snprintf(t, sizeof t, "%d", g_pending[i].substituted); json_buf_raw(&b, t);
-        json_buf_raw(&b, ","); json_buf_key(&b, "sinkStrings");
-        snprintf(t, sizeof t, "%d", g_pending[i].sink_strings); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "substituted");
+        snprintf(t, sizeof t, "%d", g_pending[i].substituted); json_buf_raw(b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "sinkStrings");
+        snprintf(t, sizeof t, "%d", g_pending[i].sink_strings); json_buf_raw(b, t);
         /* `runwayPerMille` splits `substituted:0` by the approach to the source read: 0 means the candidates
            consumed none of their recorded path (what turns a replay back at its first arm), ~1000 that they
            consumed all of it and the source read is still ahead (the distance question, with the fitness rung
            below FLOW_RUNG_DELIVERED saturated). Thousandths, unit in the key. Unconditional: a 0 beside `turns:0`
            is candidates never switched in, beside `turns:N` candidates that replayed nothing, and beside
            `runwayArms:0` a detection that decided no branch, a tautology. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "runwayPerMille");
-        snprintf(t, sizeof t, "%d", g_pending[i].replay_pm); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "runwayPerMille");
+        snprintf(t, sizeof t, "%d", g_pending[i].replay_pm); json_buf_raw(b, t);
         /* `runwayArms`, emitted beside the fraction because its value is the joint reading (see the field); it is
            not the fraction's denominator. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "runwayArms");
-        snprintf(t, sizeof t, "%d", g_pending[i].reinject_len); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "runwayArms");
+        snprintf(t, sizeof t, "%d", g_pending[i].reinject_len); json_buf_raw(b, t);
         /* `runwayWalked`/`runwayOf`: the position as its two halves, which the thousandths round away.
            `runwayOf` is dec_total() when the reading was taken, not `runwayArms`. Below the delivery
            runwayPerMille == round(runwayWalked/runwayOf*1000); past it the thousandths carry flow_observe_rung's
            pin and the pair never does. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "runwayWalked");
-        snprintf(t, sizeof t, "%ld", g_pending[i].replay_arms); json_buf_raw(&b, t);
-        json_buf_raw(&b, ","); json_buf_key(&b, "runwayOf");
-        snprintf(t, sizeof t, "%ld", g_pending[i].replay_of); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "runwayWalked");
+        snprintf(t, sizeof t, "%ld", g_pending[i].replay_arms); json_buf_raw(b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "runwayOf");
+        snprintf(t, sizeof t, "%ld", g_pending[i].replay_of); json_buf_raw(b, t);
         /* `seededAtCut`: candidates that started at the snapshot before the source's first read instead of the
            baseline; `cutRefused`: why the last one seeded from the baseline did (cut_refusal), omitted when none
            did. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "seededAtCut");
-        snprintf(t, sizeof t, "%d", g_pending[i].cut_seeded); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "seededAtCut");
+        snprintf(t, sizeof t, "%d", g_pending[i].cut_seeded); json_buf_raw(b, t);
         if (g_pending[i].cut_why) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "cutRefused");
-            json_buf_str(&b, g_pending[i].cut_why);
+            json_buf_raw(b, ","); json_buf_key(b, "cutRefused");
+            json_buf_str(b, g_pending[i].cut_why);
         }
         /* `survived`/`survivedOf`: the furthest any candidate of this search has got its own bytes through the
            page's transforms to any sink, so `turns:900,reached:0,survived:11,survivedOf:14` is a filter eating the
@@ -3317,30 +3316,30 @@ char *solve_json_array(JSContext *ctx) {
            read with `substituted` and `sinkStrings`. `escaped` is how many arrivals reached an executable
            position, which `fires` only approximates, since `fires` also counts the page's own handlers. Both are
            unconditional; `survivedOf:0` beside `survived:0` says once that nothing was observed. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "survived");
-        snprintf(t, sizeof t, "%d", g_pending[i].surv_run); json_buf_raw(&b, t);
-        json_buf_raw(&b, ","); json_buf_key(&b, "survivedOf");
-        snprintf(t, sizeof t, "%d", g_pending[i].surv_len); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "survived");
+        snprintf(t, sizeof t, "%d", g_pending[i].surv_run); json_buf_raw(b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "survivedOf");
+        snprintf(t, sizeof t, "%d", g_pending[i].surv_len); json_buf_raw(b, t);
         /* `survivedAt`/`survivedTo`: which segment lived and where it landed, the input to a near-miss mutation.
            `survivedAt` is the run's offset into the candidate and `survivedTo` its offset in the sink's string;
            a run at offset 0 is a payload whose tail the page cut, a later offset one whose head it ate. Absent
            when no run is recorded, decided on the run, because 0 is a real and common offset. */
         if (g_pending[i].surv_run > 0) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "survivedAt");
-            snprintf(t, sizeof t, "%d", g_pending[i].surv_at); json_buf_raw(&b, t);
-            json_buf_raw(&b, ","); json_buf_key(&b, "survivedTo");
-            snprintf(t, sizeof t, "%d", g_pending[i].surv_out); json_buf_raw(&b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "survivedAt");
+            snprintf(t, sizeof t, "%d", g_pending[i].surv_at); json_buf_raw(b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "survivedTo");
+            snprintf(t, sizeof t, "%d", g_pending[i].surv_out); json_buf_raw(b, t);
         }
-        json_buf_raw(&b, ","); json_buf_key(&b, "escaped");
-        snprintf(t, sizeof t, "%d", g_pending[i].escaped); json_buf_raw(&b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "escaped");
+        snprintf(t, sizeof t, "%d", g_pending[i].escaped); json_buf_raw(b, t);
         /* `fires`, for the classes that queue one. Arriving is not reaching an executable position: html_fire
            queues a program only if the parse put the marker in an auto-firing handler, and url_fire only for a
            surviving javascript: URL. So `reached:1,fires:0` says the source's transform defeated this breakout,
            and `reached:1,fires:1` that a program exists and has not run yet, which belongs to the flow's
            sequence. Absent for an eval sink, which evaluates its own argument and queues nothing. */
         if (sink_class(g_pending[i].sink)->queues_fire) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "fires");
-            snprintf(t, sizeof t, "%d", g_pending[i].fires); json_buf_raw(&b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "fires");
+            snprintf(t, sizeof t, "%d", g_pending[i].fires); json_buf_raw(b, t);
         }
         /* `witnessed`: how many distinct sink writes the context probe reached. A derived class builds nothing
            until its probe arrives, so `probes == payloads` is either a probe that has not reached the sink (a
@@ -3353,10 +3352,10 @@ char *solve_json_array(JSContext *ctx) {
             DCHECK(sink_class(g_pending[i].sink)->derive != SINK_DERIVE_NONE,
                    "a single-context sink class holds a context probe — add_pending pushes one only for a "
                    "class that derives its breakouts");
-            json_buf_raw(&b, ","); json_buf_key(&b, "witnessed");
-            snprintf(t, sizeof t, "%d", g_pending[i].nwit); json_buf_raw(&b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "witnessed");
+            snprintf(t, sizeof t, "%d", g_pending[i].nwit); json_buf_raw(b, t);
         }
-        emit_delivery_probed(&b, &g_pending[i]);
+        emit_delivery_probed(b, &g_pending[i]);
         /* `probes`: how many of `payloads`' entries are probes, from their labels. `payloads.length > probes` is
            "this search has constructed an escape" (cand_has_escape); the consumer must not re-derive it, since the
            marker vocabulary is this engine's. Without it an `innerHTML` sink fed the raw fragment, which seeds two
@@ -3366,74 +3365,74 @@ char *solve_json_array(JSContext *ctx) {
            `payloads` is what was tried, as the search built it and never as the browser delivers it (the source's
            transform is stated once, as `sourceEncodes` and `deliveryPrefix`). A derived class's probes are listed
            like the rest, because they are runs `tried` counts; they carry no marker and cannot fire. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "probes");
-        snprintf(t, sizeof t, "%d", cand_probes(&g_pending[i])); json_buf_raw(&b, t);
-        json_buf_raw(&b, ","); json_buf_key(&b, "payloads"); json_buf_raw(&b, "[");
+        json_buf_raw(b, ","); json_buf_key(b, "probes");
+        snprintf(t, sizeof t, "%d", cand_probes(&g_pending[i])); json_buf_raw(b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "payloads"); json_buf_raw(b, "[");
         for (int c = 0; c < g_pending[i].npl; c++) {
-            if (c) json_buf_raw(&b, ",");
-            json_buf_str(&b, g_pending[i].pl[c].bytes);
+            if (c) json_buf_raw(b, ",");
+            json_buf_str(b, g_pending[i].pl[c].bytes);
         }
-        json_buf_raw(&b, "]");
+        json_buf_raw(b, "]");
         /* `survivedBy`: how far each payload got, index-aligned with `payloads`. `survived` saturates once any
            candidate lands intact, so only this says which: `[14,0]` is a probe whose bytes reached a sink and a
            breakout that never did, `[14,9]` one where the breakout travelled too and something after arrival is
            the problem. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "survivedBy"); json_buf_raw(&b, "[");
+        json_buf_raw(b, ","); json_buf_key(b, "survivedBy"); json_buf_raw(b, "[");
         for (int c = 0; c < g_pending[i].npl; c++) {
-            if (c) json_buf_raw(&b, ",");
-            snprintf(t, sizeof t, "%d", g_pending[i].pl[c].surv); json_buf_raw(&b, t);
+            if (c) json_buf_raw(b, ",");
+            snprintf(t, sizeof t, "%d", g_pending[i].pl[c].surv); json_buf_raw(b, t);
         }
-        json_buf_raw(&b, "]");
+        json_buf_raw(b, "]");
         /* `withdrawn`: which payloads the search's own measurement has since withdrawn, index-aligned. A withdrawn
            entry is never seeded, so it never raises `tried` and its `survivedBy` stays 0, which would otherwise
            read exactly like a breakout that ran and got nowhere, the opposite verdict. It also reconciles `tried`
            with `payloads` in solve.h's arithmetic. The producer states it because the table is held on the
            search, out of the consumer's reach. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "withdrawn"); json_buf_raw(&b, "[");
+        json_buf_raw(b, ","); json_buf_key(b, "withdrawn"); json_buf_raw(b, "[");
         for (int c = 0; c < g_pending[i].npl; c++) {
-            if (c) json_buf_raw(&b, ",");
-            json_buf_raw(&b, (g_pending[i].pl[c].kind == CAND_ESCAPE &&
+            if (c) json_buf_raw(b, ",");
+            json_buf_raw(b, (g_pending[i].pl[c].kind == CAND_ESCAPE &&
                                !solve_delivered_ok(&g_pending[i].deliv, g_pending[i].pl[c].bytes)) ? "1" : "0");
         }
-        json_buf_raw(&b, "]");
+        json_buf_raw(b, "]");
         /* A parked entry carries the declaration, not the envelope: an unsolved search has no PoC for `firesOn`,
            `cspBlocks` or `trustedTypes` to describe. It carries the bytes a candidate must survive and how an
            attacker would reach the victim if one fires. */
         {
             char dv[64];
-            emit_delivery(&b, ctx, &g_pending[i], g_pending[i].root, cand_delivers(&g_pending[i], dv, sizeof dv),
+            emit_delivery(b, ctx, &g_pending[i], g_pending[i].root, cand_delivers(&g_pending[i], dv, sizeof dv),
                           NULL, concolic_source_precondition(g_pending[i].root));
         }
         /* `senderDemand`: the senders this parked search waits on, one per pinned path that reached the sink.
            Parked entries only: a fired search has a PoC, and its own path's identity is `principalDemand`. */
         if (g_pending[i].snd.n) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "senderDemand");
-            emit_sender_pins(&b, &g_pending[i].snd);
+            json_buf_raw(b, ","); json_buf_key(b, "senderDemand");
+            emit_sender_pins(b, &g_pending[i].snd);
         }
         if (g_pending[i].fired_no_act) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "firedUnderNoAct");
-            snprintf(t, sizeof t, "%d", g_pending[i].fired_no_act); json_buf_raw(&b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "firedUnderNoAct");
+            snprintf(t, sizeof t, "%d", g_pending[i].fired_no_act); json_buf_raw(b, t);
         }
         if (g_pending[i].fired_ungated) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "firedUnderUndeliveredSource");
-            snprintf(t, sizeof t, "%d", g_pending[i].fired_ungated); json_buf_raw(&b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "firedUnderUndeliveredSource");
+            snprintf(t, sizeof t, "%d", g_pending[i].fired_ungated); json_buf_raw(b, t);
         }
         if (g_pending[i].fired_unsolved_act) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "firedUnderUnsolvedAct");
-            snprintf(t, sizeof t, "%d", g_pending[i].fired_unsolved_act); json_buf_raw(&b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "firedUnderUnsolvedAct");
+            snprintf(t, sizeof t, "%d", g_pending[i].fired_unsolved_act); json_buf_raw(b, t);
             DCHECK(g_pending[i].refused_acts != NULL, "a search counts a fire under an unsolved act and holds "
                                                       "none of its acts — js_x9 keeps the first");
-            json_buf_raw(&b, ","); json_buf_key(&b, "refusedFireActs"); json_buf_raw(&b, g_pending[i].refused_acts);
+            json_buf_raw(b, ","); json_buf_key(b, "refusedFireActs"); json_buf_raw(b, g_pending[i].refused_acts);
             if (g_pending[i].composition_refused) {
-                json_buf_raw(&b, ","); json_buf_key(&b, "compositionRefused");
-                json_buf_str(&b, g_pending[i].composition_refused);
+                json_buf_raw(b, ","); json_buf_key(b, "compositionRefused");
+                json_buf_str(b, g_pending[i].composition_refused);
             }
         }
-        json_buf_raw(&b, "}");
+        json_buf_raw(b, "}");
     }
-    json_buf_raw(&b, "]");
+    json_buf_raw(b, "]");
     free(live_of);
-    return json_buf_take(&b);
+    return !b->lost;
 }
 
 int solve_count(void) { return g_sinks_n; }

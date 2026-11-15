@@ -130,10 +130,16 @@ void json_buf_str(JsonBuf *b, const char *s)
 
 void json_buf_str_n(JsonBuf *b, const char *s, size_t n)
 {
+    json_buf_raw_n(b, "\"", 1);
+    json_buf_str_body(b, s, n);
+    json_buf_raw_n(b, "\"", 1);
+}
+
+void json_buf_str_body(JsonBuf *b, const char *s, size_t n)
+{
     const char *end = s + n, *run = s;
 
     DCHECK(!memchr(s, '\0', n), "json_buf_str_n was handed a slice holding a NUL, which no JSON string carries");
-    json_buf_raw_n(b, "\"", 1);
     for (; s < end; s++) {
         unsigned char c = (unsigned char)*s;
         char t[8];
@@ -149,12 +155,19 @@ void json_buf_str_n(JsonBuf *b, const char *s, size_t n)
         json_buf_raw(b, t);
     }
     json_buf_raw_n(b, run, (size_t)(end - run));
-    json_buf_raw_n(b, "\"", 1);
 }
 
 /* One conversion of json_buf_printf, `spec` holding its whole text: the argument is read at the type the length
    modifier names and formatted into a stack buffer, since one converted scalar is far below a page. */
-static void json_buf_convert(JsonBuf *b, const char *spec, size_t len, va_list *ap)
+const char JSON_BUF_PIECE[] = "";
+
+/* The pieces a json_buf_printf_pieces call splices, and how many it has taken. */
+typedef struct {
+    const JsonBuf *const *at;
+    size_t n, taken;
+} JsonBufPieces;
+
+static void json_buf_convert(JsonBuf *b, const char *spec, size_t len, va_list *ap, JsonBufPieces *pieces)
 {
     char fmt[32], out[512];
     const char conv = spec[len - 1];
@@ -175,6 +188,16 @@ static void json_buf_convert(JsonBuf *b, const char *spec, size_t len, va_list *
         const char *dot = memchr(spec, '.', len);
 
         DCHECK(str != NULL, "json_buf_printf: %s over a null pointer");
+        if (str == JSON_BUF_PIECE) {
+            const JsonBuf *piece;
+
+            DCHECKF(pieces && pieces->taken < pieces->n && len == 2, "json_buf_printf: `%s` names a piece with "
+                    "none left to splice, or with a precision", fmt);
+            piece = pieces->at[pieces->taken++];
+            if (piece->lost) json_buf_lose(b);
+            else json_buf_append(b, piece, 0);
+            return;
+        }
         int width = 0;
 
         for (const char *q = spec + 1; q < (dot ? dot : spec + len - 1); q++)
@@ -217,11 +240,11 @@ static void json_buf_convert(JsonBuf *b, const char *spec, size_t len, va_list *
     json_buf_raw_n(b, out, (size_t)wrote);
 }
 
-void json_buf_printf(JsonBuf *b, const char *fmt, ...)
+static void json_buf_vprintf(JsonBuf *b, JsonBufPieces *pieces, const char *fmt, va_list ap)
 {
-    va_list ap;
+    va_list aq;   /* a copy, so one va_list object is consumed by every conversion through its address */
 
-    va_start(ap, fmt);
+    va_copy(aq, ap);
     while (*fmt) {
         const char *pct = strchr(fmt, '%');
         size_t len;
@@ -238,10 +261,31 @@ void json_buf_printf(JsonBuf *b, const char *fmt, ...)
         }
         len = 1 + strspn(pct + 1, "-+ #0123456789.*hljztL");
         DCHECKF(pct[len] != '\0', "json_buf_printf: the format `%s` ends inside a conversion", pct);
-        json_buf_convert(b, pct, len + 1, &ap);
+        json_buf_convert(b, pct, len + 1, &aq, pieces);
         fmt = pct + len + 1;
     }
+    va_end(aq);
+}
+
+void json_buf_printf(JsonBuf *b, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    json_buf_vprintf(b, NULL, fmt, ap);
     va_end(ap);
+}
+
+void json_buf_printf_pieces(JsonBuf *b, const JsonBuf *const *pieces, size_t n, const char *fmt, ...)
+{
+    JsonBufPieces p = { pieces, n, 0 };
+    va_list ap;
+
+    va_start(ap, fmt);
+    json_buf_vprintf(b, &p, fmt, ap);
+    va_end(ap);
+    DCHECKF(p.taken == n, "json_buf_printf_pieces: %zu pieces were handed and the format spliced %zu", n,
+            p.taken);
 }
 
 void json_buf_splice(JsonBuf *dst, JsonBuf *src)
@@ -326,4 +370,11 @@ char *json_buf_take(JsonBuf *b)
 void json_buf_free(JsonBuf *b)
 {
     json_buf_release(b);
+}
+
+void json_buf_lose(JsonBuf *b)
+{
+    CHECK(b->at_rest, "json_buf: a buffer that may not be absent was made absent");
+    json_buf_release(b);
+    b->lost = 1;
 }

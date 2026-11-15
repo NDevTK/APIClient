@@ -432,37 +432,6 @@ void result_free(void)
     g_err_route_declared = 0;
 }
 
-/* Appends raw text (a delimiter this file controls); page-supplied text goes through errs_append. */
-static void errs_raw(char **buf, size_t *cap, size_t *len, const char *s) {
-    size_t k = strlen(s);
-    if (*len + k + 1 >= *cap) {
-        size_t nc = *cap ? *cap : 256;
-        while (*len + k + 1 >= nc) nc *= 2;
-        char *nb = realloc(*buf, nc);
-        if (!nb) return;
-        *buf = nb; *cap = nc;
-    }
-    memcpy(*buf + *len, s, k); *len += k; (*buf)[*len] = 0;
-}
-
-/* JSON-escapes a page-supplied string (its own message text, so it can hold anything). */
-static void errs_append(char **buf, size_t *cap, size_t *len, const char *s) {
-    for (const char *p = s; *p; p++) {
-        char esc[8]; int k;
-        if (*p == '"' || *p == '\\') { esc[0] = '\\'; esc[1] = *p; k = 2; }
-        else if ((unsigned char)*p < 0x20) { k = snprintf(esc, sizeof esc, "\\u%04x", (unsigned char)*p); }
-        else { esc[0] = *p; k = 1; }
-        if (*len + (size_t)k + 1 >= *cap) {
-            size_t nc = *cap ? *cap * 2 : 256;
-            while (*len + (size_t)k + 1 >= nc) nc *= 2;
-            char *nb = realloc(*buf, nc);
-            if (!nb) return;
-            *buf = nb; *cap = nc;
-        }
-        memcpy(*buf + *len, esc, (size_t)k); *len += (size_t)k; (*buf)[*len] = 0;
-    }
-}
-
 /* One entry per distinct message, the console shape readers expect (core/events/report_exception.c calls it
    a developer console). Rows are keyed per (message, throw site), so this is where the two shapes part: the
    per-script fact is carried by the stream (result.h).
@@ -484,10 +453,9 @@ typedef enum {
     ERRS_EXPLORED
 } ErrsArray;
 
-static char *errs_json_array(ErrsArray which) {
-    char *b = NULL; size_t cap = 0, len = 0;
+static int errs_json_array(JsonBuf *b, ErrsArray which) {
     int emitted = 0;
-    errs_raw(&b, &cap, &len, "[");
+    json_buf_raw(b, "[");
     for (int i = 0; i < g_errs_n; i++) {
         int seen = 0, stands_somewhere = 0, retracted_somewhere = 0, owned_somewhere = 0;
         int want = 0;   /* the answer for a value outside ErrsArray — see the switch below */
@@ -520,13 +488,11 @@ static char *errs_json_array(ErrsArray which) {
         case ERRS_EXPLORED:  want = !owned_somewhere; break;
         }
         if (!want) continue;
-        if (emitted++) errs_raw(&b, &cap, &len, ",");
-        errs_raw(&b, &cap, &len, "\"");
-        errs_append(&b, &cap, &len, g_errs[i].msg);
-        errs_raw(&b, &cap, &len, "\"");
+        if (emitted++) json_buf_raw(b, ",");
+        json_buf_str(b, g_errs[i].msg);   /* the page's own message text, so it can hold anything */
     }
-    errs_raw(&b, &cap, &len, "]");
-    return b ? b : reclaim_strdup("[]");
+    json_buf_raw(b, "]");
+    return !b->lost;
 }
 
 /* Every composer below is sized by what it writes: solver/compose.h's `composef` measures and allocates, so no
@@ -560,7 +526,7 @@ static char *weight_operands_json(const FlowWeightOperands *o) {
                     (long long)o->site_served_elsewhere, o->site_kind);
 }
 
-char *result_wfq_json(void) {
+int result_wfq_json(JsonBuf *b) {
     WfqCensus w;
     char *terms = NULL;
     char *never_terms = NULL;
@@ -569,7 +535,6 @@ char *result_wfq_json(void) {
     char *never_top = NULL;
     char *pick_fresh = NULL;
     NetReachCensus nr;
-    JsonBuf b = JSON_BUF_AT_REST;   /* composed between steps: a refusal makes this census absent */
     /* A nested object the allocator refused: its row is stated absent so the family's decisions are whole, and
        the census composed over it is dropped. A set object row's text is borrowed until the rows are rendered. */
     int lost = 0;
@@ -674,10 +639,10 @@ char *result_wfq_json(void) {
        zero). `qjs_result` composes this shape, since a session that drains or parks leaves no members. */
     METRIC_SET(members, w.members);
     if (w.members == 0) {
-        json_buf_raw(&b, "{");
-        metrics_family_members_json(METRIC_FAMILY_WFQ, &b);
-        json_buf_raw(&b, "}");
-        return json_buf_take(&b);
+        json_buf_raw(b, "{");
+        metrics_family_members_json(METRIC_FAMILY_WFQ, b);
+        json_buf_raw(b, "}");
+        return !b->lost;
     }
     /* A member exists, so flow_new named the register's context, whose runtime holds every member's bodies. */
     net_reach_census(pending_ctx(), &nr);
@@ -956,11 +921,11 @@ char *result_wfq_json(void) {
     METRIC_SET(reach_ahead_top_min, nr.top_min);
     METRIC_SET(reach_ahead_top_max, nr.top_max);
     METRIC_SET(reach_ahead_top_sum, nr.top_sum);
-    json_buf_raw(&b, "{");
-    metrics_family_members_json(METRIC_FAMILY_WFQ, &b);
-    json_buf_raw(&b, ",");
-    metrics_family_members_json(METRIC_FAMILY_WFQ_FRONTIER, &b);
-    json_buf_raw(&b, "}");
+    json_buf_raw(b, "{");
+    metrics_family_members_json(METRIC_FAMILY_WFQ, b);
+    json_buf_raw(b, ",");
+    metrics_family_members_json(METRIC_FAMILY_WFQ_FRONTIER, b);
+    json_buf_raw(b, "}");
     free(terms);
     free(never_terms);
     free(observed_terms);
@@ -970,10 +935,10 @@ char *result_wfq_json(void) {
     free(never_top);
     free(pick_fresh);
     if (lost) {
-        json_buf_free(&b);
-        return NULL;
+        json_buf_lose(b);
+        return 0;
     }
-    return json_buf_take(&b);
+    return !b->lost;
 }
 
 /* One row composer for the two state-kind histograms, which differ only in the side of the pair counted.
@@ -1085,7 +1050,7 @@ static char *cow_composing_json(void) {
    (cow.c's `g_swap_count`/`g_swap_entries`), `worst` a high-water mark, and `mean` the division
    `entries / installs`, which is not a count and sums with nothing. `entries >= worst` whenever
    `installs > 0`. Sized by composef (solver/compose.h). */
-char *result_swap_json(void) {
+int result_swap_json(JsonBuf *b) {
     long sc = 0, st = 0, sm = 0, hs = 0, he = 0, ds = 0, de = 0;
     long gc = 0, gm = 0, ac = 0, am = 0, agc = 0, agm = 0;
     long dw = 0, dsi = 0, du = 0, dn = 0;
@@ -1093,7 +1058,7 @@ char *result_swap_json(void) {
     long roa = 0, rog = 0, ros = 0, rod = 0;
     RenderingCensus rc;
     char asks[COW_STATE_KINDS_JSON_MAX], made[COW_STATE_KINDS_JSON_MAX];
-    char *sites, *composing, *out;
+    char *sites, *composing;
 
     cow_swap_stats(&sc, &st, &sm);
     cow_coro_swap_stats(&gc, &gm, &ac, &am, &agc, &agm);
@@ -1106,10 +1071,10 @@ char *result_swap_json(void) {
     cow_state_hist_json(asks, sizeof asks, 0, "cowStateAsks");
     cow_state_hist_json(made, sizeof made, 1, "cowStateMade");
     sites = cow_site_hist_json();
-    if (!sites) return NULL;   /* this census is absent — composef's own arm for the same failure */
+    if (!sites) { json_buf_lose(b); return 0; }   /* this census is absent: the allocator refused a row */
     composing = cow_composing_json();
-    if (!composing) { free(sites); return NULL; }
-    out = composef(
+    if (!composing) { free(sites); json_buf_lose(b); return 0; }
+    json_buf_printf(b,
                  "{\"installs\":%ld,\"entries\":%ld,\"worst\":%ld,\"mean\":%.1f,"
                  /* Retention, which the cost rows are blind to: gauges of the live frozen chains
                     (`g_seg_live`/`g_seg_entries_live`), falling whenever a segment is released — a few flows
@@ -1181,7 +1146,7 @@ char *result_swap_json(void) {
                  gc, gm, ac, am, agc, agm, asks, made, sites, composing);
     free(sites);
     free(composing);
-    return out;
+    return !b->lost;
 }
 
 /* What the frontier is made of and what its parked snapshots weigh: solver/cold.h's ColdCensus, this
@@ -1263,9 +1228,8 @@ static char *cursor_hist_json(const long *counts, int n, const char *what)
     return out;
 }
 
-char *result_cold_json(void) {
+int result_cold_json(JsonBuf *b) {
     ColdCensus c;
-    JsonBuf b = JSON_BUF_AT_REST;   /* composed between steps: a refusal makes this census absent */
     /* The step-unit histograms, each composed into its own buffer and spliced as one `%s`. Their width
        STEP_UNITS_JSON_MAX is derived from solver/step_unit.h's list, so an arm added there widens them all.
        `hist` is the members standing in each arm now; `runs` the steps this instance ran in each arm — neither
@@ -1310,7 +1274,6 @@ char *result_cold_json(void) {
     char *sale = NULL;
     char *park_gaps;
     char *ahead;
-    char *out;
     ColdResumed resumed;
     /* The park preview ask census, taken in one call so the partition over its arms is one moment. */
     ColdPreviewCensus pv;
@@ -1354,7 +1317,7 @@ char *result_cold_json(void) {
     /* …and the stretch census's two rows (solver/stretch_census.h). */
     char *swide, *sover;
 
-    if (!cold_census(&c)) return NULL;
+    if (!cold_census(&c)) return 0;
     engine_step_unit_runs(&r);
     cursors = cursor_hist_json(c.program_cursors, c.program_cursor_n, "program-cursor");
     ahead   = cursor_hist_json(c.programs_ahead, c.programs_ahead_n, "remaining-rows");
@@ -1652,7 +1615,7 @@ char *result_cold_json(void) {
         free(acls);
         free(witness);
         cold_census_release(&c);
-        return NULL;
+        return 0;
     }
     METRIC_SET(live, c.flows);
     METRIC_SET(framed, c.framed);
@@ -2072,13 +2035,12 @@ char *result_cold_json(void) {
     METRIC_SET(ep_ask_origin_driven, ep_ask_origin_driven);
     /* The edges' and the rungs' rows are spliced after this family's: each text carries its own leading
        comma, and the empty string is a host with no population (solver/endpoint.h, solver/rung_entry.h). */
-    json_buf_raw(&b, "{");
-    metrics_family_members_json(METRIC_FAMILY_COLD, &b);
-    json_buf_raw(&b, edge);
-    json_buf_raw(&b, xedge);
-    json_buf_raw(&b, rungs);
-    json_buf_raw(&b, "}");
-    out = json_buf_take(&b);
+    json_buf_raw(b, "{");
+    metrics_family_members_json(METRIC_FAMILY_COLD, b);
+    json_buf_raw(b, edge);
+    json_buf_raw(b, xedge);
+    json_buf_raw(b, rungs);
+    json_buf_raw(b, "}");
     free(sale);
     free(swide);
     free(sover);
@@ -2092,7 +2054,7 @@ char *result_cold_json(void) {
     free(witness);
     free(park_gaps);
     cold_census_release(&c);
-    return out;
+    return !b->lost;
 }
 
 /* What the runtime and the C allocator under it hold, every row O(1) but the realm-holder rows: the counts QuickJS keeps where it allocates
@@ -2107,7 +2069,7 @@ char *result_cold_json(void) {
    solver/realm_holders.h's walk of every member's delta chain, taken while a child realm is live. Kinds: every row is a gauge except
    `childRealmsMade` and the `gc` rows but `gcOwed`, lifetime counts and the only rows that may be differenced,
    and `childRealmsPeak`, a high-water mark. Sized by composef. */
-char *result_heap_json(JSContext *ctx) {
+int result_heap_json(JsonBuf *b, JSContext *ctx) {
     JSLiveCounts live;
     JSGCCycleStats gc;
     JSFlowWorkLedger ledger;
@@ -2126,7 +2088,7 @@ char *result_heap_json(JSContext *ctx) {
     NavigableRealmRefSite rsites[NAVIGABLE_REALM_REF_SITES_MAX];
     long rreleased = 0;
     int  rsites_n, ri;
-    char *rsites_json, *heap;
+    char *rsites_json;
     /* The C allocator under the JS heap, which JS_ComputeMemoryUsage cannot see (Lexbor arenas, COW deltas, every
        other malloc): its running total, and its own reading checked against that total (solver/c_alloc.h). A flat
        live total with a climbing arena is fragmentation, not a leak. `null` residue where no reading exists. */
@@ -2151,35 +2113,36 @@ char *result_heap_json(JSContext *ctx) {
     JS_GCCycleStats(rt, &gc);
     JS_FlowWorkLedgerRead(&ledger);
     navigable_realm_refs(NULL, &rmin, &rmax, &rtotal);   /* `live` is navigable_realm_count() one line down */
-    if (!realm_holders_census(&hold))
-        return NULL;   /* refused at the RAM floor: an absent census, which the caller's loop answers */
+    if (!realm_holders_census(&hold)) {
+        json_buf_lose(b);   /* refused at the RAM floor: an absent census, which the caller's loop answers */
+        return 0;
+    }
     rsites_n = navigable_realm_ref_sites(rsites, NAVIGABLE_REALM_REF_SITES_MAX, &rreleased);
     /* `null` for a build that watches no references, never `[]`: an empty array is a run holding no live
        realm, the opposite fact. */
     c_alloc_census(&ca);
     if (ca.residue < 0) snprintf(residue, sizeof residue, "null");
     else                snprintf(residue, sizeof residue, "%lld", ca.residue);
-    rsites_json = composef("%s", rsites_n < 0 ? "null" : "{");
-    for (ri = 0; ri < rsites_n; ri++) {
-        char *next;
-        /* The origin is the engine's own `__func__`, emitted unescaped; the DCHECK makes that an assertion. */
-        DCHECK(rsites[ri].site != NULL && strcspn(rsites[ri].site, "\"\\") == strlen(rsites[ri].site),
-               "a realm's reference origin is not a plain identifier — the origins are the engine's own "
-               "function names, so a quotation mark or a backslash here is a row that came from somewhere "
-               "else and would close this census's JSON string in the middle of a key");
-        next = composef("%s%s\"%s\":[%d,%d,%lld]",
-                        rsites_json, ri ? "," : "", rsites[ri].site,
-                        rsites[ri].min, rsites[ri].max, (long long)rsites[ri].total);
-        free(rsites_json);
-        rsites_json = next;
+    {
+        /* At most NAVIGABLE_REALM_REF_SITES_MAX rows, so one small block. */
+        JsonBuf rs = JSON_BUF_AT_REST;
+
+        json_buf_raw(&rs, rsites_n < 0 ? "null" : "{");
+        for (ri = 0; ri < rsites_n; ri++) {
+            /* The origin is the engine's own `__func__`, emitted unescaped; the DCHECK makes that an assertion. */
+            DCHECK(rsites[ri].site != NULL && strcspn(rsites[ri].site, "\"\\") == strlen(rsites[ri].site),
+                   "a realm's reference origin is not a plain identifier — the origins are the engine's own "
+                   "function names, so a quotation mark or a backslash here is a row that came from somewhere "
+                   "else and would close this census's JSON string in the middle of a key");
+            json_buf_printf(&rs, "%s\"%s\":[%d,%d,%lld]", ri ? "," : "", rsites[ri].site, rsites[ri].min,
+                            rsites[ri].max, (long long)rsites[ri].total);
+        }
+        if (rsites_n >= 0) json_buf_raw(&rs, "}");
+        rsites_json = json_buf_take(&rs);
     }
-    if (rsites_n >= 0) {
-        char *closed = composef("%s}", rsites_json);
-        free(rsites_json);
-        rsites_json = closed;
-    }
-    /* The spliced rows are this function's and die here; the census composef returns is the caller's. */
-    heap = composef(
+    if (!rsites_json) { json_buf_lose(b); return 0; }
+    /* The spliced rows are this function's and die here. */
+    json_buf_printf(b,
                  "{\"allocations\":%lld,\"mallocBytes\":%lld,\"atoms\":%lld,\"objects\":%lld,"
                  "\"shapes\":%lld,\"childRealms\":%d,"
                  "\"childRealmsMade\":%d,\"childRealmsPeak\":%d,\"destroyStep9Releases\":%lld,"
@@ -2216,7 +2179,7 @@ char *result_heap_json(JSContext *ctx) {
                  (unsigned long long)gc.births_life, (unsigned long long)gc.input,
                  (unsigned long long)ledger.births);
     free(rsites_json);
-    return heap;
+    return !b->lost;
 }
 
 #if APICLIENT_DEV
@@ -2245,93 +2208,115 @@ char *result_heap_walk_json(JSContext *ctx) {
 }
 #endif
 
-/* The composition, and nothing else. Each surface serializes itself — endpoint.c walks its deduped endpoints,
-   solve.c its fire-verified sinks — and this only decides that they are one document and what it is called,
-   so no host assembles structure again. */
-char *result_json(JSContext *ctx) { return result_json_census(ctx, NULL); }
-
 /* One attempt of result_json_at_rest's composition (engine_compose_at_rest's `compose`). */
 typedef struct {
     JSContext *ctx;
     const ResultCensus *c;   /* borrowed until an attempt is refused */
-    char *js;
+    JsonBuf *doc;
 } ResultAtRest;
 
 static int result_compose_at_rest(void *arg) {
     ResultAtRest *r = arg;
 
-    r->js = result_json_census(r->ctx, r->c);
+    *r->doc = (JsonBuf)JSON_BUF_AT_REST;
+    if (result_json_census(r->doc, r->ctx, r->c)) return 1;
     /* A sale changes the frontier the borrowed census describes, so a retry composes its own. */
-    if (!r->js) r->c = NULL;
-    return r->js != NULL;
+    r->c = NULL;
+    return 0;
 }
 
 /* See result.h. Every row of one document describes one instant, so the composition never sells mid-walk; `need`
    is the last fitted composition's span. */
-char *result_json_at_rest(JSContext *ctx, const ResultCensus *c) {
+int result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
     static size_t need;
-    ResultAtRest r = { ctx, c, NULL };
+    ResultAtRest r = { ctx, c, doc };
 
-    engine_compose_at_rest(result_compose_at_rest, &r, &need);
-    return r.js;
+    DCHECK(doc->head == NULL && doc->n == 0, "a result document was composed into a buffer that holds bytes");
+    return engine_compose_at_rest(result_compose_at_rest, &r, &need);
 }
 
 void result_census_free(ResultCensus *c) {
-    free(c->swap); free(c->cold); free(c->heap); free(c->wfq); free(c->fork_at);
-    c->swap = c->cold = c->heap = c->wfq = c->fork_at = NULL;
+    json_buf_free(&c->swap); json_buf_free(&c->cold); json_buf_free(&c->heap); json_buf_free(&c->wfq);
+    json_buf_free(&c->fork_at);
 }
 
-char *result_json_census(JSContext *ctx, const ResultCensus *c) {
-    char *eps = endpoint_json_array();
-    char *sinks = solve_json_array(ctx);
+/* The composition, and nothing else. Each surface serializes itself — endpoint.c walks its deduped endpoints,
+   solve.c its fire-verified sinks — and this only decides that they are one document and what it is called,
+   so no host assembles structure again. Each member is composed into its own buffer and copied in a page at a
+   time, so no member is flattened. */
+int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
+    JsonBuf eps = JSON_BUF_AT_REST;
+    JsonBuf sinks = JSON_BUF_AT_REST;
     /* The routed posts this sender made whose messages held unknowns (solver/post_index.h). */
-    char *posts = post_index_json();
-    char *errs = errs_json_array(ERRS_STANDING);
+    JsonBuf posts = JSON_BUF_AT_REST;
+    JsonBuf errs = JSON_BUF_AT_REST;
     /* …and the ones this engine took back (see errs_json_array). Kept apart from `pageErrors`: a page that
        raised nothing and one that handled everything it raised are different pages. */
-    char *errsRetracted = errs_json_array(ERRS_RETRACTED);
+    JsonBuf errsRetracted = JSON_BUF_AT_REST;
     /* …and the ones this engine minted itself: orthogonal to those two, so a message here is also in exactly
        one of them. errs_json_array states the three facts. */
-    char *errsExplored = errs_json_array(ERRS_EXPLORED);
+    JsonBuf errsExplored = JSON_BUF_AT_REST;
     /* The ordering, on the one surface that crosses the ABI — see result.h. Composed here rather than by a host
        so the production entry carries it. */
-    char *wfq = c ? c->wfq : result_wfq_json();
+    JsonBuf wfq = JSON_BUF_AT_REST;
     /* …and what the frontier is made of, what the runtime holds, and what a context switch costs (see
        result.h); `decide.c`'s table joins them as the same question one level down — which predicate grows
        the frontier. Borrowed from `c` when the host has just composed them for its census lines, since each is
        a walk of the frontier and the two consumers are one instant. */
-    char *cold = c ? c->cold : result_cold_json();
-    char *heap = c ? c->heap : result_heap_json(ctx);
-    char *swap = c ? c->swap : result_swap_json();
-    char *forkAt = c ? c->fork_at : decide_fork_json();
+    JsonBuf cold = JSON_BUF_AT_REST;
+    JsonBuf heap = JSON_BUF_AT_REST;
+    JsonBuf swap = JSON_BUF_AT_REST;
+    JsonBuf forkAt = JSON_BUF_AT_REST;
     /* …and what the document asked a standard for that this realm did not answer. An unbuilt API a page
        feature-detects answers `undefined`, so every endpoint and sink behind that guard is unreachable with
        nothing else saying so. Emitted on every document, including ones with no rows, because the run that
        finds nothing is the one whose reasons are wanted. solver/absent.c states the population, denominator,
        kinds and identity. */
-    char *absent = absent_json();
+    JsonBuf absent = JSON_BUF_AT_REST;
     /* …and what the order was denominated in: solver/quantum.h's composer, a property of the host, without
        which two `_wfq` orderings are not comparable (see result.h). */
-    char *quantum = quantum_json();
+    JsonBuf quantum = JSON_BUF_AT_REST;
     /* …and what this instance's emissions were worth against the product (solver/novelty.h): the credit census,
        and every identity it filed, which is how the trusted zone's known set grows. */
-    char *novelty = novelty_json();
+    JsonBuf novelty = JSON_BUF_AT_REST;
     /* …and the unbuilt code this instance crossed (solver/gap_report.h). Emitted on every document, an empty
        list included, since an absent field and a run that crossed none are different statements. */
-    char *gaps = gap_report_json();
+    JsonBuf gaps = JSON_BUF_AT_REST;
     SourceCutCensus cuts = source_cut_census();
     /* No `probeResults` surface: a probe answer is the reply to a deliberately malformed request, which this
        engine cannot make (its only network edge is the pending register, and the host performs a GET through
        safeFetch). extension/lib/req2proto.js issues the probe as the page and writes
        `globalStore.probeResults`; nothing about it crosses this seam. */
-    char *out;
+    int ok = 1;
+    ok &= endpoint_json_array(&eps);
+    ok &= solve_json_array(&sinks, ctx);
+    ok &= post_index_json(&posts);
+    ok &= errs_json_array(&errs, ERRS_STANDING);
+    ok &= errs_json_array(&errsRetracted, ERRS_RETRACTED);
+    ok &= errs_json_array(&errsExplored, ERRS_EXPLORED);
+    if (!c) ok &= result_wfq_json(&wfq);
+    if (!c) ok &= result_cold_json(&cold);
+    if (!c) ok &= result_heap_json(&heap, ctx);
+    if (!c) ok &= result_swap_json(&swap);
+    if (!c) ok &= decide_fork_json(&forkAt);
+    ok &= absent_json(&absent);
+    ok &= quantum_json(&quantum);
+    ok &= novelty_json(&novelty);
+    ok &= gap_report_json(&gaps);
+    /* The census objects, borrowed from `c` when the host has just composed them for its census lines. */
+    const JsonBuf *wfqp = c ? &c->wfq : &wfq;
+    const JsonBuf *coldp = c ? &c->cold : &cold;
+    const JsonBuf *heapp = c ? &c->heap : &heap;
+    const JsonBuf *swapp = c ? &c->swap : &swap;
+    const JsonBuf *forkAtp = c ? &c->fork_at : &forkAt;
 
-    if (!eps || !sinks || !errs || !errsRetracted || !errsExplored || !wfq || !cold || !heap || !swap ||
-        !forkAt || !quantum || !absent || !novelty || !gaps || !posts) {
-        free(eps); free(sinks); free(errs); free(errsRetracted); free(errsExplored); free(posts);
-        if (!c) { free(wfq); free(cold); free(heap); free(swap); free(forkAt); }
-        free(quantum); free(absent); free(novelty); free(gaps);
-        return NULL;
+    if (!ok) {
+        json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&posts); json_buf_free(&errs);
+        json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
+        json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent);
+        json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
+        json_buf_lose(doc);
+        return 0;
     }
     /* Sized by composef (solver/compose.h), so a field added below needs no count, slack or margin. The fit is
        measured in every build, on the same argument list, so release is right for the same reason dev is. */
@@ -2350,11 +2335,11 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
         /* …and why the security array is the length it is: solver/metrics/scensus.def's rows, spliced at the
            top level, and the schema that declares them, which a reader takes the row set and kinds from. On
            the document because the renderer does not tee stdout. */
-        char *scensus = metrics_family_members_text(METRIC_FAMILY_SCENSUS);
+        JsonBuf scensus = JSON_BUF_AT_REST;
         /* …and core/layout/layout_job.h's census, solver/metrics/layout.def's rows, spliced the same way. */
-        char *layoutm = metrics_family_members_text(METRIC_FAMILY_LAYOUT);
-        char *schema = metrics_schema_text();
-        const char *park;   /* the park document, borrowed from the cold tier */
+        JsonBuf layoutm = JSON_BUF_AT_REST;
+        JsonBuf schema = JSON_BUF_AT_REST;
+        JsonBuf park = JSON_BUF_AT_REST;   /* the park document */
         /* …and what this instance did with the records a peer sent it — see engine.h for why the pair travels
            together and why a host's routed count is not comparable to a page's handler invocations. */
         long routedDelivered = 0, routedRefused = 0, routedZeroDelivery = 0;
@@ -2407,15 +2392,15 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                "answers the rest, so every price this document publishes per walk is over the wrong denominator");
         engine_routed_task_census(routedEnds);
         /* A text the allocator refused makes the document absent, which the caller's composition at rest funds. */
-        park = cold_park_json();
-        if (!scensus || !layoutm || !schema || !park) {
-            free(scensus); free(layoutm); free(schema);
-            free(eps); free(sinks); free(errs); free(errsRetracted); free(errsExplored); free(posts);
-            if (!c) { free(wfq); free(cold); free(heap); free(swap); free(forkAt); }
-            free(absent); free(quantum); free(novelty); free(gaps);
-            return NULL;
-        }
-        out = composef("{\"fetchCallSites\":%s,\"securitySinks\":%s,\"pageErrors\":%s,"
+        metrics_family_members_json(METRIC_FAMILY_SCENSUS, &scensus);
+        metrics_family_members_json(METRIC_FAMILY_LAYOUT, &layoutm);
+        metrics_schema_json(&schema);
+        cold_park_json(&park);
+        {
+            const JsonBuf *const pieces[] = { &eps, &sinks, &errs, &errsRetracted, &errsExplored, &posts, &gaps,
+                                              &scensus, &layoutm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
+                                              &absent, &novelty, &quantum, &park };
+        json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"fetchCallSites\":%s,\"securitySinks\":%s,\"pageErrors\":%s,"
                              /* The ones this engine named and then took back — beside `pageErrors` because the two
                                 are disjoint and read together; errs_json_array states the three facts they keep
                                 apart. */
@@ -2549,14 +2534,15 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                              "\"_firstFireWork\":%lld,\"_workRetired\":%lld,"
                              "\"_novelty\":%s,"
                              "\"_quantum\":%s,\"_park\":%s,\"_parkWhy\":\"%s\"}",
-                     eps, sinks, errs, errsRetracted, errsExplored, posts, gaps,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE,
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
                      engine_jobs_queued(), engine_jobs_run(), engine_units_done(), held, made, segf,
                      routedDelivered, routedRefused, routedZeroDelivery, engine_peer_marks_refused(),
                      routedEnds[ROUTED_TASK_FIRED], routedEnds[ROUTED_TASK_TARGET_ORIGIN],
                      routedEnds[ROUTED_TASK_TARGET_GONE], routedEnds[ROUTED_TASK_THREW],
                      routedEnds[ROUTED_TASK_RETRACTED],
-                     scensus, layoutm, schema,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      orphansDriven, orphansAsked,
                      orphanExits.memo, orphanExits.empty, orphanExits.took,
                      gate.asks, gate.none, gate.program, gate.reaction, gate.uninspected,
@@ -2567,7 +2553,8 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                      (unsigned long long)orphanWalk.abandoned, (unsigned long long)orphanWalk.open,
                      (unsigned long long)ancestry.asks, (unsigned long long)ancestry.steps,
                      ancestry.steps_max, ancestry.depth_max,
-                     wfq, cold, heap, swap, forkAt, absent,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
+                     JSON_BUF_PIECE,
                      place.asks, place.served, place.walks, place.placements,
                      place.origin_asks, place.origin_served, place.origin_derived,
                      place.cb_width_asks, place.cb_width_served, place.cb_width_derived,
@@ -2575,23 +2562,18 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                      casc.computed_asks_life, casc.computed_served_life, casc.computed_resolved_life,
                      cuts.taken, cuts.unparked, cuts.shed, cuts.arms, cuts.served, cuts.held_peak, cuts.holds_met,
                      (long long)solve_first_fire_work(), (long long)engine_work_retired(),
-                     novelty,
-                     quantum,
-                     park, engine_park_why());
-        free(scensus);
-        free(layoutm);
-        free(schema);
+                     JSON_BUF_PIECE,
+                     JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, engine_park_why());
+        }
+        json_buf_free(&scensus);
+        json_buf_free(&layoutm);
+        json_buf_free(&schema);
+        json_buf_free(&park);
     }
-    free(eps);
-    free(sinks);
-    free(errs);
-    free(errsRetracted);
-    free(errsExplored);
-    free(posts);
-    if (!c) { free(wfq); free(cold); free(heap); free(swap); free(forkAt); }
-    free(absent);
-    free(quantum);
-    free(novelty);
-    free(gaps);
-    return out;
+    json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&posts); json_buf_free(&errs);
+    json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
+    json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent);
+    json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
+    return !doc->lost;
 }

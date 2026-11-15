@@ -270,34 +270,33 @@ static void json_value(JsonBuf *b, double v) {
     json_buf_raw(b, num);
 }
 
-char *novelty_json(void) {
-    JsonBuf b = JSON_BUF_AT_REST;   /* composed between steps: a refusal makes it absent */
+int novelty_json(JsonBuf *b) {
     long asks = 0, paid = 0, wrote = 0;
-    json_buf_raw(&b, "{"); json_buf_key(&b, "spelling"); json_buf_str(&b, NOVELTY_SPELLING);
-    json_buf_raw(&b, ","); json_buf_key(&b, "scope");
-    if (g_scope) json_buf_str(&b, g_scope); else json_buf_raw(&b, "null");
-    json_buf_raw(&b, ","); json_buf_key(&b, "kinds"); json_buf_raw(&b, "[");
+    json_buf_raw(b, "{"); json_buf_key(b, "spelling"); json_buf_str(b, NOVELTY_SPELLING);
+    json_buf_raw(b, ","); json_buf_key(b, "scope");
+    if (g_scope) json_buf_str(b, g_scope); else json_buf_raw(b, "null");
+    json_buf_raw(b, ","); json_buf_key(b, "kinds"); json_buf_raw(b, "[");
     for (int k = 0; k < NOVELTY_KIND_N; k++) {
         if (novelty_kind_counted[k]) continue;
-        if (b.n && json_buf_last(&b) != '[') json_buf_raw(&b, ",");
-        json_buf_raw(&b, "{"); json_buf_key(&b, "kind"); json_buf_str(&b, novelty_kind_token[k]);
-        json_buf_raw(&b, ","); json_buf_key(&b, "asks"); json_long(&b, g_paid[k] + g_unpaid[k]);
-        json_buf_raw(&b, ","); json_buf_key(&b, "paid"); json_long(&b, g_paid[k]);
-        json_buf_raw(&b, ","); json_buf_key(&b, "knownUnpaid"); json_long(&b, g_unpaid[k]);
-        json_buf_raw(&b, "}");
+        if (b->n && json_buf_last(b) != '[') json_buf_raw(b, ",");
+        json_buf_raw(b, "{"); json_buf_key(b, "kind"); json_buf_str(b, novelty_kind_token[k]);
+        json_buf_raw(b, ","); json_buf_key(b, "asks"); json_long(b, g_paid[k] + g_unpaid[k]);
+        json_buf_raw(b, ","); json_buf_key(b, "paid"); json_long(b, g_paid[k]);
+        json_buf_raw(b, ","); json_buf_key(b, "knownUnpaid"); json_long(b, g_unpaid[k]);
+        json_buf_raw(b, "}");
         asks += g_paid[k] + g_unpaid[k];
         paid += g_paid[k];
     }
-    json_buf_raw(&b, "],"); json_buf_key(&b, "asks"); json_long(&b, asks);
-    json_buf_raw(&b, ","); json_buf_key(&b, "paid"); json_long(&b, paid);
-    json_buf_raw(&b, ","); json_buf_key(&b, "landed"); json_value(&b, g_landed);
-    json_buf_raw(&b, ","); json_buf_key(&b, "known"); json_long(&b, g_known_n);
-    json_buf_raw(&b, ","); json_buf_key(&b, "own"); json_long(&b, g_own_n);
-    json_buf_raw(&b, ","); json_buf_key(&b, "ownKnown"); json_long(&b, g_own_known_n);
-    json_buf_raw(&b, ","); json_buf_key(&b, "refusedTexts"); json_long(&b, g_refused_texts);
+    json_buf_raw(b, "],"); json_buf_key(b, "asks"); json_long(b, asks);
+    json_buf_raw(b, ","); json_buf_key(b, "paid"); json_long(b, paid);
+    json_buf_raw(b, ","); json_buf_key(b, "landed"); json_value(b, g_landed);
+    json_buf_raw(b, ","); json_buf_key(b, "known"); json_long(b, g_known_n);
+    json_buf_raw(b, ","); json_buf_key(b, "own"); json_long(b, g_own_n);
+    json_buf_raw(b, ","); json_buf_key(b, "ownKnown"); json_long(b, g_own_known_n);
+    json_buf_raw(b, ","); json_buf_key(b, "refusedTexts"); json_long(b, g_refused_texts);
     /* Every identity this instance filed, known ones included: the zone's union is idempotent, and a known line
        is what says this instance reached it too. */
-    json_buf_raw(&b, ","); json_buf_key(&b, "identities"); json_buf_raw(&b, "[");
+    json_buf_raw(b, ","); json_buf_key(b, "identities"); json_buf_raw(b, "[");
     for (size_t i = 0; i < g_cap; i++) {
         char line[64];
         int w;
@@ -308,27 +307,27 @@ char *novelty_json(void) {
             : snprintf(line, sizeof line, "%s %016llx%016llx", novelty_kind_token[SLOT_AT(i)->kind],
                        (unsigned long long)SLOT_AT(i)->id.hi, (unsigned long long)SLOT_AT(i)->id.lo);
         CHECK(w > 0 && (size_t)w < sizeof line, "novelty: an identity line did not fit its buffer");
-        if (wrote++) json_buf_raw(&b, ",");
-        json_buf_str(&b, line);
+        if (wrote++) json_buf_raw(b, ",");
+        json_buf_str(b, line);
     }
     DCHECK(wrote == g_own_n, "the identity set's own flags do not number the identities this instance filed");
-    json_buf_raw(&b, "],"); json_buf_key(&b, "drives"); json_buf_raw(&b, "{");
-    json_buf_key(&b, "seeded"); json_long(&b, g_drives_n);
-    json_buf_raw(&b, ","); json_buf_key(&b, "lowered"); json_long(&b, g_drives_lowered);
-    json_buf_raw(&b, ","); json_buf_key(&b, "list"); json_buf_raw(&b, "[");
+    json_buf_raw(b, "],"); json_buf_key(b, "drives"); json_buf_raw(b, "{");
+    json_buf_key(b, "seeded"); json_long(b, g_drives_n);
+    json_buf_raw(b, ","); json_buf_key(b, "lowered"); json_long(b, g_drives_lowered);
+    json_buf_raw(b, ","); json_buf_key(b, "list"); json_buf_raw(b, "[");
     for (long i = 0; i < g_drives_n; i++) {
         char line[64];
         int w = snprintf(line, sizeof line, "drive %016llx%016llx", (unsigned long long)DRIVE_AT(i)->id.hi,
                          (unsigned long long)DRIVE_AT(i)->id.lo);
         CHECK(w > 0 && (size_t)w < sizeof line, "novelty: a drive line did not fit its buffer");
-        if (i) json_buf_raw(&b, ",");
-        json_buf_raw(&b, "{"); json_buf_key(&b, "identity"); json_buf_str(&b, line);
-        json_buf_raw(&b, ","); json_buf_key(&b, "seen"); json_long(&b, (long)DRIVE_AT(i)->seen);
-        json_buf_raw(&b, ","); json_buf_key(&b, "visits"); json_long(&b, (long)DRIVE_AT(i)->visits);
-        json_buf_raw(&b, "}");
+        if (i) json_buf_raw(b, ",");
+        json_buf_raw(b, "{"); json_buf_key(b, "identity"); json_buf_str(b, line);
+        json_buf_raw(b, ","); json_buf_key(b, "seen"); json_long(b, (long)DRIVE_AT(i)->seen);
+        json_buf_raw(b, ","); json_buf_key(b, "visits"); json_long(b, (long)DRIVE_AT(i)->visits);
+        json_buf_raw(b, "}");
     }
-    json_buf_raw(&b, "]}}");
-    return json_buf_take(&b);
+    json_buf_raw(b, "]}}");
+    return !b->lost;
 }
 
 void novelty_free(void) {

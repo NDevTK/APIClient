@@ -517,7 +517,9 @@ for (;;) {
    is the true value of that instant rather than a summary of the run — the series above is what says how it
    got here. solver/result.c emits `{"members":0}` with NO term rows when the census is taken with nothing
    standing, so an absent row here is correct and is not a field that went missing. */
-const json = str("qjs_result");
+/* The document crosses in pages (main.c's qjs_result_next), joined into one document here. */
+let json = str("qjs_result");
+for (let page = str("qjs_result_next"); page !== ""; page = str("qjs_result_next")) json += page;
 if (!json) fail("qjs_result answered nothing — the result document did not serialize");
 const out = JSON.parse(json);
 /* THE SURFACE ONE LAST TIME, FROM THE TERMINAL DOCUMENT, AND IT IS NOT THE ONLY COPY ANY MORE — the rows the

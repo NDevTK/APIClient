@@ -70,18 +70,17 @@ void post_index_record(const PostIndexHead *h, const PostIndexSymbol *syms, size
     g_posts_n++;
 }
 
-char *post_index_json(void)
+int post_index_json(JsonBuf *b)
 {
-    JsonBuf b = JSON_BUF_AT_REST;   /* composed between steps: a refusal makes it absent */
     size_t i;
 
-    json_buf_raw(&b, "[");
+    json_buf_raw(b, "[");
     for (i = 0; i < g_posts_n; i++) {
-        if (i) json_buf_raw(&b, ",");
-        json_buf_raw(&b, g_posts[i].json);
+        if (i) json_buf_raw(b, ",");
+        json_buf_raw(b, g_posts[i].json);
     }
-    json_buf_raw(&b, "]");
-    return json_buf_take(&b);
+    json_buf_raw(b, "]");
+    return !b->lost;
 }
 
 void post_index_free(void)

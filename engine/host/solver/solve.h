@@ -13,6 +13,7 @@
 #ifndef ENGINE_HOST_SOLVER_SOLVE_H
 #define ENGINE_HOST_SOLVER_SOLVE_H
 
+#include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include "quickjs.h"
 #include "core/fetch/fetch.h"   /* the request a request-class fire reads */
 struct Flow;
@@ -526,7 +527,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
    PERFORM one, but it never decides which source uses which — that was a `{hash}|{search}|{pm}|{reply}` table
    in the offscreen matching a display shape this engine has never emitted, which is why live verify could not
    build a PoC for any finding it produces. */
-char *solve_json_array(JSContext *ctx);
+int solve_json_array(JsonBuf *b, JSContext *ctx);   /* written at the end of `b`; 0 when `b` was lost */
 int   solve_count(void);
 
 #endif

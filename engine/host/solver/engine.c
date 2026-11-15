@@ -14766,19 +14766,19 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
     }
 }
 
-/* Sells or moves at rest until one block of `bytes` can be allocated, or nothing is left to sell: 1 once it fits,
-   0 at the floor. The probe (c_alloc_probe) proves that the allocator holds `bytes` together now, which is at least
-   what a composition spending them in pieces needs. */
+/* Sells or moves at rest until `bytes` can be allocated in pages, or nothing is left to sell: 1 once they fit, 0 at
+   the floor. A composition at rest asks for no block over a page (asserted in engine_compose_at_rest), so the probe
+   (c_alloc_probe_pages) asks the question the composition will. */
 static int engine_headroom_at_rest(size_t bytes) {
     for (;;) {
-        if (bytes == 0 || c_alloc_probe(bytes)) return 1;   /* the sale below is the one this loop makes, at rest */
+        if (bytes == 0 || c_alloc_probe_pages(bytes)) return 1;   /* the sale below is the one this loop makes, at rest */
         if (!engine_reclaim_at_rest()) {
             /* The floor: the composition's own CHECK answers. Reached only with nothing left to sell, so a frontier
                still holding resident members other than the running one means the probe asked for what no sale can
                give. */
             DCHECKF(flow_count() - flow_cold_count() <= 1,
                     "headroom for %zu bytes met the floor with %d resident members still in the frontier (live %zu, "
-                    "footprint %zu) — a sale was refused, or the probe asks for one block the freed memory cannot form",
+                    "footprint %zu) — a sale was refused, or the freed memory cannot form page-sized blocks",
                     bytes, flow_count() - flow_cold_count(), c_alloc_live(), c_alloc_footprint());
             return 0;
         }
@@ -14826,10 +14826,18 @@ int engine_compose_at_rest(int (*compose)(void *arg), void *arg, size_t *need) {
     for (;;) {
         size_t ask = 0, refused = 0;
 
+        size_t outer, block;
+
         attempts++;
         if (c_alloc_span_measured()) c_alloc_span_open();
+        outer = c_alloc_block_watch_open();
         ok = compose(arg);
+        block = c_alloc_block_watch_take(outer);
         if (c_alloc_span_measured()) ask = c_alloc_span_take(&refused);
+        DCHECKF(block <= BUCKET_PAGE_BYTES,
+                "a composition between steps asked the allocator for one block of %zu bytes — a block sized by what "
+                "it composes, which at the RAM floor only new address space can answer; compose into pages "
+                "(core/json_buf.h)", block);
         if (ok) {
             *need = ask;
             break;
@@ -16727,20 +16735,27 @@ void engine_set_park_hook(int (*want_park)(void)) { g_park_hook = want_park; }
  * this return on `qjs_emit_partial` to stream its findings too. */
 /* The five census lines one sample composes (engine_census_emit), as engine_compose_at_rest's `compose`: all five,
    or none and 0 when the allocator refused one. */
-typedef struct { char *swap, *cold, *heap, *wfq, *forks; } CensusLines;
+typedef struct { JsonBuf swap, cold, heap, wfq, forks; } CensusLines;
 
 static int census_lines_compose(void *arg) {
     CensusLines *l = arg;
+    int ok = 1;
 
-    l->swap = result_swap_json();
-    l->cold = result_cold_json();
-    l->heap = result_heap_json(g_sess_ctx);
-    l->wfq = result_wfq_json();
-    l->forks = decide_fork_json();
-    if (l->swap && l->cold && l->heap && l->wfq && l->forks) return 1;
-    free(l->swap); free(l->cold); free(l->heap); free(l->wfq); free(l->forks);
-    *l = (CensusLines){ NULL };
+    *l = (CensusLines){ JSON_BUF_AT_REST, JSON_BUF_AT_REST, JSON_BUF_AT_REST, JSON_BUF_AT_REST, JSON_BUF_AT_REST };
+    ok &= result_swap_json(&l->swap);
+    ok &= result_cold_json(&l->cold);
+    ok &= result_heap_json(&l->heap, g_sess_ctx);
+    ok &= result_wfq_json(&l->wfq);
+    ok &= decide_fork_json(&l->forks);
+    if (ok) return 1;
+    json_buf_free(&l->swap); json_buf_free(&l->cold); json_buf_free(&l->heap); json_buf_free(&l->wfq);
+    json_buf_free(&l->forks);
     return 0;
+}
+
+/* Whether a census composer's bytes are a closed object with room for the ordinal before its first row. */
+static int census_line_object(const JsonBuf *b) {
+    return b->n >= 2 && json_buf_at(b, 0) == '{' && json_buf_last(b) == '}';
 }
 
 int engine_census_emit(ResultCensus *keep)
@@ -16778,8 +16793,7 @@ int engine_census_emit(ResultCensus *keep)
        cursor's question about the document, and the @S array carries every candidate's sink and payload. */
     {
         static size_t need;
-        CensusLines l = { NULL };
-        char *swap, *cold, *heap, *wfq, *forks;
+        CensusLines l;
         /* The composers walk the frontier with the safepoint closed, so an allocation they are refused cannot sell
            a flow and answers an absent census instead (composef's NULL, JSON_BUF_AT_REST): the whole census is
            dropped, funded at rest and composed again (engine_compose_at_rest). */
@@ -16790,7 +16804,6 @@ int engine_census_emit(ResultCensus *keep)
               "are the whole of what this host says about the frontier it is draining, and a run that "
               "continues without one reports its cost, its heap and its order as an absence that reads "
               "exactly like a zero");
-        swap = l.swap; cold = l.cold; heap = l.heap; wfq = l.wfq; forks = l.forks;
         /* One print per marker, because a marker is what a reader matches on: build.mjs greps
          * `^@COLD (\{.*\})$` and `^@WFQ (\{.*\})$`, and one format string carrying five would bury four markers
          * mid-emission. The marker stays a literal at the head of its own format string, which is why the ordinal
@@ -16817,8 +16830,8 @@ int engine_census_emit(ResultCensus *keep)
          * fourth namespace in `forkReading`, a census-owned member admitted by name as its two bounds are, with its
          * empty-table sentence rewritten to mean "the ordinal and no rows". Absence shows as: a @FORKAT line that
          * cannot be placed in a series without counting the @COLD lines above it. */
-        DCHECK(swap[0] == '{' && swap[1] != '\0' && cold[0] == '{' && cold[1] != '\0'
-                   && heap[0] == '{' && heap[1] != '\0' && wfq[0] == '{' && wfq[1] != '\0',
+        DCHECK(census_line_object(&l.swap) && census_line_object(&l.cold) && census_line_object(&l.heap) &&
+                   census_line_object(&l.wfq),
                "a census composer handed this host bytes that are not a closed object — the four emissions "
                "below splice the sample ordinal in front of the composer's first row by stepping one byte past "
                "its opening brace, so a body that does not open on `{` goes out with its first character eaten "
@@ -16829,18 +16842,29 @@ int engine_census_emit(ResultCensus *keep)
                "the two lines above this comment and emitted on the four below it, so which composer to open "
                "is named by which of those four objects is malformed and a reader is standing in the block "
                "either way");
-        printf("@SWAP {\"censusSeq\":%ld%s%s\n", seq, swap[1] == '}' ? "" : ",", swap + 1);
-        printf("@COLD {\"censusSeq\":%ld%s%s\n", seq, cold[1] == '}' ? "" : ",", cold + 1);
-        printf("@HEAP {\"censusSeq\":%ld%s%s\n", seq, heap[1] == '}' ? "" : ",", heap + 1);
-        printf("@WFQ {\"censusSeq\":%ld%s%s\n", seq, wfq[1] == '}' ? "" : ",", wfq + 1);
-        printf("@FORKAT %s\n", forks);
+        printf("@SWAP {\"censusSeq\":%ld%s", seq, json_buf_at(&l.swap, 1) == '}' ? "" : ",");
+        json_buf_write(&l.swap, 1, stdout);
+        printf("\n");
+        printf("@COLD {\"censusSeq\":%ld%s", seq, json_buf_at(&l.cold, 1) == '}' ? "" : ",");
+        json_buf_write(&l.cold, 1, stdout);
+        printf("\n");
+        printf("@HEAP {\"censusSeq\":%ld%s", seq, json_buf_at(&l.heap, 1) == '}' ? "" : ",");
+        json_buf_write(&l.heap, 1, stdout);
+        printf("\n");
+        printf("@WFQ {\"censusSeq\":%ld%s", seq, json_buf_at(&l.wfq, 1) == '}' ? "" : ",");
+        json_buf_write(&l.wfq, 1, stdout);
+        printf("\n");
+        printf("@FORKAT ");
+        json_buf_write(&l.forks, 0, stdout);
+        printf("\n");
         if (keep) {
-            DCHECK(!keep->swap && !keep->cold && !keep->heap && !keep->wfq && !keep->fork_at,
+            DCHECK(!keep->swap.n && !keep->cold.n && !keep->heap.n && !keep->wfq.n && !keep->fork_at.n,
                    "a census was handed to a holder that still owns a previous one — the host frees each sample's "
                    "objects after the document that borrows them, so a held sample would leak");
-            keep->swap = swap; keep->cold = cold; keep->heap = heap; keep->wfq = wfq; keep->fork_at = forks;
+            keep->swap = l.swap; keep->cold = l.cold; keep->heap = l.heap; keep->wfq = l.wfq; keep->fork_at = l.forks;
         } else {
-            free(swap); free(cold); free(heap); free(wfq); free(forks);
+            json_buf_free(&l.swap); json_buf_free(&l.cold); json_buf_free(&l.heap); json_buf_free(&l.wfq);
+            json_buf_free(&l.forks);
         }
     }
     fflush(stdout);

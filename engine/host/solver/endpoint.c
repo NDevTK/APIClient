@@ -3576,10 +3576,9 @@ char *endpoint_xhr_edge_rows(void) {
 }
 
 /* Serialize the @H surface directly to a JSON string in C (caller frees), with core/json_buf.h's writer. */
-char *endpoint_json_array(void) {
-    JsonBuf b = JSON_BUF_AT_REST;   /* composed between steps: a refusal makes it absent */
+int endpoint_json_array(JsonBuf *b) {
     int wrote_one = 0;
-    json_buf_raw(&b, "[");
+    json_buf_raw(b, "[");
     for (int i = 0; i < g_eps_n; i++) {
         Endpoint *e = &g_eps[i];
         /* A resource that turned out to be a static asset is not an endpoint, and this is the only place that can
@@ -3587,10 +3586,10 @@ char *endpoint_json_array(void) {
            loop index: an index-keyed comma would emit a leading one when record 0 is skipped, invalid JSON on a
            document delivered in one parse. */
         if (e->is_asset) continue;
-        if (wrote_one) json_buf_raw(&b, ",");
+        if (wrote_one) json_buf_raw(b, ",");
         wrote_one = 1;
-        json_buf_raw(&b, "{"); json_buf_key(&b, "method"); json_buf_str(&b, e->method);
-        json_buf_raw(&b, ","); json_buf_key(&b, "url"); json_buf_str(&b, e->path);
+        json_buf_raw(b, "{"); json_buf_key(b, "method"); json_buf_str(b, e->method);
+        json_buf_raw(b, ","); json_buf_key(b, "url"); json_buf_str(b, e->path);
         /* And the body this engine could not name, as bytes plus the type that decides how to read them. A
            consumer reads their presence as the positive statement "this request sends a body this engine has no
            reader for", never as a hole to default past. */
@@ -3599,27 +3598,27 @@ char *endpoint_json_array(void) {
                    "one request body was recorded under more than one of the three body claims (sent bytes, an "
                    "unknown's display spelling, an example) — body_store sets exactly one, so this is two sightings "
                    "merged across the grade");
-            if (e->body_mime) { json_buf_raw(&b, ","); json_buf_key(&b, "bodyMime"); json_buf_str(&b, e->body_mime); }
+            if (e->body_mime) { json_buf_raw(b, ","); json_buf_key(b, "bodyMime"); json_buf_str(b, e->body_mime); }
             /* Three keys, so the consumer never guesses: `bodyBase64` is the replay claim, `bodyShape` a statement
                about which source composes the body, and `bodyExampleBase64` what the payload looks like at the byte
                ranges `params` names. The third carries its refusal in its spelling, so a consumer skimming for a
                payload to replay cannot mistake it for `bodyBase64`, where a sibling flag would be the field a
                reader defaults past. It is emitted beside the span params: they are the addresses, it the content. */
-            if (e->body_b64)   { json_buf_raw(&b, ","); json_buf_key(&b, "bodyBase64"); json_buf_str(&b, e->body_b64); }
-            if (e->body_shape) { json_buf_raw(&b, ","); json_buf_key(&b, "bodyShape");  json_buf_str(&b, e->body_shape); }
+            if (e->body_b64)   { json_buf_raw(b, ","); json_buf_key(b, "bodyBase64"); json_buf_str(b, e->body_b64); }
+            if (e->body_shape) { json_buf_raw(b, ","); json_buf_key(b, "bodyShape");  json_buf_str(b, e->body_shape); }
             if (e->body_example_b64) {
-                json_buf_raw(&b, ","); json_buf_key(&b, "bodyExampleBase64"); json_buf_str(&b, e->body_example_b64);
+                json_buf_raw(b, ","); json_buf_key(b, "bodyExampleBase64"); json_buf_str(b, e->body_example_b64);
             }
         }
         /* And what this record is evidence of, always, in the three words the pending line spells, through
            solver/engine.h's `engine_provenance_token`, so a zone reading both about one app meets one vocabulary.
            No absence-is-the-statement here, unlike `excludes` and `bounds`: the three words cover every way this
            engine comes to know an address, so a silent grade would be read as `observed`, the strongest. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "provenance");
-        json_buf_str(&b, engine_provenance_token(e->prov));
+        json_buf_raw(b, ","); json_buf_key(b, "provenance");
+        json_buf_str(b, engine_provenance_token(e->prov));
         /* …and whose act the sighting was, always: a boolean the zone folds per method (endpoint.h). */
-        json_buf_raw(&b, ","); json_buf_key(&b, "driven");
-        json_buf_raw(&b, e->driven ? "true" : "false");
+        json_buf_raw(b, ","); json_buf_key(b, "driven");
+        json_buf_raw(b, e->driven ? "true" : "false");
         /* And which mechanism composed the address and whether the page's code had run when it did, always, for
          * `provenance`'s reason: `epEmitted - epPreProgram` bounds how many addresses forced execution can have
          * contributed and names none, so a reader could not tell a run that learned ten gated API calls from one
@@ -3639,23 +3638,23 @@ char *endpoint_json_array(void) {
          * `method+host+path` key). That reader buckets an absent key as its own third state rather than asserting
          * presence, because the zone's JavaScript is live on write and these bytes only after a build; the
          * tolerance is the JS half's to drop, and this file writes both keys on every row in every build. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "door");
-        json_buf_str(&b, endpoint_door_token(e->door));
-        json_buf_raw(&b, ","); json_buf_key(&b, "mintedAt");
-        json_buf_str(&b, e->pre_program ? "pre-program" : "post-program");
+        json_buf_raw(b, ","); json_buf_key(b, "door");
+        json_buf_str(b, endpoint_door_token(e->door));
+        json_buf_raw(b, ","); json_buf_key(b, "mintedAt");
+        json_buf_str(b, e->pre_program ? "pre-program" : "post-program");
         /* And the third fact about the sighting, which neither of those implies: whether the run had determined the
            address and whose unknown it rests on (a literal chunk URL through `module-import` and
            `/api/{location.hash}` through `fetch` share no class). The whose fact is in this one word rather than a
            column of its own. Written on every row in every build, so a consumer's `(unstated)` bucket stays a fact
            about the build (endpoint.h). */
-        json_buf_raw(&b, ","); json_buf_key(&b, "addressClass");
-        json_buf_str(&b, endpoint_address_class_token(e->addr_class));
+        json_buf_raw(b, ","); json_buf_key(b, "addressClass");
+        json_buf_str(b, endpoint_address_class_token(e->addr_class));
         /* And whether the address may rest on bytes this engine chose (endpoint.h's ENDPOINT_WITNESS_CLASSES), a
            may beside the class, adjacent so the pair is legible per row. Written on every row in every build. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "witnessClass");
-        json_buf_str(&b, endpoint_witness_class_token(e->witness_class));
-        json_buf_raw(&b, ","); json_buf_key(&b, "witness");
-        witness_json(&b, e);
+        json_buf_raw(b, ","); json_buf_key(b, "witnessClass");
+        json_buf_str(b, endpoint_witness_class_token(e->witness_class));
+        json_buf_raw(b, ","); json_buf_key(b, "witness");
+        witness_json(b, e);
         /* And the operand the address class was derived from, which none of the columns above publishes:
          * `addressClass` says the run held an unknown somebody outside this engine supplied, and only this says
          * which component carried the bytes in, so it is the per-row observation a reader checks the whose
@@ -3680,94 +3679,94 @@ char *endpoint_json_array(void) {
          * speller `derived_root_join` live) and called from here, never composed here. Absence shows as: this
          * column moving between two runs of one artifact over one document, read per row, since which sighting
          * raises a record's class first depends on the interleaving. */
-        json_buf_raw(&b, ","); json_buf_key(&b, "addressRoot");
-        if (e->addr_class == EPA_CONCRETE)   json_buf_raw(&b, "null");
-        else if (!e->addr_root)              json_buf_raw(&b, "false");
-        else                                 json_buf_str(&b, e->addr_root);
-        json_buf_raw(&b, ","); json_buf_key(&b, "attackerRooted");
-        if (!endpoint_marked(e)) json_buf_raw(&b, "false");
+        json_buf_raw(b, ","); json_buf_key(b, "addressRoot");
+        if (e->addr_class == EPA_CONCRETE)   json_buf_raw(b, "null");
+        else if (!e->addr_root)              json_buf_raw(b, "false");
+        else                                 json_buf_str(b, e->addr_root);
+        json_buf_raw(b, ","); json_buf_key(b, "attackerRooted");
+        if (!endpoint_marked(e)) json_buf_raw(b, "false");
         else {
-            json_buf_raw(&b, "{");
+            json_buf_raw(b, "{");
             if (e->atk_addr_root) {
-                json_buf_key(&b, "address"); json_buf_str(&b, e->atk_addr_root); json_buf_raw(&b, ",");
+                json_buf_key(b, "address"); json_buf_str(b, e->atk_addr_root); json_buf_raw(b, ",");
             }
             if (e->natk_hdrs) {
-                json_buf_key(&b, "headers"); json_buf_raw(&b, "{");
+                json_buf_key(b, "headers"); json_buf_raw(b, "{");
                 for (int j = 0; j < e->natk_hdrs; j++) {
-                    if (j) json_buf_raw(&b, ",");
-                    json_buf_str(&b, e->atk_hdrs[j].name);   /* a header name is data, as in `headers` below */
-                    json_buf_raw(&b, ":");
-                    json_buf_str(&b, e->atk_hdrs[j].root);
+                    if (j) json_buf_raw(b, ",");
+                    json_buf_str(b, e->atk_hdrs[j].name);   /* a header name is data, as in `headers` below */
+                    json_buf_raw(b, ":");
+                    json_buf_str(b, e->atk_hdrs[j].root);
                 }
-                json_buf_raw(&b, "},");
+                json_buf_raw(b, "},");
             }
             if (e->natk_body) {
-                json_buf_key(&b, "body"); json_buf_raw(&b, "[");
+                json_buf_key(b, "body"); json_buf_raw(b, "[");
                 for (int j = 0; j < e->natk_body; j++) {
-                    if (j) json_buf_raw(&b, ",");
-                    json_buf_str(&b, e->atk_body_roots[j]);
+                    if (j) json_buf_raw(b, ",");
+                    json_buf_str(b, e->atk_body_roots[j]);
                 }
-                json_buf_raw(&b, "],");
+                json_buf_raw(b, "],");
             }
-            json_buf_key(&b, "victimAct"); json_buf_raw(&b, e->atk_victim_act ? "true" : "false");
-            json_buf_raw(&b, "}");
+            json_buf_key(b, "victimAct"); json_buf_raw(b, e->atk_victim_act ? "true" : "false");
+            json_buf_raw(b, "}");
         }
         DCHECK(endpoint_marked(e) == (e->natk_deliveries > 0),
                "a record's mark and its deliveries disagree about whether a sighting marked it");
         DCHECK(e->creds_seen && e->dest_seen, "a record states no sighting's credentials mode or destination");
-        json_buf_raw(&b, ","); json_buf_key(&b, "credentials"); json_buf_raw(&b, "[");
+        json_buf_raw(b, ","); json_buf_key(b, "credentials"); json_buf_raw(b, "[");
         for (int c = FETCH_CREDENTIALS_UNPLACED, first = 1; c <= FETCH_CREDENTIALS_INCLUDE; c++) {
             if (!(e->creds_seen & (1u << c))) continue;
-            if (!first) json_buf_raw(&b, ",");
+            if (!first) json_buf_raw(b, ",");
             first = 0;
-            if (c == FETCH_CREDENTIALS_UNPLACED) json_buf_raw(&b, "null");
-            else json_buf_str(&b, fetch_credentials_token((FetchCredentialsMode)c));
+            if (c == FETCH_CREDENTIALS_UNPLACED) json_buf_raw(b, "null");
+            else json_buf_str(b, fetch_credentials_token((FetchCredentialsMode)c));
         }
-        json_buf_raw(&b, "]");
-        json_buf_raw(&b, ","); json_buf_key(&b, "destinations"); json_buf_raw(&b, "[");
+        json_buf_raw(b, "]");
+        json_buf_raw(b, ","); json_buf_key(b, "destinations"); json_buf_raw(b, "[");
         for (int d = EPDST_SAME_ORIGIN, first = 1; d <= EPDST_UNKNOWN; d++) {
             if (!(e->dest_seen & (1u << d))) continue;
-            if (!first) json_buf_raw(&b, ",");
+            if (!first) json_buf_raw(b, ",");
             first = 0;
-            json_buf_str(&b, ep_dest_token[d]);
+            json_buf_str(b, ep_dest_token[d]);
         }
-        json_buf_raw(&b, "]");
-        json_buf_raw(&b, ","); json_buf_key(&b, "attackerNeeds");
-        if (!e->natk_deliveries) json_buf_raw(&b, "false");
+        json_buf_raw(b, "]");
+        json_buf_raw(b, ","); json_buf_key(b, "attackerNeeds");
+        if (!e->natk_deliveries) json_buf_raw(b, "false");
         else {
-            json_buf_raw(&b, "{"); json_buf_key(&b, "common"); json_buf_raw(&b, e->atk_common ? "true" : "false");
-            json_buf_raw(&b, ","); json_buf_key(&b, "deliveries"); json_buf_raw(&b, "[");
+            json_buf_raw(b, "{"); json_buf_key(b, "common"); json_buf_raw(b, e->atk_common ? "true" : "false");
+            json_buf_raw(b, ","); json_buf_key(b, "deliveries"); json_buf_raw(b, "[");
             for (int k = 0; k < e->natk_deliveries; k++) {
-                if (k) json_buf_raw(&b, ",");
-                json_buf_raw(&b, e->atk_deliveries[k]);
+                if (k) json_buf_raw(b, ",");
+                json_buf_raw(b, e->atk_deliveries[k]);
             }
-            json_buf_raw(&b, "]}");
+            json_buf_raw(b, "]}");
         }
-        json_buf_raw(&b, ","); json_buf_key(&b, "assumes");
-        if (!e->asm_asked) json_buf_raw(&b, "null");
+        json_buf_raw(b, ","); json_buf_key(b, "assumes");
+        if (!e->asm_asked) json_buf_raw(b, "null");
         else {
-            json_buf_raw(&b, "[");
+            json_buf_raw(b, "[");
             for (int k = 0; k < e->nasm; k++) {
-                if (k) json_buf_raw(&b, ",");
-                json_buf_raw(&b, "[");
+                if (k) json_buf_raw(b, ",");
+                json_buf_raw(b, "[");
                 for (int j = 0; j < e->asets[k].n; j++) {
                     const char *x = e->asets[k].e[j], *sep = strchr(x, '\x1f');
                     char kind[24];
                     CHECK(sep && (size_t)(sep - x) < sizeof kind, "endpoint: an assumption entry has no kind");
                     memcpy(kind, x, (size_t)(sep - x)); kind[sep - x] = 0;
-                    if (j) json_buf_raw(&b, ",");
-                    json_buf_raw(&b, "{"); json_buf_key(&b, "kind"); json_buf_str(&b, kind);
-                    json_buf_raw(&b, ","); json_buf_key(&b, "name"); json_buf_str(&b, sep + 1);
-                    json_buf_raw(&b, "}");
+                    if (j) json_buf_raw(b, ",");
+                    json_buf_raw(b, "{"); json_buf_key(b, "kind"); json_buf_str(b, kind);
+                    json_buf_raw(b, ","); json_buf_key(b, "name"); json_buf_str(b, sep + 1);
+                    json_buf_raw(b, "}");
                 }
-                json_buf_raw(&b, "]");
+                json_buf_raw(b, "]");
             }
-            json_buf_raw(&b, "]");
+            json_buf_raw(b, "]");
         }
-        json_buf_raw(&b, ","); json_buf_key(&b, "params"); json_buf_raw(&b, "[");
+        json_buf_raw(b, ","); json_buf_key(b, "params"); json_buf_raw(b, "[");
         for (int j = 0; j < e->np; j++) {
-            if (j) json_buf_raw(&b, ",");
-            json_buf_raw(&b, "{"); json_buf_key(&b, "name"); json_buf_str(&b, e->params[j].name);
+            if (j) json_buf_raw(b, ",");
+            json_buf_raw(b, "{"); json_buf_key(b, "name"); json_buf_str(b, e->params[j].name);
             /* A CHECK, not a DCHECK, because the subscript is on the next line in every build: `ep_loc_name` is a
                three-element table, and an out-of-range read would hand `json_buf_str` a pointer assembled from
                whatever the link placed after it (check.h: the wasm build does not fault on that), emitting a
@@ -3777,7 +3776,7 @@ char *endpoint_json_array(void) {
                   "its name table are read together at exactly this line, so one grown without the other "
                   "would index outside a three-entry table and emit whatever that address holds as the "
                   "param's location");
-            json_buf_raw(&b, ","); json_buf_key(&b, "location"); json_buf_str(&b, ep_loc_name[e->params[j].loc]);
+            json_buf_raw(b, ","); json_buf_key(b, "location"); json_buf_str(b, ep_loc_name[e->params[j].loc]);
             /* And whether this param's value ever named a hole, always, for `provenance`'s reason: the two words are
                exhaustive over the ways a value reaches this surface. It makes the silences below readable:
                `excludes` absent says no equality gate over this hole took its false arm on every path, which
@@ -3788,19 +3787,19 @@ char *endpoint_json_array(void) {
                `concolic_hole_key`'s own: it answers NULL where a shape "names no hole at all (a concrete value has
                no domain to look up and must not borrow one)", so `concrete` names exactly the case that gates the
                reads out, and `unknown` is the other. */
-            json_buf_raw(&b, ","); json_buf_key(&b, "valueClass");
-            json_buf_str(&b, e->params[j].has_hole ? "unknown" : "concrete");
-            json_buf_raw(&b, ","); json_buf_key(&b, "validValues"); json_buf_raw(&b, "[");
-            for (int k = 0; k < e->params[j].nvals; k++) { if (k) json_buf_raw(&b, ","); json_buf_str(&b, e->params[j].vals[k]); }
-            json_buf_raw(&b, "]");
+            json_buf_raw(b, ","); json_buf_key(b, "valueClass");
+            json_buf_str(b, e->params[j].has_hole ? "unknown" : "concrete");
+            json_buf_raw(b, ","); json_buf_key(b, "validValues"); json_buf_raw(b, "[");
+            for (int k = 0; k < e->params[j].nvals; k++) { if (k) json_buf_raw(b, ","); json_buf_str(b, e->params[j].vals[k]); }
+            json_buf_raw(b, "]");
             /* The domain, and only where one was observed: an empty array would be a third state a consumer could
                not tell from an unconstrained param, so the absence is the statement that no equality gate over this
                hole took its false arm on every path that built this request. Without it a param proved to be
                neither "admin" nor "prod" would render as one nothing tested. */
             if (e->params[j].nexcl) {
-                json_buf_raw(&b, ","); json_buf_key(&b, "excludes"); json_buf_raw(&b, "[");
-                for (int k = 0; k < e->params[j].nexcl; k++) { if (k) json_buf_raw(&b, ","); json_buf_str(&b, e->params[j].excl[k]); }
-                json_buf_raw(&b, "]");
+                json_buf_raw(b, ","); json_buf_key(b, "excludes"); json_buf_raw(b, "[");
+                for (int k = 0; k < e->params[j].nexcl; k++) { if (k) json_buf_raw(b, ","); json_buf_str(b, e->params[j].excl[k]); }
+                json_buf_raw(b, "]");
             }
             /* And the interval, in the standard's own vocabulary, only where a bound survived every observed path.
                JSON Schema Validation 2020-12 §6.2 Validation Keywords for Numeric Instances (number and integer)
@@ -3815,18 +3814,18 @@ char *endpoint_json_array(void) {
                interval. */
             if (e->params[j].bnd.has_lo || e->params[j].bnd.has_hi) {
                 int wrote = 0;
-                json_buf_raw(&b, ","); json_buf_key(&b, "bounds"); json_buf_raw(&b, "{");
+                json_buf_raw(b, ","); json_buf_key(b, "bounds"); json_buf_raw(b, "{");
                 if (e->params[j].bnd.has_lo) {
-                    if (e->params[j].bnd.lo_incl) json_buf_key(&b, "minimum"); else json_buf_key(&b, "exclusiveMinimum");
-                    json_buf_raw(&b, e->params[j].bnd.lo_txt);
+                    if (e->params[j].bnd.lo_incl) json_buf_key(b, "minimum"); else json_buf_key(b, "exclusiveMinimum");
+                    json_buf_raw(b, e->params[j].bnd.lo_txt);
                     wrote = 1;
                 }
                 if (e->params[j].bnd.has_hi) {
-                    if (wrote) json_buf_raw(&b, ",");
-                    if (e->params[j].bnd.hi_incl) json_buf_key(&b, "maximum"); else json_buf_key(&b, "exclusiveMaximum");
-                    json_buf_raw(&b, e->params[j].bnd.hi_txt);
+                    if (wrote) json_buf_raw(b, ",");
+                    if (e->params[j].bnd.hi_incl) json_buf_key(b, "maximum"); else json_buf_key(b, "exclusiveMaximum");
+                    json_buf_raw(b, e->params[j].bnd.hi_txt);
                 }
-                json_buf_raw(&b, "}");
+                json_buf_raw(b, "}");
             }
             /* And the call predicates, in the engine's own vocabulary and deliberately not JSON Schema's. JSON
                Schema Validation 2020-12 §6.3 Validation Keywords for Strings has one keyword that could carry a
@@ -3841,25 +3840,25 @@ char *endpoint_json_array(void) {
                this flow proved. The absence is the statement, as for `excludes` and `bounds`. It stays a shape:
                nothing picks a string that satisfies the predicate. */
             if (e->params[j].npred) {
-                json_buf_raw(&b, ","); json_buf_key(&b, "predicates"); json_buf_raw(&b, "[");
+                json_buf_raw(b, ","); json_buf_key(b, "predicates"); json_buf_raw(b, "[");
                 for (int k = 0; k < e->params[j].npred; k++) {
                     const ConcolicPred *pr = &e->params[j].pred[k];
-                    if (k) json_buf_raw(&b, ",");
-                    json_buf_raw(&b, "{"); json_buf_key(&b, "method"); json_buf_str(&b, pr->method);
-                    json_buf_raw(&b, ","); json_buf_key(&b, "arguments"); json_buf_raw(&b, "[");
+                    if (k) json_buf_raw(b, ",");
+                    json_buf_raw(b, "{"); json_buf_key(b, "method"); json_buf_str(b, pr->method);
+                    json_buf_raw(b, ","); json_buf_key(b, "arguments"); json_buf_raw(b, "[");
                     for (int a = 0; a < pr->nargs; a++) {
-                        if (a) json_buf_raw(&b, ",");
-                        json_buf_str(&b, pr->args[a]);
+                        if (a) json_buf_raw(b, ",");
+                        json_buf_str(b, pr->args[a]);
                     }
-                    json_buf_raw(&b, "]");
+                    json_buf_raw(b, "]");
                     DCHECK(pr->holds == 0 || pr->holds == 1,
                            "a call predicate reached the emission for an arm that is neither taken nor not-taken — "
                            "the arm is the fact this record carries");
-                    json_buf_raw(&b, ","); json_buf_key(&b, "holds");
-                    json_buf_raw(&b, pr->holds ? "true" : "false");
-                    json_buf_raw(&b, "}");
+                    json_buf_raw(b, ","); json_buf_key(b, "holds");
+                    json_buf_raw(b, pr->holds ? "true" : "false");
+                    json_buf_raw(b, "}");
                 }
-                json_buf_raw(&b, "]");
+                json_buf_raw(b, "]");
             }
             /* And the loose equalities that held, the fourth way a gate narrows a domain. Step 1 of §7.2.14
                IsStrictlyEqual ( x, y ) is "If SameType(x, y) is false, return false", so a `===` that held
@@ -3873,39 +3872,39 @@ char *endpoint_json_array(void) {
                the kind. It states the predicate, not the set (the holding set depends on the token's kind, and its
                Object arm runs the page's own ToPrimitive), and invents nothing. The absence is the statement. */
             if (e->params[j].nleq) {
-                json_buf_raw(&b, ","); json_buf_key(&b, "looselyEquals"); json_buf_raw(&b, "[");
+                json_buf_raw(b, ","); json_buf_key(b, "looselyEquals"); json_buf_raw(b, "[");
                 for (int k = 0; k < e->params[j].nleq; k++) {
                     const ConcolicLooseEq *lq = &e->params[j].leq[k];
-                    if (k) json_buf_raw(&b, ",");
-                    json_buf_raw(&b, "{"); json_buf_key(&b, "value"); json_buf_str(&b, lq->tok);
-                    json_buf_raw(&b, ","); json_buf_key(&b, "type");
-                    json_buf_str(&b, concolic_lit_report_name((ConcolicLit)lq->kind));
-                    json_buf_raw(&b, "}");
+                    if (k) json_buf_raw(b, ",");
+                    json_buf_raw(b, "{"); json_buf_key(b, "value"); json_buf_str(b, lq->tok);
+                    json_buf_raw(b, ","); json_buf_key(b, "type");
+                    json_buf_str(b, concolic_lit_report_name((ConcolicLit)lq->kind));
+                    json_buf_raw(b, "}");
                 }
-                json_buf_raw(&b, "]");
+                json_buf_raw(b, "]");
             }
-            json_buf_raw(&b, "}");
+            json_buf_raw(b, "}");
         }
-        json_buf_raw(&b, "]");
+        json_buf_raw(b, "]");
         /* The transport half, only when there is one: an empty requirement would read as "needs nothing" rather than
            "nothing observed". Keyed by header name, the shape the popup's Required Headers section reads. */
         if (e->nh) {
-            json_buf_raw(&b, ","); json_buf_key(&b, "headers"); json_buf_raw(&b, "{");
+            json_buf_raw(b, ","); json_buf_key(b, "headers"); json_buf_raw(b, "{");
             for (int j = 0; j < e->nh; j++) {
                 /* The one computed key in this seam, and it is not a field name: a header name is data no producer
                    could declare, so it goes through the value entry, and a reader grepping json_buf_key gets the
                    field contract. */
-                if (j) json_buf_raw(&b, ",");
-                json_buf_str(&b, e->hdrs[j].name);
-                json_buf_raw(&b, ":");
-                json_buf_str(&b, e->hdrs[j].value);
+                if (j) json_buf_raw(b, ",");
+                json_buf_str(b, e->hdrs[j].name);
+                json_buf_raw(b, ":");
+                json_buf_str(b, e->hdrs[j].value);
             }
-            json_buf_raw(&b, "}");
+            json_buf_raw(b, "}");
         }
-        json_buf_raw(&b, "}");
+        json_buf_raw(b, "}");
     }
-    json_buf_raw(&b, "]");
-    return json_buf_take(&b);
+    json_buf_raw(b, "]");
+    return !b->lost;
 }
 
 void endpoint_free(void) {

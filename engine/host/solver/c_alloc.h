@@ -45,10 +45,10 @@ int    c_alloc_span_measured(void);
 size_t c_alloc_block_watch_open(void);
 size_t c_alloc_block_watch_take(size_t outer);
 
-/* Whether the allocator holds one block of `n` bytes now: it is allocated and freed at once. Through the allocator
-   underneath rather than `malloc`, because a compiler may delete a malloc whose block is freed unread and answer
-   that it succeeded. */
-int c_alloc_probe(size_t n);
+/* Whether the allocator holds `n` bytes in page-sized blocks (solver/paged.h's BUCKET_PAGE_BYTES) now: they are
+   allocated and freed at once, through the allocator underneath. A composition at rest asks only for pages, so
+   this is the question its funding asks. */
+int c_alloc_probe_pages(size_t n);
 
 typedef struct CAllocCensus {
     size_t    arena;

@@ -13,6 +13,7 @@
 #ifndef ENGINE_HOST_SOLVER_QUANTUM_H
 #define ENGINE_HOST_SOLVER_QUANTUM_H
 
+#include "core/json_buf.h"   /* JsonBuf: quantum_json writes into the caller's */
 #include <stdint.h>
 
 /* Open a slice. Exactly one is open at a time: engine_sched_step brackets each slice with these two. */
@@ -54,9 +55,9 @@ int64_t quantum_thread_us(void);
 /* What the pricing clock is on this host, as a string a diagnostic prints, and the same fact as a predicate. */
 const char *quantum_measure(void);
 int quantum_measure_is_cpu(void);
-/* `{"sliceWork":…,"price":…,"priceIsCpu":…}`, malloc'd, caller frees; NULL only on allocation
-   failure. The slice's budget and this host's clock, both stated outside any slice, so askable inside one or out; result.c composes it as
+/* `{"sliceWork":…,"price":…,"priceIsCpu":…}` written at the end of `b`; 0 when `b` was
+   lost. The slice's budget and this host's clock, both stated outside any slice, so askable inside one or out; result.c composes it as
    `_quantum`, and quantum.c prints it once per instance as the `@QUANTUM` line at the first slice. */
-char *quantum_json(void);
+int quantum_json(JsonBuf *b);
 
 #endif

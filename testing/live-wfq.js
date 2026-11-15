@@ -381,7 +381,7 @@ function epochScope() {
    block placed after that return would lose the reading where it is worth most. */
 function heapComposerKeys() {
   const src = fs.readFileSync(RESULT_C, "utf8");
-  const i = src.indexOf("char *result_heap_json(JSContext *ctx)");
+  const i = src.indexOf("int result_heap_json(JsonBuf *b, JSContext *ctx)");
   if (i < 0) throw new Error("[live-wfq] cannot find `result_heap_json` in " + RESULT_C + " — this driver " +
                              "takes its byte-row set from that composer, and a census it cannot read is " +
                              "one whose rows it would compare as undefined.");

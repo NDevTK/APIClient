@@ -750,8 +750,8 @@ static uint32_t dec_site_hash(JSContext *ctx, JSValueConst subject, const char *
    that predates it.
    Residual: each row's own error is not emitted. Next diff builds `key -> [floor, err]`, which
    extension/bridge.js's finite-number DCHECK and popup.js's `key x N` renderer refuse, so it lands with them. Its
-   absence shows as exact rows quoted as though each might understate by the whole spill. Caller frees. */
-char *decide_fork_json(void)
+   absence shows as exact rows quoted as though each might understate by the whole spill. Written at the end of `b`. */
+int decide_fork_json(JsonBuf *b)
 {
     static const char OVERFLOW_KEY[] = "(forks the named rows cannot prove are their own)";
     /* Space-Saving's bound on every key this table is not holding. It is named as a sentence because
@@ -766,31 +766,17 @@ char *decide_fork_json(void)
         "(forks at unnamed sites the named shapes cannot prove are their own)";
     static const char SITE_LIGHTEST_KEY[] =
         "_the most any unnamed fork site this table is not holding can have taken";
-    size_t n = 3;   /* "{}" and the NUL */
-    char *out;
-    size_t len = 0;
     /* Members, not rows: the count places the separating commas, and this object has members that are not
        rows. */
     int i, phase, members = 0;
     long spill = 0, sum = 0, lightest;
     long site_spill = 0, site_lightest;
 
-    /* The size is counted from the rows, since a key is the page's bytes: each byte can escape to six
-       (`\u00XX`), a row costs two quotes, the colon, the comma and a long's widest 20 digits, and the object its
-       braces. */
     for (i = 0; i < DECIDE_FORK_KEYS; i++)
-        if (g_fork_keys[i].key) { n += strlen(g_fork_keys[i].key) * 6 + 24; spill += g_fork_keys[i].err; }
-    /* A site row costs one byte more than its key, for the `~` written here (fork_site_name says why); it fits in
-       the 24 bytes every row carries. */
+        if (g_fork_keys[i].key) spill += g_fork_keys[i].err;
     for (i = 0; i < DECIDE_SITE_KEYS; i++)
-        if (g_fork_sites[i].key) { n += strlen(g_fork_sites[i].key) * 6 + 24; site_spill += g_fork_sites[i].err; }
-    for (i = 0; i < g_fork_mech_n; i++) n += strlen(g_fork_mech[i].key) * 6 + 24;
-    if (spill) n += sizeof OVERFLOW_KEY * 6 + 24;
-    if (site_spill) n += sizeof SITE_OVERFLOW_KEY * 6 + 24;
-    if (g_fork_total) n += sizeof LIGHTEST_KEY * 6 + 24 + sizeof SITE_LIGHTEST_KEY * 6 + 24;
-    out = json_buf_block(n);
-    if (!out) return NULL;
-    out[len++] = '{';
+        if (g_fork_sites[i].key) site_spill += g_fork_sites[i].err;
+    json_buf_raw(b, "{");
     /* The bound first, before the rows it qualifies, on every object that has rows, so its absence beside rows
        means only a producer that predates it. `spill == 0` means every key seen is resident (an eviction leaves
        `inherited >= 1` that no admission clears), so the bound is exactly 0; above zero it is Space-Saving's,
@@ -816,10 +802,7 @@ char *decide_fork_json(void)
                "into the forks as though it were mass, and every percentage this object supports is then "
                "taken against a denominator no fork produced");
         members++;
-        len += (size_t)snprintf(out + len, n - len, "\"%s\":%ld", LIGHTEST_KEY, lightest);
-        DCHECK(len < n, "the fork census overran the size counted for its own bound — that member's key is "
-                        "this file's own literal and was priced from it, so it does not fit only if the "
-                        "pricing above stopped being over the same string");
+        json_buf_printf(b, "\"%s\":%ld", LIGHTEST_KEY, lightest);
         /* The unnamed sites' bound, on every object with rows, for its twin's reason; the two DCHECKs are made
            again over this table, which has its own history. */
         DCHECK(site_lightest >= 0,
@@ -837,10 +820,7 @@ char *decide_fork_json(void)
                "from a row by that leading `_` and by nothing else, so a name without it is summed into the "
                "forks as mass no fork produced");
         members++;
-        out[len++] = ',';
-        len += (size_t)snprintf(out + len, n - len, "\"%s\":%ld", SITE_LIGHTEST_KEY, site_lightest);
-        DCHECK(len < n, "the fork census overran the size counted for the unnamed sites' bound — that "
-                        "member's key is this file's own literal and was priced from it");
+        json_buf_printf(b, ",\"%s\":%ld", SITE_LIGHTEST_KEY, site_lightest);
     }
     for (phase = 0; phase < 5; phase++)
     for (i = 0; i < (phase == 0 ? g_fork_mech_n :
@@ -880,29 +860,21 @@ char *decide_fork_json(void)
                "the unnamed-site prefix has become a byte one of the other namespaces already owns — the "
                "three populations are told apart by that byte and nothing else, so this would file every "
                "shape a document forked at among the rows a document cannot grow");
-        if (members++) out[len++] = ',';
-        out[len++] = '"';
-        /* The namespace byte, written inside the quotes and before the escaping loop, because it is this file's
-           literal, not the page's. */
-        if (prefixed) out[len++] = FORK_SITE_PREFIX;
-        for (; *k; k++) {
-            if (*k == '"' || *k == '\\') { out[len++] = '\\'; out[len++] = *k; }
-            else if ((unsigned char)*k < 0x20) len += (size_t)snprintf(out + len, n - len, "\\u%04x",
-                                                                      (unsigned char)*k);
-            else out[len++] = *k;
+        if (members++) json_buf_raw(b, ",");
+        /* The namespace byte goes inside the quotes, before the page's key, because it is this file's
+           literal. */
+        if (prefixed) {
+            const char pre[3] = { '"', FORK_SITE_PREFIX, 0 };
+
+            json_buf_raw(b, pre);
+            json_buf_str_body(b, k, strlen(k));
+            json_buf_raw(b, "\"");
+        } else {
+            json_buf_str(b, k);
         }
-        out[len++] = '"';
-        out[len++] = ':';
-        len += (size_t)snprintf(out + len, n - len, "%ld", hits);
-        DCHECK(len < n, "the fork census overran the size its own rows were counted from — the count above is "
-                        "over the same table this loop walks, so a row that does not fit is a key that grew "
-                        "between the two passes or an escape wider than the six bytes priced for it");
+        json_buf_printf(b, ":%ld", hits);
     }
-    out[len++] = '}';
-    out[len] = 0;
-    DCHECK(len < n, "the fork census overran its buffer at the closing brace — a truncation here does not lose "
-                    "a row, it loses the brace, so the document that embeds it will not parse and every "
-                    "finding for this page is discarded");
+    json_buf_raw(b, "}");
     DCHECK(sum == g_fork_total,
            "the fork census object's rows do not sum to the forks it counted, and the object is where that "
            "identity is actually READ — a consumer takes the total off these rows, so a partition that leaks "
@@ -913,7 +885,7 @@ char *decide_fork_json(void)
            "double-counted an error. `sum` is over ROWS ONLY and the bound member is deliberately outside it — it is a bound "
            "on hits and not a count of them, and adding it here would make this identity close over mass no "
            "fork produced, which is the one way the check could pass while the object it checks is wrong");
-    return out;
+    return !b->lost;
 }
 
 long decide_fork_total(void) { return g_fork_total; }

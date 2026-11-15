@@ -372,37 +372,13 @@ static int global_miss_note(const char *key, JSAtom name, AbsentEntry entry)
     return 0;
 }
 
-/* One formatted append for the composer's two passes. `out == NULL` is the measuring pass (C99 §7.19.6.5 "The
-   snprintf function": "If n is zero, nothing is written, and s may be a null pointer"), so the same argument
-   list is measured and then written with no hand-counted size. The fit is asserted on the writing pass only;
-   the measuring pass has no buffer. */
-static size_t absent_emitf(char *out, size_t cap, size_t len, const char *fmt, ...) APICLIENT_PRINTF(4, 5);
-static size_t absent_emitf(char *out, size_t cap, size_t len, const char *fmt, ...)
-{
-    va_list ap;
-    int need;
-
-    va_start(ap, fmt);
-    need = out ? vsnprintf(out + len, cap - len, fmt, ap) : vsnprintf(NULL, 0, fmt, ap);
-    va_end(ap);
-    CHECK(need >= 0, "absent: the owed-name census could not be MEASURED — vsnprintf reported an encoding "
-                     "error, so there is no length to allocate against and any size chosen here would be the "
-                     "hand-counted guess solver/compose.h exists to stop anyone writing");
-    DCHECK(!out || (size_t)need < cap - len,
-           "the owed-name census wrote past the length its own measuring pass computed — the two passes read "
-           "one argument list over one table, so they can only disagree if a row changed between them, and "
-           "what a truncation here loses is not a digit but the CLOSING BRACE: the document that embeds this "
-           "census would not parse and every finding for the page would be discarded");
-    return len + (size_t)need;
-}
-
-/* Composes the census as one JSON object; the caller frees it. Row keys are written with no escaping pass,
+/* Composes the census as one JSON object at the end of `b`. Row keys are written with no escaping pass,
    which is sound only because each is a generated vocabulary's own entry (owed_note keys on that pointer) and
    never a page's bytes; the row loop asserts it. Members open on `_` and rows cannot, so a consumer sums the
    rows' buckets for the reads and reads the members as the population they are drawn from. Every member is
    emitted on every census, zeroes included, so the object is never `{}` and a clean run reads `owed 0 of N`.
    testing/absent_census.js reads the `KEY_` declarations in this function's body by their C identifiers. */
-char *absent_json(void)
+int absent_json(JsonBuf *b)
 {
     /* Member names are prose with the value appended: extension/popup.js renders a census as `key value`. */
     static const char KEY_READS[] = "_reads of the global object this file was asked about";
@@ -420,13 +396,11 @@ char *absent_json(void)
         "_of those owed reads, names ECMAScript §19 The Global Object puts there",
         "_of those owed reads, names ECMA-402 §8 The Intl Object puts there"
     };
-    char *out = NULL;
     /* Bucket names, rendered inside a row (`EventSource read 1, typeof 1, in 1`). The array is unsized and its
        count is asserted at compile time below, so an entry added without a name does not compile. */
     static const char *const KEY_ENTRY[] = { "read", "typeof", "in", "Reflect.has" };
-    size_t cap = 0, len = 0;
     long sum = 0, rowsby[ABSENT_VOCAB_N], rowsbyentry[ABSENT_ENTRY_N];
-    int pass, i, v, e;
+    int i, v, e;
 
     _Static_assert(sizeof KEY_ENTRY / sizeof *KEY_ENTRY == ABSENT_ENTRY_N,
                    "absent.c's census has an entry with no bucket name, or a name with no entry");
@@ -529,17 +503,17 @@ char *absent_json(void)
                 "name is a language intrinsic this build did not link",
                 v, rowsby[v], g_owed_by_vocab[v]);
 
-    for (pass = 0; pass < 2; pass++) {
-        len = absent_emitf(out, cap, 0, "{\"%s\":%ld", KEY_READS, g_global_reads);
-        len = absent_emitf(out, cap, len, ",\"%s\":%ld", KEY_OWED, g_owed_reads);
-        len = absent_emitf(out, cap, len, ",\"%s\":%ld", KEY_REMOVED, g_removed_reads);
-        len = absent_emitf(out, cap, len, ",\"%s\":%ld", KEY_INDEX, g_index_refused);
-        len = absent_emitf(out, cap, len, ",\"%s\":%ld", KEY_APP, g_appstate_reads);
-        len = absent_emitf(out, cap, len, ",\"%s\":%ld", KEY_TYPEOF, g_unresolved_reads);
-        len = absent_emitf(out, cap, len, ",\"%s\":%ld", KEY_IN, g_in_reads);
-        len = absent_emitf(out, cap, len, ",\"%s\":%ld", KEY_HASCALL, g_has_call_reads);
+    {
+        json_buf_printf(b, "{\"%s\":%ld", KEY_READS, g_global_reads);
+        json_buf_printf(b, ",\"%s\":%ld", KEY_OWED, g_owed_reads);
+        json_buf_printf(b, ",\"%s\":%ld", KEY_REMOVED, g_removed_reads);
+        json_buf_printf(b, ",\"%s\":%ld", KEY_INDEX, g_index_refused);
+        json_buf_printf(b, ",\"%s\":%ld", KEY_APP, g_appstate_reads);
+        json_buf_printf(b, ",\"%s\":%ld", KEY_TYPEOF, g_unresolved_reads);
+        json_buf_printf(b, ",\"%s\":%ld", KEY_IN, g_in_reads);
+        json_buf_printf(b, ",\"%s\":%ld", KEY_HASCALL, g_has_call_reads);
         for (v = 0; v < ABSENT_VOCAB_N; v++)
-            len = absent_emitf(out, cap, len, ",\"%s\":%ld", KEY_VOCAB[v], g_owed_by_vocab[v]);
+            json_buf_printf(b, ",\"%s\":%ld", KEY_VOCAB[v], g_owed_by_vocab[v]);
         for (i = 0; i < g_owed_n; i++) {
             const char *k = g_owed[i].name;
 #if APICLIENT_DEV
@@ -566,24 +540,15 @@ char *absent_json(void)
 #endif
             /* A row is a histogram with every bucket emitted, zeroes included: extension/bridge.js refuses an
                empty histogram on this census. The total is not emitted beside them; the buckets sum to it. */
-            len = absent_emitf(out, cap, len, ",\"%s\":{", k);
+            json_buf_printf(b, ",\"%s\":{", k);
             for (e = 0; e < ABSENT_ENTRY_N; e++)
-                len = absent_emitf(out, cap, len, "%s\"%s\":%ld", e ? "," : "", KEY_ENTRY[e],
+                json_buf_printf(b, "%s\"%s\":%ld", e ? "," : "", KEY_ENTRY[e],
                                    g_owed[i].by_entry[e]);
-            len = absent_emitf(out, cap, len, "}");
+            json_buf_printf(b, "}");
         }
-        len = absent_emitf(out, cap, len, "}");
-        if (pass == 0) {
-            cap = len + 1;
-            out = (char *)reclaim_malloc(cap);
-            if (!out) return NULL;
-        }
+        json_buf_printf(b, "}");
     }
-    DCHECK(len + 1 == cap,
-           "the owed-name census was written to a different length than it was measured for — the two passes "
-           "walk one table with one argument list, so they can only disagree if a row changed between them, "
-           "and the byte the second pass lost is the closing brace rather than a digit");
-    return out;
+    return !b->lost;
 }
 
 /* The published records and the paths they were published at, keyed by the record's address (the header says

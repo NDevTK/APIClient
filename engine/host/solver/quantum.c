@@ -1,7 +1,6 @@
 /* The cooperative slice's bracket, the host's claim on the thread, and the pricing clock (solver/quantum.h). */
 #include "solver/quantum.h"
 #include "solver/engine.h"     /* ENGINE_QUANTUM_WORK: the slice the document states is the scheduler's */
-#include "solver/compose.h"    /* this document is sized by what it writes */
 #include "check.h"
 
 #include <stdio.h>
@@ -160,7 +159,7 @@ static void quantum_slice_mark(void) {}
 
 /* Interpolated into JSON unescaped, so the string must carry no quote, backslash or control byte; both values
    are literals of this file and the dev build checks whichever one this host compiled. */
-char *quantum_json(void)
+int quantum_json(JsonBuf *b)
 {
     const char *measure = quantum_measure();
 
@@ -169,8 +168,9 @@ char *quantum_json(void)
         DCHECK(*p != '"' && *p != '\\' && *p >= 0x20,
                "quantum_measure() returned a string that is not a bare JSON string body");
 #endif
-    return composef("{\"sliceWork\":%lld,\"price\":\"%s\",\"priceIsCpu\":%s}",
+    json_buf_printf(b, "{\"sliceWork\":%lld,\"price\":\"%s\",\"priceIsCpu\":%s}",
                     (long long)g_slice_work, measure, quantum_measure_is_cpu() ? "true" : "false");
+    return !b->lost;
 }
 
 /* Printed once per instance, at its first slice: the line reports that a stage opened a slice, the `_quantum`
@@ -178,15 +178,16 @@ char *quantum_json(void)
 static void quantum_announce(void)
 {
     static int announced;
-    char *j;
+    JsonBuf j = { 0 };   /* not at rest: a refusal here is fatal, since a missing line reads as a removed writer */
 
     if (announced) return;
     announced = 1;
-    j = quantum_json();
-    CHECK(j != NULL, "quantum: the slice document could not be allocated at the first slice");
-    printf("@QUANTUM %s\n", j);
+    quantum_json(&j);
+    printf("@QUANTUM ");
+    json_buf_write(&j, 0, stdout);
+    printf("\n");
     fflush(stdout);
-    free(j);
+    json_buf_free(&j);
 }
 
 void quantum_begin(void)

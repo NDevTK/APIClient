@@ -3254,11 +3254,11 @@ function coldRoundTrip(v1, v2, store) {
    `cowStateReading`, which states its own contract because the pair is NOT a partition: two key sets that
    must be IDENTICAL and per-key `made <= asks` has no total to be a partition of. */
 const heapFields = sourceFact(() => censusRowSet(
-  "solver/result.c", "char *result_heap_json(JSContext *ctx)", "\n}\n", ["childRealmRefSites", "cResidueBytes"],
+  "solver/result.c", "int result_heap_json(JsonBuf *b, JSContext *ctx)", "\n}\n", ["childRealmRefSites", "cResidueBytes"],
   "the @HEAP reader states which rows it requires of the runtime's memory census, and it takes that set " +
   "from the composer rather than from a list beside it"));
 const swapFields = sourceFact(() => censusRowSet(
-  "solver/result.c", "char *result_swap_json(void)", "\n}\n",
+  "solver/result.c", "int result_swap_json(JsonBuf *b)", "\n}\n",
   ["cowStateAsks", "cowStateMade", "cowHostRecAsksBySite", "cowComposingCaptures"],
   "the @SWAP reader states which rows it requires of the delta-swap census, and it takes that set from the " +
   "composer rather than from a list beside it"));
@@ -7883,7 +7883,7 @@ if (process.argv[2] === "lexbor") { console.log("[build] lexbor archive rebuilt;
 const QJS_ABI = ["qjs_init", "qjs_load", "qjs_join", "qjs_unload", "qjs_check_request_policy", "qjs_referrer_policy",
                  "qjs_bundle_id", "qjs_set_binary_digest", "qjs_begin",
                  "qjs_step",
-                 "qjs_result", "qjs_teardown",
+                 "qjs_result", "qjs_result_next", "qjs_teardown",
                  "qjs_pending", "qjs_pending_awaits", "qjs_request", "qjs_provide", "qjs_provide_body", "qjs_decline", "qjs_level1_account", "qjs_set_host_turn", "qjs_set_spill_store",
                  "qjs_request_park", "qjs_emit_partial", "qjs_novelty_learn", "qjs_request_dump", "qjs_dumps",
                  "qjs_host_requests", "qjs_host_answer", "qjs_host_decline", "qjs_host_notices", "qjs_route",

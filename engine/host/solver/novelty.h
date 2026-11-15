@@ -11,6 +11,7 @@
 #ifndef ENGINE_HOST_SOLVER_NOVELTY_H
 #define ENGINE_HOST_SOLVER_NOVELTY_H
 
+#include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include <stdint.h>
 
 /* The emission kinds, each the identity of what one credit site pays for, and one counted kind. The token is the
@@ -93,7 +94,7 @@ void novelty_learn(const char *text);
    (paid + knownUnpaid) and the set sizes, `identities`, every identity this instance filed, as set lines without
    their newline (a counted one with this instance's own count), and `drives`, each drive filed with the count it
    read. */
-char *novelty_json(void);
+int novelty_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 
 /* Releases both sets and the census; the agent's release column calls it beside endpoint_free. */
 void novelty_free(void);

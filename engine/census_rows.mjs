@@ -68,8 +68,8 @@ export function defFields(defs, why) {
    read from their composers. `_forkAt` and `_absent` are keyed by what the run met (predicates, global names),
    so no declaration fixes them. */
 export const COMPOSED_CENSUSES = Object.freeze([
-  { key: "_heap", composer: ["solver/result.c", "char *result_heap_json(JSContext *ctx)", "\n}\n"] },
-  { key: "_swap", composer: ["solver/result.c", "char *result_swap_json(void)", "\n}\n"] },
+  { key: "_heap", composer: ["solver/result.c", "int result_heap_json(JsonBuf *b, JSContext *ctx)", "\n}\n"] },
+  { key: "_swap", composer: ["solver/result.c", "int result_swap_json(JsonBuf *b)", "\n}\n"] },
 ]);
 
 /* Each registry family's census key from solver/metrics.c's FAMILIES table, in table order: {family, census}, with

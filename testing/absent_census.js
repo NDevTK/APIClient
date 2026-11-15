@@ -87,7 +87,7 @@ const TOKEN_OWED = "KEY_OWED";
    IT THROWS RATHER THAN RETURNING SHORT. An instrument that silently measures a subset of a census reports a
    smaller absence and reads as progress, which is the direction this whole census exists to make visible. */
 function absentMembersFromText(src, label) {
-  const open = src.indexOf("char *absent_json(void)");
+  const open = src.indexOf("int absent_json(JsonBuf *b)");
   if (open < 0) throw new Error(label + ": no `absent_json` composer — solver/absent.c's shape changed");
   const close = src.indexOf("\n}\n", open);
   if (close < 0) throw new Error(label + ": `absent_json` is unterminated");

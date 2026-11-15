@@ -118,11 +118,12 @@ static JSContext           *g_ctx;
 static int                  g_begun;
 static int                  g_done;
 
-/* The document this instance last answered with. `result_json` returns a fresh malloc'd document per call
- * (solver/result.h: "caller frees"), and the trusted zone's binding copies the C string and drops the address, so
- * this file frees it: like every other `const char *` entry here, the buffer is the answering side's and the host
- * may read it until it asks again. */
-static char                *g_result;
+/* The document this instance last answered with, in pages (core/json_buf.h), and the next page qjs_result_next
+ * hands out. The trusted zone's binding copies each page's C string and drops the address, so this file frees
+ * them: like every other `const char *` entry here, a page is the answering side's and the host may read it until
+ * it asks again. */
+static JsonBuf              g_result;
+static const JsonChunk     *g_result_next;
 
 /* The image this instance last rendered, held for `g_result`'s reason. A paint is bytes, not a C string (every
  * byte value occurs in non-premultiplied RGBA; core/graphics/raster_surface.h), so the run and its length are two
@@ -1353,18 +1354,39 @@ QJS_EXPORT int qjs_step(void)
 }
 
 /* The one result document, serialized directly from the C findings; the host does one JSON.parse of it. This entry
-   owns the composition: the previous answer is released before a new one is asked for, and the last at teardown. */
+   owns the composition: the previous answer is released before a new one is asked for, and the last at teardown.
+   It answers the document's first page and qjs_result_next each later one, so no block of the document's length
+   is asked of the allocator; the pages concatenated are the document. */
 QJS_EXPORT const char *qjs_result(void)
 {
+    int composed;
+
     DCHECK(g_begun, "qjs_result was asked of an engine that never ran");
-    free(g_result);   /* the previous answer: the host has read it or not, and either way it asked again */
-    g_result = result_json_at_rest(g_ctx, NULL);
-    /* At the origin, where the composition failed: a null crosses this ABI as the empty string (the binding
-       converts address zero to ""), which would read as an engine that ran and found nothing. result_json answers
-       nothing only when the composition could not be allocated, which is always fatal. */
-    CHECK(g_result != NULL, "the result document could not be composed — every endpoint and every verified sink "
-                            "this page produced is discarded with it");
-    return g_result;
+    json_buf_free(&g_result);   /* the previous answer: the host has read it or not, and either way it asked again */
+    g_result = (JsonBuf){ 0 };
+    composed = result_json_at_rest(&g_result, g_ctx, NULL);
+    /* At the origin, where the composition failed: an absent document would cross this ABI as the empty string,
+       which would read as an engine that ran and found nothing. */
+    CHECK(composed,
+          "the result document could not be composed — every endpoint and every verified sink this page produced "
+          "is discarded with it");
+    DCHECK(g_result.head != NULL && g_result.head->n > 0, "a composed result document holds no page");
+    g_result_next = g_result.head->next;
+    g_result.head->b[g_result.head->n] = 0;
+    return g_result.head->b;
+}
+
+/* The page after the last one qjs_result or this entry answered, or "" after the last: a page is never empty. */
+QJS_EXPORT const char *qjs_result_next(void)
+{
+    JsonChunk *c = (JsonChunk *)g_result_next;
+
+    DCHECK(g_result.head != NULL, "qjs_result_next was asked before qjs_result composed a document");
+    if (!c) return "";
+    DCHECK(c->n > 0, "a result document page holds no bytes");
+    g_result_next = c->next;
+    c->b[c->n] = 0;
+    return c->b;
 }
 
 /* Whose world the heap is standing in now, composed at the instant the render is taken. `flow_running()` names the
@@ -1752,8 +1774,9 @@ QJS_EXPORT void qjs_teardown(void)
     g_dom = NULL;
     /* The last answer, this file's allocation, freed after the arrays above because it is the one host allocation
        that outlives the context it was composed from; the host reads qjs_result before teardown. */
-    free(g_result);
-    g_result = NULL;
+    json_buf_free(&g_result);
+    g_result = (JsonBuf){ 0 };
+    g_result_next = NULL;
     /* The last image, this file's for the same reason: outside the runtime's heap, so only this line releases it,
        after the realm because the surface outlives the objects the paint read. `g_painted` goes with it, so a
        resumed session that painted nothing does not answer a length from the previous one's register. */
@@ -2188,18 +2211,22 @@ QJS_EXPORT const char *qjs_dumps(void)
    this contract exempts these four rows by name and holds the rest to equality. */
 static void emit_partial(const ResultCensus *c)
 {
-    char *js;
+    JsonBuf js = { 0 };
+    int composed;
+
     DCHECK(g_begun, "qjs_emit_partial was asked of an engine that never ran");
     /* The document is this line's to free: it is composed per call on the host's cadence and grows with the
        finding set, and a leaked copy would count in HEAPU8.length, which every reply reports as
        `workingSetBytes`, so the pool would page out the most productive instance first. */
-    js = result_json_at_rest(g_ctx, c);
-    /* The same always-fatal allocation failure as qjs_result's, asserted rather than left to the printf: `%s` over
-       a null pointer is undefined, and the host's JSON.parse would reject the line. */
-    CHECK(js != NULL, "a partial result document could not be composed — the findings this engine has "
-                      "accumulated so far are dropped, and the merge that would have surfaced them is skipped");
-    printf("@RESULT %s\n", js);
-    free(js);
+    composed = result_json_at_rest(&js, g_ctx, c);
+    CHECK(composed,
+          "a partial result document could not be composed — the findings this engine has accumulated so far are "
+          "dropped, and the merge that would have surfaced them is skipped");
+    /* One line, written a page at a time. */
+    printf("@RESULT ");
+    json_buf_write(&js, 0, stdout);
+    printf("\n");
+    json_buf_free(&js);
     fflush(stdout);
 }
 
@@ -2207,7 +2234,7 @@ QJS_EXPORT void qjs_emit_partial(void) { emit_partial(NULL); }
 
 void qjs_emit_partial_census(const ResultCensus *c)
 {
-    DCHECK(c != NULL && c->swap && c->cold && c->heap && c->wfq && c->fork_at,
+    DCHECK(c != NULL && c->swap.n && c->cold.n && c->heap.n && c->wfq.n && c->fork_at.n,
            "a partial document was asked over a census holding no objects — engine_census_emit fills all five "
            "when its lines go out, and the host calls this only then");
     emit_partial(c);

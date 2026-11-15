@@ -12,6 +12,7 @@
 #ifndef ENGINE_HOST_SOLVER_GAP_REPORT_H
 #define ENGINE_HOST_SOLVER_GAP_REPORT_H
 
+#include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 /* Named residual. Not covered: a release run that aborts at a CHECK composes no document, so the sites it
    crossed before the abort are stated nowhere. Next diff builds: the CHECK emitters write the log as records
    beside their @E line, and bridge.js's crash arm relays them. How its absence would show: a crashed release
@@ -22,6 +23,6 @@
    `siteLine` locates it, and `reached` counts crossings. `composed` is true where the site handed DFAIL a text it built, and
    `message` is then that text as the first reach wrote it. Caller frees. NULL when the allocator refused the
    composition, which result.c's at-rest loop answers by selling and composing again. */
-char *gap_report_json(void);
+int gap_report_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 
 #endif

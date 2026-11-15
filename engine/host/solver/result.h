@@ -13,37 +13,37 @@
  */
 #ifndef ENGINE_HOST_SOLVER_RESULT_H
 #define ENGINE_HOST_SOLVER_RESULT_H
+#include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include <stddef.h>
 
 #include "quickjs.h"
 
-/* The whole document as a malloc'd JSON string (caller frees):
+/* The whole document, as result_json_census composes it:
  *   { "fetchCallSites":[…], "securitySinks":[…], "_switches":N }
  * `_switches` is the scheduler's context-switch count — the host's WFQ reads it as the observable that the ONE
  * BFS actually interleaves rather than running its flows FIFO. */
-char *result_json(JSContext *ctx);
 
 /* One census sample's five composed objects (result_swap_json, result_cold_json, result_heap_json, result_wfq_json,
-   solver/decide.c's decide_fork_json), each malloc'd and owned by whoever holds the struct. A host that prints the
+   solver/decide.c's decide_fork_json), each a buffer owned by whoever holds the struct. A host that prints the
    census and the document at one instant composes the census once (engine_census_emit) and hands it here. */
 typedef struct ResultCensus {
-    char *swap, *cold, *heap, *wfq, *fork_at;
+    JsonBuf swap, cold, heap, wfq, fork_at;
 } ResultCensus;
 
 /* result_json with the census objects borrowed from `c`, composed afresh when `c` is NULL. `c` must be a sample
    of the frontier as it stands: nothing may have stepped, answered or paged between its composition and this
-   call. Caller frees the result; `c` stays the caller's. */
-char *result_json_census(JSContext *ctx, const ResultCensus *c);
+   call. Written at the end of `doc`; 0 when `doc` was lost. `c` stays the caller's. */
+int   result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c);
 void  result_census_free(ResultCensus *c);
 
 /* result_json_census composed between steps (solver/engine.h's engine_compose_at_rest): the composition walks the
    frontier, so it cannot sell a flow mid-walk; an attempt the allocator refused is dropped whole, funded at rest and
-   composed again, and NULL is an attempt at the floor refused too. A sale changes the frontier `c` describes, so a
-   retry composes its own census. Caller frees. */
-char *result_json_at_rest(JSContext *ctx, const ResultCensus *c);
+   composed again, and 0 is an attempt at the floor refused too. A sale changes the frontier `c` describes, so a
+   retry composes its own census. `doc` is an empty buffer the caller owns and frees. */
+int   result_json_at_rest(JsonBuf *doc, JSContext *ctx, const ResultCensus *c);
 
-/* THE ORDER'S OWN INPUTS, COMPOSED ONCE — solver/flow.h's WfqCensus rendered as one JSON object (caller
- * frees), which `result_json` embeds as the document's `_wfq` and which a host with a line-oriented output
+/* The order's own inputs, composed once — solver/flow.h's WfqCensus rendered as one JSON object (into the
+ * caller's buffer), which `result_json_census` embeds as the document's `_wfq` and which a host with a line-oriented output
  * prints verbatim. ONE composer, because the alternative is what it replaced: a struct whose rows are added by
  * hand in flow.h and serialized by a printf in a THIRD file that is also maintained by hand, which is how
  * `svc_min` came to be computed on every census and printed by nobody, and how `families` came to be printed
@@ -70,7 +70,7 @@ char *result_json_at_rest(JSContext *ctx, const ResultCensus *c);
  * legitimately-omitted value to be read. The three facts a consumer must keep apart are then distinguishable:
  * no `_wfq` at all is a BROKEN CONTRACT, `{"members":0}` is an EMPTY FRONTIER, and a full object is a
  * READING — where before, all three would have been the same zeroes. */
-char *result_wfq_json(void);
+int result_wfq_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 
 /* ---- THE THREE CENSUSES THAT RODE NOTHING -----------------------------------------------------------------
  *
@@ -103,16 +103,16 @@ char *result_wfq_json(void);
  * AND UNLIKE `_wfq` THERE IS NO EMPTY SHAPE. The WFQ's rows are readings of a FRONTIER, which can legitimately
  * have no members — so its absence of rows is a positive statement. These three read the allocator, the
  * runtime and this instance's own totals, all of which exist at every instant a document is composed at, so
- * every row is always present and a missing one is a broken contract with no second reading. Caller frees. */
-char *result_cold_json(void);
-char *result_heap_json(JSContext *ctx);
+ * every row is always present and a missing one is a broken contract with no second reading. */
+int result_cold_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
+int result_heap_json(JsonBuf *b, JSContext *ctx);   /* written at the end of `b`; 0 when `b` was lost */
 #if APICLIENT_DEV
 /* The heap walk the census does not take, for a dev build's last reading: JS_ComputeMemoryUsage's breakdown (the
    owners `allocations` alone cannot name; `unattributed` is malloc_size less the named bytes), asserted to agree
    with the running counts result_heap_json reads. O(heap). Caller frees. */
 char *result_heap_walk_json(JSContext *ctx);
 #endif
-char *result_swap_json(void);
+int result_swap_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 
 /* ---- AND THE ONE FIELD THAT IS NOT A CENSUS, WHICH IS WHY IT IS COMPOSED ELSEWHERE ------------------------
  *

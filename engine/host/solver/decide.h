@@ -9,6 +9,7 @@
 #ifndef ENGINE_HOST_SOLVER_DECIDE_H
 #define ENGINE_HOST_SOLVER_DECIDE_H
 
+#include "core/json_buf.h"   /* JsonBuf: decide_fork_json writes into the caller's */
 #include <stdint.h>   /* decide_seg_keys' column type is part of this interface, so it is named here */
 #include "quickjs.h"
 #include "solver/flow.h"
@@ -303,11 +304,11 @@ int  decide_cursor(void);
    file:line would name a place in THIS TREE, and every fork in that population passes through the same two
    lines of this file, so it would answer the question with a constant.
    THE TABLE RENDERS ITSELF, as one JSON object of key→hits plus the two `_`-named bound members above, one per
-   admitted table (caller frees) — see the composer for why the
+   admitted table (written at the end of `b`; 0 when `b` was lost) — see the composer for why the
    escaping belongs here and for why it rides solver/result.c's document as `_forkAt` rather than a host's
    printf. The indexed accessor this replaces had exactly ONE caller, in `run_scheduler`, which the production
    ABI never enters. */
-char *decide_fork_json(void);
+int decide_fork_json(JsonBuf *b);
 long  decide_fork_total(void);
 
 /* THE REPLAY LEDGER — WHAT A REPLAY DID WITH THE PATH IT WAS HANDED. §Time-travel-resume's claim is that a

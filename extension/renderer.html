@@ -134,6 +134,14 @@
     return [p, b.length];
   }
 
+  /* The result document crosses the module boundary in pages (main.c's qjs_result_next, "" after the last), so the
+     engine never holds it in one block; the reply carries the pages joined, one document by content. */
+  function resultPages(first) {
+    var doc = first, page;
+    while ((page = M.ccall("qjs_result_next", "string", [], [])) !== "") doc += page;
+    return doc;
+  }
+
   /* ── THE ABI BINDING TABLE: `content.mojom.Renderer`'s methods against `engine/host/main.c`'s QJS_EXPORT
      bodies. `fn` and `ret` are that entry's C name and return; `out` is the reply field its return becomes, or
      null for a void entry — which still ANSWERS, because the caller awaits the acknowledgement and a WASM abort
@@ -162,7 +170,7 @@
     setBinaryDigest:  { fn: "qjs_set_binary_digest",  ret: null,     out: null },
     begin:            { fn: "qjs_begin",              ret: null,     out: null },
     step:             { fn: "qjs_step",               ret: "number", out: "code", promising: true },
-    getResult:        { fn: "qjs_result",             ret: "string", out: "result" },
+    getResult:        { fn: "qjs_result",             ret: "string", out: "result", join: resultPages },
     teardown:         { fn: "qjs_teardown",           ret: null,     out: null, promising: true },
     getPending:       { fn: "qjs_pending",            ret: "string", out: "requests" },
     getPendingAwaits: { fn: "qjs_pending_awaits",     ret: "string", out: "requests" },
@@ -245,6 +253,7 @@
     }
     try { v = M.ccall(e.fn, e.ret, types, vals); }
     finally { for (i = 0; i < transient.length; i++) M._free(transient[i]); }
+    if (e.join) v = e.join(v);
     return abiReply(e, v);
   }
 

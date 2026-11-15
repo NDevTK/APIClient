@@ -383,7 +383,6 @@ static uint64_t park_fnv(uint64_t h, const char *s, size_t n) {
 /* …AND THE RENDERED TRANSPORT, rebuilt from the records on every ask rather than accumulated beside them. Two
    accumulated copies would be two things to keep in step, and result.c asks twice (once to size its buffer,
    once to fill it) — so this is idempotent by construction: the same records render the same bytes. */
-static char *g_park_json;
 
 /* The next block. Plain malloc, never the reclaim edge: the session's park writes with its walk of the registry
    open.
@@ -3028,48 +3027,35 @@ long cold_park_records(void) { return g_park_recs; }
 /* One block of the document rendered into the transport: each ';' becomes `","`. */
 static void park_json_sink(const char *bytes, size_t len, void *opaque)
 {
-    char **o = opaque;
+    JsonBuf *b = opaque;
+    size_t run = 0;
+
     for (size_t i = 0; i < len; i++) {
         char c = bytes[i];
-        if (c == ';') { *(*o)++ = '"'; *(*o)++ = ','; *(*o)++ = '"'; continue; }
-        /* THE ESCAPE CLAIM, ASSERTED WHERE THE JSON IS MADE. Three writers each state what their own fields may
-           hold (park_rec's digits, park_rec_cand's sink letters, park_hex's two hex characters), and the
-           property they exist to guarantee is this one: no record needs escaping, so a byte that would have
-           needed one is a writer that got its charset wrong. Said once, here, rather than trusted three times. */
+        /* No record needs escaping: each writer's charset (park_rec's digits, park_rec_cand's sink letters,
+           park_hex's hex) guarantees it, so a byte that would need one is a writer with the wrong charset. */
         DCHECK(c != '"' && c != '\\' && (unsigned char)c >= 0x20 && (unsigned char)c < 0x7f,
                "a park record holds a byte that would need JSON escaping — the recipe grammar exists so that "
                "cannot happen, so one of the record writers accepted a field it should have refused and the "
                "host is about to store a value that will not parse");
-        *(*o)++ = c;
+        if (c != ';') continue;
+        json_buf_raw_n(b, bytes + run, i - run);
+        json_buf_raw_n(b, "\",\"", 3);
+        run = i + 1;
     }
+    json_buf_raw_n(b, bytes + run, len - run);
 }
 
-const char *cold_park_json(void)
+int cold_park_json(JsonBuf *b)
 {
-    char *o;
-    size_t need;
-
-    if (!g_park_head) return "[]";
-    /* THE TRANSPORT, RENDERED FROM THE RECORDS. Each ';' becomes `","` (+2 bytes), and the whole is wrapped in
-       `["` … `"]` (+4) with a NUL — a bound, not a guess, so the write below cannot run past its buffer.
-       Idempotent because it is a pure function of the records: result.c asks once to size its own buffer and
-       once to fill it, and the two must be the same bytes or it truncates the document.
-       A render inside a composition between steps, not the sale's own output (park_reserve): a sale here would
-       change the frontier the composition is walking, so a refusal answers an absent render and the composition
-       is funded at rest and asked again (engine_compose_at_rest). */
-    {
-        char *grown;
-        need = g_park_len + 2 * (size_t)g_park_recs + 8;
-        grown = realloc(g_park_json, need);
-        if (!grown) return NULL;
-        g_park_json = grown;
+    if (!g_park_head) {
+        json_buf_raw(b, "[]");
+        return !b->lost;
     }
-    o = g_park_json;
-    *o++ = '['; *o++ = '"';
-    cold_park_write(park_json_sink, &o);
-    *o++ = '"'; *o++ = ']'; *o = 0;
-    DCHECK((size_t)(o - g_park_json) < need, "the rendered park document overran the bound its own records set");
-    return g_park_json;
+    json_buf_raw(b, "[\"");
+    cold_park_write(park_json_sink, b);
+    json_buf_raw(b, "\"]");
+    return !b->lost;
 }
 
 /* ONE FIELD SEPARATOR, asked for where it is required. A record that does not have it is a record this file
@@ -5393,7 +5379,6 @@ void cold_free(void)
 #if APICLIENT_DEV
     g_park_stream_digest = 0xcbf29ce484222325ull;
 #endif
-    free(g_park_json); g_park_json = NULL;   /* the transport is a render of the records; it dies with them */
     free(g_unread); g_unread = NULL; g_unread_n = 0;
     /* THE ORDINAL COUNTER GOES BACK TO ZERO WITH THE DOCUMENT IT NUMBERED, and the names it handed out died
        with the segments (decide.c's `park_id`), which flow_registry_free has just asserted are all gone. */

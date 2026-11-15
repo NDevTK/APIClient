@@ -13,6 +13,7 @@
 #ifndef ENGINE_HOST_SOLVER_ENDPOINT_H
 #define ENGINE_HOST_SOLVER_ENDPOINT_H
 
+#include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include "quickjs.h"
 #include "core/fetch/fetch.h"   /* FetchCredentialsMode, the `creds` a producer states */
 
@@ -348,7 +349,7 @@ void    endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
      `looselyEquals`: `{value, type}` per `==` that held (ECMAScript §7.2.13 IsLooselyEqual ( x, y )), with the
        operand's ToString and its type, since `x == undefined` and `x == "undefined"` differ. A failed loose
        equality proves what a failed `===` does and is filed in `excludes`, so there is no `holds:false` here. */
-char   *endpoint_json_array(void);
+int     endpoint_json_array(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 
 /* Marks every record of (`method`, the path shape of `url`) as a static asset. solver/reply_decode.c calls it
    with the pair the reply register was keyed on when the trusted zone's `computedType` says the reply is a

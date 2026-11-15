@@ -9,6 +9,7 @@
  * result.c into the result document's `routedPosts`. */
 #ifndef ENGINE_HOST_SOLVER_POST_INDEX_H
 #define ENGINE_HOST_SOLVER_POST_INDEX_H
+#include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include <stddef.h>
 
 /* One routed post. Every field is borrowed for the call. `relation` is the target's relation to the
@@ -31,7 +32,7 @@ typedef struct {
 /* Records the post. A second call for one `id` is the same record emitted again and adds nothing. */
 void  post_index_record(const PostIndexHead *h, const PostIndexSymbol *syms, size_t n);
 /* The records as a JSON array (caller frees). */
-char *post_index_json(void);
+int post_index_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 void  post_index_free(void);
 
 #endif

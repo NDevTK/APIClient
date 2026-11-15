@@ -14,6 +14,7 @@
 
 #include "check.h"
 #include "solver/c_alloc.h"
+#include "solver/paged.h"   /* BUCKET_PAGE_BYTES: the block a composition at rest asks for */
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #define C_ALLOC_SANITIZED 1
@@ -55,12 +56,22 @@ int c_alloc_span_measured(void) { return 0; }
 size_t c_alloc_block_watch_open(void) { return 0; }
 size_t c_alloc_block_watch_take(size_t outer) { (void)outer; return 0; }
 
-int c_alloc_probe(size_t n)
+int c_alloc_probe_pages(size_t n)
 {
-    void *volatile p = malloc(n);   /* volatile: the store keeps the allocation the compiler could delete */
-    int held = p != NULL;
+    void *head = NULL;
+    int held = 1;
 
-    free(p);
+    for (size_t got = 0; got < n; got += BUCKET_PAGE_BYTES) {
+        void **p = malloc(BUCKET_PAGE_BYTES);
+        if (!p) { held = 0; break; }
+        *p = head;   /* the store into the block keeps the allocation the compiler could delete */
+        head = p;
+    }
+    while (head) {
+        void *next = *(void **)head;
+        free(head);
+        head = next;
+    }
     return held;
 }
 
@@ -298,15 +309,24 @@ size_t c_alloc_block(const void *p)
 
 int c_alloc_span_measured(void) { return 1; }
 
-int c_alloc_probe(size_t n)
+int c_alloc_probe_pages(size_t n)
 {
-    void *p;
+    void *head = NULL;
+    int held = 1;
 
     C_ALLOC_ENTER();
-    p = C_ALLOC_MALLOC(n);
-    if (!p) return 0;
-    C_ALLOC_FREE(p);
-    return 1;
+    for (size_t got = 0; got < n; got += BUCKET_PAGE_BYTES) {
+        void **p = C_ALLOC_MALLOC(BUCKET_PAGE_BYTES);
+        if (!p) { held = 0; break; }
+        *p = head;
+        head = p;
+    }
+    while (head) {
+        void *next = *(void **)head;
+        C_ALLOC_FREE(head);
+        head = next;
+    }
+    return held;
 }
 
 void c_alloc_span_open(void)

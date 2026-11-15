@@ -25,6 +25,7 @@
 
 #include "quickjs.h"
 #include "solver/flow.h"   /* the park's unit is ONE member of the frontier */
+#include "core/json_buf.h"   /* JsonBuf: cold_park_json writes into the caller's */
 
 /* WHAT THE FRONTIER'S SNAPSHOTS ARE MADE OF. Every `*_bytes` is host `malloc` unless the row says otherwise:
    the runtime's own allocations (the frame chains, the step machines) are counted by quickjs and reported in
@@ -895,9 +896,8 @@ void cold_preview_census(ColdPreviewCensus *out);
 /* …AND THE SAME DOCUMENT AS THE JSON ARRAY the result document carries, rendered from the records on demand —
    "[]" when there are none. IndexedDB is what the trusted zone has, so the array is what crosses to it; the
    render is where "no record needs JSON escaping" is asserted, once, instead of being trusted separately by
-   each of the four record writers. Borrowed; freed by cold_free. Rendered between steps, inside a composition
-   that walks the frontier: NULL when the allocator refused the render's buffer. */
-const char *cold_park_json(void);
+   each of the four record writers. Written at the end of `b`, a page at a time; 0 when `b` was lost. */
+int cold_park_json(JsonBuf *b);
 
 /* MERGE a parked residue INTO the frontier: the ';'-joined records the host stored, back into flows on the ONE
    frontier, re-ranked by the same weight as everything else. Each becomes a flow that RESUMES (it stands on a

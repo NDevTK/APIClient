@@ -3,6 +3,7 @@
 #ifndef ENGINE_HOST_SOLVER_ABSENT_H
 #define ENGINE_HOST_SOLVER_ABSENT_H
 #include "quickjs.h"
+#include "core/json_buf.h"
 
 /* Install as JSConcolicHooks.absent. `obj` is the base the read missed on — the global object, or a published
    record (the engine has already established it is one of the two). `answer` is what the standard answers
@@ -54,9 +55,9 @@ typedef enum { ABSENT_VOCAB_WEBIDL, ABSENT_VOCAB_ECMASCRIPT, ABSENT_VOCAB_ECMA40
 const char *absent_standard_name(const char *name, AbsentVocab *vocab);
 
 /* The names this document asked for and this engine did not answer: solver/result.c's `_absent`, as one JSON
-   object on the heap. The caller frees it; NULL only on allocation failure, which every composer on that seam
-   treats as the census being absent. absent.c states the population, the denominator, the kind of every row,
+   object written at the end of `b`; 0 when `b` was lost, which every composer on that seam treats as the census
+   being absent. absent.c states the population, the denominator, the kind of every row,
    the identities, and, as named residuals, the feature-detect spellings the census does not see. */
-char *absent_json(void);
+int absent_json(JsonBuf *b);
 
 #endif

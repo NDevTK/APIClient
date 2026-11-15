@@ -1821,6 +1821,23 @@ static const char *tf_sale_big_act(const char *urls) {
     return engine_pending_fetches();
 }
 
+/* The result document flattened for a fixture's string reads: an instrument's copy, not the engine's composition,
+   which stays in pages. NULL when the composition at rest was refused. */
+static char *tf_result_text(JSContext *ctx) {
+    JsonBuf d = { 0 };
+
+    result_json_at_rest(&d, ctx, NULL);
+    return json_buf_take(&d);
+}
+
+/* One composer's bytes flattened for a fixture's string reads; NULL when the allocator refused them. */
+static char *tf_take(int (*compose)(JsonBuf *)) {
+    JsonBuf b = JSON_BUF_AT_REST;
+
+    compose(&b);
+    return json_buf_take(&b);
+}
+
 /* `salerest`'s act (fixture/sale.h): at the first payment whose bill lists /api/sl-rest-owed, sells every member
    but the one switched in, places the allocator at its floor, composes the result document between steps as the
    host's partial emission does, lifts the floor and composes it again. `floor` is tf_floor_place's answer,
@@ -1828,19 +1845,20 @@ static const char *tf_sale_big_act(const char *urls) {
    frontier census before it, after it and after the second. */
 static struct { int done, floor, composed; long gave; EngineFrontierCensus before, at_floor, lifted; } g_tf_rest;
 static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
-    char *js;
+    JsonBuf js = { 0 };
 
     if (g_tf_pressure_none || g_tf_rest.done || !strstr(urls, "/api/sl-rest-owed")) return;
     g_tf_rest.done = 1;
     while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_rest.gave++;
     engine_frontier_census(&g_tf_rest.before);
     g_tf_rest.floor = tf_floor_place();
-    js = result_json_at_rest(ctx, NULL);
-    g_tf_rest.composed = js != NULL;
-    free(js);
+    g_tf_rest.composed = result_json_at_rest(&js, ctx, NULL);
+    json_buf_free(&js);
+    js = (JsonBuf){ 0 };
     tf_floor_lift();
     engine_frontier_census(&g_tf_rest.at_floor);
-    free(result_json_at_rest(ctx, NULL));
+    result_json_at_rest(&js, ctx, NULL);
+    json_buf_free(&js);
     engine_frontier_census(&g_tf_rest.lifted);
 }
 
@@ -1849,15 +1867,27 @@ static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
    census was taken over and `block` the largest single request it asked; `segs` the most frozen segments the
    realm-holder census walked, `realm_block` its largest request and `realm_taken` whether it answered over a live
    child realm (RealmHolders' `max` is -1 when none is live, and the census then walks nothing). */
-static struct { long members, segs; size_t block, realm_block; int realm_taken; } g_tf_cblock;
-static void tf_census_block_act(const char *urls) {
+static struct {
+    long members, segs;
+    size_t block, realm_block, doc_bytes, doc_block;
+    int realm_taken;
+} g_tf_cblock;
+static void tf_census_block_act(JSContext *ctx, const char *urls) {
     static WfqCensus w;
     RealmHolders hold;
+    JsonBuf doc = { 0 };
     long segs = 0, entries = 0;
     size_t outer, got;
     int taken;
 
     if (!strstr(urls, "/api/cb-owed")) return;
+    /* The result document composed between steps as the host's partial emission composes it, and the largest
+       block that composition asked for. */
+    outer = c_alloc_block_watch_open();
+    taken = result_json_at_rest(&doc, ctx, NULL);
+    got = c_alloc_block_watch_take(outer);
+    if (taken && doc.n > g_tf_cblock.doc_bytes) { g_tf_cblock.doc_bytes = doc.n; g_tf_cblock.doc_block = got; }
+    json_buf_free(&doc);
     outer = c_alloc_block_watch_open();
     flow_wfq_census(&w);
     got = c_alloc_block_watch_take(outer);
@@ -1911,7 +1941,7 @@ static int fixture_provide(JSContext *ctx) {
     int filled = 0;
 
     tf_sale_rest_act(ctx, engine_pending_fetches());
-    tf_census_block_act(engine_pending_fetches());
+    tf_census_block_act(ctx, engine_pending_fetches());
     urls = tf_sale_act(engine_pending_fetches());
 
     tf_keep_watch();
@@ -16753,7 +16783,7 @@ TF_UNIT void probes_isolation_operands_sort(const char *js, Probe *tab, int *n) 
        exactly the state where the schedule is the answer. */
     int bootfork_decided = 0;
     {
-        char *fa = decide_fork_json();
+        char *fa = tf_take(decide_fork_json);
         const char *sfield[1], *mfield[2], *bfield[1];
         char *sid, *mid, *key;
         char q[256], qs[128];
@@ -21338,6 +21368,17 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&cbr, &cbrwhy, g_tf_cblock.realm_block <= 4096,
              "the realm-holder census asked the allocator for one block over a page: a per-realm array or its "
              "per-segment memo is sized by the frontier, which at the RAM floor only new address space can answer");
+    /* And the result document over the same frontier, longer than a page: composed in pages, it asks no block
+       over one. */
+    const char *cbdwhy = NULL;
+    int cbd = 1;
+
+    fold_row(&cbd, &cbdwhy, c_alloc_span_measured() && g_tf_cblock.doc_bytes > 4096,
+             "NOT ARMED: no result document longer than a page was composed at rest, or this build does not watch "
+             "the allocator");
+    fold_row(&cbd, &cbdwhy, g_tf_cblock.doc_block <= 4096,
+             "composing the result document at rest asked the allocator for one block over a page: a member or the "
+             "document itself was flattened, which at the RAM floor only new address space can answer");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -21496,6 +21537,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-rest-one-round", row1, "slRestB", SESS_EXPLORE, rowhy },
         { "census-block-page", cbk, "cbB", SESS_EXPLORE, cbwhy },
         { "census-block-realms", cbr, "cbB", SESS_EXPLORE, cbrwhy },
+        { "census-block-document", cbd, "cbB", SESS_EXPLORE, cbdwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },
@@ -37539,7 +37581,7 @@ static int fixture_have_answers(void) {
     /* THE RESULT DOCUMENT, RENDERED AT A STEP BOUNDARY WITH NO FLOW SWITCHED IN — which is the position this
        hook is asked at, and is why it may be rendered from the session's realm at all: the flow stamp and the
        COW capture route are both down between two slices, so nothing this builds is attributed to a flow. */
-    js = result_json_at_rest(g_probe_ctx, NULL);
+    js = tf_result_text(g_probe_ctx);
     CHECK(js, "the fixture could not render the result document — its verdict AND its completion moment are both "
               "functions of that one string, so the run can neither report nor decide it is finished");
     /* A SAMPLE, so a 0 row is INCOMPLETE and not a failure — this hook's whole question is whether every row is
@@ -37582,7 +37624,8 @@ static int fixture_have_answers(void) {
        re-derivation out of `js` — §Testing: measure what the shipped path writes, or the number is a property
        of the instrument. */
     {
-        char *sj = solve_json_array(g_probe_ctx);
+        JsonBuf sb = JSON_BUF_AT_REST;
+        char *sj = solve_json_array(&sb, g_probe_ctx) ? json_buf_take(&sb) : NULL;
         CHECK(sj, "the fixture could not render the @S search array — the parked entries are the only statement "
                   "this run makes about a security search that has not solved, and a sample without them "
                   "reports the @S half as silent when it is merely unprinted");
@@ -50906,7 +50949,10 @@ TF_UNIT int abi_main(int argc, char **argv)
        is a duplicate and not a disagreement, and it is cheaper than a condition here that would have to ask
        whether the register had moved — which is the same question `abi_announce` asks of the bill and which
        the four `_wfq` scan counters make unanswerable for a document. */
-    printf("@RESULT %s\n", qjs_result());
+    /* The document's pages, read as the trusted zone's binding reads them, one line by content. */
+    printf("@RESULT %s", qjs_result());
+    for (const char *page = qjs_result_next(); *page; page = qjs_result_next()) fputs(page, stdout);
+    printf("\n");
     fflush(stdout);
     /* AND THE LAST IMAGE OF THAT DOCUMENT, AFTER THE RESULT AND BEFORE THE TEARDOWN. This sentence used to
        begin "AND AN IMAGE OF WHAT THAT DOCUMENT LOOKS LIKE" and is rewritten rather than deleted, because
@@ -52002,7 +52048,7 @@ int main(int argc, char **argv) {
     }
     /* One result document — both surfaces and the scheduler's interleave count — serialized directly from the
        C findings. The host parses this one line; the assertions below read the same string. */
-    char *js = result_json_at_rest(ctx, NULL);
+    char *js = tf_result_text(ctx);
     CHECK(js, "the result document could not be rendered — this fixture's whole verdict is a function of it, so "
               "there is nothing to report and nothing to assert");
     printf("@RESULT %s\n", js);

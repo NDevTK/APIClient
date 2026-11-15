@@ -270,6 +270,13 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
            docUrl: url, origin: new URL(url).origin, done: false };
 }
 
+/* An instance's result document: its pages (main.c's qjs_result and qjs_result_next), joined into one document. */
+function resultDocument(e) {
+  let doc = e.str('qjs_result');
+  for (let page = e.str('qjs_result_next'); page !== ''; page = e.str('qjs_result_next')) doc += page;
+  return doc;
+}
+
 const engines = [];
 /* EXACT. A child document's NAME is prefixed by its creator's ("<creator>.<k>") but the creator is precisely
    the instance that does NOT hold it — that is why the notice exists. Prefix-matching routed the post straight
@@ -888,7 +895,7 @@ const parked = engines[0];
 const postsAtPark = posts.length;
 parked.M.ccall('qjs_request_park', 'void', [], []);
 const parkStep = await parked.M.ccall('qjs_step', 'number', [], [], { async: true });
-const residue = JSON.parse(parked.str('qjs_result'))._park.join(';');
+const residue = JSON.parse(resultDocument(parked))._park.join(';');
 console.log(`\nphase 4: park step answered ${parkStep}, residue ${residue.length} bytes: ${residue}`);
 /* THE PARK'S OWN NOTICES, TAKEN BEFORE THE INSTANCE GOES: every world this session sent is dead from here on,
    and `b` holds a segment for each. */
@@ -918,7 +925,7 @@ if (!foreclosedRows)
   fail('the park wrote no foreclosed ANSWER_TAKEN row while `a` held a standby at a read whose first answer it ' +
        'took — flow_answer_standby writes that row on the standby, so the park did not carry it');
 const foreclosedRefusals = () => {
-  const n = JSON.parse(engines[0].str('qjs_result'))._cold.hostAnswersForeclosed;
+  const n = JSON.parse(resultDocument(engines[0]))._cold.hostAnswersForeclosed;
   if (typeof n !== 'number')
     fail(`[${resumedTag}] the result document's \`_cold\` carries no \`hostAnswersForeclosed\` — ` +
          'solver/metrics/cold.def declares it, so an absent one is a producer that moved under this reader');
@@ -968,7 +975,7 @@ const ends = { _routedTasksFired: 0, _routedTasksTargetOrigin: 0, _routedTasksTa
                _routedTasksRetracted: 0 };
 let forked = 0, delivered = 0, refused = 0, marksRefused = 0;
 for (const e of engines) {
-  const r = JSON.parse(e.str('qjs_result'));
+  const r = JSON.parse(resultDocument(e));
   for (const k of ['_worldSegmentsForked', '_routedDelivered', '_routedRefused', '_routedZeroDelivery',
                    '_peerMarksRefused', '_orphansDriven', '_orphansAsked', ...ENDS])
     if (typeof r[k] !== 'number')
@@ -1012,7 +1019,7 @@ if (!ends._routedTasksFired)
    An orphan drive's site is neither and is not counted: it is rooted in the listener's own unbound parameter,
    which has no value anywhere in the program, so its address correctly has no example. */
 if (!got.length) {
-  const peer = JSON.parse(engines[1].str('qjs_result'));
+  const peer = JSON.parse(resultDocument(engines[1]));
   if (!Array.isArray(peer.fetchCallSites) || typeof peer._cold.replyUnaddressed !== 'number')
     fail(`[${engines[1].tag}] the result document carries no \`fetchCallSites\` list or no ` +
          '`_cold.replyUnaddressed` — solver/result.c emits both, so an absent one is a producer that moved');
@@ -1171,7 +1178,7 @@ if (process.argv[2] === 'park-probe') {
   /* NOT PUMPED. The record is in `perform_q` and no flow has stepped it, which is disjunct (1) exactly. */
   peer.M.ccall('qjs_request_park', 'void', [], []);
   const st = await peer.M.ccall('qjs_step', 'number', [], [], { async: true });
-  const res = JSON.parse(peer.str('qjs_result'))._park.join(';');
+  const res = JSON.parse(resultDocument(peer))._park.join(';');
   console.log(`park-probe: the peer parked holding an unstepped record — step ${st}, residue ${res.length} bytes`);
   console.log('park-probe: NO ABORT. cold.c now carries the record across a park, or the DCHECK it was ' +
               'written for is no longer reached by this shape — read solver/cold.c before believing the first.');

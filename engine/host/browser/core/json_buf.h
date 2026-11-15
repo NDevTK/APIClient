@@ -86,9 +86,17 @@ void  json_buf_raw_n(JsonBuf *b, const char *s, size_t n);
 void  json_buf_str(JsonBuf *b, const char *s);
 /* json_buf_str over the first `n` bytes of `s`, which may hold no NUL among them. */
 void  json_buf_str_n(JsonBuf *b, const char *s, size_t n);
+/* json_buf_str_n's escaped bytes without the two quotes, for a string whose first bytes the caller writes. */
+void  json_buf_str_body(JsonBuf *b, const char *s, size_t n);
 /* Bytes formatted as printf would, written into the buffer's chunks: no block is asked beyond a chunk, whatever the
    format's length. A conversion the formatter does not perform (`%n`, a width on `%s`) is a DFAIL. */
 void  json_buf_printf(JsonBuf *b, const char *fmt, ...) APICLIENT_PRINTF(2, 3);
+/* json_buf_printf where each `%s` whose argument is JSON_BUF_PIECE copies the next of the `n` buffers in `pieces`
+   instead, so a document whose members are themselves compositions is written without flattening one. Every piece
+   is consumed (asserted); a lost piece loses `b`. */
+extern const char JSON_BUF_PIECE[];
+void  json_buf_printf_pieces(JsonBuf *b, const JsonBuf *const *pieces, size_t n, const char *fmt, ...)
+    APICLIENT_PRINTF(4, 5);
 /* Moves every byte of `src` to the end of `dst` without copying; `src` is empty afterwards. A lost `src` loses
    `dst`. */
 void  json_buf_splice(JsonBuf *dst, JsonBuf *src);
@@ -104,6 +112,9 @@ void  json_buf_write(const JsonBuf *b, size_t from, FILE *f);
    composition sized by the frontier hands its buffer on instead (json_buf_splice, json_buf_write). */
 char *json_buf_take(JsonBuf *b);
 void  json_buf_free(JsonBuf *b);
+/* Makes a JSON_BUF_AT_REST buffer absent, as a refusal would: its bytes are released and it is lost. For a
+   composer whose own allocation outside the buffer was refused. */
+void  json_buf_lose(JsonBuf *b);
 /* An output block of `n` bytes for a composer that writes its bytes itself; the caller owns and frees it. NULL on
    allocation failure, which the caller answers. */
 char *json_buf_block(size_t n);
