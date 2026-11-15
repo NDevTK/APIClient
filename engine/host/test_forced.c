@@ -27127,8 +27127,8 @@ TF_UNIT void probes_cutshed(const char *js, Probe *tab, int *n) {
 /* The rows of the `protobody` document (fixture/protobody.h). proto-body-record-own: the reply's record was built
    and read without calling the accessors the page put on Object.prototype, and the page read the whole body.
    proto-body-dict-own: the Blob's converted bag was read without calling `endings`' getter a second time.
-   proto-body-event-slots: constructing the two event subclasses ran no trap of the Proxy in their prototype
-   chains, and each event reads back what it was constructed with. */
+   proto-body-event-slots: constructing the two events ran no trap of the Proxy in their prototype chains, and
+   each event reads back what it was constructed with. */
 TF_UNIT void probes_protobody(const char *js, Probe *tab, int *n) {
     const char *why = NULL;
     int ok = 1;
@@ -27152,8 +27152,8 @@ TF_UNIT void probes_protobody(const char *js, Probe *tab, int *n) {
                            "bytes: Web IDL §3.2.17 reads the bag once, so a second call is a read of the converted "
                            "dictionary through its prototype" },
         { "proto-body-event-slots", ev_ok, "pbTraps", SESS_EXPLORE,
-          ev_ok ? NULL : "a [[Set]] trap of the Proxy in an event subclass's prototype chain ran while the event was "
-                         "constructed, or `detail` or `data` did not read back 3 and 7: the engine hung its slot "
+          ev_ok ? NULL : "a [[Set]] trap of the Proxy in an event's prototype chain ran while the event was "
+                         "constructed, or `detail` or `data` did not read back 3 and 7: the engine hung a slot "
                          "record on the event by [[Set]]" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

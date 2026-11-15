@@ -3,9 +3,10 @@
    from an empty bag, whose Web IDL conversion reads `endings` once from the bag through its prototype, then
    fetches a reply test_forced.c builds as qjs_provide builds the trusted zone's (engine_reply_record over the
    record's JSON text and its bytes), and reports the text's length with the counts. A browser reports `body`'s
-   and `stream`'s as 0 and `endings`' as 1. It also constructs a CustomEvent and a MessageEvent subclass whose
-   prototype chains run through a Proxy counting [[Set]] traps, and reports the count with the events' detail
-   and data: a browser reports 0, 3 and 7. One of test_forced.c's exploring documents. It ends with
+   and `stream`'s as 0 and `endings`' as 1. It also constructs a CustomEvent and a MessageEvent while
+   Event.prototype's prototype is a Proxy counting [[Set]] traps, and reports the count with the events' detail
+   and data, and whether a CustomEvent subclass's instance is one: a browser reports 0, 3, 7 and 1. One of
+   test_forced.c's exploring documents. It ends with
    TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_PROTOBODY_H
 #define ENGINE_HOST_FIXTURE_PROTOBODY_H
@@ -26,14 +27,14 @@ static const char HTML_PROTOBODY[] =
     "var pbBlob = new Blob(['pb'], {});"
     "var pbTraps = 0, pbTrap = { set: function (t, k, v, r) { pbTraps++; return Reflect.set(t, k, v, r); } };"
     "class PbCustom extends CustomEvent {}"
-    "Object.setPrototypeOf(PbCustom.prototype, new Proxy(CustomEvent.prototype, pbTrap));"
-    "class PbMessage extends MessageEvent {}"
-    "Object.setPrototypeOf(PbMessage.prototype, new Proxy(MessageEvent.prototype, pbTrap));"
-    "var pbCe = new PbCustom('pb', { detail: 3 }), pbMe = new PbMessage('message', { data: 7 });"
+    "var pbSub = new PbCustom('pb') instanceof PbCustom ? 1 : 0;"
+    "Object.setPrototypeOf(Event.prototype, new Proxy(Object.prototype, pbTrap));"
+    "var pbCe = new CustomEvent('pb', { detail: 3 }), pbMe = new MessageEvent('message', { data: 7 });"
+    "Object.setPrototypeOf(Event.prototype, Object.prototype);"
     "fetch('/api/pb-owed').then(function (r) { return r.text(); })"
     "  .then(function (t) { fetch('/api/pb-done?b=' + t.length + '&s=' + pbSets + '&g=' + pbGets +"
     "                            '&t=' + pbStream + '&e=' + pbEndings + '&z=' + pbBlob.size +"
-    "                            '&p=' + pbTraps + '&c=' + pbCe.detail + '&m=' + pbMe.data); });"
+    "                            '&p=' + pbTraps + '&c=' + pbCe.detail + '&m=' + pbMe.data + '&i=' + pbSub); });"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
