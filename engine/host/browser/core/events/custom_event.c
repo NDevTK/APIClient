@@ -139,8 +139,15 @@ static int ce_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst detail)
         if (k != JS_ATOM_NULL) JS_FreeAtom(ctx, k);
         return -1;
     }
-    JS_SetPropertyStr(ctx, slots, "detail", JS_DupValue(ctx, detail));
-    JS_SetProperty(ctx, (JSValue)ev, k, slots);
+    if (idl_slots_put(ctx, slots, "detail", JS_DupValue(ctx, detail)) < 0) {
+        JS_FreeValue(ctx, slots);
+        JS_FreeAtom(ctx, k);
+        return -1;
+    }
+    if (idl_slots_attach(ctx, ev, k, slots) < 0) {
+        JS_FreeAtom(ctx, k);
+        return -1;
+    }
     JS_FreeAtom(ctx, k);
     return 0;
 }
@@ -202,7 +209,10 @@ static JSValue js_ce_init(JSContext *ctx, JSValueConst this_val, int argc, JSVal
         JS_FreeValue(ctx, slots);
         return JS_UNDEFINED;   /* step 1: an event being dispatched right now is not re-initialised */
     }
-    JS_SetPropertyStr(ctx, slots, "detail", JS_DupValue(ctx, argv[3]));   /* step 3 */
+    if (idl_slots_put(ctx, slots, "detail", JS_DupValue(ctx, argv[3])) < 0) {   /* step 3 */
+        JS_FreeValue(ctx, slots);
+        return JS_EXCEPTION;
+    }
     JS_FreeValue(ctx, slots);
     return JS_UNDEFINED;
 }

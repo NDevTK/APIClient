@@ -197,14 +197,23 @@ static int me_init_slots(JSContext *ctx, JSValueConst ev, JSValueConst data, JSV
     if (JS_IsException(slots) || k == JS_ATOM_NULL) {
         JS_FreeValue(ctx, slots);
         JS_FreeValue(ctx, ports);
+        if (k != JS_ATOM_NULL) JS_FreeAtom(ctx, k);
         return -1;
     }
-    JS_SetPropertyStr(ctx, slots, "data", JS_DupValue(ctx, data));
-    JS_SetPropertyStr(ctx, slots, "origin", JS_DupValue(ctx, origin));
-    JS_SetPropertyStr(ctx, slots, "lastEventId", JS_DupValue(ctx, last_id));
-    JS_SetPropertyStr(ctx, slots, "source", JS_IsUndefined(source) ? JS_NULL : JS_DupValue(ctx, source));
-    JS_SetPropertyStr(ctx, slots, "ports", ports);
-    JS_SetProperty(ctx, (JSValue)ev, k, slots);
+    /* `ports` first, so the record has taken it whichever define refuses. */
+    if (idl_slots_put(ctx, slots, "ports", ports) < 0 ||
+        idl_slots_put(ctx, slots, "data", JS_DupValue(ctx, data)) < 0 ||
+        idl_slots_put(ctx, slots, "origin", JS_DupValue(ctx, origin)) < 0 ||
+        idl_slots_put(ctx, slots, "lastEventId", JS_DupValue(ctx, last_id)) < 0 ||
+        idl_slots_put(ctx, slots, "source", JS_IsUndefined(source) ? JS_NULL : JS_DupValue(ctx, source)) < 0) {
+        JS_FreeValue(ctx, slots);
+        JS_FreeAtom(ctx, k);
+        return -1;
+    }
+    if (idl_slots_attach(ctx, ev, k, slots) < 0) {
+        JS_FreeAtom(ctx, k);
+        return -1;
+    }
     JS_FreeAtom(ctx, k);
     return 0;
 }
@@ -296,12 +305,15 @@ static JSValue js_me_init(JSContext *ctx, JSValueConst this_val, int argc, JSVal
         return JS_UNDEFINED;   /* §2.2: an event being dispatched right now is not re-initialised */
     }
     slots = me_slots(ctx, this_val);
-    JS_SetPropertyStr(ctx, slots, "data", argc > 3 ? JS_DupValue(ctx, argv[3]) : JS_NULL);
-    JS_SetPropertyStr(ctx, slots, "origin", argc > 4 ? JS_DupValue(ctx, argv[4]) : JS_NewString(ctx, ""));
-    JS_SetPropertyStr(ctx, slots, "lastEventId", argc > 5 ? JS_DupValue(ctx, argv[5]) : JS_NewString(ctx, ""));
-    JS_SetPropertyStr(ctx, slots, "source",
-                      argc > 6 && !JS_IsUndefined(argv[6]) ? JS_DupValue(ctx, argv[6]) : JS_NULL);
-    JS_SetPropertyStr(ctx, slots, "ports", ports);
+    if (idl_slots_put(ctx, slots, "ports", ports) < 0 ||
+        idl_slots_put(ctx, slots, "data", argc > 3 ? JS_DupValue(ctx, argv[3]) : JS_NULL) < 0 ||
+        idl_slots_put(ctx, slots, "origin", argc > 4 ? JS_DupValue(ctx, argv[4]) : JS_NewString(ctx, "")) < 0 ||
+        idl_slots_put(ctx, slots, "lastEventId", argc > 5 ? JS_DupValue(ctx, argv[5]) : JS_NewString(ctx, "")) < 0 ||
+        idl_slots_put(ctx, slots, "source",
+                      argc > 6 && !JS_IsUndefined(argv[6]) ? JS_DupValue(ctx, argv[6]) : JS_NULL) < 0) {
+        JS_FreeValue(ctx, slots);
+        return JS_EXCEPTION;
+    }
     JS_FreeValue(ctx, slots);
     return JS_UNDEFINED;
 }

@@ -33,4 +33,18 @@ static inline JSValue idl_slots_new(JSContext *ctx)
     return JS_NewObjectProto(ctx, JS_NULL);
 }
 
+/* Writes field `name` of a slot record, taking `v`: an own define. Returns -1 with the throw live. */
+static inline int idl_slots_put(JSContext *ctx, JSValueConst slots, const char *name, JSValue v)
+{
+    return JS_DefinePropertyValueStr(ctx, slots, name, v, JS_PROP_C_W_E);
+}
+
+/* Hangs the record `slots` (taken) on `obj` under the slot key `k`: an own, non-enumerable define, never [[Set]],
+   which would walk `obj`'s prototype chain. A page owns that chain (a subclass's prototype, or a Proxy set into
+   it), so a [[Set]] would run its setter or trap with the record as the value. Returns -1 with the throw live. */
+static inline int idl_slots_attach(JSContext *ctx, JSValueConst obj, JSAtom k, JSValue slots)
+{
+    return JS_DefinePropertyValue(ctx, obj, k, slots, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+}
+
 #endif
