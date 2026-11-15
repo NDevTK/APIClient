@@ -7903,13 +7903,9 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
  * reaches is a function of the state that code wrote; so a later click, and a click on a listener the page called
  * itself, are offered like the first. The act's arm is a drive of the listener (engine_drive_mint) standing at the
  * listener's code site, so the arms of every boundary share one service count there and the frontier orders them;
- * the other arm keeps this flow's work.
- * A click is dispatched along its path (engine_act_click_call) and asked once per target, whichever of its click
- * listeners the walk meets first; every other act calls its one listener and is asked per listener.
- * A replay meeting the act its record's drive took builds that drive's call here, as the recorded drive's first
- * dispatch did before anything else ran (engine_drive_dispatch), so no act the recording never asked at this
- * boundary is offered between the two. Returns the step unit of what was done, STEP_UNIT_NONE when every act
- * was asked.
+ * the other arm keeps this flow's work. Returns the step unit of what was done, STEP_UNIT_NONE when every act was
+ * asked. A click is dispatched along its path (engine_act_click_call) and asked once per target, whichever of its
+ * click listeners the walk meets first; every other act calls its one listener and is asked per listener.
  * Named residual. Not covered: the walk that finds the act, charged by the nodes and entries it reads
  * (core/events/listener_act.c), re-reads the registrations from the start at every ask and holds the thread to
  * its end. Next diff builds: an index of the registrations in the walk's order, read from where the world's last
@@ -7946,8 +7942,10 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     free(dispatched);
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LISTENER_ACT);
     /* A replay meeting the act its record took here, as engine_orphan_seed_taken meets a seed: arm 0 consumes the
-       slot, and arm 1 is this flow when it is the drive waiting for this body, which builds its call below, else
-       the record of a drive this flow is not, which it leaves. */
+       slot, and arm 1 is this flow when it is the drive waiting for this body, else the record of a drive this
+       flow is not, which it leaves. The drive builds its call here, as the recorded drive's first dispatch did
+       before anything else ran (engine_drive_dispatch), so no act the recording never asked at this boundary is
+       offered between the two. */
     mine = f->orphan_want && f->orphan_chain[f->orphan_claim_at] == hash;
     recorded = decide_arrival_recorded(LISTENER_ACT_WHY, hash);
     if (recorded == 1 && !mine) decide_leave_path();
