@@ -18,6 +18,13 @@
    it reads the registrations that world holds. malloc'd. */
 char *listener_act_of(JSContext *ctx, JSValueConst fn);
 
+/* The first act of this realm's document, in the order listener_act_of searches (the document's nodes in
+   shadow-including tree order, then its Window), whose listener `skip` does not refuse: the act, malloc'd, with
+   its listener in `*fn` (a new reference); NULL and JS_UNDEFINED where every one is refused or there is none.
+   Each listener is offered under the act listener_act_of states for it. Asked in the running flow's world. */
+char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act), void *arg,
+                        JSValue *fn);
+
 /* The text control a person types into to run `fn` (the target of its `input` act), borrowed from the node's
    wrapper, or JS_UNDEFINED where `fn`'s act is not typing. */
 JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn);

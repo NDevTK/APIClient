@@ -89236,6 +89236,18 @@ uint32_t JS_FunctionTimeline(JSValueConst fn)
     return p->u.func.timeline;
 }
 
+bool JS_FunctionHasBody(JSValueConst v)
+{
+    return JS_VALUE_GET_TAG(v) == JS_TAG_OBJECT && js_class_has_bytecode(JS_VALUE_GET_OBJ(v)->class_id) &&
+           JS_VALUE_GET_OBJ(v)->u.func.function_bytecode != NULL;
+}
+
+int JS_FunctionArgCount(JSValueConst fn)
+{
+    DCHECK(JS_FunctionHasBody(fn), "the formal parameter count was asked of a value with no bytecode body");
+    return JS_VALUE_GET_OBJ(fn)->u.func.function_bytecode->arg_count;
+}
+
 uint64_t JS_OrphanHash(JSContext *ctx, JSValueConst fn)
 {
     JSObject *p;

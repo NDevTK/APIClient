@@ -1766,31 +1766,46 @@ static int victim_acts(const Flow *f)
     return n;
 }
 
-void flow_scroll_asked_push(Flow *f, char *loc)
+void flow_act_asked_push(Flow *f, char *key)
 {
-    char **asked = realloc(f->scroll_asked, (size_t)(f->scroll_asked_n + 1) * sizeof *asked);
+    char **asked;
 
-    DCHECK(loc != NULL, "a scroll question was recorded about no target");
-    CHECK(asked, "engine: OOM recording a scroll question");
-    f->scroll_asked = asked;
-    f->scroll_asked[f->scroll_asked_n++] = loc;
+    DCHECK(key != NULL && !flow_act_asked(f, key), "an act question was recorded about no act, or twice");
+    asked = realloc(f->acts_asked, (size_t)(f->acts_asked_n + 1) * sizeof *asked);
+    CHECK(asked, "engine: OOM recording an act question");
+    f->acts_asked = asked;
+    f->acts_asked[f->acts_asked_n++] = key;
+}
+
+bool flow_act_asked(const Flow *f, const char *key)
+{
+    for (int i = 0; i < f->acts_asked_n; i++) if (!strcmp(f->acts_asked[i], key)) return true;
+    return false;
+}
+
+void flow_acts_asked_release(Flow *f)
+{
+    for (int i = 0; i < f->acts_asked_n; i++) free(f->acts_asked[i]);
+    free(f->acts_asked);
+    f->acts_asked = NULL;
+    f->acts_asked_n = 0;
 }
 
 void flow_user_acts_copy(Flow *dst, const Flow *src)
 {
-    DCHECK(dst->user_acts_n == 0 && dst->scroll_asked_n == 0,
-           "an arm's scroll acts were copied over ones it already had");
+    DCHECK(dst->user_acts_n == 0 && dst->acts_asked_n == 0,
+           "an arm's acts were copied over ones it already had");
     for (int i = 0; i < src->user_acts_n; i++) {
         char *act = reclaim_strdup(src->user_acts[i]);
 
         CHECK(act, "engine: OOM copying a scroll act");
         user_act_append(dst, act, src->user_act_at[i], src->user_act_attacker[i]);
     }
-    for (int i = 0; i < src->scroll_asked_n; i++) {
-        char *loc = reclaim_strdup(src->scroll_asked[i]);
+    for (int i = 0; i < src->acts_asked_n; i++) {
+        char *key = reclaim_strdup(src->acts_asked[i]);
 
-        CHECK(loc, "engine: OOM copying a scroll question");
-        flow_scroll_asked_push(dst, loc);
+        CHECK(key, "engine: OOM copying an act question");
+        flow_act_asked_push(dst, key);
     }
 }
 
@@ -8074,8 +8089,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->user_acts);
         free(f->user_act_at);
         free(f->user_act_attacker);
-        for (int k = 0; k < f->scroll_asked_n; k++) free(f->scroll_asked[k]);
-        free(f->scroll_asked);
+        flow_acts_asked_release(f);
         free(f->agents);
         JS_FreeValue(ctx, f->orphan_claim_fn);
         /* And its place in the fork tree. Its work is already on the family's account (flow_age_running

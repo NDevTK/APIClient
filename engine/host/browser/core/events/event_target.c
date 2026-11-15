@@ -894,6 +894,44 @@ bool event_target_has_any_listener(JSContext *ctx, JSValueConst target)
 
 /* The type under which `fn` is registered on `target`: §2.7's event listener list searched for an entry whose
    callback is `fn` and whose removed flag is unset. Reads the list's own records and runs no page code. */
+bool event_target_listeners_each(JSContext *ctx, JSValueConst target,
+                                 bool (*visit)(void *arg, const char *type, JSValueConst cb), void *arg)
+{
+    JSValue map = listener_map(ctx, event_target_receiver(ctx, target), 0);
+    JSPropertyEnum *tab = NULL;
+    uint32_t n = 0, i, k, len;
+    bool stopped = false;
+
+    if (!JS_IsObject(map)) { JS_FreeValue(ctx, map); return false; }
+    if (JS_GetOwnPropertyNames(ctx, &tab, &n, map, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) == 0) {
+        for (i = 0; i < n && !stopped; i++) {
+            JSValue arr = JS_GetProperty(ctx, map, tab[i].atom);
+            const char *type = JS_AtomToCString(ctx, tab[i].atom);
+
+            CHECK(type != NULL, "event listeners: OOM reading a listener type");
+            len = JS_IsArray(arr) ? arr_len(ctx, arr) : 0;
+            for (k = 0; k < len && !stopped; k++) {
+                JSValue rec = JS_GetPropertyUint32(ctx, arr, k);
+                JSValue cb = JS_GetPropertyStr(ctx, rec, "cb");
+                JSValue removed = JS_GetPropertyStr(ctx, rec, "removed");
+
+                DCHECK(JS_IsBool(removed), "a listener record's removed flag is not a boolean — listener_record "
+                                           "writes one on every record");
+                if (!JS_VALUE_GET_BOOL(removed)) stopped = visit(arg, type, cb);
+                JS_FreeValue(ctx, removed);
+                JS_FreeValue(ctx, cb);
+                JS_FreeValue(ctx, rec);
+            }
+            JS_FreeCString(ctx, type);
+            JS_FreeValue(ctx, arr);
+        }
+        for (i = 0; i < n; i++) JS_FreeAtom(ctx, tab[i].atom);
+        js_free(ctx, tab);
+    }
+    JS_FreeValue(ctx, map);
+    return stopped;
+}
+
 char *event_target_listener_type_of(JSContext *ctx, JSValueConst target, JSValueConst fn)
 {
     JSValue map = listener_map(ctx, event_target_receiver(ctx, target), 0);

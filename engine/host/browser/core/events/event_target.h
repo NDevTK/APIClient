@@ -494,6 +494,11 @@ void event_target_remove_listener(JSContext *ctx, JSValueConst target, const cha
 bool event_target_has_any_listener(JSContext *ctx, JSValueConst target);
 /* The type under which `fn` is a live listener on `target`, or NULL; the first match in list order. malloc'd. */
 char *event_target_listener_type_of(JSContext *ctx, JSValueConst target, JSValueConst fn);
+/* Hands each live listener on `target` to `visit` with its type, in the order event_target_listener_type_of
+   searches (types in registration order, each type's list in order), until `visit` answers true; answers whether
+   it did. `type` and `cb` are borrowed for the call. */
+bool event_target_listeners_each(JSContext *ctx, JSValueConst target,
+                                 bool (*visit)(void *arg, const char *type, JSValueConst cb), void *arg);
 
 /* DOM §2.7 Interface EventTarget's "ERASE ALL EVENT LISTENERS AND HANDLERS, given an EventTarget eventTarget" —
    both maps, in one call, because §8.1.8.1's handler lives in both of them. HTML §8.4.1 "Opening the input

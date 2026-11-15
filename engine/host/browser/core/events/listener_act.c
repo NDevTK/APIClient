@@ -199,62 +199,143 @@ JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn)
     return typed ? node_wrap_peek(u) : JS_UNDEFINED;
 }
 
+/* The act a person causing a `type` event on node `u` (the document or one of its elements) states for its
+   listener `fn`, or NULL where `type` is no act's or no locator names `u`. malloc'd. */
+static char *node_act(JSContext *ctx, JSValueConst fn, lxb_dom_node_t *u, lxb_dom_node_t *doc, const char *type)
+{
+    char *loc, *act;
+    const char *kind;
+
+    if (!act_type_ok(type)) return NULL;
+    if (u == doc) loc = reclaim_strdup("document");
+    else if (!(loc = locator_by_id(ctx, u, doc))) loc = locator_by_path(u);
+    if (!loc) return NULL;
+    kind = !strcmp(type, "click") ? "click" : !strcmp(type, "drop") ? "drop"
+         : typing_type(type) && input_value_user_types(ctx, node_wrap_peek(u)) ? "input" : "dispatch";
+    act = act_json(ctx, fn, kind, type, loc);
+    free(loc);
+    return act;
+}
+
+/* The act that runs `fn`, a `type` listener on the Window, or NULL where no page user or attacker causes one.
+   malloc'd. */
+static char *window_act(JSContext *ctx, JSValueConst fn, const char *type)
+{
+    char *act = act_type_ok(type) ? act_json(ctx, fn, !strcmp(type, "click") ? "click"
+                                                      : !strcmp(type, "drop") ? "drop" : "dispatch", type,
+                                            "window") : NULL;
+
+    /* §9.3.3's `message` on the Window is caused by another document's postMessage, so it is an act when
+       an attacker document holds this window: as its opener, unless the document's Cross-Origin-Opener-
+       Policy severs a cross-origin opener (every value but `unsafe-none`, HTML §7.1.3), or as its parent,
+       where the response lets a cross-origin document embed it (document_message_routes). Its data and origin
+       are the event argument's, which the PoC composition does not solve yet, so solve.c refuses a fire
+       verified under one (`firedUnderUnsolvedAct`) and states the act on the parked search. */
+    if (!act && !strcmp(type, "message")) {
+        char *name = handler_name(ctx, fn);
+        bool frame, opener;
+        const char *route;
+
+        document_message_routes(ctx, &frame, &opener);
+        route = opener ? "\"route\":\"opener\""
+                : frame ? "\"route\":\"frame\""
+                : "\"route\":\"none\",\"routeRefused\":\"Cross-Origin-Opener-Policy and the response's "
+                  "framing policy\"";
+        size_t n = (name ? strlen(name) : 0) + strlen(route) + 96;
+
+        act = lexbor_malloc(n);
+        CHECK(act, "listener act: OOM spelling an act");
+        snprintf(act, n, "{\"kind\":\"message\",\"target\":\"window\",\"type\":\"message\",%s%s%s%s}",
+                 route, name ? ",\"handler\":\"" : "", name ? name : "", name ? "\"" : "");
+        free(name);
+    }
+    return act;
+}
+
 char *listener_act_of(JSContext *ctx, JSValueConst fn)
 {
     lxb_dom_document_t *d = document_associated(ctx);
     lxb_dom_node_t *doc, *u;
     JSValueConst win;
-    char *type;
+    char *type, *act;
 
     if (!JS_IsFunction(ctx, fn) || d == NULL) return NULL;
     doc = lxb_dom_interface_node(d);
     if ((u = listener_holder(ctx, fn, &type))) {
-        char *loc, *act;
-        const char *kind;
-
-        if (!act_type_ok(type)) { free(type); return NULL; }
-        if (u == doc) loc = reclaim_strdup("document");
-        else if (!(loc = locator_by_id(ctx, u, doc))) loc = locator_by_path(u);
-        if (!loc) { free(type); return NULL; }
-        kind = !strcmp(type, "click") ? "click" : !strcmp(type, "drop") ? "drop"
-             : typing_type(type) && input_value_user_types(ctx, node_wrap_peek(u)) ? "input" : "dispatch";
-        act = act_json(ctx, fn, kind, type, loc);
+        act = node_act(ctx, fn, u, doc, type);
         free(type);
-        free(loc);
         return act;
     }
     win = document_window_of(doc);
     if (JS_IsObject(win) && (type = event_target_listener_type_of(ctx, win, fn))) {
-        char *act = act_type_ok(type) ? act_json(ctx, fn, !strcmp(type, "click") ? "click"
-                                                          : !strcmp(type, "drop") ? "drop" : "dispatch", type,
-                                                "window") : NULL;
-
-        /* §9.3.3's `message` on the Window is caused by another document's postMessage, so it is an act when
-           an attacker document holds this window: as its opener, unless the document's Cross-Origin-Opener-
-           Policy severs a cross-origin opener (every value but `unsafe-none`, HTML §7.1.3), or as its parent,
-           where the response lets a cross-origin document embed it (document_message_routes). Its data and origin are the event argument's, which the PoC composition
-           does not solve yet, so solve.c refuses a fire verified under one (`firedUnderUnsolvedAct`) and states
-           the act on the parked search. */
-        if (!act && !strcmp(type, "message")) {
-            char *name = handler_name(ctx, fn);
-            bool frame, opener;
-            const char *route;
-
-            document_message_routes(ctx, &frame, &opener);
-            route = opener ? "\"route\":\"opener\""
-                    : frame ? "\"route\":\"frame\""
-                    : "\"route\":\"none\",\"routeRefused\":\"Cross-Origin-Opener-Policy and the response's "
-                      "framing policy\"";
-            size_t n = (name ? strlen(name) : 0) + strlen(route) + 96;
-
-            act = lexbor_malloc(n);
-            CHECK(act, "listener act: OOM spelling an act");
-            snprintf(act, n, "{\"kind\":\"message\",\"target\":\"window\",\"type\":\"message\",%s%s%s%s}",
-                     route, name ? ",\"handler\":\"" : "", name ? name : "", name ? "\"" : "");
-            free(name);
-        }
+        act = window_act(ctx, fn, type);
         free(type);
         return act;
     }
     return NULL;
+}
+
+/* listener_act_next's walk: the holder being read, the functions already met (borrowed from their records, which
+   outlive the walk), and what it found. */
+typedef struct {
+    JSContext *ctx;
+    lxb_dom_node_t *u, *doc;   /* the node being read, NULL for the Window */
+    JSValueConst *seen;
+    size_t seen_n, seen_cap;
+    bool (*skip)(void *arg, JSValueConst fn, const char *act);
+    void *arg;
+    JSValue fn;
+    char *act;
+} ActWalk;
+
+static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
+{
+    ActWalk *w = arg;
+    char *act;
+
+    if (!JS_FunctionHasBody(cb)) return false;
+    for (size_t i = 0; i < w->seen_n; i++) if (JS_VALUE_GET_PTR(w->seen[i]) == JS_VALUE_GET_PTR(cb)) return false;
+    /* Met first here, so this is the holder and the type listener_act_of answers for it. */
+    if (w->seen_n == w->seen_cap) {
+        size_t cap = w->seen_cap ? w->seen_cap * 2 : 16;
+        JSValueConst *g = realloc(w->seen, cap * sizeof *g);
+
+        CHECK(g != NULL, "listener act: OOM recording the listeners a walk met");
+        w->seen = g;
+        w->seen_cap = cap;
+    }
+    w->seen[w->seen_n++] = cb;
+    act = w->u ? node_act(w->ctx, cb, w->u, w->doc, type) : window_act(w->ctx, cb, type);
+    if (!act) return false;
+    if (w->skip(w->arg, cb, act)) { free(act); return false; }
+    w->fn = JS_DupValue(w->ctx, cb);
+    w->act = act;
+    return true;
+}
+
+char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act), void *arg,
+                        JSValue *fn)
+{
+    lxb_dom_document_t *d = document_associated(ctx);
+    ActWalk w = { ctx, NULL, NULL, NULL, 0, 0, skip, arg, JS_UNDEFINED, NULL };
+    JSValueConst win;
+    bool found = false;
+
+    DCHECK(skip != NULL && fn != NULL, "a listener act walk was asked with no skip predicate or nowhere to put it");
+    *fn = JS_UNDEFINED;
+    if (d == NULL) return NULL;
+    w.doc = lxb_dom_interface_node(d);
+    for (lxb_dom_node_t *u = w.doc; u && !found; u = shadow_root_next_in_shadow_including(ctx, u, w.doc)) {
+        JSValueConst wrap = node_wrap_peek(u);
+
+        w.u = u;
+        if (JS_IsObject(wrap)) found = event_target_listeners_each(ctx, wrap, act_walk_visit, &w);
+    }
+    win = document_window_of(w.doc);
+    w.u = NULL;
+    if (!found && JS_IsObject(win)) found = event_target_listeners_each(ctx, win, act_walk_visit, &w);
+    free(w.seen);
+    DCHECK(found == (w.act != NULL), "a listener act walk stopped with no act, or found one and went on");
+    *fn = w.fn;
+    return w.act;
 }

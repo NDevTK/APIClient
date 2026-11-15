@@ -3574,6 +3574,12 @@ JS_EXTERN uint32_t JS_FunctionTimeline(JSValueConst fn);
 /* The stamp of a closure a cross-session read built for no timeline of this session: no timeline continues it, so
    no orphan take or claim reaches it. */
 #define JS_TIMELINE_UNPLACED UINT32_MAX
+/* Whether `v` is a function object with a bytecode body: what JS_FunctionTimeline, JS_FunctionArgCount and
+   JS_OrphanHash may be asked of. */
+JS_EXTERN bool JS_FunctionHasBody(JSValueConst v);
+/* The formal parameter count of a function object with a bytecode body (JSFunctionBytecode.arg_count), the
+   count the orphan take hands over beside a body. */
+JS_EXTERN int JS_FunctionArgCount(JSValueConst fn);
 /* WHAT THAT TAKE'S WALK COST AND HOW MANY CANDIDATES IT HAD TO CHOOSE FROM. FOUR NUMBERS AND TWO
  * DENOMINATORS: `entries / walks` is the mean heap length one take reads, and `full_candidates / walks_full`
  * is the mean candidate population over the walks that ran to the END of the list. The second denominator is

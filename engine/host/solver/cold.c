@@ -2310,7 +2310,7 @@ static void park_rec_sources(const Flow *f)
    records'. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
-    if (f->user_acts_n || f->typing_due || f->scroll_asked_n) park_cross_kind(k, "record user acts");
+    if (f->user_acts_n || f->typing_due || f->acts_asked_n) park_cross_kind(k, "record user acts");
     if (f->trail || f->trail_seen) park_cross_kind(k, "record reply trail");
     if (!JS_IsUndefined(f->fn)) park_cross_kind(k, "record function");
     if (!JS_IsUndefined(f->orphan_claim_fn)) park_cross_kind(k, "record orphan claim");

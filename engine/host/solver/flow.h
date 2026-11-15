@@ -475,11 +475,8 @@ typedef struct Flow {
     int orphan_want;
     /* The callee's declared formal parameter count, handed over by the take beside the function. Live state, not
        part of the recipe, since it is a fact about the body this session compiled. Meaningful while `orphan_want`
-       is set (the call still to build) and on a drive whose `fn` is that body (a re-drive's call). */
+       is set (the call still to build). */
     int orphan_argc;
-    /* Has this drive seeded the drive of its listener again (engine.c's engine_orphan_redrive)? Once per flow:
-       the re-drive is the next event in this flow's world, and an arm forked later carries its own. */
-    int redrive_seeded;
     /* The orphan take this flow rests inside (quickjs.h's JS_OrphanWalkNew), owned, NULL when none is open, with the
        function-object generation it began at and the entries and lists its stints have read. Rebuilt by the next
        ask rather than copied, so an arm and a cold rebuild start none; released with the bulk (flow.c's
@@ -490,8 +487,8 @@ typedef struct Flow {
        engine_orphan_memo_pay); 0 when none. Not copied to an arm. */
     uint64_t orphan_memo_owed;
     uint64_t orphan_walk_read;
-    /* Is the typing act of the member this drive was just assembled to call still to be performed? A seeded or
-       re-driven drive is a sibling whose own timeline begins at its first dispatch, so the person's typing is
+    /* Is the typing act of the member this drive was just assembled to call still to be performed? A minted
+       drive is a sibling whose own timeline begins at its first dispatch, so the person's typing is
        performed there (engine.c's engine_orphan_type), once its substitution is installed and before the call's
        first opcode, and the flag cleared.
        `typing_pos` is that member's chain position, which names the typed source. */
@@ -506,10 +503,12 @@ typedef struct Flow {
     int   *user_act_at;
     unsigned char *user_act_attacker;
     int    user_acts_n;
-    /* The targets (by locator, malloc'd) this flow has asked the scroll question about, whichever arm it took;
-       copied by a fork, owned. */
-    char **scroll_asked;
-    int    scroll_asked_n;
+    /* The acts another party performs this flow has been asked about since its page code last ran, whichever arm
+       it took (engine.c's engine_user_scroll and engine_listener_act), each a key naming the act (malloc'd);
+       copied by a fork, owned, and released when page code runs (flow_acts_asked_release), since what an act
+       reaches is a function of the state that code writes. */
+    char **acts_asked;
+    int    acts_asked_n;
 
     /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
        writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a
@@ -2066,7 +2065,7 @@ int64_t flow_site_served(const Flow *f);
 int     flow_stands_at(const Flow *f, int kind, uint64_t key);
 /* A flow's chain of drives (`orphan_chain`): one more member, or an arm's copy of its parent's first `n`. */
 /* Takes `act` (may be NULL); `doc` is the member's document ordinal. `repeat` admits a body the chain already holds:
-   a listener driven again is the next event, where a take hands a body over once per timeline. */
+   a listener's later event (engine.c's engine_listener_act), where a take hands a body over once per timeline. */
 void  flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, int doc, int repeat);
 /* Which load of the page `f` stands in: the number of fresh opens of its address (attacker acts) on its path. */
 int   flow_document_ordinal(const Flow *f);
@@ -2086,8 +2085,10 @@ void  flow_deliveries_copy(Flow *dst, const Flow *src);
    `f`, which has none: the cold tier's field for them. */
 char *flow_deliveries_text(const Flow *f);
 void  flow_deliveries_parse(Flow *f, const char *text);
-/* Record that `f` asked the scroll question about the target `loc` (consumed). */
-void  flow_scroll_asked_push(Flow *f, char *loc);
+/* Record that `f` was asked about the act `key` (consumed), whether it was, and release every such record. */
+void  flow_act_asked_push(Flow *f, char *key);
+bool  flow_act_asked(const Flow *f, const char *key);
+void  flow_acts_asked_release(Flow *f);
 /* A new @H/@S from the running flow: raise reward, reset aging. Answers 1 when an account was paid and 0 on the
    dropped arm (no flow holds the thread). */
 int   flow_credit_emit(double v);

@@ -206,6 +206,9 @@
     /* the same call held for its record and built below the owed rest,      */ \
     /* where nothing left to run reaches the recorded seed (engine.c)         */ \
     X(ORPHAN_RESUME_HELD, "resume-a-held-orphan-drive", BELOW)                    \
+    /* an act on a listener's target, the person's or the attacker's, minting */ \
+    /* its drive (solver/engine.c's engine_listener_act)                      */ \
+    X(LISTENER_ACT,       "act-on-a-listener-target", ABOVE)                      \
     /* the person scrolling an observed target into view: a modelled act, as  */ \
     /* the close request below is (solver/engine.c's engine_user_scroll)       */ \
     X(USER_SCROLL,        "scroll-a-target-into-view", ABOVE)                     \
