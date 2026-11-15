@@ -366,10 +366,12 @@ static const char HTML_SALEREST[] =
     "</body></html>";
 
 /* `salerest`'s shape over ten forks, so the frontier holds members past a page of pointers while every arm owes
-   /api/cb-owed. Its act (test_forced.c's tf_census_block_act) takes the order's census at each payment that bills
-   the owed request and reads the largest single block the census asked of the allocator. */
+   /api/cb-owed, beside a srcdoc iframe, the child realm the realm-holder census counts holders of. Its act
+   (test_forced.c's tf_census_block_act) takes the order's census and the realm-holder census at each payment that
+   bills the owed request and reads the largest single block each asked of the allocator. */
 static const char HTML_CENSUSBLOCK[] =
     "<!doctype html><html><body>"
+    "<iframe srcdoc='<p>cb</p>'></iframe>"
     "<script>"
     "var cbB = 0;"
     "for (var cbI = 1; cbI <= 10; cbI++) if (location.hash.charCodeAt(cbI) === 97) cbB++;"

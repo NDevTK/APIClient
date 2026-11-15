@@ -1840,7 +1840,8 @@ static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
 /* `censusblock`'s act (fixture/sale.h): at each payment whose bill lists /api/cb-owed, takes the order's census and
    the realm-holder census each inside a block watch (solver/c_alloc.h). `members` is the largest frontier the order's
    census was taken over and `block` the largest single request it asked; `segs` the most frozen segments the
-   realm-holder census walked, `realm_block` its largest request and `realm_taken` whether it answered. */
+   realm-holder census walked, `realm_block` its largest request and `realm_taken` whether it answered over a live
+   child realm (RealmHolders' `max` is -1 when none is live, and the census then walks nothing). */
 static struct { long members, segs; size_t block, realm_block; int realm_taken; } g_tf_cblock;
 static void tf_census_block_act(const char *urls) {
     static WfqCensus w;
@@ -1856,7 +1857,7 @@ static void tf_census_block_act(const char *urls) {
     if (w.members > g_tf_cblock.members) { g_tf_cblock.members = w.members; g_tf_cblock.block = got; }
     cow_chain_stats(&segs, &entries);
     outer = c_alloc_block_watch_open();
-    taken = realm_holders_census(&hold);
+    taken = realm_holders_census(&hold) && hold.max >= 0;
     got = c_alloc_block_watch_take(outer);
     if (segs > g_tf_cblock.segs) {
         g_tf_cblock.segs = segs;
@@ -21286,8 +21287,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int cbr = 1;
 
     fold_row(&cbr, &cbrwhy, c_alloc_span_measured() && g_tf_cblock.segs > 4096 / 32 && g_tf_cblock.realm_taken,
-             "NOT ARMED: the realm-holder census never answered over more than 128 frozen segments, or this build "
-             "does not watch the allocator");
+             "NOT ARMED: the realm-holder census never answered over a live child realm and more than 128 frozen "
+             "segments, or this build does not watch the allocator");
     fold_row(&cbr, &cbrwhy, g_tf_cblock.realm_block <= 4096,
              "the realm-holder census asked the allocator for one block over a page: its per-segment memo is "
              "sized by the frontier's segments, which at the RAM floor only new address space can answer");
