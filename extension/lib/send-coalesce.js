@@ -9,12 +9,9 @@
 // under RFC 9111 freshness and Vary, while this ignores the server's cache headers, because its premise is one
 // act and not reuse.
 //
-// Scope: one table per document key (lib/request-identity.js's `docKey`, this zone's name for the document a
-// send speaks as), ended with the document by sendCoalesceDocumentEnded; nothing crosses documents. A document
-// whose instance parks is not ended: its table, sends still arriving included, is kept under the residue's
-// frontier key and handed to the one instance that resumes that residue (sendCoalesceResidueKeep, ...Adopt),
-// since that instance runs the same document's exploration on. The caller composes the send's key from the
-// bytes it puts on the wire (lib/safe-fetch.js's `_wireSendKey`), and this file compares keys and nothing else.
+// Scope: one table per document key (lib/request-identity.js's `docKey`), ended with the document; nothing
+// crosses documents. A parked document is not ended: its table goes, sends arriving, to the one instance that
+// resumes its residue (sendCoalesceResidueKeep). Keys are lib/safe-fetch.js's `_wireSendKey`, only compared here.
 
 var _sendCoalesceDocs = new Map();
 /* The tables of parked documents, by the residue's frontier key: {principal, doc}. */
