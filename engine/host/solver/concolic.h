@@ -1204,6 +1204,16 @@ JSValue     concolic_new_derived_kept(JSContext *ctx, const char *op, const JSVa
 /* The operands `v` was derived from where concolic_new_derived_kept minted it by `op`, in `*out` (borrowed,
    `v`'s), answering their count; 0 for any other value. Side-effect-free. */
 int         concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out);
+/* concolic_new_derived rooted at `root`, one member of the operands' joined roots: for a component whose algorithm
+   reads its result from that member's bytes alone in every world, as URL §4.4's query is parsed from the one
+   address component that carries it. */
+JSValue     concolic_new_derived_rooted(JSContext *ctx, const char *op, const JSValueConst *operands, int n,
+                                        JSValue example, const char *root);
+/* The address components whose whole reads make up `v`'s units after the page's own bytes at its start, back to
+   back to its end: each declared base address component's src into `srcs` and the character its value begins with
+   into `prefixes` (`?` the query, `#` the fragment), in order; answers how many, at most `cap`, and -1 where `v`
+   records no pieces or its units are anything else (a page byte between or after, a slice, another source). */
+int         concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, char *prefixes, int cap);
 /* The value of the first tuple named `name` in the application/x-www-form-urlencoded list (URL §5.1) parsed from
    the unknown string `list`, as `op` reads it. Where `list` is a declared query's own bytes or a derivation of an
    address component, the value is its own identity and delivery root, `<list's shape>[key]`, a keyed row

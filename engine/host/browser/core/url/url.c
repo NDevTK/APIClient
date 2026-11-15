@@ -2104,19 +2104,45 @@ JSValue url_serialize_unknown(JSContext *ctx, JSValueConst unknown, bool exclude
     return r;
 }
 
+/* The address component the query of the unknown record `rec` is parsed from in every world, or NULL: a record
+   the URL constructor built from an input whose page bytes end in a path state (no pathname decided, the host
+   decided) and whose other units are a whole read of the query component, then at most a whole read of the
+   fragment component, with no page byte between or after them. §4.4's path states end at `?` and the query
+   state at `#`, a query component's value is empty or `?` and bytes holding no `#`, and a fragment's is empty or
+   begins with `#`, so the query is that component's bytes after its `?` whatever either holds. */
+static const char *url_query_root(JSContext *ctx, JSValueConst rec)
+{
+    const JSValue *ops;
+    const char *srcs[2];
+    char prefixes[2];
+    UrlRecord page;
+    unsigned decided;
+    int n;
+
+    if (concolic_kept_operands(rec, "URL", &ops) < 1 || !concolic_is(ops[0])) return NULL;
+    n = concolic_component_reads(ctx, ops[0], srcs, prefixes, 2);
+    if (n < 1 || prefixes[0] != '?' || (n == 2 && prefixes[1] != '#')) return NULL;
+    decided = url_record_page_decided(ctx, rec, &page);
+    url_record_free(&page);
+    return (decided & 1u << URL_HOST) && !(decided & 1u << URL_PATHNAME) ? srcs[0] : NULL;
+}
+
 /* The query of the unknown URL record `unknown`, which §6.1's searchParams initializes its list with: the
-   derivation `query`, with the example's query (the empty string for null, whose list is the same). Owned. */
+   derivation `query`, with the example's query (the empty string for null, whose list is the same), rooted at the
+   component it is parsed from where url_query_root names one. Owned. */
 static JSValue url_query_unknown(JSContext *ctx, JSValueConst unknown)
 {
     JSValue hold, ex = JS_UNDEFINED, r;
     const UrlRecord *er = url_unknown_example(ctx, unknown, &hold);
+    const char *root = url_query_root(ctx, unknown);
 
     if (er) {
         ex = JS_NewString(ctx, er->query ? er->query : "");
         CHECK(!JS_IsException(ex), "url: OOM spelling an unknown record's query example");
     }
     JS_FreeValue(ctx, hold);
-    r = concolic_new_derived(ctx, "query", &unknown, 1, ex);
+    r = root ? concolic_new_derived_rooted(ctx, "query", &unknown, 1, ex, root)
+             : concolic_new_derived(ctx, "query", &unknown, 1, ex);
     DCHECK(concolic_is(r), "an unknown URL record's query derived a known value");
     return r;
 }

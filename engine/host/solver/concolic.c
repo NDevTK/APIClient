@@ -7749,8 +7749,25 @@ JSValue concolic_tobool_hook(JSContext *ctx, JSValueConst v, int negate) {
    n == 1 case. The shape records which operation produced the value, so an @H shape reads as the expression
    the page wrote. It derives from the operands and attaches whatever example the caller hands it, JS_UNDEFINED
    included; it never computes one. */
+static JSValue derived_mint(JSContext *ctx, const char *op, const JSValueConst *operands, int n, JSValue example,
+                            const char *root_at);
 JSValue concolic_new_derived(JSContext *ctx, const char *op, const JSValueConst *operands, int n,
                              JSValue example)
+{
+    return derived_mint(ctx, op, operands, n, example, NULL);
+}
+
+JSValue concolic_new_derived_rooted(JSContext *ctx, const char *op, const JSValueConst *operands, int n,
+                                    JSValue example, const char *root)
+{
+    DCHECK(root != NULL && *root, "a derivation was rooted at no source");
+    return derived_mint(ctx, op, operands, n, example, root);
+}
+
+/* concolic_new_derived's mint, with its root `root_at` where given (a member of the operands' joined roots) and
+   their join otherwise. */
+static JSValue derived_mint(JSContext *ctx, const char *op, const JSValueConst *operands, int n, JSValue example,
+                            const char *root_at)
 {
     const char *src, **fields;
     char **parts, *shape, *args = NULL, *ident, *root;
@@ -7781,6 +7798,18 @@ JSValue concolic_new_derived(JSContext *ctx, const char *op, const JSValueConst 
     /* `root` is the set of all operands' roots (derived_root_join), a different fact: a candidate is injected
        at one source read. */
     root = derived_root_join(operands, n);
+    if (root_at) {
+        const char *p;
+        size_t len;
+        int member = 0;
+
+        for (i = 0; root_member(root, i, &p, &len); i++) member |= len == strlen(root_at) && !strncmp(p, root_at, len);
+        DCHECKF(member, "a derivation was rooted at `%s`, which is no member of its operands' roots `%s`", root_at,
+                root ? root : "(none)");
+        free(root);
+        root = reclaim_strdup(root_at);
+        CHECK(root != NULL, "concolic: OOM rooting a derivation");
+    }
 
     parts = reclaim_malloc((size_t)n * sizeof *parts);
     fields = reclaim_malloc(((size_t)n + 1) * sizeof *fields);
@@ -7849,6 +7878,48 @@ int concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out)
     if (!c || !c->kept_op || strcmp(c->kept_op, op)) return 0;
     *out = c->kept;
     return c->kept_n;
+}
+
+/* The declared base address component `v` is the read of itself (not a derivation of it), with the character its
+   value begins with in `*prefix`; NULL otherwise. */
+static const char *component_read(JSValueConst v, char *prefix)
+{
+    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    int row;
+
+    if (!c || !c->src_self || !c->root || strcmp(c->root, CSRC(c))) return NULL;
+    row = src_row(c->root, strlen(c->root));
+    if (row < 0 || g_srcs[row].parent || g_srcs[row].deliver != SRC_DELIVER_ADDRESS) return NULL;
+    *prefix = g_srcs[row].prefix;
+    return g_srcs[row].src;
+}
+
+int concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, char *prefixes, int cap)
+{
+    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    uint32_t end;
+    JSValue ex;
+
+    DCHECK(srcs != NULL && prefixes != NULL && cap > 0, "a value's component reads were asked with nowhere to put them");
+    if (!c || !c->piece_known || c->piece_n < 1 || c->piece_n > cap) return -1;
+    end = c->piece[0].offset;
+    for (int i = 0; i < c->piece_n; i++) {
+        const JSUnknownPiece *pc = &c->piece[i];
+        JSValue px;
+        uint32_t units;
+
+        if (pc->offset != end || pc->image_pos != 0 || !(srcs[i] = component_read(pc->unknown, &prefixes[i])))
+            return -1;
+        px = concolic_example(ctx, pc->unknown);
+        units = JS_IsString(px) ? example_units(ctx, px) : UINT32_MAX;
+        JS_FreeValue(ctx, px);
+        if (pc->length != units) return -1;
+        end += pc->length;
+    }
+    ex = concolic_example(ctx, v);
+    if (!JS_IsString(ex) || example_units(ctx, ex) != end) { JS_FreeValue(ctx, ex); return -1; }
+    JS_FreeValue(ctx, ex);
+    return c->piece_n;
 }
 
 /* The claimant of keyed rows and its URL §5.2 value serializer (concolic_set_tuple_serializer). */
@@ -8151,11 +8222,12 @@ JSValue concolic_new_urlencoded_value(JSContext *ctx, const char *op, JSValueCon
 
     DCHECK(concolic_is(list) && !concolic_is(name) && key != NULL && *key,
            "a tuple's value was minted over a list that is not unknown, a name that is, or no spelled key");
-    /* Named residual. Not covered: a list whose root names two declaring components (the query of
-       `new URL(location.href)`, whose address joins the query and the fragment sources), where the tuple rides
-       the one component the list's bytes are parsed from. Next diff builds: URL §6.1's members over an unknown
-       record rooted at the sources their component is parsed from. Absence shows as: an @S record over a
-       `URL().query()` tuple naming both address sources, whose search never fires. */
+    /* Named residual. Not covered: a list whose root names two declaring components where the query is not
+       parsed from one whole component read (url.c's url_query_root roots the query of an input made of page
+       bytes and the query and fragment reads; `new URL(location.href)` joins them inside one read). Next diff
+       builds: the members of an unknown record over such an input rooted at the components their bytes are
+       parsed from. Absence shows as: an @S record over a `URL().query()` tuple naming both address sources, whose
+       search never fires. */
     if (root_declared_count(concolic_root_c(list)) > 1) return concolic_new_derived(ctx, op, ops, 2, example);
     row = root_declared_row(concolic_root_c(list));
     /* The row is keyed over the address component the list's bytes come from, and a candidate rides it as
