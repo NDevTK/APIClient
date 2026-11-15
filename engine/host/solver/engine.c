@@ -7858,10 +7858,13 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act) {
  * listener's code site, so the arms of every boundary share one service count there and the frontier orders them;
  * the other arm keeps this flow's work. Returns 1 when the question was asked; 0 when every act was asked.
  * Named residual. Not covered: the act is a call of the one listener, not the event the browser dispatches
- * through DOM §2.9 to every listener on the target's path with its activation behaviour, and the walk that finds
- * it is host work no work unit charges. Next diff builds: the act dispatched as its event at its target, and
- * the walk charged by the listeners it reads. Absence shows as: a page whose capturing ancestor listener or
- * whose second listener on one target reads state the first wrote, never reaching what that order reaches. */
+ * through DOM §2.9 to every listener on the target's path with its activation behaviour; and the walk that finds
+ * it, charged by the nodes and entries it reads (core/events/listener_act.c), re-reads the registrations from
+ * the start at every ask and holds the thread to its end. Next diff builds: the act dispatched as its event at
+ * its target, and an index of the registrations in the walk's order, read from where the world's last ask
+ * stopped and resting at the work quantum. Absence shows as: a page whose capturing ancestor listener or whose
+ * second listener on one target reads state the first wrote, never reaching what that order reaches; and a
+ * step holding the thread past its quantum at `act-on-a-listener-target` on a page with many listeners. */
 static int engine_listener_act(JSContext *ctx, Flow *f) {
     ActSkip skip = { ctx, f };
     JSValue fn;
@@ -7876,7 +7879,13 @@ static int engine_listener_act(JSContext *ctx, Flow *f) {
            "a listener act was offered to a flow that is not running, or with a frame live — it is offered only at "
            "a task boundary of the running flow");
     if (!document_fully_active(ctx)) return 0;
-    act = listener_act_next(ctx, listener_act_asked, &skip, &fn);
+    {
+        /* The walk's charge, banked to the act's site as the orphan walk's is to the seed's. */
+        const uint64_t frameless0 = JS_FlowFramelessWorkLife();
+
+        act = listener_act_next(ctx, listener_act_asked, &skip, &fn);
+        flow_act_bank_running(STEP_UNIT_LISTENER_ACT, (int64_t)(JS_FlowFramelessWorkLife() - frameless0));
+    }
     if (!act) return 0;
     hash = JS_OrphanHash(ctx, fn);
     flow_act_asked_push(f, listener_act_key(hash, act));   /* before the fork, so both arms stand in the answer */

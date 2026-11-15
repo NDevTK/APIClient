@@ -17,6 +17,7 @@
 #include "core/events/event_target.h"
 #include "core/events/listener_act.h"
 #include "core/html/input_value.h"
+#include "core/timing/thread_work.h"
 #include "solver/reclaim.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -59,13 +60,16 @@ static char *locator_by_id(JSContext *ctx, lxb_dom_node_t *el, lxb_dom_node_t *d
     size_t n = 0, m = 0;
     const char *id = node_id(el, &n);
     int same = 0;
+    uint64_t read = 0;
     char *out;
 
     if (!id || !id_is_simple(id, n)) return NULL;
     for (lxb_dom_node_t *u = doc; u; u = shadow_root_next_in_shadow_including(ctx, u, doc)) {
         const char *o = node_id(u, &m);
         if (o && m == n && !memcmp(o, id, n)) same++;
+        read++;
     }
+    thread_work_charge(THREAD_WORK_DOM_WALK, read);
     if (same != 1) return NULL;
     out = lexbor_malloc(n + 2);
     CHECK(out, "listener act: OOM spelling an element locator");
@@ -81,6 +85,7 @@ static char *locator_by_path(lxb_dom_node_t *el)
 {
     char *out = NULL;
     size_t len = 0;
+    uint64_t read = 0;
     lxb_dom_node_t *u;
 
     for (u = el; u && u->type == LXB_DOM_NODE_TYPE_ELEMENT; u = u->parent) {
@@ -94,6 +99,7 @@ static char *locator_by_path(lxb_dom_node_t *el)
         for (lxb_dom_node_t *s = u->prev; s; s = s->prev) {
             size_t sl = 0;
             const char *sname;
+            read++;
             if (s->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
             sname = (const char *)lxb_dom_element_local_name(lxb_dom_interface_element(s), &sl);
             if (sl == ln && !memcmp(sname, name, ln)) k++;
@@ -109,6 +115,7 @@ static char *locator_by_path(lxb_dom_node_t *el)
         out = grown;
         len += (size_t)sn;
     }
+    thread_work_charge(THREAD_WORK_DOM_WALK, read);
     if (u == NULL || u->type != LXB_DOM_NODE_TYPE_DOCUMENT) { free(out); return NULL; }
     return out;
 }
@@ -172,21 +179,24 @@ static char *act_json(JSContext *ctx, JSValueConst fn, const char *kind, const c
 }
 
 /* The node of the document whose listener list holds `fn`, in tree order, with the listener's type (malloc'd);
-   NULL when no node's list holds it. */
+   NULL when no node's list holds it. Charged by the nodes it reads. */
 static lxb_dom_node_t *listener_holder(JSContext *ctx, JSValueConst fn, char **type)
 {
     lxb_dom_document_t *d = document_associated(ctx);
-    lxb_dom_node_t *doc;
+    lxb_dom_node_t *doc, *u;
+    uint64_t read = 0;
 
     *type = NULL;
     if (!JS_IsFunction(ctx, fn) || d == NULL) return NULL;
     doc = lxb_dom_interface_node(d);
-    for (lxb_dom_node_t *u = doc; u; u = shadow_root_next_in_shadow_including(ctx, u, doc)) {
+    for (u = doc; u; u = shadow_root_next_in_shadow_including(ctx, u, doc)) {
         JSValueConst w = node_wrap_peek(u);
 
-        if (JS_IsObject(w) && (*type = event_target_listener_type_of(ctx, w, fn))) return u;
+        read++;
+        if (JS_IsObject(w) && (*type = event_target_listener_type_of(ctx, w, fn))) break;
     }
-    return NULL;
+    thread_work_charge(THREAD_WORK_DOM_WALK, read);
+    return u;
 }
 
 JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn)
@@ -276,12 +286,13 @@ char *listener_act_of(JSContext *ctx, JSValueConst fn)
 }
 
 /* listener_act_next's walk: the holder being read, the functions already met (borrowed from their records, which
-   outlive the walk), and what it found. */
+   outlive the walk), what it found, and the nodes and listener entries it read, its charged input. */
 typedef struct {
     JSContext *ctx;
     lxb_dom_node_t *u, *doc;   /* the node being read, NULL for the Window */
     JSValueConst *seen;
     size_t seen_n, seen_cap;
+    uint64_t read;
     bool (*skip)(void *arg, JSValueConst fn, const char *act);
     void *arg;
     JSValue fn;
@@ -293,6 +304,7 @@ static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
     ActWalk *w = arg;
     char *act;
 
+    w->read++;
     if (!JS_FunctionHasBody(cb)) return false;
     for (size_t i = 0; i < w->seen_n; i++) if (JS_VALUE_GET_PTR(w->seen[i]) == JS_VALUE_GET_PTR(cb)) return false;
     /* Met first here, so this is the holder and the type listener_act_of answers for it. */
@@ -317,7 +329,7 @@ char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn,
                         JSValue *fn)
 {
     lxb_dom_document_t *d = document_associated(ctx);
-    ActWalk w = { ctx, NULL, NULL, NULL, 0, 0, skip, arg, JS_UNDEFINED, NULL };
+    ActWalk w = { ctx, NULL, NULL, NULL, 0, 0, 0, skip, arg, JS_UNDEFINED, NULL };
     JSValueConst win;
     bool found = false;
 
@@ -329,12 +341,14 @@ char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn,
         JSValueConst wrap = node_wrap_peek(u);
 
         w.u = u;
+        w.read++;
         if (JS_IsObject(wrap)) found = event_target_listeners_each(ctx, wrap, act_walk_visit, &w);
     }
     win = document_window_of(w.doc);
     w.u = NULL;
     if (!found && JS_IsObject(win)) found = event_target_listeners_each(ctx, win, act_walk_visit, &w);
     free(w.seen);
+    thread_work_charge(THREAD_WORK_DOM_WALK, w.read);
     DCHECK(found == (w.act != NULL), "a listener act walk stopped with no act, or found one and went on");
     *fn = w.fn;
     return w.act;

@@ -100,7 +100,8 @@ typedef enum {
     THREAD_WORK_LAYOUT_BOX,     /* a §9.4.1 question body run, charged per question answered (layout_job.c) */
     THREAD_WORK_LAYOUT_LINE,    /* a line box fill or intrinsic run's items taken (layout_job.c's spends) */
     THREAD_WORK_SELECTOR_MATCH, /* style rules tested by one element's author match (css_style_declaration.c) */
-    THREAD_WORK_DOM_WALK,       /* nodes a resting tree walk visited (core/dom/named_walk.c, collections.c) */
+    THREAD_WORK_DOM_WALK,       /* nodes a tree walk visited (core/dom/named_walk.c, collections.c), and the
+                                   listener entries a listener act walk read (core/events/listener_act.c) */
     THREAD_WORK_CSSOM_BUILD,    /* rule text a style sheet's CSSOM build made objects of (core/css/css_rule.c) */
     THREAD_WORK_STYLE_ASK,      /* a match the cascade record served (core/css/css_cascade_pass.c) */
     THREAD_WORK_N
