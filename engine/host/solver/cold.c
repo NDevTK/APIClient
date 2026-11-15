@@ -399,8 +399,13 @@ static ParkBlock *park_block_new(void)
     return b;
 }
 
+/* Set while park_restorable_count runs the writers over a copy of the document's names: no record reaches the
+   document. */
+static bool g_park_dry;
+
 static void park_raw(const char *s, size_t n)
 {
+    if (g_park_dry) return;
 #if APICLIENT_DEV
     g_park_stream_digest = park_fnv(g_park_stream_digest, s, n);
 #endif
@@ -432,7 +437,12 @@ static void park_doc_agrees(void);
    kind written without counting itself cannot survive past the NEXT record instead of surviving to whoever
    reads the census. What this ask cannot see is a document's LAST record, which is why cold_park_flow and
    cold_park ask again at their ends rather than relying on it alone. */
-static void park_open_rec(void) { park_doc_agrees(); if (g_park_recs++) park_str(";"); }
+static void park_open_rec(void)
+{
+    if (g_park_dry) return;
+    park_doc_agrees();
+    if (g_park_recs++) park_str(";");
+}
 
 /* ONE RECORD. The charset is asserted rather than escaped: a record is built from digits, the two arm
    characters and the punctuation below, so nothing in it can need JSON escaping on the way to the transport
@@ -2242,13 +2252,11 @@ static void park_rows_shared(const Flow *f, ParkCrossKinds *k)
         park_hex_bytes((const uint8_t *)dyn_body_text(b), dyn_body_len(b));
         g_parked_census.program_bodies++;
     }
-    DCHECK(f->standby_of == NULL, "a held snapshot was parked — every park sheds the standbys first");
     for (int i = 0; i < f->cuts_n; i++) {
         const struct SourceCut *c = f->cuts[i];
         char *const *srcs;
         int n = source_cut_srcs(c, &srcs);
 
-        DCHECK(source_cut_standby(c) == NULL, "a parked member's cut still holds its standby — every park sheds it");
         if (park_map_get(&g_park_cuts, PARK_SERIAL_KEY(source_cut_serial(c)))) continue;
         park_map_put(&g_park_cuts, PARK_SERIAL_KEY(source_cut_serial(c)), ++g_park_cut_n);
         park_open_rec();
@@ -2270,7 +2278,6 @@ static void park_rec_rows(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
         ParkRow *w = &r.row[i];
         JSContext *realm = f->dyn_realm[i] ? park_realm_of_serial(f->dyn_realm[i]) : NULL;
 
-        DCHECK(f->dyn_token[i] == NULL, "a parked row holds a rendezvous token — the park hands every question back");
         w->body = dyn_body_decoded(f->dyn[i]) ? park_map_get(&g_park_bodies, PARK_SERIAL_KEY(dyn_body_id(f->dyn[i])))
                                               : 0;
         DCHECK(w->body || !dyn_body_decoded(f->dyn[i]), "a member's decoded body was not written before its rows");
@@ -2327,14 +2334,16 @@ static void park_rec_sources(const Flow *f)
 /* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts, reply
    trail, function, orphan claim, queued jobs, a compile standing on a row's body, a drive's fields and a
    candidate's. Its scalars, assumptions, program rows, paid parses and sources are the 'u', 'a', 'l', 'P' and 't'
-   records'. */
+   records'. A routed delivery's task is not a queued job here: every park hands it back to the delivery queue
+   first (flow_job_retract_external), which the 'm' records write. */
+static int park_jobs_kept(const Flow *f) { return flow_jobs_held(f) - flow_job_external(f); }
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
     if (f->user_acts_n || f->acts_asked_n) park_cross_kind(k, "record user acts");
     if (f->trail || f->trail_seen) park_cross_kind(k, "record reply trail");
     if (!JS_IsUndefined(f->fn)) park_cross_kind(k, "record function");
     if (!JS_IsUndefined(f->orphan_claim_fn)) park_cross_kind(k, "record orphan claim");
-    if (flow_jobs_held(f)) park_cross_kind(k, "record jobs");
+    if (park_jobs_kept(f)) park_cross_kind(k, "record jobs");
     if (f->in_compile) park_cross_kind(k, "record compile");
     if (f->orphan) park_cross_kind(k, "record drive");
     if (f->cand_src) park_cross_kind(k, "record candidate");
@@ -2497,28 +2506,28 @@ static void park_rec_gaps(const ParkCrossKinds *k)
     g_parked_census.gapsets++;
 }
 
-/* One member into the census: `k` holds the kinds its writers already found unwritten, `slots` whether its heap
+/* The rest of a started member's gap set, into `k` after the kinds its writers found: the parts of its delta, DOM,
+   frames, agents and flow record with no cross-session writer, and its values' graph. `slots` is whether its heap
    slots were written. */
-static void park_cross_census(Flow *f, ParkCrossKinds *kinds, bool slots)
+static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
 {
     JSContext *ctx = pending_ctx();
-    ParkCrossKinds k = *kinds;
 
-    if (!f->started) { g_cross.unstarted++; park_rec_gaps(NULL); return; }
+    DCHECK(f->started, "an unstarted member's gap set was surveyed — its record is `i-` and names no part");
     if (f->delta) {
         CowSerialCensus c;
         long states = 0;
 
         cow_delta_serial_census((const CowDelta *)f->delta, park_cross_val_none, NULL, &c);
         for (int i = 0; i < (int)(sizeof c.states / sizeof c.states[0]); i++) states += c.states[i];
-        if (c.slots && !slots) park_cross_kind(&k, "heap slot");
-        if (c.cells) park_cross_kind(&k, "heap cell");
-        if (c.coro) park_cross_kind(&k, "heap coro");
+        if (c.slots && !slots) park_cross_kind(k, "heap slot");
+        if (c.cells) park_cross_kind(k, "heap cell");
+        if (c.coro) park_cross_kind(k, "heap coro");
         for (int i = 0; states && i < cow_state_kind_count(); i++)
             if (c.states[i] && !cow_state_kind_crosses(i) && !cow_state_kind_is_host_rec(i)) {
                 char sk[48];
                 snprintf(sk, sizeof sk, "heap state %s", cow_state_kind_name(i));
-                park_cross_kind(&k, sk);
+                park_cross_kind(k, sk);
             } else if (c.states[i] && !cow_state_kind_crosses(i)) {
                 /* A component record is named by the site that captures its layout, so the next writer is
                    chosen by which component members hold; `unnamed` is a layout that states a cross-session form
@@ -2531,17 +2540,17 @@ static void park_cross_census(Flow *f, ParkCrossKinds *kinds, bool slots)
                     cow_host_rec_site_of(c.host_recs[r], &file, &line);
                     snprintf(sk, sizeof sk, "heap state hostRec %s:%d%s", file, line,
                              cow_host_rec_crosses(c.host_recs[r]) ? " unnamed" : "");
-                    park_cross_kind(&k, sk);
+                    park_cross_kind(k, sk);
                 }
-                if (c.host_recs_more) park_cross_kind(&k, "heap state hostRec more");
+                if (c.host_recs_more) park_cross_kind(k, "heap state hostRec more");
             }
     }
-    if (f->dom_n || f->dom_base) park_cross_kind(&k, "dom");
-    if (f->parked) park_cross_kind(&k, "frame");
+    if (f->dom_n || f->dom_base) park_cross_kind(k, "dom");
+    if (f->parked) park_cross_kind(k, "frame");
     for (int a = 0; a < f->n_agents; a++)
-        if (f->agents[a].frame || f->agents[a].parked) park_cross_kind(&k, "frame");
-    if (f->n_agents != 1) park_cross_kind(&k, "agents");
-    park_cross_record(f, &k);
+        if (f->agents[a].frame || f->agents[a].parked) park_cross_kind(k, "frame");
+    if (f->n_agents != 1) park_cross_kind(k, "agents");
+    park_cross_record(f, k);
     {
         JSValue vals[3 + 8];
         int n = 0;
@@ -2551,39 +2560,48 @@ static void park_cross_census(Flow *f, ParkCrossKinds *kinds, bool slots)
         uint32_t refs, n_gaps;
 
         /* The pending register is not among them: park_register wrote it with the born names, and its gaps are
-           already the member's. */
+           already the member's. A job queue is surveyed only while it keeps a job (park_jobs_kept), whose
+           `record jobs` gap already decides the member, so the verdict reads nothing the hand-back removes. */
         vals[n++] = f->fn;
         vals[n++] = f->orphan_claim_fn;
-        for (int a = 0; a < f->n_agents && n < (int)(sizeof vals / sizeof vals[0]); a++) vals[n++] = f->agents[a].jobs;
-        if (f->n_agents > 8) park_cross_kind(&k, "agents");
+        for (int a = 0; park_jobs_kept(f) && a < f->n_agents && n < (int)(sizeof vals / sizeof vals[0]); a++)
+            vals[n++] = f->agents[a].jobs;
+        if (f->n_agents > 8) park_cross_kind(k, "agents");
         gr = (JSFlowGraphRoots){ .vals = vals, .n_vals = n, .cross_session = true };
         g = JS_FlowGraphSurvey(ctx, &gr, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0);
         n_gaps = JS_FlowGraphGap(ctx, g, UINT32_MAX, name, sizeof name, &refs);
         for (uint32_t i = 0; i < n_gaps; i++) {
             JS_FlowGraphGap(ctx, g, i, name, sizeof name, &refs);
             snprintf(kind, sizeof kind, "graph %s", name);
-            park_cross_kind(&k, kind);
+            park_cross_kind(k, kind);
         }
         JS_FlowGraphFree(ctx, g);
     }
-    if (k.more) park_cross_kind(&k, "+more");
-    park_rec_gaps(&k);
-    if (k.n) g_cross.replays++; else g_cross.restorable++;
-    for (int i = 0; i < k.n; i++) {
+    if (k->more) park_cross_kind(k, "+more");
+}
+
+/* One member into the census, consuming `kinds`, its gap set (park_member_parts). */
+static void park_cross_census(const Flow *f, ParkCrossKinds *kinds)
+{
+    if (!f->started) { g_cross.unstarted++; park_rec_gaps(NULL); park_kinds_free(kinds); return; }
+    park_rec_gaps(kinds);
+    if (kinds->n) g_cross.replays++; else g_cross.restorable++;
+    for (int i = 0; i < kinds->n; i++) {
         int j;
-        for (j = 0; j < g_cross_gaps_n; j++) if (!strcmp(g_cross_gaps[j].name, k.kinds[i])) break;
+        for (j = 0; j < g_cross_gaps_n; j++) if (!strcmp(g_cross_gaps[j].name, kinds->kinds[i])) break;
         if (j == g_cross_gaps_n) {
             ParkCrossGap *grown = realloc(g_cross_gaps, sizeof *grown * (size_t)(j + 1));
             CHECK(grown != NULL, "cold: OOM growing the cross-session gap tally");
             g_cross_gaps = grown;
-            g_cross_gaps[j].name = k.kinds[i];
+            g_cross_gaps[j].name = kinds->kinds[i];
             g_cross_gaps[j].n = 0;
             g_cross_gaps_n++;
         } else {
-            free(k.kinds[i]);
+            free(kinds->kinds[i]);
         }
         g_cross_gaps[j].n++;
     }
+    kinds->n = 0;
 }
 
 void cold_park_cross(ColdParkCross *out) { *out = g_cross; }
@@ -2611,21 +2629,162 @@ char *cold_park_cross_gaps_json(void)
     return b;
 }
 
+/* A member's records beside its flow record, rendered by the writers that find its gaps, and the gap set those
+   writers and its own parts leave: what cold_park_flow writes and park_restorable_count counts, in one walk. Shared
+   records go to the document as each writer meets them; the head, register, row and paid records are the caller's
+   to write, and park_parts_free frees what is left. */
+typedef struct {
+    ParkCrossKinds kinds;
+    bool slots;
+    uint8_t *slot_head, *reg, *standing;
+    size_t slot_head_len, reg_len;
+    int standing_n, slot_count;
+    uint32_t slot_chain;
+    ParkBuf rows_rec, paid_rec;
+} ParkParts;
+static void park_member_parts(Flow *f, ParkParts *p)
+{
+    *p = (ParkParts){ .slots = true };
+    /* The heap slots it stands on, in the cross-session form: shared parts before its record, its head after. */
+    if (f->started)
+        p->slots = park_heap_slots(f, &p->kinds, &p->slot_head, &p->slot_head_len, &p->slot_chain, &p->slot_count);
+    if (f->started) p->reg = park_register(f, &p->kinds, &p->reg_len, &p->standing, &p->standing_n);
+    if (p->reg) park_register_replies(f, &p->kinds);
+    park_rows_shared(f, &p->kinds);
+    if (f->dyn_n) park_rec_rows(f, &p->kinds, &p->rows_rec);
+    if (flow_paid_n(f)) park_rec_paid(f, &p->kinds, &p->paid_rec);
+    if (f->started) park_member_gaps(f, &p->kinds, p->slots);
+}
+static void park_parts_free(ParkParts *p)
+{
+    free(p->slot_head);
+    free(p->reg);
+    free(p->standing);
+    free(p->rows_rec.b);
+    free(p->paid_rec.b);
+    park_kinds_free(&p->kinds);
+}
+
+/* The names a park document has given (its born objects, heap segments, reply records, bodies, cuts and programs)
+   and its census: the state a writer's gaps and counts read. park_names_aside moves them into `s` and installs
+   copies; park_names_back frees the copies and puts `s` back, so what a dry walk names is forgotten with it. */
+typedef struct {
+    ParkBorn born;
+    ParkPtrMap heap_segs, chain_fail, replies, bodies, cuts;
+    ParkCrossKinds *chain_gaps;
+    uint32_t chain_gaps_n, body_n, cut_n, scripts_n;
+    long heap_seg_n;
+    uint64_t reply_hi;
+    ColdParked census;
+} ParkNames;
+static ParkPtrMap park_map_copy(const ParkPtrMap *m)
+{
+    ParkPtrMap c = *m;
+
+    if (!m->cap) return c;
+    c.k = malloc(sizeof *c.k * m->cap);
+    c.v = malloc(sizeof *c.v * m->cap);
+    CHECK(c.k && c.v, "cold: OOM copying a park document's names");
+    memcpy(c.k, m->k, sizeof *c.k * m->cap);
+    memcpy(c.v, m->v, sizeof *c.v * m->cap);
+    return c;
+}
+static void park_names_aside(ParkNames *s)
+{
+    JSContext *ctx = pending_ctx();
+
+    *s = (ParkNames){ g_park_born, g_park_heap_segs, g_park_chain_fail, g_park_replies, g_park_bodies, g_park_cuts,
+                      g_park_chain_gaps, g_park_chain_gaps_n, g_park_body_n, g_park_cut_n, g_park_scripts_n,
+                      g_park_heap_seg_n, g_park_reply_hi, g_parked_census };
+    g_park_born.objs = s->born.cap ? malloc(sizeof *g_park_born.objs * s->born.cap) : NULL;
+    CHECK(!s->born.cap || g_park_born.objs, "cold: OOM copying a park document's born objects");
+    for (uint32_t i = 0; i < s->born.n; i++) g_park_born.objs[i] = JS_DupValue(ctx, s->born.objs[i]);
+    g_park_born.map = park_map_copy(&s->born.map);
+    g_park_heap_segs = park_map_copy(&s->heap_segs);
+    g_park_chain_fail = park_map_copy(&s->chain_fail);
+    g_park_replies = park_map_copy(&s->replies);
+    g_park_bodies = park_map_copy(&s->bodies);
+    g_park_cuts = park_map_copy(&s->cuts);
+    g_park_chain_gaps = s->chain_gaps_n ? calloc(s->chain_gaps_n, sizeof *g_park_chain_gaps) : NULL;
+    CHECK(!s->chain_gaps_n || g_park_chain_gaps, "cold: OOM copying a park document's chain gaps");
+    for (uint32_t i = 0; i < s->chain_gaps_n; i++) park_kinds_merge(&g_park_chain_gaps[i], &s->chain_gaps[i]);
+}
+static void park_names_back(ParkNames *s)
+{
+    park_born_free(&g_park_born);
+    park_map_free(&g_park_heap_segs);
+    park_map_free(&g_park_chain_fail);
+    park_map_free(&g_park_replies);
+    park_map_free(&g_park_bodies);
+    park_map_free(&g_park_cuts);
+    for (uint32_t i = 0; i < g_park_chain_gaps_n; i++) park_kinds_free(&g_park_chain_gaps[i]);
+    free(g_park_chain_gaps);
+    g_park_born = s->born;
+    g_park_heap_segs = s->heap_segs;
+    g_park_chain_fail = s->chain_fail;
+    g_park_replies = s->replies;
+    g_park_bodies = s->bodies;
+    g_park_cuts = s->cuts;
+    g_park_chain_gaps = s->chain_gaps;
+    g_park_chain_gaps_n = s->chain_gaps_n;
+    g_park_body_n = s->body_n;
+    g_park_cut_n = s->cut_n;
+    g_park_scripts_n = s->scripts_n;
+    g_park_heap_seg_n = s->heap_seg_n;
+    g_park_reply_hi = s->reply_hi;
+    g_parked_census = s->census;
+}
+
+/* How many members a park taken now writes restorable (ColdParkCross's `restorable`): the park's own writers over a
+   copy of the document's names, in the order the park writes the members, with no record reaching the document. A
+   held snapshot is skipped, since every park sheds it unwritten. Requires the heap at the baseline. */
+static long park_restorable_count(void)
+{
+    ParkNames saved;
+    Flow *f;
+    long n = 0;
+
+    DCHECK(!g_park_dry, "a dry walk of the park's writers began inside another");
+    park_names_aside(&saved);
+    g_park_dry = true;
+    for (int i = 0; (f = flow_at(i)) != NULL; i++) {
+        ParkParts p;
+
+        if (f->standby_of) continue;
+        park_member_parts(f, &p);
+        if (f->started && p.kinds.n == 0) n++;
+        park_parts_free(&p);
+    }
+    g_park_dry = false;
+    park_names_back(&saved);
+    return n;
+}
+
+long cold_park_restorable(void)
+{
+    long n;
+
+    DCHECK(flow_running() == NULL && cow_baseline_shown(),
+           "the park's restorable members were counted with a flow's writes on the heap — a shared object's body "
+           "would read as that flow's, so engine_host_baseline comes first");
+    n = park_restorable_count();
+    g_preview_census.asks_restorable++;
+    if (n > 0) g_preview_census.asks_with_restorable++;
+    DCHECKF(g_preview_census.asks_with_restorable <= g_preview_census.asks_restorable,
+            "the restorable count answered positive at %ld ask(s) of %ld — each ask raises both on the lines above",
+            g_preview_census.asks_with_restorable, g_preview_census.asks_restorable);
+    return n;
+}
+
 void cold_park_flow(Flow *f)
 {
     const void *seg;
     long id;
     char rec[64];
-    ParkCrossKinds cross_kinds = { .n = 0 };
-    bool slots = true;
-    uint8_t *slot_head = NULL, *reg = NULL, *standing = NULL;
-    size_t slot_head_len = 0, reg_len = 0;
-    int standing_n = 0;
-    uint32_t slot_chain = 0;
-    int slot_count = 0;
-    ParkBuf rows_rec = { 0 }, paid_rec = { 0 };
+    ParkParts p;
 
     DCHECK(f != NULL, "the cold tier was asked to write the recipe of no flow at all");
+    DCHECK(!g_park_dry, "a member was written inside a dry walk of the park's writers");
     /* THE NAMESPACE THE RESIDUE RESUMES INTO IS THE FIRST THING IN IT. Before any segment ordinal and before
        any flow, because both are read back in one forward pass and a flow rebuilt before the generation is
        installed mints under the ended session's names. */
@@ -2699,6 +2858,10 @@ void cold_park_flow(Flow *f)
            "a flow was parked holding a routed delivery's §9.3.3 task — engine_park_frontier and the pager hand "
            "every such task back to `deliver_q` (flow_job_retract_external) before the park, so this park was "
            "reached by a door that did not");
+    DCHECK(f->standby_of == NULL, "a held snapshot was parked — every park sheds the standbys first");
+    for (int i = 0; i < f->cuts_n; i++)
+        DCHECK(source_cut_standby(f->cuts[i]) == NULL,
+               "a parked member's cut still holds its standby — every park sheds it");
     DCHECK(!f->started || f->dec_blob != NULL,
            "a flow that has RUN was parked with no suspended decision state — its path is unrecorded, so "
            "its record would name no segment and it would resume as a from-baseline flow, re-exploring the "
@@ -2708,14 +2871,8 @@ void cold_park_flow(Flow *f)
     id = seg ? park_emit_chain(seg) : -1;
     /* The worlds its chain names, before any record holding a closure one of them built. */
     if (f->started) park_rec_worlds(f);
-    /* The heap slots it stands on, in the cross-session form: shared parts before its record, its head after. */
-    if (f->started) slots = park_heap_slots(f, &cross_kinds, &slot_head, &slot_head_len, &slot_chain, &slot_count);
-    if (f->started) reg = park_register(f, &cross_kinds, &reg_len, &standing, &standing_n);
-    if (reg) park_register_replies(f, &cross_kinds);
-    park_rows_shared(f, &cross_kinds);
     /* The records a census finds gaps in are rendered before the flow record, so its gap set can follow it. */
-    if (f->dyn_n) park_rec_rows(f, &cross_kinds, &rows_rec);
-    if (flow_paid_n(f)) park_rec_paid(f, &cross_kinds, &paid_rec);
+    park_member_parts(f, &p);
     /* THE REWARD TRAVELS WITH THE FLOW because the ONE global frontier is ordered by it across sessions —
        §scheduler's "a high-value flow suspended last week resumes ahead of a low-value fresh one today".
        It is what the flow's fork FAMILY emitted (solver/flow.h's flow_reward), which is history and not a live
@@ -2741,7 +2898,7 @@ void cold_park_flow(Flow *f)
            "false in both directions, so the resumed frontier's order would depend on array position, and "
            "an infinity does not survive the round trip as a number at all");
     /* Its gap set before its record, so the resume knows whether it restores when it rebuilds the flow. */
-    park_cross_census(f, &cross_kinds, slots);
+    park_cross_census(f, &p.kinds);
     /* THE SAME TWO-WAY CHOICE THE PREVIEW MAKES, made by the same function — it was an if/else chain here and
        the preview would have been a second copy of it, which is how the two ends of one round trip come to
        disagree about what a flow is. */
@@ -2766,18 +2923,16 @@ void cold_park_flow(Flow *f)
     park_rec_scalars(f);
     if (f->dec_blob) park_rec_decision(f);
     if (f->assumed_reads || f->assumed_slots_n || f->env_slots_n) park_rec_assumed(f);
-    if (rows_rec.n) {
+    if (p.rows_rec.n) {
         park_open_rec();
-        park_raw(rows_rec.b, rows_rec.n);
+        park_raw(p.rows_rec.b, p.rows_rec.n);
         g_parked_census.program_rows++;
     }
-    if (paid_rec.n) {
+    if (p.paid_rec.n) {
         park_open_rec();
-        park_raw(paid_rec.b, paid_rec.n);
+        park_raw(p.paid_rec.b, p.paid_rec.n);
         g_parked_census.paid++;
     }
-    free(rows_rec.b);
-    free(paid_rec.b);
     if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on) park_rec_sources(f);
     /* …AND WHICH FUNCTION THIS FLOW IS DRIVING, if it is driving one. See park_rec_orphan for why this is a
        field bound by position and not a third arm of the choice above.
@@ -2866,28 +3021,26 @@ void cold_park_flow(Flow *f)
        record and so can never see one, and a host that calls only this primitive — a PARTIAL self-park under
        RAM pressure — never reaches cold_park's ask at all, so without this a per-flow park is checked to its
        penultimate record and no further. */
-    if (slot_head) {
+    if (p.slot_head) {
         char head[32];
 
-        if (slot_chain == PARK_SEG_UNWRITABLE) snprintf(head, sizeof head, "px,%d,", slot_count);
-        else if (slot_chain) snprintf(head, sizeof head, "p%u,%d,", slot_chain - 1, slot_count);
-        else snprintf(head, sizeof head, "p-,%d,", slot_count);
+        if (p.slot_chain == PARK_SEG_UNWRITABLE) snprintf(head, sizeof head, "px,%d,", p.slot_count);
+        else if (p.slot_chain) snprintf(head, sizeof head, "p%u,%d,", p.slot_chain - 1, p.slot_count);
+        else snprintf(head, sizeof head, "p-,%d,", p.slot_count);
         park_open_rec();
         park_str(head);
-        park_hex_bytes(slot_head, slot_head_len);
-        free(slot_head);
+        park_hex_bytes(p.slot_head, p.slot_head_len);
         g_parked_census.heads++;
     }
-    if (reg) {
+    if (p.reg) {
         park_open_rec();
         park_str("e");
-        for (int i = 0; i < standing_n; i++) park_raw(&"0123"[standing[i]], 1);
+        for (int i = 0; i < p.standing_n; i++) park_raw(&"0123"[p.standing[i]], 1);
         park_str(",");
-        park_hex_bytes(reg, reg_len);
-        free(reg);
-        free(standing);
+        park_hex_bytes(p.reg, p.reg_len);
         g_parked_census.registers++;
     }
+    park_parts_free(&p);
     if (f->pin_blob) park_pins(f);
     park_doc_agrees();
     f->paged = 1;   /* its recipe exists: flow_release may now let its parked continuation go (flow.h) */
@@ -2904,7 +3057,8 @@ void cold_park(void)
        against a delta and not against a total. */
     ColdPreview would;
     ColdParked before, after;
-    long deep_written = 0;
+    long deep_written = 0, restorable_would = 0;
+    ColdParkCross cross_before = g_cross;
 
     /* AN EMPTY FRONTIER WRITES NOTHING, AND NOTHING IS A POSITIVE ANSWER — see park_writes_document. This
        REFUSED such a park, on the reasoning that an empty document would store "nothing left to do" over the
@@ -2924,6 +3078,11 @@ void cold_park(void)
     /* The heap shows the baseline while members are written, so a shared object's body is written as every
        member's entries apply over it (park_heap_slots). */
     cow_install_baseline(pending_ctx());
+    /* …and the members it writes restorable are the ones the dry walk counts, which is what lets a host choose a
+       moment by cold_park_restorable. Counted in a dev build only, since only the check below reads it. */
+#if APICLIENT_DEV
+    restorable_would = park_restorable_count();
+#endif
     /* ANOTHER INSTANCE'S FLOW STATE LIVES HERE, AND IT CROSSES BY NAME. A foreign world's segment is a peer
        document's timeline materialized in this instance; it belongs to a flow this frontier does not contain,
        so no 'f' or 'c' record below names it and no replay of ours re-derives it. This file REFUSED the park
@@ -2961,6 +3120,11 @@ void cold_park(void)
     }
     park_twins_check();
     cold_parked(&after);
+    DCHECKF(g_cross.restorable - cross_before.restorable == restorable_would,
+            "the park wrote %ld restorable member(s) and the dry walk of its own writers over the same frontier "
+            "counted %ld — the two run one function over one copy of the names, so a difference is a gap one of "
+            "them reads from state the other does not see",
+            g_cross.restorable - cross_before.restorable, restorable_would);
     /* THE RESIDUE IS THE ONE THE HOST WAS SHOWN. Not a restatement of the loop above: the preview walks the
        frontier and the park writes RECORDS, so this is where "one record per member, and of the kind the host
        was told" is stated. It fires on a member that left between the two walks, on a kind added to one

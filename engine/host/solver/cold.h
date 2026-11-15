@@ -890,8 +890,17 @@ typedef struct {
        RETIREMENT: these two go when `asks_with_commits` is no longer read as a statement about whether a
        commitment was ever written — which, by the row above, is when a host no longer chooses the moment. */
     long commit_rows_written, asks_after_commit;
+    /* The asks of cold_park_restorable below, and those it answered positive at: a separate consultation from the
+       preview's, so neither is a share of `asks`. */
+    long asks_restorable, asks_with_restorable;
 } ColdPreviewCensus;
 void cold_preview_census(ColdPreviewCensus *out);
+
+/* How many members a park taken now would write restorable (ColdParkCross's `restorable`), so a host can choose a
+   moment whose residue a same-build resume restores without replay. It runs cold_park_flow's own writers over a
+   copy of the document's names and writes nothing; cold_park checks its count against what it writes. Requires
+   the heap at the baseline with no flow running (engine_host_baseline), and raises the ask census's two rows. */
+long cold_park_restorable(void);
 
 /* …AND THE SAME DOCUMENT AS THE JSON ARRAY the result document carries, rendered from the records on demand —
    "[]" when there are none. IndexedDB is what the trusted zone has, so the array is what crosses to it; the

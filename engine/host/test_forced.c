@@ -35309,7 +35309,7 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
        these are not dressed as one. */
     ColdPreviewCensus pvc;
     int cold_park_asked, cold_park_residue, cold_park_moment;
-    int cold_park_mom_deep, cold_park_mom_orphan, cold_park_mom_commit;
+    int cold_park_mom_deep, cold_park_mom_orphan, cold_park_mom_commit, cold_park_mom_restorable;
     const char *park_asked_why =
         "no host consulted the cold tier in this session — `previewAsks` is 0. That counter is raised inside "
         "cold_park_preview BEFORE any host's conjunction runs, so this is the positive statement that the "
@@ -35344,6 +35344,10 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         "document where nothing ever received. Asks taken after a row was written with this still 0 is the "
         "only one of the three that is a defect in the engine: a commitment left the frontier, which no walk "
         "of the registry can otherwise see.";
+    const char *park_mom_restorable_why =
+        "no restorable count stood above 0 (`asks_with_restorable` of cold_park_restorable's asks is 0): every "
+        "member a park at those consultations would write has a part with no cross-session writer, so session "
+        "TWO restores none. A count of 0 asks is a moment whose other conjuncts never held together.";
     const char *park_moment_why =
         "this host's conjunction never held at any consultation, so engine_request_park was never called, no "
         "park was taken, and every OUTCOME row beside this one is 0 about that rather than about the tier. "
@@ -35358,20 +35362,23 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     cold_park_mom_deep   = g_sess == SESS_PARK && pvc.asks_with_deepcands > 0;
     cold_park_mom_orphan = g_sess == SESS_PARK && pvc.asks_with_orphans > 0;
     cold_park_mom_commit = g_sess == SESS_PARK && pvc.asks_with_commits > 0;
+    cold_park_mom_restorable = g_sess == SESS_PARK && pvc.asks_with_restorable > 0;
     cold_park_moment     = g_sess == SESS_PARK && fixture_cold_moment_met();
     /* THE CHAIN, ASSERTED AND NOT DESCRIBED — which is what makes "the lowest 0 localises" a contract rather
        than a reading convention, and it is the one claim neither file can make alone: cold.h holds the census
        and says outright that it never has to know what any host asked for, and this host holds the latch. */
     DCHECKF(!cold_park_moment ||
             (pvc.asks_with_deepcands > 0 && pvc.asks_with_orphans > 0 &&
-             pvc.asks_with_commits > 0 && pvc.asks_writable > 0),
+             pvc.asks_with_commits > 0 && pvc.asks_with_restorable > 0 && pvc.asks_writable > 0),
             "this host latched its park moment and the tier's own ask census did not record the conjuncts it "
-            "latched on: deepcands at %ld ask(s), orphans at %ld, commits at %ld, writable %ld of %ld ask(s). "
-            "The latch is set from ONE cold_park_preview call and that same call raises every one of those "
-            "counters before returning, so they cannot disagree unless a conjunct was read from somewhere "
-            "other than the preview — which makes this row a statement about a frontier the census never saw",
+            "latched on: deepcands at %ld ask(s), orphans at %ld, commits at %ld, restorable at %ld, writable %ld "
+            "of %ld ask(s). "
+            "The latch is set from ONE cold_park_preview call and the cold_park_restorable call after it, which "
+            "raise every one of those counters before returning, so they cannot disagree unless a conjunct was "
+            "read from somewhere other than the tier — which makes this row a statement about a frontier the "
+            "census never saw",
             pvc.asks_with_deepcands, pvc.asks_with_orphans, pvc.asks_with_commits,
-            pvc.asks_writable, pvc.asks);
+            pvc.asks_with_restorable, pvc.asks_writable, pvc.asks);
     DCHECKF(!cold_park_wrote || cold_park_moment,
             "this session wrote %ld park record(s) and its own moment never latched. engine_request_park has "
             "exactly one caller reachable from this program — run_scheduler's park hook, which is "
@@ -35929,6 +35936,8 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "park-moment-orphan", cold_park_mom_orphan, "state.code", SESS_PARK, park_mom_orphan_why,
           .gate = "park-asked" },
         { "park-moment-commit", cold_park_mom_commit, "state.code", SESS_PARK, park_mom_commit_why,
+          .gate = "park-asked" },
+        { "park-moment-restorable", cold_park_mom_restorable, "state.code", SESS_PARK, park_mom_restorable_why,
           .gate = "park-asked" },
         { "park-moment", cold_park_moment, "state.code", SESS_PARK, park_moment_why,
           .gate = "park-residue" },
@@ -38026,6 +38035,12 @@ static int fixture_cold_moment(void) {
            inherits its parent's (flow_world_commit_fork), so it is monotone over the descendants of whatever was
            live when the post was routed. */
         g_cold_moment = g_op_asked && would.deepcands > 0 && would.orphans > 0 && would.commits > 0;
+        /* And a member the resume restores without replay, which is what session TWO's restore rows read; asked
+           only once the rest hold, since the count runs the park's writers at the baseline. */
+        if (g_cold_moment) {
+            engine_host_baseline();
+            g_cold_moment = cold_park_restorable() > 0;
+        }
     }
     return g_cold_moment;
 }
