@@ -81,7 +81,7 @@ JSClassID node_class_id(void);
    whose IDL INCLUDES them. Not on Node.prototype: `document.remove()` is not a member of anything.
    (These read "§4.2.7 ChildNode and §4.2.8 ParentNode"; §4.2.7 is Mixin NonDocumentTypeChildNode and §4.2.8 is
    Mixin ChildNode, so both numbers named the wrong section and the title is what keeps that visible.) */
-void node_install_child_mixin(JSContext *ctx, JSValueConst proto);
+void node_install_child_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface);
 /* DOM §4.2.8 Mixin ChildNode's `remove()` STEPS, AS THE ONE IMPLEMENTATION — "If this's parent is null, then
    return. Remove this." A member elsewhere that must run them is routed HERE rather than spelling the pair
    again, because two right answers to one question is the shape that drifts: HTML §4.10.7 "The select
@@ -100,10 +100,14 @@ void node_install_non_doctype_child_mixin(JSContext *ctx, JSValueConst proto, Id
                                           const char *iface);
 /* §4.2.4 NonElementParentNode — getElementById, on Document and DocumentFragment. One implementation over its
    RECEIVER, for the reason ParentNode's members are: a mixin is what the IDL says these are. */
-void node_install_nonelement_parent_mixin(JSContext *ctx, JSValueConst proto);
-/* §4.2.6 Mixin ParentNode. `this_is`/`iface` are the including interface's §3.7 brand for the mixin's plain C
-   attribute getters (idl_install_accessor_this), since a mixin member is reached on every including interface. */
+void node_install_nonelement_parent_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface);
+/* §4.2.6 Mixin ParentNode. In each of these installs `this_is`/`iface` name the including interface, whose §3.7
+   implementation test every installed member runs on its receiver; node.c declares one member per including
+   interface (NODE_HOST) and asserts the pair is that row's. */
 void node_install_parent_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface);
+/* §4.5's and §4.9's getElementsByTagName, getElementsByTagNameNS and getElementsByClassName, on Document and
+   Element. */
+void node_install_by_name_lookups(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface);
 /* §4.2.3's CHILDREN CHANGED STEPS — "specifications may define children changed steps for all or some nodes.
  * The algorithm is passed no argument and is called from insert, remove, and replace data."
  *

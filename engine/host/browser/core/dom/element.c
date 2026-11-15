@@ -411,7 +411,8 @@ static int js_el_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
         size_t i;
         bool known_valid = false;
 
-        if (!el || argc < 2) return JS_STEP_DONE;
+        DCHECK(el != NULL && argc >= 2, "setAttribute ran on a receiver that is no Element, or short of its "
+                                        "declared arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
         /* Step 1 over an unknown name has two feasible completions, so it forks; the valid arm's name is the
            unknown's shape, which the arm has already decided is valid. */
         if (concolic_is(argv[0])) {
@@ -546,7 +547,8 @@ static int js_el_set_attribute_ns(JSContext *ctx, JSStepHdr *hdr, void *st, int 
         DomQName ex;
         bool ok;
 
-        if (argc < 3) return JS_STEP_DONE;
+        DCHECK(el != NULL && argc >= 3, "setAttributeNS ran on a receiver that is no Element, or short of its "
+                                        "declared arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
         /* `DOMString? namespace`: the declaration made null of null AND undefined, and §1.4 step 1 makes null
            of the empty string too — so both reach validate-and-extract as the null namespace. */
         ns_arg = JS_IsNull(argv[0]) ? NULL : JS_ToCStringLen(ctx, &ns_arg_len, argv[0]);
@@ -1028,7 +1030,8 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
         int where;
         bool outside;
 
-        if (!el || argc < 2) return JS_STEP_DONE;
+        DCHECK(el != NULL && argc >= 2, "insertAdjacentHTML ran on a receiver that is no Element, or short of "
+                                        "its declared arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
         n = lxb_dom_interface_node(el);
         if (!adjacent_where(ctx, argv[0], &where, &outside)) return JS_STEP_ABRUPT;
         /* HTML §8.5.6 "The insertAdjacentHTML() method" step 3: for the two outside positions the context is
@@ -1157,7 +1160,7 @@ static int js_el_insert_adjacent(JSContext *ctx, JSStepHdr *hdr, void *st, int a
         int where;
         bool outside;
 
-        if (!el) return JS_STEP_DONE;
+        DCHECK(el != NULL, "insertAdjacentElement/Text ran on a receiver that is no Element — its declaration states idl_this_iface(element_is)");
         DCHECK(argc == 2, "insertAdjacentElement/Text reached its body without its two declared arguments");
         n = lxb_dom_interface_node(el);
         if (!adjacent_where(ctx, argv[0], &where, &outside)) return JS_STEP_ABRUPT;
@@ -3417,8 +3420,9 @@ void element_install_proto(JSContext *ctx)
     idl_install_method(ctx, proto, "webkitMatchesSelector", g_id_matches);
     idl_install_method(ctx, proto, "closest", g_id_closest);
     dom_token_list_install_element(ctx, proto);   /* §4.9's [SameObject] classList */
-    node_install_child_mixin(ctx, proto);    /* remove / before / after / replaceWith */
+    node_install_child_mixin(ctx, proto, element_is, "Element");    /* remove / before / after / replaceWith */
     node_install_parent_mixin(ctx, proto, element_is, "Element");   /* append / prepend / replaceChildren */
+    node_install_by_name_lookups(ctx, proto, element_is, "Element");
     /* DOM §4.2.7: `Element includes NonDocumentTypeChildNode` — previousElementSibling / nextElementSibling. */
     node_install_non_doctype_child_mixin(ctx, proto, element_is, "Element");
     idl_install_accessor_step(ctx, proto, "innerHTML", g_id_inner_get, g_id_inner_set);

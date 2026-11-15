@@ -68,6 +68,7 @@
 #include "core/realm.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"   /* element_create_ns / element_free — §4.4 "clone a node"'s element half */
+#include "core/dom/document_type.h"   /* document_type_is — DocumentType includes ChildNode */
 #include "core/dom/node_ns.h"   /* §4.4's two namespace WALKS, which its three lookup members each call once */
 #include "core/dom/attr_list.h"    /* dom_attr_clone / dom_attr_attach — §4.4 step 2's attribute half */
 #include "core/dom/attr.h"         /* §4.9.2's Attr value, the Attr arm of nodeValue and textContent */
@@ -1174,7 +1175,7 @@ static int js_node_pre_insert(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
     {
         lxb_dom_node_t *parent = node_of(hdr->this_val), *node, *child = NULL;
 
-        if (!parent) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
+        DCHECK(parent != NULL, "appendChild/insertBefore ran on a receiver that is no Node — its declaration states idl_this_iface(node_is_value)");
         DCHECK(argc == idl_step_magic(hdr) + 1,
                "appendChild/insertBefore reached its body without its declared arguments — neither position is "
                "optional, so §3.6 Overload resolution algorithm's step 5 throws for a shorter call");
@@ -1231,7 +1232,7 @@ static int js_node_remove_child(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
     {
         lxb_dom_node_t *parent = node_of(hdr->this_val), *child;
 
-        if (!parent) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
+        DCHECK(parent != NULL, "removeChild ran on a receiver that is no Node — its declaration states idl_this_iface(node_is_value)");
         DCHECK(argc == 1, "removeChild reached its body without its declared argument");
         child = node_of(argv[0]);
         DCHECK(child != NULL, "removeChild's `Node` argument reached the body as something that is not a node");
@@ -1363,7 +1364,7 @@ static int js_node_child_remove(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
     {
         lxb_dom_node_t *n = node_of(hdr->this_val);
 
-        if (!n) return JS_STEP_DONE;
+        DCHECK(n != NULL, "ChildNode.remove ran on a receiver that is no Node — its declaration states the including interface's idl_this_iface (NODE_HOST)");
         node_child_node_remove_start(hdr, s, n, CR_RANGES, CR_DONE);
         return JS_STEP_YIELD;
     }
@@ -1441,7 +1442,7 @@ static int js_node_mixin(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
     STEP_DISPATCH(NODE_MIXIN_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(MX_START);
-    if (!n) return JS_STEP_DONE;
+    DCHECK(n != NULL, "a ChildNode/ParentNode member ran on a receiver that is no Node — its declaration states the including interface's idl_this_iface (NODE_HOST)");
     DCHECK(magic >= 1 && magic <= 6, "a ChildNode/ParentNode member ran with an unknown magic");
     if (magic <= 3) {
         s->parent = n->parent;                                                  /* STEP 1 */
@@ -1547,8 +1548,7 @@ static JSValue js_node_move_before(JSContext *ctx, JSValueConst this_val, int ar
     DCHECK(argc == 2, "moveBefore reached its body without the two arguments its declaration requires — both "
                       "positions are non-optional, so §3.6 step 5's arity TypeError is what stands in front of "
                       "this body");
-    if (!parent)
-        return JS_ThrowTypeError(ctx, "moveBefore called on something that is not a Node");
+    DCHECK(parent != NULL, "moveBefore ran on a receiver that is no Node — its declaration states the including interface's idl_this_iface (NODE_HOST)");
     node = node_of(argv[0]);
     DCHECK(node != NULL, "moveBefore's `Node node` reached the body as something that is not a node — the "
                          "declaration's IDL_INTERFACE position is what makes that a TypeError before step 1");
@@ -3297,7 +3297,7 @@ static int js_node_normalize(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         return node_remove_run(ctx, hdr, &s->rm, NODE_NORM_RM_RANGES);
     if (hdr->stage == NODE_NORM_EACH) {
         s->root = node_of(hdr->this_val);
-        if (!s->root) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
+        DCHECK(s->root != NULL, "normalize ran on a receiver that is no Node — its declaration states idl_this_iface(node_is_value)");
         s->n = node_next_in(s->root, s->root);
         hdr->stage = NODE_NORM_AT;
         return JS_STEP_YIELD;
@@ -3864,7 +3864,7 @@ static int js_node_clone(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSV
         /* `optional boolean subtree = false` — the declaration converted it, so this is a real boolean. */
         bool deep = argc > 0 && JS_ToBool(ctx, argv[0]);
 
-        if (!n) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
+        DCHECK(n != NULL, "cloneNode ran on a receiver that is no Node — its declaration states idl_this_iface(node_is_value)");
         /* STEP 1: "If this is a shadow root, then throw a NotSupportedError." A shadow root is created by
            `attach a shadow root` and by nothing else — a copy of one would be a second root for a host that
            already has one, which is why the standard refuses rather than answering. A DOCUMENT is not refused
@@ -3943,7 +3943,7 @@ static int js_node_replace_child(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     {
         lxb_dom_node_t *parent = node_of(hdr->this_val), *node, *child;
 
-        if (!parent) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }
+        DCHECK(parent != NULL, "replaceChild ran on a receiver that is no Node — its declaration states idl_this_iface(node_is_value)");
         DCHECK(argc == 2, "replaceChild reached its body without its two declared arguments");
         node = node_of(argv[0]);
         child = node_of(argv[1]);
@@ -4426,6 +4426,65 @@ static const NodeMixinMember PARENT_NODE_MIXIN[] = {
     { "append", 4, true }, { "prepend", 5, true }, { "replaceChildren", 6, true },
 };
 
+/* The interfaces that include this file's mixins, with the test Web IDL §3.7 Interfaces' implementation-check
+   runs on each one's receiver. §3.7.7 Operations checks against `target`, the interface whose prototype the
+   operation is defined on, so a mixin member is one declaration per including interface: Element.prototype's
+   `append` refuses a Document. */
+static bool character_data_is(JSValueConst v);
+enum { NODE_HOST_ELEMENT, NODE_HOST_DOCUMENT, NODE_HOST_FRAGMENT, NODE_HOST_CHARDATA, NODE_HOST_DOCTYPE,
+       NODE_HOSTS };
+static const struct { IdlThisIs is; const char *iface; } NODE_HOST[NODE_HOSTS] = {
+    { element_is, "Element" },
+    { document_is, "Document" },
+    { document_fragment_is, "DocumentFragment" },
+    { character_data_is, "CharacterData" },
+    { document_type_is, "DocumentType" },
+};
+
+/* The host an install names, by its identifier; the predicate must be the one the declarations carry. */
+static int node_host_of(IdlThisIs this_is, const char *iface)
+{
+    int h;
+
+    for (h = 0; h < NODE_HOSTS; h++) {
+        if (strcmp(NODE_HOST[h].iface, iface) != 0) continue;
+        DCHECKF(NODE_HOST[h].is == this_is,
+                "a node mixin was installed on %s with an implementation test other than the one its "
+                "declarations carry", iface);
+        return h;
+    }
+    DCHECKF(false, "a node mixin was installed on %s, which no NODE_HOST row includes it on", iface);
+    return -1;
+}
+
+/* One declaration per (including interface, member), minted at agent init and installed per realm. `mixin` is
+   indexed by the member's magic. A slot an interface does not include stays -1. */
+typedef struct {
+    int mixin[7];
+    int by_id, qs, qsa, move_before, by_tag, by_class, by_tag_ns;
+} NodeHostIds;
+static NodeHostIds g_host_ids[NODE_HOSTS];
+
+static void node_host_ids_reset(void)
+{
+    int h, k;
+
+    for (h = 0; h < NODE_HOSTS; h++) {
+        NodeHostIds *d = &g_host_ids[h];
+
+        for (k = 0; k < (int)(sizeof(d->mixin) / sizeof(d->mixin[0])); k++)
+            d->mixin[k] = -1;
+        d->by_id = d->qs = d->qsa = d->move_before = d->by_tag = d->by_class = d->by_tag_ns = -1;
+    }
+}
+
+/* Installs one declared member; a slot still -1 is a member this interface was never declared to include. */
+static void node_host_install(JSContext *ctx, JSValueConst proto, const char *name, int id, const char *iface)
+{
+    DCHECKF(id >= 0, "%s.%s was installed with no declaration for that interface", iface, name);
+    idl_install_method(ctx, proto, name, id);
+}
+
 /* §4.2.6 THE ParentNode MIXIN'S READS AND LOOKUPS, over the node the mixin is ON.
    They were TWO implementations: element.c's, which took `elem_of(this_val)`, and document.c's, which ignored
    its receiver entirely and scoped every lookup to the global document's root element. Two consequences, both
@@ -4479,7 +4538,9 @@ static JSValue js_node_by_name(JSContext *ctx, JSValueConst this_val, int argc, 
     const char *name;
     JSValue r;
 
-    if (!node_is_parent_node(n) || argc < 1) return JS_UNDEFINED;
+    DCHECK(node_is_parent_node(n) && argc >= 1,
+           "a by-name lookup ran on a receiver that is no Document or Element, or short of its declared argument "
+           "— its declaration states the including interface's idl_this_iface (NODE_HOST) and §3.6's arity");
     name = concolic_name_cstr(ctx, argv[0]);   /* the declaration passes UNKNOWN input through as itself, so an unknown name denotes its SHAPE */
     if (!name) return JS_EXCEPTION;
     r = collections_by_name(ctx, this_val, name, magic != 0);
@@ -4498,7 +4559,9 @@ static JSValue js_node_by_tag_ns(JSContext *ctx, JSValueConst this_val, int argc
     JSValue r;
 
     (void)magic;
-    if (!node_is_parent_node(n) || argc < 2) return JS_UNDEFINED;
+    DCHECK(node_is_parent_node(n) && argc >= 2,
+           "getElementsByTagNameNS ran on a receiver that is no Document or Element, or short of its declared "
+           "arguments — its declaration states the including interface's idl_this_iface (NODE_HOST) and §3.6's arity");
     /* §4.5 step 1: THE EMPTY STRING IS THE NULL NAMESPACE. Performed here rather than inside the walk so that
        `getElementsByTagNameNS("", "x")` and `getElementsByTagNameNS(null, "x")` are one query by construction —
        the standard states the conversion once and everything after it relies on having been given null. */
@@ -4777,7 +4840,9 @@ static int js_node_get_element_by_id(JSContext *ctx, JSStepHdr *hdr, void *st, i
         const char *id;
 
         *presult = JS_NULL;
-        if (!self || argc < 1) return JS_STEP_DONE;
+        DCHECK(self != NULL && argc >= 1,
+               "getElementById ran on a receiver that is no Document or DocumentFragment, or short of its "
+               "declared argument — its declaration states the including interface's idl_this_iface (NODE_HOST) and §3.6's arity");
         id = concolic_name_cstr(ctx, argv[0]);   /* the declaration passes UNKNOWN input through as itself, so an unknown name denotes its SHAPE */
         if (!id) return JS_STEP_ABRUPT;
         s->idlen = strlen(id);
@@ -4852,12 +4917,11 @@ static const IdlStepDecl NODE_BYID_STEP = {
 
 /* §4.2.4, installed on the interfaces whose IDL INCLUDES it: Document and DocumentFragment. Not Element —
    `el.getElementById` is not a member of anything, which is why this is a mixin and not a Node member. */
-static int g_id_by_id = -1;
-
-void node_install_nonelement_parent_mixin(JSContext *ctx, JSValueConst proto)
+void node_install_nonelement_parent_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface)
 {
-    DCHECK(g_id_by_id >= 0, "the NonElementParentNode mixin was installed before it was declared");
-    idl_install_method(ctx, proto, "getElementById", g_id_by_id);
+    int h = node_host_of(this_is, iface);
+
+    node_host_install(ctx, proto, "getElementById", g_host_ids[h].by_id, iface);
 }
 
 /* The members that WALK, installed through the declaration because they are machines. */
@@ -4956,46 +5020,36 @@ static void node_install_walkers(JSContext *ctx, JSValueConst proto)
     idl_install_method(ctx, proto, "cloneNode", g_w_clone);
 }
 
-/* ONE DECLARATION PER MIXIN MEMBER, minted at agent init and keyed by the member's own MAGIC — which is what
-   makes the id reusable across every prototype that includes the mixin, and across every realm. */
-static int g_mixin_id[32];
 static int g_mixin_declared;
 
 static void node_declare_mixins(JSContext *ctx);
+static void node_declare_move_before(JSContext *ctx, int h);
+static void node_declare_by_name(JSContext *ctx, int h);
 
-static void mixin_declare(JSContext *ctx, const NodeMixinMember *tab, unsigned n)
+/* Declares one mixin table's members for one including interface. A member whose IDL lists no argument
+   converts none, so `remove`'s body is reached with the page's value unread, which is what §4.2.8's
+   `remove()` means. Each slot is declared agent state beside the line that sets it. */
+static void mixin_declare(JSContext *ctx, const NodeMixinMember *tab, unsigned n, int h)
 {
     unsigned k;
+
     for (k = 0; k < n; k++) {
-        DCHECK(tab[k].magic >= 0 && tab[k].magic < (int)(sizeof(g_mixin_id) / sizeof(g_mixin_id[0])),
-               "a node mixin member's magic is outside the declaration table — the table is indexed BY magic so "
-               "that one member is one declaration however many mixins include it");
-        if (g_mixin_id[tab[k].magic] < 0) {
-            /* TWO DECLARATIONS BECAUSE THE IDL WRITES TWO SIGNATURES — see NodeMixinMember. A member that
-               declares no arguments converts none, so `remove`'s body is reached with the page's value
-               untouched and unread, which is what §4.2.8's `remove()` means. */
-            if (tab[k].takes_nodes) {
-                g_mixin_id[tab[k].magic] = idl_method_id_step(ctx, MIXIN_NODES, 1, NULL, 0, &NODE_MIXIN_STEP,
-                                                              tab[k].magic);
-                idl_variadic();
-                idl_iface_brand(node_class_id());
-            } else {
-                g_mixin_id[tab[k].magic] = idl_method_id_step(ctx, NULL, 0, NULL, 0, &NODE_CHILD_REMOVE_STEP,
-                                                              tab[k].magic);
-            }
-            /* THE SLOT THE LINE ABOVE JUST SET, DECLARED BESIDE IT — and INSIDE this guard rather than beside
-               it, which is the one placement that cannot abort. core/agent_state.c refuses a second
-               declaration of ONE address by name ("one static was declared as agent state twice"), and this
-               guard exists precisely so that a magic appearing in BOTH mixin tables is allocated once; the
-               two tables are disjoint today, so a declaration outside the guard would be correct today and
-               would abort on the first shared magic. One allocation is one declaration, by construction.
-               THE `what` IS THE TABLE'S OWN `name` RATHER THAN A STRING WRITTEN HERE. The registry stores the
-               pointer, and NodeMixinMember's tables are `static const`, so the member names it; a restated
-               table would be a second copy of what the mixin declares and would drift from it silently. */
-            agent_state_id("element", &g_mixin_id[tab[k].magic], tab[k].name);
+        int *slot = &g_host_ids[h].mixin[tab[k].magic];
+
+        DCHECK(tab[k].magic >= 0 && tab[k].magic < (int)(sizeof(g_host_ids[h].mixin) / sizeof(int)),
+               "a node mixin member's magic is outside the declaration table");
+        DCHECK(*slot < 0, "a node mixin member was declared twice for one including interface");
+        if (tab[k].takes_nodes) {
+            *slot = idl_method_id_step(ctx, MIXIN_NODES, 1, NULL, 0, &NODE_MIXIN_STEP, tab[k].magic);
+            idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
+            idl_variadic();
+            idl_iface_brand(node_class_id());
+        } else {
+            *slot = idl_method_id_step(ctx, NULL, 0, NULL, 0, &NODE_CHILD_REMOVE_STEP, tab[k].magic);
+            idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
         }
+        agent_state_id("element", slot, tab[k].name);
     }
-    g_mixin_declared = 1;
 }
 
 /* WEB IDL §3.7.7 Operations' `length` FOR EVERY MEMBER OF BOTH MIXINS, WHICH IS 0, DERIVED AND NOT REMEMBERED.
@@ -5015,61 +5069,96 @@ static void mixin_declare(JSContext *ctx, const NodeMixinMember *tab, unsigned n
    members precisely because the mixin post-dates the interfaces it is included by.
    THE NUMBER IS NO LONGER WRITTEN HERE AT ALL — idl_install_method derives it (idl_member_length_of), so the
    paragraph above is a statement of what the pool computes rather than of what this call passes. */
-static void mixin_install(JSContext *ctx, JSValueConst proto, const NodeMixinMember *tab, unsigned n)
+static void mixin_install(JSContext *ctx, JSValueConst proto, const NodeMixinMember *tab, unsigned n, int h)
 {
     unsigned k;
     DCHECK(g_mixin_declared, "a node mixin was installed before its members were declared");
     for (k = 0; k < n; k++)
-        idl_install_method(ctx, proto, tab[k].name, g_mixin_id[tab[k].magic]);
+        node_host_install(ctx, proto, tab[k].name, g_host_ids[h].mixin[tab[k].magic], NODE_HOST[h].iface);
 }
 
-void node_install_child_mixin(JSContext *ctx, JSValueConst proto)
+void node_install_child_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface)
 {
     mixin_install(ctx, proto, CHILD_NODE_MIXIN,
-                  (unsigned)(sizeof(CHILD_NODE_MIXIN) / sizeof(CHILD_NODE_MIXIN[0])));
+                  (unsigned)(sizeof(CHILD_NODE_MIXIN) / sizeof(CHILD_NODE_MIXIN[0])),
+                  node_host_of(this_is, iface));
 }
 
 /* THE WHOLE MIXIN, in one call. An interface that includes ParentNode gets everything §4.2.6 lists — not the
    three insertion members while its reads and lookups are re-declared per interface, which is how Document
    ended up without `children` and with a querySelector that ignored its receiver. */
-static int g_id_qs = -1, g_id_qsa = -1, g_id_by_tag = -1, g_id_by_class = -1, g_id_by_tag_ns = -1;
 /* §4.2.6's `moveBefore` is NOT one of the mixin table's entries above, and the reason is the table's own shape:
    every member in it is variadic `(Node or DOMString)... nodes` over §4.2.6's "convert nodes into a node".
    `moveBefore(Node node, Node? child)` converts nothing and inserts nothing — it is §4.2.3's move — so it is
    its own declaration on the same three prototypes. */
-static int g_id_move_before = -1;
-
 void node_install_parent_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface)
 {
-    DCHECK(g_id_qs >= 0, "the ParentNode mixin was installed before it was declared");
+    int h = node_host_of(this_is, iface);
+
     mixin_install(ctx, proto, PARENT_NODE_MIXIN,
-                  (unsigned)(sizeof(PARENT_NODE_MIXIN) / sizeof(PARENT_NODE_MIXIN[0])));
+                  (unsigned)(sizeof(PARENT_NODE_MIXIN) / sizeof(PARENT_NODE_MIXIN[0])), h);
     idl_install_accessor_this(ctx, proto, "children", js_node_element_children, 0, -1, this_is, iface);
     idl_install_accessor_this(ctx, proto, "firstElementChild", js_node_element_children, 1, -1, this_is, iface);
     idl_install_accessor_this(ctx, proto, "lastElementChild", js_node_element_children, 2, -1, this_is, iface);
     idl_install_accessor_this(ctx, proto, "childElementCount", js_node_element_children, 3, -1, this_is, iface);
-    idl_install_method(ctx, proto, "querySelector", g_id_qs);
-    idl_install_method(ctx, proto, "querySelectorAll", g_id_qsa);
-    idl_install_method(ctx, proto, "moveBefore", g_id_move_before);
-    /* Not part of ParentNode in the IDL — §4.5 puts these on Document and §4.9 on Element, which between them
-       is every interface that includes ParentNode except DocumentFragment. Installed here because that is one
-       place rather than two, and a fragment answering them is a superset nothing can observe as wrong: its
-       subtree is exactly what the walk would search. */
-    idl_install_method(ctx, proto, "getElementsByTagName", g_id_by_tag);
-    idl_install_method(ctx, proto, "getElementsByClassName", g_id_by_class);
-    idl_install_method(ctx, proto, "getElementsByTagNameNS", g_id_by_tag_ns);
+    node_host_install(ctx, proto, "querySelector", g_host_ids[h].qs, iface);
+    node_host_install(ctx, proto, "querySelectorAll", g_host_ids[h].qsa, iface);
+    node_host_install(ctx, proto, "moveBefore", g_host_ids[h].move_before, iface);
+}
+
+/* §4.5 Interface Document's and §4.9 Interface Element's getElementsByTagName, getElementsByTagNameNS and
+   getElementsByClassName: the same three members on both, and on no other interface. */
+void node_install_by_name_lookups(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface)
+{
+    int h = node_host_of(this_is, iface);
+
+    node_host_install(ctx, proto, "getElementsByTagName", g_host_ids[h].by_tag, iface);
+    node_host_install(ctx, proto, "getElementsByClassName", g_host_ids[h].by_class, iface);
+    node_host_install(ctx, proto, "getElementsByTagNameNS", g_host_ids[h].by_tag_ns, iface);
 }
 
 /* Every mixin's declarations, once per agent — see node_declare_walkers for why this is split at all. */
 static void node_declare_mixins(JSContext *ctx)
 {
     static const IdlArgType ONE_STR[1] = { IDL_DOMSTRING };
+    /* `includes` as DOM §4.2.4, §4.2.6 and §4.2.8 write them, plus the by-name lookups §4.5 and §4.9 both
+       declare. */
+    static const int CHILD_HOSTS[] = { NODE_HOST_ELEMENT, NODE_HOST_CHARDATA, NODE_HOST_DOCTYPE };
+    static const int PARENT_HOSTS[] = { NODE_HOST_ELEMENT, NODE_HOST_DOCUMENT, NODE_HOST_FRAGMENT };
+    static const int BY_NAME_HOSTS[] = { NODE_HOST_ELEMENT, NODE_HOST_DOCUMENT };
+    unsigned k;
 
-    mixin_declare(ctx, CHILD_NODE_MIXIN, (unsigned)(sizeof(CHILD_NODE_MIXIN) / sizeof(CHILD_NODE_MIXIN[0])));
-    mixin_declare(ctx, PARENT_NODE_MIXIN, (unsigned)(sizeof(PARENT_NODE_MIXIN) / sizeof(PARENT_NODE_MIXIN[0])));
-    g_id_by_id = idl_method_id_step(ctx, ONE_STR, 1, NULL, 0, &NODE_BYID_STEP, 0);
-    g_id_qs = idl_method_id_step(ctx, ONE_STR, 1, NULL, 0, document_qs_decl(), 0);
-    g_id_qsa = idl_method_id_step(ctx, ONE_STR, 1, NULL, 0, document_qs_decl(), 1);
+    node_host_ids_reset();
+    for (k = 0; k < sizeof(CHILD_HOSTS) / sizeof(CHILD_HOSTS[0]); k++)
+        mixin_declare(ctx, CHILD_NODE_MIXIN, (unsigned)(sizeof(CHILD_NODE_MIXIN) / sizeof(CHILD_NODE_MIXIN[0])),
+                      CHILD_HOSTS[k]);
+    for (k = 0; k < sizeof(PARENT_HOSTS) / sizeof(PARENT_HOSTS[0]); k++) {
+        int h = PARENT_HOSTS[k];
+        NodeHostIds *d = &g_host_ids[h];
+
+        mixin_declare(ctx, PARENT_NODE_MIXIN,
+                      (unsigned)(sizeof(PARENT_NODE_MIXIN) / sizeof(PARENT_NODE_MIXIN[0])), h);
+        d->qs = idl_method_id_step(ctx, ONE_STR, 1, NULL, 0, document_qs_decl(), 0);
+        idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
+        agent_state_id("element", &d->qs, "DOM §4.2.6's `querySelector` pool entry");
+        d->qsa = idl_method_id_step(ctx, ONE_STR, 1, NULL, 0, document_qs_decl(), 1);
+        idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
+        agent_state_id("element", &d->qsa, "DOM §4.2.6's `querySelectorAll` pool entry");
+        node_declare_move_before(ctx, h);
+        if (h == NODE_HOST_ELEMENT) continue;   /* §4.2.4: `Document includes NonElementParentNode` and
+                                                   `DocumentFragment includes NonElementParentNode` */
+        d->by_id = idl_method_id_step(ctx, ONE_STR, 1, NULL, 0, &NODE_BYID_STEP, 0);
+        idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
+        agent_state_id("element", &d->by_id, "DOM §4.2.4's `getElementById` pool entry");
+    }
+    for (k = 0; k < sizeof(BY_NAME_HOSTS) / sizeof(BY_NAME_HOSTS[0]); k++)
+        node_declare_by_name(ctx, BY_NAME_HOSTS[k]);
+    g_mixin_declared = 1;
+}
+
+/* §4.2.6 moveBefore, for one including interface. */
+static void node_declare_move_before(JSContext *ctx, int h)
+{
     {
         /* §4.2.6: `[CEReactions] undefined moveBefore(Node node, Node? child)`. BOTH POSITIONS ARE INTERFACE
            TYPES AND NEITHER IS OPTIONAL, and stating that here is what makes the two TypeErrors the standard's
@@ -5080,17 +5169,33 @@ static void node_declare_mixins(JSContext *ctx)
            `Node` needs. */
         static const IdlArgType NODE_AND_NULLABLE_NODE[2] = { IDL_INTERFACE, IDL_INTERFACE_NULLABLE };
 
-        g_id_move_before = idl_method_id(ctx, NODE_AND_NULLABLE_NODE, 2, js_node_move_before, 0);
+        NodeHostIds *d = &g_host_ids[h];
+
+        d->move_before = idl_method_id(ctx, NODE_AND_NULLABLE_NODE, 2, js_node_move_before, 0);
+        idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
         idl_iface_brand(node_class_id());
+        agent_state_id("element", &d->move_before, "DOM §4.2.6's `moveBefore` pool entry");
     }
-    g_id_by_tag = idl_method_id(ctx, ONE_STR, 1, js_node_by_name, 0);
-    g_id_by_class = idl_method_id(ctx, ONE_STR, 1, js_node_by_name, 1);
-    {
-        /* §4.5: `getElementsByTagNameNS(DOMString? namespace, DOMString localName)` — the first is
-           NULLABLE, which is what makes `null` a namespace rather than the four characters. */
-        static const IdlArgType NS_STR[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRING };
-        g_id_by_tag_ns = idl_method_id(ctx, NS_STR, 2, js_node_by_tag_ns, 0);
-    }
+}
+
+/* §4.5's and §4.9's by-name lookups, for one of the two interfaces that declare them. */
+static void node_declare_by_name(JSContext *ctx, int h)
+{
+    static const IdlArgType ONE_STR[1] = { IDL_DOMSTRING };
+    /* §4.5: `getElementsByTagNameNS(DOMString? namespace, DOMString localName)` — the first is NULLABLE, which is
+       what makes `null` a namespace rather than the four characters. */
+    static const IdlArgType NS_STR[2] = { IDL_DOMSTRING_NULLABLE, IDL_DOMSTRING };
+    NodeHostIds *d = &g_host_ids[h];
+
+    d->by_tag = idl_method_id(ctx, ONE_STR, 1, js_node_by_name, 0);
+    idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
+    agent_state_id("element", &d->by_tag, "DOM §4.5's `getElementsByTagName` pool entry");
+    d->by_class = idl_method_id(ctx, ONE_STR, 1, js_node_by_name, 1);
+    idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
+    agent_state_id("element", &d->by_class, "DOM §4.5's `getElementsByClassName` pool entry");
+    d->by_tag_ns = idl_method_id(ctx, NS_STR, 2, js_node_by_tag_ns, 0);
+    idl_this_iface(NODE_HOST[h].is, NODE_HOST[h].iface);
+    agent_state_id("element", &d->by_tag_ns, "DOM §4.5's `getElementsByTagNameNS` pool entry");
 }
 
 /* Web IDL §3.7 Interfaces' implementation-check, step 3's predicates for the plain C attribute getters below:
@@ -6002,8 +6107,6 @@ void node_init(JSContext *ctx)
        the six MASTERS cost, and they are declared. */
     for (i = 0; i < LXB_DOM_NODE_TYPE_LAST_ENTRY; i++)
         g_type_class[i] = g_node_class;
-    for (i = 0; i < (int)(sizeof(g_mixin_id) / sizeof(g_mixin_id[0])); i++)
-        g_mixin_id[i] = -1;
     g_protos_ready = 1;
     /* Text and Comment are their own interfaces — `interface Text : CharacterData` and `Comment : CharacterData`
        — so a page's `x instanceof Text` and `Text.prototype` have something to name, and the two do not share
@@ -6152,17 +6255,13 @@ void node_init(JSContext *ctx)
        the window from element_free to the next node_init — where these slots otherwise keep AGENT ONE'S
        POOL IDS, which are positive, which pass every assert above, and which install agent one's bodies into
        agent two's realm. It does NOT cover the FIRST agent, because no undo has run: that window is the C
-       pre-init, and it is why g_mixin_id's fill loop in this function is NOT made redundant by these lines.
-       g_id_cd, g_id_pi_read and g_id_pi_write carry a `-1` initialiser and need no loop; g_mixin_id has 32
-       slots and carries none, and the fill derives its extent from `sizeof` — a hand-written list of 32
-       initialisers would be a second copy of that extent which zero-fills SILENTLY when the array grows,
-       which is the defect rather than the cure. A WHAT table drifts loudly instead: grow the enum and the
-       new entry is NULL, which slot_declare refuses by name.
+       pre-init, which g_id_cd's, g_id_pi_read's and g_id_pi_write's `-1` initialisers cover. A WHAT table
+       drifts loudly: grow the enum and the new entry is NULL, which slot_declare refuses by name.
 
        WHY THESE ARE NOT BESIDE THE LINES THAT SET THEM, unlike core/agent_state.h's usual rule: the setting
        lines are inside `{ }` blocks that hold the argument-type arrays, and this function's once-per-agent
-       latch is what entitles any of them to be declared exactly once. g_mixin_id is the exception and is
-       declared at its allocation, for the reason mixin_declare states. */
+       latch is what entitles any of them to be declared exactly once. The mixin table g_host_ids is the
+       exception: node_declare_mixins resets it whole and declares each slot where it sets it. */
     {
         static const char *const CD_WHAT[5] = {
             "DOM §4.10's `substringData` pool entry", "DOM §4.10's `appendData` pool entry",
@@ -6247,7 +6346,7 @@ void node_install_protos(JSContext *ctx)
        that tears down text with it had nothing. ParentNode is NOT included: character data has no children.
        (This cited "§4.10", which is Interface CharacterData and states no `includes` at all — every one of
        them is written in the MIXIN's own section, which is why the number moves and the title does not.) */
-    node_install_child_mixin(ctx, cd);
+    node_install_child_mixin(ctx, cd, character_data_is, "CharacterData");
     /* DOM §4.2.7 Mixin NonDocumentTypeChildNode: `CharacterData includes NonDocumentTypeChildNode` — a Text
        node's `nextElementSibling` is real, which is how a page walks off a text node to the element after it,
        and how lit-html finds a part's node from a marker comment. */

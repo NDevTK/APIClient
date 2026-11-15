@@ -142,7 +142,7 @@ void document_type_install_proto(JSContext *ctx)
     idl_install_accessor_this(ctx, proto, DOCTYPE_MEMBERS[2], js_doctype_get, 2, -1,
                               document_type_is, "DocumentType");
     /* §4.6: `DocumentType includes ChildNode` — before/after/replaceWith/remove, over this receiver. */
-    node_install_child_mixin(ctx, proto);
+    node_install_child_mixin(ctx, proto, document_type_is, "DocumentType");
     JS_SetClassProto(ctx, g_doctype_class, proto);
 }
 

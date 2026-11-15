@@ -577,11 +577,10 @@ static int js_document_qs(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         lxb_dom_node_t *n = node_of(hdr->this_val);
         const char *sel;
 
-        if (!n || argc < 1) {
-            *presult = magic == QS_ALL ? collections_static(ctx, JS_NewArray(ctx))
-                     : magic == QS_MATCHES ? JS_FALSE : JS_NULL;
-            return JS_STEP_DONE;
-        }
+        DCHECK(n != NULL && argc >= 1,
+               "a selector member ran on a receiver that is no Node, or short of its declared argument — every "
+               "declaration of this machine states idl_this_iface (node.c's NODE_HOST, element.c's matches and "
+               "closest) and §3.6's arity");
         sel = concolic_name_cstr(ctx, argv[0]);   /* an unknown argument passes as itself, so its name is its shape */
         if (!sel) return JS_STEP_ABRUPT;
         /* Selectors 4 §17.1, finished before the first rest point: the parser lives and dies inside
@@ -3428,11 +3427,16 @@ static void document_declare_members(JSContext *ctx)
                                                        sizeof ELEMENT_CREATION_OPTIONS[0]),
                                                  &DOC_CREATE_EL_STEP, 0);
         idl_optional_from(1);
+        idl_this_iface(document_is, "Document");
     }
     g_id_create_text = idl_method_id(ctx, IDL_1STR, 1, js_doc_create_text, 0);
+    idl_this_iface(document_is, "Document");
     g_id_create_comment = idl_method_id(ctx, IDL_1STR, 1, js_doc_create_comment, 0);
+    idl_this_iface(document_is, "Document");
     g_id_create_cdata = idl_method_id_step(ctx, IDL_1STR, 1, NULL, 0, &XN_DECL, 0);
+    idl_this_iface(document_is, "Document");
     g_id_create_pi = idl_method_id_step(ctx, IDL_2STR, 2, NULL, 0, &XN_DECL, 1);
+    idl_this_iface(document_is, "Document");
     /* §4.5's `[Exposed=Window] interface Document { constructor(); }`: the interface object is constructible, and
        `new Document()` is how a page gets an XML document without DOMImplementation. */
     g_id_doc_ctor = idl_method_id(ctx, NULL, 0, js_doc_ctor, 0);
@@ -3444,6 +3448,7 @@ static void document_declare_members(JSContext *ctx)
     g_id_by_element_name = idl_method_id(ctx, IDL_1STR, 1, js_doc_by_element_name, 0);
     idl_this_iface(document_is, "Document");
     g_id_create_element_ns = idl_method_id_step(ctx, IDL_NSSTR_STR, 2, NULL, 0, &CEN_DECL, 0);
+    idl_this_iface(document_is, "Document");
     {
         /* §4.5: `(Node root, optional unsigned long whatToShow = 0xFFFFFFFF, optional NodeFilter? filter = null)`,
            twice. */
@@ -3461,6 +3466,7 @@ static void document_declare_members(JSContext *ctx)
     g_id_create_range = idl_method_id(ctx, NULL, 0, js_doc_create_range, 0);
     idl_this_iface(document_is, "Document");
     g_id_create_event = idl_method_id(ctx, IDL_1STR, 1, js_doc_create_event, 0);
+    idl_this_iface(document_is, "Document");
     {
         /* §4.5's `[CEReactions, NewObject] Node importNode(Node node, optional (boolean or ImportNodeOptions) options
            = false)`, a step because §4.4's `clone a node` rests at every node. The union is the declaration's, and
@@ -3492,6 +3498,7 @@ static void document_declare_members(JSContext *ctx)
         static const IdlArgType ONE_NODE[1] = { IDL_INTERFACE };
         g_id_adopt_node = idl_method_id_step(ctx, ONE_NODE, 1, NULL, 0, &DOC_ADOPT_STEP, 0);
         idl_iface_brand(node_class_id());
+        idl_this_iface(document_is, "Document");
     }
     /* §3.1.1's `[CEReactions] attribute DOMString title` and `[CEReactions] attribute DOMString dir`; the args
        machine's epilogue drains the reactions the element creation and insertions enqueue. */
@@ -4565,7 +4572,8 @@ void document_install_proto(JSContext *ctx)
     /* §4.5: `Document includes ParentNode` (not ChildNode, since a document has no parent) and
        `NonElementParentNode`, the same getElementById DocumentFragment includes. */
     node_install_parent_mixin(ctx, proto, document_is, "Document");
-    node_install_nonelement_parent_mixin(ctx, proto);
+    node_install_by_name_lookups(ctx, proto, document_is, "Document");
+    node_install_nonelement_parent_mixin(ctx, proto, document_is, "Document");
     /* HTML §6.2's `visibilityState` and `hidden`: one source and the comparison the spec defines over it. */
     page_visibility_install(ctx, proto);
     render_blocking_install(ctx);
