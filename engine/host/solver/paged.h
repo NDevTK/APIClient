@@ -1,0 +1,51 @@
+/* An array of fixed-size elements indexed from 0, held as a tree of blocks of at most BUCKET_PAGE_BYTES each: the
+ * leaves hold a power of two of elements, and above them each level is a block of BUCKET_PAGE child pointers, one
+ * level added whenever the array outgrows the height it has. So an array sized by the frontier asks the allocator
+ * only for page-sized blocks, which the free chunks a sale gives back can answer, at every length; an element's
+ * address is stable for the array's life. A walk from the root costs one load per level. */
+#ifndef APICLIENT_SOLVER_PAGED_H
+#define APICLIENT_SOLVER_PAGED_H
+
+#include <stddef.h>
+
+#include "check.h"
+#include "solver/buckets.h"
+
+typedef struct {
+    void  *root;         /* a leaf at height 0, else BUCKET_PAGE child pointers; NULL while nothing is made */
+    size_t n;            /* slots made: [0, n) are addressable, each zeroed when its leaf was made */
+    size_t elem;         /* bytes per element */
+    int    leaf_shift;   /* log2 of the elements a leaf holds */
+    int    height;       /* interior levels above the leaves */
+    void *(*calloc)(size_t, size_t);   /* reclaim_calloc, or calloc where a sale must not run inside the growth */
+} Paged;
+
+/* An empty array of `elem`-byte elements, `elem` at most a page, growing through `calloc_fn`. */
+void paged_init(Paged *a, size_t elem, void *(*calloc_fn)(size_t, size_t));
+/* Makes slots [0, n): 1, or 0 when a block was refused, with the slots made before the refusal still addressable
+   (a->n holds how many). Slots already made keep their contents. */
+int paged_grow(Paged *a, size_t n);
+/* Frees every block; the array is empty and may grow again. */
+void paged_free(Paged *a);
+
+static inline void *paged_at(const Paged *a, size_t i)
+{
+    void *node = a->root;
+
+    DCHECKF(i < a->n, "slot %zu was asked of a paged array of %zu made slots", i, a->n);
+    for (int h = a->height; h > 0; h--)
+        node = ((void **)node)[(i >> (a->leaf_shift + 9 * (h - 1))) & (BUCKET_PAGE - 1)];
+    return (char *)node + (i & (((size_t)1 << a->leaf_shift) - 1)) * a->elem;
+}
+
+/* A typed view of a Paged array of T. */
+#define PAGED_DEFINE(Name, T)                                                                                     \
+    typedef struct { Paged p; } Name;                                                                             \
+    static inline void Name##_init(Name *a, void *(*calloc_fn)(size_t, size_t)) {                                 \
+        paged_init(&a->p, sizeof(T), calloc_fn);                                                                  \
+    }                                                                                                              \
+    static inline T *Name##_at(const Name *a, size_t i) { return (T *)paged_at(&a->p, i); }                       \
+    static inline int Name##_grow(Name *a, size_t n) { return paged_grow(&a->p, n); }                             \
+    static inline void Name##_free(Name *a) { paged_free(&a->p); }
+
+#endif

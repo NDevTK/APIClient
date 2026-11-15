@@ -844,12 +844,13 @@ JS_EXTERN int JS_ContextRefReleased(JSContext *ctx);
  * than shared, so an invariant stated over one is a statement about nothing, and asking is asserted against. */
 JS_EXTERN int JS_ValueRefCount(JSValueConst v);
 
-/* HOW MANY OF EACH OBJECT'S REFERENCES A GC OBJECT'S OWN EDGES ACCOUNT FOR — for each of `n` objects, the count
- * of edges naming it that some GC object's mark reports (mark_children over every GC object, whichever list a
- * standing collection has moved it to), written to from_gc[i]. JS_ValueRefCount(objs[i]) - from_gc[i] is then
- * the references held from outside the graph: a C record, a COW delta entry, a host static. A walk of the whole
- * heap, O(objects × log n); it reads edges and changes nothing. Each object must be a GC object. */
-JS_EXTERN void JS_GCNamedBy(JSRuntime *rt, JSValueConst *objs, int n, int *from_gc);
+/* Every edge a GC object's own mark reports, whichever list a standing collection has moved the object to: `fn`
+ * is called once per edge with the GC object it names, so the count of calls naming an object, against
+ * JS_ValueRefCount, leaves the references held from outside the graph (a C record, a COW delta entry, a host
+ * static). A walk of the whole heap that reads edges and changes nothing; `fn` allocates nothing of the runtime's
+ * and runs no JS. */
+typedef void JSGCEdgeFunc(void *opaque, const void *target);
+JS_EXTERN void JS_GCEdgesEach(JSRuntime *rt, JSGCEdgeFunc *fn, void *opaque);
 
 /* THE CHAIN BY WHICH A REALM IS KEPT — a breadth-first walk over GC edges from every object a reference outside
  * the graph holds (JS_REF_COUNT above the edges naming it) to `target`'s context, printed with JS_DumpGCObject

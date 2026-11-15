@@ -6070,21 +6070,15 @@ JSContextMarkFunc *JS_GetContextMarkHook(JSRuntime *rt)
 
 static void mark_children(JSRuntime *rt, JSGCObjectHeader *gp, JS_MarkFunc *mark_func);
 
-/* JS_GCNamedBy's targets for the walk in progress, sorted by address, and their counts. A mark callback takes no
-   argument, so the walk's state is here; the walk runs on the runtime's own thread and never re-enters. */
-static JSGCObjectHeader **g_named_by_targets;
-static int *g_named_by_counts, g_named_by_n;
+/* JS_GCEdgesEach's visitor for the walk in progress. A mark callback takes no argument, so the walk's state is
+   here; the walk runs on the runtime's own thread and never re-enters. */
+static JSGCEdgeFunc *g_edges_fn;
+static void *g_edges_opaque;
 
-static void gc_named_by_mark(JSRuntime *rt, JSGCObjectHeader *gp)
+static void gc_edges_mark(JSRuntime *rt, JSGCObjectHeader *gp)
 {
-    int lo = 0, hi = g_named_by_n - 1;
     (void)rt;
-    while (lo <= hi) {
-        int mid = (lo + hi) / 2;
-        if (g_named_by_targets[mid] == gp) { g_named_by_counts[mid]++; return; }
-        if ((uintptr_t)g_named_by_targets[mid] < (uintptr_t)gp) lo = mid + 1;
-        else hi = mid - 1;
-    }
+    g_edges_fn(g_edges_opaque, gp);
 }
 
 static int gc_header_cmp(const void *a, const void *b)
@@ -6093,42 +6087,23 @@ static int gc_header_cmp(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
-/* See quickjs.h. The four lists are every GC object: gc_obj_list, and the three a standing collection moves
-   objects onto between its steps. */
-void JS_GCNamedBy(JSRuntime *rt, JSValueConst *objs, int n, int *from_gc)
+/* See quickjs.h. The five lists are every GC object: gc_obj_list, the three a standing collection moves objects
+   onto between its steps, and tmp_obj_list. */
+void JS_GCEdgesEach(JSRuntime *rt, JSGCEdgeFunc *fn, void *opaque)
 {
-    JSGCObjectHeader **sorted;
-    int *counts;
     struct list_head *heads[5] = { &rt->gc_obj_list, &rt->gc_cycle.pending, &rt->gc_cycle.decref_done,
                                    &rt->gc_cycle.scan_done, &rt->tmp_obj_list };
     struct list_head *el;
 
-    DCHECK(g_named_by_targets == NULL, "JS_GCNamedBy re-entered: its walk state is one per thread");
-    for (int i = 0; i < n; i++) {
-        DCHECK(JS_VALUE_HAS_REF_COUNT(objs[i]) && JS_VALUE_GET_TAG(objs[i]) == JS_TAG_OBJECT,
-               "JS_GCNamedBy was asked about a value that is not an object, so no GC edge can name it");
-        from_gc[i] = 0;
-    }
-    if (n == 0) return;
-    sorted = js_malloc_rt(rt, sizeof *sorted * (size_t)n);
-    counts = js_mallocz_rt(rt, sizeof *counts * (size_t)n);
-    CHECK(sorted != NULL && counts != NULL, "JS_GCNamedBy could not allocate its target table");
-    for (int i = 0; i < n; i++) sorted[i] = (JSGCObjectHeader *)JS_VALUE_GET_PTR(objs[i]);
-    qsort(sorted, (size_t)n, sizeof *sorted, gc_header_cmp);
-    g_named_by_targets = sorted;
-    g_named_by_counts = counts;
-    g_named_by_n = n;
+    DCHECK(g_edges_fn == NULL, "JS_GCEdgesEach re-entered: its walk state is one per thread");
+    DCHECK(fn != NULL, "JS_GCEdgesEach was given no visitor");
+    g_edges_fn = fn;
+    g_edges_opaque = opaque;
     for (int h = 0; h < 5; h++)
         list_for_each(el, heads[h])
-            mark_children(rt, list_entry(el, JSGCObjectHeader, link), gc_named_by_mark);
-    g_named_by_targets = NULL;
-    for (int i = 0; i < n; i++) {
-        JSGCObjectHeader *p = (JSGCObjectHeader *)JS_VALUE_GET_PTR(objs[i]);
-        JSGCObjectHeader **at = bsearch(&p, sorted, (size_t)n, sizeof *sorted, gc_header_cmp);
-        from_gc[i] = counts[at - sorted];
-    }
-    js_free_rt(rt, counts);
-    js_free_rt(rt, sorted);
+            mark_children(rt, list_entry(el, JSGCObjectHeader, link), gc_edges_mark);
+    g_edges_fn = NULL;
+    g_edges_opaque = NULL;
 }
 
 /* JS_GCDumpRootPath's walk state: every GC object sorted by address, and per object its in-graph reference count

@@ -21315,7 +21315,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&cbk, &cbwhy, g_tf_cblock.block <= 4096,
              "the census asked the allocator for one block over a page: an array, table or buffer sized by the "
              "frontier, which at the RAM floor only new address space can answer");
-    /* And the heap census's realm-holder walk over more frozen segments than a page of its old memo held. */
+    /* And the heap census's realm-holder walk over a live child realm and more frozen segments than fit a page of
+       segment pointers. */
     const char *cbrwhy = NULL;
     int cbr = 1;
 
@@ -21323,8 +21324,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
              "NOT ARMED: the realm-holder census never answered over a live child realm and more than 128 frozen "
              "segments, or this build does not watch the allocator");
     fold_row(&cbr, &cbrwhy, g_tf_cblock.realm_block <= 4096,
-             "the realm-holder census asked the allocator for one block over a page: its per-segment memo is "
-             "sized by the frontier's segments, which at the RAM floor only new address space can answer");
+             "the realm-holder census asked the allocator for one block over a page: a per-realm array or its "
+             "per-segment memo is sized by the frontier, which at the RAM floor only new address space can answer");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
