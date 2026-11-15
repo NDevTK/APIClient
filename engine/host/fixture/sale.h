@@ -11,8 +11,8 @@
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
    `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore`,
-   `saletake` and `saleawait` are described at their constants. Twenty-five of test_forced.c's exploring documents (TF_DOCS); each ends with
-   TF_CANVAS_INK, which test_forced.c defines before including this file. */
+   `saletake`, `saleawait`, `saleindexof` and `salepairs` are described at their constants. Twenty-seven of
+   test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -477,6 +477,51 @@ static const char HTML_SALEAWAIT[] =
     "    fetch('/api/sl-await-busy?v=' + (v + k) + '&n=' + slN); })(2);"
     TF_SALE_BUSY
     "  slAwR(5);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm's loop runs in the index-0 getter of an array the arm builds, which
+   Array.prototype.indexOf reads, so the member sold beside the owing one stands in a frame the search's
+   machine waits on. The getter closes over nothing of the frame that builds the array. */
+static const char HTML_SALEINDEXOF[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slIxN = 0;"
+    "var slIxOwe = location.hash === '#owe';"
+    "if (slIxOwe) {"
+    "  fetch('/api/sl-indexof-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-indexof-done?b=' + t.length); });"
+    "} else {"
+    "  (function () {"
+    "    var a = [0, 5, 6];"
+    "    Object.defineProperty(a, 0, { get: function () {"
+    TF_SALE_BUSY
+    "      slIxN = slN; return 4; } });"
+    "    var r = a.indexOf(5);"
+    "    fetch('/api/sl-indexof-busy?r=' + r + '&n=' + slIxN);"
+    "  })();"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `saleusp`'s shape where the busy arm asks a URLSearchParams parsed from the query for its first key through
+   Web IDL's pair iterator (§3.7.9.2's nextSteps), so the member sold beside the owing one may rest at that
+   iterator's ask over unknown pairs. */
+static const char HTML_SALEPAIRS[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slPrP = new URLSearchParams(location.search);"
+    "var slPrOwe = location.hash === '#owe';"
+    "if (slPrOwe) {"
+    "  fetch('/api/sl-pairs-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-pairs-done?b=' + t.length); });"
+    "} else {"
+    "  var slPrG = slPrP.keys().next().done ? 0 : 1;"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-pairs-busy?n=' + slN + '&g=' + slPrG);"
     "}"
     "</script>"
     TF_CANVAS_INK

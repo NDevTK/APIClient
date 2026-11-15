@@ -1750,7 +1750,8 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-asyncres-owed", "/api/sl-find-owed", "/api/sl-cell-owed",
                                         "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed",
                                         "/api/sl-spread-owed", "/api/sl-cdp-owed", "/api/sl-rf-owed",
-                                        "/api/sl-store-owed", "/api/sl-take-owed", "/api/sl-await-owed" };
+                                        "/api/sl-store-owed", "/api/sl-take-owed", "/api/sl-await-owed",
+                                        "/api/sl-indexof-owed", "/api/sl-pairs-owed" };
 
     urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
@@ -3062,6 +3063,8 @@ TF_DOCS[] = {
     { "salestore", HTML_SALESTORE },
     { "saletake", HTML_SALETAKE },
     { "saleawait", HTML_SALEAWAIT },
+    { "saleindexof", HTML_SALEINDEXOF },
+    { "salepairs", HTML_SALEPAIRS },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20289,7 +20292,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    holding a Storage object born in its own flow. sale-take-world: a member sold resting in
    Iterator.prototype.take's limit coercion closed nothing in any world of the member owing the reply, which
    reported after a throw of its own. sale-await-*: as sale-find-*, for a member sold holding an activation
-   suspended at its await that only the await continuation's closures name. */
+   suspended at its await that only the await continuation's closures name. sale-indexof-*, sale-pairs-*: as
+   sale-find-*, for a member sold in a getter Array.prototype.indexOf read, or at a Web IDL pair iterator's next. */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -20323,6 +20327,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *tkwwhy = NULL;
     int aww = 1, awr = 1;
     const char *awwwhy = NULL, *awrwhy = NULL;
+    int ixw = 1, ixr = 1, prw = 1, prr = 1;
+    const char *ixwwhy = NULL, *ixrwhy = NULL, *prwwhy = NULL, *prrwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
@@ -20625,6 +20631,30 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;
         const char *unarmed = "NOT ARMED: the act sold nothing";
 
+        fold_row(&ixw, &ixwwhy, armed, unarmed);
+        fold_row(&ixw, &ixwwhy, gk_end && !tf_span_has(gk, gk_end, "23.1.3.17 Array.prototype.indexOf")
+                                    && !tf_span_has(gk, gk_end, "\"stepField views\""),
+                 "a sale waited on Array.prototype.indexOf's machine or an unaudited state (`views`), or the result "
+                 "carries no `waitsGapKinds`: the search waiting on its element's getter was not written");
+        fold_row(&ixr, &ixrwhy, armed, unarmed);
+        fold_row(&ixr, &ixrwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&ixr, &ixrwhy, param_value_is(js, "/api/sl-indexof-busy", "r", "1")
+                                    && param_value_is(js, "/api/sl-indexof-busy", "n", "100000"),
+                 "NOT REACHED: no /api/sl-indexof-busy?r=1&n=100000 record, so the member sold in the getter did not "
+                 "return within the session and finish the search");
+        fold_row(&prw, &prwwhy, armed, unarmed);
+        fold_row(&prw, &prwwhy, gk_end && !tf_span_has(gk, gk_end, "Iterator prototype object nextSteps")
+                                    && !tf_span_has(gk, gk_end, "\"stepField views\""),
+                 "a sale waited on the pair iterator's nextSteps or an unaudited state (`views`), or the result "
+                 "carries no `waitsGapKinds`: the IDL member's machine resting at its ask was not written");
+        fold_row(&prr, &prrwhy, armed, unarmed);
+        fold_row(&prr, &prrwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&prr, &prrwhy, param_value_is(js, "/api/sl-pairs-busy", "n", "100000")
+                                    && param_value_is(js, "/api/sl-pairs-busy", "g", "1"),
+                 "NOT REACHED: no /api/sl-pairs-busy record with n=100000 and g=1, so the member sold at the ask did "
+                 "not return within the session on the arm whose query holds a pair");
         fold_row(&aww, &awwwhy, armed, unarmed);
         fold_row(&aww, &awwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe"),
                  "a sale waited on an await continuation's closure (`class AsyncFunctionResolve` or `Reject`), or "
@@ -20819,6 +20849,10 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-take-world", tkw, "slTkOwe", SESS_EXPLORE, tkwwhy },
         { "sale-await-written", aww, "slAwOwe", SESS_EXPLORE, awwwhy },
         { "sale-await-returns", awr, "slAwOwe", SESS_EXPLORE, awrwhy },
+        { "sale-indexof-written", ixw, "slIxOwe", SESS_EXPLORE, ixwwhy },
+        { "sale-indexof-returns", ixr, "slIxOwe", SESS_EXPLORE, ixrwhy },
+        { "sale-pairs-written", prw, "slPrOwe", SESS_EXPLORE, prwwhy },
+        { "sale-pairs-returns", prr, "slPrOwe", SESS_EXPLORE, prrwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },
