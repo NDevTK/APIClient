@@ -100,6 +100,7 @@ static JSClassID  g_fr_class;
 static JSRuntime *g_fr_rt;
 static int        g_ready;
 static int        g_id_read[4] = { -1, -1, -1, -1 };   /* one pool entry per §6.2.3 read method */
+static int        g_id_ctor = -1;                       /* §6.2's `constructor()` */
 static int        g_abort_stepid = -1;
 static int        g_task_stepid = -1;
 
@@ -764,15 +765,13 @@ static JSValue js_fr_get(JSContext *ctx, JSValueConst this_val, int magic)
 /* ---- §6.2's constructor ------------------------------------------------------------------------------------ */
 
 /* "The FileReader() constructor, when invoked, must return a new FileReader object." It runs none of the page's
-   code, so it is a plain constructor rather than a machine. */
-static JSValue js_fr_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+   code, so its body is plain C; the IDL machine performs Web IDL §3.7.1's NewTarget steps around it. */
+static JSValue js_fr_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv, int magic)
 {
     JSValue obj, proto;
     FileReaderData *d;
 
-    (void)argc; (void)argv;
-    if (JS_IsUndefined(new_target))
-        return JS_ThrowTypeError(ctx, "constructor FileReader requires 'new'");
+    (void)new_target; (void)argc; (void)argv; (void)magic;
     proto = JS_GetClassProto(ctx, g_fr_class);
     DCHECK(!JS_IsNull(proto), "a FileReader was constructed in a realm that never ran its install");
     obj = JS_NewObjectProtoClass(ctx, proto, g_fr_class);
@@ -835,12 +834,14 @@ void file_reader_init(JSContext *ctx)
     idl_optional_from(1);   /* §6.2's IDL: `readAsText(Blob blob, optional DOMString encoding)` */
 
     g_abort_stepid = idl_method_id_step(ctx, NULL, 0, NULL, 0, &FR_ABORT_DECL, 0);
+    g_id_ctor = idl_method_id(ctx, NULL, 0, js_fr_ctor, 0);
     g_task_stepid = JS_RegisterStepDef(rt, &js_fr_task_def);
 
     g_ready = 1;
     agent_state_flag("file_reader", &g_ready, "the declaration latch");
     agent_state_ptr("file_reader", &g_fr_rt, "the runtime this interface's machines were registered in");
     agent_state_id("file_reader", &g_abort_stepid, "§6.2.3.5's abort machine");
+    agent_state_id("file_reader", &g_id_ctor, "§6.2's constructor declaration");
     agent_state_id("file_reader", &g_task_stepid, "§6.1's file reading task machine");
     for (i = 0; i < 4; i++)
         agent_state_id("file_reader", &g_id_read[i], FR_READ_SLOT[i]);
@@ -906,7 +907,7 @@ void file_reader_install_proto(JSContext *ctx)
     /* §6.2's INTERFACE OBJECT, on THIS realm's global. Web IDL §3.7.5 "Constants" puts the four state values
        on the interface object AND on the prototype, which is why FR_CONSTANTS is installed twice and not
        moved. */
-    ctor = JS_NewCFunction2(ctx, js_fr_ctor, "FileReader", 0, JS_CFUNC_constructor, 0);
+    ctor = idl_step_constructor(ctx, "FileReader", g_id_ctor);
     CHECK(!JS_IsException(ctor), "the FileReader interface object could not be allocated");
     JS_SetPropertyFunctionList(ctx, ctor, FR_CONSTANTS,
                                (int)(sizeof(FR_CONSTANTS) / sizeof(FR_CONSTANTS[0])));
@@ -916,6 +917,14 @@ void file_reader_install_proto(JSContext *ctx)
        has given away. */
     JS_SetClassProto(ctx, g_fr_class, proto);
     global = JS_GetGlobalObject(ctx);
+    {
+        /* Web IDL §3.7.1's constructorProto: `interface FileReader : EventTarget`. */
+        JSValue base = JS_GetPropertyStr(ctx, global, "EventTarget");
+
+        DCHECK(JS_IsFunction(ctx, base), "FileReader's interface object was installed before EventTarget's");
+        if (JS_IsObject(base)) JS_SetPrototype(ctx, ctor, base);
+        JS_FreeValue(ctx, base);
+    }
     idl_define_global_property_reference(ctx, global, "FileReader", ctor);
     JS_FreeValue(ctx, global);
 }

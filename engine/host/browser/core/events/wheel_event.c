@@ -212,8 +212,6 @@ static JSValue js_we_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor WheelEvent requires 'new'");
     DCHECK(argc >= 1, "the WheelEvent constructor body ran with no type argument — Web IDL §3.6 step 5 is the "
                       "declaration's and throws before any body is entered");
     /* An event the PAGE constructs is untrusted. */

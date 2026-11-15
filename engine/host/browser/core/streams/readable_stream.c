@@ -1356,11 +1356,6 @@ static int js_get_reader_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
         cb_result = JS_UNDEFINED;
         s->reader = JS_UNDEFINED;
         STEP_GOTO(hdr->stage, GRS_DONE, &s->w.phase, NULL);
-        if (ctor && JS_IsUndefined(hdr->this_val)) {
-            JS_ThrowTypeError(ctx, "constructor %s requires 'new'",
-                              byob ? "ReadableStreamBYOBReader" : "ReadableStreamDefaultReader");
-            return -1;
-        }
         if (!d) {
             JS_ThrowTypeError(ctx, "not a ReadableStream");
             return -1;
@@ -4707,10 +4702,6 @@ static int js_rs_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         stream_work_start(&s->w);
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        if (JS_IsUndefined(hdr->this_val)) {
-            JS_ThrowTypeError(ctx, "constructor ReadableStream requires 'new'");
-            return -1;
-        }
         /* §4.2 step 2 converts it to the UnderlyingSource DICTIONARY, and Web IDL's dictionary conversion
            refuses anything that is not undefined, null or an Object. `new ReadableStream(5)` is a TypeError. */
         if (!JS_IsUndefined(source) && !JS_IsObject(source)) {

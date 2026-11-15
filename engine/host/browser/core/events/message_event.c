@@ -344,8 +344,6 @@ static JSValue js_me_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue ev, ports, data, origin, last_id, source;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor MessageEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "MessageEvent constructor requires a type");
 

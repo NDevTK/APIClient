@@ -167,8 +167,6 @@ static JSValue js_se_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue sub, ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor SubmitEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "SubmitEvent constructor requires a type");
     /* `submitter` HAS NO CHECK HERE AND MUST NOT GAIN ONE. It is declared `HTMLElement?` with its own

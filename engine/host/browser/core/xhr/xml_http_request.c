@@ -3917,8 +3917,6 @@ static int js_xhr_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     (void)st; (void)argc; (void)argv; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == XHR_CTOR_BUILD, "the XMLHttpRequest constructor resumed at a stage §3.1 does not have");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor XMLHttpRequest requires 'new'"), -1;
     proto = JS_GetClassProto(ctx, g_xhr_class);
     DCHECK(!JS_IsNull(proto), "an XMLHttpRequest was constructed in a realm that never ran its install");
     obj = JS_NewObjectProtoClass(ctx, proto, g_xhr_class);

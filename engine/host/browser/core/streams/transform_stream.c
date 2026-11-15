@@ -448,10 +448,6 @@ static int ts_run(JSContext *ctx, JSTsState *s, JSStepHdr *hdr, int op, JSValue 
         cb_result = JS_UNDEFINED;
 
         if (op == OP_CTOR) {
-            if (JS_IsUndefined(hdr->this_val)) {
-                JS_ThrowTypeError(ctx, "constructor TransformStream requires 'new'");
-                return JS_STEP_ABRUPT;
-            }
             s->answer = 1;
             TS_GOTO(s, S_STRAT_READ);
             goto run;

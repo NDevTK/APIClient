@@ -3596,8 +3596,6 @@ static JSValue js_ce_initialize(JSContext *ctx, JSValueConst this_val, int argc,
 static JSValue js_ce_registry_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
 {
     (void)argc; (void)argv;
-    if (JS_IsUndefined(new_target))
-        return JS_ThrowTypeError(ctx, "constructor CustomElementRegistry requires 'new'");
     return ce_registry_new(ctx, true);
 }
 

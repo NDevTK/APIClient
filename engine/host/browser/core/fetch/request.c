@@ -1252,11 +1252,6 @@ static int js_request_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         RequestData *from = request_of(input);
         const char *from_request = from ? from->url : NULL;
 
-        if (JS_IsUndefined(hdr->this_val)) {
-            JS_FreeValue(ctx, cb_result);
-            JS_ThrowTypeError(ctx, "constructor Request requires 'new'");
-            return -1;
-        }
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         /* The record is built before the Request object is minted, because step 25.2 may fork and a fork

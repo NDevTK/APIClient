@@ -330,8 +330,6 @@ static int js_cc_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         s->obj = JS_UNDEFINED;
         s->fns[0] = s->fns[1] = s->fns[2] = JS_UNDEFINED;
         for (k = 0; k < 5; k++) s->cb[k] = JS_UNDEFINED;
-        if (JS_IsUndefined(hdr->this_val))
-            return JS_ThrowTypeError(ctx, "constructor CompressionStream requires 'new'"), -1;
         DCHECK(argc == 1, "§4's constructor declares one required position, so the machine hands this body one");
         /* Web IDL §3.2.18 has already refused a string §4's enum does not list, so this names one of four. */
         f = JS_ToCString(ctx, argv[0]);

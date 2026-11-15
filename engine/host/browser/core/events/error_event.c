@@ -184,8 +184,6 @@ static JSValue js_ee_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue ev, message, filename, error;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor ErrorEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "ErrorEvent constructor requires a type");
     message  = idl_dict_get(ctx, init, "message");

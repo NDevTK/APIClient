@@ -36,6 +36,7 @@
 /* PER REALM — §3.7. The node-type table names the CLASS; the prototype lives in its context slot. */
 static JSClassID g_frag_class;
 static int     g_ready;
+static int     g_id_ctor = -1;   /* §4.7's `constructor()` declaration */
 
 /* `constructor()` — §4.7. There is nothing to CAPTURE, because being in no tree means nothing shared changed;
    but the fragment belongs to the document's Lexbor memory, so the flow that made it must OWN it. Those are two
@@ -43,12 +44,12 @@ static int     g_ready;
    and never becomes reachable from the tree, so without the creation entry every one ever built stays in the
    document's arena for the life of the instance — with no owner, and invisible to the runtime's gc_obj_list
    walk, which only sees GC objects. */
-static JSValue js_frag_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+static JSValue js_frag_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv, int magic)
 {
     lxb_dom_document_t *doc = document_associated(ctx);
     lxb_dom_document_fragment_t *frag;
 
-    (void)new_target; (void)argc; (void)argv;
+    (void)new_target; (void)argc; (void)argv; (void)magic;
     /* §4.7's own step is "set this's node document to current global object's associated Document", so the
        operand is the DOCUMENT — asking through the document element answers null for a document whose element
        has been removed, which is a Document that is perfectly present (see document_associated). A `CHECK`
@@ -72,6 +73,7 @@ void document_fragment_init(JSContext *ctx)
     /* THE CLAIM is what makes node_wrap hand a fragment this interface from now on — in every realm, because
        what is claimed is the CLASS and each realm fills its own slot. */
     node_claim_type(LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT, g_frag_class);
+    g_id_ctor = idl_method_id(ctx, NULL, 0, js_frag_ctor, 0);   /* §4.7's `constructor()` */
     g_ready = 1;
     /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. The row is `document` and
        NOT this file: §4.7 is declared from document_init, so document_agent_free is the release that
@@ -81,6 +83,7 @@ void document_fragment_init(JSContext *ctx)
        own init as a latch. */
     agent_state_class("document", &g_frag_class,
                       "DOM §4.7's DocumentFragment class, claimed for the fragment node type");
+    agent_state_id("document", &g_id_ctor, "DOM §4.7's DocumentFragment constructor declaration");
     realm_declare_intrinsic(document_fragment_install_proto);
 }
 
@@ -107,15 +110,13 @@ void document_fragment_install(JSContext *ctx, JSValueConst global)
     JSValue ctor;
 
     DCHECK(g_ready, "the DocumentFragment interface was installed before its prototype was built");
-    /* A REAL CONSTRUCTOR, unlike every other node interface here — §4.7 declares one. */
-    ctor = JS_NewCFunction2(ctx, (JSCFunction *)js_frag_ctor, "DocumentFragment", 0, JS_CFUNC_constructor, 0);
-    CHECK(!JS_IsException(ctor), "the DocumentFragment interface object could not be allocated");
+    /* A REAL CONSTRUCTOR, unlike most node interfaces here — §4.7 declares one. */
+    ctor = idl_step_constructor(ctx, "DocumentFragment", g_id_ctor);
     {
         JSValue proto = document_fragment_proto(ctx);
-        JS_SetConstructor(ctx, ctor, proto);
+        node_install_interface_ctor(ctx, global, "DocumentFragment", proto, ctor);
         JS_FreeValue(ctx, proto);
     }
-    idl_define_global_property_reference(ctx, global, "DocumentFragment", ctor);
 }
 
 JSValue document_fragment_proto(JSContext *ctx)

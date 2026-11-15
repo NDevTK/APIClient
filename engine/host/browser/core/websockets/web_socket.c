@@ -509,8 +509,6 @@ static JSValue js_ws_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     bool ok;
 
     (void)magic;
-    if (JS_IsUndefined(new_target))
-        return JS_ThrowTypeError(ctx, "constructor WebSocket requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "WebSocket requires a url");
     /* Steps 1-3: the URL parser over `url` with the API base URL. An unknown with a string example is

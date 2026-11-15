@@ -225,8 +225,6 @@ static JSValue js_ioe_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JSValue root, target, entry;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor IntersectionObserverEntry requires 'new'");
     DCHECK(argc == 1,
            "§2.3 declares ONE required argument and the member is not variadic, so the argument machine hands "
            "this body exactly that one position — fewer is Web IDL §3.6 step 5's TypeError, thrown before any "

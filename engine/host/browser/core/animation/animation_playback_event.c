@@ -83,7 +83,6 @@ static JSValue js_ape_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JSValue ev, cur, tl, r;
 
     (void)magic;
-    if (JS_IsUndefined(this_val)) return JS_ThrowTypeError(ctx, "constructor AnimationPlaybackEvent requires 'new'");
     DCHECK(argc >= 1, "AnimationPlaybackEvent's constructor reached its body with no type — §3.6 step 5's TypeError "
                       "is the declaration's");
     ev = event_new_derived(ctx, ape_proto(ctx), argv[0], idl_dict_bool(ctx, init, "bubbles"),

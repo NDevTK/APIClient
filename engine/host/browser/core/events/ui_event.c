@@ -559,8 +559,6 @@ static const IdlDictMember UE_INIT[] = { UI_EVENT_INIT_MEMBERS };
 static JSValue js_ue_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor UIEvent requires 'new'");
     /* §3.6 step 5's required-argument check is the DECLARATION's — it throws before any body is entered, so
        a body that tested `argc` again would be stating the type system's rule a second time. */
     DCHECK(argc >= 1, "the UIEvent constructor body ran with no type argument");

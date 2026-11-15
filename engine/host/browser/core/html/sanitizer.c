@@ -1489,8 +1489,6 @@ static JSValue js_san_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JSValue cfg;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor Sanitizer requires 'new'");
     /* The argument's IDL default is the PRESET `"default"`, so §3.6 leaves an absent one undefined and step
        1.2 turns it into the built-in safe default configuration — a Sanitizer built with no argument is the
        safe one, and `sanitize` is what removes unsafe on top of it when a SAFE member asked for it. */

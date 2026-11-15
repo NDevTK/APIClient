@@ -2396,10 +2396,6 @@ static int js_url_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     (void)st; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == URL_CTOR_PARSE, "the URL constructor resumed at a stage §5.1 does not have");
-    if (JS_IsUndefined(hdr->this_val)) {
-        JS_ThrowTypeError(ctx, "constructor URL requires 'new'");
-        return -1;
-    }
     if (argc < 1) {
         JS_ThrowTypeError(ctx, "URL requires at least 1 argument");
         return -1;

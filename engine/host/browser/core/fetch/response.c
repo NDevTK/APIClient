@@ -584,13 +584,6 @@ static int js_response_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     int status, r;
 
     if (hdr->stage == RESP_START) {
-        /* `new` is the CONSTRUCTOR's requirement. json() is a static, so its receiver is the interface object
-           and there is nothing to require. */
-        if (entry == RESP_ENTRY_CTOR && JS_IsUndefined(hdr->this_val)) {
-            JS_FreeValue(ctx, cb_result);
-            JS_ThrowTypeError(ctx, "constructor Response requires 'new'");
-            return -1;
-        }
         STEP_GOTO(hdr->stage, entry == RESP_ENTRY_JSON ? RESP_SERIALIZE : RESP_INIT, &s->cphase, NULL);
     }
 

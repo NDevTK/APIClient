@@ -351,8 +351,6 @@ static const IdlDictMember KE_INIT[] = {
 static JSValue js_ke_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor KeyboardEvent requires 'new'");
     DCHECK(argc >= 1, "the KeyboardEvent constructor body ran with no type argument — §3.6 step 5 is the "
                       "declaration's and throws before any body is entered");
     /* An event the PAGE constructs is untrusted. */

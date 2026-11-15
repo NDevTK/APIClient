@@ -451,11 +451,11 @@ JSValue range_new_bp(JSContext *ctx, JSValueConst snode, uint32_t soff, JSValueC
 JSClassID range_class_id(void) { return g_range_class; }
 
 /* `new Range()` — §5.5: "set this's start and end to (current global object's associated Document, 0)". */
-static JSValue js_range_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+static JSValue js_range_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv, int magic)
 {
     JSValueConst doc = document_object(ctx);
 
-    (void)new_target; (void)argc; (void)argv;
+    (void)new_target; (void)argc; (void)argv; (void)magic;
     DCHECK(node_of(doc) != NULL, "new Range() ran in a realm whose Document is not a node");
     return range_new(ctx, doc, 0, doc, 0);
 }
@@ -2146,7 +2146,7 @@ static const JSCFunctionListEntry js_range_consts[] = {
 
 static int g_id[R_MEMBER_N], g_id_insert = -1, g_id_to_string = -1, g_id_delete = -1, g_id_extract = -1,
            g_id_clone_contents = -1, g_id_surround = -1, g_id_client_rects = -1, g_id_bounding_rect = -1,
-           g_id_contextual_fragment = -1;
+           g_id_contextual_fragment = -1, g_id_ctor = -1;
 
 void range_init(JSContext *ctx)
 {
@@ -2175,6 +2175,7 @@ void range_init(JSContext *ctx)
     abstract_range_claim_class(g_range_class);
 
     for (k = 0; k < R_MEMBER_N; k++) g_id[k] = -1;
+    g_id_ctor = idl_method_id(ctx, NULL, 0, js_range_ctor, 0);   /* `constructor()` */
     g_id[R_SET_START] = idl_method_id(ctx, NODE_OFFSET, 2, js_range_member, R_SET_START);
     idl_this_iface(range_is, "Range");
     idl_iface_brand(node_class_id());
@@ -2249,9 +2250,9 @@ void range_init(JSContext *ctx)
     g_id_bounding_rect = idl_method_id_step(ctx, NULL, 0, NULL, 0, &RANGE_RECTS_STEP, R_BOUNDING_RECT);
     idl_this_iface(range_is, "Range");
 
-    /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. Every one of these twenty-four
+    /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. Every one of these
        slots was held by a release that gave NONE of them back: `range_free` closed the live list and returned,
-       so the class this agent registered, its twenty-three pool entries and the class it claimed in §5.3's
+       so the class this agent registered, its pool entries and the class it claimed in §5.3's
        walk all survived the runtime they belong to. Nothing could report it — a pool entry is an int and a
        class id is an int, so neither of JS_FreeRuntime's two censuses has anything to say about them, and the
        only reader of a stale one is the NEXT agent's `range_init`, which consults `g_range_class` precisely to
@@ -2278,6 +2279,7 @@ void range_init(JSContext *ctx)
                    "CSSOM VIEW §9 Extensions to the Range Interface's getBoundingClientRect declaration");
     agent_state_id("element", &g_id_contextual_fragment,
                    "HTML §8.5.7 The createContextualFragment() method's step-machine declaration");
+    agent_state_id("element", &g_id_ctor, "DOM §5.5's Range constructor declaration");
     realm_declare_intrinsic(range_install_proto);
 }
 
@@ -2333,12 +2335,21 @@ void range_install(JSContext *ctx, JSValueConst global)
     abstract_range_install(ctx, global);
     proto = JS_GetClassProto(ctx, g_range_class);
     DCHECK(!JS_IsNull(proto), "Range was installed in a realm that never ran its prototype install");
-    ctor = JS_NewCFunction2(ctx, (JSCFunction *)js_range_ctor, "Range", 0, JS_CFUNC_constructor, 0);
+    ctor = idl_step_constructor(ctx, "Range", g_id_ctor);
     CHECK(!JS_IsException(ctor), "the Range interface object could not be allocated");
     JS_SetPropertyFunctionList(ctx, ctor, js_range_consts,
                                (int)(sizeof(js_range_consts) / sizeof(js_range_consts[0])));
     JS_SetConstructor(ctx, ctor, proto);
     JS_FreeValue(ctx, proto);
+    {
+        /* Web IDL §3.7.1: "If I inherits from some other interface P, then set constructorProto to the
+           interface object of P in realm" — `interface Range : AbstractRange`, installed just above. */
+        JSValue base = JS_GetPropertyStr(ctx, global, "AbstractRange");
+
+        DCHECK(JS_IsFunction(ctx, base), "Range's interface object was installed before AbstractRange's");
+        if (JS_IsObject(base)) JS_SetPrototype(ctx, ctor, base);
+        JS_FreeValue(ctx, base);
+    }
     idl_define_global_property_reference(ctx, global, "Range", ctor);
 }
 
@@ -2353,10 +2364,10 @@ void range_free(JSRuntime *rt)
     DCHECK(g_range_class != 0, "§5.5's Range was released in an agent that never declared it");
     g_live_closed = 1;
     range_live_drop();
-    /* AND THE TWENTY-FOUR SLOTS ARE NOT ENUMERATED HERE ANY MORE. They are declared under `element` — this is
+    /* AND THE SLOTS ARE NOT ENUMERATED HERE ANY MORE. They are declared under `element` — this is
        a sub-component of that row, reached from element_free — and element_free's last line undoes the whole
        row from the registry that already holds every slot's address and kind. The list that stood here was
-       the same twenty-four names written a second time, a hundred lines from the agent_state_class/_id calls
+       the same names written a second time, a hundred lines from the agent_state_class/_id calls
        that declare them, and `element` is declared from FOUR files, so keeping the two in step was a clerical
        obligation spread across all four; core/agent_state.h's agent_state_undo says why that is the defect.
        WHAT THE LIST ARGUED IS UNCHANGED. The CLASS still goes back to 0 before the next agent — a class is

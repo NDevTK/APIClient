@@ -148,8 +148,6 @@ static JSValue js_idc_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     int i;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor InputDeviceCapabilities requires 'new'");
     proto = JS_GetClassProto(ctx, g_idc_class);
     DCHECK(!JS_IsNull(proto),
            "InputDeviceCapabilities.prototype was asked for in a realm that never ran "

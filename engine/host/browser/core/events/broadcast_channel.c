@@ -379,8 +379,6 @@ static int js_bc_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     (void)st; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == BC_CTOR_BUILD, "the BroadcastChannel constructor resumed at a stage §9.5 does not have");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor BroadcastChannel requires 'new'"), -1;
     /* §9.5: `constructor(DOMString name)` — one REQUIRED argument, so a bare `new BroadcastChannel()` is the
        TypeError Web IDL raises for a missing required argument. The declaration converts it, so what arrives
        here is already a string however the page spelled it. */

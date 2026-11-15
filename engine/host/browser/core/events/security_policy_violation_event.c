@@ -269,8 +269,6 @@ static JSValue js_spv_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     int i;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor SecurityPolicyViolationEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "SecurityPolicyViolationEvent constructor requires a type");
     /* THE DICTIONARY'S VALUES, ALREADY CONVERTED — read by the SLOT's own name, which is the IDL identifier

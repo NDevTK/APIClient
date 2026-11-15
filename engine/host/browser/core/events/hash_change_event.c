@@ -179,8 +179,6 @@ static JSValue js_hce_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JSValue old_url, new_url, ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor HashChangeEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "HashChangeEvent constructor requires a type");
     old_url = idl_dict_get(ctx, init, "oldURL");

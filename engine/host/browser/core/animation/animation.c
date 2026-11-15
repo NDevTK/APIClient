@@ -1303,7 +1303,6 @@ static JSValue js_an_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue proto, tl, obj;
 
     (void)magic;
-    if (JS_IsUndefined(this_val)) return JS_ThrowTypeError(ctx, "constructor Animation requires 'new'");
     if (argc > 0 && !JS_IsNull(argv[0]) && !JS_IsUndefined(argv[0]))
         return JS_ThrowTypeError(ctx, "Failed to construct 'Animation': parameter 1 is not of type 'AnimationEffect'");
     tl = idl_arg_given(argc, argv, 1) ? JS_DupValue(ctx, argv[1]) : animation_timeline_default(ctx);

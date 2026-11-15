@@ -235,8 +235,6 @@ static JSValue js_se_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue key, old_value, new_value, url, area, ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor StorageEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "StorageEvent constructor requires a type");
     key = idl_dict_get(ctx, init, "key");

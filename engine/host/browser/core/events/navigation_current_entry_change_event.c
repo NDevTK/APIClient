@@ -166,8 +166,6 @@ static JSValue js_nce_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JSValue nt, from, ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor NavigationCurrentEntryChangeEvent requires 'new'");
     if (argc < 2)
         return JS_ThrowTypeError(ctx, "NavigationCurrentEntryChangeEvent constructor requires a type and an "
                                       "eventInitDict");

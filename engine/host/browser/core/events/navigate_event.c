@@ -334,8 +334,6 @@ static JSValue js_ne_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     int i;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor NavigateEvent requires 'new'");
     if (argc < 2)
         return JS_ThrowTypeError(ctx, "NavigateEvent constructor requires a type and an eventInitDict");
     for (i = 0; i < NE_N; i++)

@@ -240,8 +240,6 @@ static JSValue js_ev_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     const char *type;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor MediaQueryListEvent requires 'new'");
     DCHECK(argc >= 1, "MediaQueryListEvent's constructor reached its body with no type — §3.6 step 5's "
                       "TypeError is the declaration's");
     type = JS_ToCString(ctx, argv[0]);   /* a real string by now: this cannot reach the page */

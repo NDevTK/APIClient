@@ -1618,10 +1618,6 @@ static int js_gw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         hdr->stage = GWS_A;
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        if (ctor && JS_IsUndefined(hdr->this_val)) {
-            JS_ThrowTypeError(ctx, "constructor WritableStreamDefaultWriter requires 'new'");
-            return -1;
-        }
         d = ws_of(stream_v);
         if (!d) { JS_ThrowTypeError(ctx, "not a WritableStream"); return -1; }
         if (!JS_IsUndefined(d->writer)) {
@@ -1786,10 +1782,6 @@ static int js_ws_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         s->member = 0;
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        if (JS_IsUndefined(hdr->this_val)) {
-            JS_ThrowTypeError(ctx, "constructor WritableStream requires 'new'");
-            return -1;
-        }
         if (!JS_IsUndefined(sink) && !JS_IsObject(sink)) {
             JS_ThrowTypeError(ctx, "the underlying sink must be an object");
             return -1;

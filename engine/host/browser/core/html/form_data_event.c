@@ -119,8 +119,6 @@ static JSValue js_fde_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JSValue fd, ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor FormDataEvent requires 'new'");
     if (argc < 2)
         return JS_ThrowTypeError(ctx, "FormDataEvent constructor requires a type and an init dictionary");
     /* DOM §2.5 "Constructing events" with THIS interface's prototype — an event the PAGE constructs is untrusted. */

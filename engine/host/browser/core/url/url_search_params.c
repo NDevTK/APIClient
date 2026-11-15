@@ -1139,11 +1139,6 @@ static int js_usp_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
 
     STEP_ARM(UC_START);
     {
-        if (JS_IsUndefined(hdr->this_val)) {
-            JS_FreeValue(ctx, in);
-            JS_ThrowTypeError(ctx, "constructor URLSearchParams requires 'new'");
-            return -1;
-        }
         s->item[0] = s->item[1] = JS_UNDEFINED;
         /* No unknown init yet, stated before the first arm that can leave: an absent init goes to UC_DONE
            below, which hands `unknown` to the object. */

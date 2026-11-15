@@ -1017,8 +1017,6 @@ static int js_chan_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     (void)st; (void)argc; (void)argv; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == CHAN_CTOR_PAIR, "the MessageChannel constructor resumed at a stage §9.4.2 does not have");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor MessageChannel requires 'new'"), -1;
     {
         JSValue proto = JS_GetClassProto(ctx, g_chan_class);
         DCHECK(!JS_IsNull(proto), "a MessageChannel was constructed in a realm that never ran its install");

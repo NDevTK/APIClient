@@ -462,8 +462,6 @@ static int worker_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     (void)st; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == WCTOR_BUILD, "the Worker constructor resumed at a stage §10.2.6.3 does not have");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor Worker requires 'new'"), -1;
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "Worker requires a script URL"), -1;
     if (concolic_is(argv[0]))

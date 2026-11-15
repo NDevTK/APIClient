@@ -333,7 +333,6 @@ static JSValue js_dt_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue items;
 
     (void)argc; (void)argv; (void)magic;
-    if (JS_IsUndefined(this_val)) return JS_ThrowTypeError(ctx, "constructor DataTransfer requires 'new'");
     items = JS_NewArray(ctx);
     CHECK(!JS_IsException(items), "DataTransfer: OOM building a drag data store");
     return dt_new(ctx, store_new(ctx, DND_MODE_READ_WRITE, items), "none", "none");

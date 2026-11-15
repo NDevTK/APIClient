@@ -827,10 +827,6 @@ static int js_fd_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     if (hdr->stage == FD_CTOR_SUBMITTER) {
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
-        if (JS_IsUndefined(hdr->this_val)) {
-            JS_ThrowTypeError(ctx, "constructor FormData requires 'new'");
-            return -1;
-        }
         form_entry_list_init(&s->entries);
         /* `optional HTMLFormElement form` with no default: an omitted or explicitly-undefined argument is NOT
            GIVEN (Web IDL §3.6 Overload resolution algorithm), so this is what "if form is given" reads. Anything else that is not an

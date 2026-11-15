@@ -217,8 +217,6 @@ static JSValue js_vce_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     double oldv = 0;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor IDBVersionChangeEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "IDBVersionChangeEvent constructor requires a type");
     DCHECK(JS_IsObject(init), "the IDBVersionChangeEvent constructor was handed no init dictionary — its IDL "

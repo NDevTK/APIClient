@@ -834,10 +834,6 @@ static int js_blob_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == BLOB_CTOR_ASSEMBLE,
            "the Blob/File constructor resumed at a stage §3.1 and §4.1 do not have between them");
-    if (JS_IsUndefined(hdr->this_val)) {
-        JS_ThrowTypeError(ctx, "constructor %s requires 'new'", is_file ? "File" : "Blob");
-        return -1;
-    }
     /* NOTHING BELOW RUNS THE PAGE'S CODE: the parts list holds only strings, Blobs and BufferSources the args
        machine converted, and the options object is the engine-built one it filled. */
     type_v = idl_dict_get(ctx, options, "type");

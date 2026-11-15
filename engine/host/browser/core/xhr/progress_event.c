@@ -133,8 +133,6 @@ static JSValue js_pe_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor ProgressEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "ProgressEvent constructor requires a type");
     /* DOM §2.5 "Constructing events" with THIS interface's prototype — an event the PAGE constructs is untrusted. */

@@ -833,8 +833,6 @@ static int js_ro_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == RO_CTOR_BUILD,
            "the ResizeObserver constructor resumed at a stage §2.1 does not have");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor ResizeObserver requires 'new'"), -1;
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "ResizeObserver requires a callback"), -1;
     DCHECK(JS_IsFunction(ctx, argv[0]),

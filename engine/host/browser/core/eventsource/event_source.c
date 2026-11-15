@@ -670,8 +670,6 @@ static JSValue js_es_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     bool ok, creds;
 
     (void)magic;
-    if (JS_IsUndefined(new_target))
-        return JS_ThrowTypeError(ctx, "constructor EventSource requires 'new'");
     DCHECK(argc >= 2 && JS_IsObject(argv[1]),
            "the EventSource constructor ran without its converted EventSourceInit; the declaration defaults it");
     /* Steps 3-4: encoding-parse url relative to settings. An unknown with a string example is parsed as its

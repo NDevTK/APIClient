@@ -154,8 +154,6 @@ static JSValue js_qs_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue obj, hv;
     double h = 0;
 
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "a queuing strategy constructor requires 'new'");
     hv = idl_dict_get(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, "highWaterMark");
     if (JS_ToFloat64(ctx, &h, hv) < 0) { JS_FreeValue(ctx, hv); return JS_EXCEPTION; }
     JS_FreeValue(ctx, hv);

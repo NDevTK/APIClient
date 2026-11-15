@@ -97,7 +97,6 @@ static JSValue js_de_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue ev, dt;
 
     (void)magic;
-    if (JS_IsUndefined(this_val)) return JS_ThrowTypeError(ctx, "constructor DragEvent requires 'new'");
     DCHECK(argc >= 1, "the DragEvent constructor body ran with no type argument — Web IDL §3.6 step 5 is the "
                       "declaration's and throws before any body is entered");
     ev = mouse_event_new_derived(ctx, drag_event_proto(ctx), argv[0], init, /*trusted*/ false);

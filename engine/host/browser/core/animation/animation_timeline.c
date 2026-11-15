@@ -179,7 +179,6 @@ static JSValue js_dtl_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JSValue origin, tl;
 
     (void)magic;
-    if (JS_IsUndefined(this_val)) return JS_ThrowTypeError(ctx, "constructor DocumentTimeline requires 'new'");
     origin = idl_dict_get(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, "originTime");
     DCHECK(JS_IsNumber(origin) || JS_IsUndefined(origin) || animation_time_resolved(origin),
            "DocumentTimelineOptions' originTime crossed unconverted — §3.2.17 converts a declared member");

@@ -984,8 +984,6 @@ static int js_po_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == PO_CTOR_BUILD,
            "the PerformanceObserver constructor resumed at a stage §4 does not have");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor PerformanceObserver requires 'new'"), -1;
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "PerformanceObserver requires a callback"), -1;
     DCHECK(JS_IsFunction(ctx, argv[0]),

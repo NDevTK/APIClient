@@ -286,8 +286,6 @@ static int js_mark_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     DCHECK(hdr->stage == UT_CTOR_BUILD,
            "the PerformanceMark constructor resumed at a stage §2.2.1 does not have — it has one, and nothing "
            "in its eight steps reaches the page's code to rest at");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor PerformanceMark requires 'new'"), -1;
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "PerformanceMark requires a name"), -1;
     obj = mark_construct(ctx, argv[0], argc > 1 ? argv[1] : JS_UNDEFINED);

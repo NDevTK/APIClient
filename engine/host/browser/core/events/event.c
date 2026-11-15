@@ -856,8 +856,6 @@ static JSValue js_event_ctor(JSContext *ctx, JSValueConst this_val, int argc, JS
     (void)magic;
     /* JS_CFUNC_step_ctor delivers NEW_TARGET in the receiver slot and undefined for a plain call, which is how
        `Event('x')` is told apart from `new Event('x')` — the IDL declares a constructor, so the former throws. */
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor Event requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "Event constructor requires a type");
     /* §2.2: an event the PAGE constructs is not trusted, which is the whole point of the flag. */

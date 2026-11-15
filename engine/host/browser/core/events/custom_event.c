@@ -246,8 +246,6 @@ static JSValue js_ce_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue detail, ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor CustomEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "CustomEvent constructor requires a type");
     detail = idl_dict_get(ctx, init, "detail");

@@ -562,8 +562,6 @@ static int js_tds_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         s->obj = JS_UNDEFINED;
         s->fns[0] = s->fns[1] = s->fns[2] = JS_UNDEFINED;
         { int k; for (k = 0; k < 5; k++) s->cb[k] = JS_UNDEFINED; }
-        if (JS_IsUndefined(hdr->this_val))
-            return JS_ThrowTypeError(ctx, "constructor TextDecoderStream requires 'new'"), -1;
         if (argc > 0 && !JS_IsUndefined(argv[0])) {
             label = JS_ToCStringLen(ctx, &label_len, argv[0]);
             if (!label) return -1;
@@ -596,8 +594,6 @@ static int js_tes_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         s->obj = JS_UNDEFINED;
         s->fns[0] = s->fns[1] = s->fns[2] = JS_UNDEFINED;
         { int k; for (k = 0; k < 5; k++) s->cb[k] = JS_UNDEFINED; }
-        if (JS_IsUndefined(hdr->this_val))
-            return JS_ThrowTypeError(ctx, "constructor TextEncoderStream requires 'new'"), -1;
         if (tc_build(ctx, s, false, 0, false, false) < 0) return -1;
         hdr->stage = TC_SETUP;
     }

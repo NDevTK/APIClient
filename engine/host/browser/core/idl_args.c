@@ -4521,7 +4521,7 @@ static JSValue idl_create_other_realm_proto(JSContext *ctx, JSValueConst new_tar
    `prototype` replaces it. */
 static void idl_create_place(JSContext *ctx, JSIdlArgsState *s, const IdlMember *m)
 {
-    if (!m->constructs || JS_IsUndefined(s->hdr.this_val)) return;
+    if (!m->constructs) return;
     DCHECK(JS_IsObject(s->result),
            "a Web IDL constructor's steps completed with no object — §3.7.1's construct steps return the object "
            "§3.8 created, and the body is what creates it here");
@@ -4747,6 +4747,15 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
          * .call({})` throws from the body's own test rather than from this one, and an unconverted prototype
          * attribute answers `desc.get.call(crossOriginWindowProxy)` out of the reading realm instead of
          * throwing "SecurityError". */
+        /* Web IDL §3.7.1 Interface object's construct steps, step 2: "If NewTarget is undefined, then throw a
+           TypeError." It precedes the overload resolution of steps 6-7, so no argument is converted first; the
+           receiver slot of a JS_CFUNC_step_ctor call is NewTarget. Overridden constructor steps
+           (idl_step_constructor_overridden) are not these steps and state their own. */
+        if (m->constructs && JS_IsUndefined(s->hdr.this_val)) {
+            JS_ThrowTypeError(ctx, "constructor %s requires 'new'", m->name ? m->name : "(unnamed member)");
+            JS_FreeValue(ctx, cb_result);
+            return JS_STEP_ABRUPT;
+        }
         if (idl_implementation_check(ctx, m, s->hdr.this_val) < 0) {
             JS_FreeValue(ctx, cb_result);
             return JS_STEP_ABRUPT;
@@ -6551,7 +6560,9 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
        line the machine is inside the member. */
     if (s->hdr.stage == 1) s->hdr.stage = IDL_STEP_CREATE;
     if (s->hdr.stage == IDL_STEP_CREATE) {
-        if (m->constructs && !JS_IsUndefined(s->hdr.this_val)) {
+        if (m->constructs) {
+            DCHECK(!JS_IsUndefined(s->hdr.this_val), "a Web IDL constructor reached §3.8's create with no "
+                                                     "NewTarget — §3.7.1 step 2 refuses that at stage 0");
             r = idl_create_prototype(ctx, s, cb_result, out_cb, out_argc);
             cb_result = JS_UNDEFINED;
             if (r > 0) return r;

@@ -1602,8 +1602,6 @@ static int js_io_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == IO_CTOR_BUILD,
            "the IntersectionObserver constructor resumed at a stage §3.2.1 does not have");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor IntersectionObserver requires 'new'"), -1;
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "IntersectionObserver requires a callback"), -1;
     DCHECK(JS_IsFunction(ctx, argv[0]),

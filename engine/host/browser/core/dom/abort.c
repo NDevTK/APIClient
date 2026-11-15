@@ -1176,7 +1176,7 @@ static const JSTrampStepDef js_abort_def = {
     .visit = js_abort_visit,
     .algorithm = "DOM §3.1 AbortController.abort(reason)", .steps = ABORT_STEPS
 };
-static int g_abort_stepid = -1;
+static int g_abort_stepid = -1, g_ctrl_ctor_stepid = -1;
 
 JSValue abort_signal_new(JSContext *ctx)
 {
@@ -1201,13 +1201,12 @@ static JSValue js_ctrl_get_signal(JSContext *ctx, JSValueConst this_val, int mag
     return sig;
 }
 
-static JSValue js_abort_controller_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv)
+static JSValue js_abort_controller_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv,
+                                        int magic)
 {
     JSValue obj, sig;
-    (void)argc; (void)argv;
+    (void)new_target; (void)argc; (void)argv; (void)magic;
 
-    if (JS_IsUndefined(new_target))
-        return JS_ThrowTypeError(ctx, "constructor AbortController requires 'new'");
     {
         JSValue cp = JS_GetClassProto(ctx, g_ctrl_class);
         DCHECK(!JS_IsNull(cp), "an AbortController was built in a realm with no AbortController.prototype");
@@ -1645,6 +1644,10 @@ static void abort_build_agent(JSContext *ctx)
         agent_state_id("abort", &g_sig_throw_stepid,
                        "§3.2's `throwIfAborted()` machine — it asks whether the signal is aborted, so the fork "
                        "that ask raises needs a state for the sibling to resume at");
+        /* DOM §3.1's `constructor()`, through the IDL machine, which performs Web IDL §3.7.1's NewTarget steps
+           and §3.8's prototype read for it. */
+        g_ctrl_ctor_stepid = idl_method_id(ctx, NULL, 0, js_abort_controller_ctor, 0);
+        agent_state_id("abort", &g_ctrl_ctor_stepid, "§3.1's AbortController constructor declaration");
         g_sig_reason_stepid = idl_getter_id_step(ctx, &SIG_ASK_DECL, SIG_ASK_REASON);
         agent_state_id("abort", &g_sig_reason_stepid,
                        "§3.2's `reason` getter machine — the same ask and the other completion");
@@ -1773,7 +1776,7 @@ void abort_install_protos(JSContext *ctx)
                       JS_NewCFunction2(ctx, NULL, "abort", 0, JS_CFUNC_step, g_abort_stepid));
 
     /* DOM §3.1's Web IDL §3.7.1 "Interface object". */
-    ctrl = JS_NewCFunction2(ctx, js_abort_controller_ctor, "AbortController", 0, JS_CFUNC_constructor, 0);
+    ctrl = idl_step_constructor(ctx, "AbortController", g_ctrl_ctor_stepid);
     CHECK(!JS_IsException(ctrl), "the AbortController constructor allocation failed");
     JS_SetConstructor(ctx, ctrl, ctrl_p);   /* .prototype and .constructor, both directions, off the LOCAL */
     JS_SetClassProto(ctx, g_ctrl_class, ctrl_p);

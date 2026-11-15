@@ -374,8 +374,6 @@ static JSValue js_pre_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     bool bubbles, cancelable;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor PromiseRejectionEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "PromiseRejectionEvent constructor requires a type");
     bubbles = idl_dict_bool(ctx, init, "bubbles");

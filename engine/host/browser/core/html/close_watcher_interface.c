@@ -118,8 +118,6 @@ static JSValue js_cw_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue obj, watcher, sig, proto;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor CloseWatcher requires 'new'");
     /* Step 1 — "If this's relevant global object's associated Document is not fully active, then throw an
        "InvalidStateError" DOMException." It is ALSO establish a close watcher's step 1 assert, which is why
        that assert can be an assert: this is the guard that makes it unreachable from here. */

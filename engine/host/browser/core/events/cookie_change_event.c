@@ -145,8 +145,6 @@ static JSValue js_cce_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JSValue ev, changed, deleted;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor CookieChangeEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "CookieChangeEvent constructor requires a type");
     changed = cce_list(ctx, init, "changed");

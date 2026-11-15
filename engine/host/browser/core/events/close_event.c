@@ -108,8 +108,6 @@ static JSValue js_ce_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor CloseEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "CloseEvent constructor requires a type");
     /* DOM §2.5 "Constructing events" with this interface's prototype; a page-built event is untrusted. */

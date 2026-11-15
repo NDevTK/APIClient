@@ -200,8 +200,6 @@ static JSValue js_te_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVal
     JSValue old_state, new_state, source, ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor ToggleEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "ToggleEvent constructor requires a type");
     /* `source` HAS NO CHECK HERE AND MUST NOT GAIN ONE. It is declared `Element?` with its own narrowing, so

@@ -168,8 +168,6 @@ static JSValue js_pse_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     JSValue state, ev;
 
     (void)magic;
-    if (JS_IsUndefined(this_val))
-        return JS_ThrowTypeError(ctx, "constructor PopStateEvent requires 'new'");
     if (argc < 1)
         return JS_ThrowTypeError(ctx, "PopStateEvent constructor requires a type");
     state = idl_dict_get(ctx, init, "state");

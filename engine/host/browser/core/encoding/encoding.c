@@ -1653,8 +1653,6 @@ static int js_dec_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
            "dictionary, so Web IDL §3.6 steps 15.4.1 and 16.1 fill both for every call and this body is handed "
            "exactly two arguments — a different count means encoding_init lost its idl_arg_default or its "
            "argument list, and the label read below would be off the end");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor TextDecoder requires 'new'"), -1;
     options = argv[1];
     label = JS_ToCStringLen(ctx, &label_len, argv[0]);
     if (!label) return -1;
@@ -1914,8 +1912,6 @@ static int js_enc_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     (void)st; (void)argc; (void)argv; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     DCHECK(hdr->stage == ENC_CTOR_BUILD, "the TextEncoder constructor resumed at a stage §7.4 does not have");
-    if (JS_IsUndefined(hdr->this_val))
-        return JS_ThrowTypeError(ctx, "constructor TextEncoder requires 'new'"), -1;
     {
         JSValue proto = JS_GetClassProto(ctx, g_enc_class);
         DCHECK(!JS_IsNull(proto), "a TextEncoder was minted in a realm that never ran its install");

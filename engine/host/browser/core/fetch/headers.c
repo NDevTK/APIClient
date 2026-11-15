@@ -1699,13 +1699,6 @@ static int js_headers_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
     int r;
 
     if (hdr->stage == HDR_CTOR_GUARD) {
-        /* JS_CFUNC_step_ctor delivers NEW_TARGET in the receiver slot and undefined for a plain call, which is
-           how `Headers()` is told apart from `new Headers()` — the IDL declares a constructor, so it throws. */
-        if (JS_IsUndefined(hdr->this_val)) {
-            JS_FreeValue(ctx, cb_result);
-            JS_ThrowTypeError(ctx, "constructor Headers requires 'new'");
-            return -1;
-        }
         headers_fill_init(&s->fill);
         s->result = JS_UNDEFINED;
         /* Step 2's list, built before the fill that appends to it. This stage hands over to the fill before
