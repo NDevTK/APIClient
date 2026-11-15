@@ -236,10 +236,18 @@ typedef struct LayoutJobDrive {
     int         line;
     const char *outer_file;
     int         outer_line;
+    struct apiclient_gap_site *gap;   /* the beginning site's record of `next`'s nested-drive DFAIL */
 } LayoutJobDrive;
 
-void layout_job_drive_begin_at(LayoutJobDrive *d, const char *file, int line);
-#define layout_job_drive_begin(d) layout_job_drive_begin_at((d), __FILE__, __LINE__)
+/* `gap` is the caller's static record of the DFAIL `next` reaches when this drive runs a deferred question to
+   completion inside a resting job: that DFAIL names a capability of the caller, so it is stated at the caller. */
+void layout_job_drive_begin_at(LayoutJobDrive *d, const char *file, int line, struct apiclient_gap_site *gap);
+#define layout_job_drive_begin(d) do { \
+    APICLIENT_GAP_CALLER_SITE(layout_job_drive_gap_, "this drive ran a question deferred under a resting layout " \
+        "job to completion, so the step machine owning the job cannot rest there. BUILD this caller as an ask " \
+        "that answers \"not yet\" to the resting drive"); \
+    layout_job_drive_begin_at((d), __FILE__, __LINE__, &layout_job_drive_gap_); \
+  } while (0)
 bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at);
 void layout_job_drive_end(LayoutJobDrive *d);
 

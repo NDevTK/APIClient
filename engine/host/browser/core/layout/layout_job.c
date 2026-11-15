@@ -573,10 +573,12 @@ bool layout_job_grid_rows_sizing(const lxb_dom_element_t *container)
 
 /* ---- the drive ------------------------------------------------------------------------------------------ */
 
-void layout_job_drive_begin_at(LayoutJobDrive *d, const char *file, int line)
+void layout_job_drive_begin_at(LayoutJobDrive *d, const char *file, int line, struct apiclient_gap_site *gap)
 {
     LayoutJob *job = lj_current();
 
+    DCHECK(gap != NULL && gap->message != NULL, "a layout drive was begun with no record of its caller's gap");
+    d->gap = gap;
     d->job = job;
     d->base = job->base;
     d->nest = job->nest;
@@ -605,6 +607,7 @@ void layout_job_drive_begin_resting(LayoutJobDrive *d)
     d->base = job->base;
     d->nest = job->nest;
     d->rests = true;
+    d->gap = NULL;   /* the outermost drive: `next`'s nested-drive DFAIL is never its own */
     d->file = __FILE__;
     d->line = __LINE__;
     d->outer_file = job->drive_file;
@@ -853,13 +856,21 @@ bool layout_job_drive_next(LayoutJobDrive *d, LayoutQuestion *q, size_t *at)
     DCHECK(!layout_job_drive_spent(d),
            "a resting drive was continued after it spent its boxes; its driver rests instead");
     if (job->resting && job->drives > 1 && !thread_work_residency_open()) {
+        DCHECK(d->gap != NULL && d->file == job->drive_file && d->line == job->drive_line,
+               "a nested drive under a resting job is not the job's innermost drive, or carries no record of its "
+               "caller's gap");
+#if APICLIENT_DEV
         char ask[LAYOUT_QUESTION_ASK_CAP], chain[LAYOUT_QUESTION_CHAIN_CAP];
         bool cut = false;
 
         DFAILF("%s:%d opens a drive inside a resting layout job, and %s would run to completion under it, so the "
                "step machine owning the job cannot rest there (open: %s). BUILD that caller as an ask that "
-               "answers \"not yet\" to the resting drive", job->drive_file, job->drive_line,
+               "answers \"not yet\" to the resting drive", d->file, d->line,
                layout_question_ask(e->q, ask, sizeof ask), layout_question_chain(8, chain, sizeof chain, &cut));
+#else
+        /* The release DFAIL, recorded at the caller that opened this drive. */
+        apiclient_gap_reach(d->gap, d->gap->message);
+#endif
     }
     e->state = LJ_COMPUTING;
     e->outer = job->ctx;

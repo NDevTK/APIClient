@@ -84,6 +84,14 @@ static inline void apiclient_gap_reach(struct apiclient_gap_site *site, const ch
     apiclient_gap_reach(&apiclient_gap_site_, (msg)); \
   } while (0)
 
+/* A DFAIL construct's record declared at the expansion of a shared helper's caller, for a helper whose DFAIL
+   names a missing capability of that caller: the helper reaches it with apiclient_gap_reach(site, msg), so a
+   release result states the caller's file and line rather than the helper's. `msg` is a string literal. */
+#define APICLIENT_GAP_CALLER_SITE(name, msg) \
+    static char name##_text_[1]; \
+    static struct apiclient_gap_site name = { __FILE__, (msg), name##_text_, sizeof name##_text_, 0, __LINE__, 0, 0, \
+                                              (struct apiclient_gap_site *) 0 }
+
 /* A DFAILF's format, the first of its arguments. */
 #define APICLIENT_GAP_FORMAT(fmt, ...) fmt
 
