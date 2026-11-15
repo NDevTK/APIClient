@@ -471,6 +471,8 @@ enum { IDL_STEP_STAGE_BASE(PAIR_NEXT_STAGES) PAIR_NEXT_STAGES(JS_STEP_STAGE_ENUM
 static const char *const PAIR_NEXT_STEPS[] = { PAIR_NEXT_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct { IdlNameChainKey key; } IdlPairNextState;
+_Static_assert(sizeof(IdlPairNextState) == sizeof(IdlNameChainKey),
+               "a field added to IdlPairNextState is audited for PAIR_NEXT_DECL's plain_rest");
 
 static void js_idl_pair_next_visit(JSContext *ctx, void *state, JSStepVisit *v)
 {
@@ -537,7 +539,9 @@ static int js_idl_pair_next(JSContext *ctx, JSStepHdr *hdr, void *state, int arg
 
 static const IdlStepDecl PAIR_NEXT_DECL = {
     js_idl_pair_next, sizeof(IdlPairNextState), js_idl_pair_next_visit, NULL,
-    PAIR_NEXT_ALGORITHM, PAIR_NEXT_STEPS, 0, NULL
+    PAIR_NEXT_ALGORITHM, PAIR_NEXT_STEPS, 0, NULL,
+    /* the key is composed before each ask reads it (idl_name_chain_ask), so its bytes are plain at rest */
+    .plain_rest = 1
 };
 
 /* magic packs the interface handle and the kind, because one C function serves every declared interface. */

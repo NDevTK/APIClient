@@ -25888,6 +25888,9 @@ typedef struct JSArraySearch {
     int64_t len, n;
     int present;          /* HasProperty(O, k): indexOf and lastIndexOf skip holes, so they must ask first */
 } JSArraySearch;
+_Static_assert(offsetof(JSArraySearch, present) == sizeof(JSStepHdr) + 4 * sizeof(JSValue) + 2 * sizeof(int64_t)
+                   && sizeof(JSArraySearch) - offsetof(JSArraySearch, present) - sizeof(int) < sizeof(int64_t),
+               "a field added to JSArraySearch is audited for its definitions' plain_rest");
 
 /* Array.prototype.join / toLocaleString. EVERY step of this one is the page's code: LengthOfArrayLike, the
    separator's ToString, the per-index element READ (an accessor or a proxy `get` trap), the element's own
@@ -78752,11 +78755,14 @@ static const char *const js_array_indexOf_steps[];
 static const char *const js_array_lastIndexOf_steps[];
 static const char *const js_array_includes_steps[];
 static const JSTrampStepDef js_array_indexOf_def     = { sizeof(JSArraySearch), js_array_search_step, js_array_search_fini, SEARCH_INDEXOF, .visit = js_array_search_visit,
-                        .algorithm = "23.1.3.17 Array.prototype.indexOf", .steps = js_array_indexOf_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_NUMBER };
+                        .algorithm = "23.1.3.17 Array.prototype.indexOf", .steps = js_array_indexOf_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_NUMBER,
+                        .plain_rest = 1 };
 static const JSTrampStepDef js_array_lastIndexOf_def = { sizeof(JSArraySearch), js_array_search_step, js_array_search_fini, SEARCH_LASTINDEXOF, .visit = js_array_search_visit,
-                        .algorithm = "23.1.3.20 Array.prototype.lastIndexOf", .steps = js_array_lastIndexOf_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_NUMBER };
+                        .algorithm = "23.1.3.20 Array.prototype.lastIndexOf", .steps = js_array_lastIndexOf_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_NUMBER,
+                        .plain_rest = 1 };
 static const JSTrampStepDef js_array_includes_def    = { sizeof(JSArraySearch), js_array_search_step, js_array_search_fini, SEARCH_INCLUDES, .visit = js_array_search_visit,
-                        .algorithm = "23.1.3.16 Array.prototype.includes", .steps = js_array_includes_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_BOOLEAN };
+                        .algorithm = "23.1.3.16 Array.prototype.includes", .steps = js_array_includes_steps, .forwards_unknown_receiver = 1, .result_types = JS_LANG_TYPE_BOOLEAN,
+                        .plain_rest = 1 };   /* past the header: four declared values, two counts, a flag */
 static int js_string_raw_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_string_raw_fini(JSContext *ctx, void *st, bool take_result);
 static void js_string_raw_visit(JSContext *ctx, void *st, JSStepVisit *v);
