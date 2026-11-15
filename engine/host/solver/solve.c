@@ -1913,20 +1913,21 @@ static Cand *candidate_write(JSContext *ctx, int sink) {
 }
 
 /* The bytes a candidate run's sink measures (JS_FreeCString's), or NULL where the injection did not reach the
-   write. A String is itself. An unknown argument is its String example where it is unknown only through
-   precondition state (concolic_value_precondition): the delivered bytes stand beside state no attacker writes,
-   and the example is what this world's state makes of them. `*rests` is then that state's token, which the
-   caller notes on the flow at a write its search owns. Any other unknown is another source's value. With
-   `strings_only`, a concrete non-String is no bytes either (the eval sink's §19.2.1.1 step 2). */
+   write. A String is itself. An unknown argument is its String example where it is unknown only through state no
+   attacker writes (concolic_value_unattacked): the delivered bytes stand beside precondition state or an
+   environment unknown (`Math.random()` in a markup string), and the example is what this world makes of them.
+   `*rests` is then the precondition's token, or NULL beside the environment alone, which the caller notes on the
+   flow at a write its search owns. An unknown with an attacker source among its members is another source's
+   value. With `strings_only`, a concrete non-String is no bytes either (the eval sink's §19.2.1.1 step 2). */
 static const char *cand_sink_cstr(JSContext *ctx, JSValueConst arg, int strings_only, const char **rests) {
     const char *s;
 
     *rests = NULL;
     if (concolic_is(arg)) {
-        const char *pre = concolic_value_precondition(arg);
+        const char *pre;
         JSValue ex;
 
-        if (!pre || !concolic_example_present(arg)) return NULL;
+        if (!concolic_value_unattacked(arg, &pre) || !concolic_example_present(arg)) return NULL;
         ex = concolic_example(ctx, arg);
         s = JS_IsString(ex) ? JS_ToCString(ctx, ex) : NULL;
         JS_FreeValue(ctx, ex);

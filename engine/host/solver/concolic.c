@@ -3827,14 +3827,19 @@ const char *concolic_source_precondition(const char *root)
     return NULL;
 }
 
-const char *concolic_value_precondition(JSValueConst v)
+int concolic_value_unattacked(JSValueConst v, const char **pre)
 {
     const char *root = concolic_root_c(v), *p;
     size_t n;
+    int i;
 
-    for (int i = 0; root_member(root, i, &p, &n); i++)
-        if (pre_row(p, n) < 0) return NULL;
-    return root ? concolic_source_precondition(root) : NULL;
+    DCHECK(pre != NULL, "the unattacked question was asked with nowhere to put the precondition token");
+    *pre = NULL;
+    if (!root) return 0;
+    for (i = 0; root_member(root, i, &p, &n); i++)
+        if (src_row(p, n) >= 0) return 0;
+    *pre = concolic_source_precondition(root);
+    return i > 0;
 }
 
 /* The attacker's site and page (concolic.h), per process: the trusted zone states it before any document runs. */
