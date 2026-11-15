@@ -2279,7 +2279,7 @@ void range_init(JSContext *ctx)
                    "CSSOM VIEW §9 Extensions to the Range Interface's getBoundingClientRect declaration");
     agent_state_id("element", &g_id_contextual_fragment,
                    "HTML §8.5.7 The createContextualFragment() method's step-machine declaration");
-    agent_state_id("element", &g_id_ctor, "DOM §5.6 Interface Range's constructor declaration");
+    agent_state_id("element", &g_id_ctor, "DOM §5.5 Interface Range's constructor declaration");
     realm_declare_intrinsic(range_install_proto);
 }
 
