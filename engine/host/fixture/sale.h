@@ -11,8 +11,9 @@
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
    `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore`,
-   `saletake`, `saleawait`, `saleindexof` and `salepairs` are described at their constants. Twenty-seven of
-   test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which test_forced.c defines. */
+   `saletake`, `saleawait`, `saleindexof`, `salepairs` and `salebody` are described at their constants.
+   Twenty-eight of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which
+   test_forced.c defines. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -522,6 +523,24 @@ static const char HTML_SALEPAIRS[] =
     "  var slPrG = slPrP.keys().next().done ? 0 : 1;"
     TF_SALE_BUSY
     "  fetch('/api/sl-pairs-busy?n=' + slN + '&g=' + slPrG);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape whose owed reply is delivered with the allocator at its floor (test_forced.c's tf_body_floor),
+   built from the trusted zone's two halves as qjs_provide builds it, its body large enough to need memory the
+   floor holds none of; the owing arm reports the length it read. */
+static const char HTML_SALEBODY[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slBdOwe = location.hash === '#owe';"
+    "if (slBdOwe) {"
+    "  fetch('/api/sl-body-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-body-done?b=' + t.length); });"
+    "} else {"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-body-busy?n=' + slN);"
     "}"
     "</script>"
     TF_CANVAS_INK

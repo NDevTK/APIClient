@@ -1662,6 +1662,34 @@ static int tf_sellable(void) {
     return n;
 }
 
+/* `salebody`'s delivery (fixture/sale.h): the owed reply is built as qjs_provide builds the trusted zone's
+   (engine_reply_record over the record's text and its bytes) with the allocator placed at its floor, then the floor
+   is lifted and the record delivered. `floor` is tf_floor_place's answer, `sold` the members given back while the
+   record was built, `bytes` the record's body length. */
+#define TF_BODY_FLOOR_URL "https://x.test/api/sl-body-owed"
+#define TF_BODY_FLOOR_BYTES (64 * 1024)
+static struct { int floor, sold; size_t bytes; } g_tf_body;
+static JSValue tf_body_floor(JSContext *ctx) {
+    static const char json[] = "{\"status\":200,\"statusText\":\"OK\",\"headers\":[[\"x-echo-method\",\"GET\"]],"
+                               "\"urlList\":[\"" TF_BODY_FLOOR_URL "\"],\"computedType\":\"text/plain\","
+                               "\"type\":\"basic\"}";
+    uint8_t *body = malloc(TF_BODY_FLOOR_BYTES);
+    int before = tf_sellable();
+    JSValue v, b;
+
+    CHECK(body != NULL, "the fixture could not hold the body it delivers at the floor");
+    memset(body, 'b', TF_BODY_FLOOR_BYTES);
+    g_tf_body.floor = tf_floor_place();
+    v = engine_reply_record(ctx, json, body, TF_BODY_FLOOR_BYTES);
+    tf_floor_lift();
+    g_tf_body.sold = before - tf_sellable();
+    free(body);
+    b = fetch_reply_body(ctx, v);
+    (void)fetch_body_bytes(ctx, b, &g_tf_body.bytes);
+    JS_FreeValue(ctx, b);
+    return v;
+}
+
 /* `salekeep`'s holder outside the sold member (fixture/sale.h): at the act, one counted reference on the record
    the member owes /api/sl-keep-owed on, as a component outside the member's bytes holds one. `answered`: a
    reply reached the held record, which is what the restored member's own record receives only when its
@@ -1944,8 +1972,9 @@ static int fixture_provide(JSContext *ctx) {
                change to rows under test, made in passing, to tidy a reply nobody is asking about. */
             if (sv) header_list_append(&eh, "content-type", rtype);
             if (sv) g_tf_served_answers[sv - TF_SERVED]++;
-            reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody),
-                                    (const char *const *)&abs, 1, rtype, "basic");
+            reply = !strcmp(abs, TF_BODY_FLOOR_URL) ? tf_body_floor(ctx)
+                                                    : fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody),
+                                                                      (const char *const *)&abs, 1, rtype, "basic");
             header_list_free(&eh);
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
@@ -3072,6 +3101,7 @@ TF_DOCS[] = {
     { "saleawait", HTML_SALEAWAIT },
     { "saleindexof", HTML_SALEINDEXOF },
     { "salepairs", HTML_SALEPAIRS },
+    { "salebody", HTML_SALEBODY },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20304,6 +20334,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sold holding an activation suspended at its await that only the await continuation's closures name.
    sale-indexof-*, sale-pairs-*: as sale-find-*, for a member sold in a getter Array.prototype.indexOf read, or at a
    Web IDL pair iterator's next. */
+/* sale-body-floor-funded: in salebody, the owed reply's record was built with the allocator at its floor, a
+   member was sold to fund it, and it holds the whole body. sale-body-floor-reports: the owing member reported
+   the body's length. */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -20339,6 +20372,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *awwwhy = NULL, *awrwhy = NULL;
     int ixw = 1, ixr = 1, prw = 1, prr = 1;
     const char *ixwwhy = NULL, *ixrwhy = NULL, *prwwhy = NULL, *prrwhy = NULL;
+    const char *bfwhy = NULL, *brwhy = NULL;
+    int bf = 1, br = 1;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
@@ -20637,6 +20672,22 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "NOT REACHED: no /api/sl-store-busy?n=100000&v=slv&c=1 record, so the member holding its own Storage "
                  "did not return within the session reading the item it stored");
     }
+    fold_row(&bf, &bfwhy, g_tf_body.floor == 1,
+             "NOT ARMED: an allocation still succeeded with the floor placed, or no bill listed /api/sl-body-owed, so "
+             "the reply's record was not built at the floor");
+    fold_row(&bf, &bfwhy, g_tf_body.sold > 0,
+             "no member was sold while the reply's record was built at the floor: its allocations were refused "
+             "without the pager being asked, or nothing beside the running member was resident");
+    fold_row(&bf, &bfwhy, g_tf_body.bytes == TF_BODY_FLOOR_BYTES,
+             "the record built at the floor does not hold the whole body the zone delivered");
+    {
+        char want[32];
+
+        snprintf(want, sizeof want, "%d", TF_BODY_FLOOR_BYTES);
+        fold_row(&br, &brwhy, param_value_is(js, "/api/sl-body-done", "b", want),
+                 "NOT REACHED: no /api/sl-body-done?b=65536 record, so the member owing the reply built at the "
+                 "floor did not report its length within the session");
+    }
     {
         const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;
         const char *unarmed = "NOT ARMED: the act sold nothing";
@@ -20863,6 +20914,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-indexof-returns", ixr, "slIxOwe", SESS_EXPLORE, ixrwhy },
         { "sale-pairs-written", prw, "slPrOwe", SESS_EXPLORE, prwwhy },
         { "sale-pairs-returns", prr, "slPrOwe", SESS_EXPLORE, prrwhy },
+        { "sale-body-floor-funded", bf, "slBdOwe", SESS_EXPLORE, bfwhy },
+        { "sale-body-floor-reports", br, "slBdOwe", SESS_EXPLORE, brwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },

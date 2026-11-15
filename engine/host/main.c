@@ -1822,31 +1822,8 @@ QJS_EXPORT void qjs_provide(const char *method, const char *mode, const char *re
            "policy, referrer, headers, body, url); a host sending less is answering a request it cannot name");
     DCHECK(reply != NULL, "a reply was provided with no text at all — a network error is the JSON `null`, "
                           "which is a value the engine's delivery distinguishes from a reply it never got");
-    DCHECK(body != NULL || body_len == 0,
-           "a reply's body arrived as a null pointer with a length — the pointer and the length describe ONE "
-           "byte sequence, so a host with an empty body passes an address and a zero, and a host with no reply "
-           "at all passes the JSON `null` beside a null pointer");
     {
-        JSValue v = JS_ParseJSON(g_ctx, reply, strlen(reply), "<reply>");
-        if (JS_IsException(v)) {
-            JS_FreeValue(g_ctx, JS_GetException(g_ctx));
-            /* Aborts in dev: a host sending anything but its reply record is the bug. In release there is no reply,
-               and no reply is a network error, which the delivery machine rejects with §5.6's TypeError. */
-            DFAIL("the host provided a reply that is not JSON — the trusted zone stringifies its reply record, "
-                  "and a bare body sent through this edge is a host still delivering only bytes");
-            v = JS_NULL;
-        }
-        /* §2.2.4 Bodies' body onto §2.2.6 Responses' response, in core/fetch/fetch.h, which owns both. A network
-           error has no response, so a body beside one is a host answering a failure and a payload at once. */
-        if (JS_IsObject(v))
-            fetch_reply_set_body(g_ctx, v, (const uint8_t *)body, (size_t)body_len);
-        else
-            DCHECK(body_len == 0,
-                   "a NETWORK ERROR arrived carrying bytes — Fetch §2.2.6 Responses defines a network error as "
-                   "a response whose body is null, and the delivery machine rejects on it rather than reading "
-                   "one, so these bytes name a reply the trusted zone did and did not have at the same time "
-                   "(§5.6 stood on this sentence and is Fetch methods, where fetch() REJECTS over a network "
-                   "error rather than where one is defined)");
+        JSValue v = engine_reply_record(g_ctx, reply, (const uint8_t *)body, (size_t)body_len);
         /* A reply for a pair with no outstanding park is asserted by engine_provide: the zone answers only what
            it owes, and a park dropped unanswered was withdrawn with `fetch.cancel`. */
         (void)engine_provide(g_ctx, &key, how, reach, v);

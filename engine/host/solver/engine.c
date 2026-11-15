@@ -4242,6 +4242,38 @@ int engine_frontier_settled(void) {
     return 1;
 }
 
+/* See engine.h. */
+JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *body, size_t n) {
+    JSValue v;
+
+    DCHECK(json != NULL, "a reply record was built from no text — a network error is the JSON `null`");
+    DCHECK(body != NULL || n == 0,
+           "a reply's body arrived as a null pointer with a length — the pointer and the length describe ONE "
+           "byte sequence, so a host with an empty body passes an address and a zero, and a host with no reply "
+           "at all passes the JSON `null` beside a null pointer");
+    v = JS_ParseJSON(ctx, json, strlen(json), "<reply>");
+    if (JS_IsException(v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        /* Aborts in dev: a host sending anything but its reply record is the bug. In release there is no reply,
+           and no reply is a network error, which the delivery machine rejects with §5.6's TypeError. */
+        DFAIL("the host provided a reply that is not JSON — the trusted zone stringifies its reply record, "
+              "and a bare body sent through this edge is a host still delivering only bytes");
+        v = JS_NULL;
+    }
+    /* §2.2.4 Bodies' body onto §2.2.6 Responses' response, in core/fetch/fetch.h, which owns both. A network
+       error has no response, so a body beside one is a host answering a failure and a payload at once. */
+    if (JS_IsObject(v))
+        fetch_reply_set_body(ctx, v, body, n);
+    else
+        DCHECK(n == 0,
+               "a NETWORK ERROR arrived carrying bytes — Fetch §2.2.6 Responses defines a network error as "
+               "a response whose body is null, and the delivery machine rejects on it rather than reading "
+               "one, so these bytes name a reply the trusted zone did and did not have at the same time "
+               "(§5.6 stood on this sentence and is Fetch methods, where fetch() REJECTS over a network "
+               "error rather than where one is defined)");
+    return v;
+}
+
 /* Delivers a body for the request `(method, mode, referrer policy, referrer, url)` into every flow parked on
    it. The value lands on each flow's own pending entry, so the reaction the resolve enqueues belongs to that flow
    and its COW delta. The method is part of the key because matching on the URL alone would settle a POST's

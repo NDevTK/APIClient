@@ -1040,6 +1040,11 @@ char *engine_pending_request(JSContext *ctx, const PendRequestKey *key);
    word). The answer is recorded under them (solver/reply_record.h). */
 int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, const char *reach,
                    JSValueConst value);
+/* The reply record a host hands engine_provide, built from the trusted zone's two halves (main.c's qjs_provide):
+   `json`, the record's metadata as JSON text (`null` for a network error), and `body`/`n`, §2.2.4's bytes beside
+   it, which core/fetch/fetch.h's fetch_reply_set_body writes onto the record. A network error carries no bytes
+   (asserted). Built in the host's time, between steps. Returns the record, owned, or JS_NULL for a network error. */
+JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *body, size_t n);
 
 /* Refuse one request: `line` is the engine_pending_fetches line the zone judged, verbatim; the refusal is
  * written onto the parks that line absorbs, and a park that joined while the answer was owed and is not absorbed
