@@ -43,6 +43,16 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
           "the instance's static data and stack already fill its linear memory, so no heap block could be allocated");
 }
 
+void ram_sizes_read(RamSizes *out)
+{
+    uint64_t now = (uint64_t)emscripten_get_heap_size(), max = (uint64_t)emscripten_get_heap_max();
+
+    out->mapped = out->resident = now;
+    out->untouched = 0;
+    out->room = max > now ? max - now : 0;
+    out->ceiling = max;
+}
+
 #else
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
@@ -190,6 +200,22 @@ static void rl_statm(RlStatm *out)
     out->resident = f[1] * page;
     out->shared = f[2] * page;
     out->data = f[5] * page;
+}
+
+void ram_sizes_read(RamSizes *out)
+{
+    struct rlimit rl;
+    RlStatm sm;
+    uint64_t anon;
+
+    CHECK(getrlimit(RLIMIT_AS, &rl) == 0, "the native host could not read its address-space limit");
+    rl_statm(&sm);
+    anon = sm.resident - sm.shared;
+    out->mapped = sm.mapped;
+    out->resident = sm.resident;
+    out->untouched = sm.data > anon ? sm.data - anon : 0;
+    if (!rl_cgroup_headroom(&out->room)) out->room = UINT64_MAX;
+    out->ceiling = rl.rlim_cur == RLIM_INFINITY ? 0 : (uint64_t)rl.rlim_cur;
 }
 
 /* The soft RLIMIT_AS the process stood under at the first read, before this file armed one: its host's own

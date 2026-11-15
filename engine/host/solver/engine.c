@@ -1205,6 +1205,17 @@ static long g_pressure_sold;
 static long g_pressure_collects;
 /* Compositions between steps (engine_note_rest_composition), the attempts they took, and the most one took. */
 static long g_rest_compositions, g_rest_compose_attempts, g_rest_compose_attempts_max;
+/* The attempts of those an allocation refused (engine_note_rest_refusal): how many, their refused requests by the
+   bucket of the request's bit length (0 for an attempt that measured none), and the last one's ask, request, the
+   sizes the platform stated at it and the allocator's footprint less its live bytes then. */
+#define REST_REFUSED_BUCKETS 65
+static struct {
+    long n;
+    long by_bits[REST_REFUSED_BUCKETS];
+    size_t ask, req;
+    RamSizes at;
+    uint64_t frag;
+} g_rest_refused;
 static uint64_t g_pressure_sold_at_collections = UINT64_MAX;
 /* The last batch of pressure's sales (engine_relocate_under_pressure): how many members it sold, the live bytes
    before it, and its yield, the bytes per member it and its collection gave back (0 before one is measured). */
@@ -13598,7 +13609,7 @@ static int engine_sale_reserve_give(void) {
 /* Closes a funded sale's span, sizes the block by it and takes the block again. */
 static void engine_sale_reserve_retake(int funded) {
     if (funded && c_alloc_span_measured()) {
-        size_t need = c_alloc_span_take();
+        size_t need = c_alloc_span_take(NULL);
 
         if (need > g_sale_need_max) g_sale_need_max = need;
         g_sale_over_reserve += need > g_sale_given;
@@ -14631,6 +14642,30 @@ int engine_headroom_at_rest(size_t bytes) {
             return 0;
         }
     }
+}
+
+void engine_note_rest_refusal(size_t ask, size_t refused) {
+    int bits = 0;
+    size_t fp = c_alloc_footprint(), live = c_alloc_live();
+
+    DCHECKF(refused <= ask, "a refused attempt's request (%zu) exceeds its ask (%zu) — the span's ask is its footprint "
+            "rise plus that request", refused, ask);
+    while (bits < REST_REFUSED_BUCKETS - 1 && (refused >> bits) != 0) bits++;
+    g_rest_refused.n++;
+    g_rest_refused.by_bits[bits]++;
+    g_rest_refused.ask = ask;
+    g_rest_refused.req = refused;
+    ram_sizes_read(&g_rest_refused.at);
+    g_rest_refused.frag = fp > live ? fp - live : 0;
+}
+
+void engine_rest_refused_json(char *buf, size_t cap) {
+    int n = snprintf(buf, cap, "{");
+
+    for (int i = 0; i < REST_REFUSED_BUCKETS && n > 0 && (size_t)n < cap; i++)
+        n += snprintf(buf + n, cap - (size_t)n, "%s\"%d\":%ld", i ? "," : "", i, g_rest_refused.by_bits[i]);
+    if (n > 0 && (size_t)n < cap) n += snprintf(buf + n, cap - (size_t)n, "}");
+    CHECK(n > 0 && (size_t)n < cap, "engine: the refused rest compositions' histogram outgrew its buffer");
 }
 
 void engine_note_rest_composition(long attempts) {
@@ -16308,6 +16343,15 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->rest_compositions  = g_rest_compositions;
     out->rest_compose_attempts = g_rest_compose_attempts;
     out->rest_compose_attempts_max = g_rest_compose_attempts_max;
+    out->rest_refusals = g_rest_refused.n;
+    out->rest_refused_ask_kib = (long)(g_rest_refused.ask / 1024);
+    out->rest_refused_req_kib = (long)(g_rest_refused.req / 1024);
+    out->rest_refused_mapped_kib = (long)(g_rest_refused.at.mapped / 1024);
+    out->rest_refused_resident_kib = (long)(g_rest_refused.at.resident / 1024);
+    out->rest_refused_untouched_kib = (long)(g_rest_refused.at.untouched / 1024);
+    out->rest_refused_room_kib = g_rest_refused.at.room == UINT64_MAX ? -1 : (long)(g_rest_refused.at.room / 1024);
+    out->rest_refused_ceiling_kib = (long)(g_rest_refused.at.ceiling / 1024);
+    out->rest_refused_frag_kib = (long)(g_rest_refused.frag / 1024);
     out->ram_limit_kib      = (long)(g_ram_limit / 1024);
     out->ram_limit_source   = g_ram_limit_source;
     out->ram_share          = (long)g_ram_share;
@@ -16545,13 +16589,18 @@ int engine_census_emit(ResultCensus *keep)
            answers an absent census instead (composef's NULL, JSON_BUF_AT_REST). The whole census is then dropped,
            one flow is sold at rest, and it is composed again, until it fits or nothing is left to sell. */
         for (;;) {
+            size_t ask = 0, refused = 0;
+
+            if (c_alloc_span_measured()) c_alloc_span_open();
             swap = result_swap_json();
             cold = result_cold_json();
             heap = result_heap_json(g_sess_ctx);
             wfq = result_wfq_json();
             forks = decide_fork_json();
+            if (c_alloc_span_measured()) ask = c_alloc_span_take(&refused);
             if (swap && cold && heap && wfq && forks) break;
             free(swap); free(cold); free(heap); free(wfq); free(forks);
+            engine_note_rest_refusal(ask, refused);
             sold = engine_reclaim_at_rest();
             CHECK(sold,
                   "a census could not be composed and the frontier has nothing left to sell — these five lines "

@@ -536,6 +536,13 @@ int engine_headroom_at_rest(size_t bytes);
 /* One composition between steps ran `attempts` times before it fitted or met the floor: the census's
    restCompositions, restComposeAttempts and restComposeAttemptsMax. */
 void engine_note_rest_composition(long attempts);
+/* One attempt of a composition between steps was refused: `ask` is its allocation span (solver/c_alloc.h's
+   c_alloc_span_take), `refused` the largest request refused inside it, both 0 where no span is measured. The
+   census's restRefusals, restRefusedBits (engine_rest_refused_json: refusals by the request's bit length) and
+   the last refusal's sizes (solver/ram_limit.h's ram_sizes_read, read at the refusal). */
+void engine_note_rest_refusal(size_t ask, size_t refused);
+#define ENGINE_REST_REFUSED_JSON_MAX 2048
+void engine_rest_refused_json(char *buf, size_t cap);
 /* Whether this whole frontier was written out rather than drained. The instance teardown's asserts (main.c)
    read it: owed replies and outstanding synchronous requests are re-issued by each recipe's replay, so neither
    is a dropped work item. It is engine-wide; a single flow's release asks the flow's own `paged`
@@ -1332,6 +1339,12 @@ typedef struct {
     long rest_compositions; /* compositions between steps (engine_note_rest_composition) */
     long rest_compose_attempts;     /* …the attempts they took, `>= rest_compositions` */
     long rest_compose_attempts_max; /* …and the most one composition took */
+    long rest_refusals;     /* attempts of those an allocation refused (engine_note_rest_refusal) */
+    long rest_refused_ask_kib, rest_refused_req_kib; /* …the last one's span ask and largest refused request */
+    long rest_refused_mapped_kib, rest_refused_resident_kib, rest_refused_untouched_kib; /* …the sizes at it */
+    long rest_refused_room_kib;    /* …the cgroup headroom then, -1 with no cgroup limit */
+    long rest_refused_ceiling_kib; /* …the soft RLIMIT_AS then, 0 for none */
+    long rest_refused_frag_kib;    /* …and the allocator's footprint less its live bytes then */
     long ram_limit_kib;     /* the limit that pressure is a share of, 0 when there is none */
     const char *ram_limit_source; /* where it came from, as `{"source":…}`: "wasm-heap-max", "rlimit-as",
                                      "memcg" or "none" */

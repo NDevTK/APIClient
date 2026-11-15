@@ -144,7 +144,8 @@ const coldFields = sourceFact(() => censusDefRowSet(["cold"],
    "stepUnitOverrunAskArms", "stepUnitOverrunGapArms", "stretchPassWidest", "stretchPassOverruns",
    "outOfProgramsAtTheLadderUnits", "programCursors",
    "programsAhead", "epDoors", "epAddressClass", "epWitnessClass",
-   "ramLimitSource", "saleCensus", "parkCrossGaps", "floorChainStubRecByClass", "recFrozenByClass", "chainRecByClass"],
+   "ramLimitSource", "saleCensus", "parkCrossGaps", "floorChainStubRecByClass", "recFrozenByClass", "chainRecByClass",
+   "restRefusedBits"],
   "the @COLD reader states which rows it requires of the frontier census, and it takes that set from the " +
   "composer's declaration rather than from a list beside it"));
 /* Checks that `parts` sum to `total` within one census, before any reading quotes them. The engine asserts
@@ -3492,6 +3493,9 @@ function censusReading(out) {
                         `at ${x.ramLimitKiB} KiB with ${x.pressureSold} pressure sale(s) of ${x.sold} — the source ` +
                         `is one arm counting 1 of wasm-heap-max, rlimit-as, memcg or none, none exactly when the limit is 0, and every ` +
                         `pressure sale is one of the sales`);
+      /* The refused compositions between steps, one bucket per refused request's bit length, partition
+         `restRefusals`. */
+      censusHistRows(x, "restRefusedBits", "restRefusals", "solver/engine.c's REST_REFUSED_BUCKETS bit lengths");
     }
     /* The parked members' cross-session gaps (solver/cold.h's ColdParkCross): each kind counts replaying members
        once, so every count is a positive integer no larger than `parkCrossReplays`. */

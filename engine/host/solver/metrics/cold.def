@@ -352,6 +352,25 @@ METRIC(pressure_collects, "pressureCollects", LIFETIME, "collection", PROCESS, "
 METRIC(rest_compositions, "restCompositions", LIFETIME, "composition", PROCESS, "solver/engine.c", INT)
 METRIC(rest_compose_attempts, "restComposeAttempts", LIFETIME, "attempt", PROCESS, "solver/engine.c", INT)
 METRIC(rest_compose_attempts_max, "restComposeAttemptsMax", MAXIMUM, "attempt", PROCESS, "solver/engine.c", INT)
+/* …and the attempts of both kinds of composition between steps (these and the census lines) an allocation refused:
+   how many, keyed by the bit length of the largest request refused inside each, every length 0 to 64 present
+   (`"18"` is a request of 128 to 256 KiB, glibc's mmap threshold's bucket; `"0"` an attempt that measured none),
+   a partition of `restRefusals`, and at the
+   last of them its ask and request, the address space mapped, resident and untouched, the memory cgroup's
+   headroom (-1 for none), the address-space ceiling, and the allocator's free bytes inside its footprint. The
+   ceiling counts mapped bytes and a cgroup charges resident ones: a refusal with `restRefusedMappedKiB` plus the
+   request past `restRefusedCeilingKiB` and `restRefusedRoomKiB` above the request is the ceiling refusing what
+   the cgroup would hold. */
+METRIC(rest_refusals, "restRefusals", LIFETIME, "attempt", PROCESS, "solver/engine.c", INT)
+METRIC(rest_refused_bits, "restRefusedBits", LIFETIME, "attempt", PROCESS, "solver/engine.c", OBJECT)
+METRIC(rest_refused_ask_kib, "restRefusedAskKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(rest_refused_req_kib, "restRefusedReqKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(rest_refused_mapped_kib, "restRefusedMappedKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(rest_refused_resident_kib, "restRefusedResidentKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(rest_refused_untouched_kib, "restRefusedUntouchedKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(rest_refused_room_kib, "restRefusedRoomKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(rest_refused_ceiling_kib, "restRefusedCeilingKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(rest_refused_frag_kib, "restRefusedFragKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(ram_limit_kib, "ramLimitKiB", GAUGE, "KiB", AGENT, "solver/engine.c", INT)
 METRIC(ram_limit_source, "ramLimitSource", GAUGE, "source", AGENT, "solver/engine.c", OBJECT)
 METRIC(ram_share, "ramShare", CONSTANT, "permille", AGENT, "solver/engine.c", INT)

@@ -33,6 +33,16 @@ typedef struct {
    and stack below `__heap_base`. */
 void ram_limit_read(RamLimit *out, uint64_t heap_footprint);
 
+/* The sizes a refusal is read against, now, arming nothing: the address space mapped, the part of it resident,
+   the private writable part not yet touched (charged to a memory cgroup only when first written), the least
+   cgroup headroom on this process's path (UINT64_MAX with no cgroup limit) and the soft RLIMIT_AS (0 for none).
+   In wasm the mapped and resident sizes are the linear memory, nothing is untouched, the headroom is what the
+   maximum leaves and the ceiling is that maximum. Allocates nothing, since it is read at the floor. */
+typedef struct {
+    uint64_t mapped, resident, untouched, room, ceiling;
+} RamSizes;
+void ram_sizes_read(RamSizes *out);
+
 /* The census arm naming `source`, as a one-arm object: `{"memcg":1}`. */
 const char *ram_limit_source_json(RamLimitSource source);
 

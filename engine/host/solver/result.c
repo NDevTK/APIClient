@@ -1273,6 +1273,8 @@ char *result_cold_json(void) {
     char runs[STEP_UNITS_JSON_MAX];
     /* …`recs`: the floor's component records by owner class (engine_floor_rec_json). */
     char recs[ENGINE_FLOOR_REC_JSON_MAX];
+    /* …`rest_bits`: the refused compositions between steps by their refused request's bit length. */
+    char rest_bits[ENGINE_REST_REFUSED_JSON_MAX];
     /* …`frozen`, `chain_recs`: the record entries freezes have frozen, and the frozen chains' records now. */
     char frozen[ENGINE_FLOOR_REC_JSON_MAX], chain_recs[ENGINE_FLOOR_REC_JSON_MAX];
     /* …`ladder`: the same list restricted to members at the orphan ladder (solver/cold.h). */
@@ -1821,6 +1823,17 @@ char *result_cold_json(void) {
     METRIC_SET(rest_compositions, e.rest_compositions);
     METRIC_SET(rest_compose_attempts, e.rest_compose_attempts);
     METRIC_SET(rest_compose_attempts_max, e.rest_compose_attempts_max);
+    METRIC_SET(rest_refusals, e.rest_refusals);
+    engine_rest_refused_json(rest_bits, sizeof rest_bits);
+    METRIC_SET_OBJECT(rest_refused_bits, rest_bits);
+    METRIC_SET(rest_refused_ask_kib, e.rest_refused_ask_kib);
+    METRIC_SET(rest_refused_req_kib, e.rest_refused_req_kib);
+    METRIC_SET(rest_refused_mapped_kib, e.rest_refused_mapped_kib);
+    METRIC_SET(rest_refused_resident_kib, e.rest_refused_resident_kib);
+    METRIC_SET(rest_refused_untouched_kib, e.rest_refused_untouched_kib);
+    METRIC_SET(rest_refused_room_kib, e.rest_refused_room_kib);
+    METRIC_SET(rest_refused_ceiling_kib, e.rest_refused_ceiling_kib);
+    METRIC_SET(rest_refused_frag_kib, e.rest_refused_frag_kib);
     METRIC_SET(ram_limit_kib, e.ram_limit_kib);
     METRIC_SET_OBJECT(ram_limit_source, e.ram_limit_source);
     METRIC_SET(ram_nonheap_kib, e.ram_nonheap_kib);
@@ -2212,12 +2225,13 @@ char *result_json_at_rest(JSContext *ctx, const ResultCensus *c) {
     char *js;
     engine_headroom_at_rest(need);
     for (;;) {
-        size_t ask;
+        size_t ask, refused;
         attempts++;
         c_alloc_span_open();
         js = result_json_census(ctx, c);
-        ask = c_alloc_span_take();
+        ask = c_alloc_span_take(&refused);
         if (js) { need = ask; break; }
+        engine_note_rest_refusal(ask, refused);
         /* The floor: the caller's CHECK answers. */
         if (ask <= proven ? !engine_reclaim_at_rest() : !engine_headroom_at_rest(ask)) break;
         if (ask > proven) proven = ask;

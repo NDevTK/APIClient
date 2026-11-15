@@ -350,6 +350,21 @@ static const char HTML_SALEBIG[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* `salemany`'s shape over six forks, each arm owing /api/sl-rest-owed. Its act (test_forced.c's tf_sale_rest_act)
+   sells every resident member but the one switched in at the first payment that bills the owed request, then
+   composes the result document between steps with the allocator at its floor, as the host's partial emission
+   composes it at the RAM floor, and once more with the floor lifted. */
+static const char HTML_SALEREST[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slRestB = 0;"
+    "for (var slRestI = 1; slRestI <= 6; slRestI++) if (location.hash.charCodeAt(slRestI) === 97) slRestB++;"
+    "fetch('/api/sl-rest-owed?b=' + slRestB).then(function (r) { return r.text(); })"
+    "  .then(function (t) { fetch('/api/sl-rest-done?b=' + slRestB + '&t=' + t.length); });"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
 /* `sale`'s shape where the busy arm first asks URLSearchParams.get(name) of a list parsed from the URL's query,
    made before the fork, whose answer is a fork (URL §6.2's name chain over an unknown string), so a member sold
    beside the owing one can rest at that ask in the IDL member's machine, at the top of its chain, its body

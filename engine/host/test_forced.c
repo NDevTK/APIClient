@@ -1815,6 +1815,29 @@ static const char *tf_sale_big_act(const char *urls) {
     return engine_pending_fetches();
 }
 
+/* `salerest`'s act (fixture/sale.h): at the first payment whose bill lists /api/sl-rest-owed, sells every member
+   but the one switched in, places the allocator at its floor, composes the result document between steps as the
+   host's partial emission does, lifts the floor and composes it again. `floor` is tf_floor_place's answer,
+   `composed` whether the composition at the floor answered a document, and `before`, `at_floor` and `lifted` the
+   frontier census before it, after it and after the second. */
+static struct { int done, floor, composed; long gave; EngineFrontierCensus before, at_floor, lifted; } g_tf_rest;
+static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
+    char *js;
+
+    if (g_tf_pressure_none || g_tf_rest.done || !strstr(urls, "/api/sl-rest-owed")) return;
+    g_tf_rest.done = 1;
+    while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_rest.gave++;
+    engine_frontier_census(&g_tf_rest.before);
+    g_tf_rest.floor = tf_floor_place();
+    js = result_json_at_rest(ctx, NULL);
+    g_tf_rest.composed = js != NULL;
+    free(js);
+    tf_floor_lift();
+    engine_frontier_census(&g_tf_rest.at_floor);
+    free(result_json_at_rest(ctx, NULL));
+    engine_frontier_census(&g_tf_rest.lifted);
+}
+
 static const char *tf_sale_act(const char *urls) {
     static const char *const owed[] = { "/api/sl-forced-owed", "/api/sl-own-owed", "/api/sl-floor-owed",
                                         "/api/sl-async-owed", "/api/sl-keep-owed", "/api/sl-ctor-owed",
@@ -1849,8 +1872,11 @@ static const char *tf_sale_act(const char *urls) {
 }
 
 static int fixture_provide(JSContext *ctx) {
-    const char *urls = tf_sale_act(engine_pending_fetches());
+    const char *urls;
     int filled = 0;
+
+    tf_sale_rest_act(ctx, engine_pending_fetches());
+    urls = tf_sale_act(engine_pending_fetches());
 
     tf_keep_watch();
 
@@ -3155,6 +3181,7 @@ TF_DOCS[] = {
     { "saledispatch", HTML_SALEDISPATCH },
     { "salemany", HTML_SALEMANY },
     { "salebig", HTML_SALEBIG },
+    { "salerest", HTML_SALEREST },
     { "saleusp", HTML_SALEUSP },
     { "salespread", HTML_SALESPREAD },
     { "salecdp", HTML_SALECDP },
@@ -20575,6 +20602,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    aside and had cow.c wake some, and the dev oracle compared its answers with a walk of the written list.
    sale-many-pin-spill: a frozen path-constraint segment only written stubs stood on moved to the disk tier with a
    stub's bytes (`pinSegSpilled`), and a restore read one back (`pinSegFilled`). */
+/* The salerest rows. sale-rest-refusal-read: the result document composed between steps at the floor met a refused
+   attempt, counted with the sizes it was refused at, and its twin with the floor lifted met none. sale-rest-composed:
+   the composition at the floor answered a document, funded by moving what the act's sales wrote. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -21146,6 +21176,25 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&bgr, &bgrwhy, param_value_is(js, "/api/sl-big-done", "n", TF_SALE_BIG_DIGITS(TF_SALE_BIG_UNITS)),
              "NOT REACHED: no /api/sl-big-done?n=" TF_SALE_BIG_DIGITS(TF_SALE_BIG_UNITS) " record, so no member "
              "sold holding the shared string returned within the session reading it back whole");
+    /* salerest: a composition between steps at the allocator's floor is refused, read against the sizes the
+       platform states, and funded at rest by the members the act wrote; with the floor lifted none is refused. */
+    const char *rrwhy2 = NULL, *rcwhy = NULL;
+    int rrd = 1, rcm = 1;
+    const EngineFrontierCensus *rb = &g_tf_rest.before, *ra = &g_tf_rest.at_floor, *rl = &g_tf_rest.lifted;
+
+    fold_row(&rrd, &rrwhy2, g_tf_rest.done && g_tf_rest.gave > 0 && g_tf_rest.floor == 1,
+             "NOT ARMED: the act sold nothing, or the floor was not placed (tf_floor_place)");
+    fold_row(&rrd, &rrwhy2, ra->rest_refusals > rb->rest_refusals,
+             "the composition at the floor met no refused attempt (`restRefusals`): the floor refused nothing it "
+             "asked, or the refusal was not counted");
+    fold_row(&rrd, &rrwhy2, ra->rest_refused_mapped_kib > 0 && ra->rest_refused_ceiling_kib > 0,
+             "a refused attempt was counted without the address space mapped and the ceiling it was refused at");
+    fold_row(&rrd, &rrwhy2, rl->rest_refusals == ra->rest_refusals,
+             "the composition with the floor lifted counted a refused attempt: the count is not of refusals");
+    fold_row(&rcm, &rcwhy, g_tf_rest.done && g_tf_rest.floor == 1, "NOT ARMED: the floor was not placed");
+    fold_row(&rcm, &rcwhy, g_tf_rest.composed,
+             "the composition at the floor answered no document though the act's sales left written members whose "
+             "bytes the refusal edge moves to fund it");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -21230,6 +21279,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-many-pin-spill", mp, "slManyB", SESS_EXPLORE, mpwhy },
         { "sale-big-shared", bgw, "slBgB", SESS_EXPLORE, bgwwhy },
         { "sale-big-returns", bgr, "slBgB", SESS_EXPLORE, bgrwhy },
+        { "sale-rest-refusal-read", rrd, "slRestB", SESS_EXPLORE, rrwhy2 },
+        { "sale-rest-composed", rcm, "slRestB", SESS_EXPLORE, rcwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },

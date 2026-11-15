@@ -50,8 +50,9 @@ void c_alloc_census(CAllocCensus *out)
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
 
-size_t c_alloc_span_take(void)
+size_t c_alloc_span_take(size_t *refused)
 {
+    if (refused) *refused = 0;
     DFAIL("an allocation span was measured under a sanitizer, which owns malloc, so nothing here saw the span's "
           "blocks — build the span on the sanitizer's allocator hooks to run the RAM floor under one");
     return 0;
@@ -267,10 +268,11 @@ void c_alloc_span_open(void)
     g_span_refused = 0;
 }
 
-size_t c_alloc_span_take(void)
+size_t c_alloc_span_take(size_t *refused)
 {
     DCHECK(g_span_open, "an allocation span was taken that was never opened");
     g_span_open = 0;
+    if (refused) *refused = g_span_refused;
     return (g_span_peak - g_span_base) + g_span_refused;
 }
 

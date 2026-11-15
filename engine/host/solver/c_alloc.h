@@ -26,10 +26,11 @@ size_t c_alloc_footprint(void);
 
 /* A span of allocations its caller measures: c_alloc_span_take answers how far the footprint rose above its value
    at c_alloc_span_open, plus the largest request refused inside it — the address space the span asked for beyond
-   what the allocator already held, every entry of the family counted. One span at a time (asserted). Under a sanitizer, which owns
+   what the allocator already held, every entry of the family counted — and stores that request in `refused` (0
+   for none) when it is not NULL. One span at a time (asserted). Under a sanitizer, which owns
    malloc, the span is not measured and c_alloc_span_take is a DFAIL. */
 void   c_alloc_span_open(void);
-size_t c_alloc_span_take(void);
+size_t c_alloc_span_take(size_t *refused);
 /* Whether this build measures a span: not under a sanitizer. */
 int    c_alloc_span_measured(void);
 
