@@ -27049,7 +27049,8 @@ TF_UNIT void probes_cutshed(const char *js, Probe *tab, int *n) {
 }
 
 /* The rows of the `protobody` document (fixture/protobody.h). proto-body-record-own: the reply's record was built
-   and read without calling the accessor the page put on Object.prototype, and the page read the whole body. */
+   and read without calling the accessors the page put on Object.prototype, and the page read the whole body.
+   proto-body-dict-own: the Blob's converted bag was read without calling `endings`' getter a second time. */
 TF_UNIT void probes_protobody(const char *js, Probe *tab, int *n) {
     const char *why = NULL;
     int ok = 1;
@@ -27060,8 +27061,16 @@ TF_UNIT void probes_protobody(const char *js, Probe *tab, int *n) {
              "the setter the page put on Object.prototype ran: the engine wrote the reply record's body by [[Set]]");
     fold_row(&ok, &why, param_value_is(js, "/api/pb-done", "g", "0"),
              "the getter the page put on Object.prototype ran: the engine read the reply record's body by [[Get]]");
+    fold_row(&ok, &why, param_value_is(js, "/api/pb-done", "t", "0"),
+             "the `stream` getter the page put on Object.prototype ran: the engine read the reply record's absent "
+             "`stream` field through the record's prototype");
+    int dict_ok = param_value_is(js, "/api/pb-done", "e", "1") && param_value_is(js, "/api/pb-done", "z", "2");
     const Probe rows[] = {
         { "proto-body-record-own", ok, "pbSets", SESS_EXPLORE, why },
+        { "proto-body-dict-own", dict_ok, "pbEndings", SESS_EXPLORE,
+          dict_ok ? NULL : "the `endings` getter on Object.prototype did not run exactly once, or the Blob is not 2 "
+                           "bytes: Web IDL §3.2.17 reads the bag once, so a second call is a read of the converted "
+                           "dictionary through its prototype" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
