@@ -12,19 +12,8 @@
  * carry deliveries, so a relation over nothing cannot pass).
  */
 import { createContext, runInContext } from 'node:vm';
-import { loadZone } from './zone.mjs';
+import { installZoneIndexedDB, loadZone } from './zone.mjs';
 
-
-/* This realm has no IndexedDB, so the zone's load-time restores reject through frontierFail's DFAIL; they are
-   not the routing, so each is counted and any other rejection kills the run (level1.mjs's rule). */
-let restoresRefused = 0;
-process.on('unhandledRejection', (e) => {
-  if (e && e.apiclientFatal && /IndexedDB (preference|http cache) read failed \(indexedDB is not defined\)/.test(e.message)) {
-    restoresRefused++;
-    return;
-  }
-  throw e;
-});
 async function swRpc(method) { throw new Error('this driver answers no service-worker call `' + method + '`'); }
 const ZONE = (() => {
   /* `_globalStoreReady` is offscreen-brain.js's read of the cumulative store, which this realm does not load;
@@ -35,6 +24,7 @@ const ZONE = (() => {
   sandbox.globalThis = sandbox;
   sandbox.module = { exports: {} };
   createContext(sandbox);
+  installZoneIndexedDB(sandbox);
   loadZone(sandbox, ['bridge.js']);
   return sandbox;
 })();
@@ -61,7 +51,7 @@ const key = (groupId, origin) => B.clusterKeyOf({ groupId, origin });
 /* An instance of cluster (groupId, origin), recording every pair list and answer that crosses to it. */
 function inst(groupId, origin, open) {
   const e = { state: 'hot', groupId, origin, cluster: key(groupId, origin), cookiesOpen: open,
-              msg: { groupId, origin }, got: [], answers: [] };
+              msg: { groupId, origin }, held: new Map(), got: [], answers: [] };
   e.r = { renderer: {
     receiveCookies: async ({ setCookies }) => { e.got.push(...JSON.parse(setCookies)); return {}; },
     hostAnswer: async ({ answer }) => { e.answers.push(JSON.parse(answer)); return {}; },
@@ -164,10 +154,7 @@ console.log('[cookieroute] ── held pairs are reclaimed with their group ─�
   must(HELD.has(key(10, 'https://z.test')), 'negative control: an open tab\'s group keeps its held pairs', [...HELD]);
 }
 
-/* One turn of the event loop, so the load-time restores' rejections are counted before the verdict. */
-await new Promise((r) => setTimeout(r, 0));
 console.log('[cookieroute] ── verdict ──');
-console.log('[cookieroute]   ' + restoresRefused + ' load-time IndexedDB restore(s) this realm cannot perform');
 console.log('[cookieroute]   ' + checks + ' relation(s) checked, ' + failures + ' broken');
 if (failures) {
   console.log('[cookieroute] FAILED');

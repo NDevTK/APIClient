@@ -47,7 +47,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
-import { loadZone } from './zone.mjs';
+import { installZoneIndexedDB, loadZone } from './zone.mjs';
 
 const ENGINE = dirname(fileURLToPath(import.meta.url));
 
@@ -63,17 +63,6 @@ const ENGINE = dirname(fileURLToPath(import.meta.url));
    driver comes to exercise a program the extension does not run.
    `module` IS WHAT OPENS THE DOOR. In `ast-worker.html` there is no `module`, so the export block at the foot
    of `bridge.js` does not run and this zone adds nothing to what ships. */
-/* This realm has no IndexedDB, so the zone's load-time restores (the egress table, the third-party-cookie
-   setting, the HTTP cache) reject through frontierFail's DFAIL on the first turn of the event loop. They are
-   not the Level-1 order; each is counted and named, and any other rejection still kills the run. */
-let restoresRefused = 0;
-process.on('unhandledRejection', (e) => {
-  if (e && e.apiclientFatal && /IndexedDB (preference|http cache) read failed \(indexedDB is not defined\)/.test(e.message)) {
-    restoresRefused++;
-    return;
-  }
-  throw e;
-});
 /* The browser's registrable domains for every host this driver names, declared here because this realm has no
    service worker to ask chrome.publicSuffix. lib/site.js's own siteAsk fills its memo through the `swRpc` below,
    which answers `site.registrableDomains` from this table and nothing else; a host absent from it is refused, so
@@ -102,6 +91,7 @@ const ZONE = (() => {
   sandbox.globalThis = sandbox;
   sandbox.module = { exports: {} };
   createContext(sandbox);
+  installZoneIndexedDB(sandbox);
   loadZone(sandbox, ['bridge.js']);
   return sandbox;
 })();
@@ -411,11 +401,12 @@ console.log('[level1] ── the weight that leaves the order ──');
   console.log('[level1]   exclCrashed      ' + JSON.stringify(cen));
 }
 {
-  /* A rest is read against the engine this zone runs and the person's egress table, so both are stated first, as
-     the offscreen document states them before its first round. */
+  /* A rest is read against the engine this zone runs and the person's egress table, so both are settled first, as
+     the offscreen document settles them before its first round: the table is the zone's own restore, of a store
+     that holds none. */
   ZONE.rendererProgramDigest = async () => 'a'.repeat(64);
   await B.programDigest();
-  ZONE.safeFetchEgressStated({});
+  await ZONE.egressPolicyReady();
   const rest = { program: 'a'.repeat(64), policy: B.egressPolicyNow() };
   const walk = (r) => B._bestCandidate(pop({ idx: idxOf(row('k1', 'https://a.test/', 4, 2 * PT, { rest: r })) })).census;
   let cen = walk(rest);
@@ -969,7 +960,7 @@ async function mintDrive(minted, slices) {
   const xhr = (o) => JSON.stringify(Object.assign({ url: '/api', method: 'GET', credentials: 'same-origin', mode: 'cors',
                                                     referrerPolicy: '', referrer: 'https://a.test/', useCorsPreflight: false,
                                                     provenance: 'derived', pinned: 'unpinned', driven: 'undriven',
-                                                    address: 'concrete' }, o));
+                                                    address: 'concrete', headers: [], body: null, bodyClass: 'none' }, o));
   const records = [['the valid record', xhr({}), null], ['an older build with no witness mark', xhr({ pinned: undefined }), null],
                    ['text that is not JSON', '{"url":', 'not a JSON object'], ['no URL', xhr({ url: '' }), 'no URL'],
                    ['no method', xhr({ method: 7 }), 'no method'], ['credentials', xhr({ credentials: 'omit' }), 'credentials'],
@@ -1238,7 +1229,7 @@ async function mintDrive(minted, slices) {
     const d = { fetchCallSites: [], securitySinks: sinks, pageErrors: [], pageErrorsRetracted: [], pageErrorsExplored: [],
                 routedPosts: [], ...Object.fromEntries(Object.keys(censusRows).map((f) => [f, declaredCensus(f)])),
                 _quantum: { sliceWork: 1, price: 'work', priceIsCpu: false },
-                _absent: { rows: 0 }, _forkAt: {}, _park: [],
+                _absent: { rows: 0 }, _forkAt: {}, _park: [], _instanceGaps: [],
                 _parkWhy: 'none', _metricsSchema: { families: [{ family: 'scensus', identities: [],
                   rows: scensus.map((key) => ({ key, kind: 'lifetime', unit: 'reads', scope: 'session', owner: 'level1' })) }] } };
     for (const k of counters) d[k] = 0;
@@ -1286,7 +1277,7 @@ async function mintDrive(minted, slices) {
                                                   computedType: '', refusal: null, urlList: ['https://a.test/api'] }; };
   const valid = { url: '/api', method: 'GET', credentials: 'same-origin', mode: 'cors', referrerPolicy: '',
                   referrer: 'https://a.test/', useCorsPreflight: false, provenance: 'derived', pinned: 'unpinned',
-                  driven: 'undriven', address: 'concrete', headers: [] };
+                  driven: 'undriven', address: 'concrete', headers: [], body: null, bodyClass: 'none' };
   for (const [label, rec, refused] of [['the valid record', JSON.stringify(valid), false],
                                        ['mode no-cors', JSON.stringify(Object.assign({}, valid, { mode: 'no-cors' })), true],
                                        ['text that is not JSON', '{"url":', true]]) {
@@ -1297,7 +1288,7 @@ async function mintDrive(minted, slices) {
     try { a = await ZONE.engineFetchXhr(e, rec, ZONE.docRecord('observed', 'undriven', 'unpinned', 'none', 'public'),
                                         new AbortController().signal); } catch (x) { threw = x; }
     const fired = sent - before;
-    must(threw === null && (refused ? fired === 0 && e._crashed === true && typeof a.declined === 'string'
+    must(threw === null && (refused ? fired === 0 && e._crashed === true && typeof a.refused === 'string'
                                     : fired === 1 && !e._crashed && a.meta && a.meta.status === 200),
          'engineFetchXhr with ' + label + ' ' + (refused ? 'retires the instance and sends nothing' : 'sends once (the control)'),
          threw ? String(threw.message || threw) : { fired, crashed: e._crashed, a });
@@ -1306,7 +1297,6 @@ async function mintDrive(minted, slices) {
 }
 
 console.log('[level1] ── verdict ──');
-console.log('[level1]   ' + restoresRefused + ' load-time IndexedDB restore(s) this realm cannot perform');
 console.log('[level1]   ' + checks + ' relation(s) checked over the shipped `self._level1`, ' +
             failures + ' broken');
 if (failures) {

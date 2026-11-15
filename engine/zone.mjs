@@ -2,10 +2,12 @@
    (extension/ast-worker.html) loads them. Every process host of the zone loads this one list, so a dependency
    safe-fetch.js gains reaches each host in the same diff that adds it to the shipped document. */
 
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runInContext } from 'node:vm';
+import { isContext, runInContext } from 'node:vm';
+import { filesIndexedDB, IDBKeyRange } from './indexeddb_files.mjs';
 import { siteRegistrableDomains } from './psl.mjs';
 
 export const EXT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'extension');
@@ -41,6 +43,17 @@ export async function processSiteRpc(api, hosts) {
   return siteRegistrableDomains(hosts);
 }
 
+/* Gives `sandbox`, a context created by the caller, the offscreen document's `indexedDB` and `IDBKeyRange`:
+   engine/indexeddb_files.mjs's store over a directory of its own, removed when this process exits. bridge.js
+   opens its stores at load (the disk tier, the egress table, the HTTP cache). */
+export function installZoneIndexedDB(sandbox) {
+  if (!isContext(sandbox)) throw new Error('a process zone\'s IndexedDB serves a context the caller has created');
+  const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), `apiclient-zone-idb-${process.pid}-`));
+  process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
+  sandbox.indexedDB = filesIndexedDB(dir, sandbox);
+  sandbox.IDBKeyRange = IDBKeyRange;
+}
+
 /* Runs ZONE_SCRIPTS, then `extra` (each also in shipped order after them), in `sandbox`, a context created by
    the caller with the host objects it injects. `sandbox.swRpc` is required: lib/site.js asks it every site. */
 export function loadZone(sandbox, extra = []) {
@@ -49,6 +62,8 @@ export function loadZone(sandbox, extra = []) {
                     'or a driver\'s own table)');
   const files = [...ZONE_SCRIPTS, ...extra];
   assertShippedOrder(files);
+  if (files.includes('bridge.js') && sandbox.indexedDB === undefined)
+    throw new Error('bridge.js opens IndexedDB at load, so a zone that loads it needs installZoneIndexedDB first');
   /* The classic scripts share one global scope, so a later script's function or var silently replaces an
      earlier script's function of the same name in the shipped document too; a host refuses to load that. */
   const declaredBy = new Map();

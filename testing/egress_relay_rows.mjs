@@ -6,22 +6,15 @@
 //   node testing/egress_relay_rows.mjs
 "use strict";
 import { createContext } from 'node:vm';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { filesIndexedDB } from '../engine/indexeddb_files.mjs';
-import { loadZone, processSiteRpc } from '../engine/zone.mjs';
+import { installZoneIndexedDB, loadZone, processSiteRpc } from '../engine/zone.mjs';
 
-/* The zone's IndexedDB is a store of files in a directory of its own, removed at exit, as bridge_accept.mjs's. */
-const IDB_DIR = mkdtempSync(join(tmpdir(), 'egress-relay-idb-'));
-process.on('exit', () => rmSync(IDB_DIR, { recursive: true, force: true }));
 const Z = { console, fetch, URL, TextDecoder, TextEncoder, setTimeout, clearTimeout, MessageChannel,
-            AbortController, AbortSignal, atob, swRpc: processSiteRpc, _globalStoreReady: new Promise(() => {}),
-            indexedDB: filesIndexedDB(IDB_DIR) };
+            AbortController, AbortSignal, atob, swRpc: processSiteRpc, _globalStoreReady: new Promise(() => {}) };
 Z.self = Z;
 Z.globalThis = Z;
 Z.module = { exports: {} };
 createContext(Z);
+installZoneIndexedDB(Z);
 loadZone(Z, ['bridge.js']);
 if (typeof Z.resultDocumentRefusal !== 'function') {
   console.log('  CONTROL FAILED: extension/bridge.js did not load, so no row is a reading');
