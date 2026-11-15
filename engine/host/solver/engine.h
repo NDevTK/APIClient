@@ -530,9 +530,8 @@ void engine_set_ram_share(unsigned permille);
    whatever the live bytes, so a fixture can compare a run that re-derives with its no-pressure twin. */
 void engine_force_layout_shed(void);
 /* A composition between steps (the census lines, the result document), whose allocations cannot sell a flow
-   because its walks hold the frontier with the safepoint closed. `compose` builds the whole of it from the
-   allocator's free chunks (solver/c_alloc.h's c_alloc_arena_only) and answers 1, or answers 0 having released
-   every piece when a block was refused; `need` is the caller's record of the last fitted composition's allocation
+   because its walks hold the frontier with the safepoint closed. `compose` builds the whole of it and answers 1,
+   or answers 0 having released every piece when a block was refused; `need` is the caller's record of the last fitted composition's allocation
    span, which funds the first attempt and is rewritten when one fits. Each attempt is funded first: the platform's
    limit is read again and members are sold or moved at rest (engine_reclaim_at_rest) until one block of the target
    fits, the target doubling past every refused attempt's span, so the attempts are bounded by the need's bit

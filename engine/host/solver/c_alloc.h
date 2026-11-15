@@ -24,22 +24,15 @@ size_t c_alloc_live(void);
    plus the mmapped chunks (checked against mallinfo2 per census). */
 size_t c_alloc_footprint(void);
 
-/* A span of allocations its caller measures: c_alloc_span_take answers how far the footprint rose above its value
-   at c_alloc_span_open, plus the largest request refused inside it — the address space the span asked for beyond
-   what the allocator already held, every entry of the family counted — and stores that request in `refused` (0
+/* A span of allocations its caller measures: c_alloc_span_take answers how far the footprint or the live bytes
+   rose above their values at c_alloc_span_open, whichever rose more, plus the largest request refused inside it —
+   what the span asked for beyond what the allocator already held, every entry of the family counted — and stores that request in `refused` (0
    for none) when it is not NULL. One span at a time (asserted). Under a sanitizer, which owns
    malloc, the span is not measured and c_alloc_span_take is a DFAIL. */
 void   c_alloc_span_open(void);
 size_t c_alloc_span_take(size_t *refused);
 /* Whether this build measures a span: not under a sanitizer. */
 int    c_alloc_span_measured(void);
-
-/* While `on`, the allocator answers every request from its free chunks or by extending its arena, never with a
-   mapping of the block's own: what a sale or a move at rest gives back is free chunks inside the arena, and a
-   mapped block grows only by new address space, so a composition funded by them must take its blocks where they
-   are. Natively glibc's M_MMAP_MAX, 0 while on; emscripten's dlmalloc maps nothing, so there it changes nothing.
-   Not nested (asserted). */
-void c_alloc_arena_only(int on);
 
 typedef struct CAllocCensus {
     size_t    arena;

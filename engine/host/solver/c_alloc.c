@@ -49,8 +49,6 @@ void c_alloc_census(CAllocCensus *out)
 
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
-/* The sanitizer owns malloc and its placement, so there is no policy to set. */
-void c_alloc_arena_only(int on) { (void)on; }
 
 size_t c_alloc_span_take(size_t *refused)
 {
@@ -91,35 +89,18 @@ extern void *__libc_memalign(size_t align, size_t n);
    blocks, headers included, since a heap of small blocks spends a word on each. */
 static size_t g_heap_chunks, g_mmap_chunks;
 
-/* The open span (c_alloc.h): the footprint at its open, the most it has reached since, and the largest refused
-   request. In footprint, not live bytes, because a block freed inside the span can leave a hole the next, larger
-   block does not fit, so the address space a span takes grows faster than what it holds. Read and written on the
-   engine's thread only, as every span is opened and taken there. */
+/* The open span (c_alloc.h): the footprint and the live bytes at its open, the most each has reached since, and
+   the largest refused request. Both, because a block freed inside the span can leave a hole the next, larger
+   block does not fit, so the address space a span takes can grow faster than what it holds, while the blocks it
+   takes from free chunks raise the live bytes and no footprint. Read and written on the engine's thread only, as
+   every span is opened and taken there. */
 static int    g_span_open;
-static size_t g_span_base, g_span_peak, g_span_refused;
+static size_t g_span_base, g_span_peak, g_span_live_base, g_span_live_peak, g_span_refused;
 
 /* A request of `n` bytes came back NULL inside the span: the span asked for at least that much. */
 static void c_alloc_span_refused(size_t n)
 {
     if (g_span_open && n > g_span_refused) g_span_refused = n;
-}
-
-#if !defined(__EMSCRIPTEN__)
-/* glibc's cap on blocks it maps on their own, its default, restored when c_alloc_arena_only ends. */
-#define C_ALLOC_MMAP_MAX 65536
-#endif
-static int g_arena_only;
-
-void c_alloc_arena_only(int on)
-{
-    DCHECKF(g_arena_only != on, "the allocator's arena-only policy was set to %d while it already stood there — "
-            "the act that closes it would reopen the mapped path inside the act that opened it", on);
-    g_arena_only = on;
-#if !defined(__EMSCRIPTEN__)
-    CHECK(mallopt(M_MMAP_MAX, on ? 0 : C_ALLOC_MMAP_MAX) == 1,
-          "the allocator refused its cap on mapped blocks — a composition at rest would ask for address space "
-          "that no sale gives back");
-#endif
 }
 
 #if !defined(__EMSCRIPTEN__)
@@ -180,8 +161,9 @@ static void c_alloc_add(void *p)
     c = c_alloc_chunk(p, &total);
     __atomic_add_fetch(total, c, __ATOMIC_RELAXED);
     if (g_span_open) {
-        size_t fp = c_alloc_footprint();
+        size_t fp = c_alloc_footprint(), live = c_alloc_live();
         if (fp > g_span_peak) g_span_peak = fp;
+        if (live > g_span_live_peak) g_span_live_peak = live;
     }
 }
 
@@ -225,8 +207,9 @@ void *realloc(void *p, size_t n)
        takes the footprint plus the new size as its peak first: exact for that fallback, an upper bound for an
        in-place grow or an mremap. */
     if (g_span_open && n) {
-        size_t fp = c_alloc_footprint() + n;
+        size_t fp = c_alloc_footprint() + n, live = c_alloc_live() + n;
         if (fp > g_span_peak) g_span_peak = fp;
+        if (live > g_span_live_peak) g_span_live_peak = live;
     }
     c_alloc_sub(p);
     q = C_ALLOC_REALLOC(p, n);
@@ -285,6 +268,7 @@ void c_alloc_span_open(void)
                          "base and its caller would read a peak measured from the wrong live bytes");
     g_span_open = 1;
     g_span_base = g_span_peak = c_alloc_footprint();
+    g_span_live_base = g_span_live_peak = c_alloc_live();
     g_span_refused = 0;
 }
 
@@ -293,7 +277,9 @@ size_t c_alloc_span_take(size_t *refused)
     DCHECK(g_span_open, "an allocation span was taken that was never opened");
     g_span_open = 0;
     if (refused) *refused = g_span_refused;
-    return (g_span_peak - g_span_base) + g_span_refused;
+    return (g_span_peak - g_span_base > g_span_live_peak - g_span_live_base ? g_span_peak - g_span_base
+                                                                            : g_span_live_peak - g_span_live_base) +
+           g_span_refused;
 }
 
 #if defined(__EMSCRIPTEN__)

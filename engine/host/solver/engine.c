@@ -14623,16 +14623,14 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
     }
 }
 
-/* Sells or moves at rest until one block of `bytes` can be allocated where the composition will take its blocks
-   (c_alloc_arena_only), or nothing is left to sell: 1 once it fits, 0 at the floor. The probe is freed at once;
-   what it proves is that the allocator holds `bytes` together now. */
+/* Sells or moves at rest until one block of `bytes` can be allocated, or nothing is left to sell: 1 once it fits,
+   0 at the floor. The probe is freed at once; what it proves is that the allocator holds `bytes` together now,
+   which is at least what a composition spending them in pieces needs. */
 static int engine_headroom_at_rest(size_t bytes) {
     for (;;) {
         void *p;
         if (bytes == 0) return 1;
-        c_alloc_arena_only(1);
         p = malloc(bytes);   /* a probe: the sale below is the one this loop makes, at rest */
-        c_alloc_arena_only(0);
         if (p) { free(p); return 1; }
         if (!engine_reclaim_at_rest()) {
             /* The floor: the composition's own CHECK answers. Reached only with nothing left to sell, so a frontier
@@ -14671,11 +14669,11 @@ void engine_rest_refused_json(char *buf, size_t cap) {
     CHECK(n > 0 && (size_t)n < cap, "engine: the refused rest compositions' histogram outgrew its buffer");
 }
 
-/* See engine.h. A refused attempt's span undercounts what it needed (a small request the free chunks could not
-   answer asks the arena for more than itself, and the blocks it took from free chunks raise no footprint), so a
-   target that only matched the last ask could be refused at the same point again; doubling it bounds the attempts
-   by the need's bit length. The limit is read again before each funding because the ceiling the last slice armed
-   moves with the memory cgroup's other charges and the cache its kernel would reclaim. */
+/* See engine.h. A refused attempt's span undercounts what it needed (it stopped at the refusal, and a small request
+   the free chunks could not answer asks the arena for more than itself), so a target that only matched the last
+   ask could be refused at the same point again; doubling it bounds the attempts by the need's bit length. The
+   limit is read again before each funding because the ceiling the last slice armed moves with the memory cgroup's
+   other charges and the cache its kernel would reclaim. */
 int engine_compose_at_rest(int (*compose)(void *arg), void *arg, size_t *need) {
     size_t fund;
     long attempts = 0;
@@ -14690,9 +14688,7 @@ int engine_compose_at_rest(int (*compose)(void *arg), void *arg, size_t *need) {
 
         attempts++;
         if (c_alloc_span_measured()) c_alloc_span_open();
-        c_alloc_arena_only(1);
         ok = compose(arg);
-        c_alloc_arena_only(0);
         if (c_alloc_span_measured()) ask = c_alloc_span_take(&refused);
         if (ok) {
             *need = ask;
@@ -14700,6 +14696,8 @@ int engine_compose_at_rest(int (*compose)(void *arg), void *arg, size_t *need) {
         }
         engine_note_rest_refusal(ask, refused);
         if (at_floor) break;
+        DCHECKF(fund <= SIZE_MAX / 4, "a composition between steps was funded for %zu bytes and refused again — a "
+                "target past a quarter of the address space was proven to fit, which no allocator can hold", fund);
         fund = ask > 2 * fund ? ask : 2 * fund;
         if (fund == 0) fund = 1;
         engine_ram_limit_read();
