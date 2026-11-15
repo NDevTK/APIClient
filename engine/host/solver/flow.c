@@ -3854,34 +3854,6 @@ static void flow_arrive_at_virtual_time(Flow *f) {
     DCHECK_AGING_ONE_WINDOW(f, "a newcomer entered at the frontier's virtual time");
 }
 
-void flow_arrive_on_snapshot(Flow *sib, const Flow *snap, FlowPathMarks at_cut) {
-    DCHECK(sib != NULL && snap != NULL && sib != snap && sib->assembling && !sib->ix_in && sib->acct->up == NULL,
-           "an arm off a snapshot took its account outside its assembly, from itself, or after a fork's inheritance");
-    DCHECK(snap->cand_payload == NULL && flow_distance(snap) == 0.0,
-           "a snapshot standing before a source read is a candidate — source_cut_ask takes none");
-    /* The account: the from-baseline candidate's, founded at the frontier's virtual time. */
-    flow_arrive_at_virtual_time(sib);
-    /* The facts about the executed prefix, which a from-baseline candidate re-derives by replaying to this instant:
-       the units completed, the path's marks, and the priced decisions, under which it stands at the snapshot's
-       code site in its own ledger. */
-    sib->visits = snap->visits;
-    sib->pc = snap->pc;
-    sib->park_slots = snap->park_slots;
-    sib->trail = reply_trail_share(snap->trail);
-    sib->trail_seen = snap->trail_seen;
-    flow_paid_inherit(sib, snap);
-    flow_reads_inherit(sib, snap);
-    for (int i = 0; i < snap->assumed_slots_n; i++)
-        flow_assumed_slot_push(sib, snap->assumed_slots[i], snap->assumed_slot_names[i]);
-    for (int i = 0; i < snap->env_slots_n; i++) flow_env_slot_push(sib, snap->env_slots[i], snap->env_slot_names[i]);
-    flow_site_move(sib, flow_site_for(sib, snap->at->code->kind, snap->at->code->key));
-    sib->path_forced = at_cut.forced;
-    sib->forced_by = at_cut.forced_by;
-    sib->path_pinned = at_cut.pinned;
-    sib->path_peer_driven = at_cut.peer_driven;
-    sib->path_peer_pinned = at_cut.peer_pinned;
-}
-
 /* The programs a new flow starts with, installed by the session and asked at the one place a flow is created. The
    scheduler does not know what a document's programs are (the engine's inventory), so the answer arrives as a hook,
    as the timer, rendering and checkpoint steps do. Asked here rather than at each creator, because a flow with no

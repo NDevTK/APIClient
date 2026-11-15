@@ -2244,12 +2244,6 @@ void  flow_act_bank_running(uint64_t act, int64_t us);
    the fork is rank-neutral (reasoning at the definition). `at_branch` is the parent's path marks read where the
    fork took the sibling's decision and pin blobs. */
 void  flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch);
-/* The account of an @S candidate assembled as an arm of a held snapshot (solver/source_cut.h) instead of re-run
-   from the baseline: the from-baseline candidate's own account at the frontier's virtual time, since a candidate
-   founds its account whichever state it starts from, with the facts about the prefix the snapshot executed
-   (completed units, path marks `at_cut`, priced decisions, code site) that a replay would have re-derived. Called
-   by the assembly in place of flow_fork_inherit. */
-void  flow_arrive_on_snapshot(Flow *sib, const Flow *snap, FlowPathMarks at_cut);
 
 /* Release a flow the scheduler is not switched into: the one teardown for a frontier member, and the primitive
  * the partial self-park to the cold tier needs. It removes the flow and returns its RAM: its suspended frames,

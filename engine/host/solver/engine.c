@@ -5785,12 +5785,8 @@ static void engine_stand_rest(JSContext *ctx) {
     JS_FlowStandArm(left);
 }
 
-/* Which account an assembled arm takes: its parent's (a fork, flow_fork_inherit), or a new one at the frontier's
-   virtual time (an @S candidate forked off a held snapshot, flow_arrive_on_snapshot). */
-typedef enum { SIB_CONTINUES, SIB_ARRIVES } SibAccount;
-
-static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *clone, void *dec_blob,
-                                        void *pin_blob, FlowPathMarks marks, SibAccount account) {
+static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone, void *dec_blob,
+                                     void *pin_blob, FlowPathMarks marks) {
     DCHECK(parent != NULL, "a sibling was assembled with no parent flow — every field below is copied from one");
     DCHECK(dec_blob != NULL, "a sibling was assembled with no decision state — every branch its parent took would be "
                              "re-asked");
@@ -5837,11 +5833,10 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
     flow_assembly_begin(sib);
     parent->world = world_mint_child(fork_point);
     /* Its account is a child of the parent's too: the WFQ's two terms, taken over at the branch. First, because
-       it decides where the flow enters the queue. A candidate founds its own account whichever state it starts
-       from, so an arm off a snapshot arrives as a from-baseline candidate does; its world above still continues
-       the snapshot's, which is the timeline it stands in. */
-    if (account == SIB_ARRIVES) flow_arrive_on_snapshot(sib, parent, marks);
-    else                        flow_fork_inherit(sib, parent, marks);
+       it decides where the flow enters the queue. An @S candidate's arm off a held snapshot is a fork like any
+       other: it is an arm of the attacker source the snapshot stands before, which is no assumption and costs
+       nothing, so it joins the snapshot's family and ranks as the snapshot does. */
+    flow_fork_inherit(sib, parent, marks);
     /* The arm's coordinate is the parent's at the branch: its coordinate at the open step's entry, which the
        inheritance copied, and what that step ran before the fork, its compile work left out as the step's
        closing charge leaves it out (flow_age_running). A parent not holding the thread rests at its
@@ -6147,11 +6142,6 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
            "a fork finished with generator-state swaps still stashed — the sibling's cloned gen_data was never "
            "recorded on its delta");
     return sib;
-}
-
-static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone,
-                                     void *dec_blob, void *pin_blob, FlowPathMarks marks) {
-    return engine_sibling_assemble_as(ctx, parent, clone, dec_blob, pin_blob, marks, SIB_CONTINUES);
 }
 
 /* JSFlowControlHooks.fork: the branch's fork, the assembly above plus an arm to record. The handoff statics are
@@ -14427,6 +14417,9 @@ Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const stru
     DCHECK(flow_running() == NULL && standby != NULL && flow_held(standby) && flow_is_member(standby),
            "an arm was forked off a snapshot with a flow switched in, or off a member that is not a held standby");
     DCHECK(path != NULL, "an arm was forked off a snapshot with no frozen path to stand on");
+    DCHECK(standby->cand_payload == NULL && flow_distance(standby) == 0.0,
+           "a snapshot standing before a source read is a candidate — source_cut_ask takes none, and the arm "
+           "inherits the snapshot's fitness as a fork does");
     {
         int prev_reclaim = engine_reclaim_set(1);
         CowDelta *kept = engine_reclaim_keep_begin(standby);
@@ -14442,8 +14435,8 @@ Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const stru
        stands inside one; the clone asserts it. */
     flow_suspension_clone(ctx, standby, in_program, in_job, &clone, &parked, "a candidate's arm off a snapshot");
     /* The arm continues the path a descendant of this instant froze, from where the snapshot stands. */
-    sib = engine_sibling_assemble_as(ctx, standby, clone, decide_blob_on_path(path), concolic_pins_suspend(),
-                                     flow_path_marks(standby), SIB_ARRIVES);
+    sib = engine_sibling_assemble(ctx, standby, clone, decide_blob_on_path(path), concolic_pins_suspend(),
+                                  flow_path_marks(standby));
     sib->parked = parked;
     {
         long path_len = 0;

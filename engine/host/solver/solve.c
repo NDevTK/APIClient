@@ -2483,9 +2483,9 @@ static const char *cut_refusal(const Cand *e, const char *dl) {
 /* A candidate flow of search `e` carrying `payload`, standing on the path its detection froze, under the
    deliveries `dl` (flow_deliveries_text's format) or, for NULL, variant `v` of the search's composed messages
    with the payload in its slot. Where the search's cut serves it, the candidate is an arm of the snapshot
-   standing before the source's first read and replays the frozen path from there; otherwise it re-runs the
-   document from the baseline and replays the path from its start. Either way it founds its own account at the
-   frontier's virtual time. */
+   standing before the source's first read, joins the snapshot's family as a fork does (engine_cut_arm) and
+   replays the frozen path from there; otherwise it re-runs the document from the baseline and replays the path
+   from its start. */
 static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const char *dl, int v) {
     Flow *f;
     const char *why;
@@ -2507,6 +2507,12 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         return f;
     }
     e->cut_why = why;
+    /* Named residual. Not covered: a from-baseline candidate founds its own account at the frontier's clock
+       (flow_add_unseeded), so past its first quantum it ranks on its own ledger behind every family that has
+       emitted, where a cut arm ranks in the detecting flow's family. Next diff builds the join of this
+       candidate to the family of the flow that detected its search, held with `reinject`. Absence shows as a
+       search with `cutRefused` whose `turns` stop rising while its `candLive` holds and its document keeps
+       emitting. */
     /* A from-baseline candidate is this tool's act from its first park, so it is named before its seed grades the
        document's program loads. */
     f = flow_add_unseeded(ctx, JS_UNDEFINED, WORLD_NONE);
