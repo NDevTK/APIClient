@@ -508,6 +508,12 @@ void engine_request_park(void);
    closed. The caller holds no position in the frontier. Returns 1 if a flow was sold, so the caller retries, and 0
    at the floor or with no session, where its own CHECK is the answer. */
 int engine_reclaim_at_rest(void);
+/* A host act between steps whose allocations the refusal edge funds, from engine_rest_arm to engine_rest_disarm:
+   an allocation the allocator refuses there sells at rest, as engine_reclaim_at_rest does, and is asked again, so
+   only the floor refuses it. The act holds no position in the frontier and builds only host records (stamp 0),
+   which no sale reaches. Requires a live session, no flow stepping and no act already armed (asserted). */
+void engine_rest_arm(void);
+void engine_rest_disarm(void);
 /* RAM pressure, the scheduler's policy for when the cold tail relocates: at rest between two steps, while the
    instance's live bytes (solver/c_alloc.h's c_alloc_live) stand above `share` permille of its known limit, the lowest-value
    flow is sold to the cold tier. The limit is solver/ram_limit.h's: the wasm build's maximum linear memory, or the
@@ -1043,7 +1049,8 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
 /* The reply record a host hands engine_provide, built from the trusted zone's two halves (main.c's qjs_provide):
    `json`, the record's metadata as JSON text (`null` for a network error), and `body`/`n`, §2.2.4's bytes beside
    it, which core/fetch/fetch.h's fetch_reply_set_body writes onto the record. A network error carries no bytes
-   (asserted). Built in the host's time, between steps. Returns the record, owned, or JS_NULL for a network error. */
+   (asserted). Built in the host's time, between steps, and funded there (engine_rest_arm). Returns the record,
+   owned, or JS_NULL for a network error. */
 JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *body, size_t n);
 
 /* Refuse one request: `line` is the engine_pending_fetches line the zone judged, verbatim; the refusal is

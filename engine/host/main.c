@@ -1904,7 +1904,11 @@ QJS_EXPORT void qjs_host_answer(unsigned req, const char *json, unsigned complet
            "an answer's body arrived as a null pointer with a length — the pointer and the length describe ONE "
            "byte sequence, so an answer with no body at all passes both as nothing");
     {
-        JSValue v = json ? JS_ParseJSON(g_ctx, json, strlen(json), "<host-answer>") : JS_UNDEFINED;
+        JSValue v;
+
+        /* The answer's allocations, its body's copy among them, sell at rest when refused (engine_rest_arm). */
+        engine_rest_arm();
+        v = json ? JS_ParseJSON(g_ctx, json, strlen(json), "<host-answer>") : JS_UNDEFINED;
         /* A malformed answer is the host's bug; delivering the exception would surface as the document throwing. */
         DCHECK(!JS_IsException(v), "the host answered a synchronous request with text that is not JSON — the "
                                    "answer crosses as JSON so that it carries its type, and a bare string is "
@@ -1919,6 +1923,7 @@ QJS_EXPORT void qjs_host_answer(unsigned req, const char *json, unsigned complet
                    "the host answered with BYTES beside something that is not a record — an answer's body is a "
                    "field of the answer, so bytes arriving next to a number, a string or a `null` name a "
                    "record the host did not build");
+        engine_rest_disarm();
         /* Routed to one call site by id, never broadcast as a fetched body is, because the answer was computed
            under the asking flow's world; a zero return means that flow is gone and nobody waits. No timeline is
            named: this zone computed the value itself, so there is one of it. */

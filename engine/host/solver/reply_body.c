@@ -212,7 +212,7 @@ int reply_body_append(JSContext *ctx, const char *token, const char *state, cons
                       const char *meta)
 {
     int at = rb_open_find(token), terminal, declined = 0, nwake = 0;
-    JSValue src, items, waiters, kept, *wake;
+    JSValue src, items, waiters, kept, whole, *wake;
     uint32_t i, wn;
 
     if (at < 0) return 0;
@@ -224,14 +224,22 @@ int reply_body_append(JSContext *ctx, const char *token, const char *state, cons
            "its reason, and a piece in the middle carries the empty string");
     src = JS_DupValue(ctx, g_open[at].source);
     items = rb_get(ctx, src, "items");
+    /* The source's own records, the piece's copy and the whole reply among them, sell at rest when refused
+       (engine_rest_arm): no sale reaches an open body. The parks they answer are members, so the walk below is
+       not funded this way. Fetch §4.7 HTTP-network fetch: a transmission that ends abnormally errors a readable
+       stream with a TypeError. */
+    engine_rest_arm();
     if (n) rb_push(ctx, items, rb_item(ctx, REPLY_BODY_ENQUEUE, bytes, n));
+    whole = !strcmp(state, "end") ? rb_whole(ctx, src, meta) : JS_UNDEFINED;
+    if (!strcmp(state, "end")) rb_push(ctx, items, rb_item(ctx, REPLY_BODY_CLOSE, NULL, 0));
+    else if (!strcmp(state, "network")) rb_push(ctx, items, rb_item(ctx, REPLY_BODY_ERROR, NULL, 0));
+    engine_rest_disarm();
     terminal = strcmp(state, "more") != 0;
     if (!strcmp(state, "end")) {
-        JSValue whole = rb_whole(ctx, src, meta), mv = rb_get(ctx, src, "method"), uv = rb_get(ctx, src, "url");
+        JSValue mv = rb_get(ctx, src, "method"), uv = rb_get(ctx, src, "url");
         JSValue pv = rb_get(ctx, src, "prov"), dv = rb_get(ctx, src, "driven");
         const char *m = JS_ToCString(ctx, mv), *u = JS_ToCString(ctx, uv);
 
-        rb_push(ctx, items, rb_item(ctx, REPLY_BODY_CLOSE, NULL, 0));
         rb_put(ctx, src, "whole", JS_DupValue(ctx, whole));
         /* Learning from the reply happens once, where the whole body exists, as engine_provide does for a
            reply delivered whole; a head no park took (a paged-out flow's sale) carries no grade and, as in
@@ -245,10 +253,6 @@ int reply_body_append(JSContext *ctx, const char *token, const char *state, cons
         JS_FreeValue(ctx, pv);
         JS_FreeValue(ctx, dv);
         JS_FreeValue(ctx, whole);
-    } else if (!strcmp(state, "network")) {
-        /* Fetch §4.7 HTTP-network fetch: a transmission that ends abnormally errors a readable stream with a
-           TypeError. */
-        rb_push(ctx, items, rb_item(ctx, REPLY_BODY_ERROR, NULL, 0));
     } else if (!strcmp(state, "decline")) {
         rb_put(ctx, src, "declined", JS_NewString(ctx, meta));
         declined = 1;

@@ -4251,6 +4251,9 @@ JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *bod
            "a reply's body arrived as a null pointer with a length — the pointer and the length describe ONE "
            "byte sequence, so a host with an empty body passes an address and a zero, and a host with no reply "
            "at all passes the JSON `null` beside a null pointer");
+    /* The record's allocations, its body's copy among them, sell at rest when refused: the zone's bytes are the
+       only copy this engine is offered, so memory decides where members live, never whether the reply lands. */
+    engine_rest_arm();
     v = JS_ParseJSON(ctx, json, strlen(json), "<reply>");
     if (JS_IsException(v)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
@@ -4271,6 +4274,7 @@ JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *bod
                "one, so these bytes name a reply the trusted zone did and did not have at the same time "
                "(§5.6 stood on this sentence and is Fetch methods, where fetch() REJECTS over a network "
                "error rather than where one is defined)");
+    engine_rest_disarm();
     return v;
 }
 
@@ -14025,6 +14029,23 @@ int engine_reclaim_at_rest(void) {
     sold = JS_ReclaimMemory(JS_GetRuntime(g_sess_ctx), 0);
     engine_reclaim_set(prev);
     return sold;
+}
+
+/* See engine.h. The edge engine_reclaim_at_rest arms for one ask, armed for the act's allocations. */
+void engine_rest_arm(void) {
+    DCHECK(g_sess_live, "a host act was funded at rest with no session — there is no frontier to sell");
+    DCHECK(!g_reclaim_allowed && g_in_step == 0,
+           "a host act was funded at rest from inside a flow step, or inside another armed act — the step's own "
+           "allocations ask the edge armed, and disarming at this act's end would close a safepoint it did not open");
+    DCHECK(flow_running() == g_sess_cur,
+           "a host act was funded at rest with a switched-in flow that is not the running one — a sale would pick "
+           "it as the tail and release a delta that is applied to the heap");
+    engine_reclaim_set(1);
+}
+
+void engine_rest_disarm(void) {
+    DCHECK(g_reclaim_allowed && g_in_step == 0, "a host act's funding was closed with none open");
+    engine_reclaim_set(0);
 }
 
 void engine_set_ram_share(unsigned permille) {

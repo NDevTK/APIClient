@@ -1154,9 +1154,12 @@ void fetch_reply_set_body(JSContext *ctx, JSValueConst reply, const uint8_t *byt
         JS_FreeValue(ctx, had);
     }
 #endif
+    /* Every caller funds this copy at rest (solver/engine.h's engine_rest_arm), and a refusal at the floor stops in
+       JS_ThrowOutOfMemory, so what reaches the CHECK is a body past the instance's whole limit. */
     v = JS_NewArrayBufferCopy(ctx, bytes ? bytes : (const uint8_t *)"", n);
-    CHECK(!JS_IsException(v), "fetch: OOM copying a delivered reply's body into the engine's heap — the flow "
-                              "parked on it would resume reading a successful response with nothing in it");
+    CHECK(!JS_IsException(v), "fetch: a delivered reply's body is larger than the instance's whole memory limit, "
+                              "which no relocation can fund — the flow parked on it would resume reading a "
+                              "successful response with nothing in it");
     CHECK(JS_SetPropertyStr(ctx, reply, "body", v) >= 0, "fetch: a reply record refused its body");
 }
 
