@@ -20,22 +20,16 @@
  * whose first token is the `color(` function goes only to this component's reader, everything else goes only to
  * lexbor's, and the reader asserts that lexbor still rejects what it accepted — the day that assert fires,
  * lexbor has grown the production and this component's copy of it is to be deleted.
- * What is NOT lexbor's either way is the numeric part — HSL and HWB are converted to sRGB by CSS Color 4 §7.1
- * and §8.1's own algorithms, the named colours by §6.1's own table, and Lab, LCH, Oklab and OkLCh by §11's
- * colour conversion in its own component (css_color_convert.c), all ported as data and arithmetic.
+ * What is NOT lexbor's either way is the numeric part — the named colours by §6.1's own table, and every
+ * conversion between spaces (§7.1's and §8.1's HSL and HWB included) by §11 in its own component
+ * (css_color_convert.c), all ported as data and arithmetic.
  *
- * A COLOUR KEEPS THE SPACE IT WAS WRITTEN IN, because §11 makes that observable: converting a colour to the
- * space it is already in is not a conversion at all, so its MISSING components (`none`) survive, while
- * converting between two different spaces replaces every missing component with zero. `color(srgb none 1 0)` in
- * a colour well whose serialization is sRGB therefore keeps its `none`, and the same colour in a Display P3
- * well does not. Resolving `none` at parse time would delete that distinction before any caller could ask.
- * THE ONE EXCEPTION IS THE LAB FAMILY, and it is a deliberate one: `lab()`, `lch()`, `oklab()` and `oklch()`
- * are converted to sRGB by the parse. Their conversion is §11's, performed early — which is sound precisely
- * because every destination this component can be asked for is one of §10's predefined spaces, all nine of
- * which differ from all four of theirs, so §11 would replace their missing components with zero at whatever
- * later moment the conversion happened. The day a caller needs a lab() colour serialized AS `lab()` (CSSOM's
- * computed-value serialization is the one that will), the four spaces join CssColorSpace and the conversion
- * moves to the point of use; until then the four have no representation here and no way to be asked for. */
+ * A colour keeps the space it was written in, because §11 makes that observable: converting a colour to the
+ * space it is already in is not a conversion, so its missing components (`none`) survive, while converting
+ * between two spaces replaces each with zero. `lab()`, `lch()`, `oklab()` and `oklch()` therefore resolve to
+ * their own spaces (§15.2 "Resolving Lab and LCH values", §15.3 "Resolving Oklab and OkLCh values"); the
+ * legacy `hsl()` and `hwb()` resolve to sRGB (§7 "HSL Colors: hsl() and hsla() functions"' "HSL colors
+ * resolve to sRGB"). A caller that needs another space converts at the point of use. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_COLOR_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_COLOR_H
 #include <stdbool.h>
@@ -55,7 +49,7 @@
    `a` IS clamped to [0, 1] — CSS Color 4 §16.1.2: "<alpha-value>s which were specified outside the valid range
    are clamped at parse time".
    `missing` is CSS Color 4 §4.4's missing components, the `none` keyword: a missing component "behaves as a
-   zero value" for every purpose except two — §13.2's interpolation, and its own serialization, which "represents
+   zero value" for every purpose except two — §13.4's interpolation, and its own serialization, which "represents
    that component as being the none keyword". The zero is therefore stored in `c`/`a` as well, so nothing that
    computes with a colour has to consult the bitmap; only §11's conversion and the serializations do. */
 typedef struct {
@@ -65,7 +59,6 @@ typedef struct {
     unsigned missing;
 } CssColor;
 
-#define CSS_COLOR_MISSING_COMPONENT(i)  (1u << (unsigned)(i))
 #define CSS_COLOR_MISSING_ALPHA         (1u << 3)
 
 /* CSS Color 4's "opaque black" — `rgb(0 0 0 / 100%)`, the colour §4.10.5.1.14 falls to when the parse fails. */
@@ -87,6 +80,10 @@ bool css_color_parse_in(const char *text, size_t len, const CssColor *current, C
 /* CSS Color 4 §10.1's `<predefined-rgb> | <xyz-space>` keyword `name`, ASCII case-insensitively, as the space
    it names. False for any other ident, the lab family and the polar spaces included. */
 bool css_color_space_by_name(const char *name, size_t len, CssColorSpace *out);
+
+/* CSS Color 4 §13.3's `<color-space>` keyword `name` (the `color()` keywords plus lab, oklab, hsl, hwb, lch and
+   oklch), ASCII case-insensitively, as the space it names. False for any other ident. */
+bool css_color_space_by_interpolation_name(const char *name, size_t len, CssColorSpace *out);
 
 /* CSS Color 4 §11's CONVERTING COLORS, in place. Converting a colour to the space it is already in is NOT a
    conversion — §11 defines the algorithm only "where src and dest are different" — so it is an identity here,
@@ -121,14 +118,13 @@ void css_color_serialize_html(const CssColor *c, char out[8]);
    digits, a sign, a point and six decimals — and the separators. */
 #define CSS_COLOR_FUNCTION_MAX 1400
 
-/* CSS Color 4 §16.5's SERIALIZATION OF THE `color()` FUNCTION: "color(", the ASCII-lowercase colour space name,
-   the three components separated by single spaces, and — only when the alpha is not 1 — " / " and the alpha.
-   Every number is base ten with the "." decimal separator, six decimal places, trailing fractional zeroes
-   omitted along with a then-empty decimal point, and rounded towards +∞ rather than truncated. Six is the
-   figure §16.1.2 states for the alpha, and it satisfies §16.5's own minimum round-trip precision for every one
-   of the predefined spaces (the widest of which, the XYZ spaces, asks for 16 bits). A missing component is
-   written as the `none` keyword, which is what this form exists to be able to do.
-   Returns the length written, not counting the NUL. */
+/* CSS Color 4 §16's serialization of a colour in its own non-legacy form, chosen by its space: §16.5's
+   `color(<space> c0 c1 c2)` for a predefined space; §16.3's `lab()`/`lch()` and §16.4's `oklab()`/`oklch()`
+   with L, a, b and C as `<number>`s; and for hsl and hwb, which only CSS Color 5 §11.1's color-mix() result
+   can be in, that table's `color(srgb ...)`, or the modern `hsl()`/`hwb()` form with `%` components where a
+   component is missing. An alpha other than 1 follows " / ". Numbers are base ten with six decimals (§16.1.2's
+   figure, which meets every space's round-trip precision), trailing zeroes dropped, rounded towards +∞; a
+   missing component is `none`. Answers the length written, not counting the NUL. */
 size_t css_color_serialize_function(const CssColor *c, char out[CSS_COLOR_FUNCTION_MAX]);
 
 /* CSS Color 4 §16.2's SERIALIZATION OF AN sRGB VALUE — the LEGACY comma form, `rgb(255, 0, 0)` or
@@ -139,16 +135,26 @@ size_t css_color_serialize_function(const CssColor *c, char out[CSS_COLOR_FUNCTI
    Returns the length written, not counting the NUL. */
 size_t css_color_serialize_srgb(const CssColor *c, char out[CSS_COLOR_FUNCTION_MAX]);
 
-/* CSS Color 4 §13.2 "Color Space for Interpolation"'s `<color-interpolation-method>`, over a run of COMPONENT
-   VALUES — `in oklch`, `in oklch longer hue`, `in srgb`. Answers HOW MANY of them it consumed (2 or 4) and 0
-   for no match, because every caller meets this production inside a `||` and cannot match the rest of its own
-   grammar without knowing where this one ended; the production's first component is the literal `in`, so a
-   match is never empty and 0 is unambiguous.
-   IT IS EXPORTED BECAUSE §13.2 EXPORTS IT: "It is not used by this specification itself, only exposed so that
-   other specifications can use it." css-images-4 §3.3.1's conic gradient is the first caller here and
-   css-fonts-4's `palette-mix()` is the next, which is exactly why the production is not written inside either.
-   The components are spans — neither NUL-terminated nor lowercased — because CSS Syntax 3 §4 makes an ident
-   sequence a span of the author's own bytes and CSS compares idents ASCII case-insensitively. */
-unsigned css_color_interpolation_method_match(const char *const *w, const size_t *wl, unsigned n);
+/* §13.6 "Hue Interpolation"'s four algorithms; §13.3 makes `shorter` the default. */
+typedef enum {
+    CSS_HUE_SHORTER = 0,
+    CSS_HUE_LONGER,
+    CSS_HUE_INCREASING,
+    CSS_HUE_DECREASING
+} CssHueInterpolation;
+
+/* What a `<color-interpolation-method>` names: a space, and for a cylindrical one its hue algorithm. */
+typedef struct {
+    CssColorSpace space;
+    CssHueInterpolation hue;
+} CssColorInterpolationMethod;
+
+/* CSS Color 4 §13.3 "Color Space for Interpolation"'s `<color-interpolation-method>`, exported because §13.3
+   exports it for host syntaxes, over a run of component values (`in oklch`, `in oklch longer hue`). Answers
+   how many it consumed (2 or 4), 0 for no match, because every caller meets the production inside a `||`.
+   On a match `*out` is the method. The components are spans of the author's bytes, compared ASCII
+   case-insensitively. */
+unsigned css_color_interpolation_method_match(const char *const *w, const size_t *wl, unsigned n,
+                                             CssColorInterpolationMethod *out);
 
 #endif

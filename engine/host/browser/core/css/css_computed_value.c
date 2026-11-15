@@ -3549,7 +3549,8 @@ static bool css_cv_current_color(lxb_dom_element_t *el, const char *name, CssCol
  * which absence it is. In a release build a `false` is what each of those arms already answered by leaving
  * `css_resolved_value`'s switch, so the release arm of this algorithm is unchanged by the split.
  * `out` is written only on a true answer. */
-bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out)
+/* css_used_color's derivation, answering the colour in the space its value resolves to (CSS Color 4 §15). */
+static bool css_used_color_in_space(lxb_dom_element_t *el, const char *name, CssColor *out)
 {
     CssColor current, *cur = NULL;
     char *spec;
@@ -3609,9 +3610,13 @@ bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out)
         return false;
     }
     free(spec);
-    /* §11's conversion, which is what makes every consumer's colour sRGB's: a `lab()` or an `oklch()`
-       declaration is a colour in another space until this runs, and both of this entry's readers — §16.2's
-       serialization and core/paint/display_list.h's ink — are stated for sRGB. */
+    return true;
+}
+
+bool css_used_color(lxb_dom_element_t *el, const char *name, CssColor *out)
+{
+    /* §11's conversion to sRGB, the space core/paint/display_list.h's ink is stated in. */
+    if (!css_used_color_in_space(el, name, out)) return false;
     css_color_convert(out, CSS_COLOR_SPACE_SRGB);
     return true;
 }
@@ -3968,12 +3973,15 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         /* A FALSE ANSWER LEAVES THE SWITCH, which is what each of the arms that moved into `css_used_color`
            already did: its two DFAILs name the absence in dev, and in release the `break` below is the same
            `break` this case had. */
-        /* Named residual: CSS Color 4 §16.2 "Serializing sRGB values" keeps the legacy form for the legacy
-           syntaxes only, so a color() or a CSS Color 5 color-mix() value is owed §16.5's `color()` form here.
-           The next diff carries whether a used colour came from a legacy syntax through css_used_color. Its
-           absence shows as a resolved colour reading `rgb(...)` for a value declared in a non-legacy form. */
-        if (!css_used_color(el, name, &color)) break;
-        css_color_serialize_srgb(&color, text);
+        /* CSS Color 4 §16 serializes a colour in the space it resolved to: §16.2's legacy form for sRGB, and
+           each other space's own form.
+           Named residual: §16.2 "Serializing sRGB values" keeps the legacy form for the legacy syntaxes only,
+           so a `color(srgb ...)` value, or a CSS Color 5 color-mix() in srgb, is owed §16.5's `color()` form
+           here. The next diff carries whether an sRGB used colour came from a legacy syntax. Its absence
+           shows as a resolved colour reading `rgb(...)` for an sRGB value declared in a non-legacy form. */
+        if (!css_used_color_in_space(el, name, &color)) break;
+        if (color.space == CSS_COLOR_SPACE_SRGB) css_color_serialize_srgb(&color, text);
+        else css_color_serialize_function(&color, text);
         return JS_NewString(ctx, text);
     }
     case CSS_RESOLVED_LINE_HEIGHT: {

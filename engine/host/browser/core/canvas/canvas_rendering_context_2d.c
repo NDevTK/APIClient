@@ -1465,16 +1465,6 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
  * `currentcolor` to a canvas whose computed `color` is not the initial one and read the member back — this
  * build answers the initial colour's serialization where a browser answers the element's.
  *
- * NAMED RESIDUAL — THE LAB FAMILY'S OWN SERIALIZATION. WHAT IS NOT COVERED: §4.12.5.1.10's round trip for a
- * colour written in `lab()`, `lch()`, `oklab()` or `oklch()`. core/css/css_color.h converts all four to sRGB
- * AT THE PARSE and names the day a caller would need otherwise; this member is that caller, and CSS Color 4
- * §16.2.1 states the case in its own worked example — a fill style set to `lab(29% 39 20)` reads back as
- * `lab(29 39 20)`. WHAT THE NEXT DIFF BUILDS: the four spaces joining `CssColorSpace`, with §11's conversion
- * moved from the parse to the point of use, which is core/css/css_color.h's own stated condition and not this
- * file's to decide. HOW ITS ABSENCE WOULD SHOW: assign a colour in any of the four and read the member back —
- * this build answers an `rgb()` or `rgba()` serialization where the standard's own example answers the
- * function the page wrote.
- *
  * NAMED RESIDUAL — THE RECT PAINTERS, AND THE CLAUSE THAT STOOD HERE NAMED A SCOPE THAT IS NOT COHERENT. The
  * retired clause said the next diff was `the FILL road as one landing` — the transformation matrix with
  * CanvasTransform's setters, `fillStyle` with a CSS colour, the ten path builders, `clearRect`/`fillRect` and

@@ -1,4 +1,5 @@
 /* CSS Color 5 §3 "Mixing Colors: the color-mix() Function". See css_color_mix.h. */
+#include <math.h>
 #include <string.h>
 
 #include <lexbor/css/css.h>
@@ -152,34 +153,106 @@ done:
     return res;
 }
 
-/* `c` converted to the interpolation space `space` with CSS Color 4 §13.4 "Interpolating with Missing
-   Components"' carried-forward components re-inserted. Every CssColorSpace member is an RGB or XYZ space, and
-   §13.4's table makes r, g and b analogous to x, y and z, so a missing component carries forward by index. */
+/* CSS Color 4 §13.4 "Interpolating with Missing Components"' analogous-component categories. Whiteness and
+   blackness have no analog; the XYZ spaces are "super-saturated RGB spaces". */
+typedef enum { CCM_NONE, CCM_RED, CCM_GREEN, CCM_BLUE, CCM_LIGHTNESS, CCM_COLORFULNESS, CCM_HUE, CCM_OPP_A,
+               CCM_OPP_B } CcmCategory;
+
+static void ccm_categories(CssColorSpace space, CcmCategory cat[3])
+{
+    switch (space) {
+    case CSS_COLOR_SPACE_LAB: case CSS_COLOR_SPACE_OKLAB:
+        cat[0] = CCM_LIGHTNESS; cat[1] = CCM_OPP_A; cat[2] = CCM_OPP_B; return;
+    case CSS_COLOR_SPACE_LCH: case CSS_COLOR_SPACE_OKLCH:
+        cat[0] = CCM_LIGHTNESS; cat[1] = CCM_COLORFULNESS; cat[2] = CCM_HUE; return;
+    case CSS_COLOR_SPACE_HSL:
+        cat[0] = CCM_HUE; cat[1] = CCM_COLORFULNESS; cat[2] = CCM_LIGHTNESS; return;
+    case CSS_COLOR_SPACE_HWB:
+        cat[0] = CCM_HUE; cat[1] = CCM_NONE; cat[2] = CCM_NONE; return;
+    default:
+        DCHECKF(css_color_space_hue_index(space) < 0, "colour space %d is cylindrical and has no categories here",
+                (int)space);
+        cat[0] = CCM_RED; cat[1] = CCM_GREEN; cat[2] = CCM_BLUE; return;
+    }
+}
+
+/* `c` converted to the interpolation space `space` with §13.4's carried-forward components re-inserted: a
+   missing component whose category `space` also has, and, where every component of the source's remaining
+   analogous set is missing, the whole of the destination's remaining set. Carrying is decided from `c`'s own
+   missing components, before §11.2's powerless handling. */
 static void ccm_to_space(CssColor *c, CssColorSpace space)
 {
-    unsigned carried = c->missing & (CSS_COLOR_MISSING_COMPONENT(0) | CSS_COLOR_MISSING_COMPONENT(1) |
-                                     CSS_COLOR_MISSING_COMPONENT(2));
-    int i;
+    CcmCategory from[3], to[3];
+    unsigned carried = 0u, src_rest = 0u, dst_rest = 0u, src_missing = c->missing;
+    int i, j;
 
+    if (c->space == space) return;
+    ccm_categories(c->space, from);
+    ccm_categories(space, to);
+    for (i = 0; i < 3; i++) {
+        bool analogous = false;
+
+        for (j = 0; j < 3; j++) {
+            if (from[i] != CCM_NONE && from[i] == to[j]) {
+                analogous = true;
+                if (src_missing & CSS_COLOR_MISSING_COMPONENT(i)) carried |= CSS_COLOR_MISSING_COMPONENT(j);
+            }
+        }
+        if (!analogous) src_rest |= CSS_COLOR_MISSING_COMPONENT(i);
+    }
+    for (j = 0; j < 3; j++) {
+        bool analogous = false;
+
+        for (i = 0; i < 3; i++)
+            if (to[j] != CCM_NONE && to[j] == from[i]) analogous = true;
+        if (!analogous) dst_rest |= CSS_COLOR_MISSING_COMPONENT(j);
+    }
+    if (src_rest != 0u && (src_missing & src_rest) == src_rest) carried |= dst_rest;
     css_color_convert(c, space);
     for (i = 0; i < 3; i++)
         if (carried & CSS_COLOR_MISSING_COMPONENT(i)) c->c[i] = 0.0;
     c->missing |= carried;
 }
 
-/* CSS Color 4 §13 "Color Interpolation" of `a` and `b` at progress `p` (the amount of `b`, §13.2
-   "Component-wise Linear Interpolation"), in the rectangular space `space`: §13.4's fill of a component
-   missing in one colour from the other, then §13.5 "Interpolating with Alpha"'s premultiplication. */
-static CssColor ccm_interpolate(CssColor a, CssColor b, double p, CssColorSpace space)
+/* CSS Color 4 §13.6 "Hue Interpolation"'s fix-up of the hues `*h1` and `*h2` for `method`. */
+static void ccm_hue_fixup(double *h1, double *h2, CssHueInterpolation method)
 {
-    CssColor r = { space, { 0.0, 0.0, 0.0 }, 0.0, 0u };
+    double d = *h2 - *h1;
+
+    switch (method) {
+    case CSS_HUE_SHORTER:     /* §13.6.1 */
+        if (d > 180.0) *h1 += 360.0;
+        else if (d < -180.0) *h2 += 360.0;
+        return;
+    case CSS_HUE_LONGER:      /* §13.6.2 */
+        if (d > 0.0 && d < 180.0) *h1 += 360.0;
+        else if (d > -180.0 && d <= 0.0) *h2 += 360.0;
+        return;
+    case CSS_HUE_INCREASING:  /* §13.6.3 */
+        if (*h2 < *h1) *h2 += 360.0;
+        return;
+    case CSS_HUE_DECREASING:  /* §13.6.4 */
+        if (*h1 < *h2) *h1 += 360.0;
+        return;
+    }
+    DFAILF("hue interpolation method %d is not one of §13.6's four", (int)method);
+}
+
+/* CSS Color 4 §13 "Color Interpolation" of `a` and `b` at progress `p` (the amount of `b`, §13.2
+   "Component-wise Linear Interpolation") in `m`'s space: §13.4's fill of a component missing in one colour
+   from the other, §13.6's hue fix-up, and §13.5 "Interpolating with Alpha"'s premultiplication, which leaves a
+   cylindrical space's hue alone. */
+static CssColor ccm_interpolate(CssColor a, CssColor b, double p, const CssColorInterpolationMethod *m)
+{
+    CssColor r = { m->space, { 0.0, 0.0, 0.0 }, 0.0, 0u };
+    int hue = css_color_space_hue_index(m->space);
     bool alpha_none;
     int i;
 
     DCHECK(p >= 0.0 && p <= 1.0, "a colour interpolation progress outside [0, 1]: normalized mix percentages "
                                  "are non-negative and sum to their combined percentage");
-    ccm_to_space(&a, space);
-    ccm_to_space(&b, space);
+    ccm_to_space(&a, m->space);
+    ccm_to_space(&b, m->space);
     for (i = 0; i < 4; i++) {
         unsigned bit = i < 3 ? CSS_COLOR_MISSING_COMPONENT(i) : CSS_COLOR_MISSING_ALPHA;
         double *va = i < 3 ? &a.c[i] : &a.a, *vb = i < 3 ? &b.c[i] : &b.a;
@@ -188,20 +261,27 @@ static CssColor ccm_interpolate(CssColor a, CssColor b, double p, CssColorSpace 
         else if ((b.missing & bit) && !(a.missing & bit)) { *vb = *va; b.missing &= ~bit; }
     }
     /* After the fill a value is missing only where both are, so one colour's flag answers for the pair. */
+    if (hue >= 0 && !(a.missing & CSS_COLOR_MISSING_COMPONENT(hue))) ccm_hue_fixup(&a.c[hue], &b.c[hue], m->hue);
     alpha_none = (a.missing & CSS_COLOR_MISSING_ALPHA) != 0;
     if (alpha_none) r.missing |= CSS_COLOR_MISSING_ALPHA;
     else r.a = a.a * (1.0 - p) + b.a * p;
     for (i = 0; i < 3; i++) {
+        bool premultiply = !alpha_none && i != hue;
         double pa, pb;
 
         if (a.missing & CSS_COLOR_MISSING_COMPONENT(i)) {
             r.missing |= CSS_COLOR_MISSING_COMPONENT(i);
             continue;
         }
-        pa = alpha_none ? a.c[i] : a.c[i] * a.a;
-        pb = alpha_none ? b.c[i] : b.c[i] * b.a;
+        pa = premultiply ? a.c[i] * a.a : a.c[i];
+        pb = premultiply ? b.c[i] * b.a : b.c[i];
         r.c[i] = pa * (1.0 - p) + pb * p;
-        if (!alpha_none && r.a != 0.0) r.c[i] /= r.a;
+        if (premultiply && r.a != 0.0) r.c[i] /= r.a;
+    }
+    if (hue >= 0 && !(r.missing & CSS_COLOR_MISSING_COMPONENT(hue))) {
+        /* §4.3 normalizes a `<hue>` into [0, 360); a fixed-up arc can leave the interpolated one above it. */
+        r.c[hue] = fmod(r.c[hue], 360.0);
+        if (r.c[hue] < 0.0) r.c[hue] += 360.0;
     }
     return r;
 }
@@ -267,8 +347,8 @@ CssColorMixResult css_color_mix_parse(const char *text, size_t len, const CssCol
     CcmSegment *segs;
     CcmItem *items = NULL;
     size_t nsegs, first = 0, n = 0, i;
-    CssColorSpace space = CSS_COLOR_SPACE_SRGB;
-    bool space_known = false;
+    /* §3.1 "Colorspace for mixing": "If no color interpolation method is specified, assume Oklab." */
+    CssColorInterpolationMethod method = { CSS_COLOR_SPACE_OKLAB, CSS_HUE_SHORTER };
     CssColorMixResult res;
     double leftover;
     CssColor color;
@@ -292,8 +372,7 @@ CssColorMixResult css_color_mix_parse(const char *text, size_t len, const CssCol
             w[k] = text + segs[0].comp[k].start;
             wl[k] = segs[0].comp[k].end - segs[0].comp[k].start;
         }
-        if (css_color_interpolation_method_match(w, wl, segs[0].n) != segs[0].n) goto done;
-        space_known = css_color_space_by_name(w[1], wl[1], &space);
+        if (css_color_interpolation_method_match(w, wl, segs[0].n, &method) != segs[0].n) goto done;
         first = 1;
     }
     if (nsegs <= first) goto done;
@@ -301,25 +380,18 @@ CssColorMixResult css_color_mix_parse(const char *text, size_t len, const CssCol
     CHECK(items != NULL, "css color-mix: OOM holding the mix items");
     for (i = first; i < nsegs; i++)
         if (!ccm_item(text, &segs[i], current, &items[n++])) goto done;
-    /* §3.1 "Colorspace for mixing": "If no color interpolation method is specified, assume Oklab." */
-    if (!space_known) {
-        DFAIL("a color-mix() mixes in lab, oklab (the default) or a polar space, and CssColorSpace has none of "
-              "them: css_color.c converts that family to sRGB at parse. WHAT TO BUILD: the lab family and the "
-              "polar spaces as CssColorSpace members with §11's conversions in both directions, and §13.6 "
-              "\"Hue Interpolation\" for the polar ones");
-        goto done;
-    }
     /* §3.3 "Calculating the Result of color-mix". */
     leftover = ccm_normalize(items, n);
     color = items[0].color;
-    if (n == 1) ccm_to_space(&color, space);
+    if (n == 1) ccm_to_space(&color, method.space);
     else {
         double pct = items[0].pct;
 
         for (i = 1; i < n; i++) {
             double combined = pct + items[i].pct;
 
-            color = ccm_interpolate(color, items[i].color, combined > 0.0 ? items[i].pct / combined : 0.5, space);
+            color = ccm_interpolate(color, items[i].color, combined > 0.0 ? items[i].pct / combined : 0.5,
+                                    &method);
             pct = combined;
         }
     }

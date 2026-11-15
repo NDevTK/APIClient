@@ -491,15 +491,16 @@ static bool img_gradient_prefix(const char *g, size_t gl, ImgPrefixFn prefix)
     size_t wl[IMG_MAX_WORDS];
     int n = img_words(g, gl, w, wl, IMG_MAX_WORDS), i, took;
     unsigned method;
+    CssColorInterpolationMethod parsed;
 
     if (n <= 0) return false;
-    method = css_color_interpolation_method_match(w, wl, (unsigned)n);
+    method = css_color_interpolation_method_match(w, wl, (unsigned)n, &parsed);
     i = (int)method;
     took = prefix(w + i, wl + i, n - i);
     if (took < 0) return false;
     i += took;
     if (method == 0 && i < n)
-        i += (int)css_color_interpolation_method_match(w + i, wl + i, (unsigned)(n - i));
+        i += (int)css_color_interpolation_method_match(w + i, wl + i, (unsigned)(n - i), &parsed);
     return i == n;
 }
 

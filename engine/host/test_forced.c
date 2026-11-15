@@ -40766,17 +40766,17 @@ TF_UNIT void css_property_grammar_selftest(void)
           "names the production; this row is the witness for the ROUTE, and a defect in either reads here as "
           "a gradient refusing a colour stop" },
         { "<image>", "linear-gradient(in oklch, red, blue)", true,
-          "css-images-4 §3.2.1 \"Adding <color-interpolation-method>\" hangs CSS Color 4 §13.2 \"Color Space "
+          "css-images-4 §3.2.1 \"Adding <color-interpolation-method>\" hangs CSS Color 4 §13.3 \"Color Space "
           "for Interpolation\"'s production off the LINEAR and RADIAL families and not only the conic one, and "
           "its `||` makes the method a complete prefix on its own" },
         { "<image>", "linear-gradient(to right in oklch, red, blue)", true,
           "and `||` is one-or-more IN ANY ORDER, so the method is tried at BOTH ends of the group — a group "
           "whose method always led would leave the trailing arm unasked" },
         { "<image>", "radial-gradient(in oklab, red, blue)", true,
-          "§3.2.1 by its own title is written over the radial family too, and `oklab` is one of §13.2's "
+          "§3.2.1 by its own title is written over the radial family too, and `oklab` is one of §13.3's "
           "`<rectangular-color-space>`s" },
         { "<image>", "linear-gradient(in hsl longer hue, red, blue)", true,
-          "§13.2's `<hue-interpolation-method>`, which is TWO components because the literal `hue` sits INSIDE "
+          "§13.3's `<hue-interpolation-method>`, which is TWO components because the literal `hue` sits INSIDE "
           "the production rather than after it" },
         { "<image>", "linear-gradient(in oklab longer hue, red, blue)", false,
           "and it is POLAR-ONLY — `oklab` is rectangular, so the method ends at the space and leaves two "

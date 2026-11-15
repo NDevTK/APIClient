@@ -147,6 +147,17 @@ static const CssColorSpaceKeyword CSS_COLOR_SPACE_KEYWORDS[] = {
     { "xyz",               CSS_COLOR_SPACE_XYZ_D65 },
 };
 
+/* §13.3's `<color-space>` members that `color()` does not name. Each is also the function name §16.3 and §16.4
+   serialize a colour in that space with. */
+static const CssColorSpaceKeyword CSS_COLOR_SPACE_OWN_FUNCTIONS[] = {
+    { "lab",   CSS_COLOR_SPACE_LAB },
+    { "oklab", CSS_COLOR_SPACE_OKLAB },
+    { "hsl",   CSS_COLOR_SPACE_HSL },
+    { "hwb",   CSS_COLOR_SPACE_HWB },
+    { "lch",   CSS_COLOR_SPACE_LCH },
+    { "oklch", CSS_COLOR_SPACE_OKLCH },
+};
+
 /* A CSS keyword is ASCII case-insensitive — §16.5's own example serializes `color(dIsPlAy-P3 ...)` — and the
    token's text is whatever the author wrote, so the comparison folds rather than the table. */
 static bool css_ascii_ci_eq(const char *a, size_t alen, const char *b)
@@ -182,6 +193,21 @@ bool css_color_space_by_name(const char *name, size_t len, CssColorSpace *out)
     return false;
 }
 
+bool css_color_space_by_interpolation_name(const char *name, size_t len, CssColorSpace *out)
+{
+    size_t i;
+
+    if (css_color_space_by_name(name, len, out)) return true;
+    for (i = 0; i < sizeof CSS_COLOR_SPACE_OWN_FUNCTIONS / sizeof CSS_COLOR_SPACE_OWN_FUNCTIONS[0]; i++) {
+        if (css_ascii_ci_eq(name, len, CSS_COLOR_SPACE_OWN_FUNCTIONS[i].name)) {
+            *out = CSS_COLOR_SPACE_OWN_FUNCTIONS[i].space;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The lowercase name §16 writes for `space`: its first `color()` keyword, or its own function's name. */
 static const char *css_color_space_name(CssColorSpace space)
 {
     size_t i;
@@ -189,78 +215,48 @@ static const char *css_color_space_name(CssColorSpace space)
     for (i = 0; i < sizeof CSS_COLOR_SPACE_KEYWORDS / sizeof CSS_COLOR_SPACE_KEYWORDS[0]; i++) {
         if (CSS_COLOR_SPACE_KEYWORDS[i].space == space) return CSS_COLOR_SPACE_KEYWORDS[i].name;
     }
-    DFAIL("a colour space has no keyword in CSS Color 4 §10's table — every member of CssColorSpace is a space "
-          "the color() grammar names, so a member without a name is one that was added to the enum and not to "
-          "the keyword table it is parsed and serialized through");
+    for (i = 0; i < sizeof CSS_COLOR_SPACE_OWN_FUNCTIONS / sizeof CSS_COLOR_SPACE_OWN_FUNCTIONS[0]; i++) {
+        if (CSS_COLOR_SPACE_OWN_FUNCTIONS[i].space == space) return CSS_COLOR_SPACE_OWN_FUNCTIONS[i].name;
+    }
+    DFAIL("a CssColorSpace member has no name in either keyword table: a member was added to the enum and not "
+          "to the table it is parsed and serialized through");
     return "srgb";
 }
 
-/* ---- CSS Color 4 §13.2 "Color Space for Interpolation"'s `<color-interpolation-method>` ---------------------
+/* ---- CSS Color 4 §13.3 "Color Space for Interpolation"'s `<color-interpolation-method>` ------------------
  *
  * <color-interpolation-method> = in [ <rectangular-color-space> | <polar-color-space> <hue-interpolation-method>? ]
- * <rectangular-color-space> = srgb | srgb-linear | display-p3 | display-p3-linear | a98-rgb | prophoto-rgb
- *                           | rec2020 | lab | oklab | <xyz-space>
- * <xyz-space> = xyz | xyz-d50 | xyz-d65
- * <polar-color-space> = hsl | hwb | lch | oklch
  * <hue-interpolation-method> = [ shorter | longer | increasing | decreasing ] hue
  *
- * IT IS THIS COMPONENT'S EVEN THOUGH NO COLOUR COMES OUT OF IT, and §13.2 says so in its own words: the
- * production "is not used by this specification itself, only exposed so that other specifications can use it".
- * Its operands are CSS Color 4's own colour spaces, so a copy written inside the first module that names it
- * would be that module's private idea of which spaces exist — which is the reason css_color.h's banner already
- * gives for `<color>` not living inside its callers.
- *
- * THE RECTANGULAR SET IS THE `color()` TABLE PLUS TWO, AND THE TWO ARE NAMED RATHER THAN COPIED. §10.1's
- * `<predefined-rgb> | <xyz-space>` and §13.2's `<rectangular-color-space>` are the same ten keywords with
- * `lab` and `oklab` added, so the ten are read out of CSS_COLOR_SPACE_KEYWORDS and only the delta is written
- * down. The delta exists for a reason the header already states: the lab family has no member of
- * CssColorSpace, because this component converts lab(), lch(), oklab() and oklch() to sRGB at parse time and
- * has nothing left to name them with. This production asks whether the AUTHOR WROTE A SPACE THE STANDARD
- * NAMES, which is a question about the grammar rather than about what this component can represent — so the
- * two are admitted here, and this list is what gets DELETED on the day the lab family joins the enum.
- *
- * THE ANSWER IS A COUNT OF COMPONENT VALUES, exactly as css_position_match's is, because every caller meets
- * this production inside a `||` and cannot match the rest of its own grammar without knowing where this one
- * ended. Zero is "no match" and is distinguishable from a match because the production's own first component
- * is the literal `in`, so a match is never empty. */
-static const char *const CSS_RECTANGULAR_EXTRA[] = { "lab", "oklab" };
-static const char *const CSS_POLAR_COLOR_SPACES[] = { "hsl", "hwb", "lch", "oklch" };
-static const char *const CSS_HUE_INTERPOLATION[] = { "shorter", "longer", "increasing", "decreasing" };
+ * The answer is a count of component values because every caller meets this production inside a `||`; zero is
+ * "no match", since the production's first component is the literal `in`. */
+static const char *const CSS_HUE_INTERPOLATION[] = {
+    [CSS_HUE_SHORTER] = "shorter", [CSS_HUE_LONGER] = "longer",
+    [CSS_HUE_INCREASING] = "increasing", [CSS_HUE_DECREASING] = "decreasing"
+};
 
-static bool css_color_kw_in(const char *const *set, size_t count, const char *w, size_t wl)
+unsigned css_color_interpolation_method_match(const char *const *w, const size_t *wl, unsigned n,
+                                             CssColorInterpolationMethod *out)
 {
-    size_t i;
-
-    for (i = 0; i < count; i++)
-        if (css_ascii_ci_eq(w, wl, set[i])) return true;
-    return false;
-}
-
-unsigned css_color_interpolation_method_match(const char *const *w, const size_t *wl, unsigned n)
-{
-    CssColorSpace space;
+    CssColorInterpolationMethod m = { CSS_COLOR_SPACE_SRGB, CSS_HUE_SHORTER };
+    unsigned h;
 
     DCHECK(n == 0 || (w != NULL && wl != NULL),
-           "CSS Color 4 §13.2's <color-interpolation-method> was handed a component count with no components "
+           "CSS Color 4 §13.3's <color-interpolation-method> was handed a component count with no components "
            "to read — the count and the arrays are one argument and have come apart at a caller");
+    DCHECK(out != NULL, "CSS Color 4 §13.3's <color-interpolation-method> was matched with nowhere to put it");
     if (n < 2 || !css_ascii_ci_eq(w[0], wl[0], "in")) return 0;
-    if (css_color_space_by_name(w[1], wl[1], &space) ||
-        css_color_kw_in(CSS_RECTANGULAR_EXTRA,
-                        sizeof CSS_RECTANGULAR_EXTRA / sizeof CSS_RECTANGULAR_EXTRA[0], w[1], wl[1]))
-        return 2;
-    if (!css_color_kw_in(CSS_POLAR_COLOR_SPACES,
-                         sizeof CSS_POLAR_COLOR_SPACES / sizeof CSS_POLAR_COLOR_SPACES[0], w[1], wl[1]))
-        return 0;
-    /* `<hue-interpolation-method>` IS TWO COMPONENTS AND BOTH ARE REQUIRED WHEN IT IS PRESENT — the literal
-       `hue` is inside the production, not after it — so a lone `in oklch shorter` matches this production only
-       as far as `oklch` and leaves the caller a component no arm of its grammar admits, which is the refusal
-       the standard's own bracketing asks for. It is also POLAR-ONLY: a rectangular space returns above, so
-       `in srgb shorter hue` ends at `srgb` and its caller refuses the remainder. */
-    if (n >= 4 &&
-        css_color_kw_in(CSS_HUE_INTERPOLATION,
-                        sizeof CSS_HUE_INTERPOLATION / sizeof CSS_HUE_INTERPOLATION[0], w[2], wl[2]) &&
-        css_ascii_ci_eq(w[3], wl[3], "hue"))
-        return 4;
+    if (!css_color_space_by_interpolation_name(w[1], wl[1], &m.space)) return 0;
+    *out = m;
+    /* `<hue-interpolation-method>` is two components, both required, and polar-only: `in oklch shorter` and
+       `in srgb shorter hue` match only as far as the space and leave the caller a component it refuses. */
+    if (n < 4 || css_color_space_hue_index(m.space) < 0 || !css_ascii_ci_eq(w[3], wl[3], "hue")) return 2;
+    for (h = 0; h < sizeof CSS_HUE_INTERPOLATION / sizeof CSS_HUE_INTERPOLATION[0]; h++) {
+        if (css_ascii_ci_eq(w[2], wl[2], CSS_HUE_INTERPOLATION[h])) {
+            out->hue = (CssHueInterpolation)h;
+            return 4;
+        }
+    }
     return 2;
 }
 
@@ -306,55 +302,53 @@ static double css_alpha(const lxb_css_value_number_percentage_t *np, bool *missi
     }
 }
 
-/* An hsl()/hwb() percentage argument, in its own 0-100 reference range. Clamped there: CSS Color 4 states the
-   parse-time clamping its §7.1 sample code then assumes has already happened. A `none` is a zero and NOT a
-   missing component of the answer: what is missing is the saturation or the whiteness, and once §7.1 has run
-   there is no such component left to be missing — the three the caller receives are red, green and blue. */
-static double css_percentage(const lxb_css_value_percentage_type_t *pt)
+/* An hsl()/hwb() percentage argument in its 0-100 reference range, clamped there at parse time as §7.1's
+   sample code assumes. `none` sets `*missing` and answers §4.4's zero. */
+static double css_percentage(const lxb_css_value_percentage_type_t *pt, bool *missing)
 {
-    if (pt->type == LXB_CSS_VALUE_NONE) return 0.0;
+    *missing = pt->type == LXB_CSS_VALUE_NONE;
+    if (*missing) return 0.0;
     DCHECK(pt->type == LXB_CSS_VALUE__PERCENTAGE,
            "an hsl() or hwb() argument came back from lexbor as neither a percentage nor `none`");
     return css_clamp(pt->percentage.num, 0.0, 100.0);
 }
 
-/* A `<hue>` in DEGREES. CSS Values 4 defines the four angle units against the degree, and `none` is a missing
-   component, which resolves to 0 for the same reason the saturation above does. The value is NOT normalised
-   into [0, 360): §7.1's own algorithm takes the hue modulo 12 after dividing by 30, which is where the wrap
-   belongs. */
-static double css_hue_degrees(const lxb_css_value_hue_t *h)
+/* A `<hue>` in degrees, normalized into [0, 360) as CSS Color 4 §4.3 "Representing Cylindrical-coordinate
+   Hues: the <hue> syntax" says. `none` sets `*missing` and answers §4.4's zero. */
+static double css_hue_degrees(const lxb_css_value_hue_t *h, bool *missing)
 {
     double n;
 
-    if (h->type == LXB_CSS_VALUE_NONE) return 0.0;
-    if (h->type == LXB_CSS_VALUE__NUMBER) return h->u.number.num;
-    DCHECK(h->type == LXB_CSS_VALUE__ANGLE,
-           "a <hue> came back from lexbor as neither a number, an angle nor `none`");
-    n = h->u.angle.num;
-    switch (h->u.angle.unit) {
-    case LXB_CSS_UNIT_DEG:  return n;
-    case LXB_CSS_UNIT_GRAD: return n * 360.0 / 400.0;
-    case LXB_CSS_UNIT_RAD:  return n * 180.0 / M_PI;
-    case LXB_CSS_UNIT_TURN: return n * 360.0;
-    default:
-        DFAIL("a <hue> carried an angle unit that is not deg, grad, rad or turn — CSS Values 4 defines four");
-        return 0.0;
+    *missing = false;
+    if (h->type == LXB_CSS_VALUE_NONE) { *missing = true; return 0.0; }
+    if (h->type == LXB_CSS_VALUE__NUMBER) n = h->u.number.num;
+    else {
+        DCHECK(h->type == LXB_CSS_VALUE__ANGLE,
+               "a <hue> came back from lexbor as neither a number, an angle nor `none`");
+        n = h->u.angle.num;
+        switch (h->u.angle.unit) {
+        case LXB_CSS_UNIT_DEG:  break;
+        case LXB_CSS_UNIT_GRAD: n = n * 360.0 / 400.0; break;
+        case LXB_CSS_UNIT_RAD:  n = n * 180.0 / M_PI; break;
+        case LXB_CSS_UNIT_TURN: n = n * 360.0; break;
+        default:
+            DFAIL("a <hue> carried an angle unit that is not deg, grad, rad or turn — CSS Values 4 defines four");
+            return 0.0;
+        }
     }
+    if (!isfinite(n)) return 0.0;   /* §4.3: calc(infinity) and calc(-infinity) normalize to 0 degrees */
+    n = fmod(n, 360.0);
+    return n < 0.0 ? n + 360.0 : n;
 }
 
-/* A lab()/lch()/oklab()/oklch() component, in the NUMBER its own space measures it in. Each of those functions
-   accepts `<percentage> | <number> | none` for its L, a, b and C, and each declares its own PERCENT REFERENCE
-   RANGE, so the only thing that differs between the eight of them is what 100% means — `pct100` — and a
-   percentage is that fraction of it. The ranges are symmetric where the component is signed, which is why the
-   a and b axes need no second parameter: §9.3 gives lab's as "-100% = -125, 100% = 125" and §9.4 gives
-   oklab's as "-100% = -0.4, 100% = 0.4", and -100% × pct100 / 100 is exactly the negative endpoint.
-   A `none` component is 0 here for the reason §11 gives, which is stronger than the reason the rgb() reader
-   keeps its own missing components: the four Lab spaces are CONVERTED by this parse (see css_color.h), and
-   §11's step 2 replaces every missing component with zero before it converts. */
-static double css_lab_component(const lxb_css_value_number_percentage_t *np, double pct100)
+/* A lab()/lch()/oklab()/oklch() component as the number its own space measures it in. Each function gives
+   its `<percentage>` a reference range, so `pct100` is what 100% means; the signed a and b ranges are
+   symmetric (§9.3's lab "-100% = -125, 100% = 125"). `none` sets `*missing` and answers §4.4's zero. */
+static double css_lab_component(const lxb_css_value_number_percentage_t *np, double pct100, bool *missing)
 {
+    *missing = false;
     switch (np->type) {
-    case LXB_CSS_VALUE_NONE:        return 0.0;
+    case LXB_CSS_VALUE_NONE:        *missing = true; return 0.0;
     case LXB_CSS_VALUE__NUMBER:     return np->u.number.num;
     case LXB_CSS_VALUE__PERCENTAGE: return np->u.percentage.num * pct100 / 100.0;
     default:
@@ -368,54 +362,49 @@ static double css_lab_component(const lxb_css_value_number_percentage_t *np, dou
    parsed-value time." There is no upper bound to clamp against — the chroma is "theoretically unbounded". */
 static double css_clamp_chroma(double v) { return v < 0.0 ? 0.0 : v; }
 
-/* CSS Color 4 §7.1's CONVERTING HSL COLORS TO sRGB, its own algorithm. `hue` is in degrees and `sat` and
-   `light` in the 0-100 reference range; the results are the sRGB components, in gamut in [0, 1]. The modulo is
-   C's fmod because the algorithm's is JavaScript's `%`, and both truncate toward zero — a floored modulo would
-   answer differently for a negative hue. */
-static void css_hsl_to_srgb(double hue, double sat, double light, double *rgb)
+/* Component `i` of `out` and its missing bit. */
+static void css_color_component(CssColor *out, int i, double v, bool missing)
 {
-    static const double N[3] = { 0.0, 8.0, 4.0 };
-    double a;
-    int i;
-
-    sat /= 100.0;
-    light /= 100.0;
-    a = sat * (light < 1.0 - light ? light : 1.0 - light);
-    for (i = 0; i < 3; i++) {
-        double k = fmod(N[i] + hue / 30.0, 12.0);
-        double m = k - 3.0 < 9.0 - k ? k - 3.0 : 9.0 - k;
-
-        if (m > 1.0) m = 1.0;
-        if (m < -1.0) m = -1.0;
-        rgb[i] = light - a * m;
-    }
+    out->c[i] = v;
+    if (missing) out->missing |= CSS_COLOR_MISSING_COMPONENT(i);
 }
 
-/* CSS Color 4 §8.1's CONVERTING HWB COLORS TO sRGB, its own algorithm: a whiteness and blackness summing to
-   100% or more is an achromatic colour whose three components are white / (white + black), and otherwise the
-   fully-saturated hue is scaled into what is left between them. */
-static void css_hwb_to_srgb(double hue, double white, double black, double *rgb)
+/* The alpha of `out` and its missing bit. */
+static void css_color_alpha(CssColor *out, const lxb_css_value_number_percentage_t *np)
 {
+    bool missing;
+
+    out->a = css_alpha(np, &missing);
+    if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
+}
+
+/* An hsl() or hwb() value (`space` is one of the two), whose three components are `h`, `p1` and `p2`. Both
+   resolve to sRGB (§7, §8), clamped into its gamut as the legacy forms are, except a value with a missing
+   colour component: §16.2.2 "CSS serialization of sRGB values" serializes it in its own function with each
+   `none` kept, and §13.4 carries those components into an interpolation, so it stays in its own space. */
+static bool css_color_legacy_polar(CssColorSpace space, const lxb_css_value_hue_t *h,
+                                   const lxb_css_value_percentage_type_t *p1,
+                                   const lxb_css_value_percentage_type_t *p2,
+                                   const lxb_css_value_number_percentage_t *alpha, CssColor *out)
+{
+    bool missing;
     int i;
 
-    white /= 100.0;
-    black /= 100.0;
-    if (white + black >= 1.0) {
-        rgb[0] = rgb[1] = rgb[2] = white / (white + black);
-        return;
-    }
-    css_hsl_to_srgb(hue, 100.0, 50.0, rgb);
-    for (i = 0; i < 3; i++) {
-        rgb[i] *= 1.0 - white - black;
-        rgb[i] += white;
-    }
+    out->space = space;
+    out->missing = 0u;
+    css_color_component(out, 0, css_hue_degrees(h, &missing), missing);
+    css_color_component(out, 1, css_percentage(p1, &missing), missing);
+    css_color_component(out, 2, css_percentage(p2, &missing), missing);
+    css_color_alpha(out, alpha);
+    if (out->missing & ~CSS_COLOR_MISSING_ALPHA) return true;
+    css_color_convert(out, CSS_COLOR_SPACE_SRGB);
+    for (i = 0; i < 3; i++) out->c[i] = css_clamp01(out->c[i]);
+    return true;
 }
 
 /* ---- a parsed `<color>`, RESOLVED TO A USED COLOUR ----------------------------------------------------------- */
 
-/* An sRGB colour with no missing components — every form below that is neither rgb() nor a `color()` function
-   is one of those: a hex colour, a named colour, `transparent`, a system colour, and the four Lab spaces once
-   §11 has converted them (which is where their missing components became zeroes). */
+/* An sRGB colour with no missing components: a hex colour, a named colour or `transparent`. */
 static bool css_color_srgb(const double rgb[3], double alpha, CssColor *out)
 {
     out->space = CSS_COLOR_SPACE_SRGB;
@@ -436,7 +425,6 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
     const CssNamedColor *named;
     double rgb[3];
     bool missing;
-    int i;
 
     switch (c->type) {
     case LXB_CSS_VALUE_INITIAL: case LXB_CSS_VALUE_INHERIT:
@@ -493,64 +481,46 @@ static bool css_color_to_used(const lxb_css_value_color_t *c, CssColor *out)
         return true;
 
     case LXB_CSS_VALUE_HSL: case LXB_CSS_VALUE_HSLA:
-        css_hsl_to_srgb(css_hue_degrees(&c->u.hsl.h), css_percentage(&c->u.hsl.s),
-                        css_percentage(&c->u.hsl.l), rgb);
-        for (i = 0; i < 3; i++) rgb[i] = css_clamp01(rgb[i]);
-        css_color_srgb(rgb, css_alpha(&c->u.hsl.a, &missing), out);
-        if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
-        return true;
+        return css_color_legacy_polar(CSS_COLOR_SPACE_HSL, &c->u.hsl.h, &c->u.hsl.s, &c->u.hsl.l, &c->u.hsl.a, out);
 
     case LXB_CSS_VALUE_HWB:
         /* The whiteness and blackness ride the same record as hsl()'s saturation and lightness. */
-        css_hwb_to_srgb(css_hue_degrees(&c->u.hwb.h), css_percentage(&c->u.hwb.s),
-                        css_percentage(&c->u.hwb.l), rgb);
-        for (i = 0; i < 3; i++) rgb[i] = css_clamp01(rgb[i]);
-        css_color_srgb(rgb, css_alpha(&c->u.hwb.a, &missing), out);
-        if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
-        return true;
+        return css_color_legacy_polar(CSS_COLOR_SPACE_HWB, &c->u.hwb.h, &c->u.hwb.s, &c->u.hwb.l, &c->u.hwb.a, out);
 
-    /* THE FOUR SPACES §11 CONVERTS. The lab and lch records are shared by their OK counterparts — lexbor
-       parses `oklab()` into `u.lab` and `oklch()` into `u.lch` — so what separates the pairs here is entirely
-       the percentage reference range and the parse-time clamp each function declares, which is why the four
-       cases are written out rather than folded. The result is EXTENDED sRGB and is deliberately not clamped:
-       see css_color_convert.h for why the gamut clip belongs to the serialization and not to this step. */
-    case LXB_CSS_VALUE_LAB:
-        /* §9.3: L is 0% = 0.0, 100% = 100.0, clamped to that range at parsed-value time; a and b are
-           -100% = -125, 100% = 125, signed and unbounded. */
-        css_lab_to_srgb(css_clamp(css_lab_component(&c->u.lab.l, 100.0), 0.0, 100.0),
-                        css_lab_component(&c->u.lab.a, 125.0),
-                        css_lab_component(&c->u.lab.b, 125.0), rgb);
-        css_color_srgb(rgb, css_alpha(&c->u.lab.alpha, &missing), out);
-        if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
-        return true;
+    /* §15.2 and §15.3: the Lab family resolves to its own space. Lexbor parses `oklab()` into `u.lab` and
+       `oklch()` into `u.lch`; each function's percentage reference ranges and §9.3/§9.4's parse-time clamps
+       (L into its range, a negative chroma to 0) are what separate the four. */
+    case LXB_CSS_VALUE_LAB: case LXB_CSS_VALUE_OKLAB: {
+        bool ok = c->type == LXB_CSS_VALUE_OKLAB;
+        double l100 = ok ? 1.0 : 100.0, ab100 = ok ? 0.4 : 125.0, v;
 
-    case LXB_CSS_VALUE_OKLAB:
-        /* §9.4: L is 0% = 0.0, 100% = 1.0, clamped to that range; a and b are -100% = -0.4, 100% = 0.4. */
-        css_oklab_to_srgb(css_clamp(css_lab_component(&c->u.lab.l, 1.0), 0.0, 1.0),
-                          css_lab_component(&c->u.lab.a, 0.4),
-                          css_lab_component(&c->u.lab.b, 0.4), rgb);
-        css_color_srgb(rgb, css_alpha(&c->u.lab.alpha, &missing), out);
-        if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
+        out->space = ok ? CSS_COLOR_SPACE_OKLAB : CSS_COLOR_SPACE_LAB;
+        out->missing = 0u;
+        v = css_lab_component(&c->u.lab.l, l100, &missing);
+        css_color_component(out, 0, css_clamp(v, 0.0, l100), missing);
+        v = css_lab_component(&c->u.lab.a, ab100, &missing);
+        css_color_component(out, 1, v, missing);
+        v = css_lab_component(&c->u.lab.b, ab100, &missing);
+        css_color_component(out, 2, v, missing);
+        css_color_alpha(out, &c->u.lab.alpha);
         return true;
+    }
 
-    case LXB_CSS_VALUE_LCH:
-        /* §9.3: L as in lab(); C is 0% = 0, 100% = 150, clamped below at 0; H is a <hue>, and 0deg points
-           along the positive a axis rather than at red — which is the conversion's business, not this one's. */
-        css_lch_to_srgb(css_clamp(css_lab_component(&c->u.lch.l, 100.0), 0.0, 100.0),
-                        css_clamp_chroma(css_lab_component(&c->u.lch.c, 150.0)),
-                        css_hue_degrees(&c->u.lch.h), rgb);
-        css_color_srgb(rgb, css_alpha(&c->u.lch.a, &missing), out);
-        if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
-        return true;
+    case LXB_CSS_VALUE_LCH: case LXB_CSS_VALUE_OKLCH: {
+        bool ok = c->type == LXB_CSS_VALUE_OKLCH;
+        double l100 = ok ? 1.0 : 100.0, c100 = ok ? 0.4 : 150.0, v;
 
-    case LXB_CSS_VALUE_OKLCH:
-        /* §9.4: L as in oklab(); C is 0% = 0.0, 100% = 0.4, clamped below at 0. */
-        css_oklch_to_srgb(css_clamp(css_lab_component(&c->u.lch.l, 1.0), 0.0, 1.0),
-                          css_clamp_chroma(css_lab_component(&c->u.lch.c, 0.4)),
-                          css_hue_degrees(&c->u.lch.h), rgb);
-        css_color_srgb(rgb, css_alpha(&c->u.lch.a, &missing), out);
-        if (missing) out->missing |= CSS_COLOR_MISSING_ALPHA;
+        out->space = ok ? CSS_COLOR_SPACE_OKLCH : CSS_COLOR_SPACE_LCH;
+        out->missing = 0u;
+        v = css_lab_component(&c->u.lch.l, l100, &missing);
+        css_color_component(out, 0, css_clamp(v, 0.0, l100), missing);
+        v = css_lab_component(&c->u.lch.c, c100, &missing);
+        css_color_component(out, 1, css_clamp_chroma(v), missing);
+        v = css_hue_degrees(&c->u.lch.h, &missing);
+        css_color_component(out, 2, v, missing);
+        css_color_alpha(out, &c->u.lch.a);
         return true;
+    }
 
     /* §4.5 STEP 2's USED-COLOUR RESOLUTION, for the two kinds of value that need one. This entry point has no
        context element to resolve against — §4.5 says "use element if it was passed, or the initial values of
@@ -889,14 +859,14 @@ void css_color_convert(CssColor *c, CssColorSpace dest)
        serialization at all. */
     if (c->space == dest) return;
 
-    /* §11 step 2: "Replace any missing component with zero." The zero is already in place — §4.4 keeps every
-       missing component's value at zero — so what this does is forget that they were missing, which is what
-       makes the difference observable in the serialization. The ALPHA's flag is NOT cleared: the pipeline
-       below is the two spaces' transfer functions, matrices and white points, and alpha is in none of them. */
-    c->missing &= ~(CSS_COLOR_MISSING_COMPONENT(0) | CSS_COLOR_MISSING_COMPONENT(1)
-                    | CSS_COLOR_MISSING_COMPONENT(2));
+    /* §11.2 "To prepare a color col1 for conversion": its powerless components become missing, and then
+       "Replace any missing component with zero" forgets every missing component. The alpha's flag is kept:
+       alpha is in none of the two spaces' transfer functions, matrices or white points. */
+    css_color_space_powerless(c->space, c->c, c->missing);
+    c->missing &= CSS_COLOR_MISSING_ALPHA;
     css_color_space_to_xyz_d65(c->space, c->c, xyz);
-    css_color_space_from_xyz_d65(dest, xyz, c->c);
+    /* The last step's "This may produce missing components": §4.4's powerless ones in the result. */
+    c->missing |= css_color_space_from_xyz_d65(dest, xyz, c->c);
     c->space = dest;
 }
 
@@ -1087,53 +1057,71 @@ size_t css_color_serialize_srgb(const CssColor *c, char out[CSS_COLOR_FUNCTION_M
     return len;
 }
 
+/* `text` appended to `out` at `len`, answering the new length. */
+static size_t css_color_put(char *out, size_t len, const char *text)
+{
+    size_t n = strlen(text);
+
+    CHECK(len + n < CSS_COLOR_FUNCTION_MAX, "css color: a §16 serialization did not fit its buffer");
+    memcpy(out + len, text, n + 1);
+    return len + n;
+}
+
 size_t css_color_serialize_function(const CssColor *c, char out[CSS_COLOR_FUNCTION_MAX])
 {
-    static const char NONE[] = "none";
+    unsigned pct = 0u;   /* components written as `<percentage>`s */
     size_t len = 0;
-    int i, n;
+    int i;
 
-    DCHECK(c != NULL, "css color: a color() serialization was asked for with no colour");
-    n = snprintf(out, CSS_COLOR_FUNCTION_MAX, "color(%s", css_color_space_name(c->space));
-    CHECK(n > 0 && (size_t)n < CSS_COLOR_FUNCTION_MAX, "css color: §16.5's function name did not fit");
-    len = (size_t)n;
+    DCHECK(c != NULL, "css color: a §16 serialization was asked for with no colour");
+    out[0] = 0;
+    /* CSS Color 5 §11.1's table: a mix in hsl or hwb serializes as color(srgb ...), unless "at least one
+       missing color component (including a missing alpha ...)" keeps CSS Color 4 §16.2.2's modern form, whose
+       saturation and lightness, or whiteness and blackness, are `<percentage>`s. */
+    if ((c->space == CSS_COLOR_SPACE_HSL || c->space == CSS_COLOR_SPACE_HWB) && c->missing == 0u) {
+        CssColor srgb = *c;
 
+        css_color_convert(&srgb, CSS_COLOR_SPACE_SRGB);
+        return css_color_serialize_function(&srgb, out);
+    }
+    switch (c->space) {
+    case CSS_COLOR_SPACE_HSL: case CSS_COLOR_SPACE_HWB:
+        pct = CSS_COLOR_MISSING_COMPONENT(1) | CSS_COLOR_MISSING_COMPONENT(2);
+        len = css_color_put(out, len, css_color_space_name(c->space));
+        len = css_color_put(out, len, "(");
+        break;
+    case CSS_COLOR_SPACE_LAB: case CSS_COLOR_SPACE_OKLAB: case CSS_COLOR_SPACE_LCH: case CSS_COLOR_SPACE_OKLCH:
+        /* §16.3 "Serializing Lab and LCH values" and §16.4 "Serializing Oklab and OkLCh values": the
+           function's own lowercase name and each component a `<number>` in its reference range. */
+        len = css_color_put(out, len, css_color_space_name(c->space));
+        len = css_color_put(out, len, "(");
+        break;
+    default:
+        /* §16.5 "Serializing values of the color() function". */
+        len = css_color_put(out, len, "color(");
+        len = css_color_put(out, len, css_color_space_name(c->space));
+        len = css_color_put(out, len, " ");
+        break;
+    }
     for (i = 0; i < 3; i++) {
-        CHECK(len + 1 < CSS_COLOR_FUNCTION_MAX, "css color: §16.5's component separator did not fit");
-        out[len++] = ' ';
-        if (c->missing & CSS_COLOR_MISSING_COMPONENT(i)) {
-            CHECK(len + sizeof NONE <= CSS_COLOR_FUNCTION_MAX, "css color: §16's `none` keyword did not fit");
-            memcpy(out + len, NONE, sizeof NONE);
-            len += sizeof NONE - 1;
-        }
+        if (i > 0) len = css_color_put(out, len, " ");
+        if (c->missing & CSS_COLOR_MISSING_COMPONENT(i)) len = css_color_put(out, len, "none");
         else {
             len += css_color_write_number(c->c[i], out + len, CSS_COLOR_FUNCTION_MAX - len);
+            if (pct & CSS_COLOR_MISSING_COMPONENT(i)) len = css_color_put(out, len, "%");
         }
     }
-
-    /* §16.1: "If, after clamping to the range [0, 1] the alpha is 1, it is omitted from the serialization; an
-       implicit value of 1 (fully opaque) is the default." A MISSING alpha is not 1 and is not omitted — §16
-       serializes a missing component of a non-legacy form as the `none` keyword. */
+    /* §16.1: "If, after clamping to the range [0, 1] the alpha is 1, it is omitted from the serialization". A
+       missing alpha is not 1 and is written `none`. */
     if ((c->missing & CSS_COLOR_MISSING_ALPHA) || c->a != 1.0) {
-        CHECK(len + 3 < CSS_COLOR_FUNCTION_MAX, "css color: §16.5's alpha separator did not fit");
-        out[len++] = ' ';
-        out[len++] = '/';
-        out[len++] = ' ';
-        if (c->missing & CSS_COLOR_MISSING_ALPHA) {
-            CHECK(len + sizeof NONE <= CSS_COLOR_FUNCTION_MAX, "css color: §16's `none` keyword did not fit");
-            memcpy(out + len, NONE, sizeof NONE);
-            len += sizeof NONE - 1;
-        }
+        len = css_color_put(out, len, " / ");
+        if (c->missing & CSS_COLOR_MISSING_ALPHA) len = css_color_put(out, len, "none");
         else {
             DCHECK(c->a >= 0.0 && c->a <= 1.0,
-                   "an alpha outside [0, 1] reached §16.5's serialization — CSS Color 4 §16.1.2 states that an "
+                   "an alpha outside [0, 1] reached §16's serialization — CSS Color 4 §16.1.2 states that an "
                    "<alpha-value> outside the range is clamped at parse time, so it was not");
             len += css_color_write_number(c->a, out + len, CSS_COLOR_FUNCTION_MAX - len);
         }
     }
-
-    CHECK(len + 2 <= CSS_COLOR_FUNCTION_MAX, "css color: §16.5's closing parenthesis did not fit");
-    out[len++] = ')';
-    out[len] = 0;
-    return len;
+    return css_color_put(out, len, ")");
 }

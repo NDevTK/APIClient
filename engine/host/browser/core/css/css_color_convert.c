@@ -200,14 +200,11 @@ static const double CSS_XYZ_TO_LIN_2020[3][3] = {
     {    792561.0 / 44930125.0, -1921689.0 / 44930125.0, 42328811.0 / 44930125.0 }
 };
 
-/* ---- the nine spaces, as the three facts §11 asks of each ---------------------------------------------------
+/* ---- the nine predefined spaces, as the three facts §11.2 asks of each --------------------------------------
  *
- * ONE ROW PER SPACE, because §11's algorithm asks each space exactly three questions and a space that answers
- * two of them is a space this component would silently convert wrongly: what is its transfer function (NULL
- * where the space is linear-light, which is a real answer and not a missing one), what is its matrix to and
- * from CIE XYZ relative to its OWN white (NULL for the two XYZ spaces, which ARE that pivot), and is that white
- * D50 rather than D65. The pairs are asserted to be filled in pairs at every use, because a row with a forward
- * matrix and no inverse converts in one direction and answers rubbish in the other. */
+ * One row per §10 space: its transfer function (NULL where the space is linear-light), its matrix to and from
+ * CIE XYZ relative to its own white (NULL for the two XYZ spaces, which are that pivot), and whether that white
+ * is D50. The pairs are asserted to be filled in pairs at every use. */
 typedef double (*CssTransferFn)(double);
 
 typedef struct {
@@ -218,7 +215,9 @@ typedef struct {
     bool d50;
 } CssColorSpaceRow;
 
-static const CssColorSpaceRow CSS_COLOR_SPACE_TABLE[CSS_COLOR_SPACE__COUNT] = {
+#define CSS_COLOR_PREDEFINED_COUNT (CSS_COLOR_SPACE_XYZ_D65 + 1)
+
+static const CssColorSpaceRow CSS_COLOR_SPACE_TABLE[CSS_COLOR_PREDEFINED_COUNT] = {
     [CSS_COLOR_SPACE_SRGB]              = { CSS_LIN_SRGB_TO_XYZ, CSS_XYZ_TO_LIN_SRGB,
                                             css_lin_srgb, css_gam_srgb, false },
     [CSS_COLOR_SPACE_SRGB_LINEAR]       = { CSS_LIN_SRGB_TO_XYZ, CSS_XYZ_TO_LIN_SRGB,
@@ -237,28 +236,21 @@ static const CssColorSpaceRow CSS_COLOR_SPACE_TABLE[CSS_COLOR_SPACE__COUNT] = {
     [CSS_COLOR_SPACE_XYZ_D65]           = { NULL, NULL, NULL, NULL, false }
 };
 
-/* The row for a space, with the two invariants a half-written row would break asserted at the one place every
-   conversion goes through. */
+/* The row of a predefined space, with the two invariants a half-written row would break. */
 static const CssColorSpaceRow *css_color_space_row(CssColorSpace space)
 {
-    DCHECK(space >= 0 && space < CSS_COLOR_SPACE__COUNT,
-           "a colour conversion was asked for a colour space that is not one of CSS Color 4 §10's — the space "
-           "came from a keyword the grammar accepted, so add it to CssColorSpace and to this component's table");
+    DCHECKF(space >= 0 && space < CSS_COLOR_PREDEFINED_COUNT,
+            "colour space %d has no §10 row: only the nine predefined spaces convert through a matrix row, and "
+            "the others are routed by css_color_space_to_xyz_d65 and css_color_space_from_xyz_d65", (int)space);
     DCHECK((CSS_COLOR_SPACE_TABLE[space].to_xyz == NULL) == (CSS_COLOR_SPACE_TABLE[space].from_xyz == NULL),
-           "a predefined colour space has a matrix in one direction and not the other — §19 prints both, and a "
-           "row with one converts into the space or out of it but answers rubbish the other way");
+           "a predefined colour space has a matrix in one direction and not the other");
     DCHECK((CSS_COLOR_SPACE_TABLE[space].lin == NULL) == (CSS_COLOR_SPACE_TABLE[space].gam == NULL),
-           "a predefined colour space has a transfer function in one direction and not the other — a space is "
-           "either gamma-encoded in both directions or linear-light in both");
+           "a predefined colour space has a transfer function in one direction and not the other");
     return &CSS_COLOR_SPACE_TABLE[space];
 }
 
-/* Every component this file answers with is asserted FINITE, and on the RESULT rather than the input, because
-   that is where a non-finite number becomes visible: §16.5 notes that the components are "theoretically
-   unbounded" and that "there may be an implementation-defined limit for values approaching infinity" — this
-   component has no such limit, so a component that overflows to an infinity (and then, once a matrix subtracts
-   two of them, to a NaN) names that limit as the thing to build rather than silently reaching a serializer
-   that cannot round it. */
+/* Every component this file answers with is asserted finite, on the result: §16.5 allows "an
+   implementation-defined limit for values approaching infinity", and this component imposes none. */
 static void css_color_check_finite(const double v[3])
 {
     DCHECK(isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]),
@@ -267,7 +259,7 @@ static void css_color_check_finite(const double v[3])
            "impose one, so build that limit where the components are read");
 }
 
-void css_color_space_to_xyz_d65(CssColorSpace space, const double c[3], double xyz[3])
+static void css_predefined_to_xyz_d65(CssColorSpace space, const double c[3], double xyz[3])
 {
     const CssColorSpaceRow *row = css_color_space_row(space);
     double lin[3], own_white[3];
@@ -275,21 +267,17 @@ void css_color_space_to_xyz_d65(CssColorSpace space, const double c[3], double x
 
     for (i = 0; i < 3; i++)
         lin[i] = row->lin ? row->lin(c[i]) : c[i];
-
     if (row->to_xyz != NULL)
         css_mat3_mul(row->to_xyz, lin, own_white);
     else
         for (i = 0; i < 3; i++) own_white[i] = lin[i];
-
     if (row->d50)
         css_mat3_mul(CSS_BRADFORD_D50_TO_D65, own_white, xyz);
     else
         for (i = 0; i < 3; i++) xyz[i] = own_white[i];
-
-    css_color_check_finite(xyz);
 }
 
-void css_color_space_from_xyz_d65(CssColorSpace space, const double xyz[3], double c[3])
+static void css_predefined_from_xyz_d65(CssColorSpace space, const double xyz[3], double c[3])
 {
     const CssColorSpaceRow *row = css_color_space_row(space);
     double own_white[3], lin[3];
@@ -299,24 +287,18 @@ void css_color_space_from_xyz_d65(CssColorSpace space, const double xyz[3], doub
         css_mat3_mul(CSS_BRADFORD_D65_TO_D50, xyz, own_white);
     else
         for (i = 0; i < 3; i++) own_white[i] = xyz[i];
-
     if (row->from_xyz != NULL)
         css_mat3_mul(row->from_xyz, own_white, lin);
     else
         for (i = 0; i < 3; i++) lin[i] = own_white[i];
-
     for (i = 0; i < 3; i++)
         c[i] = row->gam ? row->gam(lin[i]) : lin[i];
-
-    css_color_check_finite(c);
 }
 
-/* ---- the Lab family ------------------------------------------------------------------------------------- */
+/* ---- §9's Lab family ---------------------------------------------------------------------------------------- */
 
-/* §19's OKLab_to_XYZ, "recalculated for consistent reference white ... recalculated for 64bit precision". The
-   pair is applied OKLabtoLMS first, then a cube of each component, then LMStoXYZ — the cube is the inverse of
-   the cube root Oklab's forward direction takes, and it is the step that makes this a different algorithm from
-   Lab rather than the same one with other constants. */
+/* §19's OKLab_to_XYZ and XYZ_to_OKLab matrices, "recalculated for consistent reference white ... recalculated
+   for 64bit precision". Each direction is a matrix, a per-component cube or cube root, and a second matrix. */
 static const double CSS_OKLAB_TO_LMS[3][3] = {
     { 1.0000000000000000,  0.3963377773761749,  0.2158037573099136 },
     { 1.0000000000000000, -0.1055613458156586, -0.0638541728258133 },
@@ -329,101 +311,305 @@ static const double CSS_LMS_TO_XYZ_D65[3][3] = {
     { -0.0763729366746601, -0.4214933324022432,  1.5869240198367816 }
 };
 
-/* §19's Lab_to_XYZ, "Convert Lab to D50-adapted XYZ". The two constants are the CIE standard's own rational
-   fractions — ε is 6³/29³ and κ is 29³/3³ — and the y branch tests the LIGHTNESS against κ·ε rather than
-   testing the cubed f value, exactly as the spec's code does; the two are equivalent in exact arithmetic and
-   the spec's form is the one that is stable at the join. */
-static void css_lab_to_xyz_d50(double l, double a, double b, double xyz[3])
+static const double CSS_XYZ_D65_TO_LMS[3][3] = {
+    { 0.8190224379967030, 0.3619062600528904, -0.1288737815209879 },
+    { 0.0329836539323885, 0.9292868615863434,  0.0361446663506424 },
+    { 0.0481771893596242, 0.2642395317527308,  0.6335478284694309 }
+};
+
+static const double CSS_LMS_TO_OKLAB[3][3] = {
+    { 0.2104542683093140,  0.7936177747023054, -0.0040720430116193 },
+    { 1.9779985324311684, -2.4285922420485799,  0.4505937096174110 },
+    { 0.0259040424655478,  0.7827717124575296, -0.8086757549230774 }
+};
+
+/* §19's ε and κ: the CIE standard's rational 6³/29³ and 29³/3³. */
+#define CSS_LAB_EPSILON (216.0 / 24389.0)
+#define CSS_LAB_KAPPA   (24389.0 / 27.0)
+
+/* §19's Lab_to_XYZ, "Convert Lab to D50-adapted XYZ". The y branch tests the lightness against κ·ε, as the
+   spec's code does. */
+static void css_lab_to_xyz_d50(const double lab[3], double xyz[3])
 {
-    const double eps = 216.0 / 24389.0;
-    const double kappa = 24389.0 / 27.0;
     double f[3], xyz_rel[3];
     int i;
 
-    f[1] = (l + 16.0) / 116.0;
-    f[0] = a / 500.0 + f[1];
-    f[2] = f[1] - b / 200.0;
-
-    xyz_rel[0] = f[0] * f[0] * f[0] > eps ? f[0] * f[0] * f[0] : (116.0 * f[0] - 16.0) / kappa;
-    xyz_rel[1] = l > kappa * eps ? f[1] * f[1] * f[1] : l / kappa;
-    xyz_rel[2] = f[2] * f[2] * f[2] > eps ? f[2] * f[2] * f[2] : (116.0 * f[2] - 16.0) / kappa;
-
-    /* "Compute XYZ by scaling xyz by reference white." */
+    f[1] = (lab[0] + 16.0) / 116.0;
+    f[0] = lab[1] / 500.0 + f[1];
+    f[2] = f[1] - lab[2] / 200.0;
+    xyz_rel[0] = f[0] * f[0] * f[0] > CSS_LAB_EPSILON ? f[0] * f[0] * f[0] : (116.0 * f[0] - 16.0) / CSS_LAB_KAPPA;
+    xyz_rel[1] = lab[0] > CSS_LAB_KAPPA * CSS_LAB_EPSILON ? f[1] * f[1] * f[1] : lab[0] / CSS_LAB_KAPPA;
+    xyz_rel[2] = f[2] * f[2] * f[2] > CSS_LAB_EPSILON ? f[2] * f[2] * f[2] : (116.0 * f[2] - 16.0) / CSS_LAB_KAPPA;
     for (i = 0; i < 3; i++)
         xyz[i] = xyz_rel[i] * CSS_D50[i];
 }
 
-/* §19's OKLab_to_XYZ, "Given OKLab, convert to XYZ relative to D65". */
-static void css_oklab_to_xyz_d65(double l, double a, double b, double xyz[3])
+/* §19's XYZ_to_Lab: "Assuming XYZ is relative to D50, convert to CIE Lab". */
+static void css_xyz_d50_to_lab(const double xyz[3], double lab[3])
 {
-    double lab[3], lms[3], lms_lin[3];
+    double f[3];
     int i;
 
-    lab[0] = l;
-    lab[1] = a;
-    lab[2] = b;
-    css_mat3_mul(CSS_OKLAB_TO_LMS, lab, lms);
+    for (i = 0; i < 3; i++) {
+        double v = xyz[i] / CSS_D50[i];
+
+        f[i] = v > CSS_LAB_EPSILON ? cbrt(v) : (CSS_LAB_KAPPA * v + 16.0) / 116.0;
+    }
+    lab[0] = 116.0 * f[1] - 16.0;
+    lab[1] = 500.0 * (f[0] - f[1]);
+    lab[2] = 200.0 * (f[1] - f[2]);
+}
+
+/* §19's OKLab_to_XYZ, "Given OKLab, convert to XYZ relative to D65". */
+static void css_oklab_to_xyz_d65(const double oklab[3], double xyz[3])
+{
+    double lms[3], lms_lin[3];
+    int i;
+
+    css_mat3_mul(CSS_OKLAB_TO_LMS, oklab, lms);
     for (i = 0; i < 3; i++)
         lms_lin[i] = lms[i] * lms[i] * lms[i];
     css_mat3_mul(CSS_LMS_TO_XYZ_D65, lms_lin, xyz);
 }
 
-void css_lab_to_srgb(double l, double a, double b, double srgb[3])
+/* §19's XYZ_to_OKLab. C's cbrt is the sign-matched cube root the spec's note asks a port to keep. */
+static void css_xyz_d65_to_oklab(const double xyz[3], double oklab[3])
 {
-    double xyz_d50[3], xyz_d65[3];
+    double lms[3];
+    int i;
 
-    DCHECK(l >= 0.0 && l <= 100.0,
-           "a Lab lightness outside [0, 100] reached the conversion — CSS Color 4 §9.3 clamps it at "
-           "parsed-value time, so its caller skipped the clamp");
-    DCHECK(isfinite(a) && isfinite(b),
-           "a non-finite Lab a or b axis reached the conversion — the <color> grammar's <number> production "
-           "produces a finite double, so this came from arithmetic the caller performed on it");
-    css_lab_to_xyz_d50(l, a, b, xyz_d50);
-    css_mat3_mul(CSS_BRADFORD_D50_TO_D65, xyz_d50, xyz_d65);
-    css_color_space_from_xyz_d65(CSS_COLOR_SPACE_SRGB, xyz_d65, srgb);
+    css_mat3_mul(CSS_XYZ_D65_TO_LMS, xyz, lms);
+    for (i = 0; i < 3; i++)
+        lms[i] = cbrt(lms[i]);
+    css_mat3_mul(CSS_LMS_TO_OKLAB, lms, oklab);
 }
 
-void css_lch_to_srgb(double l, double c, double h_deg, double srgb[3])
-{
-    double rad;
+/* ---- the cylindrical spaces ----------------------------------------------------------------------------------- */
 
-    DCHECK(c >= 0.0, "a negative LCH chroma reached the conversion — CSS Color 4 §9.3 clamps it to 0 at "
-                     "parsed-value time, so its caller skipped the clamp");
-    DCHECK(isfinite(c) && isfinite(h_deg),
-           "a non-finite LCH chroma or hue reached the conversion — <hue> resolves to a finite number of "
-           "degrees and <number> to a finite double");
-    /* §19's LCH_to_Lab: "Convert from polar form". */
-    rad = h_deg * M_PI / 180.0;
-    css_lab_to_srgb(l, c * cos(rad), c * sin(rad), srgb);
+/* A hue in degrees normalized into [0, 360), CSS Color 4 §4.3's range for a `<hue>`. */
+static double css_hue_normalize(double h)
+{
+    double n = fmod(h, 360.0);
+
+    return n < 0.0 ? n + 360.0 : n;
 }
 
-void css_oklab_to_srgb(double l, double a, double b, double srgb[3])
+/* §9.6 "Converting LCH or OkLCh colors to Lab or Oklab colors" (§19's LCH_to_Lab). */
+static void css_polar_to_rect(const double lch[3], double lab[3])
 {
-    double xyz[3];
+    double rad = lch[2] * M_PI / 180.0;
 
-    DCHECK(l >= 0.0 && l <= 1.0,
-           "an Oklab lightness outside [0, 1] reached the conversion — CSS Color 4 §9.4 clamps it at "
-           "parsed-value time, so its caller skipped the clamp");
-    DCHECK(isfinite(a) && isfinite(b),
-           "a non-finite Oklab a or b axis reached the conversion — the <color> grammar's <number> production "
-           "produces a finite double, so this came from arithmetic the caller performed on it");
-    /* Oklab is already relative to D65, which is sRGB's own white, so §11's chromatic-adaptation step is
-       SKIPPED here rather than performed with an identity — the step exists only when the white points differ,
-       and running a Bradford round trip anyway would move the colour by the transform's own round-off. */
-    css_oklab_to_xyz_d65(l, a, b, xyz);
-    css_color_space_from_xyz_d65(CSS_COLOR_SPACE_SRGB, xyz, srgb);
+    lab[0] = lch[0];
+    lab[1] = lch[1] * cos(rad);
+    lab[2] = lch[1] * sin(rad);
 }
 
-void css_oklch_to_srgb(double l, double c, double h_deg, double srgb[3])
+/* §9.5 "Converting Lab or Oklab colors to LCH or OkLCh colors" (§19's Lab_to_LCH). A chroma within the
+   space's ε is css_color_space_powerless's to mark. */
+static void css_rect_to_polar(const double lab[3], double lch[3])
 {
-    double rad;
+    lch[0] = lab[0];
+    lch[1] = sqrt(lab[1] * lab[1] + lab[2] * lab[2]);
+    lch[2] = css_hue_normalize(atan2(lab[2], lab[1]) * 180.0 / M_PI);
+}
 
-    DCHECK(c >= 0.0, "a negative OkLCh chroma reached the conversion — CSS Color 4 §9.4 clamps it to 0 at "
-                     "parsed-value time, so its caller skipped the clamp");
-    DCHECK(isfinite(c) && isfinite(h_deg),
-           "a non-finite OkLCh chroma or hue reached the conversion — <hue> resolves to a finite number of "
-           "degrees and <number> to a finite double");
-    /* §19's OKLCH_to_OKLab, the same polar form as LCH's with OkLCh's own component ranges. */
-    rad = h_deg * M_PI / 180.0;
-    css_oklab_to_srgb(l, c * cos(rad), c * sin(rad), srgb);
+/* §7.1 "Converting HSL Colors to sRGB", §19's hslToRgb. C's fmod truncates as JavaScript's `%` does. */
+static void css_hsl_to_srgb(const double hsl[3], double rgb[3])
+{
+    static const double N[3] = { 0.0, 8.0, 4.0 };
+    double sat = hsl[1] / 100.0, light = hsl[2] / 100.0, a;
+    int i;
+
+    a = sat * (light < 1.0 - light ? light : 1.0 - light);
+    for (i = 0; i < 3; i++) {
+        double k = fmod(N[i] + hsl[0] / 30.0, 12.0);
+        double m = k - 3.0 < 9.0 - k ? k - 3.0 : 9.0 - k;
+
+        if (m > 1.0) m = 1.0;
+        if (m < -1.0) m = -1.0;
+        rgb[i] = light - a * m;
+    }
+}
+
+/* §8.1 "Converting HWB Colors to sRGB", §19's hwbToRgb. */
+static void css_hwb_to_srgb(const double hwb[3], double rgb[3])
+{
+    static const double PURE[3] = { 0.0, 100.0, 50.0 };
+    double white = hwb[1] / 100.0, black = hwb[2] / 100.0, hsl[3];
+    int i;
+
+    if (white + black >= 1.0) {
+        rgb[0] = rgb[1] = rgb[2] = white / (white + black);
+        return;
+    }
+    hsl[0] = hwb[0];
+    hsl[1] = PURE[1];
+    hsl[2] = PURE[2];
+    css_hsl_to_srgb(hsl, rgb);
+    for (i = 0; i < 3; i++)
+        rgb[i] = rgb[i] * (1.0 - white - black) + white;
+}
+
+/* §19's rgbToHue, shared by §7.2 and §8.2: NaN where the three components are equal. */
+static double css_srgb_hue(const double rgb[3])
+{
+    double max = fmax(rgb[0], fmax(rgb[1], rgb[2])), min = fmin(rgb[0], fmin(rgb[1], rgb[2]));
+    double d = max - min, hue;
+
+    if (d == 0.0) return NAN;
+    if (max == rgb[0]) hue = (rgb[1] - rgb[2]) / d + (rgb[1] < rgb[2] ? 6.0 : 0.0);
+    else if (max == rgb[1]) hue = (rgb[2] - rgb[0]) / d + 2.0;
+    else hue = (rgb[0] - rgb[1]) / d + 4.0;
+    return hue * 60.0;
+}
+
+/* §7.2 "Converting sRGB Colors to HSL", §19's rgbToHsl. A hue rgbToHsl leaves NaN has a saturation
+   within §4.4's ε, so it is written 0 for css_color_space_powerless to mark. */
+static void css_srgb_to_hsl(const double rgb[3], double hsl[3])
+{
+    const double epsilon = 1.0 / 100000.0;
+    double max = fmax(rgb[0], fmax(rgb[1], rgb[2])), min = fmin(rgb[0], fmin(rgb[1], rgb[2]));
+    double light = (min + max) / 2.0, sat = 0.0, hue = css_srgb_hue(rgb);
+
+    if (max - min != 0.0)
+        sat = (fabs(light) <= epsilon || fabs(1.0 - light) < epsilon)
+            ? 0.0 : (max - light) / fmin(light, 1.0 - light);
+    /* "Very out of gamut colors can produce negative saturation": rotate the hue and keep it positive. */
+    if (sat < 0.0) {
+        hue += 180.0;
+        sat = fabs(sat);
+    }
+    hsl[0] = isnan(hue) ? 0.0 : css_hue_normalize(hue);
+    hsl[1] = sat * 100.0;
+    hsl[2] = light * 100.0;
+}
+
+/* §8.2 "Converting sRGB Colors to HWB", §19's rgbToHwb; its NaN hue is an achromatic colour that
+   css_color_space_powerless marks. */
+static void css_srgb_to_hwb(const double rgb[3], double hwb[3])
+{
+    double hue = css_srgb_hue(rgb);
+
+    hwb[0] = isnan(hue) ? 0.0 : css_hue_normalize(hue);
+    hwb[1] = fmin(rgb[0], fmin(rgb[1], rgb[2])) * 100.0;
+    hwb[2] = (1.0 - fmax(rgb[0], fmax(rgb[1], rgb[2]))) * 100.0;
+}
+
+unsigned css_color_space_powerless(CssColorSpace space, double c[3], unsigned missing)
+{
+    double eps;
+
+    switch (space) {
+    case CSS_COLOR_SPACE_HWB:
+        /* §8 "HWB Colors: hwb() function"'s table, "W + B >= 99.999", and §4.4's hwb steps for a sum
+           short of 100. */
+        if (c[1] + c[2] < 99.999) return 0u;
+        c[0] = 0.0;
+        if (c[1] + c[2] < 100.0) {
+            if (missing & CSS_COLOR_MISSING_COMPONENT(1)) c[2] = 100.0;
+            else if (missing & CSS_COLOR_MISSING_COMPONENT(2)) c[1] = 100.0;
+            else c[2] = 100.0 - c[1];
+        }
+        return CSS_COLOR_MISSING_COMPONENT(0);
+    case CSS_COLOR_SPACE_HSL:   eps = 0.001;    break;
+    case CSS_COLOR_SPACE_LCH:   eps = 0.0015;   break;
+    case CSS_COLOR_SPACE_OKLCH: eps = 0.000004; break;
+    default:
+        return 0u;
+    }
+    {
+        int hue = css_color_space_hue_index(space), chroma = 1;
+
+        if (c[chroma] > eps) return 0u;
+        c[hue] = 0.0;
+        /* §4.4: "this value is only set to zero when it is larger than zero but smaller or equal to ε". */
+        if (!(missing & CSS_COLOR_MISSING_COMPONENT(chroma)) && c[chroma] > 0.0) c[chroma] = 0.0;
+        return CSS_COLOR_MISSING_COMPONENT(hue);
+    }
+}
+
+/* ---- §11.2 over the D65 pivot --------------------------------------------------------------------------------- */
+
+int css_color_space_hue_index(CssColorSpace space)
+{
+    switch (space) {
+    case CSS_COLOR_SPACE_HSL: case CSS_COLOR_SPACE_HWB:   return 0;
+    case CSS_COLOR_SPACE_LCH: case CSS_COLOR_SPACE_OKLCH: return 2;
+    default:
+        DCHECKF(space >= 0 && space < CSS_COLOR_SPACE__COUNT, "colour space %d is not a CssColorSpace", (int)space);
+        return -1;
+    }
+}
+
+void css_color_space_to_xyz_d65(CssColorSpace space, const double c[3], double xyz[3])
+{
+    double rect[3], xyz_d50[3];
+
+    switch (space) {
+    case CSS_COLOR_SPACE_HSL:
+        css_hsl_to_srgb(c, rect);
+        css_predefined_to_xyz_d65(CSS_COLOR_SPACE_SRGB, rect, xyz);
+        break;
+    case CSS_COLOR_SPACE_HWB:
+        css_hwb_to_srgb(c, rect);
+        css_predefined_to_xyz_d65(CSS_COLOR_SPACE_SRGB, rect, xyz);
+        break;
+    case CSS_COLOR_SPACE_LCH:
+        css_polar_to_rect(c, rect);
+        css_lab_to_xyz_d50(rect, xyz_d50);
+        css_mat3_mul(CSS_BRADFORD_D50_TO_D65, xyz_d50, xyz);
+        break;
+    case CSS_COLOR_SPACE_LAB:
+        css_lab_to_xyz_d50(c, xyz_d50);
+        css_mat3_mul(CSS_BRADFORD_D50_TO_D65, xyz_d50, xyz);
+        break;
+    case CSS_COLOR_SPACE_OKLCH:
+        css_polar_to_rect(c, rect);
+        css_oklab_to_xyz_d65(rect, xyz);
+        break;
+    case CSS_COLOR_SPACE_OKLAB:
+        css_oklab_to_xyz_d65(c, xyz);
+        break;
+    default:
+        css_predefined_to_xyz_d65(space, c, xyz);
+        break;
+    }
+    css_color_check_finite(xyz);
+}
+
+unsigned css_color_space_from_xyz_d65(CssColorSpace space, const double xyz[3], double c[3])
+{
+    double rect[3], xyz_d50[3];
+
+    switch (space) {
+    case CSS_COLOR_SPACE_HSL:
+        css_predefined_from_xyz_d65(CSS_COLOR_SPACE_SRGB, xyz, rect);
+        css_srgb_to_hsl(rect, c);
+        break;
+    case CSS_COLOR_SPACE_HWB:
+        css_predefined_from_xyz_d65(CSS_COLOR_SPACE_SRGB, xyz, rect);
+        css_srgb_to_hwb(rect, c);
+        break;
+    case CSS_COLOR_SPACE_LCH:
+        css_mat3_mul(CSS_BRADFORD_D65_TO_D50, xyz, xyz_d50);
+        css_xyz_d50_to_lab(xyz_d50, rect);
+        css_rect_to_polar(rect, c);
+        break;
+    case CSS_COLOR_SPACE_LAB:
+        css_mat3_mul(CSS_BRADFORD_D65_TO_D50, xyz, xyz_d50);
+        css_xyz_d50_to_lab(xyz_d50, c);
+        break;
+    case CSS_COLOR_SPACE_OKLCH:
+        css_xyz_d65_to_oklab(xyz, rect);
+        css_rect_to_polar(rect, c);
+        break;
+    case CSS_COLOR_SPACE_OKLAB:
+        css_xyz_d65_to_oklab(xyz, c);
+        break;
+    default:
+        css_predefined_from_xyz_d65(space, xyz, c);
+        break;
+    }
+    css_color_check_finite(c);
+    return css_color_space_powerless(space, c, 0u);
 }
