@@ -39,6 +39,12 @@
    The `gcchurn` fixture (bff7adf2, dev, load ~20) spent 122,291 us of collector slices on 8,139,551 units, 15.0 ns
    each, against 64.6 ns a unit of stepUs over stepWork in the same census, so 0.233 units. */
 #define THREAD_WORK_UNITS_PER_KI_GC 238
+/* A member's sale and a written stub's restore (solver/engine.c's engine_sale_charge), per 1024 items their passes
+   read: the census's heap and DOM entries and the things its reach walk counted, and each flow graph pass's roots,
+   objects and anchors. Residency work, never a flow's. A placeholder, not a value: the orphan walk's price per
+   entry, since both are a hash-set probe per item. What sets it is a sale's own CPU over its items, read on real
+   sites under RAM pressure. */
+#define THREAD_WORK_UNITS_PER_KI_SALE_ITEMS 266
 /* What 1024 JS object births retire on their flow's clock (quickjs.h's JSFlowControlHooks.birth_units_per_ki): their
    share of the whole-heap collections the heap's growth owes (quickjs.c's js_trigger_gc). A placeholder, not a
    value: on gitpod's recorded replay (8ac4dbdb, release) a collection did 9.08 units of collector work per live JS

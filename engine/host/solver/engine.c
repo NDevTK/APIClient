@@ -13310,6 +13310,13 @@ static JSFlowGraph *sale_graph_survey(const Flow *f, const SaleRoots *roots) {
     return g;
 }
 
+/* A flow graph pass's items in engine_sale_charge's unit: the objects it built or counted and the anchors it named. */
+static uint64_t sale_graph_items(const JSFlowGraph *g) {
+    const JSValue *anchors;
+
+    return (uint64_t)JS_FlowGraphObjects(g) + JS_FlowGraphAnchors(g, &anchors);
+}
+
 static void sale_graph_record(JSFlowGraph *g) {
     const uint8_t *bytes;
     const JSValue *anchors;
@@ -13354,7 +13361,28 @@ typedef struct {
     int64_t work;
     long framed;
     JSFlowGraph *g;
+    uint64_t items;   /* what the census's passes read, in engine_sale_charge's unit */
 } SaleCensus;
+
+/* The work residency caused, in the instance's unit: the scoped collections a sale owes and the whole-heap ones
+   only RAM pressure owed (JS_GCOwe), engine_collect_slice's, and the sales' and restores' own passes
+   (engine_sale_charge). It is never a flow's or the instance's service, so a run that relocated nothing has the
+   same schedule and service.
+   Lifetime. engine_residency_work adds the host work residency spans re-derived (thread_work_residency_units). */
+static int64_t g_residency_work;
+
+/* A sale's or a restore's own host work, `items` read by its passes (THREAD_WORK_UNITS_PER_KI_SALE_ITEMS' unit),
+   banked as residency work, and the host offered its turn after it (quantum_step_turn_point), which outside a
+   slice, where RAM pressure sells, does nothing. */
+static void engine_sale_charge(uint64_t items) {
+    const uint64_t units = (items * THREAD_WORK_UNITS_PER_KI_SALE_ITEMS + 1023) / 1024;
+
+    DCHECKF(units <= (uint64_t)(INT64_MAX - g_residency_work),
+            "banking %llu sale units would overflow the residency work counter (%lld)", (unsigned long long)units,
+            (long long)g_residency_work);
+    g_residency_work += (int64_t)units;
+    quantum_step_turn_point(QUANTUM_TURN_RESIDENCY, units);
+}
 
 /* Answers 0, holding nothing, when the walk's or the survey's storage was refused. */
 static int engine_sale_census_measure(const Flow *f, SaleCensus *c) {
@@ -13399,6 +13427,9 @@ static int engine_sale_census_measure(const Flow *f, SaleCensus *c) {
     dom_cow_serial_census(f->dom, f->dom_n, f->dom_base, &c->dc);
     c->work = work;
     c->framed = framed;
+    c->items = (uint64_t)(c->hc.head + c->hc.chain + c->dc.head + c->dc.chain + c->r.priv_objs + c->r.priv_strings +
+                          c->r.shared_born + c->r.baseline + c->r.bytecode + c->r.cells + c->r.coros +
+                          c->r.tramp_frames + c->r.parks) + roots.n + sale_graph_items(c->g);
     return 1;
 }
 
@@ -13902,8 +13933,9 @@ static void sale_head_gap(const char *kind, void *arg) {
 /* The gaps a write of `f` would meet, each kind tallied once for this sale: the delta head's kinds with no
    writer, and the graph survey's over the roots the write takes, its DOM head's values and the flow's ring of
    parked bases among them. Only the one agent's roots are gathered; a member of several agents waits on its
-   reason whatever its gaps. The roots and the head's bytes are left in `vals`/`head` for the write. Answers -1,
-   tallying nothing, when the survey's storage was refused. */
+   reason whatever its gaps. The roots and the head's bytes are left in `vals`/`head` for the write, and what the
+   head's walk and the survey read is added to `items` (engine_sale_charge). Answers -1, tallying nothing, when the
+   survey's storage was refused. */
 static int sale_shape_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static void sale_shape_tally(char **kinds, int n, int more) {
     char shape[SALE_SHAPE_NAME];
@@ -13917,7 +13949,7 @@ static void sale_shape_tally(char **kinds, int n, int more) {
     sale_tally(&g_sale_gap_shapes, &g_sale_gap_shapes_n, shape);
 }
 
-static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head_n) {
+static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head_n, uint64_t *items) {
     char name[SALE_GAP_NAME], *kinds[SALE_SHAPE_KINDS];
     int n_kinds = 0, more = 0;
     uint32_t refs, n_gaps;
@@ -13941,7 +13973,9 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
                              .n_vals = vals->n, .n_frames = frames[0] != NULL, .n_parked = parked[0] != NULL,
                              .n_acts = vals->na, .refusable = true };
     g = JS_FlowGraphSurvey(g_sess_ctx, &gr, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0);
+    *items += (uint64_t)gr.n_vals + (uint64_t)vals->nc + (uint64_t)vals->na;
     if (g == NULL) return -1;
+    *items += sale_graph_items(g);
     for (int i = 0; i < hg.n; i++) {
         sale_tally(&g_sale_gap_kinds, &g_sale_gap_kinds_n, hg.seen[i]);
         if (n_kinds < SALE_SHAPE_KINDS) kinds[n_kinds++] = strdup(hg.seen[i]);
@@ -14049,6 +14083,7 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     pending_free(ctx, &stand_ins);
     free(vals);
     free(acts);
+    engine_sale_charge((uint64_t)s->n_vals + sale_graph_items(s->g));
     flow_sold_free(ctx, s);
     f->sold = NULL;
     g_restored++;
@@ -14076,21 +14111,24 @@ static int engine_sale_release(Flow *tail) {
     size_t head_n = 0;
     JSValue stand_ins;
     SaleCensus census = { .g = NULL };
+    uint64_t items = 0;
 
     /* A sale is residency: what it bears (the register's stand-ins) owes no collection. */
     JS_GCResidencyBegin(JS_GetRuntime(g_sess_ctx));
     if (!funded) g_sale_unfunded++;
     if (funded && (!engine_sale_census_measure(tail, &census) ||
-                   (gaps = sale_write_gaps(tail, &vals, &head, &head_n)) < 0)) {
+                   (gaps = sale_write_gaps(tail, &vals, &head, &head_n, &items)) < 0)) {
         if (census.g) JS_FlowGraphFree(g_sess_ctx, census.g);
         sale_vals_free(&vals);
         free(head);
         g_sale_refused++;
         engine_sale_reserve_retake(funded);
+        engine_sale_charge(items + census.items);
         JS_GCResidencyEnd(JS_GetRuntime(g_sess_ctx));
         return 0;
     }
     if (funded) {
+        items += census.items;
         engine_sale_census_record(tail, &census);
         other = sale_unwritable(tail);
     }
@@ -14114,6 +14152,7 @@ static int engine_sale_release(Flow *tail) {
     else if ((tail->sold = sale_write(tail, &vals, head, head_n)) != NULL) {
         head = NULL;
         g_sold_restores++;
+        items += (uint64_t)tail->sold->n_vals + sale_graph_items(tail->sold->g);
     } else {
         g_sale_refused++;
         g_sold_waits_unfunded++;
@@ -14136,6 +14175,7 @@ static int engine_sale_release(Flow *tail) {
     g_flows_sold++;
     if (was_cand) g_flows_sold_cands++; else g_flows_sold_flows++;
     engine_sale_reserve_retake(funded);
+    engine_sale_charge(items);
     DCHECKF(g_sale_census.n + g_sale_unfunded == g_flows_sold,
             "%ld sales took their census and %ld ran unfunded, against %ld sold — a sale does one or the other",
             g_sale_census.n, g_sale_unfunded, g_flows_sold);
@@ -14490,7 +14530,9 @@ static long engine_shed_layout_jobs(uint64_t target) {
    can leave cycles only the collector frees, so each sale owes a collection over what it released
    (engine_sale_release) and pressure reads the live bytes again only once they have finished. A batch is sized in bytes: the excess over the last batch's measured
    yield per member, since what a sold member's frame chain and private objects hold is counted by no census row.
-   With no yield to size it (the first batch, or one whose collection gave nothing back) it is twice the last. */
+   With no yield to size it (the first batch, or one whose collection gave nothing back) it is twice the last. A
+   batch holds the thread for a quantum of its sales' residency work, as a collector slice does, and ends there;
+   the episode goes on at the next slice's rest, after the slice's own flow work. */
 static bool g_force_layout_shed;
 void engine_force_layout_shed(void) { g_force_layout_shed = true; }
 
@@ -14499,6 +14541,7 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
     /* `sold` counts members given back, a held snapshot shed or a sale; only the sales are `g_pressure_sold`, read
        off the refusal edge's own sale counter. */
     long sold = 0, want, sales_before = g_reclaim_sales;
+    const int64_t residency0 = g_residency_work;
     bool at_floor = false;
     JSGCCycleStats st;
 
@@ -14544,7 +14587,8 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
                                 : (g_pressure_last > 0 ? 2 * g_pressure_last : 1);
     g_pressure_batch_live = live;
     /* What a sale frees outright (its layout jobs, its delta) shows at once, so the batch ends there too. */
-    while (sold < want && (uint64_t)c_alloc_live() > g_pressure_target) {
+    while (sold < want && (uint64_t)c_alloc_live() > g_pressure_target &&
+           g_residency_work - residency0 < ENGINE_QUANTUM_WORK) {
         if (!engine_reclaim_at_rest()) { at_floor = true; break; }
         sold++;
     }
@@ -15970,11 +16014,6 @@ void engine_turn_witness(EngineTurnWitness *out)
 }
 long long engine_gc_us(void) { return (long long)g_gc_us; }
 
-/* The collector work residency caused, in the instance's unit: the scoped collections a sale owes and the
-   whole-heap ones only RAM pressure owed (JS_GCOwe), engine_collect_slice's. It is never a flow's or the
-   instance's service, so a run that relocated nothing has the same schedule and service.
-   Lifetime. engine_residency_work adds the host work residency spans re-derived (thread_work_residency_units). */
-static int64_t g_residency_work;
 /* The collector work this collector slice did, in the instance's unit and whoever's it is, kept across a host turn
    that interrupted the slice, which ends at the quantum on it. */
 static int64_t g_collect_slice_units;
