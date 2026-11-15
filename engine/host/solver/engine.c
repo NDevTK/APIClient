@@ -13613,10 +13613,11 @@ void engine_spill_drop(uint64_t key, size_t len) {
 /* A written stub's bytes, moved to the disk tier: the graph's, its delta head's and its register's standing.
    They hold in-process pointers and are kept as they are, which is sound because they are read back only within
    this session, by this process. Answers 0 when the store refused them, which leaves the stub as it was.
-   Its chain's segments no resident chain reaches move separately (engine_chain_spill).
-   Named residual. Not covered: a stub's DOM base, DOM head entries and pin blob, its graph's anchors, cells and
-   holds, the component bytes and records its moved segments' entries own, and segments a resident chain also
-   reaches stay resident. Next diff builds: the component blocks written beside their segment's entries. Absence
+   Its heap chain's segments no resident chain reaches move separately (engine_chain_spill); its constraint chain's
+   move with its bytes (concolic_pins_chain_spill).
+   Named residual. Not covered: a stub's DOM base, DOM head entries and its pin blob's head, its graph's anchors,
+   cells and holds, the component bytes and records its moved segments' entries own, and segments a resident chain
+   also reaches stay resident. Next diff builds: the component blocks written beside their segment's entries. Absence
    shows as: `pagedFloor` rising with `floorChainStubPodKiB`, `floorChainStubRecKiB` and `floorStubHeldKiB` a
    large part of `floorLiveKiB`. */
 static int engine_sale_spill(Flow *f) {
@@ -13646,6 +13647,8 @@ static int engine_sale_spill(Flow *f) {
     free(gb);
     free(s->head); s->head = NULL;
     free(s->track); s->track = NULL;
+    /* With the bytes given back, the frozen constraint segments only stubs stand on go too. */
+    if (f->pin_blob) concolic_pins_chain_spill(f->pin_blob);
     return 1;
 }
 
@@ -14017,6 +14020,7 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     flow_restore_begin(f);
     if (s->spill_key) engine_sale_fill(s);
     cow_chain_fill((CowDelta *)f->delta);
+    if (f->pin_blob) concolic_pins_blob_wake(f->pin_blob);
     /* Through the refusal edge, armed across the switch-in with this member kept out of the sale. */
     vals = reclaim_malloc(sizeof *vals * (size_t)s->n_vals);
     acts = reclaim_malloc(sizeof *acts * (size_t)(s->n_acts ? s->n_acts : 1));

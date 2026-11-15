@@ -3181,8 +3181,9 @@ void flow_sale_begin(Flow *f) {
     /* A written stub keeps its mark, so the wake of a record its stand-ins hold is the event that makes its pick
        due (flow_wake_owed_holding). */
     if (f->sold) flow_rest_link(f);
-    /* A stub's chain is no chain a switch-in applies until its restore (cow_delta_pin). */
+    /* A stub's chains are no chains a switch-in applies until its restore (cow_delta_pin, concolic_pins_blob_rest). */
     if (f->delta) cow_delta_pin((CowDelta *)f->delta, -1);
+    if (f->pin_blob) concolic_pins_blob_rest(f->pin_blob);
     f->cold = 1;
     g_cold_n++;
     /* The eligible set lost a member for the length of the sale, as when one is held; a written one not host-owed

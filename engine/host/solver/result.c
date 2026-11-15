@@ -1677,6 +1677,15 @@ char *result_cold_json(void) {
     METRIC_SET(chain_filled, e.chain_filled);
     METRIC_SET(chain_out_segs, e.chain_out_segs);
     METRIC_SET(chain_out_kib, e.chain_out_bytes / 1024);
+    {
+        long segs, bytes, spills, fills;
+
+        concolic_chain_out_stats(&segs, &bytes, &spills, &fills);
+        METRIC_SET(pin_seg_spilled, spills);
+        METRIC_SET(pin_seg_filled, fills);
+        METRIC_SET(pin_seg_out_segs, segs);
+        METRIC_SET(pin_seg_out_kib, bytes / 1024);
+    }
     METRIC_SET(chain_pick_asks, e.chain_pick_asks);
     METRIC_SET(chain_pick_reads, e.chain_pick_reads);
     METRIC_SET(chain_pick_slept, e.chain_pick_slept);

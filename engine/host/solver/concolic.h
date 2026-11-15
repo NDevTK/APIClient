@@ -1776,6 +1776,20 @@ void       *concolic_pins_suspend(void);
 void       *concolic_pins_park(void);
 void        concolic_pins_resume(void *blob);
 void        concolic_pins_blob_free(void *blob);
+/* A written stub's constraint (flow.c's flow_sale_begin) holds no reach on its chain, so the segments only stubs
+   stand on may move to the disk tier: concolic_pins_chain_spill moves each such segment of `blob`'s chain, from the
+   top, in the cross-session form, and answers how many moved, stopping at a refused write or allocation, which
+   leaves the segment as it was. concolic_pins_blob_wake takes the reach back at the stub's restore and reads its
+   chain's moved segments back through the refusal edge, before the restore resumes it.
+   Named residual. Not covered: a segment whose last resident holder left by release rather than sale after every
+   stub above it had its bytes moved, which no later move reads. Next diff builds: a list of the segments no holder
+   reaches whose entries are here, read at the floor after the heap chain's. Absence shows as: `pinSegKiB` at the
+   floor above zero with `floorStubs` equal to `floorStubsSpilled`. */
+void        concolic_pins_blob_rest(void *blob);
+void        concolic_pins_blob_wake(void *blob);
+int         concolic_pins_chain_spill(const void *blob);
+/* The segments on the disk tier, the bytes they hold there, and the moves out and back (lifetime). */
+void        concolic_chain_out_stats(long *segs, long *bytes, long *spills, long *fills);
 /* The empty one, for a flow the COLD TIER resumed: it stands on a recorded decision chain (so the scheduler
    resumes rather than enters it) and has learned nothing yet in this session — it re-derives every pin and every
    decided predicate as it replays the gates that produced them. See the definition. */

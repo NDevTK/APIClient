@@ -130,6 +130,13 @@ METRIC(chain_spilled, "chainSpilled", LIFETIME, "segment", PROCESS, "solver/cow.
 METRIC(chain_filled, "chainFilled", LIFETIME, "segment", PROCESS, "solver/cow.c", INT)
 METRIC(chain_out_segs, "chainOutSegs", GAUGE, "segment", PROCESS, "solver/cow.c", INT)
 METRIC(chain_out_kib, "chainOutKiB", GAUGE, "KiB", PROCESS, "solver/cow.c", INT)
+/* …and the frozen path-constraint segments only written stubs stood on that moved to the disk tier with a stub's
+   bytes (concolic.c's concolic_pins_chain_spill), the ones a restore read back, and those on the tier now with the
+   bytes they hold there; `pinSegKiB` counts the resident ones. */
+METRIC(pin_seg_spilled, "pinSegSpilled", LIFETIME, "segment", PROCESS, "solver/concolic.c", INT)
+METRIC(pin_seg_filled, "pinSegFilled", LIFETIME, "segment", PROCESS, "solver/concolic.c", INT)
+METRIC(pin_seg_out_segs, "pinSegOutSegs", GAUGE, "segment", PROCESS, "solver/concolic.c", INT)
+METRIC(pin_seg_out_kib, "pinSegOutKiB", GAUGE, "KiB", PROCESS, "solver/concolic.c", INT)
 /* …and the chain spill's asks with a disk tier installed, those a segment no pin reaches made read the pager's
    chain index (engine.c's engine_chain_spill), the stubs those reads set aside for a chain with none and those
    cow.c woke when a segment of their chain became loose (flow.c's flow_sold_chain_least), and such segments whose

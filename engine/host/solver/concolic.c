@@ -8,6 +8,7 @@
 #include "solver/decide.h"    /* the one speller of a constraint key */
 #include "solver/solve.h"     /* the search is told when a candidate substitution happens (concolic_deliver) */
 #include "solver/reclaim.h"   /* the engine's own allocations ask for a flow back before they fail */
+#include "solver/engine.h"    /* the disk tier a frozen segment's entries move to (engine_spill_*) */
 #include "solver/endpoint.h"  /* the @H surface is told which globals a program names (`.global_named`) */
 #include "solver/rung_entry.h" /* the scheduler is told the arms a program asks for by name */
 #include "solver/metrics.h"   /* the attacker-source mint raises `_sourceReads` */
@@ -1121,14 +1122,38 @@ static long cons_entry_bytes(const Cons *e) {
    it, counting a shared segment once for the whole frontier, never once per flow. */
 /* `serial` names the segment for the life of the process, never reused, so a table keyed by it (solver/cold.c's
    park document) cannot mistake a later segment for a freed one at the same address. */
+/* `reach` counts the resident holders standing on the segment: the running flow's chain, each blob of a member
+   that is not a written stub (concolic_pins_blob_rest), and each segment above it with a reach of its own. A
+   segment no holder reaches has only written stubs above it, so its entries may move to the disk tier (`out`, the
+   tier's key for `out_len` bytes in the cross-session form, `e` and `hash` NULL) until a restore reaches it. */
 typedef struct ConsSeg { Cons *e; int n; int *hash; int hash_cap; struct ConsSeg *base; int refcount; long bytes;
-                         uint64_t serial; } ConsSeg;
+                         uint64_t serial; int reach; uint64_t out; size_t out_len; } ConsSeg;
 static uint64_t g_cons_seg_serial;
 /* The frozen constraint chain's own census, the twin of cow.c's and dom_cow.c's, counted where a segment's
    lifetime begins and ends. */
 static long g_cons_seg_live, g_cons_seg_entries_live, g_cons_seg_bytes_live;
 /* …and the heads parked flows hold in their blobs (concolic_pins_park), counted with the segments' entries. */
 static long g_cons_parked_entries_live, g_cons_parked_bytes_live;
+/* …and of the segments, those whose entries are on the disk tier with the bytes they hold there, and the moves each
+   way (concolic_pins_chain_spill, concolic_pins_blob_wake). `g_cons_seg_bytes_live` counts only resident bytes. */
+static long g_cons_seg_out, g_cons_seg_out_bytes, g_cons_seg_spills, g_cons_seg_fills;
+void concolic_chain_out_stats(long *segs, long *bytes, long *spills, long *fills) {
+    *segs = g_cons_seg_out;
+    *bytes = g_cons_seg_out_bytes;
+    *spills = g_cons_seg_spills;
+    *fills = g_cons_seg_fills;
+}
+/* A holder's reach over a chain: a segment whose count leaves or reaches zero passes the change to the one below. */
+static void cons_seg_reach_add(ConsSeg *s) {
+    for (; s; s = s->base)
+        if (s->reach++ > 0) return;
+}
+static void cons_seg_reach_drop(ConsSeg *s) {
+    for (; s; s = s->base) {
+        DCHECK(s->reach > 0, "a path-constraint holder's reach was dropped from a segment it does not reach");
+        if (--s->reach > 0) return;
+    }
+}
 void concolic_chain_stats(long *segs, long *entries, long *bytes) {
     if (segs) *segs = g_cons_seg_live;
     if (entries) *entries = g_cons_seg_entries_live + g_cons_parked_entries_live;
@@ -1198,7 +1223,10 @@ static void cons_hash_rebuild(void) {   /* size to >= 2*n (power of two), re-ins
 static const Cons *cons_chain_find(const char *key, uint32_t kh) {
     ConsSeg *s;
     for (s = g_pins_base; s; s = s->base) {
-        int i = cons_index_find(s->e, s->hash, s->hash_cap, key, kh);
+        int i;
+        DCHECK(s->out == 0 && s->reach > 0, "the running flow's constraint chain holds a segment no holder reaches "
+                                            "or whose entries are on the disk tier");
+        i = cons_index_find(s->e, s->hash, s->hash_cap, key, kh);
         if (i >= 0) return &s->e[i];
     }
     return NULL;
@@ -1852,8 +1880,16 @@ static void cons_seg_unref(ConsSeg *s) {
     while (s && --s->refcount <= 0) {
         ConsSeg *base = s->base;
         int i;
-        g_cons_seg_live--; g_cons_seg_entries_live -= s->n; g_cons_seg_bytes_live -= s->bytes;
-        for (i = 0; i < s->n; i++) cons_entry_free(&s->e[i]);
+        DCHECK(s->reach == 0, "a path-constraint segment was freed while a holder still reaches it");
+        g_cons_seg_live--; g_cons_seg_entries_live -= s->n;
+        if (s->out) {
+            g_cons_seg_out--; g_cons_seg_out_bytes -= (long)s->out_len;
+            g_cons_seg_bytes_live -= (long)sizeof *s;
+            engine_spill_drop(s->out, s->out_len);
+        } else {
+            g_cons_seg_bytes_live -= s->bytes;
+            for (i = 0; i < s->n; i++) cons_entry_free(&s->e[i]);
+        }
         free(s->e); free(s->hash); free(s);
         s = base;
     }
@@ -1891,6 +1927,7 @@ void concolic_clear_pins(void) {
     for (i = 0; i < g_pins_n; i++) cons_entry_free(&g_pins[i]);
     free(g_pins); g_pins = NULL; g_pins_n = g_pins_cap = 0;
     free(g_pins_hash); g_pins_hash = NULL; g_pins_hash_cap = 0;
+    if (g_pins_base) cons_seg_reach_drop(g_pins_base);
     cons_seg_unref(g_pins_base); g_pins_base = NULL;
     g_cand_delivered = 0;
     /* The mint counter too: left set, a flow would mint an ordinal a sibling already spent and put two values
@@ -1909,6 +1946,7 @@ void concolic_clear_pins(void) {
 typedef struct {
     ConsSeg *seg; int delivered; uint32_t mint_ord; uint8_t ex_contra_any, pin_any, type_facet_any;
     Cons *head; int head_n, head_cap; int *head_hash; int head_hash_cap; long head_bytes;
+    int rest;   /* a written stub's: it holds no reach on `seg` (concolic_pins_blob_rest) */
 } PinBlob;
 void *concolic_pins_suspend(void) {
     PinBlob *b = reclaim_malloc(sizeof *b);
@@ -1916,6 +1954,7 @@ void *concolic_pins_suspend(void) {
              "flow whose constraint is lost would re-fork every branch it has already decided");
     /* Taken, not moved: the parent keeps holding what it had. */
     b->head = NULL; b->head_n = b->head_cap = b->head_hash_cap = 0; b->head_hash = NULL; b->head_bytes = 0;
+    b->rest = 0;
     b->delivered = g_cand_delivered;
     b->mint_ord = g_mint_ord;   /* taken, not moved, for the same reason */
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
@@ -1924,7 +1963,7 @@ void *concolic_pins_suspend(void) {
         /* Nothing learned since the last freeze: the blob is one more reference on the chain the flow
            already stands on, so two forks with no write between push no empty segment. */
         b->seg = g_pins_base;
-        if (b->seg) b->seg->refcount++;
+        if (b->seg) { b->seg->refcount++; cons_seg_reach_add(b->seg); }
         return b;
     }
     DCHECK(g_pins_hash != NULL, "a non-empty constraint head is being frozen with no index — every read of the "
@@ -1943,6 +1982,12 @@ void *concolic_pins_suspend(void) {
         s->e = g_pins; s->n = g_pins_n; s->hash = g_pins_hash; s->hash_cap = g_pins_hash_cap;
         s->base = g_pins_base; s->refcount = 2;   /* the running flow + this blob */
         s->serial = ++g_cons_seg_serial;
+        /* Both holders reach the new segment, which reaches its base, so the running flow's direct hold on the base
+           moves up to it. */
+        s->reach = 0; s->out = 0; s->out_len = 0;
+        cons_seg_reach_add(s);
+        cons_seg_reach_add(s);
+        if (s->base) cons_seg_reach_drop(s->base);
         {   /* what this segment costs, measured where it is frozen — see the struct */
             int k;
             s->bytes = (long)sizeof *s + (long)s->n * (long)sizeof(Cons)
@@ -1971,7 +2016,8 @@ void *concolic_pins_park(void) {
     b->type_facet_any = (uint8_t)g_type_facet_any;
     DCHECK(g_pins != NULL || (g_pins_n == 0 && g_pins_hash == NULL),
            "the running flow's constraint head holds entries or an index with no entry array");
-    b->seg = g_pins_base;                      /* the flow's reference on its chain, moved */
+    b->seg = g_pins_base;                      /* the flow's reference and reach on its chain, moved */
+    b->rest = 0;
     b->head = g_pins; b->head_n = g_pins_n; b->head_cap = g_pins_cap;
     b->head_hash = g_pins_hash; b->head_hash_cap = g_pins_hash_cap;
     b->head_bytes = 0;
@@ -1987,8 +2033,10 @@ void concolic_pins_resume(void *blob) {
     DCHECK(b != NULL, "a flow was resumed with no parked path constraint — it would re-fork every branch it "
                       "had already decided, on a decision vector that replays the old answers");
     concolic_clear_pins();                 /* the live head and chain belong to the flow that just parked */
+    DCHECK(!b->rest, "a written stub's path constraint was resumed before its restore woke it");
     g_pins_base = b->seg;
-    if (g_pins_base) g_pins_base->refcount++;   /* the blob keeps its own reference until it is freed */
+    /* the blob keeps its own reference and reach until it is freed */
+    if (g_pins_base) { g_pins_base->refcount++; cons_seg_reach_add(g_pins_base); }
     /* A parked head comes back whole; a fork's blob holds none, and its empty head installs as one. */
     g_pins = b->head; g_pins_n = b->head_n; g_pins_cap = b->head_cap;
     g_pins_hash = b->head_hash; g_pins_hash_cap = b->head_hash_cap;
@@ -2008,6 +2056,7 @@ void *concolic_pins_blob_empty(void) {
     PinBlob *b = reclaim_malloc(sizeof *b);
     CHECK(b, "concolic: a resumed flow's empty path constraint could not be allocated");
     b->seg = NULL;
+    b->rest = 0;
     b->head = NULL; b->head_n = b->head_cap = b->head_hash_cap = 0; b->head_hash = NULL; b->head_bytes = 0;
     /* Nothing delivered either: the flow replays from the baseline and the substitution happens again in this
        session. */
@@ -2024,6 +2073,7 @@ void concolic_pins_blob_free(void *blob) {
     for (int k = 0; k < b->head_n; k++) cons_entry_free(&b->head[k]);   /* a flow torn down while parked */
     g_cons_parked_entries_live -= b->head_n; g_cons_parked_bytes_live -= b->head_bytes;
     free(b->head); free(b->head_hash);
+    if (b->seg && !b->rest) cons_seg_reach_drop(b->seg);
     cons_seg_unref(b->seg);
     free(b);
 }
@@ -2032,14 +2082,16 @@ void concolic_pins_blob_free(void *blob) {
    so a field added to Cons is written in pin_cons, read in pin_gcons and freed in cons_entry_free. A string is
    its length plus one (0 for NULL) and its bytes; a number is its bytes, since only the build that wrote them
    reads them. An index is written as the slots it holds, so a resumed lookup probes what the parked one would. */
-typedef struct { uint8_t *b; size_t n, cap; } PinBytes;
+/* `bad` is a refused growth: the writer stops, and a caller that may not decline (the cold tier's park) CHECKs it. */
+typedef struct { uint8_t *b; size_t n, cap; int bad; } PinBytes;
 static void pin_put(PinBytes *o, const void *p, size_t n) {
+    if (o->bad) return;
     if (o->n + n > o->cap) {
         size_t c = o->cap ? o->cap : 256;
         uint8_t *g;
         while (c < o->n + n) c *= 2;
         g = realloc(o->b, c);
-        CHECK(g != NULL, "concolic: OOM writing a path constraint in the cross-session form");
+        if (g == NULL) { o->bad = 1; return; }
         o->b = g; o->cap = c;
     }
     memcpy(o->b + o->n, p, n);
@@ -2226,7 +2278,18 @@ uint64_t concolic_pins_seg_serial(const void *seg) { return ((const ConsSeg *)se
 uint8_t *concolic_pins_seg_write(const void *seg, size_t *len) {
     const ConsSeg *s = seg;
     PinBytes o = { 0 };
+
+    /* A segment on the disk tier is held there in this form already. */
+    if (s->out) {
+        uint8_t *b = malloc(s->out_len);
+
+        CHECK(b != NULL, "concolic: OOM writing a path constraint in the cross-session form");
+        engine_spill_read(s->out, 0, b, s->out_len);
+        *len = s->out_len;
+        return b;
+    }
     pin_entries(&o, s->e, s->n, s->hash, s->hash_cap);
+    CHECK(!o.bad, "concolic: OOM writing a path constraint in the cross-session form");
     *len = o.n;
     return o.b;
 }
@@ -2238,8 +2301,85 @@ uint8_t *concolic_pins_blob_write(const void *blob, size_t *len) {
     PIN_PUT(&o, b->ex_contra_any); PIN_PUT(&o, b->pin_any); PIN_PUT(&o, b->type_facet_any);
     PIN_PUT(&o, b->head_cap);
     pin_entries(&o, b->head, b->head_n, b->head_hash, b->head_hash_cap);
+    CHECK(!o.bad, "concolic: OOM writing a path constraint in the cross-session form");
     *len = o.n;
     return o.b;
+}
+
+/* See concolic.h. The walk ends at the first segment a holder reaches: every segment below it is reached too. */
+int concolic_pins_chain_spill(const void *blob) {
+    const PinBlob *b = blob;
+    int moved = 0;
+
+    DCHECK(b != NULL && b->rest, "a path constraint's chain was moved to the disk tier for a blob that is not a "
+                                 "written stub's");
+    for (ConsSeg *s = b->seg; s != NULL && s->reach == 0; s = s->base) {
+        PinBytes o = { 0 };
+        EngineSpillPart part;
+
+        if (s->out) continue;
+        pin_entries(&o, s->e, s->n, s->hash, s->hash_cap);
+        part = (EngineSpillPart){ o.b, o.n };
+        if (o.bad || engine_spill_write(&part, 1, &s->out) != 0) {   /* a declined move leaves it as it was */
+            s->out = 0;
+            free(o.b);
+            break;
+        }
+        free(o.b);
+        for (int i = 0; i < s->n; i++) cons_entry_free(&s->e[i]);
+        free(s->e); free(s->hash);
+        s->e = NULL; s->hash = NULL;
+        s->out_len = o.n;
+        g_cons_seg_bytes_live -= s->bytes - (long)sizeof *s;
+        g_cons_seg_out++; g_cons_seg_out_bytes += (long)o.n; g_cons_seg_spills++;
+        moved++;
+    }
+    return moved;
+}
+
+/* A segment's entries read back from the disk tier into the segment, which every holder above it names. */
+static void cons_seg_fill(ConsSeg *s) {
+    uint8_t *buf = reclaim_malloc(s->out_len);
+    PinIn in;
+    Cons *e;
+    int n = 0, cap = 0, *hash = NULL;
+
+    CHECK(buf != NULL, "concolic: OOM reading a frozen path-constraint segment back from the disk tier");
+    engine_spill_read(s->out, 0, buf, s->out_len);
+    in = (PinIn){ buf, buf + s->out_len, 0 };
+    e = pin_gentries(&in, &n, &hash, &cap);
+    CHECK(e != NULL && in.p == in.end && n == s->n && cap == s->hash_cap,
+          "concolic: the disk tier gave back a path-constraint segment that is not the one written there");
+    free(buf);
+    engine_spill_drop(s->out, s->out_len);
+    g_cons_seg_out--; g_cons_seg_out_bytes -= (long)s->out_len; g_cons_seg_fills++;
+    g_cons_seg_bytes_live += s->bytes - (long)sizeof *s;
+    s->e = e; s->hash = hash;
+    s->out = 0; s->out_len = 0;
+}
+
+void concolic_pins_blob_rest(void *blob) {
+    PinBlob *b = blob;
+
+    DCHECK(b != NULL && !b->rest, "a path constraint was set at rest twice, or with no blob");
+    b->rest = 1;
+    if (b->seg) cons_seg_reach_drop(b->seg);
+}
+
+/* The reach is taken first, so no move the fill's own allocations fund takes a segment this walk reads back. The
+   walk ends where the reach was already held: a reached segment's entries are here. */
+void concolic_pins_blob_wake(void *blob) {
+    PinBlob *b = blob;
+
+    DCHECK(b != NULL && b->rest, "a path constraint was woken that is not at rest");
+    b->rest = 0;
+    for (ConsSeg *s = b->seg; s != NULL; s = s->base) {
+        if (s->reach++ > 0) {
+            DCHECK(s->out == 0, "a reached path-constraint segment's entries are on the disk tier");
+            break;
+        }
+        if (s->out) cons_seg_fill(s);
+    }
 }
 
 void *concolic_pins_seg_read(const uint8_t *bytes, size_t len, void *below) {
@@ -2258,6 +2398,7 @@ void *concolic_pins_seg_read(const uint8_t *bytes, size_t len, void *below) {
     s->e = e; s->n = n; s->hash = hash; s->hash_cap = cap;
     s->base = below; s->refcount = 1;
     s->serial = ++g_cons_seg_serial;
+    s->reach = 0; s->out = 0; s->out_len = 0;   /* its holders are the blobs and segments built over it */
     if (below) ((ConsSeg *)below)->refcount++;
     s->bytes = (long)sizeof *s + (long)n * (long)sizeof(Cons) + (long)cap * (long)sizeof(int);
     for (int k = 0; k < n; k++) s->bytes += cons_entry_bytes(&e[k]);
@@ -2294,7 +2435,7 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
     for (int k = 0; k < n; k++) b->head_bytes += cons_entry_bytes(&e[k]);
     g_cons_parked_entries_live += n; g_cons_parked_bytes_live += b->head_bytes;
     b->seg = seg;
-    if (seg) ((ConsSeg *)seg)->refcount++;
+    if (seg) { ((ConsSeg *)seg)->refcount++; cons_seg_reach_add(seg); }
     return b;
 }
 
