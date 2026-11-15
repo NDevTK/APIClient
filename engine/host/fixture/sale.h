@@ -12,8 +12,7 @@
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
    `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore`,
    `saletake`, `saleawait`, `saleindexof`, `salepairs` and `salebody` are described at their constants.
-   Twenty-eight of test_forced.c's exploring documents (TF_DOCS); each ends with TF_CANVAS_INK, which
-   test_forced.c defines. */
+   Twenty-eight of test_forced.c's documents (TF_DOCS), each ending with the TF_CANVAS_INK it defines. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
