@@ -383,7 +383,6 @@ lxb_selectors_find(lxb_selectors_t *selectors, lxb_dom_node_t *root,
  *
  * @param[in] lxb_selectors_t *.
  * @param[in] lxb_dom_node_t *.  The node from which the search will begin.
- * @param[in] const lxb_dom_node_t *.  Selectors 4 §8.4's scoping root, or NULL for none.
  * @param[in] const lxb_css_selector_list_t *.  Selectors List.
  * @param[in] lxb_selectors_cb_f.  Callback for a found node.
  * @param[in] void *.  Context for the callback.
@@ -393,7 +392,7 @@ lxb_selectors_find(lxb_selectors_t *selectors, lxb_dom_node_t *root,
  */
 LXB_API lxb_status_t
 lxb_selectors_match_node(lxb_selectors_t *selectors, lxb_dom_node_t *node,
-                         const lxb_dom_node_t *scope,
+                         const lxb_dom_node_t *scope,   /* Selectors 4 §8.4's scoping root, or NULL */
                          const lxb_css_selector_list_t *list,
                          lxb_selectors_cb_f cb, void *ctx);
 

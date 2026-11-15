@@ -2250,7 +2250,7 @@ void range_init(JSContext *ctx)
     g_id_bounding_rect = idl_method_id_step(ctx, NULL, 0, NULL, 0, &RANGE_RECTS_STEP, R_BOUNDING_RECT);
     idl_this_iface(range_is, "Range");
 
-    /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. Every one of these
+    /* What this component holds for the agent, declared — core/agent_state.h. Every one of these
        slots was held by a release that gave NONE of them back: `range_free` closed the live list and returned,
        so the class this agent registered, its pool entries and the class it claimed in §5.3's
        walk all survived the runtime they belong to. Nothing could report it — a pool entry is an int and a
@@ -2364,7 +2364,7 @@ void range_free(JSRuntime *rt)
     DCHECK(g_range_class != 0, "§5.5's Range was released in an agent that never declared it");
     g_live_closed = 1;
     range_live_drop();
-    /* AND THE SLOTS ARE NOT ENUMERATED HERE ANY MORE. They are declared under `element` — this is
+    /* And the slots are not enumerated here any more. They are declared under `element` — this is
        a sub-component of that row, reached from element_free — and element_free's last line undoes the whole
        row from the registry that already holds every slot's address and kind. The list that stood here was
        the same names written a second time, a hundred lines from the agent_state_class/_id calls

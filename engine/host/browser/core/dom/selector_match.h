@@ -127,26 +127,19 @@ bool selector_pred_same(const SelectorUndet *a, const SelectorUndet *b);
    allow. */
 void selector_pred_settle(const SelectorUndet *u, bool holds);
 
-/* Selectors 4 §17.3 — does `node` match `list`? `out_spec` receives the HIGHEST specificity that matched (a
+/* Selectors 4 §17.3 — does `node` match `list`? `out_spec` receives the highest specificity that matched (a
    list matches through whichever of its selectors did, and CSS 2.1 §6.4's cascade weighs that one), or is
-   NULL for a caller that only asks the question. A non-element never matches. `scope` is Selectors 4 §8.4's
-   scoping root (DOM §1.3 scope-match passes the node a query runs on, §4.9 matches and closest the element),
-   or NULL where the match has none, as the cascade's does.
-
-   `out_undet` IS THE CALLER'S DECLARATION THAT IT CAN CARRY KLEENE'S THIRD VALUE, and the abort that used to
-   stand here unconditionally now stands for a caller that passes NULL — or for one whose answer is
-   undetermined in a shape no fork can realise (`SelectorUndet::forkable`). It is the out-parameter the old
-   note here said the next diff would build, and `document.c`'s selector walk is the consumer that makes it
-   one rather than a write whose reader is the crash it replaces.
-   The callers are not alike and this is routing rather than a fallback: a caller that cannot keep the arm must
-   not be handed one. `document.c`'s walk is a step machine and forks itself; the cascade's resting build hands
-   the record to its layout job, whose owning step machine forks (layout_job_decline); the cascade's build with
-   no resting drive has no resume point and passes NULL.
-
-   A predicate a fork already answered in the running flow, by any consumer, is not asked again: the value seam
-   reads the settled completion from the flow's constraint (solver_outcome_settled under selector_undet_key's
-   key) and realises it for that one ask, so a park, a resume and a consumer with no resume point all see the
-   flow's answer. */
+   NULL for a caller that only asks. A non-element never matches. `scope` is Selectors 4 §8.4's scoping root
+   (DOM §1.3 scope-match passes the node a query runs on, §4.9 matches and closest the element), or NULL where
+   the match has none, as the cascade's does.
+   `out_undet` is the caller's declaration that it can carry Kleene's third value; a caller that passes NULL, or
+   whose answer is undetermined in a shape no fork can realise (`SelectorUndet::forkable`), aborts in dev.
+   document.c's walk is a step machine and forks itself; the cascade's resting build hands the record to its
+   layout job, whose step machine forks (layout_job_decline); the cascade's build with no resting drive has no
+   resume point and passes NULL.
+   A predicate a fork already answered in the running flow is not asked again: the value seam reads the settled
+   completion from the flow's constraint (solver_outcome_settled under selector_undet_key's key), so a park, a
+   resume and a consumer with no resume point all see the flow's answer. */
 bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, const lxb_css_selector_list_t *list,
                          lxb_css_selector_specificity_t *out_spec, SelectorUndet *out_undet);
 
