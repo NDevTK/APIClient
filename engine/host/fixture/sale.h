@@ -11,8 +11,8 @@
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
    `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore`,
-   `saletake`, `saleawait`, `saleindexof`, `salepairs` and `salebody` are described at their constants.
-   Twenty-eight of test_forced.c's documents (TF_DOCS), each ending with the TF_CANVAS_INK it defines. */
+   `saletake`, `saleawait`, `saleindexof`, `salepairs`, `salebody` and `salewide` are described at their
+   constants. Twenty-nine of test_forced.c's documents (TF_DOCS), each ending with the TF_CANVAS_INK it defines. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -540,6 +540,25 @@ static const char HTML_SALEBODY[] =
     "} else {"
     TF_SALE_BUSY
     "  fetch('/api/sl-body-busy?n=' + slN);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `salefloor`'s act over a member whose graph is wider than the sale's first block: the owing arm builds an array
+   of distinct records after its fork, so its sale at the floor must write more than the block it gave back. */
+static const char HTML_SALEWIDE[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slWdOwe = location.hash === '#owe';"
+    "if (slWdOwe) {"
+    "  var slWd = [];"
+    "  for (var slJ = 0; slJ < 150000; slJ++) slWd.push({ k: slJ, s: 'w' + slJ });"
+    "  fetch('/api/sl-wide-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-wide-done?b=' + t.length + '&n=' + slWd.length); });"
+    "} else {"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-wide-busy?n=' + slN);"
     "}"
     "</script>"
     TF_CANVAS_INK

@@ -1587,8 +1587,8 @@ static int tf_dk_pay(JSContext *ctx) {
 
 /* The sale documents' act (fixture/sale.h): `listed` once a bill has named an owed request, `gave` the members
    the reclaim edge then gave back, `relisted` whether the bill still named the request after them, `moved` the
-   asks `salefloor`'s floor then answered by moving memory to the disk tier. */
-static struct { int listed; long gave; int relisted; int floor; int spilled; long moved; } g_tf_sale;
+   asks `salefloor`'s floor then answered by moving memory to the disk tier, `wide` that `salewide`'s act ran. */
+static struct { int listed; long gave; int relisted; int floor; int spilled; long moved; int wide; } g_tf_sale;
 
 /* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
@@ -1789,15 +1789,16 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed",
                                         "/api/sl-spread-owed", "/api/sl-cdp-owed", "/api/sl-rf-owed",
                                         "/api/sl-store-owed", "/api/sl-take-owed", "/api/sl-await-owed",
-                                        "/api/sl-indexof-owed", "/api/sl-pairs-owed" };
+                                        "/api/sl-indexof-owed", "/api/sl-pairs-owed", "/api/sl-wide-owed" };
 
     urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
     for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(owed); i++) {
-        const int at_floor = i == 2;
+        const int wide = !strcmp(owed[i], "/api/sl-wide-owed"), at_floor = i == 2 || wide;
 
         if (!strstr(urls, owed[i])) continue;
         g_tf_sale.listed = 1;
+        g_tf_sale.wide = wide;
         if (at_floor) g_tf_sale.floor = tf_floor_place();
         if (i == 4) tf_keep_take();
         while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_sale.gave++;
@@ -3119,6 +3120,7 @@ TF_DOCS[] = {
     { "saleindexof", HTML_SALEINDEXOF },
     { "salepairs", HTML_SALEPAIRS },
     { "salebody", HTML_SALEBODY },
+    { "salewide", HTML_SALEWIDE },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20502,9 +20504,11 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sold holding an activation suspended at its await that only the await continuation's closures name.
    sale-indexof-*, sale-pairs-*: as sale-find-*, for a member sold in a getter Array.prototype.indexOf read, or at a
    Web IDL pair iterator's next. */
-/* sale-body-floor-funded: in salebody, the owed reply's record was built with the allocator at its floor, a
-   member was sold to fund it, and it holds the whole body. sale-body-floor-reports: the owing member reported
-   the body's length. */
+/* sale-body-floor-funded: in salebody, the owed reply's record was built with the allocator at its floor, a member
+   was sold to fund it, and it holds the whole body. sale-body-floor-reports: the owing member reported the body's
+   length. sale-wide-floor-refused: in salewide, a sale at the floor whose storage outgrew the block it gave back
+   was refused (`saleRefused`) rather than stopping the run. sale-wide-floor-sized: that refusal's need sized the
+   next block above the first (`saleNeedMaxKiB`). */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -20542,6 +20546,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *ixwwhy = NULL, *ixrwhy = NULL, *prwwhy = NULL, *prrwhy = NULL;
     const char *bfwhy = NULL, *brwhy = NULL;
     int bf = 1, br = 1;
+    const char *wfwhy = NULL, *wswhy = NULL;
+    int wf = 1, ws = 1;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
@@ -20840,6 +20846,15 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "NOT REACHED: no /api/sl-store-busy?n=100000&v=slv&c=1 record, so the member holding its own Storage "
                  "did not return within the session reading the item it stored");
     }
+    fold_row(&wf, &wfwhy, g_tf_sale.wide && g_tf_sale.floor == 1,
+             "NOT ARMED: no bill listed /api/sl-wide-owed, or an allocation still succeeded with the floor placed");
+    fold_row(&wf, &wfwhy, tf_census_row(js, "_cold", "saleRefused") > 0,
+             "no sale at the floor was refused (`saleRefused`): the wide member's storage fit the block it gave back, "
+             "so the row did not ask a sale for more than it was funded");
+    ws = wf;
+    wswhy = wfwhy;
+    fold_row(&ws, &wswhy, tf_census_row(js, "_cold", "saleNeedMaxKiB") > 4096,
+             "the refused sale's need did not size the block above the first one (`saleNeedMaxKiB` at most 4096)");
     fold_row(&bf, &bfwhy, g_tf_body.floor == 1,
              "NOT ARMED: an allocation still succeeded with the floor placed, or no bill listed /api/sl-body-owed, so "
              "the reply's record was not built at the floor");
@@ -21084,6 +21099,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-pairs-returns", prr, "slPrOwe", SESS_EXPLORE, prrwhy },
         { "sale-body-floor-funded", bf, "slBdOwe", SESS_EXPLORE, bfwhy },
         { "sale-body-floor-reports", br, "slBdOwe", SESS_EXPLORE, brwhy },
+        { "sale-wide-floor-refused", wf, "slWdOwe", SESS_EXPLORE, wfwhy },
+        { "sale-wide-floor-sized", ws, "slWdOwe", SESS_EXPLORE, wswhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },
