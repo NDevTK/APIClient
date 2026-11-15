@@ -2718,6 +2718,20 @@ void cow_delta_serial_census(const CowDelta *d, void (*val)(JSValueConst v, void
     }
 }
 
+void cow_delta_head_census(const CowDelta *d, void (*val)(JSValueConst v, void *arg), void *arg,
+                           CowSerialCensus *out) {
+    DCHECK(d != NULL && !d->head_applied, "a head census was asked of a delta whose head is on the heap — its "
+                                          "flow-side values are the live heap's, not the entries'");
+    memset(out, 0, sizeof *out);
+    out->head = d->n;
+    for (int i = 0; i < d->n; i++) cow_entry_serial(&d->e[i], val, arg, out);
+    out->host_bytes_head = out->host_bytes;
+    for (const CowSeg *s = d->base; s != NULL; s = s->base) {
+        out->segs++;
+        out->chain += s->n;
+    }
+}
+
 /* The written head (cow.h). An entry's bytes: its kind ('P' slot, 'C' closure cell, 'H' component bytes or a body
    mark, 'R' component record, 'A' a shared async object's settlement, 'G' an await continuation's activation
    swap), then its kind's fields; its values go to `take` in the order the reader takes them. */

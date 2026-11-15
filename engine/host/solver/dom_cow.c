@@ -2832,7 +2832,6 @@ void dom_cow_serial_census(const void *head, int n, const void *base, DomSerialC
     for (const DomSeg *s = base; s != NULL; s = s->base) {
         out->segs++;
         out->chain += s->n;
-        for (int i = 0; i < s->n; i++) dom_entry_serial(&s->e[i], out);
     }
 }
 /* THE DOM CALL-SITE CENSUS — see dom_site_note for what each number is, which arm of the push raises it, and

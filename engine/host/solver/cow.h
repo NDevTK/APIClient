@@ -658,6 +658,12 @@ void cow_host_rec_site_of(const CowRecord *rec, const char **file, int *line);
 uint32_t cow_delta_fork_gen(const CowDelta *d);   /* the generation its last fork stamped (0: never forked) */
 void cow_delta_serial_census(const CowDelta *d, void (*val)(JSValueConst v, void *arg), void *arg,
                              CowSerialCensus *out);
+/* The same over the head alone, with the chain's entries and segments counted per segment and its entries
+   neither read nor handed to `val`: a frozen segment is immutable and shared by every member standing on it, and
+   its values were written before the member's last fork, so none is an object only the member holds. Every row
+   but `head`, `chain` and `segs` is the head's. */
+void cow_delta_head_census(const CowDelta *d, void (*val)(JSValueConst v, void *arg), void *arg,
+                           CowSerialCensus *out);
 
 /* A sold member's head, written and read back within the session (solver/engine.c's sale and its restore). The
    head is the part of a delta its member alone holds; the frozen chain below it stays referenced by the stub.

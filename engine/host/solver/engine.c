@@ -13234,9 +13234,12 @@ static void engine_reclaim_keep_end(CowDelta *pinned) {
    serialized delta writes what it changed: its heap entries (head and chain), the host records they saved, the
    objects born on its own path since its last fork and reachable from its roots, its DOM entries and created
    nodes, and its frames' live slots; a string it reaches is an anchor (JS_FlowGraphWrite), so its units are
-   counted apart (`privStrBytes`) and in neither estimate. `full` counts the chain the member stands on; `own` leaves the chain out,
-   because a frozen segment is shared by siblings and is written once. Bytes are this census's estimate: an
-   entry is a name and a value (SALE_ENTRY_BYTES), a created node SALE_NODE_BYTES. Log2 buckets. */
+   counted apart (`privStrBytes`) and in neither estimate. `full` counts the chain the member stands on; `own`
+   leaves the chain out, because a frozen segment is shared by siblings and is written once. The heap chain is
+   and the DOM chain are counted per segment and never read (cow_delta_head_census, dom_cow_serial_census), so
+   the entry kinds, host bytes, string bytes and created nodes are the heads'.
+   Bytes are this census's estimate: an entry is a name and a value (SALE_ENTRY_BYTES), a created node
+   SALE_NODE_BYTES. Log2 buckets. */
 enum { SALE_HIST = 48, SALE_ENTRY_BYTES = 24, SALE_NODE_BYTES = 64 };
 static struct {
     long n, framed;
@@ -13417,7 +13420,7 @@ static int engine_sale_census_measure(const Flow *f, SaleCensus *c) {
         sale_reach_parked(f->agents[i].parked, &roots);
     }
     memset(&c->hc, 0, sizeof c->hc);
-    if (f->delta) cow_delta_serial_census(f->delta, sale_reach_val, &roots, &c->hc);
+    if (f->delta) cow_delta_head_census(f->delta, sale_reach_val, &roots, &c->hc);
     JS_FlowReachEnd(&c->r);
     c->g = c->r.refused || roots.refused ? NULL : sale_graph_survey(f, &roots);
     free(roots.v);
@@ -13427,7 +13430,7 @@ static int engine_sale_census_measure(const Flow *f, SaleCensus *c) {
     dom_cow_serial_census(f->dom, f->dom_n, f->dom_base, &c->dc);
     c->work = work;
     c->framed = framed;
-    c->items = (uint64_t)(c->hc.head + c->hc.chain + c->dc.head + c->dc.chain + c->r.priv_objs + c->r.priv_strings +
+    c->items = (uint64_t)(c->hc.head + c->hc.segs + c->dc.head + c->dc.segs + c->r.priv_objs + c->r.priv_strings +
                           c->r.shared_born + c->r.baseline + c->r.bytecode + c->r.cells + c->r.coros +
                           c->r.tramp_frames + c->r.parks) + roots.n + sale_graph_items(c->g);
     return 1;

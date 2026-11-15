@@ -495,8 +495,10 @@ void dom_cow_rendering_stats(long *asks, long *grants, long *sited, long *digest
    report a number that drifts the next time an entry kind is added. */
 long dom_cow_chain_bytes(void);
 long dom_cow_head_bytes(int cap);
-/* WHAT A SERIALIZED COPY OF ONE PARKED FLOW'S DOM DELTA WOULD HOLD — its head buffer (dom_buf_take) and base chain
-   (dom_base_take): entries by kind, the string bytes they carry, and the nodes under the subtrees it created. */
+/* What a serialized copy of one parked flow's DOM delta would hold: its head buffer (dom_buf_take): entries by
+   kind, the string bytes they carry, and the nodes under the subtrees it created; and its base chain
+   (dom_base_take) counted per segment, never read, since a frozen segment is immutable and every member standing
+   on it shares it. */
 #define DOM_UNDO_KINDS 10
 typedef struct { long head, chain, segs, kinds[DOM_UNDO_KINDS], str_bytes, created_nodes, created_text_bytes, head_bytes; } DomSerialCensus;
 void dom_cow_serial_census(const void *head, int n, const void *base, DomSerialCensus *out);
