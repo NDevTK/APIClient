@@ -1284,6 +1284,10 @@ char *result_cold_json(void) {
     char owners[ENGINE_FLOOR_OWNERS_JSON_MAX];
     /* …`now`: this census's live bytes by owner (engine_live_owners_json). */
     char now[ENGINE_FLOOR_OWNERS_JSON_MAX];
+    /* …`snap`, `born`, `rework`, `conc`: the members by snapshot, birth and re-execution work, and the values'
+       records (engine_members_json, engine_concolic_records_json). The samples point at these until composed. */
+    char snap[ENGINE_MEMBERS_JSON_MAX], born[ENGINE_MEMBERS_JSON_MAX], rework[ENGINE_MEMBERS_JSON_MAX], conc[256];
+    int64_t rework_work;
     /* …`frozen`, `chain_recs`: the record entries freezes have frozen, and the frozen chains' records now. */
     char frozen[ENGINE_FLOOR_REC_JSON_MAX], chain_recs[ENGINE_FLOOR_REC_JSON_MAX];
     /* …`ladder`: the same list restricted to members at the orphan ladder (solver/cold.h). */
@@ -1742,18 +1746,13 @@ char *result_cold_json(void) {
     METRIC_SET_OBJECT(floor_owners_kib, owners);
     METRIC_SET(live_kib, engine_live_owners_json(now, sizeof now));
     METRIC_SET_OBJECT(live_owners_kib, now);
-    {
-        char snap[ENGINE_MEMBERS_JSON_MAX], born[ENGINE_MEMBERS_JSON_MAX], rework[ENGINE_MEMBERS_JSON_MAX], conc[256];
-        int64_t rework_work;
-
-        METRIC_SET(members_counted, engine_members_json(snap, born, rework, ENGINE_MEMBERS_JSON_MAX, &rework_work));
-        METRIC_SET_OBJECT(member_snap_bits, snap);
-        METRIC_SET_OBJECT(member_born, born);
-        METRIC_SET_OBJECT(member_rework_bits, rework);
-        METRIC_SET(member_rework_work, rework_work);
-        METRIC_SET(concolic_records, engine_concolic_records_json(conc, sizeof conc));
-        METRIC_SET_OBJECT(concolic_kib, conc);
-    }
+    METRIC_SET(members_counted, engine_members_json(snap, born, rework, ENGINE_MEMBERS_JSON_MAX, &rework_work));
+    METRIC_SET_OBJECT(member_snap_bits, snap);
+    METRIC_SET_OBJECT(member_born, born);
+    METRIC_SET_OBJECT(member_rework_bits, rework);
+    METRIC_SET(member_rework_work, rework_work);
+    METRIC_SET(concolic_records, engine_concolic_records_json(conc, sizeof conc));
+    METRIC_SET_OBJECT(concolic_kib, conc);
     METRIC_SET(forks, e.forks);
     METRIC_SET(resumed, ran);
     METRIC_SET(resumed_segs, resumed.segs);
