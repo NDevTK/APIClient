@@ -1902,6 +1902,11 @@ JS_EXTERN void *JS_GetAnyOpaque(JSValueConst obj, JSClassID *class_id);
    the page's input calls %JSON.parse% as a request from its step machine instead. */
 JS_EXTERN JSValue JS_ParseJSON(JSContext *ctx, const char *buf, size_t buf_len,
                                const char *filename);
+/* JS_ParseJSON for the host's record of an engine struct that no page value is (a reply): the root object has a
+   null prototype, so a field the record lacks is absent to a [[Get]] rather than read through the page's
+   Object.prototype. Its nested values are ordinary objects and arrays. */
+JS_EXTERN JSValue JS_ParseJSONHostRecord(JSContext *ctx, const char *buf, size_t buf_len,
+                                         const char *filename);
 /* The same parse, at any time, for text the engine or its host composed and reads back as a record of its own
    (a delivery the solver composed, an Intl host answer) or that the solver reads to describe a request or a
    reply, never for a value the page receives. */

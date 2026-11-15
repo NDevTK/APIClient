@@ -54083,6 +54083,7 @@ typedef struct JSONParse {
     JSONParseRecord *pr_cur; /* the record for the value about to be parsed (borrowed from the tree) */
     JSONParseRecord *pr_root;/* the caller's record, which owns the whole tree on the failure path */
     uint8_t resume;
+    uint8_t root_null_proto; /* the root object is made with a null prototype (JS_ParseJSONHostRecord) */
 } JSONParse;
 enum { JPR_START = 0, JPR_VALUE, JPR_DONE_VALUE, JPR_ARRAY_ELEMENT, JPR_OBJECT_KEY };
 

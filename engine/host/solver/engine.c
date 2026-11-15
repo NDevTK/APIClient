@@ -4280,7 +4280,7 @@ JSValue engine_reply_record(JSContext *ctx, const char *json, const uint8_t *bod
     /* The record's allocations, its body's copy among them, sell at rest when refused: the zone's bytes are the
        only copy this engine is offered, so memory decides where members live, never whether the reply lands. */
     engine_rest_arm();
-    v = JS_ParseJSON(ctx, json, strlen(json), "<reply>");
+    v = JS_ParseJSONHostRecord(ctx, json, strlen(json), "<reply>");
     if (JS_IsException(v)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
         /* Aborts in dev: a host sending anything but its reply record is the bug. In release there is no reply,

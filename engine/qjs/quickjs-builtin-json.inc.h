@@ -240,7 +240,7 @@ static int json_parse_step(JSParseState *s, JSONParse *p)
             JSValue obj;
             if (json_next_token(s))
                 goto fail;
-            obj = JS_NewObject(ctx);
+            obj = p->root_null_proto && sp == 0 ? JS_NewObjectProto(ctx, JS_NULL) : JS_NewObject(ctx);
             if (JS_IsException(obj))
                 goto fail;
             /* A GRANT OF INJECTION-CHANNEL MEMBERSHIP — see js_document_container_grant.
@@ -508,7 +508,7 @@ static int json_parse_step(JSParseState *s, JSONParse *p)
    itself — so an embedder parsing a reply record with no slice open was consulting the budget of a flow it was
    not running. The offer is unconditional now and this loop is the answer to it. */
 static JSValue JS_ParseJSON_internal(JSContext *ctx, const char *buf, size_t buf_len,
-                                     const char *filename, JSONParseRecord *pr)
+                                     const char *filename, JSONParseRecord *pr, int root_null_proto)
 {
     JSParseState s1, *s = &s1;
     JSONParse p1, *p = &p1;
@@ -518,6 +518,7 @@ static JSValue JS_ParseJSON_internal(JSContext *ctx, const char *buf, size_t buf
     js_parse_init(ctx, s, buf, buf_len, filename, 1);
     p->resume = JPR_START;
     p->pr_root = pr;
+    p->root_null_proto = (uint8_t)root_null_proto;
     if (json_next_token(s))
         goto fail;
     do {
@@ -549,12 +550,20 @@ JSValue JS_ParseJSON(JSContext *ctx, const char *buf, size_t buf_len, const char
         DFAIL("JS_ParseJSON was called from inside an activation, so the parse cannot rest; a platform parse of "
               "the page's input is Infra §6's call of %JSON.parse% made as a request (core/infra_json.h), and "
               "the engine's own record is JS_ParseJSONRecord");
-    return JS_ParseJSON_internal(ctx, buf, buf_len, filename, NULL);
+    return JS_ParseJSON_internal(ctx, buf, buf_len, filename, NULL, 0);
+}
+
+JSValue JS_ParseJSONHostRecord(JSContext *ctx, const char *buf, size_t buf_len, const char *filename)
+{
+    if (ctx->rt->current_stack_frame != NULL)
+        DFAIL("JS_ParseJSONHostRecord was called from inside an activation, so the parse cannot rest; the host's "
+              "record is parsed on the host's time between two scheduler steps");
+    return JS_ParseJSON_internal(ctx, buf, buf_len, filename, NULL, 1);
 }
 
 JSValue JS_ParseJSONRecord(JSContext *ctx, const char *buf, size_t buf_len, const char *filename)
 {
-    return JS_ParseJSON_internal(ctx, buf, buf_len, filename, NULL);
+    return JS_ParseJSON_internal(ctx, buf, buf_len, filename, NULL, 0);
 }
 
 /* DELETED: internalize_json_property. It was JSON.parse's recursive C reviver walker, and it had been
@@ -625,6 +634,7 @@ static int js_json_parse_state_start(JSContext *ctx, JSJsonReviver *s, JSONParse
     js_parse_init(ctx, &s->jps, s->text, len, "<input>", 1);
     s->jp.resume = JPR_START;
     s->jp.pr_root = pr_root;
+    s->jp.root_null_proto = 0;
     s->parsing = 1;
     if (json_next_token(&s->jps))
         return -1;
@@ -1575,7 +1585,7 @@ static int js_json_raw_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     {
         const char *cs; size_t cl;
         cs = JS_ToCStringLen(ctx, &cl, s->str);
-        res = cs ? JS_ParseJSON_internal(ctx, cs, cl, "<input>", NULL) : JS_EXCEPTION;
+        res = cs ? JS_ParseJSON_internal(ctx, cs, cl, "<input>", NULL, 0) : JS_EXCEPTION;
         if (cs) JS_FreeCString(ctx, cs);
     }
     if (JS_IsException(res)) {

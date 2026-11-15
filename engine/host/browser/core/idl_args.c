@@ -2041,7 +2041,9 @@ static int idl_level_start(JSContext *ctx, IdlDictLevel *l, JSValueConst src,
     l->uni_phase = IDL_UNI_ASK;
     iter_cursor_init(&l->seq);
     l->src = JS_DupValue(ctx, src);
-    l->out = JS_NewObject(ctx);                                          /* step 2's idlDict */
+    /* Step 2's idlDict is an IDL value, not an object the page can reach, so it has no prototype: a member the
+       dictionary lacks is absent to every reader rather than read through the page's Object.prototype. */
+    l->out = JS_NewObjectProto(ctx, JS_NULL);
     if (JS_IsException(l->out)) {
         l->out = JS_UNDEFINED;
         JS_FreeValue(ctx, l->src);
@@ -3715,8 +3717,7 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            writes `mv` and this byte, and neither the read nor the conversion may run again. */
         w->mphase = 2;
     place:
-        /* An own define: idlDict is an IDL value whose object has the page's Object.prototype, where a [[Set]]
-           would call a setter the page put there. */
+        /* An own define, as Web IDL places a member on an IDL value: no [[Set]] reaches a setter. */
         CHECK(JS_DefinePropertyValueStr(ctx, w->out, dm->name, w->mv, JS_PROP_C_W_E) >= 0,
               "idl: a converted dictionary refused a member");
         w->mv = JS_UNDEFINED;
@@ -5803,7 +5804,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     DCHECK(m->dict_n > 0 && m->dict[0].type == IDL_BOOLEAN,
                            "a (dictionary or boolean) union declared a non-boolean first member — the union's "
                            "rule is that the bare value IS that member");
-                    *slot_b = JS_NewObject(ctx);
+                    *slot_b = JS_NewObjectProto(ctx, JS_NULL);   /* an idlDict, as idl_level_start's */
                     if (JS_IsException(*slot_b)) { *slot_b = JS_UNDEFINED; JS_FreeValue(ctx, flat);
                                                    return JS_STEP_ABRUPT; }
                     CHECK(JS_DefinePropertyValueStr(ctx, *slot_b, m->dict[0].name, flat, JS_PROP_C_W_E) >= 0,
