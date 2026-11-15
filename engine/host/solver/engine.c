@@ -5555,16 +5555,18 @@ uint32_t engine_flow_timeline_handle(void) {
     Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
 
     if (!f) return 0;
-    DCHECK(f->world.doc == world_local_doc() && f->world.session == world_session() && f->world.serial != 0,
+    DCHECK(f->world.doc == world_local_doc() && f->world.session == world_session() && f->world.serial != 0 &&
+               f->world.serial != JS_TIMELINE_UNPLACED,
            "a flow runs under a world this instance did not mint in this session, so its serial alone does not "
-           "name it and a function object stamped with it could be matched against another document's timeline");
+           "name it and a function object stamped with it could be matched against another document's timeline, or "
+           "its serial is the stamp a cross-session read reserves for closures of no timeline");
     return f->world.serial;
 }
 
 int engine_flow_timeline_continues(uint32_t handle) {
     Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
 
-    return f != NULL && world_descends_from(f->world, engine_timeline_world(handle));
+    return f != NULL && handle != JS_TIMELINE_UNPLACED && world_descends_from(f->world, engine_timeline_world(handle));
 }
 
 uint32_t engine_flow_timeline_chain(const uint32_t **chain) {
@@ -5574,11 +5576,12 @@ uint32_t engine_flow_timeline_chain(const uint32_t **chain) {
 }
 
 /* Whether a flow whose world is `w` can reach the closure `fn`: it was built outside every flow, or in `w`'s
-   timeline or one `w` descends from. A closure another timeline built holds that timeline's environment. */
+   timeline or one `w` descends from. A closure another timeline built holds that timeline's environment, and one
+   a cross-session read built for no timeline of this session is reached by none. */
 static int engine_world_reaches_fn(WorldId w, JSValueConst fn) {
     uint32_t h = JS_FunctionTimeline(fn);
 
-    return h == 0 || world_descends_from(w, engine_timeline_world(h));
+    return h == 0 || (h != JS_TIMELINE_UNPLACED && world_descends_from(w, engine_timeline_world(h)));
 }
 
 /* Generator-state fork stash: clone_deep_flow calls gen_fork for each generator body frame it clones (during

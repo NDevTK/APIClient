@@ -3576,8 +3576,20 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     roots = read ? calloc(n_roots + 1, sizeof *roots) : NULL;
     CHECK(!read || roots != NULL, "the cold tier could not hold a cross-session record's roots");
     if (read) {
+        /* The closures a member's own head and register hold belong to its timeline here when it is restored. Those
+           a member that replays holds, and those of the shared records ('b', 'h', read before the member they
+           first serve), belong to none: a recorded handle names a world of the session that parked, which in this
+           one is an unrelated flow's, whose take would drive them in an environment its delta never held.
+           Named residual. Not covered: a restored member cannot take a never-entered body whose closure only a
+           shared record holds. Next diff builds: the restored members' worlds minted under worlds standing for the
+           segments they share, so each shared closure takes the segment's stamp. Absence shows as: a restored
+           member that ends its work driving fewer orphans than the same member replayed. */
+        DCHECK((kind != 'p' && kind != 'e') || (m->f != NULL && m->f->world.serial != 0),
+               "a member's head or register was read before its flow record named the member");
+        const uint32_t tl = (kind == 'p' || kind == 'e') && m->restores ? m->f->world.serial : JS_TIMELINE_UNPLACED;
         const JSFlowGraphCross rx = { park_born_name, park_born_value, kind == 'b' ? park_born_built : NULL, born,
-                                      false, park_script_name, park_body_value, park_host_name, park_host_object };
+                                      false, park_script_name, park_body_value, park_host_name, park_host_object,
+                                      tl };
 
         JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
         read = JS_FlowGraphCrossRead(ctx, bytes, len, &rx, roots, (int)n_roots) >= 0;
@@ -4157,8 +4169,10 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
         size_t len = (size_t)(end - hex) / 2, again_len = 0;
         uint32_t n_roots, gen = JS_FlowGen();
         JSValue reply = JS_UNDEFINED;
+        /* A reply record is the store's, shared by every member that asked, so its closures belong to no timeline
+           (park_slot_check states why). */
         const JSFlowGraphCross rx = { park_born_name, park_born_value, NULL, born, false, park_script_name,
-                                      park_body_value, park_host_name, park_host_object };
+                                      park_body_value, park_host_name, park_host_object, JS_TIMELINE_UNPLACED };
         const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, false, park_script_name, NULL,
                                       park_host_name, NULL };
         ParkBuf w = { 0 };
