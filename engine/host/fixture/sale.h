@@ -11,9 +11,9 @@
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
    `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore`,
-   `saletake`, `saleawait`, `saleindexof`, `salepairs`, `salebody`, `salewide`, `saledom` and `saletokens` are
-   described at their constants. Thirty-one of test_forced.c's documents (TF_DOCS), each ending with the
-   TF_CANVAS_INK it defines. */
+   `saletake`, `saleawait`, `saleindexof`, `salepairs`, `salebody`, `salewide`, `saledom`, `saletokens` and
+   `salemark` are described at their constants. Thirty-two of test_forced.c's documents (TF_DOCS), each ending
+   with the TF_CANVAS_INK it defines. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -603,6 +603,26 @@ static const char HTML_SALETOKENS[] =
     TF_SALE_BUSY
     "  fetch('/api/sl-tokens-busy?n=' + slN + '&l=' + slTlL.length + '&v=' + slTlL[0] +"
     "        '&s=' + (slTlL === document.body.classList ? 1 : 0));"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm mints a PerformanceMark before its loop (User Timing §2.1.1), so the member
+   sold beside the owing one holds an entry of PERFORMANCE TIMELINE §3's record family born in its own flow; its
+   report reads the entry's name, its detail and its brand back. */
+static const char HTML_SALEMARK[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slPmOwe = location.hash === '#owe';"
+    "if (slPmOwe) {"
+    "  fetch('/api/sl-mark-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-mark-done?b=' + t.length); });"
+    "} else {"
+    "  var slPmE = performance.mark('slpm', { detail: 3 });"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-mark-busy?n=' + slN + '&m=' + slPmE.name + '&d=' + slPmE.detail +"
+    "        '&k=' + (slPmE instanceof PerformanceMark ? 1 : 0));"
     "}"
     "</script>"
     TF_CANVAS_INK

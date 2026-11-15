@@ -1801,7 +1801,7 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-spread-owed", "/api/sl-cdp-owed", "/api/sl-rf-owed",
                                         "/api/sl-store-owed", "/api/sl-take-owed", "/api/sl-await-owed",
                                         "/api/sl-indexof-owed", "/api/sl-pairs-owed", "/api/sl-wide-owed",
-                                        "/api/sl-dom-owed", "/api/sl-tokens-owed" };
+                                        "/api/sl-dom-owed", "/api/sl-tokens-owed", "/api/sl-mark-owed" };
 
     urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
@@ -3140,6 +3140,7 @@ TF_DOCS[] = {
     { "protobody", HTML_PROTOBODY },
     { "saledom", HTML_SALEDOM },
     { "saletokens", HTML_SALETOKENS },
+    { "salemark", HTML_SALEMARK },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20527,7 +20528,7 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    Web IDL pair iterator's next. */
 /* sale-dom-*: as sale-store-*, for a member whose DOM head holds a created element's link and an attribute it set
    on a baseline element. sale-tokens-*: the same for a member holding the DOMTokenList its own read built and the
-   class attribute the list wrote. */
+   class attribute the list wrote. sale-mark-*: the same for a member holding a PerformanceMark it minted. */
 /* sale-body-floor-funded: in salebody, the owed reply's record was built with the allocator at its floor, a member
    was sold to fund it, and it holds the whole body. sale-body-floor-reports: the owing member reported the body's
    length. sale-wide-floor-refused: in salewide, a sale at the floor whose storage outgrew the block it gave back
@@ -20572,8 +20573,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int bf = 1, br = 1;
     const char *wfwhy = NULL, *wswhy = NULL;
     int wf = 1, ws = 1;
-    int dmw = 1, dmr = 1, tlw = 1, tlr = 1;
-    const char *dmwwhy = NULL, *dmrwhy = NULL, *tlwwhy = NULL, *tlrwhy = NULL;
+    int dmw = 1, dmr = 1, tlw = 1, tlr = 1, pmw = 1, pmr = 1;
+    const char *dmwwhy = NULL, *dmrwhy = NULL, *tlwwhy = NULL, *tlrwhy = NULL, *pmwwhy = NULL, *pmrwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
@@ -20970,6 +20971,19 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                                     && param_value_is(js, "/api/sl-tokens-busy", "s", "1"),
                  "NOT REACHED: no /api/sl-tokens-busy?n=100000&l=1&v=slt&s=1 record, so the member holding its "
                  "own DOMTokenList did not return within the session reading the token it added");
+        fold_row(&pmw, &pmwwhy, armed, unarmed);
+        fold_row(&pmw, &pmwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class PerformanceEntry #"),
+                 "a sale waited on a performance entry (`class PerformanceEntry`), or the result carries no "
+                 "`waitsGapKinds`: the member's own PerformanceMark was not written");
+        fold_row(&pmr, &pmrwhy, armed, unarmed);
+        fold_row(&pmr, &pmrwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&pmr, &pmrwhy, param_value_is(js, "/api/sl-mark-busy", "n", "100000")
+                                    && param_value_is(js, "/api/sl-mark-busy", "m", "slpm")
+                                    && param_value_is(js, "/api/sl-mark-busy", "d", "3")
+                                    && param_value_is(js, "/api/sl-mark-busy", "k", "1"),
+                 "NOT REACHED: no /api/sl-mark-busy?n=100000&m=slpm&d=3&k=1 record, so the member holding its own "
+                 "PerformanceMark did not return within the session reading its name, detail and brand");
     }
     {
         const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
@@ -21165,6 +21179,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-dom-returns", dmr, "slDmOwe", SESS_EXPLORE, dmrwhy },
         { "sale-tokens-written", tlw, "slTlOwe", SESS_EXPLORE, tlwwhy },
         { "sale-tokens-returns", tlr, "slTlOwe", SESS_EXPLORE, tlrwhy },
+        { "sale-mark-written", pmw, "slPmOwe", SESS_EXPLORE, pmwwhy },
+        { "sale-mark-returns", pmr, "slPmOwe", SESS_EXPLORE, pmrwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },
