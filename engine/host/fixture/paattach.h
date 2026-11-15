@@ -1,4 +1,4 @@
-/* THE COMBINATOR ATTACH-CALL FORK DOCUMENT: Promise.all over three promises, the middle one carrying its own
+/* The combinator attach-call fork document: Promise.all over three promises, the middle one carrying its own
    `then` that branches on the fragment. ECMA-262 §27.5.4.1.2 PerformPromiseAll ( iteratorRecord, ctor,
    resultCapability, promiseResolve ) step 4.k is `Perform ? Invoke(nextPromise, "then", « onFulfilled,
    resultCapability.[[Reject]] »)`, so the branch forks while that
