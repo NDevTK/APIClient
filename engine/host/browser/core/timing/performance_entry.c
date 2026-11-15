@@ -59,78 +59,6 @@ JSValue performance_entry_proto(JSContext *ctx)
     return proto;
 }
 
-/* ---- the mint: §3's "initialize a PerformanceEntry" -------------------------------------------------------
- *
- * "To initialize a PerformanceEntry entry given a DOMHighResTimeStamp startTime, a DOMString entryType, a
- * DOMString name, and an optional DOMHighResTimeStamp endTime (default 0)" — five steps, of which step 1 is
- * an assertion and steps 2-5 are the four fields.
- *
- * THE OBJECT IS BUILT HERE AND NOT BY THE CALLER, which is what makes this the ONE mint rather than a helper.
- * §3 has no constructor of its own — a derived interface's does — so every entry in the platform reaches its
- * class, its opaque and its four fields through this line, and the invariants below are asked once for all of
- * them instead of once per deriving standard. */
-JSValue performance_entry_new(JSContext *ctx, JSValueConst proto, const PerfEntryClass *cls, void *derived,
-                              JSValue start_time, JSValue entry_type, JSValue name, double end_time)
-{
-    PerfEntry *e = (PerfEntry *)derived;
-    JSValue obj;
-
-    DCHECK(g_entry_class != 0, "a PerformanceEntry was minted before performance_entry_init declared §3's "
-                               "class");
-    DCHECK(cls != NULL && cls->rec != NULL && derived != NULL,
-           "a PerformanceEntry was minted with no derived-interface record — §3 is a BASE interface and every "
-           "entry a page sees is an instance of something derived from it, so the mint is reached with that "
-           "interface's identity and COW layout or not at all");
-    /* THE LAYOUT COVERS THE BASE, asserted rather than trusted, because the deriving component states it and a
-       struct whose first member is a PerfEntry is the only shape that can be read back through this file. A
-       layout smaller than the base would make the runtime's release, its mark and a flow graph's write disagree
-       about which bytes belong to the record — the exact defect the one-list rule exists to make impossible. */
-    DCHECK(cls->rec->size >= sizeof(PerfEntry),
-           "a PerformanceEntry's derived record states a COW layout SMALLER than §3's own fields — the derived "
-           "struct's first member must be a PerfEntry, and its layout must be the whole of it");
-    DCHECKF(class_is_declared(cls), "a %s was minted with a class its component's init never declared "
-            "(performance_entry_declare), so no flow graph can name its layout", cls->name);
-    /* STEP 1: "Assert: entryType is defined in the entry type registry." The registry is the Timing Entry
-       Types Registry, and what THIS build mints is one of its rows — "mark", from User Timing §2.2. The
-       assertion is written as the membership §3 states rather than as a list this file keeps: a second entry
-       type arriving here without the standard that defines it is exactly what the spec's own assert is for.
-       ONE CALL SITE REACHES IT TODAY (User Timing's PerformanceMark mint), so the abort names its remedy with
-       nothing left implicit; the day this has many callers the site travels with the operation. */
-    DCHECK(JS_IsString(entry_type),
-           "a PerformanceEntry was minted with an entryType that is not a string — §3 step 1 asserts the type "
-           "is defined in the Timing Entry Types Registry, so it is a constant of the standard that mints the "
-           "entry and never a value a page reached this engine with");
-    /* AND THE NAME MAY BE UNKNOWN EXTERNAL INPUT, WHICH IS NOT THE SAME QUESTION. `performance.mark(cfg.id)`
-       is a page's ordinary spelling, `DOMString` is idl_concolic_rule's CROSSES default, and a DCHECK may only
-       ever stand on a value THIS codebase computed — so the assert here is about the two SHAPES the platform
-       can produce and never about the bytes. */
-    DCHECK(JS_IsString(name) || concolic_is(name),
-           "a PerformanceEntry's name reached the mint as neither a string nor unknown external input — every "
-           "door onto this operation declares it `DOMString`, so core/idl_args.h's conversion produces one of "
-           "those two and a third shape means this entry was minted from a path that never ran a declaration");
-    DCHECK(JS_IsNumber(start_time) || concolic_is(start_time),
-           "a PerformanceEntry's startTime reached the mint as neither a Number nor unknown external input — "
-           "§3 declares it DOMHighResTimeStamp, which is a `double`");
-
-    obj = JS_NewObjectProtoClass(ctx, proto, g_entry_class);
-    if (JS_IsException(obj)) {
-        JS_FreeValue(ctx, start_time);
-        JS_FreeValue(ctx, entry_type);
-        JS_FreeValue(ctx, name);
-        return JS_EXCEPTION;
-    }
-    /* STEPS 2-5, IN §3's OWN ORDER. The record is COMPLETE before it is attached and nothing between the
-       allocation above and the JS_SetOpaque below can collect, so the runtime never meets an entry without
-       its record. */
-    e->cls = cls;
-    e->start_time = start_time;   /* step 2 */
-    e->entry_type = entry_type;   /* step 3 */
-    e->name = name;               /* step 4 */
-    e->end_time = end_time;       /* step 5 */
-    JS_SetOpaque(obj, e);
-    return obj;
-}
-
 /* The derived classes an entry can be minted with, declared at their components' inits: a flow graph names a
    class, and the concrete layout it states, by its interface's identifier, which is the same in every process of
    this build. A fact about the binary, so it outlives any runtime. */
@@ -204,6 +132,78 @@ static const JSRecordLayout *entry_layout_resolve(uint32_t name)
 static const JSRecordVariants ENTRY_VARIANTS = { entry_layout, entry_layout_name, entry_layout_resolve };
 static const JSRecordLayout ENTRY_FAMILY = { sizeof(PerfEntry), NULL, 0, NULL, 0, NULL, false, NULL, NULL,
                                              &ENTRY_VARIANTS };
+
+/* ---- the mint: §3's "initialize a PerformanceEntry" -------------------------------------------------------
+ *
+ * "To initialize a PerformanceEntry entry given a DOMHighResTimeStamp startTime, a DOMString entryType, a
+ * DOMString name, and an optional DOMHighResTimeStamp endTime (default 0)" — five steps, of which step 1 is
+ * an assertion and steps 2-5 are the four fields.
+ *
+ * THE OBJECT IS BUILT HERE AND NOT BY THE CALLER, which is what makes this the ONE mint rather than a helper.
+ * §3 has no constructor of its own — a derived interface's does — so every entry in the platform reaches its
+ * class, its opaque and its four fields through this line, and the invariants below are asked once for all of
+ * them instead of once per deriving standard. */
+JSValue performance_entry_new(JSContext *ctx, JSValueConst proto, const PerfEntryClass *cls, void *derived,
+                              JSValue start_time, JSValue entry_type, JSValue name, double end_time)
+{
+    PerfEntry *e = (PerfEntry *)derived;
+    JSValue obj;
+
+    DCHECK(g_entry_class != 0, "a PerformanceEntry was minted before performance_entry_init declared §3's "
+                               "class");
+    DCHECK(cls != NULL && cls->rec != NULL && derived != NULL,
+           "a PerformanceEntry was minted with no derived-interface record — §3 is a BASE interface and every "
+           "entry a page sees is an instance of something derived from it, so the mint is reached with that "
+           "interface's identity and COW layout or not at all");
+    /* THE LAYOUT COVERS THE BASE, asserted rather than trusted, because the deriving component states it and a
+       struct whose first member is a PerfEntry is the only shape that can be read back through this file. A
+       layout smaller than the base would make the runtime's release, its mark and a flow graph's write disagree
+       about which bytes belong to the record — the exact defect the one-list rule exists to make impossible. */
+    DCHECK(cls->rec->size >= sizeof(PerfEntry),
+           "a PerformanceEntry's derived record states a COW layout SMALLER than §3's own fields — the derived "
+           "struct's first member must be a PerfEntry, and its layout must be the whole of it");
+    DCHECKF(class_is_declared(cls), "a %s was minted with a class its component's init never declared "
+            "(performance_entry_declare), so no flow graph can name its layout", cls->name);
+    /* STEP 1: "Assert: entryType is defined in the entry type registry." The registry is the Timing Entry
+       Types Registry, and what THIS build mints is one of its rows — "mark", from User Timing §2.2. The
+       assertion is written as the membership §3 states rather than as a list this file keeps: a second entry
+       type arriving here without the standard that defines it is exactly what the spec's own assert is for.
+       ONE CALL SITE REACHES IT TODAY (User Timing's PerformanceMark mint), so the abort names its remedy with
+       nothing left implicit; the day this has many callers the site travels with the operation. */
+    DCHECK(JS_IsString(entry_type),
+           "a PerformanceEntry was minted with an entryType that is not a string — §3 step 1 asserts the type "
+           "is defined in the Timing Entry Types Registry, so it is a constant of the standard that mints the "
+           "entry and never a value a page reached this engine with");
+    /* AND THE NAME MAY BE UNKNOWN EXTERNAL INPUT, WHICH IS NOT THE SAME QUESTION. `performance.mark(cfg.id)`
+       is a page's ordinary spelling, `DOMString` is idl_concolic_rule's CROSSES default, and a DCHECK may only
+       ever stand on a value THIS codebase computed — so the assert here is about the two SHAPES the platform
+       can produce and never about the bytes. */
+    DCHECK(JS_IsString(name) || concolic_is(name),
+           "a PerformanceEntry's name reached the mint as neither a string nor unknown external input — every "
+           "door onto this operation declares it `DOMString`, so core/idl_args.h's conversion produces one of "
+           "those two and a third shape means this entry was minted from a path that never ran a declaration");
+    DCHECK(JS_IsNumber(start_time) || concolic_is(start_time),
+           "a PerformanceEntry's startTime reached the mint as neither a Number nor unknown external input — "
+           "§3 declares it DOMHighResTimeStamp, which is a `double`");
+
+    obj = JS_NewObjectProtoClass(ctx, proto, g_entry_class);
+    if (JS_IsException(obj)) {
+        JS_FreeValue(ctx, start_time);
+        JS_FreeValue(ctx, entry_type);
+        JS_FreeValue(ctx, name);
+        return JS_EXCEPTION;
+    }
+    /* STEPS 2-5, IN §3's OWN ORDER. The record is COMPLETE before it is attached and nothing between the
+       allocation above and the JS_SetOpaque below can collect, so the runtime never meets an entry without
+       its record. */
+    e->cls = cls;
+    e->start_time = start_time;   /* step 2 */
+    e->entry_type = entry_type;   /* step 3 */
+    e->name = name;               /* step 4 */
+    e->end_time = end_time;       /* step 5 */
+    JS_SetOpaque(obj, e);
+    return obj;
+}
 
 /* ---- §3's attributes -------------------------------------------------------------------------------------
  *
