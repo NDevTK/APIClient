@@ -48667,19 +48667,74 @@ static void fg_abuf(FGWriter *w, FGBuf *out, JSObject *p)
     }
 }
 
+static void fg_frame_sf(FGWriter *w, const JSStackFrame *sf);
+/* Whether an activation no frame of this write stands on is suspended at its await: active, its live end kept
+   (js_async_function_post_prepare's suspend), no chain, no park and no direct eval standing in it — the shape
+   js_async_frame_clone copies. */
+static bool fg_act_suspended(const JSAsyncFunctionData *as)
+{
+    const JSStackFrame *sf = &as->func_state.frame;
+
+    return as->is_active && as->func_state.base_kind == FLOW_BASE_ASYNC_CALL && as->func_state.tramp_top == NULL
+           && as->func_state.chain_sp == NULL && !as->func_state.park_fn && sf->cur_sp != NULL && !sf->is_call_root && !sf->eval_hold
+           && JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT
+           && js_class_has_bytecode(JS_VALUE_GET_OBJ(sf->cur_func)->class_id);
+}
+
+/* A suspended activation's record, joining the graph's activations: its body and function, its receiver and
+   resolving pair, its argc, claim and mint timeline, its argument count, strict mode and pending throw, its pc,
+   its live slots and its cells — an 'R' frame's activation fields, with its own live end and no frame. */
+static void fg_act_suspended_write(FGWriter *w, FGBuf *out, JSAsyncFunctionData *as)
+{
+    JSStackFrame *sf = &as->func_state.frame;
+    JSFunctionBytecode *b = JS_VALUE_GET_OBJ(sf->cur_func)->u.func.function_bytecode;
+    const uint32_t live = (uint32_t)(sf->cur_sp - sf->arg_buf);
+
+    DCHECK(sf->arg_count == max_int(b->arg_count, as->func_state.argc) && sf->var_buf == sf->arg_buf + sf->arg_count
+               && sf->var_ref_count == b->var_ref_count
+               && sf->var_refs == TRAMP_VAR_REFS(sf->var_buf + b->var_count, b) && sf->cur_gc_obj == &as->header
+               && JS_VALUE_GET_PTR(sf->this_val) == JS_VALUE_GET_PTR(as->func_state.this_val)
+               && sf->cur_sp >= sf->arg_buf && live <= (uint32_t)TRAMP_FRAME_SLOTS(sf->arg_count, b)
+               && sf->cur_pc > b->byte_code_buf && sf->cur_pc <= b->byte_code_buf + b->byte_code_len
+               && sf->cur_pc[-1] == OP_await,
+           "flow graph: an activation no frame holds is not the frame an await suspends — its buffer, owner, "
+           "live end or program counter is not what do_async_settle leaves");
+    fg_map_put(&w->acts, as, w->g->n_acts);
+    w->g->acts = fg_room(w->g->acts, w->g->n_acts, &w->g->cap_acts, sizeof *w->g->acts);
+    w->g->acts[w->g->n_acts++] = as;
+    fg_frame_sf(w, sf);   /* a cell open over one of its slots names this frame */
+    fg_value(w, out, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b));
+    fg_value(w, out, sf->cur_func);
+    fg_value(w, out, as->func_state.this_val);
+    fg_value(w, out, as->resolving_funcs[0]);
+    fg_value(w, out, as->resolving_funcs[1]);
+    fg_u32(out, (uint32_t)as->func_state.argc);
+    fg_u8(out, as->claim_arm);
+    fg_u32(out, as->claim_fork_gen);
+    fg_put(out, &as->claim_timeline, sizeof as->claim_timeline);
+    fg_put(out, &as->mint_timeline, sizeof as->mint_timeline);
+    fg_u32(out, sf->arg_count);
+    fg_u8(out, (uint8_t)(sf->is_strict_mode | as->func_state.throw_flag << 1));
+    fg_u32(out, (uint32_t)(sf->cur_pc - b->byte_code_buf));
+    fg_u32(out, live);
+    for (uint32_t k = 0; k < live; k++) fg_value(w, out, sf->arg_buf[k]);
+    for (int k = 0; k < sf->var_ref_count; k++) fg_cell(w, out, sf->var_refs[k]);
+}
+
 /* An await continuation's resolving function (ECMA-262 §27.10.5.3 Await, steps 3 and 5): the activation it resumes,
-   by its index among the resume frames this write wrote. One whose activation stands on no written frame (an
-   activation suspended at its await) is its class's gap. */
+   'F' and its index among the activations this write wrote (a resume frame's, or one a continuation wrote before
+   it), or 'S' and the record of one suspended at its await. Any other is its class's gap. */
 static void fg_await_fn(FGWriter *w, FGBuf *out, JSObject *p)
 {
+    JSAsyncFunctionData *as = p->u.async_function_data;
     uint32_t i;
 
-    DCHECK(p->u.async_function_data != NULL,
-           "flow graph: an await continuation's resolving function names no activation");
-    if (fg_map_get(&w->acts, p->u.async_function_data, &i)) { fg_u32(out, i); return; }
+    DCHECK(as != NULL, "flow graph: an await continuation's resolving function names no activation");
+    if (fg_map_get(&w->acts, as, &i)) { fg_u8(out, 'F'); fg_u32(out, i); return; }
+    if (fg_act_suspended(as)) { fg_u8(out, 'S'); fg_act_suspended_write(w, out, as); return; }
     if (w->survey) { fg_gap(w, out, FG_GAP_CLASS, p->class_id); return; }
-    DCHECK(false, "flow graph: an await continuation's resolving function names an activation no resume frame of "
-           "this write holds — give a suspended activation a writer");
+    DCHECK(false, "flow graph: an await continuation's resolving function names an activation that is neither on "
+           "a resume frame of this write nor suspended at its await — give that activation a writer");
     FG_NO_WRITER();
 }
 
@@ -50125,6 +50180,94 @@ static JSAsyncFunctionData *fg_rnamed_act(FGReader *r, JSAsyncFunctionData *c, c
     return as;
 }
 
+/* A suspended activation (fg_act_suspended_write), counted once by the continuation reading it: the activation
+   numbered `k` that something outside the write still names (JS_FlowGraphSettle) is taken as itself and the
+   bytes' copy given back, as fg_rnamed_act does for a resume frame's. */
+static JSAsyncFunctionData *fg_ract_suspended(FGReader *r, uint32_t k)
+{
+    JSContext *ctx = r->ctx;
+    JSValue bv = fg_rvalue(r), *buf;
+    JSFunctionBytecode *b;
+    JSAsyncFunctionData *as = js_mallocz(ctx, sizeof *as);
+    JSStackFrame *sf;
+    uint32_t argc, al, pc, live;
+    uint8_t flags;
+    int slots;
+
+    CHECK(as != NULL, "flow graph: OOM rebuilding a suspended activation");
+    CHECK(JS_VALUE_GET_TAG(bv) == JS_TAG_FUNCTION_BYTECODE, "flow graph: a suspended activation's body is not a body");
+    b = JS_VALUE_GET_PTR(bv);
+    as->is_active = true;
+    flow_park_init(&as->func_state);
+    as->func_state.base_kind = FLOW_BASE_ASYNC_CALL;
+    sf = &as->func_state.frame;
+    sf->cur_func = fg_rvalue(r);
+    as->func_state.this_val = fg_rvalue(r);
+    sf->this_val = as->func_state.this_val;
+    as->resolving_funcs[0] = fg_rvalue(r);
+    as->resolving_funcs[1] = fg_rvalue(r);
+    argc = fg_r32(r);
+    as->claim_arm = fg_r8(r);
+    as->claim_fork_gen = fg_r32(r);
+    memcpy(&as->claim_timeline, fg_take(r, sizeof as->claim_timeline), sizeof as->claim_timeline);
+    memcpy(&as->mint_timeline, fg_take(r, sizeof as->mint_timeline), sizeof as->mint_timeline);
+    al = fg_r32(r);
+    flags = fg_r8(r);
+    pc = fg_r32(r);
+    live = fg_r32(r);
+    CHECK(JS_IsObject(sf->cur_func) && js_class_has_bytecode(JS_VALUE_GET_OBJ(sf->cur_func)->class_id)
+              && argc <= UINT16_MAX && al == (uint32_t)max_int(b->arg_count, (int)argc)
+              && as->claim_arm <= JS_ASYNC_CLAIM_CLONED && pc > 0 && pc <= (uint32_t)b->byte_code_len,
+          "flow graph: a suspended activation's function, counts, claim or program counter are not what an await "
+          "leaves");
+    slots = TRAMP_FRAME_SLOTS((int)al, b);
+    CHECK(live <= (uint32_t)slots, "flow graph: a suspended activation's live end is outside its buffer");
+    buf = js_malloc(ctx, sizeof(JSValue) * (slots ? slots : 1) + sizeof(JSVarRef *) * (size_t)b->var_ref_count);
+    CHECK(buf != NULL, "flow graph: OOM rebuilding a suspended activation's buffer");
+    sf->arg_count = (uint16_t)al;
+    sf->arg_buf = buf;
+    sf->var_buf = buf + al;
+    sf->var_refs = TRAMP_VAR_REFS(sf->var_buf + b->var_count, b);
+    sf->var_ref_count = b->var_ref_count;
+    sf->cur_pc = b->byte_code_buf + pc;
+    for (uint32_t i = 0; i < live; i++) buf[i] = fg_rvalue(r);
+    for (int i = 0; i < b->var_ref_count; i++) sf->var_refs[i] = fg_rcell(r);
+    sf->cur_sp = buf + live;
+    sf->is_strict_mode = flags & 1;
+    sf->is_constructor = false;
+    sf->is_call_root = false;
+    sf->step_func = sf->step_this = JS_UNDEFINED;
+    sf->eval_hold = NULL;
+    sf->prev_frame = NULL;
+    as->func_state.argc = (int)argc;
+    as->func_state.throw_flag = (flags >> 1) & 1;
+    JS_FreeValue(ctx, bv);
+    if (r->g->named_acts && r->g->named_acts[k]) {
+        JSAsyncFunctionData *n = r->g->named_acts[k];
+        JSStackFrame *nsf = &n->func_state.frame;
+
+        CHECK(fg_act_suspended(n) && JS_VALUE_GET_PTR(nsf->cur_func) == JS_VALUE_GET_PTR(sf->cur_func)
+                  && nsf->cur_pc == sf->cur_pc && nsf->arg_count == sf->arg_count
+                  && n->func_state.argc == as->func_state.argc && nsf->cur_sp == nsf->arg_buf + live,
+              "flow graph: a named activation's frame is not the suspended one its bytes wrote");
+        for (uint32_t i = 0; i < live; i++) JS_FreeValue(ctx, buf[i]);
+        for (int i = 0; i < sf->var_ref_count; i++)
+            if (sf->var_refs[i]) free_var_ref(ctx->rt, sf->var_refs[i]);
+        js_free(ctx, buf);
+        JS_FreeValue(ctx, sf->cur_func);
+        JS_FreeValue(ctx, as->func_state.this_val);
+        JS_FreeValue(ctx, as->resolving_funcs[0]);
+        JS_FreeValue(ctx, as->resolving_funcs[1]);
+        js_free(ctx, as);
+        JS_REF_COUNT(n)++;
+        return n;
+    }
+    JS_REF_COUNT(as) = 1;
+    add_gc_object(ctx->rt, &as->header, JS_GC_OBJ_TYPE_ASYNC_FUNCTION);
+    async_func_set_owner(ctx->rt, &as->func_state, &as->header);
+    return as;
+}
+
 /* A base's chain of heap frames (fg_chain_calls), rebuilt bottom-up onto the base `s` whose body is `cb` (NULL
    for a call root, whose realm the bottom frame names): each 'c' frame as do_tramp_call pushes it, each 'a'
    frame as do_async_tramp_call does and each 'R' as do_async_resume_tramp does, its activation counted once by
@@ -50540,11 +50683,20 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
         if (kinds[i] == FG_RESOLVER) fg_rresolver(&r, JS_VALUE_GET_OBJ(o));
         if (kinds[i] == FG_CDATA) fg_rcdata(&r, JS_VALUE_GET_OBJ(o));
         if (kinds[i] == FG_CFUNC) fg_rcfunc(&r, JS_VALUE_GET_OBJ(o));
-        if (kinds[i] == FG_AWAIT_FN) {   /* the activation it resumes, which a resume frame read, one more holder */
-            uint32_t k = fg_r32(&r);
+        if (kinds[i] == FG_AWAIT_FN) {   /* the activation it resumes, one more holder */
+            uint8_t m = fg_r8(&r);
+            uint32_t k;
 
-            CHECK(k < r.n_acts, "flow graph: an await continuation names no activation a resume frame read");
-            JS_REF_COUNT(r.acts[k])++;
+            CHECK(m == 'F' || m == 'S', "flow graph: an await continuation carries a kind this reader does not know");
+            if (m == 'F') {
+                k = fg_r32(&r);
+                CHECK(k < r.n_acts, "flow graph: an await continuation names no activation read before it");
+                JS_REF_COUNT(r.acts[k])++;
+            } else {
+                CHECK(r.n_acts < g->n_acts, "flow graph: a suspended activation past the activations the graph counts");
+                k = r.n_acts;
+                r.acts[r.n_acts++] = fg_ract_suspended(&r, k);
+            }
             JS_VALUE_GET_OBJ(o)->u.async_function_data = r.acts[k];
         }
         if (kinds[i] == FG_RECORD) {   /* before anything asks the class's exotic methods, which read the record */
