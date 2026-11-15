@@ -208,19 +208,19 @@
     X(ORPHAN_RESUME_HELD, "resume-a-held-orphan-drive", BELOW)                    \
     /* the person scrolling an observed target into view: a modelled act, as  */ \
     /* the close request below is (solver/engine.c's engine_user_scroll)       */ \
-    X(USER_SCROLL,        "scroll-a-target-into-view", BELOW)                     \
+    X(USER_SCROLL,        "scroll-a-target-into-view", ABOVE)                     \
     /* AND THE ARRIVAL NOTHING PERFORMED. HTML §6.10.1 Close requests' preamble  */ \
     /* queues a global task for a potential close request, and this agent has no */ \
     /* user to send one — so the arrival is MODELLED, which is a forced          */ \
     /* exploration act of the kind the two orphan rows above already are, and    */ \
     /* everything the flow computes past it is graded FORCED. Its own row        */ \
     /* because the questions differ: a frontier seeding drives is reading the    */ \
-    /* page's uncalled code, and one modelling close requests is running the     */ \
-    /* page's own `cancel` and `close` handlers.                                 */ \
-    X(CLOSE_REQUEST,      "model-a-potential-close-request", BELOW)               \
+    /* page's uncalled code, and one modelling close requests is forking worlds  */ \
+    /* that run the page's own `cancel` and `close` handlers.                    */ \
+    X(CLOSE_REQUEST,      "model-a-potential-close-request", ABOVE)               \
     /* the attacker opening the page's address again in a new window, an act */ \
     /* of the attacker's the tool performs (solver/engine.c's engine_open_again) */ \
-    X(OPEN_AGAIN,         "open-the-page-again", BELOW)                           \
+    X(OPEN_AGAIN,         "open-the-page-again", ABOVE)                           \
     /* THE BLOCK THAT STARTS A PROGRAM HAS THREE EXITS AND USED TO HAVE ONE NAME */ \
     /* — §8.1.4.4 "Calling scripts" has TWO entries (run a classic script, run a */ \
     /* module script) and a compile has two outcomes, and `compile-program` was  */ \

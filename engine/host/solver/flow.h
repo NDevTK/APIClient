@@ -195,7 +195,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #define FLOW_RECORD_SCALARS(X) \
     X(int64_t, visits, 0, INT64_MAX) X(int64_t, park_slots, 0, INT64_MAX) X(uint64_t, unit_seq, 0, INT64_MAX) \
     X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
-    X(int, reporting, 0, 1) X(int, close_req, 0, 1) X(int, close_req_none, 0, 1) X(int, persist_wrote, 0, 1) \
+    X(int, reporting, 0, 1) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) X(int, path_pinned, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) X(uint32_t, replies_taken, 0, UINT32_MAX) \
@@ -605,15 +605,13 @@ typedef struct Flow {
      * catches a listener's), and its normal completion is a value that has to be read.
      * Carried by a fork; not cold-tier state (a replay re-reaches its own exhaustion). */
     int   close_req;
-    /* Whether a modelled close request in this timeline reached §6.10.1's step 9, "Otherwise, there was nothing
-     * watching for a close request": the standard's statement that this flow's document has nothing for a close
-     * request to do, which lets the arrival stop being modelled without a counter. It is not a bound: it holds
-     * only until page code runs again (a resumed frame other than the request's, or a job), since only page code
-     * can establish a watcher or change a member's get enabled state, and a flow that closed something is asked
-     * again (§6.10.2's process close watchers takes one group at a time). Written from the task's completion
-     * value only, which is why `close_req` exists. Carried by a fork; not cold-tier state (the manager is per-flow
-     * COW state). */
-    int   close_req_none;
+    /* Whether this timeline was asked the close request (engine_close_request_fork) and nothing since can change
+     * its answer: raised on both arms at the ask, released when page code runs (a resumed frame other than the
+     * request's, or a job), since only page code can establish a watcher or change a member's get enabled state,
+     * and released by the request's task on every exit but HTML §6.10.1's step 9, "Otherwise, there was nothing
+     * watching for a close request", so a flow that closed something is asked again (§6.10.2's process close
+     * watchers takes one group at a time). Carried by a fork and by the cold record (FLOW_RECORD_SCALARS). */
+    int   close_req_asked;
     /* Has this flow written state that survives a load (engine_note_persistent_write) since the load-again act
      * was last asked? The act's precondition, cleared on both of its arms when it is asked. Carried by a fork;
      * not cold-tier state (a replay re-performs the writes). */

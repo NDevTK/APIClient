@@ -320,3 +320,19 @@ JSValue *close_request_flow(JSContext *ctx, lxb_dom_node_t *document)
     CHECK(base != NULL, "HTML §6.10.1 Close requests' task frame could not be allocated");
     return base;
 }
+
+bool close_request_would_act(lxb_dom_node_t *document)
+{
+    JSContext *dctx;
+    JSValue fs;
+    bool acts;
+
+    DCHECK(document != NULL && document->type == LXB_DOM_NODE_TYPE_DOCUMENT,
+           "whether a close request would act was asked of something that is not a Document");
+    dctx = document_realm_of(document);
+    DCHECK(dctx != NULL, "whether a close request would act was asked of a Document with no realm");
+    fs = fullscreen_element(dctx, document);
+    acts = !JS_IsNull(fs) || close_watcher_manager_acts(dctx);
+    JS_FreeValue(dctx, fs);
+    return acts;
+}

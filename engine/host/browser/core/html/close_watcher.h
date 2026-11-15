@@ -155,6 +155,11 @@ void close_watcher_destroy(JSContext *wctx, JSValueConst watcher);
    two-sided assert on establish and destroy. */
 bool close_watcher_is_active(JSContext *wctx, JSValueConst watcher);
 
+/* Whether §6.10.2's process close watchers, run now on `wctx`'s Window, would take its step 2 or its step 3:
+   the manager's groups is not empty, or its allowed number of groups is greater than 1. False means the run
+   answers false at step 4 having run nothing and written nothing. */
+bool close_watcher_manager_acts(JSContext *wctx);
+
 /* ---- §6.10.2's THREE ACTION-RUNNING ALGORITHMS, as ONE request a calling machine drives -------------------
  *
  * THEY ARE A SUB-SEQUENCE AND NOT MEMBERS, exactly as core/html/form_entry_list.h's §4.10.22.4 is: each has

@@ -201,4 +201,9 @@ int close_request_run(JSContext *ctx, JSStepHdr *hdr, CloseRequestRun *r, lxb_do
    decided either would be a network/exploration policy inside the browser half. */
 JSValue *close_request_flow(JSContext *ctx, lxb_dom_node_t *document);
 
+/* Whether the close request steps, run now for `document`, would do anything but reach step 9 having run no
+   page code and written nothing: step 1's fullscreen element is not null, or step 7's process close watchers
+   would take its step 2 or 3 (close_watcher_manager_acts). Read in the document's realm. */
+bool close_request_would_act(lxb_dom_node_t *document);
+
 #endif

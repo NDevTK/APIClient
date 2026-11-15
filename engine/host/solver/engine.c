@@ -5788,10 +5788,9 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
     sib->reporting = parent->reporting;
     /* The same for the other two frame facts: an arm branching in a watcher's `cancel` handler stands in its
        parent's HTML §6.10.1 Close requests task and must take that task's completion; an arm forked after a
-       modelled close request reached §6.10.1 step 9 found nothing watching and must not model the arrival
-       again. */
+       close request was asked stands in that answer until page code runs. */
     sib->close_req = parent->close_req;
-    sib->close_req_none = parent->close_req_none;
+    sib->close_req_asked = parent->close_req_asked;
     sib->persist_wrote = parent->persist_wrote;
     /* The modelled user acts the parent's world has had performed: the arm stands in them. */
     flow_user_acts_copy(sib, parent);
@@ -7760,10 +7759,12 @@ static bool scroll_already_asked(void *arg, lxb_dom_element_t *t) {
  * at this rung and takes the recorded arm, so nothing is cold-tier state.
  * Returns 1 when the question was asked; 0 when no observed target is out of view or every one was asked.
  * Named residual. Not covered: the other members of what a scroll changes — `scroll` and `scrollend` listeners
- * on a Window or an element, and a branch over scrollX/scrollY/scrollTop — and a scroll at any task boundary
- * other than quiescence. Next diff builds: the act offered for a scroll listener's target and for a document whose
- * program read a scroll position, at each task boundary. Absence shows as: a page whose scroll listener holds a
- * sink, or whose branch on scrollY does, never reaching it. */
+ * on a Window or an element, and a branch over scrollX/scrollY/scrollTop — and a scroll of one target at a
+ * later task boundary of a world that already asked about it (the asked set is never released). Next diff
+ * builds: the act offered for a scroll listener's target and for a document whose program read a scroll
+ * position, with the asked set released when page code runs. Absence shows as: a page whose scroll listener
+ * holds a sink, or whose branch on scrollY does, never reaching it, or an observer callback that reacts only
+ * to a scroll after the page's own later task never doing so. */
 static int engine_user_scroll(JSContext *ctx, Flow *f) {
     ScrollSkip skip = { ctx, f };
     lxb_dom_element_t *target;
@@ -7776,7 +7777,7 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
     if (!g_sess_forking) return 0;   /* an @S re-fire and a conformance run send no scroll */
     DCHECK(flow_running() == f && flow_frame(f) == NULL,
            "a user scroll was modelled for a flow that is not running, or with a frame live — it is modelled only "
-           "where the running flow has nothing left to run");
+           "at a task boundary of the running flow");
     if (!document_fully_active(ctx)) return 0;
     target = intersection_observer_target_out_of_view(ctx, scroll_already_asked, &skip);
     if (!target) return 0;
@@ -7806,35 +7807,35 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
     return 1;
 }
 
-/* A modelled potential close request: HTML §6.10.1 Close requests' preamble, performed by an agent with no user.
- * §6.10.1's examples (Esc, a back gesture, an assistive technology's dismiss) are user acts, so without this a run
- * never reaches `cancel`/`close` handlers, a dialog's dismissal or a popover's light-dismiss; modelling the arrival
- * is the same kind of act as driving an uncalled function. The arrival is one frame on this flow (the task the
- * preamble queues), preemptible, parkable and forkable at step 7's history-action activation.
- * This flow, not a sibling: there is one arrival and this flow has nothing left to run. No counter or cap:
- * §6.10.2 takes the last group, so three groups are modelled three times, and step 9's "nothing watching for a
- * close request" (core/html/close_request.h) is latched on the flow until page code runs again, the only thing
- * that can change the groups or a member's get enabled state; a flow that closed something is asked again.
- * The request is the victim's act performed by this tool, as a drive of a listener is, so it is recorded as a
- * modelled user act before one opcode runs: flow_path_driven reads it, every park past it is graded driven, and
- * a PoC verified past it states it.
- * Returns 1 if it installed the task as this flow's frame; 0 when nothing is left to model or no fully active
- * document is there to target, which lets the caller finish. */
+/* A modelled potential close request: HTML §6.10.1 Close requests' preamble, performed by an agent with no user
+ * (Esc, a back gesture), so a run reaches `cancel`/`close` handlers, a dialog's dismissal or a popover's light-
+ * dismiss. A recorded two-armed choice (decide_completion): arm 1 performs the arrival as its next frame (the task
+ * the preamble queues, forkable at step 7's history-action activation) and states it as the victim's act, which
+ * flow_path_driven reads before one opcode runs; arm 0 keeps this flow's work. Asked only where the steps would act
+ * (close_request_would_act); `close_req_asked` stands both arms in the answer until page code runs, and the arm
+ * whose task closed something is asked again (§6.10.2 takes the last group), so no counter or cap.
+ * Named residual. Not covered: a world whose watchers stay but refuse (a disabled dialog watcher) is asked again
+ * after any page code, not only after a write to what the steps read. Next diff builds: the latch released by a
+ * write to the close watcher manager, a member's enabled state or the fullscreen element. Absence shows as:
+ * `model-a-potential-close-request` growing with a timer's task count on a page holding such a watcher.
+ * Returns 1 when the question was asked; 0 when nothing is due or no fully active document is there to target. */
 static int engine_close_request_fork(JSContext *ctx, Flow *f) {
     lxb_dom_node_t *document;
+    char *act;
+    void *dblob;
+    int arm, at;
 
     /* The orphan seed's gate, here about the fork: step 7 asks §6.4.1 Data model's history-action activation,
        answered by a fork, so a non-forking session cannot run these steps to their end (an @S re-fire and a
        conformance run send no gesture). */
     if (!g_sess_forking) return 0;
-    /* §6.10.1 step 9, as this timeline already answered it (see the header). */
-    if (f->close_req_none) return 0;
+    if (f->close_req_asked) return 0;
     DCHECK(flow_running() == f,
            "a modelled close request was built while another flow was switched in — the task reads the close watcher "
            "manager from the running flow's delta");
     DCHECK(flow_frame(f) == NULL,
-           "a flow modelled a close request with a suspended frame live — the request is modelled only where the "
-           "flow has nothing left to run");
+           "a flow modelled a close request with a suspended frame live — the request is modelled only at a task "
+           "boundary of the running flow");
     DCHECK(!f->close_req,
            "a flow is already inside a modelled close request's task and has no frame — the pair is written "
            "together here and cleared together at the task's completion, so one without the other is a "
@@ -7845,25 +7846,38 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
     document = node_of(document_object(ctx));
     DCHECK(document != NULL && document->type == LXB_DOM_NODE_TYPE_DOCUMENT,
            "the realm a flow ran its programs in does not answer with a Document node — every arm of this "
-           "ladder is about that realm's document, so a flow that reached the end of its work without one is "
+           "ladder is about that realm's document, so a flow that reached a task boundary without one is "
            "standing somewhere this arm cannot name a target in");
     /* A potential close request is a user act on a document the user can reach, and §6.10.1 step 6's note
        gives the only way that document stops being fully active inside the steps: a step 3 listener. A
-       document whose traversable was closed (its own close(), a peer's definitely close) is no target, and
-       modelling the arrival there would return at step 6 on every ask with nothing latched. */
-    if (!document_fully_active(ctx)) return 0;
+       document whose traversable was closed (its own close(), a peer's definitely close) is no target. */
+    if (!document_fully_active(ctx) || !close_request_would_act(document)) return 0;
+    f->close_req_asked = 1;   /* before the fork, so both arms stand in the answer */
+    act = reclaim_strdup("{\"kind\":\"close-request\",\"target\":\"document\",\"type\":\"close-request\"}");
+    CHECK(act, "engine: OOM spelling a close-request act");
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_CLOSE_REQUEST);
-    flow_install_base(f, ctx, close_request_flow(ctx, document));
-    f->close_req = 1;
-    {
-        char *act = reclaim_strdup("{\"kind\":\"close-request\",\"target\":\"document\",\"type\":\"close-request\"}");
+    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    arm = decide_completion("(a potential close request arrives at the document)", &dblob);
+    if (arm == 1) {   /* a replay whose recorded path sent it: this flow is the arm that performs it */
+        DCHECK(dblob == NULL, "a recorded close-request choice handed back a sibling's decision state");
+        flow_user_act_push(f, act, at);
+        flow_install_base(f, ctx, close_request_flow(ctx, document));
+        f->close_req = 1;
+        DCHECK(flow_path_driven(f),
+               "a flow inside a modelled close request is not graded driven — its requests would be graded the "
+               "page's although no user sent the gesture");
+    } else if (dblob != NULL) {   /* a new choice: this flow sends none, its sibling does */
+        Flow *sib = engine_sibling_assemble(ctx, f, close_request_flow(ctx, document), dblob,
+                                            concolic_pins_suspend(), flow_path_marks(f));
 
-        CHECK(act, "engine: OOM spelling a close-request act");
-        flow_user_act_push(f, act, f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0);
+        sib->close_req = 1;
+        flow_user_act_push(sib, act, at);
+        DCHECK(flow_path_driven(sib),
+               "a modelled close request's arm is not graded driven — its requests would be graded the page's "
+               "although no user sent the gesture");
+    } else {
+        free(act);   /* a replay whose recorded path sent none */
     }
-    DCHECK(flow_path_driven(f),
-           "a flow inside a modelled close request is not graded driven — its requests would be graded the page's "
-           "although no user sent the gesture");
     return 1;
 }
 
@@ -7891,7 +7905,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     if (!f->persist_wrote) return 0;
     DCHECK(flow_running() == f && flow_frame(f) == NULL,
            "the page was opened again for a flow that is not running, or with a frame live — it is modelled only "
-           "where the running flow has nothing left to run");
+           "at a task boundary of the running flow");
     if (!document_fully_active(ctx) || !open_again_available(ctx)) return 0;
     f->persist_wrote = 0;   /* before the fork, so both arms stand in the answer */
     /* The act carries its precondition: HTML §7.3.1.7 "Navigable target names"' rules for choosing a navigable
@@ -9609,7 +9623,7 @@ static void flow_run_one_job(JSContext *ctx, Flow *f) {
            "§8.1.4.3 Creating scripts), and flow_stack_empty, which every job arm is guarded on, answers no in it");
     JSValue job = flow_job_take(ctx, f);   /* the pick IS the checkpoint rule — see flow.h */
     f->unit_seq = flow_work_seq_next();    /* a job is its own unit: an await's continuation is the next job */
-    f->close_req_none = 0;                 /* page code runs: step 9's latch is released (engine_close_request_fork) */
+    f->close_req_asked = 0;                /* page code runs: the close request is due again */
     g_jobs_run++;
     JSValue r = flow_job_run(ctx, job);    /* the reaction runs in this flow's timeline */
     /* A job that threw is a page error, as a script that threw is: a promise reaction, a queueMicrotask callback
@@ -11158,7 +11172,19 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. */
                 engine_stand_running(f, FLOW_SITE_ACT, g_step_unit);
                 return 0; }
-            /* An answer this pass's own work made due: the orphan rungs above retire work on the open step, so the
+            /* The acts another party performs that are not a drive of a listener, offered at this task boundary
+               before the clock moves, behind the seed's answer of the gate for its reason: the person scrolling an
+               observed target into view (engine_user_scroll), a potential close request (HTML §6.10.1 Close
+               requests, engine_close_request_fork), and the attacker opening the address again
+               (engine_open_again). Each is a recorded two-armed choice whose arm without the act keeps this
+               flow's clock, so a page that re-arms a timer for as long as it lives is offered all three. */
+            else if (gate == GATE_NONE && engine_user_scroll(ctx, f)) {
+                g_step_unit = STEP_UNIT_USER_SCROLL; return 0; }
+            else if (gate == GATE_NONE && engine_close_request_fork(ctx, f)) {
+                g_step_unit = STEP_UNIT_CLOSE_REQUEST; return 0; }
+            else if (gate == GATE_NONE && engine_open_again(ctx, f)) {
+                g_step_unit = STEP_UNIT_OPEN_AGAIN; return 0; }
+            /* An answer this pass's own work made due: the orphan and act rungs above retire work on the open step, so the
                reply clock can pass a due point after the landing at the pass's start. The answer arrives at that
                point, before a clock-driven source below could run a task ahead of it: landed here, it is ordered
                against them by arrival at the next step's selection, or waited for there if the host owes it. */
@@ -11255,29 +11281,13 @@ static int flow_step(JSContext *ctx, Flow *f) {
                object of the event loop, and engine_sched_slice performs that emptying test, so the notify is called
                there. A ladder arm reachable only when everything above is empty would never run on a page that
                keeps queueing work. */
-            /* A modelled potential close request (HTML §6.10.1 Close requests), the weakest act of the ladder, work
-               nobody did, and the last thing tried before the flow declares itself finished. Both orphan rungs stand
-               above it, which is all the ordering needs: a resumed drive has built its call several rungs up, and a
-               seeded drive is a sibling whose watcher lands in its own delta. See engine_close_request_fork for why
-               this flow takes it, what ends it, and why everything past it is forced. */
-            /* A modelled user scroll, above the close request: scrolling is ordinary use of the page and a close
-               request dismisses what is open. See engine_user_scroll. */
             /* A resumed drive whose call the rung above the clock held for its record: every source, the seed's
                rung, the held arrivals and the owed rest have answered no, so nothing this timeline can run reaches
-               the recorded seed, and the call is built here, leaving the path. Above the modelled acts, which the
-               recording session reached only after its seed. */
+               the recorded seed, and the call is built here, leaving the path. */
             else if (gate == GATE_NONE && (orphan_step = engine_orphan_resume(ctx, f, 0)) != 0) {
                 DCHECK(orphan_step == ORPHAN_STEP_RESUMED, "a held drive's call reported another orphan outcome");
                 engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
                 g_step_unit = STEP_UNIT_ORPHAN_RESUME_HELD; return 0; }
-            else if (engine_user_scroll(ctx, f)) {
-                g_step_unit = STEP_UNIT_USER_SCROLL; return 0; }
-            else if (engine_close_request_fork(ctx, f)) {
-                g_step_unit = STEP_UNIT_CLOSE_REQUEST; return 0; }
-            /* The attacker loading the page again, after every act inside this document has been offered. See
-               engine_open_again. */
-            else if (engine_open_again(ctx, f)) {
-                g_step_unit = STEP_UNIT_OPEN_AGAIN; return 0; }
             else {
                 /* A flow may not finish holding work. Every arm above has offered its queue a turn, so a job still
                    on it here means one of them returned first, and the job would be dropped with the flow silently:
@@ -11819,17 +11829,18 @@ static int flow_step(JSContext *ctx, Flow *f) {
             DCHECK(!started_here || !is_call,
                    "the frame a step just compiled reports itself as a call root — JS_FlowNew builds a program base");
             g_step_unit = started_here ? STEP_UNIT_START_PROGRAM : STEP_UNIT_RESUME_PROGRAM;
-            /* Page code is about to run, so step 9's latch no longer describes the manager (see
-               engine_close_request_fork). The request's own task runs no page code that could re-arm it. */
-            if (!f->close_req) f->close_req_none = 0;
+            /* Page code is about to run, so the close request's latch no longer describes the manager (see
+               engine_close_request_fork). The request's own task releases it by its completion instead. */
+            if (!f->close_req) f->close_req_asked = 0;
             int r = JS_FlowResume(ctx, (JSValue *)flow_frame(f), &cv);
             engine_refuse_suspension(ctx);
             /* HTML §6.10.1 Close requests' step 9, taken where a task's completion value is in hand: "Alternative
                processing: Otherwise, there was nothing watching for a close request. The user agent may instead
                interpret this interaction as some other action, instead of interpreting it as a close request."
-               This engine declines the "may" (there is nothing to reinterpret the gesture as), but the fact stops
-               the arrival being modelled again until page code runs in this timeline, and it is the algorithm's
-               own answer. It is the first arm of this chain, for `is_call`'s reason: `close_req` is a fact about
+               This engine declines the "may" (there is nothing to reinterpret the gesture as), but the fact keeps
+               the latch the ask raised until page code runs in this timeline; every other exit (step 8's
+               closedSomething among them) releases it, so a flow that closed something is asked again. It is the
+               first arm of this chain, for `is_call`'s reason: `close_req` is a fact about
                the live frame and `flow_dyn_kind` about the row at the cursor, which is not the frame completing
                here. A `close` handler that loads a chunk or is handed a
                cross-agent operation moves `dyn_n` past the cursor while the task runs, so the arm below could
@@ -11844,7 +11855,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                        "HTML §6.10.1 \"Close requests\"' task completed with something that is not a boolean — its "
                        "machine yields step 9's answer; undefined means close_request_flow's JS_FlowNewCall was "
                        "built with take_result false");
-                if (JS_ToBool(ctx, cv)) f->close_req_none = 1;
+                if (!JS_ToBool(ctx, cv)) f->close_req_asked = 0;
             }
             /* A cross-agent operation's completion is an answer, asked ahead of every throw arm below because this
                program is another agent's operation: its throw belongs to the flow that asked, and reported as this

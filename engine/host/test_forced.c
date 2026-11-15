@@ -2876,9 +2876,9 @@ static const char *HTML_COLD =
  *
  * WHY IT IS A DOCUMENT OF ITS OWN AND NOT A STATEMENT IN THE FULL ONE, which is the whole of what makes its
  * verdict readable. `model-a-potential-close-request` (solver/step_unit.h) counts a SCHEDULER STEP and not a
- * document's popovers: every flow that runs out of work models an arrival, so over a document with a frontier
- * the row is a function of how many members reached exhaustion and says nothing whatever about §6.12. Over a
- * document with ONE flow it is arithmetic, and the arithmetic is the claim — see the rows.
+ * document's popovers: every member at a task boundary where a close request would act asks one, so over a
+ * frontier the row is a function of how many members got there and says nothing whatever about §6.12. Over a
+ * document with one flow before the ask, every close arm traverses the one group, which is what the rows read.
  *
  * SO IT IS WRITTEN TO HAVE EXACTLY ONE FLOW, and each of the three ways it could have more is refused on
  * purpose rather than by accident:
@@ -34648,10 +34648,10 @@ TF_UNIT void probes_popover(const char *js, Probe *tab, int *n) {
  int pop_model = 1;
     fold_row(&pop_model, &pop_model_why, cw_modelled >= 1,
              "no flow of this document ever modelled a potential close request — solver/step_unit.h's "
-             "`model-a-potential-close-request` is 0, so engine_close_request_fork was never taken. It is the "
-             "LAST arm of flow_step's ladder, so either the session does not fork (g_sess_forking, which "
-             "engine_run sets) or every member returned through an arm above it and no flow in this document "
-             "ever reached the end of its own work");
+             "`model-a-potential-close-request` is 0, so engine_close_request_fork was never taken. It stands "
+             "above the clock behind the orphan gate, so either the session does not fork (g_sess_forking, "
+             "which engine_run sets), no member reached a task boundary with the gate answering none, or "
+             "close_request_would_act answered false with the popover's watcher established");
     /* RUNG 4 — THE TRAVERSAL. The modelled arrival reached §6.10.1's step 7, §6.10.2's process close watchers
        took the last group, requested to close its one member, ran §6.12's cancel action, closed it, and the
        close-action dispatch called hide a popover, whose step 12 fired the second `beforetoggle`. */
@@ -34707,36 +34707,6 @@ TF_UNIT void probes_popover(const char *js, Probe *tab, int *n) {
              "says a real load of this document makes it. flow_mark_forced_arm is taken in the same operation "
              "as the task frame (engine.c), so a derived grade here is that mark not reaching "
              "pending_prov_compose rather than a policy decision");
-    /* RUNG 7 — §6.10.1's STEP 9, AND THE ARITHMETIC THAT IS THE WHOLE REASON THIS DOCUMENT IS ITS OWN. A run
-       that closes a group answers `closedSomething` TRUE and does not latch, so the manager is asked ONCE MORE
-       and that second task is the one that reaches "Alternative processing: Otherwise, there was nothing
-       watching for a close request" — which is the fact engine_close_request_fork latches and the reason it
-       stops with no counter and no seen-set. One group therefore costs TWO steps, and this document has one
-       group: establish's step 4 takes the new-group branch exactly once, because a realm's manager is born
-       with an allowed number of groups of 1 and its groups empty (0 < 1), and nothing here interacts with the
-       page, so §6.10.2's notify never raises it again. */
-    const char *pop_alt_why = NULL;
- int pop_alt = 1;
-    fold_row(&pop_alt, &pop_alt_why, pop_close, pop_close_why);
-    fold_row(&pop_alt, &pop_alt_why, cw_modelled >= 2,
-             "the popover was closed by a modelled arrival and no SECOND arrival was ever modelled — the flow "
-             "that closed the group answered HTML §6.10.1 Close requests' step 8 and returned, so it must be "
-             "asked again and answer step 9. A 0 here with the close green means the flow finished between "
-             "the two (it did not come back to the ladder), or `close_req_none` was latched by the run that "
-             "CLOSED something, which would be step 8's answer written into step 9's fact");
-    /* …AND THE COUNT IS EXACTLY THAT, which is a statement about the FRONTIER and not about §6.10: N+1 per
-       flow that reaches exhaustion, one group, one flow. It is a separate row from the one above because the
-       two fail for opposite reasons — that one is the chain not finishing, this one is the document having
-       more members than it was written to have — and a single row would report both as "the popover". */
-    const char *pop_once_why = NULL;
- int pop_once = 1;
-    fold_row(&pop_once, &pop_once_why, pop_alt, pop_alt_why);
-    fold_row(&pop_once, &pop_once_why, cw_modelled == 2,
-             "the chain traversed and `model-a-potential-close-request` is not exactly 2. MORE means a second "
-             "member of this frontier reached the end of its own work — a fork this document was written not "
-             "to have (see HTML_POPOVER for the three it refuses), or a second group in one manager, and "
-             "neither is a defect in §6.10 or §6.12; the number itself is in the @RESULT line's "
-             "`stepUnitRuns`. FEWER cannot reach this row, because the clause above it is >= 2");
     const Probe rows[] = {
         /* THE CLOSE-REQUEST ROAD, LOWEST RUNG FIRST — read them in this order and the lowest 0 is the answer.
            Every one is keyed on `pv.showPopover()`, which is the statement they are all about and which only
@@ -34747,8 +34717,6 @@ TF_UNIT void probes_popover(const char *js, Probe *tab, int *n) {
         { "popover-closed", pop_close, "pv.showPopover()", SESS_EXPLORE, pop_close_why },
         { "popover-hidden", pop_hidden, "pv.showPopover()", SESS_EXPLORE, pop_hidden_why },
         { "popover-forced", pop_forced, "pv.showPopover()", SESS_EXPLORE, pop_forced_why },
-        { "popover-alternative", pop_alt, "pv.showPopover()", SESS_EXPLORE, pop_alt_why },
-        { "popover-once", pop_once, "pv.showPopover()", SESS_EXPLORE, pop_once_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
@@ -50155,8 +50123,8 @@ int main(int argc, char **argv) {
        cannot be about. Refused rather than left to produce a number nobody can read. */
     DCHECK(!(popover_doc && (cold_doc || min_doc)),
            "the close-request document was asked for together with another — its rows are an arithmetic over "
-           "`model-a-potential-close-request`, which counts one scheduler step per flow that reaches "
-           "exhaustion, so they are statements about a frontier with exactly the members HTML_POPOVER creates");
+           "`model-a-potential-close-request`, which counts one scheduler step per member asked a close "
+           "request, so they are statements about a frontier with exactly the members HTML_POPOVER creates");
     const char *doc_name = arg_val(argc, argv, "--doc");
     DCHECK(!(doc_name && (popover_doc || cold_doc || min_doc)),
            "`--doc` was given beside a flag that selects its own document — one invocation is one document, "
