@@ -1202,6 +1202,17 @@ typedef struct JSRecordField {
     const JSRecordBorrow *borrow;          /* JS_REC_BORROWED's names */
     const JSRecordCache *cache;            /* JS_REC_CACHE's derivation */
 } JSRecordField;
+/* A record family's concrete layouts (JSRecordLayout.variants), for a class whose records differ in shape by a
+   field of their own header: `layout` answers a record's concrete layout, by which the runtime releases and
+   marks it and a flow graph writes it; `name` answers a concrete layout's name, nonzero and the same in another
+   process of this build, which the graph writes before the record; `resolve` answers the concrete layout a name
+   rebuilds by, or NULL for none here, which refuses the record. A concrete layout has no variants of its own and
+   the family's allocator. */
+typedef struct JSRecordVariants {
+    const JSRecordLayout *(*layout)(const void *rec);
+    uint32_t (*name)(const JSRecordLayout *variant);
+    const JSRecordLayout *(*resolve)(uint32_t name);
+} JSRecordVariants;
 struct JSRecordLayout {
     size_t size;
     const uint16_t *val_off;
@@ -1214,6 +1225,9 @@ struct JSRecordLayout {
     /* Whether a rebuilt record's plain bytes agree with each other and its fields, which a flow graph read
        checks (they are input); NULL where any bytes are a record. */
     bool (*valid)(const void *rec);
+    /* The family's concrete layouts, NULL for a record of one shape; a family states no values or fields of its
+       own, and `size` is the header every concrete layout begins with. A class's own layout only. */
+    const JSRecordVariants *variants;
 };
 
 typedef void JSClassFinalizer(JSRuntime *rt, JSValueConst val);

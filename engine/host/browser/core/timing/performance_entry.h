@@ -107,6 +107,8 @@
 #define ENGINE_HOST_BROWSER_CORE_TIMING_PERFORMANCE_ENTRY_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #include "quickjs.h"
 #include "solver/cow.h"
@@ -127,15 +129,16 @@
  * is a static in the component that owns the interface and can only have been written by its own mint. */
 typedef struct PerfEntryClass {
     const char      *name;   /* the most-derived interface's IDL identifier — the brand, compared by POINTER */
-    const CowRecord *rec;    /* the DERIVED struct's layout: its size, and EVERY owned JSValue in it */
-    /* The derived struct's owned JSValues, released and marked. The FOUR of §3 are this component's and are
-       not passed here — a deriving component that freed them would double-free, and one that forgot to mark
-       its own would have gc_scan read them as rooted from outside the heap. NULL is legitimate for a derived
-       interface that adds no owned value; it is not a hole, because `rec` states the same fact independently
-       and performance_entry_new asserts the two agree. */
-    void (*release)(JSRuntime *rt, void *derived);
-    void (*mark)(JSRuntime *rt, void *derived, JS_MarkFunc *mark_func);
+    /* The DERIVED struct's layout: its size, EVERY owned JSValue in it (§3's three among them) and the borrowed
+       `cls` (PERF_ENTRY_CLASS_FIELD). The runtime releases, marks and a flow graph writes an entry by it, as the
+       concrete layout of §3's record family. */
+    const JSRecordLayout *rec;
 } PerfEntryClass;
+
+/* The `cls` field every derived layout states, named by its interface's identifier (performance_entry_declare). */
+extern const JSRecordBorrow performance_entry_class_borrow;
+#define PERF_ENTRY_CLASS_FIELD(type) \
+    { (uint16_t)offsetof(type, base.cls), JS_REC_BORROWED, 0, NULL, NULL, &performance_entry_class_borrow }
 
 /* PERFORMANCE TIMELINE §3's OWN FIELDS — "initialize a PerformanceEntry entry given a DOMHighResTimeStamp
    startTime, a DOMString entryType, a DOMString name, and an optional DOMHighResTimeStamp endTime (default 0)",
@@ -153,6 +156,10 @@ typedef struct PerfEntry {
     JSValue start_time;   /* §3's startTime — a DOMHighResTimeStamp, or the unknown that denotes one */
     double  end_time;     /* §3's end time, initially 0 — the operand `duration`'s getter steps branch on */
 } PerfEntry;
+
+/* Declares a derived interface's class as one an entry can be minted with, which names it and its layout to a
+   flow graph: the deriving component calls it at its init, before it mints (asserted there). Idempotent. */
+void performance_entry_declare(const PerfEntryClass *cls);
 
 /* Declared ONCE PER AGENT — the class, and the per-realm prototype and interface object it declares. */
 void performance_entry_init(JSContext *ctx);

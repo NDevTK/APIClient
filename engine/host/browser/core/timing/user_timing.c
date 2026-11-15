@@ -47,30 +47,22 @@ typedef struct {
 } PerfMark;
 
 /* THE ONE STATEMENT OF WHAT THE WHOLE RECORD OWNS: §3's three values and §2.2's fourth, which is why the base
-   offsets appear here rather than in performance_entry.c. The capture dups every entry in this list, so a list
-   that stopped at the base would leave `detail` un-dup'd in a delta that restores it. */
+   offsets appear here rather than in performance_entry.c, and the borrowed class. The runtime releases and marks
+   an entry by it, so a list that stopped at the base would leak `detail`. */
 static const uint16_t MARK_VALS[] = { (uint16_t)offsetof(PerfMark, base.name),
                                       (uint16_t)offsetof(PerfMark, base.entry_type),
                                       (uint16_t)offsetof(PerfMark, base.start_time),
                                       (uint16_t)offsetof(PerfMark, detail) };
-static const CowRecord MARK_REC = { sizeof(PerfMark), MARK_VALS, 4 };
-
-/* THE DERIVED HALF OF THE FINALIZER AND THE gc_mark — §2.2's field ONLY. §3's three are freed and marked by
-   the component that owns them; a copy here would double-free them. */
-static void mark_release(JSRuntime *rt, void *derived)
-{
-    JS_FreeValueRT(rt, ((PerfMark *)derived)->detail);
-}
-
-static void mark_gc_mark(JSRuntime *rt, void *derived, JS_MarkFunc *mark_func)
-{
-    JS_MarkValue(rt, ((PerfMark *)derived)->detail, mark_func);
-}
+static const JSRecordField MARK_FIELDS[] = { PERF_ENTRY_CLASS_FIELD(PerfMark) };
+static const PerfEntryClass MARK_CLASS;
+static bool mark_valid(const void *rec) { return ((const PerfEntry *)rec)->cls == &MARK_CLASS; }
+static const JSRecordLayout MARK_REC = { sizeof(PerfMark), MARK_VALS, 4, MARK_FIELDS, 1, NULL, false, NULL,
+                                         mark_valid };
 
 /* THE BRAND, and it is a STATIC ADDRESS rather than a class id for the reason performance_entry.h gives: every
    entry in the platform wears §3's one class, so `JS_GetClassID` cannot tell a mark from a measure, and this
    pointer is written by exactly one line of this file and cannot be forged from a page. */
-static const PerfEntryClass MARK_CLASS = { "PerformanceMark", &MARK_REC, mark_release, mark_gc_mark };
+static const PerfEntryClass MARK_CLASS = { "PerformanceMark", &MARK_REC };
 
 static JSClassID g_mark_proto_slot;   /* a per-realm PROTOTYPE SLOT — NOT the class an instance wears */
 static int g_ctor_stepid = -1;        /* §2.2.1's constructor machine */
@@ -253,7 +245,7 @@ static JSValue mark_construct(JSContext *ctx, JSValueConst mark_name, JSValueCon
     obj = performance_entry_new(ctx, proto, &MARK_CLASS, m, start_time, entry_type,
                                 JS_DupValue(ctx, mark_name), 0);
     JS_FreeValue(ctx, proto);
-    if (JS_IsException(obj)) { mark_release(JS_GetRuntime(ctx), m); free(m); return JS_EXCEPTION; }
+    if (JS_IsException(obj)) { JS_FreeValue(ctx, m->detail); free(m); return JS_EXCEPTION; }
     return obj;
 }
 
@@ -354,20 +346,13 @@ static const uint16_t MEASURE_VALS[] = { (uint16_t)offsetof(PerfMeasure, base.na
                                          (uint16_t)offsetof(PerfMeasure, base.entry_type),
                                          (uint16_t)offsetof(PerfMeasure, base.start_time),
                                          (uint16_t)offsetof(PerfMeasure, detail) };
-static const CowRecord MEASURE_REC = { sizeof(PerfMeasure), MEASURE_VALS, 4 };
+static const JSRecordField MEASURE_FIELDS[] = { PERF_ENTRY_CLASS_FIELD(PerfMeasure) };
+static const PerfEntryClass MEASURE_CLASS;
+static bool measure_valid(const void *rec) { return ((const PerfEntry *)rec)->cls == &MEASURE_CLASS; }
+static const JSRecordLayout MEASURE_REC = { sizeof(PerfMeasure), MEASURE_VALS, 4, MEASURE_FIELDS, 1, NULL, false,
+                                            NULL, measure_valid };
 
-static void measure_release(JSRuntime *rt, void *derived)
-{
-    JS_FreeValueRT(rt, ((PerfMeasure *)derived)->detail);
-}
-
-static void measure_gc_mark(JSRuntime *rt, void *derived, JS_MarkFunc *mark_func)
-{
-    JS_MarkValue(rt, ((PerfMeasure *)derived)->detail, mark_func);
-}
-
-static const PerfEntryClass MEASURE_CLASS = { "PerformanceMeasure", &MEASURE_REC, measure_release,
-                                              measure_gc_mark };
+static const PerfEntryClass MEASURE_CLASS = { "PerformanceMeasure", &MEASURE_REC };
 
 static JSClassID g_measure_proto_slot;   /* a per-realm PROTOTYPE SLOT — see §2.2's, and performance_entry.h */
 static int g_id_measure = -1;            /* §2.1.3's measure() machine */
@@ -1021,7 +1006,7 @@ static int js_perf_measure_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         obj = performance_entry_new(ctx, proto, &MEASURE_CLASS, m, JS_DupValue(ctx, s->start_ts), entry_type,
                                     JS_DupValue(ctx, name_arg), end_d);
         JS_FreeValue(ctx, proto);
-        if (JS_IsException(obj)) { measure_release(JS_GetRuntime(ctx), m); free(m); return -1; }
+        if (JS_IsException(obj)) { JS_FreeValue(ctx, m->detail); free(m); return -1; }
         /* STEP 10: "Queue a PerformanceEntry entry" — PERFORMANCE TIMELINE §5.1. STEP 11, "Add entry to the
            performance entry buffer", is INSIDE that: §5.1 steps 9-12 are the buffer, so a second append here
            would put the measure on the timeline twice. The same reading core/timing/user_timing.h states for
@@ -1373,12 +1358,14 @@ void user_timing_init(JSContext *ctx)
 
     DCHECK(g_mark_proto_slot == 0, "user_timing_init ran twice — §2.2's prototype slot and the two machines "
                                    "are declared once per AGENT");
+    performance_entry_declare(&MARK_CLASS);
+    performance_entry_declare(&MEASURE_CLASS);
     JS_NewClassID(JS_GetRuntime(ctx), &g_mark_proto_slot);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_mark_proto_slot, &d) == 0,
           "PerformanceMark: the per-realm prototype slot could not be declared");
     /* NO FINALIZER AND NO gc_mark ON THIS CLASS, deliberately, and it is not an omission: no object ever WEARS
-       it. An entry wears PERFORMANCE TIMELINE §3's class, which is where the record, its release and its mark
-       live; this id exists only so quickjs's per-context prototype slot can hold §2.2's prototype per realm.
+       it. An entry wears PERFORMANCE TIMELINE §3's class, whose record family's concrete layouts are MARK_REC
+       and MEASURE_REC; this id exists only so quickjs's per-context prototype slot can hold §2.2's prototype per realm.
        The same split core/file/file_system_handle.c makes for its two derived interfaces. */
 
     /* §2.1.3.1's PerformanceMeasureOptions, in WEB IDL §3.2.17's LEXICOGRAPHICAL read order, which for THIS

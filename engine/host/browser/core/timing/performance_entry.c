@@ -83,11 +83,13 @@ JSValue performance_entry_new(JSContext *ctx, JSValueConst proto, const PerfEntr
            "interface's identity and COW layout or not at all");
     /* THE LAYOUT COVERS THE BASE, asserted rather than trusted, because the deriving component states it and a
        struct whose first member is a PerfEntry is the only shape that can be read back through this file. A
-       layout smaller than the base would make the capture, the finalizer and the gc_mark disagree about which
-       bytes belong to the record — the exact defect the one-list rule exists to make impossible. */
+       layout smaller than the base would make the runtime's release, its mark and a flow graph's write disagree
+       about which bytes belong to the record — the exact defect the one-list rule exists to make impossible. */
     DCHECK(cls->rec->size >= sizeof(PerfEntry),
            "a PerformanceEntry's derived record states a COW layout SMALLER than §3's own fields — the derived "
            "struct's first member must be a PerfEntry, and its layout must be the whole of it");
+    DCHECKF(class_is_declared(cls), "a %s was minted with a class its component's init never declared "
+            "(performance_entry_declare), so no flow graph can name its layout", cls->name);
     /* STEP 1: "Assert: entryType is defined in the entry type registry." The registry is the Timing Entry
        Types Registry, and what THIS build mints is one of its rows — "mark", from User Timing §2.2. The
        assertion is written as the membership §3 states rather than as a list this file keeps: a second entry
@@ -118,8 +120,8 @@ JSValue performance_entry_new(JSContext *ctx, JSValueConst proto, const PerfEntr
         return JS_EXCEPTION;
     }
     /* STEPS 2-5, IN §3's OWN ORDER. The record is COMPLETE before it is attached and nothing between the
-       allocation above and the JS_SetOpaque below can collect, which is why the finalizer asserts the record
-       is there rather than reading past its absence. */
+       allocation above and the JS_SetOpaque below can collect, so the runtime never meets an entry without
+       its record. */
     e->cls = cls;
     e->start_time = start_time;   /* step 2 */
     e->entry_type = entry_type;   /* step 3 */
@@ -129,41 +131,79 @@ JSValue performance_entry_new(JSContext *ctx, JSValueConst proto, const PerfEntr
     return obj;
 }
 
-static void entry_finalizer(JSRuntime *rt, JSValue val)
-{
-    JSClassID id = 0;
-    PerfEntry *e = JS_GetAnyOpaque(val, &id);
+/* The derived classes an entry can be minted with, declared at their components' inits: a flow graph names a
+   class, and the concrete layout it states, by its interface's identifier, which is the same in every process of
+   this build. A fact about the binary, so it outlives any runtime. */
+enum { PERF_ENTRY_CLASSES = 8 };
+static const PerfEntryClass *g_classes[PERF_ENTRY_CLASSES];
+static int g_n_classes;
 
-    (void)id;
-    /* NOT `if (!e) return;`. performance_entry_new is the ONE mint and it attaches a complete record with
-       nothing in between that allocates on the JS heap. JS_GetAnyOpaque because the collector dispatched here
-       THROUGH the class, and this release column runs after core/platform.c's — see core/agent_state.h. */
-    DCHECK(e != NULL, "a PerformanceEntry was finalized with no record — §3 has exactly one mint and it "
-                      "attaches the record with nothing in between that could collect");
-    /* THE DERIVED INTERFACE'S FIELDS FIRST, then §3's — the reverse of the order they were placed in, and the
-       list on each side is the one its own COW layout names. A deriving component that frees §3's here would
-       double-free; one that forgets its own leaks, which is why `rec` states the whole struct and this pair is
-       read together. */
-    if (e->cls->release) e->cls->release(rt, e);
-    JS_FreeValueRT(rt, e->name);
-    JS_FreeValueRT(rt, e->entry_type);
-    JS_FreeValueRT(rt, e->start_time);
-    free(e);
+static uint32_t class_name_of(const PerfEntryClass *cls)
+{
+    uint32_t h = 2166136261u;   /* FNV-1a over the interface's identifier */
+
+    for (const unsigned char *c = (const unsigned char *)cls->name; *c; c++) h = (h ^ *c) * 16777619u;
+    return h ? h : 1;
+}
+static const PerfEntryClass *class_named(uint32_t name)
+{
+    for (int i = 0; i < g_n_classes; i++)
+        if (class_name_of(g_classes[i]) == name) return g_classes[i];
+    return NULL;
+}
+static bool class_is_declared(const PerfEntryClass *cls)
+{
+    for (int i = 0; i < g_n_classes; i++)
+        if (g_classes[i] == cls) return true;
+    return false;
+}
+void performance_entry_declare(const PerfEntryClass *cls)
+{
+    DCHECK(cls != NULL && cls->name != NULL && cls->rec != NULL && cls->rec->size >= sizeof(PerfEntry) &&
+               cls->rec->variants == NULL && !cls->rec->runtime_memory,
+           "a PerformanceEntry class was declared with no name, no layout, a layout smaller than §3's fields, or "
+           "one that is not a concrete layout from the C allocator");
+    if (class_is_declared(cls)) return;
+    DCHECKF(class_named(class_name_of(cls)) == NULL, "two PerformanceEntry classes share %s's flow graph name",
+            cls->name);
+    CHECK(g_n_classes < PERF_ENTRY_CLASSES, "more PerformanceEntry classes were declared than the table holds");
+    g_classes[g_n_classes++] = cls;
 }
 
-static void entry_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+static uint32_t entry_cls_name(const void *rec, const void *field)
 {
-    JSClassID id = 0;
-    PerfEntry *e = JS_GetAnyOpaque(val, &id);
-
-    (void)id;
-    DCHECK(e != NULL, "a PerformanceEntry was marked with no record — its fields are counted references and an "
-                      "unmarked child is read by gc_scan as rooted from outside the heap");
-    if (e->cls->mark) e->cls->mark(rt, e, mark_func);
-    JS_MarkValue(rt, e->name, mark_func);
-    JS_MarkValue(rt, e->entry_type, mark_func);
-    JS_MarkValue(rt, e->start_time, mark_func);
+    (void)rec;
+    return class_name_of(*(const PerfEntryClass *const *)field);
 }
+static void *entry_cls_resolve(const void *rec, const void *field, uint32_t name)
+{
+    (void)rec; (void)field;
+    return (void *)class_named(name);
+}
+const JSRecordBorrow performance_entry_class_borrow = { "PerformanceEntry derived class", entry_cls_name,
+                                                        entry_cls_resolve };
+
+/* §3's record family: every entry wears §3's one class, and its record's shape is its derived interface's. */
+static const JSRecordLayout *entry_layout(const void *rec)
+{
+    return ((const PerfEntry *)rec)->cls->rec;
+}
+static uint32_t entry_layout_name(const JSRecordLayout *v)
+{
+    for (int i = 0; i < g_n_classes; i++)
+        if (g_classes[i]->rec == v) return class_name_of(g_classes[i]);
+    DFAIL("a PerformanceEntry's layout is no declared class's — performance_entry_new mints only declared ones");
+    return 0;
+}
+static const JSRecordLayout *entry_layout_resolve(uint32_t name)
+{
+    const PerfEntryClass *cls = class_named(name);
+
+    return cls ? cls->rec : NULL;
+}
+static const JSRecordVariants ENTRY_VARIANTS = { entry_layout, entry_layout_name, entry_layout_resolve };
+static const JSRecordLayout ENTRY_FAMILY = { sizeof(PerfEntry), NULL, 0, NULL, 0, NULL, false, NULL, NULL,
+                                             &ENTRY_VARIANTS };
 
 /* ---- §3's attributes -------------------------------------------------------------------------------------
  *
@@ -325,7 +365,7 @@ static void performance_entry_install(JSContext *ctx)
 
 void performance_entry_init(JSContext *ctx)
 {
-    JSClassDef d = { "PerformanceEntry", entry_finalizer, entry_gc_mark };
+    JSClassDef d = { "PerformanceEntry", .record = &ENTRY_FAMILY };
 
     DCHECK(g_entry_class == 0, "performance_entry_init ran twice — §3's class is declared once per AGENT, and "
                                "a second class id would leave every entry already minted branded with the "
@@ -349,7 +389,7 @@ void performance_entry_init(JSContext *ctx)
 void performance_entry_free(void)
 {
     /* The prototypes and the interface objects are the REALMS' and go with their contexts; an entry's record
-       is released by the finalizer, which runs AFTER this column and therefore reads none of these — see
+       is released by the runtime by its layout, which runs AFTER this column and therefore reads none of these — see
        core/agent_state.h. The class id goes back to 0 because a class is registered in a RUNTIME and because
        it doubles as this file's own init latch: carrying it would make a second agent's performance_entry_init
        return before re-registering the class, and every entry that agent minted would be branded with an id

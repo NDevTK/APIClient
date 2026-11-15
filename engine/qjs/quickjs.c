@@ -6470,6 +6470,20 @@ static void js_record_mark(JSRuntime *rt, const void *rec, const JSRecordLayout 
     }
 }
 
+/* The layout a class's record is released, marked and written by: its family's concrete one for `rec`, or the
+   class's own (quickjs.h's JSRecordVariants). */
+static const JSRecordLayout *js_record_concrete(const JSRecordLayout *l, const void *rec)
+{
+    const JSRecordLayout *v;
+
+    if (!l->variants) return l;
+    v = l->variants->layout(rec);
+    DCHECK(v != NULL && v->variants == NULL && v->runtime_memory == l->runtime_memory && v->size >= l->size,
+           "a record family answered no concrete layout, one with variants of its own, one from another allocator, "
+           "or one shorter than the family's header");
+    return v;
+}
+
 static int JS_NewClass1(JSRuntime *rt, JSClassID class_id,
                         const JSClassDef *class_def, JSAtom name)
 {
@@ -6527,6 +6541,12 @@ static int JS_NewClass1(JSRuntime *rt, JSClassID class_id,
            "of what the record owns, and a second one would free or mark it twice");
     for (i = 0; class_def->record && i < class_def->record->n_fields; i++)
         js_record_field_check(&class_def->record->fields[i], class_def->record, true);
+    DCHECK(!class_def->record || !class_def->record->variants ||
+               (class_def->record->n_val == 0 && class_def->record->n_fields == 0 && !class_def->record->self_size &&
+                class_def->record->variants->layout && class_def->record->variants->name &&
+                class_def->record->variants->resolve),
+           "a record family states values, fields or a flexible size of its own, or lacks a variant hook — its "
+           "concrete layouts state the whole record");
     cl->finalizer = class_def->finalizer;
     cl->gc_mark = class_def->gc_mark;
     cl->call = class_def->call;
@@ -10535,8 +10555,9 @@ static void free_object(JSRuntime *rt, JSObject *p)
     if (finalizer)
         (*finalizer)(rt, JS_MKPTR(JS_TAG_OBJECT, p));
     if (rt->class_array[p->class_id].record && p->u.opaque) {
-        js_record_release(rt, p->u.opaque, rt->class_array[p->class_id].record);
-        js_record_free(rt, rt->class_array[p->class_id].record, p->u.opaque);
+        const JSRecordLayout *l = js_record_concrete(rt->class_array[p->class_id].record, p->u.opaque);
+        js_record_release(rt, p->u.opaque, l);
+        js_record_free(rt, l, p->u.opaque);
     }
 
     /* fail safe */
@@ -10831,7 +10852,8 @@ static void mark_children(JSRuntime *rt, JSGCObjectHeader *gp,
                 if (gc_mark)
                     gc_mark(rt, JS_MKPTR(JS_TAG_OBJECT, p), mark_func);
                 if (rt->class_array[p->class_id].record && p->u.opaque)
-                    js_record_mark(rt, p->u.opaque, rt->class_array[p->class_id].record, mark_func);
+                    js_record_mark(rt, p->u.opaque,
+                                   js_record_concrete(rt->class_array[p->class_id].record, p->u.opaque), mark_func);
             }
         }
         break;
@@ -48960,9 +48982,17 @@ static void fg_body(FGWriter *w, FGBuf *out, uint32_t id)
     if (w->kinds[id] == FG_CFUNC) fg_cfunc(w, out, p);
     if (w->kinds[id] == FG_AWAIT_FN) fg_await_fn(w, out, p);
     if (w->kinds[id] == FG_RECORD) {
+        const JSRecordLayout *l = w->ctx->rt->class_array[p->class_id].record, *v;
+
         DCHECK(p->u.opaque != NULL, "flow graph: an object of a class with a record layout holds no record");
+        v = js_record_concrete(l, p->u.opaque);
         w->rec_owner = p;
-        fg_record(w, out, p->u.opaque, w->ctx->rt->class_array[p->class_id].record);
+        if (l->variants) {   /* the concrete layout's name, before the record it lays out */
+            uint32_t nm = l->variants->name(v);
+            DCHECK(nm != 0, "flow graph: a record family names one of its concrete layouts 0");
+            fg_u32(out, nm);
+        }
+        fg_record(w, out, p->u.opaque, v);
         w->rec_owner = NULL;
     }
     if (w->kinds[id] == FG_MAP) fg_map(w, out, p);
@@ -50883,8 +50913,14 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
         }
         if (kinds[i] == FG_RECORD) {   /* before anything asks the class's exotic methods, which read the record */
             JSObject *rp = JS_VALUE_GET_OBJ(o);
+            const JSRecordLayout *l = ctx->rt->class_array[rp->class_id].record;
+
+            if (l->variants) {
+                l = l->variants->resolve(fg_r32(&r));
+                CHECK(l != NULL, "flow graph: a record names a concrete layout its family has none of here");
+            }
             r.rec_owner = rp;
-            rp->u.opaque = fg_rrecord(&r, ctx->rt->class_array[rp->class_id].record);
+            rp->u.opaque = fg_rrecord(&r, l);
             r.rec_owner = NULL;
         }
         if (kinds[i] == FG_MAP) fg_rmap(&r, JS_VALUE_GET_OBJ(o));
