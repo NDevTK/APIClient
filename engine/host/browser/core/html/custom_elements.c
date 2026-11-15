@@ -2807,7 +2807,7 @@ static JSValue js_ce_when_defined(JSContext *ctx, JSValueConst this_val, int arg
 
     (void)magic; (void)argc;
     if (!ce_registry_this(ctx, this_val)) return JS_EXCEPTION;
-    nm = JS_ToCStringLen(ctx, &nlen, argv[0]);   /* a real string by now: the declaration converted it */
+    nm = JS_ToCStringLen(ctx, &nlen, argv[0]);
     if (!nm) return JS_EXCEPTION;
     if ((verdict = custom_elements_name_verdict(nm, nlen)) != CE_NAME_OK) {  /* step 1: a REJECTED promise, never a synchronous throw */
         JSValue exc;
@@ -3061,7 +3061,7 @@ static int ce_define_checks(JSContext *ctx, JSValueConst registry, int argc, JSV
         JS_ThrowTypeError(ctx, "customElements.define requires a constructor");
         return -1;
     }
-    nm = JS_ToCStringLen(ctx, &nlen, argv[0]);   /* a real string by now: the declaration converted it */
+    nm = JS_ToCStringLen(ctx, &nlen, argv[0]);
     if (!nm) return -1;
     /* step 2 — and WHICH of §4.13.3's five requirements it failed, because the standard answers all five with
        one "SyntaxError" and a page that catches it can then only report that something was wrong. */
@@ -3453,7 +3453,7 @@ static JSValue js_ce_get(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     (void)magic;
     if (!ce_registry_this(ctx, this_val)) return JS_EXCEPTION;
     if (argc < 1) return JS_UNDEFINED;
-    nm = JS_ToCStringLen(ctx, &nlen, argv[0]);   /* a real string by now: the declaration converted it */
+    nm = JS_ToCStringLen(ctx, &nlen, argv[0]);
     if (!nm) return JS_EXCEPTION;
     def = ce_find_by_name(ctx, reg, nm, nlen);
     r = JS_IsObject(def) ? JS_GetProperty(ctx, def, g_atom_ctor) : JS_UNDEFINED;

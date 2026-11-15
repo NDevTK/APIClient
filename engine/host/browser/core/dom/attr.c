@@ -393,7 +393,7 @@ static JSValue js_nnm_ns(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     JSValue r;
 
     if (!el || argc < 2) return JS_NULL;
-    ns = JS_IsNull(argv[0]) ? NULL : JS_ToCString(ctx, argv[0]);   /* a real string by now: the declaration converted it */
+    ns = JS_IsNull(argv[0]) ? NULL : JS_ToCString(ctx, argv[0]);
     if (ns && !ns[0]) { JS_FreeCString(ctx, ns); ns = NULL; }      /* step 1: "" IS the null namespace */
     local = JS_ToCString(ctx, argv[1]);
     if (!local) { if (ns) JS_FreeCString(ctx, ns); return JS_EXCEPTION; }
@@ -579,7 +579,7 @@ static JSValue doc_create_attribute(JSContext *ctx, JSValueConst this_val, JSVal
     if (!n || n->type != LXB_DOM_NODE_TYPE_DOCUMENT) return JS_ThrowTypeError(ctx, "this is not a Document");
     doc = lxb_dom_interface_document(n);
     if (magic == 0) {
-        const char *local = JS_ToCString(ctx, argv[0]);   /* a real string by now: the declaration converted it */
+        const char *local = JS_ToCString(ctx, argv[0]);
         char *lowered;
         size_t len, i;
 

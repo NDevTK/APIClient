@@ -3357,7 +3357,7 @@ static JSValue js_doc_create_event(JSContext *ctx, JSValueConst this_val, int ar
     const char *iface;
 
     (void)this_val; (void)argc; (void)magic;
-    iface = JS_ToCString(ctx, argv[0]);   /* a real string by now: the declaration converted it */
+    iface = JS_ToCString(ctx, argv[0]);
     if (!iface) return JS_EXCEPTION;
     global = JS_GetGlobalObject(ctx);
     r = create_event(ctx, global, iface);

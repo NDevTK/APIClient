@@ -329,7 +329,7 @@ static JSValue js_states_member(JSContext *ctx, JSValueConst this_val, int argc,
     }
     DCHECK(argc >= 1, "a CustomStateSet member reached its algorithm with no argument — Web IDL's own count "
                       "check throws before this and it did not run");
-    s = JS_ToCStringLen(ctx, &slen, argv[0]);   /* a real string by now: the declaration converted it */
+    s = JS_ToCStringLen(ctx, &slen, argv[0]);
     if (!s) { JS_FreeValue(ctx, items); return JS_EXCEPTION; }
     at = ei_set_index(ctx, items, s, slen);
     switch (magic) {
@@ -567,7 +567,7 @@ static JSValue js_internals_set_validity(JSContext *ctx, JSValueConst this_val, 
     have_message = argc > 1 && !JS_IsUndefined(argv[1]);   /* §3.6: an explicit undefined is NOT GIVEN */
     if (have_message) {
         size_t mlen = 0;
-        const char *m = JS_ToCStringLen(ctx, &mlen, argv[1]);   /* already a DOMString: the declaration converted it */
+        const char *m = JS_ToCStringLen(ctx, &mlen, argv[1]);
 
         if (!m) { JS_FreeValue(ctx, el); return JS_EXCEPTION; }
         if (!mlen) have_message = false;

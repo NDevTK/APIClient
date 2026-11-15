@@ -4498,7 +4498,7 @@ static JSValue js_node_by_tag_ns(JSContext *ctx, JSValueConst this_val, int argc
        `getElementsByTagNameNS("", "x")` and `getElementsByTagNameNS(null, "x")` are one query by construction —
        the standard states the conversion once and everything after it relies on having been given null. */
     if (!JS_IsNull(argv[0])) {
-        ns = JS_ToCString(ctx, argv[0]);   /* a real string by now: the declaration converted it */
+        ns = JS_ToCString(ctx, argv[0]);
         if (!ns) return JS_EXCEPTION;
         if (!*ns) { JS_FreeCString(ctx, ns); ns = NULL; }
     }

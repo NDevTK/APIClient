@@ -979,7 +979,7 @@ int element_declare_set_html(JSContext *ctx, int magic)
    a NoModificationAllowedError. Two of the three members were answering the third's question. */
 static bool adjacent_where(JSContext *ctx, JSValueConst posv, int *pwhere, bool *poutside)
 {
-    const char *pos = JS_ToCString(ctx, posv);   /* a real string by now: the declaration converted it */
+    const char *pos = JS_ToCString(ctx, posv);
 
     if (!pos) return false;
     if (!strcasecmp(pos, "beforebegin"))     { *pwhere = FRAG_INTO_BEFORE;      *poutside = true;  }
@@ -1287,7 +1287,7 @@ static int js_el_toggle_attribute_step(JSContext *ctx, JSStepHdr *hdr, void *sta
         }
     } else {
         size_t len = 0;
-        const char *b = JS_ToCStringLen(ctx, &len, argv[0]);   /* the declaration converted it */
+        const char *b = JS_ToCStringLen(ctx, &len, argv[0]);
         bool ok;
 
         if (!b) return JS_STEP_ABRUPT;
@@ -2996,7 +2996,7 @@ static JSValue js_el_get_attribute_node(JSContext *ctx, JSValueConst this_val, i
 
     (void)magic;
     if (!el || argc < 1) return JS_NULL;
-    name = JS_ToCString(ctx, argv[0]);   /* a real string by now: the declaration converted it */
+    name = JS_ToCString(ctx, argv[0]);
     if (!name) return JS_EXCEPTION;
     r = attr_by_name(ctx, el, name);
     JS_FreeCString(ctx, name);

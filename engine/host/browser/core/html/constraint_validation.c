@@ -981,7 +981,7 @@ static JSValue js_cv_set_custom_validity(JSContext *ctx, JSValueConst this_val, 
                       "before this and it did not run");
     if (!cv_elem(this_val)) return JS_ThrowTypeError(ctx, "setCustomValidity was called on something that is "
                                                           "not a form control");
-    s = JS_ToCStringLen(ctx, &len, argv[0]);   /* already a DOMString: the declaration converted it */
+    s = JS_ToCStringLen(ctx, &len, argv[0]);
     if (!s) return JS_EXCEPTION;
     norm = js_malloc(ctx, len + 1);
     CHECK(norm != NULL, "constraint validation: OOM normalizing a custom validity error message");

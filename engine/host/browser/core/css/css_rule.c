@@ -3857,7 +3857,7 @@ static JSValue js_rule_set_selector(JSContext *ctx, JSValueConst this_val, JSVal
 
     (void)magic;
     if (!r) return JS_EXCEPTION;
-    v = JS_ToCString(ctx, val);   /* a real string by now: the declaration converted it */
+    v = JS_ToCString(ctx, val);
     if (!v) return JS_EXCEPTION;
     reserialized = selector_list_reserialize(v, strlen(v));
     JS_FreeCString(ctx, v);
@@ -3928,7 +3928,7 @@ static JSValue js_rule_set_page_selector(JSContext *ctx, JSValueConst this_val, 
 
     (void)magic;
     if (!r) return JS_EXCEPTION;
-    v = JS_ToCString(ctx, val);   /* a real string by now: the declaration converted it */
+    v = JS_ToCString(ctx, val);
     if (!v) return JS_EXCEPTION;
     parsed = css_prelude_page_selectors(v, strlen(v));
     JS_FreeCString(ctx, v);
@@ -3956,7 +3956,7 @@ static JSValue js_rule_set_key_text(JSContext *ctx, JSValueConst this_val, JSVal
 
     (void)magic;
     if (!r) return JS_EXCEPTION;
-    v = JS_ToCString(ctx, val);   /* a real string by now: the declaration converted it */
+    v = JS_ToCString(ctx, val);
     if (!v) return JS_EXCEPTION;
     parsed = css_prelude_keyframe_selectors(v, strlen(v));
     JS_FreeCString(ctx, v);
@@ -4087,7 +4087,7 @@ static JSValue js_rule_append_rule(JSContext *ctx, JSValueConst this_val, int ar
     if (!r) return JS_EXCEPTION;
     DCHECK(argc >= 1, "CSS Animations 1 §6.3.4's appendRule reached its body with no rule — its IDL argument is "
                       "required");
-    text = JS_ToCString(ctx, argv[0]);   /* a real string by now: the declaration converted it */
+    text = JS_ToCString(ctx, argv[0]);
     if (!text) return JS_EXCEPTION;
     /* A SCRATCH LIST, so that text which is not exactly one keyframe block was never in the page's list. */
     scratch = JS_NewArray(ctx);

@@ -239,7 +239,7 @@ static JSValue js_ml_set_media_text(JSContext *ctx, JSValueConst this_val, JSVal
 
     (void)magic;
     if (!ml_here(ctx, this_val, "mediaText")) return JS_EXCEPTION;
-    v = JS_ToCString(ctx, val);   /* a real string by now: the declaration converted it */
+    v = JS_ToCString(ctx, val);
     if (!v) return JS_EXCEPTION;
     ml_set_text(ctx, this_val, v);
     JS_FreeCString(ctx, v);
