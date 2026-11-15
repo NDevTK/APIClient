@@ -41,6 +41,7 @@
 #include "solver/engine.h"
 #include "solver/flow.h"             /* the realm teardown's assert: what the frontier still names by HANDLE */
 #include "solver/world.h"
+#include "solver/paged.h"            /* the live child realms, a list as long as the frontier makes them */
 #include "solver/endpoint.h"         /* the @H surface, which records every destination a navigation names */
 #include "solver/solve.h"           /* the @S URL class's ONE detector — §7.2.2.1 step 4 is an arrival at it */
 #include "solver/concolic.h"         /* and the ONE predicate that asks whether a destination was computed */
@@ -93,8 +94,9 @@ static RealmBuilder g_realm_builder;
    is there. Any host record holding counted references of its realm must do the same.
    §scheduler's cold tier is a further sentence again, and its own mechanism: a realm is not a snapshot, so
    paging one is not a rewording of paging a flow. */
-static JSContext **g_realms;
-static int         g_realms_n, g_realms_cap;
+PAGED_DEFINE(RealmList, JSContext *)
+static RealmList   g_realms = { PAGED_INIT(JSContext *, reclaim_calloc) };   /* [0, g_realms_n) */
+static int         g_realms_n;
 /* AND THE TWO NUMBERS A LIVE COUNT CANNOT STATE, WITHOUT WHICH THE ONE ABOVE ANSWERS TWO QUESTIONS WITH ONE
    BIT. `g_realms_n` is how many child realms are live RIGHT NOW, and a small one is the answer for "this run
    built none" and for "this run built a hundred thousand and reclaimed every one of them" alike — which are
@@ -129,7 +131,7 @@ void navigable_set_realm_builder(RealmBuilder b) { g_realm_builder = b; }
 int navigable_realm_count(void) { return g_realms_n; }
 JSContext *navigable_realm_at(int i) {
     DCHECKF(i >= 0 && i < g_realms_n, "child realm %d was asked of a list of %d", i, g_realms_n);
-    return g_realms[i];
+    return *RealmList_at(&g_realms, (size_t)i);
 }
 int navigable_realm_made(void)  { return g_realms_made; }
 int navigable_realm_peak(void)  { return g_realms_peak; }
@@ -142,7 +144,7 @@ void navigable_realm_refs(int *live, int *min, int *max, long *total)
     long sum = 0;
 
     for (i = 0; i < g_realms_n; i++) {
-        int n = JS_ContextRefCount(g_realms[i]);
+        int n = JS_ContextRefCount(*RealmList_at(&g_realms, (size_t)i));
         /* A MEMBER OF THIS LIST CANNOT BE AT ZERO, and that is what makes -1 usable as the empty-set answer
            rather than a value the data could collide with: the list holds a RAW pointer and takes no reference
            of its own, so the only thing that removes a realm from it is navigable_realm_teardown, which the
@@ -200,7 +202,7 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
     /* A BUILD THAT DOES NOT WATCH REFERENCES SAYS SO, and says it with a value a population cannot take — see
        quickjs.h. The alternative is 0 rows, which is exactly what a run whose realms nobody holds would
        produce, and those are opposite facts. */
-    if (JS_ContextRefSiteCount(g_realms[0]) < 0) {
+    if (JS_ContextRefSiteCount(*RealmList_at(&g_realms, 0)) < 0) {
         if (released) *released = -1;
         return -1;
     }
@@ -209,7 +211,7 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
        behind it, for the reason the engine interns them that way: one image gives each function its own
        literal, so the pointer hits, and the compare is what stops a duplicated one opening a second row. */
     for (i = 0; i < g_realms_n; i++) {
-        JSContext *c  = g_realms[i];
+        JSContext *c  = *RealmList_at(&g_realms, (size_t)i);
         int        sn = JS_ContextRefSiteCount(c);
 
         DCHECK(sn >= 0,
@@ -252,7 +254,7 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
         int lo = -1, hi = 0;
 
         for (i = 0; i < g_realms_n; i++) {
-            int t = realm_taken_at(g_realms[i], out[k].site);
+            int t = realm_taken_at(*RealmList_at(&g_realms, (size_t)i), out[k].site);
             if (lo < 0 || t < lo) lo = t;
             if (t > hi) hi = t;
         }
@@ -291,7 +293,7 @@ static void navigable_realm_teardown(JSRuntime *rt, JSContext *cctx)
        call releases and is only answerable for a realm this component built. A realm that is not in the list
        is the root's, or one some other part of the host made, and neither has a navigable behind it. */
     for (i = 0; i < g_realms_n; i++) {
-        if (g_realms[i] != cctx) continue;
+        if (*RealmList_at(&g_realms, (size_t)i) != cctx) continue;
         /* The collector proved this realm unreachable, so no flow is suspended inside it: frames, jobs, parked
            continuations and COW captures all hold it by counted reference. A program row names the realm it
            compiles in by serial (solver/flow.h's `dyn_realm`), which holds nothing; other timelines' realms for
@@ -340,7 +342,8 @@ static void navigable_realm_teardown(JSRuntime *rt, JSContext *cctx)
                "the two together for exactly this reason, so a record in the split state is a live navigable "
                "naming a JSContext this hook is about to free. Whatever released the Window has to release "
                "the realm borrow in the same write");
-        g_realms[i] = g_realms[--g_realms_n];   /* order means nothing here; membership does */
+        g_realms_n--;
+        *RealmList_at(&g_realms, (size_t)i) = *RealmList_at(&g_realms, (size_t)g_realms_n);   /* membership, not order */
         break;
     }
     document_free(cctx);
@@ -1215,14 +1218,8 @@ static JSContext *nav_create_finish(JSContext *ctx, NavCreateWork *w, JSValueCon
        record is the realm builder's product — the bytes the parse consumed were already decoded with it. */
     if (w->encoding >= 0) document_set_encoding(cctx, w->encoding);
     document_state_x_frame_options(cctx, w->xfo, w->n_xfo);
-    if (g_realms_n == g_realms_cap) {
-        int cap = g_realms_cap ? g_realms_cap * 2 : 8;
-        JSContext **g = lexbor_realloc(g_realms, (size_t)cap * sizeof *g);
-        CHECK(g != NULL, "navigable: OOM recording a child realm");
-        g_realms = g;
-        g_realms_cap = cap;
-    }
-    g_realms[g_realms_n++] = cctx;
+    CHECK(RealmList_grow(&g_realms, (size_t)g_realms_n + 1), "navigable: OOM recording a child realm");
+    *RealmList_at(&g_realms, (size_t)g_realms_n++) = cctx;
     /* THE CENSUS THIS SITE OWES, AT THE ONE PLACE A CHILD REALM COMES INTO EXISTENCE. `made` never falls and
        `peak` never falls, so the pair states what the live count above cannot: how many this run has built and
        how many were alive at once. The assert is the same three-number law the teardown states from the other
@@ -5473,9 +5470,8 @@ void navigable_free(JSContext *ctx)
        navigable), so there is nothing here to release and nothing here to free them with: a realm still
        reachable at this point outlives this agent's own state and is torn down by whoever holds it, releasing
        its Document through the teardown hook — which is deliberately left declared for exactly that. */
-    free(g_realms);
-    g_realms = NULL;
-    g_realms_n = g_realms_cap = 0;
+    RealmList_free(&g_realms);
+    g_realms_n = 0;
     /* AND THE CENSUS GOES WITH THE LIST, because it is a census of ONE AGENT and not of the process: a second
        agent built in this runtime starts having made none, and totals carried over from the first would make
        every reading of them (the OOM CHECK's, the result document's, the fixture's) a sum over two agents that
