@@ -3715,7 +3715,10 @@ static int idl_level_run(JSContext *ctx, JSStepHdr *hdr, IdlDictWalk *walk, IdlC
            writes `mv` and this byte, and neither the read nor the conversion may run again. */
         w->mphase = 2;
     place:
-        JS_SetPropertyStr(ctx, w->out, dm->name, w->mv);
+        /* An own define: idlDict is an IDL value whose object has the page's Object.prototype, where a [[Set]]
+           would call a setter the page put there. */
+        CHECK(JS_DefinePropertyValueStr(ctx, w->out, dm->name, w->mv, JS_PROP_C_W_E) >= 0,
+              "idl: a converted dictionary refused a member");
         w->mv = JS_UNDEFINED;
         w->mphase = 0;
         /* THE UNION'S ARM IS PER MEMBER, and this is the one place a member finishes — the next
@@ -5803,7 +5806,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                     *slot_b = JS_NewObject(ctx);
                     if (JS_IsException(*slot_b)) { *slot_b = JS_UNDEFINED; JS_FreeValue(ctx, flat);
                                                    return JS_STEP_ABRUPT; }
-                    JS_SetPropertyStr(ctx, *slot_b, m->dict[0].name, flat);
+                    CHECK(JS_DefinePropertyValueStr(ctx, *slot_b, m->dict[0].name, flat, JS_PROP_C_W_E) >= 0,
+                          "idl: a converted dictionary refused its boolean member");
                 }
                 s->ovl_phase = IDL_UNI_ASK;
                 s->i++;
