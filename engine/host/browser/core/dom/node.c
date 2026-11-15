@@ -3576,11 +3576,8 @@ static lxb_dom_node_t *clone_a_document(lxb_dom_document_t *src)
  * never written, while `el.cloneNode(true)` returned the right ones. One member, two answers, decided by
  * something the page cannot see.
  *
- * AND IT DROPPED THE QUALIFIED NAME IN BOTH. lxb_dom_element_interface_copy never assigns dst->qualified_name
- * at all, and lxb_dom_element_qualified_name falls back to the LOCAL name when that field is zero — so a clone
- * of `createElementNS(SVG_NS, "svg:rect")` reported `tagName` and `nodeName` as `rect`, and serialized as
- * `<rect>`, in every document including its own. That is why this arm exists rather than a namespace repair
- * bolted onto lexbor's copy: the names are the thing being copied, so they are all copied in one place.
+ * The names are the thing being copied, so they are all copied in one place, name_intern.h's import, rather
+ * than through a namespace repair bolted onto lexbor's copy.
  *
  * THE INTERFACE IS STILL LEXBOR'S. lxb_dom_document_create_interface picks the element struct from (tag id,
  * namespace id) exactly as element_create_ns does, and it is handed the IMPORTED ids — which is the same

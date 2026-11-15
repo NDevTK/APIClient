@@ -93,6 +93,7 @@ lxb_dom_element_interface_copy(lxb_dom_element_t *dst,
     lxb_status_t status;
     lxb_dom_document_t *document;
     lxb_dom_attr_t *attr, *clone;
+    const lxb_tag_data_t *qname;
 
     status = lxb_dom_node_interface_copy(&dst->node, &src->node, false);
     if (status != LXB_STATUS_OK) {
@@ -100,6 +101,25 @@ lxb_dom_element_interface_copy(lxb_dom_element_t *dst,
     }
 
     document = lxb_dom_interface_node(dst)->owner_document;
+
+    /* The qualified name is a name the element has, as its local name is. It is an id in the source
+       document's tag table, so a copy into another document interns its bytes there, case kept. */
+    if (src->qualified_name != 0) {
+        if (document == src->node.owner_document) {
+            dst->qualified_name = src->qualified_name;
+        }
+        else {
+            qname = lxb_tag_data_by_id(src->qualified_name);
+            qname = lxb_tag_append(document->tags, dst->node.local_name,
+                                   lexbor_hash_entry_str(&qname->entry),
+                                   qname->entry.length);
+            if (qname == NULL) {
+                return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+            }
+
+            dst->qualified_name = (lxb_tag_id_t) qname;
+        }
+    }
     attr = src->first_attr;
 
     while (attr != NULL) {
