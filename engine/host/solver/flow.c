@@ -159,6 +159,42 @@ static uint64_t g_running_switches = 0;
  * ancestor and compresses the run it walked (union-find's find), so a deep dead ancestry is paid for once. */
 typedef struct FlowCodeSite FlowCodeSite;
 
+/* The bucket heads of a family's two chained hash tables (its code sites and its standing classes), held in pages of
+   at most FLOW_BUCKET_PAGE heads, so growing a table asks the allocator for page-sized blocks, which the free chunks a
+   sale gives back can answer, never one block the size of the table, which at the RAM floor only new address space
+   could. `cap` is a power of two (0 for no table); a table of `cap` heads is `cap / page` pages of `page` heads,
+   `page` being `cap` itself below FLOW_BUCKET_PAGE. One definition per head type, so a chain is walked through its
+   own pointer type. */
+#define FLOW_BUCKET_PAGE ((size_t)512)
+static size_t flow_bucket_page(size_t cap) { return cap < FLOW_BUCKET_PAGE ? cap : FLOW_BUCKET_PAGE; }
+#define FLOW_BUCKETS_DEFINE(Name, T)                                                                               \
+    typedef struct { T ***pages; size_t cap; } Name;                                                              \
+    static T **Name##_at(const Name *b, size_t i) {                                                               \
+        size_t p = flow_bucket_page(b->cap);                                                                       \
+        DCHECKF(i < b->cap, "a bucket %zu was asked of a table of %zu", i, b->cap);                               \
+        return &b->pages[i / p][i % p];                                                                            \
+    }                                                                                                              \
+    static void Name##_free(Name *b) {                                                                            \
+        for (size_t k = 0; b->pages && k < b->cap / flow_bucket_page(b->cap); k++) free(b->pages[k]);             \
+        free(b->pages);                                                                                            \
+        b->pages = NULL;                                                                                           \
+        b->cap = 0;                                                                                                \
+    }                                                                                                              \
+    /* `cap` empty heads into `b`, which holds none: 1, or 0 with `b` still empty when a page was refused. */    \
+    static int Name##_make(Name *b, size_t cap) {                                                                 \
+        size_t p = flow_bucket_page(cap), n = cap / p;                                                             \
+        DCHECK(b->pages == NULL && cap > 0 && (cap & (cap - 1)) == 0,                                              \
+               "a bucket table was made over one still held, or of a size that is not a power of two");          \
+        b->pages = reclaim_calloc(n, sizeof *b->pages);                                                            \
+        if (!b->pages) return 0;                                                                                   \
+        b->cap = cap;                                                                                              \
+        for (size_t k = 0; k < n; k++)                                                                             \
+            if (!(b->pages[k] = reclaim_calloc(p, sizeof **b->pages))) { Name##_free(b); return 0; }             \
+        return 1;                                                                                                  \
+    }
+FLOW_BUCKETS_DEFINE(FlowCodeBuckets, FlowCodeSite)
+FLOW_BUCKETS_DEFINE(FlowSiteBuckets, FlowSite)
+
 typedef struct FlowAcct {
     Flow *owner;              /* the flow this node accounts for; NULL once it has left the frontier */
     /* The node of the flow this one was forked from; NULL for a from-baseline flow. Nothing charges through it and
@@ -300,10 +336,10 @@ typedef struct FlowAcct {
        site a member has stood at, never shrunk while the family lives, so a site's service outlives its members;
        and the standing classes (FlowSite) members stand in, a chained hash table of the classes holding a member.
        Both freed with the node. */
-    FlowCodeSite **codes;
-    size_t codes_cap, codes_n;
-    FlowSite **sites;
-    size_t sites_cap, sites_n;
+    FlowCodeBuckets codes;
+    size_t codes_n;
+    FlowSiteBuckets sites;
+    size_t sites_n;
     /* The order's index (the flow_ix_* banner), meaningful only on a root: the roots of its three site heaps (the
        tail heap `ix_msites` orders sites by their smallest member), its links on the list of families the index
        holds (`ix_listed`), and the head of its away list (the members `away_n` counts). */
@@ -468,8 +504,8 @@ static size_t site_slot(int kind, uint64_t key, int64_t seen, int64_t priced, si
 static const FlowCodeSite *flow_code_find(const FlowAcct *fam, int kind, uint64_t key) {
     const FlowCodeSite *c;
 
-    if (!fam || !fam->codes) return NULL;
-    for (c = fam->codes[site_slot(kind, key, 0, 0, fam->codes_cap)]; c; c = c->hnext)
+    if (!fam || !fam->codes.cap) return NULL;
+    for (c = *FlowCodeBuckets_at(&fam->codes, site_slot(kind, key, 0, 0, fam->codes.cap)); c; c = c->hnext)
         if (c->kind == kind && c->key == key) return c;
     return NULL;
 }
@@ -481,27 +517,27 @@ static FlowCodeSite *flow_code_of(FlowAcct *fam, int kind, uint64_t key) {
     size_t i;
 
     if (c) return c;
-    if (fam->codes_n + 1 > fam->codes_cap) {
-        size_t cap = fam->codes_cap ? fam->codes_cap * 2 : 8;
-        FlowCodeSite **t = reclaim_calloc(cap, sizeof *t);
-        CHECK(t, "flow: OOM growing a family's code-site ledger");
-        for (size_t j = 0; j < fam->codes_cap; j++) {
-            FlowCodeSite *n = fam->codes[j];
+    if (fam->codes_n + 1 > fam->codes.cap) {
+        FlowCodeBuckets t = { NULL, 0 };
+        const int made = FlowCodeBuckets_make(&t, fam->codes.cap ? fam->codes.cap * 2 : 8);
+
+        CHECK(made, "flow: OOM growing a family's code-site ledger");
+        for (size_t j = 0; j < fam->codes.cap; j++) {
+            FlowCodeSite *n = *FlowCodeBuckets_at(&fam->codes, j);
             while (n) {
-                FlowCodeSite *next = n->hnext;
-                size_t k = site_slot(n->kind, n->key, 0, 0, cap);
-                n->hnext = t[k]; t[k] = n;
+                FlowCodeSite *next = n->hnext, **head = FlowCodeBuckets_at(&t, site_slot(n->kind, n->key, 0, 0, t.cap));
+                n->hnext = *head; *head = n;
                 n = next;
             }
         }
-        free(fam->codes);
-        fam->codes = t; fam->codes_cap = cap;
+        FlowCodeBuckets_free(&fam->codes);
+        fam->codes = t;
     }
     c = reclaim_calloc(1, sizeof *c);
     CHECK(c, "flow: OOM minting a code site in a family's ledger");
     c->fam = fam; c->kind = kind; c->key = key;
-    i = site_slot(kind, key, 0, 0, fam->codes_cap);
-    c->hnext = fam->codes[i]; fam->codes[i] = c;
+    i = site_slot(kind, key, 0, 0, fam->codes.cap);
+    c->hnext = *FlowCodeBuckets_at(&fam->codes, i); *FlowCodeBuckets_at(&fam->codes, i) = c;
     fam->codes_n++;
     return c;
 }
@@ -516,33 +552,36 @@ static FlowSite *flow_site_of(FlowAcct *fam, int kind, uint64_t key, int64_t see
                (kind == 0 ? key == 0 : (kind >= FLOW_SITE_CODE && kind <= FLOW_SITE_COMPILE)),
            "a code site was asked of a node that is not a family root, with a negative drive or priced count, or "
            "with a kind this ledger does not name — sites are the family's, and kind 0 is the one keyless site");
-    if (fam->sites) {
-        for (st = fam->sites[site_slot(kind, key, seen, priced, fam->sites_cap)]; st; st = st->hnext)
+    if (fam->sites.cap) {
+        for (st = *FlowSiteBuckets_at(&fam->sites, site_slot(kind, key, seen, priced, fam->sites.cap)); st;
+             st = st->hnext)
             if (st->code->kind == kind && st->code->key == key && st->seen == seen && st->priced == priced)
                 return st;
     }
     code = flow_code_of(fam, kind, key);
-    if (fam->sites_n + 1 > fam->sites_cap) {
-        size_t cap = fam->sites_cap ? fam->sites_cap * 2 : 8;
-        FlowSite **t = reclaim_calloc(cap, sizeof *t);
-        CHECK(t, "flow: OOM growing a family's standing classes");
-        for (size_t j = 0; j < fam->sites_cap; j++) {
-            FlowSite *n = fam->sites[j];
+    if (fam->sites_n + 1 > fam->sites.cap) {
+        FlowSiteBuckets t = { NULL, 0 };
+        const int made = FlowSiteBuckets_make(&t, fam->sites.cap ? fam->sites.cap * 2 : 8);
+
+        CHECK(made, "flow: OOM growing a family's standing classes");
+        for (size_t j = 0; j < fam->sites.cap; j++) {
+            FlowSite *n = *FlowSiteBuckets_at(&fam->sites, j);
             while (n) {
                 FlowSite *next = n->hnext;
-                size_t k = site_slot(n->code->kind, n->code->key, n->seen, n->priced, cap);
-                n->hnext = t[k]; t[k] = n;
+                FlowSite **head = FlowSiteBuckets_at(&t, site_slot(n->code->kind, n->code->key, n->seen, n->priced,
+                                                                    t.cap));
+                n->hnext = *head; *head = n;
                 n = next;
             }
         }
-        free(fam->sites);
-        fam->sites = t; fam->sites_cap = cap;
+        FlowSiteBuckets_free(&fam->sites);
+        fam->sites = t;
     }
     st = reclaim_calloc(1, sizeof *st);
     CHECK(st, "flow: OOM minting a standing class in a family's ledger");
     st->fam = fam; st->code = code; st->seen = seen; st->priced = priced;
-    i = site_slot(kind, key, seen, priced, fam->sites_cap);
-    st->hnext = fam->sites[i]; fam->sites[i] = st;
+    i = site_slot(kind, key, seen, priced, fam->sites.cap);
+    st->hnext = *FlowSiteBuckets_at(&fam->sites, i); *FlowSiteBuckets_at(&fam->sites, i) = st;
     fam->sites_n++;
     st->cnext = code->classes; st->cprev = NULL;
     if (code->classes) code->classes->cprev = st;
@@ -569,7 +608,8 @@ static void flow_site_leave(Flow *f) {
                st->obs_n == 0 && !st->sx_members[0] && !st->sx_bin[0] && !st->sx_members[1] && !st->sx_bin[1],
            "a class lost its last member while still filed in the order's index — every member leaves the index "
            "before it leaves its class");
-    for (pp = &st->fam->sites[site_slot(st->code->kind, st->code->key, st->seen, st->priced, st->fam->sites_cap)];
+    for (pp = FlowSiteBuckets_at(&st->fam->sites,
+                                 site_slot(st->code->kind, st->code->key, st->seen, st->priced, st->fam->sites.cap));
          *pp != st; pp = &(*pp)->hnext)
         DCHECK(*pp != NULL, "a class is missing from its family's chain");
     *pp = st->hnext;
@@ -585,8 +625,8 @@ static void acct_free_sites(FlowAcct *a) {
     DCHECK(a->sites_n == 0,
            "a family's ledger was freed with a standing class still in it — every member leaves its class at "
            "flow_remove or at the fork that moves it, and the class goes with its last member");
-    for (size_t j = 0; j < a->codes_cap; j++) {
-        FlowCodeSite *n = a->codes[j];
+    for (size_t j = 0; j < a->codes.cap; j++) {
+        FlowCodeSite *n = *FlowCodeBuckets_at(&a->codes, j);
         while (n) {
             FlowCodeSite *next = n->hnext;
             DCHECK(n->classes == NULL, "a code site was freed with a standing class still linked to it");
@@ -594,10 +634,10 @@ static void acct_free_sites(FlowAcct *a) {
             n = next;
         }
     }
-    free(a->sites);
-    free(a->codes);
-    a->sites = NULL; a->sites_cap = a->sites_n = 0;
-    a->codes = NULL; a->codes_cap = a->codes_n = 0;
+    FlowSiteBuckets_free(&a->sites);
+    FlowCodeBuckets_free(&a->codes);
+    a->sites_n = 0;
+    a->codes_n = 0;
 }
 
 /* Drop a reference: refcount--, free at zero, continue into `up`. A loop, not recursion: the ancestry is as deep as
