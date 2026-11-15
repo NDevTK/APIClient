@@ -7526,6 +7526,10 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     return engine_orphan_take(ctx, f);
 }
 
+/* Whether this flow's orphan take is parked between two stints (engine_orphan_take, engine_orphan_memo_pay): the
+   seed rung's work in progress at this boundary, which only that rung resumes. */
+static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != NULL || f->orphan_memo_owed > 0; }
+
 /* The walk of an orphan take, in stints of REST_UNIT_ORPHAN_ENTRIES entries and lists (quickjs.h's
    JS_OrphanWalkStep), each charged as it ends, with a suspend point offered after every stint the take does not end
    in: answers ORPHAN_STEP_RESTED when the policy took the thread, otherwise the seed's outcome (engine_orphan_seed_
@@ -11166,28 +11170,33 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 /* A drive building its own call stands at its body, as a seeded drive does. */
                 engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
                 g_step_unit = engine_orphan_unit(orphan_step); return 0; }
-            /* The seed, behind the same answer of the gate: nothing ran between the two rungs. */
+            /* The acts another party performs that are not a drive of a listener, offered at this task boundary
+               before the clock moves, behind the gate for its reason: the person scrolling an observed target into
+               view (engine_user_scroll), a potential close request (HTML §6.10.1 Close requests,
+               engine_close_request_fork), and the attacker opening the address again (engine_open_again). Each is
+               a recorded two-armed choice whose arm without the act keeps this flow's clock, and each is asked at
+               most once per boundary (its own latch), so they stand above the seed, which a bundle's uncalled
+               functions keep busy for thousands of passes at one boundary. Evidence: gitpod, recorded replay,
+               432M work, with the acts below the seed: gate answered none 10,101 times, the seed rung took all of
+               them (8,775 seeds, 1,326 rests), and no act was asked. Not while a take is parked between two
+               stints of its walk, which only the seed rung resumes. */
+            else if (gate == GATE_NONE && !engine_orphan_take_parked(f) && engine_user_scroll(ctx, f)) {
+                g_step_unit = STEP_UNIT_USER_SCROLL; return 0; }
+            else if (gate == GATE_NONE && !engine_orphan_take_parked(f) && engine_close_request_fork(ctx, f)) {
+                g_step_unit = STEP_UNIT_CLOSE_REQUEST; return 0; }
+            else if (gate == GATE_NONE && !engine_orphan_take_parked(f) && engine_open_again(ctx, f)) {
+                g_step_unit = STEP_UNIT_OPEN_AGAIN; return 0; }
+            /* The seed, behind the same answer of the gate: the act rungs between answered 0 having only read. */
             else if (gate == GATE_NONE && (orphan_step = engine_orphan_seed(ctx, f)) != 0) {
                 g_step_unit = engine_orphan_unit(orphan_step);
                 /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. */
                 engine_stand_running(f, FLOW_SITE_ACT, g_step_unit);
                 return 0; }
-            /* The acts another party performs that are not a drive of a listener, offered at this task boundary
-               before the clock moves, behind the seed's answer of the gate for its reason: the person scrolling an
-               observed target into view (engine_user_scroll), a potential close request (HTML §6.10.1 Close
-               requests, engine_close_request_fork), and the attacker opening the address again
-               (engine_open_again). Each is a recorded two-armed choice whose arm without the act keeps this
-               flow's clock, so a page that re-arms a timer for as long as it lives is offered all three. */
-            else if (gate == GATE_NONE && engine_user_scroll(ctx, f)) {
-                g_step_unit = STEP_UNIT_USER_SCROLL; return 0; }
-            else if (gate == GATE_NONE && engine_close_request_fork(ctx, f)) {
-                g_step_unit = STEP_UNIT_CLOSE_REQUEST; return 0; }
-            else if (gate == GATE_NONE && engine_open_again(ctx, f)) {
-                g_step_unit = STEP_UNIT_OPEN_AGAIN; return 0; }
-            /* An answer this pass's own work made due: the orphan and act rungs above retire work on the open step, so the
-               reply clock can pass a due point after the landing at the pass's start. The answer arrives at that
-               point, before a clock-driven source below could run a task ahead of it: landed here, it is ordered
-               against them by arrival at the next step's selection, or waited for there if the host owes it. */
+            /* An answer this pass's own work made due: the act and orphan rungs above retire work on the open step,
+               so the reply clock can pass a due point after the landing at the pass's start. The answer arrives at
+               that point, before a clock-driven source below could run a task ahead of it: landed here, it is
+               ordered against them by arrival at the next step's selection, or waited for there if the host owes
+               it. */
             else if (engine_land_due_now(f)) {
                 g_step_unit = STEP_UNIT_LAND_DUE_NOW; return 0; }
             /* §8.1.7.3's in-parallel half, the first clock-driven source because it can defer: it compares the next
