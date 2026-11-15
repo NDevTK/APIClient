@@ -448,6 +448,7 @@ static JSValue event_make_proto(JSContext *ctx, JSValueConst proto, JSValueConst
 {
     JSValue ev, slots;
     JSAtom k;
+    int attached;
 
     DCHECK(g_ready, "an Event was minted before event_init ran");
     ev = JS_NewObjectProto(ctx, proto);
@@ -521,7 +522,8 @@ static JSValue event_make_proto(JSContext *ctx, JSValueConst proto, JSValueConst
        the flag is the only observable difference between what it returns and what `new Event("")` returns —
        dispatching one before initEvent is an InvalidStateError. */
     JS_SetPropertyStr(ctx, slots, "initialized", JS_TRUE);
-    JS_SetProperty(ctx, ev, k, slots);
+    attached = idl_slots_attach(ctx, ev, k, slots);
+    CHECK(attached >= 0, "the Event slot record could not be defined on its event");
     JS_FreeAtom(ctx, k);
     return ev;
 }
