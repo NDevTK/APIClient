@@ -22,7 +22,7 @@ typedef struct SegMemo {
     struct SegMemo *next;   /* its chain in the walk's table */
     uint64_t        bits[];  /* `words` words */
 } SegMemo;
-BUCKETS_DEFINE(SegMemoBuckets, SegMemo)
+BUCKETS_DEFINE(SegMemoBuckets, SegMemo, reclaim_calloc)
 
 /* One of a live realm's handles — its global object (the Window), its WindowProxy, or its Document object —
    and the realm's index in navigable.h's list. A delta naming any of them keeps the realm reachable. */

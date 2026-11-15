@@ -161,8 +161,8 @@ static uint64_t g_running_switches = 0;
  * ancestor and compresses the run it walked (union-find's find), so a deep dead ancestry is paid for once. */
 typedef struct FlowCodeSite FlowCodeSite;
 
-BUCKETS_DEFINE(FlowCodeBuckets, FlowCodeSite)
-BUCKETS_DEFINE(FlowSiteBuckets, FlowSite)
+BUCKETS_DEFINE(FlowCodeBuckets, FlowCodeSite, reclaim_calloc)
+BUCKETS_DEFINE(FlowSiteBuckets, FlowSite, reclaim_calloc)
 /* A family table's own blocks, its page array and each page, in c_alloc_block's unit, for the owner census. */
 #define FLOW_BUCKETS_BLOCKS(Name)                                                                               \
     static size_t Name##_blocks(const Name *b) {                                                               \
@@ -188,7 +188,7 @@ struct FlowCodeId {
     /* The census generation that last counted it over all members and over the never-dispatched ones. */
     unsigned census_all, census_never;
 };
-BUCKETS_DEFINE(FlowCodeIdBuckets, FlowCodeId)
+BUCKETS_DEFINE(FlowCodeIdBuckets, FlowCodeId, reclaim_calloc)
 static FlowCodeIdBuckets g_code_ids;
 static size_t g_code_ids_n;
 /* The standing classes minted and not yet freed, and the identities at least one of them stands at: the census's
@@ -3090,10 +3090,10 @@ static void flow_rest_unlink(Flow *f) {
 /* The record index of the host-owed written stubs: by a record's object, the stubs whose register holds it or whose
    bytes name it, so a wake reads the stubs its records name rather than the written list. Chains keyed on the
    object's address, which stays the record's while it is filed, since the register and the write each hold a
-   reference on it. Plain malloc: a refusal through the reclaim edge would sell a flow inside the index's update. */
+   reference on it. Plain calloc: a refusal through the reclaim edge would sell a flow inside the index's update. */
 typedef struct FlowHold { const void *rec; Flow *f; struct FlowHold *next, **pprev; } FlowHold;
-static FlowHold **g_holds;
-static size_t g_holds_cap;
+BUCKETS_DEFINE(FlowHoldBuckets, FlowHold, calloc)
+static FlowHoldBuckets g_holds;
 
 static size_t hold_slot(const void *rec, size_t cap) {
     uint64_t z = (uint64_t)(uintptr_t)rec + 0x9e3779b97f4a7c15ull;
@@ -3102,25 +3102,26 @@ static size_t hold_slot(const void *rec, size_t cap) {
     return (size_t)((z ^ (z >> 31)) & (cap - 1));
 }
 
-static void hold_put(FlowHold **tab, size_t cap, FlowHold *h) {
-    size_t s = hold_slot(h->rec, cap);
-    h->next = tab[s];
+static void hold_put(FlowHoldBuckets *tab, FlowHold *h) {
+    FlowHold **head = FlowHoldBuckets_at(tab, hold_slot(h->rec, tab->cap));
+    h->next = *head;
     if (h->next) h->next->pprev = &h->next;
-    tab[s] = h;
-    h->pprev = &tab[s];
+    *head = h;
+    h->pprev = head;
 }
 
 static void hold_link(FlowHold *h) {
-    if (2 * (g_holds_n + 1) > g_holds_cap) {
-        size_t cap = g_holds_cap ? 2 * g_holds_cap : 1024;
-        FlowHold **t = calloc(cap, sizeof *t);
-        CHECK(t != NULL, "flow: OOM growing the written stubs' record index");
-        for (size_t j = 0; j < g_holds_cap; j++)
-            for (FlowHold *o = g_holds[j], *nx; o; o = nx) { nx = o->next; hold_put(t, cap, o); }
-        free(g_holds);
-        g_holds = t; g_holds_cap = cap;
+    if (2 * (g_holds_n + 1) > g_holds.cap) {
+        FlowHoldBuckets t = { NULL, 0 };
+        const int made = FlowHoldBuckets_make(&t, g_holds.cap ? 2 * g_holds.cap : 1024);
+
+        CHECK(made, "flow: OOM growing the written stubs' record index");
+        for (size_t j = 0; j < g_holds.cap; j++)
+            for (FlowHold *o = *FlowHoldBuckets_at(&g_holds, j), *nx; o; o = nx) { nx = o->next; hold_put(&t, o); }
+        FlowHoldBuckets_free(&g_holds);
+        g_holds = t;
     }
-    hold_put(g_holds, g_holds_cap, h);
+    hold_put(&g_holds, h);
     g_holds_n++;
 }
 
@@ -6346,12 +6347,12 @@ void flow_wake_owed_holding(const JSValue *recs, int n) {
         Flow **hit = NULL;
         int nh = 0, caph = 0;
 
-        for (int k = 0; k < n && g_holds; k++) {
+        for (int k = 0; k < n && g_holds.cap; k++) {
             const void *p;
 
             if (JS_VALUE_GET_TAG(recs[k]) != JS_TAG_OBJECT) continue;
             p = JS_VALUE_GET_PTR(recs[k]);
-            for (FlowHold *h = g_holds[hold_slot(p, g_holds_cap)]; h; h = h->next) {
+            for (FlowHold *h = *FlowHoldBuckets_at(&g_holds, hold_slot(p, g_holds.cap)); h; h = h->next) {
                 if (h->rec != p || !h->f->owed) continue;
                 DCHECK(pending_get_int(recs[k], PEND_HAVE_VALUE) || pending_entry_declined(recs[k]),
                        "a written stub was woken by a record that carries neither an answer nor a refusal");

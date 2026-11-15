@@ -2,7 +2,8 @@
  * the allocator for page-sized blocks, which the free chunks a sale gives back can answer, never one block the size of
  * the table, which at the RAM floor only new address space could. `cap` is a power of two (0 for no table); a table of
  * `cap` heads is `cap / page` pages of `page` heads, `page` being `cap` itself below BUCKET_PAGE. One definition per
- * head type, so a chain is walked through its own pointer type.
+ * head type and allocator (`CALLOC`: reclaim_calloc, or calloc where a sale must not run inside the table's update),
+ * so a chain is walked through its own pointer type.
  * Named residual. Not covered: the page directory, `cap / BUCKET_PAGE` pointers in one block, which passes a page at
  * `cap` 2^18. Next diff builds: a directory of pages of the same size, a second level. Absence shows as: a refused
  * request of a directory's size, `cap / 64` bytes, at a table's growth while the free chunks hold far more. */
@@ -19,7 +20,7 @@
 /* A page: the largest block a structure sized by the frontier may ask for. */
 #define BUCKET_PAGE_BYTES (BUCKET_PAGE * sizeof(void *))
 static inline size_t bucket_page(size_t cap) { return cap < BUCKET_PAGE ? cap : BUCKET_PAGE; }
-#define BUCKETS_DEFINE(Name, T)                                                                                    \
+#define BUCKETS_DEFINE(Name, T, CALLOC)                                                                            \
     typedef struct { T ***pages; size_t cap; } Name;                                                              \
     static inline T **Name##_at(const Name *b, size_t i) {                                                        \
         size_t p = bucket_page(b->cap);                                                                            \
@@ -37,11 +38,11 @@ static inline size_t bucket_page(size_t cap) { return cap < BUCKET_PAGE ? cap : 
         size_t p = bucket_page(cap), n = cap / p;                                                                  \
         DCHECK(b->pages == NULL && cap > 0 && (cap & (cap - 1)) == 0,                                              \
                "a bucket table was made over one still held, or of a size that is not a power of two");          \
-        b->pages = reclaim_calloc(n, sizeof *b->pages);                                                            \
+        b->pages = CALLOC(n, sizeof *b->pages);                                                                    \
         if (!b->pages) return 0;                                                                                   \
         b->cap = cap;                                                                                              \
         for (size_t k = 0; k < n; k++)                                                                             \
-            if (!(b->pages[k] = reclaim_calloc(p, sizeof **b->pages))) { Name##_free(b); return 0; }             \
+            if (!(b->pages[k] = CALLOC(p, sizeof **b->pages))) { Name##_free(b); return 0; }                     \
         return 1;                                                                                                  \
     }
 
