@@ -167,7 +167,8 @@ static void holder_edge(void *arg, const void *target) {
 static bool g_root_path_dumped;   /* a @REALMROOT chain was printed */
 #endif
 
-static bool holders_census(RealmHolders *out) {
+/* `unheld` receives the first unheld realm that is not condemned, or -1. */
+static bool holders_census(RealmHolders *out, int *unheld) {
     HolderWalk w;
     long segs = 0, entries = 0, sum = 0;
     int lo = -1, hi = -1, none = 0, rooted = 0;
@@ -270,17 +271,10 @@ static bool holders_census(RealmHolders *out) {
             if (ext > 0 && !t->rooted) { t->rooted = true; rooted++; }
         }
     }
-#if APICLIENT_DEV
-    /* The chain that keeps the first unheld realm a root still reaches, printed once per process
-       (JS_GCDumpRootPath's @REALMROOT block): a census that finds a realm no flow names, and a collection that
-       cannot free it, is a holder to name. */
-    if (!w.refused && none > 0 && !g_root_path_dumped)
-        for (int r = 0; r < w.n; r++)
-            if (RealmTallies_at(&w.tally, (size_t)r)->holders == 0 && !JS_GCCondemnedRealm(navigable_realm_at(r))) {
-                g_root_path_dumped = JS_GCDumpRootPath(JS_GetRuntime(navigable_realm_at(r)), navigable_realm_at(r));
-                break;
-            }
-#endif
+    if (!w.refused && none > 0)
+        for (int r = 0; r < w.n && *unheld < 0; r++)
+            if (RealmTallies_at(&w.tally, (size_t)r)->holders == 0 && !JS_GCCondemnedRealm(navigable_realm_at(r)))
+                *unheld = r;
 out:
     for (size_t i = 0; i < w.memo.cap; i++)
         for (SegMemo *m = *SegMemoBuckets_at(&w.memo, i), *next; m; m = next) {
@@ -307,12 +301,20 @@ out:
 
 /* See realm_holders.h. */
 bool realm_holders_census(RealmHolders *out) {
+    int unheld = -1;
     const size_t outer = c_alloc_block_watch_open();
-    const bool ok = holders_census(out);
+    const bool ok = holders_census(out, &unheld);
     const size_t block = c_alloc_block_watch_take(outer);
 
     DCHECKF(block <= BUCKET_PAGE_BYTES,
             "the realm-holder census over %d live realms asked the allocator for one block of %zu bytes — a block "
             "sized by the realms or the segments; page the structure", navigable_realm_count(), block);
+#if APICLIENT_DEV
+    /* The chain that keeps the first unheld realm a root still reaches, printed once per process
+       (JS_GCDumpRootPath's @REALMROOT block): a census that finds a realm no flow names, and a collection that
+       cannot free it, is a holder to name. A walk of the whole heap, outside the census's block watch. */
+    if (unheld >= 0 && !g_root_path_dumped)
+        g_root_path_dumped = JS_GCDumpRootPath(JS_GetRuntime(navigable_realm_at(unheld)), navigable_realm_at(unheld));
+#endif
     return ok;
 }
