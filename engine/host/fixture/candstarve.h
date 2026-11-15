@@ -1,8 +1,10 @@
 /* The emitting-frontier fragment document: the decoded fragment is read, about four million units of work run
-   before it is written to markup, and the page then requests a new address on every task for as long as it runs,
-   so the family exploring it emits without end. A candidate forked off the snapshot taken before the fragment's
-   read needs many quanta of service between that read and the sink, and gets them only while it ranks as an arm
-   of the family the snapshot belongs to, since that family's reward grows with every task.
+   before it is written to markup, and on a short fragment the page then requests a new address on every task for
+   as long as it runs, so the family exploring it emits without end. A candidate's payload is longer, so its own
+   session stops at the write and only its rank decides whether it gets there: a candidate forked off the
+   snapshot taken before the fragment's read needs many quanta of service between that read and the sink, and
+   gets them only while it ranks as an arm of the family the snapshot belongs to, whose reward grows with every
+   task.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_CANDSTARVE_H
@@ -21,7 +23,7 @@ static const char HTML_CANDSTARVE[] =
     "document.getElementById('fstOut').innerHTML = fstH;"
     "var fstN = 0;"
     "function fstTick() { fstN++; fetch('/api/fst' + fstN); setTimeout(fstTick, 0); }"
-    "fstTick();"
+    "if (fstH.length < 4) fstTick();"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
