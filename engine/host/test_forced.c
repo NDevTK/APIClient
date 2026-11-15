@@ -1750,7 +1750,7 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-asyncres-owed", "/api/sl-find-owed", "/api/sl-cell-owed",
                                         "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed",
                                         "/api/sl-spread-owed", "/api/sl-cdp-owed", "/api/sl-rf-owed",
-                                        "/api/sl-store-owed" };
+                                        "/api/sl-store-owed", "/api/sl-take-owed" };
 
     urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
@@ -3060,6 +3060,7 @@ TF_DOCS[] = {
     { "salecdp", HTML_SALECDP },
     { "salerf", HTML_SALERF },
     { "salestore", HTML_SALESTORE },
+    { "saletake", HTML_SALETAKE },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20271,20 +20272,22 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    names, returns and reports. sale-root-surveyed: a member resting in a machine a reaction called was sold, and
    the census's survey of its parked ring named the machine. sale-anchor-written: in `sale`, no sale waited on a
    keyed read's anchor. */
-/* sale-chain-spill-returns: in salefloor, asked on after the sales, the floor moved a frozen segment to the
-   disk tier, a restore read one back, and the owing member reported. sale-cell-*: as sale-forced-returns, for a
-   member whose head holds a closure cell made before its fork, its report reading the cell back.
-   sale-asyncres-written: the census's survey of a sold member's parked reaction met no await continuation's
-   resume frame or resolving function without a writer. sale-asyncres-returns: as sale-forced-returns, for the
-   member sold in that parked reaction, its report reading the count the resumed body computed. sale-swap-*: as
-   sale-forced-returns, for a member whose head holds an await continuation's activation swap, its report reading the
-   resumed body's write. sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch machine
-   called. sale-usp-*: as sale-find-*, for a member sold resting at the fork URLSearchParams.get asked of a list
-   parsed from the query, its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*, for a
-   member sold in a Proxy's getOwnPropertyDescriptor trap an object spread called. sale-cdp-*: as sale-find-*, for a
-   member sold in a keyed read an object spread's machine requested, the machine's read in flight. sale-rf-*: as
-   sale-find-*, for a member sold resting in a promise resolving function's machine. sale-store-*: as
-   sale-forced-returns, for a member holding a Storage object born in its own flow. */
+/* sale-chain-spill-returns: in salefloor, asked on after the sales, the floor moved a frozen segment to the disk
+   tier, a restore read one back, and the owing member reported. sale-cell-*: as sale-forced-returns, for a member
+   whose head holds a closure cell made before its fork, its report reading the cell back. sale-asyncres-written:
+   the census's survey of a sold member's parked reaction met no await continuation's resume frame or resolving
+   function without a writer. sale-asyncres-returns: as sale-forced-returns, for the member sold in that parked
+   reaction, its report reading the count the resumed body computed. sale-swap-*: as sale-forced-returns, for a
+   member whose head holds an await continuation's activation swap, its report reading the resumed body's write.
+   sale-dispatch-*: as sale-find-*, for a member sold in an event listener the dispatch machine called. sale-usp-*:
+   as sale-find-*, for a member sold resting at the fork URLSearchParams.get asked of a list parsed from the query,
+   its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*, for a member sold in a Proxy's
+   getOwnPropertyDescriptor trap an object spread called. sale-cdp-*: as sale-find-*, for a member sold in a keyed
+   read an object spread's machine requested, the machine's read in flight. sale-rf-*: as sale-find-*, for a member
+   sold resting in a promise resolving function's machine. sale-store-*: as sale-forced-returns, for a member
+   holding a Storage object born in its own flow. sale-take-world: a member sold resting in
+   Iterator.prototype.take's limit coercion closed nothing in any world of the member owing the reply, which
+   reported after a throw of its own. */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -20314,6 +20317,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *rfwwhy = NULL, *rfrwhy = NULL;
     const char *stwwhy = NULL, *strwhy = NULL;
     int stw = 1, str = 1;
+    int tkw = 1;
+    const char *tkwwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
@@ -20613,6 +20618,18 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "did not return within the session reading the item it stored");
     }
     {
+        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
+                          param_value_is(js, "/api/sl-take-done", "b", "22");
+        const char *unarmed = "NOT ARMED: the act sold nothing, or the member owing /api/sl-take-owed did not report "
+                              "with its reply (/api/sl-take-done?b=22)";
+
+        fold_row(&tkw, &tkwwhy, armed, unarmed);
+        fold_row(&tkw, &tkwwhy, param_value_only(js, "/api/sl-take-done", "c", "0"),
+                 "a world of the member owing the reply counted a close of the iterator made before the fork: a "
+                 "member sold inside take's limit coercion ran the IteratorClose its abrupt completion owes, and "
+                 "the close ran in another member's world");
+    }
+    {
         const char *scc = cat ? strstr(cat, "\"cells\":") : NULL;
 
         fold_row(&cw, &cwwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 && scc &&
@@ -20779,6 +20796,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-rf-returns", rfr, "slRfOwe", SESS_EXPLORE, rfrwhy },
         { "sale-store-written", stw, "slStOwe", SESS_EXPLORE, stwwhy },
         { "sale-store-returns", str, "slStOwe", SESS_EXPLORE, strwhy },
+        { "sale-take-world", tkw, "slTkOwe", SESS_EXPLORE, tkwwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },

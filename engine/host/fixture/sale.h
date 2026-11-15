@@ -10,8 +10,8 @@
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
-   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf` and `salestore` are
-   described at their constants. Twenty-three of test_forced.c's exploring documents (TF_DOCS); each ends with
+   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore` and
+   `saletake` are described at their constants. Twenty-four of test_forced.c's exploring documents (TF_DOCS); each ends with
    TF_CANVAS_INK, which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
@@ -428,6 +428,32 @@ static const char HTML_SALESTORE[] =
     "  slStS.setItem('slk', 'slv');"
     TF_SALE_BUSY
     "  fetch('/api/sl-store-busy?n=' + slN + '&v=' + slStS.getItem('slk') + '&c=' + slStS.length);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm's work runs inside the limit's valueOf that Iterator.prototype.take's ToNumber
+   calls, over an iterator made before the fork whose `return` counts its closes, so the member sold beside the
+   owing one rests in a machine whose argument coercion is in flight (ECMA-262's IfAbruptCloseIterator is owed if
+   that coercion throws). The owing arm throws and catches once after its reply and reports the count its own
+   world holds. */
+static const char HTML_SALETAKE[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slTkC = 0;"
+    "var slTkIt = { next: function () { return { done: false, value: 7 }; },"
+    "               return: function () { slTkC++; return {}; } };"
+    "var slTkOwe = location.hash === '#owe';"
+    "if (slTkOwe) {"
+    "  fetch('/api/sl-take-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { try { null.x; } catch (e) {}"
+    "                         fetch('/api/sl-take-done?b=' + t.length + '&c=' + slTkC); });"
+    "} else {"
+    "  var slTkH = Iterator.prototype.take.call(slTkIt, { valueOf: function () {"
+    TF_SALE_BUSY
+    "    return slN; } });"
+    "  fetch('/api/sl-take-busy?v=' + slTkH.next().value + '&c=' + slTkC);"
     "}"
     "</script>"
     TF_CANVAS_INK
