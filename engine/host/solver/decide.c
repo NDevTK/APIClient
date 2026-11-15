@@ -1491,7 +1491,8 @@ void decide_arrival_landed(const char *why, uint64_t what) {
 }
 
 /* See decide.h. The arrivals owed behind the cursor first, then dec_replay's scan of the run at it: arrivals
-   that have not landed and slots over a source the running candidate delivers, which no question re-asks. */
+   that have not landed and slots over or touching a source the running candidate delivers, which no question
+   re-asks under their recorded key. */
 int decide_arrival_recorded(const char *why, uint64_t what) {
     uint32_t asked = dec_arrival_hash(why, &what, sizeof what), k, r;
     int i, e;
@@ -1504,7 +1505,7 @@ int decide_arrival_recorded(const char *why, uint64_t what) {
     for (i = g_c; i < dec_total(); i++) {
         e = dec_at(i, &k, &r);
         if (k == asked) return e ? 1 : 0;
-        if (!dec_key_is_arrival(k) && concolic_root_sig_delivered(r) != CONCOLIC_ROOT_SIG_DELIVERED) return -1;
+        if (!dec_key_is_arrival(k) && concolic_root_sig_delivered(r) == CONCOLIC_ROOT_SIG_NONE) return -1;
     }
     return -1;
 }
@@ -1630,16 +1631,15 @@ static int dec_owed_take(uint32_t asked) {
 /* The recorded arm for `asked`, or -1 when the record does not answer it at the cursor (a divergence, which
  * dec_leave_path ends the vector at unless the cursor reached the end).
  *
- * The scan passes two kinds of slot standing before the asked one, in recorded order. An arrival that has not
- * landed is owed in place (dec_owe_arrival). A slot over a source the running candidate delivers was answered
- * without asking, since a branch over delivered bytes runs the real predicate, so it is consumed with no arm.
+ * The scan passes, in recorded order, an arrival that has not landed (owed in place, dec_owe_arrival) and a slot
+ * over or touching a source the running candidate delivers: its question is spelled from delivered bytes, so the
+ * run answered it by the real predicate or asks it under another key, and it is consumed with no arm.
  *
- * Any other slot there is a program question this run did not ask. With one of the delivery's slots passed
- * before it, over no delivered source, and a program question asked (an arrival lands when it lands), the
+ * Any other slot there is a program question this run did not ask. With a delivered slot passed before it, no
+ * touching one, over no delivered source, and a program question asked (an arrival lands when it lands), the
  * delivered bytes took an arm the recorded path did not: DEC_REPLAY_CONTRADICTED, and the caller prunes the
- * candidate. A slot that touches a delivered source is a plain divergence, since its question is spelled from
- * the delivered bytes and may change its key with no arm contradicted. On a divergence the delivery's slots at
- * the cursor are consumed as far as the first arrival. */
+ * candidate. With a touching slot passed it is a divergence, since that slot may be the asked question under its
+ * old key. On a divergence the delivery's slots at the cursor are consumed as far as the first arrival. */
 static int dec_replay(uint32_t asked) {
     uint32_t recorded, roots;
     int arm;
@@ -1648,24 +1648,27 @@ static int dec_replay(uint32_t asked) {
                               "slot there to answer with");
     arm = dec_at(g_c, &recorded, &roots) ? 1 : 0;
     if (recorded != asked) {
-        int total = dec_total(), at, own = 0, blocked = CONCOLIC_ROOT_SIG_NONE;
+        int total = dec_total(), at, own = 0, touched = 0, blocked = CONCOLIC_ROOT_SIG_NONE;
         Flow *f = flow_running();
 
         for (at = g_c; at < total; at++) {
             (void)dec_at(at, &recorded, &roots);
             if (recorded == asked) break;
             if (dec_key_is_arrival(recorded)) continue;
-            if ((blocked = concolic_root_sig_delivered(roots)) != CONCOLIC_ROOT_SIG_DELIVERED) break;
+            blocked = concolic_root_sig_delivered(roots);
+            if (blocked == CONCOLIC_ROOT_SIG_TOUCHES) { touched++; continue; }
+            if (blocked != CONCOLIC_ROOT_SIG_DELIVERED) break;
             own++;
         }
-        DCHECK(!own || (f && f->cand_payload),
+        DCHECK(!(own || touched) || (f && f->cand_payload),
                "a flow with no candidate payload delivers a source — concolic_set_candidate installs the delivery "
                "from the running flow's payload, so the two name different flows");
         if (at == total || recorded != asked) {
             /* The asked question is not recorded past the run. A program question standing there with a
-               delivery consumed before it, and over no delivered source, is the contradiction. Otherwise the
-               delivery's slots at the cursor are consumed as far as the first arrival, and the rest diverges. */
-            if (at < total && own && blocked == CONCOLIC_ROOT_SIG_NONE && !dec_key_is_arrival(asked))
+               delivery consumed before it, none touching, and over no delivered source, is the contradiction.
+               Otherwise the delivery's slots at the cursor are consumed as far as the first arrival, and the
+               rest diverges. */
+            if (at < total && own && !touched && blocked == CONCOLIC_ROOT_SIG_NONE && !dec_key_is_arrival(asked))
                 return DEC_REPLAY_CONTRADICTED;
             while (g_c < total) {
                 (void)dec_at(g_c, &recorded, &roots);
