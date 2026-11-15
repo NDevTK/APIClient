@@ -202,7 +202,7 @@ int witness_verify_seed(JSContext *ctx) {
         f->cand_payload = reclaim_strdup(v->payload);
         CHECK(f->cand_src && f->cand_payload, "witness_verify: OOM minting a verification flow");
         flow_observed_class_moved(f);
-        fire_target_request(&f->fire, v->key);
+        fire_target_request(&f->fire, i);
         flow_seed(f);   /* named first: its seed's parks are this tool's act */
         v->seeded = 1;
         added++;
@@ -210,13 +210,18 @@ int witness_verify_seed(JSContext *ctx) {
     return added;
 }
 
-void witness_verify_resumed(const char *key, const char *head, const char *gates_text) {
+const char *witness_verify_key_at(int i) {
+    DCHECKF(i >= 0 && i < g_vfy_n, "a fire target names verification %d of a queue holding %d", i, g_vfy_n);
+    return g_vfy[i].key;
+}
+
+int witness_verify_resumed(const char *key, const char *head, const char *gates_text) {
     Verify *v = find(key);
     const char *p = gates_text;
     char *tag;
 
     CHECK(gates_text != NULL, "witness_verify: a rebuilt verification carried no further-sources text");
-    if (v) { v->seeded = 1; return; }
+    if (v) { v->seeded = 1; return (int)(v - g_vfy); }
     v = append(key, NULL, NULL, head);
     v->seeded = 1;
     tag = key_field(&p, gates_text);
@@ -229,6 +234,7 @@ void witness_verify_resumed(const char *key, const char *head, const char *gates
         gate_append(v, src, val, *h ? h : NULL);
         free(src); free(val); free(h);
     }
+    return (int)(v - g_vfy);
 }
 
 void witness_verify_free(void) {

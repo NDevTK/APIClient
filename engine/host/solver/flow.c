@@ -3544,7 +3544,7 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
                 acc->acct += c_alloc_block(n);
     }
     acc->paid += c_alloc_block(f->paid);
-    acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) + c_alloc_block(f->fire.key) +
+    acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
                  flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn);
     acc->rows += c_alloc_block(f->dyn) + c_alloc_block(f->dyn_cand) + c_alloc_block(f->dyn_type) +
                  c_alloc_block(f->dyn_url) + c_alloc_block(f->dyn_el) + c_alloc_block(f->dyn_doc) +

@@ -233,7 +233,6 @@ bool cold_census(ColdCensus *out)
         out->rows_bytes += (long)flow_rows_bytes(f);
         if (f->cand_src) out->misc_bytes += (long)strlen(f->cand_src) + 1;
         if (f->cand_payload) out->misc_bytes += (long)strlen(f->cand_payload) + 1;
-        if (f->fire.kind == FIRE_REQUEST) out->misc_bytes += (long)strlen(fire_target_key(&f->fire)) + 1;
         /* THE ROUTED DELIVERIES ARE NOT COUNTED HERE, and the two `strlen` rows that were are gone with the
            two `char *` they measured. The queue is a JS Array of [record, senderOrigin] pairs now, so its
            bytes are quickjs's and its strings are shared with everything else that names them — the same
@@ -4910,12 +4909,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             q = park_comma(q);
             for (kb = q; q < end && *q != ','; q++)
                 ;
-            {
-                char *key = park_unhex(kb, q);
+            char *key = park_unhex(kb, q);
 
-                fire_target_request(&fl->fire, key);
-                free(key);
-            }
             q = park_comma(q);
             {
                 const char *hb;
@@ -4938,7 +4933,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 q = park_comma(q);
                 fl->cand_payload = park_unhex(q, end);
                 flow_observed_class_moved(fl);
-                witness_verify_resumed(fire_target_key(&fl->fire), vh, gt);
+                fire_target_request(&fl->fire, witness_verify_resumed(key, vh, gt));
+                free(key);
                 free(vh);
                 free(gt);
             }

@@ -44,8 +44,10 @@ int   witness_verify_seed(JSContext *ctx);
 int   witness_verify_seeds_owed(void);
 /* A verification flow rebuilt from the cold tier, with the head (or NULL) and the further sources' text
    (witness_verify_gates_text) its record carried: records its key as seeded so this session does not mint a
-   second run for the same witness. */
-void  witness_verify_resumed(const char *key, const char *head, const char *gates_text);
+   second run for the same witness, and answers the verification's index for fire_target_request. */
+int   witness_verify_resumed(const char *key, const char *head, const char *gates_text);
+/* The key of the session's verification at index `i`, borrowed until witness_verify_free. Asserts `i` names one. */
+const char *witness_verify_key_at(int i);
 /* Per-session teardown of the queue. */
 void  witness_verify_free(void);
 
