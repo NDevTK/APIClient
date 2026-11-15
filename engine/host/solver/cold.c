@@ -5247,28 +5247,28 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
                     c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
-                    c->paid + c->replies,
+                    c->paid + c->replies + c->chains,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
-            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld. A "
+            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
             c->segs + c->flows + c->cands + c->cands_withdrawn + c->worlds + c->orphans + c->commits +
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
-                c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies,
+                c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies + c->chains,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
-            c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies);
+            c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains);
     DCHECK(c->replies == c->replies_identical + c->replies_differ + c->replies_skipped,
            "an 'R' record was counted with no outcome");
     DCHECK(c->decisions == c->decisions_identical + c->decisions_differ, "an 'x' record was counted with no outcome");
     DCHECK(c->paid == c->paid_identical + c->paid_differ, "a 'P' record was counted with no outcome");
     DCHECK(c->gapsets == flows && c->gapsets == c->gapsets_identical + c->gapsets_differ,
            "the rebuild landed a member without its gap set, or counted an 'i' record with no outcome — the park "
-           "writes one right after every member's flow record");
+           "writes one right before every member's flow record");
     DCHECK(c->assumed == c->assumed_identical + c->assumed_differ, "an 'a' record was counted with no outcome");
     DCHECK(c->cuts == c->cuts_identical + c->cuts_differ && c->program_rows == c->rows_identical + c->rows_differ &&
                c->sources == c->sources_identical + c->sources_differ,
