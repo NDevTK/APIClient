@@ -11,9 +11,9 @@
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
    `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore`,
-   `saletake`, `saleawait`, `saleindexof`, `salepairs`, `salebody`, `salewide`, `saledom`, `saletokens` and
-   `salemark` are described at their constants. Thirty-two of test_forced.c's documents (TF_DOCS), each ending
-   with the TF_CANVAS_INK it defines. */
+   `saletake`, `saleawait`, `saleindexof`, `salepairs`, `salebody`, `salewide`, `saledom`, `saletokens`,
+   `salemark` and `saleawaitrej` are described at their constants. Thirty-three of test_forced.c's documents
+   (TF_DOCS), each ending with the TF_CANVAS_INK it defines. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -623,6 +623,28 @@ static const char HTML_SALEMARK[] =
     TF_SALE_BUSY
     "  fetch('/api/sl-mark-busy?n=' + slN + '&m=' + slPmE.name + '&d=' + slPmE.detail +"
     "        '&k=' + (slPmE instanceof PerformanceMark ? 1 : 0));"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `saleawait`'s shape where the promise the activation awaits is rejected before the busy loop, so the member
+   sold beside the owing one holds the rejection's queued reaction job, whose handler is the await continuation's
+   reject function alone, with the activation still suspended at its await; its report reads the caught reason. */
+static const char HTML_SALEAWAITREJ[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slAjOwe = location.hash === '#owe';"
+    "if (slAjOwe) {"
+    "  fetch('/api/sl-awaitrej-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-awaitrej-done?b=' + t.length); });"
+    "} else {"
+    "  var slAjR = null;"
+    "  var slAjP = new Promise(function (res, rej) { slAjR = rej; });"
+    "  (async function (k) { try { await slAjP; } catch (e) {"
+    "    fetch('/api/sl-awaitrej-busy?v=' + (e + k) + '&n=' + slN); } })(2);"
+    "  slAjR(5);"
+    TF_SALE_BUSY
     "}"
     "</script>"
     TF_CANVAS_INK
