@@ -887,7 +887,7 @@ async function mintDrive(minted, slices) {
     const later = (x) => (at === 'round' ? gate.p.then(() => x) : Promise.resolve(x));
     const e = inst({ docId: 'gap-doc', joinedDocIds: [], _inflight: new Map(), residentBytes: 131072,
                      r: { renderer: {
-                       step: () => later({ code: 2 }), getPending: async () => ({ requests: '' }),
+                       step: () => later({ code: 2 }), getPending: async () => ({ requests: '' }), getPendingAwaits: async () => ({ requests: '' }),
                        getHostNotices: async () => ({ notices: '' }), getHostRequests: () => later({ requests: '' }),
                        getLevel1Account: () => { asked++; return at === 'record' ? gate.p.then(account) : account(); },
                        checkRequestPolicy: async () => ({ verdict: v }) } } });
@@ -952,7 +952,7 @@ async function mintDrive(minted, slices) {
                      _egress: ZONE.egressLog(),
                      records: new Map([['gap-doc', ZONE.docRecord('observed', 'undriven', 'unpinned', 'none', 'public')]]),
                      fetched: async () => { fired++; return null; },
-                     r: { renderer: { getPending: async () => ({ requests: text }),
+                     r: { renderer: { getPending: async () => ({ requests: text }), getPendingAwaits: async () => ({ requests: '' }),
                                       getHostNotices: async () => ({ notices: '' }),
                                       getHostRequests: async () => ({ requests: '' }), provide: async () => ({}),
                                       getLevel1Account: account } } });
@@ -1033,7 +1033,7 @@ async function mintDrive(minted, slices) {
     let acted = 0;
     const e = inst({ docId: 'gap-doc', joinedDocIds: [], _inflight: new Map(), residentBytes: 131072, _egress: ZONE.egressLog(),
                      records: new Map([['gap-doc', ZONE.docRecord('observed', 'undriven', 'unpinned', 'none', 'public')]]),
-                     r: { renderer: { getPending: async () => ({ requests: '' }),
+                     r: { renderer: { getPending: async () => ({ requests: '' }), getPendingAwaits: async () => ({ requests: '' }),
                                       getHostNotices: async () => ({ notices: '' }),
                                       getHostRequests: async () => ({ requests: text }), getLevel1Account: account,
                                       hostDecline: async () => { acted++; return { matched: 1 }; },
@@ -1158,7 +1158,7 @@ async function mintDrive(minted, slices) {
       const e = inst({ docId: 'gap-doc', joinedDocIds: rec === 'own' ? [target] : [], groupId: 'g1', _inflight: new Map(),
                        _remoteAsked: new Set(), residentBytes: 131072, _egress: ZONE.egressLog(),
                        records: new Map([['gap-doc', ZONE.docRecord('observed', 'undriven', 'unpinned', 'none', 'public')]]),
-                       r: { renderer: { getPending: async () => ({ requests: '' }),
+                       r: { renderer: { getPending: async () => ({ requests: '' }), getPendingAwaits: async () => ({ requests: '' }),
                                         getHostNotices: async () => ({ notices: '' }),
                                         getHostRequests: async () => ({ requests: '7\tgap-doc\twindowproxy.length\t' + target +
                                                                                   '\tx\tderived,undriven,unpinned' }),

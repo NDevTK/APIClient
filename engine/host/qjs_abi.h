@@ -84,6 +84,9 @@ QJS_EXPORT void qjs_teardown(void);
 
 /* WHAT THE TRUSTED ZONE OWES THE FRONTIER, and how it pays. */
 QJS_EXPORT const char *qjs_pending(void);
+/* …and the requests awaited from a send it took before the park, in the same grammar; the zone answers each from
+   that send's record or refuses it, and never sends it. */
+QJS_EXPORT const char *qjs_pending_awaits(void);
 /* The header list and body of one line of qjs_pending, named by the line's identity fields: the JSON text
    `{"headers":[[name,value,class],…],"body":<RFC 4648 §4 base64>|null,"bodyClass":<word>}`, or `null` for an
    identity

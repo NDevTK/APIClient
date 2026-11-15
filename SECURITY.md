@@ -218,6 +218,7 @@ Which extension context can open a connection at all is enforced by CSP in all b
 | a script-like body is never streamed, so CORB always reads the whole body | `_bodyGated` | `blocked-stream-body-gated:` |
 | a request or provisioning notice is judged by a document of the instance that sent it (the zones, before `safeFetch`) | `docRecordOfAsker`, `docRecordAskerRefusal` | `blocked-asker:<role>-<reason>`, `blocked-asker:child-not-minted`, `blocked-asker:document-not-minted` |
 | a WebSocket handshake (mode `websocket`) every gate admitted is not sent, since the zone holds no connection a frame could be written to | `_safeFetchJudged` | `blocked-transport:websocket` |
+| a request the engine awaits from a send its parked instance took (`GetPendingAwaits`), and its preflight, are answered from that send's record and never sent | `_wireSend`'s `recordOnly`, `engineIssueAwaits` | `awaited-unkept` |
 
 Each refusal is graded by `_refused`: `network` where a real browser would also fail the request, so the reply
 is that failure; `decline` where only this tool declines, so the request parks unanswered — unless the same
@@ -225,7 +226,13 @@ document's unforced run already sent the identical request under a default arm, 
 request is answered from that send's record and nothing leaves (`lib/send-coalesce.js`; identical is the wire
 identity: method, URL, header list, the speak-as set with its Cookie, body, credentials mode and cache
 partition, so composing the key reads the identity's cookies only where the unforced run sent that method to
-that URL). The engine declines
+that URL). A document whose instance parks keeps that record, its sends still arriving, under the frontier key
+of the residue the park wrote, which names the principal, cookie partition and session state; only the
+instance that resumes that residue adopts it (`sendCoalesceResidueAdopt` `CHECK`s the principal), since it runs
+the same document's exploration on. Its replay's byte-identical requests are answered from the record, and a
+request the engine awaits from a send in flight at the park is answered from that send's record or declined
+`awaited-unkept`, never sent again. The record ends when the residue is replaced or deleted, or with the
+offscreen document. The engine declines
 on the same grade a request whose address or method holds a value it has no bytes for (`pending_park_request`), and a
 record that states the address class `unknown` to the zone is refused there too. A request whose body or a
 header value has no bytes is listed with that part's class `unknown` and refused by the zone
@@ -749,7 +756,9 @@ included. The mark can only narrow `actor`, never widen it, and a `page` caller 
   offscreen's frontier. A parked residue is engine-written bytes (a same-build resume reads C code offsets out
   of it), so its key (`frontierKeyOf`) names the principal, cookie partition and session state of the document
   that parked it, and `engineRoot` `CHECK`s the principal on the way back: only an instance of that principal
-  and session reads it, so a dishonest engine's residue grants nothing beyond what its own instance held. An
+  and session reads it, so a dishonest engine's residue grants nothing beyond what its own instance held. The
+  sends its root document recorded go with the residue under the same key, so they answer nothing beyond
+  what the parked instance's own sends did. An
   opaque document's principal is unique to it, so its residue resumes only through its own rehydration.
   Whether a resume is the same build, and so reads those offsets at all, is decided from the zone's
   statements only: the SHA-256 of the module it instantiated (`SetBinaryDigest`, at creation) against its own

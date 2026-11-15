@@ -96,6 +96,8 @@ var _wireNetworkErrors = new WeakSet();
 var WIRE_IDLE_TIMEOUT_MS = 300000;
 /* The errors a silent wire ended its send with (_wireWatched), which safeFetch answers as `wire-idle`. */
 var _wireIdleErrors = new WeakSet();
+/* The errors `_wireSend` refuses a record-only send with, which safeFetch answers as `awaited-unkept`. */
+var _wireUnkeptErrors = new WeakSet();
 /* `send(href, init)` with the wire's idle end: no head within WIRE_IDLE_TIMEOUT_MS rejects with an idle error,
    and a body read pending that long errors the body with one; either aborts the send. The body is re-wrapped so
    each read of the caller's is one read of the wire's. A body read that fails while the caller has not aborted is
@@ -199,13 +201,17 @@ function _wireSendKeyStart(method, href) {
    cookie store and grade after this runs on it as on a fresh reply. `facts` is {credentials, partition} of the
    send's identity, or null for a send that speaks as no document. `reached` is told, before the wire is asked,
    whether this ask makes the send (true) or is answered from the document's record (false); `madeBy` is what
-   admitted this ask (the firing decision's kind), kept on the record of a send it makes.
+   admitted this ask (the firing decision's kind), kept on the record of a send it makes. A `recordOnly` ask is
+   answered from the document's record or refused with an `_wireUnkeptErrors` member, and never reaches the wire.
    Named residual. Not covered: a send that speaks as no document (no `opts.identity`, as engine/trusted.mjs's
    navigation load) is never coalesced, since no document key scopes it. Next diff: that load states its
    issuing document's identity. Its absence shows as a server log counting one navigation of one document
    once per world that makes it. */
-async function _wireSend(href, init, facts, reached, madeBy) {
+async function _wireSend(href, init, facts, reached, madeBy, recordOnly) {
   var speak = init.speakAs === undefined ? null : init.speakAs;
+  CHECK(typeof recordOnly === "boolean" && !(recordOnly && speak === null),
+        "a send was asked " + (typeof recordOnly === "boolean" ? "record-only speaking as no document, whose " +
+        "sends no table records" : "without stating whether it may reach the wire"));
   CHECK((speak === null) === (facts === null) &&
         (facts === null || (!!facts && typeof facts.credentials === "string" && "partition" in facts)),
         "a send speaks as " + (speak === null ? "no document" : speak.docKey) + " and states " +
@@ -218,6 +224,11 @@ async function _wireSend(href, init, facts, reached, madeBy) {
     return { resp: bare, requestTime: requestTime, responseTime: Date.now() };
   }
   var key = _wireSendKey(href, init, facts);
+  if (recordOnly && sendCoalesceMadeBy(speak.docKey, key) === null) {
+    var unkept = new TypeError("the document's table holds no record of the awaited send " + href);
+    _wireUnkeptErrors.add(unkept);
+    throw unkept;
+  }
   reached(sendCoalesceMadeBy(speak.docKey, key) === null);
   var answer = await sendCoalesce(speak.docKey, key, init.signal, async function (signal) {
     var resp = await _wire(href, Object.assign({}, init, { signal: signal }));
@@ -729,7 +740,7 @@ function _bytesParts(f) {
    first call. */
 var _SAFEFETCH_OPTIONS = ["method", "body", "bodyClass", "pageOrigin", "destination", "mode", "provenance", "pinned", "driven", "address",
                           "doc", "actor", "credentialed", "credentials", "headers", "useCorsPreflight",
-                          "identity", "signal", "onChunk", "onBodyRead", "onHead"];
+                          "identity", "signal", "onChunk", "onBodyRead", "onHead", "awaited"];
 /* Fetch §2.2.5 "Requests"' credentials mode — "which is `omit`, `same-origin`, or `include`" — the same three
    words `fetch_credentials_token` writes on the pending line. Written here because this zone is the other
    party to that contract. */
@@ -2406,6 +2417,11 @@ async function _safeFetchJudged(url, opts, egress) {
          the record for the preflight's key too. Its absence shows as a forced world's preflighted request,
          identical to one the unforced run sent, recorded `not-sent`. */
       var _keyStart = _wireSendKeyStart(_method, _current.href);
+      /* A request the engine awaits from a send this zone took before its instance parked (bridge.js's
+         engineIssueAwaits) is that send's continuation: the request and its preflight are answered from the
+         record the resumed document's table holds, or declined `awaited-unkept`, and never sent again. A
+         redirect hop after it is the fetch going on and is judged as any hop is. */
+      var _recordOnly = opts.awaited === true && !_hop;
       var _served = _ptok !== null && !!_identity && !_preflight &&
                     sendCoalesceSome(_identity.client.docKey, function (key, madeBy) {
                       return madeBy === "default" && key.slice(0, _keyStart.length) === _keyStart;
@@ -2464,6 +2480,10 @@ async function _safeFetchJudged(url, opts, egress) {
            withdrew it. */
         try { return await send(speak); }
         catch (e) {
+          if (_wireUnkeptErrors.has(e)) {
+            _entry.refusal = "awaited-unkept";
+            return { refusal: _refused("decline", "awaited-unkept", _exposedUrlList(_urlList), {}) };
+          }
           if (_wireIdleErrors.has(e) && !(init.signal && init.signal.aborted))
             return { refusal: _refused("decline", "wire-idle", [parsed.href], {}) };
           if (!_wireNetworkErrors.has(e) || (init.signal && init.signal.aborted)) throw e;
@@ -2476,7 +2496,7 @@ async function _safeFetchJudged(url, opts, egress) {
           var _pf = await _corsPreflight(_current.href, _method, _headerList || [], opts.credentials,
                                          opts.useCorsPreflight, _serializedOrigin, opts.signal, speak.preflight,
                                          function (i) {
-            return _wireSend(_current.href, i, _sendFacts, _reached, _entry.admittedBy.kind).then(function (w) {
+            return _wireSend(_current.href, i, _sendFacts, _reached, _entry.admittedBy.kind, _recordOnly).then(function (w) {
               return w.resp;
             });
           });
@@ -2492,7 +2512,7 @@ async function _safeFetchJudged(url, opts, egress) {
           _entry.admittedBy = { kind: "record", refused: _ptok };
           _entry.refusal = null;
         }
-        return await _wireSend(_current.href, init, _sendFacts, _reached, _entry.admittedBy.kind);
+        return await _wireSend(_current.href, init, _sendFacts, _reached, _entry.admittedBy.kind, _recordOnly);
       }
       if (_sent.refusal) return _sent.refusal;
       if (_cache !== null && !_answered) {

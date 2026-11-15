@@ -1964,6 +1964,7 @@ async function frontierPut(key, entry) {
       entry = stored;
     } else {
       await frontierWrite(key, null, undefined);
+      sendCoalesceResidueEnded(key);
     }
     /* The ranking view moves with the store, on the one door that writes it, once the write landed; an unbuilt
        index is skipped because it will be built from the store, which then contains this. */
@@ -3468,7 +3469,7 @@ function engineReserve(cluster, docId, msg, referenced) {
                 groupId: msg.groupId, _resumed: null, referenced,
                 /* Whether engineRoot has opened this instance's jar to zoneRouteSetCookies. */
                 cookiesOpen: false,
-                _coldLookup: null, _coldOther: null, _bundleId: null, _residueEntry: null,
+                _coldLookup: null, _coldOther: null, _bundleId: null, _residueEntry: null, _sendsAtEnd: null,
                 origin: msg.origin, _resolvers: [], _remoteAsked: new Set(),
                 /* The requests this zone has asked for and not yet answered to the engine, keyed as the
                    answering seam is keyed. The engine re-lists a request with neither value nor refusal every
@@ -3793,6 +3794,9 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   /* Named before Begin, which is where cold_resume runs: an abort there is this residue's crash as much as one
      in a later step. */
   eng._residueEntry = _residue !== "" ? prior : null;
+  /* The sends the parked instance left (sendCoalesceResidueKeep) are this document's: a request awaited from
+     one, or byte-identical to one, is answered from its record. */
+  if (_residue !== "") sendCoalesceResidueAdopt(fkey, eng.origin, "engine:" + eng.docId);
   /* …beside this zone's record of the module that parked it, which an entry an older build wrote lacks: the
      engine then replays it rather than restoring. */
   const _writer = _residue !== "" && prior.program !== undefined ? prior.program : "";
@@ -3858,7 +3862,10 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   /* The request's destination travels with it (Fetch §2.2.5 Requests): safe-fetch.js decides the CORB class
      from §2.2.5's script-like predicate over it, so it is passed through, not reduced to a boolean. */
   const fetched = async (method, u, destination, provenance, pinned, driven, address, credentials, mode,
-                         referrerPolicy, referrer, content, asked, signal, onBodyRead, onHead, onChunk) => {
+                         referrerPolicy, referrer, content, asked, signal, onBodyRead, onHead, onChunk, awaited) => {
+    DCHECK(typeof awaited === "boolean",
+           "a pending request reached the fetch relay not stating whether it is awaited from an earlier send — " +
+           "engineIssueLines states it for every line it issues");
     DCHECK(signal instanceof AbortSignal,
            "a pending request reached the fetch relay with no abort signal — engineIssue owns one per send, and " +
            "a `fetch.cancel` notice ends the send through it");
@@ -3952,7 +3959,7 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
                      driven, address, credentials, actor: "page", useCorsPreflight: false,
                      headers: content.headers.length ? content.headers : undefined,
                      ...(content.body === null ? {} : { bodyClass: content.bodyClass }),
-                     doc, credentialed: false, signal, onBodyRead, onHead, onChunk,
+                     doc, credentialed: false, signal, onBodyRead, onHead, onChunk, awaited,
                      identity: await pageRequestIdentity(stampOrigin(eng.origin), msg.sourceUrl, "engine:" + eng.docId, abs, credentials, mode,
                                                    referrerPolicy, referrer) };
       const r = await self.safeFetch(abs, opts);
@@ -4843,6 +4850,8 @@ async function engineServiceFetch(eng, stalled) {   // one round: issue, act, ha
   await engineIssuePending(eng);
   /* A retirement can land at any await, and a retired instance is asked nothing more. */
   if (eng._crashed) return;
+  await engineIssueAwaits(eng);
+  if (eng._crashed) return;
   await engineServiceHostRequests(eng);
   if (eng._crashed) return;
   if ((await engineDeliverLanded(eng)) > 0 || !stalled) return;
@@ -4864,6 +4873,18 @@ async function engineIssuePending(eng) {   // issue every parked request; a late
      belongs on the request. */
   const requests = owedList("GetPending", (await eng.r.renderer.getPending()).requests);
   if (eng._crashed) return;
+  await engineIssueLines(eng, requests, false);
+}
+/* The requests a resumed frontier awaits from a send this zone took before the park (GetPendingAwaits), issued
+   as the bill's are with `awaited` stated: the chokepoint answers each from the record of that send, which the
+   resumed document's table holds (sendCoalesceResidueAdopt), or declines it, and never sends it. */
+async function engineIssueAwaits(eng) {
+  const awaits = owedList("GetPendingAwaits", (await eng.r.renderer.getPendingAwaits()).requests);
+  if (eng._crashed) return;
+  await engineIssueLines(eng, awaits, true);
+}
+/* Issue each line of one owed list; `awaited` says the list is GetPendingAwaits'. */
+async function engineIssueLines(eng, requests, awaited) {
   /* The provenance travels with its request to safe-fetch.js, the sole owner of the firing decision. */
   for (const line of requests) {
     const req = pendingRequest(line);
@@ -4901,7 +4922,7 @@ async function engineIssuePending(eng) {   // issue every parked request; a late
       (signal, onBodyRead, onHead, onChunk) => { eng._egress.asked++;
                     return eng.fetched(method, url, destination, provenance, pinned, driven, address, credentials,
                                        mode, referrerPolicy, referrer, content, asker, signal,
-                                       onBodyRead, onHead, onChunk); },
+                                       onBodyRead, onHead, onChunk, awaited); },
       (answer) => engineDeliverReply(eng, id, line, answer, reach),
       destination === "" && mode !== "websocket" ? id : null, reach);
   }
@@ -6227,14 +6248,13 @@ async function engineFinalize(eng) {
      unanswered by anyone. */
   for (const [token, to] of _remoteOps) if (to.asker === eng) _remoteOps.delete(token);
   eng.held.clear();
-  /* Outstanding requests go the same way: the flows parked on them went with the instance, and a resumed recipe
-     re-issues their addresses against current sources. The promises still settle into records nothing reads.
-     Named residual. Not covered: a send in flight when its instance parked is dropped here, so a restored
-     member's record awaited from it (the engine's engine_pending_awaits, which this zone does not read) is never
-     answered. Next diff builds: a parked instance's in-flight sends kept per principal and identity past its
-     teardown and answered on the resumed instance's await list. Absence shows as: a restored member resting on
-     an await for the rest of its session. */
+  /* Outstanding requests go the same way: the flows parked on them went with the instance, so each of its asks
+     is aborted, which ends the ask and never the send (lib/send-coalesce.js), and nothing of this instance
+     follows a redirect or stores a cookie after it ends. The root document's table, its sends still arriving,
+     is detached for `finish` to keep for the residue's resume or end. */
+  for (const rec of eng._inflight.values()) { rec.cancelled = true; rec.controller.abort(); }
   eng._inflight.clear();
+  eng._sendsAtEnd = eng._crashed ? null : sendCoalesceDocumentDetach("engine:" + eng.docId);
   /* A crashed instance is not torn down: `qjs_teardown` walks the engine's gc_obj_list to report leaks, a
      finding about a runtime that ran, and a dead renderer cannot serve another call (renderer-host's assert
      would report a second crash). The frame is removed regardless; that is the whole cleanup, since the
@@ -7478,6 +7498,13 @@ const _hostOps = {
                                           : {}),
       });
     }
+    /* The root document's sends: kept under the residue just written, for the instance that resumes it, or ended
+       with the document when nothing was parked. */
+    if (_parks && _parkRefusal === null && result._park.length > 0)
+      sendCoalesceResidueKeep(result._fkey, eng.origin, eng._sendsAtEnd);
+    else
+      sendCoalesceTableEnded(eng._sendsAtEnd);
+    eng._sendsAtEnd = null;
     /* A crashed resume is the finding about that residue: the entry keeps its recipes and records the abort
        under this engine, so the person sees it and no admission re-runs it unchanged. A crash of a fresh boot
        resumed nothing and records nothing on an entry. */

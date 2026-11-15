@@ -10,11 +10,15 @@
 // act and not reuse.
 //
 // Scope: one table per document key (lib/request-identity.js's `docKey`, this zone's name for the document a
-// send speaks as), ended with the document by sendCoalesceDocumentEnded; nothing crosses documents. The caller
-// composes the send's key from the bytes it puts on the wire (lib/safe-fetch.js's `_wireSendKey`), and this
-// file compares keys and nothing else.
+// send speaks as), ended with the document by sendCoalesceDocumentEnded; nothing crosses documents. A document
+// whose instance parks is not ended: its table, sends still arriving included, is kept under the residue's
+// frontier key and handed to the one instance that resumes that residue (sendCoalesceResidueKeep, ...Adopt),
+// since that instance runs the same document's exploration on. The caller composes the send's key from the
+// bytes it puts on the wire (lib/safe-fetch.js's `_wireSendKey`), and this file compares keys and nothing else.
 
 var _sendCoalesceDocs = new Map();
+/* The tables of parked documents, by the residue's frontier key: {principal, doc}. */
+var _sendCoalesceParked = new Map();
 
 /* The record of one send: its head once answered, every body chunk received so far, `end` (null while the
    body is arriving, then {error}), and the controllers of the askers' bodies still following it. */
@@ -137,8 +141,74 @@ function sendCoalesceDocumentEnded(docKey) {
   for (var [k, doc] of [..._sendCoalesceDocs]) {
     if (k.split("+").indexOf(docKey) < 0) continue;
     _sendCoalesceDocs.delete(k);
-    doc.replies.forEach(function (rec) { rec.controller.abort(); });
+    _sendCoalesceTableEnd(doc);
   }
+}
+
+/* Every send still arriving in the table `doc` is aborted. */
+function _sendCoalesceTableEnd(doc) {
+  doc.replies.forEach(function (rec) { rec.controller.abort(); });
+}
+
+/* The table of the document `docKey`, taken out of scope as its instance ends, its sends still arriving; null for
+   a document that coalesced nothing. Its caller keeps it (sendCoalesceResidueKeep) or ends it
+   (sendCoalesceTableEnded), so no send outlives both. */
+function sendCoalesceDocumentDetach(docKey) {
+  var doc = _sendCoalesceDocs.get(docKey);
+  if (doc === undefined) return null;
+  _sendCoalesceDocs.delete(docKey);
+  return doc;
+}
+function sendCoalesceTableEnded(doc) {
+  if (doc !== null) _sendCoalesceTableEnd(doc);
+}
+
+/* The detached table `doc` of a document whose instance parked, kept under `residue`, the frontier key the park
+   wrote, for the instance of `principal` that resumes it. A table kept earlier under the key is ended: the
+   residue it was kept for is the one this write replaced.
+   Named residual. Not covered: a kept table's bodies are held in this document's memory under no share until
+   the residue is resumed, replaced or deleted. Next diff builds: their bytes counted in bridge.js's
+   frontierResidency share, a table past it ended. Absence shows as: this document's memory growing with
+   residues parked and not resumed. */
+function sendCoalesceResidueKeep(residue, principal, doc) {
+  CHECK(typeof residue === "string" && residue !== "" && typeof principal === "string" && principal !== "",
+        "a parked document's sends were kept under no residue key or no principal — only the instance of that " +
+        "principal that resumes that residue may be answered from them");
+  sendCoalesceResidueEnded(residue);
+  if (doc !== null) _sendCoalesceParked.set(residue, { principal: principal, doc: doc });
+}
+
+/* The table kept under `residue`, installed as the document `docKey`'s by the instance of `principal` resuming
+   that residue: true, or false when none is kept. It is handed over once. */
+function sendCoalesceResidueAdopt(residue, principal, docKey) {
+  var kept = _sendCoalesceParked.get(residue);
+  if (kept === undefined) return false;
+  /* The residue's key names its principal (bridge.js's frontierKeyOf), so the two disagreeing is this zone's
+     keyed store and its record parting, and the sends of one principal would answer another's document. */
+  CHECK(kept.principal === principal,
+        "the sends kept for the residue " + residue + " were parked by " + kept.principal + " and are being " +
+        "handed to an instance of " + principal);
+  CHECK(!_sendCoalesceDocs.has(docKey),
+        "a parked residue's sends are being handed to the document " + docKey + ", which has sent already — the " +
+        "resuming instance adopts them before its first step");
+  _sendCoalesceParked.delete(residue);
+  _sendCoalesceDocs.set(docKey, kept.doc);
+  return true;
+}
+
+/* The residue `residue` is gone from the frontier: the sends kept for it end. */
+function sendCoalesceResidueEnded(residue) {
+  var kept = _sendCoalesceParked.get(residue);
+  if (kept === undefined) return;
+  _sendCoalesceParked.delete(residue);
+  _sendCoalesceTableEnd(kept.doc);
+}
+
+/* The census of the table kept under `residue`, as sendCoalesceCensus's, or null when none is kept. */
+function sendCoalesceResidueCensus(residue) {
+  var kept = _sendCoalesceParked.get(residue);
+  return kept === undefined ? null : { sends: kept.doc.sends, answers: kept.doc.answers,
+                                       identities: kept.doc.replies.size };
 }
 
 /* What made the send `key` of the document `docKey` (the `madeBy` word of the ask that made it), or null when
@@ -174,4 +244,10 @@ if (typeof self !== "undefined") {
   self.sendCoalesceCensus = sendCoalesceCensus;
   self.sendCoalesceMadeBy = sendCoalesceMadeBy;
   self.sendCoalesceSome = sendCoalesceSome;
+  self.sendCoalesceDocumentDetach = sendCoalesceDocumentDetach;
+  self.sendCoalesceTableEnded = sendCoalesceTableEnded;
+  self.sendCoalesceResidueKeep = sendCoalesceResidueKeep;
+  self.sendCoalesceResidueAdopt = sendCoalesceResidueAdopt;
+  self.sendCoalesceResidueEnded = sendCoalesceResidueEnded;
+  self.sendCoalesceResidueCensus = sendCoalesceResidueCensus;
 }

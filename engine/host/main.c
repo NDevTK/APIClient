@@ -1780,6 +1780,15 @@ QJS_EXPORT const char *qjs_pending(void)
     return engine_pending_fetches();
 }
 
+/* The requests a resumed frontier awaits from a send the zone took before the park (solver/engine.h's
+   engine_pending_awaits), in qjs_pending's grammar and never on it: the zone answers each with qjs_provide from
+   that send's record or refuses it with qjs_decline, and never sends it. */
+QJS_EXPORT const char *qjs_pending_awaits(void)
+{
+    DCHECK(g_begun, "qjs_pending_awaits was asked of an engine that never ran");
+    return engine_pending_awaits();
+}
+
 /* The reply's metadata crosses as JSON text, as qjs_host_answer's does: `{status, statusText, headers: [[name,
    value], …], urlList: [url, …]}`, the same record fetch_reply_new builds for hosts that fetch in C, so
    `response.url` and `response.redirected` reflect the fetch's redirects. JSON `null` is a network error, which the

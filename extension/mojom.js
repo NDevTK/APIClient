@@ -539,6 +539,16 @@
                  "willingness to spend the session" },
           WORKING_SET] },
 
+      { ordinal: 38, name: "GetPendingAwaits",
+        params: [],
+        reply: [
+          { name: "requests", type: "string",
+            why: "the requests a resumed frontier awaits from a send this zone took before the park, in " +
+                 "GetPending's line grammar and never on GetPending: each is answered by `Provide` from that " +
+                 "send's record or refused by `Decline`, and is never sent (solver/engine.h's " +
+                 "engine_pending_awaits). \"\" for none" },
+          WORKING_SET] },
+
       /* ORDINAL 8 WAS `GetChunks` AND IS NOT REUSED. It answered the module loader's register of specifiers,
          which the CORB class was read out of — a CLASSIFICATION of the GetPending list, filled by one producer
          and therefore silent about every other park: a document's own `<script src>` was fetched with no class

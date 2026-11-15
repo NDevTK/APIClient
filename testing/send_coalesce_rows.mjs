@@ -1,8 +1,11 @@
 // Send coalescing (extension/lib/send-coalesce.js) as engine/trusted.mjs's zone runs it: every row is a safeFetch
 // through that zone against a loopback server that counts what reached it. Many forced worlds of one document
 // asking one byte-identical request reach the server once, and each ask is answered as its own reply; a request
-// that differs in a header, in its Cookie, or in its document is sent. The control runs first: one URL asked by
-// two documents reaches the server twice, so a count of one is coalescing and not a server that counts nothing.
+// that differs in a header, in its Cookie, or in its document is sent. A document whose instance parks keeps its
+// table, sends still arriving included, for the one instance of its principal that resumes the residue: that
+// instance's awaits and byte-identical asks are answered from it, and an await no table holds is declined
+// without a send. The control runs first: one URL asked by two documents reaches the server twice, so a count of
+// one is coalescing and not a server that counts nothing.
 //
 //   node testing/send_coalesce_rows.mjs
 "use strict";
@@ -15,6 +18,8 @@ const hits = new Map();
 const count = (method, path) => hits.get(method + ' ' + path) || 0;
 /* The Cookie each send of a path carried, in arrival order. */
 const cookies = new Map();
+/* The sends of a path whose connection closed before the reply ended: a send the zone aborted. */
+const cut = new Map();
 const SITE_Y = 'http://127.0.0.1:2';
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
@@ -26,6 +31,12 @@ const server = createServer((req, res) => {
     head['Access-Control-Allow-Headers'] = 'X-Probe';
     res.writeHead(204, head);
     res.end();
+    return;
+  }
+  /* A reply whose head waits, so a send is still in flight when its instance parks. */
+  if (path.startsWith('/held')) {
+    res.on('close', () => { if (!res.writableEnded) cut.set(path, (cut.get(path) || 0) + 1); });
+    setTimeout(() => { if (!res.destroyed) { res.writeHead(200, head); res.end(`${key} #${hits.get(key)}`); } }, 300);
     return;
   }
   if (path === '/setc') head['Set-Cookie'] = 'c=1; Path=/';
@@ -73,12 +84,13 @@ ZONE.swRpc = async (api, arg) => {
 /* A page request as engine/trusted.mjs's workFetch states it, from the document `docKey` at `page`, in the
    world graded `provenance`. */
 async function ask(page, url, docKey, { provenance = 'observed', pinned = 'unpinned', headers, credentialed = false,
-                                        signal } = {}) {
+                                        signal, awaited } = {}) {
   const origin = new URL(page).origin;
   const credentials = credentialed ? 'include' : 'same-origin';
   return ZONE.safeFetch(url, {
     pageOrigin: origin, destination: '', mode: 'cors', provenance, pinned, driven: 'undriven',
     address: 'concrete', method: 'GET', body: null, actor: 'page', credentialed, credentials, useCorsPreflight: false, headers, signal,
+    awaited,
     doc: ZONE.docRecord('observed', 'undriven', 'unpinned', NAVIGABLE_NOTICE.sandbox.none,
                         ZONE.safeFetchDocumentAddressSpace(page, null)),
     identity: await ZONE.pageRequestIdentity(origin, page, docKey, url, credentials, 'cors',
@@ -177,6 +189,55 @@ const ROWS = [
       const gone = ZONE.sendCoalesceCensus(doc);
       await ask(PAGE_A, `${A}/ended`, doc);
       return [['census after the end', gone, null], ['GET /ended', count('GET', '/ended'), 2]]; } },
+  { label: 'a parked document\'s send still in flight answers the resuming document\'s await, and its finished ' +
+           'sends answer that document\'s byte-identical asks: nothing is sent again',
+    run: async () => {
+      const parked = 'engine:park-1', resumed = 'engine:park-2', residue = `${A}/page|park|1`;
+      await ask(PAGE_A, `${A}/done`, parked);
+      const ctl = new AbortController();
+      const before = ask(PAGE_A, `${A}/held`, parked, { signal: ctl.signal }).then(() => 'answered', (e) => e.name);
+      await new Promise((r) => setTimeout(r, 100));
+      /* bridge.js's engineFinalize and finish: the instance's asks end, its root's table is kept. */
+      ctl.abort();
+      ZONE.sendCoalesceResidueKeep(residue, A, ZONE.sendCoalesceDocumentDetach(parked));
+      const kept = JSON.stringify(ZONE.sendCoalesceResidueCensus(residue));
+      const adopted = ZONE.sendCoalesceResidueAdopt(residue, A, resumed);
+      const awaited = await ask(PAGE_A, `${A}/held`, resumed, { awaited: true });
+      const replay = await ask(PAGE_A, `${A}/held`, resumed);
+      const done = await ask(PAGE_A, `${A}/done`, resumed);
+      return [['the parked ask', await before, 'TypeError'], ['kept', kept,
+               JSON.stringify({ sends: 2, answers: 0, identities: 2 })], ['adopted', adopted, true],
+              ['handed over once', ZONE.sendCoalesceResidueCensus(residue), null],
+              ['the await read the kept send', answered(awaited) && text(awaited), 'GET /held #1'],
+              ['GET /held', count('GET', '/held'), 1], ['GET /held cut', cut.get('/held') || 0, 0],
+              ['the replay\'s ask read it too', text(replay), 'GET /held #1'],
+              ['GET /done', count('GET', '/done'), 1], ['a finished send answered', text(done), 'GET /done #1 probe=']]; } },
+  { label: 'an await no table holds is declined `awaited-unkept` and reaches no server; the same ask unawaited ' +
+           'is sent (the control)',
+    run: async () => {
+      const doc = 'engine:park-3';
+      const unkept = await ask(PAGE_A, `${A}/held-unkept`, doc, { awaited: true });
+      const sentBefore = count('GET', '/held-unkept');
+      const control = await ask(PAGE_A, `${A}/held-unkept`, doc);
+      return [['declined', unkept.refusal && unkept.refusal.kind, 'decline'],
+              ['reason', unkept.statusText, 'awaited-unkept'], ['GET /held-unkept before the control', sentBefore, 0],
+              ['control answered', answered(control), true], ['GET /held-unkept', count('GET', '/held-unkept'), 1]]; } },
+  { label: 'kept sends are handed only to an instance of the principal that parked them, and a residue replaced ' +
+           'ends the sends kept for it',
+    run: async () => {
+      const parked = 'engine:park-4', residue = `${A}/page|park|4`;
+      ask(PAGE_A, `${A}/held-gone`, parked).catch(() => {});
+      await new Promise((r) => setTimeout(r, 100));
+      ZONE.sendCoalesceResidueKeep(residue, A, ZONE.sendCoalesceDocumentDetach(parked));
+      let refused = null;
+      try { ZONE.sendCoalesceResidueAdopt(residue, B, 'engine:park-5'); } catch (e) { refused = /handed to an instance of/.test(e.message); }
+      const stillKept = ZONE.sendCoalesceResidueCensus(residue) !== null;
+      ZONE.sendCoalesceResidueKeep(residue, A, null);
+      await new Promise((r) => setTimeout(r, 100));
+      return [['another principal refused', refused, true], ['kept after the refusal', stillKept, true],
+              ['replaced', ZONE.sendCoalesceResidueCensus(residue), null],
+              ['adopt after the replacement', ZONE.sendCoalesceResidueAdopt(residue, A, 'engine:park-6'), false],
+              ['GET /held-gone', count('GET', '/held-gone'), 1], ['GET /held-gone cut', cut.get('/held-gone') || 0, 1]]; } },
 ];
 
 let bad = 0;
@@ -192,7 +253,8 @@ try {
   server.close();
 }
 /* Every row's first send reached the server, or nothing above is a reading. */
-const first = ['/twin', '/boot', '/gate', '/hdr', '/setc', '/slow', '/acao', '/pf', '/ended'].every((p) => count('GET', p) >= 1);
+const first = ['/twin', '/boot', '/gate', '/hdr', '/setc', '/slow', '/acao', '/pf', '/ended', '/held', '/done',
+               '/held-gone'].every((p) => count('GET', p) >= 1);
 if (!first) { console.log('  CONTROL FAILED: a row\'s first send never reached the server'); process.exit(2); }
 console.log(bad === 0 ? '  every row was sent once per identity' : `  ${bad} ROW(S) DISAGREED`);
 process.exit(bad === 0 ? 0 : 1);
