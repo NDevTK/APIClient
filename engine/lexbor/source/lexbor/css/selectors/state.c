@@ -1478,7 +1478,6 @@ lxb_css_selectors_state_pseudo_class(lxb_css_parser_t *parser,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET_WITHIN:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_USER_INVALID:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_VALID:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_VISITED:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_WARNING:
             msg = lxb_css_log_not_supported(parser->log,
                                             lxb_css_selectors_module_name,

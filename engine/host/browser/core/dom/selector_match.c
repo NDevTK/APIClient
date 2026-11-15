@@ -10,8 +10,10 @@
 #include "core/dom/selector_match.h"
 #include "core/fullscreen/fullscreen.h"
 #include "core/html/custom_elements.h"
+#include "core/html/focus.h"
 #include "core/html/html_dialog.h"
 #include "core/html/html_form.h"
+#include "core/html/html_option.h"
 #include "core/html/popover.h"
 #include "solver/attr_shadow.h"
 #include "solver/concolic.h"
@@ -23,7 +25,8 @@
 /* THE HOST LANGUAGE'S ANSWERS, for the pseudo-classes whose truth is not a shape of the tree. Selectors Level
    5 §7 "Exposing custom state: the :state() pseudo-class" states the rule in general — "The exact matching
    behavior of :state() pseudo-class is defined by the host language" — and HTML §4.16.3 "Pseudo-classes"
-   defines `:defined`, `:popover-open`, `:modal` and `:open` the same way, over element states this engine keeps.
+   defines `:defined`, `:popover-open`, `:modal`, `:open`, `:enabled`, `:disabled`, `:checked`, `:focus`, `:hover`
+   and `:active` the same way, over element states this engine keeps.
    The table is STATIC because lxb_selectors_host_cb_set borrows it for the arena's whole life, and it is
    installed at init rather than per match so there is no window in which a compiled one could be matched
    against an arena that has nobody to ask. */
@@ -49,6 +52,43 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
                     ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
         off = html_element_actually_disabled(realm, (lxb_dom_node_t *)node, &kind);
         return id == LXB_CSS_SELECTOR_PSEUDO_CLASS_DISABLED ? off : kind && !off;
+    }
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_CHECKED) {
+        /* `:checked`: "input elements whose type attribute is in the Checkbox state and whose checkedness state
+           is true", the same for the Radio Button state, and "option elements whose selectedness is true".
+           Selectedness is read after §4.10.7's selectedness setting algorithm, as every other reader of it is,
+           which needs the option's realm. Named residual. Not covered: an option in a document with no active
+           realm is read without that algorithm. Next diff: the algorithm over the list of options in C, with no
+           realm. Absent, a single-select in a DOMParser document with two selected options matches both. */
+        HtmlInputState st;
+
+        if (host_html_element_is(node, LXB_TAG_OPTION)) {
+            realm = node->owner_document != NULL
+                        ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
+            if (realm != NULL) html_option_ask_for_a_reset(realm, lxb_dom_interface_element((lxb_dom_node_t *)node));
+            return html_option_selectedness(lxb_dom_interface_element((lxb_dom_node_t *)node));
+        }
+        if (node->ns != LXB_NS_HTML) return false;
+        st = html_form_input_state(node);
+        return (st == INPUT_STATE_CHECKBOX || st == INPUT_STATE_RADIO) &&
+               html_form_input_checkedness(lxb_dom_interface_element((lxb_dom_node_t *)node));
+    }
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS) {
+        /* `:focus`: an element that has the focus (focus.c states the definition). Focus is a fully active
+           document's, so an element of a document with no active realm has none. */
+        realm = node->owner_document != NULL
+                    ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
+        return realm != NULL && focus_element_has_the_focus(realm, node);
+    }
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_ACTIVE) {
+        /* `:hover` matches "while the user designates an element with a pointing device", and `:active` while
+           it is "being activated by the user" (HTML §4.16.3 Pseudo-classes). This engine moves no pointing
+           device, so nothing is designated or activated. Named residual. Not covered: the element the victim's
+           pointer act designates (a click's target and its flat-tree ancestors while the act runs). Next diff: a
+           per-document designated element the pointer acts write at their task boundary. Absent, a page that
+           branches on `el.matches(":hover")` inside its own click listener takes the not-hovered arm in every
+           world. */
+        return false;
     }
     DCHECK(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL ||
                id == LXB_CSS_SELECTOR_PSEUDO_CLASS_OPEN,

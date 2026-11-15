@@ -1805,27 +1805,18 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
                            const lxb_css_selector_t *selector,
                            const lxb_dom_node_t *node)
 {
-    lexbor_str_t *str;
     lxb_dom_attr_t *attr;
     const lxb_dom_node_t *root;
     const lxb_css_selector_pseudo_t *pseudo = &selector->u.pseudo;
 
-    static const lxb_char_t checkbox[] = "checkbox";
-    static const size_t checkbox_length = sizeof(checkbox) / sizeof(lxb_char_t) - 1;
-
-    static const lxb_char_t radio[] = "radio";
-    static const size_t radio_length = sizeof(radio) / sizeof(lxb_char_t) - 1;
-
     switch (pseudo->type) {
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_ACTIVE:
-            attr = lxb_dom_element_attr_by_id(lxb_dom_interface_element(node),
-                                              LXB_DOM_ATTR_ACTIVE);
-            return attr != NULL;
-
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_ANY_LINK:
-            if(node->local_name == LXB_TAG_A ||
-               node->local_name == LXB_TAG_AREA ||
-               node->local_name == LXB_TAG_MAP)
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_LINK:
+            /* HTML §4.16.3 Pseudo-classes: "All a elements that have an href attribute, and all area elements
+               that have an href attribute, must match one of :link and :visited"; Selectors 4 §8.1's :any-link
+               is either. Nothing here is visited, so the two are one set. */
+            if (node->ns == LXB_NS_HTML
+                && (node->local_name == LXB_TAG_A || node->local_name == LXB_TAG_AREA))
             {
                 attr = lxb_dom_element_attr_by_id(lxb_dom_interface_element(node),
                                                   LXB_DOM_ATTR_HREF);
@@ -1837,54 +1828,10 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_BLANK:
             return lxb_dom_node_is_empty(node);
 
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_ACTIVE:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_CHECKED:
-            if (node->local_name == LXB_TAG_INPUT) {
-                attr = lxb_dom_element_attr_by_id(lxb_dom_interface_element(node),
-                                                  LXB_DOM_ATTR_TYPE);
-                if (attr == NULL) {
-                    return false;
-                }
-
-                if (attr->value == NULL) {
-                    return false;
-                }
-
-                str = attr->value;
-
-                if(str->length == 8) {
-                    if (lexbor_str_data_ncasecmp(checkbox, str->data, checkbox_length)) {
-                        goto check;
-                    }
-                }
-                else if(str->length == 5) {
-                    if (lexbor_str_data_ncasecmp(radio, str->data, radio_length)) {
-                        goto check;
-                    }
-                }
-            }
-            else if(node->local_name == LXB_TAG_OPTION) {
-                attr = lxb_dom_element_attr_by_id(lxb_dom_interface_element(node),
-                                                  LXB_DOM_ATTR_SELECTED);
-                if (attr != NULL) {
-                    return true;
-                }
-            }
-            else if(node->local_name >= LXB_TAG__LAST_ENTRY) {
-                goto check;
-            }
-
-            return false;
-
-        check:
-
-            attr = lxb_dom_element_attr_by_id(lxb_dom_interface_element(node),
-                                              LXB_DOM_ATTR_CHECKED);
-            if (attr != NULL) {
-                return true;
-            }
-
-            return false;
-
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFINED:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL:
@@ -1893,8 +1840,10 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_ENABLED:
             /* HTML §4.16.3 "Pseudo-classes" defines each over a state no shape of this tree carries (DOM §4.9's
                custom element state, HTML §6.12's popover visibility state, §4.11.4's is modal, a picker being
-               open, §4.15's actually disabled over a form-associated custom element), so the host answers. An embedder that let one compile and installed no table is a NULL
-               call here, deliberately: a `false` would be a wrong answer no test tells from an unbuilt one. */
+               open, §4.15's actually disabled over a form-associated custom element, checkedness and selectedness,
+               §6.6's focus, the pointing device's designation), so the host answers. An embedder that let one
+               compile and installed no table is a NULL call here, deliberately: a `false` would be a wrong
+               answer no test tells from an unbuilt one. */
             return selectors->host->element_state(node, (lxb_css_selector_pseudo_class_id_t) pseudo->type,
                                                   selectors->host_ctx);
 
@@ -1935,11 +1884,6 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FIRST_OF_TYPE:
             return lxb_selectors_pseudo_class_first_of_type(node);
 
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS:
-            attr = lxb_dom_element_attr_by_id(lxb_dom_interface_element(node),
-                                              LXB_DOM_ATTR_FOCUS);
-            return attr != NULL;
-
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE:
             break;
 
@@ -1951,11 +1895,6 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUTURE:
             break;
-
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER:
-            attr = lxb_dom_element_attr_by_id(lxb_dom_interface_element(node),
-                                              LXB_DOM_ATTR_HOVER);
-            return attr != NULL;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_IN_RANGE:
             break;
@@ -1971,18 +1910,6 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_LAST_OF_TYPE:
             return lxb_selectors_pseudo_class_last_of_type(node);
-
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_LINK:
-            if (node->local_name == LXB_TAG_A
-                || node->local_name == LXB_TAG_AREA
-                || node->local_name == LXB_TAG_LINK)
-            {
-                attr = lxb_dom_element_attr_by_id(lxb_dom_interface_element(node),
-                                                  LXB_DOM_ATTR_HREF);
-                return attr != NULL;
-            }
-
-            return false;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_LOCAL_LINK:
             break;
@@ -2069,7 +1996,9 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
             break;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_VISITED:
-            break;
+            /* Every link matches :link above, and Selectors 4 §8.2 The Link History Pseudo-classes says "The two
+               states are mutually exclusive", so no element is :visited. */
+            return false;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_WARNING:
             break;

@@ -1777,6 +1777,33 @@ JSValue focus_focused_element(JSContext *ctx)
     return area;
 }
 
+/* HTML §4.16.3 Pseudo-classes, ":focus": "an element has the focus when: it is not itself a navigable container;
+   and any of the following are true: it is one of the elements listed in the current focus chain of the
+   top-level traversable; or its shadow root shadowRoot is not null and shadowRoot is the root of at least one
+   element that has the focus." The current focus chain's elements are the focused element and the navigable
+   containers its documents are nested through, so with the containers excluded the elements that have the
+   focus are the focused element and, climbing out of each shadow tree it is in, that tree's host. */
+bool focus_element_has_the_focus(JSContext *ctx, const lxb_dom_node_t *el)
+{
+    JSValue f;
+    lxb_dom_node_t *n, *root;
+    bool has = false;
+
+    DCHECK(g_ready, "§4.16.3's :focus was asked before focus_init declared §6.6's members");
+    DCHECK(el != NULL && el->type == LXB_DOM_NODE_TYPE_ELEMENT, "§4.16.3's :focus was asked of a non-element");
+    if (el->ns == LXB_NS_HTML && (el->local_name == LXB_TAG_IFRAME || el->local_name == LXB_TAG_FRAME ||
+                                  el->local_name == LXB_TAG_OBJECT || el->local_name == LXB_TAG_EMBED))
+        return false;   /* HTML §7.3.1.3 Child navigables: the elements that are navigable containers */
+    f = focus_focused_element(ctx);
+    for (n = node_of(f); n != NULL && !has; ) {
+        has = n == el;
+        root = node_root(n);
+        n = shadow_root_is(root) ? lxb_dom_interface_node(shadow_root_host(root)) : NULL;
+    }
+    JS_FreeValue(ctx, f);
+    return has;
+}
+
 /* §6.6.7 flush steps 5.9-5.10, as the verdict they exist to reach: "let target be element; if target is not a
    focusable area, then set target to the result of getting the focusable area for target" — and step 5.11 then
    branches on whether that target is null. Both halves are §6.6.4's, so both are answered here.

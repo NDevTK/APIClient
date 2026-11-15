@@ -702,16 +702,28 @@ static JSValue js_input_set_value(JSContext *ctx, JSValueConst this_val, JSValue
 }
 
 /* §4.10.5.1.15 checkedness, defaulting to the `checked` content attribute. */
+bool html_form_input_checkedness(const lxb_dom_element_t *el)
+{
+    int i;
+    JSValue v;
+
+    DCHECK(el != NULL, "§4.10.5.1.15's checkedness was asked of no element");
+    i = attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, "checked");
+    if (i < 0) return has_attr((lxb_dom_element_t *)el, "checked");
+    v = attr_shadow_opaque(i);
+    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_BOOL,
+           "an input's checkedness slot holds something other than a boolean — js_ctrl_set_checked writes the "
+           "ToBoolean of the page's value, so another writer of the slot stored an unconverted one");
+    return JS_VALUE_GET_BOOL(v);
+}
+
 static JSValue js_ctrl_get_checked(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_element_t *el = form_elem_of(this_val);
-    int i;
 
     (void)magic;
     if (!el) return JS_FALSE;
-    i = attr_shadow_find(el, ATTR_SLOT_PROPERTY, NULL, "checked");
-    if (i >= 0) return JS_NewBool(ctx, JS_ToBool(ctx, attr_shadow_opaque(i)));
-    return JS_NewBool(ctx, has_attr(el, "checked"));
+    return JS_NewBool(ctx, html_form_input_checkedness(el));
 }
 
 static JSValue js_ctrl_set_checked(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)

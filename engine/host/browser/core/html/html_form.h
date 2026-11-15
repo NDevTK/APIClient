@@ -335,6 +335,9 @@ bool html_form_is_telephone_input(const lxb_dom_node_t *n);
    typeMismatch no browser reports). */
 JSValue html_form_control_value(JSContext *ctx, JSValueConst wrap);
 bool    html_form_control_checked(JSContext *ctx, JSValueConst wrap);
+/* The same checkedness, of an element rather than a wrapper: the per-flow slot `checked` writes, or the content
+   attribute until one is written. For a reader with no wrapper, such as §4.16.3's :checked. */
+bool    html_form_input_checkedness(const lxb_dom_element_t *el);
 
 /* Is this an HTMLFormElement — the narrowing predicate a class-id brand cannot express (§16.5a's gap: every
    node wrapper is one class). XHR §5's `optional HTMLFormElement form` declares it. */

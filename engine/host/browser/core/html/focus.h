@@ -130,6 +130,11 @@ JSValue focus_focused_area_dom_anchor(JSContext *docctx);
    Document, and a Document is not an element. OWNED. */
 JSValue focus_focused_element(JSContext *ctx);
 
+/* HTML §4.16.3 Pseudo-classes' "has the focus", which `:focus` matches: the focused element, or a shadow host
+   whose shadow tree holds an element that has the focus, and never a navigable container. `ctx` is a realm of
+   the element's agent; `el` is an element (asserted). Runs none of the page's code. */
+bool focus_element_has_the_focus(JSContext *ctx, const lxb_dom_node_t *el);
+
 /* §6.6.7 flush steps 5.9-5.10's verdict: target is the candidate, and if that is not a focusable area then the
    result of GETTING THE FOCUSABLE AREA for it — is that target non-null? A question rather than a request,
    because §6.6.4's delegate search walks content attributes and shadow roots and runs no page code.
