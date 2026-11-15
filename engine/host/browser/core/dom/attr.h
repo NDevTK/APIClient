@@ -25,6 +25,12 @@ JSValue attr_by_name(JSContext *ctx, lxb_dom_element_t *el, const char *name);
 /* THE Attr BEHIND A WRAPPER, or NULL when the value is not one (or names a node that has been destroyed).
    Exported because §4.9's node-valued MEMBERS live on Element while the interface lives here. */
 lxb_dom_attr_t *attr_node_of(JSValueConst v);
+/* DOM §4.9.2 Interface Attr: an Attr's value, which `value`, and §4.4's nodeValue and get text content, all
+   answer. `attr` is an Attr (asserted). OWNED. */
+JSValue attr_value(JSContext *ctx, JSValueConst attr);
+/* DOM §4.9.2's "set an existing attribute value" with `attr` (an Attr, asserted) and `val`, a converted
+   DOMString or unknown external input. The one write `value=`, nodeValue= and textContent= share. */
+JSValue attr_set_existing_value(JSContext *ctx, JSValueConst attr, JSValueConst val);
 /* Whether a value is an Attr, for an `Attr attr` IDL position: every node is wrapped in node.c's class and only
    its prototype differs, so a position brands node_class_id() and narrows with this (idl_iface_narrow). */
 bool attr_is(JSValueConst v);

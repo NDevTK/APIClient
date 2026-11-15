@@ -70,6 +70,7 @@
 #include "core/dom/element.h"   /* element_create_ns / element_free — §4.4 "clone a node"'s element half */
 #include "core/dom/node_ns.h"   /* §4.4's two namespace WALKS, which its three lookup members each call once */
 #include "core/dom/attr_list.h"    /* dom_attr_clone / dom_attr_attach — §4.4 step 2's attribute half */
+#include "core/dom/attr.h"         /* §4.9.2's Attr value, the Attr arm of nodeValue and textContent */
 #include "core/loader/data_block.h"   /* HTML §4.12.1: the two doors a data block's own text leaves by */
 #include "core/dom/name_intern.h"  /* §4.4's names in the COPY's document — see clone_element_into */
 #include "core/dom/node_heap.h"    /* …and whose arenas the node's BYTES are in, which §4.5 also decides */
@@ -1572,7 +1573,8 @@ static bool node_is_chardata(const lxb_dom_node_t *n)
    nodeValue is `DOMString?`, so `n.nodeValue = null` empties the text — writing the four characters `null` into
    the page's DOM, which is what a ToString did, is the setter skipping its own first step. And data is
    `[LegacyNullToEmptyString] DOMString` on CharacterData, so it is brand-checked rather than silently answering
-   for an element. */
+   for an element. DOM §4.4 Interface Node's nodeValue getter switches on three interfaces: Attr answers its
+   value, CharacterData its data, and everything else null. */
 static JSValue js_cd_get_data(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
@@ -1580,8 +1582,10 @@ static JSValue js_cd_get_data(JSContext *ctx, JSValueConst this_val, int magic)
 
     if (!n) return JS_UNDEFINED;
     if (!node_is_chardata(n)) {
+        if (magic == 1 && n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE)
+            return attr_value(ctx, this_val);
         if (magic == 1)
-            return JS_NULL;    /* §4.4: nodeValue of anything that is not character data is null */
+            return JS_NULL;
         return JS_ThrowTypeError(ctx, "CharacterData.data read on a node that holds no character data");
     }
     cd = lxb_dom_interface_character_data(n);
@@ -1621,8 +1625,20 @@ static JSValue js_cd_set_data(JSContext *ctx, JSValueConst this_val, JSValueCons
 
     if (!n) return JS_UNDEFINED;
     if (!node_is_chardata(n)) {
+        /* §4.4's nodeValue setter: null acts as the empty string, then Attr sets an existing attribute value and
+           every other interface but CharacterData does nothing. */
+        if (magic == 1 && n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE) {
+            JSValue empty, r;
+
+            if (!JS_IsNull(val)) return attr_set_existing_value(ctx, this_val, val);
+            empty = JS_NewStringLen(ctx, "", 0);
+            CHECK(!JS_IsException(empty), "nodeValue: OOM spelling the empty string a null value acts as");
+            r = attr_set_existing_value(ctx, this_val, empty);
+            JS_FreeValue(ctx, empty);
+            return r;
+        }
         if (magic == 1)
-            return JS_UNDEFINED;   /* §4.4 nodeValue setter: "otherwise: do nothing" */
+            return JS_UNDEFINED;
         return JS_ThrowTypeError(ctx, "CharacterData.data set on a node that holds no character data");
     }
     cd = lxb_dom_interface_character_data(n);
@@ -5194,7 +5210,7 @@ static int js_node_get_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
         if (!n) return JS_STEP_DONE;
         /* Every O(1) answer is given here rather than walked to: a CharacterData node IS its data, and §4.4
            says a node with no children-as-text has textContent null — a Document's is null, not "". */
-        if (node_is_chardata(n)) {
+        if (node_is_chardata(n) || n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE) {   /* node's data; node's value */
             *presult = js_cd_get_data(ctx, hdr->this_val, 1);
             return JS_STEP_DONE;
         }
@@ -5287,7 +5303,9 @@ static int js_node_set_text_content(JSContext *ctx, JSStepHdr *hdr, void *st, in
         if (!n) return JS_STEP_DONE;
         DCHECK(argc == 1, "textContent= reached its body without the value its declaration converts");
         val = argv[0];
-        if (node_is_chardata(n)) {                       /* §4.4 CharacterData: "replace data" */
+        /* §4.4 set text content's CharacterData arm, "replace data", and its Attr arm, "set an existing attribute
+           value" — the two nodeValue's setter performs, after the same null-as-empty step. */
+        if (node_is_chardata(n) || n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE) {
             JSValue r = js_cd_set_data(ctx, hdr->this_val, val, 1);
 
             if (JS_IsException(r)) return JS_STEP_ABRUPT;

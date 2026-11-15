@@ -96,6 +96,29 @@ void attr_key_of(const lxb_dom_attr_t *a, AttrKey *k)
 
 void attr_key_free(AttrKey *k) { free(k->ns); free(k->local); k->ns = k->local = NULL; }
 
+JSValue attr_value(JSContext *ctx, JSValueConst attr)
+{
+    lxb_dom_attr_t *a = attr_node_of(attr);
+    const lxb_char_t *s;
+    size_t len = 0;
+    AttrKey k;
+    int si;
+
+    DCHECK(a != NULL, "an Attr's value was asked of a value that is not an Attr — every caller has branded it");
+    /* THE TAINT SHADOW ANSWERS FIRST, as it does for getAttribute — a source written into this attribute came
+       back out of Lexbor as plain bytes with its provenance gone, and a sink reading it looks clean. Asked at
+       THIS attribute's own identity, so a namespaced attribute does not answer with the taint of the
+       null-namespace one that happens to print the same qualified name. An attribute with no element keys its
+       shadow on itself (attr_shadow.h): `createAttribute` returns one that never had an element and
+       `removeAttributeNode` hands one back, and a source written into either is still a source. */
+    attr_key_of(a, &k);
+    si = attr_shadow_find(a->owner ? (const void *)a->owner : (const void *)a, ATTR_SLOT_ATTRIBUTE, k.ns, k.local);
+    attr_key_free(&k);
+    if (si >= 0) return JS_DupValue(ctx, attr_shadow_opaque(si));
+    s = lxb_dom_attr_value(a, &len);
+    return s ? JS_NewStringLen(ctx, (const char *)s, len) : JS_NewStringLen(ctx, "", 0);
+}
+
 /* magic 0 = name, 1 = localName, 2 = value, 3 = namespaceURI, 4 = prefix, 5 = specified */
 static JSValue js_attr_get(JSContext *ctx, JSValueConst this_val, int magic)
 {
@@ -107,27 +130,7 @@ static JSValue js_attr_get(JSContext *ctx, JSValueConst this_val, int magic)
     switch (magic) {
     case 0: s = lxb_dom_attr_qualified_name(a, &len); break;
     case 1: s = lxb_dom_attr_local_name(a, &len); break;
-    case 2: {
-        /* THE TAINT SHADOW ANSWERS FIRST, as it does for getAttribute — a source written into this attribute
-           came back out of Lexbor as plain bytes with its provenance gone, and a sink reading it looks clean.
-           Asked at THIS attribute's own identity, so a namespaced attribute does not answer with the taint of
-           the null-namespace one that happens to print the same qualified name. */
-        {
-            AttrKey k;
-            int si;
-
-            attr_key_of(a, &k);
-            /* AN ATTRIBUTE WITH NO ELEMENT KEYS ITS SHADOW ON ITSELF (attr_shadow.h): `createAttribute` returns
-               one that never had an element and `removeAttributeNode` hands one back, and a source written into
-               either is still a source. */
-            si = attr_shadow_find(a->owner ? (const void *)a->owner : (const void *)a,
-                                  ATTR_SLOT_ATTRIBUTE, k.ns, k.local);
-            attr_key_free(&k);
-            if (si >= 0) return JS_DupValue(ctx, attr_shadow_opaque(si));
-        }
-        s = lxb_dom_attr_value(a, &len);
-        return s ? JS_NewStringLen(ctx, (const char *)s, len) : JS_NewStringLen(ctx, "", 0);
-    }
+    case 2: return attr_value(ctx, this_val);
     case 3:
         /* §4.9.2: an attribute with no namespace answers null, not the empty string — and the namespace it
            does have is the one the attribute carries, read back out of the document's table. This answered a
@@ -154,16 +157,18 @@ static JSValue js_attr_owner(JSContext *ctx, JSValueConst this_val, int magic)
     return (a && a->owner) ? element_wrap(ctx, a->owner) : JS_NULL;
 }
 
-/* §4.9.2 `attribute DOMString value` — "set an existing attribute value", which is setAttribute's change steps,
-   so it goes through the same chokepoint and the same taint shadow. */
-static JSValue js_attr_set_value(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
+/* Named residual. Not covered: step 3, get trusted type compliant attribute value, between steps 1 and 4 —
+   the write goes straight to step 5's change. Next diff: make this a stage of the callers' step machines,
+   as attr_set_attribute_decl's step 1 already is. Absent, an Attr write of a Trusted Types sink attribute
+   under an enforcing policy lands where a browser throws or runs the default policy first. */
+JSValue attr_set_existing_value(JSContext *ctx, JSValueConst attr, JSValueConst val)
 {
-    lxb_dom_attr_t *a = attr_node_of(this_val);
+    lxb_dom_attr_t *a = attr_node_of(attr);
     AttrKey k;
     ElAttrValue v;
 
-    (void)magic;
-    if (!a) return JS_UNDEFINED;
+    DCHECK(a != NULL, "an existing attribute value was set on a value that is not an Attr — every caller has "
+                      "branded it");
     /* §4.9's ONE value decision, asked at element.c's chokepoint rather than answered a second time here: a
        concolic value has no bytes to store, so its SHAPE goes into the tree and the value itself into the
        shadow, which is what makes the read give the same concolic back. This arm used to spell the concrete
@@ -180,6 +185,15 @@ static JSValue js_attr_set_value(JSContext *ctx, JSValueConst this_val, JSValueC
     attr_key_free(&k);
     element_attr_value_free(ctx, &v);
     return JS_UNDEFINED;
+}
+
+/* §4.9.2 `attribute DOMString value`: "The value setter steps are to set an existing attribute value with this
+   and the given value." */
+static JSValue js_attr_set_value(JSContext *ctx, JSValueConst this_val, JSValueConst val, int magic)
+{
+    (void)magic;
+    if (!attr_node_of(this_val)) return JS_UNDEFINED;
+    return attr_set_existing_value(ctx, this_val, val);
 }
 
 static const JSCFunctionListEntry js_attr_reads[] = {
