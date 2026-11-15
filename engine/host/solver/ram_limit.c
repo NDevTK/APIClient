@@ -43,6 +43,12 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
           "the instance's static data and stack already fill its linear memory, so no heap block could be allocated");
 }
 
+uint64_t ram_limit_host_ceiling(uint64_t bytes)
+{
+    (void)bytes;
+    return 0;
+}
+
 void ram_sizes_read(RamSizes *out)
 {
     uint64_t now = (uint64_t)emscripten_get_heap_size(), max = (uint64_t)emscripten_get_heap_max();
@@ -223,9 +229,23 @@ void ram_sizes_read(RamSizes *out)
 }
 
 /* The soft RLIMIT_AS the process stood under at the first read, before this file armed one: its host's own
-   ceiling (test_forced.c's native_ceiling_arm) or none. */
+   ceiling (test_forced.c's native_ceiling_arm) or none, or what the host stated since (ram_limit_host_ceiling). */
 static bool g_rl_as_read;
 static rlim_t g_rl_as_given;
+
+uint64_t ram_limit_host_ceiling(uint64_t bytes)
+{
+    struct rlimit rl;
+    rlim_t was;
+
+    CHECK(getrlimit(RLIMIT_AS, &rl) == 0, "the native host could not read its address-space limit");
+    was = g_rl_as_read ? g_rl_as_given : rl.rlim_cur;
+    g_rl_as_read = true;
+    g_rl_as_given = bytes ? (rlim_t)bytes : RLIM_INFINITY;
+    rl.rlim_cur = g_rl_as_given;
+    CHECK(setrlimit(RLIMIT_AS, &rl) == 0, "the native host could not set the address-space limit its host stated");
+    return was == RLIM_INFINITY ? 0 : (uint64_t)was;
+}
 
 void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
 {

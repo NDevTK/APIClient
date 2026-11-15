@@ -44,6 +44,12 @@ typedef struct {
 } RamSizes;
 void ram_sizes_read(RamSizes *out);
 
+/* The host's own address-space ceiling from now on, as the soft RLIMIT_AS the process stood under at the first read
+   is: every later read arms the ceiling at or below it. `bytes` 0 states none. Returns the host ceiling it replaced
+   (0 for none), so a host that lowers it for an act can give it back. The wasm build's ceiling is its linear
+   memory, so there it answers 0 and changes nothing. */
+uint64_t ram_limit_host_ceiling(uint64_t bytes);
+
 /* The census arm naming `source`, as a one-arm object: `{"memcg":1}`. */
 const char *ram_limit_source_json(RamLimitSource source);
 

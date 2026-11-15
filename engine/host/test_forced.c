@@ -6,6 +6,7 @@
 #include "check.h"
 #include "qjs_abi.h"   /* the production `qjs_*` entries — this file's `--abi` arm is a host of them */
 #include "solver/c_alloc.h"   /* the C heap's live bytes, which `salebig`'s act reads across its sales */
+#include "solver/ram_limit.h"   /* the host ceiling tf_floor_place states and tf_floor_lift gives back */
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include "solver/flow.h"
@@ -1601,7 +1602,7 @@ static int g_tf_pressure_none;
    tf_floor_lift each allocation is refused unless memory is given back first. Returns 1 once an allocation is
    seen refused, 0 if one still succeeds, 2 on a sanitized build, whose allocator is the sanitizer's. */
 typedef struct TfFloorBlock { struct TfFloorBlock *next; } TfFloorBlock;
-static struct { struct rlimit was; size_t limit_was; TfFloorBlock *held; } g_tf_floor;
+static struct { uint64_t was; size_t limit_was; TfFloorBlock *held; } g_tf_floor;
 #if defined(__EMSCRIPTEN__)
 size_t malloc_footprint(void);            /* emscripten's dlmalloc, weak aliases of its dlmalloc_* entries */
 size_t malloc_footprint_limit(void);
@@ -1620,15 +1621,12 @@ static int tf_floor_place(void) {
     volatile char stack_room[256 * 1024];   /* the sale's own stack, mapped before the limit is its size */
     unsigned long pages = 0;
     FILE *statm = fopen("/proc/self/statm", "r");
-    struct rlimit rl;
 
     CHECK(statm != NULL && fscanf(statm, "%lu", &pages) == 1, "the native host could not read its mapped size");
     fclose(statm);
     for (size_t i = 0; i < sizeof stack_room; i += 4096) stack_room[i] = 0;
-    CHECK(getrlimit(RLIMIT_AS, &g_tf_floor.was) == 0, "the native host could not read its address-space limit");
-    rl = g_tf_floor.was;
-    rl.rlim_cur = (rlim_t)pages * (rlim_t)sysconf(_SC_PAGESIZE);
-    CHECK(setrlimit(RLIMIT_AS, &rl) == 0, "the native host could not lower its address-space limit to its size");
+    /* Stated as the host's ceiling, so the engine's own reads of its limit arm at or below it. */
+    g_tf_floor.was = ram_limit_host_ceiling((uint64_t)pages * (uint64_t)sysconf(_SC_PAGESIZE));
 #endif
     for (size_t sz = 64 * 1024; sz >= sizeof(TfFloorBlock); sz /= 2) {
         TfFloorBlock *b;
@@ -1649,7 +1647,7 @@ static void tf_floor_lift(void) {
 #if defined(__EMSCRIPTEN__)
     malloc_set_footprint_limit(g_tf_floor.limit_was);
 #else
-    CHECK(setrlimit(RLIMIT_AS, &g_tf_floor.was) == 0, "the native host could not restore its address-space limit");
+    ram_limit_host_ceiling(g_tf_floor.was);
 #endif
     while (g_tf_floor.held) {
         TfFloorBlock *b = g_tf_floor.held;
