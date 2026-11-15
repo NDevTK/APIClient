@@ -4,6 +4,8 @@
 #include "solver/engine.h"    /* the disk tier a frozen segment's entries move to (engine_spill_*) */
 #include "solver/c_alloc.h"   /* a head's own blocks, for the RAM floor's census */
 #include "check.h"
+#include "solver/paged.h"
+#include "solver/buckets.h"
 #include <malloc.h>   /* malloc_usable_size: the split census's component-block bytes */
 #include <stdlib.h>
 #include <string.h>
@@ -733,39 +735,56 @@ int cow_entries_naming(JSValueConst v, int *out_base)
     return own;
 }
 
-int cow_entries_naming_in(JSValueConst v, void *const *ds, int n)
+/* cow_entries_naming_over's visited deltas and segments, chained by address; distinct objects, so one table. */
+typedef struct CowSeen { const void *p; struct CowSeen *next; } CowSeen;
+PAGED_DEFINE(CowSeens, CowSeen)
+BUCKETS_DEFINE(CowSeenBuckets, CowSeen, calloc)
+
+/* Whether `p` was visited before; records it if not. */
+static int cow_seen(CowSeens *nodes, long *n, CowSeenBuckets *t, const void *p)
+{
+    CowSeen **head = CowSeenBuckets_at(t, (size_t)(((uint64_t)(uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull >> 32) &
+                                              (t->cap - 1));
+    CowSeen *e;
+
+    for (e = *head; e; e = e->next)
+        if (e->p == p) return 1;
+    CHECK(CowSeens_grow(nodes, (size_t)*n + 1), "cow: OOM recording what a frontier-wide count has visited");
+    e = CowSeens_at(nodes, (size_t)(*n)++);
+    e->p = p;
+    e->next = *head;
+    *head = e;
+    return 0;
+}
+
+int cow_entries_naming_over(JSValueConst v, const CowDelta *(*delta_at)(int i, void *arg), int n, void *arg)
 {
     void *p = JS_VALUE_GET_PTR(v);
-    const CowSeg **seen = NULL;
-    int nseen = 0, cap = 0, count = 0, i, j, k;
+    CowSeens nodes = { PAGED_INIT(CowSeen, calloc) };
+    CowSeenBuckets t = { 0 };
+    long seen = 0;
+    size_t cap = 16;
+    int count = 0, i, k;
 
+    while (cap < (size_t)g_seg_live + (size_t)n) cap *= 2;
+    CHECK(CowSeenBuckets_make(&t, cap), "cow: OOM making the table of what a frontier-wide count has visited");
     for (i = 0; i < n; i++) {
-        const CowDelta *d = ds[i];
+        const CowDelta *d = delta_at(i, arg);
         const CowSeg *s;
 
-        if (!d) continue;
-        for (j = 0; j < i && ds[j] != ds[i]; j++) {}
-        if (j < i) continue;                          /* the same delta named twice */
+        if (!d || cow_seen(&nodes, &seen, &t, d)) continue;   /* none, or the same delta named twice */
         for (k = 0; k < d->n; k++)
             if (JS_VALUE_GET_PTR(d->e[k].obj) == p) count++;
         for (s = d->base; s; s = s->base) {
-            for (j = 0; j < nseen && seen[j] != s; j++) {}
-            if (j < nseen) break;                     /* a shared suffix: everything below is counted */
-            if (nseen == cap) {
-                cap = cap ? cap * 2 : 16;
-                seen = realloc(seen, sizeof *seen * (size_t)cap);
-                CHECK(seen != NULL, "cow: OOM recording the segments a frontier-wide count has visited");
-            }
-            seen[nseen++] = s;
-            {
-                CowNaming nm = { p, 0 };
+            CowNaming nm = { p, 0 };
 
-                cow_seg_each(s, cow_naming_chunk, &nm);
-                count += nm.count;
-            }
+            if (cow_seen(&nodes, &seen, &t, s)) break;   /* a shared suffix: everything below is counted */
+            cow_seg_each(s, cow_naming_chunk, &nm);
+            count += nm.count;
         }
     }
-    free(seen);
+    CowSeenBuckets_free(&t);
+    CowSeens_free(&nodes);
     return count;
 }
 

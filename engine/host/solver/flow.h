@@ -2350,7 +2350,7 @@ int   flow_is_member(const Flow *f);
    register living on the flows needs. flow_best answers which one to run; this answers who exists. */
 Flow *flow_at(int i);
 /* How many COW entries name `v` across every member's delta and the running one, each shared segment once
-   (cow_entries_naming_in), and how many written stubs' graphs anchor it: the references the frontier's deltas
+   (cow_entries_naming_over), and how many written stubs' graphs anchor it: the references the frontier's deltas
    hold. A written stub's head is in its bytes, whose anchors are its references; another stub holds none. */
 int   flow_cow_entries_naming(JSValueConst v);
 

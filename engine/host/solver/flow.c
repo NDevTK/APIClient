@@ -1279,17 +1279,17 @@ void flow_agents_fork(JSContext *ctx, Flow *sib, const Flow *parent)
 
 Flow *flow_at(int i) { return (i >= 0 && i < g_flows_n) ? FLOW_AT(i) : NULL; }
 
+/* flow_cow_entries_naming's deltas: the running one, then every member's. */
+static const CowDelta *flow_delta_at(int i, void *arg)
+{
+    (void)arg;
+    return i == 0 ? cow_current() : FLOW_AT(i - 1)->delta;
+}
+
 int flow_cow_entries_naming(JSValueConst v)
 {
-    void **ds = reclaim_malloc(sizeof *ds * (size_t)(g_flows_n + 1));
-    int i, n = 0, r;
+    int r = cow_entries_naming_over(v, flow_delta_at, g_flows_n + 1, NULL);
 
-    CHECK(ds != NULL, "flow: OOM listing the frontier's deltas");
-    ds[n++] = cow_current();
-    for (i = 0; i < g_flows_n; i++)
-        ds[n++] = FLOW_AT(i)->delta;
-    r = cow_entries_naming_in(v, ds, n);
-    free(ds);
     for (Flow *m = g_rest_head; m; m = m->rest_next) {
         const JSValue *a;
         uint32_t na = JS_FlowGraphAnchors(m->sold->g, &a);

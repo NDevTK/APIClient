@@ -26,6 +26,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "solver/reclaim.h"
+#include "solver/paged.h"
+#include "solver/buckets.h"
 
 /* A decision slot in a park document: an arm character, eight hex digits of its question, eight of its root
    signature. The generation record states it, so a document written at another width is refused whole. */
@@ -1262,8 +1264,8 @@ static int park_rows_equal(const Flow *a, const Flow *b)
     return eq;
 }
 
-/* The cheap half of two recipes' equality, the order the census sorts paged flows by: drive mark, chain length,
-   chain, and the path's length. Equal here is necessary for equal recipes, so only equal runs are compared whole. */
+/* The cheap half of two recipes' equality: drive mark, chain length, chain, and the path's length. Equal here is
+   necessary for equal recipes, so only equal runs are compared whole. */
 static int park_recipe_cmp(const void *pa, const void *pb)
 {
     const Flow *a = *(const Flow *const *)pa, *b = *(const Flow *const *)pb;
@@ -1281,35 +1283,62 @@ static int park_recipe_cmp(const void *pa, const void *pb)
     return ca < cb ? -1 : ca > cb;
 }
 
+/* The cheap half's hash: equal under park_recipe_cmp hashes equal. */
+static uint64_t park_recipe_hash(const Flow *f)
+{
+    uint64_t h = 1469598103934665603ull;
+    const int64_t head[3] = { f->orphan, f->orphan_chain_n, f->dec_blob ? decide_blob_cursor(f->dec_blob) : -1 };
+    const unsigned char *p = (const unsigned char *)head;
+
+    for (size_t i = 0; i < sizeof head; i++) h = (h ^ p[i]) * 1099511628211ull;
+    for (int k = 0; k < f->orphan_chain_n; k++)
+        h = (h ^ f->orphan_chain[k] ^ (uint64_t)f->orphan_chain_doc[k] << 32) * 1099511628211ull;
+    return h;
+}
+
+/* One paged flow in park_twins_check's table, chained by its cheap half's hash. */
+typedef struct ParkTwin { const Flow *f; struct ParkTwin *next; } ParkTwin;
+PAGED_DEFINE(ParkTwins, ParkTwin)
+BUCKETS_DEFINE(ParkTwinBuckets, ParkTwin, calloc)
+
 /* A record is a recipe, so two records with equal recipes are one flow written twice: each resumes and re-runs the
    same path, a drive to the same call. Asked once a whole-frontier park has written every member, over the members
-   written (`paged`), sorted by the cheap half of the comparison so only equal runs are compared whole: O(paged log
-   paged) per park, never per record. A partial park releases each flow it writes at once, so no written member
-   stands in the registry for it to be compared with.
+   written (`paged`), chained by a hash of the cheap half of the comparison so only equal runs are compared whole:
+   O(paged) per park, never per record, and every block a page (solver/paged.h). A partial park releases each flow
+   it writes at once, so no written member stands in the registry for it to be compared with.
    An invariant of the solver and not of the store: the document parses and resumes either way, and twins cost
    repeated work, never a wrong record. So it is a DFAIL, and its release arm keeps both records (dropping one on
    the strength of this comparison would shed the only copy of a flow the comparison could not tell apart) and
    reports the site as a gap the session crossed. */
 static void park_twins_check(void)
 {
-    const Flow *f, **v = NULL;
-    int i, n = 0, cap = 0;
+    const Flow *f;
+    ParkTwins v = { PAGED_INIT(ParkTwin, calloc) };
+    ParkTwinBuckets t = { 0 };
+    size_t n = 0, cap = 16;
 
-    for (i = 0; (f = flow_at(i)) != NULL; i++) {
+    for (int i = 0; (f = flow_at(i)) != NULL; i++) n += f->paged && park_kind_of(f) == PARK_KIND_FLOW;
+    if (n < 2) return;
+    while (cap < n) cap *= 2;
+    CHECK(ParkTwins_grow(&v, n) && ParkTwinBuckets_make(&t, cap),
+          "the cold tier could not gather the paged flows to compare their recipes");
+    n = 0;
+    for (int i = 0; (f = flow_at(i)) != NULL; i++) {
+        ParkTwin *e, **head;
+
         if (!f->paged || park_kind_of(f) != PARK_KIND_FLOW) continue;
-        if (n == cap) {
-            const Flow **g = realloc(v, (size_t)(cap = cap ? cap * 2 : 64) * sizeof *v);
-            CHECK(g, "the cold tier could not gather the paged flows to compare their recipes");
-            v = g;
-        }
-        v[n++] = f;
+        e = ParkTwins_at(&v, n++);
+        head = ParkTwinBuckets_at(&t, park_recipe_hash(f) & (cap - 1));
+        e->f = f;
+        e->next = *head;
+        *head = e;
     }
-    if (n > 1) qsort(v, (size_t)n, sizeof *v, park_recipe_cmp);
-    for (i = 0; i + 1 < n; i++)
-        for (int k = i + 1; k < n && park_recipe_cmp(&v[i], &v[k]) == 0; k++) {
-            const Flow *a = v[i], *b = v[k];
+    for (size_t j = 0; j < n; j++)
+        for (const ParkTwin *x = ParkTwins_at(&v, j), *y = x->next; y; y = y->next) {
+            const Flow *a = x->f, *b = y->f;
             char loc[17] = "-";
 
+            if (park_recipe_cmp(&a, &b) != 0) continue;
             if (a->orphan_chain_n) park_orphan_hex(a->orphan_chain[a->orphan_chain_n - 1], loc);
             if (!(park_path_equal(a, b) && park_rows_equal(a, b))) continue;
             DFAILF("the park document holds two records of a chain of %d drive(s) ending in body o%s on one path "
@@ -1320,7 +1349,8 @@ static void park_twins_check(void)
                    flow_world_commits(a), flow_deliver_pending(a), a->orphan_want, !JS_IsUndefined(a->fn),
                    b->orphan_want, !JS_IsUndefined(b->fn));
         }
-    free(v);
+    ParkTwinBuckets_free(&t);
+    ParkTwins_free(&v);
 }
 
 /* DOES THIS FLOW'S RECORD NAME A SEGMENT — i.e. is it one of the flows that makes a park write 's' records at
