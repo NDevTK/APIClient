@@ -555,7 +555,7 @@ surface that shows them the bytes, and what it owes is a destination this zone c
 | Renderer program assembly (`renderer-host.js`) | a constant list off the extension origin | none | no bundle influences it; a bundle-influenced name would make it analyzer HTTP |
 | The page's own traffic through `intercept.js`'s `fetch`, `XMLHttpRequest`, `WebSocket` and `EventSource` wrappers | the page | the page's | none needed: the wrapper calls the original and confers nothing. A fetch() or XHR record's request line, header lists, request body and status are the browser's webRequest record of it (`lib/web-request.js`); the wrapper supplies only the response body, the call site and the key it is joined on. The browser's record is the observed request and the wrapper only adds to it: a record no capture joins (a fetch made from a realm the wrapper does not run in) is filed from the record alone, its response body absent, and a capture the record contradicts is refused |
 | Operator writes into a channel the page opened (`WS_SEND_MSG`, `PM_SEND_MSG`, `MC_SEND_MSG`) | the page opened the socket, port or window | the page's | the router's document→document rule; `documentId` routing; a postMessage target must be one real origin (`_isRealTargetOrigin` in `lib/popup-console.js`, DCHECKed in `lib/popup-handlers.js`) |
-| Live-verify attacker tab (`attackerPage.open`: the service worker's `tabs.create` of the address the offscreen named) | the person, by their click on the Verify surface, which shows the attacker page and the victim address before it; the zone names one of exactly three destinations (`_attackerPageAddress`): a message PoC's act origin where its `reaches` row is `attacker-site`, else the configured attacker site's root, else the constant launcher `https://example.com/` | the person's profile | the operator's explicit act, so no firing decision: `personVerifyAct` `CHECK`s the popup's own message (extension-origin sender pinned to `popup.html`, the user-initiated grade) and refuses one without the click's user activation, and `armAttackerPage` `CHECK`s that act, so no engine-initiated or scheduled path opens one; any other destination is refused; the worker `CHECK`s an https address with no userinfo, port or fragment as defence in depth |
+| Live-verify attacker tab (`attackerPage.open`: the service worker's `tabs.create` of the address the offscreen named) | the person, by their click on the Verify surface, which shows the attacker page and the victim address before it; the zone names one of exactly four destinations (`_attackerPageAddress`): a referrer PoC's attack `referrer` or a message PoC's act origin, each only where its `reaches` row is `attacker-site`, else the configured attacker site's root, else the constant launcher `https://example.com/` | the person's profile | the operator's explicit act, so no firing decision: `personVerifyAct` `CHECK`s the popup's own message (extension-origin sender pinned to `popup.html`, the user-initiated grade) and refuses one without the click's user activation, and `armAttackerPage` `CHECK`s that act, so no engine-initiated or scheduled path opens one; any other destination is refused; the worker `CHECK`s an https address with no userinfo, port or fragment as defence in depth |
 | Live-verify navigation (`window.open` of the delivery address) | the page the sink was observed on, plus a fragment or query the engine declared | the person's profile | the address (see Live verify); the person's click |
 
 The operator's channel writes are the one send outside `safeFetch`, and the reason is the reply's path: a
@@ -816,19 +816,25 @@ the payload's code ran in a document of the delivered origin, not that the sink 
   address source already placed, and the zone composes none of it. An `address` delivery produces a PoC from
   it, and a `navigable-name` delivery produces one from the open step's `name`, the bytes the engine's read of
   `window.name` answered: the attacker page opens the address under that name (HTML §7.2.2.1 "Opening and
-  closing windows"). A `cross-document-message` delivery whose acts are
+  closing windows"). A `referring-address` delivery produces one from the open step's `referrer`, the bytes the
+  engine's read of `document.referrer` answered: the attacker page is opened at that address on the attacker site,
+  inserts `<meta name=referrer content=unsafe-url>` (HTML §4.2.5.1 "Standard metadata names" sets its document's
+  referrer policy at the insertion) and opens the victim, which then reads that whole address (measured in Chrome
+  155: without the insertion the victim reads the attacker origin only and the PoC does not fire). A
+  `cross-document-message` delivery whose acts are
   messages on one route, with data, from one origin under the attacker site (or none stated) produces one too
   (`_messagePosts`): the attacker page opens the victim and posts the acts' data in order every 250 ms over the
   wait, or embeds it and posts after its load, each post targeting the victim's origin, and the attacker page
   is opened at the acts' origin. A `user-input` delivery whose acts type into one field produces one: the
   attacker page opens the page itself, and that typing step names the payload as the text the person types.
-  Every other mechanism (`plant`, `referring-address`, `user-file`, a `user-input` PoC typing into several
+  Every other mechanism (`plant`, `user-file`, a `user-input` PoC typing into several
   fields, and a message PoC outside that shape) answers a stated reason (`pocWhy`) instead of a PoC.
 - `EXPLOIT_PROBE_START` answers the attacker page's address and the victim address with the PoC, and the popup
   shows both, with the PoC's steps, before the person's second click, which sends `EXPLOIT_PROBE_ARM` with that
   click's user activation. `armAttackerPage` runs only with the act `personVerifyAct` mints from it, names the
-  address (`_attackerPageAddress`: an `attacker-site` act origin, the configured site's root, or the constant
-  launcher; a message PoC whose origin no configured site holds is a stated reason, and no tab opens); the
+  address (`_attackerPageAddress`: an `attacker-site` referrer or act origin, the configured site's root, or the
+  constant launcher; a referrer or message PoC whose address no configured site holds is a stated reason, and no
+  tab opens); the
   service worker's `attackerPage.open` opens it and records the tab in `_attackerTabs`; after a wait for the tab
   to complete, `scripting.exec` runs the named injectors in that tab: `pocAttackerWitness` in its `ISOLATED`
   world, `pocAttackerButton` (a Run button) in its `MAIN` world, and for a PoC with an `open` act

@@ -78,7 +78,7 @@ function _deliverySentence(item) {
     return "REFUSED: the target's response forbids both routes to it (framing, and an opener's handle), so no attacker page can post it a message";
   return _DELIVERY[item.delivery](item.deliveryPrefix, item.deliveryKey)
        + (Array.isArray(item.messageRoutes) ? " — route: " + item.messageRoutes.join(" or ") : "")
-       + (item.attackerPage ? " (the attacker serves " + item.attackerPage + " under Referrer-Policy: " + item.attackerPolicy + ")" : "");
+       + (item.attackerPolicy ? " (the attacker serves its page under Referrer-Policy: " + item.attackerPolicy + ")" : "");
 }
 
 // §@S(a): A FIRING BREAKOUT IN THE MODEL IS NOT YET A WORKING EXPLOIT — it has to run under the page's ACTUAL

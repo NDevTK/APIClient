@@ -3251,23 +3251,10 @@ static void emit_delivery(JsonBuf *b, JSContext *ctx, const Cand *e, const char 
             if (key) { json_buf_raw(b, ","); json_buf_key(b, "deliveryKey"); json_buf_str(b, key); }
         }
     }
-    /* A referrer PoC states the attacker's page and the policy it is served under; a fired one states the page's
-       address with this PoC in its path. */
-    {
-        const char *page = concolic_source_attacker_page(root);
-
-        if (page) {
-            json_buf_raw(b, ","); json_buf_key(b, "attackerPolicy"); json_buf_str(b, REFERRER_ATTACKER_POLICY);
-            if (poc) {
-                char *url = reclaim_malloc(strlen(page) + strlen(poc) + 1);
-
-                CHECK(url != NULL, "solve: OOM spelling a referrer PoC's attacker page");
-                strcpy(url, page);
-                strcat(url, poc);
-                json_buf_raw(b, ","); json_buf_key(b, "attackerPage"); json_buf_str(b, url);
-                free(url);
-            }
-        }
+    /* A referrer PoC states the policy its attacker page is served under; a fired one's attack states that page's
+       address (solver/attack.c's `referrer`). */
+    if (concolic_source_attacker_page(root)) {
+        json_buf_raw(b, ","); json_buf_key(b, "attackerPolicy"); json_buf_str(b, REFERRER_ATTACKER_POLICY);
     }
     /* The state no attacker writes from outside the victim's own that the finding rests on: a sink reached under
        this precondition, not an attacker PoC, and the report labels it so. */

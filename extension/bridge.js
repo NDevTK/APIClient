@@ -215,8 +215,8 @@ function docEndpoints(rows) {
    is absent (the source declares none) or one of the mechanism tokens, `deliveryPrefix` is the victim's address
    component, present exactly on an `address` delivery, `deliveryKey` the serialized tuple name the payload is the
    value of, only beside the `?` component, `messageRoutes` the routes (`frame`, `opener`) a `cross-document-message`
-   delivery may take, empty when the target refuses both, `attackerPolicy` (and on a fired entry `attackerPage`) is
-   a `referring-address` delivery's attacker page and its referrer policy, and `precondition` labels a root no
+   delivery may take, empty when the target refuses both, `attackerPolicy` is
+   a `referring-address` delivery's attacker page's referrer policy (a fired entry's attack names the page), and `precondition` labels a root no
    attacker writes (a fire-verified entry carries a delivery, a precondition, or both); `principalDemand` is absent
    (unexamined) or one of two verdicts, with `principalPins` exactly beside `unforgeable`; `poc` is absent on a
    parked search and a non-empty string on a fire-verified one, which alone states `pinnedSources` (each other
@@ -284,18 +284,24 @@ function docSinkPinned(g, f) {
            + "with a prefix exactly on an address and a key only beside the query";
 }
 /* A fire-verified entry's `attack` (solver/attack.c): the attacker's ordered steps, today exactly one, the open of
-   an http(s) address the URL parser reads back as itself, which is the bytes the engine's reads answered. */
+   an http(s) address, under an optional window name, from an optional referrer address, each address one the URL
+   parser reads back as itself, which is the bytes the engine's reads answered. */
+function docSinkUrl(v) {
+  let u = null;
+  try { u = new URL(v); } catch (_) { u = null; }   // engine text: a non-URL is a refusal, not a throw
+  return u !== null && (u.protocol === "https:" || u.protocol === "http:") && u.href === v;
+}
 function docSinkAttack(a, f) {
   if (!(Array.isArray(a) && a.length === 1)) return f + " is not a one-step array";
   const s = a[0];
   const keys = docIsRecord(s) ? Object.keys(s).join(",") : null;
-  if (!((keys === "step,address" || (keys === "step,address,name" && typeof s.name === "string")) &&
+  if (!(/^step,address(,name)?(,referrer)?$/.test(keys) && (!("name" in s) || typeof s.name === "string") &&
         s.step === "open" && typeof s.address === "string"))
-    return f + "[0] is not {step: open, address} with an optional string name";
-  let u = null;
-  try { u = new URL(s.address); } catch (_) { u = null; }   // engine text: a non-URL is a refusal, not a throw
-  return u !== null && (u.protocol === "https:" || u.protocol === "http:") && u.href === s.address
-    ? null : f + "[0].address " + JSON.stringify(s.address) + " is not an http(s) URL the URL parser reads back as itself";
+    return f + "[0] is not {step: open, address} with an optional string name and referrer";
+  if (!docSinkUrl(s.address))
+    return f + "[0].address " + JSON.stringify(s.address) + " is not an http(s) URL the URL parser reads back as itself";
+  return !("referrer" in s) || (typeof s.referrer === "string" && docSinkUrl(s.referrer))
+    ? null : f + "[0].referrer " + JSON.stringify(s.referrer) + " is not an http(s) URL the URL parser reads back as itself";
 }
 function docSink(e, f) {
   if (!docIsRecord(e)) return f + " is not an object";
@@ -316,8 +322,6 @@ function docSink(e, f) {
     return f + " states an attackerPolicy exactly where its delivery is not `referring-address`";
   if ("attackerPolicy" in e && e.attackerPolicy !== "unsafe-url")
     return f + ".attackerPolicy " + JSON.stringify(e.attackerPolicy) + " is not unsafe-url";
-  if (("attackerPage" in e) !== (e.delivery === "referring-address" && "poc" in e))
-    return f + " states an attackerPage exactly where it is not a fire-verified referring-address entry";
   if ("precondition" in e && SINK_PRECONDITIONS.indexOf(e.precondition) < 0)
     return f + ".precondition " + JSON.stringify(e.precondition) + " is none of " + SINK_PRECONDITIONS.join(", ");
   if ("principalDemand" in e && SINK_DEMANDS.indexOf(e.principalDemand) < 0)

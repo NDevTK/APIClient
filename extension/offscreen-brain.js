@@ -1705,16 +1705,19 @@ function _messagePosts(acts) {
 }
 
 /* The open step of the engine's attack (solver/attack.c): the victim's address with every address source the
-   fired world delivered already placed, and the window name it is opened under where a source delivers one,
-   the bytes its reads answered, so this layer composes none of it. A pin on another mechanism is not yet a step
-   of the attack, so it is answered as a reason. Answers {url, name} (name null for none) or {why}. */
+   fired world delivered already placed, the window name it is opened under and the address of the attacker
+   document it is opened from where a source delivers one, the bytes its reads answered, so this layer composes
+   none of it. A pin on another mechanism is not yet a step of the attack, so it is answered as a reason.
+   Answers {url, name, referrer} (each of the last two null for none) or {why}. */
 function _attackAddress(attack, pinnedSources) {
   if (!Array.isArray(attack))
     return { why: "the engine build that recorded this finding states no attack, so there is no address to open." };
   DCHECK(attack.length === 1 && attack[0].step === "open" && typeof attack[0].address === "string" &&
-         (!("name" in attack[0]) || typeof attack[0].name === "string"),
+         (!("name" in attack[0]) || typeof attack[0].name === "string") &&
+         (!("referrer" in attack[0]) || typeof attack[0].referrer === "string"),
          "an attack arrived that is not the one open step the engine states — bridge.js docSinkAttack admits no other");
   var name = "name" in attack[0] ? attack[0].name : null;
+  var referrer = "referrer" in attack[0] ? attack[0].referrer : null;
   for (var i = 0; i < (pinnedSources || []).length; i++) {
     var g = pinnedSources[i];
     if (g.delivery !== "address" && !(g.delivery === "navigable-name" && name !== null))
@@ -1722,7 +1725,7 @@ function _attackAddress(attack, pinnedSources) {
                     + ", which the attacker sets by the `" + g.delivery + "` delivery the engine's attack does not "
                     + "state as a step yet." };
   }
-  return { url: attack[0].address, name: name };
+  return { url: attack[0].address, name: name, referrer: referrer };
 }
 
 function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack,
@@ -1794,14 +1797,21 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
     return out;
   }
   if (delivery === "referring-address") {
-    // The payload rides the ATTACKER's address, not the victim's, and Chrome's default referrer policy sends
-    // only the origin cross-origin — so reproducing it needs an attacker-hosted page serving
-    // `Referrer-Policy: unsafe-url`, which is not a page this extension can host.
-    out.delivery = "the payload rides the address the victim arrives from";
-    out.why = "this source is carried by the NAVIGATION, not by the victim's URL: the payload has to be part of "
-            + "an address the attacker serves, and Chrome's default referrer policy strips everything but the "
-            + "origin cross-origin — so reproducing it needs an attacker-hosted page sending "
-            + "`Referrer-Policy: unsafe-url`, which the sandbox cannot be.";
+    /* The payload rides the attacker document's own address, the open step's `referrer`: the attacker page is
+       opened there, and before it opens the victim it inserts a `<meta name=referrer content=unsafe-url>`, whose
+       insertion sets its document's referrer policy (HTML §4.2.5.1 "Standard metadata names"), so the victim's
+       `document.referrer` is that whole address (Referrer Policy §8.3 "Determine request's Referrer") rather than the default policy's origin. */
+    DCHECK(opened.referrer !== null, "a referring-address PoC arrived whose attack names no referrer — "
+                                     + "solver/attack.c states the referrer of every referring-address delivery");
+    out.targetUrl = pageUrl;
+    out.targetOrigin = new URL(pageUrl).origin;
+    out.deliveryComponent = "referrer";
+    out.attackerAddress = opened.referrer;
+    out.pocJs = "(function () { var m = document.createElement(\"meta\"); m.name = \"referrer\";"
+              + " m.content = \"unsafe-url\"; document.head.appendChild(m);"
+              + " return window.open(" + JSON.stringify(pageUrl) + ", \"_blank\"); })()";
+    out.delivery = "the attacker page, at an address holding the payload, opens the victim under the unsafe-url "
+                 + "referrer policy";
     return out;
   }
   if (delivery === "user-file") {
@@ -2009,6 +2019,8 @@ function startExploitProbe(msg) {
     attackerTabId: null,
     /* The origin the attacker page must have, for a message PoC whose acts name one; null opens the site's root. */
     attackerOrigin: null,
+    /* The whole address the attacker page must have, for a referrer PoC; null for every other. */
+    attackerAddress: null,
   };
   // ENGINE AGREEMENT: perform the delivery the ENGINE declared, carrying its EXACT poc, the witness included.
   // The user runs it by clicking Run on the ATTACKER PAGE, a real registrable origin the trusted zone opens as
@@ -2034,6 +2046,7 @@ function startExploitProbe(msg) {
        defaulted; a `||` here would be this zone choosing a component on a producer's behalf. */
     DCHECK(_poc.deliveryComponent === "fragment" || _poc.deliveryComponent === "query" ||
            _poc.deliveryComponent === "name" ||
+           (_poc.deliveryComponent === "referrer" && typeof _poc.attackerAddress === "string") ||
            (_poc.deliveryComponent === "typing" && typeof _poc.typedText === "object") ||
            (_poc.deliveryComponent === "message" && (_poc.route === "opener" || _poc.route === "frame")),
            "a delivery arm produced a pocJs without naming which component of the address it placed the "
@@ -2047,6 +2060,7 @@ function startExploitProbe(msg) {
     /* The attacker page's origin, where a message must come from one; null opens the site's root. The posts are
        the attacker window's, so a message PoC leaves no act for the delivered document to perform. */
     session.attackerOrigin = _poc.deliveryComponent === "message" ? _poc.attackerOrigin : null;
+    session.attackerAddress = _poc.deliveryComponent === "referrer" ? _poc.attackerAddress : null;
     if (_poc.deliveryComponent === "message") session.acts = null;
     if (_poc.deliveryComponent === "typing") session.typed = _poc.typedText;
   }
@@ -2068,7 +2082,8 @@ const ATTACKER_LAUNCHER_URL = "https://example.com/";
 
 /* The attacker document's address, or the reason there is none. Opening it is the person's explicit act on the
    Verify surface (personVerifyAct), so it owes no firing decision; it owes a destination this zone names
-   exactly, and there are three:
+   exactly, and there are four:
+   - a referrer PoC: its attack's referrer, only where its `reaches` row is `attacker-site`;
    - a message PoC whose acts post from an origin: that origin, only where its `reaches` row is `attacker-site`
      (lib/attacker-site.js), so the person's configured site holds it;
    - any other PoC with an attacker site configured: that site's root;
@@ -2076,6 +2091,15 @@ const ATTACKER_LAUNCHER_URL = "https://example.com/";
    Anything else is refused with its reason. */
 function _attackerPageAddress(ses) {
   const rec = attackerSiteNow();
+  if (ses.attackerAddress !== null) {
+    if (rec === null)
+      return { why: "this PoC's payload rides the address " + ses.attackerAddress + " the victim arrives from, and " +
+                    "no attacker site is configured to serve it (the popup's Attacker site setting)" };
+    if (attackerSiteReaches(new URL(ses.attackerAddress)) !== "attacker-site")
+      return { why: "this PoC's payload rides the address " + ses.attackerAddress + ", which is not under the " +
+                    "configured attacker site " + rec.site + " (the engine composed it before the site was set)" };
+    return { url: ses.attackerAddress };
+  }
   if (ses.attackerOrigin !== null) {
     const url = ses.attackerOrigin + "/";
     if (rec === null)

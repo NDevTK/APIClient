@@ -21,6 +21,7 @@
 //   query-ungated   negative control: the same page, an attack without the gate: no hit
 //   query-keyed     the payload is the query's `q` tuple, which its serializer percent-encodes: FIRED
 //   name            the payload is the window's name, which the attack's open step states: FIRED
+//   referrer        the payload is the referrer, the attacker page's own address the open step states: FIRED
 // Each probe carries the engine's `poc` and `attack` as solver/solve.c and solver/attack.c write them for the
 // case's page: the payload holds the witness (solver/solve.h) with the marker the extension minted, read from its
 // `prefs` store, and the address places it as the engine's reads answer it (URL §1.3's fragment and special-query
@@ -48,6 +49,7 @@ const PAGES = {
   "/gate.html": `<div id=out></div><script>if(location.hash==="#dev") out.innerHTML=decodeURIComponent(location.search.slice(1));</script>`,
   "/keyed.html": `<div id=out></div><script>out.innerHTML=new URLSearchParams(location.search).get("q");</script>`,
   "/name.html": `<div id=out></div><script>out.innerHTML=window.name;</script>`,
+  "/referrer.html": `<div id=out></div><script>var r=document.referrer;out.innerHTML=decodeURIComponent(r.slice(r.indexOf("/",8)+1));</script>`,
 };
 /* The engine's payload under the extension's witness marker, and its bytes at each component (deliver_value's
    encode sets): the witness holds none of the fragment or special-query sets' code points. */
@@ -57,6 +59,8 @@ const tails = (marker) => ({
   FRAG: "#%3Cimg%20src=x%20onerror=" + witnessOf(marker) + "%3E",
   QUERY: "?%3Cimg%20src=x%20onerror=" + witnessOf(marker) + "%3E",
   KEYED: "?" + new URLSearchParams({ q: payloadOf(marker) }).toString(),
+  /* The attacker page's path as the engine delivers a referrer (document_metadata.c's encode set). */
+  REFERRER: "%3Cimg%20src=x%20onerror=" + witnessOf(marker).replace(/\|/g, "%7C") + "%3E",
 });
 const FIRED = /^verify-result verify-hit \| FIRED IN THE DELIVERED DOCUMENT/;
 const WAITING = /^verify-result verify-wait \| WAITING ON THE PoC'S STEPS/;
@@ -87,6 +91,8 @@ const CASES = {
                    perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
   name: { page: "/name.html", delivery: "navigable-name", tail: null, named: true, perform: false,
           expect: (st, v) => FIRED.test(v) && hit(st) },
+  referrer: { page: "/referrer.html", delivery: "referring-address", tail: null, referred: true, perform: false,
+              expect: (st, v) => FIRED.test(v) && hit(st) },
 };
 
 /* The person's steps, performed by this test in the delivered page as the person's input, from the acts and
@@ -172,11 +178,12 @@ async function runCase(name) {
       if (marker === null) await sleep(250);
     }
     if (!/^[1-9][0-9]{14}$/.test(String(marker))) throw new Error("no witness marker in the prefs store: " + marker);
-    const probe = { poc: payloadOf(marker), source: c.named ? "window.name" : "{hash}", sinkName: "innerHTML", sourceUrl: base + c.page,
+    const probe = { poc: payloadOf(marker), source: c.named ? "window.name" : c.referred ? "{document.referrer}" : "{hash}", sinkName: "innerHTML", sourceUrl: base + c.page,
                     pageUrl: base + c.page, findingId: "live-verify-session-" + name, delivery: c.delivery,
                     attack: [{ step: "open", address: base + c.page + (c.tail ? tails(marker)[c.tail] : "") +
                                                 (c.suffix || ""),
-                               ...(c.named ? { name: payloadOf(marker) } : {}) }] };
+                               ...(c.named ? { name: payloadOf(marker) } : {}),
+                               ...(c.referred ? { referrer: "https://" + SITE + "/" + tails(marker).REFERRER } : {}) }] };
     if (c.acts) probe.acts = c.acts;
     if (c.deliveryPrefix) probe.deliveryPrefix = c.deliveryPrefix;
     if (c.deliveryKey) probe.deliveryKey = c.deliveryKey;
