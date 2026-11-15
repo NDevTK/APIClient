@@ -26578,6 +26578,15 @@ static _Thread_local JSFlowControlHooks g_flow_control = { 0 };
    global would race across threads (test A's base vs test B's, spuriously firing s != base). Per-thread makes each
    test's base its own; single-threaded it is just a global. */
 static _Thread_local JSAsyncFunctionState *g_flow_base_gen = NULL;
+/* A fork's assembly is on the C stack (JSFlowControlHooks.fork): the host builds the arm's records, which are no
+   flow's births, as a fork's clone is no flow's work (js_flow_birth_retire). */
+static _Thread_local int g_flow_fork_depth;
+static inline void js_flow_fork_hook(JSContext *ctx, JSValue *cl)
+{
+    g_flow_fork_depth++;
+    g_flow_control.fork(ctx, cl);
+    g_flow_fork_depth--;
+}
 
 /* The yield request: the engine's one suspend-point mechanism, polled at every dispatch (V8's StackGuard
    interrupt request, SpiderMonkey's interruptBits_). Anything may raise it (a back-edge, a call, a fork, the
@@ -26693,12 +26702,13 @@ void JS_FlowRetireWork(uint64_t units)
    (js_trigger_gc), at the host's rate (JSFlowControlHooks.birth_units_per_ki), while a flow's base activation holds
    the thread (JS_FlowResume): a birth the host makes between two runs (a reply's record, a delivery, a switch-in's
    restore) is on no flow's path, and its retired count would be discarded at the next switch-in after the step's
-   frameless count had taken it. Its caller has left unpriced and residency births out. */
+   frameless count had taken it; nor is one a fork's assembly makes. Its caller has left unpriced and residency
+   births out. */
 static void js_flow_birth_retire(void)
 {
     uint64_t units;
 
-    if (g_flow_base_gen == NULL)
+    if (g_flow_base_gen == NULL || g_flow_fork_depth != 0)
         return;
     g_flow_birth_frac += g_flow_control.birth_units_per_ki;
     if (g_flow_birth_frac < 1024)
@@ -27251,7 +27261,7 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the branch fork could not snapshot the flow — the other arm would be dropped, "
                                   "and the frontier never drops a work item");
-                g_flow_control.fork(ctx, cl);
+                js_flow_fork_hook(ctx, cl);
             }
             sf->cur_sp = NULL;
         } else if (gen_state == g_flow_base_gen) {
@@ -27270,7 +27280,7 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the deep branch fork could not snapshot the chain — the other arm would be "
                                   "dropped, and the frontier never drops a work item");
-                g_flow_control.fork(ctx, cl);
+                js_flow_fork_hook(ctx, cl);
             }
             gen_state->tramp_top = NULL;   /* the parent's chain is still live in tf_top, not stashed */
             sf->cur_sp = NULL;
@@ -31025,7 +31035,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CHECK(fk_cl_ != NULL,                                                                               \
               algo_ "'s outcome fork could not snapshot the flow — the other completion would be dropped, "  \
                     "and the frontier never drops a work item");                                            \
-        g_flow_control.fork(ctx, fk_cl_);                                                                   \
+        js_flow_fork_hook(ctx, fk_cl_);                                                                     \
         gen_state->tramp_top = NULL;   /* the parent's chain is live in tf_top */                           \
         sf->cur_sp = NULL;             /* running again */                                                  \
         tramp_frame_free(rt, fk_tf_);                                                                       \
@@ -31814,7 +31824,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                         CHECK(cl != NULL, "the fork could not snapshot the flow — the other arm would be "
                                           "dropped, and the frontier never drops a work item");
-                        g_flow_control.fork(ctx, cl);
+                        js_flow_fork_hook(ctx, cl);
                         gen_state->tramp_top = NULL;   /* the parent's chain is live in tf_top, never stashed */
                         sf->cur_sp = NULL;             /* running again */
                         h->park_in = JS_UNINITIALIZED;
