@@ -8,12 +8,9 @@
    `salefloor`: `sale`'s shape, sold with the allocator placed at its floor (tf_floor_place), so the sale's own
    allocations are refused unless the sale funds them. `saleasync`: `sale`'s shape where the owing arm first
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
-   function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
-   `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
-   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore`,
-   `saletake`, `saleawait`, `saleindexof`, `salepairs`, `salebody`, `salewide`, `saledom`, `saletokens`,
-   `salemark` and `saleawaitrej` are described at their constants. Thirty-three of test_forced.c's documents
-   (TF_DOCS), each ending with the TF_CANVAS_INK it defines. */
+   function's latch when it is sold, and its report reads the settled value. The other documents here are
+   described at their constants. Each is one of test_forced.c's documents (TF_DOCS) and ends with the
+   TF_CANVAS_INK it defines. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
