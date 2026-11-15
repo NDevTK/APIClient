@@ -4427,14 +4427,14 @@ static int idl_implementation_check(JSContext *ctx, const IdlMember *m, JSValueC
      * accepts as `this` is a fact about the DECLARATION, and the predicate that answers it belongs to whichever
      * component owns the interface (see idl_this_iface).
      *
-     * NAMED RESIDUAL — THE MEMBERS THAT HAVE NOT STATED ONE YET. WHAT IS NOT COVERED: a member whose
+     * Named residual — the members that have not stated one yet. What is not covered: a member whose
      * declaration makes no idl_this_iface call is not brand-checked here; its body tests the receiver after
      * §3.6's conversions, and a body that finds no receiver of its interface may answer `undefined` instead of
-     * throwing, which is wrong where it does and is what each conversion retires. WHAT THE NEXT DIFF BUILDS:
+     * throwing, which is wrong where it does and is what each conversion retires. What the next diff builds:
      * the next component's declarations call idl_this_iface and its bodies' own receiver tests are DELETED in
      * that same diff, exactly as core/indexeddb/idb_object_store.c's declarations gained the call and the
      * `os_brand` call sites its pool members reached were deleted.
-     * HOW ITS ABSENCE SHOWS: for an unconverted member,
+     * How its absence shows: for an unconverted member,
      * `Iface.prototype.member.call({}, {toString(){ window.ran = true; return "x"; }})` leaves `window.ran`
      * true and throws afterwards, where a browser throws with `window.ran` still undefined; and its arity
      * refusal answers "N arguments required" where §3.7.7's try-list reaches 2.1.2.3 before 2.1.4 and a browser
