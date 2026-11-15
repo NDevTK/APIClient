@@ -5836,6 +5836,7 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
                           - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile);
         sib->pc.framed_work += engine_step_framed();
     }
+    if (parent == flow_running()) sib->pc.birth_share = JS_FlowBirthShareRead();
     sib->started = 1;                 /* hot: resume from the blobs (and the cloned frame, when there is one) */
     /* The clone is of the parent's selected agent's base, so the arm selects that agent; every other agent's
        base and parks are the parent's state too, cloned onto the arm. */
@@ -12636,6 +12637,7 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
     f->parked = JS_TakeParkedFlows(JS_GetRuntime(ctx));
     f->dec_blob = decide_suspend();
     f->pin_blob = concolic_pins_park();
+    f->pc.birth_share = JS_FlowBirthShareRead();
     cow_unapply(ctx, (CowDelta *)f->delta);
     cow_set_current(NULL);
     dom_unapply();                                  /* DOM twin of cow_unapply: restore the baseline document */
@@ -12655,8 +12657,9 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
        residue of a flow that finished without parking, never `f`'s. Banked, it would put another timeline's
        duration into this flow's first `performance.now()`. */
     thread_work_note_discarded(JS_FlowDiscardRetiredWork());
-    /* And its stand's next rest, counted from its coordinate (engine_stand_rest). */
+    /* And its stand's next rest, counted from its coordinate (engine_stand_rest), and its births' share. */
     JS_FlowStandArm(f->pc.stand_next - f->pc.framed_work);
+    JS_FlowBirthShareLoad((uint32_t)f->pc.birth_share);
     if (!f->delta) flow_delta_attach(f, cow_delta_new());
     cow_set_current((CowDelta *)f->delta);
     cow_apply(ctx, (CowDelta *)f->delta);

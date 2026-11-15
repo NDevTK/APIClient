@@ -180,10 +180,12 @@ typedef struct FlowAgent {
    stand_digest, stand_moves: the stand series, a digest folded at every move to a different code site over the
      move's `framed_work` coordinate and the site's identity, and the number of such moves (flow_stand_at).
    reply_skip: the work an idle flow's reply clock moved to reach its next due point, or with an event loop jump
-     to a deadline (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight. */
+     to a deadline (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
+   birth_share: the path's births' share of the collector work not yet a whole unit, in 1024ths (quickjs.h's
+     JS_FlowBirthShareRead); the interpreter holds it while the flow is switched in. */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
-    X(int64_t, stand_moves) X(int64_t, reply_skip)
+    X(int64_t, stand_moves) X(int64_t, reply_skip) X(int64_t, birth_share)
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #undef FLOW_PATH_COUNTER_FIELD

@@ -26743,17 +26743,25 @@ static inline void js_flow_frameless_charge(JSRuntime *rt, uint64_t units)
     else
         js_flow_stand_retire(units);
 }
-/* The running flow's births' share of the collector work not yet a whole unit, in 1024ths: it starts at zero where a
-   flow is switched in (JS_FlowDiscardRetiredWork), so what a flow's births retire is a function of its path. */
+/* The running flow's births' share of the collector work not yet a whole unit, in 1024ths. It is the flow's path
+   state, which the host loads where it switches the flow in and reads where it switches it out or forks it
+   (JS_FlowBirthShareLoad, JS_FlowBirthShareRead), so what a flow's births retire is a function of its births
+   alone; a take of the retired work, which a slice's end or a dev build's own clock read places, leaves it. */
 static _Thread_local uint32_t g_flow_birth_frac;
 uint64_t JS_FlowDiscardRetiredWork(void)
 {
     uint64_t u = g_flow_work_retired;
     g_flow_work_retired = 0;
-    g_flow_birth_frac = 0;
     return u;
 }
 uint64_t JS_FlowTakeRetiredWork(void) { return JS_FlowDiscardRetiredWork(); }
+uint32_t JS_FlowBirthShareRead(void) { return g_flow_birth_frac; }
+void JS_FlowBirthShareLoad(uint32_t share)
+{
+    DCHECKF(share < 1024, "a flow's birth share %u was loaded at or past a whole unit, which the birth that reached "
+            "it retires", share);
+    g_flow_birth_frac = share;
+}
 uint64_t JS_FlowPeekRetiredWork(void) { return g_flow_work_retired; }
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
    shares with priced code is work only where a release build makes it too. */

@@ -2353,6 +2353,11 @@ JS_EXTERN uint64_t JS_FlowPeekRetiredWork(void);
 /* Takes the retired-work count, leaving it zero: the scheduler banks it on the running flow's clock where a
    step ends with that flow still running, so work retired after the step's last poll is not lost. */
 JS_EXTERN uint64_t JS_FlowTakeRetiredWork(void);
+/* The running flow's births' share of the collector work not yet a whole unit, in 1024ths (the remainder
+   JSFlowControlHooks.birth_units_per_ki leaves): path state the scheduler reads where it switches a flow out or
+   forks it and loads where it switches one in. A take or a discard of the retired work leaves it. */
+JS_EXTERN uint32_t JS_FlowBirthShareRead(void);
+JS_EXTERN void JS_FlowBirthShareLoad(uint32_t share);
 /* Source bytes quickjs's script and JSON tokenizers have consumed, over the process (a report). */
 JS_EXTERN uint64_t JS_FlowParseBytesLife(void);
 /* The share of the retired work that the script tokenizer and the codegen passes charged, over the process. */
