@@ -63,7 +63,8 @@ typedef struct {
 } UnitClass;
 typedef struct {
     char *shape;        /* @H/@S display form */
-    char *src;          /* injection identity: the source an @S candidate substitutes at */
+    char *src;          /* injection identity: the source an @S candidate substitutes at; NULL where it is
+                           the shape (`src_is_shape`). Read through CSRC, never directly */
     /* Whether `src` names this value itself. A derivation inherits its first unknown operand's `src`
        (concolic_add_hook), so in general `src` is where a candidate is injected, not a name for the value. The
        pin is keyed by `src`, so a pin may be read back only where this is 1. Set by pin_src_names_self at the
@@ -75,6 +76,9 @@ typedef struct {
        written at concolic_alloc. An arithmetic, concatenation, coercion or builtin derivation carries its first
        unknown operand's `src` and reads 0. An equality pins under `src` only for a subject that owns it. */
     signed char src_own;
+    /* Whether `src` is byte-equal to `shape` and so kept once, as the shape (CSRC answers it): a member read, a
+       call result, a `typeof`, and a derivation no operand gave a `src` to. Written once, at the mint. */
+    uint8_t src_is_shape;
     char *root;         /* delivery provenance: where the bytes entered. A derivation unions its operands'
                            (one member = unchanged); a set, walked by root_member. NULL exactly when `src` is */
     /* Whose unknown each member of `root` is: a mask over ConcolicRootWhose, because `root` is a set and one
@@ -268,6 +272,9 @@ typedef struct {
        method of the separator. `ty` is CTY_OBJECT wherever it is set; 0 says nothing. */
     uint8_t is_array;
 } Concolic;
+
+/* The value's injection identity, wherever the record keeps it. */
+#define CSRC(c) ((c)->src_is_shape ? (c)->shape : (c)->src)
 
 /* The record's layout (quickjs.h's JSRecordLayout): the runtime releases and marks a Concolic by it, so a field
    this record owns is named here and nowhere else. */
@@ -2823,7 +2830,7 @@ static void pin_src_names_self(JSValueConst v) {
     /* A source with no provenance is a real state, so this is a guard: concolic_new keeps such a source without
        an identity, and its pin arm spells the same case. With no key there is no determination to read back,
        so the flag stays 0. */
-    if (!c->src) return;
+    if (!CSRC(c)) return;
     c->src_self = 1;
     c->src_own = 1;
 }
@@ -2877,10 +2884,10 @@ void concolic_pin_note_assumed(JSValueConst cmp) {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(cmp, g_concolic_class) : NULL;
     Cons *e;
 
-    DCHECK(c != NULL && c->src != NULL && c->cmp_src_own == 1,
+    DCHECK(c != NULL && CSRC(c) != NULL && c->cmp_src_own == 1,
            "an assumed pin was noted off a comparison that pinned no source of its own — decide.c notes one only "
            "where concolic_pin wrote a value");
-    e = cons_entry(c->src);
+    e = cons_entry(CSRC(c));
     DCHECK(e->val != NULL, "an assumed pin was noted under a source that holds no pin value");
     e->val_assumed = 1;
 }
@@ -2888,14 +2895,14 @@ void concolic_pin_note_assumed(JSValueConst cmp) {
 int concolic_pin(JSValueConst cmp) {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(cmp, g_concolic_class) : NULL;
 
-    DCHECK(c != NULL && c->cmp_op != OPCMP_NONE && c->cmp_tok != NULL && c->src != NULL,
+    DCHECK(c != NULL && c->cmp_op != OPCMP_NONE && c->cmp_tok != NULL && CSRC(c) != NULL,
            "an equality's holding arm was pinned off a value that records no equality with a token and a "
            "provenance — decide.c pins only where concolic_cmp answered all three");
     DCHECK(c->cmp_src_own == 0 || c->cmp_src_own == 1,
            "an equality reached the pin without stating whether its subject is the value its `src` names — the "
            "two equality mints state it, so this result came through a third, and its pin would be filed "
            "under a source the subject may only have been derived from");
-    return concolic_pin_store(c->cmp_src_own ? c->src : NULL, c->root, (ConcolicLit)c->cmp_kind, c->cmp_tok,
+    return concolic_pin_store(c->cmp_src_own ? CSRC(c) : NULL, c->root, (ConcolicLit)c->cmp_kind, c->cmp_tok,
                               (JSConcolicEqOp)c->cmp_algo);
 }
 
@@ -2935,15 +2942,15 @@ int concolic_pin_tostring(JSValueConst v, const char *s)
         CHECK(e->tostr, "concolic: OOM recording a ToString determination");
     }
     /* `e` is dead from here: concolic_pin_store may grow the head by realloc. */
-    if (!c->src_self || !c->src) return 0;
-    ty = tyf_of_cty(c->ty) & concolic_types(c->src);
+    if (!c->src_self || !CSRC(c)) return 0;
+    ty = tyf_of_cty(c->ty) & concolic_types(CSRC(c));
     if (ty & (CONCOLIC_TYF_OBJECT | CONCOLIC_TYF_FUNCTION)) return 0;
     if ((ty & CONCOLIC_TYF_NULL) && strcmp(s, "null") == 0) return 0;
     if ((ty & CONCOLIC_TYF_UNDEFINED) && strcmp(s, "undefined") == 0) return 0;
     if ((ty & CONCOLIC_TYF_BOOLEAN) && (strcmp(s, "true") == 0 || strcmp(s, "false") == 0)) return 0;
     if ((ty & (CONCOLIC_TYF_NUMBER | CONCOLIC_TYF_BIGINT)) && tostring_numeric_spelling(s)) return 0;
     if (!(ty & CONCOLIC_TYF_STRING)) return 0;
-    pinned = concolic_pin_store(c->src, c->root, CONCOLIC_LIT_STRING, s, JS_CONCOLIC_EQ_STRICT);
+    pinned = concolic_pin_store(CSRC(c), c->root, CONCOLIC_LIT_STRING, s, JS_CONCOLIC_EQ_STRICT);
     DCHECK(pinned, "a String pin under a strict equality was refused, and the store refuses only a BigInt, an "
                    "unspelled kind or a loose equality");
     return pinned;
@@ -2959,8 +2966,8 @@ const char *concolic_pin_bytes(JSValueConst v) {
     /* The source's pin is read only where the value's own `src` names it, and that precondition is checked, not
        asserted: a derived value is ordinary page code (`el.setAttribute('t', 'x-' + cfg.theme)` carries
        `cfg.theme`'s `src`), so its pin is its operand's and answers nothing here. */
-    if (c->src_self && c->src) {
-        e = cons_lookup(c->src);
+    if (c->src_self && CSRC(c)) {
+        e = cons_lookup(CSRC(c));
         if (e && e->val) return e->val;
     }
     /* What any value with an identity can have instead: its ToString, determined by a holding test over it. */
@@ -3961,8 +3968,8 @@ static int concolic_lead_hook(JSValueConst v)
     const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
     int row;
 
-    if (!c || !c->src_self || !c->src) return 0;
-    row = src_row(c->src, strlen(c->src));
+    if (!c || !c->src_self || !CSRC(c)) return 0;
+    row = src_row(CSRC(c), strlen(CSRC(c)));
     if (row < 0 || g_srcs[row].parent) return 0;
     return (unsigned char)g_srcs[row].prefix;
 }
@@ -5229,12 +5236,12 @@ static void member_row_file(const Concolic *c, const char *src, const char *iden
 {
     int p;
 
-    if (!c->src || !c->root || !field || c->src_own != 1) return;
-    p = member_row_of(c->src);
-    if (p < 0 && strcmp(c->src, c->root)) return;   /* neither a root's own read nor a filed member */
+    if (!CSRC(c) || !c->root || !field || c->src_own != 1) return;
+    p = member_row_of(CSRC(c));
+    if (p < 0 && strcmp(CSRC(c), c->root)) return;   /* neither a root's own read nor a filed member */
     if (member_row_of(src) >= 0) return;
-    if (p < 0 && !strcmp(c->src, c->root) && root_declared_row(c->root) >= 0)
-        p = member_row_add(c->src, c->ident, c->root, NULL, 0, 0);
+    if (p < 0 && !strcmp(CSRC(c), c->root) && root_declared_row(c->root) >= 0)
+        p = member_row_add(CSRC(c), c->ident, c->root, NULL, 0, 0);
     if (p < 0) return;
     {
         int n = g_members[p].n + 1;
@@ -5573,8 +5580,8 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
                    "of the two landed last");
             rc->member = reclaim_strdup(name);
             CHECK(rc->member, "concolic: OOM recording the name a member read went through");
-            if (c->src_own == 1 && c->src) {
-                rc->facet_src = reclaim_strdup(c->src);
+            if (c->src_own == 1 && CSRC(c)) {
+                rc->facet_src = reclaim_strdup(CSRC(c));
                 CHECK(rc->facet_src, "concolic: OOM naming a member read's parent");
             }
             JS_FreeCString(ctx, name);
@@ -5683,8 +5690,8 @@ static unsigned tyf_out_of(const Concolic *c)
 {
     const Cons *e;
 
-    if (!g_type_facet_any || !c || c->src_own != 1 || !c->src) return 0;
-    e = cons_lookup(c->src);
+    if (!g_type_facet_any || !c || c->src_own != 1 || !CSRC(c)) return 0;
+    e = cons_lookup(CSRC(c));
     return e ? e->types_out : 0;
 }
 
@@ -5833,7 +5840,7 @@ void concolic_type_facet_file(JSValueConst v, unsigned admitted)
 
     DCHECK(c != NULL && admitted != 0 && !(admitted & ~CONCOLIC_TYF_ALL),
            "a type facet was filed on a value that is not unknown input, or with an empty or foreign type set");
-    if (c->src_own == 1 && c->src) type_facet_narrow(c->src, admitted);
+    if (c->src_own == 1 && CSRC(c)) type_facet_narrow(CSRC(c), admitted);
 }
 
 void concolic_ordering_facet(JSValueConst cond, int holds)
@@ -5864,7 +5871,7 @@ static unsigned eq_admitted(JSContext *ctx, const Concolic *c, int holds, const 
         *subject = c->cmp_typeof_of;
         return holds ? row : CONCOLIC_TYF_ALL & ~row;
     }
-    if (c->cmp_src_own == 1 && c->src) *subject = c->src;
+    if (c->cmp_src_own == 1 && CSRC(c)) *subject = CSRC(c);
     if (c->cmp_algo != JS_CONCOLIC_EQ_LOOSE) return tyf_strict((ConcolicLit)c->cmp_kind, c->cmp_tok, holds);
     if (c->cmp_kind == CONCOLIC_LIT_STRING) {
         JSValue str = JS_NewString(ctx, c->cmp_tok);
@@ -5906,7 +5913,7 @@ void concolic_lang_file(JSValueConst v, const ConcolicLang *lang, int member)
 
     DCHECK(c != NULL && lang != NULL && lang->in != NULL && (member == 0 || member == 1),
            "a language facet was filed on a value that is not unknown input, or with no language or arm");
-    if (c->src_own != 1 || !c->src) return;
+    if (c->src_own != 1 || !CSRC(c)) return;
     for (b = 0; b < g_nlangs && g_langs[b] != lang; b++) {}
     if (b == g_nlangs) {
         CHECK(g_nlangs < (int)(sizeof g_langs / sizeof g_langs[0]),
@@ -5916,11 +5923,11 @@ void concolic_lang_file(JSValueConst v, const ConcolicLang *lang, int member)
                 lang->member, lang->nonmember);
         g_langs[g_nlangs++] = lang;
     }
-    e = cons_entry(c->src);
+    e = cons_entry(CSRC(c));
     if (member) e->lang_in |= (unsigned short)(1u << b);
     else e->lang_out |= (unsigned short)(1u << b);
     DCHECKF(!(e->lang_in & e->lang_out), "%s is both in and out of one language on this flow's path — a "
-            "component forked over membership it had already decided", c->src);
+            "component forked over membership it had already decided", CSRC(c));
 }
 
 int concolic_lang_admits(const char *subject, const char *tok)
@@ -6511,7 +6518,7 @@ int concolic_cmp(JSValueConst v, const char **psrc, ConcolicLit *pkind, const ch
            "a comparison result carries a pin token with no KIND — the two are written together at pred_new "
            "and asserted together there, so a value holding only the spelling is one minted somewhere that "
            "does not go through that mint, and its pin would concretize a source to the wrong type");
-    if (psrc) *psrc = c->src;
+    if (psrc) *psrc = CSRC(c);
     if (pkind) *pkind = (ConcolicLit)c->cmp_kind;
     if (ptok) *ptok = c->cmp_tok;
     return c->cmp_op;
@@ -8874,8 +8881,8 @@ JSValue concolic_typeof_hook(JSContext *ctx, JSValueConst v) {
 
         if (rc) rc->is_typeof = 1;
         if (rc) rc->typeof_types = (unsigned short)tyf_stated(oc);
-        if (rc && oc->src_own == 1 && oc->src) {
-            rc->typeof_of = reclaim_strdup(oc->src);
+        if (rc && oc->src_own == 1 && CSRC(oc)) {
+            rc->typeof_of = reclaim_strdup(CSRC(oc));
             CHECK(rc->typeof_of, "concolic: OOM naming a typeof result's operand");
         }
     }
@@ -9770,10 +9777,15 @@ static JSValue concolic_alloc_shaped(JSContext *ctx, const char *shape, const ch
     CHECK(c->shape, "concolic: OOM copying a display shape");
     c->src = src ? shape_bounded(src) : NULL;
     CHECK(!src || c->src, "concolic: OOM copying a source's provenance");
+    if (c->src && !strcmp(c->src, c->shape)) {
+        free(c->src);
+        c->src = NULL;
+        c->src_is_shape = 1;
+    }
     /* A value whose injection identity is its own display shape names itself by it: a member read, a call
        result, a `typeof`. A source read names itself under a src that is not its shape (pin_src_names_self);
        a derivation that inherited an operand's src does not. */
-    c->src_own = (signed char)(c->src != NULL && !strcmp(c->src, c->shape));
+    c->src_own = (signed char)c->src_is_shape;
     c->root = root ? reclaim_strdup(root) : NULL;
     CHECK(!root || c->root, "concolic: OOM copying a value's delivery root");
     c->root_whose = root_whose;   /* one fact with the root above — see the field and the assert */
@@ -9958,7 +9970,7 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
            is in hand. */
         {
             const Concolic *rc = concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
-            DCHECK(!rc || !rc->src || rc->src_self,
+            DCHECK(!rc || !CSRC(rc) || rc->src_self,
                    "a SOURCE read was minted carrying its own provenance and no claim that the provenance "
                    "NAMES it — `src_self` is what concolic_example's DETERMINED arm tests, so this value will "
                    "answer NONE for a pin taken over its own source and every address composed from it will "
@@ -10000,7 +10012,7 @@ const char *concolic_shape_c(JSValueConst v) {
 
 const char *concolic_src_c(JSValueConst v) {
     Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
-    return c ? c->src : NULL;
+    return c ? CSRC(c) : NULL;
 }
 
 /* A property over the whole root set (concolic.h has the two questions). The walk is paid at the join:
@@ -10113,8 +10125,8 @@ static ConcolicExState example_state_of(const Concolic *c, const Cons **ppin)
 {
     *ppin = NULL;
     if (!c) return CONCOLIC_EX_NONE;
-    if (g_pin_any && c->src_self && c->src) {
-        const Cons *p = cons_lookup(c->src);
+    if (g_pin_any && c->src_self && CSRC(c)) {
+        const Cons *p = cons_lookup(CSRC(c));
         /* `val` is the determination and `ppin` is not: concolic_pin files a loose equality's holding
            arm without writing a value, so an entry is often present with nothing pinned (`pin_of`'s test). */
         if (p && p->val) { *ppin = p; return CONCOLIC_EX_DETERMINED; }
