@@ -27387,7 +27387,7 @@ TF_UNIT void probes_candstarve(const char *js, Probe *tab, int *n) {
              "the innerHTML <- location.hash search did not fire while its document's family kept emitting: its "
              "candidates were not served as arms of that family");
     const Probe rows[] = {
-        { "cs-fired", fw_tt, "'csOut'", SESS_EXPLORE, fw_why },
+        { "fst-fired", fw_tt, "'fstOut'", SESS_EXPLORE, fw_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

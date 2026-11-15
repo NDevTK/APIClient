@@ -13,15 +13,15 @@
 
 static const char HTML_CANDSTARVE[] =
     "<!doctype html><html><body>"
-    "<div id='csOut'></div>"
+    "<div id='fstOut'></div>"
     "<script>"
-    "var csH = decodeURIComponent(location.hash.slice(1));"
-    "var csAcc = 0;"
-    "for (var csI = 0; csI < 400000; csI++) csAcc = (csAcc + csI) % 1000003;"
-    "document.getElementById('csOut').innerHTML = csH;"
-    "var csN = 0;"
-    "function csTick() { csN++; fetch('/api/cs' + csN); setTimeout(csTick, 0); }"
-    "csTick();"
+    "var fstH = decodeURIComponent(location.hash.slice(1));"
+    "var fstAcc = 0;"
+    "for (var fstI = 0; fstI < 400000; fstI++) fstAcc = (fstAcc + fstI) % 1000003;"
+    "document.getElementById('fstOut').innerHTML = fstH;"
+    "var fstN = 0;"
+    "function fstTick() { fstN++; fetch('/api/fst' + fstN); setTimeout(fstTick, 0); }"
+    "fstTick();"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
