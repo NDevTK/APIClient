@@ -1800,7 +1800,8 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed",
                                         "/api/sl-spread-owed", "/api/sl-cdp-owed", "/api/sl-rf-owed",
                                         "/api/sl-store-owed", "/api/sl-take-owed", "/api/sl-await-owed",
-                                        "/api/sl-indexof-owed", "/api/sl-pairs-owed", "/api/sl-wide-owed" };
+                                        "/api/sl-indexof-owed", "/api/sl-pairs-owed", "/api/sl-wide-owed",
+                                        "/api/sl-dom-owed", "/api/sl-tokens-owed" };
 
     urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
@@ -3137,6 +3138,8 @@ TF_DOCS[] = {
     { "salebody", HTML_SALEBODY },
     { "salewide", HTML_SALEWIDE },
     { "protobody", HTML_PROTOBODY },
+    { "saledom", HTML_SALEDOM },
+    { "saletokens", HTML_SALETOKENS },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20522,6 +20525,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sold holding an activation suspended at its await that only the await continuation's closures name.
    sale-indexof-*, sale-pairs-*: as sale-find-*, for a member sold in a getter Array.prototype.indexOf read, or at a
    Web IDL pair iterator's next. */
+/* sale-dom-*: as sale-store-*, for a member whose DOM head holds a created element's link and an attribute it set
+   on a baseline element. sale-tokens-*: the same for a member holding the DOMTokenList its own read built and the
+   class attribute the list wrote. */
 /* sale-body-floor-funded: in salebody, the owed reply's record was built with the allocator at its floor, a member
    was sold to fund it, and it holds the whole body. sale-body-floor-reports: the owing member reported the body's
    length. sale-wide-floor-refused: in salewide, a sale at the floor whose storage outgrew the block it gave back
@@ -20566,6 +20572,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int bf = 1, br = 1;
     const char *wfwhy = NULL, *wswhy = NULL;
     int wf = 1, ws = 1;
+    int dmw = 1, dmr = 1, tlw = 1, tlr = 1;
+    const char *dmwwhy = NULL, *dmrwhy = NULL, *tlwwhy = NULL, *tlrwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
@@ -20933,6 +20941,37 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "activation did not return within the session and resume it with the promise's value");
     }
     {
+        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;
+        const char *unarmed = "NOT ARMED: the act sold nothing";
+
+        fold_row(&dmw, &dmwwhy, armed, unarmed);
+        fold_row(&dmw, &dmwwhy, gk_end && !tf_span_has(gk, gk_end, "\"dom head\""),
+                 "a sale waited on a DOM head (`dom head`), or the result carries no `waitsGapKinds`: the member's "
+                 "document writes were not kept for its restore");
+        fold_row(&dmr, &dmrwhy, armed, unarmed);
+        fold_row(&dmr, &dmrwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&dmr, &dmrwhy, param_value_is(js, "/api/sl-dom-busy", "n", "100000")
+                                    && param_value_is(js, "/api/sl-dom-busy", "a", "dv")
+                                    && param_value_is(js, "/api/sl-dom-busy", "c", "1"),
+                 "NOT REACHED: no /api/sl-dom-busy?n=100000&a=dv&c=1 record, so the member sold holding document "
+                 "writes did not return within the session reading its attribute and its appended element");
+        fold_row(&tlw, &tlwwhy, armed, unarmed);
+        fold_row(&tlw, &tlwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class IndexedProperties #")
+                                    && !tf_span_has(gk, gk_end, "\"dom head\""),
+                 "a sale waited on an indexed-property object (`class IndexedProperties`) or a DOM head, or the "
+                 "result carries no `waitsGapKinds`: the member's own DOMTokenList was not written");
+        fold_row(&tlr, &tlrwhy, armed, unarmed);
+        fold_row(&tlr, &tlrwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&tlr, &tlrwhy, param_value_is(js, "/api/sl-tokens-busy", "n", "100000")
+                                    && param_value_is(js, "/api/sl-tokens-busy", "l", "1")
+                                    && param_value_is(js, "/api/sl-tokens-busy", "v", "slt")
+                                    && param_value_is(js, "/api/sl-tokens-busy", "s", "1"),
+                 "NOT REACHED: no /api/sl-tokens-busy?n=100000&l=1&v=slt&s=1 record, so the member holding its "
+                 "own DOMTokenList did not return within the session reading the token it added");
+    }
+    {
         const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
                           param_value_is(js, "/api/sl-take-done", "b", "22");
         const char *unarmed = "NOT ARMED: the act sold nothing, or the member owing /api/sl-take-owed did not report "
@@ -21122,6 +21161,10 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-body-floor-reports", br, "slBdOwe", SESS_EXPLORE, brwhy },
         { "sale-wide-floor-refused", wf, "slWdOwe", SESS_EXPLORE, wfwhy },
         { "sale-wide-floor-sized", ws, "slWdOwe", SESS_EXPLORE, wswhy },
+        { "sale-dom-written", dmw, "slDmOwe", SESS_EXPLORE, dmwwhy },
+        { "sale-dom-returns", dmr, "slDmOwe", SESS_EXPLORE, dmrwhy },
+        { "sale-tokens-written", tlw, "slTlOwe", SESS_EXPLORE, tlwwhy },
+        { "sale-tokens-returns", tlr, "slTlOwe", SESS_EXPLORE, tlrwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },

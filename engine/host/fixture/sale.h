@@ -11,8 +11,9 @@
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
    `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore`,
-   `saletake`, `saleawait`, `saleindexof`, `salepairs`, `salebody` and `salewide` are described at their
-   constants. Twenty-nine of test_forced.c's documents (TF_DOCS), each ending with the TF_CANVAS_INK it defines. */
+   `saletake`, `saleawait`, `saleindexof`, `salepairs`, `salebody`, `salewide`, `saledom` and `saletokens` are
+   described at their constants. Thirty-one of test_forced.c's documents (TF_DOCS), each ending with the
+   TF_CANVAS_INK it defines. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
 #ifndef TF_CANVAS_INK
@@ -559,6 +560,49 @@ static const char HTML_SALEWIDE[] =
     "} else {"
     TF_SALE_BUSY
     "  fetch('/api/sl-wide-busy?n=' + slN);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm writes the document before its loop, appending an element it creates and
+   setting an attribute on the body, so the member sold beside the owing one holds a DOM head (dom_cow.c) of a
+   created node's link and a baseline element's attribute; its report reads both back. */
+static const char HTML_SALEDOM[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slDmOwe = location.hash === '#owe';"
+    "if (slDmOwe) {"
+    "  fetch('/api/sl-dom-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-dom-done?b=' + t.length); });"
+    "} else {"
+    "  var slDmE = document.createElement('i');"
+    "  document.body.appendChild(slDmE);"
+    "  document.body.setAttribute('data-sl', 'dv');"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-dom-busy?n=' + slN + '&a=' + document.body.getAttribute('data-sl') +"
+    "        '&c=' + (slDmE.parentNode === document.body ? 1 : 0));"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `saledom`'s shape where the busy arm's write is a token added through the body's classList, so the member sold
+   beside the owing one holds the DOMTokenList its own read built (an indexed-property object, idl_indexed.c) and
+   the class attribute's entry in its DOM head; its report reads the list back by index and by identity. */
+static const char HTML_SALETOKENS[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slTlOwe = location.hash === '#owe';"
+    "if (slTlOwe) {"
+    "  fetch('/api/sl-tokens-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-tokens-done?b=' + t.length); });"
+    "} else {"
+    "  var slTlL = document.body.classList;"
+    "  slTlL.add('slt');"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-tokens-busy?n=' + slN + '&l=' + slTlL.length + '&v=' + slTlL[0] +"
+    "        '&s=' + (slTlL === document.body.classList ? 1 : 0));"
     "}"
     "</script>"
     TF_CANVAS_INK
