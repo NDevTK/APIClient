@@ -283,6 +283,19 @@ function docSinkPinned(g, f) {
     ? null : f + " is not {source, equals, delivery: address|navigable-name[, deliveryPrefix: #|?[, deliveryKey]]} "
            + "with a prefix exactly on an address and a key only beside the query";
 }
+/* A fire-verified entry's `attack` (solver/attack.c): the attacker's ordered steps, today exactly one, the open of
+   an http(s) address the URL parser reads back as itself, which is the bytes the engine's reads answered. */
+function docSinkAttack(a, f) {
+  if (!(Array.isArray(a) && a.length === 1)) return f + " is not a one-step array";
+  const s = a[0];
+  if (!(docIsRecord(s) && Object.keys(s).join(",") === "step,address" && s.step === "open" &&
+        typeof s.address === "string"))
+    return f + "[0] is not {step: open, address}";
+  let u = null;
+  try { u = new URL(s.address); } catch (_) { u = null; }   // engine text: a non-URL is a refusal, not a throw
+  return u !== null && (u.protocol === "https:" || u.protocol === "http:") && u.href === s.address
+    ? null : f + "[0].address " + JSON.stringify(s.address) + " is not an http(s) URL the URL parser reads back as itself";
+}
 function docSink(e, f) {
   if (!docIsRecord(e)) return f + " is not an object";
   if ("delivery" in e && SINK_DELIVERIES.indexOf(e.delivery) < 0)
@@ -315,6 +328,9 @@ function docSink(e, f) {
     why = (Array.isArray(e.principalPins) && e.principalPins.length > 0 ? null : f + ".principalPins is not a non-empty array") ||
           docEach(e.principalPins, f + ".principalPins", docSinkPin);
   if (why === null && "poc" in e && !docIsName(e.poc)) why = f + ".poc is not a non-empty string";
+  if (why === null && ("attack" in e) !== ("poc" in e))
+    why = f + " states an attack exactly where it is not a fire-verified entry";
+  if (why === null && "attack" in e) why = docSinkAttack(e.attack, f + ".attack");
   if (why === null && "acts" in e)
     why = ("poc" in e ? null : f + " states acts on a parked search, which only a fire-verified entry carries") ||
           (Array.isArray(e.acts) && e.acts.length > 0 ? null : f + ".acts is not a non-empty array") ||

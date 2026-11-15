@@ -807,9 +807,11 @@ the payload's code ran in a document of the delivered origin, not that the sink 
 
 - `startExploitProbe` in `offscreen-brain.js` mints the marker with `crypto.randomUUID`, and `buildLiveDelivery`
   rewrites the engine's fire marker into `(opener||parent).postMessage('<marker>','*')`, a post to the attacker
-  page that opened or embeds the delivered document. An `address` delivery produces a PoC: the page the sink was
-  observed on, re-parsed by the URL parser, with its fragment (and for a query delivery, its query) cleared and
-  the payload appended at the component the engine declared. A `cross-document-message` delivery whose acts are
+  page that opened or embeds the delivered document. Every delivery opens the address of the record's `attack`
+  (`solver/attack.c`): the engine composes it from the reads its fired world answered, every address source
+  already placed, and the zone composes none of it. An `address` delivery produces a PoC from it, unless the
+  marker reaches it percent-encoded (a query tuple), which is a stated reason until the engine solves the
+  witness bytes itself. A `cross-document-message` delivery whose acts are
   messages on one route, with data, from one origin under the attacker site (or none stated) produces one too
   (`_messagePosts`): the attacker page opens the victim and posts the acts' data in order every 250 ms over the
   wait, or embeds it and posts after its load, each post targeting the victim's origin, and the attacker page

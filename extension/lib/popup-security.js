@@ -939,7 +939,6 @@ function renderSecurityPanel() {
                        sourceUrl: entry.sourceUrl, pageUrl: entry.pageUrl, findingId: key };
       if (item.delivery)       probeObj.delivery = item.delivery;
       if (item.deliveryPrefix) probeObj.deliveryPrefix = item.deliveryPrefix;
-      if (item.deliveryKey)    probeObj.deliveryKey = item.deliveryKey;
       if (item.precondition)   probeObj.precondition = item.precondition;
       if (item.cspBlocks)      probeObj.cspBlocks = item.cspBlocks;
       if (item.trustedTypes)   probeObj.trustedTypes = item.trustedTypes;
@@ -950,7 +949,9 @@ function renderSecurityPanel() {
       if (item.principalDemand) probeObj.principalDemand = item.principalDemand;
       if (item.principalPins)   probeObj.principalPins = item.principalPins;
       if (item.acts)            probeObj.acts = item.acts;
-      // The other attacker sources the fired path pinned, which the delivery places beside the payload.
+      // The engine's attack (the address it opens, every address source already placed), and the other sources
+      // the fired path pinned, which the delivery refuses where the attack does not state them yet.
+      if (item.attack)          probeObj.attack = item.attack;
       if (item.pinnedSources)   probeObj.pinnedSources = item.pinnedSources;
       var probe = JSON.stringify(probeObj);
       var verifyBtn = domElement("button", { class: "verify-btn", "data-probe": probe, "data-key": key },

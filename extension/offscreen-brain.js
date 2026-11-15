@@ -1643,31 +1643,13 @@ function _pruneProbeSessions() {
   }
 }
 
-// PERFORM the delivery the ENGINE declared. This layer owns MECHANISM — window.open, a real user gesture, the
-// sandboxed attacker page — and owns NO vocabulary: which source is reached how is declared in C beside that
-// source's other browser constraints (`concolic_declare_source` in the component that owns it), and arrives on
-// the @S record as `delivery` + `deliveryPrefix`.
-//
-// WHAT THIS REPLACES, and why it could never have worked. The old builder matched
-// `/\{(hash|search|pm|reply)\}/` against a `shape` field — a second, host-side statement of the attacker-source
-// taxonomy, in a spelling the engine has never emitted (it says `location.hash`, `location.search`,
-// `document.cookie`, `document.referrer`), against a field that is not on the record at all. So every finding
-// this engine has ever produced failed at the first regex, and the taxonomy had a `pm` arm for a source no
-// component declares. CLAUDE.md puts each source's intrinsic browser constraints in the engine — the WHATWG
-// per-component encode sets, the fragment/query difference, the delivery prefix — so a second table of them
-// here is a copy that drifts, and this one had already drifted into being non-functional.
-//
-// ENGINE AGREEMENT: the live PoC is the ENGINE's exact solved breakout input (its `poc` field) — the input a
-// candidate-replay flow drove through the REAL page code+branches+filters to the sink where it broke out. We do
-// NOT re-derive a payload (a second solver would diverge: no gate-guided prefix, no filter bypass, not the
-// transform-surviving form the engine found). The ONLY edit is (a) mapping the engine's fire-marker X9 to the
-// verifier's witness, a post of the marker to the attacker page (background.js pocAttackerWitness relays it as
-// PROBE_HIT) — and (b) placing it through the declared mechanism, so
-// real Chrome, not the model, is ground truth. Disagreement is a precise engine-fidelity bug.
-//
-// Returns {pocJs, payload, context, source, delivery} — or pocJs:null with `why` when the declared mechanism is
-// one this layer cannot PERFORM. That is an answer, not a failure: the finding stands (the engine fire-verified
-// the breakout), and `why` names the mechanism rather than a missing field.
+// Live verify performs the delivery the engine declared. This layer owns mechanism (window.open, the person's
+// click, the attacker page) and no vocabulary: which source is reached how is declared in C beside the source
+// (`concolic_declare_source`) and arrives on the @S record as `delivery` and `deliveryPrefix`. The address it
+// opens is the record's `attack` (solver/attack.c), composed from the reads the fired world answered, and the
+// payload is the engine's `poc`; neither is re-derived here, so a disagreement with Chrome is an engine bug.
+// buildLiveDelivery answers {pocJs, payload, context, source, delivery}, or pocJs null with `why` naming a
+// mechanism this layer cannot perform; the finding stands either way.
 // The message acts a PoC's fire was verified under, as a `why`: no live run here posts a message, so a PoC
 // carrying one is engine-fired and live-unverified, and the sentence says from which origin a reproduction must
 // post (solve.h's act `origin`) and who holds it (`originOwned`). Null for a PoC with no message act.
@@ -1733,39 +1715,25 @@ function _messagePosts(acts, call) {
            data: msgs.map(function (a) { return mark(a.data); }) };
 }
 
-/* The page address with the attacker sources the fired path pinned beside the payload (solve.h's
-   `pinnedSources`) placed in it: a whole component through its URL setter, which strips the prefix and applies
-   the component's percent-encode set as a navigation's parse does, and the query's tuples as `key=value`
-   through the URL §5.2 serializer, which are the whole query unless a whole-query value was pinned (that value
-   decides every tuple, as the engine composes it). `tuples` is returned too, for a payload that is itself a
-   tuple of the query to lead, and `fragment`, the pinned fragment with its `#` or "" where none was pinned.
-   Answers {url, tuples, fragment} or {why}. */
-function _pinnedAddress(pageUrl, pinnedSources) {
-  var url;
-  try { url = new URL(pageUrl); }
-  catch (_) {
-    return { why: "the page this sink was observed on has no parseable address (" + JSON.stringify(pageUrl)
-                  + "), so the sources its path pinned have no address to be placed in." };
-  }
-  var tuples = [], whole = false, fragment = "";
+/* The address the engine's attack opens (solver/attack.c): the victim's address with every address source the
+   fired world delivered already placed, the bytes its reads answered, so this layer composes none of it. A pin
+   on another mechanism is not yet a step of the attack, so it is answered as a reason. Answers {url} or {why}. */
+function _attackAddress(attack, pinnedSources) {
+  if (!Array.isArray(attack))
+    return { why: "the engine build that recorded this finding states no attack, so there is no address to open." };
+  DCHECK(attack.length === 1 && attack[0].step === "open" && typeof attack[0].address === "string",
+         "an attack arrived that is not the one open step the engine states — bridge.js docSinkAttack admits no other");
   for (var i = 0; i < (pinnedSources || []).length; i++) {
     var g = pinnedSources[i];
     if (g.delivery !== "address")
       return { why: "the path reaching this sink pinned `" + g.source + "` to " + JSON.stringify(g.equals)
-                    + ", which the attacker sets by the `" + g.delivery + "` delivery this layer does not perform." };
-    DCHECK(g.deliveryPrefix === "#" || g.deliveryPrefix === "?",
-           "a pinned source's `address` delivery names neither the fragment nor the query — the result door "
-           + "(docSink) admits only those two");
-    if (g.deliveryKey) tuples.push(g.deliveryKey + new URLSearchParams([["", g.equals]]).toString());
-    else if (g.deliveryPrefix === "#") { url.hash = g.equals; fragment = url.hash; }
-    else { url.search = g.equals; whole = true; }
+                    + ", which the attacker sets by the `" + g.delivery + "` delivery the engine's attack does not "
+                    + "state as a step yet." };
   }
-  if (whole) tuples = [];
-  else if (tuples.length) url.search = tuples.join("&");
-  return { url: url, tuples: tuples, fragment: fragment };
+  return { url: attack[0].address };
 }
 
-function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deliveryKey, pageUrl, marker,
+function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack, marker,
                            principalDemand, principalPins, precondition, acts, waitMs, pinnedSources) {
   DCHECK(typeof poc === "string" && poc.length > 0,
          "an @S live-verify was started with no engine poc — solve_json_array emits `poc` on every fire-verified "
@@ -1783,14 +1751,6 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deli
   var payload = String(poc).split("X9()").join(call).split("X9").join(call);
   var context = "engine:" + (sinkName || "?");
   var out = { pocJs: null, payload: payload, context: context, source: source || null };
-  /* EVERY ARM ANSWERS THE FULL RECORD, INCLUDING THIS ONE — it used to return `{pocJs, why}` alone, above the
-     line that builds `payload`, so the one caller's own assert ("it returns {pocJs, payload, context, source}
-     on every arm including the ones it cannot perform") aborted on a finding whose page address was never
-     recorded. The finding's breakout is still real; what is missing is a document to navigate. */
-  if (!pageUrl) {
-    out.why = "no page url recorded for this finding — a live delivery navigates the page the sink was observed on";
-    return out;
-  }
   if (precondition) {
     // solve.h's `precondition`: a root no attacker writes from outside the victim's own state. The sink is
     // reached and the breakout fired in the model, but there is no attacker delivery to perform.
@@ -1805,13 +1765,13 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deli
     out.why = "the engine states neither a delivery nor a precondition for source `" + (source || "?") + "`.";
     return out;
   }
-  // The page the delivery navigates is the observed one with every other source the fired path pinned.
-  var pinned = _pinnedAddress(pageUrl, pinnedSources);
-  if ("why" in pinned) {
-    out.why = pinned.why;
+  // The page the delivery navigates is the engine's: its attack's open step.
+  var opened = _attackAddress(attack, pinnedSources);
+  if ("why" in opened) {
+    out.why = opened.why;
     return out;
   }
-  pageUrl = pinned.url.href;
+  var pageUrl = opened.url;
   // A message act is a post from another document, which the person's steps in the delivered document cannot
   // make, so a PoC carrying one beside another delivery is stated rather than armed.
   var msgWhy = _messageActsWhy(acts);
@@ -1830,79 +1790,27 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deli
     return out;
   }
   if (delivery === "address") {
-    // The payload rides the VICTIM'S OWN address, at the component the engine's prefix names. A third component
-    // would mean the engine grew an address source this layer has no placement for — a contract drift, not a
-    // page state, so it asserts rather than degrading to one of the two it knows.
+    /* The payload rides the victim's own address, already placed by the engine at the component its prefix
+       names (deliveryPrefix only labels that component for the near-miss reading).
+       Named residual. Not covered: the witness. The engine fire-verified its marker `X9`, and this arm replaces
+       the marker's spelling in the address with the witness call, so Chrome receives bytes the engine did not
+       prove, and a marker a tuple's serializer encoded (`X9%28%29`) has no spelling to replace. Next diff
+       builds: the engine solving and firing the witness expression itself. Absence shows as: a keyed-query PoC
+       answering this arm's encoded-marker reason. */
     DCHECK(deliveryPrefix === "#" || deliveryPrefix === "?",
            "an `address` delivery arrived whose component is neither `#` nor `?` (got "
-           + JSON.stringify(deliveryPrefix) + ") — the result door (docSink) admits only those two beside an "
-           + "`address` delivery, so the relay from the stored finding changed it");
-    DCHECK(deliveryKey === undefined || (deliveryPrefix === "?" && typeof deliveryKey === "string" && deliveryKey),
-           "a deliveryKey arrived beside a component other than the query — the result door (docSink) admits "
-           + "it only beside `?`");
-    var frag = deliveryPrefix === "#";
-    /* THE ADDRESS IS BUILT THROUGH THE URL PARSER, AND IT IS RETURNED, because it is not only the thing to
-       navigate to — it is the thing a HIT IS ATTRIBUTED AGAINST. `pageUrl.split("#")[0]` produced a string
-       nobody had parsed, so an unparseable pageUrl became an unparseable window.open argument and there was
-       no origin to compare a reporting document's principal to. A page whose address does not parse has no
-       document to navigate and no origin to attribute to, which is an answer, not a build failure. */
-    var base;
-    try { base = new URL(pageUrl); }
-    catch (_) {
-      out.why = "the page this sink was observed on has no parseable address (" + JSON.stringify(pageUrl)
-              + "), so there is no document to navigate to and no origin a hit could be attributed to.";
+           + JSON.stringify(deliveryPrefix) + ") — the result door (docSink) admits only those two");
+    if (pageUrl.indexOf("X9%28") >= 0) {
+      out.why = "the engine's fire marker reaches this address percent-encoded by the query's serializer, so the "
+              + "witness has no spelling to take its place until the engine solves the witness bytes itself.";
       return out;
     }
-    // A tuple's value is written through the browser's own URL §5.2 serializer, which the page's §5.1 parse
-    // undoes; a whole component is placed raw (below). The payload's tuple leads the pinned ones, as the
-    // engine composed the query it fired under.
-    var placed = deliveryKey ? deliveryKey + new URLSearchParams([["", payload]]).toString() : payload;
-    DCHECK(frag || !!deliveryKey || pinned.tuples.length === 0,
-           "the query's pinned tuples arrived beside a payload that is the whole query — the engine composes a "
-           + "pinned tuple onto the payload's base only where the payload is itself a tuple");
-    base.hash = "";                       // empty string ⇒ fragment null ⇒ no trailing `#` in href
-    if (frag) {
-      out.targetUrl = base.href + "#" + placed;
-    } else {
-      base.search = "";
-      out.targetUrl = base.href + "?" + [placed].concat(pinned.tuples).join("&") + pinned.fragment;
-    }
-    out.targetOrigin = base.origin;       // OUR expectation, compared against the browser's MessageSender.origin — never the reverse
-    /* WHICH COMPONENT THE PAYLOAD WAS PLACED IN, stated here because this is the only place that knows and
-       because a witness reading needs it. A delivery witness compares the FULL address, so the component never
-       decides one; the NEAR-MISS reading — a top-level document of the delivered origin arriving at the same
-       address APART FROM the payload's own component — cannot be answered without it. One comparison serving
-       both components would be decided by the stricter of the two: stripping only the fragment answers the `#`
-       arm and silently reads a `?` delivery's near miss as nothing at all, which is the state that reading
-       exists to make visible. */
+    var frag = deliveryPrefix === "#";
+    out.targetUrl = pageUrl.split("X9()").join(call).split("X9").join(call);
+    out.targetOrigin = new URL(pageUrl).origin;   // compared against the browser's MessageSender.origin, never the reverse
+    // Which component holds the payload: the near-miss reading compares the address apart from it.
     out.deliveryComponent = frag ? "fragment" : "query";
-    /* THE PAYLOAD IS NOT PERCENT-ENCODED HERE, AND THAT IS THE AGREEMENT RATHER THAN AN OMISSION. The engine's
-       `poc` is the candidate AS THE SEARCH BUILT IT — the bytes an attacker writes — and the browser's own
-       transform is applied on the way in by concolic_deliver (solver/concolic.c), off the set
-       concolic_declare_source registers per source, and the two components differ in exactly the byte that
-       decides an HTML breakout from a JS one. URL §1.3 Percent-encoded bytes states the fragment set as
-       consisting of the C0 control percent-encode set and U+0020 SPACE, U+0022, U+003C, U+003E, and U+0060 —
-       backtick in, apostrophe out — and states the query set the other way, as U+0020 SPACE, U+0022, U+0023,
-       U+003C and U+003E, over which: The special-query percent-encode set is a percent-encode set consisting
-       of the query percent-encode set and U+0027 (').
-       Re-applying that here would encode the bytes TWICE and every markup breakout would
-       arrive at the page as a literal %3C; pre-encoding them to match would be a second copy of the engine's
-       table on this side, which is the drift CLAUDE.md forbids. So the raw candidate is placed at the component
-       the engine's own prefix names and CHROME performs the transform — the same one transform, applied once,
-       by the two independent implementations whose agreement is the entire point of §LIVE-VERIFY. A byte
-       Chrome encodes and the engine does not is then a real engine-fidelity divergence and reports as one.
-       ITS COMPLETION VALUE IS NOT THE DELIVERY'S ANSWER. HTML §7.2.2.1 "Opening and closing windows"' window open
-       steps answer null at steps 1, 14, 17 and 18 and navigate at step 15, so step 17 ("If windowType is `new
-       with no opener`, then return null") and step 18 answer null for a document that has been navigated. HTML
-       §7.3.1.7 "Navigable target names"' rules for choosing a navigable set that windowType whenever the opening
-       document's own opener policy is `same-origin` or `same-origin-plus-COEP` and its origin is not same origin
-       with its top-level origin. So a null handle is four states wearing one value, three of them deliveries.
-       WHAT DECIDES IT IS `_recordProbeDelivery`, off a document ANNOUNCING ITSELF at `expect.url` with the
-       browser's own origin and frame — see that function. This expression's value is still worth reporting as
-       CONTEXT for a human, because nothing else can observe it, and it gates nothing. `unstated` likewise
-       stops being a delivery outcome and stays a real statement about THIS function: a delivery arm that grows
-       a second statement no longer answers, and it must never be turned into a statement sequence in
-       silence. */
+    // window.open's completion value decides nothing: _recordProbeDelivery latches the browser's commit.
     out.pocJs = "window.open(" + JSON.stringify(out.targetUrl) + ', "_blank");';
     out.delivery = "navigate the victim to a URL whose " + (frag ? "fragment" : "query string") + " is the payload";
     return out;
@@ -2043,8 +1951,8 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deli
 }
 function startExploitProbe(msg) {
   _pruneProbeSessions();
-  const { waitMs, findingId, sinkName, poc, source, delivery, deliveryPrefix, deliveryKey, precondition,
-          principalDemand, principalPins, acts, pinnedSources } = msg || {};
+  const { waitMs, findingId, sinkName, poc, source, delivery, deliveryPrefix, precondition,
+          principalDemand, principalPins, acts, pinnedSources, attack } = msg || {};
   if (!poc) throw new Error("need the engine's poc (the fire-verified breakout input from the @S finding)");
   DCHECK(acts === undefined || (Array.isArray(acts) && acts.length > 0 && acts.every(function (a) {
            return a && ["click", "dispatch", "input", "drop", "scroll", "close-request", "message",
@@ -2129,7 +2037,7 @@ function startExploitProbe(msg) {
   // an ordinary tab and the service worker's named injectors arm; that real click is the user activation
   // window.open needs. When the real page's sink fires, the payload posts the marker to the attacker page, whose
   // witness relays PROBE_HIT, and _recordProbeHit decides whether it came from the delivered origin.
-  var _poc = buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deliveryKey, session.pageUrl, marker,
+  var _poc = buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack, marker,
                                principalDemand, principalPins, precondition, acts, wait, pinnedSources);
   DCHECK(!!_poc && typeof _poc === "object" && typeof _poc.payload === "string",
          "buildLiveDelivery answered with no record — it returns {pocJs, payload, context, source} on every "
