@@ -1681,7 +1681,8 @@ static void park_rec_worlds(const Flow *f)
     for (uint32_t i = k; i-- > 0;) park_map_put(&g_park_worlds, PARK_SERIAL_KEY(chain[i]), ++g_park_world_n);
     if (parent) snprintf(rec, sizeof rec, "W%u,%u", parent, k);
     else snprintf(rec, sizeof rec, "W-,%u", k);
-    park_rec(rec);
+    park_open_rec();
+    park_str(rec);
     g_parked_census.chains++;
     g_parked_census.worlds_named += k;
 }
@@ -4630,7 +4631,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                it re-runs the document from its first script, consumes one recorded arm at each branch it
                re-reaches, and forks like any other flow the moment the recipe runs out. Its constraint is
                empty because it re-derives every pin and every decided predicate from the gates it replays.
-               A REPLAYING MEMBER'S WORLD IS A ROOT, and what makes that sound is the GENERATION rather than an
+               A replaying member's world is a root, and what makes that sound is the generation rather than an
                absence of peers: the 'g' record above installed a namespace strictly beyond the ended session's,
                so the root is a world no peer can be holding, and its segment is materialized from that peer's
                baseline, which is the truth about a flow re-running the document from its first script. A
