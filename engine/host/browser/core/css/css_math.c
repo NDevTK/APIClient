@@ -1984,13 +1984,17 @@ typedef struct {
 static JSClassID g_mth_tree_table_class;
 static JSClassID g_mth_tree_table_slot;
 
+/* Reached through JS_GetAnyOpaque: a realm's table is finalized with its context, after the agent's release
+   (css_math_free) has given the class id back. */
 static void mth_tree_table_finalizer(JSRuntime *rt, JSValue v)
 {
-    MthTreeTable *t = JS_GetOpaque(v, g_mth_tree_table_class);
+    JSClassID id = 0;
+    MthTreeTable *t = JS_GetAnyOpaque(v, &id);
     size_t i;
 
     (void)rt;
-    if (t == NULL) return;
+    DCHECK(t != NULL, "a realm's calculation tree table was finalized with no record — its one mint attaches "
+                      "the record before anything can collect");
     for (i = 0; i < t->cap; i++) {
         if (t->key[i] == NULL) continue;
         free(t->key[i]);

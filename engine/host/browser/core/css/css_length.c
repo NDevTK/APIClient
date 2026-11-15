@@ -67,13 +67,17 @@ static JSClassID g_css_px_form_table_slot;
 /* The one form every opaque length shares: it names no fact, so no realm owns it. */
 static const CssPxForm CSS_PX_FORM_OPAQUE = { false, 0, 0.0, { { 0 } } };
 
+/* Reached through JS_GetAnyOpaque: a realm's table is finalized with its context, after the agent's release
+   (css_length_free) has given the class id back. */
 static void css_px_form_table_finalizer(JSRuntime *rt, JSValue v)
 {
-    CssPxFormTable *t = JS_GetOpaque(v, g_css_px_form_table_class);
+    JSClassID id = 0;
+    CssPxFormTable *t = JS_GetAnyOpaque(v, &id);
     size_t i;
 
     (void)rt;
-    if (t == NULL) return;
+    DCHECK(t != NULL, "a realm's form table was finalized with no record — its one mint attaches the record "
+                      "before anything can collect");
     for (i = 0; i < t->cap; i++) free(t->slot[i]);
     free(t->slot);
     for (i = 0; i < t->atoms_cap; i++) free(t->atoms[i].key);
