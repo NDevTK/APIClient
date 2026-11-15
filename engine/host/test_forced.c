@@ -27455,8 +27455,8 @@ TF_UNIT void probes_pocaddr(const char *js, Probe *tab, int *n) {
     char hs[1024] = "", qs[1024] = "";
     int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
     int hq = s_rooted_source(js, "innerHTML", LOCATION_SEARCH_SRC, qs, sizeof qs);
-    const char *hf_why = NULL, *ha_why = NULL, *qf_why = NULL, *qa_why = NULL;
-    int hf_tt = 1, ha_tt = 1, qf_tt = 1, qa_tt = 1;
+    const char *hf_why = NULL, *ha_why = NULL, *hn_why = NULL, *qf_why = NULL, *qa_why = NULL;
+    int hf_tt = 1, ha_tt = 1, hn_tt = 1, qf_tt = 1, qa_tt = 1;
 
     fold_row(&hf_tt, &hf_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
              "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so paHash's write never fired");
@@ -27464,6 +27464,9 @@ TF_UNIT void probes_pocaddr(const char *js, Probe *tab, int *n) {
                                                                  "\"https://x.test/p#%3C"),
              "the fragment PoC's attack does not open https://x.test/p with the payload's `<` percent-encoded in "
              "the fragment, as the engine's read of location.hash answered it");
+    fold_row(&hn_tt, &hn_why, hh && !s_field(js, "innerHTML", hs, "https://x.test/moved"),
+             "the fragment PoC's attack opens the address the page's pushState wrote before the fire, not the one "
+             "its navigation answered");
     fold_row(&qf_tt, &qf_why, hq && s_stage(js, "innerHTML", qs) == S_FIRED,
              "NOT REACHED: no fired innerHTML PoC is rooted in location.search, so paQuery's write behind the "
              "fragment's gate never fired");
@@ -27474,6 +27477,7 @@ TF_UNIT void probes_pocaddr(const char *js, Probe *tab, int *n) {
     const Probe rows[] = {
         { "pa-hash-fired", hf_tt, "paHash", SESS_EXPLORE, hf_why },
         { "pa-hash-attack", ha_tt, "paHash", SESS_EXPLORE, ha_why, .gate = "pa-hash-fired" },
+        { "pa-hash-navigation", hn_tt, "paHash", SESS_EXPLORE, hn_why, .gate = "pa-hash-fired" },
         { "pa-query-fired", qf_tt, "paQuery", SESS_EXPLORE, qf_why },
         { "pa-query-attack", qa_tt, "paQuery", SESS_EXPLORE, qa_why, .gate = "pa-query-fired" },
     };
