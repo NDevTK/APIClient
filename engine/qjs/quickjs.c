@@ -24660,7 +24660,7 @@ static void js_promise_all_clone_fresh(JSContext *ctx, const struct JSPromiseAll
     F(OWN_VAL, JSValue, owed_res)     /* a sibling's delivery parked behind its capability (UNINITIALIZED) */  \
     F(OWN_VAL, JSValue, att_promise)  /* the element wrapper the `then` attach is on */                        \
     F(POD, int, att_index)                                                                                     \
-    F(POD, uint8_t, attaching)                                                                                 \
+    F(POD, uint8_t, attaching)        /* 1 the attach's `then` read is out, 2 its call holds our closures */   \
     F(POD, int, reattach_i)           /* the re-attach cursor, one element per drive */                        \
     F(POD, int, orig_cfirst)          /* the original OP_call_method operand shape */                          \
     F(POD, int, orig_cargc)                                                                                    \
@@ -36274,6 +36274,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     cont_st = pa;
                     goto do_promise_all_err_entry;
                 }
+                DCHECK(pa->attaching == 1,
+                       "a Promise combinator calls an attach's `then` it has not read, or calls it twice");
+                pa->attaching = 2;   /* the closures are built over this aggregate: a fork from here on is mid-call */
                 DCHECK(sp + 4 <= TRAMP_SP_LIMIT(sf),
                        "Promise combinator attach: operand push exceeds the frame's compiled stack_size");
                 *sp++ = CONT_OWN_TAKE(&pa->att_promise); /* this (owned, transferred) */
@@ -36314,13 +36317,20 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* A forked sibling's first entry can carry a delivery: its generator yielded, or a read it issued
                    was answered, before its owed capability and re-attach ran. Both of those re-enter the step
                    with nothing to consume, so the delivery parks on the state until they are done. */
+                /* An attach's `then` returning is no delivery: the step discards its value, and parking it would
+                   hand it to the next step as an iterator result once the attach has been counted. */
                 if (unlikely((s->cap_owed || (s->reattach_pending > 0 && !s->attaching)) &&
                              !JS_IsUninitialized(ret_val))) {
                     DCHECK(JS_IsUninitialized(s->owed_res) && !JS_IsException(ret_val),
                            "a forked Promise combinator was handed a second delivery, or an abrupt one, before its "
                            "owed capability and re-attach ran — one step is in flight per sibling, and an abrupt "
                            "read is routed to the error entry");
-                    CONT_OWN_MOVE(&s->owed_res, ret_val);
+                    if (s->attaching) {
+                        DCHECK(s->attaching == 2, "a forked Promise combinator's attach returned before its call");
+                        JS_FreeValue(ctx, ret_val);
+                    } else {
+                        CONT_OWN_MOVE(&s->owed_res, ret_val);
+                    }
                     ret_val = JS_UNINITIALIZED;
                 }
                 if (unlikely(s->cap_owed)) {
@@ -46240,11 +46250,15 @@ static void flow_clone_state_free_shell(JSContext *ctx, JSAsyncFunctionState *c)
    suspend, so `cap_owed` asks on the sibling's first step, and a capability still in flight is delivered to the
    sibling's own copy of the request. `values`, the count environment and `keys` are fresh where the original
    has built them and left unbuilt where `constructor.resolve` is still being read; the element wrappers
-   [0..index) are copied, and re-attached on that first step since the sibling's iterator is past them. Array
-   operations only: the `then` re-attach is page code. */
+   the walk has taken are copied, and re-attached on that first step since the sibling's iterator is past them.
+   An element whose `then` call is out (attaching 2) is one of them: its closures are the original's, so the
+   sibling's own count and values list would never hold it. Keys are copied as far as the walk appended them.
+   Array operations only: the `then` re-attach is page code. */
 static void js_promise_all_clone_fresh(JSContext *ctx, const JSPromiseAll *os, JSPromiseAll *ns)
 {
     int i, fail = 0;
+    int taken = os->index + (os->attaching == 2 && os->att_index == os->index);
+    uint32_t key_n = 0;
 
     ns->cap_owed = os->cap_owed || !JS_IsUndefined(os->result_promise);
     DCHECK(JS_IsUndefined(os->values) == JS_IsUndefined(os->resolve_element_env) &&
@@ -46261,19 +46275,27 @@ static void js_promise_all_clone_fresh(JSContext *ctx, const JSPromiseAll *os, J
                JS_IsException(ns->elem_promises) || JS_IsException(ns->keys) ||
                JS_DefinePropertyValueUint32(ctx, ns->resolve_element_env, 0, js_int32(1),
                                             JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE | JS_PROP_WRITABLE) < 0;
-        for (i = 0; !fail && i < os->index; i++) {
+        for (i = 0; !fail && i < taken; i++) {
             JSValue ep = JS_GetPropertyInt64(ctx, os->elem_promises, i);
+            DCHECKF(!JS_IsUndefined(ep), "a Promise combinator took element %d of %d with no wrapper retained",
+                    i, taken);
             fail = JS_IsException(ep) || JS_DefinePropertyValueInt64(ctx, ns->elem_promises, i, ep,
                                                                      JS_PROP_C_W_E) < 0;
         }
-        for (i = 0; !fail && !JS_IsUndefined(os->keys) && i < os->index; i++) {
+        if (!fail && !JS_IsUndefined(os->keys)) {
+            fail = js_get_length32(ctx, &key_n, os->keys) != 0;
+            DCHECKF(fail || key_n == (uint32_t)os->index || key_n == (uint32_t)os->index + 1,
+                    "a keyed Promise combinator holds %u keys at walk position %d: a key is appended with its "
+                    "element and the position passes it when that element's attach returns", key_n, os->index);
+        }
+        for (i = 0; !fail && (uint32_t)i < key_n; i++) {
             JSValue kk = JS_GetPropertyInt64(ctx, os->keys, i);
             fail = JS_IsException(kk) || JS_DefinePropertyValueInt64(ctx, ns->keys, i, kk, JS_PROP_C_W_E) < 0;
         }
     }
     CHECK(!fail, "OOM building a forked Promise combinator's own arrays");
     /* the sibling re-attaches every counted element from the first, whatever the source's own cursor had reached */
-    ns->reattach_pending = os->index;
+    ns->reattach_pending = taken;
     ns->reattach_i = 0;
 }
 
@@ -91477,6 +91499,9 @@ static int js_promise_all_attach_args(JSContext *ctx, JSPromiseAll *s, int index
     JSValueConst resolve_element_data[6];
 
     *out_re = JS_UNDEFINED; *out_rj = JS_UNDEFINED;
+    DCHECK(!s->cap_owed && JS_IsFunction(ctx, s->resolving_funcs[0]) && JS_IsFunction(ctx, s->resolving_funcs[1]),
+           "a Promise combinator builds an element's closures before it holds its own capability: a sibling "
+           "forked during the `then` read must acquire the capability it owes before the attach call");
     if (s->magic == PROMISE_MAGIC_race) {
         *out_re = js_dup(s->resolving_funcs[0]);
         *out_rj = js_dup(s->resolving_funcs[1]);
