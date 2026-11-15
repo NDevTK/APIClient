@@ -489,13 +489,12 @@ typedef struct Flow {
        engine_orphan_memo_pay); 0 when none. Not copied to an arm. */
     uint64_t orphan_memo_owed;
     uint64_t orphan_walk_read;
-    /* Is the typing act of the member this drive was just assembled to call still to be performed? A minted
-       drive is a sibling whose own timeline begins at its first dispatch, so the person's typing is
-       performed there (engine.c's engine_orphan_type), once its substitution is installed and before the call's
-       first opcode, and the flag cleared.
-       `typing_pos` is that member's chain position, which names the typed source. */
-    int typing_due;
-    int typing_pos;
+    /* Is the first dispatch of a minted drive still to come? A drive is a sibling whose own timeline begins at
+       that dispatch (engine.c's engine_drive_dispatch), where the person's typing of a typing act is performed,
+       once its substitution is installed and before the call's first opcode, and the flag cleared. No fork is
+       taken of a flow before it. `call_pos` is the minted member's chain position, which names its unknowns. */
+    int dispatch_due;
+    int call_pos;
     /* The modelled user acts performed on this flow (engine.c's engine_user_scroll and
        engine_close_request_fork), each an envelope step (malloc'd) beside the number of drive members called
        before it, in performance order. Copied by a fork, owned. A resumed flow re-performs each at the rung its

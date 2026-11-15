@@ -5780,9 +5780,9 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
     DCHECK(parent != NULL, "a sibling was assembled with no parent flow — every field below is copied from one");
     DCHECK(dec_blob != NULL, "a sibling was assembled with no decision state — every branch its parent took would be "
                              "re-asked");
-    DCHECK(!parent->typing_due,
-           "a flow forked before performing the typing act its drive was assembled with — the act is performed at "
-           "its first dispatch, before any opcode that could fork");
+    DCHECK(!parent->dispatch_due,
+           "a minted drive forked before its first dispatch — engine_drive_dispatch performs what its mint owes "
+           "there, before any opcode that could fork");
     /* A frameless sibling is safe only over a frameless parent. A parent inside a program would give a hot
        sibling (`started` is set below) with nothing to resume, and flow_step would compile the row at
        `script_i` again and replay its side effects. A parent with no frame is between programs, and so is its
@@ -7657,8 +7657,8 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
     DCHECK(sib->orphan_chain_n == called,
            "a drive's chain does not begin with the drives its seeding flow has called — the assembly copies "
            "exactly those");
-    sib->typing_due = act_is_typing(act);
-    sib->typing_pos = pos;
+    sib->dispatch_due = 1;
+    sib->call_pos = pos;
     flow_orphan_chain_push(sib, hash, act, flow_document_ordinal(sib), act != NULL);
     sib->orphan_claim_at = sib->orphan_chain_n;
     /* And how much of this body the product had already explored, read at the seed: the drive's key is the
@@ -7682,6 +7682,20 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
     DCHECK(sib->work == f->work && sib->work_gen == f->work_gen && sib->family == f->family,
            "a driven orphan entered the frontier at a virtual time that is not the running flow's — the orphan's arm "
            "inherits the discovering flow's account");
+}
+
+/* The first dispatch of the drive `f` engine_drive_mint minted, switched in with its substitution installed: the
+   person types now when the member's act is typing, before the call's first opcode. */
+static void engine_drive_dispatch(JSContext *ctx, Flow *f) {
+    const char *act;
+
+    DCHECK(f->dispatch_due && flow_running() == f && f->orphan && f->orphan_chain_n > 0 &&
+               f->orphan_chain[f->orphan_chain_n - 1] == f->orphan_hash,
+           "a drive's first dispatch was performed for a flow not switched in, or one whose chain does not end with "
+           "the member its mint pushed — nothing runs a minted drive before this dispatch");
+    f->dispatch_due = 0;
+    act = f->orphan_acts[f->orphan_chain_n - 1];
+    if (act_is_typing(act)) engine_orphan_type(ctx, f->fn, f->orphan_hash, f->call_pos);
 }
 
 /* What a take that handed over a body does with it: retires it, routes it to a drive waiting for it, or seeds a
@@ -15005,13 +15019,9 @@ static int engine_sched_slice(void) {
                 engine_reclaim_set(prev_reclaim);
             }
             solve_flow_begin(best);   /* the substitution is live only while its own flow runs */
-            /* A drive assembled with a typing act types now, before its first opcode and after its own
-               substitution is installed: typed text is a source read, and until solve_flow_begin the installed
-               candidate is the previous flow's, whose payload the read would answer. */
-            if (best->typing_due) {
-                best->typing_due = 0;
-                engine_orphan_type(ctx, best->fn, best->orphan_hash, best->typing_pos);
-            }
+            /* A minted drive's first dispatch, after its own substitution is installed: until solve_flow_begin
+               the installed candidate is the previous flow's, whose payload a source read would answer. */
+            if (best->dispatch_due) engine_drive_dispatch(ctx, best);
             /* The member's own record that it was chosen. The switch count below is a fact about the scheduler;
                this is a fact about the member, and tells a flow the ordering never reached from one it reached
                that made no progress, which take opposite work (flow.h's `picks`); every other candidate row is a

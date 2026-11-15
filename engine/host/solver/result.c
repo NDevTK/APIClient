@@ -1977,6 +1977,8 @@ char *result_cold_json(void) {
     METRIC_SET(timer_holders_framed, c.timer_holders_framed);
     METRIC_SET(timer_holders_unframed, c.timer_holders_unframed);
     METRIC_SET(timer_holders_unread, c.timer_holders_unread);
+    METRIC_SET(drives_undispatched, c.drives_undispatched);
+    METRIC_SET(drives_undispatched_framed, c.drives_undispatched_framed);
     METRIC_SET(clock_deadline_arrival_race_asked_life, adv_raced_arrival);
     METRIC_SET(out_of_programs, c.out_of_programs);
     METRIC_SET(out_of_programs_unrun, c.out_of_programs_unrun);
