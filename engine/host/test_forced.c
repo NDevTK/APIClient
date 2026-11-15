@@ -1836,6 +1836,21 @@ static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
     engine_frontier_census(&g_tf_rest.lifted);
 }
 
+/* `censusblock`'s act (fixture/sale.h): at each payment whose bill lists /api/cb-owed, takes the order's census
+   inside a block watch (solver/c_alloc.h). `members` is the largest frontier a census was taken over and `block` the
+   largest single request that census asked. */
+static struct { long members; size_t block; } g_tf_cblock;
+static void tf_census_block_act(const char *urls) {
+    static WfqCensus w;
+    size_t outer, got;
+
+    if (!strstr(urls, "/api/cb-owed")) return;
+    outer = c_alloc_block_watch_open();
+    flow_wfq_census(&w);
+    got = c_alloc_block_watch_take(outer);
+    if (w.members > g_tf_cblock.members) { g_tf_cblock.members = w.members; g_tf_cblock.block = got; }
+}
+
 static const char *tf_sale_act(const char *urls) {
     static const char *const owed[] = { "/api/sl-forced-owed", "/api/sl-own-owed", "/api/sl-floor-owed",
                                         "/api/sl-async-owed", "/api/sl-keep-owed", "/api/sl-ctor-owed",
@@ -1874,6 +1889,7 @@ static int fixture_provide(JSContext *ctx) {
     int filled = 0;
 
     tf_sale_rest_act(ctx, engine_pending_fetches());
+    tf_census_block_act(engine_pending_fetches());
     urls = tf_sale_act(engine_pending_fetches());
 
     tf_keep_watch();
@@ -3182,6 +3198,7 @@ TF_DOCS[] = {
     { "salemany", HTML_SALEMANY },
     { "salebig", HTML_SALEBIG },
     { "salerest", HTML_SALEREST },
+    { "censusblock", HTML_CENSUSBLOCK },
     { "saleusp", HTML_SALEUSP },
     { "salespread", HTML_SALESPREAD },
     { "salecdp", HTML_SALECDP },
@@ -21239,6 +21256,17 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&row1, &rowhy, refused_at_floor <= 2 + ask_bits,
              "the composition at the floor was refused more times than the bit length of its ask allows: a refused "
              "attempt was retried after moving one unit rather than after funding a doubled target");
+    /* censusblock: the order's census over a frontier past a page of member pointers asks no block over a page,
+       so the free chunks a sale gives back can answer everything it asks. */
+    const char *cbwhy = NULL;
+    int cbk = 1;
+
+    fold_row(&cbk, &cbwhy, c_alloc_span_measured() && g_tf_cblock.members * (long)sizeof(void *) > 4096,
+             "NOT ARMED: no census was taken over a frontier holding more member pointers than fit a page, or this "
+             "build does not watch the allocator");
+    fold_row(&cbk, &cbwhy, g_tf_cblock.block <= 4096,
+             "the census asked the allocator for one block over a page: an array, table or buffer sized by the "
+             "frontier, which at the RAM floor only new address space can answer");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -21345,6 +21373,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-rest-refusal-read", rrd, "slRestB", SESS_EXPLORE, rrwhy2 },
         { "sale-rest-funded", rcm, "slRestB", SESS_EXPLORE, rcwhy },
         { "sale-rest-one-round", row1, "slRestB", SESS_EXPLORE, rowhy },
+        { "census-block-page", cbk, "cbB", SESS_EXPLORE, cbwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },

@@ -38,6 +38,13 @@ size_t c_alloc_span_take(size_t *refused);
 /* Whether this build measures a span: not under a sanitizer. */
 int    c_alloc_span_measured(void);
 
+/* A watch over the largest single block asked of the family, served or refused. c_alloc_block_watch_open starts one
+   at zero and answers what the watch it stands inside had seen; c_alloc_block_watch_take(outer) answers this watch's
+   largest request and hands the enclosing watch back with that request folded in, so watches nest. Measured exactly
+   where a span is (c_alloc_span_measured); elsewhere both answer 0. */
+size_t c_alloc_block_watch_open(void);
+size_t c_alloc_block_watch_take(size_t outer);
+
 /* Whether the allocator holds one block of `n` bytes now: it is allocated and freed at once. Through the allocator
    underneath rather than `malloc`, because a compiler may delete a malloc whose block is freed unread and answer
    that it succeeded. */

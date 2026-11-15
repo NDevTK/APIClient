@@ -52,6 +52,8 @@ void c_alloc_census(CAllocCensus *out)
 
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
+size_t c_alloc_block_watch_open(void) { return 0; }
+size_t c_alloc_block_watch_take(size_t outer) { (void)outer; return 0; }
 
 int c_alloc_probe(size_t n)
 {
@@ -113,6 +115,17 @@ static size_t g_span_base, g_span_peak, g_span_live_base, g_span_live_peak, g_sp
 static void c_alloc_span_refused(size_t n)
 {
     if (g_span_open && n > g_span_refused) g_span_refused = n;
+}
+
+/* The open block watches (c_alloc.h): how many stand, and the largest request any entry was asked since the
+   innermost opened. Engine thread only, as the span. */
+static int    g_block_watches;
+static size_t g_block_max;
+
+/* A request of `n` bytes was asked of the family, whatever its answer. */
+static void c_alloc_block_seen(size_t n)
+{
+    if (g_block_watches && n > g_block_max) g_block_max = n;
 }
 
 #if !defined(__EMSCRIPTEN__)
@@ -194,6 +207,7 @@ void *malloc(size_t n)
 {
     void *p;
     C_ALLOC_ENTER();
+    c_alloc_block_seen(n);
     p = C_ALLOC_MALLOC(n);
     if (!p) c_alloc_span_refused(n);
     c_alloc_add(p);
@@ -204,6 +218,7 @@ void *calloc(size_t k, size_t n)
 {
     void *p;
     C_ALLOC_ENTER();
+    if (!n || k <= SIZE_MAX / n) c_alloc_block_seen(k * n);
     p = C_ALLOC_CALLOC(k, n);
     if (!p && n && k <= SIZE_MAX / n) c_alloc_span_refused(k * n);
     c_alloc_add(p);
@@ -215,6 +230,7 @@ void *realloc(void *p, size_t n)
 {
     void *q;
     if (!p) return malloc(n);
+    c_alloc_block_seen(n);
     /* While the call is in flight both blocks may be mapped (glibc's malloc-copy-free fallback), so an open span
        takes the footprint plus the new size as its peak first: exact for that fallback, an upper bound for an
        in-place grow or an mremap. */
@@ -241,6 +257,7 @@ void *memalign(size_t align, size_t n)
 {
     void *p;
     C_ALLOC_ENTER();
+    c_alloc_block_seen(n);
     p = C_ALLOC_MEMALIGN(align, n);
     if (!p) c_alloc_span_refused(n);
     c_alloc_add(p);
@@ -300,6 +317,25 @@ void c_alloc_span_open(void)
     g_span_base = g_span_peak = c_alloc_footprint();
     g_span_live_base = g_span_live_peak = c_alloc_live();
     g_span_refused = 0;
+}
+
+size_t c_alloc_block_watch_open(void)
+{
+    size_t outer = g_block_max;
+
+    g_block_watches++;
+    g_block_max = 0;
+    return outer;
+}
+
+size_t c_alloc_block_watch_take(size_t outer)
+{
+    size_t got = g_block_max;
+
+    DCHECK(g_block_watches > 0, "a block watch was taken that was never opened");
+    g_block_watches--;
+    g_block_max = got > outer ? got : outer;
+    return got;
 }
 
 size_t c_alloc_span_take(size_t *refused)

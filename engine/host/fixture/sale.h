@@ -365,6 +365,20 @@ static const char HTML_SALEREST[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* `salerest`'s shape over ten forks, so the frontier holds members past a page of pointers while every arm owes
+   /api/cb-owed. Its act (test_forced.c's tf_census_block_act) takes the order's census at each payment that bills
+   the owed request and reads the largest single block the census asked of the allocator. */
+static const char HTML_CENSUSBLOCK[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var cbB = 0;"
+    "for (var cbI = 1; cbI <= 10; cbI++) if (location.hash.charCodeAt(cbI) === 97) cbB++;"
+    "fetch('/api/cb-owed?b=' + cbB).then(function (r) { return r.text(); })"
+    "  .then(function (t) { fetch('/api/cb-done?b=' + cbB + '&t=' + t.length); });"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
 /* `sale`'s shape where the busy arm first asks URLSearchParams.get(name) of a list parsed from the URL's query,
    made before the fork, whose answer is a fork (URL §6.2's name chain over an unknown string), so a member sold
    beside the owing one can rest at that ask in the IDL member's machine, at the top of its chain, its body
