@@ -7903,15 +7903,19 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
  * reaches is a function of the state that code wrote; so a later click, and a click on a listener the page called
  * itself, are offered like the first. The act's arm is a drive of the listener (engine_drive_mint) standing at the
  * listener's code site, so the arms of every boundary share one service count there and the frontier orders them;
- * the other arm keeps this flow's work. Returns 1 when the question was asked; 0 when every act was asked.
+ * the other arm keeps this flow's work.
  * A click is dispatched along its path (engine_act_click_call) and asked once per target, whichever of its click
  * listeners the walk meets first; every other act calls its one listener and is asked per listener.
+ * A replay meeting the act its record's drive took builds that drive's call here, as the recorded drive's first
+ * dispatch did before anything else ran (engine_drive_dispatch), so no act the recording never asked at this
+ * boundary is offered between the two. Returns the step unit of what was done, STEP_UNIT_NONE when every act
+ * was asked.
  * Named residual. Not covered: the walk that finds the act, charged by the nodes and entries it reads
  * (core/events/listener_act.c), re-reads the registrations from the start at every ask and holds the thread to
  * its end. Next diff builds: an index of the registrations in the walk's order, read from where the world's last
  * ask stopped and resting at the work quantum. Absence shows as: a step holding the thread past its quantum at
  * `act-on-a-listener-target` on a page with many listeners. */
-static int engine_listener_act(JSContext *ctx, Flow *f) {
+static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     ActSkip skip = { ctx, f };
     JSValue fn;
     char *act, *dispatched;
@@ -7920,11 +7924,11 @@ static int engine_listener_act(JSContext *ctx, Flow *f) {
     bool mine;
     void *dblob;
 
-    if (!g_sess_forking) return 0;   /* an @S re-fire and a conformance run perform no act */
+    if (!g_sess_forking) return STEP_UNIT_NONE;   /* an @S re-fire and a conformance run perform no act */
     DCHECK(flow_running() == f && flow_frame(f) == NULL,
            "a listener act was offered to a flow that is not running, or with a frame live — it is offered only at "
            "a task boundary of the running flow");
-    if (!document_fully_active(ctx)) return 0;
+    if (!document_fully_active(ctx)) return STEP_UNIT_NONE;
     {
         /* The walk's charge, banked to the act's site as the orphan walk's is to the seed's. */
         const uint64_t frameless0 = JS_FlowFramelessWorkLife();
@@ -7932,7 +7936,7 @@ static int engine_listener_act(JSContext *ctx, Flow *f) {
         act = listener_act_next(ctx, listener_act_asked, &skip, &fn, &dispatched);
         flow_act_bank_running(STEP_UNIT_LISTENER_ACT, (int64_t)(JS_FlowFramelessWorkLife() - frameless0));
     }
-    if (!act) return 0;
+    if (!act) return STEP_UNIT_NONE;
     DCHECK((dispatched != NULL) == (strstr(act, "\"kind\":\"click\"") != NULL),
            "a listener act's walk keyed a click per listener, or an act that calls one listener per target — "
            "engine_orphan_call dispatches exactly the click acts along their path");
@@ -7942,24 +7946,42 @@ static int engine_listener_act(JSContext *ctx, Flow *f) {
     free(dispatched);
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LISTENER_ACT);
     /* A replay meeting the act its record took here, as engine_orphan_seed_taken meets a seed: arm 0 consumes the
-       slot, and arm 1 is this flow when it is the drive waiting for this body (handed over by the route, or by
-       engine_orphan_resume for a later event), else the record of a drive this flow is not, which it leaves. */
+       slot, and arm 1 is this flow when it is the drive waiting for this body, which builds its call below, else
+       the record of a drive this flow is not, which it leaves. */
     mine = f->orphan_want && f->orphan_chain[f->orphan_claim_at] == hash;
     recorded = decide_arrival_recorded(LISTENER_ACT_WHY, hash);
     if (recorded == 1 && !mine) decide_leave_path();
     if (recorded >= 0) {
+        StepUnit unit = STEP_UNIT_LISTENER_ACT;
+
         if (recorded == 0) {
             (void)decide_fork_arrival(LISTENER_ACT_WHY, hash, &dblob);
             DCHECK(dblob == NULL, "a recorded listener act minted a sibling on its replay");
         }
         if (!g_orphan_claims_closed) (void)engine_orphan_route(ctx, fn, JS_FunctionArgCount(fn), hash);
+        if (recorded == 1 && mine) {
+            /* A later event of a body the chain already called is not routed: its listener is the one this walk
+               found, as the recording's walk found it. */
+            DCHECK(f->orphan_chain_doc[f->orphan_claim_at] == flow_document_ordinal(f),
+                   "a replay met its drive's recorded act in another load of the page than its chain names — the "
+                   "slot and the member were recorded by one mint");
+            if (JS_IsUndefined(f->orphan_claim_fn)) {
+                f->orphan_claim_fn = JS_DupValue(ctx, fn);
+                f->orphan_argc = JS_FunctionArgCount(fn);
+            }
+            DCHECK(JS_OrphanHash(ctx, f->orphan_claim_fn) == hash,
+                   "a replay's claim holds another body than the act its record's drive took");
+            unit = engine_orphan_unit(engine_orphan_resume(ctx, f, 0));
+            DCHECK(unit == STEP_UNIT_ORPHAN_RESUME, "a replay met its drive's recorded act and built no call");
+            engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
+        }
         free(act);
         JS_FreeValue(ctx, fn);
-        return 1;
+        return unit;
     }
     engine_drive_mint(ctx, f, fn, JS_FunctionArgCount(fn), hash, LISTENER_ACT_WHY, act);
     JS_FreeValue(ctx, fn);
-    return 1;
+    return STEP_UNIT_LISTENER_ACT;
 }
 
 /* A modelled user scroll: the person may scroll an observed target into view (core/dom/user_scroll.h), so the
@@ -8153,8 +8175,10 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
  * did. Not while a take is parked between two stints of its walk, which only the seed rung resumes. Returns the
  * step unit of the act asked, or STEP_UNIT_NONE when none was due. */
 static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
+    StepUnit unit;
+
     if (engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
-    if (engine_listener_act(ctx, f)) return STEP_UNIT_LISTENER_ACT;
+    if ((unit = engine_listener_act(ctx, f)) != STEP_UNIT_NONE) return unit;
     if (engine_user_scroll(ctx, f)) return STEP_UNIT_USER_SCROLL;
     if (engine_close_request_fork(ctx, f)) return STEP_UNIT_CLOSE_REQUEST;
     if (engine_open_again(ctx, f)) return STEP_UNIT_OPEN_AGAIN;
@@ -8169,11 +8193,10 @@ static bool engine_drive_is_act(JSContext *ctx, const Flow *f) {
                                               : engine_is_listener(ctx, f->orphan_claim_fn);
 }
 
-/* A replay that is the drive of a listener act builds its call at the boundary its record took the act at, which
-   engine_acts_offer may have asked with a task queued or outstanding work in flight, so this resume is not behind
-   the orphan gate; a seed's drive still is (the gated rung in flow_step). Asked after engine_acts_offer at the same
-   boundary, because the act rung consumes the slots a replayed drive's record holds there on the arm without the
-   act and routes the body, and only the slot on the act's arm is this resume's (decide_arrival_taken). */
+/* A drive of a listener act whose record no longer holds its act (a replay off its recorded path) builds its call
+   once the acts at this boundary have been asked; on its record the act rung builds it where the record took the
+   act (engine_listener_act). Not behind the orphan gate, since an act claims nothing about other callers; a
+   seed's drive still is (the gated rung in flow_step). */
 static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
     if (!g_sess_forking || !engine_drive_is_act(ctx, f)) return 0;
     return engine_orphan_resume(ctx, f, 1);
@@ -11314,8 +11337,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 engine_stand_unit(f, &nu);
             }
             else if (nu.arm == NEXT_RUN_TASK) {
-                /* A task boundary with a task queued: the acts are offered here too (engine_acts_offer), and a
-                   replayed act's drive builds its call where its record took it, before the queued task runs. */
+                /* A task boundary with a task queued: the acts are offered here too (engine_acts_offer), whose
+                   act rung builds a replayed act's drive's call where its record took it, before the queued task
+                   runs; a drive off its record builds it once no act is due. */
                 if ((act_unit = engine_acts_offer(ctx, f)) != STEP_UNIT_NONE) {
                     g_step_unit = act_unit;
                     return 0;
