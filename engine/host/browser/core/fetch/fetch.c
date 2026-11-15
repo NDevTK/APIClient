@@ -1231,7 +1231,8 @@ static JSValue fetch_reply_with_list(JSContext *ctx, int status, const char *sta
                                      const char *body, size_t body_len, JSValue url_list,
                                      const char *computed_type, const char *type)
 {
-    JSValue o = JS_NewObject(ctx), h, v;
+    /* No prototype, as JS_ParseJSONHostRecord's root: a field the record lacks is absent to the readers. */
+    JSValue o = JS_NewObjectProto(ctx, JS_NULL), h, v;
     int i;
 
     /* A RECORD THIS FUNCTION FAILED TO BUILD IS NOT A REPLY, AND IT USED TO BE RETURNED AS ONE. Eleven
