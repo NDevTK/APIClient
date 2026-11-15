@@ -778,6 +778,10 @@ static void fixture_ask_remote_op(JSContext *ctx);
 static int g_moment_tagged = -1, g_resume_tagged = -1;
 static int fixture_whole_same(long *emitting, const char **why);
 static void fixture_route_peer_post(JSContext *ctx);
+/* The zone's sends of HTML_COLD's in-flight request, defined beside the session flag they read. */
+static int tf_cold_late_hold(const char *abs, const char *line);
+static int tf_cold_late_holds(const char *line);
+static int tf_cold_late_pay(JSContext *ctx);
 /* The cross-origin peer posts of the messaging, two-message and held-delivery documents: fixture_provide raises a
    latch when the page asks `/api/xdready`, `/api/xdmready` or `/api/chready`, after its handlers are listening,
    and the exploring session's hook routes each document's posts once. */
@@ -1540,7 +1544,7 @@ static int tf_rp_pay(JSContext *ctx) {
 }
 
 static int tf_provider_holds(const char *line) {
-    return tf_replytwice_holds(line) || tf_dk_holds(line) || tf_rp_holds(line);
+    return tf_replytwice_holds(line) || tf_dk_holds(line) || tf_rp_holds(line) || tf_cold_late_holds(line);
 }
 
 /* Writes the owed refusal and the owed reply once each is due. */
@@ -1926,6 +1930,8 @@ static int fixture_provide(JSContext *ctx) {
             /* Owed, and written by tf_rp_pay below once the busy sibling has run. */
         } else if (tf_dk_hold(abs, whole, provenance)) {
             /* Owed, and written by tf_dk_pay below once it is due. */
+        } else if (tf_cold_late_hold(abs, whole)) {
+            /* In flight, and written by tf_cold_late_pay below in the run that never parks. */
         } else if (!strcmp(abs, "https://x.test/api/cold/held.js")) {
             /* The zone's own token (extension/lib/safe-fetch.js): the signal and the value that refused. */
             filled += engine_decline(ctx, whole, "blocked-signal:destination=program");
@@ -1995,6 +2001,7 @@ static int fixture_provide(JSContext *ctx) {
     filled += tf_replytwice_pay(ctx);
     filled += tf_dk_pay(ctx);
     filled += tf_rp_pay(ctx);
+    filled += tf_cold_late_pay(ctx);
     /* THE PEER'S POST IS NOT ROUTED HERE ANY MORE, AND THE MOVE IS A REPAIR RATHER THAN A TIDY-UP — the
        reasoning that put it here is kept because it is what a reader re-derives. It said: a commitment is
        written when a timeline RECEIVES, so the record has to be in the document before the moment can ever be
@@ -2893,6 +2900,10 @@ static const char *HTML_COLD =
        THE ADDRESS IS A CONSTANT AND IS NAMED BY NOTHING ELSE IN THIS FILE, so the provider's refusal can
        be keyed on it by equality rather than by a shape, and a later address that happens to resemble it
        cannot be refused by accident. */
+    /* A request whose reply is in flight at the park: the zone holds it in the park session (tf_cold_late_hold),
+       so a member waiting below parks with it outstanding, and its reply is what the next request waits on. */
+    "<script>fetch('/api/cold/inflight?a=' + (cfg.admin ? 't' : 'f'))"
+    ".then(function () { fetch('/api/cold/landed?a=' + (cfg.admin ? 't' : 'f')); });</script>"
     "<script src=/api/cold/held.js></script>"
     /* A request a member waiting at the external script makes only after its coordinate, through the arm that
        takes the script's network error: what a restored member's lineage is compared on (resumed-whole-same). */
@@ -13969,6 +13980,71 @@ static void fold_row(int *row, const char **why, int ok, const char *what) {
    which serves it), which of the three sessions it is, and the realm the result document is rendered from. Set once in main before the scheduler runs, because the
    streamed report reads them from INSIDE the run. */
 static int g_sess = SESS_EXPLORE;
+
+/* The zone's sends of HTML_COLD's `/api/cold/inflight`, whose replies land after the park moment: the park
+   session holds each line it is shown, the whole run answers what it holds once its moment is latched, and a
+   resume sends every line it is shown, which `resent` counts. */
+#define TF_COLD_LATE_URL "https://x.test/api/cold/inflight"
+#define TF_COLD_LATE_CAP 8
+static struct {
+    char *line[TF_COLD_LATE_CAP], *abs[TF_COLD_LATE_CAP];   /* the distinct lines held and their URLs, owned */
+    int n;
+    long shown, paid, resent;
+} g_tf_late;
+
+static int tf_cold_late_hold(const char *abs, const char *line) {
+    if (strncmp(abs, TF_COLD_LATE_URL, strlen(TF_COLD_LATE_URL))) return 0;
+    DCHECK(g_sess != SESS_EXPLORE, "an exploring document asked for HTML_COLD's in-flight request");
+    g_tf_late.shown++;
+    if (g_sess == SESS_RESUME) {
+        g_tf_late.resent++;
+        return 0;
+    }
+    if (tf_cold_late_holds(line)) return 1;
+    CHECK(g_tf_late.n < TF_COLD_LATE_CAP, "the fixture holds more in-flight lines than HTML_COLD can ask");
+    g_tf_late.line[g_tf_late.n] = strdup(line);
+    g_tf_late.abs[g_tf_late.n] = strdup(abs);
+    CHECK(g_tf_late.line[g_tf_late.n] && g_tf_late.abs[g_tf_late.n], "the fixture could not hold an in-flight line");
+    g_tf_late.n++;
+    return 1;
+}
+
+static int tf_cold_late_holds(const char *line) {
+    for (int i = 0; i < g_tf_late.n; i++)
+        if (tf_line_same_request(line, g_tf_late.line[i])) return 1;
+    return 0;
+}
+
+/* The whole run's replies to what it held, written at the first payment after its park moment. */
+static int tf_cold_late_pay(JSContext *ctx) {
+    static const char rbody[] = "{\"region\":\"us-west-2\"}";
+    int filled = 0;
+
+    if (g_sess != SESS_WHOLE || !fixture_cold_moment_met()) return 0;
+    for (int i = 0; i < g_tf_late.n; i++) {
+        const char *method, *destination, *initiator, *provenance, *pinned, *driven, *credentials, *mode, *url;
+        const char *referrer_policy, *referrer, *headers_key, *body_key, *address, *askers;
+        HeaderList eh = { 0 };
+        PendRequestKey key;
+        JSValue reply;
+
+        engine_pending_split(g_tf_late.line[i], &method, &destination, &initiator, &provenance, &pinned, &driven,
+                             &credentials, &mode, &referrer_policy, &referrer, &headers_key, &body_key, &address,
+                             &askers, &url);
+        key = (PendRequestKey){ method, mode, referrer_policy, referrer, headers_key, body_key, url };
+        header_list_append(&eh, "x-echo-method", method);
+        reply = fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), (const char *const *)&g_tf_late.abs[i], 1,
+                                "application/json", "basic");
+        header_list_free(&eh);
+        filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+        JS_FreeValue(ctx, reply);
+        g_tf_late.paid++;
+        free(g_tf_late.line[i]);
+        free(g_tf_late.abs[i]);
+    }
+    g_tf_late.n = 0;
+    return filled;
+}
 static JSContext *g_probe_ctx;
 /* …and the two censuses the cold rows are statements about, filled by main after its run. An exploring session
    leaves them at zero and selects none of those rows. */
@@ -34222,6 +34298,8 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     long whole_emitting = 0, moment_emitting = 0;
     const char *whole_why = NULL;
     int cold_res_whole = g_sess == SESS_RESUME && fixture_whole_same(&whole_emitting, &whole_why);
+    /* A restored member's request the zone took before the park is awaited from that send, never asked again. */
+    int cold_res_late = g_sess == SESS_RESUME && g_cr.restored > 0 && g_cr.restored_tracked == 0;
     int cold_whole_tagged = g_sess == SESS_WHOLE && g_moment_tagged > 0, cold_whole_emits;
 
     for (int i = 0; g_sess == SESS_WHOLE && i < lineage_count(); i++) {
@@ -34698,6 +34776,9 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "park-counters", cold_park_counters, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "resumed-stand-series", cold_res_stand, "state.code", SESS_RESUME, .gate = "resumed" },
         { "resumed-whole-same", cold_res_whole, "/api/cold/after", SESS_RESUME, whole_why, .gate = "resumed" },
+        { "resumed-inflight-awaited", cold_res_late, "/api/cold/inflight", SESS_RESUME,
+          "a restored member's register record the zone was asked for before the park was tracked again, so the "
+          "zone is asked for it in this session too", .gate = "resumed" },
         { "whole-tagged", cold_whole_tagged, "state.code", SESS_WHOLE,
           "the run never reached the park moment, so no member was tagged and nothing is compared" },
         { "whole-emitted", cold_whole_emits, "/api/cold/after", SESS_WHOLE,
@@ -50892,6 +50973,10 @@ int main(int argc, char **argv) {
 
     /* The lineages this session tagged (solver/lineage.h): the members at the park moment, or a resume's restored
        members, each as its decision-state digest and the requests its lineage parked after the tag. */
+    /* The zone's in-flight request: lines shown, held at the session's end, answered after the moment, sent. */
+    if (cold_doc)
+        printf("@COLDZONE {\"inflightShown\":%ld,\"inflightHeld\":%d,\"inflightPaid\":%ld,\"inflightResent\":%ld}\n",
+               g_tf_late.shown, g_tf_late.n, g_tf_late.paid, g_tf_late.resent);
     if (cold_doc) {
         printf("@COLDLINEAGE {\"tagged\":%d,\"lineages\":[", lineage_count());
         for (int i = 0; i < lineage_count(); i++) {
