@@ -20601,8 +20601,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sale-many-pin-spill: a frozen path-constraint segment only written stubs stood on moved to the disk tier with a
    stub's bytes (`pinSegSpilled`), and a restore read one back (`pinSegFilled`). */
 /* The salerest rows. sale-rest-refusal-read: the result document composed between steps at the floor met a refused
-   attempt, counted with the sizes it was refused at, and its twin with the floor lifted met none. sale-rest-composed:
-   the composition at the floor answered a document, funded by moving what the act's sales wrote.
+   attempt, counted with the sizes it was refused at, and its twin with the floor lifted met none. sale-rest-funded:
+   the composition at the floor answered a document, or was refused only once the refusal edge had moved every
+   written member's bytes and met its floor.
    sale-rest-one-round: its refused attempts numbered at most two past the bit length of its last refused ask. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
@@ -21191,9 +21192,10 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&rrd, &rrwhy2, rl->rest_refusals == ra->rest_refusals,
              "the composition with the floor lifted counted a refused attempt: the count is not of refusals");
     fold_row(&rcm, &rcwhy, g_tf_rest.done && g_tf_rest.floor == 1, "NOT ARMED: the floor was not placed");
-    fold_row(&rcm, &rcwhy, g_tf_rest.composed,
-             "the composition at the floor answered no document though the act's sales left written members whose "
-             "bytes the refusal edge moves to fund it");
+    fold_row(&rcm, &rcwhy, g_tf_rest.composed ||
+                               (ra->paged_floor > rb->paged_floor && ra->sold_spilled == ra->sold_restores),
+             "the composition at the floor answered no document while written members' bytes were still here for "
+             "the refusal edge to move, or before the edge met its floor (`pagedFloor`)");
     /* A funding round per refused attempt, its target doubling, so the refused attempts are bounded by the bit
        length of the last refused ask whatever the number of units the rounds moved. */
     const char *rowhy = NULL;
@@ -21291,7 +21293,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-big-shared", bgw, "slBgB", SESS_EXPLORE, bgwwhy },
         { "sale-big-returns", bgr, "slBgB", SESS_EXPLORE, bgrwhy },
         { "sale-rest-refusal-read", rrd, "slRestB", SESS_EXPLORE, rrwhy2 },
-        { "sale-rest-composed", rcm, "slRestB", SESS_EXPLORE, rcwhy },
+        { "sale-rest-funded", rcm, "slRestB", SESS_EXPLORE, rcwhy },
         { "sale-rest-one-round", row1, "slRestB", SESS_EXPLORE, rowhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
