@@ -418,21 +418,21 @@ void metrics_schema_json(JsonBuf *b)
 
 char *metrics_family_members_text(MetricFamily family)
 {
-    JsonBuf b = { 0 };
+    JsonBuf b = JSON_BUF_AT_REST;
     metrics_family_members_json(family, &b);
     return json_buf_take(&b);
 }
 
 char *metrics_family_text(MetricFamily family)
 {
-    JsonBuf b = { 0 };
+    JsonBuf b = JSON_BUF_AT_REST;
     metrics_family_json(family, &b);
     return json_buf_take(&b);
 }
 
 char *metrics_schema_text(void)
 {
-    JsonBuf b = { 0 };
+    JsonBuf b = JSON_BUF_AT_REST;
     metrics_schema_json(&b);
     return json_buf_take(&b);
 }

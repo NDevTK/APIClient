@@ -3024,16 +3024,15 @@ const char *cold_park_json(void)
        `["` … `"]` (+4) with a NUL — a bound, not a guess, so the write below cannot run past its buffer.
        Idempotent because it is a pure function of the records: result.c asks once to size its own buffer and
        once to fill it, and the two must be the same bytes or it truncates the document.
-       A census render at rest, not the sale's own output (park_reserve), so a refusal sells through
-       engine_reclaim_at_rest and asks again. A sale parks one more record, so the bound is re-read per ask. */
-    for (;;) {
+       A render inside a composition between steps, not the sale's own output (park_reserve): a sale here would
+       change the frontier the composition is walking, so a refusal answers an absent render and the composition
+       is funded at rest and asked again (engine_compose_at_rest). */
+    {
         char *grown;
         need = g_park_len + 2 * (size_t)g_park_recs + 8;
         grown = realloc(g_park_json, need);
-        if (grown) { g_park_json = grown; break; }
-        CHECK(engine_reclaim_at_rest(),
-              "the cold tier could not render the park document for the host to store, with nothing left to sell — "
-              "the residue exists and every flow in it would be dropped at the boundary that was to save it");
+        if (!grown) return NULL;
+        g_park_json = grown;
     }
     o = g_park_json;
     *o++ = '['; *o++ = '"';

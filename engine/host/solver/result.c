@@ -2297,8 +2297,8 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
     char *out;
 
     if (!eps || !sinks || !errs || !errsRetracted || !errsExplored || !wfq || !cold || !heap || !swap ||
-        !forkAt || !quantum || !absent || !novelty || !gaps) {
-        free(eps); free(sinks); free(errs); free(errsRetracted); free(errsExplored);
+        !forkAt || !quantum || !absent || !novelty || !gaps || !posts) {
+        free(eps); free(sinks); free(errs); free(errsRetracted); free(errsExplored); free(posts);
         if (!c) { free(wfq); free(cold); free(heap); free(swap); free(forkAt); }
         free(quantum); free(absent); free(novelty); free(gaps);
         return NULL;
@@ -2324,6 +2324,7 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
         /* …and core/layout/layout_job.h's census, solver/metrics/layout.def's rows, spliced the same way. */
         char *layoutm = metrics_family_members_text(METRIC_FAMILY_LAYOUT);
         char *schema = metrics_schema_text();
+        const char *park;   /* the park document, borrowed from the cold tier */
         /* …and what this instance did with the records a peer sent it — see engine.h for why the pair travels
            together and why a host's routed count is not comparable to a page's handler invocations. */
         long routedDelivered = 0, routedRefused = 0, routedZeroDelivery = 0;
@@ -2375,6 +2376,15 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                "the orphan walk count does not equal the asks that walked — a take begins one walk and the memo "
                "answers the rest, so every price this document publishes per walk is over the wrong denominator");
         engine_routed_task_census(routedEnds);
+        /* A text the allocator refused makes the document absent, which the caller's composition at rest funds. */
+        park = cold_park_json();
+        if (!scensus || !layoutm || !schema || !park) {
+            free(scensus); free(layoutm); free(schema);
+            free(eps); free(sinks); free(errs); free(errsRetracted); free(errsExplored); free(posts);
+            if (!c) { free(wfq); free(cold); free(heap); free(swap); free(forkAt); }
+            free(absent); free(quantum); free(novelty); free(gaps);
+            return NULL;
+        }
         out = composef("{\"fetchCallSites\":%s,\"securitySinks\":%s,\"pageErrors\":%s,"
                              /* The ones this engine named and then took back — beside `pageErrors` because the two
                                 are disjoint and read together; errs_json_array states the three facts they keep
@@ -2537,7 +2547,7 @@ char *result_json_census(JSContext *ctx, const ResultCensus *c) {
                      (long long)solve_first_fire_work(), (long long)engine_work_retired(),
                      novelty,
                      quantum,
-                     cold_park_json(), engine_park_why());
+                     park, engine_park_why());
         free(scensus);
         free(layoutm);
         free(schema);

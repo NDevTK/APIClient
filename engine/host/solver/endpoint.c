@@ -3262,7 +3262,7 @@ static void edge_num(JsonBuf *b, long v) {
    alone; extension/bridge.js and engine/build.mjs re-check the sum against the emitted document, the independent
    half. */
 char *endpoint_door_hist_json(void) {
-    JsonBuf b = { 0 };
+    JsonBuf b = JSON_BUF_AT_REST;
     long n[EPD_COUNT];
     long minted, assets, emitted, pre_program, sum = 0;
     int wrote_one = 0, d, i;
@@ -3312,7 +3312,7 @@ char *endpoint_door_hist_json(void) {
    leaves); `EPA_UNKNOWN` the high end (a member above it would let a max carry a record out of the class Q2
    reads); and the determined members are a prefix (below). */
 char *endpoint_address_hist_json(void) {
-    JsonBuf b = { 0 };
+    JsonBuf b = JSON_BUF_AT_REST;
     long n[EPA_COUNT];
     long minted, assets, emitted, pre_program, sum = 0;
     int c, i;
@@ -3367,7 +3367,7 @@ char *endpoint_address_hist_json(void) {
    without going out of range; `EPW_UNASKED` is the identity element the `memset` leaves, so it must be the lowest
    member or a merge could lower a record that had already read something. */
 char *endpoint_witness_hist_json(void) {
-    JsonBuf b = { 0 };
+    JsonBuf b = JSON_BUF_AT_REST;
     long n[EPW_COUNT];
     long minted, assets, emitted, pre_program, sum = 0;
     int c, i;
@@ -3446,7 +3446,7 @@ static void edge_stage_hist(JsonBuf *b, const EndpointEdge *e) {
 
 /* The fetch edge's rows, declared in solver/metrics/fetch_edge.def, as a splice for `_cold`. */
 char *endpoint_fetch_edge_rows(void) {
-    JsonBuf hist = { 0 };
+    JsonBuf hist = JSON_BUF_AT_REST;
     char *died, *rows, *out;
     long sum = 0;
 
@@ -3497,10 +3497,12 @@ char *endpoint_fetch_edge_rows(void) {
     METRIC_SET(fetch_offered, g_fetch_edge.reached);
     METRIC_SET(fetch_freed, g_fetch_edge.freed);
     METRIC_SET(fetch_freed_offered, g_fetch_edge.freed_reached);
-    METRIC_SET_OBJECT(fetch_died_at, died);
+    /* A refused histogram or row text makes the splice absent, the family's decisions forgotten all the same. */
+    if (died) METRIC_SET_OBJECT(fetch_died_at, died);
+    else METRIC_ABSENT(fetch_died_at);
     rows = metrics_family_members_text(METRIC_FAMILY_FETCH_EDGE);
+    out = died && rows ? composef(",%s", rows) : NULL;
     free(died);
-    out = composef(",%s", rows);
     free(rows);
     return out;
 }
@@ -3509,7 +3511,7 @@ char *endpoint_fetch_edge_rows(void) {
    identities close over them, that the stage arms are a partition and not a ladder, and why there is no
    relation between the placement row and the offer row. */
 char *endpoint_xhr_edge_rows(void) {
-    JsonBuf hist = { 0 };
+    JsonBuf hist = JSON_BUF_AT_REST;
     char *died, *rows, *out;
     long sum = 0;
 
@@ -3563,10 +3565,12 @@ char *endpoint_xhr_edge_rows(void) {
     METRIC_SET(xhr_offered, g_xhr_offered);
     METRIC_SET(xhr_freed, g_xhr_edge.freed);
     METRIC_SET(xhr_freed_placed, g_xhr_edge.freed_reached);
-    METRIC_SET_OBJECT(xhr_died_at, died);
+    /* A refused histogram or row text makes the splice absent, the family's decisions forgotten all the same. */
+    if (died) METRIC_SET_OBJECT(xhr_died_at, died);
+    else METRIC_ABSENT(xhr_died_at);
     rows = metrics_family_members_text(METRIC_FAMILY_XHR_EDGE);
+    out = died && rows ? composef(",%s", rows) : NULL;
     free(died);
-    out = composef(",%s", rows);
     free(rows);
     return out;
 }

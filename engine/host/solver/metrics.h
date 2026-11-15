@@ -133,7 +133,8 @@ void metrics_family_json(MetricFamily family, JsonBuf *b);
    checking a census family's present rows inside it. Absence shows as: a reader of the document alone cannot
    name a `_cold` or `_wfq` row's kind. */
 void metrics_schema_json(JsonBuf *b);
-/* The same three as text the caller owns and frees, for a composer that splices with composef or prints. */
+/* The same three as text the caller owns and frees, for a composer that splices with composef or prints. Composed
+   between steps: NULL when the allocator refused the text, the family's decisions forgotten all the same. */
 char *metrics_family_members_text(MetricFamily family);
 char *metrics_family_text(MetricFamily family);
 char *metrics_schema_text(void);

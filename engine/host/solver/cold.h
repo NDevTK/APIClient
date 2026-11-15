@@ -895,7 +895,8 @@ void cold_preview_census(ColdPreviewCensus *out);
 /* …AND THE SAME DOCUMENT AS THE JSON ARRAY the result document carries, rendered from the records on demand —
    "[]" when there are none. IndexedDB is what the trusted zone has, so the array is what crosses to it; the
    render is where "no record needs JSON escaping" is asserted, once, instead of being trusted separately by
-   each of the four record writers. Borrowed; freed by cold_free. */
+   each of the four record writers. Borrowed; freed by cold_free. Rendered between steps, inside a composition
+   that walks the frontier: NULL when the allocator refused the render's buffer. */
 const char *cold_park_json(void);
 
 /* MERGE a parked residue INTO the frontier: the ';'-joined records the host stored, back into flows on the ONE
