@@ -2500,6 +2500,34 @@ static JSValue pin_of(JSContext *ctx, const char *src) {
 
 static JSClassID g_concolic_class = 0;   /* runtime-allocated; 0 until concolic_init */
 
+typedef struct { ConcolicRecordBytes *out; size_t (*block)(const void *p); } ConcolicRecordWalk;
+static void concolic_record_visit(const void *rec, size_t owned, void *ud)
+{
+    ConcolicRecordWalk *w = ud;
+    const Concolic *c = rec;
+    size_t shape = w->block(c->shape), src = w->block(c->src), root = w->block(c->root), ident = w->block(c->ident);
+
+    DCHECKF(owned >= shape + src + root + ident, "a value's layout owns %zu bytes beneath it, fewer than the %zu "
+            "its four spelled strings hold: CONCOLIC_LAYOUT no longer names a string the record owns", owned,
+            shape + src + root + ident);
+    w->out->records++;
+    w->out->rec += w->block(rec);
+    w->out->shape += shape;
+    w->out->src += src;
+    w->out->root += root;
+    w->out->ident += ident;
+    w->out->other += owned - (shape + src + root + ident);
+}
+
+void concolic_records_census(JSRuntime *rt, size_t (*block)(const void *p), ConcolicRecordBytes *out)
+{
+    ConcolicRecordWalk w = { out, block };
+
+    memset(out, 0, sizeof *out);
+    if (g_concolic_class) JS_RecordsOfClassEach(rt, g_concolic_class, block, concolic_record_visit, &w);
+}
+
+
 void concolic_search_facet(JSValueConst cond, int arm)
 {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;

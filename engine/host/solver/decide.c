@@ -1258,6 +1258,8 @@ void decide_blob_stats(const void *blob, long *entries, long *bytes) {
     if (entries) *entries = n;
     if (bytes) *bytes = (long)sizeof *b;
 }
+long decide_slot_bytes(void) { return (long)DEC_SLOT_BYTES; }
+
 /* The cursor: how far along its chain a parked flow has got (see decide.h), which decide_blob_stats' `entries` is
    not. The range is asserted here too, because the census and a resume reach the two accessors at different
    moments, and each asserts rather than trusts. */

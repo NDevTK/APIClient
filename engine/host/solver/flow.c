@@ -2858,6 +2858,9 @@ int flow_stack_empty(const Flow *f) {
 void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     DCHECK(sib != NULL && parent != NULL && sib != parent,
            "a fork's accounting was inherited from nobody, or from itself");
+    DCHECK(sib->born == FLOW_BORN_ARRIVAL && parent->script_i <= parent->dyn_n,
+           "a sibling's birth was stated twice, or its parent stands past the end of its program sequence");
+    sib->born = parent->script_i < parent->dyn_n ? FLOW_BORN_IN_PROGRAMS : FLOW_BORN_AFTER_PROGRAMS;
     /* The marks are monotone, so the parent holds every mark it held at the branch; one it has gained since is
        its own arm's (decide.c marks after the fork takes its blobs) and is not the sibling's. */
     DCHECK(at_branch.forced <= parent->path_forced && at_branch.pinned <= parent->path_pinned &&

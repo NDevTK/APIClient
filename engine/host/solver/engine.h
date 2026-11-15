@@ -1294,6 +1294,17 @@ void engine_floor_owners_json(char *buf, size_t cap);
 /* The same partition taken now, into `buf`; returns the live KiB its rows sum to. One walk of the registry, the
    chains and the runtime's objects. */
 long engine_live_owners_json(char *buf, size_t cap);
+/* From that walk, every member's snapshot bytes (a resident member's own head, a written stub's serialized bytes)
+   against its recipe bytes (decisions and replies by digest since birth), each row
+   `[members, snapshotKiB, recipeKiB]`: by the bit length of the snapshot bytes into `snap`, by Flow::born into
+   `born` (`arrival`, `inPrograms`, `afterPrograms`), and by the bit length of the re-execution work since birth
+   into `rework`, every bit length listed; `*rework_work` is that work summed. Returns the members counted, which
+   each object partitions. Each buffer holds `cap` bytes. */
+#define ENGINE_MEMBERS_JSON_MAX 2048
+long engine_members_json(char *snap, char *born, char *rework, size_t cap, int64_t *rework_work);
+/* …and the values' records (concolic.h's ConcolicRecordBytes) as KiB rows `{"records":…,"shape":…,"src":…,
+   "root":…,"ident":…,"other":…}`, within `jsRecords`; returns the records counted. */
+long engine_concolic_records_json(char *buf, size_t cap);
 /* The same split now, over every frozen chain a member stands on (a segment once); returns their KiB. */
 long engine_chain_rec_json(char *buf, size_t cap);
 /* The record entries freezes have frozen (cow.h's cow_rec_frozen), by owner class; returns the entries, sets `kib`

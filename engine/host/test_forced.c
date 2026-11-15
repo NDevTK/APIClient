@@ -20669,6 +20669,39 @@ static int tf_floor_owners(const char *js, const char *obj, long *sum, long *unn
     }
     return *p == '}' ? rows : 0;
 }
+/* The `_cold` census's member object `obj` (`memberSnapBits`, `memberBorn`, `memberReworkBits`), each row
+   `"k":[members,snapshotKiB,recipeKiB]`:
+   answers its row count (0 when absent or malformed), sets the members' sum and the members of row `key`
+   (-1 where absent). */
+static int tf_member_rows(const char *js, const char *obj, const char *key, long *members, long *at_key) {
+    const char *h = strstr(js, "\"_cold\":{"), *p;
+    char k0[48];
+    size_t kl = strlen(key);
+    int rows = 0;
+
+    *members = 0; *at_key = -1;
+    snprintf(k0, sizeof k0, "\"%s\":{", obj);
+    p = h ? strstr(h, k0) : NULL;
+    if (!p) return 0;
+    p += strlen(k0);
+    while (*p == '"') {
+        const char *k = p + 1, *q = strchr(k, '"');
+        long m;
+
+        if (!q || q[1] != ':' || q[2] != '[') return 0;
+        m = strtol(q + 3, (char **)&p, 10);
+        for (int f = 0; f < 2; f++) {
+            if (*p != ',') return 0;
+            strtol(p + 1, (char **)&p, 10);
+        }
+        if (*p++ != ']') return 0;
+        if ((size_t)(q - k) == kl && !strncmp(k, key, kl)) *at_key = m;
+        *members += m;
+        rows++;
+        if (*p == ',') p++;
+    }
+    return *p == '}' ? rows : 0;
+}
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
     const char *cat = strstr(js, "\"saleCensus\":{\"n\":");
@@ -21364,7 +21397,32 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
              "the runtime's backing or the members' own blocks were named 0 at a floor that holds both");
     fold_row(&ow, &owwhy, nw_rows > 0 && nw_live > 0 && nw_sum == nw_live && nw_unnamed >= 0 && nw_js > 0,
              "the census's own `liveOwnersKiB` is absent, does not sum to `liveKiB`, or names no runtime backing");
+    /* The census buckets the members by snapshot bytes, by birth and by re-execution work, each partitioning
+       `membersCounted`; the arms the script forked were born with programs still to run and have run since; and
+       the values' records, which the page's read of location.hash minted, lie within `jsRecords`. */
+    const char *mhwhy = NULL;
+    int mh = 1;
+    long mh_n = tf_census_row(js, "_cold", "membersCounted"), mh_bits, mh_b0, mh_born, mh_in, mh_rw, mh_rw0;
+    int mh_bits_rows = tf_member_rows(js, "memberSnapBits", "0", &mh_bits, &mh_b0);
+    int mh_born_rows = tf_member_rows(js, "memberBorn", "inPrograms", &mh_born, &mh_in);
+    int mh_rw_rows = tf_member_rows(js, "memberReworkBits", "0", &mh_rw, &mh_rw0);
+    long cr_n = tf_census_row(js, "_cold", "concolicRecords"), cr_shape = tf_census_row(js, "concolicKiB", "shape");
+    fold_row(&mh, &mhwhy, nw_rows > 0 && mh_n > 0,
+             "NOT ARMED: the census's own owner partition is absent, or it counted no member (`membersCounted`)");
+    fold_row(&mh, &mhwhy, mh_bits_rows > 0 && mh_bits == mh_n && mh_born_rows == 3 && mh_born == mh_n &&
+                              mh_rw_rows > 0 && mh_rw == mh_n,
+             "`memberSnapBits`, `memberBorn` or `memberReworkBits` is absent or does not partition `membersCounted`");
+    fold_row(&mh, &mhwhy, mh_rw0 < mh_n && tf_census_row(js, "_cold", "memberReworkWork") > 0,
+             "every member stands where it was born (`memberReworkBits` row 0, `memberReworkWork`), though the "
+             "page runs on after its fork");
+    fold_row(&mh, &mhwhy, mh_in > 0,
+             "no resident member was born while its parent still had programs to run (`memberBorn.inPrograms`), "
+             "though the page's one script forks on location.hash");
+    fold_row(&mh, &mhwhy, cr_n > 0 && cr_shape >= 0,
+             "the census counted no value's record (`concolicRecords`), or `concolicKiB` names no `shape` row, "
+             "though the page read location.hash");
     const Probe rows[] = {
+        { "census-member-heads", mh, "slFloor", SESS_EXPLORE, mhwhy },
         { "sale-floor-owners", ow, "slFloor", SESS_EXPLORE, owwhy },
         { "sale-floor-sells", xt, "slFloor", SESS_EXPLORE, xwhy },
         { "sale-floor-funds-next", fn, "slFloor", SESS_EXPLORE, fnwhy },

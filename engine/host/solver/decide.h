@@ -633,6 +633,8 @@ void       *decide_blob_on_path(const void *path);
    O(n) per flow and O(n^2) over the frontier — describes the flat per-flow vector this file's shared chain
    replaced, and it is deleted rather than corrected because the cost it names is the one the chain removed. */
 void decide_blob_stats(const void *blob, long *entries, long *bytes);
+/* The bytes one recorded decision takes in a recipe: a slot's question, arm and kind as the chain stores them. */
+long decide_slot_bytes(void);
 
 /* HOW FAR ALONG ITS OWN RECORDED PATH A PARKED FLOW HAS REPLAYED — the blob's CURSOR, which is the number the
  * accessor above deliberately is not and which nothing could reach until now.

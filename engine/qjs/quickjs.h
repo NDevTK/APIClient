@@ -994,6 +994,11 @@ JS_EXTERN int JS_LiveCountsAgree(JSRuntime *rt, const JSMemoryUsage *walk);
    record and everything its layout says it owns, measured by `block` as JS_FlowGraphBlocks's is. One walk of
    every GC object list, allocating nothing; the values a record names are the runtime's. */
 JS_EXTERN size_t JS_RecordHeldBlocks(JSRuntime *rt, size_t (*block)(const void *p));
+/* Visits the record of every live object of class `id` with the blocks its layout owns beneath it, measured by
+   `block` (the record's own excluded), over the walk JS_RecordHeldBlocks makes; allocates nothing. The record is
+   borrowed for the visit, which must not run JavaScript or allocate in the runtime. */
+JS_EXTERN void JS_RecordsOfClassEach(JSRuntime *rt, JSClassID id, size_t (*block)(const void *p),
+                                     void (*visit)(const void *rec, size_t owned, void *ud), void *ud);
 JS_EXTERN void JS_DumpMemoryUsage(FILE *fp, const JSMemoryUsage *s, JSRuntime *rt);
 
 /* atom support */

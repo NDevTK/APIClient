@@ -1742,6 +1742,18 @@ char *result_cold_json(void) {
     METRIC_SET_OBJECT(floor_owners_kib, owners);
     METRIC_SET(live_kib, engine_live_owners_json(now, sizeof now));
     METRIC_SET_OBJECT(live_owners_kib, now);
+    {
+        char snap[ENGINE_MEMBERS_JSON_MAX], born[ENGINE_MEMBERS_JSON_MAX], rework[ENGINE_MEMBERS_JSON_MAX], conc[256];
+        int64_t rework_work;
+
+        METRIC_SET(members_counted, engine_members_json(snap, born, rework, ENGINE_MEMBERS_JSON_MAX, &rework_work));
+        METRIC_SET_OBJECT(member_snap_bits, snap);
+        METRIC_SET_OBJECT(member_born, born);
+        METRIC_SET_OBJECT(member_rework_bits, rework);
+        METRIC_SET(member_rework_work, rework_work);
+        METRIC_SET(concolic_records, engine_concolic_records_json(conc, sizeof conc));
+        METRIC_SET_OBJECT(concolic_kib, conc);
+    }
     METRIC_SET(forks, e.forks);
     METRIC_SET(resumed, ran);
     METRIC_SET(resumed_segs, resumed.segs);

@@ -12029,6 +12029,28 @@ size_t JS_RecordHeldBlocks(JSRuntime *rt, size_t (*block)(const void *p))
     return n;
 }
 
+void JS_RecordsOfClassEach(JSRuntime *rt, JSClassID id, size_t (*block)(const void *p),
+                           void (*visit)(const void *rec, size_t owned, void *ud), void *ud)
+{
+    struct list_head *heads[6] = { &rt->gc_obj_list, &rt->gc_zero_ref_count_list, &rt->gc_cycle.pending,
+                                   &rt->gc_cycle.decref_done, &rt->gc_cycle.scan_done, &rt->tmp_obj_list };
+    struct list_head *el;
+
+    DCHECK(id < (JSClassID)rt->class_count && rt->class_array[id].record != NULL,
+           "a record walk was asked of a class that declares no record layout");
+    for (int h = 0; h < 6; h++)
+        list_for_each(el, heads[h]) {
+            JSGCObjectHeader *gp = list_entry(el, JSGCObjectHeader, link);
+            JSObject *p;
+
+            if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_JS_OBJECT) continue;
+            p = (JSObject *)gp;
+            if (p->class_id != id || !p->u.opaque) continue;
+            visit(p->u.opaque, js_record_blocks(p->u.opaque, js_record_concrete(rt->class_array[id].record,
+                                                                                p->u.opaque), block), ud);
+        }
+}
+
 int JS_LiveCountsAgree(JSRuntime *rt, const JSMemoryUsage *walk)
 {
     struct list_head *heads[5] = { &rt->gc_zero_ref_count_list, &rt->gc_cycle.pending, &rt->gc_cycle.decref_done,

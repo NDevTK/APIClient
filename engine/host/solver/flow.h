@@ -901,6 +901,10 @@ typedef struct Flow {
     CowWait cx_wait;
     /* Held out of the pick for good (flow_set_held): a snapshot another flow forks from, never stepped itself. */
     unsigned char held;
+    /* Where this member was born (FlowBorn): an arrival, or an arm forked while its parent still had a row of its
+       program sequence to run (`script_i < dyn_n`) or after it had none. An observation for the census; no
+       weight term reads it. Written once, by flow_fork_inherit. */
+    unsigned char born;
     /* Its links in two populations the index re-keys or re-admits as a whole: its family's away list (members
        whose own silence is non-zero in the current window, the ones an emission re-keys) and the host-owed list
        (members out of the index, re-admitted by flow_wake_owed_holding). NULL-linked, owned by flow.c. */
@@ -927,6 +931,13 @@ typedef struct Flow {
        long, a fact about the executed prefix that a fork's arm inherits. */
     struct FlowPaid *paid;
     int paid_n;
+    /* The path at this member's birth, its parent's at the branch: its coordinate (`pc.path_work`), its decision
+       chain's length and its replies taken. What it ran since is `born_work` short of its coordinate, re-derived
+       by re-executing from its parent's segment, and the inputs that re-execution reads are the decisions and
+       replies since. Observations for the census; no weight term reads them. Written once, at the assembly. */
+    int64_t born_work;
+    long born_dec;
+    uint32_t born_replies;
 } Flow;
 
 /* The selected agent's entry in `f`'s agent list, asserted in range. The entry is the flow's own. */
@@ -2383,6 +2394,8 @@ size_t flow_rows_bytes(const Flow *f);
  * identities, its candidate's strings and target key, its program table (every column and its rows' address and
  * token strings) and its other arrays and the strings they own. Added to `acc`. Allocates nothing; a node whose
  * owner departed is no member's and is not counted. */
+/* Flow::born's values. */
+enum { FLOW_BORN_ARRIVAL = 0, FLOW_BORN_IN_PROGRAMS, FLOW_BORN_AFTER_PROGRAMS, FLOW_BORN_N };
 typedef struct FlowOwnedBytes {
     size_t flow, agents, acct, paid, cand, rows, other;
 } FlowOwnedBytes;

@@ -189,6 +189,18 @@ METRIC(floor_owners_kib, "floorOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine
 /* …and the same partition at this census, of the live bytes it sums to (engine_live_owners_json). */
 METRIC(live_kib, "liveKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(live_owners_kib, "liveOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
+/* …and from the same walk every member's snapshot bytes against its recipe bytes, `[members, snapshot KiB,
+   recipe KiB]` per bit length of the snapshot bytes, per Flow::born and per bit length of the re-execution work
+   since birth, each partitioning `membersCounted`, with that work summed in `memberReworkWork`
+   (engine_members_json); and the values' records within `jsRecords`, `concolicRecords` of them, by what their
+   blocks hold (engine_concolic_records_json). */
+METRIC(members_counted, "membersCounted", GAUGE, "member", PROCESS, "solver/engine.c", INT)
+METRIC(member_snap_bits, "memberSnapBits", GAUGE, "member", PROCESS, "solver/engine.c", OBJECT)
+METRIC(member_born, "memberBorn", GAUGE, "member", PROCESS, "solver/engine.c", OBJECT)
+METRIC(member_rework_bits, "memberReworkBits", GAUGE, "member", PROCESS, "solver/engine.c", OBJECT)
+METRIC(member_rework_work, "memberReworkWork", GAUGE, "unit", PROCESS, "solver/engine.c", INT)
+METRIC(concolic_records, "concolicRecords", GAUGE, "record", PROCESS, "solver/engine.c", INT)
+METRIC(concolic_kib, "concolicKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
 METRIC(forks, "forks", LIFETIME, "fork", AGENT, "solver/engine.c", INT)
 /* `resumed` is the positive statement that a rebuild ran, always present: `resumed: 0` says
    no residue was handed over, so zeroes beside it are not a verdict. `resumedSegs`/`Flows`/

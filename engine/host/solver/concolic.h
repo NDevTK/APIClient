@@ -1822,5 +1822,10 @@ void        concolic_pins_seg_release(void *seg);
    names which. A fork's blob is one pointer at a segment and a parked flow's blob holds its head, and both costs
    are here (the head's in `entries` and `bytes`), not in its per-flow rows. */
 void        concolic_chain_stats(long *segs, long *entries, long *bytes);
+/* The live values' records and the C blocks they own, measured by `block` (c_alloc_block's unit): the records
+   themselves, then the blocks under the display shape, the provenance, the delivery root and the identity, and
+   every other block the record's layout owns. One walk of the runtime's objects; allocates nothing. */
+typedef struct { long records; size_t rec, shape, src, root, ident, other; } ConcolicRecordBytes;
+void        concolic_records_census(JSRuntime *rt, size_t (*block)(const void *p), ConcolicRecordBytes *out);
 
 #endif

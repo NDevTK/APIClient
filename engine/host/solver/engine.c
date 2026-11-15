@@ -5899,6 +5899,9 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     sib->dom_base = dom_cow_fork();
     sib->dec_blob = dec_blob;
     sib->pin_blob = pin_blob;
+    sib->born_work = sib->pc.path_work;
+    decide_blob_stats(dec_blob, &sib->born_dec, NULL);
+    sib->born_replies = sib->replies_taken;
     /* The @S substitution travels too: the sibling resumes the same candidate session from the fork point, in a
        heap where the payload was already read, into the other arm. Without `cand_src` solve_flow_begin (which
        installs the running flow's substitution unconditionally) would re-read the source as an ordinary concolic
@@ -13717,11 +13720,36 @@ static const char *const FLOOR_OWN_NAMES[FLOOR_OWN_N] = {
    their records and graphs keep beside those bytes wherever the bytes are (`held`), the frozen heap chain split by
    who stands on it, and the live bytes by owner (`own`). engine_owners_walk fills one; the RAM floor keeps its last
    answer's (engine.h's `floor_*` rows) and a census takes its own (`liveOwnersKiB`). */
+/* Every member's snapshot bytes against its recipe bytes and its re-execution work since birth (Flow::born_work):
+   the snapshot is a resident member's own head (the heap delta's head, the DOM head, the parked constraint and the
+   parked decisions) or a written stub's serialized bytes wherever they are; the recipe is the decisions and the
+   replies (by digest) taken since birth. `snap_bits`, `born` and `rework_bits` bucket the members, each bucket
+   `[members, snapshot bytes, recipe bytes]`, by the bit length of the snapshot bytes, by Flow::born and by the bit
+   length of the re-execution work; `members_n` counts them and `rework` sums the work. `conc` is the values'
+   records. */
+#define ENGINE_MEMBER_BITS 48
+#define ENGINE_REPLY_DIGEST_BYTES 32
 typedef struct {
     long live, footprint, js, reserve, stubs, spilled, sold, held;
     CowChainBytes resident, stub, heads;
     long own[FLOOR_OWN_N];
+    long members_n, snap_bits[ENGINE_MEMBER_BITS][3], born[FLOW_BORN_N][3], rework_bits[ENGINE_MEMBER_BITS][3];
+    int64_t rework;
+    ConcolicRecordBytes conc;
 } EngineOwners;
+
+static int engine_bit_length(int64_t v) {
+    int bits = 0;
+
+    while (bits < ENGINE_MEMBER_BITS - 1 && (v >> bits) != 0) bits++;
+    return bits;
+}
+
+static void engine_member_bucket(long (*row)[3], long snap, long recipe) {
+    (*row)[0]++;
+    (*row)[1] += snap;
+    (*row)[2] += recipe;
+}
 static EngineOwners g_floor;
 
 /* A walk of the registry, the chains and the runtime's objects into `w` that allocates nothing, since the floor
@@ -13751,14 +13779,38 @@ static void engine_owners_walk(EngineOwners *w) {
         const FlowSold *s = f->sold;
         const uint8_t *b;
 
+        long before = w->heads.entries + w->heads.pod + w->heads.rec, head, dec_n = 0, recipe;
+        int64_t rework;
+
         flow_owned_add(f, &ob);
         if (f->delta) cow_delta_head_split(f->delta, &w->heads);
+        head = w->heads.entries + w->heads.pod + w->heads.rec - before + (long)c_alloc_block(f->dom);
         w->own[FLOOR_OWN_DOM_HEADS] += (long)c_alloc_block(f->dom);
-        if (f->pin_blob) w->own[FLOOR_OWN_PINS] += (long)concolic_pins_blob_blocks(f->pin_blob);
-        if (f->dec_blob) {
-            decide_blob_stats(f->dec_blob, &ent, &bytes);
-            w->own[FLOOR_OWN_DECS] += bytes;
+        if (f->pin_blob) {
+            w->own[FLOOR_OWN_PINS] += (long)concolic_pins_blob_blocks(f->pin_blob);
+            head += (long)concolic_pins_blob_blocks(f->pin_blob);
         }
+        if (f->dec_blob) {
+            decide_blob_stats(f->dec_blob, &dec_n, &bytes);
+            w->own[FLOOR_OWN_DECS] += bytes;
+            head += bytes;
+        } else if (f == flow_running()) {
+            decide_live_stats(&dec_n, NULL);
+        }
+        if (flow_cold(f)) head = s && !s->spill_key ? (long)(JS_FlowGraphBytes(s->g, &b) + s->head_n + (size_t)s->track_n)
+                                 : s ? (long)(s->g_n + s->head_n + (size_t)s->track_n) : 0;
+        rework = f->pc.path_work - f->born_work;
+        DCHECKF(head >= 0 && f->born < FLOW_BORN_N && rework >= 0 && dec_n >= f->born_dec &&
+                f->replies_taken >= f->born_replies, "a member's snapshot measured %ld bytes, its birth is %d, or "
+                "its path ran backwards since birth (work %lld, decisions %ld from %ld, replies %u from %u)", head,
+                (int)f->born, (long long)rework, dec_n, f->born_dec, f->replies_taken, f->born_replies);
+        recipe = (dec_n - f->born_dec) * decide_slot_bytes() +
+                 (long)(f->replies_taken - f->born_replies) * ENGINE_REPLY_DIGEST_BYTES;
+        w->members_n++;
+        w->rework += rework;
+        engine_member_bucket(&w->snap_bits[engine_bit_length(head)], head, recipe);
+        engine_member_bucket(&w->born[f->born], head, recipe);
+        engine_member_bucket(&w->rework_bits[engine_bit_length(rework)], head, recipe);
         if (!flow_cold(f) || s == NULL) continue;
         DCHECK(f->delta != NULL, "a written stub stands on no delta — its restore reads its chain");
         w->stubs++;
@@ -13772,6 +13824,11 @@ static void engine_owners_walk(EngineOwners *w) {
     }
     w->own[FLOOR_OWN_JS] = (long)lc.backing_size;
     w->own[FLOOR_OWN_JS_RECORDS] = (long)JS_RecordHeldBlocks(rt, c_alloc_block);
+    concolic_records_census(rt, c_alloc_block, &w->conc);
+    DCHECKF((long)(w->conc.rec + w->conc.shape + w->conc.src + w->conc.root + w->conc.ident + w->conc.other) <=
+            w->own[FLOOR_OWN_JS_RECORDS], "the values' records hold %zu bytes, more than the %ld every record "
+            "holds", w->conc.rec + w->conc.shape + w->conc.src + w->conc.root + w->conc.ident + w->conc.other,
+            w->own[FLOOR_OWN_JS_RECORDS]);
     w->own[FLOOR_OWN_FLOWS] = (long)ob.flow;
     w->own[FLOOR_OWN_AGENTS] = (long)ob.agents;
     w->own[FLOOR_OWN_ACCTS] = (long)ob.acct;
@@ -13824,12 +13881,55 @@ static void engine_owners_json(const EngineOwners *w, char *buf, size_t cap) {
 
 void engine_floor_owners_json(char *buf, size_t cap) { engine_owners_json(&g_floor, buf, cap); }
 
-long engine_live_owners_json(char *buf, size_t cap) {
-    static EngineOwners now;
+static EngineOwners g_live_owners;
 
-    engine_owners_walk(&now);
-    engine_owners_json(&now, buf, cap);
-    return now.live / 1024;
+long engine_live_owners_json(char *buf, size_t cap) {
+    engine_owners_walk(&g_live_owners);
+    engine_owners_json(&g_live_owners, buf, cap);
+    return g_live_owners.live / 1024;
+}
+
+/* Rows `"name":[members,snapshotKiB,recipeKiB]` from `rows[i]`, KiB rounded down. */
+static void engine_member_rows_json(char *buf, size_t cap, const char *const *names, const long (*rows)[3], int n) {
+    size_t hi = 0;
+
+    DCHECK(buf != NULL && cap > 2, "a member census was composed into nothing");
+    buf[hi++] = '{';
+    for (int k = 0; k < n; k++) {
+        int w = snprintf(buf + hi, cap - hi, "%s\"%s\":[%ld,%ld,%ld]", k ? "," : "", names[k], rows[k][0],
+                         rows[k][1] / 1024, rows[k][2] / 1024);
+
+        DCHECKF(w > 0 && (size_t)w < cap - hi, "a member census overran its %zu bytes at row %d", cap, k);
+        hi += (size_t)w;
+    }
+    buf[hi++] = '}';
+    buf[hi] = 0;
+}
+
+long engine_members_json(char *snap, char *born, char *rework, size_t cap, int64_t *rework_work) {
+    static const char *const BORN[FLOW_BORN_N] = { "arrival", "inPrograms", "afterPrograms" };
+    char names[ENGINE_MEMBER_BITS][4];
+    const char *np[ENGINE_MEMBER_BITS];
+
+    for (int k = 0; k < ENGINE_MEMBER_BITS; k++) {
+        snprintf(names[k], sizeof names[k], "%d", k);
+        np[k] = names[k];
+    }
+    engine_member_rows_json(snap, cap, np, (const long (*)[3])g_live_owners.snap_bits, ENGINE_MEMBER_BITS);
+    engine_member_rows_json(born, cap, BORN, (const long (*)[3])g_live_owners.born, FLOW_BORN_N);
+    engine_member_rows_json(rework, cap, np, (const long (*)[3])g_live_owners.rework_bits, ENGINE_MEMBER_BITS);
+    *rework_work = g_live_owners.rework;
+    return g_live_owners.members_n;
+}
+
+long engine_concolic_records_json(char *buf, size_t cap) {
+    const ConcolicRecordBytes *c = &g_live_owners.conc;
+    int w = snprintf(buf, cap, "{\"records\":%zu,\"shape\":%zu,\"src\":%zu,\"root\":%zu,\"ident\":%zu,"
+                     "\"other\":%zu}", c->rec / 1024, c->shape / 1024, c->src / 1024, c->root / 1024,
+                     c->ident / 1024, c->other / 1024);
+
+    DCHECKF(w > 0 && (size_t)w < cap, "the values' record census overran its %zu bytes", cap);
+    return c->records;
 }
 
 /* `acc`'s component records by owner class, as `"Class":[records,KiB,unwrittenRecords,unwrittenKiB]` (cow.h's
