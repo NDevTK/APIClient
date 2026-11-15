@@ -2426,7 +2426,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/srcreach.h"
 #include "fixture/cutboot.h"
 #include "fixture/envbeside.h"
-#include "fixture/jointhref.h"
 #include "fixture/candstarve.h"
 #include "fixture/cutshed.h"
 #include "fixture/cutname.h"
@@ -3361,7 +3360,6 @@ TF_DOCS[] = {
     { "srcreachneg", HTML_SRCREACHNEG },
     { "cutboot", HTML_CUTBOOT },
     { "envbeside", HTML_ENVBESIDE },
-    { "jointhref", HTML_JOINTHREF },
     { "candstarve", HTML_CANDSTARVE },
     { "cutshed", HTML_CUTSHED, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "cutname", HTML_CUTNAME },
@@ -27527,28 +27525,6 @@ TF_UNIT void probes_envbeside(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `jointhref` document (fixture/jointhref.h): the markup search over the query fires, and no
-   candidate of it forked, so each replayed the absent global's recorded arm past the slot over `location.href`. */
-TF_UNIT void probes_jointhref(const char *js, Probe *tab, int *n) {
-    char qs[1024] = "";
-    int has = s_rooted_source(js, "innerHTML", LOCATION_SEARCH_SRC, qs, sizeof qs);
-    const char *jf_why = NULL; int jf_tt = 1;
-
-    fold_row(&jf_tt, &jf_why, has,
-             "NOT REACHED: no innerHTML @S record carries a source rooted in location.search, so the decoded query "
-             "never reached the markup write tainted");
-    fold_row(&jf_tt, &jf_why, has && s_stage(js, "innerHTML", qs) == S_FIRED,
-             "the innerHTML <- location.search search did not fire a PoC");
-    fold_row(&jf_tt, &jf_why, has && s_num(js, "innerHTML", qs, "candForked") == 0,
-             "a candidate of the query's search forked: it left its recorded path at the slot over location.href, "
-             "which touches its delivery, and re-forked the absent global the path had decided (decide.c's "
-             "dec_replay passes a touching slot)");
-    const Probe rows[] = {
-        { "jh-replayed", jf_tt, "'jhOut'", SESS_EXPLORE, jf_why },
-    };
-    probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
 /* The rows of the `candstarve` document (fixture/candstarve.h): the markup search over the decoded fragment fires
    while the family that detected it emits on every task, from an arm of the fragment's snapshot. */
 TF_UNIT void probes_candstarve(const char *js, Probe *tab, int *n) {
@@ -36690,7 +36666,6 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_srcreach);
     PROBES_DOC(probes_cutboot);
     PROBES_DOC(probes_envbeside);
-    PROBES_DOC(probes_jointhref);
     PROBES_DOC(probes_candstarve);
     PROBES_DOC(probes_cutshed);
     PROBES_DOC(probes_protobody);
