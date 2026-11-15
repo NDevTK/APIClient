@@ -1705,6 +1705,7 @@ char *result_cold_json(void) {
     METRIC_SET(floor_stubs, e.floor_stubs);
     METRIC_SET(floor_stubs_spilled, e.floor_stubs_spilled);
     METRIC_SET(floor_sold_kib, e.floor_sold_kib);
+    METRIC_SET(floor_stub_held_kib, e.floor_stub_held_kib);
     METRIC_SET(floor_chain_resident_kib, e.floor_chain_resident_kib);
     METRIC_SET(floor_chain_stub_kib, e.floor_chain_stub_kib);
     METRIC_SET(floor_chain_stub_pod_kib, e.floor_chain_stub_pod_kib);

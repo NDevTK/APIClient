@@ -4006,6 +4006,9 @@ JS_EXTERN int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals
    this process, so the bytes are read back only within it. */
 JS_EXTERN uint8_t *JS_FlowGraphTakeBytes(JSFlowGraph *g, size_t *len);
 JS_EXTERN void JS_FlowGraphPutBytes(JSFlowGraph *g, uint8_t *bytes, size_t len);
+/* The host bytes a graph asks for beside its serialized bytes (its anchors, cells, realms, holds and the settle's
+   named lists), at each array's capacity: what a write keeps in RAM after its bytes move to a disk tier. */
+JS_EXTERN size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g);
 /* A flow write's settle, once every holder the flow itself had has given its reference back (a sale's release),
    inside the release scope that owes the cycles it lets go. An object or closed cell the write built by content
    that something outside the write still names, and everything such a one names in turn (by the collector's

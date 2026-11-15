@@ -168,6 +168,7 @@ METRIC(floor_reserve_kib, "floorReserveKiB", GAUGE, "KiB", PROCESS, "solver/engi
 METRIC(floor_stubs, "floorStubs", GAUGE, "member", PROCESS, "solver/engine.c", INT)
 METRIC(floor_stubs_spilled, "floorStubsSpilled", GAUGE, "member", PROCESS, "solver/engine.c", INT)
 METRIC(floor_sold_kib, "floorSoldKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+METRIC(floor_stub_held_kib, "floorStubHeldKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(floor_chain_resident_kib, "floorChainResidentKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(floor_chain_stub_kib, "floorChainStubKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(floor_chain_stub_pod_kib, "floorChainStubPodKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)

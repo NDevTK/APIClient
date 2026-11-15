@@ -13456,10 +13456,11 @@ void engine_spill_drop(uint64_t key, size_t len) {
    They hold in-process pointers and are kept as they are, which is sound because they are read back only within
    this session, by this process. Answers 0 when the store refused them, which leaves the stub as it was.
    Its chain's segments no resident chain reaches move separately (engine_chain_spill).
-   Named residual. Not covered: a stub's DOM base and pin blob, the component bytes and records its moved
-   segments' entries own, and segments a resident chain also reaches stay resident. Next diff builds: the
-   component blocks written beside their segment's entries. Absence shows as: `pagedFloor` rising with
-   `floorChainStubPodKiB` and `floorChainStubRecKiB` a large part of `floorLiveKiB`. */
+   Named residual. Not covered: a stub's DOM base and pin blob, its graph's anchors, cells and holds, the
+   component bytes and records its moved segments' entries own, and segments a resident chain also reaches stay
+   resident. Next diff builds: the component blocks written beside their segment's entries. Absence shows as:
+   `pagedFloor` rising with `floorChainStubPodKiB`, `floorChainStubRecKiB` and `floorStubHeldKiB` a large part of
+   `floorLiveKiB`. */
 static int engine_sale_spill(Flow *f) {
     FlowSold *s = f->sold;
     EngineSpillPart parts[3];
@@ -13492,10 +13493,11 @@ static int engine_sale_spill(Flow *f) {
 
 /* What held memory at the RAM floor's last answer, in bytes (engine.h's `floor_*` rows): the C heap's live bytes
    and footprint, the runtime's share, the sale reserve held, the written stubs standing and those on the disk
-   tier, their writes' bytes still resident, and the frozen heap chain split by who stands on it. A walk of the
-   registry and the chains that allocates nothing, since it runs where the allocator has refused. */
+   tier, their writes' bytes still resident, what their records and graphs keep beside those bytes wherever the
+   bytes are (`held`), and the frozen heap chain split by who stands on it. A walk of the registry and the chains
+   that allocates nothing, since it runs where the allocator has refused. */
 static struct {
-    long live, footprint, js, reserve, stubs, spilled, sold;
+    long live, footprint, js, reserve, stubs, spilled, sold, held;
     CowChainBytes resident, stub;
 } g_floor;
 
@@ -13522,6 +13524,8 @@ static void engine_floor_census(void) {
         g_floor.stubs++;
         if (f->sold->spill_key) g_floor.spilled++;
         else g_floor.sold += (long)(JS_FlowGraphBytes(f->sold->g, &gb) + f->sold->head_n + (size_t)f->sold->track_n);
+        g_floor.held += (long)(sizeof *f->sold + JS_FlowGraphHeldBytes(f->sold->g) +
+                               sizeof *f->sold->cells * (size_t)f->sold->n_cells);
         cow_chain_split_stub(f->delta, &g_floor.stub);
     }
 }
@@ -16075,6 +16079,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->floor_stubs = g_floor.stubs;
     out->floor_stubs_spilled = g_floor.spilled;
     out->floor_sold_kib = g_floor.sold / 1024;
+    out->floor_stub_held_kib = g_floor.held / 1024;
     out->floor_chain_resident_kib = (g_floor.resident.entries + g_floor.resident.pod + g_floor.resident.rec) / 1024;
     out->floor_chain_stub_kib = g_floor.stub.entries / 1024;
     out->floor_chain_stub_pod_kib = g_floor.stub.pod / 1024;

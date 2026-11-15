@@ -50977,6 +50977,23 @@ void JS_FlowGraphPutBytes(JSFlowGraph *g, uint8_t *bytes, size_t len)
 }
 
 size_t JS_FlowGraphBytes(const JSFlowGraph *g, const uint8_t **bytes) { *bytes = g->bytes.b; return g->bytes.len; }
+
+size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g)
+{
+    const size_t p = sizeof(void *);
+    size_t n = sizeof *g;
+
+    n += (size_t)g->cap_anchors * sizeof(JSValue) + (size_t)g->cap_cells * p + (size_t)g->n_realms * p;
+    n += (size_t)g->cap_cfns * (p + 1) + (size_t)g->cap_hosts * (sizeof(JSValue) + sizeof(uint32_t));
+    n += (size_t)g->n_gaps * sizeof(FGGap) + (size_t)g->cap_res * sizeof(FGRes) + (size_t)g->cap_acts * p;
+    if (g->held_objs) n += ((size_t)g->n_objs + 1) * p;
+    if (g->held_cells) n += ((size_t)g->n_held_cells + 1) * p;
+    if (g->named_objs) n += ((size_t)g->n_objs + 1) * p;
+    if (g->named_cells) n += ((size_t)g->n_held_cells + 1) * p;
+    if (g->named_list) n += ((size_t)g->n_named + 1) * p;
+    if (g->named_acts) n += ((size_t)g->n_acts + 1) * p;
+    return n;
+}
 uint32_t JS_FlowGraphAnchors(const JSFlowGraph *g, const JSValue **anchors) { *anchors = g->anchors; return g->n_anchors; }
 
 void JS_FlowGraphFree(JSContext *ctx, JSFlowGraph *g)
