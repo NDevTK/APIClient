@@ -329,6 +329,27 @@ static const char HTML_SALEMANY[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* `salemany`'s shape over six forks, where one wide string of TF_SALE_BIG_UNITS units is made before the forks
+   and held by a global, and every arm then writes it to a second global and closes its continuation over it: each
+   member sold holds, in its delta's head and in its chain, a string every other member shares. Its act
+   (test_forced.c's tf_sale_big_act) sells every resident member but the one switched in at every payment that
+   bills the owed request; each member reports the string's length. */
+#define TF_SALE_BIG_UNITS 1048576
+#define TF_SALE_BIG_TEXT(n) #n
+#define TF_SALE_BIG_DIGITS(n) TF_SALE_BIG_TEXT(n)
+static const char HTML_SALEBIG[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slBgS = '\\u4e00'.repeat(" TF_SALE_BIG_DIGITS(TF_SALE_BIG_UNITS) ");"
+    "function slBgHold(s) { return function (t) { fetch('/api/sl-big-done?b=' + slBgB + '&n=' + s.length); }; }"
+    "var slBgB = 0, slBgK;"
+    "for (var slBgI = 1; slBgI <= 6; slBgI++) if (location.hash.charCodeAt(slBgI) === 97) slBgB++;"
+    "slBgK = slBgS;"
+    "fetch('/api/sl-big-owed?b=' + slBgB).then(function (r) { return r.text(); }).then(slBgHold(slBgS));"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
 /* `sale`'s shape where the busy arm first asks URLSearchParams.get(name) of a list parsed from the URL's query,
    made before the fork, whose answer is a fork (URL §6.2's name chain over an unknown string), so a member sold
    beside the owing one can rest at that ask in the IDL member's machine, at the top of its chain, its body

@@ -5,6 +5,7 @@
 #include "quickjs-step.h"   /* JS_WellKnownSymbolAtom — the @@toStringTag the §10.2.1.1 arm reads */
 #include "check.h"
 #include "qjs_abi.h"   /* the production `qjs_*` entries — this file's `--abi` arm is a host of them */
+#include "solver/c_alloc.h"   /* the C heap's live bytes, which `salebig`'s act reads across its sales */
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include "solver/flow.h"
@@ -1790,6 +1791,30 @@ static const char *tf_sale_many_act(const char *urls) {
     return engine_pending_fetches();
 }
 
+/* `salebig`'s act (fixture/sale.h): at every payment whose bill lists /api/sl-big-owed, sells every member but the
+   one switched in, as tf_sale_many_act does. `gave` the members given back; `grew` the most the C heap's live bytes
+   rose across one payment's sales; `stub_max` the largest written stub's graph bytes standing after them. */
+static struct { long payments, gave; long long grew; size_t stub_max; } g_tf_big;
+static const char *tf_sale_big_act(const char *urls) {
+    long long live0;
+
+    if (g_tf_pressure_none || !strstr(urls, "/api/sl-big-owed")) return urls;
+    g_tf_big.payments++;
+    live0 = (long long)c_alloc_live();
+    while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_big.gave++;
+    if ((long long)c_alloc_live() - live0 > g_tf_big.grew) g_tf_big.grew = (long long)c_alloc_live() - live0;
+    for (int i = 0; flow_at(i); i++) {
+        const Flow *f = flow_at(i);
+        const uint8_t *b;
+        size_t n;
+
+        if (!flow_cold(f) || f->sold == NULL || f->sold->spill_key) continue;
+        n = JS_FlowGraphBytes(f->sold->g, &b);
+        if (n > g_tf_big.stub_max) g_tf_big.stub_max = n;
+    }
+    return engine_pending_fetches();
+}
+
 static const char *tf_sale_act(const char *urls) {
     static const char *const owed[] = { "/api/sl-forced-owed", "/api/sl-own-owed", "/api/sl-floor-owed",
                                         "/api/sl-async-owed", "/api/sl-keep-owed", "/api/sl-ctor-owed",
@@ -1803,7 +1828,7 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-dom-owed", "/api/sl-tokens-owed", "/api/sl-mark-owed",
                                         "/api/sl-awaitrej-owed" };
 
-    urls = tf_sale_many_act(urls);
+    urls = tf_sale_big_act(tf_sale_many_act(urls));
     if (g_tf_pressure_none) return urls;
     for (size_t i = 0; !g_tf_sale.listed && i < COUNTOF(owed); i++) {
         const int wide = !strcmp(owed[i], "/api/sl-wide-owed"), at_floor = i == 2 || wide;
@@ -3128,6 +3153,7 @@ TF_DOCS[] = {
     { "saleswap", HTML_SALESWAP },
     { "saledispatch", HTML_SALEDISPATCH },
     { "salemany", HTML_SALEMANY },
+    { "salebig", HTML_SALEBIG },
     { "saleusp", HTML_SALEUSP },
     { "salespread", HTML_SALESPREAD },
     { "salecdp", HTML_SALECDP },
@@ -21094,6 +21120,30 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
              "them (`pinSegSpilled`): the constraint chain only stubs stand on stays resident at the floor");
     fold_row(&mp, &mpwhy, tf_census_row(js, "_cold", "pinSegFilled") > 0,
              "no restore read a moved path-constraint segment back (`pinSegFilled`)");
+
+    /* salebig: a string every member shares is no member's to give back, so a sale neither copies it into the
+       stub it writes nor grows the heap by it, and the members still read it back whole. */
+    const char *bgwwhy = NULL, *bgrwhy = NULL;
+    int bgw = 1, bgr = 1;
+    const size_t big_bytes = (size_t)TF_SALE_BIG_UNITS * 2;
+
+    fold_row(&bgw, &bgwwhy, g_tf_big.gave > 0 && wrote > 0,
+             "NOT ARMED: the act sold nothing, or no member it sold was written (`soldRestores`)");
+    fold_row(&bgw, &bgwwhy, g_tf_big.stub_max < big_bytes,
+             "a written stub's graph holds a copy of the string every member shares: the write took a shared "
+             "string's units rather than naming the string");
+    fold_row(&bgw, &bgwwhy, g_tf_big.grew < (long long)big_bytes,
+             "one payment's sales grew the C heap's live bytes by a copy of the shared string or more: a sale "
+             "gave back less than it took");
+    fold_row(&bgw, &bgwwhy, tf_census_row(js, "saleCensus", "graphSales") > 0 &&
+                                tf_census_row(js, "saleCensus", "graphBytes") < (long)big_bytes,
+             "the sale census's surveys together measured a copy of the shared string or more (`graphBytes`): a "
+             "survey of a member read the units of a string every other member holds");
+    fold_row(&bgr, &bgrwhy, g_tf_big.gave > 0 && restored > 0,
+             "NOT ARMED: the act sold nothing, or no sold member was restored from its written bytes (`restored`)");
+    fold_row(&bgr, &bgrwhy, param_value_is(js, "/api/sl-big-done", "n", TF_SALE_BIG_DIGITS(TF_SALE_BIG_UNITS)),
+             "NOT REACHED: no /api/sl-big-done?n=" TF_SALE_BIG_DIGITS(TF_SALE_BIG_UNITS) " record, so no member "
+             "sold holding the shared string returned within the session reading it back whole");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -21176,6 +21226,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-many-spill-index", ms, "slManyB", SESS_EXPLORE, mswhy },
         { "sale-many-chain-index", mc, "slManyB", SESS_EXPLORE, mcwhy },
         { "sale-many-pin-spill", mp, "slManyB", SESS_EXPLORE, mpwhy },
+        { "sale-big-shared", bgw, "slBgB", SESS_EXPLORE, bgwwhy },
+        { "sale-big-returns", bgr, "slBgB", SESS_EXPLORE, bgrwhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },
