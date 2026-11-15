@@ -565,7 +565,9 @@ static JSValue js_tl_contains(JSContext *ctx, JSValueConst this_val, int argc, J
     bool has;
 
     (void)magic;
-    if (!el || argc < 1) return JS_FALSE;
+    DCHECK(el != NULL && argc >= 1,
+           "DOMTokenList.contains ran on a receiver that is no DOMTokenList, or with no token — its declaration "
+           "states idl_this_iface(dom_token_list_is) and §3.6's arity");
     v = list_value(el, attr, &vlen);
     /* An unknown token is an unknown answer: the domain permits both, and a concrete one here would decide
        `if (el.classList.contains(x))` for the flow and delete the other arm, which is where a bundle gates its
@@ -614,11 +616,8 @@ static JSValue js_tl_supports(JSContext *ctx, JSValueConst this_val, int argc, J
     DCHECK(argc >= 1, "§7.1 `supports(token)` ran with no argument — Web IDL §3.6's arity check belongs to the "
                       "declaration and throws a TypeError before the body runs, so an empty argument list here "
                       "is a member installed without the declared argument it converts");
-    /* Web IDL §3.7.6: an operation on an interface whose receiver is not a platform object implementing it is a
-       TypeError. Every list this component mints carries its element, so an unresolvable owner IS that case. */
-    if (!el)
-        return JS_ThrowTypeError(ctx, "supports called on a receiver that is not a DOMTokenList with an "
-                                      "associated element");
+    DCHECK(el != NULL, "a DOMTokenList operation ran on a receiver that is no DOMTokenList — its declaration states "
+           "idl_this_iface(dom_token_list_is)");
     /* An unknown token denotes its SHAPE here, the rule `value =` follows, spelled once in token_bytes; it decides
        only step 1, which the token does not enter (the example below is the token's own). */
     tok = token_bytes(ctx, argv[0], &tlen, NULL);
@@ -946,7 +945,8 @@ static JSValue js_tl_mutate(JSContext *ctx, JSValueConst this_val, int argc, JSV
            "§7.1 `replace(token, newToken)` ran with fewer than two arguments — Web IDL §3.6 \"Overload "
            "resolution algorithm\" step 5's required-argument check belongs to the declaration and throws "
            "before this body runs, so a short argument list here is a member installed without its positions");
-    if (!el) return (magic == 2 || magic == 3) ? JS_FALSE : JS_UNDEFINED;
+    DCHECK(el != NULL, "a DOMTokenList operation ran on a receiver that is no DOMTokenList — its declaration states "
+           "idl_this_iface(dom_token_list_is)");
     if (na) {
         a = lexbor_calloc((size_t)na, sizeof *a);
         CHECK(a != NULL, "DOMTokenList: OOM collecting a token-list mutation's tokens");
@@ -1088,6 +1088,13 @@ static JSValue tl_item(JSContext *ctx, JSValueConst self, uint32_t i)
 
 static const IdlIndexedDecl TOKEN_LIST_INDEXED = { "DOMTokenList", tl_length, tl_item, NULL };
 
+/* Web IDL §3.7 Interfaces' implementation-check over DOMTokenList: every list is an indexed object built with
+   TOKEN_LIST_INDEXED, and every such object carries its element (js_el_token_list). */
+static bool dom_token_list_is(JSValueConst v)
+{
+    return idl_indexed_is(v, &TOKEN_LIST_INDEXED);
+}
+
 /* ---- the interface ----------------------------------------------------------------------------------------- */
 /* EVERY `[SameObject] readonly attribute DOMTokenList` REFLECTION, under one getter whose MAGIC is which one —
    §4.9's `classList`, §4.6.7's `relList`, §4.2.4's `sizes`, §4.8.5's `sandbox`. They differ only in the content
@@ -1186,7 +1193,9 @@ void dom_token_list_init(JSContext *ctx)
     /* §7.1's `item` IS A MACHINE — a declaration and not a dispatch, since there is no second body for
        anything to select against. `index` is REQUIRED, and it can be unknown external input. */
     g_item_id = idl_method_id_step(ctx, (const IdlArgType[]){ IDL_UNSIGNED_LONG }, 1, NULL, 0, &TL_ITEM_DECL, 0);
+    idl_this_iface(dom_token_list_is, "DOMTokenList");
     g_contains_id = idl_method_id(ctx, IDL_1STR, 1, js_tl_contains, 0);
+    idl_this_iface(dom_token_list_is, "DOMTokenList");
     /* §7.1 `undefined add(DOMString... tokens)` and `undefined remove(DOMString... tokens)` — THE TAIL IS
        DECLARED, so the body takes as many tokens as the page passed. It declared ONE, and Web IDL §3.6
        "Overload resolution algorithm" step 3 makes argcount min(maxarg, n): `classList.add('a','b')` reached
@@ -1203,17 +1212,23 @@ void dom_token_list_init(JSContext *ctx)
        compute the effective overload set ends by appending the empty tuple for a final variadic argument — so
        `add.length` and `remove.length` are 0 and `classList.add()` is a legal call rather than a TypeError. */
     g_add_id = idl_method_id(ctx, IDL_1STR, 1, js_tl_mutate, 0);
+    idl_this_iface(dom_token_list_is, "DOMTokenList");
     idl_variadic();
     g_remove_id = idl_method_id(ctx, IDL_1STR, 1, js_tl_mutate, 1);
+    idl_this_iface(dom_token_list_is, "DOMTokenList");
     idl_variadic();
     g_toggle_id = idl_method_id(ctx, IDL_STR_BOOL, 2, js_tl_mutate, 2);
+    idl_this_iface(dom_token_list_is, "DOMTokenList");
     idl_optional_from(1);   /* §7.1: `toggle(token, optional force)` */
     g_replace_id = idl_method_id(ctx, IDL_2STR, 2, js_tl_mutate, 3);
+    idl_this_iface(dom_token_list_is, "DOMTokenList");
     g_supports_id = idl_method_id(ctx, IDL_1STR, 1, js_tl_supports, 0);   /* §7.1 `supports(token)` */
+    idl_this_iface(dom_token_list_is, "DOMTokenList");
     /* §7.1's stringifier IS `value` — the same attribute under the operation's name, so it reads the same
        thing rather than formatting one. Its own body because a getter and a method have different shapes, and
        casting one to the other reads `magic` out of `argc`. */
     g_to_string_id = idl_method_id(ctx, IDL_1STR, 1, js_tl_to_string, 0);
+    idl_this_iface(dom_token_list_is, "DOMTokenList");
     idl_optional_from(0);   /* §7.1's stringifier takes NO arguments — the declared one is `value`'s */
     g_ready = 1;
     realm_declare_intrinsic(dom_token_list_install_proto);

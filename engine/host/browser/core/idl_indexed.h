@@ -51,6 +51,11 @@ void idl_indexed_declare(const IdlIndexedDecl *decl);
    the runtime, which is what makes it a static per-interface constant rather than per-instance state. */
 JSValue idl_indexed_new(JSContext *ctx, JSValueConst proto, const IdlIndexedDecl *decl);
 
+/* Whether `v` is an object idl_indexed_new built with `decl`: the implementation test of an interface whose every
+   object is one (Web IDL §3.7 Interfaces' implementation-check), stated with no context so idl_this_iface can
+   name it. Side-effect-free. */
+bool idl_indexed_is(JSValueConst v, const IdlIndexedDecl *decl);
+
 /* WEB IDL §3.9's TWO ALGORITHMS, FOR A CLASS OF ITS OWN — the same [[GetOwnProperty]] and [[OwnPropertyKeys]]
  * the objects above answer with, callable from another class's exotic hooks.
  *

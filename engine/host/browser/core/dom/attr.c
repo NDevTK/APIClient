@@ -265,6 +265,13 @@ static JSValue nnm_named(JSContext *ctx, JSValueConst self, const char *name)
 
 static const IdlIndexedDecl NNM_INDEXED = { "NamedNodeMap", nnm_length, nnm_item, nnm_named, 0 };
 
+/* Web IDL §3.7 Interfaces' implementation-check over NamedNodeMap: every map is an indexed object built with
+   NNM_INDEXED, and every such object carries its element (attr_named_node_map_new). */
+static bool named_node_map_is(JSValueConst v)
+{
+    return idl_indexed_is(v, &NNM_INDEXED);
+}
+
 static JSValue js_nnm_length(JSContext *ctx, JSValueConst this_val, int magic)
 {
     (void)magic;
@@ -333,9 +340,7 @@ static int js_nnm_item(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JS
            "§4.9.1's item(index) reached its body with an argument count its declaration does not produce — "
            "`index` is REQUIRED, so §3.6's argument-count check refuses a bare item() before this body runs");
     if (concolic_is(argv[0])) {
-        /* THE SIZE THIS CHAIN IS DRAWN AGAINST IS THE ATTRIBUTE LIST'S, which is step 1's own bound, and a
-           `this` that is not a NamedNodeMap answers 0 here — so the chain asks nothing and step 1's null is
-           the whole answer, which is what this member returned for a stranger before it was a machine. */
+        /* The size this chain is drawn against is the attribute list's, which is step 1's own bound. */
         int rc = idl_index_chain_run(ctx, hdr, s, argv[0], nnm_length(ctx, hdr->this_val),
                                      NNM_ITEM_ALGORITHM, &i, &past_end);
         if (rc)
@@ -388,7 +393,9 @@ static JSValue js_nnm_ns(JSContext *ctx, JSValueConst this_val, int argc, JSValu
     lxb_dom_attr_t *a;
     JSValue r;
 
-    if (!el || argc < 2) return JS_NULL;
+    DCHECK(el != NULL && argc >= 2,
+           "a NamedNodeMap namespace member ran on a receiver that is no NamedNodeMap, or short of its declared "
+           "arguments — its declaration states idl_this_iface(named_node_map_is) and §3.6's arity");
     ns = JS_IsNull(argv[0]) ? NULL : JS_ToCString(ctx, argv[0]);
     if (ns && !ns[0]) { JS_FreeCString(ctx, ns); ns = NULL; }      /* step 1: "" IS the null namespace */
     local = JS_ToCString(ctx, argv[1]);
@@ -416,7 +423,9 @@ static JSValue js_nnm_remove(JSContext *ctx, JSValueConst this_val, int argc, JS
     JSValue found;
 
     (void)magic;
-    if (!el || argc < 1) return JS_NULL;
+    DCHECK(el != NULL && argc >= 1,
+           "NamedNodeMap.removeNamedItem ran on a receiver that is no NamedNodeMap, or with no name — its "
+           "declaration states idl_this_iface(named_node_map_is) and §3.6's arity");
     name = JS_ToCString(ctx, argv[0]);
     if (!name) return JS_EXCEPTION;
     found = nnm_named(ctx, this_val, name);
@@ -476,7 +485,9 @@ static int js_attr_set_attribute(JSContext *ctx, JSStepHdr *hdr, void *st, int a
     (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
     *presult = JS_NULL;
-    if (!el || !a) return JS_STEP_DONE;
+    DCHECK(el != NULL && a != NULL,
+           "set an attribute ran on a receiver that is no Element or NamedNodeMap, or with an argument that is no "
+           "Attr — both declarations state idl_this_iface and an interface-typed `Attr attr` position");
 
     if (hdr->stage == SETATTRNODE_TRUSTED) {
         char nsbuf[128], lobuf[64];
@@ -800,13 +811,19 @@ void attr_init(JSContext *ctx)
     /* §4.9.1's `item` IS A MACHINE — a declaration and not a dispatch, since there is no second body for
        anything to select against. `index` is REQUIRED, and it can be unknown external input. */
     g_item_id = idl_method_id_step(ctx, ONE_ULONG, 1, NULL, 0, &NNM_ITEM_DECL, 0);
+    idl_this_iface(named_node_map_is, "NamedNodeMap");
     g_get_named_id = idl_method_id(ctx, ONE_STR, 1, js_nnm_get_named, 0);
+    idl_this_iface(named_node_map_is, "NamedNodeMap");
     g_remove_named_id = idl_method_id(ctx, ONE_STR, 1, js_nnm_remove, 0);
+    idl_this_iface(named_node_map_is, "NamedNodeMap");
     g_get_named_ns_id = idl_method_id(ctx, NS_LOCAL, 2, js_nnm_ns, 0);
+    idl_this_iface(named_node_map_is, "NamedNodeMap");
     g_remove_named_ns_id = idl_method_id(ctx, NS_LOCAL, 2, js_nnm_ns, 1);
+    idl_this_iface(named_node_map_is, "NamedNodeMap");
     /* `[CEReactions] Attr? setNamedItem(Attr attr)` — the `Attr attr` position is an INTERFACE type, so
        anything that is not one is a TypeError thrown before step 1 rather than a check in the body. */
     g_set_named_id = idl_method_id_step(ctx, ONE_ATTR, 1, NULL, 0, &ATTR_SET_STEP, 1);
+    idl_this_iface(named_node_map_is, "NamedNodeMap");
     idl_iface_brand(node_class_id());
     idl_iface_narrow(attr_is);
     g_create_attr_id = idl_method_id_step(ctx, ONE_STR, 1, NULL, 0, &CAT_DECL, 0);

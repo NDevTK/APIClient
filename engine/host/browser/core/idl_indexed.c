@@ -197,6 +197,12 @@ static const IdlIndexedDecl *decl_of(JSValueConst obj)
     return o ? o->decl : NULL;
 }
 
+bool idl_indexed_is(JSValueConst v, const IdlIndexedDecl *decl)
+{
+    DCHECK(decl != NULL, "an indexed implementation test was asked about no declaration");
+    return decl_of(v) == decl;
+}
+
 void *idl_indexed_cache(JSValueConst obj)
 {
     IdlIndexedObj *o = JS_GetOpaque(obj, g_class);
