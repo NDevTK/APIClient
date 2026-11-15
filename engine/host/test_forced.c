@@ -48836,22 +48836,17 @@ static char *abi_maybe_bytes(const char *field, size_t *plen, const char *what)
     return abi_bytes(field, plen, what);
 }
 
-/* WHY THE ZONE WOULD NOT PAY, IN ITS OWN WORDS — accumulated because a stall may be owed several things and
-   the reader of the abort needs all of them. It is the zone's sentence and not this host's guess: a refusal
-   named by the party that did not make it is the stale-`DFAIL` failure with a process boundary in the middle. */
-static char *g_abi_declined;
+/* Why the zone would not pay, in its own words, said on stderr as each refusal arrives: a stall may be owed
+   several things and the reader of the abort needs all of them, and a record kept in this process would grow with
+   the run in the host's time, where no sale funds it. stdout is the record channel the zone parses against a verb,
+   so a sentence written there would be a record under a verb nothing carries. `g_abi_declined` counts them. */
+static long g_abi_declined;
 
 static void abi_declined(const char *reason)
 {
-    size_t have = g_abi_declined ? strlen(g_abi_declined) : 0;
-    size_t n = strlen(reason);
-    char *grown = realloc(g_abi_declined, have + n + 2);
-
-    CHECK(grown != NULL, "OOM recording the trusted zone's refusal — it is the whole of what the abort below "
-                         "has to say, so there is nothing to continue toward without it");
-    if (have) grown[have++] = '\n';
-    memcpy(grown + have, reason, n + 1);
-    g_abi_declined = grown;
+    fprintf(stderr, "[abi] the trusted zone refused: %s\n", reason);
+    fflush(stderr);
+    g_abi_declined++;
 }
 
 /* THE SAME SENTENCE, PLUS WHETHER IT LANDED — and the two are one record because a reader holding only the
@@ -49386,27 +49381,21 @@ static void abi_stalled(void)
            "zone's chokepoint (SECURITY.md: `safe-fetch.js`) and the decision to FIRE a request at all is a "
            "per-origin policy over the request's PROVENANCE and its credential state, so a socket opened HERE "
            "would be this project's one rule with the rule deleted. The zone is engine/trusted.mjs and it said "
-           "why. refusals=[%s] fetches=[%s] ops=[%s]",
-           g_abi_declined ? g_abi_declined : "(none stated)", fetches, ops);
+           "why, in the %ld `[abi] the trusted zone refused` lines above on stderr. fetches=[%s] ops=[%s]",
+           g_abi_declined, fetches, ops);
 }
 
-/* A REFUSAL THAT OWED NO REGISTER ENTRY IS STILL A REFUSAL, AND IT USED TO LEAVE WITH THE PROCESS. The zone
-   declines two different kinds of thing: a request on one of the two registers, which the abort above reports
-   because the frontier is parked on it — and a NOTICE, which owes nothing and parks nobody. A `navigable.create`
-   the zone would not provision is the second kind: the child navigable simply never becomes a document, the
-   frontier drains normally, and every sentence explaining why the peer does not exist was freed at the bottom
-   of this arm without being read. That is the emitted-with-no-reader defect on the one channel whose whole
-   subject is what could not be done, so it is read HERE, on the one path every exit passes through — the
-   drained frontier, the referenced instance's release, and (in a release build, where the abort above is
-   compiled out and there is nothing else left to print them) a stall.
-   ON `stderr`, BECAUSE `stdout` IS THE RECORD CHANNEL. The zone parses every line it reads there against a
-   verb, so a sentence written to it is a record under a verb nothing carries. */
+/* The count of the session's refusals, said before the `@RESULT` on the one path every exit passes through (the
+   drained frontier, the referenced instance's release, and a release build's stall): a refused notice (a
+   `navigable.create` the zone would not provision) owes nothing and parks nobody, so the frontier drains and only
+   this line tells the reader of the result that work is missing from it. */
 static void abi_report_declines(void)
 {
     if (!g_abi_declined) return;
-    fprintf(stderr, "[abi] the trusted zone refused work during this session, and the `@RESULT` below is what "
-                    "was learned WITHOUT it — a refusal that owed no register entry parks no flow, so nothing "
-                    "else in this process would ever have said so:\n%s\n", g_abi_declined);
+    fprintf(stderr, "[abi] the trusted zone refused work %ld times during this session (each refusal is an `[abi] "
+                    "the trusted zone refused` line above), and the `@RESULT` below is what was learned WITHOUT it "
+                    "— a refusal that owed no register entry parks no flow, so nothing else in this process would "
+                    "ever have said so\n", g_abi_declined);
     fflush(stderr);
 }
 
@@ -50431,12 +50420,10 @@ TF_UNIT int abi_main(int argc, char **argv)
     g_abi_joined = NULL;
     g_abi_joined_n = 0;
     free(rec);
-    /* THE CHANNEL'S OWN TWO ALLOCATIONS. Neither is in the runtime's heap, so the gc walk in JS_FreeRuntime
-       cannot see either and only this line can. */
+    /* The channel's own allocation, outside the runtime's heap, so the gc walk in JS_FreeRuntime cannot see it. */
     free(g_abi_announced);
     g_abi_announced = NULL;
-    free(g_abi_declined);
-    g_abi_declined = NULL;
+    g_abi_declined = 0;
     return 0;
 }
 
