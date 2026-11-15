@@ -200,6 +200,8 @@
     X(ORPHAN_SEED,        "seed-one-orphan-flow", ABOVE)                          \
     X(ORPHAN_ROUTE,       "hand-a-parked-drive-its-function", ABOVE)              \
     X(ORPHAN_RETIRE,      "retire-an-orphan-of-a-destroyed-document", ABOVE)      \
+    /* a take handed over a listener, which the act rung offers instead      */ \
+    X(ORPHAN_LISTENER,    "leave-a-listener-to-its-act", ABOVE)                   \
     /* a take's walk gave the thread back between two stints (engine.c)      */ \
     X(ORPHAN_WALK_RESTED, "rest-inside-an-orphan-take", ABOVE)                    \
     X(ORPHAN_RESUME,      "resume-a-parked-orphan-drive", ABOVE)                  \

@@ -6968,9 +6968,9 @@ static void engine_orphan_walk_charge(uint64_t visible) {
     thread_work_charge(THREAD_WORK_ORPHAN_WALK, visible);
     flow_act_bank_running(STEP_UNIT_ORPHAN_SEED, (int64_t)(JS_FlowFramelessWorkLife() - frameless0));
 }
-/* What each ask did. engine_orphan_seed has five exits past `g_orphan_asks++`, and solver/step_unit.h names only the
-   three a take ends in (`seed-one-orphan-flow`, `hand-a-parked-drive-its-function`,
-   `retire-an-orphan-of-a-destroyed-document`), so the residue would be
+/* What each ask did. engine_orphan_seed has exits past `g_orphan_asks++` beyond the four solver/step_unit.h names a
+   take ends in (`seed-one-orphan-flow`, `hand-a-parked-drive-its-function`,
+   `retire-an-orphan-of-a-destroyed-document`, `leave-a-listener-to-its-act`), so the residue would be
    either the memo answering for an unchanged generation or the walk finding the heap empty, which take opposite
    work (js_closure2's generation bump and the asking rate, or the heap; see the residual at the take). Each row is
    raised at exactly one exit, and engine_step_unit_runs asserts they sum to the asks, which an early return added
@@ -7388,6 +7388,7 @@ static bool listener_body_other(void *arg, JSValueConst fn, const char *act) {
 #define ORPHAN_STEP_RESUMED  3
 #define ORPHAN_STEP_RETIRED  4
 #define ORPHAN_STEP_RESTED   5
+#define ORPHAN_STEP_LISTENER 6
 
 /* Two functions because they answer two questions. `engine_orphan_resume` is this flow's own work: a drive it is,
  * whose body was handed back, and whose call it must build before it can run anything. `engine_orphan_seed` is the
@@ -7760,7 +7761,7 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
        due; this world asked it at this boundary or an earlier one since its page code last ran. */
     if (engine_is_listener(ctx, t.fn)) {
         JS_FreeValue(ctx, t.fn);
-        return ORPHAN_STEP_RETIRED;
+        return ORPHAN_STEP_LISTENER;
     }
     engine_drive_mint(ctx, f, t.fn, t.argc, hash, ORPHAN_SEED_WHY, NULL);
     JS_FreeValue(ctx, t.fn);   /* the take's reference; the sibling holds its own dup */
@@ -7774,6 +7775,7 @@ static StepUnit engine_orphan_unit(int r) {
     case ORPHAN_STEP_ROUTED:  return STEP_UNIT_ORPHAN_ROUTE;
     case ORPHAN_STEP_RESUMED: return STEP_UNIT_ORPHAN_RESUME;
     case ORPHAN_STEP_RETIRED: return STEP_UNIT_ORPHAN_RETIRE;
+    case ORPHAN_STEP_LISTENER: return STEP_UNIT_ORPHAN_LISTENER;
     case ORPHAN_STEP_RESTED:  return STEP_UNIT_ORPHAN_WALK_RESTED;
     }
     DFAIL("the orphan step reported an outcome it does not have");
