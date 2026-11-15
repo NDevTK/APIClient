@@ -235,18 +235,20 @@ static _Thread_local uint64_t g_js_dispatch_life __attribute__((tls_model("local
 
 typedef struct JSGCScope { size_t end; uint32_t floor; } JSGCScope;
 
-/* An array of fixed-size elements indexed from 0, held as a tree of blocks of at most JS_PAGE_BYTES: the leaves hold
-   a power of two of elements, and above them each level is a block of JS_PAGE_FAN child pointers, one level added
-   whenever the array outgrows the height it has. So an array the heap's history sizes asks the allocator only for
+/* An array of fixed-size elements indexed from 0, held as a tree of JS_PAGE_NODE_BYTES blocks: the leaves hold a
+   power of two of elements, and above them each level is a block of JS_PAGE_FAN child pointers, one level added
+   whenever the array outgrows the height it has. A node is half a page so that, with the runtime arena's block
+   header, the allocator is asked for no more than JS_PAGE_BYTES (asserted at js_paged_grow). So an array the heap's history sizes asks the allocator only for
    page-sized blocks at every length, which the free chunks a sale gives back can answer; an element's address is
    stable until js_paged_free. A walk from the root costs one load per level. */
 #define JS_PAGE_BYTES ((size_t)4096)
-#define JS_PAGE_FAN_SHIFT (sizeof(void *) == 8 ? 9 : 10)
+#define JS_PAGE_NODE_BYTES (JS_PAGE_BYTES / 2)
+#define JS_PAGE_FAN_SHIFT (sizeof(void *) == 8 ? 8 : 9)
 #define JS_PAGE_FAN ((size_t)1 << JS_PAGE_FAN_SHIFT)
 typedef struct JSPaged {
     void *root;       /* a leaf at height 0, else JS_PAGE_FAN child pointers; NULL while nothing is made */
     size_t n;         /* slots made: [0, n) are addressable */
-    size_t elem;      /* bytes per element, at most a page */
+    size_t elem;      /* bytes per element, at most a node */
     int leaf_shift;   /* log2 of the elements a leaf holds */
     int height;       /* interior levels above the leaves */
 } JSPaged;
@@ -11232,16 +11234,21 @@ static void js_paged_free(JSRuntime *rt, JSPaged *a)
 
 /* Makes slots [0, n): true, or false when a block was refused, with the slots made before still addressable. Each
    block is a zeroed page from the runtime's allocator. */
+_Static_assert(JS_PAGE_FAN * sizeof(void *) == JS_PAGE_NODE_BYTES,
+               "an interior node of a paged array is one node of child pointers");
+_Static_assert(JS_PAGE_NODE_BYTES + sizeof(JSMallocBlockHeader) + JS_ARENA_ALIGN <= JS_PAGE_BYTES,
+               "a paged array's node and the arena's block header exceed a page");
+
 static bool js_paged_grow(JSRuntime *rt, JSPaged *a, size_t n)
 {
     size_t leaf;
 
-    DCHECKF(a->elem > 0 && a->elem <= JS_PAGE_BYTES, "a paged array of %zu-byte elements, which no page holds",
+    DCHECKF(a->elem > 0 && a->elem <= JS_PAGE_NODE_BYTES, "a paged array of %zu-byte elements, which no node holds",
             a->elem);
     if (n <= a->n) return true;
     if (a->root == NULL) {
         a->leaf_shift = 0;
-        while (((size_t)2 << a->leaf_shift) * a->elem <= JS_PAGE_BYTES) a->leaf_shift++;
+        while (((size_t)2 << a->leaf_shift) * a->elem <= JS_PAGE_NODE_BYTES) a->leaf_shift++;
         if (!(a->root = js_mallocz_rt(rt, ((size_t)1 << a->leaf_shift) * a->elem))) return false;
         a->n = (size_t)1 << a->leaf_shift;
     }
