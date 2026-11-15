@@ -2464,6 +2464,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/srcreach.h"
 #include "fixture/cutboot.h"
 #include "fixture/envbeside.h"
+#include "fixture/armnode.h"
 #include "fixture/candstarve.h"
 #include "fixture/candbase.h"
 #include "fixture/cutshed.h"
@@ -3401,6 +3402,7 @@ TF_DOCS[] = {
     { "srcreachneg", HTML_SRCREACHNEG },
     { "cutboot", HTML_CUTBOOT },
     { "envbeside", HTML_ENVBESIDE },
+    { "armnode", HTML_ARMNODE },
     { "candstarve", HTML_CANDSTARVE },
     { "candbase", HTML_CANDBASE },
     { "cutshed", HTML_CUTSHED, OPENER_POLICY_UNSAFE_NONE, 1 },
@@ -27767,6 +27769,29 @@ TF_UNIT void probes_envbeside(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `armnode` document (fixture/armnode.h): every arm ran, and the arm forked under a non-root node
+   was minted its fork-tree node after its fork, at its first dispatch, while the census counted it standing with
+   none. */
+TF_UNIT void probes_armnode(const char *js, Probe *tab, int *n) {
+    const char *an_why = NULL; int an_tt = 1;
+    long minted = tf_census_row(js, "_cold", "armNodesMinted"), unminted = tf_census_row(js, "_cold", "armsUnminted");
+
+    fold_row(&an_tt, &an_why, minted >= 0 && unminted >= 0,
+             "the census carries no `armNodesMinted` or `armsUnminted`");
+    fold_row(&an_tt, &an_why, param_value_is(js, "/api/an-arm", "w", "boot") &&
+                                  param_value_is(js, "/api/an-arm", "w", "top") &&
+                                  param_value_is(js, "/api/an-arm", "w", "below"),
+             "NOT REACHED: no /api/an-arm record of one of the worlds boot, top and below, so the arm forked under "
+             "the top-level arm did not run within the session");
+    fold_row(&an_tt, &an_why, minted > 0,
+             "the arm forked under a non-root node ran with no node minted after its fork (`armNodesMinted`): its "
+             "node was minted at the fork, so a never-dispatched arm still holds an account");
+    const Probe rows[] = {
+        { "arm-node-at-dispatch", an_tt, "anTop", SESS_EXPLORE, an_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `candstarve` document (fixture/candstarve.h): the markup search over the decoded fragment fires
    while the family that detected it emits on every task, from an arm of the fragment's snapshot. */
 TF_UNIT void probes_candstarve(const char *js, Probe *tab, int *n) {
@@ -36928,6 +36953,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_srcreach);
     PROBES_DOC(probes_cutboot);
     PROBES_DOC(probes_envbeside);
+    PROBES_DOC(probes_armnode);
     PROBES_DOC(probes_candstarve);
     PROBES_DOC(probes_candbase);
     PROBES_DOC(probes_cutshed);

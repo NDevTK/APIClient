@@ -5825,7 +5825,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     }
     /* Unseeded: an arm inherits its parent's sequence (copied below), so seeding would allocate the root
        document's rows onto it and leak them under the copy. */
-    Flow *sib = flow_add_unseeded(ctx, parent->fn, fork_point);
+    Flow *sib = flow_add_arm(ctx, parent, fork_point);
     flow_assembly_begin(sib);
     parent->world = world_mint_child(fork_point);
     /* Its account is a child of the parent's too: the WFQ's two terms, taken over at the branch. First, because

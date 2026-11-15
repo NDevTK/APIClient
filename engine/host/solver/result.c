@@ -1725,6 +1725,12 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(row_table_holders, table_holders);
     METRIC_SET(paid_lists, engine_paid_lists(&paid_holders));
     METRIC_SET(paid_list_holders, paid_holders);
+    {
+        int64_t minted;
+
+        METRIC_SET(arms_unminted, flow_arm_nodes(&minted));
+        METRIC_SET(arm_nodes_minted, (long)minted);
+    }
     METRIC_SET(concolic_records, engine_concolic_records_json(conc, sizeof conc));
     METRIC_SET_OBJECT(concolic_kib, conc);
     METRIC_SET(forks, e.forks);

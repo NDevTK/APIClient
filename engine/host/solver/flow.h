@@ -314,13 +314,17 @@ typedef struct Flow {
     int64_t picks;
     /* The family half of the aging term: a direct pointer at the root of this flow's fork family, shared by every
        arm, holding the work the family burned since any arm last emitted. A from-baseline flow founds one
-       (its own `acct`); a fork joins its parent's (flow_fork_inherit), so a reward stated once per family is
+       (its own `acct`); a fork joins its parent's (flow.c's flow_acct_edge), so a reward stated once per family is
        cancelled by aging charged once per family. It is not the ancestry (`acct` is); it is direct so
        flow_weight costs one indirection, as it must inside DCHECK conditions. */
     FlowAcct *family;
-    /* This flow's node in the fork tree: minted with the flow, attached under its parent's by flow_fork_inherit,
-       and refcounted so `family` stays addressable while any descendant can read it. See flow.c. */
+    /* This flow's node in the fork tree, refcounted so `family` stays addressable while any descendant can read
+       it. A flow founding a family, and one standing under a family root (an arm forked off the root, a rebuild on
+       a route), are minted one with the flow; any other arm is minted one at its first dispatch or its first fork
+       (flow.c's flow_acct_own), and until then holds a reference on the node it will stand under, `acct_up`, its
+       fork parent's. Exactly one of the two is set on a member. See flow.c. */
     FlowAcct *acct;
+    FlowAcct *acct_up;
     /* The class this member stands in at a code site of its family's ledger (flow.c's FlowSite): the optimism term
        reads the service that code site has received, beside the member's own drive count and priced decisions.
        Moved by flow_stand_at, flow_set_orphan_seen and a change of the priced count, set at a fork, NULL only
@@ -1005,6 +1009,12 @@ void  flow_registry_free(JSContext *ctx);
    no member is switched in. */
 Flow *flow_add(JSContext *ctx, JSValueConst fn, WorldId parent);
 Flow *flow_add_unseeded(JSContext *ctx, JSValueConst fn, WorldId parent);
+/* The members standing with no fork-tree node of their own, an arm never dispatched nor forked (flow.c's
+   flow_acct_own), and in `*minted` the arms minted their node after their fork, for the life of the instance. */
+long  flow_arm_nodes(int64_t *minted);
+/* A fork's arm of `parent`, unseeded, standing in its parent's family under a child world of `fork_point`; the
+   fork's assembly then inherits the rest (flow_fork_inherit). */
+Flow *flow_add_arm(JSContext *ctx, Flow *parent, WorldId fork_point);
 /* A cold-rebuilt member a resume restores: unseeded, it arrives at the frontier's virtual time as a from-baseline
    flow does (it founds its own family), and its world is a child of `parked` (world_mint_parked), the parked
    session's world of the same member, so it continues the timeline the park recorded. */
@@ -1535,11 +1545,11 @@ typedef struct {
 
     /* Which fork inside a bucket did the minting, which the bucket rows cannot say because a deeper fork sums
      * into its top-level arm. A fan is the live members forked directly off one node, keyed on FlowAcct's
-     * `up`, which for a live member is its true fork parent: `up` is written at flow_fork_inherit and moved only
+     * `up`, which for a live member is its true fork parent: `up` is written at the fork and moved only
      * by acct_compress_dead on a departing flow's own node. The parent may have departed and be retained by its
      * children, which is the shape these rows exist to name.
-     * Over non-root parents only, gated by the predicate that decides the bucket (flow_fork_inherit's
-     * `parent->acct->up`), since a fork off a root already has a bucket. Gauges, never differenced.
+     * Over non-root parents only, gated by the predicate that decides the bucket (flow.c's flow_acct_edge,
+     * whether the parent's node has an `up`), since a fork off a root already has a bucket. Gauges, never differenced.
      * `br_fan_max / br_fan_sum` is how concentrated deep forking is; `br_fan_depth` locates the minter (1 when
      * a top-level arm minted the crowd itself); `br_fan_max == 0` says every fork is top-level. They cannot say
      * what a deep fork's sides received.
