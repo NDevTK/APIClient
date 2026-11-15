@@ -972,6 +972,9 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       rather than a regression. */
                    "css/css-sizing", "css/css-flexbox", "css/css-position", "css/css-writing-modes",
                    "css/css-overflow", "css/css-display", "css/css-logical",
+                   /* CSS Color 4 and 5: `<color>`, its conversions, color-mix() and the relative syntax. Its
+                      `parsing/` tests load css/support's color-testcommon.js, which is listed above. */
+                   "css/css-color",
                    /* THE REFERENCE DOCUMENTS EVERY CSS REFTEST NAMES, AND THE TYPEFACE ITS TESTS MEASURE
                       THEMSELVES AGAINST. Three rows, one shape, and the shape is the one the `idlharness`
                       entry at the head of this list already records: a fixture the corpus DECLARES, that
