@@ -2226,7 +2226,7 @@ static int ik_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
     JS_FreeValue(ctx, cb_result);
     {
         const char *format = JS_ToCString(ctx, format_v);
-        JSValue key;
+        JSValue key, data;
 
         CHECK(format != NULL, "§14.1's KeyFormat could not be read back as UTF-8 — the argument conversion "
                               "already checked it against the enumeration's four values");
@@ -2255,6 +2255,14 @@ static int ik_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
                                     "BufferSource");
                 return sc_reject(ctx, &s->p, presult);
             }
+            /* Step 4's two "Let keyData be" items: the jwk arm's is the parameter itself, and the otherwise
+               arm's is "the result of getting a copy of the bytes held by the keyData parameter", taken here,
+               before the in-parallel steps, so the operation reads bytes the page can no longer change. */
+            data = is_buffer ? sc_copy_buffer_source(ctx, key_data) : JS_DupValue(ctx, key_data);
+            if (JS_IsException(data)) {
+                JS_FreeCString(ctx, format);
+                return sc_reject(ctx, &s->p, presult);
+            }
         }
         /* §14.3.9 STEP 9: "Let result be the CryptoKey object that results from performing the import key
            operation specified by normalizedAlgorithm using keyData, algorithm, format, extractable and
@@ -2273,11 +2281,11 @@ static int ik_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
             params.hash = (SecureHashAlgorithm)s->hash;
             params.has_length = s->has_length != 0;
             params.length = s->length;
-            key = hmac_import_key(ctx, format, key_data, &params, s->extractable != 0, s->usages);
+            key = hmac_import_key(ctx, format, data, &params, s->extractable != 0, s->usages);
             break;
         }
         case IK_ALG_AES_GCM:
-            key = aes_gcm_import_key(ctx, format, key_data, s->extractable != 0, s->usages);
+            key = aes_gcm_import_key(ctx, format, data, s->extractable != 0, s->usages);
             break;
         default:
             /* UNREACHABLE BY CONSTRUCTION and asserted rather than defended: IK_REGISTERED is this engine's
@@ -2288,6 +2296,7 @@ static int ik_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
             DFAILF("§18.4.4 step 5 selected registry row %u, which IkAlgorithm does not name — the fork "
                    "declared IK_FORK_OUTCOMES over IK_REGISTERED and this row is in neither",
                    (unsigned)s->alg);
+            JS_FreeValue(ctx, data);
             /* RELEASE: the row cannot be performed, which is what §18.4.4's own Otherwise answers for a name
                it cannot resolve. Stated rather than left to whatever happened to be pending, because
                sc_reject settles with the live exception and an arm that throws nothing would settle with
@@ -2298,6 +2307,7 @@ static int ik_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
             return sc_reject(ctx, &s->p, presult);
         }
         JS_FreeCString(ctx, format);
+        JS_FreeValue(ctx, data);
         if (JS_IsException(key))
             return sc_reject(ctx, &s->p, presult);
         /* §14.3.9 STEP 10: "If the [[type]] internal slot of result is \"secret\" or \"private\" and usages is
