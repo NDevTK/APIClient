@@ -2212,7 +2212,7 @@ static void engine_retract_span(JSContext *ctx, Flow *only)
     /* `only` is visited alone rather than found by a walk: the pager hands back one member per sale, and a walk of
        the registry to reach it would make every sale O(members). */
     for (i = 0; (f = only ? (i == 0 ? only : NULL) : flow_at(i)) != NULL; i++) {
-        int n, held = 0;
+        int n, held = 0, owned;
 
         /* The flow may not be the one holding the thread. Both callers switch out first (the park before it
            walks, the pager by construction); asserted because a switched-in flow could still run its program to
@@ -2247,9 +2247,9 @@ static void engine_retract_span(JSContext *ctx, Flow *only)
                    "a flow's operation queue survived the retraction that emptied it — the park is about to "
                    "abort on a question this instance has already told the zone it is handing back");
         }
-        if (f->dyn_n > 0) flow_rows_own(f);
-        for (k = 0; k < f->dyn_n; k++) {
+        for (k = 0, owned = 0; k < f->dyn_n; k++) {
             if (!f->dyn_token[k]) continue;
+            if (!owned++) flow_rows_own(f);   /* the strip writes the table; a table with no token stays shared */
             held = 1;
             g_retract_started++;
             retract_seen_add(&seen, &seen_n, &seen_cap, f->dyn_token[k]);
