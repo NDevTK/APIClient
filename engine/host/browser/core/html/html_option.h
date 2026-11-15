@@ -103,6 +103,8 @@ void html_option_declare(JSContext *ctx);
    would be §4.10.18.3 and would anchor the quotation to a section that does not contain it. What crosses the
    boundary is one call in the other direction — html_form_owner_of, asked of the SELECT the walk found. */
 void html_option_install_members(JSContext *ctx, JSValueConst option_proto);
+/* HTML §4.10.10's "get the nearest ancestor select" given `element`: the select it returns, or NULL. */
+lxb_dom_node_t *html_option_nearest_ancestor_select(const lxb_dom_node_t *element);
 
 /* Web IDL §3.7.2's legacy factory function object for `Option`, on THIS REALM's global. `proto` is this realm's
    HTMLOptionElement.prototype, which §3.7.2 makes the factory's non-configurable `prototype` property; it is a

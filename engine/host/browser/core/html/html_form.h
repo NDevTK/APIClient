@@ -152,6 +152,11 @@ void html_form_install_legend_members(JSContext *ctx, JSValueConst legend_proto)
    descendant of a `fieldset` whose `disabled` attribute is set and it is not inside that fieldset's first
    legend child. §4.13.5 step 10.2's condition. */
 bool html_form_control_is_disabled(JSContext *ctx, JSValueConst wrap);
+/* HTML §4.15 Disabled elements' "actually disabled" for element `n`, which is what :disabled matches. `*kind` is
+   set when `n` is one of the elements HTML §4.16.3's :enabled can match (button, input, select, textarea,
+   optgroup, option, fieldset, a form-associated custom element), so :enabled is `*kind && !result`. `realm` is
+   `n`'s document's, for the custom element question; NULL when that document has none. */
+bool html_element_actually_disabled(JSContext *realm, lxb_dom_node_t *n, bool *kind);
 
 /* HTML §4.10.5.1's "an input element can be MUTABLE" — "Except where otherwise specified, an input element is
    always mutable", and the standard specifies otherwise exactly twice: "when an input element is disabled, it

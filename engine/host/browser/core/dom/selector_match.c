@@ -11,6 +11,7 @@
 #include "core/fullscreen/fullscreen.h"
 #include "core/html/custom_elements.h"
 #include "core/html/html_dialog.h"
+#include "core/html/html_form.h"
 #include "core/html/popover.h"
 #include "solver/attr_shadow.h"
 #include "solver/concolic.h"
@@ -38,6 +39,17 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
 
     (void)ctx;   /* the realm is the ELEMENT's own document's, derived per node — never the running flow's */
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFINED) return custom_elements_is_defined(node);
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_DISABLED || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_ENABLED) {
+        /* `:disabled` "must match any element that is actually disabled"; `:enabled` "must match any button,
+           input, select, textarea, optgroup, option, fieldset element, or form-associated custom element that
+           is not actually disabled". */
+        bool kind, off;
+
+        realm = node->owner_document != NULL
+                    ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
+        off = html_element_actually_disabled(realm, (lxb_dom_node_t *)node, &kind);
+        return id == LXB_CSS_SELECTOR_PSEUDO_CLASS_DISABLED ? off : kind && !off;
+    }
     DCHECK(id == LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL ||
                id == LXB_CSS_SELECTOR_PSEUDO_CLASS_OPEN,
            "lexbor asked the host about a pseudo-class HTML §4.16.3 does not define over an element state");

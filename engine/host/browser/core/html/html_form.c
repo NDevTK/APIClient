@@ -2527,11 +2527,11 @@ void html_form_install_legend_members(JSContext *ctx, JSValueConst legend_proto)
     idl_install_accessor(ctx, legend_proto, "form", js_legend_form, 0, -1);
 }
 
-bool html_form_control_is_disabled(JSContext *ctx, JSValueConst wrap)
+/* HTML §4.10.19.5 Enabling and disabling form controls' "a form control is disabled", over the element node. */
+static bool form_node_is_disabled(lxb_dom_node_t *n)
 {
-    lxb_dom_node_t *n = node_of(wrap), *a;
+    lxb_dom_node_t *a;
 
-    (void)ctx;
     if (!n || n->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
     if (has_attr(lxb_dom_interface_element(n), "disabled")) return true;
     /* "a descendant of a fieldset whose disabled attribute is specified, and not a descendant of that
@@ -2553,6 +2553,43 @@ bool html_form_control_is_disabled(JSContext *ctx, JSValueConst wrap)
         return true;
     }
     return false;
+}
+
+bool html_form_control_is_disabled(JSContext *ctx, JSValueConst wrap)
+{
+    (void)ctx;
+    return form_node_is_disabled(node_of(wrap));
+}
+
+static bool option_is_disabled(lxb_dom_node_t *opt);   /* §4.10.10's, defined with the list of options below */
+
+bool html_element_actually_disabled(JSContext *realm, lxb_dom_node_t *n, bool *kind)
+{
+    lxb_dom_node_t *sel;
+    JSValue wrap;
+
+    DCHECK(kind != NULL, "HTML §4.15's actually disabled was asked with nowhere to state the element's kind");
+    *kind = false;
+    if (!n || n->type != LXB_DOM_NODE_TYPE_ELEMENT) return false;
+    if (tag_is(n, "button") || tag_is(n, "input") || tag_is(n, "select") || tag_is(n, "textarea") ||
+        tag_is(n, "fieldset")) {
+        /* A fieldset's "disabled fieldset" (§4.10.15) is the same two conditions as §4.10.19.5's. */
+        *kind = true;
+        return form_node_is_disabled(n);
+    }
+    if (tag_is(n, "optgroup") || tag_is(n, "option")) {
+        *kind = true;
+        if (tag_is(n, "optgroup") ? has_attr(lxb_dom_interface_element(n), "disabled") : option_is_disabled(n))
+            return true;
+        sel = html_option_nearest_ancestor_select(n);
+        return sel != NULL && form_node_is_disabled(sel);
+    }
+    /* A form-associated custom element is one with a wrapper whose definition says so; a node no realm has
+       wrapped is none. */
+    wrap = node_wrap_peek(n);
+    if (realm == NULL || JS_IsUndefined(wrap) || !custom_elements_is_form_associated(realm, wrap)) return false;
+    *kind = true;
+    return form_node_is_disabled(n);
 }
 
 /* THE STATES §4.10.5.3.6's `readonly` ATTRIBUTE APPLIES TO — the twelve text-entry states, which is the

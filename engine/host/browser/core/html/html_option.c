@@ -179,7 +179,7 @@ static lxb_dom_element_t *option_receiver(JSContext *ctx, JSValueConst this_val,
        options while leaving this walk's answer the select — and this walk is the one the standard agrees with.
      - It costs a subtree. select_of_option builds the whole list of options as a JS array, minting a wrapper
        per option, to answer what the standard answers with a parent loop and no allocation. */
-static lxb_dom_node_t *option_nearest_ancestor_select(const lxb_dom_node_t *element)
+lxb_dom_node_t *html_option_nearest_ancestor_select(const lxb_dom_node_t *element)
 {
     lxb_dom_node_t *ancestor;
     const lxb_dom_node_t *ancestor_optgroup = NULL;                                /* step 1 */
@@ -212,7 +212,7 @@ static JSValue js_option_form(JSContext *ctx, JSValueConst this_val, int magic)
 
     (void)magic;
     if (!option_receiver(ctx, this_val, "form")) return JS_EXCEPTION;
-    select = option_nearest_ancestor_select(node_of(this_val));                    /* step 1 */
+    select = html_option_nearest_ancestor_select(node_of(this_val));               /* step 1 */
     if (select == NULL) return JS_NULL;                                            /* step 2 */
     select_wrap = node_wrap(ctx, select);
     owner = html_form_owner_of(ctx, select_wrap);                                  /* step 3 */

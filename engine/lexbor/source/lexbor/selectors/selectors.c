@@ -1874,9 +1874,11 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_MODAL:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_OPEN:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_DISABLED:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_ENABLED:
             /* HTML §4.16.3 "Pseudo-classes" defines each over a state no shape of this tree carries (DOM §4.9's
                custom element state, HTML §6.12's popover visibility state, §4.11.4's is modal, a picker being
-               open), so the host answers. An embedder that let one compile and installed no table is a NULL
+               open, §4.15's actually disabled over a form-associated custom element), so the host answers. An embedder that let one compile and installed no table is a NULL
                call here, deliberately: a `false` would be a wrong answer no test tells from an unbuilt one. */
             return selectors->host->element_state(node, (lxb_css_selector_pseudo_class_id_t) pseudo->type,
                                                   selectors->host_ctx);
@@ -1884,9 +1886,6 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_CURRENT:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFAULT:
             return false;
-
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_DISABLED:
-            return lxb_selectors_pseudo_class_disabled(node);
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_EMPTY:
             root = node;
@@ -1914,9 +1913,6 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
             }
 
             return true;
-
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_ENABLED:
-            return !lxb_selectors_pseudo_class_disabled(node);
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FIRST_CHILD:
             return lxb_selectors_pseudo_class_first_child(node);
@@ -2450,6 +2446,10 @@ lxb_selectors_pseudo_class_read_write(const lxb_dom_node_t *node)
             return false;
         }
 
+        /* Named residual. Not covered: HTML §4.16.3's :read-write over a mutable input — this disabled test reads
+           the element's own attribute and misses a disabled fieldset ancestor, and the editing-host arm. Next
+           diff: route READ_WRITE and READ_ONLY to the host's element_state as DISABLED and ENABLED are, and
+           delete this predicate. Absent, an input inside `<fieldset disabled>` matches :read-write. */
         return !lxb_selectors_pseudo_class_disabled(node);
     }
 
