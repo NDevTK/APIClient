@@ -1063,12 +1063,12 @@ static void park_doc_agrees(void)
                g_parked_census.scalars + g_parked_census.assumed + g_parked_census.program_bodies +
                g_parked_census.cuts + g_parked_census.program_rows + g_parked_census.sources +
                g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
-               g_parked_census.replies + g_parked_census.chains;
+               g_parked_census.replies + g_parked_census.chains + g_parked_census.trails;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
-            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld. A record kind was written without counting itself, so every host "
+            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1078,7 +1078,7 @@ static void park_doc_agrees(void)
             g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed,
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
             g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
-            g_parked_census.replies, g_parked_census.chains);
+            g_parked_census.replies, g_parked_census.chains, g_parked_census.trails);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -2331,16 +2331,15 @@ static void park_rec_sources(const Flow *f)
     free(cur);
 }
 
-/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts, reply
-   trail, function, orphan claim, queued jobs, a compile standing on a row's body, a drive's fields and a
-   candidate's. Its scalars, assumptions, program rows, paid parses and sources are the 'u', 'a', 'l', 'P' and 't'
+/* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts,
+   function, orphan claim, queued jobs, a compile standing on a row's body, a drive's fields and a candidate's. Its
+   scalars, assumptions, program rows, paid parses, reply trail and sources are the 'u', 'a', 'l', 'P', 'T' and 't'
    records'. A routed delivery's task is not a queued job here: every park hands it back to the delivery queue
    first (flow_job_retract_external), which the 'm' records write. */
 static int park_jobs_kept(const Flow *f) { return flow_jobs_held(f) - flow_job_external(f); }
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
 {
     if (f->user_acts_n || f->acts_asked_n) park_cross_kind(k, "record user acts");
-    if (f->trail || f->trail_seen) park_cross_kind(k, "record reply trail");
     if (!JS_IsUndefined(f->fn)) park_cross_kind(k, "record function");
     if (!JS_IsUndefined(f->orphan_claim_fn)) park_cross_kind(k, "record orphan claim");
     if (park_jobs_kept(f)) park_cross_kind(k, "record jobs");
@@ -2425,6 +2424,9 @@ static void park_register_replies(const Flow *f, ParkCrossKinds *k)
 {
     uint64_t hi = 0, lo = g_park_reply_hi;
 
+    for (const ReplyTrailRow *r = f->trail; r; r = reply_trail_up(r))
+        if (reply_trail_id(r) > hi) hi = reply_trail_id(r);
+
     for (int i = 0, n = JS_IsUndefined(f->pending) ? 0 : pending_count(f->pending); i < n; i++) {
         JSValue e = pending_entry(f->pending, i);
         uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
@@ -2486,6 +2488,50 @@ static void park_rec_paid(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
     if (named) park_paid_render(park_put_buf, out, &(ParkPaid){ n, kind, key, len, amount });
     else park_cross_kind(k, "record paid parses body unnamed");
     free(kind); free(key); free(len); free(amount);
+}
+
+/* The member's reply trail (flow.h's `trail` and `trail_seen`), one 'T' record after its 'P', rendered into `out`:
+   `T<mark>,<n>`, then each row oldest first as `,<slot>,<id>,<path work>`. An id is this session's, carried by the
+   'R' record before it; the mark is the newest record an 'R' record wrote at or below the trail's, and every
+   record a member's register names is at or below the highest one asked (park_register_replies), so the resumed
+   trail has passed exactly the parks it holds rows for. A row whose record no 'R' record wrote is a gap. */
+typedef struct { uint64_t mark; int n; const int64_t *slot; const uint64_t *id; const int64_t *work; } ParkTrail;
+static void park_trail_render(ParkPut put, void *arg, const ParkTrail *t)
+{
+    char b[80];
+    int w = snprintf(b, sizeof b, "T%llu,%d", (unsigned long long)t->mark, t->n);
+
+    put(b, (size_t)w, arg);
+    for (int i = 0; i < t->n; i++) {
+        w = snprintf(b, sizeof b, ",%lld,%llu,%lld", (long long)t->slot[i], (unsigned long long)t->id[i],
+                     (long long)t->work[i]);
+        put(b, (size_t)w, arg);
+    }
+}
+static void park_rec_trail(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
+{
+    int n = 0, i;
+    int64_t *slot, *work;
+    uint64_t *id, mark = f->trail_seen < g_park_reply_hi ? f->trail_seen : g_park_reply_hi;
+    bool named = true;
+
+    for (const ReplyTrailRow *r = f->trail; r; r = reply_trail_up(r)) n++;
+    slot = calloc((size_t)n + 1, sizeof *slot);
+    work = calloc((size_t)n + 1, sizeof *work);
+    id = calloc((size_t)n + 1, sizeof *id);
+    CHECK(slot && work && id, "cold: OOM writing a member's reply trail");
+    i = n;
+    for (const ReplyTrailRow *r = f->trail; r; r = reply_trail_up(r)) {
+        i--;
+        slot[i] = reply_trail_slot(r);
+        id[i] = reply_trail_id(r);
+        work[i] = reply_trail_path_work(r);
+        if (park_map_get(&g_park_replies, PARK_SERIAL_KEY(id[i])) != 1) named = false;
+    }
+    while (mark && park_map_get(&g_park_replies, PARK_SERIAL_KEY(mark)) != 1) mark--;
+    if (named) park_trail_render(park_put_buf, out, &(ParkTrail){ mark, n, slot, id, work });
+    else park_cross_kind(k, "record reply trail record unwritten");
+    free(slot); free(work); free(id);
 }
 
 /* The member's gap set as its census found it, the record before its flow record: `i-` for a member that never
@@ -2640,7 +2686,7 @@ typedef struct {
     size_t slot_head_len, reg_len;
     int standing_n, slot_count;
     uint32_t slot_chain;
-    ParkBuf rows_rec, paid_rec;
+    ParkBuf rows_rec, paid_rec, trail_rec;
 } ParkParts;
 static void park_member_parts(Flow *f, ParkParts *p)
 {
@@ -2649,10 +2695,11 @@ static void park_member_parts(Flow *f, ParkParts *p)
     if (f->started)
         p->slots = park_heap_slots(f, &p->kinds, &p->slot_head, &p->slot_head_len, &p->slot_chain, &p->slot_count);
     if (f->started) p->reg = park_register(f, &p->kinds, &p->reg_len, &p->standing, &p->standing_n);
-    if (p->reg) park_register_replies(f, &p->kinds);
+    if (p->reg || f->trail) park_register_replies(f, &p->kinds);
     park_rows_shared(f, &p->kinds);
     if (f->dyn_n) park_rec_rows(f, &p->kinds, &p->rows_rec);
     if (flow_paid_n(f)) park_rec_paid(f, &p->kinds, &p->paid_rec);
+    if (f->trail || f->trail_seen) park_rec_trail(f, &p->kinds, &p->trail_rec);
     if (f->started) park_member_gaps(f, &p->kinds, p->slots);
 }
 static void park_parts_free(ParkParts *p)
@@ -2662,6 +2709,7 @@ static void park_parts_free(ParkParts *p)
     free(p->standing);
     free(p->rows_rec.b);
     free(p->paid_rec.b);
+    free(p->trail_rec.b);
     park_kinds_free(&p->kinds);
 }
 
@@ -2932,6 +2980,11 @@ void cold_park_flow(Flow *f)
         park_open_rec();
         park_raw(p.paid_rec.b, p.paid_rec.n);
         g_parked_census.paid++;
+    }
+    if (p.trail_rec.n) {
+        park_open_rec();
+        park_raw(p.trail_rec.b, p.trail_rec.n);
+        g_parked_census.trails++;
     }
     if (f->src_read_n || f->cuts_n || f->cut_due_n || f->deliv_log || f->hold_on) park_rec_sources(f);
     /* …AND WHICH FUNCTION THIS FLOW IS DRIVING, if it is driving one. See park_rec_orphan for why this is a
@@ -3561,6 +3614,10 @@ typedef struct {
     char **row_url;
     int paid_n, *paid_kind;
     uint64_t *paid_key, *paid_len, *paid_amount;
+    bool trail;
+    int trail_n;
+    int64_t *trail_slot, *trail_work;
+    uint64_t *trail_id, trail_seen;
     bool sources;
     int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end, *src_cur;
     char **src_read, **src_due, **src_text;
@@ -3585,6 +3642,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     free(m->rows.row); free(m->row_body); free(m->row_doc); free(m->row_realm); free(m->row_el);
     park_strs_free(m->row_url, m->rows.n);
     free(m->paid_kind); free(m->paid_key); free(m->paid_len); free(m->paid_amount);
+    free(m->trail_slot); free(m->trail_work); free(m->trail_id);
     park_strs_free(m->src_read, m->src_nr); park_strs_free(m->src_due, m->src_nd);
     park_strs_free(m->src_text, m->src_nl + m->src_nh);
     free(m->src_cur); free(m->src_cut);
@@ -4316,6 +4374,47 @@ static void park_paid_read(const char *p, const char *end, const ParkRowsIn *in,
     m->paid_n = n; m->paid_kind = kind; m->paid_key = key; m->paid_len = len; m->paid_amount = amount;
 }
 
+/* A 'T' record (park_rec_trail): read with CHECK and rendered again; under the same build each id and the mark are
+   resolved to the record an 'R' record before it rebuilt (park_reply_id). */
+static void park_trail_read(const char *p, const char *end, const ParkReplies *pr, ParkMember *m, ColdResumed *c)
+{
+    const char *q = p + 1;
+    uint64_t mark = (uint64_t)park_field_i64(&q, end, 0, INT64_MAX);
+    int n = (int)park_next_i64(&q, end, 0, end - p);
+    int64_t *slot = calloc((size_t)n + 1, sizeof *slot), *work = calloc((size_t)n + 1, sizeof *work);
+    uint64_t *id = calloc((size_t)n + 1, sizeof *id);
+    ParkBuf w = { 0 };
+
+    CHECK(slot && work && id, "cold: OOM reading a member's reply trail");
+    for (int i = 0; i < n; i++) {
+        slot[i] = park_next_i64(&q, end, 0, INT64_MAX);
+        id[i] = (uint64_t)park_next_i64(&q, end, 1, INT64_MAX);
+        work[i] = park_next_i64(&q, end, 0, INT64_MAX);
+    }
+    CHECK(q == end, "cold: a 'T' record holds more than its count states");
+    park_trail_render(park_put_buf, &w, &(ParkTrail){ mark, n, slot, id, work });
+    {
+        long same = 0, differ = 0;
+
+        park_render_compare(&w, p, end, &same, &differ);
+        c->trails_identical += same;
+        c->trails_differ += differ;
+        if (differ) m->unread++;
+    }
+    c->trails++;
+    free(w.b);
+    if (c->same_build) {
+        m->trail_seen = mark ? park_reply_id(pr, mark) : 0;
+        CHECK(!mark || m->trail_seen, "cold: a 'T' record's mark names a reply record no 'R' record before it wrote");
+        for (int i = 0; i < n; i++) {
+            id[i] = park_reply_id(pr, id[i]);
+            CHECK(id[i] != 0, "cold: a 'T' record names a reply record no 'R' record before it wrote");
+        }
+    }
+    m->trail = true;
+    m->trail_n = n; m->trail_slot = slot; m->trail_id = id; m->trail_work = work;
+}
+
 /* An 'R' record (park_rec_reply): read with CHECK; under the same build its reply is read against this session's
    seal, added to this session's store (solver/reply_record.h) under the id the store issues, and written again
    and compared with the record's bytes. */
@@ -4597,6 +4696,10 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
     }
     for (int k = 0; k < m->paid_n; k++)
         flow_paid_put(f, (FlowPaidKind)m->paid_kind[k], m->paid_key[k], m->paid_len[k], m->paid_amount[k]);
+    DCHECK(f->trail == NULL && f->trail_seen == 0, "a restored member's flow already holds a reply trail");
+    for (int k = 0; k < m->trail_n; k++)
+        f->trail = reply_trail_push(f->trail, m->trail_slot[k], m->trail_id[k], m->trail_work[k]);
+    f->trail_seen = m->trail_seen;
     if (m->sources)
         source_cut_restore(f, m->src_read, m->src_nr, m->src_cut, m->src_nc, m->src_due, m->src_nd,
                            (const char *const *)m->src_text, m->src_cur, m->src_nl, m->hold_on, m->hold_end,
@@ -4995,6 +5098,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'P') {
             DCHECK(last_flow != NULL, "a park document holds a member's paid parses before any flow record");
             park_paid_read(p, end, &rows_in, &m, c);
+        } else if (kind == 'T') {
+            DCHECK(last_flow != NULL, "a park document holds a member's reply trail before any flow record");
+            park_trail_read(p, end, &replies, &m, c);
         } else if (kind == 't') {
             DCHECK(last_flow != NULL, "a park document holds a member's sources before any flow record");
             park_sources_read(p, end, &rows_in, &m, c);
@@ -5424,25 +5530,27 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
                     c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
-                    c->paid + c->replies + c->chains,
+                    c->paid + c->replies + c->chains + c->trails,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
-            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld. A "
+            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
             c->segs + c->flows + c->cands + c->cands_withdrawn + c->worlds + c->orphans + c->commits +
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
-                c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies + c->chains,
+                c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies + c->chains +
+                c->trails,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
-            c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains);
+            c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains, c->trails);
     DCHECK(c->replies == c->replies_identical + c->replies_differ + c->replies_skipped,
            "an 'R' record was counted with no outcome");
     DCHECK(c->decisions == c->decisions_identical + c->decisions_differ, "an 'x' record was counted with no outcome");
     DCHECK(c->paid == c->paid_identical + c->paid_differ, "a 'P' record was counted with no outcome");
+    DCHECK(c->trails == c->trails_identical + c->trails_differ, "a 'T' record was counted with no outcome");
     DCHECK(c->gapsets == flows && c->gapsets == c->gapsets_identical + c->gapsets_differ,
            "the rebuild landed a member without its gap set, or counted an 'i' record with no outcome — the park "
            "writes one right before every member's flow record");

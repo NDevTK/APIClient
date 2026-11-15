@@ -744,6 +744,7 @@ typedef struct {
     long chains, worlds_named;
     long decisions;   /* 'x': its decision state beyond its chain (park_rec_decision), after its 'u' */
     long paid;        /* 'P': its paid parses (park_rec_paid), after its 'l', one per member that holds any */
+    long trails;      /* 'T': its reply trail (park_rec_trail), after its 'P', one per member that holds one */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
 } ColdParked;
 void cold_parked(ColdParked *out);
@@ -1074,6 +1075,9 @@ typedef struct {
     long decisions, decisions_identical, decisions_differ;
     /* The 'P' records, read with CHECK (a body by its 'y' ordinal) and rendered again identical or not. */
     long paid, paid_identical, paid_differ;
+    /* The 'T' records, read with CHECK (an id by the 'R' record that rebuilt it) and rendered again identical or
+       not. */
+    long trails, trails_identical, trails_differ;
     /* The 'R' records: under the same build, each added to this session's store and its reply written again
        identical to the record's bytes or not; skipped under another. `register_replies` counts the parks of the
        'e' records read that name one, each resolved to the record an 'R' rebuilt. */
