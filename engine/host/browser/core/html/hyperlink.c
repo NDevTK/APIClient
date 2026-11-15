@@ -13,9 +13,9 @@
  * correct under time travel for free: the attribute read goes through the DOM chokepoint, so each flow reads
  * its own href and gets its own answer with nothing cached to invalidate.
  *
- * A FAILED PARSE IS NOT AN ERROR. §4.6.3 says the url is then null, and every member answers "" — `a.href`
- * alone answers the raw attribute value, because a page that wrote garbage into href must read that garbage
- * back. None of these throw; a browser does not, and a page that sets `a.port = "notaport"` simply keeps the
+ * A FAILED PARSE IS NOT AN ERROR. §4.6.3 says the url is then null: `href` answers the raw attribute value,
+ * because a page that wrote garbage into href must read that garbage back, `protocol` answers ":", and every
+ * other member answers "". None of these throw; a browser does not, and a page that sets `a.port = "notaport"` simply keeps the
  * port it had.
  *
  * WHY IT IS NOT A REFLECTION. `href` was declared as a plain string reflection, which is what an attribute
@@ -158,11 +158,13 @@ static JSValue js_link_get(JSContext *ctx, JSValueConst this_val, int magic)
         return r;
     }
     if (!ok) {
-        /* §4.6.3's href getter steps 3 and 4: with a null url, `href` is the ATTRIBUTE's own value — a page
-           that wrote something unparseable reads back what it wrote, and an attacker string reads back STILL
-           TAINTED — and every other member is the empty string. */
+        /* HTML §4.6.3 API for hyperlink elements, each getter's null-url step: `href` is the attribute's own
+           value (steps 3 and 4 — a page that wrote something unparseable reads back what it wrote, and an
+           attacker string reads back still tainted), `protocol` is ":" (step 2), and every other member is
+           the empty string. */
         if (magic == URL_HREF && !JS_IsNull(raw)) return raw;
         JS_FreeValue(ctx, raw);
+        if (magic == URL_PROTOCOL) return JS_NewStringLen(ctx, ":", 1);
         return JS_NewStringLen(ctx, "", 0);
     }
     {
