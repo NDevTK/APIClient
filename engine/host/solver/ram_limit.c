@@ -9,6 +9,9 @@
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/heap.h>
 #else
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #endif
@@ -35,17 +38,45 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
     out->source = RAM_LIMIT_WASM_HEAP_MAX;
     out->bytes = (uint64_t)emscripten_get_heap_max();
     out->nonheap = (uint64_t)(uintptr_t)&__heap_base;
+    out->ceiling = out->bytes;
     CHECK(out->nonheap < out->bytes,
           "the instance's static data and stack already fill its linear memory, so no heap block could be allocated");
 }
 
-uint64_t ram_limit_cgroup_max(void)
-{
-    DFAIL("a memory cgroup was asked of the wasm build, whose instance is bounded by its linear memory");
-    return UINT64_MAX;
-}
-
 #else
+
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define RL_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(memory_sanitizer) || __has_feature(thread_sanitizer) || \
+    __has_feature(leak_sanitizer)
+#define RL_SANITIZED 1
+#endif
+#endif
+
+/* `dir`/`file` (or `file` alone when `dir` is NULL) read whole into `buf`, NUL-terminated, false when it does not
+   exist. These reads run at the RAM floor, where the allocator refuses, so they allocate nothing: no stdio. */
+static bool rl_read_file(const char *dir, const char *file, char *buf, size_t cap)
+{
+    char fn[1200];
+    size_t n = 0;
+    int fd;
+
+    snprintf(fn, sizeof fn, "%s%s%s", dir ? dir : "", dir ? "/" : "", file);
+    if ((fd = open(fn, O_RDONLY | O_CLOEXEC)) < 0) return false;
+    for (;;) {
+        ssize_t r = read(fd, buf + n, cap - 1 - n);
+
+        if (r < 0 && errno == EINTR) continue;
+        CHECKF(r >= 0, "the native host could not read %s (errno %d), which its RAM limit is read from", fn, errno);
+        if (r == 0) break;
+        n += (size_t)r;
+        CHECKF(n < cap - 1, "%s is longer than the %zu bytes ram_limit.c reads it into", fn, cap);
+    }
+    close(fd);
+    buf[n] = '\0';
+    return true;
+}
 
 /* The memory cgroups on this process's path, innermost first: each directory and whether it is cgroup v2's
    unified hierarchy. Read once per process from /proc/self/cgroup, since a process stays in its cgroup. A level
@@ -56,18 +87,16 @@ static int g_rl_n = -1;
 
 static void rl_levels_read(void)
 {
-    char line[1024];
-    FILE *cg = fopen("/proc/self/cgroup", "r");
+    char text[8192], *save = NULL;
 
     g_rl_n = 0;
-    if (!cg) return;
-    while (fgets(line, sizeof line, cg)) {
-        char *c1 = strchr(line, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL, *nl;
+    if (!rl_read_file(NULL, "/proc/self/cgroup", text, sizeof text)) return;
+    for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *c1 = strchr(line, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
         const char *root;
         bool v2;
 
         if (!c2) continue;
-        if ((nl = strchr(c2, '\n'))) *nl = '\0';
         *c2 = '\0';
         if (strcmp(c1 + 1, "") == 0) { root = "/sys/fs/cgroup"; v2 = true; }
         else if (strstr(c1 + 1, "memory")) { root = "/sys/fs/cgroup/memory"; v2 = false; }
@@ -82,56 +111,39 @@ static void rl_levels_read(void)
             *slash = '\0';
         }
     }
-    fclose(cg);
 }
 
 /* The first unsigned number in `dir`/`file`, or false when the file is absent or states none (v2's "max"). */
 static bool rl_read_u64(const char *dir, const char *file, uint64_t *out)
 {
-    char fn[1200];
+    char text[64], *end;
     unsigned long long v;
-    FILE *f;
-    bool ok;
 
-    snprintf(fn, sizeof fn, "%s/%s", dir, file);
-    if (!(f = fopen(fn, "r"))) return false;
-    ok = fscanf(f, "%llu", &v) == 1;
-    fclose(f);
-    if (ok) *out = v;
-    return ok;
+    if (!rl_read_file(dir, file, text, sizeof text)) return false;
+    v = strtoull(text, &end, 10);
+    if (end == text) return false;
+    *out = v;
+    return true;
 }
 
-/* The value of `key` in `dir`/memory.stat, or false when the file or the key is absent. */
-static bool rl_read_stat(const char *dir, const char *key, uint64_t *out)
+/* The value of `key` in a memory.stat's text, 0 when the key is absent (a hierarchy that keeps no such count). */
+static uint64_t rl_stat_key(const char *stat, const char *key)
 {
-    char fn[1200], k[64];
-    unsigned long long v;
-    FILE *f;
-    bool ok = false;
+    size_t kn = strlen(key);
 
-    snprintf(fn, sizeof fn, "%s/memory.stat", dir);
-    if (!(f = fopen(fn, "r"))) return false;
-    while (fscanf(f, "%63s %llu", k, &v) == 2)
-        if (strcmp(k, key) == 0) { *out = v; ok = true; break; }
-    fclose(f);
-    return ok;
-}
+    for (const char *line = stat; *line; ) {
+        const char *nl = strchr(line, '\n');
 
-uint64_t ram_limit_cgroup_max(void)
-{
-    uint64_t best = UINT64_MAX, v;
-    int i;
-
-    if (g_rl_n < 0) rl_levels_read();
-    for (i = 0; i < g_rl_n; i++)
-        if (rl_read_u64(g_rl_levels[i].dir, g_rl_levels[i].v2 ? "memory.max" : "memory.limit_in_bytes", &v) &&
-            v < best)
-            best = v;
-    return best;
+        if (strncmp(line, key, kn) == 0 && line[kn] == ' ') return strtoull(line + kn + 1, NULL, 10);
+        if (!nl) break;
+        line = nl + 1;
+    }
+    return 0;
 }
 
 /* The least headroom over every level that states a limit: the limit less what the level is charged and would
-   not reclaim first (its usage less its inactive file cache, both hierarchical). False when no level does. */
+   not reclaim first. That is its usage less its inactive file cache, both hierarchical, except the dirty and
+   writeback pages, which reclaim cannot take before they are written back. False when no level states one. */
 static bool rl_cgroup_headroom(uint64_t *out)
 {
     bool any = false;
@@ -141,12 +153,18 @@ static bool rl_cgroup_headroom(uint64_t *out)
     for (i = 0; i < g_rl_n; i++) {
         const char *d = g_rl_levels[i].dir;
         bool v2 = g_rl_levels[i].v2;
-        uint64_t limit, usage, inactive = 0, charged, room;
+        char stat[16384];
+        uint64_t limit, usage, inactive = 0, unwritten = 0, charged, room;
 
         if (!rl_read_u64(d, v2 ? "memory.max" : "memory.limit_in_bytes", &limit)) continue;
         CHECK(rl_read_u64(d, v2 ? "memory.current" : "memory.usage_in_bytes", &usage),
               "a memory cgroup states a limit and no usage, so its headroom cannot be read");
-        (void)rl_read_stat(d, v2 ? "inactive_file" : "total_inactive_file", &inactive);
+        if (rl_read_file(d, "memory.stat", stat, sizeof stat)) {
+            inactive = rl_stat_key(stat, v2 ? "inactive_file" : "total_inactive_file");
+            unwritten = v2 ? rl_stat_key(stat, "file_dirty") + rl_stat_key(stat, "file_writeback")
+                           : rl_stat_key(stat, "total_dirty") + rl_stat_key(stat, "total_writeback");
+        }
+        inactive = inactive > unwritten ? inactive - unwritten : 0;
         charged = usage > inactive ? usage - inactive : 0;
         room = limit > charged ? limit - charged : 0;
         if (!any || room < *out) *out = room;
@@ -155,52 +173,87 @@ static bool rl_cgroup_headroom(uint64_t *out)
     return any;
 }
 
-/* /proc/self/statm's field `i` (0: mapped size, 1: resident), in bytes. */
-static uint64_t rl_statm(int i)
-{
-    unsigned long f[2] = { 0, 0 };
-    FILE *statm = fopen("/proc/self/statm", "r");
+/* /proc/self/statm's fields this file reads, in bytes: the mapped size, the resident size, its file-backed part,
+   and the private writable mappings plus stack (fields 0, 1, 2 and 5). */
+typedef struct { uint64_t mapped, resident, shared, data; } RlStatm;
 
-    CHECK(statm && fscanf(statm, "%lu %lu", &f[0], &f[1]) == 2,
+static void rl_statm(RlStatm *out)
+{
+    char text[256];
+    unsigned long f[6];
+    uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+
+    CHECK(rl_read_file(NULL, "/proc/self/statm", text, sizeof text) &&
+          sscanf(text, "%lu %lu %lu %lu %lu %lu", &f[0], &f[1], &f[2], &f[3], &f[4], &f[5]) == 6,
           "the native host could not read its sizes from /proc/self/statm, which RAM pressure's limit subtracts");
-    fclose(statm);
-    return (uint64_t)f[i] * (uint64_t)sysconf(_SC_PAGESIZE);
+    out->mapped = f[0] * page;
+    out->resident = f[1] * page;
+    out->shared = f[2] * page;
+    out->data = f[5] * page;
 }
+
+/* The soft RLIMIT_AS the process stood under at the first read, before this file armed one: its host's own
+   ceiling (test_forced.c's native_ceiling_arm) or none. */
+static bool g_rl_as_read;
+static rlim_t g_rl_as_given;
 
 void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
 {
     struct rlimit rl;
+    RlStatm sm;
     uint64_t room;
 
+    CHECK(getrlimit(RLIMIT_AS, &rl) == 0, "the native host could not read its address-space limit");
+    if (!g_rl_as_read) {
+        g_rl_as_read = true;
+        g_rl_as_given = rl.rlim_cur;
+    }
+    rl_statm(&sm);
     out->source = RAM_LIMIT_NONE;
     out->bytes = 0;
     out->nonheap = 0;
-    CHECK(getrlimit(RLIMIT_AS, &rl) == 0, "the native host could not read its address-space limit");
-    if (rl.rlim_cur != RLIM_INFINITY) {
-        uint64_t mapped = rl_statm(0);
-
-        DCHECKF(mapped >= heap_footprint, "the process maps %llu bytes and its allocator's footprint is %llu — the "
-                "footprint is the break's extent plus mmapped chunks, all of them mapped",
-                (unsigned long long)mapped, (unsigned long long)heap_footprint);
+    out->ceiling = g_rl_as_given == RLIM_INFINITY ? 0 : (uint64_t)g_rl_as_given;
+    if (g_rl_as_given != RLIM_INFINITY) {
+        DCHECKF(sm.mapped >= heap_footprint, "the process maps %llu bytes and its allocator's footprint is %llu — "
+                "the footprint is the break's extent plus mmapped chunks, all of them mapped",
+                (unsigned long long)sm.mapped, (unsigned long long)heap_footprint);
         out->source = RAM_LIMIT_RLIMIT_AS;
-        out->bytes = (uint64_t)rl.rlim_cur;
-        out->nonheap = mapped - heap_footprint;
+        out->bytes = (uint64_t)g_rl_as_given;
+        out->nonheap = sm.mapped - heap_footprint;
         CHECK(out->nonheap < out->bytes,
               "the process's non-heap mappings already fill its address-space limit, so no heap block could be "
               "allocated");
     }
     if (rl_cgroup_headroom(&room)) {
-        uint64_t resident = rl_statm(1);
         /* The resident bytes outside the heap's footprint; none while part of the footprint is not yet resident,
            since then the resident size cannot be split and the footprint is charged as if it were. */
-        uint64_t nonheap = resident > heap_footprint ? resident - heap_footprint : 0;
+        uint64_t nonheap = sm.resident > heap_footprint ? sm.resident - heap_footprint : 0;
 
         /* The cgroup binds when it leaves the heap less room than the address space does. */
-        if (out->source == RAM_LIMIT_NONE || resident + room - nonheap < out->bytes - out->nonheap) {
+        if (out->source == RAM_LIMIT_NONE || sm.resident + room - nonheap < out->bytes - out->nonheap) {
             out->source = RAM_LIMIT_MEMCG;
-            out->bytes = resident + room;
+            out->bytes = sm.resident + room;
             out->nonheap = nonheap;
         }
+#if !defined(RL_SANITIZED)
+        {
+            /* The kernel refuses a mapping past the address-space ceiling, which the refusal edge sees, and kills
+               past the cgroup's limit, which nothing sees. So the ceiling is lowered to what the cgroup leaves:
+               the address space mapped now plus the headroom, less the anonymous mappings not yet resident, which
+               are charged when first touched. A page newly charged to this process is then one newly mapped. */
+            uint64_t anon = sm.resident - sm.shared, untouched = sm.data > anon ? sm.data - anon : 0;
+            uint64_t ceiling = sm.mapped + (room > untouched ? room - untouched : 0);
+
+            if (out->ceiling == 0 || ceiling < out->ceiling) {
+                rl.rlim_cur = (rlim_t)ceiling;
+                out->ceiling = ceiling;
+            } else {
+                rl.rlim_cur = g_rl_as_given;
+            }
+            CHECK(setrlimit(RLIMIT_AS, &rl) == 0,
+                  "the native host could not set its address-space limit to what its memory cgroup leaves");
+        }
+#endif
     }
 }
 

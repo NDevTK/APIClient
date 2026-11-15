@@ -1803,6 +1803,7 @@ char *result_cold_json(void) {
     METRIC_SET(paged_sales, e.paged_sales);
     METRIC_SET(paged_reserve, e.paged_reserve);
     METRIC_SET(paged_withdrawn, e.paged_withdrawn);
+    METRIC_SET(paged_raised, e.paged_raised);
     METRIC_SET(pressure_sold, e.pressure_sold);
     METRIC_SET(pressure_collects, e.pressure_collects);
     DCHECK(e.rest_compose_attempts >= e.rest_compositions,
@@ -1814,6 +1815,7 @@ char *result_cold_json(void) {
     METRIC_SET(ram_limit_kib, e.ram_limit_kib);
     METRIC_SET_OBJECT(ram_limit_source, e.ram_limit_source);
     METRIC_SET(ram_nonheap_kib, e.ram_nonheap_kib);
+    METRIC_SET(ram_ceiling_kib, e.ram_ceiling_kib);
     METRIC_SET(pressure_frag_kib, e.pressure_frag_kib);
     METRIC_SET(ram_share, e.ram_share);
     METRIC_SET(preview_asks, pv.asks);

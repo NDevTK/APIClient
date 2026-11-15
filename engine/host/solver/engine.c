@@ -1178,14 +1178,12 @@ static long g_flows_sold_flows, g_flows_sold_cands;
 /* Whether the refusal edge was asked, which `sold` cannot say: `sold: 0` reads the same for a run that never met
    the RAM floor, one whose refusal arrived outside the safepoint (the reclaim is armed only across the flow
    step, so elsewhere it is declined and the frontier never consulted), and one that met the floor holding only
-   the running flow (the pager's real end). Every engine_reclaim_tail call leaves by exactly one of five exits,
-   each counted on its own line: a request past the whole limit (`over`), the unarmed refusal, the floor, a held
-   snapshot shed (`shed`) and a sale (`sales`). So `asks == over + unarmed + floor + shed + sales`, asserted at
-   engine_frontier_census so an exit added later without a counter fires there; a sale exit sells one member,
-   so `sales == sold`. Instance totals like
+   the running flow (the pager's real end). Every engine_reclaim_tail call leaves by exactly one exit, each
+   counted on its own line, and the exits partition the asks, asserted at engine_frontier_census so an exit added
+   later without a counter fires there; a sale exit sells one member, so `sales == sold`. Instance totals like
    `g_flows_sold`, never per session: the question is whether the edge has ever fired. */
 static long g_reclaim_asks, g_reclaim_over, g_reclaim_unarmed, g_reclaim_floor, g_reclaim_shed, g_reclaim_sales,
-    g_reclaim_withdrawn;
+    g_reclaim_withdrawn, g_reclaim_raised;
 /* RAM pressure's policy (engine.h's engine_set_ram_share): the share in permille, the limit it is a share of (0:
    none known, so pressure sells nothing), and the sales it made, a subset of `g_flows_sold`. */
 static unsigned g_ram_share = ENGINE_RAM_SHARE_DEFAULT;
@@ -1195,6 +1193,9 @@ static const char *g_ram_limit_source = "{\"none\":1}";
    footprint less its live bytes at the last instant pressure started selling, 0 before the first. */
 static uint64_t g_ram_nonheap;
 static uint64_t g_pressure_frag;
+/* The address space past which the platform refuses an allocation, as that read armed it (ram_limit.h's
+   `ceiling`), 0 for none. */
+static uint64_t g_ram_ceiling;
 /* The footprint at which pressure last made room: footprint up to it is address space the instance has already
    held without meeting the limit, so only growth past it (or past the line) asks for a sale. */
 static uint64_t g_ram_fp_mark;
@@ -14055,6 +14056,7 @@ static int engine_sale_release(Flow *tail) {
 }
 
 static void engine_shed_standby(JSContext *ctx, Flow *s);
+static void engine_ram_limit_read(void);
 
 static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     Flow *tail;
@@ -14116,6 +14118,17 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
             g_sale_reserve = NULL;
             g_sale_held = 0;
             g_reclaim_reserve++;
+            return 1;
+        }
+    }
+    if (!tail) {
+        /* The ceiling is what the platform left at the last read, so the floor reads it afresh: headroom another
+           process in the memory cgroup gave back since then funds the asker. */
+        uint64_t was = g_ram_ceiling ? g_ram_ceiling : UINT64_MAX;
+
+        engine_ram_limit_read();
+        if ((g_ram_ceiling ? g_ram_ceiling : UINT64_MAX) > was) {
+            g_reclaim_raised++;
             return 1;
         }
     }
@@ -14286,14 +14299,15 @@ void engine_set_ram_share(unsigned permille) {
 }
 
 /* The limit RAM pressure is a share of, read from the platform now (solver/ram_limit.h): at the session's begin,
-   and again at each pressure check, since a native memory cgroup's headroom moves with the other processes it
-   charges. */
+   at every slice and at the refusal edge's floor, since a native memory cgroup's headroom moves with the other
+   processes it charges, and the read arms the ceiling the next allocations are refused at. */
 static void engine_ram_limit_read(void) {
     RamLimit lim;
 
     ram_limit_read(&lim, (uint64_t)c_alloc_footprint());
     g_ram_limit = lim.bytes;
     g_ram_nonheap = lim.nonheap;
+    g_ram_ceiling = lim.ceiling;
     g_ram_limit_source = ram_limit_source_json(lim.source);
 }
 
@@ -14397,7 +14411,6 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
     JSGCCycleStats st;
 
     if (g_force_layout_shed) engine_shed_layout_jobs(0);
-    engine_ram_limit_read();
     if (g_ram_limit == 0) return;
     JS_GCCycleStats(rt, &st);
     live = (uint64_t)c_alloc_live();
@@ -14679,7 +14692,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
            "host that was shown the requests, so carry it rather than reset it");
     /* Not reset, because they are the instance's totals rather than a session's, and a rate that restarted would
        be a level again (see g_host_asked): g_host_asked/g_host_answered/g_host_answers_extra/g_host_answers_late/
-       g_host_answers_refused/g_host_terminated; g_reclaim_asks and its five exits, whose sale exit stands against g_flows_sold
+       g_host_answers_refused/g_host_terminated; g_reclaim_asks and its exits, whose sale exit stands against g_flows_sold
        (carried by the assert above); g_prog_starts/g_prog_starts_cand/g_prog_starts_other, which partition
        against each other, and g_prog_queued_cand, the ask the candidate arm is read against; and the five
        g_net_prog_* counters, three of which stand in two relations asserted at engine_frontier_census and whose
@@ -15981,6 +15994,7 @@ int engine_sched_step(void) {
     collecting = JS_GCOwed(gc_rt);
     /* The host's time, with no flow stepping and no frontier walk open: where RAM pressure sells, as
        engine_reclaim_at_rest requires. */
+    engine_ram_limit_read();
     if (!collecting)
         engine_relocate_under_pressure(gc_rt);
     quantum_begin();
@@ -16120,6 +16134,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->paged_floor        = g_reclaim_floor;
     out->paged_reserve      = g_reclaim_reserve;
     out->paged_withdrawn    = g_reclaim_withdrawn;
+    out->paged_raised       = g_reclaim_raised;
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;
     cow_chain_out_stats(&out->chain_out_segs, &out->chain_out_bytes, &out->chain_spilled, &out->chain_filled);
@@ -16163,6 +16178,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->ram_limit_source   = g_ram_limit_source;
     out->ram_share          = (long)g_ram_share;
     out->ram_nonheap_kib    = (long)(g_ram_nonheap / 1024);
+    out->ram_ceiling_kib    = (long)(g_ram_ceiling / 1024);
     out->pressure_frag_kib  = (long)(g_pressure_frag / 1024);
     /* The payment pair is an inequality, asserted where both halves are read together: `answered` counts the asks
        this session settled, `asked` the ids it minted, and only their order says the two describe one population.
@@ -16249,19 +16265,21 @@ void engine_frontier_census(EngineFrontierCensus *out)
             "%ld at engine_queue_fetched_script) — a door queued a program through a second compile door",
             out->net_prog_fetch_queued, out->net_prog_xhr_queued, out->net_prog_queued);
     /* And the refusal edge's own partition, which makes a zero `sold` readable: every engine_reclaim_tail call
-       leaves by one of nine exits (a request past the whole limit, declined because the safepoint is unarmed,
+       leaves by one of ten exits (a request past the whole limit, declined because the safepoint is unarmed,
        answered at the floor, a held snapshot shed, a sale, a written stub's bytes or a chain segment moved to the
-       disk tier, the sale's block given, a sale withdrawn), so the arms are the whole of the asks, and this catches
-       a tenth exit added without a counter. `asks` alone separates "the allocator never refused" from "the pager
-       was consulted and could do nothing". A sale exit sells one flow, and a shed at the edge is one of the sheds
-       `cuts_shed` counts. */
+       disk tier, the sale's block given, a sale withdrawn, a ceiling raised), so the arms are the whole of the
+       asks, and this catches an eleventh exit added without a counter. `asks` alone separates "the allocator
+       never refused" from "the pager was consulted and could do nothing". A sale exit sells one flow, and a shed
+       at the edge is one of the sheds `cuts_shed` counts. */
     DCHECKF(out->paged_over + out->paged_unarmed + out->paged_floor + out->paged_shed + out->paged_sales +
-                out->sold_spilled + out->chain_spilled + out->paged_reserve + out->paged_withdrawn == out->paged_asks,
+                out->sold_spilled + out->chain_spilled + out->paged_reserve + out->paged_withdrawn +
+                out->paged_raised == out->paged_asks,
             "the census's reclaim rows do not partition the allocator's asks (%ld past the limit + %ld unarmed + %ld "
             "at the floor + %ld shed + %ld sales + %ld written stubs spilled + %ld chain segments spilled + %ld "
-            "blocks given + %ld sales withdrawn against %ld) — engine_reclaim_tail has nine exits that each count "
-            "themselves", out->paged_over, out->paged_unarmed, out->paged_floor, out->paged_shed, out->paged_sales,
-            out->sold_spilled, out->chain_spilled, out->paged_reserve, out->paged_withdrawn, out->paged_asks);
+            "blocks given + %ld sales withdrawn + %ld ceilings raised against %ld) — engine_reclaim_tail has ten "
+            "exits that each count themselves", out->paged_over, out->paged_unarmed, out->paged_floor,
+            out->paged_shed, out->paged_sales, out->sold_spilled, out->chain_spilled, out->paged_reserve,
+            out->paged_withdrawn, out->paged_raised, out->paged_asks);
     DCHECKF(out->paged_sales == out->sold,
             "the census counts %ld sale exits against %ld flows sold — engine_sale_release runs once per sale exit",
             out->paged_sales, out->sold);

@@ -3,8 +3,10 @@
  * The wasm build's limit is its maximum linear memory. A native process is bounded by its soft RLIMIT_AS and by
  * every memory cgroup on its path. A cgroup is charged by every process in it, so what this process may hold
  * there is its own resident bytes plus the cgroup's headroom: the limit less the charges the kernel would not
- * reclaim before it kills (everything but the inactive file cache). That headroom moves with the other
- * processes' charges, so the native limit is read again at every ask; the binding source is the smaller. */
+ * reclaim before it kills (everything but the clean inactive file cache). That headroom moves with the other
+ * processes' charges, so the native limit is read again at every ask; the binding source is the smaller. Past a
+ * cgroup's limit the kernel kills, and it refuses only past the address-space limit, so each native read also
+ * lowers the soft RLIMIT_AS to what the cgroup leaves: the RAM floor is then a refusal the engine sees. */
 #ifndef APICLIENT_SOLVER_RAM_LIMIT_H
 #define APICLIENT_SOLVER_RAM_LIMIT_H
 
@@ -21,18 +23,17 @@ typedef struct {
     RamLimitSource source;
     uint64_t bytes;     /* the limit; 0 exactly when `source` is RAM_LIMIT_NONE */
     uint64_t nonheap;   /* the part of `bytes` no heap block can use now; below `bytes` (CHECKed) */
+    uint64_t ceiling;   /* the address space past which an allocation is refused now, 0 for none: the wasm
+                           build's linear memory, or the soft RLIMIT_AS this read armed or found */
 } RamLimit;
 
-/* Reads the limit now. `heap_footprint` is the allocator's address space at this instant (solver/c_alloc.h's
-   c_alloc_footprint): under RLIMIT_AS the non-heap part is the mapped size less it, under a cgroup the resident
-   size less it, and in wasm the static data and stack below `__heap_base`. */
+/* Reads the limit now, and natively under a memory cgroup arms its ceiling (the soft RLIMIT_AS). `heap_footprint`
+   is the allocator's address space at this instant (solver/c_alloc.h's c_alloc_footprint): under RLIMIT_AS the
+   non-heap part is the mapped size less it, under a cgroup the resident size less it, and in wasm the static data
+   and stack below `__heap_base`. */
 void ram_limit_read(RamLimit *out, uint64_t heap_footprint);
 
 /* The census arm naming `source`, as a one-arm object: `{"memcg":1}`. */
 const char *ram_limit_source_json(RamLimitSource source);
-
-/* The tightest memory cgroup limit on this process's path (cgroup v1's `memory.limit_in_bytes`, v2's
-   `memory.max`), or UINT64_MAX when none is set. Native only; the wasm build's instance has no cgroup. */
-uint64_t ram_limit_cgroup_max(void);
 
 #endif

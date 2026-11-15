@@ -72,7 +72,6 @@
 #include "solver/engine.h"
 #include "solver/quantum.h"   /* quantum_set_host_turn_us: `--host-turn-us` */
 #include "solver/rest_unit.h" /* the collector step's budget, which the `gccycle` row is stated against */
-#include "solver/ram_limit.h"   /* the tightest memory cgroup limit, which native_ceiling_arm takes as a ceiling */
 #include "solver/cow.h"
 #include "core/loader/cookie_jar.h"   /* the root document's own Set-Cookie, received at the baseline */
 #include "core/loader/document_scripts.h"
@@ -50540,7 +50539,8 @@ TF_UNIT void second_agent_selftest(const char *origin)
 /* The RAM floor engine_reclaim_tail sells the frontier's tail at is an allocation that fails, and a 64-bit host
    under overcommit never fails one: a memory cgroup kills the process instead, with the tail unsold. So this
    host refuses where the shipped vehicle does: its wasm64 address space (build.mjs's WASM_ADDRESS_BYTES, its
-   `-sMAXIMUM_MEMORY`), or a tighter memory cgroup limit or RLIMIT_AS already on the process. A sanitized build
+   `-sMAXIMUM_MEMORY`), or a tighter RLIMIT_AS already on the process. A memory cgroup's ceiling moves with what
+   the other processes in it are charged, so solver/ram_limit.c lowers this one to it at each read. A sanitized build
    keeps its own reservation, which an address-space limit would refuse at start; the wasm build of this file is
    the shipped vehicle itself, whose linear memory is the ceiling. */
 static void native_ceiling_arm(void) {
@@ -50549,9 +50549,8 @@ static void native_ceiling_arm(void) {
     return;
 #else
     struct rlimit rl;
-    uint64_t ceiling = ENGINE_WASM_ADDRESS_BYTES, cg = ram_limit_cgroup_max();
+    uint64_t ceiling = ENGINE_WASM_ADDRESS_BYTES;
     CHECK(getrlimit(RLIMIT_AS, &rl) == 0, "the native host could not read its address-space limit");
-    if (cg < ceiling) ceiling = cg;
     if (rl.rlim_max != RLIM_INFINITY && rl.rlim_max < ceiling) ceiling = rl.rlim_max;
     if (rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < ceiling) return;
     rl.rlim_cur = (rlim_t)ceiling;
