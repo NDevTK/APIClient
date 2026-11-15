@@ -5,6 +5,7 @@
  */
 
 #include "lexbor/dom/interface.h"
+#include "lexbor/dom/interfaces/attr.h"
 #include "lexbor/dom/interfaces/cdata_section.h"
 #include "lexbor/dom/interfaces/character_data.h"
 #include "lexbor/dom/interfaces/comment.h"
@@ -65,8 +66,23 @@ lxb_dom_interface_clone(lxb_dom_document_t *document,
         case LXB_DOM_NODE_TYPE_DOCUMENT_TYPE:
             return lxb_dom_document_type_interface_clone(document, intrfc);
 
+        case LXB_DOM_NODE_TYPE_ATTRIBUTE:
+            return lxb_dom_attr_interface_clone(document, intrfc);
+
+        case LXB_DOM_NODE_TYPE_CDATA_SECTION:
+            return lxb_dom_cdata_section_interface_clone(document, intrfc);
+
+        case LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT:
+            return lxb_dom_document_fragment_interface_clone(document, intrfc);
+
+        /* Every kind with a struct of its own is copied into that struct. The
+           node-sized copy that stood here for the rest was smaller than an
+           Attr, a CDATASection or a DocumentFragment, so every read of the
+           copy's own fields and its destroy ran past the allocation. What is
+           left (a shadow root, the historical kinds) has no copy this switch
+           can make: NULL, which every caller treats as a failed clone. */
         default:
-            return lxb_dom_node_interface_clone(document, node, false);
+            return NULL;
     }
 }
 

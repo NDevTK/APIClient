@@ -3362,10 +3362,10 @@ static const IdlStepDecl NODE_NORM_STEP = {
    holds the scheduler. `document.body.cloneNode(true)` is one opcode for the whole document.
    §4.4's "clone a single node" IS A PER-INTERFACE SWITCH in the standard itself — an element, a document, a
    doctype, an attribute and a CharacterData each have their own step — and clone_a_single_node below is that
-   switch. LEXBOR OWNS EVERY ARM BUT THE ELEMENT'S: `lxb_dom_document_import_node(doc, n, false)` is the
-   document's own clone_interface, so a Text's data, a doctype's three names and every per-interface field are
-   copied by the code the tree builder uses. What moves here is the WALK, node by node, exactly as §8.4's
-   serialiser did.
+   switch. Lexbor owns every arm but the element's and the Attr's: `lxb_dom_document_import_node(doc, n, false)`
+   is the document's own clone_interface, so a Text's data, a doctype's three names and every per-interface
+   field are copied by the code the tree builder uses. What moves here is the WALK, node by node, exactly as
+   §8.4's serialiser did.
    IT IS THE ALGORITHM AND NOT THE MEMBER: cloneNode is two steps over it and §5.5's extract and
    clone-the-contents are six more, so the state, the stage list and the body are all exported (node.h) and the
    member below is one caller of them. A second copier beside this one is a second answer to `what is a copy
@@ -3622,21 +3622,23 @@ static lxb_dom_node_t *clone_element_into(lxb_dom_document_t *doc, lxb_dom_eleme
     return lxb_dom_interface_node(el);
 }
 
-/* §4.4 "clone a single node" — the per-interface switch the standard is written as. The default arm is
-   lexbor's clone_interface, and the ASSERTION IS WHY THAT IS EXACT rather than a hope: lxb_dom_node_interface_
-   copy re-appends a namespace or a prefix through its case-folding entry only for an id AT OR ABOVE
-   __LAST_ENTRY, and copies a STATIC one verbatim because the static tables are one shared array. Every node
-   kind that reaches here — Text, Comment, CDATASection, ProcessingInstruction, DocumentType,
-   DocumentFragment — is created by lexbor with LXB_NS_HTML and no prefix, both static. A page cannot give one
-   of them a namespace of its own, so an id above the table means this engine built the node, and the fold this
-   file exists to avoid would be back. The doctype's own name goes through the RAW qualified-name append, so it
-   is exact too. */
+/* DOM §4.4 Interface Node, "clone a single node" — the per-interface switch the standard is written as. An
+   element and an Attr carry names a page chose, so their arms are this engine's own (lexbor's attribute clone
+   case-folds them in another document). The rest is lexbor's clone_interface, and the assertion is why that is
+   exact: lxb_dom_node_interface_copy re-appends a namespace or a prefix through its case-folding entry only for
+   an id at or above __LAST_ENTRY, and every other kind (Text, Comment, CDATASection, ProcessingInstruction,
+   DocumentType, DocumentFragment) is created with LXB_NS_HTML and no prefix, both static. The doctype's own
+   name goes through the raw qualified-name append, so it is exact too. */
 static lxb_dom_node_t *clone_a_single_node(lxb_dom_document_t *doc, lxb_dom_node_t *n)
 {
     lxb_dom_node_t *copy;
 
     if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
         return clone_element_into(doc, lxb_dom_interface_element(n));
+    /* "Attr: Set copy's namespace, namespace prefix, local name, and value to those of node." The copy is
+       detached: its element is null. */
+    if (n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE)
+        return lxb_dom_interface_node(dom_attr_clone(doc, lxb_dom_interface_attr(n)));
     DCHECK(n->ns < LXB_NS__LAST_ENTRY && n->prefix < LXB_NS__LAST_ENTRY,
            "a node that is not an element carries a non-static namespace or prefix — lexbor's clone re-appends "
            "exactly those through its case-folding entry, so this kind needs an arm of its own above");

@@ -27,6 +27,29 @@ lxb_dom_document_fragment_interface_create(lxb_dom_document_t *document)
     return element;
 }
 
+/* DOM §4.4 Interface Node, "clone a single node": a DocumentFragment's copy is
+ * a node that implements the same interfaces, with no additional requirement,
+ * so its host is null whatever the original's is. */
+lxb_dom_document_fragment_t *
+lxb_dom_document_fragment_interface_clone(lxb_dom_document_t *document,
+                                          const lxb_dom_document_fragment_t *fragment)
+{
+    lxb_dom_document_fragment_t *new;
+
+    new = lxb_dom_document_fragment_interface_create(document);
+    if (new == NULL) {
+        return NULL;
+    }
+
+    if (lxb_dom_node_interface_copy(&new->node, &fragment->node, false)
+        != LXB_STATUS_OK)
+    {
+        return lxb_dom_document_fragment_interface_destroy(new);
+    }
+
+    return new;
+}
+
 lxb_dom_document_fragment_t *
 lxb_dom_document_fragment_interface_destroy(lxb_dom_document_fragment_t *document_fragment)
 {

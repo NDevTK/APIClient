@@ -10,6 +10,9 @@
 #include "lexbor/html/interfaces/document.h"
 
 #include "lexbor/dom/interface.h"
+#include "lexbor/dom/interfaces/attr.h"
+#include "lexbor/dom/interfaces/cdata_section.h"
+#include "lexbor/dom/interfaces/document_fragment.h"
 
 #define LXB_HTML_INTERFACE_RES_CONSTRUCTORS
 #define LXB_HTML_INTERFACE_RES_DESTRUCTOR
@@ -94,8 +97,18 @@ lxb_html_interface_clone(lxb_dom_document_t *document,
         case LXB_DOM_NODE_TYPE_DOCUMENT_TYPE:
             return lxb_dom_document_type_interface_clone(document, intrfc);
 
+        case LXB_DOM_NODE_TYPE_ATTRIBUTE:
+            return lxb_dom_attr_interface_clone(document, intrfc);
+
+        case LXB_DOM_NODE_TYPE_CDATA_SECTION:
+            return lxb_dom_cdata_section_interface_clone(document, intrfc);
+
+        case LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT:
+            return lxb_dom_document_fragment_interface_clone(document, intrfc);
+
+        /* As lxb_dom_interface_clone: a kind with no arm has no copy here. */
         default:
-            return lxb_dom_node_interface_clone(document, node, false);
+            return NULL;
     }
 }
 
