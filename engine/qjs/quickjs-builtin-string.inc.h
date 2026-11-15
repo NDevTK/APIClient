@@ -3107,9 +3107,10 @@ static JSValue js_str_replace_fini(JSContext *ctx, void *st, bool take_result)
     JSValue r;
     if (s->mode == 3) {
         /* the RESULT is the delegate's, so the hand-out is a teardown of the inner machine rather than a field
-           of this one — the one thing the declaration above cannot say for it. */
+           of this one. Any other end leaves it to the declaration, which frees it as this machine is freed. */
         DCHECK(s->inner != NULL, "str.replace mode 3 without a delegated machine");
-        r = tramp_step_state_free(ctx, s->inner, take_result);
+        if (!take_result) return JS_UNDEFINED;
+        r = tramp_step_state_free(ctx, s->inner, true);
         s->inner = NULL;
         return r;
     }

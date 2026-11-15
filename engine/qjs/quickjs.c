@@ -20096,6 +20096,11 @@ static void *tramp_step_state_new(JSContext *ctx, const JSTrampStepDef *sd, JSVa
 #include "quickjs-step-request-length.inc.h"
 #include "quickjs-step-fork.inc.h"
 #include "quickjs-step-request-coerce.inc.h"
+/* How a machine leaves: its completion taken, its algorithm's abrupt completion, or its flow torn down while it
+   is not switched in. Only the abrupt end runs the definition's onerror; a release gives back what the state
+   owns and performs no step of any algorithm, and the machines it holds are released with it. */
+typedef enum JSStepEnd { JS_STEP_END_ABRUPT, JS_STEP_END_RESULT, JS_STEP_END_RELEASE } JSStepEnd;
+static void js_step_visit_release_state(JSContext *ctx, JSStepVisitFn visit, void *state);
 /* FREE ONE MACHINE, whose delegate chain the caller has already taken — which is what makes this unable to
    reach another machine at all. It used to be two functions, a header release that walked the delegate chain by
    calling the state teardown, which called back into the release; the walk's DEPTH was already gone (the chain
@@ -20120,7 +20125,7 @@ static void *tramp_step_state_new(JSContext *ctx, const JSTrampStepDef *sd, JSVa
    host finis released every value by hand), and invisible to the census (its entry came off before fini ran).
    Every dispatched event, every fetch, every stream read leaked its state. One allocation site (tramp_step_state_
    new) now has one free site, which is what makes that impossible rather than merely fixed. */
-static JSValue tramp_step_state_free_1(JSContext *ctx, void *st, bool take_result)
+static JSValue tramp_step_state_free_1(JSContext *ctx, void *st, JSStepEnd end)
 {
     JSStepHdr *h = st;
     JSValue r;
@@ -20134,8 +20139,8 @@ static JSValue tramp_step_state_free_1(JSContext *ctx, void *st, bool take_resul
     JS_FreeValue(ctx, h->unknown_operand);
     h->unknown_operand = JS_UNINITIALIZED;
     js_prog_compile_drop(ctx, h);
-    if (!take_result && h->coercing && h->def->onerror)
-        h->def->onerror(ctx, h->this_val, h->def->body_magic);   /* BEFORE the receiver is released */
+    if (end == JS_STEP_END_ABRUPT && h->def->onerror)
+        h->def->onerror(ctx, st);   /* before the receiver is released */
 
     JS_FreeValue(ctx, h->this_val);
     JS_FreeValue(ctx, h->func_obj);
@@ -20169,8 +20174,9 @@ static JSValue tramp_step_state_free_1(JSContext *ctx, void *st, bool take_resul
        (7.4.11's deferred IteratorClose, 25.5.2's frame unwind, a throw handed to the context). It does not
        release what the declaration names and it does not free the block: both of those are the same operation
        for all 183 machines, so both are here. */
-    r = h->def->fini ? h->def->fini(ctx, st, take_result) : JS_UNDEFINED;
-    JS_StepVisitFree(ctx, h->def->visit, st);
+    r = h->def->fini ? h->def->fini(ctx, st, end == JS_STEP_END_RESULT) : JS_UNDEFINED;
+    if (end == JS_STEP_END_RELEASE) js_step_visit_release_state(ctx, h->def->visit, st);
+    else JS_StepVisitFree(ctx, h->def->visit, st);
     js_step_census_remove(ctx->rt, h);   /* the block goes next, so the census must let go of it first */
     js_free(ctx, st);
     return r;
@@ -20179,7 +20185,7 @@ static JSValue tramp_step_state_free_1(JSContext *ctx, void *st, bool take_resul
 /* An inner machine built but never handed over (the outer threw between the two) is this state's to free — and
    a delegate can itself hold one, so this is a CHAIN whose length is the nesting of builtins that build inner
    machines. It is DETACHED FIRST and then freed one link at a time, so no link's teardown can reach another. */
-static JSValue tramp_step_state_free(JSContext *ctx, void *st, bool take_result)
+static JSValue tramp_step_state_end(JSContext *ctx, void *st, JSStepEnd end)
 {
     JSStepHdr *h = st;
     JSStepHdr *d = h->delegate;
@@ -20188,10 +20194,19 @@ static JSValue tramp_step_state_free(JSContext *ctx, void *st, bool take_result)
     while (d) {
         JSStepHdr *nx = d->delegate;
         d->delegate = NULL;
-        tramp_step_state_free_1(ctx, d, false);
+        tramp_step_state_free_1(ctx, d, end == JS_STEP_END_RELEASE ? JS_STEP_END_RELEASE : JS_STEP_END_ABRUPT);
         d = nx;
     }
-    return tramp_step_state_free_1(ctx, st, take_result);
+    return tramp_step_state_free_1(ctx, st, end);
+}
+static JSValue tramp_step_state_free(JSContext *ctx, void *st, bool take_result)
+{
+    return tramp_step_state_end(ctx, st, take_result ? JS_STEP_END_RESULT : JS_STEP_END_ABRUPT);
+}
+/* A machine of a flow torn down while it is not switched in, and its delegate chain. */
+static void tramp_step_state_release(JSContext *ctx, void *st)
+{
+    JS_FreeValue(ctx, tramp_step_state_end(ctx, st, JS_STEP_END_RELEASE));
 }
 
 /* A machine may hold a pointer to ANOTHER machine on the same flow's continuation chain — the join's enclosing
@@ -20287,8 +20302,13 @@ static void js_step_visit_dup_machine(JSContext *ctx, void **slot) {
 static void js_step_visit_free_machine(JSContext *ctx, void **slot) {
     if (*slot) { JS_FreeValue(ctx, tramp_step_state_free(ctx, *slot, false)); *slot = NULL; }
 }
+static void tramp_step_state_release(JSContext *ctx, void *st);
+static void js_step_visit_release_machine(JSContext *ctx, void **slot) {
+    if (*slot) { tramp_step_state_release(ctx, *slot); *slot = NULL; }
+}
 static const JSStepVisit js_step_visit_dup;
 static const JSStepVisit js_step_visit_free;
+static const JSStepVisit js_step_visit_release;
 static const JSStepVisit js_step_visit_mark;
 /* The collector's walk over a stashed heap-frame chain (tramp_chain_mark) reports through these, set for the
    length of one walk: the record and step-machine declarations it reads take no mark callback. */
@@ -20324,6 +20344,16 @@ static void js_step_visit_free_array(JSContext *ctx, void **slot, size_t size, i
     if (!a) return;
     for (i = 0; i < n; i++) each(ctx, a + size * (size_t)i, (JSStepVisit *)&js_step_visit_free);
     js_free(ctx, a);                                   /* RELEASE FIRST, then free the storage */
+    *slot = NULL;
+}
+static void js_step_visit_release_array(JSContext *ctx, void **slot, size_t size, int n, int cap,
+                                        void (*each)(JSContext *, void *, JSStepVisit *)) {
+    uint8_t *a = *slot;
+    int i;
+    (void)cap;
+    if (!a) return;
+    for (i = 0; i < n; i++) each(ctx, a + size * (size_t)i, (JSStepVisit *)&js_step_visit_release);
+    js_free(ctx, a);
     *slot = NULL;
 }
 static void js_step_visit_dup_shared(JSContext *ctx, void **slot, int *refs, void (*destroy)(JSContext *, void *)) {
@@ -20447,6 +20477,14 @@ static const JSStepVisit js_step_visit_free = { js_step_visit_free_val, js_step_
                                                 js_step_visit_free_array, js_step_visit_free_shared,
                                                 js_step_visit_free_maprec, js_step_visit_free_reexec,
                                                 js_step_visit_free_tree,  js_step_visit_free_cache };
+/* The free consumer of a release: the same, except that a machine the state holds is released, not abandoned. */
+static const JSStepVisit js_step_visit_release = { js_step_visit_free_val, js_step_visit_free_strbuf,
+                                                   js_step_visit_free_props, js_step_visit_free_slots,
+                                                   js_step_visit_free_buf, js_step_visit_free_atom,
+                                                   js_step_visit_release_machine, js_step_visit_release_array,
+                                                   js_step_visit_free_shared, js_step_visit_free_maprec,
+                                                   js_step_visit_free_reexec, js_step_visit_free_tree,
+                                                   js_step_visit_free_cache };
 /* The collector's consumer of a declaration: it reports each counted reference to a GC object that the free
    consumer above releases, and nothing else, since an edge the collector is told about must be backed by a
    reference. Strings, atoms, buffers, map records, regexp contexts, shared and host structures and caches hold
@@ -20552,6 +20590,11 @@ void JS_StepVisitFree(JSContext *ctx, JSStepVisitFn visit, void *state)
            "a step state's teardown reads an ownership declaration it does not have — the `visit` IS the list "
            "of what the state owns, and without it this teardown frees nothing and leaks all of it");
     visit(ctx, state, (JSStepVisit *)&js_step_visit_free);
+}
+static void js_step_visit_release_state(JSContext *ctx, JSStepVisitFn visit, void *state)
+{
+    DCHECK(visit != NULL, "a released step state has no ownership declaration, so its release frees nothing");
+    visit(ctx, state, (JSStepVisit *)&js_step_visit_release);
 }
 
 /* WHAT A TEARDOWN'S OTHER HALF IS FORBIDDEN TO TOUCH, MEASURED RATHER THAN TRUSTED.
@@ -20837,7 +20880,7 @@ static void js_from_ctor_abandon(JSContext *ctx, void *st);
    before the kind list is declared. The _Static_assert in the forward-alias block keeps the two from drifting. */
 #define CONT_ITER_CONSUME_FWD 8
 static void js_iter_consume_abandon(JSContext *ctx, void *st);
-static void *js_iter_consume_abandon_upto(JSContext *ctx, void *st, uint8_t *out_kind);
+static void *js_iter_consume_abandon_upto(JSContext *ctx, void *st, JSStepEnd end, uint8_t *out_kind);
 static void *js_from_ctor_abandon_upto(JSContext *ctx, void *st, uint8_t *out_kind);
 /* CONT_ITER_HELPER's value, forward for the same reason. */
 #define CONT_ITER_HELPER_FWD  11
@@ -20851,12 +20894,12 @@ static void js_iter_helper_abandon(JSContext *ctx, void *st);
    handling an unwind arm performs, and every such arm begins by DROPPING the operands of the call that just
    failed — so the requester and the shape of ITS call are ONE record, and reporting the first without the second
    hands an arm a shape belonging to somebody else's call. See the walk's own comment for what that cost. */
-static void *tramp_chain_unwind(JSContext *ctx, void *st, uint8_t kind, uint8_t *out_kind,
+static void *tramp_chain_unwind(JSContext *ctx, void *st, uint8_t kind, JSStepEnd end, uint8_t *out_kind,
                                 int *out_cfirst, int *out_cargc);
 static void *tramp_step_chain_free_upto(JSContext *ctx, void *st, uint8_t *out_kind,
                                         int *out_cfirst, int *out_cargc)
 {
-    return tramp_chain_unwind(ctx, st, CONT_STEP, out_kind, out_cfirst, out_cargc);
+    return tramp_chain_unwind(ctx, st, CONT_STEP, JS_STEP_END_ABRUPT, out_kind, out_cfirst, out_cargc);
 }
 /* The common case: nothing is left for the interpreter to answer for. A requester this walk does not own reaching
    here would be one whose abrupt handling was silently skipped, so it CRASHES rather than leaking the answer. */
@@ -22885,7 +22928,10 @@ static void js_construct_requester_abandon(JSContext *ctx, void *outer, uint8_t 
         if (kind == CONT_PROMISE_CAP) { js_promise_cap_requester_abandon(ctx, outer); return; }
         if (kind == CONT_FROM_CTOR) { outer = js_from_ctor_abandon_upto(ctx, outer, &kind); continue; }
         /* declared later; the alias is asserted equal */
-        if (kind == CONT_ITER_CONSUME_FWD) { outer = js_iter_consume_abandon_upto(ctx, outer, &kind); continue; }
+        if (kind == CONT_ITER_CONSUME_FWD) {
+            outer = js_iter_consume_abandon_upto(ctx, outer, JS_STEP_END_ABRUPT, &kind);
+            continue;
+        }
         DCHECK(kind == CONT_STEP, "construct requester: unknown machine kind");
         tramp_step_chain_free(ctx, outer);
         return;
@@ -22983,10 +23029,15 @@ static void js_toprim_free_cb(JSContext *ctx, struct JSToPrim *tp)
    on without its shape is what defeated it.
    A LINK CREATED BY A REQUEST RECORDS THE EMPTY SHAPE and one created by a CALL records the caller-stack shape,
    which is why the step hop can read one field pair for both cases rather than asking which it was. */
-static void *tramp_chain_unwind(JSContext *ctx, void *st, uint8_t kind, uint8_t *out_kind,
+/* `end` is ABRUPT for an unwind and RELEASE for a flow torn down while it is not switched in (tramp_cont_free):
+   a release runs no machine's onerror, defers no IteratorClose and parks nothing for an exception label, so the
+   links an unwind would park are released here or handed back as the next link. */
+static void js_import_cap_free(JSContext *ctx, JSImportCap *ic);
+static void *tramp_chain_unwind(JSContext *ctx, void *st, uint8_t kind, JSStepEnd end, uint8_t *out_kind,
                                 int *out_cfirst, int *out_cargc)
 {
     bool stated = false;   /* has a hop said what shape the requester's call has? */
+    DCHECK(end != JS_STEP_END_RESULT, "a chain unwind was asked to take a completion — it has none to take");
     *out_kind = 0;   /* CONT_NONE, declared below with the rest of the namespace */
     *out_cfirst = 0; *out_cargc = 0;
     while (st) {
@@ -22999,7 +23050,7 @@ static void *tramp_chain_unwind(JSContext *ctx, void *st, uint8_t kind, uint8_t 
                pushed the operands, and (0, 0) when another machine requested it and its arguments live in that
                machine's buffer. */
             *out_cfirst = h->orig_cfirst; *out_cargc = h->orig_cargc; stated = true;
-            tramp_step_state_free(ctx, h, false);
+            JS_FreeValue(ctx, tramp_step_state_end(ctx, h, end));
             st = nxt; kind = nk;
             continue;
         }
@@ -23012,6 +23063,10 @@ static void *tramp_chain_unwind(JSContext *ctx, void *st, uint8_t kind, uint8_t 
                machine that asked for it pushed nothing onto the caller's stack. */
             *out_cfirst = 0; *out_cargc = 0; stated = true;
             js_toprim_free(ctx, tp);
+            if (nxt && nk == CONT_IMPORT && end == JS_STEP_END_RELEASE) {
+                js_import_cap_free(ctx, nxt);   /* the opcode's capability, which no label will settle */
+                return NULL;
+            }
             if (nxt && nk == CONT_IMPORT) {
                 /* the specifier's coercion threw. There is nothing to unwind INTO: the capability it was created
                    for is the opcode's result, and rejecting it is what the spec does with this abrupt completion.
@@ -23026,6 +23081,13 @@ static void *tramp_chain_unwind(JSContext *ctx, void *st, uint8_t kind, uint8_t 
                    the interpreter has to answer for — its operands are the caller's. */
                 js_arg_list_free(ctx, (JSArgList *)nxt);
                 return NULL;
+            }
+            if (nxt && nk == CONT_ARRAY_LEN_FWD && end == JS_STEP_END_RELEASE) {
+                JSArrayLen *al = nxt;   /* the keyed chain waiting on the write is the release's next link */
+                void *o = al->outer;
+                *out_kind = al->outer_kind;
+                js_array_len_free(ctx, al);
+                return o;
             }
             if (nxt && nk == CONT_ARRAY_LEN_FWD) {
                 js_array_len_abandon(ctx, nxt);
@@ -23047,7 +23109,7 @@ static void *tramp_chain_unwind(JSContext *ctx, void *st, uint8_t kind, uint8_t 
             /* the machine was a consume machine's CALLBACK and threw: the source owes IfAbruptCloseIterator.
                Its requester chain comes back as the next link rather than being walked from inside it. */
             *out_cfirst = 0; *out_cargc = 0; stated = true;
-            st = js_iter_consume_abandon_upto(ctx, st, &kind);
+            st = js_iter_consume_abandon_upto(ctx, st, end, &kind);
             continue;
         }
         if (kind == CONT_ITER_HELPER_FWD)  { js_iter_helper_abandon(ctx, st); return NULL; }
@@ -23085,7 +23147,7 @@ static void js_toprim_abandon(JSContext *ctx, struct JSToPrim *tp)
     /* the leftover is PARKED for the exception label, which restores the caller stack itself and drops the
        OPCODE's operands — this walk's reported shape has no consumer on that path. */
     int lcf = 0, lcg = 0;
-    void *rest = tramp_chain_unwind(ctx, tp, CONT_TOPRIM, &left, &lcf, &lcg);
+    void *rest = tramp_chain_unwind(ctx, tp, CONT_TOPRIM, JS_STEP_END_ABRUPT, &left, &lcf, &lcg);
     (void)lcf; (void)lcg;
     if (rest) {
         DCHECK(ctx->pending_gp_unwind == NULL,
@@ -46320,7 +46382,7 @@ static void js_array_join_visit(JSContext *ctx, void *st, JSStepVisit *v);
 #define CONT_REC_CASE_ANCHOR(k, T, p, role)     CONT_REC_CASE_ANCHOR_##role(k)
 #define CONT_REC_CASE_FREE(k, T, p, role)       CONT_REC_CASE_FREE_##role(k, T, p)
 #define CONT_REC_CASE_FREE_UNWOUND(k, T, p)                                                                    \
-    case k: CONT_REC_AGREES_AT(k, T, p, st); p##_free_unwound(ctx, (T *)st, next, held); return;
+    case k: CONT_REC_AGREES_AT(k, T, p, st); p##_free_unwound(ctx, (T *)st, next); return;
 #define CONT_REC_CASE_FREE_ANCHOR(k, T, p)      CONT_REC_CASE_FREE_LINK(k, T, p)
 #define CONT_REC_CASE_FREE_LINK(k, T, p)                                                                       \
     case k: {                                                                                                  \
@@ -50792,8 +50854,8 @@ static void free_generator_stack_rt(JSRuntime *rt, JSGeneratorData *s)
    abandoned machine's requester back to the OPCODE, because a combinator still owes its aggregate a rejection
    and a consumer still owes IfAbruptCloseIterator — there is a program to finish. Here there is not: the flow
    this chain belongs to is being destroyed, so the whole chain of waiting machines is released and the
-   completion nobody will observe is not computed. That is the ONE difference from tramp_chain_unwind, and it is
-   why this exists rather than a call to it.
+   completion nobody will observe is not computed: its step and coercion links go through tramp_chain_unwind in
+   release mode, which runs no step of the algorithm a link stood in.
    This walk, clone_deep_flow's frame arms, tramp_cont_clone_one and cont_outer_get/cont_outer_set are one
    ownership list: the clone takes a second reference to everything a record owns and this releases one.
    Every kind in CONT_KIND_LIST has a case here, so the kinds with no arm yet are the group spelled before
@@ -50803,71 +50865,33 @@ typedef struct ContLink {
     void *st;
     uint8_t kind;
 } ContLink;
-typedef struct ContLinks {
-    ContLink inline_[4], *v;
-    int n, cap;
-} ContLinks;
-static void cont_links_push(JSRuntime *rt, ContLinks *h, void *st, uint8_t kind)
-{
-    if (h->n == h->cap) {
-        ContLink *grown = h->v == h->inline_ ? js_malloc_rt(rt, sizeof(*grown) * (size_t)h->cap * 2)
-                                              : js_realloc_rt(rt, h->v, sizeof(*grown) * (size_t)h->cap * 2);
-        CHECK(grown != NULL, "tramp_cont_free: OOM holding a continuation chain still to release");
-        if (h->v == h->inline_) memcpy(grown, h->inline_, sizeof(h->inline_));
-        h->v = grown;
-        h->cap *= 2;
-    }
-    h->v[h->n].st = st;
-    h->v[h->n].kind = kind;
-    h->n++;
-}
 /* One record of the walk below: released, with the link it was released with (its requester) answered in
-   `*next`, and a second chain a record owns pushed on `held`. */
+   `*next`. */
 /* A consumer released with nobody to answer to (UNWOUND), and whoever was waiting on it: js_iter_consume_end is
    the generated release plus js_construct_requester_abandon, which owns the list of kinds a consume's requester
    can be, so the walk is handed no next link and the requester is released exactly once. */
-static void js_iter_consume_free_unwound(JSContext *ctx, JSIterConsume *s, ContLink *next, ContLinks *held)
+static void js_iter_consume_free_unwound(JSContext *ctx, JSIterConsume *s, ContLink *next)
 {
-    (void)held;
     js_iter_consume_end(ctx, s);
     js_free_rt(ctx->rt, s);
     next->st = NULL; next->kind = CONT_NONE;
 }
 
 /* A coercion sequence released with nobody to answer to (CONT_RECORD_KINDS lists it UNWOUND). §7.1.1.1
-   OrdinaryToPrimitive ( obj, hint ) step 3.b.i's "? Call(method, obj)" propagates an abrupt completion, so the
-   sequence dies and takes its requester with it: tramp_chain_unwind performs that, releasing this record
-   through js_toprim_free (the generated release) and every link it owns after it. What this adds is destroy
-   mode's difference from an unwind: the walk parks a CONT_IMPORT capability in pending_import_cap and a
-   CONT_ARRAY_LEN requester in pending_gp_unwind for an exception label, and a destroyed flow has none, so both
-   slots are restored and what was parked is released here or handed to the walk through `held`. The next link
-   to release goes out through `next`. */
-static void js_toprim_free_unwound(JSContext *ctx, JSToPrim *tp, ContLink *next, ContLinks *held)
+   OrdinaryToPrimitive ( obj, hint ) step 3.b.i's "? Call(method, obj)" can never return, so the sequence and its
+   requester go: the release walk frees this record (js_toprim_free) and every link it owns, and hands back the
+   first link it does not. */
+static void js_toprim_free_unwound(JSContext *ctx, JSToPrim *tp, ContLink *next)
 {
     uint8_t left = CONT_NONE;
     int lcf = 0, lcg = 0;   /* a released park has no caller stack to restore */
-    JSImportCap *pic0 = ctx->pending_import_cap;
-    void *pgu0 = ctx->pending_gp_unwind;
-    uint8_t pgk0 = ctx->pending_gp_unwind_kind;
-    void *rest = tramp_chain_unwind(ctx, tp, CONT_TOPRIM, &left, &lcf, &lcg);
+    void *rest = tramp_chain_unwind(ctx, tp, CONT_TOPRIM, JS_STEP_END_RELEASE, &left, &lcf, &lcg);
 
     (void)lcf; (void)lcg;
-    if (ctx->pending_import_cap != pic0) {
-        JSImportCap *ic = ctx->pending_import_cap;
-        ctx->pending_import_cap = pic0;
-        js_import_cap_free(ctx, ic);
-    }
-    if (ctx->pending_gp_unwind != pgu0) {
-        void *pg = ctx->pending_gp_unwind;
-        uint8_t pk = ctx->pending_gp_unwind_kind;
-        ctx->pending_gp_unwind = pgu0;
-        ctx->pending_gp_unwind_kind = pgk0;
-        cont_links_push(ctx->rt, held, pg, pk);
-    }
     next->st = rest; next->kind = left;
 }
 
-static void tramp_cont_free_one(JSContext *ctx, void *st, uint8_t kind, ContLink *next, ContLinks *held)
+static void tramp_cont_free_one(JSContext *ctx, void *st, uint8_t kind, ContLink *next)
 {
     JSRuntime *rt = ctx->rt;
 
@@ -50880,7 +50904,7 @@ static void tramp_cont_free_one(JSContext *ctx, void *st, uint8_t kind, ContLink
         uint8_t left = CONT_NONE;
         /* a released park has no caller stack to restore: the shape has no consumer here. */
         int lcf = 0, lcg = 0;
-        void *rest = tramp_step_chain_free_upto(ctx, st, &left, &lcf, &lcg);
+        void *rest = tramp_chain_unwind(ctx, st, CONT_STEP, JS_STEP_END_RELEASE, &left, &lcf, &lcg);
         (void)lcf; (void)lcg;
         next->st = rest; next->kind = left;
         return;
@@ -50915,25 +50939,14 @@ static void tramp_cont_free_one(JSContext *ctx, void *st, uint8_t kind, ContLink
         DCHECK(kind == CONT_NONE, why);
     }
 }
-/* The chain from `st` outward, and every chain a record on it holds, released as one loop: a chain is as long
-   as the nesting of the operations parked on it, which the page sets. */
+/* The chain from `st` outward, released as one loop: a chain is as long as the nesting of the operations parked
+   on it, which the page sets. */
 static void tramp_cont_free(JSContext *ctx, void *st, uint8_t kind)
 {
-    ContLinks held = { .n = 0, .cap = 4 };
     ContLink next = { st, kind };
 
-    held.v = held.inline_;
-    for (;;) {
-        if (next.kind == CONT_NONE || next.st == NULL) {
-            if (held.n == 0)
-                break;
-            next = held.v[--held.n];
-            continue;
-        }
-        tramp_cont_free_one(ctx, next.st, next.kind, &next, &held);
-    }
-    if (held.v != held.inline_)
-        js_free_rt(ctx->rt, held.v);
+    while (next.kind != CONT_NONE && next.st != NULL)
+        tramp_cont_free_one(ctx, next.st, next.kind, &next);
 }
 
 /* tramp_cont_free_one read for the collector: one link's counted references, and the next link out, which is
@@ -51037,6 +51050,39 @@ CONT_KIND_SWITCH_CHECKED_END
  * AFTERWARDS THE BASE IS A BASE-SUSPENDED FLOW. The bottom frame's caller_sp is the base frame's live end, so
  * writing it into frame.cur_sp turns a DEEP-suspended flow into exactly the shape async_func_free already
  * handles — which is why this function does not free the base and no caller has to know which kind it had. */
+/* The machine that requested a coroutine drive, released with the drive's frame: through the release walk, as
+   every continuation of a released chain is. The kinds js_create_requester_abandon finds no owned state in
+   (CONT_ITER_HELPER names a GC object, CONT_FOR_IN_HAS nothing) have none to release here either. */
+static void js_create_requester_release(JSContext *ctx, void *cont, uint8_t kind)
+{
+    if (kind == CONT_ITER_HELPER || kind == CONT_FOR_IN_HAS)
+        return;
+    tramp_cont_free(ctx, cont, kind);
+}
+
+#if APICLIENT_DEV
+/* What an exception label drains (a deferred IteratorClose, a keyed chain's unwind, an import's capability) and
+   the exception in flight: a release leaves all four as it found them, since no label of its flow will run. */
+typedef struct JSLabelOwed {
+    int close_n;
+    void *gp_unwind;
+    struct JSImportCap *import_cap;
+    JSValue exc;
+} JSLabelOwed;
+static JSLabelOwed js_label_owed(JSContext *ctx)
+{
+    JSLabelOwed o = { ctx->pending_close_n, ctx->pending_gp_unwind, ctx->pending_import_cap,
+                      ctx->rt->current_exception };
+    return o;
+}
+static bool js_label_owed_same(JSContext *ctx, const JSLabelOwed *was)
+{
+    JSLabelOwed now = js_label_owed(ctx);
+    return now.close_n == was->close_n && now.gp_unwind == was->gp_unwind && now.import_cap == was->import_cap
+        && JS_VALUE_GET_TAG(now.exc) == JS_VALUE_GET_TAG(was->exc)
+        && JS_VALUE_GET_PTR(now.exc) == JS_VALUE_GET_PTR(was->exc);
+}
+#endif
 static void free_tramp_chain(JSContext *ctx, JSAsyncFunctionState *s)
 {
     JSRuntime *rt = ctx->rt;
@@ -51044,6 +51090,9 @@ static void free_tramp_chain(JSContext *ctx, JSAsyncFunctionState *s)
     TrampFrame *bt;
     JSValue *live_end;
     JSValue *base_end;
+#if APICLIENT_DEV
+    const JSLabelOwed owed = js_label_owed(ctx);
+#endif
 
     DCHECK(t != NULL, "free_tramp_chain: no chain to tear down — the caller must ask whether the flow is "
                       "DEEP-suspended before claiming it is");
@@ -51087,7 +51136,7 @@ static void free_tramp_chain(JSContext *ctx, JSAsyncFunctionState *s)
             if (t->cont_kind == CONT_AGEN_CREATE) {
                 js_async_generator_free(rt, agd);
                 if (t->seq_req_kind != CONT_NONE) {
-                    js_create_requester_abandon(ctx, t->seq_req, t->seq_req_kind);
+                    js_create_requester_release(ctx, t->seq_req, t->seq_req_kind);
                     t->seq_req = NULL; t->seq_req_kind = CONT_NONE;
                 }
             } else {
@@ -51130,7 +51179,7 @@ static void free_tramp_chain(JSContext *ctx, JSAsyncFunctionState *s)
             JS_FreeValue(ctx, t->close_saved_exc);   /* the exception a close-during-unwind is holding back */
             /* the machine that REQUESTED this drive by calling it, which only a coroutine frame records. */
             if (t->seq_req_kind != CONT_NONE) {
-                js_create_requester_abandon(ctx, t->seq_req, t->seq_req_kind);
+                js_create_requester_release(ctx, t->seq_req, t->seq_req_kind);
                 t->seq_req = NULL; t->seq_req_kind = CONT_NONE;
             }
         } else if (t->local_buf) {
@@ -51167,6 +51216,12 @@ static void free_tramp_chain(JSContext *ctx, JSAsyncFunctionState *s)
            "that belongs to a chain this flow no longer has");
     s->tramp_top = NULL;
     s->frame.cur_sp = live_end;   /* the bottom frame's caller_sp: the base is now BASE-suspended */
+#if APICLIENT_DEV
+    DCHECK(js_label_owed_same(ctx, &owed),
+           "a flow's chain was released and the release queued work for an exception label or raised an "
+           "exception: the flow is not switched in, so its release gives back what the chain owns and performs "
+           "no step of the algorithms it stood in (tramp_chain_unwind's release mode)");
+#endif
 }
 
 static void js_async_generator_queue_mark(JSRuntime *rt, JSAsyncGeneratorData *s, JS_MarkFunc *mark_func);
@@ -73842,11 +73897,11 @@ static void js_iter_consume_end(JSContext *ctx, JSIterConsume *s)
    back into the step: IfAbruptCloseIterator still has to close the source before the exception propagates (the
    close's own throw is discarded — the original wins), and then the machine is gone. A GENERATOR source's
    .return() is a coroutine, so it is DEFERRED to the exception label's tramp close rather than driven here. */
-static void *js_iter_consume_abandon_upto(JSContext *ctx, void *st, uint8_t *out_kind)
+static void *js_iter_consume_abandon_upto(JSContext *ctx, void *st, JSStepEnd end, uint8_t *out_kind)
 {
     JSIterConsume *s = st;
     void *o;
-    if (!JS_IsUndefined(s->iter) && !s->iter_done) {
+    if (end == JS_STEP_END_ABRUPT && !JS_IsUndefined(s->iter) && !s->iter_done) {
         iter_close_defer(ctx, s->iter);
     }
     o = js_iter_consume_end_upto(ctx, s, out_kind);
@@ -77562,7 +77617,6 @@ static JSValue js_bigint_asUintN(JSContext *ctx, JSValueConst this_val, int argc
 static int js_iter_helper_new_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_iter_helper_new_fini(JSContext *ctx, void *st, bool take_result);
 static void js_iter_helper_new_visit(JSContext *ctx, void *st, JSStepVisit *v);
-static void js_iterator_helper_close(JSContext *ctx, JSValueConst this_val, int magic);
 enum {
     JS_ARRAY_BUFFER_TRANSFER,
     JS_ARRAY_BUFFER_TRANSFER_TO_IMMUTABLE,
@@ -77574,7 +77628,7 @@ static JSValue js_array_buffer_resize(JSContext *ctx, JSValueConst this_val, int
                                       int class_id);
 static JSValue js_array_buffer_transfer(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                         int magic);
-static void js_iterator_helper_close(JSContext *ctx, JSValueConst this_val, int magic);
+static void js_iter_helper_new_onerror(JSContext *ctx, void *st);
 static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_regexp_exec_fini(JSContext *ctx, void *st, bool take_result);
 static double js_math_fabs(double x);
@@ -78256,9 +78310,11 @@ static const JSTrampStepDef js_iter_concat_def =
       .algorithm = "Iterator.concat (proposal-iterator-sequencing)", .steps = js_iterator_concat_steps };
 static int js_iterator_zip_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_iterator_zip_fini(JSContext *ctx, void *st, bool take_result);
+static void js_iterator_zip_onerror(JSContext *ctx, void *st);
 static void js_iterator_zip_visit(JSContext *ctx, void *st, JSStepVisit *v);
 static int js_iter_zip_drive_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_iter_zip_drive_fini(JSContext *ctx, void *st, bool take_result);
+static void js_iter_zip_drive_onerror(JSContext *ctx, void *st);
 static void js_iter_zip_drive_visit(JSContext *ctx, void *st, JSStepVisit *v);
 static int js_string_iterator_create_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_string_iterator_create_fini(JSContext *ctx, void *st, bool take_result);
@@ -78297,22 +78353,27 @@ static const JSTrampStepDef js_str_iterator_def =
       .algorithm = "22.1.3.36 String.prototype [ @@iterator ]", .steps = js_str_iterator_steps };
 static const char *const js_iterator_zip_steps[];
 static const JSTrampStepDef js_iter_zip_def =
-    { sizeof(JSIterZip), js_iterator_zip_step, js_iterator_zip_fini, 0, .visit = js_iterator_zip_visit,
+    { sizeof(JSIterZip), js_iterator_zip_step, js_iterator_zip_fini, 0, .onerror = js_iterator_zip_onerror,
+      .visit = js_iterator_zip_visit,
       .algorithm = "Iterator.zip (proposal-joint-iteration)", .steps = js_iterator_zip_steps };
 static int js_iterator_zip_keyed_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
 static JSValue js_iterator_zip_keyed_fini(JSContext *ctx, void *st, bool take_result);
+static void js_iterator_zip_keyed_onerror(JSContext *ctx, void *st);
 static void js_iterator_zip_keyed_visit(JSContext *ctx, void *st, JSStepVisit *v);
 static const char *const js_iterator_zip_keyed_steps[];
 static const JSTrampStepDef js_iter_zip_keyed_def =
-    { sizeof(JSIterZipKeyed), js_iterator_zip_keyed_step, js_iterator_zip_keyed_fini, 0, .visit = js_iterator_zip_keyed_visit,
+    { sizeof(JSIterZipKeyed), js_iterator_zip_keyed_step, js_iterator_zip_keyed_fini, 0,
+      .onerror = js_iterator_zip_keyed_onerror, .visit = js_iterator_zip_keyed_visit,
       .algorithm = "Iterator.zipKeyed (proposal-joint-iteration)", .steps = js_iterator_zip_keyed_steps };
 static const char *const js_iter_zip_next_steps[];
 static const char *const js_iter_zip_return_steps[];
 static const JSTrampStepDef js_iter_zip_next_def =
-    { sizeof(JSIterZipDrive), js_iter_zip_drive_step, js_iter_zip_drive_fini, ZIP_DRIVE_NEXT, .visit = js_iter_zip_drive_visit,
+    { sizeof(JSIterZipDrive), js_iter_zip_drive_step, js_iter_zip_drive_fini, ZIP_DRIVE_NEXT,
+      .onerror = js_iter_zip_drive_onerror, .visit = js_iter_zip_drive_visit,
       .algorithm = "the zip closure's next (proposal-joint-iteration)", .steps = js_iter_zip_next_steps };
 static const JSTrampStepDef js_iter_zip_return_def =
-    { sizeof(JSIterZipDrive), js_iter_zip_drive_step, js_iter_zip_drive_fini, ZIP_DRIVE_RETURN, .visit = js_iter_zip_drive_visit,
+    { sizeof(JSIterZipDrive), js_iter_zip_drive_step, js_iter_zip_drive_fini, ZIP_DRIVE_RETURN,
+      .onerror = js_iter_zip_drive_onerror, .visit = js_iter_zip_drive_visit,
       .algorithm = "27.1.2.1.2 %IteratorHelperPrototype%.return over a zipper (proposal-joint-iteration)",
       .steps = js_iter_zip_return_steps };
 static int js_iter_concat_next_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc);
@@ -79115,7 +79176,7 @@ static const char *const js_iter_filter_steps[];
 static const char *const js_iter_flatmap_steps[];
 #define ITER_HELPER_NEW_DEF(kind, alg, stps) \
     { sizeof(JSIterHelperNew), js_iter_helper_new_step, js_iter_helper_new_fini, 0, { .generic = NULL }, 0, \
-      (kind), NULL, NULL, js_iterator_helper_close, .visit = js_iter_helper_new_visit, \
+      (kind), NULL, NULL, js_iter_helper_new_onerror, .visit = js_iter_helper_new_visit, \
       .algorithm = (alg), .steps = (stps) }
 static const JSTrampStepDef js_iter_take_def      = ITER_HELPER_NEW_DEF(JS_ITERATOR_HELPER_KIND_TAKE,
                                                         "27.1.3.3.11 Iterator.prototype.take", js_iter_take_steps);
@@ -80005,27 +80066,31 @@ static void js_iterator_zip_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->array(ctx, (void **)&s->pads,  sizeof(JSValue), (int)s->pad_n, (int)s->n, js_step_visit_value_elem);
 }
 
+/* IfAbruptCloseIterators, run while every iterator is still held, before the declaration releases them. Push
+   order is the reverse of close order, because the drain pops: the padding iterator and then inputIter go under
+   the inputs, so the inputs close first and in reverse index order — 7.4.11 over « inputIter » ++ iters exactly.
+   inputIter is owed a close only while step 12.c.i is running, which is what the stage says; an abrupt
+   IteratorStepValue on it does not close it. */
+static void js_iterator_zip_onerror(JSContext *ctx, void *st)
+{
+    JSIterZip *s = st;
+    uint32_t i;
+
+    if (s->hdr.stage != ZS_PAD_STEP && JS_IsObject(s->pad_iter))
+        iter_close_defer(ctx, s->pad_iter);
+    if (s->hdr.stage == ZS_ELEM_ITER && JS_IsObject(s->input_iter))
+        iter_close_defer(ctx, s->input_iter);
+    for (i = 0; i < s->n; i++)
+        iter_close_defer(ctx, s->iters[i]);
+}
+
 static JSValue js_iterator_zip_fini(JSContext *ctx, void *st, bool take_result)
 {
     JSIterZip *s = st;
     JSValue r = take_result ? s->result : JS_UNDEFINED;
-    uint32_t i;
 
-    if (!take_result) {
-        /* IfAbruptCloseIterators, THE UNWIND — run while every iterator is still held, before the declaration
-           releases them. Push order is the REVERSE of close order, because the drain pops: the padding iterator
-           and then inputIter go under the inputs, so the inputs close first and in reverse index order — 7.4.11
-           over « inputIter » ++ iters exactly. inputIter is owed a close only while step 12.c.i is running,
-           which is what the stage says; an abrupt IteratorStepValue on it does not close it. */
-        if (s->hdr.stage != ZS_PAD_STEP && JS_IsObject(s->pad_iter))
-            iter_close_defer(ctx, s->pad_iter);
-        if (s->hdr.stage == ZS_ELEM_ITER && JS_IsObject(s->input_iter))
-            iter_close_defer(ctx, s->input_iter);
-        for (i = 0; i < s->n; i++)
-            iter_close_defer(ctx, s->iters[i]);
-    } else {
-        s->result = JS_UNDEFINED;
-    }
+    (void)ctx;
+    if (take_result) s->result = JS_UNDEFINED;
     return r;
 }
 
@@ -80330,21 +80395,24 @@ static void js_iterator_zip_keyed_visit(JSContext *ctx, void *st, JSStepVisit *v
     v->array(ctx, (void **)&s->pads,  sizeof(JSValue), (int)s->pad_i, (int)s->n, js_step_visit_value_elem);
 }
 
+/* IfAbruptCloseIterators over the inputs collected so far, run while every one is still held. There is no
+   inputIter to exclude here: zipKeyed reads properties rather than walking an iterator. */
+static void js_iterator_zip_keyed_onerror(JSContext *ctx, void *st)
+{
+    JSIterZipKeyed *s = st;
+    uint32_t i;
+
+    for (i = 0; i < s->n; i++)
+        iter_close_defer(ctx, s->iters[i]);
+}
+
 static JSValue js_iterator_zip_keyed_fini(JSContext *ctx, void *st, bool take_result)
 {
     JSIterZipKeyed *s = st;
     JSValue r = take_result ? s->result : JS_UNDEFINED;
-    uint32_t i;
 
-    if (!take_result) {
-        /* IfAbruptCloseIterators over the inputs collected so far — run while every one is still held, before
-           the declaration releases them. There is no inputIter to exclude here: zipKeyed reads properties
-           rather than walking an iterator. */
-        for (i = 0; i < s->n; i++)
-            iter_close_defer(ctx, s->iters[i]);
-    } else {
-        s->result = JS_UNDEFINED;
-    }
+    (void)ctx;
+    if (take_result) s->result = JS_UNDEFINED;
     return r;
 }
 
@@ -80516,20 +80584,24 @@ static void js_iter_zip_drive_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->closing);
 }
 
+/* The generator's own abrupt completion: it is completed, and every input it still holds is owed a close under
+   that completion — 7.4.11 with each throw discarded, which is the deferral. JS_GetOpaque and not JS_GetOpaque2:
+   a teardown must not raise a second exception over the one it is unwinding. */
+static void js_iter_zip_drive_onerror(JSContext *ctx, void *st)
+{
+    JSIterZipDrive *s = st;
+
+    if (s->owns && JS_IsObject(s->self))
+        js_iter_zip_defer_closes(ctx, JS_GetOpaque(s->self, JS_CLASS_ITERATOR_ZIP), s->stepping);
+}
+
 static JSValue js_iter_zip_drive_fini(JSContext *ctx, void *st, bool take_result)
 {
     JSIterZipDrive *s = st;
     JSValue r = take_result ? s->result : JS_UNDEFINED;
 
+    (void)ctx;
     if (take_result) s->result = JS_UNDEFINED;
-    if (!take_result) {
-        if (s->owns && JS_IsObject(s->self)) {
-            /* the generator's own abrupt completion: it is COMPLETED, and every input it still holds is owed a
-               close under that completion — 7.4.11 with each throw discarded, which is the deferral. JS_GetOpaque
-               and not JS_GetOpaque2: a teardown must not raise a second exception over the one it is unwinding. */
-            js_iter_zip_defer_closes(ctx, JS_GetOpaque(s->self, JS_CLASS_ITERATOR_ZIP), s->stepping);
-        }
-    }
     return r;
 }
 
@@ -85674,15 +85746,16 @@ static JSValue js_iterator_proto_get_toStringTag(JSContext *ctx, JSValueConst th
 
 /* Iterator.prototype.{drop,take,map,filter,flatMap}: create the helper object over `this` (the source iterator).
    No drive-to-completion — pure object creation; the source is iterated lazily by the helper's .next(). */
-/* IfAbruptCloseIterator: close the source. The `return` is the PAGE's code whatever the source is — a generator's
-   finally, an accessor, a proxy trap, a plain method with a loop in it — so it runs on the tramp: DEFER it to the
-   interpreter caller via ctx->pending_close_iter, whose exception label owns the routing. Asking here what kind of
-   iterator this is (and closing a non-generator inline with JS_IteratorClose) was the fallback that drove the
-   page's `return` from C. Shared by the body's own failures and by the coerce-then-compute machine's
-   abrupt-coercion hook, because the spec makes no distinction: step 5 of take/drop closes for BOTH. */
-static void js_iterator_helper_close(JSContext *ctx, JSValueConst this_val, int magic)
+/* IfAbruptCloseIterator: close the source, once step 3 has made its Iterator Record (`coercing`, raised there and
+   lowered at the helper's creation). The `return` is the page's code whatever the source is — a generator's
+   finally, an accessor, a proxy trap — so it is deferred to the interpreter's exception label
+   (iter_close_defer), which routes every kind onto the tramp. */
+static void js_iter_helper_new_onerror(JSContext *ctx, void *st)
 {
-    iter_close_defer(ctx, this_val);
+    JSStepHdr *h = st;
+
+    if (h->coercing)
+        iter_close_defer(ctx, h->this_val);
 }
 
 /* The build, with GetIteratorDirect's nextMethod already in hand (TRANSFERRED) and `limit` already primitive.
@@ -85835,8 +85908,8 @@ static int js_iter_helper_new_step(JSContext *ctx, void *st, JSValue cb_result, 
     if (s->hdr.stage == IHN_HEAD) {
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
         /* steps 1-2's TypeError precedes everything and closes NOTHING, so it is raised while `coercing` is
-           still clear — that flag is what tramp_step_state_free consults before calling the definition's
-           onerror, so it is exactly "an abrupt completion from here on owes the IfAbruptCloseIterator". */
+           still clear — that flag is what the definition's onerror reads, so it is exactly "an abrupt
+           completion from here on owes the IfAbruptCloseIterator". */
         if (check_iterator(ctx, s->hdr.this_val) < 0)
             return -1;
         /* step 3: the Iterator Record exists from here on, which is what makes every failure below close it. */
@@ -92134,20 +92207,27 @@ static void js_iter_close_throw_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->cb_args[1]);
 }
 
-static JSValue js_iter_close_throw_fini(JSContext *ctx, void *st, bool take_result)
+/* Step 5: the stored completion is the result, replacing whatever the `return` call or the GetMethod raised.
+   JS_Throw takes the reference, so the error leaves the machine here the way a result does — the declaration is
+   what the other consumer, the fork, reads. The machine never completes normally, so it states no other end. */
+static void js_iter_close_throw_onerror(JSContext *ctx, void *st)
 {
     JSIterCloseThrow *s = st;
-    DCHECK(!take_result, "IteratorClose-throw never completes normally");
-    /* step 5: the stored completion is the result, REPLACING whatever the `return` call or the GetMethod
-       raised. JS_Throw TAKES the reference, so the error leaves the machine here the way a result does — the
-       declaration below is what the OTHER consumer, the fork, reads. */
+
     JS_Throw(ctx, s->error);
     s->error = JS_UNDEFINED;
-    return JS_EXCEPTION;
+}
+
+static JSValue js_iter_close_throw_fini(JSContext *ctx, void *st, bool take_result)
+{
+    (void)ctx; (void)st;
+    DCHECK(!take_result, "IteratorClose-throw never completes normally");
+    return JS_UNDEFINED;
 }
 
 static const JSTrampStepDef js_iter_close_throw_def = {
-    sizeof(JSIterCloseThrow), js_iter_close_throw_step, js_iter_close_throw_fini, 0, .visit = js_iter_close_throw_visit,
+    sizeof(JSIterCloseThrow), js_iter_close_throw_step, js_iter_close_throw_fini, 0,
+    .onerror = js_iter_close_throw_onerror, .visit = js_iter_close_throw_visit,
     .algorithm = "27.1.5.4 step 13.a closeIterator", .steps = js_iter_close_throw_steps
 };
 

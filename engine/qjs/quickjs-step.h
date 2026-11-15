@@ -158,8 +158,9 @@ typedef struct JSTrampStepDef {
     /* WHAT THIS MACHINE'S COMPLETION IS, and NOTHING ELSE — the teardown asks it that one question.
      *
      * It states the completion (take the result out of the state and hand it back, or hand a throw to the
-     * context) and performs whatever the algorithm owes on the way out: 7.4.11's deferred IteratorClose over
-     * the iterators the machine is still standing on, 25.5.2's frame unwind, a re-entrancy guard lowered.
+     * context) and performs what every exit owes: 25.5.2's frame unwind, a re-entrancy guard lowered. It is
+     * called with `take_result` false on an abrupt completion and on a release alike, so that branch performs
+     * no step owed only to an abrupt completion: those are `onerror`'s.
      * It does NOT release what `visit` names and it does NOT free the state block. Both of those are the SAME
      * operation for every machine, so both live in tramp_step_state_free_1, which runs them AFTER this returns.
      * A fini that frees a declared value is therefore a double free, and the free-and-null spelling of the same
@@ -192,10 +193,11 @@ typedef struct JSTrampStepDef {
        too. Like precheck it is part of the declaration: it names the computation the spec interleaves, and the
        body re-runs it on the way through. -1 = threw. */
     int      (*midcheck)(JSContext *ctx, JSValueConst *argp, int magic);
-    /* IfAbruptCloseIterator and its kin: what the spec does when an ARGUMENT COERCION throws. The coercion
-       aborts in the driver, which tears the machine down through fini, so this runs from there — and only when
-       a coercion was actually in flight, because a body that threw has already run its own cleanup. */
-    void     (*onerror)(JSContext *ctx, JSValueConst this_val, int magic);
+    /* What the algorithm owes on an abrupt completion while the state is still whole: IfAbruptCloseIterator over
+       the iterators the machine stands on, or the stored completion a close hands back. The teardown runs it
+       before `fini` and before the receiver is released, and never on a release: a flow torn down while it is
+       not switched in performs no step of any algorithm (tramp_step_state_release). NULL when nothing is owed. */
+    void     (*onerror)(JSContext *ctx, void *st);
     /* This machine's algorithm CATCHES an abrupt request result instead of propagating it — 27.5.1.3 step 2.g
        rejects the promise when `Get(resolution, "then")` throws, so the throw is a VALUE to it, the way
        CONT_IMPORT's is to the interpreter. Declaring it is what lets the teardown hand the exception back to
@@ -696,9 +698,8 @@ typedef struct JSStepHdr {
        record<> conversion asks for a key's DESCRIPTOR and then READS that key, so the two are in flight in the
        same stage and a shared phase would answer one at the other's call site. */
     uint8_t desc_phase;
-    /* an ARGUMENT COERCION is outstanding, so an abandon here is the spec's abrupt-completion case (take/drop's
-       IfAbruptCloseIterator). It lives on the header because the teardown is what has to act on it, and the
-       teardown releases this_val — the receiver the handler needs — before the machine's own fini can see it. */
+    /* an ARGUMENT COERCION is outstanding, so an abrupt completion here owes the iterator helpers'
+       IfAbruptCloseIterator, which their `onerror` reads. */
     uint8_t coercing;
     /* An OPCODE-driven machine whose operation yields NOTHING — an object spread mutates its target in place, the
        way a property write does. The DONE path otherwise always leaves exactly one value on the operand stack, and
