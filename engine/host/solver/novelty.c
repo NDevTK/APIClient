@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "solver/reclaim.h"
+#include "solver/paged.h"
 
 static const char *const novelty_kind_token[NOVELTY_KIND_N] = {
 #define NOVELTY_KIND_TOKEN(id, token, counted) [id] = token,
@@ -29,7 +30,10 @@ typedef struct { NoveltyId id; uint8_t flags; uint8_t kind; uint32_t known_n, ow
 /* Linear probing at a load factor of at most one half, so a lookup is O(1) expected at any size; the slot index
    is the digest's low word, which is already uniform. Grown by doubling, never shrunk, released at the agent's
    release. */
-static NoveltySlot *g_slots;
+/* Open-addressed by digest, held in a Paged array (solver/paged.h), so no growth asks for a block sized by the set. */
+PAGED_DEFINE(NoveltySlots, NoveltySlot)
+static NoveltySlots g_slots = { PAGED_INIT(NoveltySlot, reclaim_calloc) };
+#define SLOT_AT(i) NoveltySlots_at(&g_slots, (size_t)(i))
 static size_t g_cap, g_used;
 static long g_known_n, g_own_n, g_own_known_n;
 static long g_refused_texts;
@@ -42,8 +46,10 @@ static long g_paid[NOVELTY_KIND_N], g_unpaid[NOVELTY_KIND_N];
 static NoveltyCreditLife g_life[NOVELTY_KIND_N];
 /* Every drive this instance filed, with the product's count it read and its completed units at the seed. */
 typedef struct { NoveltyId id; unsigned seen; int64_t visits; } NoveltyDrive;
-static NoveltyDrive *g_drives;
-static long g_drives_n, g_drives_cap, g_drives_lowered;
+PAGED_DEFINE(NoveltyDrives, NoveltyDrive)   /* in pages, as the set is */
+static NoveltyDrives g_drives = { PAGED_INIT(NoveltyDrive, reclaim_calloc) };
+#define DRIVE_AT(i) NoveltyDrives_at(&g_drives, (size_t)(i))
+static long g_drives_n, g_drives_lowered;
 static double g_landed;
 
 static int id_eq(NoveltyId a, NoveltyId b) { return a.hi == b.hi && a.lo == b.lo; }
@@ -52,19 +58,23 @@ static NoveltySlot *slot_find(NoveltyId id) {
     size_t i;
     if (!g_cap) return NULL;
     for (i = (size_t)id.lo & (g_cap - 1);; i = (i + 1) & (g_cap - 1)) {
-        if (!g_slots[i].flags) return &g_slots[i];
-        if (id_eq(g_slots[i].id, id)) return &g_slots[i];
+        if (!SLOT_AT(i)->flags) return SLOT_AT(i);
+        if (id_eq(SLOT_AT(i)->id, id)) return SLOT_AT(i);
     }
 }
 
 static void set_grow(void) {
-    NoveltySlot *old = g_slots;
+    NoveltySlots old = g_slots;
     size_t ocap = g_cap, i;
     g_cap = g_cap ? g_cap * 2 : 1024;
-    g_slots = reclaim_calloc(g_cap, sizeof *g_slots);
-    CHECK(g_slots, "novelty: OOM growing the identity set — a dropped set pays every known emission again");
-    for (i = 0; i < ocap; i++) if (old[i].flags) *slot_find(old[i].id) = old[i];
-    free(old);
+    g_slots = (NoveltySlots){ PAGED_INIT(NoveltySlot, reclaim_calloc) };
+    CHECK(NoveltySlots_grow(&g_slots, g_cap),
+          "novelty: OOM growing the identity set — a dropped set pays every known emission again");
+    for (i = 0; i < ocap; i++) {
+        const NoveltySlot *o = NoveltySlots_at(&old, i);
+        if (o->flags) *slot_find(o->id) = *o;
+    }
+    NoveltySlots_free(&old);
 }
 
 /* The slot for `id`, claimed if it was empty. */
@@ -175,12 +185,8 @@ unsigned novelty_drive_note(NoveltyId id, int64_t visits) {
         if (s->flags & SLOT_KNOWN) g_own_known_n++;
     }
     s->own_n++;
-    if (g_drives_n >= g_drives_cap) {
-        g_drives_cap = g_drives_cap ? g_drives_cap * 2 : 16;
-        g_drives = realloc(g_drives, (size_t)g_drives_cap * sizeof *g_drives);
-        CHECK(g_drives, "novelty: OOM recording a drive");
-    }
-    g_drives[g_drives_n++] = (NoveltyDrive){ id, seen, visits };
+    CHECK(NoveltyDrives_grow(&g_drives, (size_t)g_drives_n + 1), "novelty: OOM recording a drive");
+    *DRIVE_AT(g_drives_n++) = (NoveltyDrive){ id, seen, visits };
     if (seen) g_drives_lowered++;
     return seen;
 }
@@ -295,12 +301,12 @@ char *novelty_json(void) {
     for (size_t i = 0; i < g_cap; i++) {
         char line[64];
         int w;
-        if (!(g_slots[i].flags & SLOT_OWN)) continue;
-        w = novelty_kind_counted[g_slots[i].kind]
-            ? snprintf(line, sizeof line, "%s %016llx%016llx %u", novelty_kind_token[g_slots[i].kind],
-                       (unsigned long long)g_slots[i].id.hi, (unsigned long long)g_slots[i].id.lo, g_slots[i].own_n)
-            : snprintf(line, sizeof line, "%s %016llx%016llx", novelty_kind_token[g_slots[i].kind],
-                       (unsigned long long)g_slots[i].id.hi, (unsigned long long)g_slots[i].id.lo);
+        if (!(SLOT_AT(i)->flags & SLOT_OWN)) continue;
+        w = novelty_kind_counted[SLOT_AT(i)->kind]
+            ? snprintf(line, sizeof line, "%s %016llx%016llx %u", novelty_kind_token[SLOT_AT(i)->kind],
+                       (unsigned long long)SLOT_AT(i)->id.hi, (unsigned long long)SLOT_AT(i)->id.lo, SLOT_AT(i)->own_n)
+            : snprintf(line, sizeof line, "%s %016llx%016llx", novelty_kind_token[SLOT_AT(i)->kind],
+                       (unsigned long long)SLOT_AT(i)->id.hi, (unsigned long long)SLOT_AT(i)->id.lo);
         CHECK(w > 0 && (size_t)w < sizeof line, "novelty: an identity line did not fit its buffer");
         if (wrote++) json_buf_raw(&b, ",");
         json_buf_str(&b, line);
@@ -312,13 +318,13 @@ char *novelty_json(void) {
     json_buf_raw(&b, ","); json_buf_key(&b, "list"); json_buf_raw(&b, "[");
     for (long i = 0; i < g_drives_n; i++) {
         char line[64];
-        int w = snprintf(line, sizeof line, "drive %016llx%016llx", (unsigned long long)g_drives[i].id.hi,
-                         (unsigned long long)g_drives[i].id.lo);
+        int w = snprintf(line, sizeof line, "drive %016llx%016llx", (unsigned long long)DRIVE_AT(i)->id.hi,
+                         (unsigned long long)DRIVE_AT(i)->id.lo);
         CHECK(w > 0 && (size_t)w < sizeof line, "novelty: a drive line did not fit its buffer");
         if (i) json_buf_raw(&b, ",");
         json_buf_raw(&b, "{"); json_buf_key(&b, "identity"); json_buf_str(&b, line);
-        json_buf_raw(&b, ","); json_buf_key(&b, "seen"); json_long(&b, (long)g_drives[i].seen);
-        json_buf_raw(&b, ","); json_buf_key(&b, "visits"); json_long(&b, (long)g_drives[i].visits);
+        json_buf_raw(&b, ","); json_buf_key(&b, "seen"); json_long(&b, (long)DRIVE_AT(i)->seen);
+        json_buf_raw(&b, ","); json_buf_key(&b, "visits"); json_long(&b, (long)DRIVE_AT(i)->visits);
         json_buf_raw(&b, "}");
     }
     json_buf_raw(&b, "]}}");
@@ -326,11 +332,11 @@ char *novelty_json(void) {
 }
 
 void novelty_free(void) {
-    free(g_slots); g_slots = NULL; g_cap = g_used = 0;
+    NoveltySlots_free(&g_slots); g_cap = g_used = 0;
     g_known_n = g_own_n = g_own_known_n = g_refused_texts = 0;
     free(g_scope); g_scope = NULL;
     memset(g_paid, 0, sizeof g_paid);
     memset(g_unpaid, 0, sizeof g_unpaid);
-    free(g_drives); g_drives = NULL; g_drives_n = g_drives_cap = g_drives_lowered = 0;
+    NoveltyDrives_free(&g_drives); g_drives_n = g_drives_lowered = 0;
     g_landed = 0.0;
 }
