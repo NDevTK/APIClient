@@ -4330,7 +4330,7 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
     const char *referrer = key->referrer, *url = key->url;
     PendIndexNode *node;
     int n = 0, i, m;
-    JSValue *filled;   /* the records this reply fills, held for the wake that follows the fills */
+    PendRecs filled = PEND_RECS_INIT;   /* the records this reply fills, held for the wake that follows them */
     /* The zone's two statements about its answer, through the mappings that own the words; both are fatal on
        an absent or undefined one. */
     ReplyHow reply_how = reply_how_of_token(how);
@@ -4415,8 +4415,6 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
     /* Bounded by the count above and always taking the head, because each fill removes its own record (the
        `haveValue` write reaches pending.c, which tells the index): one per iteration, so the loop visits each
        member once whatever the writes do. The closing assert checks that assumption. */
-    filled = malloc((size_t)m * sizeof *filled);
-    CHECK(filled != NULL, "engine: OOM listing the records a reply fills");
     for (i = 0; i < m; i++) {
         JSValue p = pending_index_node_member(node, 0);
         /* The record's half of the fill: the park is stamped with the record's id, and the send's credentials
@@ -4515,7 +4513,8 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
                 (int)pending_get_int(p, PEND_KIND), method, url);
         pending_set(p, PEND_VALUE, JS_DupValue(ctx, value));
         reply_arrived(NULL, p);
-        filled[n++] = p;
+        pend_recs_push(&filled, p);
+        n++;
     }
     DCHECK(!node || pending_index_node_count(node) == 0,
            "a reply filled every record the frontier's outstanding set held for its request and the set still "
@@ -4523,9 +4522,8 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
            "did not reach this index, and the host would be shown this request again for ever");
     /* Every member whose register holds a filled record is askable again, and no other: the reply is the event
        its host-owed mark waits for (flow.h), and a member owed only other records gains nothing by a step. */
-    flow_wake_owed_holding(filled, n);
-    for (i = 0; i < n; i++) JS_FreeValue(ctx, filled[i]);
-    free(filled);
+    flow_wake_owed_holding(&filled);
+    pend_recs_free(ctx, &filled);
     /* Learning from replies: this is the one point every fetched reply crosses once (a URL two flows parked on
        is answered once), so learning happens here rather than per waiter. What the body says about addresses
        the page will fetch (solver/reply_decode.h) is a fact about the server, not a flow's world, so it takes
@@ -4677,7 +4675,8 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
     PendRequestKey key;
     PendLineFold judged;
     PendIndexNode *node;
-    JSValue *members = NULL, *refused = NULL, rv;
+    PendRecs members = PEND_RECS_INIT, refused = PEND_RECS_INIT;
+    JSValue rv;
     int matched, marked = 0, i;
 
     DCHECK(line != NULL,
@@ -4711,14 +4710,9 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
     CHECK(!JS_IsException(rv), "engine: OOM recording the trusted zone's refusal of a request");
     /* The members are read before any is marked: a mark removes its record from the node (pend_unkey fills the
        hole with the last member), while a park the line does not absorb stays in it. */
-    if (matched) {
-        members = malloc((size_t)matched * sizeof *members);
-        refused = malloc((size_t)matched * sizeof *refused);
-        CHECK(members != NULL && refused != NULL, "engine: OOM reading a refused request's parks");
-        for (i = 0; i < matched; i++) members[i] = pending_index_node_member(node, i);
-    }
+    for (i = 0; i < matched; i++) pend_recs_push(&members, pending_index_node_member(node, i));
     for (i = 0; i < matched; i++) {
-        JSValue p = members[i];
+        JSValueConst p = pend_recs_at(&members, i);
         int m_driven = (int)pending_get_int(p, PEND_DRIVEN), m_pinned = (int)pending_get_int(p, PEND_PINNED);
         int m_prov = (int)pending_get_int(p, PEND_PROV);
 
@@ -4744,11 +4738,11 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
                     engine_driven_token(judged.driven), engine_provenance_token(m_prov),
                     engine_pinned_token(m_pinned), engine_driven_token(m_driven), method, url);
             pending_set(p, PEND_DECLINED, JS_DupValue(ctx, rv));
-            refused[marked++] = JS_DupValue(ctx, p);
+            pend_recs_push(&refused, JS_DupValue(ctx, p));
+            marked++;
         }
-        JS_FreeValue(ctx, p);
     }
-    free(members);
+    pend_recs_free(ctx, &members);
     JS_FreeValue(ctx, rv);
     /* The refused records left the pair and the others stayed, engine_provide's closing assert for refusals: a
        refused survivor would stay listed, be refused again next slice, and fork another failure arm each time. */
@@ -4758,9 +4752,8 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
             "not reach the index, and the host will be shown it again and refuse it again, one failure arm per "
             "round", marked, matched, node ? pending_index_node_count(node) : 0);
     /* The members whose registers hold a refused record have a failure arm to fork, and no other has anything new. */
-    if (marked) flow_wake_owed_holding(refused, marked);
-    for (i = 0; i < marked; i++) JS_FreeValue(ctx, refused[i]);
-    free(refused);
+    if (marked) flow_wake_owed_holding(&refused);
+    pend_recs_free(ctx, &refused);
     /* Nobody is parked on it, engine_provide's assert for refusals: every park on the pair was answered, refused
        or withdrawn (`fetch.cancel`) before it, or none was made. A refusal that absorbs none of the parks
        outstanding is not this: the parks it judged left and others joined while it was owed. */
@@ -4813,8 +4806,8 @@ uint32_t engine_host_request_unaddressed(JSContext *ctx, const char *op, JSValue
    collected first because the refusal walks the same registers. */
 static void host_requests_decline_unaddressed(void)
 {
-    uint32_t *ids = NULL;
-    int n_ids = 0, cap = 0;
+    Paged ids = PAGED_INIT(uint32_t, calloc);
+    int n_ids = 0;
     Flow *f;
 
     if (!g_unaddressed_opened) return;
@@ -4824,25 +4817,22 @@ static void host_requests_decline_unaddressed(void)
             JSValue p = pending_entry(f->pending, i);
             if (pending_get_int(p, PEND_KIND) == FLOW_PENDING_HOSTREQ &&
                 pending_get_int(p, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN && pending_entry_host_owed(p)) {
-                if (n_ids == cap) {
-                    cap = cap ? cap * 2 : 4;
-                    ids = realloc(ids, (size_t)cap * sizeof *ids);
-                    CHECK(ids, "engine: OOM collecting unaddressed rendezvous");
-                }
-                ids[n_ids++] = (uint32_t)pending_get_int(p, PEND_REQ_HOST);
+                CHECK(paged_grow(&ids, (size_t)n_ids + 1), "engine: OOM collecting unaddressed rendezvous");
+                *(uint32_t *)paged_at(&ids, (size_t)n_ids++) = (uint32_t)pending_get_int(p, PEND_REQ_HOST);
             }
             JS_FreeValue(pending_ctx(), p);
         }
     DCHECKF(n_ids >= 1, "%d unaddressed rendezvous were opened in the step that just returned and no register "
             "holds one — the flow parked on it left the frontier within its own step", g_unaddressed_opened);
     for (int i = 0; i < n_ids; i++) {
-        int marked = engine_host_decline(pending_ctx(), ids[i], PENDING_DECLINED_UNADDRESSED);
+        int marked = engine_host_decline(pending_ctx(), *(uint32_t *)paged_at(&ids, (size_t)i),
+                                         PENDING_DECLINED_UNADDRESSED);
         DCHECK(marked == 1, "an unaddressed rendezvous collected a moment ago was not found to refuse");
         (void)marked;
         g_reply_unaddressed++;
     }
     g_unaddressed_opened = 0;
-    free(ids);
+    paged_free(&ids);
 }
 
 int engine_host_decline(JSContext *ctx, uint32_t req, const char *reason) {

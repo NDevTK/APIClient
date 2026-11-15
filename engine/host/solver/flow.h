@@ -1982,13 +1982,13 @@ int   flow_host_owed(const Flow *f);
  * and clearing per slice would make "every member waits on the host" unreachable. */
 void  flow_clear_host_owed(Flow *f);
 
-/* A reply or a refusal was written onto the records `recs` (`n` of them, borrowed): re-admit exactly the host-owed
+/* A reply or a refusal was written onto the records `recs` (borrowed, at least one): re-admit exactly the host-owed
    members whose register holds one of them, and clear the mark of each written stub whose stand-ins do, which
    makes its restore's pick due. A record is shared by every register that forked while it was in flight, so the
    event names the records and the registers name their members; a member whose register holds none is owed
    nothing by this event and stays out of the pick. Asserts each record carries the answer or the refusal that
    wakes it. */
-void  flow_wake_owed_holding(const JSValue *recs, int n);
+void  flow_wake_owed_holding(const PendRecs *recs);
 
 /* Take a just-assembled member out of the pick for the rest of its life: a snapshot other flows are forked from
    (solver/source_cut.h), which no host event and no other flow re-admits. It keeps its weight and every work item

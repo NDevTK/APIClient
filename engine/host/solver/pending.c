@@ -359,6 +359,19 @@ JSValueConst pending_owed_register(int i)
 
 int pending_count(JSValueConst reg) { return pend_len(reg); }
 
+void pend_recs_push(PendRecs *l, JSValue rec)
+{
+    CHECK(paged_grow(&l->p, (size_t)l->n + 1), "engine: OOM listing the records a write reaches");
+    *(JSValue *)paged_at(&l->p, (size_t)l->n++) = rec;
+}
+
+void pend_recs_free(JSContext *ctx, PendRecs *l)
+{
+    for (int i = 0; i < l->n; i++) JS_FreeValue(ctx, *(JSValue *)paged_at(&l->p, (size_t)i));
+    paged_free(&l->p);
+    l->n = 0;
+}
+
 /* …AND HOW MANY OF ONE KIND — see pending.h. Written here beside the whole count so the two are read together:
    a caller that wants "what does this register owe" almost always wants it per kind, because the two debts are
    settled through different doors. */

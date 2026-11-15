@@ -36,6 +36,20 @@
 #include <stdint.h>
 
 #include "quickjs.h"
+#include "solver/paged.h"
+
+/* A list of records, each an owned reference, held in pages (solver/paged.h): the records one reply, refusal or
+   body piece writes, which a wake then reads (flow_wake_owed_holding). Sized by the frontier's parks, so never one
+   block. pend_recs_push takes ownership of `rec`; pend_recs_free releases every record and the pages. */
+typedef struct { Paged p; int n; } PendRecs;
+#define PEND_RECS_INIT { PAGED_INIT(JSValue, calloc), 0 }
+void pend_recs_push(PendRecs *l, JSValue rec);
+static inline JSValueConst pend_recs_at(const PendRecs *l, int i)
+{
+    DCHECKF(i >= 0 && i < l->n, "record %d was read of a list of %d", i, l->n);
+    return *(const JSValue *)paged_at(&l->p, (size_t)i);
+}
+void pend_recs_free(JSContext *ctx, PendRecs *l);
 
 /* WHAT THIS FLOW OWES ITSELF once the host supplies `url`. A fetch RESOLVES its promise with the reply; an
    injected <script src> has no promise at all — its reply is more of this flow's PROGRAM, queued as another

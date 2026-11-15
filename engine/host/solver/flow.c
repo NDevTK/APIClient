@@ -6398,14 +6398,14 @@ void flow_clear_host_owed(Flow *f) {
 
 /* Does `f`'s register hold one of `recs`? A record is a JS object shared by the registers that name it, so
    identity is the question; the registers are the scheduler's, read from outside any flow's delta (pending.h). */
-static int flow_register_holds(const Flow *f, const JSValue *recs, int n) {
+static int flow_register_holds(const Flow *f, const PendRecs *recs) {
     int hit = 0, m = pending_count(f->pending);
 
     for (int i = 0; i < m && !hit; i++) {
         JSValue e = pending_entry(f->pending, i);
 
-        for (int k = 0; k < n && !hit; k++) {
-            if (JS_VALUE_GET_PTR(e) != JS_VALUE_GET_PTR(recs[k])) continue;
+        for (int k = 0; k < recs->n && !hit; k++) {
+            if (JS_VALUE_GET_PTR(e) != JS_VALUE_GET_PTR(pend_recs_at(recs, k))) continue;
             DCHECK(pending_get_int(e, PEND_HAVE_VALUE) || pending_entry_declined(e),
                    "a host-owed member was woken by a record that carries neither an answer nor a refusal — the "
                    "wake is the write's own edge, so the record must already hold what it delivers");
@@ -6419,24 +6419,25 @@ static int flow_register_holds(const Flow *f, const JSValue *recs, int n) {
 /* Does `f`'s written bytes read one of `recs` back as itself? A record something outside the stub names (a
    streamed body's waiting park, which its source lists) is one its sale's settle kept (JS_FlowGraphSettle), and
    no stand-in copies it, so it is asked of the bytes. */
-static int flow_sold_names(const Flow *f, const JSValue *recs, int n) {
-    for (int k = 0; k < n; k++) {
-        if (!JS_FlowGraphNames(f->sold->g, recs[k])) continue;
-        DCHECK(pending_get_int(recs[k], PEND_HAVE_VALUE) || pending_entry_declined(recs[k]),
+static int flow_sold_names(const Flow *f, const PendRecs *recs) {
+    for (int k = 0; k < recs->n; k++) {
+        JSValueConst rec = pend_recs_at(recs, k);
+        if (!JS_FlowGraphNames(f->sold->g, rec)) continue;
+        DCHECK(pending_get_int(rec, PEND_HAVE_VALUE) || pending_entry_declined(rec),
                "a written stub was woken by a record its bytes name that carries neither an answer nor a refusal");
         return 1;
     }
     return 0;
 }
 
-void flow_wake_owed_holding(const JSValue *recs, int n) {
+void flow_wake_owed_holding(const PendRecs *recs) {
     Flow *m = g_owed_head, *next;
     int woke = 0;
 
-    DCHECK(n > 0 && recs != NULL, "a wake named no record — the writers call it only after writing at least one");
+    DCHECK(recs != NULL && recs->n > 0, "a wake named no record — the writers call it only after writing at least one");
     for (; m; m = next) {
         next = m->owed_next;
-        if (!flow_register_holds(m, recs, n)) continue;
+        if (!flow_register_holds(m, recs)) continue;
         flow_owed_unlink(m);
         m->owed = 0;
         flow_ix_insert(m);
@@ -6458,33 +6459,30 @@ void flow_wake_owed_holding(const JSValue *recs, int n) {
     if (g_cold_n <= 256 || (++wakes & 15) == 0) {
         want = 0;
         for (m = g_rest_head; m; m = m->rest_next)
-            want += m->owed && (flow_register_holds(m, recs, n) || flow_sold_names(m, recs, n));
+            want += m->owed && (flow_register_holds(m, recs) || flow_sold_names(m, recs));
     }
 #endif
     {
-        Flow **hit = NULL;
-        int nh = 0, caph = 0;
+        Paged hit = PAGED_INIT(Flow *, calloc);
+        int nh = 0;
 
-        for (int k = 0; k < n && g_holds.cap; k++) {
+        for (int k = 0; k < recs->n && g_holds.cap; k++) {
+            JSValueConst rec = pend_recs_at(recs, k);
             const void *p;
 
-            if (JS_VALUE_GET_TAG(recs[k]) != JS_TAG_OBJECT) continue;
-            p = JS_VALUE_GET_PTR(recs[k]);
+            if (JS_VALUE_GET_TAG(rec) != JS_TAG_OBJECT) continue;
+            p = JS_VALUE_GET_PTR(rec);
             for (FlowHold *h = *FlowHoldBuckets_at(&g_holds, hold_slot(p, g_holds.cap)); h; h = h->next) {
                 if (h->rec != p || !h->f->owed) continue;
-                DCHECK(pending_get_int(recs[k], PEND_HAVE_VALUE) || pending_entry_declined(recs[k]),
+                DCHECK(pending_get_int(rec, PEND_HAVE_VALUE) || pending_entry_declined(rec),
                        "a written stub was woken by a record that carries neither an answer nor a refusal");
-                if (nh == caph) {
-                    Flow **g = realloc(hit, sizeof *g * (size_t)(caph = caph ? 2 * caph : 16));
-                    CHECK(g != NULL, "flow: OOM listing the written stubs a wake reaches");
-                    hit = g;
-                }
+                CHECK(paged_grow(&hit, (size_t)nh + 1), "flow: OOM listing the written stubs a wake reaches");
                 h->f->owed = 0;   /* once per stub, however many of its records the wake names */
-                hit[nh++] = h->f;
+                *(Flow **)paged_at(&hit, (size_t)nh++) = h->f;
             }
         }
         for (int i = 0; i < nh; i++) {
-            m = hit[i];
+            m = *(Flow **)paged_at(&hit, (size_t)i);
             DCHECK(m->cold && m->sold != NULL && !m->ix_in && (m->rest_prev != NULL || g_rest_head == m),
                    "the record index woke a member that is not a written stub on the written list, or one already "
                    "in the order's index");
@@ -6492,12 +6490,12 @@ void flow_wake_owed_holding(const JSValue *recs, int n) {
             flow_ix_insert(m);
             woke++;
         }
-        free(hit);
+        paged_free(&hit);
 #if APICLIENT_DEV
         if (want >= 0) {
             long left = 0;
             for (m = g_rest_head; m; m = m->rest_next)
-                left += m->owed && (flow_register_holds(m, recs, n) || flow_sold_names(m, recs, n));
+                left += m->owed && (flow_register_holds(m, recs) || flow_sold_names(m, recs));
             DCHECKF(nh == want && left == 0,
                     "the record index woke %d written stub(s) where a walk of the written list wakes %ld, and %ld "
                     "it names stay host-owed — a stub's register or bytes changed after it was filed, or a "
