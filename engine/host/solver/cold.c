@@ -4644,6 +4644,9 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
     FLOW_RECORD_SCALARS(PARK_SCALAR_PUT)
 #undef PARK_SCALAR_PUT
     CHECK(f->cur_agent < f->n_agents, "cold: a 'u' record selects an agent its member does not run");
+    /* The forced-path mark is one of them, and the class the family's observed list files the member under reads
+       it. */
+    flow_observed_class_moved(f);
     owed = f->owed;
     f->owed = 0;
     if (owed) flow_set_host_owed(f);
