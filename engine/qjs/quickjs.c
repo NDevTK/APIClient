@@ -26690,12 +26690,16 @@ void JS_FlowRetireWork(uint64_t units)
     js_flow_frameless_charge(g_flow_base_gen != NULL ? g_flow_base_rt : NULL, units);
 }
 /* A JS object's birth in a driven runtime retires its share of the collections the heap's growth owes
-   (js_trigger_gc), at the host's rate (JSFlowControlHooks.birth_units_per_ki). Its caller has left unpriced and
-   residency births out. */
+   (js_trigger_gc), at the host's rate (JSFlowControlHooks.birth_units_per_ki), while a flow's base activation holds
+   the thread (JS_FlowResume): a birth the host makes between two runs (a reply's record, a delivery, a switch-in's
+   restore) is on no flow's path, and its retired count would be discarded at the next switch-in after the step's
+   frameless count had taken it. Its caller has left unpriced and residency births out. */
 static void js_flow_birth_retire(void)
 {
     uint64_t units;
 
+    if (g_flow_base_gen == NULL)
+        return;
     g_flow_birth_frac += g_flow_control.birth_units_per_ki;
     if (g_flow_birth_frac < 1024)
         return;
@@ -26703,7 +26707,7 @@ static void js_flow_birth_retire(void)
     g_flow_birth_frac &= 1023;
     g_work_births += units;
     g_flow_work_retired += units;
-    js_flow_frameless_charge(g_flow_base_gen != NULL ? g_flow_base_rt : NULL, units);
+    js_flow_frameless_charge(g_flow_base_rt, units);
 }
 
 /* Source bytes the tokenizers have consumed, over the process: a report for the host's thread-work census.
