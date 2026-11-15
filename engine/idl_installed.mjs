@@ -2919,7 +2919,7 @@ export function installedMembers(paths, env) {
       }
     }
 
-    /* 1b. WHICH INTERFACES THIS FILE MAKES CONSTRUCTIBLE — see CONSTRUCTING_FORMS. The identifier is the
+    /* 1b. Which interfaces this file makes constructible — see CONSTRUCTING_FORMS. The identifier is the
        argument, so a table-driven install (`idl_step_constructor(ctx, NAMES[i], …)`) resolves through the same
        reader every other name here goes through, and one it CANNOT read is reported rather than dropped: an
        unread constructor mint would read as an interface the engine refuses to construct, which is the false

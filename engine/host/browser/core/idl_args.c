@@ -610,7 +610,7 @@ typedef struct {
    that reached its step without going through a mint is already a DCHECK at the top of the step. */
 enum { IDL_SEC_NONE = 0, IDL_SEC_METHOD, IDL_SEC_GETTER, IDL_SEC_SETTER };
 
-/* THE THREE STAGES EVERY DECLARED MEMBER PASSES THROUGH BEFORE ITS OWN ALGORITHM STARTS, and they are stages
+/* The three stages every declared member passes through before its own algorithm starts, and they are stages
    rather than bookkeeping because a flow RESTS at each: the second is where a page's `toString` or a Proxy's
    get trap runs, and the third is a constructor's read of NewTarget's `prototype`, which is the page's class
    or a Proxy — so a member parked there is parked inside the page's code with its own algorithm not yet begun.

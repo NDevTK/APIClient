@@ -13,7 +13,7 @@
  * correct under time travel for free: the attribute read goes through the DOM chokepoint, so each flow reads
  * its own href and gets its own answer with nothing cached to invalidate.
  *
- * A FAILED PARSE IS NOT AN ERROR. §4.6.3 says the url is then null: `href` answers the raw attribute value,
+ * A failed parse is not an error. §4.6.3 says the url is then null: `href` answers the raw attribute value,
  * because a page that wrote garbage into href must read that garbage back, `protocol` answers ":", and every
  * other member answers "". None of these throw; a browser does not, and a page that sets `a.port = "notaport"` simply keeps the
  * port it had.

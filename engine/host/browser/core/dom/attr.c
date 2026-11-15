@@ -105,7 +105,7 @@ JSValue attr_value(JSContext *ctx, JSValueConst attr)
     int si;
 
     DCHECK(a != NULL, "an Attr's value was asked of a value that is not an Attr — every caller has branded it");
-    /* THE TAINT SHADOW ANSWERS FIRST, as it does for getAttribute — a source written into this attribute came
+    /* The taint shadow answers first, as it does for getAttribute — a source written into this attribute came
        back out of Lexbor as plain bytes with its provenance gone, and a sink reading it looks clean. Asked at
        THIS attribute's own identity, so a namespaced attribute does not answer with the taint of the
        null-namespace one that happens to print the same qualified name. An attribute with no element keys its
