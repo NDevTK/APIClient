@@ -26699,16 +26699,15 @@ void JS_FlowRetireWork(uint64_t units)
     js_flow_frameless_charge(g_flow_base_gen != NULL ? g_flow_base_rt : NULL, units);
 }
 /* A JS object's birth in a driven runtime retires its share of the collections the heap's growth owes
-   (js_trigger_gc), at the host's rate (JSFlowControlHooks.birth_units_per_ki), while a flow's base activation holds
-   the thread (JS_FlowResume): a birth the host makes between two runs (a reply's record, a delivery, a switch-in's
-   restore) is on no flow's path, and its retired count would be discarded at the next switch-in after the step's
-   frameless count had taken it; nor is one a fork's assembly makes. Its caller has left unpriced and residency
-   births out. */
+   (js_trigger_gc), at the host's rate (JSFlowControlHooks.birth_units_per_ki), while a flow's activation is on the
+   C stack: a birth the host makes outside one (a reply's record, a delivery, a step's tail after its last bank) is
+   on no flow's path, and its retired count would miss the step's work after its frameless count had taken it; nor
+   is one a fork's assembly makes. Its caller has left unpriced and residency births out. */
 static void js_flow_birth_retire(void)
 {
     uint64_t units;
 
-    if (g_flow_base_gen == NULL || g_flow_fork_depth != 0)
+    if (g_flow_base_gen == NULL || g_flow_base_rt->current_stack_frame == NULL || g_flow_fork_depth != 0)
         return;
     g_flow_birth_frac += g_flow_control.birth_units_per_ki;
     if (g_flow_birth_frac < 1024)
