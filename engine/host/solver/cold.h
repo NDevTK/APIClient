@@ -732,7 +732,10 @@ typedef struct {
     /* 'y' and 'z': program bodies and source cuts, once per document; 'l' and 't': a member's program rows and its
        read sources, cuts and delivery log (cold.c's park_rec_rows, park_rec_sources), after its 'a'. */
     long program_bodies, cuts, program_rows, sources;
-    long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), after its flow record */
+    long gapsets;     /* 'i': each member's gap set as its census found it (park_rec_gaps), before its flow record */
+    /* 'W': each started member's world chain, the worlds no earlier one named (cold.c's park_rec_worlds), before its
+       shared records; `worlds_named` counts the worlds those records name. */
+    long chains, worlds_named;
     long decisions;   /* 'x': its decision state beyond its chain (park_rec_decision), after its 'u' */
     long paid;        /* 'P': its paid parses (park_rec_paid), after its 'l', one per member that holds any */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
@@ -1042,6 +1045,8 @@ typedef struct {
     /* The 'i' records, one per member, rendered again identical or not; the members that never ran, the members
        with a gap, and those park_member_restores decides to restore (the same build, no gap). */
     long gapsets, gapsets_identical, gapsets_differ, members_unstarted, members_gapped, restores_owed;
+    /* The 'W' records read and the parked worlds they minted again (world_mint_parked). */
+    long chains, worlds_parked;
     /* …and those it restored: each part its records rebuilt installed on the member (cold.c's park_member_install),
        which resumes where its parked path stood without replaying it. */
     long restored;

@@ -3567,11 +3567,12 @@ JS_EXTERN int      JS_OrphanWalkStep(JSContext *ctx, JSOrphanWalk *w, uint64_t b
                                      JSOrphanVisitFn *visit, void *opaque);
 JS_EXTERN void     JS_OrphanWalkFree(JSRuntime *rt, JSOrphanWalk *w);
 /* The timeline handle a bytecode function object was built under (JSTimeTravelHooks.timeline_handle), 0 for one
-   built outside any flow, JS_TIMELINE_UNPLACED for one a cross-session read built for no timeline of this session.
+   built outside any flow, JS_TIMELINE_UNPLACED for one a cross-session read built for no timeline of this session
+   (JSFlowGraphCross.timeline_handle).
    `fn` must be an object with a bytecode body. */
 JS_EXTERN uint32_t JS_FunctionTimeline(JSValueConst fn);
-/* The stamp of a closure a cross-session read built for no timeline of this session (JSFlowGraphCross.timeline):
-   no timeline continues it, so no orphan take or claim reaches it. */
+/* The stamp of a closure a cross-session read built for no timeline of this session: no timeline continues it, so
+   no orphan take or claim reaches it. */
 #define JS_TIMELINE_UNPLACED UINT32_MAX
 /* WHAT THAT TAKE'S WALK COST AND HOW MANY CANDIDATES IT HAD TO CHOOSE FROM. FOUR NUMBERS AND TWO
  * DENOMINATORS: `entries / walks` is the mean heap length one take reads, and `full_candidates / walks_full`
@@ -4066,10 +4067,12 @@ typedef struct JSFlowGraphCross {
        are built onto what `host_object` answers for the class and name (a new reference; JS_UNDEFINED refuses). */
     uint32_t (*host_name)(JSValueConst v, void *opaque);
     JSValue (*host_object)(JSContext *ctx, JSClassID class_id, uint32_t name, void *opaque);
-    /* The read's stamp for a closure its record says a flow built: a timeline handle of this session, or
-       JS_TIMELINE_UNPLACED. The write records only whether a flow built it, since a handle names a timeline of
-       the writing session alone. Unused by a write. */
-    uint32_t timeline;
+    /* A closure's timeline stamp crosses as the caller's name for it, since a handle names a timeline of the
+       writing session alone: 0 (the baseline) and JS_TIMELINE_UNPLACED cross as themselves, and the write asks
+       `timeline_name` for any other stamp (a name neither of those two), the read `timeline_handle` for the stamp
+       a name rebuilds as (a handle of this session, or JS_TIMELINE_UNPLACED). */
+    uint32_t (*timeline_name)(uint32_t handle, void *opaque);
+    uint32_t (*timeline_handle)(uint32_t name, void *opaque);
 } JSFlowGraphCross;
 /* The programs JS_FlowCompileStep compiled in a realm the baseline seal names, each (realm, flags, name, source)
    once, in compile order: what another process of this build parses again, evaluating nothing, to hold the same

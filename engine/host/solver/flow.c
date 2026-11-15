@@ -3793,6 +3793,16 @@ Flow *flow_add_unseeded(JSContext *ctx, JSValueConst fn, WorldId parent) {
     return f;
 }
 
+Flow *flow_add_restored(JSContext *ctx, WorldId parked) {
+    /* The world edge and the arrival are two questions here: the world continues a parked one, and the account is
+       founded anew, since flow_restore_reward then writes the parked one over it. */
+    DCHECK(world_is_parked(parked), "a restored member's world was minted below a world of this session's own");
+    Flow *f = flow_new(ctx, JS_UNDEFINED, world_mint_child(parked));
+
+    flow_arrive_at_virtual_time(f);
+    return f;
+}
+
 void flow_seed(Flow *f) {
     /* The sequence is established before the flow is ever picked: a member picked with an empty sequence would
        report itself finished, the one answer that is never retried. */

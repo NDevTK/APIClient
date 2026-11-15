@@ -981,6 +981,10 @@ void  flow_registry_free(JSContext *ctx);
    no member is switched in. */
 Flow *flow_add(JSContext *ctx, JSValueConst fn, WorldId parent);
 Flow *flow_add_unseeded(JSContext *ctx, JSValueConst fn, WorldId parent);
+/* A cold-rebuilt member a resume restores: unseeded, it arrives at the frontier's virtual time as a from-baseline
+   flow does (it founds its own family), and its world is a child of `parked` (world_mint_parked), the parked
+   session's world of the same member, so it continues the timeline the park recorded. */
+Flow *flow_add_restored(JSContext *ctx, WorldId parked);
 void  flow_seed(Flow *f);
 /* Install the hook that gives a new flow its program sequence (solver/engine.c owns the document's script
    inventory). Installed when a session opens and removed when it closes, so this layer does not depend on what a

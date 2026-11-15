@@ -41,6 +41,8 @@ typedef struct {
                            death has not been announced yet */
     bool     forked;    /* a child was minted from it: it is a retired fork point and names no flow */
     bool     held;      /* a live flow's world is this one */
+    bool     parked;    /* minted again for a world of the session a resume read (world_mint_parked) */
+    bool     unborn;    /* parked, and no flow of this session has stood at or below it yet */
     uint32_t live_kids; /* children that are still live */
     uint32_t depth;     /* fork edges between it and its root */
     uint32_t jump;      /* serial of an ancestor (itself for a root), placed by mint's skew-binary rule */
@@ -391,7 +393,7 @@ void world_registry_free(JSContext *ctx)
     world_segment_counts_reset();
 }
 
-static WorldId mint(WorldId parent)
+static WorldId mint(WorldId parent, bool parked)
 {
     WorldId w;
 
@@ -419,27 +421,43 @@ static WorldId mint(WorldId parent)
             p->depth - j->depth == j->depth - g_minted[j->jump - 1].depth ? j->jump : parent.serial;
         if (g_minted[g_minted_n].depth > g_ancestry.depth_max) g_ancestry.depth_max = g_minted[g_minted_n].depth;
     }
-    /* MINTED FOR A FLOW, ALWAYS — mint() is reached from flow_add and from the fork's re-mint of the arm that
-       keeps running, and nothing else may mint one. So a row is born HELD, and world_flow_gone is the only
-       thing that clears it without retiring the row. */
-    g_minted[g_minted_n].held = true;
+    /* A row is minted for a flow and born HELD (flow_add, the fork's re-mint of the arm that keeps running), and
+       world_flow_gone is the only thing that clears that without retiring the row; or it is minted again for a
+       world of the session a resume read, which that session had retired at a branch or at its park, so it is
+       born retired and unborn and lives once a flow is minted below it. */
+    g_minted[g_minted_n].held = !parked;
+    g_minted[g_minted_n].forked = parked;
+    g_minted[g_minted_n].parked = parked;
+    g_minted[g_minted_n].unborn = parked;
     g_minted_n++;
     /* THE PARENT IS RETIRED BY ITS FIRST CHILD. Said here rather than in world_mint_child because this is the
        one place a fork edge is recorded, and the fact is about the EDGE: a world with a child is a world some
-       flow branched at, and both arms of that branch are children of it (world.h). A root has no parent. */
-    if (!world_is_none(parent)) {
+       flow branched at, and both arms of that branch are children of it (world.h). A root has no parent. A
+       parked row's parent is parked too, and an unborn child is no live one. */
+    if (!world_is_none(parent) && parked) {
+        DCHECK(g_minted[parent.serial - 1].parked,
+               "a parked world was minted below a world of this session — the parked session's edges end in its "
+               "own worlds");
+    } else if (!world_is_none(parent)) {
         MintedWorld *p = &g_minted[parent.serial - 1];
         /* A DEAD WORLD CANNOT BE BRANCHED AT. The flow doing the branching holds `parent`, so this is the same
            statement world_flow_gone makes from the other side, asserted where the edge is built: a fork off a
            world whose death was already announced would hand every peer a child whose nearest ancestor is a
-           segment they have already released. */
-        DCHECK(p->held || p->live_kids > 0,
+           segment they have already released. An unborn parked world is not dead: nothing has stood below it. */
+        DCHECK(p->held || p->live_kids > 0 || p->unborn,
                "a world was forked from a DEAD one — the flow that branched does not hold it and no descendant "
                "of it is live, so its death has already been announced and every peer has released the segment "
                "this child's ancestry tells them to fork");
         p->forked = true;
         p->held = false;   /* retired: it names no flow, and both arms of the branch are children of it */
         p->live_kids++;
+        /* An unborn world this child makes live gives its own parent a live child, up to the first that was. */
+        for (MintedWorld *u = p; u->unborn;) {
+            u->unborn = false;
+            if (world_is_none(u->parent)) break;
+            u = &g_minted[u->parent.serial - 1];
+            u->live_kids++;
+        }
     }
 
     w.doc = g_doc;
@@ -463,7 +481,22 @@ uint32_t world_local_doc(void)
     return g_doc;
 }
 
-WorldId world_mint(void) { return mint(WORLD_NONE); }
+WorldId world_mint(void) { return mint(WORLD_NONE, false); }
+
+WorldId world_mint_parked(WorldId parent)
+{
+    DCHECK(world_is_none(parent) || (parent.doc == g_doc && parent.session == g_session && parent.serial != 0 &&
+                                     parent.serial <= g_minted_n),
+           "a parked world was minted below a name this session did not mint");
+    return mint(parent, true);
+}
+
+bool world_is_parked(WorldId w)
+{
+    DCHECK(w.doc == g_doc && w.session == g_session && w.serial != 0 && w.serial <= g_minted_n,
+           "a world this session did not mint was asked whether it is parked");
+    return g_minted[w.serial - 1].parked;
+}
 
 WorldId world_mint_child(WorldId parent)
 {
@@ -475,7 +508,7 @@ WorldId world_mint_child(WorldId parent)
            "timeline that ended with its session, and a peer still keys a segment on it, so the child would "
            "inherit a dead flow's writes at every peer that has one");
     DCHECK(parent.serial != 0 && parent.serial <= g_minted_n, "a world was forked from a name never minted here");
-    return mint(parent);
+    return mint(parent, false);
 }
 
 static WorldId *world_buf_room(WorldId **buf, int *cap, int n)

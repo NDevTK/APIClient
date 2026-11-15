@@ -221,6 +221,17 @@ WorldId world_mint(void);
  * a vector carries does not grow with it, because only worlds that have themselves crossed are named. */
 WorldId world_mint_child(WorldId parent);
 
+/* MINT AGAIN a world of the session a park document came from, under `parent` (WORLD_NONE or an earlier parked
+ * one), so a member the resume restores continues the timeline it parked in: its flow's world is minted below the
+ * parked one (world_mint_child), and a closure the parked session built in a world named here is stamped with it.
+ * Every world of a parked session's chains had been retired, at a branch or at the park, so the row is born
+ * retired (it names no flow) and unborn: it is no live descendant of its parent until a flow is minted at or below
+ * it, and a parked world no restored member stands below stays unborn and is reached by no timeline. Never sent:
+ * only a held world crosses as a head. */
+WorldId world_mint_parked(WorldId parent);
+/* Whether `w`, minted here in this session, was minted by world_mint_parked. */
+bool world_is_parked(WorldId w);
+
 /* THE WIRE FORM OF A WORLD AND ITS ANCESTRY — `doc:session:serial,anc:session:serial,...`, nearest ancestor
    first. The GENERATION is in every field because it is part of the name, not a header: a peer keys its
    segment on the head of a vector it received, and a head short of its generation is the name of a session

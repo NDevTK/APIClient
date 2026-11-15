@@ -50857,7 +50857,8 @@ int main(int argc, char **argv) {
                "\"membersUnstarted\":%ld,\"membersGapped\":%ld,\"restoresOwed\":%ld,\"decisions\":%ld,"
                "\"decisionsIdentical\":%ld,\"decisionsDiffer\":%ld,\"paid\":%ld,\"paidIdentical\":%ld,"
                "\"paidDiffer\":%ld,\"replies\":%ld,\"repliesIdentical\":%ld,\"repliesDiffer\":%ld,"
-               "\"repliesSkipped\":%ld,\"registerReplies\":%ld,\"restored\":%ld}\n",
+               "\"repliesSkipped\":%ld,\"registerReplies\":%ld,\"restored\":%ld,\"chains\":%ld,"
+               "\"worldsParked\":%ld}\n",
                g_cr.segs, g_cr.flows, g_cr.cands, g_cr.orphans, g_cr.worlds,
                g_cr.commits, g_cr.delivers, g_cr.counters, met, unmet, stand_armed, stand_met, stand_left,
                g_cr.cross_identical, g_cr.cross_differs, g_cr.cross_refused, g_cr.cross_skipped, g_cr.scripts,
@@ -50871,7 +50872,7 @@ int main(int argc, char **argv) {
                g_cr.members_unstarted, g_cr.members_gapped, g_cr.restores_owed, g_cr.decisions,
                g_cr.decisions_identical, g_cr.decisions_differ, g_cr.paid, g_cr.paid_identical, g_cr.paid_differ,
                g_cr.replies, g_cr.replies_identical, g_cr.replies_differ, g_cr.replies_skipped,
-               g_cr.register_replies, g_cr.restored);
+               g_cr.register_replies, g_cr.restored, g_cr.chains, g_cr.worlds_parked);
         free(unread_kinds);
         /* The restored members as this session leaves them, standing and departed: the work charged to them here
            past the prefix their parked counters state, their parks against the ones their records state, how many

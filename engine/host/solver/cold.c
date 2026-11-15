@@ -1060,12 +1060,12 @@ static void park_doc_agrees(void)
                g_parked_census.scalars + g_parked_census.assumed + g_parked_census.program_bodies +
                g_parked_census.cuts + g_parked_census.program_rows + g_parked_census.sources +
                g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
-               g_parked_census.replies;
+               g_parked_census.replies + g_parked_census.chains;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
-            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld. A record kind was written without counting itself, so every host "
+            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1075,7 +1075,7 @@ static void park_doc_agrees(void)
             g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed,
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
             g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
-            g_parked_census.replies);
+            g_parked_census.replies, g_parked_census.chains);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -1613,6 +1613,7 @@ static void park_map_put(ParkPtrMap *m, const void *k, uint32_t v)
     m->k[h] = k; m->v[h] = v; m->n++;
 }
 static void park_map_free(ParkPtrMap *m) { free(m->k); free(m->v); memset(m, 0, sizeof *m); }
+#define PARK_SERIAL_KEY(serial) ((const void *)(uintptr_t)(serial))
 
 /* The born table of one end of the round trip: the objects by ordinal (one counted reference each) and, at the
    writer, by pointer. `limit` hides ordinals above it from born_name, so a record's own objects are not names
@@ -1649,6 +1650,40 @@ static void park_born_free(ParkBorn *b)
     free(b->objs);
     park_map_free(&b->map);
     memset(b, 0, sizeof *b);
+}
+
+/* The worlds a park document names, keyed by this session's serial: each world on a started member's chain gets
+   the next name (1 + ordinal in written order), so a closure's timeline stamp crosses as the name of the world it
+   was built in (JSFlowGraphCross.timeline_name), and a stamp no written chain holds as JS_TIMELINE_UNPLACED, which
+   no timeline continues. A member's 'W' record, before its shared records, names the worlds of its chain no
+   earlier one named, `W<parent|->,<n>`: n names, the first a child of the named world `parent` (or a root), each
+   next a child of the one before, the last the member's own world. */
+static ParkPtrMap g_park_worlds;
+static uint32_t g_park_world_n;
+static uint32_t park_timeline_name(uint32_t handle, void *opaque)
+{
+    uint32_t name = park_map_get(&g_park_worlds, PARK_SERIAL_KEY(handle));
+
+    (void)opaque;
+    return name ? name : JS_TIMELINE_UNPLACED;
+}
+static void park_rec_worlds(const Flow *f)
+{
+    const uint32_t *chain;
+    uint32_t n = world_chain(f->world, &chain), k = 0, parent;
+    char rec[40];
+
+    while (k < n && !park_map_get(&g_park_worlds, PARK_SERIAL_KEY(chain[k]))) k++;
+    /* A live member's world is a leaf (a fork retires the point it branched at), so no earlier chain holds it. */
+    DCHECK(k > 0, "a member's own world was named by an earlier member's chain, so a live flow's world is retired");
+    parent = k < n ? park_map_get(&g_park_worlds, PARK_SERIAL_KEY(chain[k])) : 0;
+    CHECK(k < JS_TIMELINE_UNPLACED - 1 - g_park_world_n, "cold: a park document names more worlds than a stamp holds");
+    for (uint32_t i = k; i-- > 0;) park_map_put(&g_park_worlds, PARK_SERIAL_KEY(chain[i]), ++g_park_world_n);
+    if (parent) snprintf(rec, sizeof rec, "W%u,%u", parent, k);
+    else snprintf(rec, sizeof rec, "W-,%u", k);
+    park_rec(rec);
+    g_parked_census.chains++;
+    g_parked_census.worlds_named += k;
 }
 
 /* The compiled programs (quickjs.h's JS_CompiledScriptGet) as 'j' records, which name every body born after the
@@ -1816,7 +1851,7 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
     uint32_t n = JS_FlowGraphAnchors(g, &anchors);
     ParkVals fresh = { 0 };
     const JSFlowGraphCross x = { park_born_name, NULL, park_born_built, &g_park_born, true, park_script_name,
-                                 NULL, park_host_name, NULL };
+                                 NULL, park_host_name, NULL, park_timeline_name, NULL };
     bool ok = true;
 
     for (uint32_t i = 0; i < n; i++)
@@ -1855,7 +1890,7 @@ static uint8_t *park_slot_bytes(const ParkVals *pv, uint32_t floor, const char *
 {
     JSContext *ctx = pending_ctx();
     const JSFlowGraphCross x = { park_born_name, NULL, NULL, &g_park_born, false, park_script_name, NULL,
-                                 park_host_name, NULL };
+                                 park_host_name, NULL, park_timeline_name, NULL };
     JSFlowGraph *s;
     bool ok;
 
@@ -2075,7 +2110,6 @@ static void park_pins(Flow *f)
    seal's names, a body by its digest. A row the form cannot name is a gap of the member and writes no 'l'. */
 static ParkPtrMap g_park_bodies, g_park_cuts;
 static uint32_t g_park_body_n, g_park_cut_n;
-#define PARK_SERIAL_KEY(serial) ((const void *)(uintptr_t)(serial))
 
 /* One program row, by the names the record states: the body's ordinal, the document's name (NULL for none), the
    realm's and the element's seal names (0 for none), the row's id and arrival stamp, its address (NULL inline). */
@@ -2416,9 +2450,9 @@ static void park_rec_paid(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
     free(kind); free(key); free(len); free(amount);
 }
 
-/* The member's gap set as its census found it, the record after its flow record: `i-` for a member that never ran,
-   else `i<n>` and each gap's name in hex, so the resume decides restore or replay in one place
-   (park_member_restores) before any other record of the member. */
+/* The member's gap set as its census found it, the record before its flow record: `i-` for a member that never
+   ran, else `i<n>` and each gap's name in hex, so the resume decides restore or replay in one place
+   (park_member_restores) before it rebuilds the member's flow. */
 static void park_gaps_render(ParkPut put, void *arg, int n, char *const *kinds)
 {
     char b[24];
@@ -2643,6 +2677,8 @@ void cold_park_flow(Flow *f)
 
     seg = f->dec_blob ? decide_blob_seg(f->dec_blob) : NULL;
     id = seg ? park_emit_chain(seg) : -1;
+    /* The worlds its chain names, before any record holding a closure one of them built. */
+    if (f->started) park_rec_worlds(f);
     /* The heap slots it stands on, in the cross-session form: shared parts before its record, its head after. */
     if (f->started) slots = park_heap_slots(f, &cross_kinds, &slot_head, &slot_head_len, &slot_chain, &slot_count);
     if (f->started) reg = park_register(f, &cross_kinds, &reg_len, &standing, &standing_n);
@@ -2675,6 +2711,8 @@ void cold_park_flow(Flow *f)
            "a flow was parked with a reward that is not a number the WFQ can order by — a NaN compares "
            "false in both directions, so the resumed frontier's order would depend on array position, and "
            "an infinity does not survive the round trip as a number at all");
+    /* Its gap set before its record, so the resume knows whether it restores when it rebuilds the flow. */
+    park_cross_census(f, &cross_kinds, slots);
     /* THE SAME TWO-WAY CHOICE THE PREVIEW MAKES, made by the same function — it was an if/else chain here and
        the preview would have been a second copy of it, which is how the two ends of one round trip come to
        disagree about what a flow is. */
@@ -2695,7 +2733,6 @@ void cold_park_flow(Flow *f)
         g_parked_census.flows++;
         break;
     }
-    park_cross_census(f, &cross_kinds, slots);
     park_rec_counters(f);
     park_rec_scalars(f);
     if (f->dec_blob) park_rec_decision(f);
@@ -3110,94 +3147,19 @@ static double park_reward(const char *p, char **ep)
    thing that has to be true of all of them is the same thing and it is §scheduler's razor: a resume APPENDS.
    It was three copies of these four lines when there were three kinds, which is exactly where a fourth kind
    drops the assert and nothing says so. */
-static Flow *park_flow_add(JSContext *ctx, double val, int before, long flows)
+static Flow *park_flow_add(JSContext *ctx, double val, int before, long flows, WorldId parked)
 {
-    /* WORLD_NONE IS A NAMED RESIDUAL AND NOT A PLACEHOLDER: a fresh root is the CORRECT answer to the only
-       question this argument is asked about the ENDED session, and a NARROW one about this residue.
-       WHAT IS RIGHT ABOUT IT. The parked world's NAME may not come back. A WorldId is (document, generation,
-       serial): the document is stable across a park by requirement, the generation is bumped by
-       world_session_resume precisely so the ended session's names cannot be minted under again, and the serial
-       indexes a PER-SESSION table — world_mint_child asserts both `parent.session == g_session` and
-       `parent.serial <= g_minted_n`, so re-minting under a parked world aborts by name. solver/world.h wants
-       exactly this: world_vec_relate answers INDEPENDENT for two sessions of one document ON PURPOSE, because
-       "a resumed session's flows are re-derivations of the parked ones rather than the other arm of any
-       branch".
-       WHAT IS NOT COVERED — AND THE CLAUSE THAT STOOD HERE NAMED A RELATION NO TWO MEMBERS HAVE EVER HAD.
-       Recorded rather than quietly replaced, because a remedy clause is read ONCE by somebody who has already
-       decided to do the work, so a wrong one is not caught but EXECUTED — and this one was, into a brief. It
-       said: "the ancestry AMONG THE MEMBERS THIS RESUME REBUILDS … every PAIR of them is two roots of one
-       (document, generation) and world_vec_relate answers CONTRADICT — including a pair that was parent and
-       child when the session parked … 78 contradicting pairs where there had been a tree."
-       NO PAIR OF MEMBERS WAS EVER PARENT AND CHILD, IN ANY SESSION, AND ONE GREP SETTLES IT.
-       `git grep -nE '(->|\.)world[[:space:]]*=[^=]' -- engine/host` answers exactly two writers of a flow's
-       world — flow_new's mint and the fork's re-mint of the arm that keeps running — and the fork makes BOTH
-       arms children of the point it RETIRES, which flow_add_unseeded states outright: "`parent` IS THE FORK
-       POINT AND NOT THE OTHER ARM'S WORLD … the two arms are siblings rather than ancestor-and-descendant". A
-       live member's world is `held` and never `forked`; every ancestor is `forked` by construction, and
-       world_ancestry asserts both. So world_vec_relate's ANCESTOR arm cannot hold between two members: they
-       answer CONTRADICT in a LIVE session exactly as in a resumed one, and the measured 78 pairs are 78
-       CONTRADICTs on BOTH sides of the park. solver/engine.c states this under (iii) of its own landing order
-       — "every live flow's world is a LEAF" — twenty-six lines below the sentence claiming the parked session
-       had a tree, so one comment block holds both halves. The cheap witness needs no run: eleven of those
-       thirteen members are @S candidate sessions, and solve.c mints each with WORLD_NONE under the comment "a
-       candidate session runs from the baseline". The parked session was a forest of roots.
-       WHAT A PARK ACTUALLY LOSES IS ONE MEMBER'S OWN VECTOR, never a relation between two. An ancestry is
-       FILTERED to fork points that have themselves crossed the seam (world_ancestry's `sent` test), so a
-       lineage that posted before it branched carries a comma and a resumed member cannot — world_session_resume
-       has just asserted the minted table is EMPTY and nothing a resume mints has been sent. That reaches ONE
-       consumer and it is a DCHECK rather than a value: deliver_admits aborts when a contradicting delivery
-       meets a committed sender whose vector names no fork point.
-       THE RECORD THIS CLAUSE SPECIFIED IS REFUSED THREE TIMES OVER. It asked for ONE EDGE PER MEMBER naming
-       the nearest other member whose world was an ancestor of this one's, the reader passing that member's NEW
-       world to flow_add below. (1) `mint` would retire the named member's world under a member that is STILL
-       LIVE (`p->forked = true; p->held = false`), so that member aborts at its own release on world_flow_gone's
-       "the world of a departing flow is not HELD — a live flow never holds a retired name", and again at its
-       next cross-instance post. (2) Minting both as siblings of a fresh point is well-formed and INERT: the
-       `sent` filter drops an edge nothing has sent, so every vector stays a bare head and no observable moves.
-       (3) Forcing the comma anyway BUYS NOTHING AT ALL NOW, and that is a weaker statement than the one that
-       stood here, which is why the change is recorded rather than made quietly. It read: forcing the comma "is
-       refused by the consumer BY NAME — deliver_admits says 'a design that hangs an ancestor off a root merely
-       to put a comma in the vector would make this line PASS while the arm it asserts still does not exist',
-       trading a loud abort for a silent wrong answer." That was true while the consumer read the vector's
-       SHAPE. It reads the row's own statement of which mechanism minted the other side now (flow.h's
-       FlowCommitArm), so a comma hung off a root does not move that answer in either direction — the abort
-       neither fires nor stops firing because of it. The design is still refused, by (1) and (2) above, and no
-       longer by the consumer.
-       AND THE FIELD THAT WAS OWED HERE IS LANDED: the 'r' record carries the minting mechanism beside the
-       flag, so a park no longer loses the distinction between "no flow is on the other side of this branch"
-       and "one is". That was written as this tier's half of the delivery seam's retirement, "landing WITH the
-       consult or buying nothing", and it did land with it.
-       AND PASSING A PARENT WAS SAID TO MOVE A SECOND THING, ON A MECHANISM THAT DOES NOT EXIST. The retired
-       clause read: flow_add_unseeded's `world_is_none(parent)` decides both the world edge and the arrival, a
-       rebuilt member wants the first and not the second, and this is "harmless ONLY because flow_restore_reward
-       writes the parked coordinate over it on the next line". flow_arrive_at_virtual_time WRITES NOTHING — it
-       is four DCHECKs, and its own comment says "THE PLACEMENT IS THE ABSENCE OF A STAMP, so there is nothing
-       to write". There is no coordinate to overwrite and no adjacency to rest on: the arrival ASSERTS this flow
-       is pristine, which a rebuilt one is, and flow_restore_reward then places it. The predicate does answer
-       two questions and today they agree at every call site, the non-baseline arm being covered by
-       flow_fork_inherit's rank-neutrality equality — both arms have an invariant standing under them, so a
-       split would be a second right answer to one question.
-       HOW ITS ABSENCE WOULD SHOW, as an observation and not as whichever member forked last: a peer receiving
-       from two members of one resumed document, already holding a RECEIVED commitment to the first, aborts at
-       deliver_admits' arm-existence DCHECK when the second arrives.
-       RETIREMENT — AND THE CONDITION THAT STOOD HERE WAS SATISFIED WITHOUT ITS CONSEQUENCE BECOMING TRUE,
-       WHICH IS RECORDED BECAUSE THE NEXT READER WOULD OTHERWISE RETIRE THIS RECORD ON A DIFF THAT CHANGED
-       NOTHING IT IS ABOUT. It read: "this record goes when that assert reads a row's minting mechanism
-       instead of `strchr(c, ',')`, at which point a resumed member's bare vector is owed to nobody." The
-       assert reads the mechanism now. The bare vector is still owed to it, and to the SAME abort: the row
-       that fires it is pushed LIVE at the RECEIVING peer by deliver_commit_taken, out of a vector the resumed
-       SENDER wrote, and the mechanism it records is FLOW_COMMIT_ARM_NONE for exactly the reason the comma was
-       absent — world_session_resume asserts the minted table is EMPTY, so nothing a resume mints has been
-       `sent`, world_ancestry's filter drops every edge, and the receiving peer's deliver_fork_arm declines to
-       mint for a root sending world. Reading the mechanism gives the same answer through a sounder channel;
-       it does not make the answer go away. THE TWO CLAUSES WERE INDEPENDENT AND WERE WRITTEN AS ONE — the
-       first is about HOW the consumer knows, the second about WHAT a resumed document's vectors are, and only
-       the first was in that diff's reach.
-       RETIREMENT: this record goes when a resumed member that has posted can carry an ancestry a peer can
-       fork at — which is a question about what `sent` means across a generation, and is not this grammar's.
-       Until then the abort a peer takes on two members of one resumed document is CORRECT: the two sending
-       worlds really are roots, and no arm of that peer really does hold the second one's messages. */
-    Flow *fl = flow_add_unseeded(ctx, JS_UNDEFINED, WORLD_NONE);   /* seeded by its arm, once it is named */
+    /* A replaying member's world is a root and a restored one's a child of its parked world (world_mint_parked);
+       neither name is the ended session's, since the 'g' record installed a generation above it, and no pair of
+       members is ever parent and child, since a live flow's world is a leaf in every session.
+       Named residual. Not covered: a world minted for a resume has never been sent, so a resumed member that
+       posts carries a bare vector and no ancestry a peer can fork at. Next diff builds: what `sent` means across
+       a generation, so a parked world that crossed is named in a resumed member's vector. Absence shows as: a peer
+       receiving from two members of one resumed document, already holding a received commitment to the first,
+       aborts at deliver_admits' arm-existence DCHECK when the second arrives. */
+    /* Unseeded: the record seeds it once it is named, unless it restores. */
+    Flow *fl = world_is_none(parked) ? flow_add_unseeded(ctx, JS_UNDEFINED, WORLD_NONE)
+                                     : flow_add_restored(ctx, parked);
     /* IT WENT ON THE END, WHICH IS THE HALF OF THE MERGE A LIVE FRONTIER CARES ABOUT. A rebuilt flow must be
        an addition and never a substitution: the registry appends, so this one belongs at `before` plus however
        many this document has rebuilt so far. If a member were ever displaced — a reorder, a swap-remove, a
@@ -3537,6 +3499,25 @@ static uint64_t park_reply_id(const ParkReplies *pr, uint64_t from)
    'h' or 'p' record's delta is rebuilt from what the read built and compared again (park_delta_check), and an 'e'
    record's register against its standing (park_standing_same). What the read builds is stamped above the baseline
    generation. */
+/* The worlds a document's 'W' records name, minted again in this session (world_mint_parked), by name - 1, with
+   whether each is a member's own; and by this session's serial, so a rebuilt closure's stamp writes again as the
+   name it was read from. Held while park_rebuild reads the records after them. */
+typedef struct { WorldId *w; bool *own; uint32_t n, cap; ParkPtrMap by_serial; } ParkWorldsIn;
+static ParkWorldsIn *g_park_worlds_in;
+static uint32_t park_timeline_handle(uint32_t name, void *opaque)
+{
+    (void)opaque;
+    CHECK(g_park_worlds_in != NULL && name >= 1 && name <= g_park_worlds_in->n,
+          "cold: a cross-session closure names a world no 'W' record before it named");
+    return g_park_worlds_in->w[name - 1].serial;
+}
+static uint32_t park_resumed_timeline_name(uint32_t handle, void *opaque)
+{
+    uint32_t name = g_park_worlds_in ? park_map_get(&g_park_worlds_in->by_serial, PARK_SERIAL_KEY(handle)) : 0;
+
+    (void)opaque;
+    return name ? name : JS_TIMELINE_UNPLACED;
+}
 static void park_slot_check(JSContext *ctx, char kind, const char *q, const char *end, ParkBorn *born,
                             ParkHeapSegs *hs, const ParkReplies *pr, ParkMember *m, ColdResumed *c)
 {
@@ -3576,20 +3557,14 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     roots = read ? calloc(n_roots + 1, sizeof *roots) : NULL;
     CHECK(!read || roots != NULL, "the cold tier could not hold a cross-session record's roots");
     if (read) {
-        /* The closures a member's own head and register hold belong to its timeline here when it is restored. Those
-           a member that replays holds, and those of the shared records ('b', 'h', read before the member they
-           first serve), belong to none: a recorded handle names a world of the session that parked, which in this
-           one is an unrelated flow's, whose take would drive them in an environment its delta never held.
-           Named residual. Not covered: a restored member cannot take a never-entered body whose closure only a
-           shared record holds. Next diff builds: the restored members' worlds minted under worlds standing for the
-           segments they share, so each shared closure takes the segment's stamp. Absence shows as: a restored
-           member that ends its work driving fewer orphans than the same member replayed. */
+        /* A closure is stamped with the parked world it was built in, minted again here (park_worlds_read): a
+           restored member's world is minted below its own parked one, so it reaches what its chain built and no
+           other member's, and a world no restored member stands below is reached by no timeline. */
         DCHECK((kind != 'p' && kind != 'e') || (m->f != NULL && m->f->world.serial != 0),
                "a member's head or register was read before its flow record named the member");
-        const uint32_t tl = (kind == 'p' || kind == 'e') && m->restores ? m->f->world.serial : JS_TIMELINE_UNPLACED;
         const JSFlowGraphCross rx = { park_born_name, park_born_value, kind == 'b' ? park_born_built : NULL, born,
                                       false, park_script_name, park_body_value, park_host_name, park_host_object,
-                                      tl };
+                                      NULL, park_timeline_handle };
 
         JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
         read = JS_FlowGraphCrossRead(ctx, bytes, len, &rx, roots, (int)n_roots) >= 0;
@@ -3606,7 +3581,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     {
         /* A 'b' record's own objects are not names while it is written again, as they were not at the park. */
         const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, kind == 'b', park_script_name, NULL,
-                                      park_host_name, NULL };
+                                      park_host_name, NULL, park_resumed_timeline_name, NULL };
         uint32_t floor = kind == 'h' ? UINT32_MAX : 0;
         JSFlowGraph *s;
         bool gaps;
@@ -3861,6 +3836,41 @@ static int64_t park_field_i64(const char **q, const char *end, int64_t lo, int64
     *q = ep;
     return v;
 }
+/* A 'W' record (park_rec_worlds), read with CHECK: its worlds minted again, each below the one before it, the first
+   below the named `parent` (a root for `-`), which an earlier record named as an ancestor. Answers the last, the
+   member's own parked world, which its flow record's member is minted below when it restores. */
+static WorldId park_worlds_read(const char *p, const char *end, ParkWorldsIn *wi, ColdResumed *c)
+{
+    const char *q = p + 1;
+    WorldId at = WORLD_NONE;
+    long parent = 0, n;
+
+    if (q < end && *q == '-') q++;
+    else parent = (long)park_field_i64(&q, end, 1, INT32_MAX);
+    CHECK(parent <= (long)wi->n && (parent == 0 || !wi->own[parent - 1]),
+          "cold: a 'W' record's chain continues a world no earlier one named, or a member's own");
+    CHECK(q < end && *q == ',', "cold: a 'W' record has no count after its parent");
+    q++;
+    n = (long)park_field_i64(&q, end, 1, INT32_MAX);
+    CHECK(q == end && n <= (long)(JS_TIMELINE_UNPLACED - 1 - wi->n), "cold: a 'W' record holds more than its fields");
+    if (parent) at = wi->w[parent - 1];
+    if (wi->n + (uint32_t)n > wi->cap) {
+        while (wi->n + (uint32_t)n > wi->cap) wi->cap = wi->cap ? wi->cap * 2 : 64;
+        wi->w = realloc(wi->w, sizeof *wi->w * wi->cap);
+        wi->own = realloc(wi->own, sizeof *wi->own * wi->cap);
+        CHECK(wi->w != NULL && wi->own != NULL, "cold: OOM growing the parked worlds table");
+    }
+    for (long i = 0; i < n; i++) {
+        at = world_mint_parked(at);
+        wi->w[wi->n] = at;
+        wi->own[wi->n] = i == n - 1;
+        park_map_put(&wi->by_serial, PARK_SERIAL_KEY(at.serial), ++wi->n);
+    }
+    c->chains++;
+    c->worlds_parked += n;
+    return at;
+}
+
 static int64_t park_next_i64(const char **q, const char *end, int64_t lo, int64_t hi)
 {
     *q = park_comma(*q);
@@ -4169,12 +4179,10 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
         size_t len = (size_t)(end - hex) / 2, again_len = 0;
         uint32_t n_roots, gen = JS_FlowGen();
         JSValue reply = JS_UNDEFINED;
-        /* A reply record is the store's, shared by every member that asked, so its closures belong to no timeline
-           (park_slot_check states why). */
         const JSFlowGraphCross rx = { park_born_name, park_born_value, NULL, born, false, park_script_name,
-                                      park_body_value, park_host_name, park_host_object, JS_TIMELINE_UNPLACED };
+                                      park_body_value, park_host_name, park_host_object, NULL, park_timeline_handle };
         const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, false, park_script_name, NULL,
-                                      park_host_name, NULL };
+                                      park_host_name, NULL, park_resumed_timeline_name, NULL };
         ParkBuf w = { 0 };
 
         memcpy(&n_roots, bytes, 4);
@@ -4285,6 +4293,18 @@ static int park_gaps_read(const char *p, const char *end, ColdResumed *c)
     free(kinds);
     free(w.b);
     return n;
+}
+
+/* The gap set read before a member's flow record, consumed by that record: whether the member restores. */
+#define PARK_GAPS_NONE INT_MIN
+static bool park_gaps_take(int *gaps, const ColdResumed *c)
+{
+    bool restores;
+
+    CHECK(*gaps != PARK_GAPS_NONE, "cold: a member's flow record follows no gap set");
+    restores = park_member_restores(c, *gaps);
+    *gaps = PARK_GAPS_NONE;
+    return restores;
 }
 
 /* A member park_member_restores restores: each part its records rebuilt installed on its flow, which then stands
@@ -4447,10 +4467,15 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
     /* The program bodies the 'y' records rebuilt and the cuts the 'z' records read, by document ordinal. */
     ParkRowsIn rows_in = { 0 };
     ParkReplies replies = { 0 };
-    /* The member whose records are being read, from its flow record to its 'i' record, and the parks the restored
-       registers have renamed into this session's reply records. */
+    /* The member whose records are being read, from its flow record to the next member's, and the parks the
+       restored registers have renamed into this session's reply records. */
     ParkMember m = { .reg = JS_UNDEFINED };
     ParkPtrMap renamed = { 0 };
+    /* The parked worlds the 'W' records named, and the next member's own parked world and gap set, read before its
+       flow record. */
+    ParkWorldsIn worlds = { 0 };
+    WorldId world_next = WORLD_NONE;
+    int gaps_next = PARK_GAPS_NONE;
 
     /* THIS IS AN APPEND, NOT A SEED, and the two used to be one act. It asserted the frontier was EMPTY and
        assigned its park-local ordinals into it as though the document were the whole of what exists — which is
@@ -4468,8 +4493,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
        shape either side of the merge: every rebuilt flow lands at the end, and the count grows by exactly the
        number rebuilt. */
 
-    DCHECK(g_park_programs == NULL, "a park document was rebuilt inside another one's rebuild");
+    DCHECK(g_park_programs == NULL && g_park_worlds_in == NULL, "a park document was rebuilt inside another one's rebuild");
     g_park_programs = &programs;
+    g_park_worlds_in = &worlds;
     while (*p) {
         const char *end = strchr(p, ';');
         const char *q;
@@ -4585,6 +4611,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             long sid;
             double val;
             Flow *fl;
+            bool restores;
 
             sid = park_ordinal(q, &ep); q = ep;
             q = park_comma(q);
@@ -4603,23 +4630,29 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                it re-runs the document from its first script, consumes one recorded arm at each branch it
                re-reaches, and forks like any other flow the moment the recipe runs out. Its constraint is
                empty because it re-derives every pin and every decided predicate from the gates it replays.
-               ITS WORLD IS A ROOT, not a child of whatever it was forked from, and what makes that sound is
-               the GENERATION rather than an absence of peers. A peer holding segments for this document is the
-               ORDINARY case, not the excluded one — Level-1 eviction gives up ONE document's engine and the
-               instance that was reading from it stays exactly where it was — so the resumed flow's names must
-               be disjoint from the ended session's rather than continuous with them. They are: the 'g' record
-               above installed a namespace strictly beyond the one those names were minted in, so this root is
-               a world no peer can be holding and its segment is materialized from that peer's baseline, which
-               is the truth about a flow that is re-running the document from its first script. The ancestry
-               that is NOT carried is the ended session's fork edges, and they belong to flows that are gone. */
+               A REPLAYING MEMBER'S WORLD IS A ROOT, and what makes that sound is the GENERATION rather than an
+               absence of peers: the 'g' record above installed a namespace strictly beyond the ended session's,
+               so the root is a world no peer can be holding, and its segment is materialized from that peer's
+               baseline, which is the truth about a flow re-running the document from its first script. A
+               restored member's world is a child of its parked world, minted again in this namespace from its
+               'W' record, since it continues the timeline its records rebuilt; that world was never sent, so
+               no peer holds a segment for it either. */
+            restores = park_gaps_take(&gaps_next, c);
+            CHECK(!restores || !world_is_none(world_next), "cold: a member that restores names no world chain");
             park_member_end(ctx, &m, &replies, &renamed, c);
-            fl = park_flow_add(ctx, val, before, flows);
+            fl = park_flow_add(ctx, val, before, flows, restores ? world_next : WORLD_NONE);
+            world_next = WORLD_NONE;
             fl->started = 1;
             fl->dec_blob = decide_blob_new(sid >= 0 ? seg[sid] : NULL);
             fl->pin_blob = concolic_pins_blob_empty();
             flows++; c->flows++;
             last_flow = fl;
             m.f = fl;
+            m.restores = restores;
+            if (!restores) flow_seed(fl);
+        } else if (kind == 'W') {
+            CHECK(world_is_none(world_next), "cold: a member's world chain is followed by another before its flow record");
+            world_next = park_worlds_read(p, end, &worlds, c);
         } else if (kind == 'r') {
             /* WHICH SENDING TIMELINE THE FLOW WRITTEN BEFORE THIS ONE IS IN — put back before any of its
                unmade deliveries are, because it is what decides which of them this timeline may make. The
@@ -4766,13 +4799,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    "a park document holds a decision state before its flow's scalars, or for a flow with no chain");
             park_decision_read(p, end, last_flow, &m, c);
         } else if (kind == 'i') {
-            int gaps;
-
-            DCHECK(last_flow != NULL && c->gapsets == c->counters && m.f == last_flow,
-                   "a park document holds a member's gap set anywhere but right after its flow record");
-            gaps = park_gaps_read(p, end, c);
-            m.restores = park_member_restores(c, gaps);
-            if (!m.restores) flow_seed(last_flow);
+            CHECK(gaps_next == PARK_GAPS_NONE && c->gapsets == c->counters,
+                  "cold: a park document holds a member's gap set anywhere but right before its flow record");
+            gaps_next = park_gaps_read(p, end, c);
         } else if (kind == 'y') {
             park_body_read(p, end, &rows_in, c);
         } else if (kind == 'z') {
@@ -4861,6 +4890,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             long sid;
             double val;
             Flow *fl;
+            bool restores;
             const char *xb, *kb;
 
             sid = park_ordinal(q, &ep); q = ep;
@@ -4872,8 +4902,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             CHECK(sid < seg_n,
                   "engine: a parked witness verification stands on a decision segment this document never wrote "
                   "— the ordinal is a subscript into the rebuild's segment table in every build");
+            restores = park_gaps_take(&gaps_next, c);
+            world_next = WORLD_NONE;
             park_member_end(ctx, &m, &replies, &renamed, c);
-            fl = park_flow_add(ctx, val, before, flows);
+            fl = park_flow_add(ctx, val, before, flows, WORLD_NONE);
             fl->cand_src = park_unhex(xb, q);
             q = park_comma(q);
             for (kb = q; q < end && *q != ','; q++)
@@ -4916,7 +4948,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             fl->pin_blob = concolic_pins_blob_empty();
             flows++;
             last_flow = fl;
-            m.f = fl;   /* seeded at its gap set, named first: its seed's parks are this tool's act */
+            m.f = fl;
+            m.restores = restores;
+            if (!restores) flow_seed(fl);   /* named first: its seed's parks are this tool's act */
         } else if (kind == 'c') {
             /* AN @S CANDIDATE SESSION COMES BACK AS ITS SUBSTITUTION AND ITS PATH — see park_rec_cand for what
                crosses and, just as load-bearing, which two candidate fields deliberately do not. Everything the
@@ -4925,6 +4959,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             long sid;
             double val;
             Flow *fl;
+            bool restores;
             const char *sb, *xb, *rb;
             char *root;
             char sname[32];
@@ -4955,8 +4990,10 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "ordinal is a subscript into the rebuild's segment table in every build. On wasm an "
                   "out-of-range load returns a value rather than trapping, so this candidate's payload would "
                   "be replayed over arms read out of an address no segment of this document occupies");
+            restores = park_gaps_take(&gaps_next, c);
+            world_next = WORLD_NONE;
             park_member_end(ctx, &m, &replies, &renamed, c);
-            fl = park_flow_add(ctx, val, before, flows);
+            fl = park_flow_add(ctx, val, before, flows, WORLD_NONE);
             fl->cand_src = park_unhex(xb, q);
             q = park_comma(q);
             /* THE ROOT IS READ BEFORE THE PAYLOAD because the payload is read to `end` — see park_rec_cand. */
@@ -5085,11 +5122,13 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             fl->pin_blob = concolic_pins_blob_empty();
             /* THE FLOW IS COUNTED HERE AND ITS KIND WAS COUNTED ABOVE, because a 'c' record now lands in one
                of two kinds and only the branch that chose knows which. `flows` is the merge's own total and a
-               withdrawn record still produced a member, so it rises either way. It is seeded at its gap set,
-               after the substitution is read or withdrawn, since the seed's parks are graded by it. */
+               withdrawn record still produced a member, so it rises either way. It is seeded here, after the
+               substitution is read or withdrawn, since the seed's parks are graded by it. */
             flows++;
             last_flow = fl;
             m.f = fl;
+            m.restores = restores;
+            if (!restores) flow_seed(fl);
         } else {
             /* 'd' IS NOT AN ARM ANY MORE AND IS NOT SILENTLY IGNORED EITHER. It named an engine-seeded
                DISCOVERY PROBE — one flow per candidate document address — and active discovery is the trusted
@@ -5103,7 +5142,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                   "ORPHAN FUNCTION LOCATORS ('o'), SENDING-TIMELINE COMMITMENTS ('r'), "
                   "UNMADE ROUTED DELIVERIES ('m'), HEAP SLOTS ('b', 'h', 'p'), PROGRAM BODIES AND ROWS ('y', 'l') "
                   "SOURCE CUTS AND SOURCES ('z', 't'), DECISION STATES ('x'), PAID PARSES ('P'), REPLY RECORDS ('R') and "
-                  "GAP SETS ('i') and "
+                  "GAP SETS ('i'), WORLD CHAINS ('W') and "
                   "nothing else. A 'd' record "
                   "is a DISCOVERY PROBE written by a session in which the engine seeded its own document "
                   "fetches; that flow kind no longer exists, so this residue predates the change or came from "
@@ -5112,6 +5151,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         p = (*end == ';') ? end + 1 : end;
     }
     park_member_end(ctx, &m, &replies, &renamed, c);   /* the last member, before the tables it names go */
+    CHECK(gaps_next == PARK_GAPS_NONE && world_is_none(world_next),
+          "cold: a park document ends with a member's gap set or world chain and no flow record");
+    g_park_worlds_in = NULL;
+    free(worlds.w);
+    free(worlds.own);
+    park_map_free(&worlds.by_serial);
     /* THE REBUILDER'S REFERENCES GO BACK, leaving every segment held by the flows that stand on it and by the
        segments above it. One that nothing references is freed here — which is the honest outcome for a
        document holding a prefix whose only user did not survive to be written. */
@@ -5339,6 +5384,8 @@ void cold_free(void)
     g_park_body_n = g_park_cut_n = 0;
     park_map_free(&g_park_heap_segs);
     g_park_heap_seg_n = 0;
+    park_map_free(&g_park_worlds);
+    g_park_world_n = 0;
     park_map_free(&g_park_pin_segs);
     g_park_pin_seg_n = 0;
     park_map_free(&g_park_chain_fail);

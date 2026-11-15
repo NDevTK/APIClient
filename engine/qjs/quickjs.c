@@ -48517,6 +48517,24 @@ static void fg_cell(FGWriter *w, FGBuf *out, JSVarRef *vr)
     fg_value(w, out, vr->value);
 }
 
+/* A closure's timeline stamp in the cross-session form (JSFlowGraphCross.timeline_name). */
+static uint32_t fg_timeline_name(const FGWriter *w, uint32_t handle)
+{
+    uint32_t name;
+
+    if (handle == 0 || handle == JS_TIMELINE_UNPLACED) return handle;
+    if (!w->x || !w->x->timeline_name) {
+        /* A survey with no names writes nothing a reader stamps. */
+        if (!w->survey)
+            DFAIL("a closure a flow built was written in the cross-session form by a writer that names no "
+                  "timeline: give the writer a JSFlowGraphCross.timeline_name");
+        return JS_TIMELINE_UNPLACED;
+    }
+    name = w->x->timeline_name(handle, w->x->opaque);
+    DCHECK(name != 0, "a writer named a flow's timeline with the baseline's stamp");
+    return name;
+}
+
 /* A bytecode closure's own state: its body (an anchor), its home object, its creation ordinal and timeline, its
    constructor bit, and its cells in closure-variable order. */
 static void fg_closure(FGWriter *w, FGBuf *out, JSObject *p)
@@ -48528,9 +48546,7 @@ static void fg_closure(FGWriter *w, FGBuf *out, JSObject *p)
     if (p->u.func.home_object) fg_value(w, out, JS_MKPTR(JS_TAG_OBJECT, p->u.func.home_object));
     else fg_u8(out, 'N');
     fg_u32(out, p->u.func.creation_ord);
-    /* A handle names a timeline of this session, so the cross-session form records only whether a flow built the
-       closure, and its reader stamps it (JSFlowGraphCross.timeline). */
-    fg_u32(out, w->cross ? p->u.func.timeline != 0 : p->u.func.timeline);
+    fg_u32(out, w->cross ? fg_timeline_name(w, p->u.func.timeline) : p->u.func.timeline);
     fg_u8(out, p->is_constructor);
     if (!p->u.func.var_refs) { fg_u8(out, 'N'); return; }
     fg_u8(out, 'P');
@@ -49638,12 +49654,11 @@ static void fg_rclosure(FGReader *r, JSObject *p)
     p->u.func.home_object = JS_IsObject(home) ? JS_VALUE_GET_OBJ(home) : NULL;
     p->u.func.creation_ord = fg_r32(r);
     p->u.func.timeline = fg_r32(r);
-    if (r->g->cross) {
-        CHECK(p->u.func.timeline <= 1,
-              "flow graph: a cross-session closure states a timeline other than the baseline's or a flow's");
-        DCHECK(!p->u.func.timeline || r->g->cross->timeline != 0,
-               "a cross-session read was handed the baseline as the timeline of the closures a flow built");
-        if (p->u.func.timeline) p->u.func.timeline = r->g->cross->timeline;
+    if (r->g->cross && p->u.func.timeline != 0 && p->u.func.timeline != JS_TIMELINE_UNPLACED) {
+        CHECK(r->g->cross->timeline_handle != NULL,
+              "flow graph: a cross-session closure names a timeline and its read names none");
+        p->u.func.timeline = r->g->cross->timeline_handle(p->u.func.timeline, r->g->cross->opaque);
+        DCHECK(p->u.func.timeline != 0, "a cross-session read stamped a flow's closure with the baseline");
     }
     js_orphan_fn_add(r->ctx->rt, p);
     p->is_constructor = fg_r8(r) != 0;
