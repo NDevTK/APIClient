@@ -286,37 +286,52 @@ static CssColor ccm_interpolate(CssColor a, CssColor b, double p, const CssColor
     return r;
 }
 
-/* An argument's colour and optional percentage: `<color> && <percentage [0,100]>?`. */
+/* A `<length>` leaf inside a color-mix() percentage's math function (`calc(10% * sign(1em))`): the colour parse
+   holds no element whose font a relative length resolves against. */
+static CssPx ccm_length_leaf(void *ctx, double n, const char *unit, size_t unit_len)
+{
+    (void)ctx; (void)n; (void)unit; (void)unit_len;
+    DFAIL("a color-mix() percentage's math function has a <length> leaf, and CSS Color 4 §4.5's colour parse "
+          "holds no element to absolutize it against. BUILD the parse's context element (the canvas residual's "
+          "step 1.2) and resolve the leaf through core/css/css_length.h against it");
+    return css_px(0.0);
+}
+
+/* Component `m` as `<percentage [0,100]>`, in percent: a `<percentage>` token, whose value outside the range is
+   invalid (CSS Color 5 §3.2: "Negative percentages are specifically disallowed"), or a css-values-4 §10 math
+   function of that type, which §10.12 "Range Checking" clamps into the range instead. False where it is
+   neither. */
+static bool ccm_percentage(const char *text, const CcmComponent *m, double *out)
+{
+    CssMathResolver res = { ccm_length_leaf, NULL, NULL };
+    CssMathValue v;
+    double pct;
+
+    if (m->type == LXB_CSS_SYNTAX_TOKEN_PERCENTAGE) {
+        if (!(m->pct >= 0.0 && m->pct <= 100.0)) return false;
+        *out = m->pct;
+        return true;
+    }
+    if (!m->math || !css_math_eval(text + m->start, m->end - m->start, &res, CSS_MATH_PROD_PERCENTAGE, &v))
+        return false;
+    DCHECK(v.tree == NULL, "a <percentage> math function kept a calculation tree, which only a percentage "
+                           "resolved against another type can need");
+    pct = v.pct_term ? v.pct : v.num.px;
+    *out = pct < 0.0 ? 0.0 : (pct > 100.0 ? 100.0 : pct);
+    return true;
+}
+
+/* An argument's colour and optional percentage: `<color> && <percentage [0,100]>?`, in either order. */
 static bool ccm_item(const char *text, const CcmSegment *seg, const CssColor *current, CcmItem *out)
 {
-    const CcmComponent *col, *pct = NULL;
+    const CcmComponent *col = &seg->comp[0];
 
     if (seg->over || seg->n == 0 || seg->n > 2) return false;
-    col = &seg->comp[0];
-    if (seg->n == 2) {
-        unsigned k = seg->comp[0].type == LXB_CSS_SYNTAX_TOKEN_PERCENTAGE ? 0u :
-                     seg->comp[1].type == LXB_CSS_SYNTAX_TOKEN_PERCENTAGE ? 1u : 2u;
-
-        if (k == 2) {
-            for (k = 0; k < 2; k++) {
-                const CcmComponent *m = &seg->comp[k];
-
-                if (m->math && css_math_matches(text + m->start, m->end - m->start, CSS_MATH_PROD_PERCENTAGE)) {
-                    DFAIL("a color-mix() argument's <percentage> is a css-values-4 §10 math function, and CSS "
-                          "Color 4 §4.5's colour parse holds no resolver for its leaves. WHAT TO BUILD: "
-                          "evaluate it through css_math_eval with the caller's CssMathResolver");
-                    return false;
-                }
-            }
-            return false;
-        }
-        pct = &seg->comp[k];
-        col = &seg->comp[1 - k];
-    }
     out->pct = -1.0;
-    if (pct != NULL) {
-        if (!(pct->pct >= 0.0 && pct->pct <= 100.0)) return false;   /* §3.2: "Negative percentages are ... disallowed" */
-        out->pct = pct->pct;
+    if (seg->n == 2) {
+        if (ccm_percentage(text, &seg->comp[1], &out->pct)) col = &seg->comp[0];
+        else if (ccm_percentage(text, &seg->comp[0], &out->pct)) col = &seg->comp[1];
+        else return false;
     }
     return css_color_parse_in(text + col->start, col->end - col->start, current, &out->color);
 }
