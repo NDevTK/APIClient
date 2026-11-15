@@ -212,7 +212,7 @@ typedef struct FlowAcct {
      * `br_fan_max` is a large share of `br_fan_sum` while every burn row is a top-level arm's, so which fork minted
      * the frontier is known and what its two sides received is not. */
     struct FlowAcct *up;
-    int refcount;             /* the owner's reference + every live child's `up` */
+    int refcount;             /* the owner's reference + every live child's `up` + every route held on it */
     /* The last flow_site_served_elsewhere walk that counted this family, so a walk counts each family once and
        allocates nothing (it runs inside a census composed between steps); 0 for none. */
     uint64_t served_walk;
@@ -250,8 +250,8 @@ typedef struct FlowAcct {
        (`first_turn`), `base` is not read and the coordinate is the frontier's virtual time (`g_vt`), re-read at
        every pick: this order takes the maximum and an emission raises the served account's tag, so v(t) runs away
        from waiting members, and a coordinate stamped at creation or at a first dispatch would be passed by
-       whatever the incumbent earns while the account waits (stranding every @S candidate whose turn a fork or a
-       park interrupted). A fact about the account, never a member: two arms forked at two instants must read it the
+       whatever the incumbent earns while the account waits (stranding every arrival whose turn a fork or a park
+       interrupted). A fact about the account, never a member: two arms forked at two instants must read it the
        same, so the arm joins the family (flow_fork_inherit) and reads this bit through the same pointer. */
     unsigned char placed;
     /* Whether this account is owed the turn its placement bought: set at its first dispatch (flow_set_running),
@@ -2819,6 +2819,51 @@ int flow_stack_empty(const Flow *f) {
     return 1;
 }
 
+/* Make `sib`, a member flow_new minted as its own root and nothing has charged, a member of family `fam` under
+   node `under` (a node of that family): the term the aging reads and the term the reward is, which makes "a fork
+   chain is one monopolizer wearing N names" true of the arithmetic, since every unit and every finding any member
+   produces is then charged or credited once, to `fam`, and read by every member. `sib`'s own node stays the edge,
+   refcounted: `acct`/`up` is the ancestry (who forked whom, and what keeps a root addressable), `family` the account.
+   Collapsing them would mean walking the ancestry on every flow_weight, which is evaluated inside DCHECK conditions
+   where a compressing walk is forbidden. Callers: the fork (flow_fork_inherit) and a flow rebuilt on another's
+   route (flow_add_on_route). */
+static void acct_join(Flow *sib, FlowAcct *under, FlowAcct *fam) {
+    DCHECK(under != NULL && under->refcount > 0 && fam != NULL && fam->up == NULL && sib->family == sib->acct &&
+               sib->acct->up == NULL && under != sib->acct,
+           "a member joined a family under a node that is freed, through a tag that is not a root, or after a first "
+           "join — flow_new mints a root, and a node joined under is a live node of the family named");
+    sib->family = fam;
+    /* A newborn that inherited a burn is born away from its family's base (FlowAcct's `away_n`). The family
+       pointer is only now in place, so this is the first instant flow_own_silence can be asked of this member; a
+       member at base is joined at base, hence the test. */
+    if (flow_own_silence(sib) > 0) { sib->family->away_n++; flow_away_link(sib); }
+    sib->acct->up = under;
+    under->refcount++;
+    /* And the branch bucket this member's subtree is counted in, the third accounting scope, derived from the edge
+       above. A join under a root is a new top-level arm and keeps the bucket flow_new opened for it; any other joins
+       its node's. So exactly one node per ancestry path answers `branch == self`, and every member reaches its
+       bucket in one indirection.
+       The membership moves as a departure and an arrival in one statement: both counters are lifetime, and a census
+       can land between flow_new and here (flow_new's allocations may page a flow out), so retracting the `sub_born`
+       flow_new published would make a lifetime counter fall. The member's own node is left at born == gone, a
+       bucket no census reaches because nothing points `branch` at it. */
+    sib->acct->depth = under->depth + 1;
+    {
+        FlowAcct *br = under->up ? under->branch : sib->acct;
+        DCHECK(br != NULL && sib->acct->branch == sib->acct && sib->acct->sub_born == 1 &&
+               sib->acct->sub_gone == 0,
+               "a joining member reached its join without the branch bucket flow_new opens, or already holding "
+               "membership in one — the transfer below moves exactly one member");
+        /* The departure, the arrival and the re-pointing are the body of one `if`, so a census landing outside it
+           reads a coherent frontier. */
+        if (br != sib->acct) {
+            sib->acct->sub_gone++;
+            br->sub_born++;
+            sib->acct->branch = br;
+        }
+    }
+}
+
 /* A forked sibling is a continuation, not a newcomer, so it inherits every term of its parent's account; this is
  * the one place that says so. A fork appends an arm to a decision vector (flow.h): the sibling holds the parent's
  * frame snapshot, COW delta, DOM base, queued jobs and outstanding replies, and the constructor's zeros on the
@@ -2939,45 +2984,8 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     sib->cand_surv = parent->cand_surv;
     sib->cand_rung = parent->cand_rung;
     sib->cand_retired = parent->cand_retired;
-    /* And the family it joins: the term the aging reads and the term the reward is, which makes "a fork chain is one
-       monopolizer wearing N names" true of the arithmetic. flow_new minted the arm a root (the precondition checks
-       it) and this points the arm at its parent's; every unit and every finding any arm produces is then
-       charged or credited once, to this node, and read by every arm. It carries two of the equality's terms.
-       The arm's own node is still the fork edge, refcounted: `acct`/`up` is the ancestry (who forked whom, and what
-       keeps a root addressable), `family` the account. Collapsing them would mean walking the ancestry on every
-       flow_weight, which is evaluated inside DCHECK conditions where a compressing walk is forbidden. */
-    sib->family = parent->family;
-    /* And a newborn that inherited a burn is born away from its family's base (FlowAcct's `away_n`). The family
-       pointer is only now in place, so this is the first instant flow_own_silence can be asked of this member; a
-       fork off a parent at base mints a member at base, hence the test. */
-    if (flow_own_silence(sib) > 0) { sib->family->away_n++; flow_away_link(sib); }
-    /* And the edge itself, which makes a fork chain an accounting unit: the newborn's place in the ranking is under
-       the flow it branched from. */
-    sib->acct->up = parent->acct;
-    parent->acct->refcount++;
-    /* And the branch bucket this arm's subtree is counted in, the third accounting scope, derived from the edge
-       above. A fork off a root is a new top-level arm and keeps the bucket flow_new opened for it; any other fork
-       joins its parent's. So exactly one node per ancestry path answers `branch == self`, and every member reaches
-       its bucket in one indirection.
-       The membership moves as a departure and an arrival in one statement: both counters are lifetime, and a census
-       can land between flow_new and here (flow_new's allocations may page a flow out), so retracting the `sub_born`
-       flow_new published would make a lifetime counter fall. The sibling's own node is left at born == gone, a
-       bucket no census reaches because nothing points `branch` at it. */
-    sib->acct->depth = parent->acct->depth + 1;
-    {
-        FlowAcct *br = parent->acct->up ? parent->acct->branch : sib->acct;
-        DCHECK(br != NULL && sib->acct->branch == sib->acct && sib->acct->sub_born == 1 &&
-               sib->acct->sub_gone == 0,
-               "a forked sibling reached its inheritance without the branch bucket flow_new opens, or already "
-               "holding membership in one — the transfer below moves exactly one member");
-        /* The departure, the arrival and the re-pointing are the body of one `if`, so a census landing outside it
-           reads a coherent frontier. */
-        if (br != sib->acct) {
-            sib->acct->sub_gone++;
-            br->sub_born++;
-            sib->acct->branch = br;
-        }
-    }
+    /* And the family it joins, under the flow it branched from. */
+    acct_join(sib, parent->acct, parent->family);
     /* The priced decisions, before the arm takes its class: the parent's, plus the sibling's own arm when that arm
        takes absent application state as present or goes against an environment unknown's example. That one is the
        stated exception to the rank-neutrality equality, which compares the weights with the priced decisions left
@@ -3732,14 +3740,14 @@ void flow_registry_free(JSContext *ctx) {
                "the frontier is gone and step machines are still live — a continuation-holding builtin's state "
                "outlived the flow suspended inside it");
     }
-    /* And not one node of the fork tree: every reference on a node is its own flow's or a live descendant's, and
-       both are gone. This makes acct_compress_dead's re-pointing checkable (a node it re-pointed and failed to
-       release holds the ancestry above it, and a node is not a GC object), and it catches a family root kept alive
-       by a `family` tag nobody dropped: a departing flow clears its own (acct_depart), so a survivor names the exit
-       that did not. */
+    /* And not one node of the fork tree: every reference on a node is its own flow's, a live descendant's or an @S
+       search's route (solve_free, which runs first), and all are gone. This makes acct_compress_dead's re-pointing
+       checkable (a node it re-pointed and failed to release holds the ancestry above it, and a node is not a GC
+       object), and it catches a family root kept alive by a `family` tag nobody dropped: a departing flow clears
+       its own (acct_depart), so a survivor names the exit that did not. */
     DCHECK(g_acct_live == 0,
-           "a fork-tree node outlived the frontier — its only references are its flow's and live descendants', all "
-           "released by here");
+           "a fork-tree node outlived the frontier — its only references are its flow's, live descendants' and "
+           "search routes', all released by here");
     /* And with every family's ledger freed, no class and no identity: each goes with the last thing naming it. */
     DCHECKF(g_code_ids_n == 0 && g_sites_live == 0 && g_code_ids_standing == 0,
             "the frontier is gone with %zu code identities, %ld classes and %ld standing identities still counted — a "
@@ -3924,11 +3932,9 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w) {
  *
  * flow_fork_inherit states the rule for a fork ("a continuation of an active flow enters at that flow's virtual
  * time, never at the system's, or any flow can reset its own virtual clock by splitting"). It is a rule about
- * entering, and this covers the other two entries, each of which founds a family (what "from-baseline" means)
- * whose account must be placed:
- *
- *   - solve.c's candidate session: one per @S search the run seeds, and
- *   - cold.c's park_flow_add: one per recipe the tier rebuilds.
+ * entering, and this covers the other two entries, each founding a family whose account must be placed: a
+ * verification (witness_verify.c) and a rebuilt recipe (cold.c's park_flow_add). An @S candidate is neither: it
+ * continues the account of the flow that froze its path (flow_add_on_route) or of its snapshot (engine_cut_arm).
  *
  * A flow at zero reward and zero silence carries only the optimism bonus, so it would enter at 1.0 against a
  * leader worth hundreds, below the entire backlog, for findings it had no opportunity to make. A copy of the
@@ -3963,7 +3969,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w) {
  *
  * It cannot promote: the newcomer ties the frontier's virtual time on the queue coordinate and stands one optimism
  * range above it on the full weight (bounded at 1.0 by flow_nonreward), which it pays back at FLOW_AGE_QUANTUM per
- * quantum it burns. A page that manufactures documents and candidate sessions buys each of them turns and none a
+ * quantum it burns. A page that manufactures documents and verifications buys each of them turns and none a
  * monopoly.
  *
  * The function is an assertion, not an assignment. Nothing is copied: the optimism count reads 1.0 for a flow that
@@ -4041,7 +4047,8 @@ Flow *flow_add_unseeded(JSContext *ctx, JSValueConst fn, WorldId parent) {
     /* And where it enters the queue, decided by the same predicate as where it enters the world tree, one question
        asked twice: a flow standing on another flow's decisions is a continuation and takes that flow's account
        (flow_fork_inherit), and a flow standing on nobody's arrives at the frontier's virtual time. Decided here
-       rather than at the three from-baseline call sites. */
+       rather than at the from-baseline call sites. The one flow for which the two questions part, a rebuild that
+       will stand on a recorded route, is flow_add_on_route's. */
     if (from_baseline) flow_arrive_at_virtual_time(f);
     return f;
 }
@@ -4054,6 +4061,47 @@ Flow *flow_add_restored(JSContext *ctx, WorldId parked) {
 
     flow_arrive_at_virtual_time(f);
     return f;
+}
+
+/* The world and the account are two questions here as well: the world is a root, since the flow rebuilds its
+   state from the baseline, and the account continues the route's, since the flow stands on that flow's decisions
+   (flow_add_unseeded's rule). It stands at the joined family's keyless site, having decided nothing yet. */
+Flow *flow_add_on_route(JSContext *ctx, FlowAcct *route) {
+    FlowAcct *fam = route;
+    Flow *f;
+
+    CHECK(route != NULL && route->refcount > 0,
+          "a flow was rebuilt on a route whose node is not held — flow_route_hold keeps it for the rebuild");
+    while (fam->up) fam = fam->up;
+    /* The route's flow held the thread when it froze the path its search replays, so its account is placed; an
+       unplaced one here is a route captured off a member that never ran. */
+    DCHECK(fam->placed, "a flow was rebuilt on the route of an account that never held the thread");
+    f = flow_new(ctx, JS_UNDEFINED, world_mint());
+    flow_ix_remove(f);
+    acct_join(f, route, fam);
+    flow_site_leave(f);
+    flow_site_join(f, flow_site_of(f->family, 0, 0, 0, 0));
+    flow_ix_insert(f);
+    frontier_rank_changed();
+    return f;
+}
+
+FlowAcct *flow_route_hold(const Flow *f) {
+    /* A CHECK because the node is load-bearing in release: a candidate rebuilt on the route joins it. */
+    CHECK(f != NULL && f->acct != NULL && f->acct->owner == f,
+          "a route was held off a flow that does not own its fork-tree node, or has departed");
+    f->acct->refcount++;
+    return f->acct;
+}
+
+void flow_route_drop(FlowAcct *route) {
+    DCHECK(route != NULL && route->refcount > 0, "a route's node was dropped with no reference held on it");
+    acct_unref(route);
+}
+
+int flow_account_placed(const Flow *f) {
+    DCHECK(f != NULL && f->family != NULL, "the placement of a departed flow's account was asked");
+    return f->family->placed;
 }
 
 void flow_seed(Flow *f) {
@@ -7486,13 +7534,13 @@ void flow_wfq_census(WfqCensus *out) {
         if (i == 0 || acct_family_val(f) > out->val_max) out->val_max = acct_family_val(f);
         if (acct_family_val(f) == 0.0) out->val_zero++;
         /* And accounts that have earned nothing, whatever coordinate they were placed at: an arrival stands at the
-           frontier's virtual time (flow_arrive_at_virtual_time), so an @S candidate session can stand at the
-           leader's reward having emitted nothing, outside the zero row and exactly the population a pinned
+           frontier's virtual time (flow_arrive_at_virtual_time), so a verification or a rebuilt recipe can stand at
+           the leader's reward having emitted nothing, outside the zero row and exactly the population a pinned
            `val_min` is about. One field read, because FlowAcct's reward is two quantities. */
         if (f->family && f->family->earned == 0.0) out->val_arrived++;
-        /* And the subset whose coordinate is still a reading rather than a tag, which separates a candidate the
+        /* And the subset whose coordinate is still a reading rather than a tag, which separates an arrival the
            order has never reached from one it served and passed: `valArrived - valUnplaced` is the population that
-           held the thread and emitted nothing, the members a search should be mutated toward. Read off the account,
+           held the thread and emitted nothing. Read off the account,
            since placement is a fact every arm reads through one pointer. */
         if (f->family && !f->family->placed) out->val_unplaced++;
         /* And what this member itself put there, the question the account cannot answer: nothing is inherited, so a

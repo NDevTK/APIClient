@@ -12752,6 +12752,14 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
     DCHECK(f->started || f->dec_blob == NULL,
            "a flow that never ran carries a recorded decision path — decide_enter would ignore it and leak its "
            "segment; whatever installed it set `dec_blob` without `started`");
+    /* And a flow standing on a recorded path continues an account that has held the thread: a fork's parent's, a
+       snapshot's (engine_cut_arm), the flow whose route a rebuild replays (flow_add_on_route), or the coordinate a
+       rebuilt recipe restores (flow_restore_reward). An account never served here is a continuation that arrived
+       at the frontier's clock instead, which keeps one quantum and then ranks on a ledger of its own. */
+    DCHECK(!f->started || flow_account_placed(f),
+           "a flow standing on a recorded path holds an account that never held the thread — a flow on another "
+           "flow's decisions joins that flow's account (flow_fork_inherit, flow_add_on_route) rather than arriving "
+           "at the frontier's virtual time");
     /* A fresh flow replays nothing: decide_enter sets `g_dec_n = 0`, emptying the vector rather than rewinding it,
        and the assert above forbids a never-run flow a recorded path. The other arm installs a recorded path, and a
        forked sibling takes it, because engine_sibling_assemble sets `started`. Installing the path does not

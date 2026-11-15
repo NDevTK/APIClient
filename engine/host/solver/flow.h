@@ -1008,6 +1008,19 @@ Flow *flow_add_unseeded(JSContext *ctx, JSValueConst fn, WorldId parent);
    flow does (it founds its own family), and its world is a child of `parked` (world_mint_parked), the parked
    session's world of the same member, so it continues the timeline the park recorded. */
 Flow *flow_add_restored(JSContext *ctx, WorldId parked);
+/* A flow that rebuilds its state from the baseline and will stand on decisions another flow recorded (an @S
+   candidate replaying the path its search froze, solve.c's seed_on_path): unseeded, its world a root, and its
+   account a continuation of `route`'s, joined as a fork joins its parent's, because the arm it rebuilds is that
+   flow's arm at the attacker source's read. `route` is a node held with flow_route_hold; the caller keeps its
+   reference. */
+Flow *flow_add_on_route(JSContext *ctx, FlowAcct *route);
+/* A reference on `f`'s fork-tree node, the account a later flow standing on `f`'s decisions joins
+   (flow_add_on_route); it keeps the node and its ancestry addressable after `f` departs. Released with
+   flow_route_drop. */
+FlowAcct *flow_route_hold(const Flow *f);
+void  flow_route_drop(FlowAcct *route);
+/* Whether `f`'s account has held the thread (flow.c's FlowAcct `placed`). */
+int   flow_account_placed(const Flow *f);
 void  flow_seed(Flow *f);
 /* Install the hook that gives a new flow its program sequence (solver/engine.c owns the document's script
    inventory). Installed when a session opens and removed when it closes, so this layer does not depend on what a
@@ -1291,8 +1304,8 @@ typedef struct {
        every emission of that family resets.
        flow.c's flow_nonreward bounds every other term, so the reward gap is the only quantity that can put a
        never-run member behind the pick's choice; read it against `self_emit`. A one-family frontier has a
-       spread of exactly zero, so a non-zero spread is a statement about several accounts (documents, @S
-       searches, resumed recipes), read beside `families`. */
+       spread of exactly zero, so a non-zero spread is a statement about several accounts (documents, witness
+       verifications, resumed recipes), read beside `families`. */
     double val_min;
     double val_max;
     double val_top;    /* …and flow_best's family's, so the top of the order is named rather than inferred */
@@ -1306,14 +1319,14 @@ typedef struct {
        `val_arrived`). */
     long val_zero;
     /* Members whose account has `earned == 0`: standing on the coordinate it arrived at, having produced nothing
-       since. This is every from-baseline door (the @S candidate session and a cold-resumed recipe). With `val_unplaced` at zero, a large count at the reward floor is accounts served
+       since. This is every from-baseline door (a witness verification and a cold-resumed recipe). With `val_unplaced` at zero, a large count at the reward floor is accounts served
        and out-earned (the bandit working); with `val_unplaced` large it is the placement relation failing.
        `self_emit` asks the same question of one member rather than its account. */
     long val_arrived;
     /* The subset of `val_arrived` never yet given the thread, whose coordinate is still a reading of the clock
        (flow.c's FlowAcct `placed`). An unplaced account's reward is `vt`, so `val_min` far below `vt` with a
        large count here is the order failing to reach members it holds at the clock. `val_arrived -
-       val_unplaced` is accounts served that emitted nothing: the @S "dead candidate starves" population. */
+       val_unplaced` is accounts served that emitted nothing. */
     long val_unplaced;
     long self_emit;    /* members with val > 0: they emitted something themselves rather than standing on an
                           account an ancestor filled. Zero here while `finished` climbs is work that advances no

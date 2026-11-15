@@ -264,6 +264,10 @@ typedef struct {
        The blob holds a reference on the frozen segment. record_sink releases it at the fire, which is what
        closes the search (search_seeds), and solve_free releases what remains. */
     void *reinject;
+    /* The fork-tree node of the flow that froze `reinject` (flow_route_hold), taken and released with it: a
+       candidate rebuilt from the baseline on that path is that flow's arm at the source's read, so it joins this
+       node's account (flow_add_on_route), as an arm forked off `cut` joins the snapshot's. */
+    FlowAcct *route_acct;
     /* The snapshot standing before the first read of the delivery's base source on the frozen path
        (solver/source_cut.h), one reference taken and released with `reinject`; NULL where the detecting flow's
        history holds none. `cut_seeded` counts candidates forked off it (`seededAtCut`); `cut_why` names why the
@@ -977,6 +981,7 @@ static void cand_route_release(Cand *e) {
     decide_blob_free(e->reinject);
     e->reinject = NULL;
     e->reinject_len = 0;
+    flow_route_drop(e->route_acct); e->route_acct = NULL;
     if (e->cut) { source_cut_drop(e->cut); e->cut = NULL; }
     source_cut_log_free(e->deliv_log); e->deliv_log = NULL;
     free(e->chain); free(e->chain_doc);
@@ -1020,6 +1025,9 @@ static void cand_learn_path(Cand *e) {
     }
     e->route_no_act = !drivable;
     e->reinject = decide_freeze_path();
+    DCHECK(e->route_acct == NULL,
+           "a search's route account was taken twice for one route — it is taken with the path");
+    e->route_acct = flow_route_hold(f);
     /* And the snapshot on this path that precedes every read of the source the payload is delivered at: a
        candidate forked off it answers each of those reads with the delivery, and replays the path from there. */
     DCHECK(e->cut == NULL, "a search's cut was taken twice for one route — it is taken with the path");
@@ -1305,7 +1313,10 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     /* Give back the re-injection point: the blob pins the frozen segment and every segment below it, and a
        solved search seeds nothing further. Clearing it is what closes the search, since search_seeds reads this
        NULL; the probe's other arms keep arriving after a fire and would otherwise be seeded again. */
-    if (twin->reinject) { decide_blob_free(twin->reinject); twin->reinject = NULL; }
+    if (twin->reinject) {
+        decide_blob_free(twin->reinject); twin->reinject = NULL;
+        flow_route_drop(twin->route_acct); twin->route_acct = NULL;
+    }
     if (twin->cut) { source_cut_drop(twin->cut); twin->cut = NULL; }
     source_cut_log_free(twin->deliv_log); twin->deliv_log = NULL;
     free(twin->chain); free(twin->chain_doc);
@@ -2510,7 +2521,7 @@ static const char *cut_refusal(const Cand *e, const char *dl) {
    with the payload in its slot. Where the search's cut serves it, the candidate is an arm of the snapshot
    standing before the source's first read, joins the snapshot's family as a fork does (engine_cut_arm) and
    replays the frozen path from there; otherwise it re-runs the document from the baseline and replays the path
-   from its start. */
+   from its start in the account of the flow that froze it (flow_add_on_route). */
 static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const char *dl, int v) {
     Flow *f;
     const char *why;
@@ -2532,15 +2543,10 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         return f;
     }
     e->cut_why = why;
-    /* Named residual. Not covered: a from-baseline candidate founds its own account at the frontier's clock
-       (flow_add_unseeded), so past its first quantum it ranks on its own ledger behind every family that has
-       emitted, where a cut arm ranks in the detecting flow's family. Next diff builds the join of this
-       candidate to the family of the flow that detected its search, held with `reinject`. Absence shows as a
-       search with `cutRefused` whose `turns` stop rising while its `candLive` holds and its document keeps
-       emitting. */
     /* A from-baseline candidate is this tool's act from its first park, so it is named before its seed grades the
-       document's program loads. */
-    f = flow_add_unseeded(ctx, JS_UNDEFINED, WORLD_NONE);
+       document's program loads. It joins the account of the flow that froze the path, as a cut arm joins the
+       snapshot's. */
+    f = flow_add_on_route(ctx, e->route_acct);
     f->cand_src     = reclaim_strdup(e->src);
     f->cand_payload = reclaim_strdup(payload);
     fire_target_sink_set(&f->fire, sink_name(e->sink));
@@ -3404,7 +3410,10 @@ void solve_free(void) {
         for (int c = 0; c < g_pending[i].nwit; c++) free(g_pending[i].wit[c]);
         free(g_pending[i].wit);
         /* The segment reference an unsolved search still holds; the frozen chain goes with its last reference. */
-        if (g_pending[i].reinject) decide_blob_free(g_pending[i].reinject);
+        if (g_pending[i].reinject) {
+            decide_blob_free(g_pending[i].reinject);
+            flow_route_drop(g_pending[i].route_acct);
+        }
         if (g_pending[i].cut) source_cut_drop(g_pending[i].cut);
         source_cut_log_free(g_pending[i].deliv_log);
         free(g_pending[i].chain);
