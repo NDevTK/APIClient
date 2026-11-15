@@ -1143,9 +1143,16 @@ void fetch_reply_set_body(JSContext *ctx, JSValueConst reply, const uint8_t *byt
         /* THE HALF OF THE SEAM THAT CANNOT BE SEEN FROM THE OTHER SIDE. The trusted zone's record is JSON, so
            the only way a decoded string can still reach the engine is a producer that kept writing `body` into
            that text — and it would arrive here as a plausible reply whose body is a STRING, which every reader
-           below would then read as zero bytes. Asked before the write, because after it the field is ours. */
-        JSValue had = JS_GetPropertyStr(ctx, reply, "body");
-        DCHECK(JS_IsUndefined(had),
+           below would then read as zero bytes. Asked before the write, because after it the field is ours; asked
+           of the record's own slot, because its prototype is the page's Object.prototype. */
+        JSAtom body_atom = JS_NewAtom(ctx, "body");
+        JSValue had = JS_UNDEFINED;
+        int own;
+
+        CHECK(body_atom != JS_ATOM_NULL, "fetch: OOM naming a reply record's body");
+        own = JS_GetOwnSlot(ctx, &had, reply, body_atom);
+        JS_FreeAtom(ctx, body_atom);
+        DCHECK(own == 0,
                "the host's reply record already carried a `body` — the bytes cross BESIDE that JSON and never "
                "inside it, so a record that arrived with one is a producer still running Fetch §5.3 Body "
                "mixin's `text()` (a UTF-8 decode, whatever the response's charset says) in a zone that does "
@@ -1160,7 +1167,10 @@ void fetch_reply_set_body(JSContext *ctx, JSValueConst reply, const uint8_t *byt
     CHECK(!JS_IsException(v), "fetch: a delivered reply's body is larger than the instance's whole memory limit, "
                               "which no relocation can fund — the flow parked on it would resume reading a "
                               "successful response with nothing in it");
-    CHECK(JS_SetPropertyStr(ctx, reply, "body", v) >= 0, "fetch: a reply record refused its body");
+    /* An own define, never a [[Set]]: the record's prototype is the page's Object.prototype, and a [[Set]] would
+       run a setter the page put there in the host's own time (fetch_reply_with_list states the rule). */
+    CHECK(JS_DefinePropertyValueStr(ctx, reply, "body", v, JS_PROP_C_W_E) >= 0,
+          "fetch: a reply record refused its body");
 }
 
 JSValue fetch_reply_body(JSContext *ctx, JSValueConst reply)
@@ -1173,7 +1183,20 @@ JSValue fetch_reply_body(JSContext *ctx, JSValueConst reply)
        reaches here — it rejects on the same value, in the delivery machine. */
     if (!JS_IsObject(reply))
         return JS_NewArrayBufferCopy(ctx, (const uint8_t *)"", 0);
-    return JS_GetPropertyStr(ctx, reply, "body");
+    {
+        /* The record's own slot, which fetch_reply_set_body defines: a [[Get]] would walk to the page's
+           Object.prototype and run a getter there. */
+        JSAtom body_atom = JS_NewAtom(ctx, "body");
+        JSValue b = JS_UNDEFINED;
+        int own;
+
+        CHECK(body_atom != JS_ATOM_NULL, "fetch: OOM naming a reply record's body");
+        own = JS_GetOwnSlot(ctx, &b, reply, body_atom);
+        JS_FreeAtom(ctx, body_atom);
+        DCHECK(own >= 0, "a reply record's own body slot threw on a read — the record is a plain object this engine "
+                         "built, whose own slots are data");
+        return b;
+    }
 }
 
 const uint8_t *fetch_body_bytes(JSContext *ctx, JSValueConst body, size_t *out_n)
