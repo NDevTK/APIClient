@@ -3827,6 +3827,64 @@ void custom_elements_created_with_is_value(lxb_dom_element_t *el, const char *is
     JS_FreeValue(ctx, wrap);
 }
 
+void custom_elements_cloned(JSContext *ctx, lxb_dom_element_t *src, lxb_dom_element_t *copy,
+                            lxb_dom_document_t *document, JSValueConst fallback)
+{
+    JSValue src_wrap, copy_wrap, registry, is, def;
+
+    DCHECK(g_ready, "an element was cloned before custom_elements_init declared the custom element slots");
+    DCHECK(src != NULL && copy != NULL && document != NULL, "a clone's custom element steps were asked of no element");
+    DCHECK(lxb_dom_interface_node(copy)->owner_document == document,
+           "§4.4 creates the copy in `document`, and this copy belongs to another");
+    /* A source no page code has wrapped carries no is value (the slot is on the wrapper), and unless its local
+       name is a valid custom element name no definition can match it, so its copy is created as it already is
+       and no wrapper is minted for either: a deep clone of a large template stays wrapper-free.
+       Named residual. Not covered: such a source whose registry is a scoped one it derives from a scoped shadow
+       root; its copy derives the document's instead of step 2.1's. Next diff builds: the derivation read from the
+       node without a wrapper (ce_registry_of_node's shadow-root arm) and the stamp written only when it is
+       scoped. Absence shows as: `el.cloneNode().customElementRegistry` naming the document's registry for an
+       element inside a scoped shadow tree that script never touched. */
+    if (!JS_IsObject(node_wrap_peek(lxb_dom_interface_node(src))) &&
+        ce_state_derive(lxb_dom_interface_node(copy)) != CE_STATE_UNDEFINED)
+        return;
+    src_wrap = node_wrap(ctx, lxb_dom_interface_node(src));
+    copy_wrap = node_wrap(ctx, lxb_dom_interface_node(copy));
+    DCHECK(JS_IsObject(src_wrap) && JS_IsObject(copy_wrap), "an element being cloned could not be wrapped");
+    registry = ce_registry_of_node(ctx, src_wrap);                            /* step 2.1 */
+    if (JS_IsNull(registry)) registry = JS_DupValue(ctx, fallback);          /* step 2.2 */
+    if (ce_registry_is_global(ctx, registry)) {                              /* step 2.3 */
+        JS_FreeValue(ctx, registry);
+        registry = ce_registry_effective_global(ctx, ce_registry_of_document(ctx, document));
+    }
+    /* Step 2.4, DOM §4.9 create an element internal's "custom element registry to registry" and "is value to
+       is", which its step 3 lookup reads off the element. */
+    ce_node_set_registry(ctx, copy_wrap, registry);
+    JS_FreeValue(ctx, registry);
+    is = ce_is_value_of(ctx, src_wrap);
+    if (concolic_is(is)) {
+        custom_elements_created_with_is_value(copy, NULL, 0, is);
+    } else if (JS_IsString(is)) {
+        size_t ilen = 0;
+        const char *iv = JS_ToCStringLen(ctx, &ilen, is);
+
+        CHECK(iv != NULL, "an element's is value could not be read back as bytes to clone it");
+        custom_elements_created_with_is_value(copy, iv, ilen, JS_UNDEFINED);
+        JS_FreeCString(ctx, iv);
+    }
+    JS_FreeValue(ctx, is);
+    /* DOM §4.9 create an element steps 3-5 with synchronousCustomElements false: a customized built-in (step 4.4)
+       and an autonomous element (step 5.2) are both created in state "undefined" and get an upgrade reaction for
+       the definition. Step 6's no-definition arm is the state the is-value write and ce_state_derive answer. */
+    def = custom_elements_definition_lookup_for_element(ctx, copy_wrap);
+    if (JS_IsObject(def)) {
+        ce_set_state(ctx, copy_wrap, CE_STATE_UNDEFINED);
+        ce_enqueue_upgrade(ctx, copy_wrap, def);
+    }
+    JS_FreeValue(ctx, def);
+    JS_FreeValue(ctx, copy_wrap);
+    JS_FreeValue(ctx, src_wrap);
+}
+
 void custom_elements_install(JSContext *ctx, JSValueConst global)
 {
     JSValue reg;

@@ -3592,13 +3592,12 @@ static lxb_dom_node_t *clone_element_into(lxb_dom_document_t *doc, lxb_dom_eleme
     lxb_dom_element_t *el;
     lxb_dom_attr_t *a;
 
-    /* §4.4 also passes node's `is` VALUE to create-an-element, and nothing in this engine has ever set one —
-       element_create_ns does not take one and lexbor's own element_create is not called. So the copy having
-       none is exact today, and this is the assert that says so rather than a silent omission: the day `is`
-       becomes real, this fires at the one site that would have dropped it. */
+    /* §4.4 also passes node's `is` VALUE to create-an-element. It lives on the element's wrapper
+       (core/html/custom_elements.c), and clone_custom_element_steps carries it with custom_elements_cloned;
+       lexbor's own field is never written. */
     DCHECK(src->is_value == NULL,
-           "an element carries an `is` value and §4.4's clone must pass it to create-an-element — build the "
-           "copy of it here, in the destination document's arena, beside the three names");
+           "an element carries a lexbor `is_value`, which nothing in this engine writes — the is value is "
+           "custom_elements.c's wrapper slot, and a second store of it would be a second answer");
     el = lxb_dom_interface_element(dom_element_interface_create(doc, tag, ns));
     CHECK(el != NULL, "clone a single node: the element copy's interface could not be created");
     /* THE NAMES ARE COPIED AND THEN IMPORTED AS A SET, through name_intern.h's one list of what names an
@@ -3650,6 +3649,20 @@ static lxb_dom_node_t *clone_a_single_node(lxb_dom_document_t *doc, lxb_dom_node
     return copy;
 }
 
+/* §4.4 clone a single node with step 2.4's custom element half for an element: the is value, the registry and
+   create an element's upgrade reaction, which need the realm clone_a_single_node does not take. `copy` is
+   dom_cow's before the wrapper is minted, so the caller notes or places it first.
+   Named residual. Not covered: step 2.2's fallbackRegistry, which only §4.5 importNode's step 5.2 supplies;
+   js_doc_import_node validates it and passes nothing. Next diff builds: NodeCloneState carrying that registry
+   from the import to this call. Absence shows as: importNode with a scoped customElementRegistry, of an element
+   whose own registry is null, producing a copy that resolves no definition in that registry. */
+static void clone_custom_element_steps(JSContext *ctx, lxb_dom_document_t *doc, lxb_dom_node_t *n,
+                                       lxb_dom_node_t *copy)
+{
+    if (n->type == LXB_DOM_NODE_TYPE_ELEMENT)
+        custom_elements_cloned(ctx, lxb_dom_interface_element(n), lxb_dom_interface_element(copy), doc, JS_NULL);
+}
+
 void node_clone_start(JSStepHdr *hdr, NodeCloneState *s, lxb_dom_node_t *node,
                       lxb_dom_document_t *document, bool subtree, int base, int after)
 {
@@ -3698,6 +3711,7 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
                from a clone in, and it is why this arm no longer names `owner_document` at all. */
             s->copy = clone_a_single_node(s->doc, n);
             dom_cow_note_created(s->copy);   /* the clone ROOT only — its descendants are reachable through it */
+            clone_custom_element_steps(ctx, s->doc, n, s->copy);
             pi_attrs_note_cloned(ctx, s->copy);   /* §4.4's switch copies target and data and NOT the map */
         }
         /* NO EARLY RETURN FOR A SHALLOW CLONE. `subtree` gates step 5 and HTML §4.12.3, and step 6 is not
@@ -3715,6 +3729,7 @@ int node_clone_run(JSContext *ctx, JSStepHdr *hdr, NodeCloneState *s, int base)
         s->cnode = clone_a_single_node(s->doc, s->src);
         pi_attrs_note_cloned(ctx, s->cnode);   /* §4.4's switch copies target and data and NOT the map */
         dom_cow_insert_private(s->croot, s->dst, s->cnode);
+        clone_custom_element_steps(ctx, s->doc, s->src, s->cnode);
         hdr->stage = base + NODE_CLONE_PHASE_TEMPLATE;
         return JS_STEP_YIELD;
     }

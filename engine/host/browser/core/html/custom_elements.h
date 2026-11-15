@@ -268,6 +268,14 @@ void custom_elements_mark_failed(JSContext *ctx, JSValueConst wrap);
    would duplicate at the caller the realm resolution this entry exists to own. */
 void custom_elements_created_with_is_value(lxb_dom_element_t *el, const char *is, size_t len,
                                            JSValueConst unknown);
+/* DOM §4.4 Interface Node's clone a single node, steps 2.1-2.4 for an element: `copy` is the element core/dom/node.c
+   made from src's names in `document`, and this performs the rest of "creating an element, given document,
+   node's local name, node's namespace, node's namespace prefix, node's is value, false, and registry" — the
+   registry steps 2.1-2.3 resolve (`fallback` is step 2.2's fallbackRegistry, JS_NULL for none), the is value, and
+   DOM §4.9 create an element's arms with synchronousCustomElements false: a definition found enqueues an upgrade
+   reaction, which the calling [CEReactions] member drains. Both elements are in documents with a realm. */
+void custom_elements_cloned(JSContext *ctx, lxb_dom_element_t *src, lxb_dom_element_t *copy,
+                            lxb_dom_document_t *document, JSValueConst fallback);
 /* `window.customElements` — this realm's Document's CustomElementRegistry, and the `CustomElementRegistry`
    interface object that makes `new CustomElementRegistry()` (a SCOPED one) constructible. */
 void custom_elements_install(JSContext *ctx, JSValueConst global);
