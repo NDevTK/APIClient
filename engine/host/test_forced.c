@@ -21772,14 +21772,16 @@ TF_UNIT void probes_actskey(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `actspress` document (fixture/actspress.h): a click on `apBtn` reaches its listener after the
-   press (the armed control), and no click reaches it without the press's pointerdown or focus. */
+/* The rows of the `actspress` document (fixture/actspress.h): a click on `apBtn` asked as the first act of its
+   world reaches its listener (the armed control, without which the two absence rows below read a run stopped
+   before that arm ran), and no click reaches it without the press's pointerdown or focus. */
 TF_UNIT void probes_actspress(const char *js, Probe *tab, int *n) {
+    static const char alone[] = "\"acts\":[{\"kind\":\"click\",\"target\":\"#apBtn\"";
     const char *ar_why = NULL, *pd_why = NULL, *fo_why = NULL;
     int ar_tt = 1, pd_tt = 1, fo_tt = 1;
 
-    fold_row(&ar_tt, &ar_why, param_value_is(js, "/api/ap/click", "p", "true"),
-             "NOT REACHED: no /api/ap/click record with p=true, so no click on #apBtn followed a pointerdown");
+    fold_row(&ar_tt, &ar_why, sq_witness_has(js, "/api/ap/click", alone, NULL),
+             "NOT REACHED: no witness of an /api/ap/click record states a click on #apBtn as its world's first act");
     fold_row(&pd_tt, &pd_why, !param_value_is(js, "/api/ap/click", "p", "false"),
              "an /api/ap/click record with p=false: a click reached #apBtn's listener with no pointerdown fired at "
              "it first, which no person's click does (Pointer Events' handle native mouse down)");
