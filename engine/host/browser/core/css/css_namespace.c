@@ -17,7 +17,7 @@
 #include "core/css/css_unit_value.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
-#include "solver/concolic.h"   /* §8.1 over unknown external input derives its serialization */
+#include "solver/concolic.h"   /* §8.1 and §7.5 over unknown external input derive their answers */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 enum { M_ESCAPE, M_SUPPORTS, M_N };
@@ -272,6 +272,53 @@ static bool css_supports_property_value(const char *property, const char *value)
     return true;
 }
 
+/* §7.5 over two strings already in hand: the one-argument list at `argc` 1 and the two-argument list at 2.
+   Each operand is a String (a known argument after its conversion, or an unknown's example), so a null encode
+   is allocation alone and is a CHECK. */
+static bool css_supports_run(JSContext *ctx, int argc, JSValueConst a, JSValueConst b)
+{
+    size_t len = 0;
+    const char *sa, *sb;
+    bool r;
+
+    DCHECK(JS_IsString(a) && (argc == 1 || JS_IsString(b)),
+           "§7.5's supports() algorithm was handed an operand that is not a String — a known argument is one "
+           "after its DOMString conversion and an unknown's operand is its example string");
+    sa = JS_ToCStringLen(ctx, &len, a);
+    CHECK(sa != NULL, "cssom: OOM encoding the first argument of §7.5's supports()");
+    if (argc == 1) {
+        r = css_supports_condition_text(sa, len);
+        JS_FreeCString(ctx, sa);
+        return r;
+    }
+    sb = JS_ToCStringLen(ctx, NULL, b);
+    CHECK(sb != NULL, "cssom: OOM encoding the value argument of §7.5's supports()");
+    r = css_supports_property_value(sa, sb);
+    JS_FreeCString(ctx, sa);
+    JS_FreeCString(ctx, sb);
+    return r;
+}
+
+/* §7.5 over unknown external input, which the DOMString conversion places unconverted at either position: the
+   answer is a boolean derived over the arguments, so a gate on it forks. Its example is §7.5 run on each
+   unknown's example string and each known argument; there is none where an unknown holds none. */
+static JSValue css_supports_unknown(JSContext *ctx, int argc, JSValueConst *argv)
+{
+    JSValue s[2] = { JS_UNDEFINED, JS_UNDEFINED }, example = JS_UNDEFINED, r;
+    bool held = true;
+    int i;
+
+    for (i = 0; i < argc; i++) {
+        s[i] = concolic_is(argv[i]) ? concolic_example_string(ctx, argv[i]) : JS_DupValue(ctx, argv[i]);
+        held = held && JS_IsString(s[i]);
+    }
+    if (held) example = JS_NewBool(ctx, css_supports_run(ctx, argc, s[0], s[1]));
+    for (i = 0; i < argc; i++) JS_FreeValue(ctx, s[i]);
+    r = concolic_new_derived(ctx, "CSS Conditional 3 §7.5 supports", argv, argc, example);
+    DCHECK(concolic_is(r), "§7.5 supports() over an unknown argument derived a known value");
+    return r;
+}
+
 /* ONE BODY FOR BOTH OVERLOADS, DISPATCHED ON THE ARGUMENT COUNT AND ON NOTHING ELSE. Web IDL §3.6 Overload
    resolution algorithm's effective overload set for `supports` holds one entry of length 1 and one of length
    2, both with the same type at every position, so steps 3-4 remove one of them by COUNT alone and there is no
@@ -282,30 +329,15 @@ static bool css_supports_property_value(const char *property, const char *value)
    condition would be true. */
 static JSValue js_css_supports(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
-    size_t len = 0;
-    const char *a, *b;
-    bool r;
-
     (void)this_val; (void)magic;
     DCHECK(argc == 1 || argc == 2,
            "§7.5's supports() reached its body at an arity neither of its overload entries has — Web IDL "
            "§3.6 step 5 throws before any conversion for a call shorter than the surviving entry requires, and "
            "the member declares two positions, so a count outside 1..2 is a declaration that does not match "
            "this body");
-    /* Both encodes are allocation-only failures for the reason js_css_escape states above. */
-    a = JS_ToCStringLen(ctx, &len, argv[0]);
-    CHECK(a != NULL, "cssom: OOM encoding the first argument of §7.5's supports()");
-    if (argc == 1) {
-        r = css_supports_condition_text(a, len);
-        JS_FreeCString(ctx, a);
-        return JS_NewBool(ctx, r);
-    }
-    b = JS_ToCStringLen(ctx, NULL, argv[1]);
-    CHECK(b != NULL, "cssom: OOM encoding the value argument of §7.5's supports()");
-    r = css_supports_property_value(a, b);
-    JS_FreeCString(ctx, a);
-    JS_FreeCString(ctx, b);
-    return JS_NewBool(ctx, r);
+    if (concolic_is(argv[0]) || (argc == 2 && concolic_is(argv[1])))
+        return css_supports_unknown(ctx, argc, argv);
+    return JS_NewBool(ctx, css_supports_run(ctx, argc, argv[0], argc == 2 ? argv[1] : JS_UNDEFINED));
 }
 
 /* ---- CSS Typed OM 1 §4.3.5's sixty-three factory functions, as ONE body ------------------------------------
