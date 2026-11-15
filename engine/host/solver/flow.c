@@ -3073,6 +3073,7 @@ void flow_sold_free(JSContext *ctx, FlowSold *s) {
     for (int i = 0; i < s->n_cells; i++) JS_VarRefUnref(ctx, s->cells[i]);
     free(s->cells);
     if (s->g) JS_FlowGraphFree(ctx, s->g);
+    if (s->dom) dom_buf_free(s->dom, s->dom_n);   /* before the stub's DOM base, as flow_release_bulk orders them */
     free(s->head);
     free(s->track);
     free(s);
@@ -3277,17 +3278,21 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     JS_OrphanWalkFree(JS_GetRuntime(ctx), f->orphan_walk);
     f->orphan_walk = NULL;
     /* A written stub keeps its frozen chain, its DOM base and its pin blob for its restore; its head is in the
-       bytes and its DOM head is empty (the sale writes none other). */
+       bytes, and its DOM head's entries move to the stub with their values given back to the graph. */
     if (f->sold) {
-        DCHECK(f->delta != NULL && f->dom_n == 0, "a written stub holds no delta, or a DOM head its bytes do not");
+        DCHECK(f->delta != NULL && f->sold->dom == NULL &&
+                   f->sold->dom_vals == f->dom_n * DOM_COW_HEAD_ENTRY_VALUES,
+               "a written stub holds no delta, or its write took another DOM head's values");
         cow_delta_head_drop(ctx, (CowDelta *)f->delta);
+        dom_cow_head_values_drop(f->dom, f->dom_n);
+        f->sold->dom = f->dom; f->sold->dom_n = f->dom_n; f->sold->dom_cap = f->dom_cap;
     } else {
         if (f->delta && !f->cold) cow_delta_pin((CowDelta *)f->delta, -1);
         cow_delta_release(ctx, (CowDelta *)f->delta); f->delta = NULL;
+        /* The head before the chain below it: a head node inserted under a segment's node is that node's child,
+           and a child is freed before its parent is freed deep. */
+        if (f->dom) dom_buf_free(f->dom, f->dom_n);
     }
-    /* The head before the chain below it: a head node inserted under a segment's node is that node's child, and a
-       child is freed before its parent is freed deep. */
-    if (f->dom) dom_buf_free(f->dom, f->dom_n);
     f->dom = NULL; f->dom_n = f->dom_cap = 0;
     if (!f->sold) {
         dom_base_release(f->dom_base); f->dom_base = NULL;

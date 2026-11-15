@@ -218,9 +218,11 @@ typedef struct {
    register, jobs, frame and the values of its delta's head, JS_FlowGraphWriteFlow), its head's entries around
    those values (cow_delta_head_write), and each register record's standing in the outstanding set at the sale
    (pending_track_states), with a counted reference on each closure cell the head names (`cells`, in the order
-   it names them). Owned by the stub; the restore (engine.c) reads and frees it, flow_release frees it unread. At the RAM floor its bytes (the graph's, the head and the track) move to the disk tier under
-   `spill_key` (engine.h's EngineSpillStore) and come back at its restore; the graph keeps its anchors, cells and
-   holds, which name objects of this process. */
+   it names them), and its parked DOM head, kept as its entries with their values among the graph's last value
+   roots (`dom`, `dom_vals` of them, dom_cow_head_values). Owned by the stub; the restore (engine.c) reads and
+   frees it, flow_release frees it unread. At the RAM floor its bytes (the graph's, the head and the track) move
+   to the disk tier under `spill_key` (engine.h's EngineSpillStore) and come back at its restore; the graph keeps
+   its anchors, cells and holds, which name objects of this process. */
 typedef struct FlowSold {
     struct JSFlowGraph *g;
     uint8_t *head;
@@ -233,6 +235,8 @@ typedef struct FlowSold {
     void **cells;   /* the head's closure cells (JSVarRef), one counted reference each */
     int n_cells;
     int n_acts;     /* the graph's activation roots, the head's activation swaps in the order it names them */
+    void *dom;      /* the DOM head's entries (dom_cow.h's buffer), moved here at the bulk release, or NULL */
+    int dom_n, dom_cap, dom_vals;
     uint64_t spill_key;   /* the disk tier's key while the bytes are there, 0 while they are resident */
     size_t g_n;           /* the graph's byte length while they are there */
 } FlowSold;

@@ -380,6 +380,16 @@ void dom_buf_load(void *buf, int n, int cap);  /* attach a parked buffer as the 
    they are released). Call it BEFORE dom_base_release: a head node inserted under a segment's node is that
    node's child, and a child must be freed before the parent it hangs under is freed deep. */
 void dom_buf_free(void *buf, int n);
+/* A sold member's parked head kept for its restore within the session (solver/engine.c's sale): its entries stay
+   the C records they are, naming baseline and created nodes by pointer, and only their values (each entry's
+   baseline taint shadow, then its flow's) cross through the member's graph. `values` hands them to `take` in
+   entry order, each a reference the callee owns, and answers how many; `values_drop` gives the head's own
+   references back, leaving every value undefined; `values_put` hands the read-back values to the entries, taking
+   each reference, and answers how many it took. An entry holds DOM_COW_HEAD_ENTRY_VALUES of them. */
+#define DOM_COW_HEAD_ENTRY_VALUES 2
+int  dom_cow_head_values(const void *buf, int n, void (*take)(JSValue v, void *arg), void *arg);
+void dom_cow_head_values_drop(void *buf, int n);
+int  dom_cow_head_values_put(void *buf, int n, const JSValue *vals, int n_vals);
 
 /* Persistent-versioned-DOM fork (mirrors the heap's JS_CowFork): freeze the running flow's DOM head into a
    shared immutable base segment (refcount 2) a snapshot-forked sibling references in O(1). The base chain rides

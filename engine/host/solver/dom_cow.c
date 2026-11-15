@@ -3068,6 +3068,43 @@ void dom_buf_free(void *buf, int n) {
     }
     free(b);
 }
+/* An entry's two values are always values (undefined when it holds no shadow), which is what lets dom_buf_free
+   free them unconditionally. */
+enum { DOM_HEAD_ENTRY_VALUES = DOM_COW_HEAD_ENTRY_VALUES };
+int dom_cow_head_values(const void *buf, int n, void (*take)(JSValue v, void *arg), void *arg) {
+    const DomUndo *b = buf;
+
+    DCHECK(g_cow_ctx != NULL && (n == 0 || (b != NULL && (const void *)b != (const void *)g_dom_undo)),
+           "a DOM head's values were taken with no context, from no buffer, or from the running flow's head");
+    for (int i = 0; i < n; i++) {
+        take(JS_DupValue(g_cow_ctx, b[i].sh_old), arg);
+        take(JS_DupValue(g_cow_ctx, b[i].sh_cur), arg);
+    }
+    return n * DOM_HEAD_ENTRY_VALUES;
+}
+void dom_cow_head_values_drop(void *buf, int n) {
+    DomUndo *b = buf;
+
+    DCHECK(g_cow_ctx != NULL && (n == 0 || (b != NULL && (void *)b != (void *)g_dom_undo)),
+           "a DOM head's values were dropped with no context, or from the running flow's head");
+    for (int i = 0; i < n; i++) {
+        JS_FreeValue(g_cow_ctx, b[i].sh_old); b[i].sh_old = JS_UNDEFINED;
+        JS_FreeValue(g_cow_ctx, b[i].sh_cur); b[i].sh_cur = JS_UNDEFINED;
+    }
+}
+int dom_cow_head_values_put(void *buf, int n, const JSValue *vals, int n_vals) {
+    DomUndo *b = buf;
+
+    CHECK(n_vals == n * DOM_HEAD_ENTRY_VALUES, "dom-cow: a sold member's DOM head names another number of values "
+                                               "than its graph read back");
+    for (int i = 0; i < n; i++) {
+        DCHECK(JS_IsUndefined(b[i].sh_old) && JS_IsUndefined(b[i].sh_cur),
+               "a kept DOM head's entry holds a value of its own at its restore — the sale's drop gave each back");
+        b[i].sh_old = vals[i * DOM_HEAD_ENTRY_VALUES];
+        b[i].sh_cur = vals[i * DOM_HEAD_ENTRY_VALUES + 1];
+    }
+    return n * DOM_HEAD_ENTRY_VALUES;
+}
 /* dom_buf_snapshot (the O(delta) selective COPY of a continuation's DOM attribute delta) is DELETED: its sole
    caller (flow_defer_callback) now SHARES the delta via dom_cow_fork's refcounted immutable base segment —
    O(1), and it carries the inserted-node (kind-1) entries the copy dropped as pointer-fragile. */

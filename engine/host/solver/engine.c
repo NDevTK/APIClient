@@ -13526,11 +13526,11 @@ void engine_spill_drop(uint64_t key, size_t len) {
    They hold in-process pointers and are kept as they are, which is sound because they are read back only within
    this session, by this process. Answers 0 when the store refused them, which leaves the stub as it was.
    Its chain's segments no resident chain reaches move separately (engine_chain_spill).
-   Named residual. Not covered: a stub's DOM base and pin blob, its graph's anchors, cells and holds, the
-   component bytes and records its moved segments' entries own, and segments a resident chain also reaches stay
-   resident. Next diff builds: the component blocks written beside their segment's entries. Absence shows as:
-   `pagedFloor` rising with `floorChainStubPodKiB`, `floorChainStubRecKiB` and `floorStubHeldKiB` a large part of
-   `floorLiveKiB`. */
+   Named residual. Not covered: a stub's DOM base, DOM head entries and pin blob, its graph's anchors, cells and
+   holds, the component bytes and records its moved segments' entries own, and segments a resident chain also
+   reaches stay resident. Next diff builds: the component blocks written beside their segment's entries. Absence
+   shows as: `pagedFloor` rising with `floorChainStubPodKiB`, `floorChainStubRecKiB` and `floorStubHeldKiB` a
+   large part of `floorLiveKiB`. */
 static int engine_sale_spill(Flow *f) {
     FlowSold *s = f->sold;
     EngineSpillPart parts[3];
@@ -13741,10 +13741,10 @@ static int sale_tally_json(char *b, size_t cap, const char *key, const SaleTally
 
 /* The values a written member's bytes hold, each a reference the list owns: its function, its register, its
    drive's claim, its agent's jobs (SALE_WRITE_FIXED), then its delta head's values in the order
-   cow_delta_head_write hands them; and the head's closure cells, likewise; and its activations, borrowed, which
-   the graph writes as roots beside the values. */
+   cow_delta_head_write hands them, then its DOM head's (`n_dom` of them, dom_cow_head_values); and the head's
+   closure cells, likewise; and its activations, borrowed, which the graph writes as roots beside the values. */
 enum { SALE_WRITE_FIXED = 4 };
-typedef struct { JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; } SaleVals;
+typedef struct { JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; int n_dom; } SaleVals;
 static void sale_val_take(JSValue v, void *arg) {
     SaleVals *l = arg;
     if (l->n == l->cap) {
@@ -13807,9 +13807,9 @@ static void sale_head_gap(const char *kind, void *arg) {
     h->seen[h->n++] = kind;
 }
 
-/* The gaps a write of `f` would meet, each kind tallied once for this sale: a DOM head (dom_cow.c writes none),
-   the delta head's kinds with no writer, and the graph survey's over the roots the write takes, the flow's ring
-   of parked bases among them. Only the one agent's roots are gathered; a member of several agents waits on its
+/* The gaps a write of `f` would meet, each kind tallied once for this sale: the delta head's kinds with no
+   writer, and the graph survey's over the roots the write takes, its DOM head's values and the flow's ring of
+   parked bases among them. Only the one agent's roots are gathered; a member of several agents waits on its
    reason whatever its gaps. The roots and the head's bytes are left in `vals`/`head` for the write. Answers -1,
    tallying nothing, when the survey's storage was refused. */
 static int sale_shape_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
@@ -13844,16 +13844,12 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
     if (hg.n == 0 && f->delta)
         *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take,
                                        sale_act_take, vals, head);
+    vals->n_dom = dom_cow_head_values(f->dom, f->dom_n, sale_val_take, vals);
     gr = (JSFlowGraphRoots){ .vals = vals->v, .frames = frames, .parked = parked, .acts = vals->a,
                              .n_vals = vals->n, .n_frames = frames[0] != NULL, .n_parked = parked[0] != NULL,
                              .n_acts = vals->na, .refusable = true };
     g = JS_FlowGraphSurvey(g_sess_ctx, &gr, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0);
     if (g == NULL) return -1;
-    if (f->dom_n) {
-        sale_tally(&g_sale_gap_kinds, &g_sale_gap_kinds_n, "dom head");
-        kinds[n_kinds++] = strdup("dom head");   /* first, so the array has room */
-        gaps++;
-    }
     for (int i = 0; i < hg.n; i++) {
         sale_tally(&g_sale_gap_kinds, &g_sale_gap_kinds_n, hg.seen[i]);
         if (n_kinds < SALE_SHAPE_KINDS) kinds[n_kinds++] = strdup(hg.seen[i]);
@@ -13900,6 +13896,7 @@ static FlowSold *sale_write(Flow *f, SaleVals *vals, uint8_t *head, size_t head_
     }
     s->g = g;
     s->n_vals = vals->n;
+    s->dom_vals = vals->n_dom;   /* the DOM head's entries move to the stub at the bulk release */
     s->head = head;
     s->head_n = head_n;
     s->cells = vals->c;   /* the head's cells move to the stub */
@@ -13925,8 +13922,10 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
 
     DCHECK(f->cold && s != NULL && s->n_vals >= SALE_WRITE_FIXED && f->n_agents == 1 && f->delta != NULL &&
                JS_IsUndefined(f->fn) && JS_IsUndefined(f->agents[0].jobs) && f->agents[0].frame == NULL &&
-               f->parked == NULL,
-           "a restore was asked of a member that is not a written stub holding no bulk");
+               f->parked == NULL && f->dom == NULL && f->dom_n == 0 &&
+               s->dom_vals == s->dom_n * DOM_COW_HEAD_ENTRY_VALUES && s->n_vals >= SALE_WRITE_FIXED + s->dom_vals,
+           "a restore was asked of a member that is not a written stub holding no bulk, or whose kept DOM head "
+           "and its values disagree");
     flow_restore_begin(f);
     if (s->spill_key) engine_sale_fill(s);
     cow_chain_fill((CowDelta *)f->delta);
@@ -13943,10 +13942,14 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     f->orphan_claim_fn = vals[2];
     f->agents[0].jobs = vals[3];
     used = cow_delta_head_read(ctx, (CowDelta *)f->delta, s->head, s->head_n, vals + SALE_WRITE_FIXED,
-                               s->n_vals - SALE_WRITE_FIXED, s->cells, s->n_cells, acts, s->n_acts);
+                               s->n_vals - SALE_WRITE_FIXED - s->dom_vals, s->cells, s->n_cells, acts, s->n_acts);
     s->n_cells = 0;   /* the head's entries took the cells' and the activations' references */
-    CHECK(used == s->n_vals - SALE_WRITE_FIXED, "engine: a sold member's head took another number of values than "
-                                                "its write handed");
+    CHECK(used == s->n_vals - SALE_WRITE_FIXED - s->dom_vals, "engine: a sold member's head took another number of "
+                                                              "values than its write handed");
+    /* The DOM head the stub kept, its values back in its entries, attached at the switch-in as any parked one. */
+    dom_cow_head_values_put(s->dom, s->dom_n, vals + SALE_WRITE_FIXED + used, s->dom_vals);
+    f->dom = s->dom; f->dom_n = s->dom_n; f->dom_cap = s->dom_cap;
+    s->dom = NULL; s->dom_n = s->dom_cap = 0;
     if (s->framed) f->agents[0].frame = frames[0];
     if (s->parked) f->parked = parked[0];
     pending_restore(f->pending, stand_ins, s->track, s->track_n);
