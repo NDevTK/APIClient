@@ -504,6 +504,7 @@ void style_sheet_list_init(JSContext *ctx)
     static const IdlArgType ONE_ULONG[1] = { IDL_UNSIGNED_LONG };
 
     if (g_list_class) return;   /* one AGENT, one class and one pool entry */
+    idl_indexed_declare(&SSL_INDEXED);
     JS_NewClassID(JS_GetRuntime(ctx), &g_list_class);
     JS_NewClass(JS_GetRuntime(ctx), g_list_class, &d);
     agent_state_class("element", &g_list_class, "CSSOM §6.2.2 \"The StyleSheetList Interface\"'s class");

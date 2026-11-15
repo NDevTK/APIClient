@@ -6528,6 +6528,7 @@ void cssom_init(JSContext *ctx)
     static const char PAGE_PROTO[]        = "CSSOM §6.4.7 CSSPageDescriptors.prototype";
 
     DCHECK(!g_ready, "cssom_init ran twice — one instance is one document");
+    idl_indexed_declare(&CSSD_INDEXED);
     /* The shorthand table's own invariants, asserted before anything reads it — §6.6's serialization walks it
        in both directions and the cascade walks it in one, so a row that disagrees with itself is a wrong
        string and a wrong computed value at once. */

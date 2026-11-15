@@ -774,6 +774,7 @@ void attr_init(JSContext *ctx)
     JSClassDef ad = { "Attr" }, nd = { "NamedNodeMap" };
 
     DCHECK(!g_ready, "attr_init ran twice — the interfaces are declared once per AGENT");
+    idl_indexed_declare(&NNM_INDEXED);
     g_nnm_key = JS_NewSymbol(ctx, "namedNodeMapOwner", false);
     CHECK(!JS_IsException(g_nnm_key), "the NamedNodeMap owner key could not be allocated");
     JS_NewClassID(JS_GetRuntime(ctx), &g_attr_class);

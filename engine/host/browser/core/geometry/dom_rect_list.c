@@ -171,6 +171,7 @@ void dom_rect_list_init(JSContext *ctx)
     /* NOT `if (g_list_class) return;` — one declaration site, so it could never be true, and it hid
        dom_rect_list_free leaving the class id set. See core/agent_state.h. */
     DCHECK(g_list_class == 0, "dom_rect_list_init ran twice — the class is declared once per AGENT");
+    idl_indexed_declare(&DOM_RECT_LIST_INDEXED);
     JS_NewClassID(JS_GetRuntime(ctx), &g_list_class);
     JS_NewClass(JS_GetRuntime(ctx), g_list_class, &d);
     g_rects_key = JS_NewSymbol(ctx, "domRectListRects", false);

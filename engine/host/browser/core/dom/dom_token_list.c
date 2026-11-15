@@ -1159,6 +1159,7 @@ void dom_token_list_init(JSContext *ctx)
     JSClassDef d = { "DOMTokenList" };
 
     DCHECK(!g_ready, "dom_token_list_init ran twice — the interface is declared once per AGENT");
+    idl_indexed_declare(&TOKEN_LIST_INDEXED);
     {
         int i;
         for (i = 0; i < TL_N; i++) {

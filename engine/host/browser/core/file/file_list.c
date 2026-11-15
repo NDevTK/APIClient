@@ -273,6 +273,7 @@ void file_list_init(JSContext *ctx)
     static const IdlArgType ITEM_ARGS[1] = { IDL_UNSIGNED_LONG };
 
     DCHECK(!g_ready, "file_list_init ran twice — the interface is declared once per AGENT");
+    idl_indexed_declare(&FILE_LIST_INDEXED);
     /* THE CLASS EXISTS FOR THE PER-REALM PROTOTYPE SLOT ALONE, exactly as §4's File class does: a FileList
        INSTANCE wears idl_indexed.c's class, because the indexed property getter is what the object IS. */
     JS_NewClassID(JS_GetRuntime(ctx), &g_fl_class);

@@ -1186,8 +1186,9 @@ typedef struct JSRecordBorrow {
     uint32_t (*name)(const void *rec, const void *field);
     void *(*resolve)(const void *rec, const void *field, uint32_t name);
 } JSRecordBorrow;
-/* A derived state's statement (JS_REC_CACHE): a flow graph writes none of it, and `rebuild` derives it again from
-   the rebuilt record before any borrowed pointer resolves (NULL refuses the record); `release` frees it. */
+/* A derived state's statement (JS_REC_CACHE): a flow graph writes only whether it is present, and `rebuild`
+   derives a present one again from the rebuilt record before any borrowed pointer resolves (NULL refuses the
+   record); `release` frees it. */
 typedef struct JSRecordCache {
     void (*release)(JSRuntime *rt, void *cache);
     void *(*rebuild)(const void *rec);

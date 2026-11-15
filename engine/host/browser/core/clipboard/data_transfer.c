@@ -907,6 +907,7 @@ void data_transfer_init(JSContext *ctx)
     static const IdlArgType ONE_ANY[1] = { IDL_ANY };
 
     DCHECK(!g_ready, "data_transfer_init ran twice — the interfaces are declared once per agent");
+    idl_indexed_declare(&ITEM_LIST_INDEXED);
     class_new(ctx, &g_dt_class, "DataTransfer");
     class_new(ctx, &g_list_class, "DataTransferItemList");
     class_new(ctx, &g_item_class, "DataTransferItem");

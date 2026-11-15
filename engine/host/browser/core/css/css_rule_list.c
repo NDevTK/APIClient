@@ -179,6 +179,7 @@ void css_rule_list_init(JSContext *ctx)
     static const IdlArgType ONE_ULONG[1] = { IDL_UNSIGNED_LONG };
 
     if (g_list_class) return;   /* one AGENT, one class and one pool entry */
+    idl_indexed_declare(&CRL_INDEXED);
     JS_NewClassID(JS_GetRuntime(ctx), &g_list_class);
     JS_NewClass(JS_GetRuntime(ctx), g_list_class, &d);
     agent_state_class("element", &g_list_class, "CSSOM §6.4.1 \"The CSSRuleList Interface\"'s class");

@@ -32,6 +32,7 @@
  * ITERATION IS THE SPEC'S OWN ANSWER: §3.7.9 Iterable declarations' define the iteration methods, step 1.1
  * gives an interface with an indexed getter %Array.prototype.values% as its @@iterator. Not a lookalike — the actual function, which works because the
  * object is array-like by construction. `for (const c of el.classList)` is ordinary code that had nothing. */
+#include <stddef.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -105,10 +106,90 @@ static bool has_indexed_setter(const IdlIndexedDecl *d)
     return false;
 }
 
-/* THE PER-OBJECT STATE. The decl alone used to be the opaque, which was right while an indexed object had
-   nothing of its own; an index cache is per-collection, so the object needs a place to keep one. The scratch
-   is allocated in the same block and handed out by idl_indexed_cache. */
-typedef struct { const IdlIndexedDecl *decl; } IdlIndexedObj;
+/* The per-object state: the interface's decl, borrowed, and the index cache the decl asks for (`cache_size`
+   bytes, zeroed, or NULL for none), which is derived state: valid only while dom_cow_version and its owner
+   stand still, so a flow graph writes none of its bytes and a rebuilt object starts with an empty one. The
+   record's layout (RECORD_LAYOUT) is how the runtime frees it and a flow graph writes it. */
+typedef struct { const IdlIndexedDecl *decl; void *cache; size_t cache_size; } IdlIndexedObj;
+
+/* Every decl an object can be built with, declared at its component's init: a flow graph names a decl by its
+   interface's name, which is the same in every process of this build, and resolves the name here. A fact about
+   the binary, so it outlives any runtime. */
+enum { IDL_INDEXED_DECLS = 32 };
+static const IdlIndexedDecl *g_decls[IDL_INDEXED_DECLS];
+static uint32_t g_decl_names[IDL_INDEXED_DECLS];
+static int g_n_decls;
+
+static uint32_t decl_name_of(const IdlIndexedDecl *d)
+{
+    uint32_t h = 2166136261u;   /* FNV-1a over the interface's name */
+
+    for (const unsigned char *c = (const unsigned char *)d->interface_name; *c; c++) h = (h ^ *c) * 16777619u;
+    return h ? h : 1;
+}
+static bool decl_is_declared(const IdlIndexedDecl *d)
+{
+    for (int i = 0; i < g_n_decls; i++)
+        if (g_decls[i] == d) return true;
+    return false;
+}
+void idl_indexed_declare(const IdlIndexedDecl *decl)
+{
+    uint32_t name;
+
+    DCHECK(decl != NULL && decl->interface_name != NULL, "an indexed decl was declared with no interface name");
+    if (decl_is_declared(decl)) return;
+    name = decl_name_of(decl);
+    for (int i = 0; i < g_n_decls; i++)
+        DCHECKF(g_decl_names[i] != name, "indexed decls for %s and %s share a flow graph name — two decls of one "
+                "interface, or a hash collision, which the name has to tell apart", g_decls[i]->interface_name,
+                decl->interface_name);
+    CHECK(g_n_decls < IDL_INDEXED_DECLS, "more indexed decls were declared than the table holds");
+    g_decls[g_n_decls] = decl;
+    g_decl_names[g_n_decls++] = name;
+}
+
+static uint32_t record_decl_name(const void *rec, const void *field)
+{
+    const IdlIndexedDecl *d = *(const IdlIndexedDecl *const *)field;
+
+    (void)rec;
+    DCHECKF(decl_is_declared(d), "an indexed object holds %s's decl, which its component never declared",
+            d->interface_name);
+    return decl_name_of(d);
+}
+static void *record_decl_resolve(const void *rec, const void *field, uint32_t name)
+{
+    (void)rec; (void)field;
+    for (int i = 0; i < g_n_decls; i++)
+        if (g_decl_names[i] == name) return (void *)g_decls[i];
+    return NULL;
+}
+static void record_cache_release(JSRuntime *rt, void *cache)
+{
+    (void)rt;
+    free(cache);
+}
+static void *record_cache_rebuild(const void *rec)
+{
+    const IdlIndexedObj *o = rec;
+
+    return o->cache_size ? calloc(1, o->cache_size) : NULL;
+}
+static bool record_valid(const void *rec)
+{
+    const IdlIndexedObj *o = rec;
+
+    return o->cache_size == o->decl->cache_size && (o->cache != NULL) == (o->cache_size != 0);
+}
+static const JSRecordBorrow RECORD_DECL = { "Web IDL indexed-property decl", record_decl_name, record_decl_resolve };
+static const JSRecordCache RECORD_CACHE = { record_cache_release, record_cache_rebuild };
+static const JSRecordField RECORD_FIELDS[] = {
+    { offsetof(IdlIndexedObj, decl), JS_REC_BORROWED, 0, NULL, NULL, &RECORD_DECL },
+    { offsetof(IdlIndexedObj, cache), JS_REC_CACHE, 0, NULL, NULL, NULL, &RECORD_CACHE },
+};
+static const JSRecordLayout RECORD_LAYOUT = { sizeof(IdlIndexedObj), NULL, 0, RECORD_FIELDS, 2, NULL, false, NULL,
+                                              record_valid };
 
 static const IdlIndexedDecl *decl_of(JSValueConst obj)
 {
@@ -119,14 +200,11 @@ static const IdlIndexedDecl *decl_of(JSValueConst obj)
 void *idl_indexed_cache(JSValueConst obj)
 {
     IdlIndexedObj *o = JS_GetOpaque(obj, g_class);
-    if (!o || !o->decl->cache_size) return NULL;
-    return (char *)o + sizeof(IdlIndexedObj);
-}
 
-static void idl_indexed_finalizer(JSRuntime *rt, JSValue val)
-{
-    IdlIndexedObj *o = JS_GetOpaque(val, g_class);
-    js_free_rt(rt, o);
+    if (!o || !o->decl->cache_size) return NULL;
+    DCHECK(o->cache != NULL && o->cache_size == o->decl->cache_size,
+           "an indexed object's cache is absent, or sized for another decl than the one it holds");
+    return o->cache;
 }
 
 static int indexed_getters_cmp(const void *key, const void *row)
@@ -464,7 +542,7 @@ static JSClassExoticMethods g_exotic = {
 };
 
 static JSClassDef g_class_def = {
-    "IndexedProperties", idl_indexed_finalizer, NULL, NULL, &g_exotic
+    "IndexedProperties", NULL, NULL, NULL, &g_exotic, &RECORD_LAYOUT
 };
 
 void idl_indexed_init(JSContext *ctx)
@@ -490,14 +568,20 @@ JSValue idl_indexed_new(JSContext *ctx, JSValueConst proto, const IdlIndexedDecl
     DCHECK(g_ready, "an indexed-property object was built before its class was registered");
     DCHECK(decl != NULL, "an indexed-property object was built with no decl");
     DCHECK_DECL(decl);
+    DCHECKF(decl_is_declared(decl), "an indexed-property object was built with %s's decl, which its component's "
+            "init never declared (idl_indexed_declare), so no flow graph can name it", decl->interface_name);
     obj = JS_NewObjectProtoClass(ctx, proto, g_class);
     if (JS_IsException(obj)) return obj;
     {
         /* The decl is BORROWED, and that is why it is a static per-interface constant: it must outlive every
            object. The CACHE is per object and zeroed, which is what "nothing cached yet" is spelled as. */
-        IdlIndexedObj *o = js_mallocz(ctx, sizeof(IdlIndexedObj) + decl->cache_size);
+        IdlIndexedObj *o = calloc(1, sizeof *o);
+
         CHECK(o != NULL, "an indexed-property object could not allocate its per-object state");
         o->decl = decl;
+        o->cache_size = decl->cache_size;
+        o->cache = decl->cache_size ? calloc(1, decl->cache_size) : NULL;
+        CHECK(!decl->cache_size || o->cache != NULL, "an indexed-property object could not allocate its cache");
         JS_SetOpaque(obj, o);
     }
     return obj;

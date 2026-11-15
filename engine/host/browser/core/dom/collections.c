@@ -1198,6 +1198,8 @@ void collections_init(JSContext *ctx)
     JSClassDef nl = { "NodeList" }, hc = { "HTMLCollection" };
 
     DCHECK(!g_ready, "collections_init ran twice — the interfaces are declared once per AGENT");
+    idl_indexed_declare(&NODELIST_INDEXED);
+    idl_indexed_declare(&HTMLCOLL_INDEXED);
     g_key = JS_NewSymbol(ctx, "collectionSlots", false);
     g_cache_key = JS_NewSymbol(ctx, "collectionCache", false);
     CHECK(!JS_IsException(g_key) && !JS_IsException(g_cache_key),

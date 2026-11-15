@@ -43,6 +43,10 @@ void *idl_indexed_cache(JSValueConst obj);
 void idl_indexed_init(JSContext *ctx);
 void idl_indexed_free(JSRuntime *rt);
 
+/* Declares `decl` as one an object can be built with, which names it to a flow graph: each component calls it
+   for each of its decls at its init, before it builds an object with one (asserted there). Idempotent. */
+void idl_indexed_declare(const IdlIndexedDecl *decl);
+
 /* A new object with `proto` that answers index lookups through `decl`. The decl is BORROWED and must outlive
    the runtime, which is what makes it a static per-interface constant rather than per-instance state. */
 JSValue idl_indexed_new(JSContext *ctx, JSValueConst proto, const IdlIndexedDecl *decl);

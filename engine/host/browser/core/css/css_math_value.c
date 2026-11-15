@@ -790,6 +790,7 @@ void css_math_value_init(JSContext *ctx)
     DCHECK(g_abstract_class == 0,
            "css_math_value_init ran twice — the interfaces are declared once per AGENT, and a second set of "
            "class ids would leave every math value already built branded with the first");
+    idl_indexed_declare(&NA_INDEXED);
     JS_NewClassID(JS_GetRuntime(ctx), &g_abstract_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_abstract_class, &abstract_def) == 0,
           "CSSMathValue: the class could not be declared");

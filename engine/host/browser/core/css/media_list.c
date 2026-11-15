@@ -470,6 +470,7 @@ void media_list_init(JSContext *ctx)
     static const IdlArgType ONE_STR[1] = { IDL_DOMSTRING };
 
     if (g_list_class) return;   /* one AGENT, one class and one set of pool entries */
+    idl_indexed_declare(&ML_INDEXED);
     JS_NewClassID(JS_GetRuntime(ctx), &g_list_class);
     JS_NewClass(JS_GetRuntime(ctx), g_list_class, &d);
     agent_state_class("element", &g_list_class, "CSSOM §4.4 \"The MediaList Interface\"'s class");

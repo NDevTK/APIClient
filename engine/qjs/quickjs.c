@@ -48517,8 +48517,9 @@ static void fg_props(FGWriter *w, FGBuf *out, JSObject *p, int from)
 
 /* A host record by its layout (quickjs.h's JSRecordLayout): a flexible record's size, then the record's bytes
    with every owned slot zeroed, then its values, then each pointer field by its kind with the count it holds: a
-   realm by the graph's realm table, a borrowed pointer by its layout's name for it, and an owner's reference and a
-   derived state as nothing, since one is the object the body belongs to and the other is derived again. */
+   realm by the graph's realm table, a borrowed pointer by its layout's name for it, a derived state by whether it
+   is present, since the read derives a present one again, and an owner's reference as nothing, since it is the
+   object the body belongs to. */
 static void fg_cstr(FGBuf *out, const char *c)
 {
     if (!c) { fg_u8(out, 'N'); return; }
@@ -48553,7 +48554,7 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
                     "says it gives up before an object owns it", (unsigned)f->off);
             continue;
         }
-        if (f->kind == JS_REC_CACHE) continue;   /* derived again at the read */
+        if (f->kind == JS_REC_CACHE) { fg_u8(out, ptr ? 'P' : 'N'); continue; }   /* a present one derived again */
         if (f->kind == JS_REC_OWNER) {
             DCHECKF(w->rec_owner && JS_VALUE_GET_TAG(*(const JSValue *)(b + f->off)) == JS_TAG_OBJECT &&
                         JS_VALUE_GET_OBJ(*(const JSValue *)(b + f->off)) == w->rec_owner,
@@ -50015,7 +50016,11 @@ static void fg_rrecord_into(FGReader *r, void *rec, size_t sz, const JSRecordLay
         }
         if (f->kind == JS_REC_CSTR) { *slot = fg_rcstr(r, l); continue; }
         if (f->kind == JS_REC_NULL) continue;   /* the zeroed bytes it was written as */
-        if (f->kind == JS_REC_CACHE) {   /* zeroed until every record is rebuilt (fg_rresolve) */
+        if (f->kind == JS_REC_CACHE) {   /* a present one is NULL until every record is rebuilt (fg_rresolve) */
+            t = fg_r8(r);
+            CHECK(t == 'P' || t == 'N', "flow graph: a record's derived state carries an unknown tag");
+            *slot = NULL;
+            if (t == 'N') continue;
             r->caches = fg_room(r->caches, r->n_caches, &r->cap_caches, sizeof *r->caches);
             r->caches[r->n_caches].slot = slot;
             r->caches[r->n_caches].rec = rec;
