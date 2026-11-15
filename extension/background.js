@@ -158,28 +158,14 @@ chrome.webRequest.onErrorOccurred.addListener(_wrRelay("onErrorOccurred"), _WR_F
    worker's memory, so an eviction empties it and an injection after one is refused, never widened. */
 const _attackerTabs = new Set();
 const _PROBE_INJECTORS = {
-  /* THE ATTACKER DOCUMENT'S RUN BUTTON, IN THE MAIN WORLD OF A REGISTRABLE ORIGIN. The user's click is the
-     whole reason a button exists: HTML §7.2.2.1 "Opening and closing windows" step 12 reaches the rules for
-     choosing a navigable, and a popup blocker is that algorithm answering with no navigable — which a real
-     click prevents and nothing this extension can fake does. A `debugger`-permission synthetic gesture was
-     never on the table and is not needed.
-     IT CARRIES CONSTANTS AND THE ENGINE'S OWN PAYLOAD, NOTHING COMPOSED HERE. `pocJs` is what the engine
-     fire-verified and what `buildLiveDelivery` shaped for this source's real browser transform; this function
-     does not alter it, because altering it would make the thing verified different from the thing run, and
-     §LIVE-VERIFY's whole content is that the two are the same artifact.
-     THE MARKER IS THE CORRELATION AND IS CHECKED FOR PRESENCE ONLY. It rides INSIDE the payload, which posts it
-     back to this window when it runs (`pocAttackerWitness`), and this document is an untrusted third-party page,
-     so nothing here may assert on what comes back through it — the trusted zone decides delivery from the
-     browser's own facts (offscreen-brain.js `_recordProbeDelivery`), and everything this function states is
-     PAGE-CLAIMED.
-     IT IS IDEMPOTENT PER MARKER because the offscreen may re-arm a session, and two buttons for one marker
-     would let one click report twice and the other never. A second injection for the SAME marker replaces its
-     own overlay; one for a DIFFERENT marker replaces it too, since a tab holds one live verify at a time.
-     AN `EvalError` IS A DISTINCT STATE AND IS REPORTED AS ONE. The MAIN world is governed by the PAGE's CSP,
-     so an attacker origin that ships `script-src` without `'unsafe-eval'` cannot evaluate the payload at all —
-     which is a refusal naming that policy, and not a delivery that failed to fire. Folding the two together
-     would hand §LIVE-VERIFY a no-hit for a reason that is not an engine divergence, which is the exact defect
-     the sandboxed attacker page was retired for. */
+  /* The attacker document's Run button, in the MAIN world of a registrable origin. The person's click is the
+     activation HTML §7.2.2.1 "Opening and closing windows" needs past a popup blocker. It evaluates `pocJs`, the
+     engine's payload as `buildLiveDelivery` placed it, unaltered, so the thing run is the thing verified. The
+     marker rides inside the payload, which posts it back to this window (`pocAttackerWitness`); this document
+     is an untrusted third-party page, so what it states is page-claimed and the trusted zone decides delivery
+     from the browser's commit. A second injection replaces the overlay, since a tab holds one live verify. An
+     `EvalError` (an attacker origin whose CSP has no 'unsafe-eval') is reported as its own state, a policy
+     refusal and not a delivery that failed to fire. */
   pocAttackerButton: (pocJs, marker) => {
     const ID = "__apiclient_poc_overlay";
     const prev = document.getElementById(ID);
