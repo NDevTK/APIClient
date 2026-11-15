@@ -34,6 +34,11 @@ size_t c_alloc_span_take(size_t *refused);
 /* Whether this build measures a span: not under a sanitizer. */
 int    c_alloc_span_measured(void);
 
+/* Whether the allocator holds one block of `n` bytes now: it is allocated and freed at once. Through the allocator
+   underneath rather than `malloc`, because a compiler may delete a malloc whose block is freed unread and answer
+   that it succeeded. */
+int c_alloc_probe(size_t n);
+
 typedef struct CAllocCensus {
     size_t    arena;
     long long residue;

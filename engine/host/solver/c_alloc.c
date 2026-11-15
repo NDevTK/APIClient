@@ -50,6 +50,15 @@ void c_alloc_census(CAllocCensus *out)
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
 
+int c_alloc_probe(size_t n)
+{
+    void *volatile p = malloc(n);   /* volatile: the store keeps the allocation the compiler could delete */
+    int held = p != NULL;
+
+    free(p);
+    return held;
+}
+
 size_t c_alloc_span_take(size_t *refused)
 {
     if (refused) *refused = 0;
@@ -261,6 +270,17 @@ size_t c_alloc_live(void)
 }
 
 int c_alloc_span_measured(void) { return 1; }
+
+int c_alloc_probe(size_t n)
+{
+    void *p;
+
+    C_ALLOC_ENTER();
+    p = C_ALLOC_MALLOC(n);
+    if (!p) return 0;
+    C_ALLOC_FREE(p);
+    return 1;
+}
 
 void c_alloc_span_open(void)
 {

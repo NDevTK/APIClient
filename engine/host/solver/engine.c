@@ -14624,14 +14624,11 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
 }
 
 /* Sells or moves at rest until one block of `bytes` can be allocated, or nothing is left to sell: 1 once it fits,
-   0 at the floor. The probe is freed at once; what it proves is that the allocator holds `bytes` together now,
-   which is at least what a composition spending them in pieces needs. */
+   0 at the floor. The probe (c_alloc_probe) proves that the allocator holds `bytes` together now, which is at least
+   what a composition spending them in pieces needs. */
 static int engine_headroom_at_rest(size_t bytes) {
     for (;;) {
-        void *p;
-        if (bytes == 0) return 1;
-        p = malloc(bytes);   /* a probe: the sale below is the one this loop makes, at rest */
-        if (p) { free(p); return 1; }
+        if (bytes == 0 || c_alloc_probe(bytes)) return 1;   /* the sale below is the one this loop makes, at rest */
         if (!engine_reclaim_at_rest()) {
             /* The floor: the composition's own CHECK answers. Reached only with nothing left to sell, so a frontier
                still holding resident members other than the running one means the probe asked for what no sale can
