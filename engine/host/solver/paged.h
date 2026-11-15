@@ -9,7 +9,10 @@
 #include <stddef.h>
 
 #include "check.h"
-#include "solver/buckets.h"
+
+#define BUCKET_PAGE ((size_t)512)
+/* A page: the largest block a structure sized by the frontier may ask for. */
+#define BUCKET_PAGE_BYTES (BUCKET_PAGE * sizeof(void *))
 
 typedef struct {
     void  *root;         /* a leaf at height 0, else BUCKET_PAGE child pointers; NULL while nothing is made */
@@ -27,6 +30,8 @@ typedef struct {
 int paged_grow(Paged *a, size_t n);
 /* Frees every block; the array is empty and may grow again. */
 void paged_free(Paged *a);
+/* Its blocks' bytes in c_alloc_block's unit, for an owner census. */
+size_t paged_blocks(const Paged *a);
 
 static inline void *paged_at(const Paged *a, size_t i)
 {

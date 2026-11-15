@@ -1,6 +1,7 @@
 #include <stdlib.h>
 
 #include "solver/paged.h"
+#include "solver/c_alloc.h"
 
 _Static_assert(BUCKET_PAGE == (size_t)1 << 9, "paged_at indexes an interior level by nine bits of the slot");
 
@@ -60,3 +61,15 @@ void paged_free(Paged *a)
     a->n = 0;
     a->height = 0;
 }
+
+static size_t paged_node_blocks(const void *node, int h)
+{
+    size_t s = c_alloc_block(node);
+
+    if (h > 0)
+        for (size_t k = 0; k < BUCKET_PAGE; k++)
+            if (((void *const *)node)[k]) s += paged_node_blocks(((void *const *)node)[k], h - 1);
+    return s;
+}
+
+size_t paged_blocks(const Paged *a) { return a->root ? paged_node_blocks(a->root, a->height) : 0; }

@@ -18,21 +18,18 @@
 #include "solver/pending.h"   /* a host-owed member's register, read at a wake */
 #include "solver/c_alloc.h"   /* a member's own blocks and the largest block the census asks */
 #include "solver/buckets.h"   /* the ledgers' and the identities' paged chained tables */
+#include "solver/paged.h"     /* the registry's pages */
 #include "check.h"
 #include <stdlib.h>
 #include <math.h>      /* INFINITY: the `nmax` of a treap subtree holding no never-dispatched member */
 #include <string.h>    /* memset */
 
-/* The registry: member `i` is FLOW_AT(i), held in pages of FLOW_REG_PAGE pointers, so admitting a member asks the
-   allocator for at most a page, never one block the frontier's size, which at the RAM floor only new address space
-   could answer. `g_flow_dir` holds `g_flows_cap / FLOW_REG_PAGE` pages in `g_flow_dir_cap` slots.
-   Named residual. Not covered: the directory, one block of a pointer per page, which passes a page at 2^18 members.
-   Next diff builds: a second level of pages. Absence shows as: a refused request of the directory's size, members / 64
-   bytes, at a member's admission while the free chunks hold far more. */
-#define FLOW_REG_PAGE 512
-#define FLOW_AT(i) (g_flow_dir[(i) / FLOW_REG_PAGE][(i) % FLOW_REG_PAGE])
-static Flow ***g_flow_dir = NULL;
-static int g_flows_n = 0, g_flows_cap = 0, g_flow_dir_cap = 0;
+/* The registry: member `i` is FLOW_AT(i), held in a Paged array of pointers (solver/paged.h), so admitting a member
+   asks the allocator for at most a page at every frontier size, never one block the frontier's size, which at the
+   RAM floor only new address space could answer. */
+static Paged g_flow_reg = PAGED_INIT(Flow *, reclaim_calloc);
+#define FLOW_AT(i) (*(Flow **)paged_at(&g_flow_reg, (size_t)(i)))
+static int g_flows_n = 0;
 static long g_rank_changes = 0;   /* the rank-change event counted for the life of the instance, commensurable
                                      with the scan counters, which nothing resets either (see
                                      frontier_rank_changed for why the generation number is not) */
@@ -171,14 +168,9 @@ typedef struct FlowCodeSite FlowCodeSite;
 
 BUCKETS_DEFINE(FlowCodeBuckets, FlowCodeSite, reclaim_calloc)
 BUCKETS_DEFINE(FlowSiteBuckets, FlowSite, reclaim_calloc)
-/* A family table's own blocks, its page array and each page, in c_alloc_block's unit, for the owner census. */
+/* A family table's own blocks in c_alloc_block's unit, for the owner census. */
 #define FLOW_BUCKETS_BLOCKS(Name)                                                                               \
-    static size_t Name##_blocks(const Name *b) {                                                               \
-        size_t s = c_alloc_block(b->pages);                                                                    \
-        for (size_t k = 0; b->pages && k < b->cap / bucket_page(b->cap); k++)                                  \
-            s += c_alloc_block(b->pages[k]);                                                                   \
-        return s;                                                                                              \
-    }
+    static size_t Name##_blocks(const Name *b) { return b->cap ? paged_blocks(&b->heads) : 0; }
 FLOW_BUCKETS_BLOCKS(FlowCodeBuckets)
 FLOW_BUCKETS_BLOCKS(FlowSiteBuckets)
 
@@ -1299,8 +1291,7 @@ int flow_cow_entries_naming(JSValueConst v)
 }
 
 void flow_registry_init(const char *doc_name) {
-    /* The frontier this replaces must have gone. The assignment below drops `g_flow_dir`, so a registry raised over a
-       live frontier leaks every standing flow (its COW delta, DOM head, suspended frame and queued jobs), and no
+    /* The frontier this replaces must have gone. A registry raised over a live frontier leaks every standing flow (its COW delta, DOM head, suspended frame and queued jobs), and no
        per-member invariant can see it because no member is left to ask. `g_arrivals - g_departures` counts the
        members this instance still holds; it is checked against `g_flows_n` rather than zero so this is the
        identity the census publishes, not a second claim. */
@@ -1317,7 +1308,8 @@ void flow_registry_init(const char *doc_name) {
                g_sx_n[SX_CHAIN] == 0,
            "the flow registry is coming up over an order's index or a record index that still holds members — a "
            "departure that skipped flow_ix_remove or flow_holds_drop, whose nodes are about to be freed under it");
-    g_flow_dir = NULL; g_flows_n = 0; g_flows_cap = 0; g_flow_dir_cap = 0; g_gen = 0; g_running = NULL;
+    DCHECK(g_flow_reg.n == 0, "the flow registry is coming up over pages its last frontier never freed");
+    g_flows_n = 0; g_gen = 0; g_running = NULL;
     /* The queue's clock comes up with the queue, at SFQ's v(0) = 0. Left standing, it would place this frontier's
        first from-baseline flows at the coordinate another document's leader reached: a lifetime quantity read as
        an instant. */
@@ -3715,8 +3707,7 @@ void flow_registry_free(JSContext *ctx) {
         flow_release(ctx, FLOW_AT(0));
 #endif
     }
-    for (int k = 0; k < g_flows_cap / FLOW_REG_PAGE; k++) free(g_flow_dir[k]);
-    free(g_flow_dir); g_flow_dir = NULL; g_flows_cap = 0; g_flow_dir_cap = 0;
+    paged_free(&g_flow_reg);
     for (int i = 0; i < g_priced_names_n; i++) free(g_priced_names[i]);
     free(g_priced_names); g_priced_names = NULL; g_priced_names_n = g_priced_names_cap = 0;
     /* And the world namespace goes down after the flows: releasing a flow announces the death of its world, and the
@@ -3822,22 +3813,10 @@ long flow_created_count(void) { return g_flows_created; }
    caller can hand one a second. */
 static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w) {
     g_flows_created++;
-    if (g_flows_n >= g_flows_cap) {
-        const int pg = g_flows_cap / FLOW_REG_PAGE;
-        Flow **page;
-        /* The registry is what the sale walks: these allocations can page a flow out (solver/reclaim.h), and the
-           pager's flow_remove swap-removes within it, so the directory, the count and the capacity must describe
-           the pages that exist for the whole ask. Each grown size is published only after its allocation. */
-        if (pg == g_flow_dir_cap) {
-            const int nd = g_flow_dir_cap ? g_flow_dir_cap * 2 : 8;
-            Flow ***dir = reclaim_realloc(g_flow_dir, (size_t)nd * sizeof *dir);
-            CHECK(dir, "flow_add: OOM growing the frontier's directory — a dropped flow corrupts BFS exploration");
-            g_flow_dir = dir; g_flow_dir_cap = nd;
-        }
-        page = reclaim_malloc(FLOW_REG_PAGE * sizeof *page);
-        CHECK(page, "flow_add: OOM growing the frontier — a dropped flow corrupts BFS exploration");
-        g_flow_dir[pg] = page; g_flows_cap += FLOW_REG_PAGE;
-    }
+    /* The registry is what the sale walks: its growth can page a flow out (solver/reclaim.h), and the pager's
+       flow_remove swap-removes within it, so paged_grow publishes each block only after its allocation. */
+    CHECK(paged_grow(&g_flow_reg, (size_t)g_flows_n + 1),
+          "flow_add: OOM growing the frontier — a dropped flow corrupts BFS exploration");
     Flow *f = reclaim_calloc(1, sizeof(Flow));
     CHECK(f, "flow_add: OOM allocating a flow — a dropped flow corrupts the frontier");
     /* Its agents: the one whose realm the flow is created over, with no base yet. */

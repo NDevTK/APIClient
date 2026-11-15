@@ -7,6 +7,7 @@
 #include "solver/decide.h"   /* decide_history_name: what a minted document name is identified by */
 #include "solver/flow.h"     /* flow_running: which timeline, if any, is creating */
 #include "solver/reclaim.h"
+#include "solver/paged.h"
 
 /* A LOCALLY MINTED WORLD and the fork edge that produced it. Kept as a flat array indexed by serial-1, because
    serials are dense and monotonic: a world's parent is one load, and the ancestry walk is a pointer chase over
@@ -254,18 +255,12 @@ uint32_t world_mint_doc(uint32_t parent)
 static void world_segment_counts_reset(void);   /* defined with the counters it clears */
 static void world_gone_reset(void);             /* defined with the buffer it empties */
 
-/* The minted worlds: serial `i + 1` is MINTED_AT(i), held in pages of MINTED_PAGE rows, so a mint asks the allocator
-   for at most a page, never one block the size of every world this document has minted, which at the RAM floor only
-   new address space could answer. A row's address is stable for the registry's life. `g_minted` holds
-   `g_minted_cap / MINTED_PAGE` pages in `g_minted_dir_cap` slots.
-   Named residual. Not covered: the directory, one block of a pointer per page, which passes a page at 2^16 worlds.
-   Next diff builds: a second level of pages. Absence shows as: a refused request of the directory's size, worlds / 16
-   bytes, at a mint while the free chunks hold far more. */
-#define MINTED_PAGE 128
-#define MINTED_AT(i) (g_minted[(i) / MINTED_PAGE][(i) % MINTED_PAGE])
-_Static_assert(MINTED_PAGE * sizeof(MintedWorld) <= 4096, "a page of minted worlds is larger than a page");
-static MintedWorld **g_minted;
-static uint32_t     g_minted_n, g_minted_cap, g_minted_dir_cap;
+/* The minted worlds: serial `i + 1` is MINTED_AT(i), held in a Paged array (solver/paged.h), so a mint asks the
+   allocator for at most a page at every count, never one block the size of every world this document has minted,
+   which at the RAM floor only new address space could answer. A row's address is stable for the registry's life. */
+static Paged g_minted = PAGED_INIT(MintedWorld, reclaim_calloc);
+#define MINTED_AT(i) (*(MintedWorld *)paged_at(&g_minted, (size_t)(i)))
+static uint32_t     g_minted_n;
 static WorldAncestryCensus g_ancestry;
 
 static ForeignSegment *g_segs;
@@ -351,10 +346,8 @@ void world_registry_free(JSContext *ctx)
     free(g_segs);
     g_segs = NULL;
     g_segs_n = g_segs_cap = 0;
-    for (uint32_t k = 0; k < g_minted_cap / MINTED_PAGE; k++) free(g_minted[k]);
-    free(g_minted);
-    g_minted = NULL;
-    g_minted_n = g_minted_cap = g_minted_dir_cap = 0;
+    paged_free(&g_minted);
+    g_minted_n = 0;
     /* AND THE TWO WIRE-FORM BUFFERS, which belong to the registry because the registry ALLOCATED them: they
        are malloc'd rather than GC objects, so nothing in the runtime's own walk would ever name them and this
        release column is the only thing that can give them back. The reason stated here was a host running
@@ -409,24 +402,9 @@ static WorldId mint(WorldId parent, bool parked)
     WorldId w;
 
     DCHECK(g_doc != 0, "a world was minted before world_registry_init named this document");
-    if (g_minted_n == g_minted_cap) {
-        const uint32_t pg = g_minted_cap / MINTED_PAGE;
-        MintedWorld *page;
-
-        if (pg == g_minted_dir_cap) {
-            const uint32_t nd = g_minted_dir_cap ? g_minted_dir_cap * 2 : 8;
-            MintedWorld **dir = reclaim_realloc(g_minted, nd * sizeof *dir);
-            CHECK(dir != NULL, "world registry: OOM recording a world — a world whose ancestry is lost can never be "
-                               "materialized by a peer, which silently drops that flow's writes in another document");
-            g_minted = dir;
-            g_minted_dir_cap = nd;
-        }
-        page = reclaim_malloc(MINTED_PAGE * sizeof *page);
-        CHECK(page != NULL, "world registry: OOM recording a world — a world whose ancestry is lost can never be "
-                            "materialized by a peer, which silently drops that flow's writes in another document");
-        g_minted[pg] = page;
-        g_minted_cap += MINTED_PAGE;
-    }
+    CHECK(paged_grow(&g_minted, (size_t)g_minted_n + 1),
+          "world registry: OOM recording a world — a world whose ancestry is lost can never be materialized by a "
+          "peer, which silently drops that flow's writes in another document");
     memset(&MINTED_AT(g_minted_n), 0, sizeof MINTED_AT(g_minted_n));
     MINTED_AT(g_minted_n).parent = parent;
     /* The jump pointer of Myers' skew-binary random-access list ("An applicative random-access stack", 1983):
