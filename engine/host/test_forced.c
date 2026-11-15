@@ -27479,7 +27479,19 @@ TF_UNIT void probes_pocaddr(const char *js, Probe *tab, int *n) {
                                   s_field(js, "innerHTML", qs, "#dev\"}]"),
              "the query PoC's attack does not open https://x.test/p with the payload's `q` tuple in the query and "
              "the gate's `#dev` in the fragment");
+    char ns[1024] = "";
+    int hn_name = s_rooted_source(js, "innerHTML", "window.name", ns, sizeof ns);
+    const char *nf_why = NULL, *na_why = NULL;
+    int nf_tt = 1, na_tt = 1;
+
+    fold_row(&nf_tt, &nf_why, hn_name && s_stage(js, "innerHTML", ns) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in window.name, so paName's write never fired");
+    fold_row(&na_tt, &na_why, hn_name && s_field(js, "innerHTML", ns, "\"address\":\"https://x.test/p\",\"name\":\"<"),
+             "the window-name PoC's attack does not open https://x.test/p under the payload as the window's name, "
+             "as the engine's read of window.name answered it");
     const Probe rows[] = {
+        { "pa-name-fired", nf_tt, "paName", SESS_EXPLORE, nf_why },
+        { "pa-name-attack", na_tt, "paName", SESS_EXPLORE, na_why, .gate = "pa-name-fired" },
         { "pa-hash-fired", hf_tt, "paHash", SESS_EXPLORE, hf_why },
         { "pa-hash-attack", ha_tt, "paHash", SESS_EXPLORE, ha_why, .gate = "pa-hash-fired" },
         { "pa-hash-navigation", hn_tt, "paHash", SESS_EXPLORE, hn_why, .gate = "pa-hash-fired" },
