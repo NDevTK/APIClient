@@ -3000,6 +3000,20 @@ void *dom_cow_fork(void) {
                         "missing, which is two surfaces reading as one");
         memcpy(newsites, g_dom_flow_new, (size_t)n_newsites * sizeof *newsites);
     }
+    /* The segment keeps its entry count, not the head's doubled capacity: a frozen log is never appended to, and
+       every flow standing on the segment holds it, so the head's first capacity alone (64 entries) would stand
+       for each frozen segment however few entries it froze. A shrink asks nothing to sell, and one the
+       allocator refuses leaves the head as it was, as cow.c's heap freeze does. No entry is addressed by
+       pointer into the log, so the array may move. A head that introduced site names and holds no entry
+       freezes no array, since realloc to zero would free it. */
+    if (g_dom_undo_n == 0) {
+        free(g_dom_undo);
+        g_dom_undo = NULL;
+        g_dom_undo_cap = 0;
+    } else if (g_dom_undo_n < g_dom_undo_cap) {
+        DomUndo *fit = realloc(g_dom_undo, (size_t)g_dom_undo_n * sizeof *fit);
+        if (fit) { g_dom_undo = fit; g_dom_undo_cap = g_dom_undo_n; }
+    }
     for (int i = g_dom_undo_n - 1; i >= 0; i--) dom_unapply_entry(&g_dom_undo[i]);
     seg->e = g_dom_undo; seg->n = g_dom_undo_n; seg->base = g_dom_base; seg->refcount = 2;   /* running flow + sibling */
     seg->newsites = newsites; seg->n_newsites = n_newsites; seg->digest = g_dom_flow_digest;

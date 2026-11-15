@@ -47703,6 +47703,19 @@ static void *fg_room(void *p, uint32_t n, uint32_t *cap, size_t size)
     *cap = *cap ? *cap * 2 : 64;
     return fg_grow(p, size * *cap);
 }
+/* An array the writer has finished appending to, shrunk from its doubled capacity to its `n` elements: a written
+   graph is kept for as long as its stub stands, so the slack would be kept with it. A shrink takes no new space,
+   and one the allocator refuses leaves the array as it was. An empty array keeps its block. */
+static void *fg_fit(void *p, uint32_t n, uint32_t *cap, size_t size)
+{
+    void *q;
+
+    if (n == 0 || n >= *cap) return p;
+    q = (realloc)(p, size * n);
+    if (q == NULL) return p;
+    *cap = n;
+    return q;
+}
 static size_t fg_home(const void *k, size_t cap) { return (size_t)(((uintptr_t)k * 0x9E3779B97F4A7C15ull) >> 17) & (cap - 1); }
 static bool fg_map_get(const FGMap *m, const void *k, uint32_t *v)
 {
@@ -49033,6 +49046,8 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
                 JS_REF_COUNT(g->held_cells[w->cells.s[j].v])++;
             }
     }
+    g->anchors = fg_fit(g->anchors, g->n_anchors, &g->cap_anchors, sizeof *g->anchors);
+    g->cells = fg_fit(g->cells, g->n_cells, &g->cap_cells, sizeof *g->cells);
     fg_writer_free(w);
     return g;
 }

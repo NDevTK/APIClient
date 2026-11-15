@@ -1932,6 +1932,14 @@ void *concolic_pins_suspend(void) {
     {
         ConsSeg *s = reclaim_malloc(sizeof *s);
         CHECK(s, "concolic: OOM freezing the path constraint into a shared segment");
+        /* The segment keeps its entry count, not the head's doubled capacity: a frozen segment is never appended
+           to and every flow standing on it holds it. The head already moves when it grows, so no reader holds
+           an entry's address across this; a shrink asks nothing to sell, and one the allocator refuses leaves
+           the head as it was. */
+        if (g_pins_n < g_pins_cap) {
+            Cons *fit = realloc(g_pins, (size_t)g_pins_n * sizeof *fit);
+            if (fit) { g_pins = fit; g_pins_cap = g_pins_n; }
+        }
         s->e = g_pins; s->n = g_pins_n; s->hash = g_pins_hash; s->hash_cap = g_pins_hash_cap;
         s->base = g_pins_base; s->refcount = 2;   /* the running flow + this blob */
         s->serial = ++g_cons_seg_serial;
