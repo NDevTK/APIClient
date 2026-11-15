@@ -1,4 +1,4 @@
-/* THE CSS-ESCAPE-UNKNOWN DOCUMENT: CSSOM §8.1 The CSS.escape() Method over unknown external input. The DOMString
+/* The css-escape-unknown document: CSSOM §8.1 The CSS.escape() Method over unknown external input. The DOMString
    conversion places a URL fragment's unknown unconverted, so escape()'s serialization is derived over it, and a
    gate on the result forks (ce-escape).
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
