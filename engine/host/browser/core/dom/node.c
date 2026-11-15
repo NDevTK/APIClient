@@ -3250,7 +3250,8 @@ static JSValue js_node_root(JSContext *ctx, JSValueConst this_val, int argc, JSV
 {
     lxb_dom_node_t *n = node_of(this_val);
     (void)magic;
-    if (!n) return JS_UNDEFINED;
+    DCHECK(n != NULL, "Node.getRootNode ran on a receiver that implements no Node — its declaration states "
+                      "idl_this_iface(node_is_value)");
     if (argc > 0 && idl_dict_bool(ctx, argv[0], "composed"))
         return node_wrap(ctx, shadow_root_shadow_including_root(n));
     return node_wrap(ctx, node_root(n));
@@ -4903,8 +4904,10 @@ static void node_declare_walkers(JSContext *ctx)
     static const IdlArgType ONE_BOOL[1] = { IDL_BOOLEAN };
 
     g_w_equal = idl_method_id_step(ctx, ONE_NODE_OR_NULL, 1, NULL, 0, &NODE_EQUAL_STEP, 0);
+    idl_this_iface(node_is_value, "Node");
     idl_iface_brand(node_class_id());
     g_w_pos = idl_method_id_step(ctx, ONE_NODE, 1, NULL, 0, &NODE_POS_STEP, 0);
+    idl_this_iface(node_is_value, "Node");
     idl_iface_brand(node_class_id());
     /* §4.4's two other `Node?` predicates. They were `JS_CFUNC_MAGIC_DEF` rows on the base table, which is a
        member with no declaration at all — so `n.contains(5)` and `n.isSameNode(5)` answered `false` where
@@ -4921,15 +4924,20 @@ static void node_declare_walkers(JSContext *ctx)
     /* §4.4's four MUTATING members — the section that DECLARES them and states their method steps; §4.2.3
        Mutation algorithms is where the algorithms those steps call are written. */
     g_w_append = idl_method_id_step(ctx, ONE_NODE, 1, NULL, 0, &NODE_PRE_INSERT_STEP, 0);
+    idl_this_iface(node_is_value, "Node");
     idl_iface_brand(node_class_id());
     g_w_remove = idl_method_id_step(ctx, ONE_NODE, 1, NULL, 0, &NODE_REMOVE_CHILD_STEP, 0);
+    idl_this_iface(node_is_value, "Node");
     idl_iface_brand(node_class_id());
     g_w_insert = idl_method_id_step(ctx, NODE_THEN_NULLABLE, 2, NULL, 0, &NODE_PRE_INSERT_STEP, 1);
+    idl_this_iface(node_is_value, "Node");
     idl_iface_brand(node_class_id());
     g_w_replace = idl_method_id_step(ctx, NODE_THEN_NODE, 2, NULL, 0, &NODE_REPLACE_CHILD_STEP, 0);
+    idl_this_iface(node_is_value, "Node");
     idl_iface_brand(node_class_id());
     /* `undefined normalize()` — no arguments to convert and still three loops' worth of the page's tree. */
     g_w_normalize = idl_method_id_step(ctx, NULL, 0, NULL, 0, &NODE_NORM_STEP, 0);
+    idl_this_iface(node_is_value, "Node");
     /* `[CEReactions] Node cloneNode(optional boolean subtree = false)`. ToBoolean is total and runs none of the
        page's code, but the argument still crosses CONVERTED — a body handed the raw value would have to
        remember to coerce it, which is the per-body mistake one declaration exists to have none of.
@@ -4938,6 +4946,7 @@ static void node_declare_walkers(JSContext *ctx)
        and the shallow clone would never exist; IDL_BOOLEAN is IDL_CONCOLIC_FORKS, so the coercion is asked at
        the branch seam at the boundary and both documents are explored. */
     g_w_clone = idl_method_id_step(ctx, ONE_BOOL, 1, NULL, 0, &NODE_CLONE_STEP, 0);
+    idl_this_iface(node_is_value, "Node");
     idl_optional_from(0);   /* §4.4: `cloneNode(optional deep = false)` */
 }
 
@@ -6092,10 +6101,14 @@ void node_init(JSContext *ctx)
        algorithms share step 1's coercion and differ only in which walk they call and what they do with its
        answer. They are STEP declarations because isDefaultNamespace's step 3 forks; see NODE_NS_STEP. */
     g_id_lookup_prefix = idl_method_id_step(ctx, IDL_1NSTR, 1, NULL, 0, &NODE_NS_STEP, 0);
+    idl_this_iface(node_is_value, "Node");
     g_id_lookup_ns = idl_method_id_step(ctx, IDL_1NSTR, 1, NULL, 0, &NODE_NS_STEP, 1);
+    idl_this_iface(node_is_value, "Node");
     g_id_default_ns = idl_method_id_step(ctx, IDL_1NSTR, 1, NULL, 0, &NODE_NS_STEP, 2);
+    idl_this_iface(node_is_value, "Node");
     g_id_root = idl_method_id_dict(ctx, ROOT_ARGS, 1, ROOT_OPTS,
                                    (int)(sizeof(ROOT_OPTS) / sizeof(ROOT_OPTS[0])), js_node_root, 0);
+    idl_this_iface(node_is_value, "Node");
     idl_optional_from(0);   /* §4.4: `getRootNode(optional GetRootNodeOptions options = {})` */
     node_declare_walkers(ctx);
     node_declare_mixins(ctx);

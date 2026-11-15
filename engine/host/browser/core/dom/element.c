@@ -130,7 +130,9 @@ static JSValue js_el_get_attribute(JSContext *ctx, JSValueConst this_val, int ar
     const char *name;
     JSValue r = JS_NULL, t;
 
-    if (!el || argc < 1) return JS_NULL;
+    DCHECK(el != NULL && argc >= 1,
+           "an Element operation ran on a receiver that implements no Element, or short of its declared "
+           "arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
     name = concolic_name_cstr(ctx, argv[0]);
     if (!name) return JS_EXCEPTION;
     /* The TAINT SHADOW answers first: an attacker value written here came back out of Lexbor as plain bytes
@@ -1217,7 +1219,9 @@ static JSValue js_el_attr_op(JSContext *ctx, JSValueConst this_val, int argc, JS
     bool present;
     JSValue r;
 
-    if (!el || argc < 1) return magic == 0 ? JS_UNDEFINED : JS_FALSE;
+    DCHECK(el != NULL && argc >= 1,
+           "an Element operation ran on a receiver that implements no Element, or short of its declared "
+           "arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
     name = concolic_name_cstr(ctx, argv[0]);   /* the declaration passes UNKNOWN input through as itself, so an unknown name denotes its SHAPE */
     if (!name) return JS_EXCEPTION;
     /* DOM §4.9 "Interface Element"'s hasAttribute steps end "Return true if this has an attribute whose qualified name
@@ -1327,7 +1331,9 @@ static JSValue js_el_attr_ns_op(JSContext *ctx, JSValueConst this_val, int argc,
     lxb_dom_attr_t *a;
     JSValue r;
 
-    if (!el || argc < 2) return magic == 1 ? JS_FALSE : (magic == 3 ? JS_UNDEFINED : JS_NULL);
+    DCHECK(el != NULL && argc >= 2,
+           "an Element operation ran on a receiver that implements no Element, or short of its declared "
+           "arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
     /* step 1 of both lookups: the empty string IS the null namespace, and so is the IDL null the `DOMString?`
        declaration made of null and undefined. */
     ns = JS_IsNull(argv[0]) ? NULL : JS_ToCString(ctx, argv[0]);
@@ -1375,7 +1381,9 @@ static JSValue js_el_attr_list(JSContext *ctx, JSValueConst this_val, int argc, 
     uint32_t i = 0;
 
     (void)argc; (void)argv;
-    if (!el) return magic == 0 ? JS_FALSE : JS_NewArray(ctx);
+    DCHECK(el != NULL,
+           "an Element operation ran on a receiver that implements no Element, or short of its declared "
+           "arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
     if (magic == 0)
         return JS_NewBool(ctx, el->first_attr != NULL);
     DCHECK(magic == 1, "an attribute-list read was declared with a magic this file does not name");
@@ -2988,7 +2996,9 @@ static JSValue js_el_get_attribute_node(JSContext *ctx, JSValueConst this_val, i
     JSValue r;
 
     (void)magic;
-    if (!el || argc < 1) return JS_NULL;
+    DCHECK(el != NULL && argc >= 1,
+           "an Element operation ran on a receiver that implements no Element, or short of its declared "
+           "arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
     name = JS_ToCString(ctx, argv[0]);
     if (!name) return JS_EXCEPTION;
     r = attr_by_name(ctx, el, name);
@@ -3007,7 +3017,9 @@ static JSValue js_el_remove_attribute_node(JSContext *ctx, JSValueConst this_val
     lxb_dom_attr_t *a = argc > 0 ? attr_node_of(argv[0]) : NULL;
 
     (void)magic;
-    if (!el) return JS_NULL;
+    DCHECK(el != NULL,
+           "an Element operation ran on a receiver that implements no Element, or short of its declared "
+           "arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
     if (!a || a->owner != el)                                       /* step 1 */
         return JS_ThrowDOMException(ctx, "NotFoundError", "the attribute is not on this element");
     dom_cow_remove_attribute_node(a);                               /* step 2 */
@@ -3215,15 +3227,19 @@ void element_init(JSContext *ctx)
        `el.getAttribute({toString(){ … }})` is the page's code, and the declaration parks the machine on that
        argument rather than running it out of a C activation. */
     g_id_get_attr = idl_method_id(ctx, IDL_1STR, 1, js_el_get_attribute, 0);
+    idl_this_iface(element_is, "Element");
     /* `[CEReactions] undefined setAttribute(DOMString qualifiedName, (TrustedType or DOMString) value)`. The
        union's platform-object arm is §2's three types, which do not exist here, so every value takes the
        DOMString arm — and it becomes an arm the moment §2 lands, in the DECLARATION rather than in the body. */
     g_id_set_attr = idl_method_id_step(ctx, IDL_2STR, 2, NULL, 0, &EL_SET_ATTR_STEP, 0);
+    idl_this_iface(element_is, "Element");
     /* §4.9: webkitMatchesSelector is `matches` under its historical name — the IDL declares it as the same
        operation, so it IS the same declaration and not a forwarding wrapper. Both are magics on the one
        selector machine document.c owns, which is what stops four members disagreeing about a selector. */
     g_id_matches = idl_method_id_step(ctx, IDL_1STR, 1, NULL, 0, document_qs_decl(), 2);
+    idl_this_iface(element_is, "Element");
     g_id_closest = idl_method_id_step(ctx, IDL_1STR, 1, NULL, 0, document_qs_decl(), 3);
+    idl_this_iface(element_is, "Element");
     /* `[CEReactions] attribute (TrustedHTML or [LegacyNullToEmptyString] DOMString) innerHTML` — the extended
        attribute is part of the DOMString arm's type, so `el.innerHTML = null` empties the element instead of
        parsing the markup `null`. outerHTML's is the same line. */
@@ -3241,28 +3257,42 @@ void element_init(JSContext *ctx)
        DOMString)`; the other two take a position and a value the IDL leaves alone (a DOMString this stringifies
        into a Text node). */
     g_id_adj_html = idl_method_id_step(ctx, ADJ_HTML, 2, NULL, 0, &EL_ADJACENT_HTML_STEP, 0);
+    idl_this_iface(element_is, "Element");
     idl_iface_brand(trusted_type_class(TRUSTED_TYPE_HTML));
     g_id_adj_el = idl_method_id_step(ctx, ADJ_ELEMENT, 2, NULL, 0, &EL_ADJACENT_STEP, 1);
+    idl_this_iface(element_is, "Element");
     idl_iface_brand(node_class_id());
     idl_iface_narrow(element_is);
     g_id_adj_text = idl_method_id_step(ctx, IDL_2STR, 2, NULL, 0, &EL_ADJACENT_STEP, 2);
+    idl_this_iface(element_is, "Element");
     g_id_has_attrs = idl_method_id(ctx, NULL, 0, js_el_attr_list, 0);
+    idl_this_iface(element_is, "Element");
     g_id_attr_names = idl_method_id(ctx, NULL, 0, js_el_attr_list, 1);
+    idl_this_iface(element_is, "Element");
     /* §4.9's namespace-keyed family. `DOMString? namespace` is the FIRST argument of every one of them, and it
        is declared nullable rather than tested in the body: Web IDL turns null AND undefined into the IDL null
        before ToString is ever reached, so `getAttributeNS(undefined, "x")` must not look for the namespace
        whose URL is the four characters `null`. */
     g_id_get_attr_ns = idl_method_id(ctx, NS_LOCAL, 2, js_el_attr_ns_op, 0);
+    idl_this_iface(element_is, "Element");
     g_id_has_attr_ns = idl_method_id(ctx, NS_LOCAL, 2, js_el_attr_ns_op, 1);
+    idl_this_iface(element_is, "Element");
     g_id_get_attr_node_ns = idl_method_id(ctx, NS_LOCAL, 2, js_el_attr_ns_op, 2);
+    idl_this_iface(element_is, "Element");
     g_id_remove_attr_ns = idl_method_id(ctx, NS_LOCAL, 2, js_el_attr_ns_op, 3);
+    idl_this_iface(element_is, "Element");
     /* `[CEReactions] undefined setAttributeNS(DOMString? namespace, DOMString qualifiedName,
        (TrustedType or DOMString) value)` — a machine, because its step 2 is the default policy's callback. */
     g_id_set_attr_ns = idl_method_id_step(ctx, NS_QNAME_VALUE, 3, NULL, 0, &EL_SET_ATTR_NS_STEP, 0);
+    idl_this_iface(element_is, "Element");
     g_id_get_attr_node = idl_method_id(ctx, IDL_1STR, 1, js_el_get_attribute_node, 0);
+    idl_this_iface(element_is, "Element");
     g_id_remove_attr = idl_method_id(ctx, IDL_1STR, 1, js_el_attr_op, 0);
+    idl_this_iface(element_is, "Element");
     g_id_has_attr = idl_method_id(ctx, IDL_1STR, 1, js_el_attr_op, 1);
+    idl_this_iface(element_is, "Element");
     g_id_toggle_attr = idl_method_id_step(ctx, TOGGLE, 2, NULL, 0, &TOG_DECL, 0);
+    idl_this_iface(element_is, "Element");
     idl_optional_from(1);   /* §4.9: `toggleAttribute(qualifiedName, optional force)` */
     {
         /* ELEMENT TIMING's `partial interface Element` is one member and that member is a whole reflection:
@@ -3294,9 +3324,11 @@ void element_init(JSContext *ctx)
        because §4.9's "set an attribute" is what all four of those members are. Magic 0: `this` IS the element.
        The `Attr attr` position is an INTERFACE type, so a non-Attr is a TypeError before step 1. */
     g_id_set_attr_node = idl_method_id_step(ctx, ONE_ATTR, 1, NULL, 0, attr_set_attribute_decl(), 0);
+    idl_this_iface(element_is, "Element");
     idl_iface_brand(node_class_id());
     idl_iface_narrow(attr_is);
     g_id_remove_attr_node = idl_method_id(ctx, ONE_ATTR, 1, js_el_remove_attribute_node, 0);
+    idl_this_iface(element_is, "Element");
     idl_iface_brand(node_class_id());
     idl_iface_narrow(attr_is);
 
