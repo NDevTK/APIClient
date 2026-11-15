@@ -461,6 +461,7 @@ typedef struct {
        parsed once it is complete and the body is accumulated by whichever of §6.3's framings it chose. */
     int      msg;              /* WPT_MSG_*: which delimiter this reader is inside */
     int      status;
+    char    *reason;           /* the status line's reason-phrase (owned), the reply's status message */
     int      http_minor;       /* the version, which §9.3 "Persistence" asks about */
     int      persist;          /* may the connection carry another request after this response */
     HeaderList hdrs;
@@ -763,6 +764,18 @@ static bool wpt_message_head(WptRequest *r, char *head, size_t hn)
     if (hn < 12 || memcmp(head, "HTTP/1.", 7) != 0) { r->failed = 1; return false; }
     r->http_minor = head[7] - '0';
     r->status = atoi(head + 9);
+    /* RFC 9112 §4 Status Line: `status-line = HTTP-version SP status-code SP [ reason-phrase ]`, the line
+       ending at its CRLF. Fetch §2.2.6 Responses' status message is that reason-phrase. */
+    {
+        const char *rp = head + 13, *eol = memchr(head, '\r', hn);
+        size_t n = (eol && eol > rp && head[12] == ' ') ? (size_t)(eol - rp) : 0;
+
+        free(r->reason);
+        r->reason = malloc(n + 1);
+        CHECK(r->reason != NULL, "wpt: OOM copying a status line's reason-phrase");
+        memcpy(r->reason, rp, n);
+        r->reason[n] = 0;
+    }
     wpt_body_init(r);
 
     header_list_free(&r->hdrs);   /* zeroes it — a 1xx below comes back here for the final response */
@@ -1095,6 +1108,7 @@ static void wpt_request_release(int i)
 
     if (c) { c->owner = 0; wpt_conn_release(c); }
     free(r->method); free(r->mode); free(r->referrer_policy); free(r->referrer); free(r->headers_key); free(r->body_key); free(r->url); free(r->authority); free(r->out); free(r->body);
+    free(r->reason);
     header_list_free(&r->hdrs);
     g_inflight[i] = g_inflight[--g_inflight_n];
 }
@@ -1116,7 +1130,11 @@ static JSValue wpt_reply_value(JSContext *ctx, WptRequest *r, int status, Header
 {
     char *cty = wpt_computed_type(rh);
     const char *url = r->url;
-    JSValue v = body ? fetch_reply_new(ctx, status, "", rh, body, len, &url, 1, cty, "basic") : JS_NULL;
+    JSValue v;
+
+    DCHECK(!body || r->reason != NULL, "a reply has a body and no status line was parsed for it — wpt_message_head "
+                                       "records the reason-phrase before wpt_body_init gives the body storage");
+    v = body ? fetch_reply_new(ctx, status, r->reason, rh, body, len, &url, 1, cty, "basic") : JS_NULL;
     free(cty);
     return v;
 }
