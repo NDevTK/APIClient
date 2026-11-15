@@ -2535,6 +2535,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/swapfn.h"
 #include "fixture/closureflag.h"
 #include "fixture/tworoot.h"
+#include "fixture/pocaddr.h"
 #include "fixture/msgimgload.h"
 #include "fixture/getiterfork.h"
 #include "fixture/paattach.h"
@@ -3476,6 +3477,7 @@ TF_DOCS[] = {
     { "flagflow", HTML_FLAGFLOW },
     { "swapfn", HTML_SWAPFN },
     { "closureflag", HTML_CLOSUREFLAG },
+    { "pocaddr", HTML_POCADDR },
     { "tworoot", HTML_TWOROOT },
     { "msgimgload", HTML_MSGIMGLOAD },
     { "xwinfwd", HTML_XWINFWD },
@@ -27197,6 +27199,37 @@ TF_UNIT void probes_srcreach(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `pocaddr` document (fixture/pocaddr.h): each fired PoC's attack opens the document's address
+   with the bytes its reads answered placed in their components, the gate's beside the payload's. */
+TF_UNIT void probes_pocaddr(const char *js, Probe *tab, int *n) {
+    char hs[1024] = "", qs[1024] = "";
+    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    int hq = s_rooted_source(js, "innerHTML", LOCATION_SEARCH_SRC, qs, sizeof qs);
+    const char *hf_why = NULL, *ha_why = NULL, *qf_why = NULL, *qa_why = NULL;
+    int hf_tt = 1, ha_tt = 1, qf_tt = 1, qa_tt = 1;
+
+    fold_row(&hf_tt, &hf_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so paHash's write never fired");
+    fold_row(&ha_tt, &ha_why, hh && s_field(js, "innerHTML", hs, "\"attack\":[{\"step\":\"open\",\"address\":"
+                                                                 "\"https://x.test/p#%3C"),
+             "the fragment PoC's attack does not open https://x.test/p with the payload's `<` percent-encoded in "
+             "the fragment, as the engine's read of location.hash answered it");
+    fold_row(&qf_tt, &qf_why, hq && s_stage(js, "innerHTML", qs) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in location.search, so paQuery's write behind the "
+             "fragment's gate never fired");
+    fold_row(&qa_tt, &qa_why, hq && s_field(js, "innerHTML", qs, "\"address\":\"https://x.test/p?q=") &&
+                                  s_field(js, "innerHTML", qs, "#dev\"}]"),
+             "the query PoC's attack does not open https://x.test/p with the payload's `q` tuple in the query and "
+             "the gate's `#dev` in the fragment");
+    const Probe rows[] = {
+        { "pa-hash-fired", hf_tt, "paHash", SESS_EXPLORE, hf_why },
+        { "pa-hash-attack", ha_tt, "paHash", SESS_EXPLORE, ha_why, .gate = "pa-hash-fired" },
+        { "pa-query-fired", qf_tt, "paQuery", SESS_EXPLORE, qf_why },
+        { "pa-query-attack", qa_tt, "paQuery", SESS_EXPLORE, qa_why, .gate = "pa-query-fired" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `cutboot` document (fixture/cutboot.h): the markup search over the decoded fragment fires
    after the document's long setup. */
 TF_UNIT void probes_cutboot(const char *js, Probe *tab, int *n) {
@@ -36471,6 +36504,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_swapfn);
     PROBES_DOC(probes_closureflag);
     PROBES_DOC(probes_tworoot);
+    PROBES_DOC(probes_pocaddr);
     PROBES_DOC(probes_msgimgload);
     PROBES_DOC(probes_getiterfork);
     PROBES_DOC(probes_paattach);
