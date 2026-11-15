@@ -892,13 +892,6 @@ static void range_delete_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offset
     JS_FreeValue(ctx, r);
 }
 
-static bool node_is_chardata_kind(const lxb_dom_node_t *n)
-{
-    return n->type == LXB_DOM_NODE_TYPE_TEXT || n->type == LXB_DOM_NODE_TYPE_COMMENT ||
-           n->type == LXB_DOM_NODE_TYPE_CDATA_SECTION ||
-           n->type == LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION;
-}
-
 /* §5.5 extract steps 12-14 / deleteContents steps 5-7 — WHERE THE RANGE LANDS. Written once because the two
    algorithms state it identically, down to the note explaining why referenceNode's parent cannot be null. */
 static void range_collapse_point(lxb_dom_node_t *sn, lxb_dom_node_t *en, uint32_t so,
@@ -1164,7 +1157,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
     case RX_ENTER:
         f->frag = range_new_fragment(f->sn);                                  /* STEP 1 */
         if (f->sn == f->en && f->so == f->eo) { hdr->stage = RXS(RX_LEAVE); return JS_STEP_YIELD; }   /* STEP 2 */
-        if (f->sn == f->en && node_is_chardata_kind(f->sn)) {                 /* STEP 4.1 */
+        if (f->sn == f->en && node_is_chardata(f->sn)) {                      /* STEP 4.1 */
             /* NULL IS §4.4's `document` DEFAULT AT ALL FOUR OF THIS FILE'S CLONES — "node's node document".
                §5.5's steps say "a clone of originalStartNode" and "a clone of contained child with subtree set
                to true" and name no document, so every copy an extraction makes belongs to the tree the range
@@ -1230,7 +1223,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
         return JS_STEP_YIELD;
 
     case RX_FIRST_CLONED:
-        if (node_is_chardata_kind(f->first_pcc)) {                            /* STEPS 16.2-16.3 */
+        if (node_is_chardata(f->first_pcc)) {                                 /* STEPS 16.2-16.3 */
             DCHECK(f->first_pcc == f->sn, "§5.5's note says a CharacterData first partially contained child IS "
                                           "the original start node, and this one is not");
             range_clone_data(s->nc.copy, f->sn, f->so, node_length(f->sn));
@@ -1239,7 +1232,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
 
     case RX_FIRST_APPENDED:
         hdr->stage = RXS(RX_CONTAINED);
-        if (node_is_chardata_kind(f->first_pcc)) {
+        if (node_is_chardata(f->first_pcc)) {
             uint32_t len = node_length(f->sn);
             if (move) range_delete_data(ctx, f->sn, f->so, len - f->so);      /* extract's step 16.4 only */
             return JS_STEP_YIELD;
@@ -1287,7 +1280,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
         return JS_STEP_YIELD;
 
     case RX_LAST_CLONED:
-        if (node_is_chardata_kind(f->last_pcc)) {                             /* STEPS 19.2-19.3 */
+        if (node_is_chardata(f->last_pcc)) {                                  /* STEPS 19.2-19.3 */
             DCHECK(f->last_pcc == f->en, "§5.5's note says a CharacterData last partially contained child IS "
                                          "the original end node, and this one is not");
             range_clone_data(s->nc.copy, f->en, 0, f->eo);
@@ -1296,7 +1289,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
 
     case RX_LAST_APPENDED:
         hdr->stage = RXS(RX_LEAVE);
-        if (node_is_chardata_kind(f->last_pcc)) {
+        if (node_is_chardata(f->last_pcc)) {
             if (move) range_delete_data(ctx, f->en, 0, f->eo);                /* extract's step 19.4 only */
             return JS_STEP_YIELD;
         }
@@ -1399,7 +1392,7 @@ int range_del_step(JSContext *ctx, JSStepHdr *hdr, RangeDelState *s, JSValueCons
         s->eo = b->end_off;
         DCHECK(s->sn != NULL && s->en != NULL, "a live range's boundary point is not a node");
         if (s->sn == s->en && s->so == s->eo) { *presult = JS_UNDEFINED; return JS_STEP_DONE; }   /* STEP 1 */
-        if (s->sn == s->en && node_is_chardata_kind(s->sn)) {                                     /* STEP 3 */
+        if (s->sn == s->en && node_is_chardata(s->sn)) {                                          /* STEP 3 */
             range_delete_data(ctx, s->sn, s->so, s->eo - s->so);
             *presult = JS_UNDEFINED;
             return JS_STEP_DONE;
@@ -1440,7 +1433,7 @@ int range_del_step(JSContext *ctx, JSStepHdr *hdr, RangeDelState *s, JSValueCons
             bounds_set_end(ctx, range, w, no);
             JS_FreeValue(ctx, w);
         }
-        if (node_is_chardata_kind(s->sn))                                                    /* STEP 9 */
+        if (node_is_chardata(s->sn))                                                         /* STEP 9 */
             range_delete_data(ctx, s->sn, s->so, node_length(s->sn) - s->so);
         hdr->stage = RD_REMOVE;
         return JS_STEP_YIELD;
@@ -1454,7 +1447,7 @@ int range_del_step(JSContext *ctx, JSStepHdr *hdr, RangeDelState *s, JSValueCons
 
     default:
         DCHECK(hdr->stage == RD_TAIL, "§5.5's deleteContents resumed into a stage it does not have");
-        if (node_is_chardata_kind(s->en))                                                    /* STEP 11 */
+        if (node_is_chardata(s->en))                                                         /* STEP 11 */
             range_delete_data(ctx, s->en, 0, s->eo);
         *presult = JS_UNDEFINED;
         return JS_STEP_DONE;

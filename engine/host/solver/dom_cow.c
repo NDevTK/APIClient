@@ -2133,8 +2133,7 @@ void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len) {
     DOM_WRITE_OUTSIDE_LAYOUT();
     lxb_dom_character_data_t *cd;
     if (!node) return;
-    DCHECK(node->type == LXB_DOM_NODE_TYPE_TEXT || node->type == LXB_DOM_NODE_TYPE_COMMENT,
-           "dom_cow_set_text on a node that holds no character data");
+    DCHECK(node_is_chardata(node), "dom_cow_set_text on a node that holds no character data");
     cd = lxb_dom_interface_character_data(node);
     /* BEFORE the write and before the capture, because §4.10's replace data queues its record with the node's
        CURRENT data and there is no answer to that once the bytes are gone. */
@@ -2815,7 +2814,7 @@ static void dom_entry_serial(const DomUndo *u, DomSerialCensus *out) {
         const lxb_dom_node_t *root = u->node, *n = root;
         while (n) {
             out->created_nodes++;
-            if (n->type == LXB_DOM_NODE_TYPE_TEXT || n->type == LXB_DOM_NODE_TYPE_COMMENT)
+            if (node_is_chardata(n))
                 out->created_text_bytes += (long)lxb_dom_interface_character_data(n)->data.length;
             if (n->first_child) { n = n->first_child; continue; }
             while (n != root && !n->next) n = n->parent;

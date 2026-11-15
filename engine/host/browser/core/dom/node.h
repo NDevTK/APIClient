@@ -45,6 +45,9 @@ void node_document_class_free(void);
    DocumentFragment asks THIS rather than comparing the type, and a rule about the shadow root itself asks
    shadow_root_is (core/dom/shadow_root.h). */
 bool node_is_document_fragment(const lxb_dom_node_t *n);
+/* DOM §4.10 Interface CharacterData: a node that holds character data is a Text (a CDATASection among them), a
+   ProcessingInstruction or a Comment. */
+bool node_is_chardata(const lxb_dom_node_t *n);
 /* Node.prototype — the base a derived DOM interface inherits from, borrowed. */
 JSValue node_proto(JSContext *ctx);
 /* The interface a node TYPE wears, borrowed — what a component naming its own interface object reads. */

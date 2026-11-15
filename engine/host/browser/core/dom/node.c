@@ -826,8 +826,6 @@ void node_adopt_visit(JSContext *ctx, NodeAdoptState *s, JSStepVisit *v)
     v->buf(ctx, (void **)&s->f, sizeof(NodeAdoptFrame) * (size_t)s->cap);
 }
 
-static bool node_is_chardata(const lxb_dom_node_t *n);
-
 /* §4.2.3 "ensure pre-insert validity" — the ELEVEN steps that keep a node tree a node tree, in ONE place.
  *
  * This engine had exactly ONE of them: step 2's ancestor check, written out separately at appendChild, at
@@ -1564,12 +1562,7 @@ static JSValue js_node_move_before(JSContext *ctx, JSValueConst this_val, int ar
     return JS_UNDEFINED;                                                /* `undefined` return type */
 }
 
-/* §4.10's CharacterData is FOUR node kinds, not two. Text and Comment were the only ones the engine could
-   build, so the predicate said so — and the moment §4.5 grew `createCDATASection` and
-   `createProcessingInstruction`, `cdata.data` became a TypeError on a node whose whole interface is
-   CharacterData's. A CDATASection is a Text, and a ProcessingInstruction is a CharacterData; both carry
-   `data`, `length` and §4.10's five splices. */
-static bool node_is_chardata(const lxb_dom_node_t *n)
+bool node_is_chardata(const lxb_dom_node_t *n)
 {
     return n->type == LXB_DOM_NODE_TYPE_TEXT || n->type == LXB_DOM_NODE_TYPE_COMMENT ||
            n->type == LXB_DOM_NODE_TYPE_CDATA_SECTION ||
