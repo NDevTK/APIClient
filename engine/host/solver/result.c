@@ -1271,7 +1271,7 @@ int result_cold_json(JsonBuf *b) {
     /* The two frontier-extent histograms live on the heap, since there is no list width to derive; see
        cursor_hist_json, which takes each one's name for its asserts. */
     char *cursors;
-    char *sale = NULL;
+    JsonBuf sale = JSON_BUF_AT_REST;   /* sized by the sales' gap kinds and shapes, so held in pages */
     char *park_gaps;
     char *ahead;
     ColdResumed resumed;
@@ -1598,12 +1598,12 @@ int result_cold_json(JsonBuf *b) {
     witness = endpoint_witness_hist_json();
     swide = stretch_widest_json();
     sover = stretch_overruns_json();
-    sale = engine_sale_census_json();
+    engine_sale_census_json(&sale);
     park_gaps = cold_park_cross_gaps_json();   /* the row borrows it until the render below */
     if (!cursors || !ahead || !edge || !xedge || !rungs || !doors || !acls || !witness || !swide || !sover ||
-        !sale || !park_gaps) {
+        sale.lost || !park_gaps) {
         free(park_gaps);
-        free(sale);
+        json_buf_free(&sale);
         free(swide);
         free(sover);
         free(cursors);
@@ -2017,7 +2017,7 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET_OBJECT(step_units, hist);
     METRIC_SET_OBJECT(program_cursors, cursors);
     METRIC_SET_OBJECT(programs_ahead, ahead);
-    METRIC_SET_OBJECT(sale_census, sale);
+    METRIC_SET_OBJECT_BUF(sale_census, &sale);
     METRIC_SET(ep_minted, ep_minted);
     METRIC_SET(ep_assets, ep_assets);
     METRIC_SET(ep_emitted, ep_emitted);
@@ -2041,7 +2041,7 @@ int result_cold_json(JsonBuf *b) {
     json_buf_raw(b, xedge);
     json_buf_raw(b, rungs);
     json_buf_raw(b, "}");
-    free(sale);
+    json_buf_free(&sale);
     free(swide);
     free(sover);
     free(cursors);

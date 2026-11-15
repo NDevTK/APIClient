@@ -13410,32 +13410,25 @@ static void engine_sale_census_record(const Flow *f, SaleCensus *c) {
     g_sale_census.h_ratio[sale_log2((double)work / (double)(full > 0 ? full : 1))]++;
 }
 
-static int sale_hist_json(char *b, size_t cap, const char *name, const long *h) {
-    int top = 0, n;
+static void sale_hist_json(JsonBuf *b, const char *name, const long *h) {
+    int top = 0;
     for (int i = 0; i < SALE_HIST; i++) if (h[i]) top = i + 1;
-    n = snprintf(b, cap, "\"%s\":[", name);
-    for (int i = 0; i < top && (size_t)n < cap; i++) n += snprintf(b + n, cap - (size_t)n, "%s%ld", i ? "," : "", h[i]);
-    if ((size_t)n < cap) n += snprintf(b + n, cap - (size_t)n, "]");
-    return n;
+    json_buf_printf(b, "\"%s\":[", name);
+    for (int i = 0; i < top; i++) json_buf_printf(b, "%s%ld", i ? "," : "", h[i]);
+    json_buf_raw(b, "]");
 }
-
 typedef struct { char *name; long n; } SaleTally;
 static SaleTally *g_sale_gap_kinds, *g_sale_other_reasons, *g_sale_gap_shapes;
 static int g_sale_gap_kinds_n, g_sale_other_reasons_n, g_sale_gap_shapes_n;
 /* A gap sale's shape: its kinds sorted and joined by '|', so kinds that co-occur are read per sale. */
 enum { SALE_SHAPE_KINDS = 24, SALE_SHAPE_NAME = SALE_SHAPE_KINDS * 48 };
-static int sale_tally_json(char *b, size_t cap, const char *key, const SaleTally *t, int n);
+static void sale_tally_json(JsonBuf *b, const char *key, const SaleTally *t, int n);
 
-char *engine_sale_census_json(void) {
-    size_t cap = 20480 + (size_t)(g_sale_graph.n_gap * 2 + g_sale_gap_kinds_n + g_sale_other_reasons_n)
-                         * (SALE_GAP_NAME + 32) + (size_t)g_sale_gap_shapes_n * (SALE_SHAPE_NAME + 32);
-    char *b = malloc(cap);
-    int n;
+int engine_sale_census_json(JsonBuf *b) {
     long g0o, g0b, bo, bb;
 
-    if (b == NULL) return NULL;
     JS_FlowGenCensus(JS_GetRuntime(g_sess_ctx), &g0o, &g0b, &bo, &bb);
-    n = snprintf(b, cap,
+    json_buf_printf(b,
         "{\"n\":%ld,\"framed\":%ld,\"work\":%.0f,\"full\":%.0f,\"own\":%.0f,\"workMax\":%ld,\"fullMax\":%ld,"
         "\"ownMax\":%ld,\"heapHead\":%.0f,\"heapChain\":%.0f,\"heapSegs\":%.0f,\"slots\":%.0f,\"cells\":%.0f,"
         "\"coro\":%.0f,\"maps\":%.0f,\"hostBytes\":%.0f,\"privObjs\":%.0f,\"privBytes\":%.0f,\"privStrBytes\":%.0f,"
@@ -13451,42 +13444,41 @@ char *engine_sale_census_json(void) {
         g_sale_census.dom_head, g_sale_census.dom_chain, g_sale_census.dom_segs, g_sale_census.dom_str,
         g_sale_census.dom_nodes, g_sale_census.dom_text, g0o, g0b, bo, bb);
     for (int k = 0; k < cow_state_kind_count(); k++)
-        n += snprintf(b + n, cap - (size_t)n, "%s\"%s\":%.0f", k ? "," : "", cow_state_kind_name(k),
+        json_buf_printf(b, "%s\"%s\":%.0f", k ? "," : "", cow_state_kind_name(k),
                       g_sale_census.states[k]);
-    n += snprintf(b + n, cap - (size_t)n, "},\"domKinds\":[");
-    for (int k = 0; k < DOM_UNDO_KINDS; k++) n += snprintf(b + n, cap - (size_t)n, "%s%.0f", k ? "," : "", g_sale_census.dom_kinds[k]);
-    n += snprintf(b + n, cap - (size_t)n, "],");
-    n += sale_hist_json(b + n, cap - (size_t)n, "hWork", g_sale_census.h_work);
-    n += snprintf(b + n, cap - (size_t)n, ",");
-    n += sale_hist_json(b + n, cap - (size_t)n, "hFull", g_sale_census.h_full);
-    n += snprintf(b + n, cap - (size_t)n, ",");
-    n += sale_hist_json(b + n, cap - (size_t)n, "hOwn", g_sale_census.h_own);
-    n += snprintf(b + n, cap - (size_t)n, ",");
-    n += sale_hist_json(b + n, cap - (size_t)n, "hRatio", g_sale_census.h_ratio);
-    n += snprintf(b + n, cap - (size_t)n, ",\"graphSales\":%ld,\"graphComplete\":%ld,\"graphBytes\":%.0f,"
+    json_buf_printf(b, "},\"domKinds\":[");
+    for (int k = 0; k < DOM_UNDO_KINDS; k++) json_buf_printf(b, "%s%.0f", k ? "," : "", g_sale_census.dom_kinds[k]);
+    json_buf_printf(b, "],");
+    sale_hist_json(b, "hWork", g_sale_census.h_work);
+    json_buf_printf(b, ",");
+    sale_hist_json(b, "hFull", g_sale_census.h_full);
+    json_buf_printf(b, ",");
+    sale_hist_json(b, "hOwn", g_sale_census.h_own);
+    json_buf_printf(b, ",");
+    sale_hist_json(b, "hRatio", g_sale_census.h_ratio);
+    json_buf_printf(b, ",\"graphSales\":%ld,\"graphComplete\":%ld,\"graphBytes\":%.0f,"
                   "\"graphObjs\":%.0f,\"graphAnchors\":%.0f", g_sale_graph.sales, g_sale_graph.complete,
                   g_sale_graph.bytes, g_sale_graph.objs, g_sale_graph.anchors);
-    n += snprintf(b + n, cap - (size_t)n, ",");
-    n += sale_hist_json(b + n, cap - (size_t)n, "hFrameBases", g_sale_graph.h_bases);
-    n += snprintf(b + n, cap - (size_t)n, ",");
-    n += sale_hist_json(b + n, cap - (size_t)n, "hFrameHeap", g_sale_graph.h_heap);
-    n += snprintf(b + n, cap - (size_t)n, ",");
-    n += sale_hist_json(b + n, cap - (size_t)n, "hFrameDepth", g_sale_graph.h_depth);
-    n += snprintf(b + n, cap - (size_t)n, ",");
-    n += sale_hist_json(b + n, cap - (size_t)n, "hFrameLinks", g_sale_graph.h_links);
+    json_buf_printf(b, ",");
+    sale_hist_json(b, "hFrameBases", g_sale_graph.h_bases);
+    json_buf_printf(b, ",");
+    sale_hist_json(b, "hFrameHeap", g_sale_graph.h_heap);
+    json_buf_printf(b, ",");
+    sale_hist_json(b, "hFrameDepth", g_sale_graph.h_depth);
+    json_buf_printf(b, ",");
+    sale_hist_json(b, "hFrameLinks", g_sale_graph.h_links);
     for (int pass = 0; pass < 2; pass++) {
-        n += snprintf(b + n, cap - (size_t)n, pass ? ",\"graphGapSales\":{" : ",\"graphGapRefs\":{");
-        for (int k = 0; k < g_sale_graph.n_gap && (size_t)n < cap; k++)
-            n += snprintf(b + n, cap - (size_t)n, "%s\"%s\":%ld", k ? "," : "", g_sale_graph.gap[k].name,
+        json_buf_printf(b, pass ? ",\"graphGapSales\":{" : ",\"graphGapRefs\":{");
+        for (int k = 0; k < g_sale_graph.n_gap; k++)
+            json_buf_printf(b, "%s\"%s\":%ld", k ? "," : "", g_sale_graph.gap[k].name,
                           pass ? g_sale_graph.gap[k].sales : g_sale_graph.gap[k].refs);
-        n += snprintf(b + n, cap - (size_t)n, "}");
+        json_buf_printf(b, "}");
     }
-    n += sale_tally_json(b + n, cap - (size_t)n, "waitsGapKinds", g_sale_gap_kinds, g_sale_gap_kinds_n);
-    n += sale_tally_json(b + n, cap - (size_t)n, "waitsOtherReasons", g_sale_other_reasons, g_sale_other_reasons_n);
-    n += sale_tally_json(b + n, cap - (size_t)n, "waitsGapShapes", g_sale_gap_shapes, g_sale_gap_shapes_n);
-    n += snprintf(b + n, cap - (size_t)n, "}");
-    CHECK((size_t)n < cap, "engine: the sale census outgrew its buffer");
-    return b;
+    sale_tally_json(b, "waitsGapKinds", g_sale_gap_kinds, g_sale_gap_kinds_n);
+    sale_tally_json(b, "waitsOtherReasons", g_sale_other_reasons, g_sale_other_reasons_n);
+    sale_tally_json(b, "waitsGapShapes", g_sale_gap_shapes, g_sale_gap_shapes_n);
+    json_buf_printf(b, "}");
+    return !b->lost;
 }
 
 /* The sale's own working storage. A sale runs because the allocator refused, so what it allocates (the census's
@@ -14008,14 +14000,11 @@ static void sale_tally(SaleTally **t, int *n, const char *name) {
     }
     (*t)[k].n++;
 }
-static int sale_tally_json(char *b, size_t cap, const char *key, const SaleTally *t, int n) {
-    int w = snprintf(b, cap, ",\"%s\":{", key);
-    for (int k = 0; k < n && (size_t)w < cap; k++)
-        w += snprintf(b + w, cap - (size_t)w, "%s\"%s\":%ld", k ? "," : "", t[k].name, t[k].n);
-    if ((size_t)w < cap) w += snprintf(b + w, cap - (size_t)w, "}");
-    return w;
+static void sale_tally_json(JsonBuf *b, const char *key, const SaleTally *t, int n) {
+    json_buf_printf(b, ",\"%s\":{", key);
+    for (int k = 0; k < n; k++) json_buf_printf(b, "%s\"%s\":%ld", k ? "," : "", t[k].name, t[k].n);
+    json_buf_raw(b, "}");
 }
-
 /* The values a written member's bytes hold, each a reference the list owns: its function, its register, its
    drive's claim, its agent's jobs (SALE_WRITE_FIXED), then its delta head's values in the order
    cow_delta_head_write hands them, then its DOM head's (`n_dom` of them, dom_cow_head_values); and the head's

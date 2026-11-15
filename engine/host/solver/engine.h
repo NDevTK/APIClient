@@ -14,6 +14,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/fetch/fetch.h"
+#include "core/json_buf.h"   /* JsonBuf: engine_sale_census_json writes into the caller's */
 #include "core/loader/script_type.h"   /* ScriptType: which HTML §8.1.4.4 run algorithm runs a row */
 #include "core/timing/task_source.h"   /* TaskSource: the HTML §8.1.7.1 task source, if any, that queued a row */
 #include "solver/step_unit.h"          /* the arms of flow_step; EngineStepUnitRuns counts per arm */
@@ -1658,9 +1659,9 @@ void solver_agent_free(JSContext *ctx);
  * this sets; core/platform.c asks the runtime's step-machine census), so collapsing them aborts. */
 void solver_frontier_free(JSContext *ctx);
 
-/* The sold members' cost both ways, as a JSON object the caller frees (engine.c's sale census). Composed between
-   steps, so a refused allocation answers NULL, an absent census, which the composition between steps answers by
-   selling at rest and composing again. */
-char *engine_sale_census_json(void);
+/* The sold members' cost both ways, as a JSON object (engine.c's sale census). Composed between steps, so a refused
+   allocation loses `b`, an absent census, which the composition between steps answers by selling at rest and
+   composing again. */
+int engine_sale_census_json(JsonBuf *b);   /* written at the end of `b`; 0 when `b` was lost */
 
 #endif

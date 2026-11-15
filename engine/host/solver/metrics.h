@@ -104,12 +104,16 @@ void metrics_add_at(MetricId id, long long n, const char *file, int line);   /* 
     metrics_set_real_at(METRIC_ID_##id, (double)(v), __FILE__, __LINE__); } while (0)
 #define METRIC_SET_OBJECT(id, text) do { METRIC_SAMPLE_CHECK_(id, METRIC_REPR_OBJECT); \
     metrics_set_object_at(METRIC_ID_##id, (text), __FILE__, __LINE__); } while (0)
+/* METRIC_SET_OBJECT over a buffer composed in pages (core/json_buf.h), borrowed until the family is composed. */
+#define METRIC_SET_OBJECT_BUF(id, buf) do { METRIC_SAMPLE_CHECK_(id, METRIC_REPR_OBJECT); \
+    metrics_set_object_buf_at(METRIC_ID_##id, (buf), __FILE__, __LINE__); } while (0)
 #define METRIC_ABSENT(id) do { \
     _Static_assert(METRIC_FAMILY_SAMPLED(METRIC_FAMILY_OF_##id), #id "'s family is raised, not set"); \
     metrics_absent_at(METRIC_ID_##id, __FILE__, __LINE__); } while (0)
 void metrics_set_at(MetricId id, long long v, const char *file, int line);
 void metrics_set_real_at(MetricId id, double v, const char *file, int line);
 void metrics_set_object_at(MetricId id, const char *text, const char *file, int line);
+void metrics_set_object_buf_at(MetricId id, const JsonBuf *text, const char *file, int line);
 void metrics_absent_at(MetricId id, const char *file, int line);
 
 /* The agent's block. Init is called once per agent from concolic_init, the first solver bring-up every host

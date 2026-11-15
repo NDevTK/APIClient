@@ -78,6 +78,7 @@ typedef struct {
     long long     value[METRIC_ROW_N];
     double        real[METRIC_ROW_N];
     const char   *object[METRIC_ROW_N];
+    const JsonBuf *object_buf[METRIC_ROW_N];   /* an object row composed in pages, set instead of `object` */
     long long     composed[METRIC_ROW_N];
     double        composed_real[METRIC_ROW_N];
     unsigned char decided[METRIC_ROW_N];
@@ -100,7 +101,10 @@ static void put_row(JsonBuf *b, MetricId id)
     case METRIC_REPR_INT:    n = snprintf(t, sizeof t, "%lld", g_agent.value[id]); break;
     case METRIC_REPR_FIXED1: n = snprintf(t, sizeof t, "%.1f", g_agent.real[id]); break;
     case METRIC_REPR_FIXED3: n = snprintf(t, sizeof t, "%.3f", g_agent.real[id]); break;
-    case METRIC_REPR_OBJECT: json_buf_raw(b, g_agent.object[id]); return;
+    case METRIC_REPR_OBJECT:
+        if (g_agent.object_buf[id]) json_buf_append(b, g_agent.object_buf[id], 0);
+        else json_buf_raw(b, g_agent.object[id]);
+        return;
     }
     DCHECKF(n > 0 && (size_t)n < sizeof t, "the value of `%s` did not fit its conversion buffer", ROWS[id].key);
     json_buf_raw(b, t);
@@ -278,6 +282,16 @@ void metrics_set_object_at(MetricId id, const char *text, const char *file, int 
     DCHECKF(text && text[0] == '{', "%s:%d set the object row `%s` to text that does not open an object",
             file, line, ROWS[id].key);
     g_agent.object[id] = text;
+    g_agent.object_buf[id] = NULL;
+}
+
+void metrics_set_object_buf_at(MetricId id, const JsonBuf *text, const char *file, int line)
+{
+    decide(id, METRIC_REPR_OBJECT, 0, file, line);
+    DCHECKF(text && text->n >= 2 && json_buf_at(text, 0) == '{', "%s:%d set the object row `%s` to a buffer that "
+            "does not open an object", file, line, ROWS[id].key);
+    g_agent.object_buf[id] = text;
+    g_agent.object[id] = NULL;
 }
 
 void metrics_absent_at(MetricId id, const char *file, int line)
@@ -338,6 +352,7 @@ static void compose_done(MetricFamily family)
         if (ROWS[i].family != family) continue;
         g_agent.decided[i] = METRIC_UNDECIDED;
         g_agent.object[i] = NULL;
+        g_agent.object_buf[i] = NULL;
     }
 }
 
