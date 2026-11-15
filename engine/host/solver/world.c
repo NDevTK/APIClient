@@ -254,8 +254,18 @@ uint32_t world_mint_doc(uint32_t parent)
 static void world_segment_counts_reset(void);   /* defined with the counters it clears */
 static void world_gone_reset(void);             /* defined with the buffer it empties */
 
-static MintedWorld *g_minted;
-static uint32_t     g_minted_n, g_minted_cap;
+/* The minted worlds: serial `i + 1` is MINTED_AT(i), held in pages of MINTED_PAGE rows, so a mint asks the allocator
+   for at most a page, never one block the size of every world this document has minted, which at the RAM floor only
+   new address space could answer. A row's address is stable for the registry's life. `g_minted` holds
+   `g_minted_cap / MINTED_PAGE` pages in `g_minted_dir_cap` slots.
+   Named residual. Not covered: the directory, one block of a pointer per page, which passes a page at 2^16 worlds.
+   Next diff builds: a second level of pages. Absence shows as: a refused request of the directory's size, worlds / 16
+   bytes, at a mint while the free chunks hold far more. */
+#define MINTED_PAGE 128
+#define MINTED_AT(i) (g_minted[(i) / MINTED_PAGE][(i) % MINTED_PAGE])
+_Static_assert(MINTED_PAGE * sizeof(MintedWorld) <= 4096, "a page of minted worlds is larger than a page");
+static MintedWorld **g_minted;
+static uint32_t     g_minted_n, g_minted_cap, g_minted_dir_cap;
 static WorldAncestryCensus g_ancestry;
 
 static ForeignSegment *g_segs;
@@ -341,9 +351,10 @@ void world_registry_free(JSContext *ctx)
     free(g_segs);
     g_segs = NULL;
     g_segs_n = g_segs_cap = 0;
+    for (uint32_t k = 0; k < g_minted_cap / MINTED_PAGE; k++) free(g_minted[k]);
     free(g_minted);
     g_minted = NULL;
-    g_minted_n = g_minted_cap = 0;
+    g_minted_n = g_minted_cap = g_minted_dir_cap = 0;
     /* AND THE TWO WIRE-FORM BUFFERS, which belong to the registry because the registry ALLOCATED them: they
        are malloc'd rather than GC objects, so nothing in the runtime's own walk would ever name them and this
        release column is the only thing that can give them back. The reason stated here was a host running
@@ -399,47 +410,57 @@ static WorldId mint(WorldId parent, bool parked)
 
     DCHECK(g_doc != 0, "a world was minted before world_registry_init named this document");
     if (g_minted_n == g_minted_cap) {
-        uint32_t cap = g_minted_cap ? g_minted_cap * 2 : 64;
-        MintedWorld *g = reclaim_realloc(g_minted, cap * sizeof *g);
-        CHECK(g != NULL, "world registry: OOM recording a world — a world whose ancestry is lost can never be "
-                         "materialized by a peer, which silently drops that flow's writes in another document");
-        g_minted = g;
-        g_minted_cap = cap;
+        const uint32_t pg = g_minted_cap / MINTED_PAGE;
+        MintedWorld *page;
+
+        if (pg == g_minted_dir_cap) {
+            const uint32_t nd = g_minted_dir_cap ? g_minted_dir_cap * 2 : 8;
+            MintedWorld **dir = reclaim_realloc(g_minted, nd * sizeof *dir);
+            CHECK(dir != NULL, "world registry: OOM recording a world — a world whose ancestry is lost can never be "
+                               "materialized by a peer, which silently drops that flow's writes in another document");
+            g_minted = dir;
+            g_minted_dir_cap = nd;
+        }
+        page = reclaim_malloc(MINTED_PAGE * sizeof *page);
+        CHECK(page != NULL, "world registry: OOM recording a world — a world whose ancestry is lost can never be "
+                            "materialized by a peer, which silently drops that flow's writes in another document");
+        g_minted[pg] = page;
+        g_minted_cap += MINTED_PAGE;
     }
-    memset(&g_minted[g_minted_n], 0, sizeof g_minted[g_minted_n]);
-    g_minted[g_minted_n].parent = parent;
+    memset(&MINTED_AT(g_minted_n), 0, sizeof MINTED_AT(g_minted_n));
+    MINTED_AT(g_minted_n).parent = parent;
     /* The jump pointer of Myers' skew-binary random-access list ("An applicative random-access stack", 1983):
        a child jumps two of its parent's jumps when those two span equal depths, and to its parent otherwise, so
        the jumps from any world span the skew-binary decomposition of its depth and world_level_ancestor reaches
        any depth above it in O(log depth) steps. A root jumps to itself. */
-    g_minted[g_minted_n].jump = g_minted_n + 1;
+    MINTED_AT(g_minted_n).jump = g_minted_n + 1;
     if (!world_is_none(parent)) {
-        const MintedWorld *p = &g_minted[parent.serial - 1], *j = &g_minted[p->jump - 1];
+        const MintedWorld *p = &MINTED_AT(parent.serial - 1), *j = &MINTED_AT(p->jump - 1);
 
-        g_minted[g_minted_n].depth = p->depth + 1;
-        g_minted[g_minted_n].jump =
-            p->depth - j->depth == j->depth - g_minted[j->jump - 1].depth ? j->jump : parent.serial;
-        if (g_minted[g_minted_n].depth > g_ancestry.depth_max) g_ancestry.depth_max = g_minted[g_minted_n].depth;
+        MINTED_AT(g_minted_n).depth = p->depth + 1;
+        MINTED_AT(g_minted_n).jump =
+            p->depth - j->depth == j->depth - MINTED_AT(j->jump - 1).depth ? j->jump : parent.serial;
+        if (MINTED_AT(g_minted_n).depth > g_ancestry.depth_max) g_ancestry.depth_max = MINTED_AT(g_minted_n).depth;
     }
     /* A row is minted for a flow and born HELD (flow_add, the fork's re-mint of the arm that keeps running), and
        world_flow_gone is the only thing that clears that without retiring the row; or it is minted again for a
        world of the session a resume read, which that session had retired at a branch or at its park, so it is
        born retired and unborn and lives once a flow is minted below it. */
-    g_minted[g_minted_n].held = !parked;
-    g_minted[g_minted_n].forked = parked;
-    g_minted[g_minted_n].parked = parked;
-    g_minted[g_minted_n].unborn = parked;
+    MINTED_AT(g_minted_n).held = !parked;
+    MINTED_AT(g_minted_n).forked = parked;
+    MINTED_AT(g_minted_n).parked = parked;
+    MINTED_AT(g_minted_n).unborn = parked;
     g_minted_n++;
     /* THE PARENT IS RETIRED BY ITS FIRST CHILD. Said here rather than in world_mint_child because this is the
        one place a fork edge is recorded, and the fact is about the EDGE: a world with a child is a world some
        flow branched at, and both arms of that branch are children of it (world.h). A root has no parent. A
        parked row's parent is parked too, and an unborn child is no live one. */
     if (!world_is_none(parent) && parked) {
-        DCHECK(g_minted[parent.serial - 1].parked,
+        DCHECK(MINTED_AT(parent.serial - 1).parked,
                "a parked world was minted below a world of this session — the parked session's edges end in its "
                "own worlds");
     } else if (!world_is_none(parent)) {
-        MintedWorld *p = &g_minted[parent.serial - 1];
+        MintedWorld *p = &MINTED_AT(parent.serial - 1);
         /* A DEAD WORLD CANNOT BE BRANCHED AT. The flow doing the branching holds `parent`, so this is the same
            statement world_flow_gone makes from the other side, asserted where the edge is built: a fork off a
            world whose death was already announced would hand every peer a child whose nearest ancestor is a
@@ -455,7 +476,7 @@ static WorldId mint(WorldId parent, bool parked)
         for (MintedWorld *u = p; u->unborn;) {
             u->unborn = false;
             if (world_is_none(u->parent)) break;
-            u = &g_minted[u->parent.serial - 1];
+            u = &MINTED_AT(u->parent.serial - 1);
             u->live_kids++;
         }
     }
@@ -495,7 +516,7 @@ bool world_is_parked(WorldId w)
 {
     DCHECK(w.doc == g_doc && w.session == g_session && w.serial != 0 && w.serial <= g_minted_n,
            "a world this session did not mint was asked whether it is parked");
-    return g_minted[w.serial - 1].parked;
+    return MINTED_AT(w.serial - 1).parked;
 }
 
 WorldId world_mint_child(WorldId parent)
@@ -548,7 +569,7 @@ static int world_ancestry(WorldId w, WorldId **out)
            "fork edges below are this session's table, so the chain would be one session's edges walked under "
            "another session's name");
     DCHECK(w.serial != 0 && w.serial <= g_minted_n, "the ancestry of a world never minted here was asked for");
-    DCHECK(!g_minted[w.serial - 1].forked,
+    DCHECK(!MINTED_AT(w.serial - 1).forked,
            "a RETIRED FORK POINT was serialized as a flow's world — a fork mints a child for BOTH arms and "
            "leaves this name naming neither, so whatever holds it stopped existing at that branch, and the peer "
            "would key a segment on a timeline that ended");
@@ -558,34 +579,34 @@ static int world_ancestry(WorldId w, WorldId **out)
        SECOND, empty segment under a name it has been told is gone, silently losing every write the first one
        held. It is a different failure from the retired one above and so a different assert: retired means the
        flow branched, this means the flow ended. */
-    DCHECK(g_minted[w.serial - 1].held,
+    DCHECK(MINTED_AT(w.serial - 1).held,
            "a world NO LIVE FLOW HOLDS was serialized — the flow that held it left the frontier, so its death "
            "has been announced and every peer has released its segment; a vector naming it now makes them "
            "materialize a fresh empty one under a name that is gone");
     /* AND THIS WORLD HAS NOW CROSSED, which is the fact the filter below reads. Recorded at the one point a
        vector is produced, so a world can only be called `sent` by having been sent. */
-    g_minted[w.serial - 1].sent = true;
+    MINTED_AT(w.serial - 1).sent = true;
     g_anc_n = 0;
     /* NEAREST FIRST, which is the order world_segment's scan depends on: the parent, then the grandparent, so
        a peer holding both forks the parent and keeps its writes. */
-    for (w = g_minted[w.serial - 1].parent; !world_is_none(w); w = g_minted[w.serial - 1].parent) {
+    for (w = MINTED_AT(w.serial - 1).parent; !world_is_none(w); w = MINTED_AT(w.serial - 1).parent) {
         DCHECK(w.doc == g_doc && w.serial <= g_minted_n, "a fork edge names a world outside this document's "
                                                          "minted table — the chain is corrupt");
-        DCHECK(g_minted[w.serial - 1].forked,
+        DCHECK(MINTED_AT(w.serial - 1).forked,
                "an ANCESTOR of a world is not a retired fork point — a world becomes a parent only by being "
                "forked, so this chain was built by something that is not mint()");
         /* …AND IT IS ALIVE, which is what makes it safe to name. An ancestor of a live world has a live
            descendant BY CONSTRUCTION — the one this chain is being walked for — so a dead one here means the
            collapse in world_flow_gone released a link it should not have, and the peer is about to be told to
            fork a segment it has already dropped. */
-        DCHECK(g_minted[w.serial - 1].live_kids > 0,
+        DCHECK(MINTED_AT(w.serial - 1).live_kids > 0,
                "an ANCESTOR named in a world vector is DEAD — the world being serialized is its descendant, so "
                "it has a live descendant by construction; a dead one means a death was announced for a world "
                "still on a live flow's chain and the peer has released the segment this vector forks from");
         /* A WORLD THAT NEVER CROSSED CANNOT BE HELD BY ANY PEER, so naming it would put a field in the vector
            that every reader scans past. Dropping it loses nothing: world_segment keys its table on the HEAD of
            a vector it received, and a head is a world this instance called `sent`. */
-        if (!g_minted[w.serial - 1].sent) continue;
+        if (!MINTED_AT(w.serial - 1).sent) continue;
         /* THE ROOM AND THE STORE ARE TWO STATEMENTS, because `room(&b,&c,n)[n++] = w` leaves the read of `n`
            inside the call unsequenced against the increment beside it. */
         {
@@ -781,17 +802,17 @@ static bool world_anc_holds(const WorldId *anc, int n, WorldId needle)
    steps by 3 ceil(log2(depth + 1)), asserted here. */
 static uint32_t world_level_ancestor(uint32_t v, uint32_t d)
 {
-    const uint32_t d0 = g_minted[v - 1].depth;
+    const uint32_t d0 = MINTED_AT(v - 1).depth;
     uint32_t steps = 0;
 
     DCHECK(d <= d0, "a level ancestor was asked for below the world it climbs from");
-    while (g_minted[v - 1].depth > d) {
-        const MintedWorld *m = &g_minted[v - 1];
+    while (MINTED_AT(v - 1).depth > d) {
+        const MintedWorld *m = &MINTED_AT(v - 1);
 
         DCHECK(m->jump != 0 && m->jump < v && m->parent.doc == g_doc && m->parent.serial != 0 &&
                m->parent.serial < v,
                "a fork edge or jump pointer names a world not minted before its child — the chain is corrupt");
-        v = g_minted[m->jump - 1].depth >= d ? m->jump : m->parent.serial;
+        v = MINTED_AT(m->jump - 1).depth >= d ? m->jump : m->parent.serial;
         steps++;
     }
 #if APICLIENT_DEV
@@ -816,8 +837,8 @@ bool world_descends_from(WorldId w, WorldId a)
     DCHECK(w.serial != 0 && w.serial <= g_minted_n && a.serial != 0 && a.serial <= g_minted_n,
            "a world never minted here was asked about its ancestry — the climb indexes the minted table by serial");
     g_ancestry.asks++;
-    return g_minted[a.serial - 1].depth <= g_minted[w.serial - 1].depth &&
-           world_level_ancestor(w.serial, g_minted[a.serial - 1].depth) == a.serial;
+    return MINTED_AT(a.serial - 1).depth <= MINTED_AT(w.serial - 1).depth &&
+           world_level_ancestor(w.serial, MINTED_AT(a.serial - 1).depth) == a.serial;
 }
 
 WorldAncestryCensus world_ancestry_census(void) { return g_ancestry; }
@@ -831,18 +852,18 @@ uint32_t world_chain(WorldId w, const uint32_t **serials)
     DCHECK(w.doc == g_doc && w.session == g_session && w.serial != 0 && w.serial <= g_minted_n,
            "the chain of a world this instance did not mint in this session was asked for — its edges are another "
            "table's");
-    if (g_minted[w.serial - 1].depth + 1 > cap) {
+    if (MINTED_AT(w.serial - 1).depth + 1 > cap) {
         uint32_t c = cap ? cap : 64;
         uint32_t *g;
 
-        while (c < g_minted[w.serial - 1].depth + 1) c *= 2;
+        while (c < MINTED_AT(w.serial - 1).depth + 1) c *= 2;
         g = realloc(buf, (size_t)c * sizeof *g);
         CHECK(g != NULL, "world registry: OOM growing a world chain");
         buf = g;
         cap = c;
     }
-    for (v = w.serial; v != 0; v = g_minted[v - 1].parent.serial) buf[n++] = v;
-    DCHECK(n == g_minted[w.serial - 1].depth + 1, "a world's chain is not its depth plus one long — the depth "
+    for (v = w.serial; v != 0; v = MINTED_AT(v - 1).parent.serial) buf[n++] = v;
+    DCHECK(n == MINTED_AT(w.serial - 1).depth + 1, "a world's chain is not its depth plus one long — the depth "
                                                    "recorded at mint and the fork edges disagree");
     *serials = buf;
     return n;
@@ -896,7 +917,7 @@ WorldRel world_vec_relate_held(const char *vec, WorldId w)
     DCHECK(w.serial != 0 && w.serial <= g_minted_n,
            "a world never minted here was compared as a live one — the ancestry walk indexes the minted "
            "table by serial");
-    DCHECK(g_minted[w.serial - 1].held,
+    DCHECK(MINTED_AT(w.serial - 1).held,
            "a world NO LIVE FLOW HOLDS was compared as a live one — this entry exists to decide which of "
            "this instance's LIVE timelines a peer addressed, so a retired fork point or a departed flow's "
            "name here is a caller asking about a timeline that is not on the frontier");
@@ -1148,7 +1169,7 @@ static void world_gone_push(WorldId w)
        the death is on its way, none does. It is what makes the two entry points below unable to announce one
        world twice — a park announces every live sent world, and the teardown that follows it then finds
        nothing left to say. */
-    g_minted[w.serial - 1].sent = false;
+    MINTED_AT(w.serial - 1).sent = false;
 }
 
 static void world_gone_reset(void)
@@ -1170,30 +1191,30 @@ int world_flow_gone(WorldId w, const char *const **names)
     DCHECK(w.serial != 0 && w.serial <= g_minted_n, "a flow held a world never minted here");
     world_gone_reset();
 
-    DCHECK(g_minted[w.serial - 1].held,
+    DCHECK(MINTED_AT(w.serial - 1).held,
            "the world of a departing flow is not HELD — either the flow's world was retired under it (a fork "
            "retires the fork point and re-mints BOTH arms, so a live flow never holds a retired name) or this "
            "flow has already been released once and the collapse below would free a second link off its "
            "ancestors' counts");
-    g_minted[w.serial - 1].held = false;
+    MINTED_AT(w.serial - 1).held = false;
 
     /* THE COLLAPSE. A world dies when no flow holds it and no child of it is live; its death releases exactly
        one link from its parent, which may then die too. It runs up the chain and stops at the first ancestor
        that is still alive — which is the ordinary case, since the other arm of the branch is usually still
        running — so this is O(the dead prefix) and not a walk of the table. */
     for (;;) {
-        MintedWorld *m = &g_minted[w.serial - 1];
+        MintedWorld *m = &MINTED_AT(w.serial - 1);
         WorldId parent;
 
         if (m->held || m->live_kids > 0) break;
         if (m->sent) world_gone_push(w);
         parent = m->parent;
         if (world_is_none(parent)) break;
-        DCHECK(g_minted[parent.serial - 1].live_kids > 0,
+        DCHECK(MINTED_AT(parent.serial - 1).live_kids > 0,
                "a dying world's parent has no live children to lose — the child being collapsed IS one of "
                "them, so the count and the edges disagree and some other descendant's death has already been "
                "announced twice");
-        g_minted[parent.serial - 1].live_kids--;
+        MINTED_AT(parent.serial - 1).live_kids--;
         w = parent;
     }
     *names = (const char *const *)g_gone;
@@ -1213,7 +1234,7 @@ int world_session_gone(const char *const **names)
        `live_kids` are deliberately left alone — the flows still exist until the teardown, and their own
        release then finds nothing left to announce because world_gone_push cleared `sent`. */
     for (i = 0; i < g_minted_n; i++) {
-        if (!g_minted[i].sent) continue;
+        if (!MINTED_AT(i).sent) continue;
         {
             WorldId w;
             w.doc = g_doc;
