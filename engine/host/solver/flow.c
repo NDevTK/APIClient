@@ -23,8 +23,16 @@
 #include <math.h>      /* INFINITY: the `nmax` of a treap subtree holding no never-dispatched member */
 #include <string.h>    /* memset */
 
-static Flow **g_flows = NULL;
-static int g_flows_n = 0, g_flows_cap = 0;
+/* The registry: member `i` is FLOW_AT(i), held in pages of FLOW_REG_PAGE pointers, so admitting a member asks the
+   allocator for at most a page, never one block the frontier's size, which at the RAM floor only new address space
+   could answer. `g_flow_dir` holds `g_flows_cap / FLOW_REG_PAGE` pages in `g_flow_dir_cap` slots.
+   Named residual. Not covered: the directory, one block of a pointer per page, which passes a page at 2^18 members.
+   Next diff builds: a second level of pages. Absence shows as: a refused request of the directory's size, members / 64
+   bytes, at a member's admission while the free chunks hold far more. */
+#define FLOW_REG_PAGE 512
+#define FLOW_AT(i) (g_flow_dir[(i) / FLOW_REG_PAGE][(i) % FLOW_REG_PAGE])
+static Flow ***g_flow_dir = NULL;
+static int g_flows_n = 0, g_flows_cap = 0, g_flow_dir_cap = 0;
 static long g_rank_changes = 0;   /* the rank-change event counted for the life of the instance, commensurable
                                      with the scan counters, which nothing resets either (see
                                      frontier_rank_changed for why the generation number is not) */
@@ -924,7 +932,7 @@ static int acct_on_ledger(const FlowAcct *fam) { return fam->placed && !fam->fir
 static int acct_vt_leads(void) {
     int i;
     for (i = 0; i < g_flows_n; i++)
-        if (g_flows[i]->family && acct_on_ledger(g_flows[i]->family) && g_flows[i]->family->earned > g_vt) return 0;
+        if (FLOW_AT(i)->family && acct_on_ledger(FLOW_AT(i)->family) && FLOW_AT(i)->family->earned > g_vt) return 0;
     return 1;
 }
 
@@ -1269,7 +1277,7 @@ void flow_agents_fork(JSContext *ctx, Flow *sib, const Flow *parent)
     sib->cur_agent = parent->cur_agent;
 }
 
-Flow *flow_at(int i) { return (i >= 0 && i < g_flows_n) ? g_flows[i] : NULL; }
+Flow *flow_at(int i) { return (i >= 0 && i < g_flows_n) ? FLOW_AT(i) : NULL; }
 
 int flow_cow_entries_naming(JSValueConst v)
 {
@@ -1279,7 +1287,7 @@ int flow_cow_entries_naming(JSValueConst v)
     CHECK(ds != NULL, "flow: OOM listing the frontier's deltas");
     ds[n++] = cow_current();
     for (i = 0; i < g_flows_n; i++)
-        ds[n++] = g_flows[i]->delta;
+        ds[n++] = FLOW_AT(i)->delta;
     r = cow_entries_naming_in(v, ds, n);
     free(ds);
     for (Flow *m = g_rest_head; m; m = m->rest_next) {
@@ -1291,7 +1299,7 @@ int flow_cow_entries_naming(JSValueConst v)
 }
 
 void flow_registry_init(const char *doc_name) {
-    /* The frontier this replaces must have gone. The assignment below drops `g_flows`, so a registry raised over a
+    /* The frontier this replaces must have gone. The assignment below drops `g_flow_dir`, so a registry raised over a
        live frontier leaks every standing flow (its COW delta, DOM head, suspended frame and queued jobs), and no
        per-member invariant can see it because no member is left to ask. `g_arrivals - g_departures` counts the
        members this instance still holds; it is checked against `g_flows_n` rather than zero so this is the
@@ -1309,7 +1317,7 @@ void flow_registry_init(const char *doc_name) {
                g_sx_n[SX_CHAIN] == 0,
            "the flow registry is coming up over an order's index or a record index that still holds members — a "
            "departure that skipped flow_ix_remove or flow_holds_drop, whose nodes are about to be freed under it");
-    g_flows = NULL; g_flows_n = 0; g_flows_cap = 0; g_gen = 0; g_running = NULL;
+    g_flow_dir = NULL; g_flows_n = 0; g_flows_cap = 0; g_flow_dir_cap = 0; g_gen = 0; g_running = NULL;
     /* The queue's clock comes up with the queue, at SFQ's v(0) = 0. Left standing, it would place this frontier's
        first from-baseline flows at the coordinate another document's leader reached: a lifetime quantity read as
        an instant. */
@@ -2003,7 +2011,7 @@ void flow_restored_census(FlowRestored *live, FlowRestored *gone) {
     DCHECK(live != NULL && gone != NULL, "the restored members' census was asked for with nowhere to put it");
     *live = (FlowRestored){ 0 };
     for (int i = 0; i < g_flows_n; i++)
-        if (g_flows[i]->resume_restored) flow_restored_add(live, g_flows[i]);
+        if (FLOW_AT(i)->resume_restored) flow_restored_add(live, FLOW_AT(i));
     *gone = g_restored_gone;
 }
 
@@ -2060,7 +2068,7 @@ void flow_stand_series(uint64_t *digest, int64_t *moves) {
     int64_t m = g_stand_moves_gone;
 
     DCHECK(digest != NULL && moves != NULL, "the stand series was asked for with nowhere to put it");
-    for (int i = 0; i < g_flows_n; i++) { d += g_flows[i]->pc.stand_digest; m += g_flows[i]->pc.stand_moves; }
+    for (int i = 0; i < g_flows_n; i++) { d += FLOW_AT(i)->pc.stand_digest; m += FLOW_AT(i)->pc.stand_moves; }
     *digest = d;
     *moves = m;
 }
@@ -3589,7 +3597,7 @@ void flow_registry_free(JSContext *ctx) {
            dev/release split because the departure happens in both. See g_departures_teardown. */
         g_departures_teardown++;
 #if APICLIENT_DEV
-        Flow *rf = g_flows[0];
+        Flow *rf = FLOW_AT(0);
         int had_frame = flow_holds_frame(rf), had_park = flow_holds_parks(rf);
         int paged = rf->paged, started = rf->started;
         int before = JS_TrampFrameCount(rrt);
@@ -3603,10 +3611,11 @@ void flow_registry_free(JSContext *ctx) {
         }
         rel_i++;
 #else
-        flow_release(ctx, g_flows[0]);
+        flow_release(ctx, FLOW_AT(0));
 #endif
     }
-    free(g_flows); g_flows = NULL; g_flows_cap = 0;
+    for (int k = 0; k < g_flows_cap / FLOW_REG_PAGE; k++) free(g_flow_dir[k]);
+    free(g_flow_dir); g_flow_dir = NULL; g_flows_cap = 0; g_flow_dir_cap = 0;
     for (int i = 0; i < g_priced_names_n; i++) free(g_priced_names[i]);
     free(g_priced_names); g_priced_names = NULL; g_priced_names_n = g_priced_names_cap = 0;
     /* And the world namespace goes down after the flows: releasing a flow announces the death of its world, and the
@@ -3713,13 +3722,20 @@ long flow_created_count(void) { return g_flows_created; }
 static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w) {
     g_flows_created++;
     if (g_flows_n >= g_flows_cap) {
-        int nc = g_flows_cap ? g_flows_cap * 2 : 32;
-        /* The registry is what the sale walks: this allocation can page a flow out (solver/reclaim.h), and the
-           pager's flow_remove swap-removes from this array, so the array, its count and its capacity must describe
-           the buffer that exists for the whole ask. The doubled capacity is published only after the realloc. */
-        Flow **nf = reclaim_realloc(g_flows, (size_t)nc * sizeof(Flow *));
-        CHECK(nf, "flow_add: OOM growing the frontier — a dropped flow corrupts BFS exploration");
-        g_flows = nf; g_flows_cap = nc;
+        const int pg = g_flows_cap / FLOW_REG_PAGE;
+        Flow **page;
+        /* The registry is what the sale walks: these allocations can page a flow out (solver/reclaim.h), and the
+           pager's flow_remove swap-removes within it, so the directory, the count and the capacity must describe
+           the pages that exist for the whole ask. Each grown size is published only after its allocation. */
+        if (pg == g_flow_dir_cap) {
+            const int nd = g_flow_dir_cap ? g_flow_dir_cap * 2 : 8;
+            Flow ***dir = reclaim_realloc(g_flow_dir, (size_t)nd * sizeof *dir);
+            CHECK(dir, "flow_add: OOM growing the frontier's directory — a dropped flow corrupts BFS exploration");
+            g_flow_dir = dir; g_flow_dir_cap = nd;
+        }
+        page = reclaim_malloc(FLOW_REG_PAGE * sizeof *page);
+        CHECK(page, "flow_add: OOM growing the frontier — a dropped flow corrupts BFS exploration");
+        g_flow_dir[pg] = page; g_flows_cap += FLOW_REG_PAGE;
     }
     Flow *f = reclaim_calloc(1, sizeof(Flow));
     CHECK(f, "flow_add: OOM allocating a flow — a dropped flow corrupts the frontier");
@@ -3807,7 +3823,8 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w) {
        since the capacity check (it cannot have risen; only this line raises it). Read here, it names this flow's
        slot. */
     f->reg_i = g_flows_n;
-    g_flows[g_flows_n++] = f;
+    FLOW_AT(g_flows_n) = f;
+    g_flows_n++;
     f->ix_t.seq = ++g_ix_seq;   /* the treap's search tie-break, unique for the instance's life */
     f->acct->founder = f->ix_t.seq;
     /* And it stands at its family's keyless site: it has decided nothing yet. */
@@ -5059,7 +5076,7 @@ static int64_t flow_site_served_elsewhere(const Flow *f) {
 
     walk++;
     for (int i = 0; i < g_flows_n; i++) {
-        FlowAcct *fam = g_flows[i]->family;
+        FlowAcct *fam = FLOW_AT(i)->family;
         const FlowCodeSite *c;
 
         if (!fam || fam == f->family || fam->served_walk == walk) continue;
@@ -5280,7 +5297,7 @@ void flow_pick_terms(const Flow *f, FlowPickTerms *t) {
     const long rank_changes = g_rank_changes;
     FlowOrderKey k;
 
-    DCHECK(f != NULL && f->reg_i >= 0 && f->reg_i < g_flows_n && g_flows[f->reg_i] == f && f->family != NULL &&
+    DCHECK(f != NULL && f->reg_i >= 0 && f->reg_i < g_flows_n && FLOW_AT(f->reg_i) == f && f->family != NULL &&
                f->at != NULL,
            "the pick ledger asked for the terms of a flow that is not a member standing at a site in a family");
     k = flow_order_key(f);
@@ -6228,7 +6245,7 @@ static void flow_owed_unlink(Flow *f) {
 
 int flow_host_owed_count(void) {
     int n = 0;
-    for (int i = 0; i < g_flows_n; i++) if (flow_host_owed(g_flows[i])) n++;
+    for (int i = 0; i < g_flows_n; i++) if (flow_host_owed(FLOW_AT(i))) n++;
     return n;
 }
 
@@ -6503,16 +6520,16 @@ static Flow *flow_pick_walk(FlowScan why) {
         double w;
         /* The registry handle, checked over every member of every scan (flow.h's `reg_i`), since the loop holds `i`
            and the pointer, before the exclusion's `continue`. */
-        DCHECK(g_flows[i]->reg_i == i,
+        DCHECK(FLOW_AT(i)->reg_i == i,
                "a flow's registry handle names a slot the registry does not hold it at — the frontier gains a "
                "member on exactly one line and loses one on exactly one line, so the two writers of this "
                "relation have come apart, and flow_remove will swap-remove at the handle's slot and drop "
                "whichever member is standing there");
         /* A held member is out of the order for good (flow_set_held): a front no dispatch can reach is not the
            order's front. A stub is out of this walk while it is cold (flow_sale_begin). */
-        if (g_flows[i]->held || g_flows[i]->cold) continue;
+        if (FLOW_AT(i)->held || FLOW_AT(i)->cold) continue;
         /* Counted where the weight is taken, so the count is what the scan cost. */
-        w = flow_weight(g_flows[i]); g_scan_weights[why]++;
+        w = flow_weight(FLOW_AT(i)); g_scan_weights[why]++;
         /* And the precondition of every sub-linear order, asked of every member: engine.c's preempt hook holds it
            over the one rival it caches, and its retirement clause says an index "will hold it at its own update
            site rather than at one cached rival". Between two frontier generations only a non-running member's
@@ -6528,7 +6545,7 @@ static Flow *flow_pick_walk(FlowScan why) {
            per scan is affordable in the build that checks and would change the run in the build that does not. */
 #if APICLIENT_DEV
         {
-            Flow *m = g_flows[i];
+            Flow *m = FLOW_AT(i);
             double ik = flow_index_key(m);
             int64_t mt = flow_service_notch(m);
             /* Which arm of the disjunction this member took, decided once and read by both the count and the
@@ -6552,11 +6569,11 @@ static Flow *flow_pick_walk(FlowScan why) {
             m->ikey_last = ik;
         }
 #endif
-        if (g_flows[i]->at->code->served == 0 && flow_family_notch(g_flows[i]) == 0 && (!unrun || w > unrun_w)) {
-            unrun = g_flows[i]; unrun_w = w;
+        if (FLOW_AT(i)->at->code->served == 0 && flow_family_notch(FLOW_AT(i)) == 0 && (!unrun || w > unrun_w)) {
+            unrun = FLOW_AT(i); unrun_w = w;
         }
-        if (!best || w > bw || (w == bw && flow_order_above(g_flows[i], best))) {
-            best = g_flows[i]; bw = w;
+        if (!best || w > bw || (w == bw && flow_order_above(FLOW_AT(i), best))) {
+            best = FLOW_AT(i); bw = w;
         }
     }
 #if APICLIENT_DEV
@@ -6638,7 +6655,7 @@ static const Flow *flow_pick_oracle(const Flow *seed, const Flow *exclude, long 
     const Flow *best = NULL;
     *stubs = 0;
     for (int i = 0; i < g_flows_n; i++) {
-        const Flow *m = g_flows[i];
+        const Flow *m = FLOW_AT(i);
         if (m == exclude || !flow_in_order(m)) continue;
         if (m->cold) (*stubs)++;
         if (!best || flow_order_above(m, best)) best = m;
@@ -6746,7 +6763,7 @@ static Flow *flow_pick(const Flow *seed, const Flow *exclude, FlowScan why) {
           "engine: the order was asked through a scan entry not in solver/flow.h's list — the value is written only "
           "from that enum at a flow_pick call site, so this is a cast or an uninitialised read");
     g_scan_runs[why]++;
-    DCHECK(!seed || (seed->reg_i >= 0 && seed->reg_i < g_flows_n && g_flows[seed->reg_i] == seed),
+    DCHECK(!seed || (seed->reg_i >= 0 && seed->reg_i < g_flows_n && FLOW_AT(seed->reg_i) == seed),
            "the runnable ask was seeded with a flow that is not a member — the incumbent engine.c passes is the "
            "member holding the thread, or one it re-checked after the candidate seeding could page it");
     a = flow_ix_query(seed, exclude);
@@ -6791,8 +6808,8 @@ static int flow_is_min_weight(const Flow *tail, const Flow *exclude) {
     double tw = flow_weight(tail);
     int i;
     for (i = 0; i < g_flows_n; i++) {
-        if (g_flows[i] == exclude || g_flows[i] == tail || g_flows[i]->held || g_flows[i]->cold) continue;
-        if (flow_weight(g_flows[i]) < tw) return 0;
+        if (FLOW_AT(i) == exclude || FLOW_AT(i) == tail || FLOW_AT(i)->held || FLOW_AT(i)->cold) continue;
+        if (flow_weight(FLOW_AT(i)) < tw) return 0;
     }
     return 1;
 }
@@ -6811,7 +6828,7 @@ static void flow_ix_check(void) {
     int64_t never_entries = 0;
     FlowIxAnswer a;
     for (int i = 0; i < g_flows_n; i++) {
-        const Flow *m = g_flows[i];
+        const Flow *m = FLOW_AT(i);
         const FlowSite *st = m->at;
         const FlowIxTreap *t = &m->ix_t;
         int away = flow_own_silence(m) > 0, on_list = m->away_prev != NULL || m->family->away_head == m;
@@ -6950,7 +6967,7 @@ static void flow_ix_check(void) {
         const Flow *ex = NULL, *se = NULL; double ew = 0.0, sew = 0.0;
         double sw0 = flow_weight(ref);
         for (int i = 0; i < g_flows_n; i++) {
-            const Flow *m = g_flows[i];
+            const Flow *m = FLOW_AT(i);
             double w;
             if (m == ref || !flow_in_order(m)) continue;
             w = flow_weight(m);
@@ -7130,7 +7147,7 @@ static void flow_site_census(WfqCensus *out) {
     out->never_top_n = 0;
     out->never_sites = out->never_codes = out->never_sites_unserved = 0;
     for (int i = 0; i < g_flows_n; i++) {
-        const Flow *f = g_flows[i];
+        const Flow *f = FLOW_AT(i);
         FlowSite *st = f->at;
 
         if (!st) continue;
@@ -7146,7 +7163,7 @@ static void flow_site_census(WfqCensus *out) {
             "counted — a class was minted or freed without its count, or one stands with no member in the registry",
             walk_sites, walk_codes, g_sites_live, g_code_ids_standing);
     for (int i = 0; i < g_flows_n; i++) {
-        const Flow *f = g_flows[i];
+        const Flow *f = FLOW_AT(i);
         FlowSite *st = f->at;
 
         if (!st || f->picks != 0 || f->held || f->cold || st->census_top == gen) continue;
@@ -7322,7 +7339,7 @@ void flow_wfq_census(WfqCensus *out) {
     memset(&out->never_picked_top_ops, 0, sizeof out->never_picked_top_ops);
     memset(&out->never_picked_ops, 0, sizeof out->never_picked_ops);
     for (i = 0; i < g_flows_n; i++) {
-        const Flow *f = g_flows[i];
+        const Flow *f = FLOW_AT(i);
         int64_t s = flow_service_notch(f);
         /* And the other side of the away population's identity, computed from the accessor while the maintained
            count is folded below from the family door: every member whose flow_own_silence is non-zero stands away
@@ -7991,10 +8008,10 @@ void flow_wfq_census(WfqCensus *out) {
            "findings no account could be given when it is a count of something narrower");
     /* The identity defining arrivals and departures, with all three terms in hand, which makes the pair checkable on
        the published document. Each has one writer (flow_new's append, flow_remove's swap-remove), so a second writer
-       (a frontier trim, an eviction, a host reaching into `g_flows`) fires here. */
+       (a frontier trim, an eviction, a host reaching into the registry) fires here. */
     DCHECK(g_arrivals - g_departures == (int64_t)out->members,
            "the frontier's arrivals minus departures do not equal its members — flow_new and flow_remove are each "
-           "count's only writer, so a member joined or left `g_flows` another way");
+           "count's only writer, so a member joined or left the registry another way");
     /* The two spellings of "unframed" are a containment, not an identity: the ready arm is reached through
        flow_stack_empty, whose first line is `if (flow_frame(f)) return 0;`, so every member it admits is inside
        `mem_unframed` (`flow_frame(f) == NULL`) by construction. What this still catches is a ready count with nothing
@@ -8195,7 +8212,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
        removal that freed it overwrote its slot. Under ASan the read is itself the report. */
     {
         int slot = f->reg_i;
-        CHECK(slot >= 0 && slot < g_flows_n && g_flows[slot] == f,
+        CHECK(slot >= 0 && slot < g_flows_n && FLOW_AT(slot) == f,
               "engine: a flow was removed at a registry slot that does not hold it — a double remove, a dangling "
               "Flow*, or a slot the swap did not re-key; swap-removing there would drop another member");
         JS_FreeValue(ctx, f->fn);
@@ -8243,11 +8260,12 @@ void flow_remove(JSContext *ctx, Flow *f) {
         flow_site_leave(f);
         acct_depart(f);
         free(f);
-        g_flows[slot] = g_flows[--g_flows_n];   /* swap-remove; order is by weight, not position */
+        g_flows_n--;
+        FLOW_AT(slot) = FLOW_AT(g_flows_n);   /* swap-remove; order is by weight, not position */
         /* And the one member the swap moved, its handle re-written on the line that moved it. A departure renumbers
            exactly one other member; the guard is `slot < g_flows_n` because the decrement has run, so removing the
            last member self-assigns and an unguarded write would dereference the slot the freed flow occupied. */
-        if (slot < g_flows_n) g_flows[slot]->reg_i = slot;
+        if (slot < g_flows_n) FLOW_AT(slot)->reg_i = slot;
         /* And the departure counted, on the line that performs it. This decrement and the registry coming up are
            the only ways `g_flows_n` falls, and the second is asserted to happen only on a drained frontier, so the
            conservation identity is exact. */
@@ -8268,7 +8286,7 @@ int flow_count(void) { return g_flows_n; }
    after the address match, so it dereferences `f` only once the pointer is proven live. The dispatch asks it only
    on a turn that switched its incumbent out, so this walk is not on the dispatch path. */
 int flow_is_member(const Flow *f) {
-    for (int i = 0; i < g_flows_n; i++) if (g_flows[i] == f) {
+    for (int i = 0; i < g_flows_n; i++) if (FLOW_AT(i) == f) {
         DCHECK(f->reg_i == i,
                "a flow's registry handle names a slot the registry does not hold it at — the frontier gains a "
                "member on exactly one line and loses one on exactly one line, so the two writers of this "
@@ -8285,7 +8303,7 @@ int flow_frontier_programs_unstarted_in_realm(uint64_t realm) {
     int n = 0;
 
     for (int i = 0; i < g_flows_n; i++) {
-        const Flow *f = g_flows[i];
+        const Flow *f = FLOW_AT(i);
 
         for (int k = 0; k < f->dyn_n; k++) n += f->dyn_realm[k] == realm && flow_row_unstarted(f, k);
     }
