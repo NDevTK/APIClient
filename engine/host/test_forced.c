@@ -2003,7 +2003,7 @@ static int fixture_provide(JSContext *ctx) {
     filled += tf_dk_pay(ctx);
     filled += tf_rp_pay(ctx);
     filled += tf_cold_late_pay(ctx);
-    if (g_sess == SESS_RESUME) filled += tf_cold_late_awaits(ctx);
+    filled += tf_cold_late_awaits(ctx);
     /* THE PEER'S POST IS NOT ROUTED HERE ANY MORE, AND THE MOVE IS A REPAIR RATHER THAN A TIDY-UP — the
        reasoning that put it here is kept because it is what a reader re-derives. It said: a commitment is
        written when a timeline RECEIVES, so the record has to be in the document before the moment can ever be
@@ -14063,6 +14063,8 @@ static int tf_cold_late_pay(JSContext *ctx) {
 static int tf_cold_late_awaits(JSContext *ctx) {
     const char *b = engine_pending_awaits();
     int filled = 0;
+
+    DCHECK(g_sess == SESS_RESUME || !*b, "a session that resumes nothing awaits a send from an earlier one");
 
     while (*b) {
         const char *nl = strchr(b, '\n');
