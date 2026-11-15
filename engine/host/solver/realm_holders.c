@@ -11,14 +11,18 @@
 #include "core/dom/document.h"
 #include "core/frame/window_proxy.h"
 #include "solver/reclaim.h"
+#include "solver/buckets.h"
 
 /* One frozen segment's answer: the realms whose Window its entries name, as a bitset over the census's realm
    order. Segments are shared by families, so each is walked once per census and its bits are ORed into every
-   member that stands on it. */
-typedef struct {
-    const void *seg;
-    uint64_t   *bits;
+   member that stands on it. One block per segment, chained from a paged table, so nothing the walk asks for is
+   sized by the frontier. */
+typedef struct SegMemo {
+    const void     *seg;
+    struct SegMemo *next;   /* its chain in the walk's table */
+    uint64_t        bits[];  /* `words` words */
 } SegMemo;
+BUCKETS_DEFINE(SegMemoBuckets, SegMemo)
 
 /* One of a live realm's handles — its global object (the Window), its WindowProxy, or its Document object —
    and the realm's index in navigable.h's list. A delta naming any of them keeps the realm reachable. */
@@ -30,8 +34,7 @@ typedef struct {
 typedef struct {
     RealmGlobal *globals;   /* every live realm's handles, sorted by address */
     int          n, n_globals, words;
-    SegMemo     *memo;
-    size_t       memo_cap;   /* a power of two above twice the live segment count */
+    SegMemoBuckets memo;     /* a power of two at or above the live segment count */
     uint64_t    *acc;        /* the member being walked */
     uint64_t    *cur;        /* the bits of the segment being walked, NULL for the head */
     const void  *cur_seg;
@@ -56,26 +59,28 @@ static int realm_of_global(const HolderWalk *w, const void *p) {
     return -1;
 }
 
-static SegMemo *memo_slot(HolderWalk *w, const void *seg) {
-    size_t i = ((uintptr_t)seg >> 4) & (w->memo_cap - 1);
-    while (w->memo[i].seg != NULL && w->memo[i].seg != seg) i = (i + 1) & (w->memo_cap - 1);
-    return &w->memo[i];
+static SegMemo **memo_head(HolderWalk *w, const void *seg) {
+    return SegMemoBuckets_at(&w->memo, ((uintptr_t)seg >> 4) & (w->memo.cap - 1));
 }
 
 static bool holder_enter(const void *seg, void *arg) {
     HolderWalk *w = arg;
-    SegMemo *m = memo_slot(w, seg);
-    if (m->seg == seg) {
-        for (int i = 0; i < w->words; i++) w->acc[i] |= m->bits[i];
-        return false;
-    }
-    m->bits = reclaim_calloc((size_t)w->words, sizeof *m->bits);
-    if (m->bits == NULL) {
+    SegMemo **head = memo_head(w, seg), *m;
+
+    for (m = *head; m; m = m->next)
+        if (m->seg == seg) {
+            for (int i = 0; i < w->words; i++) w->acc[i] |= m->bits[i];
+            return false;
+        }
+    m = reclaim_calloc(1, sizeof *m + (size_t)w->words * sizeof m->bits[0]);
+    if (m == NULL) {
         /* Refused: the census answers absent (see realm_holders.h), so the rest of this walk records nothing. */
         w->refused = true;
         return false;
     }
     m->seg = seg;
+    m->next = *head;
+    *head = m;
     w->cur = m->bits;
     w->cur_seg = seg;
     return true;
@@ -133,10 +138,13 @@ bool realm_holders_census(RealmHolders *out) {
     w.globals = reclaim_malloc((size_t)w.n * 4 * sizeof *w.globals);
     holders = reclaim_calloc((size_t)w.n, sizeof *holders);
     cow_chain_stats(&segs, &entries);
-    for (w.memo_cap = 16; w.memo_cap < (size_t)segs * 2 + 1; w.memo_cap *= 2) {}
-    w.memo = reclaim_calloc(w.memo_cap, sizeof *w.memo);
+    {
+        size_t cap = 16;
+        while (cap < (size_t)segs) cap *= 2;
+        if (!SegMemoBuckets_make(&w.memo, cap)) w.refused = true;
+    }
     w.acc = reclaim_calloc((size_t)w.words, sizeof *w.acc);
-    if (!w.globals || !holders || !w.memo || !w.acc) w.refused = true;
+    if (!w.globals || !holders || !w.acc) w.refused = true;
     if (w.refused) goto out;
     for (int i = 0; i < w.n; i++) {
         JSContext *realm = navigable_realm_at(i);
@@ -222,9 +230,12 @@ bool realm_holders_census(RealmHolders *out) {
             }
 #endif
 out:
-    if (w.memo != NULL)
-        for (size_t i = 0; i < w.memo_cap; i++) free(w.memo[i].bits);
-    free(w.memo);
+    for (size_t i = 0; i < w.memo.cap; i++)
+        for (SegMemo *m = *SegMemoBuckets_at(&w.memo, i), *next; m; m = next) {
+            next = m->next;
+            free(m);
+        }
+    SegMemoBuckets_free(&w.memo);
     free(w.acc);
     free(holders);
     free(w.globals);

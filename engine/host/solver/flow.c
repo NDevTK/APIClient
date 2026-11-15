@@ -17,6 +17,7 @@
 #include "solver/pick_ledger.h" /* the observer told when a code site is first served */
 #include "solver/pending.h"   /* a host-owed member's register, read at a wake */
 #include "solver/c_alloc.h"   /* a member's own blocks and the largest block the census asks */
+#include "solver/buckets.h"   /* the ledgers' and the identities' paged chained tables */
 #include "check.h"
 #include <stdlib.h>
 #include <math.h>      /* INFINITY: the `nmax` of a treap subtree holding no never-dispatched member */
@@ -160,48 +161,18 @@ static uint64_t g_running_switches = 0;
  * ancestor and compresses the run it walked (union-find's find), so a deep dead ancestry is paid for once. */
 typedef struct FlowCodeSite FlowCodeSite;
 
-/* The bucket heads of a family's two chained hash tables (its code sites and its standing classes), held in pages of
-   at most FLOW_BUCKET_PAGE heads, so growing a table asks the allocator for page-sized blocks, which the free chunks a
-   sale gives back can answer, never one block the size of the table, which at the RAM floor only new address space
-   could. `cap` is a power of two (0 for no table); a table of `cap` heads is `cap / page` pages of `page` heads,
-   `page` being `cap` itself below FLOW_BUCKET_PAGE. One definition per head type, so a chain is walked through its
-   own pointer type. */
-#define FLOW_BUCKET_PAGE ((size_t)512)
-static size_t flow_bucket_page(size_t cap) { return cap < FLOW_BUCKET_PAGE ? cap : FLOW_BUCKET_PAGE; }
-#define FLOW_BUCKETS_DEFINE(Name, T)                                                                               \
-    typedef struct { T ***pages; size_t cap; } Name;                                                              \
-    static T **Name##_at(const Name *b, size_t i) {                                                               \
-        size_t p = flow_bucket_page(b->cap);                                                                       \
-        DCHECKF(i < b->cap, "a bucket %zu was asked of a table of %zu", i, b->cap);                               \
-        return &b->pages[i / p][i % p];                                                                            \
-    }                                                                                                              \
-    static void Name##_free(Name *b) {                                                                            \
-        for (size_t k = 0; b->pages && k < b->cap / flow_bucket_page(b->cap); k++) free(b->pages[k]);             \
-        free(b->pages);                                                                                            \
-        b->pages = NULL;                                                                                           \
-        b->cap = 0;                                                                                                \
-    }                                                                                                              \
-    /* The table's own blocks, its page array and each page, in c_alloc_block's unit. */                           \
-    static size_t Name##_blocks(const Name *b) {                                                                   \
-        size_t s = c_alloc_block(b->pages);                                                                        \
-        for (size_t k = 0; b->pages && k < b->cap / flow_bucket_page(b->cap); k++)                                 \
-            s += c_alloc_block(b->pages[k]);                                                                       \
-        return s;                                                                                                  \
-    }                                                                                                              \
-    /* `cap` empty heads into `b`, which holds none: 1, or 0 with `b` still empty when a page was refused. */    \
-    static int Name##_make(Name *b, size_t cap) {                                                                 \
-        size_t p = flow_bucket_page(cap), n = cap / p;                                                             \
-        DCHECK(b->pages == NULL && cap > 0 && (cap & (cap - 1)) == 0,                                              \
-               "a bucket table was made over one still held, or of a size that is not a power of two");          \
-        b->pages = reclaim_calloc(n, sizeof *b->pages);                                                            \
-        if (!b->pages) return 0;                                                                                   \
-        b->cap = cap;                                                                                              \
-        for (size_t k = 0; k < n; k++)                                                                             \
-            if (!(b->pages[k] = reclaim_calloc(p, sizeof **b->pages))) { Name##_free(b); return 0; }             \
-        return 1;                                                                                                  \
+BUCKETS_DEFINE(FlowCodeBuckets, FlowCodeSite)
+BUCKETS_DEFINE(FlowSiteBuckets, FlowSite)
+/* A family table's own blocks, its page array and each page, in c_alloc_block's unit, for the owner census. */
+#define FLOW_BUCKETS_BLOCKS(Name)                                                                               \
+    static size_t Name##_blocks(const Name *b) {                                                               \
+        size_t s = c_alloc_block(b->pages);                                                                    \
+        for (size_t k = 0; b->pages && k < b->cap / bucket_page(b->cap); k++)                                  \
+            s += c_alloc_block(b->pages[k]);                                                                   \
+        return s;                                                                                              \
     }
-FLOW_BUCKETS_DEFINE(FlowCodeBuckets, FlowCodeSite)
-FLOW_BUCKETS_DEFINE(FlowSiteBuckets, FlowSite)
+FLOW_BUCKETS_BLOCKS(FlowCodeBuckets)
+FLOW_BUCKETS_BLOCKS(FlowSiteBuckets)
 
 /* A code identity (`kind`, `key`) across every family's ledger: the one node each family's code site of that identity
    names, so the census counts distinct identities over the frontier by a stamp on it, and the identities a class
@@ -217,7 +188,7 @@ struct FlowCodeId {
     /* The census generation that last counted it over all members and over the never-dispatched ones. */
     unsigned census_all, census_never;
 };
-FLOW_BUCKETS_DEFINE(FlowCodeIdBuckets, FlowCodeId)
+BUCKETS_DEFINE(FlowCodeIdBuckets, FlowCodeId)
 static FlowCodeIdBuckets g_code_ids;
 static size_t g_code_ids_n;
 /* The standing classes minted and not yet freed, and the identities at least one of them stands at: the census's
@@ -8143,7 +8114,7 @@ void flow_wfq_census(WfqCensus *out) {
            "the census reports a deep fork at fork-tree depth 0 — a fan's node has a parent and flow_fork_inherit "
            "wrote its depth, so `up` names a node no fork attached or `depth` was not written");
     const size_t block = c_alloc_block_watch_take(block_outer);
-    DCHECKF(block <= FLOW_BUCKET_PAGE * sizeof(void *),
+    DCHECKF(block <= BUCKET_PAGE_BYTES,
             "the order's census over %d members asked the allocator for one block of %zu bytes — a block sized by "
             "the frontier; keep the count as members join and leave, or page the structure", g_flows_n, block);
 }
