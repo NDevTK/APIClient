@@ -902,8 +902,13 @@ static JSValue js_window_post(JSContext *ctx, JSValueConst this_val, int argc, J
     }
     if (JS_IsUndefined(tov)) tov = JS_NewString(ctx, POST_TARGET_ORIGIN_DEFAULT);
     if (JS_IsException(tov)) { JS_FreeValue(ctx, transfer); return JS_EXCEPTION; }
-    /* The @S fire oracle reads every post before it is made: a breakout's witness is one (solver/solve.h). */
-    solve_witness_posted(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, tov);
+    /* The @S fire oracle reads every post before it is made: a breakout's witness is one (solver/solve.h), and
+       its post is the attacker page's, outside this world, so none is made here. */
+    if (solve_witness_posted(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, tov)) {
+        JS_FreeValue(ctx, tov);
+        JS_FreeValue(ctx, transfer);
+        return JS_UNDEFINED;
+    }
     /* THE ONE PLACE THE MISSING FORK IS NAMED, AND EVERY ROAD REACHES IT. `postMessage(msg,
        {targetOrigin: location.hash})` arrives with a real Object, the dictionary entry correctly chosen, and
        the UNKNOWN one member inside it — Web IDL §3.2.17 Dictionary types' member loop crosses that member as
