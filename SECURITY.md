@@ -19,7 +19,7 @@ either the mechanism or its absence, and an absence is a finding about this file
 | Engine frame (`renderer.html`: QuickJS/WASM with Lexbor) | untrusted | executes the bundle; a sandboxed frame at an opaque origin that reaches the trusted zone only through `content.mojom.Renderer` |
 | Attacker tab (`attackerPage.open` in `background.js`, a page on the person's attacker site, used by live verify) | untrusted | a third-party document |
 | Offscreen document (`ast-worker.html`: `offscreen-brain.js`, `bridge.js`, `lib/*`) | trusted | the only zone that holds state, principals and network policy |
-| Service worker (`background.js`) | trusted, stateless | owns the offscreen's lifecycle, forwards `TAB_REMOVED` and the webRequest events of documents' fetch() and XHR traffic, performs privileged `chrome.*` calls for the offscreen only, and relays the webRequest events of the offscreen's own sends (`wire-events.js`) |
+| Service worker (`background.js`) | trusted, stateless | owns the offscreen's lifecycle, forwards `TAB_REMOVED`, the webRequest events of documents' fetch() and XHR traffic and the commits of documents a live-verify attacker tab made, performs privileged `chrome.*` calls for the offscreen only, and relays the webRequest events of the offscreen's own sends (`wire-events.js`) |
 | Popup (`popup.html`, `popup.js`, `lib/popup-*.js`) | trusted | an extension page that renders untrusted data |
 
 The offscreen concentrates everything that needs trust: the one `chrome.runtime.onMessage` router of that
@@ -77,7 +77,7 @@ The offscreen router (`chrome.runtime.onMessage` listener in `offscreen-brain.js
 | `sender.id !== chrome.runtime.id` → drop | rejects other extensions only; every content script of ours carries our id, so it is not a trust signal |
 | `senderIsServiceWorker` (`sender.url` equals the manifest's worker script URL, and no `tab`, `frameId`, `documentId` or `origin`) | authenticates the service worker's `__evt` hop (`TAB_REMOVED`, `WEB_REQUEST`, `WIRE`), because a worker has no frame and Chrome stamps its message with `id` and `url` alone, while an extension tab's carries `origin`, `tab`, `frameId`, `documentId` and `documentLifecycle` (measured in Chrome 155); any other sender's `__evt` is refused, so no extension page can state a send's 3xx, `Set-Cookie` or error reason |
 | `fromExtUrl` (`sender.url` starts with `chrome-extension://<id>/`) | used only to drop, below |
-| `CONTENT_TYPES` and not `fromExtUrl` → `handleContentMessage` | the untrusted arm: `CONTENT_SEED`, `CONTENT_FORM_SUBMIT`, `RESPONSE_BODY`, `PROBE_HIT`, `POC_RAN`; dropped on the broader URL predicate, since dropping more can only refuse |
+| `CONTENT_TYPES` and not `fromExtUrl` → `handleContentMessage` | the untrusted arm: `CONTENT_SEED`, `CONTENT_FORM_SUBMIT`, `RESPONSE_BODY`, and from the live-verify attacker tab `PROBE_HIT` and `POC_RAN`; dropped on the broader URL predicate, since dropping more can only refuse |
 | `fromExtDocument` (`sender.origin === EXTENSION_ORIGIN`) → `handlePopupMessage` | the document→document rule; a sandboxed extension page has the extension URL prefix and the opaque origin `"null"`, so it gets none of the command surface |
 
 `handleContentMessage` drops a message with no `sender.tab` or no `sender.documentId` (a `(tab, frame)` pair is
@@ -800,60 +800,66 @@ included. The mark can only narrow `actor`, never widen it, and a `page` caller 
 
 ## Live verify
 
-Live verify runs the engine's exact PoC in the person's real Chrome. Its signal is one-sided: a hit says the
-payload's code ran in the delivered document, not that the sink produced the call.
+Live verify runs the engine's exact PoC in the person's real Chrome. The extension runs no code in the target
+origin and performs no act of the victim's there: it holds no `debugger` permission, sends no DevTools Protocol
+input, and `chrome.scripting` injects only into the attacker tab it opened. Its signal is one-sided: a hit says
+the payload's code ran in a document of the delivered origin, not that the sink produced the post.
 
 - `startExploitProbe` in `offscreen-brain.js` mints the marker with `crypto.randomUUID`, and `buildLiveDelivery`
-  rewrites the engine's fire marker into `apiclientsink('<marker>')`. An `address` delivery produces a PoC:
-  the page the sink was observed on, re-parsed by the URL parser, with its fragment (and for a query delivery,
-  its query) cleared and the payload appended at the component the engine declared. A `cross-document-message`
-  delivery whose acts are messages on one route, with data, from one origin under the attacker site (or none
-  stated) produces one too (`_messagePosts`): the attacker page opens the victim and posts the acts' data in
-  order every 250 ms over the wait, or embeds it and posts after its load, each post targeting the victim's
-  origin, and the attacker page is opened at the acts' origin. Every other mechanism (`plant`,
-  `referring-address`, `user-file`, `user-input`, and a message PoC outside that shape) answers a stated reason
-  (`pocWhy`) instead of a PoC. A delivered document is latched only where the attacker window made it: a
-  top-level document whose browser-stated `openerTabId` is the attacker tab, or a frame of the attacker tab on
-  the frame route.
+  rewrites the engine's fire marker into `(opener||parent).postMessage('<marker>','*')`, a post to the attacker
+  page that opened or embeds the delivered document. An `address` delivery produces a PoC: the page the sink was
+  observed on, re-parsed by the URL parser, with its fragment (and for a query delivery, its query) cleared and
+  the payload appended at the component the engine declared. A `cross-document-message` delivery whose acts are
+  messages on one route, with data, from one origin under the attacker site (or none stated) produces one too
+  (`_messagePosts`): the attacker page opens the victim and posts the acts' data in order every 250 ms over the
+  wait, or embeds it and posts after its load, each post targeting the victim's origin, and the attacker page
+  is opened at the acts' origin. A `user-input` delivery whose acts type into one field produces one: the
+  attacker page opens the page itself, and that typing step names the payload as the text the person types.
+  Every other mechanism (`plant`, `referring-address`, `user-file`, a `user-input` PoC typing into several
+  fields, and a message PoC outside that shape) answers a stated reason (`pocWhy`) instead of a PoC.
 - `EXPLOIT_PROBE_START` answers the attacker page's address and the victim address with the PoC, and the popup
-  shows both before the person's second click, which sends `EXPLOIT_PROBE_ARM` with that click's user activation.
-  `armAttackerPage` runs only with the act `personVerifyAct` mints from it, names the address
-  (`_attackerPageAddress`: an `attacker-site` act origin, the configured site's root, or the constant launcher;
-  a message PoC whose origin no configured site holds is a stated reason, and no tab opens); the service worker's
-  `attackerPage.open` opens it and records the tab in `_attackerTabs`; after a wait for the tab
-  to complete, `scripting.exec` with the named injector `pocAttackerButton` (`background.js`) renders a Run
-  button in the attacker document's `MAIN` world. `scripting.exec` `CHECK`s that the tab is one
-  `attackerPage.open` opened and is still open, and injects its top frame only. The offscreen selects the
-  injector by name and passes only serializable arguments, so it cannot inject code of its own composing, nor
-  name the address or the tab it runs in. The record is the worker's memory, so after an eviction an injection
-  is refused rather than allowed. The person's click is the user activation `window.open` needs.
-- A PoC the engine verified under user acts (`acts`, solve.h) has them performed by the named injector
-  `pocPerformActs` in the delivered document after its load: `scripting.exec` `CHECK`s that the tab's
-  browser-stated `openerTabId` is an attacker tab and pins the injection to the document id the delivery latch
-  read, so it reaches the one document the attacker page opened at the delivered address. Its events are
-  dispatched by script and are untrusted (`isTrusted` false); the result says so.
+  shows both, with the PoC's steps, before the person's second click, which sends `EXPLOIT_PROBE_ARM` with that
+  click's user activation. `armAttackerPage` runs only with the act `personVerifyAct` mints from it, names the
+  address (`_attackerPageAddress`: an `attacker-site` act origin, the configured site's root, or the constant
+  launcher; a message PoC whose origin no configured site holds is a stated reason, and no tab opens); the
+  service worker's `attackerPage.open` opens it and records the tab in `_attackerTabs`; after a wait for the tab
+  to complete, `scripting.exec` runs the named injectors in that tab: `pocAttackerWitness` in its `ISOLATED`
+  world, `pocAttackerButton` (a Run button) in its `MAIN` world, and for a PoC with an `open` act
+  `pocAttackerOpen`, the button that opens the address again. `scripting.exec` `CHECK`s that the tab is one
+  `attackerPage.open` opened and is still open, and injects its top frame only, in the world
+  `_PROBE_INJECTOR_WORLD` names. The offscreen selects an injector by name and passes only serializable
+  arguments, so it cannot inject code of its own composing, nor name the address or the tab it runs in. The
+  record is the worker's memory, so after an eviction an injection is refused rather than allowed. The person's
+  click is the user activation `window.open` needs.
+- The acts a PoC was verified under (`acts`, solve.h: a click, typing, a drop, a scroll, a close request) are
+  the person's. The popup states them as numbered steps described as a person sees them
+  (`lib/popup-security.js` `_actSteps`), before the open and beside every verdict, and nothing performs them. A
+  delivered PoC with steps and no fire reads as waiting on those steps; the panel cannot see them performed, so
+  a fire is the PoC verified when it came after the person performed them, and the fired verdict says so.
 - The delivery is a real top-level navigation in the person's profile, with cookies, outside `safeFetch`. It is
   inside the model because of the address: scheme, host and path are the ones the person's browser already
   loaded, and the analyzer supplies only a fragment or query. The deny list's harm condition (credentialed and
   not observed) is false by construction there.
-- The delivery witness is the browser's: `_recordProbeDelivery` latches `delivered` when a top-level document
-  whose browser-stated origin and frame match the session's expectation announces itself (`CONTENT_SEED`) at
-  the delivered address, compared against the browser-stated URL or the page-claimed seed, and it records which
-  answered. A document at the same address apart from the payload's component is recorded as a near miss.
-- `intercept.js` installs `window.apiclientsink` in the page's `MAIN` world; a call is relayed by a
-  `__uasr_probe_hit` event and a `data-uasr-hits` attribute mirror to `content.js`, which sends `PROBE_HIT`.
-  `_recordProbeHit` records every hit and marks it `attributed: false`, with its reason, when the session
-  delivered nothing, when the browser's `MessageSender.origin` is not the origin of the address this zone built,
-  when the frame is not top-level, or when a different document of the target origin already fired the marker.
-  A browser fact is compared against this zone's expectation, never the reverse. The record splits
-  `browserStated` from `pageClaimed`, and `lib/popup-security.js` DCHECKs that every hit states `attributed`.
+- The delivery witness is the browser's commit: the service worker relays `webNavigation.onCommitted` only for a
+  document a live-verify attacker tab made (the top frame of a tab it opened, by `onCreatedNavigationTarget`'s
+  `sourceTabId`, or a frame of the attacker tab) as `__evt DELIVERY_COMMITTED`, and `_recordProbeDelivery`
+  latches `delivered` when its url is the delivered address and its frame is the session's route. A document of
+  the delivered origin committed at the address apart from the payload's component is recorded as a near miss.
+- The firing witness is the attacker document's: `pocAttackerWitness` relays a trusted `message` event whose
+  data is the marker as `PROBE_HIT`, with the event's origin, which HTML §9.3.3 "Posting messages" stamps with
+  the poster's; a page script can dispatch a `MessageEvent` but not a trusted one. `_recordProbeHit` records
+  every hit and marks it `attributed: false`, with its reason, when the session delivered nothing, when the
+  browser's `MessageSender` names a document other than the attacker tab's top frame this session armed, or when
+  the posted origin is not the origin of the address this zone built. The posted origin is read in the attacker
+  tab's renderer, so it is that renderer's statement of a browser-stamped value.
 - `POC_RAN` is the attacker document's own account of its run; the offscreen records the browser-stated origin
   beside it and treats it as an explanation, never as evidence of a delivery.
-- The marker rides inside the payload, which is delivered in the page's own address, so any script in the
-  delivered document can read it and call the hook. A positive is fabricable by the document under test and a
-  negative is suppressible by it. The verdicts `_pollVerify` renders say so: the fired verdict states that it is
-  not proof the sink produced the call, and every non-firing verdict states that it is not a statement that the
-  sink is safe.
+- The marker rides inside the payload, which is delivered in the page's own address, so any script of the
+  delivered origin that can read it can post it to the attacker page. A positive is fabricable by the origin
+  under test and a negative is suppressible by it. A delivered document whose `opener` is severed (its
+  Cross-Origin-Opener-Policy) and which is not framed has no window to post to, so it fires unwitnessed. The
+  verdicts `_pollVerify` renders say so: the fired verdict states that it is not proof the sink produced the
+  post, and every non-firing verdict states that it is not a statement that the sink is safe.
 
 ## Popup rendering and extension CSP
 
@@ -878,8 +884,7 @@ payload's code ran in the delivered document, not that the sink produced the cal
   `domLink` is its one writer of `href`, and only for an http(s) URL. A page-derived string can still read as
   spoofed text, or be a link the person might click.
 - Page-claimed fields are labelled as claims: `_claimedOriginPair` and `PAGE_CLAIMED_ORIGINS_TITLE`
-  (`lib/popup-reqlog.js`) for postMessage and MessageChannel origins, and the `browserStated` / `pageClaimed`
-  split for probe hits.
+  (`lib/popup-reqlog.js`) for postMessage and MessageChannel origins.
 
 ## Verdicts
 
@@ -902,9 +907,8 @@ Each residual states what is not covered, what would close it, and how its absen
 | Authority in a path segment | `url-authority` matches capability-URL parameter names and the JWS prefix only; an opaque token in a path reads `unknown` | read the signal off the engine, whose park knows which source each segment came from | `url-authority=unknown` doing all the work at a widened origin whose addresses carry capability tokens |
 | Engine-stated signals | `destination`, `provenance` and `witness` are the engine's words, so an engine that states `observed` or `unpinned` falsely for a request made on its own path reaches the default arms. A document's own drive and witness marks are not this case: the zone's record floors them. What fires is still an uncredentialed GET under every other gate | none in this design; `actor` and the document record are the parts that do not rest on the engine | requests firing by default at an unwidened origin whose provenance the run's own log contradicts |
 | The control is the safety | with nothing refused at every setting, a person who ticks a row without reading it permits its consequence | the surface stating each row's consequence and reliability (built); nothing removes the person's choice | a widened origin firing requests its owner did not expect |
-| Same-document probe-hit fabrication | `window.apiclientsink` lives in the delivered document's `MAIN` world, and every fact the hook could report about its caller comes from that world | irreducible by this mechanism | a fired verdict for a sink that never fired, on a page that reads its own address |
-| Hit attribution is not tied to the delivery witness | `_recordProbeHit` latches the first top-level document of the target origin to fire the marker; it does not require that document to be the one `_recordProbeDelivery` witnessed | compare `facts.documentId` against `ses.delivered.documentId` | an attributed hit whose `documentId` differs from the session's `delivered.documentId` |
-| Fragment deliveries may not be witnessed | a witness needs the payload's component in `MessageSender.url` or in the seed address; if both drop the fragment, a `#` delivery latches nothing | `content.js` ships the document's `location.href` on `CONTENT_SEED` beside `seedUrl`, compared as a third source | a `#` delivery reporting not delivered with a nonzero `deliveredNearMiss` |
+| Same-origin probe-hit fabrication | the marker is in the delivered address, so any script of the delivered origin that reads it can post it to the attacker page, and the post's origin is all the witness learns of its sender | irreducible by this mechanism | a fired verdict for a sink that never fired, on a page that reads its own address |
+| Hit attribution is not tied to the delivered document | `_recordProbeHit` attributes a post from the delivered origin; it does not establish that the posting window is the document `_recordProbeDelivery` latched | the witness comparing the message's `source` with the window the attacker page opened or embeds, which is held in that page's `MAIN` world | an attributed hit while a second document of the delivered origin holds the marker |
 | A registered domain's message origin | a PoC whose message act's origin is `registered-domain` is stated as engine-fired, live-unverified, since no attacker site the person configured holds that name | the person's statement of a registered domain they hold, configured like the attacker site and opened at the act's origin | a PoC whose message act is `originOwned:"registered-domain"` answering `pocWhy` where `attacker-site` message PoCs beside it arm a Run button |
 | Passive learning is page-claimed | `RESPONSE_BODY`, `CONTENT_FORM_SUBMIT` and the `sourceOrigin` / `targetOrigin` on `PM_RECV` / `MC_OPEN` records are built in the page's renderer, and any script there can dispatch the wrapper events, so a page can file records under any address or origin. They do not reach the engine as an `event.origin` | none at this layer; the popup labels them as claims (`_claimedOriginPair`) and refuses to reply to a non-origin (`_isRealTargetOrigin`) | records for an origin the person never visited, learned while on an unrelated page |
 | Cross-origin child navigables load uncredentialed | `navigationCarriesSession` refuses the session cross-origin, because the chokepoint's credentialed gate asks whether the requesting principal may read the bytes, while a navigation's reader is another instance keyed on the response's origin | a document-load type in `safe-fetch.js` whose read principal is the response's own origin, not an `if` at the caller | cross-origin child documents loading in their logged-out form |
@@ -949,10 +953,10 @@ Each residual states what is not covered, what would close it, and how its absen
 | A grant from the single-switch control covers signals that did not exist when it was made | mitigated: the restore drops it and names it; an unnamed signal is not permitted |
 | An uncredentialed request carries the person's authority in its address | partially mitigated: `url-authority=present` needs its own permission; a miss reads `unknown` |
 | An address computed from a credentialed reply is fetched uncredentialed | not mitigated: `lineage` reads `unknown` for every request |
-| Another document (other origin, other frame, second document of the target origin) calls `apiclientsink` with a marker it read | mitigated: `_recordProbeHit` records it `attributed: false` with its reason |
-| The delivered page calls `apiclientsink` itself | residual, irreducible by this mechanism |
+| A document of another origin posts the marker it read to the attacker page, or a document other than the armed attacker page relays one | mitigated: `_recordProbeHit` records it `attributed: false` with its reason |
+| The delivered page posts the marker itself | residual, irreducible by this mechanism |
 | A compromised renderer reaches `chrome.tabs.*` or `chrome.scripting` through the service worker | mitigated: the service worker serves only the extension origin and pins `__rpc` to `OFFSCREEN_HREF` by equality |
-| A hole in that `__rpc` gate arms the live-verify injector in one of the person's tabs | mitigated: `scripting.exec` injects only into a tab `attackerPage.open` opened, or (`pocPerformActs`) into one document of a tab whose browser-stated opener is such a tab, a `CHECK` on the worker's record |
+| A hole in that `__rpc` gate arms the live-verify injector in one of the person's tabs | mitigated: `scripting.exec` injects only into a tab `attackerPage.open` opened, a `CHECK` on the worker's record; no injector runs in a delivered document |
 | A sandboxed extension page impersonates a trusted extension document | mitigated: its origin is `"null"`, which fails every document→document check |
 | The bundle escapes the WASM sandbox into its host realm | out of model; the realm is `renderer.html` at a unique opaque origin with no `chrome.*`, no principal, no `connect-src`, no `SharedArrayBuffer` and a 100 µs clock, reachable to the trusted zone only through validated `content.mojom.Renderer` records. See the residual on channels CSP does not govern |
 | A second instance is provisioned for an agent cluster that already has one | mitigated: `registerRenderer` refuses it with a `CHECK` in dev and release |
