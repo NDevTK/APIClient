@@ -363,7 +363,7 @@ char *value_dump_json(JSContext *ctx, JSValueConst v)
                       "well as for an absent slot, and the key was enumerated a moment ago, so this member is "
                       "a getter. Reading it is the page's own code, which this dump may not run: the "
                       "artifact's producer must hand over data, or the dump must become a scheduler flow");
-                if (b.n && b.b[b.n - 1] != '{') json_buf_raw(&b, ",");
+                if (b.n && json_buf_last(&b) != '{') json_buf_raw(&b, ",");
                 json_buf_str(&b, key);
                 json_buf_raw(&b, ":");
                 JS_FreeCString(ctx, key);
@@ -383,7 +383,7 @@ char *value_dump_json(JSContext *ctx, JSValueConst v)
                after a dropped first member. The last byte written is `{` only when this frame has written no
                member yet: every JSON value ends in `"`, a digit, `e`, `l`, `}` or `]`, so no earlier member
                can leave one there. */
-            if (b.n && b.b[b.n - 1] != '{') json_buf_raw(&b, ",");
+            if (b.n && json_buf_last(&b) != '{') json_buf_raw(&b, ",");
             json_buf_str(&b, key);
             json_buf_raw(&b, ":");
             JS_FreeCString(ctx, key);

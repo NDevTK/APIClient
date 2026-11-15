@@ -18,13 +18,29 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_JSON_BUF_H
 #define ENGINE_HOST_BROWSER_CORE_JSON_BUF_H
 #include <stddef.h>
+#include <stdio.h>
 
-/* A growing byte buffer. Zero-initialise one (`JsonBuf b = { 0 };`) and release it with json_buf_free, or take
-   its bytes with json_buf_take. Its bytes come from lexbor's allocator, which is the C allocator plus the RAM
-   floor's refusal edge (solver/reclaim.h), so they are freed with free(). */
+#include "check.h"   /* APICLIENT_PRINTF */
+
+/* The page a buffer is made of: the largest block a buffer asks the allocator for. It is solver/paged.h's
+   BUCKET_PAGE_BYTES (asserted in solver/paged.c), so a composition sized by the frontier asks only for blocks the
+   free chunks a sale gives back can answer. */
+#define JSON_BUF_PAGE ((size_t)4096)
+
+/* One page of a buffer's bytes. A chunk never ends inside a UTF-8 sequence and keeps one byte past its `n` for a
+   NUL, so each chunk is a C string a host can decode on its own and the concatenation is the document. */
+typedef struct JsonChunk {
+    struct JsonChunk *next;
+    size_t n;
+    char b[];
+} JsonChunk;
+
+/* A byte buffer held as a list of page-sized chunks. Zero-initialise one (`JsonBuf b = { 0 };`) and release it
+   with json_buf_free, or flatten its bytes with json_buf_take. Its chunks come from lexbor's allocator, which is the
+   C allocator plus the RAM floor's refusal edge (solver/reclaim.h). */
 typedef struct {
-    char *b;
-    size_t n, cap;
+    JsonChunk *head, *tail;
+    size_t n;      /* bytes across every chunk */
     int at_rest;   /* a refusal makes the composition absent instead of fatal (JSON_BUF_AT_REST) */
     int lost;      /* the allocator refused this buffer; every write is a no-op and json_buf_take answers NULL */
 } JsonBuf;
@@ -70,8 +86,22 @@ void  json_buf_raw_n(JsonBuf *b, const char *s, size_t n);
 void  json_buf_str(JsonBuf *b, const char *s);
 /* json_buf_str over the first `n` bytes of `s`, which may hold no NUL among them. */
 void  json_buf_str_n(JsonBuf *b, const char *s, size_t n);
-/* The bytes, NUL-terminated, transferred to the caller (who frees them). The buffer is empty afterwards. NULL
-   only for a JSON_BUF_AT_REST buffer the allocator refused. */
+/* Bytes formatted as printf would, written into the buffer's chunks: no block is asked beyond a chunk, whatever the
+   format's length. A conversion the formatter does not perform (`%n`, a width on `%s`) is a DFAIL. */
+void  json_buf_printf(JsonBuf *b, const char *fmt, ...) APICLIENT_PRINTF(2, 3);
+/* Moves every byte of `src` to the end of `dst` without copying; `src` is empty afterwards. A lost `src` loses
+   `dst`. */
+void  json_buf_splice(JsonBuf *dst, JsonBuf *src);
+/* Copies the bytes of `src` from offset `from` to the end of `dst`, a chunk at a time. */
+void  json_buf_append(JsonBuf *dst, const JsonBuf *src, size_t from);
+/* The byte at offset `i` (i < n), and the last byte of a non-empty buffer. */
+char  json_buf_at(const JsonBuf *b, size_t i);
+char  json_buf_last(const JsonBuf *b);
+/* Writes the bytes from offset `from` to `f`, chunk by chunk. */
+void  json_buf_write(const JsonBuf *b, size_t from, FILE *f);
+/* The bytes, NUL-terminated, in one block transferred to the caller (who frees them); the buffer is empty
+   afterwards. NULL only for a JSON_BUF_AT_REST buffer the allocator refused. One block of the whole length, so a
+   composition sized by the frontier hands its buffer on instead (json_buf_splice, json_buf_write). */
 char *json_buf_take(JsonBuf *b);
 void  json_buf_free(JsonBuf *b);
 /* An output block of `n` bytes for a composer that writes its bytes itself; the caller owns and frees it. NULL on

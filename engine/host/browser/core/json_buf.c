@@ -1,4 +1,7 @@
 /* See json_buf.h. */
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,31 +11,64 @@
 #include "check.h"
 #include "core/json_buf.h"
 
-/* Room for `extra` more bytes and the NUL. The growth asks lexbor_realloc, which solver/reclaim.c points at the
-   refusal edge, so a refusal inside a flow step sells the frontier's tail and retries; the capacity is published
-   only after the allocation returns, so a sale run inside it sees the buffer that exists. A refusal that stands
-   is fatal for an ordinary buffer and, for a JSON_BUF_AT_REST one, releases the bytes and marks the buffer lost.
-   Returns whether the room is there. */
-static int json_buf_ensure(JsonBuf *b, size_t extra)
-{
-    size_t cap = b->cap;
-    char *grown;
+/* The bytes a chunk holds: a page less its header and the NUL. */
+#define JSON_CHUNK_ROOM (JSON_BUF_PAGE - offsetof(JsonChunk, b) - 1)
 
-    if (b->lost) return 0;
-    if (b->n + extra + 1 <= cap) return 1;
-    while (b->n + extra + 1 > cap) cap = cap ? cap * 2 : 256;
-    grown = lexbor_realloc(b->b, cap);
-    if (!grown) {
+/* Releases every chunk; the buffer is empty. */
+static void json_buf_release(JsonBuf *b)
+{
+    for (JsonChunk *c = b->head, *next; c != NULL; c = next) {
+        next = c->next;
+        free(c);
+    }
+    b->head = b->tail = NULL;
+    b->n = 0;
+}
+
+/* The length of the trailing UTF-8 sequence the chunk's bytes leave incomplete: 0 when its last byte ends a
+   character. A lead byte announces its length, so the incomplete tail is a lead byte within the last three bytes
+   whose sequence runs past the end. */
+static size_t json_chunk_open_tail(const JsonChunk *c)
+{
+    for (size_t k = 1; k <= 3 && k <= c->n; k++) {
+        unsigned char u = (unsigned char)c->b[c->n - k];
+        size_t len;
+
+        if ((u & 0xC0) == 0x80) continue;
+        len = u >= 0xF0 ? 4 : u >= 0xE0 ? 3 : u >= 0xC0 ? 2 : 1;
+        return len > k ? k : 0;
+    }
+    return 0;
+}
+
+/* A fresh chunk at the end, carrying the incomplete sequence the old tail ended on, so no chunk splits a
+   character. The chunk is a page from lexbor's allocator: a refusal inside a flow step sells the frontier's tail
+   and retries; one that stands is fatal for an ordinary buffer and, for a JSON_BUF_AT_REST one, releases the bytes
+   and marks the buffer lost. Returns whether the chunk is there. */
+static int json_buf_open_chunk(JsonBuf *b)
+{
+    JsonChunk *c = lexbor_malloc(JSON_BUF_PAGE);
+    size_t carry;
+
+    if (!c) {
         CHECK(b->at_rest, "json_buf: OOM growing a JSON buffer — a dropped record is a report that lies by "
                           "omission");
-        free(b->b);   /* realloc leaves the old block in place when it refuses */
-        b->b = NULL;
-        b->n = b->cap = 0;
+        json_buf_release(b);
         b->lost = 1;
         return 0;
     }
-    b->b = grown;
-    b->cap = cap;
+    c->next = NULL;
+    c->n = 0;
+    if (b->tail) {
+        carry = json_chunk_open_tail(b->tail);
+        memcpy(c->b, b->tail->b + b->tail->n - carry, carry);
+        b->tail->n -= carry;
+        c->n = carry;
+        b->tail->next = c;
+    } else {
+        b->head = c;
+    }
+    b->tail = c;
     return 1;
 }
 
@@ -45,9 +81,20 @@ char *json_buf_block(size_t n)
 
 void json_buf_raw_n(JsonBuf *b, const char *s, size_t n)
 {
-    if (!json_buf_ensure(b, n)) return;
-    memcpy(b->b + b->n, s, n);
-    b->n += n;
+    while (n > 0 && !b->lost) {
+        size_t room = b->tail ? JSON_CHUNK_ROOM - b->tail->n : 0, k;
+
+        if (room == 0) {
+            if (!json_buf_open_chunk(b)) return;
+            continue;
+        }
+        k = n < room ? n : room;
+        memcpy(b->tail->b + b->tail->n, s, k);
+        b->tail->n += k;
+        b->n += k;
+        s += k;
+        n -= k;
+    }
 }
 
 void json_buf_raw(JsonBuf *b, const char *s)
@@ -83,53 +130,200 @@ void json_buf_str(JsonBuf *b, const char *s)
 
 void json_buf_str_n(JsonBuf *b, const char *s, size_t n)
 {
-    const char *end = s + n;
+    const char *end = s + n, *run = s;
 
     DCHECK(!memchr(s, '\0', n), "json_buf_str_n was handed a slice holding a NUL, which no JSON string carries");
-    if (!json_buf_ensure(b, 1)) return;
-    b->b[b->n++] = '"';
+    json_buf_raw_n(b, "\"", 1);
     for (; s < end; s++) {
         unsigned char c = (unsigned char)*s;
-        if (c == '"' || c == '\\') {
-            if (!json_buf_ensure(b, 2)) return;
-            b->b[b->n++] = '\\';
-            b->b[b->n++] = (char)c;
-        }
-        else if (c == '\n') json_buf_raw(b, "\\n");
-        else if (c == '\r') json_buf_raw(b, "\\r");
-        else if (c == '\t') json_buf_raw(b, "\\t");
-        else if (c < 0x20) { char t[8]; snprintf(t, sizeof t, "\\u%04x", c); json_buf_raw(b, t); }
-        else {
-            if (!json_buf_ensure(b, 1)) return;
-            b->b[b->n++] = (char)c;
-        }
+        char t[8];
+
+        if (c != '"' && c != '\\' && c >= 0x20) continue;
+        json_buf_raw_n(b, run, (size_t)(s - run));
+        run = s + 1;
+        if (c == '"' || c == '\\') { t[0] = '\\'; t[1] = (char)c; t[2] = 0; }
+        else if (c == '\n') memcpy(t, "\\n", 3);
+        else if (c == '\r') memcpy(t, "\\r", 3);
+        else if (c == '\t') memcpy(t, "\\t", 3);
+        else snprintf(t, sizeof t, "\\u%04x", c);
+        json_buf_raw(b, t);
     }
-    if (!json_buf_ensure(b, 1)) return;
-    b->b[b->n++] = '"';
+    json_buf_raw_n(b, run, (size_t)(end - run));
+    json_buf_raw_n(b, "\"", 1);
+}
+
+/* One conversion of json_buf_printf, `spec` holding its whole text: the argument is read at the type the length
+   modifier names and formatted into a stack buffer, since one converted scalar is far below a page. */
+static void json_buf_convert(JsonBuf *b, const char *spec, size_t len, va_list *ap)
+{
+    char fmt[32], out[512];
+    const char conv = spec[len - 1];
+    int stars = 0, w[2] = { 0, 0 }, wrote = -1;
+    const char *lm = spec + len - 1;
+
+    CHECK(len < sizeof fmt, "json_buf_printf: a conversion specification longer than any printf spelling");
+    memcpy(fmt, spec, len);
+    fmt[len] = 0;
+    for (size_t i = 0; i < len; i++)
+        if (spec[i] == '*') {
+            DCHECK(stars < 2, "json_buf_printf: a conversion with more than a width and a precision star");
+            w[stars++] = va_arg(*ap, int);
+        }
+    while (lm > spec + 1 && strchr("hljztL", lm[-1])) lm--;
+    if (conv == 's') {
+        const char *str = va_arg(*ap, const char *);
+        const char *dot = memchr(spec, '.', len);
+
+        DCHECK(str != NULL, "json_buf_printf: %s over a null pointer");
+        int width = 0;
+
+        for (const char *q = spec + 1; q < (dot ? dot : spec + len - 1); q++)
+            if ((*q >= '1' && *q <= '9') || *q == '*') width = 1;
+        DCHECKF(!width, "json_buf_printf: `%s` sets a width on a string, which this formatter does not pad", fmt);
+        if (dot && dot[1] == '*') json_buf_raw_n(b, str, strnlen(str, (size_t)(w[stars - 1] < 0 ? 0 : w[stars - 1])));
+        else if (dot) json_buf_raw_n(b, str, strnlen(str, (size_t)strtoul(dot + 1, NULL, 10)));
+        else json_buf_raw(b, str);
+        return;
+    }
+#define JSON_BUF_EMIT(T)                                                                                          \
+    do {                                                                                                          \
+        T v_ = va_arg(*ap, T);                                                                                    \
+        wrote = stars == 2   ? snprintf(out, sizeof out, fmt, w[0], w[1], v_)                                    \
+                : stars == 1 ? snprintf(out, sizeof out, fmt, w[0], v_)                                          \
+                             : snprintf(out, sizeof out, fmt, v_);                                               \
+    } while (0)
+    switch (conv) {
+    case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': case 'c':
+        if (lm[0] == 'l' && lm[1] == 'l') JSON_BUF_EMIT(long long);
+        else if (lm[0] == 'l') JSON_BUF_EMIT(long);
+        else if (lm[0] == 'z') JSON_BUF_EMIT(size_t);
+        else if (lm[0] == 'j') JSON_BUF_EMIT(intmax_t);
+        else if (lm[0] == 't') JSON_BUF_EMIT(ptrdiff_t);
+        else JSON_BUF_EMIT(int);
+        break;
+    case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
+        if (lm[0] == 'L') JSON_BUF_EMIT(long double);
+        else JSON_BUF_EMIT(double);
+        break;
+    case 'p':
+        JSON_BUF_EMIT(void *);
+        break;
+    default:
+        DFAILF("json_buf_printf: the conversion `%s` is not one this formatter performs", fmt);
+        return;
+    }
+#undef JSON_BUF_EMIT
+    CHECK(wrote >= 0 && (size_t)wrote < sizeof out, "json_buf_printf: one converted scalar outgrew its buffer");
+    json_buf_raw_n(b, out, (size_t)wrote);
+}
+
+void json_buf_printf(JsonBuf *b, const char *fmt, ...)
+{
+    va_list ap;
+
+    va_start(ap, fmt);
+    while (*fmt) {
+        const char *pct = strchr(fmt, '%');
+        size_t len;
+
+        if (!pct) {
+            json_buf_raw(b, fmt);
+            break;
+        }
+        json_buf_raw_n(b, fmt, (size_t)(pct - fmt));
+        if (pct[1] == '%') {
+            json_buf_raw_n(b, "%", 1);
+            fmt = pct + 2;
+            continue;
+        }
+        len = 1 + strspn(pct + 1, "-+ #0123456789.*hljztL");
+        DCHECKF(pct[len] != '\0', "json_buf_printf: the format `%s` ends inside a conversion", pct);
+        json_buf_convert(b, pct, len + 1, &ap);
+        fmt = pct + len + 1;
+    }
+    va_end(ap);
+}
+
+void json_buf_splice(JsonBuf *dst, JsonBuf *src)
+{
+    if (dst->lost) { json_buf_release(src); return; }
+    if (src->lost) {
+        CHECK(dst->at_rest, "json_buf: a lost composition was spliced into a buffer that may not be lost");
+        json_buf_release(dst);
+        dst->lost = 1;
+        return;
+    }
+    if (!src->head) return;
+    DCHECK(!dst->tail || json_chunk_open_tail(dst->tail) == 0,
+           "json_buf: a splice after a chunk that ends inside a UTF-8 sequence would split the character");
+    if (dst->tail) dst->tail->next = src->head;
+    else dst->head = src->head;
+    dst->tail = src->tail;
+    dst->n += src->n;
+    src->head = src->tail = NULL;
+    src->n = 0;
+}
+
+void json_buf_append(JsonBuf *dst, const JsonBuf *src, size_t from)
+{
+    DCHECKF(from <= src->n, "json_buf: an append from offset %zu of a %zu-byte buffer", from, src->n);
+    for (const JsonChunk *c = src->head; c != NULL; c = c->next) {
+        if (from >= c->n) { from -= c->n; continue; }
+        json_buf_raw_n(dst, c->b + from, c->n - from);
+        from = 0;
+    }
+}
+
+char json_buf_at(const JsonBuf *b, size_t i)
+{
+    DCHECKF(i < b->n, "json_buf: byte %zu of a %zu-byte buffer", i, b->n);
+    for (const JsonChunk *c = b->head; c != NULL; c = c->next) {
+        if (i < c->n) return c->b[i];
+        i -= c->n;
+    }
+    DFAIL("json_buf: the chunks hold fewer bytes than the buffer's count");
+    return 0;
+}
+
+char json_buf_last(const JsonBuf *b)
+{
+    DCHECK(b->n > 0 && b->tail && b->tail->n > 0, "json_buf: the last byte of an empty buffer");
+    return b->tail->b[b->tail->n - 1];
+}
+
+void json_buf_write(const JsonBuf *b, size_t from, FILE *f)
+{
+    DCHECKF(from <= b->n, "json_buf: a write from offset %zu of a %zu-byte buffer", from, b->n);
+    for (const JsonChunk *c = b->head; c != NULL; c = c->next) {
+        if (from >= c->n) { from -= c->n; continue; }
+        CHECK(fwrite(c->b + from, 1, c->n - from, f) == c->n - from, "json_buf: a document write fell short");
+        from = 0;
+    }
 }
 
 char *json_buf_take(JsonBuf *b)
 {
-    char *out = b->b;
+    char *out, *at;
+
     if (b->lost) return NULL;   /* a JSON_BUF_AT_REST buffer the allocator refused: its composition is absent */
+    out = lexbor_malloc(b->n + 1);
     if (!out) {
-        out = lexbor_malloc(1);
-        if (!out) {
-            CHECK(b->at_rest, "json_buf: OOM taking an empty JSON buffer");
-            return NULL;
-        }
-        out[0] = 0;
-    } else {
-        out[b->n] = 0;
+        CHECK(b->at_rest, "json_buf: OOM taking a JSON buffer");
+        json_buf_release(b);
+        b->lost = 1;
+        return NULL;
     }
-    b->b = NULL;
-    b->n = b->cap = 0;
+    at = out;
+    for (const JsonChunk *c = b->head; c != NULL; c = c->next) {
+        memcpy(at, c->b, c->n);
+        at += c->n;
+    }
+    *at = 0;
+    json_buf_release(b);
     return out;
 }
 
 void json_buf_free(JsonBuf *b)
 {
-    free(b->b);
-    b->b = NULL;
-    b->n = b->cap = 0;
+    json_buf_release(b);
 }

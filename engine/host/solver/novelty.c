@@ -279,7 +279,7 @@ char *novelty_json(void) {
     json_buf_raw(&b, ","); json_buf_key(&b, "kinds"); json_buf_raw(&b, "[");
     for (int k = 0; k < NOVELTY_KIND_N; k++) {
         if (novelty_kind_counted[k]) continue;
-        if (b.n && b.b[b.n - 1] != '[') json_buf_raw(&b, ",");
+        if (b.n && json_buf_last(&b) != '[') json_buf_raw(&b, ",");
         json_buf_raw(&b, "{"); json_buf_key(&b, "kind"); json_buf_str(&b, novelty_kind_token[k]);
         json_buf_raw(&b, ","); json_buf_key(&b, "asks"); json_long(&b, g_paid[k] + g_unpaid[k]);
         json_buf_raw(&b, ","); json_buf_key(&b, "paid"); json_long(&b, g_paid[k]);
