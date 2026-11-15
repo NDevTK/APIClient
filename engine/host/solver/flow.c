@@ -16,7 +16,7 @@
 #include "solver/source_cut.h" /* …and the time-travel points its history holds */
 #include "solver/pick_ledger.h" /* the observer told when a code site is first served */
 #include "solver/pending.h"   /* a host-owed member's register, read at a wake */
-#include "solver/c_alloc.h"   /* a member's own blocks, measured for the RAM floor's census */
+#include "solver/c_alloc.h"   /* a member's own blocks and the largest block the census asks */
 #include "check.h"
 #include <stdlib.h>
 #include <math.h>      /* INFINITY: the `nmax` of a treap subtree holding no never-dispatched member */
@@ -202,6 +202,27 @@ static size_t flow_bucket_page(size_t cap) { return cap < FLOW_BUCKET_PAGE ? cap
     }
 FLOW_BUCKETS_DEFINE(FlowCodeBuckets, FlowCodeSite)
 FLOW_BUCKETS_DEFINE(FlowSiteBuckets, FlowSite)
+
+/* A code identity (`kind`, `key`) across every family's ledger: the one node each family's code site of that identity
+   names, so the census counts distinct identities over the frontier by a stamp on it, and the identities a class
+   stands at are counted as classes are minted and freed. Held in one chained table of paged heads, minted with the
+   first code site naming it and freed with the last. */
+typedef struct FlowCodeId FlowCodeId;
+struct FlowCodeId {
+    FlowCodeId *hnext;      /* its chain in `g_code_ids` */
+    int kind;
+    uint64_t key;
+    long sites;             /* code sites naming it */
+    long classes;           /* standing classes over those code sites */
+    /* The census generation that last counted it over all members and over the never-dispatched ones. */
+    unsigned census_all, census_never;
+};
+FLOW_BUCKETS_DEFINE(FlowCodeIdBuckets, FlowCodeId)
+static FlowCodeIdBuckets g_code_ids;
+static size_t g_code_ids_n;
+/* The standing classes minted and not yet freed, and the identities at least one of them stands at: the census's
+   `all_sites` and `all_codes`, kept where a class is minted (flow_site_of) and freed (flow_site_leave). */
+static long g_sites_live, g_code_ids_standing;
 
 typedef struct FlowAcct {
     Flow *owner;              /* the flow this node accounts for; NULL once it has left the frontier */
@@ -391,6 +412,7 @@ typedef struct FlowAcct {
    session re-serving sites from zero. */
 struct FlowCodeSite {
     FlowAcct *fam;                  /* the family root whose ledger holds it; never NULL */
+    FlowCodeId *id;                 /* its identity across families; never NULL */
     struct FlowCodeSite *hnext;     /* its chain in `fam->codes` */
     int kind;
     uint64_t key;
@@ -416,6 +438,10 @@ struct FlowSite {
     int64_t seen;
     int64_t priced;
     long members;               /* live members whose `at` names it */
+    /* The census generation that last reached it over any member and over its never-dispatched ones, and how many
+       of those that census counted here. Written only by flow_site_census. */
+    unsigned census_gen, census_top;
+    long census_never;
     /* Its node in its family's site heap, set while it holds an indexed member (`ix_bin`), in the family's tail
        heap while it holds an indexed resident member (`ix_bmin`, `ix_bm`), its node in the family's
        never-dispatched heap (`ix_bnin`), the root of its members' class treap, and its node in one query's queue. */
@@ -518,6 +544,55 @@ static const FlowCodeSite *flow_code_find(const FlowAcct *fam, int kind, uint64_
     return NULL;
 }
 
+/* The identity (`kind`, `key`), minted on first use with no code site naming it; the caller names it at once. The
+   table doubles at load one, so a lookup is O(1) expected. */
+static FlowCodeId *flow_code_id_of(int kind, uint64_t key) {
+    FlowCodeId *d;
+    size_t i;
+
+    if (g_code_ids.cap)
+        for (d = *FlowCodeIdBuckets_at(&g_code_ids, site_slot(kind, key, 0, 0, g_code_ids.cap)); d; d = d->hnext)
+            if (d->kind == kind && d->key == key) return d;
+    if (g_code_ids_n + 1 > g_code_ids.cap) {
+        FlowCodeIdBuckets t = { NULL, 0 };
+        const int made = FlowCodeIdBuckets_make(&t, g_code_ids.cap ? g_code_ids.cap * 2 : 8);
+
+        CHECK(made, "flow: OOM growing the code identities' table");
+        for (size_t j = 0; j < g_code_ids.cap; j++) {
+            FlowCodeId *n = *FlowCodeIdBuckets_at(&g_code_ids, j);
+            while (n) {
+                FlowCodeId *next = n->hnext, **head = FlowCodeIdBuckets_at(&t, site_slot(n->kind, n->key, 0, 0, t.cap));
+                n->hnext = *head; *head = n;
+                n = next;
+            }
+        }
+        FlowCodeIdBuckets_free(&g_code_ids);
+        g_code_ids = t;
+    }
+    d = reclaim_calloc(1, sizeof *d);
+    CHECK(d, "flow: OOM minting a code identity");
+    d->kind = kind; d->key = key;
+    i = site_slot(kind, key, 0, 0, g_code_ids.cap);
+    d->hnext = *FlowCodeIdBuckets_at(&g_code_ids, i); *FlowCodeIdBuckets_at(&g_code_ids, i) = d;
+    g_code_ids_n++;
+    return d;
+}
+
+/* A code site naming `d` is freed: `d` goes with the last. */
+static void flow_code_id_drop(FlowCodeId *d) {
+    FlowCodeId **pp;
+
+    DCHECK(d->sites > 0, "a code identity lost a code site it does not count");
+    if (--d->sites > 0) return;
+    DCHECK(d->classes == 0, "a code identity lost its last code site with a standing class still over it");
+    for (pp = FlowCodeIdBuckets_at(&g_code_ids, site_slot(d->kind, d->key, 0, 0, g_code_ids.cap)); *pp != d;
+         pp = &(*pp)->hnext)
+        DCHECK(*pp != NULL, "a code identity is missing from its chain");
+    *pp = d->hnext;
+    g_code_ids_n--;
+    free(d);
+}
+
 /* The code site (`kind`, `key`) in `fam`'s ledger, minted at zero service on first use. The table doubles at load
    one, so a lookup is O(1) expected. */
 static FlowCodeSite *flow_code_of(FlowAcct *fam, int kind, uint64_t key) {
@@ -544,6 +619,8 @@ static FlowCodeSite *flow_code_of(FlowAcct *fam, int kind, uint64_t key) {
     c = reclaim_calloc(1, sizeof *c);
     CHECK(c, "flow: OOM minting a code site in a family's ledger");
     c->fam = fam; c->kind = kind; c->key = key;
+    c->id = flow_code_id_of(kind, key);
+    c->id->sites++;
     i = site_slot(kind, key, 0, 0, fam->codes.cap);
     c->hnext = *FlowCodeBuckets_at(&fam->codes, i); *FlowCodeBuckets_at(&fam->codes, i) = c;
     fam->codes_n++;
@@ -594,6 +671,8 @@ static FlowSite *flow_site_of(FlowAcct *fam, int kind, uint64_t key, int64_t see
     st->cnext = code->classes; st->cprev = NULL;
     if (code->classes) code->classes->cprev = st;
     code->classes = st;
+    g_sites_live++;
+    if (code->id->classes++ == 0) g_code_ids_standing++;
     return st;
 }
 
@@ -624,6 +703,8 @@ static void flow_site_leave(Flow *f) {
     st->fam->sites_n--;
     if (st->cprev) st->cprev->cnext = st->cnext; else st->code->classes = st->cnext;
     if (st->cnext) st->cnext->cprev = st->cprev;
+    g_sites_live--;
+    if (--st->code->id->classes == 0) g_code_ids_standing--;
     free(st);
 }
 
@@ -638,6 +719,7 @@ static void acct_free_sites(FlowAcct *a) {
         while (n) {
             FlowCodeSite *next = n->hnext;
             DCHECK(n->classes == NULL, "a code site was freed with a standing class still linked to it");
+            flow_code_id_drop(n->id);
             free(n);
             n = next;
         }
@@ -3585,6 +3667,12 @@ void flow_registry_free(JSContext *ctx) {
     DCHECK(g_acct_live == 0,
            "a fork-tree node outlived the frontier — its only references are its flow's and live descendants', all "
            "released by here");
+    /* And with every family's ledger freed, no class and no identity: each goes with the last thing naming it. */
+    DCHECKF(g_code_ids_n == 0 && g_sites_live == 0 && g_code_ids_standing == 0,
+            "the frontier is gone with %zu code identities, %ld classes and %ld standing identities still counted — a "
+            "code site or class was freed without dropping what it names", g_code_ids_n, g_sites_live,
+            g_code_ids_standing);
+    FlowCodeIdBuckets_free(&g_code_ids);
     /* And not one frozen segment. A segment of the heap or document chain is referenced only by the deltas forked
        below it and the segments above it, the world registry's foreign segments and the frontier's flows, both
        released above, so the count must be zero, as decide_free asserts for the third chain on the same primitive.
@@ -7048,19 +7136,8 @@ static void branch_take(WfqCensus *out, FlowAcct *br) {
  * this decides nothing and reads the order's inputs, so sharing that scan would give the pick accumulators it does
  * not need. It reports the terms and their sum (flow.h says why). `val_top` is flow_best's own reward, so the top
  * of the census and the top of the order are the same flow by construction. */
-/* WfqCensus's site rows (flow.h): sort the members' sites and count runs, by pointer for ledger sites and by
-   (kind, key) for code identity. */
-static int site_ptr_cmp(const void *a, const void *b) {
-    const FlowSite *x = *(const FlowSite *const *)a, *y = *(const FlowSite *const *)b;
-    return x < y ? -1 : x > y;
-}
-static int site_code_cmp(const void *a, const void *b) {
-    const FlowSite *x = *(const FlowSite *const *)a, *y = *(const FlowSite *const *)b;
-    if (x->code->kind != y->code->kind) return x->code->kind < y->code->kind ? -1 : 1;
-    return x->code->key < y->code->key ? -1 : x->code->key > y->code->key;
-}
 /* The order of the census's top never-dispatched sites: more members first, then the row's own printed fields, so
-   the rows do not depend on where the allocator placed the sites (site_ptr_cmp's walk order). */
+   the rows do not depend on the registry's order. */
 static int never_top_above(const __typeof__(((WfqCensus *)0)->never_top[0]) *a,
                            const __typeof__(((WfqCensus *)0)->never_top[0]) *b) {
     if (a->members != b->members) return a->members > b->members;
@@ -7069,61 +7146,51 @@ static int never_top_above(const __typeof__(((WfqCensus *)0)->never_top[0]) *a,
     if (a->seen != b->seen) return a->seen < b->seen;
     return a->served < b->served;
 }
-static void site_runs(const FlowSite **v, long n, long *sites, long *codes, long *unserved, WfqCensus *top) {
-    long i, run;
-
-    qsort(v, (size_t)n, sizeof *v, site_ptr_cmp);
-    *sites = 0;
-    if (unserved) *unserved = 0;
-    for (i = 0; i < n; i += run) {
-        for (run = 1; i + run < n && v[i + run] == v[i]; run++) {}
-        (*sites)++;
-        if (unserved && v[i]->code->served == 0) (*unserved)++;
-        if (top) {
-            __typeof__(top->never_top[0]) row = { .kind = v[i]->code->kind, .key = v[i]->code->key,
-                                                  .seen = v[i]->seen, .served = v[i]->code->served, .members = run };
-            int full = top->never_top_n == 5, k = full ? 4 : top->never_top_n++;
-            if (full && !never_top_above(&row, &top->never_top[4])) continue;
-            top->never_top[k] = row;
-            for (; k > 0 && never_top_above(&top->never_top[k], &top->never_top[k - 1]); k--) {
-                __typeof__(top->never_top[0]) t = top->never_top[k];
-                top->never_top[k] = top->never_top[k - 1]; top->never_top[k - 1] = t;
-            }
-        }
-    }
-    qsort(v, (size_t)n, sizeof *v, site_code_cmp);
-    *codes = 0;
-    for (i = 0; i < n; i += run) {
-        for (run = 1; i + run < n && v[i + run]->code->kind == v[i]->code->kind &&
-                             v[i + run]->code->key == v[i]->code->key; run++) {}
-        (*codes)++;
-    }
-}
-
+/* WfqCensus's site rows (flow.h), asking the allocator for nothing, since a census is composed between steps where a
+   refusal cannot sell. The distinct classes and identities over every member are the counts kept as classes are
+   minted and freed, checked here against a stamped walk; over the never-dispatched members, each class and identity
+   is counted at the first such member the walk meets, and each class's count is offered to the top five once, from a
+   second walk. */
 static void flow_site_census(WfqCensus *out) {
-    const FlowSite **never = reclaim_malloc(sizeof *never * (size_t)(g_flows_n + 1));
-    const FlowSite **all = reclaim_malloc(sizeof *all * (size_t)(g_flows_n + 1));
-    long nn = 0, na = 0;
+    const unsigned gen = g_wfq_census_gen;
+    long walk_sites = 0, walk_codes = 0;
 
     out->never_top_n = 0;
-    out->sites_refused = !never || !all;
-    if (out->sites_refused) {
-        free(never);
-        free(all);
-        out->never_sites = out->never_codes = out->never_sites_unserved = out->all_sites = out->all_codes = 0;
-        return;
-    }
+    out->never_sites = out->never_codes = out->never_sites_unserved = 0;
     for (int i = 0; i < g_flows_n; i++) {
         const Flow *f = g_flows[i];
+        FlowSite *st = f->at;
 
-        if (!f->at) continue;
-        all[na++] = f->at;
-        if (f->picks == 0 && !f->held && !f->cold) never[nn++] = f->at;
+        if (!st) continue;
+        if (st->census_gen != gen) { st->census_gen = gen; st->census_never = 0; walk_sites++; }
+        if (st->code->id->census_all != gen) { st->code->id->census_all = gen; walk_codes++; }
+        if (f->picks != 0 || f->held || f->cold || st->census_never++ > 0) continue;
+        out->never_sites++;
+        if (st->code->served == 0) out->never_sites_unserved++;
+        if (st->code->id->census_never != gen) { st->code->id->census_never = gen; out->never_codes++; }
     }
-    site_runs(never, nn, &out->never_sites, &out->never_codes, &out->never_sites_unserved, out);
-    site_runs(all, na, &out->all_sites, &out->all_codes, NULL, NULL);
-    free(never);
-    free(all);
+    DCHECKF(walk_sites == g_sites_live && walk_codes == g_code_ids_standing,
+            "the members stand in %ld classes over %ld identities, while %ld classes and %ld standing identities are "
+            "counted — a class was minted or freed without its count, or one stands with no member in the registry",
+            walk_sites, walk_codes, g_sites_live, g_code_ids_standing);
+    for (int i = 0; i < g_flows_n; i++) {
+        const Flow *f = g_flows[i];
+        FlowSite *st = f->at;
+
+        if (!st || f->picks != 0 || f->held || f->cold || st->census_top == gen) continue;
+        st->census_top = gen;
+        __typeof__(out->never_top[0]) row = { .kind = st->code->kind, .key = st->code->key, .seen = st->seen,
+                                              .served = st->code->served, .members = st->census_never };
+        int full = out->never_top_n == 5, k = full ? 4 : out->never_top_n++;
+        if (full && !never_top_above(&row, &out->never_top[4])) continue;
+        out->never_top[k] = row;
+        for (; k > 0 && never_top_above(&out->never_top[k], &out->never_top[k - 1]); k--) {
+            __typeof__(out->never_top[0]) t = out->never_top[k];
+            out->never_top[k] = out->never_top[k - 1]; out->never_top[k - 1] = t;
+        }
+    }
+    out->all_sites = g_sites_live;
+    out->all_codes = g_code_ids_standing;
 }
 
 void flow_wfq_census(WfqCensus *out) {
@@ -7132,6 +7199,9 @@ void flow_wfq_census(WfqCensus *out) {
 #if APICLIENT_DEV
     flow_ix_check();   /* the order's index against the frontier, at the census's cadence */
 #endif
+    /* The census is composed between steps, where a refusal cannot sell, so it asks for no block the frontier
+       sizes: one over a page, at the RAM floor, only new address space could answer. Watched from here. */
+    const size_t block_outer = c_alloc_block_watch_open();
     /* The best weight any ready job holder offers, held as a separate maximum because `job_w_gap` is a difference
        against a top known only when flow_best runs below, and "no ready holder" must differ from "a ready holder
        at weight zero". */
@@ -8072,6 +8142,10 @@ void flow_wfq_census(WfqCensus *out) {
     DCHECK(out->br_fan_max == 0 || out->br_fan_depth > 0,
            "the census reports a deep fork at fork-tree depth 0 — a fan's node has a parent and flow_fork_inherit "
            "wrote its depth, so `up` names a node no fork attached or `depth` was not written");
+    const size_t block = c_alloc_block_watch_take(block_outer);
+    DCHECKF(block <= FLOW_BUCKET_PAGE * sizeof(void *),
+            "the order's census over %d members asked the allocator for one block of %zu bytes — a block sized by "
+            "the frontier; keep the count as members join and leave, or page the structure", g_flows_n, block);
 }
 
 /* The four questions, each a seed, a filter or a direction over the one scan above. */

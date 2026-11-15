@@ -1736,9 +1736,6 @@ typedef struct {
     long never_sites, never_codes, never_sites_unserved, all_sites, all_codes;
     struct { int kind; uint64_t key; int64_t seen, served; long members; } never_top[5];
     int never_top_n;
-    /* 1 when the allocator refused the site counts' working storage: the census is taken between steps, where a
-       refusal cannot sell, so the counts above are 0 and the census composed over them is to be dropped. */
-    int sites_refused;
 } WfqCensus;
 void flow_wfq_census(WfqCensus *out);
 

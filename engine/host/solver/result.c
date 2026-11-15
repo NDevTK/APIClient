@@ -575,7 +575,6 @@ char *result_wfq_json(void) {
     int lost = 0;
 
     flow_wfq_census(&w);
-    if (w.sites_refused) lost = 1;
     /* The four arming buckets in one read, since they are a partition (solver/flow.h). After the census,
        because flow_wfq_census calls flow_best — flow_pick_walk, which classifies every member it weighs — so an
        earlier read would be one walk older than the scan rows containing it. Nothing below steps anything. */
@@ -678,10 +677,6 @@ char *result_wfq_json(void) {
         json_buf_raw(&b, "{");
         metrics_family_members_json(METRIC_FAMILY_WFQ, &b);
         json_buf_raw(&b, "}");
-        if (lost) {
-            json_buf_free(&b);
-            return NULL;
-        }
         return json_buf_take(&b);
     }
     /* A member exists, so flow_new named the register's context, whose runtime holds every member's bodies. */
