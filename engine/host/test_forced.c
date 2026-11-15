@@ -194,6 +194,10 @@
    variables, and clang's per-function debug-variable passes (assignment tracking, live debug values) grow with
    variables times blocks: that was most of this translation unit's compile memory and time. */
 #define TF_UNIT static __attribute__((noinline))
+/* The witness marker this host states (solver/solve.h's class): every decimal digit, the first not zero. The
+   witness is spelled here so a row's needle is one literal run (engine/probegate.mjs reads it). */
+#define TF_WITNESS_MARKER "102345678976543"
+#define TF_WITNESS "void(opener||parent).postMessage(" TF_WITNESS_MARKER ",String.fromCharCode(42))"
 
 /* THERE IS NO `eval` STAND-IN HERE, AND ITS ABSENCE IS THE POINT. This fixture used to install a C function
    named `eval` over the intrinsic, which funnelled its argument into solve_eval_sink and returned undefined —
@@ -2597,6 +2601,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/closureflag.h"
 #include "fixture/tworoot.h"
 #include "fixture/pocaddr.h"
+#include "fixture/witnessclass.h"
 #include "fixture/msgimgload.h"
 #include "fixture/getiterfork.h"
 #include "fixture/paattach.h"
@@ -3544,6 +3549,7 @@ TF_DOCS[] = {
     { "swapfn", HTML_SWAPFN },
     { "closureflag", HTML_CLOSUREFLAG },
     { "pocaddr", HTML_POCADDR },
+    { "witnessclass", HTML_WITNESSCLASS },
     { "tworoot", HTML_TWOROOT },
     { "msgimgload", HTML_MSGIMGLOAD },
     { "xwinfwd", HTML_XWINFWD },
@@ -27484,6 +27490,36 @@ TF_UNIT void probes_pocaddr(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `witnessclass` document (fixture/witnessclass.h): the engine fires the witness's own bytes,
+   so a filter refusing a character outside them leaves the PoC standing and one refusing a digit of the
+   marker's class refuses it. */
+TF_UNIT void probes_witnessclass(const char *js, Probe *tab, int *n) {
+    char hs[1024] = "", qs[1024] = "";
+    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    int hq = s_rooted_source(js, "innerHTML", LOCATION_SEARCH_SRC, qs, sizeof qs);
+    const char *of_why = NULL, *ow_why = NULL, *ir_why = NULL, *in_why = NULL;
+    int of_tt = 1, ow_tt = 1, ir_tt = 1, in_tt = 1;
+
+    fold_row(&of_tt, &of_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so wcOut's write behind a filter "
+             "refusing `z` never fired");
+    fold_row(&ow_tt, &ow_why, hh && s_field(js, "innerHTML", hs, TF_WITNESS),
+             "wcOut's fired PoC does not carry the witness with this host's marker, so the bytes it proved are "
+             "not the bytes live verify sends");
+    fold_row(&ir_tt, &ir_why, hq, "NOT REACHED: no innerHTML search is rooted in location.search, so wcIn's write "
+                                  "behind a filter refusing `7` was never detected");
+    fold_row(&in_tt, &in_why, hq && s_stage(js, "innerHTML", qs) != S_FIRED,
+             "wcIn's search fired through a filter refusing `7`, a digit the witness's marker holds, so the fire "
+             "was not of the witness's bytes");
+    const Probe rows[] = {
+        { "wc-outside-fired", of_tt, "wcOut", SESS_EXPLORE, of_why },
+        { "wc-outside-witness", ow_tt, "wcOut", SESS_EXPLORE, ow_why, .gate = "wc-outside-fired" },
+        { "wc-inside-reached", ir_tt, "wcIn", SESS_EXPLORE, ir_why },
+        { "wc-inside-refused", in_tt, "wcIn", SESS_EXPLORE, in_why, .gate = "wc-inside-reached" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `cutboot` document (fixture/cutboot.h): the markup search over the decoded fragment fires
    after the document's long setup. */
 TF_UNIT void probes_cutboot(const char *js, Probe *tab, int *n) {
@@ -36837,6 +36873,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_closureflag);
     PROBES_DOC(probes_tworoot);
     PROBES_DOC(probes_pocaddr);
+    PROBES_DOC(probes_witnessclass);
     PROBES_DOC(probes_msgimgload);
     PROBES_DOC(probes_getiterfork);
     PROBES_DOC(probes_paattach);
