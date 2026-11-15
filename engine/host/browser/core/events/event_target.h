@@ -565,6 +565,10 @@ void event_target_fire(JSContext *ctx, JSValueConst target, JSValue ev, JSValueC
    fork copies it. A caller that names this type cannot be an argument behind the algorithm, because there is
    no number at the call site to be behind with. */
 #define EVENT_FIRE_CB_SLOTS (2 + 3)
+/* §2.9's dispatcher as a function of this realm, called as `dispatcher(target, event, targetOverride)`, for a
+   caller that builds the call itself (solver/engine.c's listener act); the event's isTrusted is the caller's.
+   A new reference. */
+JSValue event_target_dispatcher_new(JSContext *ctx);
 typedef JSValue EventFireCb[EVENT_FIRE_CB_SLOTS];
 
 /* THE SAME FIRE for a caller that can park — §2.9 is synchronous, and §3.2's `abort` is specified that way. One

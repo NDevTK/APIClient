@@ -3796,7 +3796,7 @@ static JSValue dispatch_synthetic_click(JSContext *ctx, JSValueConst target)
     JSValueConst view = g_handler_terms == NULL ? JS_NULL
                                                 : g_handler_terms->node_document_global(ctx, target);
 
-    return pointer_event_new_synthetic(ctx, "click", view);
+    return pointer_event_new_synthetic(ctx, "click", view, true);
 }
 
 static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -4648,7 +4648,7 @@ void event_target_install_click(JSContext *ctx, JSValueConst target)
    one function object per fire, which a dispatch that already snapshots a listener list per target does not
    notice, and it removes the runtime-lifetime object that would otherwise have to be freed and per-realm at the
    same time. OWNED by the caller. */
-static JSValue dispatch_fn_new(JSContext *ctx)
+JSValue event_target_dispatcher_new(JSContext *ctx)
 {
     JSValue fn;
 
@@ -4706,7 +4706,7 @@ void event_target_fire(JSContext *ctx, JSValueConst target, JSValue ev, JSValueC
        There was no way to pass it at all before, so `pagehide`, `pageshow`, `unload` and `beforeunload` — the
        only fires HTML gives it to — would have reported the Window where the spec says the Document. */
     argv[2] = target_override;
-    fn = dispatch_fn_new(ctx);
+    fn = event_target_dispatcher_new(ctx);
     /* A TASK, on HTML §8.1.7.2 "Queuing tasks"' half of the event loop — the queue the callers' standards name.
        It is still a call-root flow, so it is preemptible, forkable and parkable like any other program, which
        is what every listener body needs and what a C activation cannot host; the queue decides only WHEN the
@@ -4741,7 +4741,7 @@ int event_target_fire_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_ca
            "EventFireCb rather than counting the slots");
 
     if (*phase == 0) {
-        JSValue fn = dispatch_fn_new(ctx);
+        JSValue fn = event_target_dispatcher_new(ctx);
         DCHECK(JS_IsObject(ev), "a synchronous fire was handed no event — §2.9 dispatches one that exists");
         argv[0] = target;
         argv[1] = ev;

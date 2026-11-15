@@ -29,6 +29,12 @@ char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn,
    wrapper, or JS_UNDEFINED where `fn`'s act is not typing. */
 JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn);
 
+/* The event target a person's act on `fn`'s registration is dispatched at (DOM §2.9 Dispatching events): the
+   node whose listener list holds `fn`, or for a listener on the Window the document, whose event path ends at the
+   Window. A new reference, JS_UNDEFINED where no list of this realm's document holds `fn`; `*view` is HTML
+   §8.1.8.3 Event firing's step 7 value for it, the document's Window or JS_NULL (a new reference). */
+JSValue listener_act_target(JSContext *ctx, JSValueConst fn, JSValue *view);
+
 /* An act's `target` locator for element `n` of this realm's document — `#id` for a unique identifier, otherwise
    a tag path from the document element — or NULL where neither names it. malloc'd. */
 char *listener_act_target_locator(JSContext *ctx, lxb_dom_node_t *n);

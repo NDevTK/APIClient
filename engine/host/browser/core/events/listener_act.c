@@ -285,6 +285,24 @@ char *listener_act_of(JSContext *ctx, JSValueConst fn)
     return NULL;
 }
 
+JSValue listener_act_target(JSContext *ctx, JSValueConst fn, JSValue *view)
+{
+    lxb_dom_document_t *d = document_associated(ctx);
+    lxb_dom_node_t *u;
+    JSValueConst win;
+    char *type;
+
+    *view = JS_NULL;
+    if (d == NULL || !(u = listener_holder(ctx, fn, &type))) {
+        win = d ? document_window_of(lxb_dom_interface_node(d)) : JS_NULL;
+        if (!JS_IsObject(win) || !(type = event_target_listener_type_of(ctx, win, fn))) return JS_UNDEFINED;
+        u = lxb_dom_interface_node(d);
+    }
+    free(type);
+    *view = JS_DupValue(ctx, document_window_of(lxb_dom_interface_node(d)));
+    return node_wrap(ctx, u);
+}
+
 /* listener_act_next's walk: the holder being read, the functions already met (borrowed from their records, which
    outlive the walk), what it found, and the nodes and listener entries it read, its charged input. */
 typedef struct {

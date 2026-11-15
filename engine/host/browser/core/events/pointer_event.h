@@ -30,10 +30,10 @@ bool pointer_event_is_value(JSContext *ctx, JSValueConst v);
 
 /* HTML §8.1.8.3 "Event firing"'s FIRE A SYNTHETIC POINTER EVENT, minus the dispatch — steps 1-8 build the
  * event and step 9 dispatches it, and the caller is the dispatch. `view` is step 7's ("target's node document's
- * Window object, if any, and null otherwise"), so JS_NULL is a POSITIVE answer and not an unknown. The not
- * trusted flag is always set here because the only caller is HTML §6.5 "Activation behavior of elements"'
- * `click()`, whose step 4 is "Fire a synthetic pointer event named click at this element, with the not trusted
- * flag set".
+ * Window object, if any, and null otherwise"), so JS_NULL is a POSITIVE answer and not an unknown. `not_trusted`
+ * is the algorithm's optional flag: HTML §6.5 "Activation behavior of elements"' `click()` sets it (its step 4,
+ * "with the not trusted flag set"), and §8.1.8.3's "firing a click event", which a person's click on a
+ * listener's target is (solver/engine.c's listener act), does not.
  *
  * IT LIVES HERE AND NOT IN mouse_event.c BECAUSE STEP 1 NAMES THIS INTERFACE — "Let event be the result of
  * creating an event using PointerEvent". It was a MouseEvent for as long as this engine had no PointerEvent,
@@ -53,6 +53,6 @@ bool pointer_event_is_value(JSContext *ctx, JSValueConst v);
  * pointing device generated. CLAUDE.md rates a residual's next-diff and absence-shows clauses as the pair
  * most worth checking, and this one's spec half was exactly right while its browser half had never been run.
  * Returns a new owned PointerEvent, or JS_EXCEPTION with the throw live. */
-JSValue pointer_event_new_synthetic(JSContext *ctx, const char *type, JSValueConst view);
+JSValue pointer_event_new_synthetic(JSContext *ctx, const char *type, JSValueConst view, bool not_trusted);
 
 #endif

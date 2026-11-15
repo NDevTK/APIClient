@@ -528,7 +528,7 @@ static JSValue pointer_event_new_derived(JSContext *ctx, JSValue proto, JSValueC
     return ev;
 }
 
-JSValue pointer_event_new_synthetic(JSContext *ctx, const char *type, JSValueConst view)
+JSValue pointer_event_new_synthetic(JSContext *ctx, const char *type, JSValueConst view, bool not_trusted)
 {
     JSValue init, t, ev;
 
@@ -573,10 +573,8 @@ JSValue pointer_event_new_synthetic(JSContext *ctx, const char *type, JSValueCon
         JS_FreeValue(ctx, init);
         return t;
     }
-    /* STEP 5: "If the not trusted flag is set, initialize event's isTrusted attribute to false." The one
-       caller sets it, so the flag is not an argument — see the header for why widening it would be a
-       parameter no step supplies. */
-    ev = pointer_event_new_derived(ctx, pointer_event_proto(ctx), t, init, /*trusted*/ false);
+    /* STEP 5: "If the not trusted flag is set, initialize event's isTrusted attribute to false." */
+    ev = pointer_event_new_derived(ctx, pointer_event_proto(ctx), t, init, /*trusted*/ !not_trusted);
     JS_FreeValue(ctx, t);
     JS_FreeValue(ctx, init);
     return ev;

@@ -6,6 +6,8 @@
 #include "core/html/input_value.h"      /* the person typing into a text control, a drive's typing act */
 #include "core/clipboard/data_transfer.h"   /* a drop act's drag data store */
 #include "core/events/drag_event.h"        /* a drop act's DragEvent */
+#include "core/events/event_target.h"      /* a click act's dispatch */
+#include "core/events/pointer_event.h"     /* a click act's PointerEvent */
 #include "core/file/file_system.h"         /* a drop act's user file */
 #include "core/dom/user_scroll.h"           /* a scroll act's task */
 #include "core/intersection_observer/intersection_observer.h"   /* a scroll act's target */
@@ -7259,6 +7261,36 @@ static JSValue engine_attacker_drop_event(JSContext *ctx, uint64_t hash, int pos
     return ev;
 }
 
+/* A person's click on the target of the click listener `fn`: HTML §8.1.8.3 Event firing's "firing a click event"
+   there, a trusted PointerEvent dispatched along its path (DOM §2.9 Dispatching events), so every click listener
+   on the path runs in capture, target and bubble order and the target's activation behaviour after them.
+   Named residual. Not covered: the pointerdown, mousedown, focus, pointerup and mouseup a pointing device fires
+   before the click, and every act other than a click, which still calls its one listener with unknowns. Next diff
+   builds: the other acts as their events dispatched at their targets, keyed by target and type. Absence shows as:
+   a page whose mousedown or focus listener sets what its click listener reads, never reaching what that order
+   reaches. */
+static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
+    JSValue view, target = listener_act_target(ctx, fn, &view), ev, dispatcher, *base;
+    JSValueConst argv[3];
+
+    DCHECK(JS_IsObject(target),
+           "a click act's listener is held by no node of the world its call is built in — the act was read from "
+           "that world's registrations");
+    ev = pointer_event_new_synthetic(ctx, "click", view, false);
+    CHECK(!JS_IsException(ev), "engine: OOM building a person's click");
+    dispatcher = event_target_dispatcher_new(ctx);
+    argv[0] = target;
+    argv[1] = ev;
+    argv[2] = JS_UNDEFINED;   /* §2.9's targetOverride: none */
+    base = JS_FlowNewCall(ctx, dispatcher, JS_UNDEFINED, 3, argv, false);
+    CHECK(base != NULL, "engine: a click act's dispatch frame could not be allocated");
+    JS_FreeValue(ctx, dispatcher);
+    JS_FreeValue(ctx, ev);
+    JS_FreeValue(ctx, target);
+    JS_FreeValue(ctx, view);
+    return base;
+}
+
 static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, uint64_t hash, int pos,
                                    const char *act) {
     JSValue *args = NULL, self, *base;
@@ -7271,6 +7303,7 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
            "a driven orphan's call is being built in a timeline that cannot reach the closure — another timeline "
            "built it, so its environment is state this flow's delta never captured; the take and the route both "
            "filter by the closure's timeline");
+    if (act && strstr(act, "\"kind\":\"click\"")) return engine_act_click_call(ctx, fn);
     if (argc > 0) {
         args = (JSValue *)reclaim_malloc((size_t)argc * sizeof(JSValue));
         CHECK(args, "engine: OOM minting a driven orphan's arguments");
@@ -7857,14 +7890,14 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act) {
  * itself, are offered like the first. The act's arm is a drive of the listener (engine_drive_mint) standing at the
  * listener's code site, so the arms of every boundary share one service count there and the frontier orders them;
  * the other arm keeps this flow's work. Returns 1 when the question was asked; 0 when every act was asked.
- * Named residual. Not covered: the act is a call of the one listener, not the event the browser dispatches
- * through DOM §2.9 to every listener on the target's path with its activation behaviour; and the walk that finds
- * it, charged by the nodes and entries it reads (core/events/listener_act.c), re-reads the registrations from
- * the start at every ask and holds the thread to its end. Next diff builds: the act dispatched as its event at
- * its target, and an index of the registrations in the walk's order, read from where the world's last ask
- * stopped and resting at the work quantum. Absence shows as: a page whose capturing ancestor listener or whose
- * second listener on one target reads state the first wrote, never reaching what that order reaches; and a
- * step holding the thread past its quantum at `act-on-a-listener-target` on a page with many listeners. */
+ * A click is dispatched along its path (engine_act_click_call); every other act calls its one listener.
+ * Named residual. Not covered: an act is asked per listener, so two click listeners on one path are two acts whose
+ * arms dispatch the same click; and the walk that finds it, charged by the nodes and entries it reads
+ * (core/events/listener_act.c), re-reads the registrations from the start at every ask and holds the thread to
+ * its end. Next diff builds: acts keyed by target and type, from an index of the registrations in the walk's
+ * order, read from where the world's last ask stopped and resting at the work quantum. Absence shows as: two
+ * `act-on-a-listener-target` arms per click on a target holding two click listeners; and a step holding the
+ * thread past its quantum at `act-on-a-listener-target` on a page with many listeners. */
 static int engine_listener_act(JSContext *ctx, Flow *f) {
     ActSkip skip = { ctx, f };
     JSValue fn;
