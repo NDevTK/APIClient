@@ -26,10 +26,9 @@ struct Flow;
 void        solve_set_witness_marker(const char *marker);
 /* The witness's bytes (borrowed, static); CHECKs that a marker was stated. */
 const char *solve_witness(void);
-/* HTML §9.3.3 "Posting messages"' window.postMessage, called with its message and its target origin before the
-   post: the fire oracle for a candidate flow's own code posting the marker to `*`. Answers true for a fired
-   witness, whose post is the attacker page's to receive, so the caller makes no post in this world. */
-bool        solve_witness_posted(JSContext *ctx, JSValueConst message, JSValueConst target_origin);
+/* The fire oracle: `data` is a message the attacker page's window received (solver/attacker_window.h), and a
+   candidate flow's own code posting the marker fires its search. */
+void        solve_witness_received(JSContext *ctx, JSValueConst data);
 /* Registers the eval sink's seam and checks the @S tables. Call once at engine init. */
 void solve_init(JSContext *ctx);
 void solve_free(void);

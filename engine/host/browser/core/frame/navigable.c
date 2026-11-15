@@ -4911,7 +4911,7 @@ void navigable_root_opener(JSContext *ctx, JSValueConst proxy, const char *opene
            "a navigable was rooted with both a §7.3.1.3 PARENT and a §7.2.2.4 OPENER — a child navigable is "
            "created by §7.3.1.3's create, which gives it no opener, and an auxiliary one by §7.3.1.7 as a "
            "top-level traversable, so the two fields came off records describing different navigables");
-    if (window_proxy_is(opener)) window_proxy_set_opener(ctx, proxy, opener);
+    if (window_proxy_is(opener)) window_proxy_become_auxiliary(ctx, proxy, opener);
     JS_FreeValue(ctx, opener);
 }
 

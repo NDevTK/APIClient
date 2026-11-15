@@ -457,38 +457,25 @@ const char *solve_witness(void)
     return g_witness;
 }
 
-/* The fire oracle at the witness's post, recorded the instant the witness runs: a flow owes nobody completion,
-   and flow_remove frees a sold flow's substitution without passing solve_flow_end. A post outside a candidate
-   flow is the page's own and proves nothing. Inside one, the fire is the running search's only when the posting code came from one of its own
-   writes: a program its markup or URL oracle queued (fire_js, reached only past candidate_write), or the
+/* The fire oracle at the attacker page's receipt of the witness's post (window_message.c, after HTML §9.3.3 step
+   8.1's origin check), read the instant the post is made: a flow owes nobody completion, and flow_remove frees a
+   sold flow's substitution without passing solve_flow_end. A message outside a candidate flow is the page's own
+   and proves nothing. Inside one, the fire is the running search's only when the posting code came from one of
+   its own writes: a program its markup or URL oracle queued (fire_js, reached only past candidate_write), or the
    evaluation an admitted eval write handed over in place (`cand_eval_owned`).
    Named residual. Not covered: an eval write's function called after a later witness write (`new Function` kept
    and called) answers that later write's verdict. Next diff builds: the verdict on the function the write made.
-   Absence shows as: an eval search parked with `escaped` above zero and no fire.
-   Named residual. Not covered: the attacker page as a window of the world. The engine's victim has no opener and
-   is its own parent, so the oracle reads the post at the call, where Chrome delivers it to the attacker page as
-   a cross-document message, and the caller drops the post rather than deliver it to the victim itself. Next
-   diff builds: the attacker page's WindowProxy as the opener of a world the attack opened (and the parent of one
-   it frames, per document_message_routes), with the oracle at that window's received message. Absence shows as:
-   a fired PoC on a document whose routes are both refused, which live verify reads as delivered and never
-   witnessed. */
-bool solve_witness_posted(JSContext *ctx, JSValueConst message, JSValueConst target_origin)
+   Absence shows as: an eval search parked with `escaped` above zero and no fire. */
+void solve_witness_received(JSContext *ctx, JSValueConst data)
 {
     Flow *f = flow_running();
     double v;
-    const char *to;
-    bool any;
 
-    if (!f || !f->cand_src) return false;   /* the page's own post: no substitution, nothing proved */
-    if (!engine_running_queued_candidate() && !f->cand_eval_owned) return false;
-    if (!JS_IsNumber(message) || !JS_IsString(target_origin)) return false;
-    if (JS_ToFloat64(ctx, &v, message) < 0 || v != strtod(g_witness_marker, NULL)) return false;
-    to = JS_ToCString(ctx, target_origin);
-    CHECK(to != NULL, "solve: OOM reading a post's target origin");
-    any = !strcmp(to, "*");
-    JS_FreeCString(ctx, to);
-    if (any) fire_observed(ctx, f);
-    return any;
+    if (!f || !f->cand_src) return;   /* the page's own post: no substitution, nothing proved */
+    if (!engine_running_queued_candidate() && !f->cand_eval_owned) return;
+    if (!JS_IsNumber(data)) return;
+    if (JS_ToFloat64(ctx, &v, data) < 0 || v != strtod(g_witness_marker, NULL)) return;
+    fire_observed(ctx, f);
 }
 
 /* Run a fired breakout as more code of the running flow. The sunk code is the page's and may loop, await or

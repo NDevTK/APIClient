@@ -154,6 +154,11 @@ typedef struct {
        the navigable for as long as it exists, which every BarProp's `visible` negates. Not per flow: no flow can
        turn a tab into a popup, so unlike `closed` and `name` the delta has nothing to capture. */
     uint8_t is_popup;
+    /* HTML §7.3.2 "Browsing contexts"' is auxiliary, which §7.3.2.1 "Creating browsing contexts"' create a new
+       auxiliary browsing context sets together with the opener. Per flow, through proxy_for_write: an attack
+       world's victim was opened by the attacker page (window_proxy_become_auxiliary), and the same navigable in
+       every other world is the one the host loaded. */
+    uint8_t is_auxiliary;
     /* HTML §7.1.7's policy container the creator handed this navigable, taken at creation and kept in the form it
        crosses a seam in, which is what §7.1.7's "clone a policy container" is here (policy_container_clone
        re-parses these bytes). Here rather than read off whichever realm materializes the document, because a
@@ -1261,6 +1266,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
            "is a browsing context's, and §7.3.2.2's familiarity walk climbs the slot as a navigable");
     p->parent = JS_DupValue(ctx, parent);
     p->opener = JS_DupValue(ctx, opener);
+    p->is_auxiliary = !JS_IsNull(opener);   /* §7.3.2.1: only the auxiliary create is given an opener */
     /* §7.3.1.3: a navigable is created with no container and then given one ("Let navigable be a new navigable …
        Set element's content navigable to navigable"), so this mint states the pre-operation value and §7.4's
        create writes the link (window_proxy_set_container). An auxiliary navigable keeps it: §7.3.1.7 step 8
@@ -1409,6 +1415,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
            "is a browsing context's, and §7.3.2.2's familiarity walk climbs the slot as a navigable");
     p->parent = JS_DupValue(ctx, parent);
     p->opener = JS_DupValue(ctx, opener);
+    p->is_auxiliary = !JS_IsNull(opener);   /* §7.3.2.1: only the auxiliary create is given an opener */
     p->container = JS_NULL;   /* §7.3.1.3's link is written by the create, exactly as it is for a local one */
     p->doc = doc;
     p->creator = flow_running_world();
@@ -1878,6 +1885,26 @@ void window_proxy_set_opener(JSContext *ctx, JSValueConst proxy, JSValueConst op
     /* Null is not this function's to say. §7.2.2.4's null branch disowns, a different state change with a
        different observable (no own property is defined), and has its own entry point above; null here would make
        two spellings of "no opener" that could disagree. */
+    wp_set(ctx, proxy, p, &p->opener, JS_DupValue(ctx, opener));
+}
+
+bool window_proxy_is_auxiliary(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "whether something that is not a WindowProxy is auxiliary was asked");
+    return p->is_auxiliary != 0;
+}
+
+void window_proxy_become_auxiliary(JSContext *ctx, JSValueConst proxy, JSValueConst opener)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL && !p->is_auxiliary && JS_IsNull(p->opener) && JS_IsUndefined(p->parent),
+           "a navigable became an auxiliary browsing context while it already had an opener or a parent — "
+           "§7.3.2.1's create a new auxiliary browsing context makes a top-level browsing context with none");
+    DCHECK(window_proxy_is(opener), "an auxiliary browsing context was given an opener that is not a navigable");
+    p->is_auxiliary = 1;
     wp_set(ctx, proxy, p, &p->opener, JS_DupValue(ctx, opener));
 }
 

@@ -31,6 +31,7 @@
 #include "solver/ram_limit.h"   /* the limit RAM pressure is a share of */
 #include "core/layout/layout_job.h"   /* the resting layout jobs RAM pressure sheds before it sells */
 #include "solver/solve.h"
+#include "solver/attacker_window.h"
 #include "solver/witness_verify.h"
 #include "core/frame/open_again.h"   /* the attacker opening the page again */
 #include "solver/request_observe.h"
@@ -3107,6 +3108,10 @@ char *engine_record_head(const char *op, const char *doc, const Flow *f)
 
     DCHECK(op != NULL && doc != NULL && f != NULL, "a cross-instance record's head was composed with no verb, "
                                                    "no target document or no sending flow");
+    DCHECK(!attacker_window_names(doc),
+           "a cross-instance record addresses the attacker page's document, which no instance hosts, so no host "
+           "answers it and the flow parks for ever — answer this operation in solver/attacker_window.c, as a "
+           "post to that window is answered there");
     /* world_serialize crashes on truncation rather than sending a prefix. */
     world_serialize(f->world, world, sizeof world);
     flow_marks_token(f, marks, sizeof marks);
@@ -15420,6 +15425,8 @@ static int engine_sched_slice(void) {
                 engine_reclaim_set(prev_reclaim);
             }
             solve_flow_begin(best);   /* the substitution is live only while its own flow runs */
+            /* An attack world's victim is opened by the attacker page (solver/attacker_window.h). */
+            if (best->cand_src) attacker_window_open(ctx);
             /* A minted drive's first dispatch, after its own substitution is installed: until solve_flow_begin
                the installed candidate is the previous flow's, whose payload a source read would answer. */
             if (best->dispatch_due) engine_drive_dispatch(ctx, best);

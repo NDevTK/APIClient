@@ -109,6 +109,12 @@ const Origin *window_proxy_top_level_origin(JSValueConst proxy);
 
 /* §7.4's "popup window is requested" for this navigable — §7.2.2.5's BarProps are the negation of it. */
 bool window_proxy_is_popup(JSValueConst proxy);
+/* HTML §7.3.2 "Browsing contexts"' is auxiliary for this navigable's browsing context, in the running flow. */
+bool window_proxy_is_auxiliary(JSValueConst proxy);
+/* HTML §7.3.2.1 "Creating browsing contexts"' create a new auxiliary browsing context, for a top-level navigable
+   that already exists: set is auxiliary and make `opener` (borrowed) its opener browsing context. Captured into
+   the running flow's delta. Asserts the navigable is top-level, not auxiliary and has no opener. */
+void window_proxy_become_auxiliary(JSContext *ctx, JSValueConst proxy, JSValueConst opener);
 
 /* §7.2.3's proxy for the realm that is ASKING — `window`, `self`, and the `source` of every message it
    posts. Its realm is this one and is already built, so nothing about it is deferred.

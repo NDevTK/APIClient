@@ -67,7 +67,8 @@
 #include "solver/engine.h"
 #include "solver/flow.h"
 #include "solver/post_index.h"
-#include "solver/solve.h"   /* the @S fire oracle every post passes */
+#include "solver/attacker_window.h"
+#include "solver/solve.h"   /* the @S oracle at the attacker page's receipt */
 #include "solver/world.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -835,6 +836,61 @@ void window_message_route(JSContext *ctx, const char *record, const char *tail, 
    sender's own origin, not to "*", which is what a second literal here would quietly have made it. */
 #define POST_TARGET_ORIGIN_DEFAULT "/"
 
+/* HTML §9.3.3 "Posting messages"' window post message steps, step 8's task, at the attacker page's window
+   (solver/attacker_window.h). That page's agent is no instance's, so its event loop orders nothing this agent
+   observes and the task runs at the post, where the sender's facts the @S oracle reads (which flow, which program)
+   are the post's own. Step 8.4 deserializes in the sender's realm, since the attacker page's is not here; the
+   witness's data is a Number, which no realm changes.
+   Named residual. Not covered: a message the page's own code posts to the attacker page (an opener handshake
+   carrying a token) is received and recorded nowhere. Next diff builds: a record of each received message with
+   its data's provenance. Absence shows as: a page posting its state to `opener` under targetOrigin `*` and no
+   record saying the attacker page receives it. */
+static void window_message_post_attacker(JSContext *ctx, JSValueConst entry)
+{
+    JSValue want = JS_GetPropertyUint32(ctx, entry, PQ_TARGET_ORIGIN);
+    JSValue buf, ports = JS_UNDEFINED, data;
+    StructuredWithTransfer swt;
+    size_t blen = 0;
+    bool same = true;
+
+    /* Step 8.1. The entry holds null for `*` and otherwise the serialization of step 5's origin. */
+    DCHECK(JS_IsNull(want) || JS_IsString(want), "a queued post's target origin is neither `*` nor a serialization");
+    if (JS_IsString(want)) {
+        const char *w = JS_ToCString(ctx, want);
+        char *o = attacker_window_origin();
+
+        CHECK(w != NULL, "window message: OOM reading a post's target origin");
+        same = !strcmp(w, o);
+        JS_FreeCString(ctx, w);
+        free(o);
+    }
+    JS_FreeValue(ctx, want);
+    if (!same) return;
+    buf = JS_GetPropertyUint32(ctx, entry, PQ_DATA);
+    swt.holders = JS_GetPropertyUint32(ctx, entry, PQ_HOLDERS);
+    swt.symbols = JS_GetPropertyUint32(ctx, entry, PQ_SYMBOLS);
+    swt.data.buf = JS_GetArrayBuffer(ctx, &blen, buf);
+    swt.data.len = blen;
+    DCHECK(swt.data.buf != NULL, "a queued window message held something that is not the bytes it stored");
+    data = structured_deserialize_transfer(ctx, &swt, &ports);
+    JS_FreeValue(ctx, buf);
+    JS_FreeValue(ctx, swt.holders);
+    JS_FreeValue(ctx, swt.symbols);
+    JS_FreeValue(ctx, ports);
+    /* Step 8.4's catch: a message the attacker page cannot deserialize fires `messageerror` there, which no
+       witness listens for. */
+    if (JS_IsException(data)) {
+        JSValue exc = JS_GetException(ctx);
+
+        CHECK(!JS_IsOutOfMemoryError(ctx, exc), "window message: OOM deserializing a post to the attacker page");
+        JS_FreeValue(ctx, exc);
+        return;
+    }
+    solve_witness_received(ctx, data);
+    JS_FreeValue(ctx, data);
+}
+
+
 /* §9.3.3's `postMessage(message, options)` and the legacy `postMessage(message, targetOrigin, transfer)`.
  *
  * THE ARGUMENTS ARRIVE CONVERTED, AND THE OVERLOAD IS ALREADY RESOLVED. Both of this member's second-argument
@@ -902,13 +958,6 @@ static JSValue js_window_post(JSContext *ctx, JSValueConst this_val, int argc, J
     }
     if (JS_IsUndefined(tov)) tov = JS_NewString(ctx, POST_TARGET_ORIGIN_DEFAULT);
     if (JS_IsException(tov)) { JS_FreeValue(ctx, transfer); return JS_EXCEPTION; }
-    /* The @S fire oracle reads every post before it is made: a breakout's witness is one (solver/solve.h), and
-       its post is the attacker page's, outside this world, so none is made here. */
-    if (solve_witness_posted(ctx, argc > 0 ? argv[0] : JS_UNDEFINED, tov)) {
-        JS_FreeValue(ctx, tov);
-        JS_FreeValue(ctx, transfer);
-        return JS_UNDEFINED;
-    }
     /* THE ONE PLACE THE MISSING FORK IS NAMED, AND EVERY ROAD REACHES IT. `postMessage(msg,
        {targetOrigin: location.hash})` arrives with a real Object, the dictionary entry correctly chosen, and
        the UNKNOWN one member inside it — Web IDL §3.2.17 Dictionary types' member loop crosses that member as
@@ -1057,6 +1106,11 @@ static JSValue js_window_post(JSContext *ctx, JSValueConst this_val, int argc, J
 
     /* THE RESOLVED TARGET, not this window. A task in THIS instance can only deliver to a navigable this
        instance holds; a proxy naming another document is ROUTED. */
+    if (window_proxy_is_remote(target) && attacker_window_is(target)) {
+        window_message_post_attacker(ctx, entry);
+        JS_FreeValue(ctx, entry);
+        return JS_UNDEFINED;
+    }
     if (window_proxy_is_remote(target)) {
         /* A POST TO THIS INSTANCE'S OWN DOCUMENT MUST NEVER TAKE THE ROUTE. Routing one means emitting a notice
            and returning — so if the target is in fact local, the message is handed to a host that has nothing
