@@ -11,6 +11,10 @@
 /* The chunk bytes (usable size plus header) of every live block the malloc family handed out, quickjs's js_malloc
    and Lexbor's arenas included, since both route to malloc. A gauge. */
 size_t c_alloc_live(void);
+/* The bytes the live block `p` occupies in c_alloc_live's unit (0 for NULL), so a census that sums its owners'
+   blocks through it is conserved against c_alloc_live in one sample. `p` is a block the malloc family handed out
+   and has not taken back. */
+size_t c_alloc_block(const void *p);
 
 /* The allocator's own reading, one walk of it, asked per census only. `arena` is the address space the allocator
    has taken from the system (in wasm, linear memory, which only grows). `residue` is its in-use bytes beyond the

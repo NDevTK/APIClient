@@ -182,6 +182,10 @@ METRIC(floor_chain_stub_pod_kib, "floorChainStubPodKiB", GAUGE, "KiB", PROCESS, 
 METRIC(floor_chain_stub_rec_kib, "floorChainStubRecKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 /* …and those records by owner class: `[records, KiB, unwritten records, their KiB]` (engine_floor_rec_json). */
 METRIC(floor_chain_stub_rec_by_class, "floorChainStubRecByClass", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
+/* …and the live bytes by owner, each block once, `unnamed` what no owner names (engine_floor_owners_json): the
+   runtime's backing and its objects' C records, the members' own blocks, the written stubs, the heap, DOM,
+   constraint and decision state in heads and chains, the program text and the reserve. */
+METRIC(floor_owners_kib, "floorOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
 METRIC(forks, "forks", LIFETIME, "fork", AGENT, "solver/engine.c", INT)
 /* `resumed` is the positive statement that a rebuild ran, always present: `resumed: 0` says
    no residue was handed over, so zeroes beside it are not a verdict. `resumedSegs`/`Flows`/

@@ -584,6 +584,9 @@ const CowChainBytes *cow_rec_frozen(void);
 void cow_chain_split_begin(void);
 void cow_chain_split_resident(const CowDelta *d, CowChainBytes *acc);
 void cow_chain_split_stub(const CowDelta *d, CowChainBytes *acc);
+/* `d`'s head into `acc`: the delta and its entry and index arrays as blocks in c_alloc_live's unit
+   (solver/c_alloc.h), and the component bytes and records its entries own, as a segment's are counted. */
+void cow_delta_head_split(const CowDelta *d, CowChainBytes *acc);
 /* A frozen segment's entries move to the disk tier (engine.h's EngineSpillStore) at the RAM floor, from a segment
    only written stubs stand on, and come back at the restore of a stub standing on it. Every chain a switch-in may
    apply is pinned by its owner (cow_delta_pin, +1 or -1, counted: each resident member's delta, the one a restore

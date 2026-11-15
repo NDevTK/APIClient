@@ -295,6 +295,9 @@ typedef struct JSMallocState {
     size_t malloc_count;
     size_t malloc_size;
     size_t malloc_limit;
+    /* What the runtime holds of its backing allocator, each request at the size it asked for: the runtime itself,
+       every arena (its free blocks included) and every large block. `malloc_size` is the part handed out. */
+    size_t backing_size;
     void *opaque; /* user opaque */
 } JSMallocState;
 
@@ -3451,6 +3454,7 @@ static no_inline JSArena *arena_new(JSRuntime *rt, int block_size_idx)
                           sizeof(JSArena) + (size_t)n_blocks * block_size);
     if (!ar)
         return NULL;
+    rt->malloc_state.backing_size += sizeof(JSArena) + (size_t)n_blocks * block_size;
     ar->block_size_idx = block_size_idx;
     ar->n_blocks = n_blocks;
     ar->n_used_blocks = 0;
@@ -3471,6 +3475,16 @@ static no_inline JSArena *arena_new(JSRuntime *rt, int block_size_idx)
 static inline JSLargeBlockPrefix *large_block_prefix(JSMallocBlockHeader *b)
 {
     return (JSLargeBlockPrefix *)b - 1;
+}
+
+/* The backing request an arena of `ar`'s size class, or a large block of `usable` bytes, was taken by. */
+static inline size_t arena_backing(const JSArena *ar)
+{
+    return sizeof(JSArena) + (size_t)ar->n_blocks * arena_block_sizes[ar->block_size_idx];
+}
+static inline size_t large_block_backing(size_t usable)
+{
+    return sizeof(JSLargeBlockPrefix) + sizeof(JSMallocBlockHeader) + usable;
 }
 
 /* The block a large allocation of `usable` bytes lands in, with its prefix written. `l` is the backing
@@ -3506,8 +3520,8 @@ static no_inline void *arena_malloc_large(JSRuntime *rt, size_t size)
 
     if (!usable)
         return NULL;
-    b = large_block_init(rt->mf.js_malloc(rt->malloc_state.opaque, sizeof(JSLargeBlockPrefix) +
-                                          sizeof(JSMallocBlockHeader) + usable), usable);
+    b = large_block_init(rt->mf.js_malloc(rt->malloc_state.opaque, large_block_backing(usable)), usable);
+    if (b) rt->malloc_state.backing_size += large_block_backing(usable);
     return b ? b->user_data : NULL;
 }
 
@@ -3518,8 +3532,8 @@ static no_inline void *arena_calloc_large(JSRuntime *rt, size_t size)
 
     if (!usable)
         return NULL;
-    b = large_block_init(rt->mf.js_calloc(rt->malloc_state.opaque, 1, sizeof(JSLargeBlockPrefix) +
-                                          sizeof(JSMallocBlockHeader) + usable), usable);
+    b = large_block_init(rt->mf.js_calloc(rt->malloc_state.opaque, 1, large_block_backing(usable)), usable);
+    if (b) rt->malloc_state.backing_size += large_block_backing(usable);
     return b ? b->user_data : NULL;
 }
 
@@ -3574,6 +3588,7 @@ static void js_arena_free(JSRuntime *rt, void *ptr)
         if (b == arena_zero_block(rt)) {
             /* nothing to do */
         } else {
+            rt->malloc_state.backing_size -= large_block_backing(large_block_prefix(b)->size);
             rt->mf.js_free(rt->malloc_state.opaque, large_block_prefix(b));
         }
     } else {
@@ -3592,6 +3607,7 @@ static void js_arena_free(JSRuntime *rt, void *ptr)
         if (unlikely(ar->n_used_blocks == 0)) {
             list_del(&ar->link);
             list_del(&ar->free_link);
+            rt->malloc_state.backing_size -= arena_backing(ar);
             rt->mf.js_free(rt->malloc_state.opaque, ar);
         }
     }
@@ -3623,14 +3639,14 @@ static void *js_arena_realloc(JSRuntime *rt, void *ptr, size_t size)
         if (b == arena_zero_block(rt)) {
             return js_arena_malloc(rt, size);
         } else {
-            size_t usable = large_block_usable(size);
+            size_t usable = large_block_usable(size), was = large_block_prefix(b)->size;
             JSMallocBlockHeader *nb;
 
             if (!usable)
                 return NULL;
             nb = large_block_init(rt->mf.js_realloc(rt->malloc_state.opaque, large_block_prefix(b),
-                                                    sizeof(JSLargeBlockPrefix) + sizeof(JSMallocBlockHeader) +
-                                                    usable), usable);
+                                                    large_block_backing(usable)), usable);
+            if (nb) rt->malloc_state.backing_size += large_block_backing(usable) - large_block_backing(was);
             return nb ? nb->user_data : NULL;
         }
     } else {
@@ -3689,6 +3705,7 @@ static void js_arena_free_all(JSRuntime *rt)
     for (i = 0; i < JS_ARENA_BLOCK_SIZE_COUNT; i++) {
         list_for_each_safe(el, el1, &s->arena_list[i]) {
             JSArena *ar = list_entry(el, JSArena, link);
+            rt->malloc_state.backing_size -= arena_backing(ar);
             rt->mf.js_free(rt->malloc_state.opaque, ar);
         }
         init_list_head(&s->arena_list[i]);
@@ -4134,6 +4151,7 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     /* Inline what js_malloc_rt does since we cannot use it here. */
     ms.malloc_count++;
     ms.malloc_size += sizeof(JSRuntime) + MALLOC_OVERHEAD;
+    ms.backing_size += sizeof(JSRuntime);
     rt->malloc_state = ms;
     js_arena_init(rt);
     rt->gc_cycle.births_owe = JS_GC_OBJ_THRESHOLD_MIN;
@@ -6429,6 +6447,46 @@ static void js_record_release(JSRuntime *rt, void *rec, const JSRecordLayout *l)
         }
         js_record_free(rt, l, ptr);
     }
+}
+
+/* The blocks a record laid out by `l` owns, at every depth, measured by `block` (JS_RecordHeldBlocks): the storage
+   js_record_release gives back, the record's own excluded. A cache's derived state is its owner's to measure. */
+static size_t js_record_blocks(const void *rec, const JSRecordLayout *l, size_t (*block)(const void *p))
+{
+    const uint8_t *b = rec;
+    size_t n = 0;
+
+    for (int i = 0; i < l->n_fields; i++) {
+        const JSRecordField *f = &l->fields[i];
+        const void *ptr = *(void *const *)(b + f->off);
+        uint32_t k;
+
+        switch ((JSRecordKind)f->kind) {
+        case JS_REC_VALUE_IF: case JS_REC_NULL: case JS_REC_INTERNED: case JS_REC_REALM: case JS_REC_OWNER:
+        case JS_REC_BORROWED: case JS_REC_CACHE:
+            continue;
+        case JS_REC_CSTR: case JS_REC_POD_ARRAY: case JS_REC_VALUE_ARRAY:
+            break;
+        case JS_REC_CSTR_ARRAY:
+            for (k = ptr ? f->count(rec) : 0; k > 0; k--) n += block(((char *const *)ptr)[k - 1]);
+            break;
+        case JS_REC_INLINE_ARRAY:
+            for (k = ptr ? f->count(rec) : 0; k > 0; k--)
+                n += js_record_blocks((const uint8_t *)ptr + (size_t)(k - 1) * f->sub->size, f->sub, block);
+            break;
+        case JS_REC_PTR_ARRAY:
+            for (k = ptr ? f->count(rec) : 0; k > 0; k--) {
+                const void *e = ((void *const *)ptr)[k - 1];
+                if (e) n += block(e) + js_record_blocks(e, f->sub, block);
+            }
+            break;
+        case JS_REC_RECORD:
+            if (ptr) n += js_record_blocks(ptr, f->sub, block);
+            break;
+        }
+        n += block(ptr);
+    }
+    return n;
 }
 
 /* Marks the values a record laid out by `l` owns, at every depth. */
@@ -11943,9 +12001,32 @@ void JS_GetLiveCounts(JSRuntime *rt, JSLiveCounts *out)
 {
     out->malloc_count = rt->malloc_state.malloc_count;
     out->malloc_size = rt->malloc_state.malloc_size;
+    out->backing_size = rt->malloc_state.backing_size;
     out->objects = rt->js_obj_live;
     out->atoms = rt->atom_count;
     out->hashed_shapes = rt->shape_hash_count;
+}
+
+size_t JS_RecordHeldBlocks(JSRuntime *rt, size_t (*block)(const void *p))
+{
+    struct list_head *heads[6] = { &rt->gc_obj_list, &rt->gc_zero_ref_count_list, &rt->gc_cycle.pending,
+                                   &rt->gc_cycle.decref_done, &rt->gc_cycle.scan_done, &rt->tmp_obj_list };
+    struct list_head *el;
+    size_t n = 0;
+
+    for (int h = 0; h < 6; h++)
+        list_for_each(el, heads[h]) {
+            JSGCObjectHeader *gp = list_entry(el, JSGCObjectHeader, link);
+            JSObject *p;
+            const JSRecordLayout *l;
+
+            if (JS_GC_TYPE(gp) != JS_GC_OBJ_TYPE_JS_OBJECT) continue;
+            p = (JSObject *)gp;
+            if (!rt->class_array[p->class_id].record || !p->u.opaque) continue;
+            l = js_record_concrete(rt->class_array[p->class_id].record, p->u.opaque);
+            if (!l->runtime_memory) n += block(p->u.opaque) + js_record_blocks(p->u.opaque, l, block);
+        }
+    return n;
 }
 
 int JS_LiveCountsAgree(JSRuntime *rt, const JSMemoryUsage *walk)
@@ -51080,6 +51161,15 @@ size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g)
     return n;
 }
 uint32_t JS_FlowGraphAnchors(const JSFlowGraph *g, const JSValue **anchors) { *anchors = g->anchors; return g->n_anchors; }
+
+/* The blocks are JS_FlowGraphFree's, in its order. */
+size_t JS_FlowGraphBlocks(const JSFlowGraph *g, size_t (*block)(const void *p))
+{
+    return block(g->acts) + block(g->named_acts) + block(g->held_objs) + block(g->held_cells) +
+           block(g->named_objs) + block(g->named_cells) + block(g->res) + block(g->named_list) + block(g->cells) +
+           block(g->realms) + block(g->cfns) + block(g->cfn_kinds) + block(g->hosts) + block(g->host_names) +
+           block(g->gaps) + block(g->anchors) + block(g->bytes.b) + block(g);
+}
 
 void JS_FlowGraphFree(JSContext *ctx, JSFlowGraph *g)
 {

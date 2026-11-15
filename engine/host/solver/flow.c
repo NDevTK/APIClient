@@ -16,6 +16,7 @@
 #include "solver/source_cut.h" /* …and the time-travel points its history holds */
 #include "solver/pick_ledger.h" /* the observer told when a code site is first served */
 #include "solver/pending.h"   /* a host-owed member's register, read at a wake */
+#include "solver/c_alloc.h"   /* a member's own blocks, measured for the RAM floor's census */
 #include "check.h"
 #include <stdlib.h>
 #include <math.h>      /* INFINITY: the `nmax` of a treap subtree holding no never-dispatched member */
@@ -3449,6 +3450,42 @@ size_t flow_rows_bytes(const Flow *f) {
         if (f->dyn_token[k]) b += strlen(f->dyn_token[k]) + 1;
     }
     return b;
+}
+
+/* A string vector's blocks: the array and each string it owns. */
+static size_t flow_strv_blocks(char *const *v, int n) {
+    size_t b = c_alloc_block(v);
+
+    for (int k = 0; v && k < n; k++) b += c_alloc_block(v[k]);
+    return b;
+}
+
+void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
+    const FlowAcct *a = f->acct;
+
+    acc->flow += c_alloc_block(f);
+    acc->agents += c_alloc_block(f->agents);
+    if (a && a->owner == f) {
+        acc->acct += c_alloc_block(a) + c_alloc_block(a->codes) + c_alloc_block(a->sites);
+        for (size_t j = 0; j < a->codes_cap; j++)
+            for (const FlowCodeSite *n = a->codes[j]; n; n = n->hnext) acc->acct += c_alloc_block(n);
+    }
+    acc->paid += c_alloc_block(f->paid);
+    acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) + c_alloc_block(f->fire.key) +
+                 flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn);
+    acc->rows += c_alloc_block(f->dyn) + c_alloc_block(f->dyn_cand) + c_alloc_block(f->dyn_type) +
+                 c_alloc_block(f->dyn_url) + c_alloc_block(f->dyn_el) + c_alloc_block(f->dyn_doc) +
+                 c_alloc_block(f->dyn_realm) + c_alloc_block(f->dyn_id) + c_alloc_block(f->dyn_run) +
+                 c_alloc_block(f->dyn_token) + c_alloc_block(f->dyn_pos);
+    for (int k = 0; k < f->dyn_n; k++) acc->rows += c_alloc_block(f->dyn_url[k]) + c_alloc_block(f->dyn_token[k]);
+    acc->other += flow_strv_blocks(f->src_read, f->src_read_n) + flow_strv_blocks(f->cut_due, f->cut_due_n) +
+                  c_alloc_block(f->cuts) + c_alloc_block(f->orphan_chain) + c_alloc_block(f->orphan_chain_doc) +
+                  (f->orphan_acts ? flow_strv_blocks(f->orphan_acts, f->orphan_chain_n) : 0) +
+                  flow_strv_blocks(f->user_acts, f->user_acts_n) + c_alloc_block(f->user_act_at) +
+                  c_alloc_block(f->user_act_attacker) + flow_strv_blocks(f->acts_asked, f->acts_asked_n) +
+                  c_alloc_block(f->assumed_slots) + c_alloc_block(f->assumed_slot_names) +
+                  c_alloc_block(f->assumed_read_names) + c_alloc_block(f->env_slots) +
+                  c_alloc_block(f->env_slot_names) + c_alloc_block(f->holds);
 }
 
 /* The program rows, every column. The body column gives a reference back (above); the element column frees only

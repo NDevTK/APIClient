@@ -2387,6 +2387,16 @@ void  flow_abort_document_load(Flow *f, uint32_t doc);
  * its rows copy. The bodies are shared (dyn_body.h) and counted once for the instance, not here. */
 size_t flow_rows_bytes(const Flow *f);
 
+/* What a member holds by itself in the C heap, in c_alloc_live's unit (solver/c_alloc.h's c_alloc_block): its
+ * Flow, its agents' array, its fork-tree node while it owns one (with the node's code-site ledger), its paid
+ * identities, its candidate's strings and target key, its program table (every column and its rows' address and
+ * token strings) and its other arrays and the strings they own. Added to `acc`. Allocates nothing; a node whose
+ * owner departed is no member's and is not counted. */
+typedef struct FlowOwnedBytes {
+    size_t flow, agents, acct, paid, cand, rows, other;
+} FlowOwnedBytes;
+void flow_owned_add(const Flow *f, FlowOwnedBytes *acc);
+
 /* Which row of `f`'s sequence is called `id`, or -1 when this flow holds none (see `dyn_id`). Pure, so it may
  * stand in a DCHECK, and it asserts nothing itself: each of its three callers (the two halves of a document
  * script's delivery and §7.5.10's removal walk) says what its own -1 means. */

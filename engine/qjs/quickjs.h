@@ -983,11 +983,17 @@ JS_EXTERN void JS_ComputeMemoryUsage(JSRuntime *rt, JSMemoryUsage *s);
 /* The counts the runtime keeps where it allocates and frees, O(1) to read: the allocator's live blocks and bytes,
    the JS objects created and not freed, the atoms, and the hashed shapes. JS_ComputeMemoryUsage is the walk;
    JS_LiveCountsAgree answers whether its object count is the running one, at rest; the other three it copies. */
+/* `backing_size` is what the runtime holds of its backing allocator, each request at the size it asked for (its
+   arenas, free blocks included, its large blocks and itself); `malloc_size` the part of it handed out. */
 typedef struct JSLiveCounts {
-    int64_t malloc_count, malloc_size, objects, atoms, hashed_shapes;
+    int64_t malloc_count, malloc_size, backing_size, objects, atoms, hashed_shapes;
 } JSLiveCounts;
 JS_EXTERN void JS_GetLiveCounts(JSRuntime *rt, JSLiveCounts *out);
 JS_EXTERN int JS_LiveCountsAgree(JSRuntime *rt, const JSMemoryUsage *walk);
+/* The C library blocks the live objects' records own (a class's JSRecordLayout not in runtime memory): each
+   record and everything its layout says it owns, measured by `block` as JS_FlowGraphBlocks's is. One walk of
+   every GC object list, allocating nothing; the values a record names are the runtime's. */
+JS_EXTERN size_t JS_RecordHeldBlocks(JSRuntime *rt, size_t (*block)(const void *p));
 JS_EXTERN void JS_DumpMemoryUsage(FILE *fp, const JSMemoryUsage *s, JSRuntime *rt);
 
 /* atom support */
@@ -4030,6 +4036,10 @@ JS_EXTERN void JS_FlowGraphPutBytes(JSFlowGraph *g, uint8_t *bytes, size_t len);
    named lists), at each array's capacity, and the flat strings it anchors that no other holder keeps: what a
    write keeps in RAM after its bytes move to a disk tier. */
 JS_EXTERN size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g);
+/* The C library blocks JS_FlowGraphFree gives back (the graph itself, its serialized bytes while resident, and
+   every array it holds), each measured by `block`, which answers a live block's bytes and 0 for NULL. The values
+   and cells those arrays name are the runtime's, so a census beside the runtime's own count holds each once. */
+JS_EXTERN size_t JS_FlowGraphBlocks(const JSFlowGraph *g, size_t (*block)(const void *p));
 /* A flow write's settle, once every holder the flow itself had has given its reference back (a sale's release),
    inside the release scope that owes the cycles it lets go. An object or closed cell the write built by content
    that something outside the write still names, and everything such a one names in turn (by the collector's

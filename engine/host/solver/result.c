@@ -1285,6 +1285,8 @@ char *result_cold_json(void) {
     char recs[ENGINE_FLOOR_REC_JSON_MAX];
     /* …`rest_bits`: the refused compositions between steps by their refused request's bit length. */
     char rest_bits[ENGINE_REST_REFUSED_JSON_MAX];
+    /* …`owners`: the floor's live bytes by owner (engine_floor_owners_json). */
+    char owners[ENGINE_FLOOR_OWNERS_JSON_MAX];
     /* …`frozen`, `chain_recs`: the record entries freezes have frozen, and the frozen chains' records now. */
     char frozen[ENGINE_FLOOR_REC_JSON_MAX], chain_recs[ENGINE_FLOOR_REC_JSON_MAX];
     /* …`ladder`: the same list restricted to members at the orphan ladder (solver/cold.h). */
@@ -1739,6 +1741,8 @@ char *result_cold_json(void) {
     METRIC_SET(floor_chain_stub_rec_kib, e.floor_chain_stub_rec_kib);
     engine_floor_rec_json(recs, sizeof recs);
     METRIC_SET_OBJECT(floor_chain_stub_rec_by_class, recs);
+    engine_floor_owners_json(owners, sizeof owners);
+    METRIC_SET_OBJECT(floor_owners_kib, owners);
     METRIC_SET(forks, e.forks);
     METRIC_SET(resumed, ran);
     METRIC_SET(resumed_segs, resumed.segs);

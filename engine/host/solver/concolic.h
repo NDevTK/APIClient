@@ -1781,6 +1781,9 @@ void       *concolic_pins_suspend(void);
 void       *concolic_pins_park(void);
 void        concolic_pins_resume(void *blob);
 void        concolic_pins_blob_free(void *blob);
+/* A parked path constraint's own blocks in c_alloc_live's unit (solver/c_alloc.h): the blob and its head's entry
+   and index arrays. The head entries' strings are concolic_chain_stats's. */
+size_t      concolic_pins_blob_blocks(const void *blob);
 /* A written stub's constraint (flow.c's flow_sale_begin) holds no reach on its chain, so the segments only stubs
    stand on may move to the disk tier: concolic_pins_chain_spill moves each such segment of `blob`'s chain, from the
    top, in the cross-session form, and answers how many moved, stopping at a refused write or allocation, which

@@ -17,6 +17,7 @@
 #include "core/timing/hr_time.h"       /* the current time the engine asks for (`.clock`) */
 #include "core/crypto/secure_hash.h"   /* a long identity is the digest of its spelling */
 #include "core/url/url.h"              /* a host name is the domain the URL parser reads it as */
+#include "solver/c_alloc.h"   /* a parked constraint's own blocks, for the RAM floor's census */
 #include "check.h"
 #include <stdarg.h>
 #include <stdlib.h>
@@ -1948,6 +1949,12 @@ typedef struct {
     Cons *head; int head_n, head_cap; int *head_hash; int head_hash_cap; long head_bytes;
     int rest;   /* a written stub's: it holds no reach on `seg` (concolic_pins_blob_rest) */
 } PinBlob;
+size_t concolic_pins_blob_blocks(const void *blob) {
+    const PinBlob *b = blob;
+
+    return c_alloc_block(b) + c_alloc_block(b->head) + c_alloc_block(b->head_hash);
+}
+
 void *concolic_pins_suspend(void) {
     PinBlob *b = reclaim_malloc(sizeof *b);
     CHECK(b, "concolic: the path constraint could not be parked — the frontier never drops a work item, and a "

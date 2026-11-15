@@ -2,6 +2,7 @@
 #include "solver/cow.h"
 #include "solver/reclaim.h"   /* the engine's own allocations ask for a flow back before they fail */
 #include "solver/engine.h"    /* the disk tier a frozen segment's entries move to (engine_spill_*) */
+#include "solver/c_alloc.h"   /* a head's own blocks, for the RAM floor's census */
 #include "check.h"
 #include <malloc.h>   /* malloc_usable_size: the split census's component-block bytes */
 #include <stdlib.h>
@@ -2804,6 +2805,11 @@ static void cow_seg_split_bytes(const CowSeg *s, CowChainBytes *acc) {
     acc->rec += s->out_split.rec;
     acc->rec_other.n += s->out_split.rec_n;
     acc->rec_other.bytes += s->out_split.rec;
+}
+
+void cow_delta_head_split(const CowDelta *d, CowChainBytes *acc) {
+    acc->entries += (long)(c_alloc_block(d) + c_alloc_block(d->e) + c_alloc_block(d->hash));
+    cow_split_chunk(d->e, d->n, acc);
 }
 
 void cow_chain_split_resident(const CowDelta *d, CowChainBytes *acc) {

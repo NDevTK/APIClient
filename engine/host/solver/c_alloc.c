@@ -30,8 +30,11 @@
 #if defined(C_ALLOC_SANITIZED)
 
 size_t __sanitizer_get_current_allocated_bytes(void);
+size_t __sanitizer_get_allocated_size(const void *p);
 
 size_t c_alloc_live(void) { return __sanitizer_get_current_allocated_bytes(); }
+
+size_t c_alloc_block(const void *p) { return p ? __sanitizer_get_allocated_size(p) : 0; }
 
 size_t c_alloc_footprint(void)
 {
@@ -267,6 +270,13 @@ void *realloc_in_place(void *p, size_t n) { (void)p; (void)n; return NULL; }
 size_t c_alloc_live(void)
 {
     return __atomic_load_n(&g_heap_chunks, __ATOMIC_RELAXED) + __atomic_load_n(&g_mmap_chunks, __ATOMIC_RELAXED);
+}
+
+size_t c_alloc_block(const void *p)
+{
+    size_t *total;
+
+    return p ? c_alloc_chunk((void *)p, &total) : 0;
 }
 
 int c_alloc_span_measured(void) { return 1; }
