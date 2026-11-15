@@ -36635,7 +36635,7 @@ static int fixture_op_due(void) {
 static int fixture_cold_moment(void) {
     ColdPreview would;
 
-    /* THE SESSIONS THAT REACH THE PARK MOMENT ARE THE ONLY ONES WITH A PEER (--cold-park, and --cold-whole, which
+    /* The sessions that reach the park moment are the only ones with a peer (--cold-park, and --cold-whole, which
        runs past it), asked of `g_sess` rather than of a second flag: which session this is is stated once. */
     if (!g_cold_moment && (g_sess == SESS_PARK || g_sess == SESS_WHOLE)) {
         cold_park_preview(&would);
@@ -36905,7 +36905,7 @@ static int fixture_want_park(void) {
        expression, for the same reason the delivery's own fork/commit pair is: the record must be in the
        document before the conjunction that asks whether the residue carries one can be true, and C does not
        order the operands of an `&&` the way two lines order two effects.
-       IT IS IDEMPOTENT AND GUARDED BY SESSION AT ITS OWN DEFINITION, so this is the hook's cadence and not a
+       It is idempotent and guarded by session at its own definition, so this is the hook's cadence and not a
        second gate: g_sess is SESS_PARK or SESS_WHOLE exactly when this hook is the one consulted.
        THE CONTEXT IS THE FIXTURE'S OWN, because this seam takes none: the scheduler asks the host a question
        about MEMORY and hands it no realm. g_probe_ctx is set in main before the scheduler is seeded, which is

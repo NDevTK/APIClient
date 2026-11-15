@@ -7201,7 +7201,7 @@ function coldRoundTripStages(bin, kind) {
      flows standing on segments this build never wrote — and it would look like a pass. */
   rmSync(store, { force: true });
   rmSync(store + ".writer", { force: true });   /* …and the host's record of which binary parked it */
-  /* THE RUN THE ROUND TRIP IS COMPARED AGAINST: the same document past the park moment with no park, whose
+  /* The run the round trip is compared against: the same document past the park moment with no park, whose
      lineages session TWO's `resumed-whole-same` row reads member by member. Its own process, for the reason the
      two sessions are two. */
   const whole = store + ".whole";
