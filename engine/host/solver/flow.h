@@ -489,9 +489,9 @@ typedef struct Flow {
        engine_orphan_memo_pay); 0 when none. Not copied to an arm. */
     uint64_t orphan_memo_owed;
     uint64_t orphan_walk_read;
-    /* Is the first dispatch of a minted drive still to come? A drive is a sibling whose own timeline begins at
-       that dispatch (engine.c's engine_drive_dispatch), where the person's typing of a typing act is performed,
-       once its substitution is installed and before the call's first opcode, and the flag cleared. No fork is
+    /* Is the first dispatch of a minted drive still to come? A drive is a frameless sibling whose own timeline
+       begins at that dispatch (engine.c's engine_drive_dispatch), which builds its call and performs a typing
+       act once its substitution is installed, before the call's first opcode, and clears the flag. No fork is
        taken of a flow before it. `call_pos` is the minted member's chain position, which names its unknowns. */
     int dispatch_due;
     int call_pos;

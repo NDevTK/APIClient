@@ -5787,8 +5787,8 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
        sibling (`started` is set below) with nothing to resume, and flow_step would compile the row at
        `script_i` again and replay its side effects. A parent with no frame is between programs, and so is its
        sibling, which re-enters its scheduler step where the parent was: a fork asked between tasks
-       (engine_prepare_fork), the cold tier's rebuilds (flow.h), and the orphan drive's fresh call frame over a
-       frameless parent all fit. */
+       (engine_prepare_fork), the cold tier's rebuilds (flow.h), and a minted drive, whose call its first dispatch
+       builds, all fit. */
     DCHECK(clone != NULL || flow_frame(parent) == NULL,
            "a fork of a flow inside a program arrived with no frame snapshot — the sibling would recompile the row "
            "and replay the parent's side effects");
@@ -7617,22 +7617,24 @@ static int engine_orphan_memo_pay(JSContext *ctx, Flow *f) {
     }
 }
 
-/* Mints the drive of `fn` (body locator `hash`, `argc` formals) beside the running flow `f`: a sibling whose next
-   frame calls it, recorded as the arrival `why` keyed by `hash`, its chain the drives `f` has called followed by
-   this one, standing at the body's code site so every drive of one body shares its service count. `act` (owned,
-   NULL for a body no act runs) is what a person or the attacker does to cause the call; a listener's later event
-   repeats its body in the chain and names its unknowns by its chain position (engine_orphan_call). */
+/* Mints the drive of `fn` (body locator `hash`, `argc` formals) beside the frameless running flow `f`: a frameless
+   sibling whose first dispatch builds the call (engine_drive_dispatch), so an arm no pick reaches holds what a
+   fork holds and no call, recorded as the arrival `why` keyed by `hash`, its chain the drives `f` has called
+   followed by this one, standing at the body's code site so every drive of one body shares its service count.
+   `act` (owned, NULL for a body no act runs) is what a person or the attacker does to cause the call; a listener's
+   later event repeats its body in the chain and names its unknowns by its chain position (engine_orphan_call). */
 static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc, uint64_t hash, const char *why,
                               char *act) {
     const int called = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
     int pos = 0, recorded;
     void *dblob;
-    JSValue *base;
     Flow *sib;
 
+    DCHECK(engine_world_reaches_fn(f->world, fn),
+           "a drive is being minted in a timeline that cannot reach the closure — another timeline built it, so its "
+           "environment is state this flow's delta never captured");
     for (int j = 0; j < called && !pos; j++) if (f->orphan_chain[j] == hash) pos = called;
     g_orphans_driven++;
-    base = engine_orphan_call(ctx, fn, argc, hash, pos, act);
     /* The other side of the gate at this function's top, asserted where the member is minted, since a take, a
        hash and a route separate the two. */
     DCHECK(g_sess_forking,
@@ -7641,7 +7643,7 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
     recorded = decide_fork_arrival(why, hash, &dblob);
     DCHECK(recorded == 0 && dblob != NULL,
            "a drive its record does not hold replayed an arm — decide_arrival_recorded reads the same run");
-    sib = engine_sibling_assemble(ctx, f, base, dblob, concolic_pins_suspend(), flow_path_marks(f));
+    sib = engine_sibling_assemble(ctx, f, NULL, dblob, concolic_pins_suspend(), flow_path_marks(f));
     sib->orphan = 1;
     flow_observed_class_moved(sib);
     /* The function it drives, flow.h's `fn`, so a walk of the frontier can say which functions are being driven.
@@ -7684,8 +7686,9 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
            "inherits the discovering flow's account");
 }
 
-/* The first dispatch of the drive `f` engine_drive_mint minted, switched in with its substitution installed: the
-   person types now when the member's act is typing, before the call's first opcode. */
+/* The first dispatch of the drive `f` engine_drive_mint minted, switched in with its substitution installed:
+   builds the call in its own timeline, then the person types when the member's act is typing, before the call's
+   first opcode. */
 static void engine_drive_dispatch(JSContext *ctx, Flow *f) {
     const char *act;
 
@@ -7693,8 +7696,10 @@ static void engine_drive_dispatch(JSContext *ctx, Flow *f) {
                f->orphan_chain[f->orphan_chain_n - 1] == f->orphan_hash,
            "a drive's first dispatch was performed for a flow not switched in, or one whose chain does not end with "
            "the member its mint pushed — nothing runs a minted drive before this dispatch");
+    DCHECK(flow_frame(f) == NULL, "a minted drive holds a frame before its first dispatch built its call");
     f->dispatch_due = 0;
     act = f->orphan_acts[f->orphan_chain_n - 1];
+    flow_install_base(f, ctx, engine_orphan_call(ctx, f->fn, f->orphan_argc, f->orphan_hash, f->call_pos, act));
     if (act_is_typing(act)) engine_orphan_type(ctx, f->fn, f->orphan_hash, f->call_pos);
 }
 
