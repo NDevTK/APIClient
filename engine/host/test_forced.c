@@ -1695,6 +1695,17 @@ static JSValue tf_body_floor(JSContext *ctx) {
     return v;
 }
 
+/* `protobody`'s reply (fixture/protobody.h): built from the trusted zone's two halves as qjs_provide builds them. */
+#define TF_PROTO_BODY_URL "https://x.test/api/pb-owed"
+static JSValue tf_proto_body(JSContext *ctx) {
+    static const char json[] = "{\"status\":200,\"statusText\":\"OK\",\"headers\":[[\"x-echo-method\",\"GET\"]],"
+                               "\"urlList\":[\"" TF_PROTO_BODY_URL "\"],\"computedType\":\"text/plain\","
+                               "\"type\":\"basic\"}";
+    static const uint8_t body[] = "pb-bytes";
+
+    return engine_reply_record(ctx, json, body, sizeof body - 1);
+}
+
 /* `salekeep`'s holder outside the sold member (fixture/sale.h): at the act, one counted reference on the record
    the member owes /api/sl-keep-owed on, as a component outside the member's bytes holds one. `answered`: a
    reply reached the held record, which is what the restored member's own record receives only when its
@@ -1981,8 +1992,9 @@ static int fixture_provide(JSContext *ctx) {
             if (sv) header_list_append(&eh, "content-type", rtype);
             if (sv) g_tf_served_answers[sv - TF_SERVED]++;
             reply = !strcmp(abs, TF_BODY_FLOOR_URL) ? tf_body_floor(ctx)
-                                                    : fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody),
-                                                                      (const char *const *)&abs, 1, rtype, "basic");
+                    : !strcmp(abs, TF_PROTO_BODY_URL) ? tf_proto_body(ctx)
+                    : fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), (const char *const *)&abs, 1, rtype,
+                                      "basic");
             header_list_free(&eh);
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
@@ -2214,6 +2226,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/htmlclearrest.h"
 #include "fixture/rangerest.h"
 #include "fixture/sale.h"
+#include "fixture/protobody.h"
 #include "fixture/layoutshed.h"
 #include "fixture/cssparsetwin.h"
 #include "fixture/compiletwin.h"
@@ -3121,6 +3134,7 @@ TF_DOCS[] = {
     { "salepairs", HTML_SALEPAIRS },
     { "salebody", HTML_SALEBODY },
     { "salewide", HTML_SALEWIDE },
+    { "protobody", HTML_PROTOBODY },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -26976,6 +26990,24 @@ TF_UNIT void probes_cutshed(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `protobody` document (fixture/protobody.h). proto-body-record-own: the reply's record was built
+   and read without calling the accessor the page put on Object.prototype, and the page read the whole body. */
+TF_UNIT void probes_protobody(const char *js, Probe *tab, int *n) {
+    const char *why = NULL;
+    int ok = 1;
+
+    fold_row(&ok, &why, param_value_is(js, "/api/pb-done", "b", "8"),
+             "NOT REACHED: no /api/pb-done?b=8 record, so the page did not read the reply's whole body");
+    fold_row(&ok, &why, param_value_is(js, "/api/pb-done", "s", "0"),
+             "the setter the page put on Object.prototype ran: the engine wrote the reply record's body by [[Set]]");
+    fold_row(&ok, &why, param_value_is(js, "/api/pb-done", "g", "0"),
+             "the getter the page put on Object.prototype ran: the engine read the reply record's body by [[Get]]");
+    const Probe rows[] = {
+        { "proto-body-record-own", ok, "pbSets", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `cutname`, `cutref` and `cutpeer` documents (fixture/cutname.h, fixture/cutref.h,
    fixture/cutpeer.h): each markup search over its one attacker source fires after the document's long setup,
    from a snapshot taken before that source's first read. Each document reads one source, so its cut census is
@@ -35955,6 +35987,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_srcreach);
     PROBES_DOC(probes_cutboot);
     PROBES_DOC(probes_cutshed);
+    PROBES_DOC(probes_protobody);
     PROBES_DOC(probes_cutsource);
     PROBES_DOC(probes_cuthold);
     PROBES_DOC(probes_typedinput);
