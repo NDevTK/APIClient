@@ -2257,6 +2257,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/actsheld.h"
 #include "fixture/actsdispatch.h"
 #include "fixture/actskey.h"
+#include "fixture/actspress.h"
 #include "fixture/splitunits.h"
 #include "fixture/xhrtext.h"
 #include "fixture/isarraytype.h"
@@ -3174,6 +3175,7 @@ TF_DOCS[] = {
     { "actsheld", HTML_ACTSHELD },
     { "actsdispatch", HTML_ACTSDISPATCH },
     { "actskey", HTML_ACTSKEY },
+    { "actspress", HTML_ACTSPRESS },
     { "splitunits", HTML_SPLITUNITS },
     { "xhrtext", HTML_XHRTEXT },
     { "isarraytype", HTML_ISARRAYTYPE },
@@ -21770,6 +21772,29 @@ TF_UNIT void probes_actskey(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `actspress` document (fixture/actspress.h): a click on `apBtn` reaches its listener after the
+   press (the armed control), and no click reaches it without the press's pointerdown or focus. */
+TF_UNIT void probes_actspress(const char *js, Probe *tab, int *n) {
+    const char *ar_why = NULL, *pd_why = NULL, *fo_why = NULL;
+    int ar_tt = 1, pd_tt = 1, fo_tt = 1;
+
+    fold_row(&ar_tt, &ar_why, param_value_is(js, "/api/ap/click", "p", "true"),
+             "NOT REACHED: no /api/ap/click record with p=true, so no click on #apBtn followed a pointerdown");
+    fold_row(&pd_tt, &pd_why, !param_value_is(js, "/api/ap/click", "p", "false"),
+             "an /api/ap/click record with p=false: a click reached #apBtn's listener with no pointerdown fired at "
+             "it first, which no person's click does (Pointer Events' handle native mouse down)");
+    fold_row(&fo_tt, &fo_why, !param_value_is(js, "/api/ap/click", "f", "false"),
+             "an /api/ap/click record with f=false: a click reached #apBtn's listener with the button unfocused, "
+             "although the press runs the focusing steps on a click focusable target (Pointer Events' handle "
+             "native mouse down)");
+    const Probe rows[] = {
+        { "acts-press-armed", ar_tt, "function apClick", SESS_EXPLORE, ar_why },
+        { "acts-press-pointerdown", pd_tt, "function apDown", SESS_EXPLORE, pd_why },
+        { "acts-press-focus", fo_tt, "function apFocus", SESS_EXPLORE, fo_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `actsdispatch` document (fixture/actsdispatch.h): a person's click on `adBtn` reaches its
    listener after the document's capture listener (the armed control), and no click reaches the requests only a
    call of one listener alone reaches. */
@@ -36142,6 +36167,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_actsheld);
     PROBES_DOC(probes_actsdispatch);
     PROBES_DOC(probes_actskey);
+    PROBES_DOC(probes_actspress);
     PROBES_DOC(probes_splitunits);
     PROBES_DOC(probes_xhrtext);
     PROBES_DOC(probes_isarraytype);
