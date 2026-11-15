@@ -461,6 +461,38 @@ const char *solve_witness(void)
     return g_witness;
 }
 
+/* The witness a candidate's own payload carries, into `w` (WITNESS_HEAD, its marker, WITNESS_TAIL), or NULL for a
+   payload that carries none, which is a probe. The marker is a slot of the candidate's bytes rather than of the
+   instance, so every partition and the fire oracle ask the running flow's own witness: a candidate built with
+   another marker than the instance's fires under that marker. */
+typedef char CandWitness[sizeof g_witness];
+static const char *cand_witness(const Flow *f, CandWitness w)
+{
+    const char *h, *m;
+    size_t n;
+
+    DCHECK(f != NULL && f->cand_payload != NULL, "a candidate's witness was asked of no flow, or of one with no payload");
+    if (!(h = strstr(f->cand_payload, WITNESS_HEAD))) return NULL;
+    m = h + sizeof WITNESS_HEAD - 1;
+    n = strspn(m, "0123456789");
+    DCHECK(n == SOLVE_WITNESS_MARKER_DIGITS && m[0] != '0' && !strncmp(m + n, WITNESS_TAIL, sizeof WITNESS_TAIL - 1),
+           "a candidate's payload carries the witness head without a marker of its class and the witness tail — "
+           "every breakout is built around one whole witness (solve_witness), so these bytes were assembled "
+           "outside the derivations");
+    snprintf(w, sizeof(CandWitness), "%s%.*s%s", WITNESS_HEAD, (int)n, m, WITNESS_TAIL);
+    return w;
+}
+
+/* Whether `s` holds the running candidate's own witness: the partition every sink's candidate arm makes between a
+   breakout's bytes and a probe's or the page's. */
+static int holds_own_witness(const char *s)
+{
+    CandWitness w;
+    const char *own = cand_witness(flow_running(), w);
+
+    return own != NULL && strstr(s, own) != NULL;
+}
+
 /* The fire oracle at the attacker page's receipt of the witness's post (window_message.c, after HTML §9.3.3 step
    8.1's origin check), read the instant the post is made: a flow owes nobody completion, and flow_remove frees a
    sold flow's substitution without passing solve_flow_end. A message outside a candidate flow is the page's own
@@ -473,12 +505,15 @@ const char *solve_witness(void)
 void solve_witness_received(JSContext *ctx, JSValueConst data)
 {
     Flow *f = flow_running();
+    CandWitness w;
+    const char *own;
     double v;
 
     if (!f || !f->cand_src) return;   /* the page's own post: no substitution, nothing proved */
     if (!engine_running_queued_candidate() && !f->cand_eval_owned) return;
     if (!JS_IsNumber(data)) return;
-    if (JS_ToFloat64(ctx, &v, data) < 0 || v != strtod(g_witness_marker, NULL)) return;
+    if (!(own = cand_witness(f, w))) return;   /* a probe carries no witness, so its post is the page's own */
+    if (JS_ToFloat64(ctx, &v, data) < 0 || v != strtod(own + sizeof WITNESS_HEAD - 1, NULL)) return;
     fire_observed(ctx, f);
 }
 
@@ -2003,7 +2038,7 @@ void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
         if (!(code = cand_sink_cstr(ctx, arg, 1, &rests))) return;   /* the injection did not reach this read */
         e = candidate_write(ctx, SINK_EVAL);
         /* Before the decline: the engine evaluates this string on return whoever owns the write. */
-        if (strstr(code, solve_witness())) marker_handed(flow_running(), e != NULL);
+        if (holds_own_witness(code)) marker_handed(flow_running(), e != NULL);
         if (!e) { JS_FreeCString(ctx, code); return; }   /* another class's or another write's search */
         if (rests) flow_running()->cand_sink_pre = rests;
         /* The survival rung is a distance to this search's own sink, so it is measured only at a write
@@ -2020,13 +2055,14 @@ void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
                weaker executor, since a direct eval runs in the caller's scope and strictness and
                CreateDynamicFunction creates a function without calling it. */
             if (strstr(code, SOLVE_JS_LOCATOR))  { learn_witness(e, code); derive_from_witness(e); }
-            else if (strstr(code, solve_witness())) {
-                const char *m;
+            else if (holds_own_witness(code)) {
+                CandWitness w;
+                const char *m, *own = cand_witness(flow_running(), w);
                 breakout_arrived(e);
                 /* The context-escaped rung for the JS class, asked of the same §12 scan that built the escape at
                    every occurrence of the marker; the first that begins an input element answers, since the
                    rung is a boolean about the search. */
-                for (m = code; (m = strstr(m, solve_witness())) != NULL; m += strlen(solve_witness()))
+                for (m = code; (m = strstr(m, own)) != NULL; m += strlen(own))
                     if (solve_js_at_source(code, (size_t)(m - code))) { escape_reached(e); break; }
             }
             JS_FreeCString(ctx, code);
@@ -2172,13 +2208,13 @@ void solve_url_sink(JSContext *ctx, JSValueConst arg) {
            would otherwise raise the arrival rung and fire its own address. */
         if (!concolic_candidate_delivered()) return;
         if (!(url = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
-        if (strstr(url, solve_witness())) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
+        if (holds_own_witness(url)) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
         if (!(e = candidate_write(ctx, SINK_URL))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(url);   /* at this search's own write; see solve_eval_sink */
         /* The partition the other two classes make. This class has no probe, so the marker identifies its bytes
            (both CANDS_URL vectors carry the witness), and the page's own javascript: hrefs are not queued per candidate. */
-        if (strstr(url, solve_witness())) { breakout_arrived(e); url_fire(e, ctx, url); }
+        if (holds_own_witness(url)) { breakout_arrived(e); url_fire(e, ctx, url); }
         JS_FreeCString(ctx, url);
         return;
     }
@@ -2195,7 +2231,7 @@ void solve_html_sink(JSContext *ctx, JSValueConst arg) {
            the page writes. */
         if (!concolic_candidate_delivered()) return;
         if (!(html = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
-        if (strstr(html, solve_witness())) marker_handed(flow_running(), 0);
+        if (holds_own_witness(html)) marker_handed(flow_running(), 0);
         if (!(e = candidate_write(ctx, SINK_HTML))) { JS_FreeCString(ctx, html); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(html);   /* at this search's own write; see solve_eval_sink */
@@ -2206,7 +2242,7 @@ void solve_html_sink(JSContext *ctx, JSValueConst arg) {
                so a string without it is not parsed at all; otherwise every innerHTML the page writes would be
                parsed once per candidate. */
             if (strstr(html, SOLVE_HTML_LOCATOR)) { learn_witness(e, html); derive_from_witness(e); }
-            else if (strstr(html, solve_witness())) { breakout_arrived(e); html_fire(e, ctx, html); }
+            else if (holds_own_witness(html)) { breakout_arrived(e); html_fire(e, ctx, html); }
             JS_FreeCString(ctx, html);
         }
         return;

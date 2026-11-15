@@ -27,7 +27,7 @@ void        solve_set_witness_marker(const char *marker);
 /* The witness's bytes (borrowed, static); CHECKs that a marker was stated. */
 const char *solve_witness(void);
 /* The fire oracle: `data` is a message the attacker page's window received (solver/attacker_window.h), and a
-   candidate flow's own code posting the marker fires its search. */
+   candidate flow's own code posting the marker its own payload carries fires its search. */
 void        solve_witness_received(JSContext *ctx, JSValueConst data);
 /* Registers the eval sink's seam and checks the @S tables. Call once at engine init. */
 void solve_init(JSContext *ctx);
