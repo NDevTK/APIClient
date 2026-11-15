@@ -4036,10 +4036,15 @@ JS_EXTERN void JS_FlowGraphPutBytes(JSFlowGraph *g, uint8_t *bytes, size_t len);
    named lists), at each array's capacity, and the flat strings it anchors that no other holder keeps: what a
    write keeps in RAM after its bytes move to a disk tier. */
 JS_EXTERN size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g);
-/* The C library blocks JS_FlowGraphFree gives back (the graph itself, its serialized bytes while resident, and
-   every array it holds), each measured by `block`, which answers a live block's bytes and 0 for NULL. The values
-   and cells those arrays name are the runtime's, so a census beside the runtime's own count holds each once. */
-JS_EXTERN size_t JS_FlowGraphBlocks(const JSFlowGraph *g, size_t (*block)(const void *p));
+/* The C library blocks JS_FlowGraphFree gives back, each measured by `block`, which answers a live block's bytes
+   and 0 for NULL, added to `acc` by what they hold: the graph itself, its serialized bytes while resident, its
+   anchors' array, its holds (the write's and the settle's object, cell and activation lists) and its other arrays
+   (cells, realms, C functions, hosts, gaps, resolving pairs). The values and cells those arrays name are the
+   runtime's, so a census beside the runtime's own count holds each once. */
+typedef struct JSFlowGraphBlocks {
+    size_t graph, bytes, anchors, holds, other;
+} JSFlowGraphBlocks;
+JS_EXTERN void JS_FlowGraphBlocksAdd(const JSFlowGraph *g, size_t (*block)(const void *p), JSFlowGraphBlocks *acc);
 /* A flow write's settle, once every holder the flow itself had has given its reference back (a sale's release),
    inside the release scope that owes the cycles it lets go. An object or closed cell the write built by content
    that something outside the write still names, and everything such a one names in turn (by the collector's

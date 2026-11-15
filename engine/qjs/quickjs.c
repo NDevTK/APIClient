@@ -51162,13 +51162,16 @@ size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g)
 }
 uint32_t JS_FlowGraphAnchors(const JSFlowGraph *g, const JSValue **anchors) { *anchors = g->anchors; return g->n_anchors; }
 
-/* The blocks are JS_FlowGraphFree's, in its order. */
-size_t JS_FlowGraphBlocks(const JSFlowGraph *g, size_t (*block)(const void *p))
+/* The blocks are JS_FlowGraphFree's, every one of them. */
+void JS_FlowGraphBlocksAdd(const JSFlowGraph *g, size_t (*block)(const void *p), JSFlowGraphBlocks *acc)
 {
-    return block(g->acts) + block(g->named_acts) + block(g->held_objs) + block(g->held_cells) +
-           block(g->named_objs) + block(g->named_cells) + block(g->res) + block(g->named_list) + block(g->cells) +
-           block(g->realms) + block(g->cfns) + block(g->cfn_kinds) + block(g->hosts) + block(g->host_names) +
-           block(g->gaps) + block(g->anchors) + block(g->bytes.b) + block(g);
+    acc->graph += block(g);
+    acc->bytes += block(g->bytes.b);
+    acc->anchors += block(g->anchors);
+    acc->holds += block(g->acts) + block(g->named_acts) + block(g->held_objs) + block(g->held_cells) +
+                  block(g->named_objs) + block(g->named_cells) + block(g->named_list);
+    acc->other += block(g->res) + block(g->cells) + block(g->realms) + block(g->cfns) + block(g->cfn_kinds) +
+                  block(g->hosts) + block(g->host_names) + block(g->gaps);
 }
 
 void JS_FlowGraphFree(JSContext *ctx, JSFlowGraph *g)

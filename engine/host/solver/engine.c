@@ -13700,19 +13700,22 @@ static int engine_sale_spill(Flow *f) {
 
 /* The owners the RAM floor's census partitions the C heap's live bytes among (engine.h's `floorOwnersKiB`), each
    counted once: the JS runtime's backing requests and the C records its objects own, the members' own blocks
-   (flow.h's FlowOwnedBytes), the written stubs' records and graphs, the heap deltas' heads and the frozen chain with
+   (flow.h's FlowOwnedBytes), the written stubs' records (FlowSold, its head, track, cells and moved DOM head) and
+   graphs by what their blocks hold (quickjs.h's JSFlowGraphBlocks), the heap deltas' heads and the frozen chain with
    the component blocks their entries own, the DOM heads and chain, the parked path constraints and their chain,
    the parked decision vectors and their chain, the program text, the sale reserve, and what no owner names. A
    resting layout job's bytes are a difference of live readings across its activations (layout_job.h), which
    holds blocks of the owners above, so it is no owner here. */
 enum {
     FLOOR_OWN_JS, FLOOR_OWN_JS_RECORDS, FLOOR_OWN_FLOWS, FLOOR_OWN_AGENTS, FLOOR_OWN_ACCTS, FLOOR_OWN_PAID,
-    FLOOR_OWN_CANDS, FLOOR_OWN_ROWS, FLOOR_OWN_MEMBER_OTHER, FLOOR_OWN_STUBS, FLOOR_OWN_COW_HEADS,
+    FLOOR_OWN_CANDS, FLOOR_OWN_ROWS, FLOOR_OWN_MEMBER_OTHER, FLOOR_OWN_STUBS, FLOOR_OWN_STUB_GRAPHS,
+    FLOOR_OWN_STUB_BYTES, FLOOR_OWN_STUB_ANCHORS, FLOOR_OWN_STUB_HOLDS, FLOOR_OWN_STUB_OTHER, FLOOR_OWN_COW_HEADS,
     FLOOR_OWN_COW_CHAIN, FLOOR_OWN_DOM_HEADS, FLOOR_OWN_DOM_CHAIN, FLOOR_OWN_PINS, FLOOR_OWN_PIN_CHAIN,
     FLOOR_OWN_DECS, FLOOR_OWN_DEC_CHAIN, FLOOR_OWN_DYN, FLOOR_OWN_RESERVE, FLOOR_OWN_UNNAMED, FLOOR_OWN_N
 };
 static const char *const FLOOR_OWN_NAMES[FLOOR_OWN_N] = {
-    "js", "jsRecords", "flows", "agents", "accts", "paid", "cands", "rows", "memberOther", "stubs", "cowHeads",
+    "js", "jsRecords", "flows", "agents", "accts", "paid", "cands", "rows", "memberOther", "stubs", "stubGraphs",
+    "stubBytes", "stubAnchors", "stubHolds", "stubOther", "cowHeads",
     "cowChain", "domHeads", "domChain", "pins", "pinChain", "decs", "decChain", "dyn", "reserve", "unnamed",
 };
 
@@ -13732,12 +13735,14 @@ static void engine_floor_census(void) {
     static CowChainBytes heads;
     JSRuntime *rt = JS_GetRuntime(g_sess_ctx);
     FlowOwnedBytes ob;
+    JSFlowGraphBlocks gb;
     JSLiveCounts lc;
     long seg, ent, bytes, named = 0;
 
     memset(&g_floor, 0, sizeof g_floor);
     memset(&heads, 0, sizeof heads);
     memset(&ob, 0, sizeof ob);
+    memset(&gb, 0, sizeof gb);
     g_floor.live = (long)c_alloc_live();
     g_floor.footprint = (long)c_alloc_footprint();
     JS_GetLiveCounts(rt, &lc);
@@ -13751,7 +13756,7 @@ static void engine_floor_census(void) {
     for (int m = 0; m < flow_count(); m++) {
         const Flow *f = flow_at(m);
         const FlowSold *s = f->sold;
-        const uint8_t *gb;
+        const uint8_t *b;
 
         flow_owned_add(f, &ob);
         if (f->delta) cow_delta_head_split(f->delta, &heads);
@@ -13765,11 +13770,11 @@ static void engine_floor_census(void) {
         DCHECK(f->delta != NULL, "a written stub stands on no delta — its restore reads its chain");
         g_floor.stubs++;
         if (s->spill_key) g_floor.spilled++;
-        else g_floor.sold += (long)(JS_FlowGraphBytes(s->g, &gb) + s->head_n + (size_t)s->track_n);
+        else g_floor.sold += (long)(JS_FlowGraphBytes(s->g, &b) + s->head_n + (size_t)s->track_n);
         g_floor.held += (long)(sizeof *s + JS_FlowGraphHeldBytes(s->g) + sizeof *s->cells * (size_t)s->n_cells);
-        g_floor.own[FLOOR_OWN_STUBS] += (long)(c_alloc_block(s) + JS_FlowGraphBlocks(s->g, c_alloc_block) +
-                                               c_alloc_block(s->head) + c_alloc_block(s->track) +
+        g_floor.own[FLOOR_OWN_STUBS] += (long)(c_alloc_block(s) + c_alloc_block(s->head) + c_alloc_block(s->track) +
                                                c_alloc_block(s->cells) + c_alloc_block(s->dom));
+        JS_FlowGraphBlocksAdd(s->g, c_alloc_block, &gb);
         cow_chain_split_stub(f->delta, &g_floor.stub);
     }
     g_floor.own[FLOOR_OWN_JS] = (long)lc.backing_size;
@@ -13781,6 +13786,11 @@ static void engine_floor_census(void) {
     g_floor.own[FLOOR_OWN_CANDS] = (long)ob.cand;
     g_floor.own[FLOOR_OWN_ROWS] = (long)ob.rows;
     g_floor.own[FLOOR_OWN_MEMBER_OTHER] = (long)ob.other;
+    g_floor.own[FLOOR_OWN_STUB_GRAPHS] = (long)gb.graph;
+    g_floor.own[FLOOR_OWN_STUB_BYTES] = (long)gb.bytes;
+    g_floor.own[FLOOR_OWN_STUB_ANCHORS] = (long)gb.anchors;
+    g_floor.own[FLOOR_OWN_STUB_HOLDS] = (long)gb.holds;
+    g_floor.own[FLOOR_OWN_STUB_OTHER] = (long)gb.other;
     g_floor.own[FLOOR_OWN_COW_HEADS] = heads.entries + heads.pod + heads.rec;
     g_floor.own[FLOOR_OWN_COW_CHAIN] = g_floor.resident.entries + g_floor.resident.pod + g_floor.resident.rec +
                                        g_floor.stub.entries + g_floor.stub.pod + g_floor.stub.rec;
