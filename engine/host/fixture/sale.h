@@ -10,8 +10,8 @@
    settles a promise made before the fork, so its delta holds that promise's settlement and its resolving
    function's latch when it is sold, and its report reads the settled value. `salekeep`, `salector`,
    `salecatch`, `salepexec`, `saleasyncfn`, `saleroot`, `saleapply`, `saleasyncres`, `salefind`, `salecell`,
-   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore` and
-   `saletake` are described at their constants. Twenty-four of test_forced.c's exploring documents (TF_DOCS); each ends with
+   `saleswap`, `saledispatch`, `salemany`, `saleusp`, `salespread`, `salecdp`, `salerf`, `salestore`,
+   `saletake` and `saleawait` are described at their constants. Twenty-five of test_forced.c's exploring documents (TF_DOCS); each ends with
    TF_CANVAS_INK, which test_forced.c defines before including this file. */
 #ifndef ENGINE_HOST_FIXTURE_SALE_H
 #define ENGINE_HOST_FIXTURE_SALE_H
@@ -454,6 +454,29 @@ static const char HTML_SALETAKE[] =
     TF_SALE_BUSY
     "    return slN; } });"
     "  fetch('/api/sl-take-busy?v=' + slTkH.next().value + '&c=' + slTkC);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+/* `sale`'s shape where the busy arm first calls an async function that awaits a promise it made, still pending,
+   and then holds the thread, so the member sold beside the owing one holds an activation suspended at its await
+   (ECMA-262 §27.10.5.3 Await) that only the await continuation's two closures name, through the promise's
+   reactions. Its loop ends by resolving the promise, which resumes the activation. */
+static const char HTML_SALEAWAIT[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slAwOwe = location.hash === '#owe';"
+    "if (slAwOwe) {"
+    "  fetch('/api/sl-await-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-await-done?b=' + t.length); });"
+    "} else {"
+    "  var slAwR = null;"
+    "  var slAwP = new Promise(function (r) { slAwR = r; });"
+    "  (async function (k) { var v = await slAwP;"
+    "    fetch('/api/sl-await-busy?v=' + (v + k) + '&n=' + slN); })(2);"
+    TF_SALE_BUSY
+    "  slAwR(5);"
     "}"
     "</script>"
     TF_CANVAS_INK

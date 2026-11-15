@@ -1750,7 +1750,7 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-asyncres-owed", "/api/sl-find-owed", "/api/sl-cell-owed",
                                         "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed",
                                         "/api/sl-spread-owed", "/api/sl-cdp-owed", "/api/sl-rf-owed",
-                                        "/api/sl-store-owed", "/api/sl-take-owed" };
+                                        "/api/sl-store-owed", "/api/sl-take-owed", "/api/sl-await-owed" };
 
     urls = tf_sale_many_act(urls);
     if (g_tf_pressure_none) return urls;
@@ -3061,6 +3061,7 @@ TF_DOCS[] = {
     { "salerf", HTML_SALERF },
     { "salestore", HTML_SALESTORE },
     { "saletake", HTML_SALETAKE },
+    { "saleawait", HTML_SALEAWAIT },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
     { "compiletwin", HTML_COMPILETWIN },
@@ -20287,7 +20288,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    sold resting in a promise resolving function's machine. sale-store-*: as sale-forced-returns, for a member
    holding a Storage object born in its own flow. sale-take-world: a member sold resting in
    Iterator.prototype.take's limit coercion closed nothing in any world of the member owing the reply, which
-   reported after a throw of its own. */
+   reported after a throw of its own. sale-await-*: as sale-find-*, for a member sold holding an activation
+   suspended at its await that only the await continuation's closures name. */
 /* The salemany rows. sale-many-index: a pick the dev oracle compared stood over a thousand written stubs, and the
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
@@ -20319,6 +20321,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int stw = 1, str = 1;
     int tkw = 1;
     const char *tkwwhy = NULL;
+    int aww = 1, awr = 1;
+    const char *awwwhy = NULL, *awrwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL;
@@ -20618,6 +20622,22 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                  "did not return within the session reading the item it stored");
     }
     {
+        const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;
+        const char *unarmed = "NOT ARMED: the act sold nothing";
+
+        fold_row(&aww, &awwwhy, armed, unarmed);
+        fold_row(&aww, &awwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe"),
+                 "a sale waited on an await continuation's closure (`class AsyncFunctionResolve` or `Reject`), or "
+                 "the result carries no `waitsGapKinds`: the activation suspended at its await was not written");
+        fold_row(&awr, &awrwhy, armed, unarmed);
+        fold_row(&awr, &awrwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&awr, &awrwhy, param_value_is(js, "/api/sl-await-busy", "v", "7")
+                                    && param_value_is(js, "/api/sl-await-busy", "n", "100000"),
+                 "NOT REACHED: no /api/sl-await-busy?v=7&n=100000 record, so the member holding the suspended "
+                 "activation did not return within the session and resume it with the promise's value");
+    }
+    {
         const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0 &&
                           param_value_is(js, "/api/sl-take-done", "b", "22");
         const char *unarmed = "NOT ARMED: the act sold nothing, or the member owing /api/sl-take-owed did not report "
@@ -20797,6 +20817,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-store-written", stw, "slStOwe", SESS_EXPLORE, stwwhy },
         { "sale-store-returns", str, "slStOwe", SESS_EXPLORE, strwhy },
         { "sale-take-world", tkw, "slTkOwe", SESS_EXPLORE, tkwwhy },
+        { "sale-await-written", aww, "slAwOwe", SESS_EXPLORE, awwwhy },
+        { "sale-await-returns", awr, "slAwOwe", SESS_EXPLORE, awrwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },
         { "sale-forced-stays-listed", lt, "slForced", SESS_EXPLORE, lwhy },
         { "sale-own-stays-listed", lt, "slOwn", SESS_EXPLORE, lwhy },
