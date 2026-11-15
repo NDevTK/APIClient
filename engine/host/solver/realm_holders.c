@@ -30,6 +30,7 @@ PAGED_DEFINE(RealmTallies, RealmTally)
 typedef struct RealmHandle {
     const void         *obj;
     int                 realm;
+    int                 which;     /* its index in the realm's four handles */
     long                from_gc;   /* edges some GC object's mark reports naming it */
     struct RealmHandle *next;
 } RealmHandle;
@@ -213,11 +214,17 @@ static bool holders_census(RealmHolders *out) {
             /* A destroyed navigable's proxy names its realm no longer (window_proxy_set_destroyed releases both
                the Window and the realm borrow), so holding it is not holding the realm. */
             if (k == 1 && window_proxy_destroyed(proxy)) continue;
-            DCHECK(handle_of(&w, JS_VALUE_GET_PTR(handles[k])) == NULL,
-                   "one object is the handle of two live realms, or twice of one");
+            if ((h = handle_of(&w, JS_VALUE_GET_PTR(handles[k]))) != NULL) {
+                /* One object two of one realm's handles answers that realm either way; two realms' would make the
+                   census credit one of them with the other's holders. */
+                DCHECKF(h->realm == i, "one object is handle %d of live realm %d and handle %d of live realm %d",
+                        h->which, h->realm, k, i);
+                continue;
+            }
             h = RealmHandles_at(&w.handles, (size_t)w.n_handles++);
             h->obj = JS_VALUE_GET_PTR(handles[k]);
             h->realm = i;
+            h->which = k;
             head = RealmHandleBuckets_at(&w.by_obj, ptr_hash(h->obj, w.by_obj.cap));
             h->next = *head;
             *head = h;
