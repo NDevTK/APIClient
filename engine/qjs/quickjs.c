@@ -9749,6 +9749,15 @@ static int js_method_set_properties(JSContext *ctx, JSValue func_obj,
     return 0;
 }
 
+/* Does a C function of this prototype kind have no C body? A machine's function (a step machine's, a step
+   constructor's, a consumer's and an iterator helper's drive) is implemented by the machine its magic names, and
+   every other kind calls the body it holds. */
+static inline bool js_cproto_bodiless(JSCFunctionEnum cproto)
+{
+    return cproto == JS_CFUNC_step || cproto == JS_CFUNC_step_ctor || cproto == JS_CFUNC_consume ||
+           cproto == JS_CFUNC_iterdrive;
+}
+
 /* Note: at least 'length' arguments will be readable in 'argv' */
 /* `name` may be NULL, pure ASCII or UTF-8 encoded */
 JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
@@ -9760,6 +9769,9 @@ JSValue JS_NewCFunction3(JSContext *ctx, JSCFunction *func,
     JSObject *p;
     JSAtom name_atom;
 
+    DCHECKF((func != NULL) != js_cproto_bodiless(cproto),
+            "a C function of prototype kind %d is minted %s a body: a machine's kind has none, every other "
+            "kind calls one", cproto, func ? "with" : "without");
     if (n_fields > 0) {
         func_obj = JS_NewObjectProtoClassAlloc(ctx, proto_val, JS_CLASS_C_FUNCTION, n_fields);
     } else {
@@ -48694,17 +48706,11 @@ static uint32_t fg_cfn(FGWriter *w, const void *c, uint8_t kind)
 }
 
 /* A C function: its realm, its body by the graph's C code, its length, prototype kind, machine and user-code
-   declarations, magic and constructor bit. A machine's function has no body: a step machine's, a consumer's
-   and an iterator helper's drive, whose magic names the machine. */
-static bool fg_cfunc_bodiless(uint8_t cproto)
-{
-    return cproto == JS_CFUNC_step || cproto == JS_CFUNC_step_ctor || cproto == JS_CFUNC_consume ||
-           cproto == JS_CFUNC_iterdrive;
-}
+   declarations, magic and constructor bit. */
 static void fg_cfunc(FGWriter *w, FGBuf *out, JSObject *p)
 {
     DCHECK(p->u.cfunc.realm != NULL, "flow graph: a C function holds no realm");
-    DCHECKF((p->u.cfunc.c_function.generic != NULL) != fg_cfunc_bodiless(p->u.cfunc.cproto),
+    DCHECKF((p->u.cfunc.c_function.generic != NULL) != js_cproto_bodiless(p->u.cfunc.cproto),
             "flow graph: a C function of prototype kind %d %s a body", p->u.cfunc.cproto,
             p->u.cfunc.c_function.generic ? "holds" : "holds no");
     fg_u32(out, fg_realm(w, p->u.cfunc.realm));
@@ -49930,7 +49936,7 @@ static void fg_rcfunc(FGReader *r, JSObject *p)
     p->u.cfunc.c_function.generic = (JSCFunction *)fn;
     p->u.cfunc.length = fg_r8(r);
     p->u.cfunc.cproto = fg_r8(r);
-    CHECK((fn != NULL) != fg_cfunc_bodiless(p->u.cfunc.cproto),
+    CHECK((fn != NULL) != js_cproto_bodiless(p->u.cfunc.cproto),
           "flow graph: a C function's body disagrees with its prototype kind");
     p->u.cfunc.native_machine = fg_r8(r);
     p->u.cfunc.no_user_code = fg_r8(r);
@@ -94198,7 +94204,7 @@ int JS_AddIntrinsicBaseObjects(JSContext *ctx)
 
     /* ES6 Symbol */
     obj1 = JS_NewCConstructor(ctx, JS_CLASS_SYMBOL, "Symbol",
-                              js_symbol_constructor, 0, JS_CFUNC_step_ctor, STEPDEF_SYMBOL_CTOR,
+                              NULL, 0, JS_CFUNC_step_ctor, STEPDEF_SYMBOL_CTOR,
                               JS_UNDEFINED,
                               js_symbol_funcs, countof(js_symbol_funcs),
                               js_symbol_proto_funcs, countof(js_symbol_proto_funcs),

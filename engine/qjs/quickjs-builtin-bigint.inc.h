@@ -237,7 +237,7 @@ int JS_AddIntrinsicBigInt(JSContext *ctx)
     JSValue obj1;
 
     obj1 = JS_NewCConstructor(ctx, JS_CLASS_BIG_INT, "BigInt",
-                              js_bigint_constructor, 1, JS_CFUNC_step_ctor, STEPDEF_BIGINT_CTOR,
+                              NULL, 1, JS_CFUNC_step_ctor, STEPDEF_BIGINT_CTOR,
                               JS_UNDEFINED,
                               js_bigint_funcs, countof(js_bigint_funcs),
                               js_bigint_proto_funcs, countof(js_bigint_proto_funcs),

@@ -64,10 +64,9 @@ static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
        js_new_c_function_data now asserts for a closure, and it is asked here for the same reason: at the point
        the pointer is loaded, so it names the registration that half-happened rather than the instruction that
        ran. */
-    DCHECK(func.generic != NULL || cproto == JS_CFUNC_step || cproto == JS_CFUNC_step_ctor
-           || cproto == JS_CFUNC_consume || cproto == JS_CFUNC_iterdrive,
+    DCHECK(func.generic != NULL || js_cproto_bodiless(cproto),
            "a C function whose cproto names a body carries none — its registration declared a machine and left "
-           "the row pointing at a body arm, or a new bodyless cproto was added without joining this list");
+           "the row pointing at a body arm, or a new bodyless cproto was added without joining js_cproto_bodiless");
     /* AND IF THIS BODY DECLARED THAT IT RUNS NONE OF THE PAGE'S CODE, THAT IS HELD OVER IT WHILE IT RUNS — see
        js_no_user_code_enter. It is raised HERE, at the one point every call shape converges on, rather than at
        the accessor arm that relies on the declaration: the claim is about the BODY, so a routed read, a direct
