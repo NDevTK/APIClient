@@ -8140,6 +8140,45 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     return 1;
 }
 
+/* The acts another party performs, offered at a task boundary of the running flow: an act on a listener's target
+ * (engine_listener_act), the person scrolling an observed target into view (engine_user_scroll), a potential close
+ * request (HTML §6.10.1 Close requests, engine_close_request_fork), and the attacker opening the address again
+ * (engine_open_again). Each is a recorded two-armed choice whose arm without the act keeps this flow's work, asked
+ * at most once per boundary by its own latch. They are due at every task boundary, a queued task's included: HTML
+ * §8.1.7.3 Processing model step 2.1 chooses the task queue in an implementation-defined way, so the user
+ * interaction task an act queues, or a posted message, may run before a task already queued on another source.
+ * They are not behind the orphan gate (engine_outstanding_runs_page_code), whose claim is a seed's, that nothing
+ * called its body: an act claims nothing about other callers, and the boundary it is asked at is a function of the
+ * path (replies land at their due points on the flow's own reply clock), so a replay asks it where the recording
+ * did. Not while a take is parked between two stints of its walk, which only the seed rung resumes. Returns the
+ * step unit of the act asked, or STEP_UNIT_NONE when none was due. */
+static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
+    if (engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
+    if (engine_listener_act(ctx, f)) return STEP_UNIT_LISTENER_ACT;
+    if (engine_user_scroll(ctx, f)) return STEP_UNIT_USER_SCROLL;
+    if (engine_close_request_fork(ctx, f)) return STEP_UNIT_CLOSE_REQUEST;
+    if (engine_open_again(ctx, f)) return STEP_UNIT_OPEN_AGAIN;
+    return STEP_UNIT_NONE;
+}
+
+/* Whether the member `f` waits to be is the drive of a listener act: a listener's later event, or a body handed
+   over that a listener list holds. */
+static bool engine_drive_is_act(JSContext *ctx, const Flow *f) {
+    if (!f->orphan_want) return false;
+    return JS_IsUndefined(f->orphan_claim_fn) ? orphan_member_repeats(f, f->orphan_claim_at) != 0
+                                              : engine_is_listener(ctx, f->orphan_claim_fn);
+}
+
+/* A replay that is the drive of a listener act builds its call at the boundary its record took the act at, which
+   engine_acts_offer may have asked with a task queued or outstanding work in flight, so this resume is not behind
+   the orphan gate; a seed's drive still is (the gated rung in flow_step). Asked after engine_acts_offer at the same
+   boundary, because the act rung consumes the slots a replayed drive's record holds there on the arm without the
+   act and routes the body, and only the slot on the act's arm is this resume's (decide_arrival_taken). */
+static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
+    if (!g_sess_forking || !engine_drive_is_act(ctx, f)) return 0;
+    return engine_orphan_resume(ctx, f, 1);
+}
+
 /* The @S search's ask, counted at the one site a candidate row is born: the denominator of `progStartsCand`
    (g_prog_starts). Without it a zero there is either no breakout reaching an executable position (a question for
    solve_html.c's derivation) or rows never handed the thread (a question for the WFQ). Counted at the ask, upstream
@@ -10610,7 +10649,8 @@ typedef struct {
    A host rung or a step-machine job names no entry: its own work runs with no page frame and is service at the site
    the member stands at (flow_age_running).
    Named residual. Not covered: the agent choice of a flow with more than one agent, and the rungs below
-   run-a-task, answer HOOK_UNDECIDED. Next diff builds: those hooks as due reads beside their performs. Absence
+   run-a-task, answer HOOK_UNDECIDED, and a run-task answer does not say whether an act the run-task arm offers
+   first (engine_acts_offer) is due. Next diff builds: those hooks as due reads beside their performs. Absence
    shows as: a step that dispatches one of those rungs with `next_arm1` naming HOOK_UNDECIDED's rung. */
 static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry, int task_done) {
     FlowNextUnit nu = { .arm = NEXT_IDLE, .due = NEXT_DUE, .index = -1, .row = ROW_NONE };
@@ -10918,6 +10958,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
             int orphan_step;
             /* The orphan gate's answer on this pass, GATE_NONE through GATE_UNINSPECTED once asked. */
             int gate = -1;
+            /* The step unit of the act engine_acts_offer asked on this pass. */
+            StepUnit act_unit;
             /* What the cursor says this step can do with the flow's own sequence: holding a program and being able
                to run one are different facts. `seq_compiles` means a program starts on this step and selects the
                fall-through to the compile below. `seq_awaits` means the row at the cursor is an external script whose
@@ -11272,6 +11314,17 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 engine_stand_unit(f, &nu);
             }
             else if (nu.arm == NEXT_RUN_TASK) {
+                /* A task boundary with a task queued: the acts are offered here too (engine_acts_offer), and a
+                   replayed act's drive builds its call where its record took it, before the queued task runs. */
+                if ((act_unit = engine_acts_offer(ctx, f)) != STEP_UNIT_NONE) {
+                    g_step_unit = act_unit;
+                    return 0;
+                }
+                if ((orphan_step = engine_act_drive_resume(ctx, f)) != 0) {
+                    engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
+                    g_step_unit = engine_orphan_unit(orphan_step);
+                    return 0;
+                }
                 /* What is left on the queue is a task (HTML §8.1.7.3 Processing model step 2, whose 2.3 takes "the
                  * first runnable task in taskQueue" and 2.6 performs its steps). The checkpoint above consumes every
                  * microtask before any program and declines only for an immediate row (flow_stack_empty's second
@@ -11369,31 +11422,24 @@ static int flow_step(JSContext *ctx, Flow *f) {
                at 2. */
             /* Not while outstanding work can still run page code (engine_outstanding_runs_page_code): that work
                can call the body, and a call built before it puts the drive's questions ahead of the work's on a
-               replay or behind them, so a recorded path would diverge at its first slot. */
+               replay or behind them, so a recorded path would diverge at its first slot. A seed's drive only: an
+               act's is engine_act_drive_resume's, below the acts. */
             else if ((gate = engine_outstanding_runs_page_code(ctx, f, seq_awaits)) == GATE_NONE &&
-                     (orphan_step = engine_orphan_resume(ctx, f, 1)) != 0) {
+                     !engine_drive_is_act(ctx, f) && (orphan_step = engine_orphan_resume(ctx, f, 1)) != 0) {
                 /* A drive building its own call stands at its body, as a seeded drive does. */
                 engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
                 g_step_unit = engine_orphan_unit(orphan_step); return 0; }
-            /* The acts another party performs, offered at this task boundary before the clock moves, behind the
-               gate for its reason: an act on a listener's target (engine_listener_act), the person scrolling an
-               observed target into view (engine_user_scroll), a potential close request (HTML §6.10.1 Close
-               requests, engine_close_request_fork), and the attacker opening the address again
-               (engine_open_again). Each is a recorded two-armed choice whose arm without the act keeps this flow's
-               clock, and each is asked at most once per boundary (its own latch), so they stand above the seed, which a bundle's uncalled
-               functions keep busy for thousands of passes at one boundary. Evidence: gitpod, recorded replay,
-               432M work, with the acts below the seed: gate answered none 10,101 times, the seed rung took all of
-               them (8,775 seeds, 1,326 rests), and no act was asked. Not while a take is parked between two
-               stints of its walk, which only the seed rung resumes. */
-            else if (gate == GATE_NONE && !engine_orphan_take_parked(f) && engine_listener_act(ctx, f)) {
-                g_step_unit = STEP_UNIT_LISTENER_ACT; return 0; }
-            else if (gate == GATE_NONE && !engine_orphan_take_parked(f) && engine_user_scroll(ctx, f)) {
-                g_step_unit = STEP_UNIT_USER_SCROLL; return 0; }
-            else if (gate == GATE_NONE && !engine_orphan_take_parked(f) && engine_close_request_fork(ctx, f)) {
-                g_step_unit = STEP_UNIT_CLOSE_REQUEST; return 0; }
-            else if (gate == GATE_NONE && !engine_orphan_take_parked(f) && engine_open_again(ctx, f)) {
-                g_step_unit = STEP_UNIT_OPEN_AGAIN; return 0; }
-            /* The seed, behind the same answer of the gate: the act rungs between answered 0 having only read. */
+            /* The acts another party performs (engine_acts_offer), offered at this task boundary before the clock
+               moves and above the seed, which a bundle's uncalled functions keep busy for thousands of passes at one
+               boundary. Evidence: gitpod, recorded replay, 432M work, with the acts below the seed: gate answered
+               none 10,101 times, the seed rung took all of them (8,775 seeds, 1,326 rests), and no act was asked. */
+            else if ((act_unit = engine_acts_offer(ctx, f)) != STEP_UNIT_NONE) {
+                g_step_unit = act_unit; return 0; }
+            /* A replayed act's drive, ungated as the acts are and after them (engine_act_drive_resume). */
+            else if ((orphan_step = engine_act_drive_resume(ctx, f)) != 0) {
+                engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
+                g_step_unit = engine_orphan_unit(orphan_step); return 0; }
+            /* The seed, behind the gate's answer: the act rungs between answered none having only read. */
             else if (gate == GATE_NONE && (orphan_step = engine_orphan_seed(ctx, f)) != 0) {
                 g_step_unit = engine_orphan_unit(orphan_step);
                 /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. */
