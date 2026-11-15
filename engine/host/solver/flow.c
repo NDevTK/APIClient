@@ -7088,7 +7088,14 @@ static void flow_site_census(WfqCensus *out) {
     const FlowSite **all = reclaim_malloc(sizeof *all * (size_t)(g_flows_n + 1));
     long nn = 0, na = 0;
 
-    CHECK(never && all, "flow: OOM collecting the members' sites for the census");
+    out->never_top_n = 0;
+    out->sites_refused = !never || !all;
+    if (out->sites_refused) {
+        free(never);
+        free(all);
+        out->never_sites = out->never_codes = out->never_sites_unserved = out->all_sites = out->all_codes = 0;
+        return;
+    }
     for (int i = 0; i < g_flows_n; i++) {
         const Flow *f = g_flows[i];
 
@@ -7096,7 +7103,6 @@ static void flow_site_census(WfqCensus *out) {
         all[na++] = f->at;
         if (f->picks == 0 && !f->held && !f->cold) never[nn++] = f->at;
     }
-    out->never_top_n = 0;
     site_runs(never, nn, &out->never_sites, &out->never_codes, &out->never_sites_unserved, out);
     site_runs(all, na, &out->all_sites, &out->all_codes, NULL, NULL);
     free(never);
