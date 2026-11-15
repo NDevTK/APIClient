@@ -17,6 +17,7 @@
 #include "core/css/css_unit_value.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/concolic.h"   /* §8.1 over unknown external input derives its serialization */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 enum { M_ESCAPE, M_SUPPORTS, M_N };
@@ -114,6 +115,31 @@ static int g_unit_fn_id[CSS_UNIT_FN_N] = {
  * CSSOM §3 CSSOMString choice, the reason this engine makes it, and the WPT assertion that forces it. It
  * matters HERE and nowhere else on this member: §8.1's own tests require a lone surrogate to come back
  * unchanged, so the declaration below must not be the type that replaces one. */
+/* §8.1 over unknown external input, which the DOMString conversion places unconverted: the serialization is
+   derived over the operand, its example the serialization of the operand's example (none where it holds none). */
+static JSValue css_escape_unknown(JSContext *ctx, JSValueConst unknown)
+{
+    JSValue ex = concolic_example_string(ctx, unknown), example = JS_UNDEFINED, r;
+
+    if (JS_IsString(ex)) {
+        size_t len = 0;
+        const char *id = JS_ToCStringLen(ctx, &len, ex);
+        char *out;
+
+        CHECK(id != NULL, "cssom: OOM encoding the example of §8.1 escape()'s unknown argument");
+        out = css_serialize_identifier(id, len);
+        JS_FreeCString(ctx, id);
+        DCHECK(out != NULL, "§2.1's serialize an identifier answered nothing for an unknown argument's example");
+        example = JS_NewStringLen(ctx, out, strlen(out));
+        free(out);
+        CHECK(!JS_IsException(example), "cssom: OOM spelling the example of §8.1 escape()'s derived result");
+    }
+    JS_FreeValue(ctx, ex);
+    r = concolic_new_derived(ctx, "CSSOM §8.1 escape", &unknown, 1, example);
+    DCHECK(concolic_is(r), "§8.1 escape() over an unknown argument derived a known value");
+    return r;
+}
+
 static JSValue js_css_escape(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv, int magic)
 {
     size_t len = 0;
@@ -125,12 +151,12 @@ static JSValue js_css_escape(JSContext *ctx, JSValueConst this_val, int argc, JS
     DCHECK(argc == 1, "§8.1's escape() reached its body with an argument count its IDL does not declare — "
                       "`ident` is required and it is the only position, so the conversion machine owed this "
                       "body exactly one string");
+    if (concolic_is(argv[0])) return css_escape_unknown(ctx, argv[0]);
     ident = JS_ToCStringLen(ctx, &len, argv[0]);
-    /* NULL HERE IS ALLOCATION AND NOTHING ELSE, WHICH IS WHY IT IS A CHECK AND NOT A PROPAGATED THROW. The
-       declared conversion already ran §7.1.19 ToString on this position, so the slot holds a real JSString: a
-       page's own `toString` has already run (and would have thrown from the conversion, before this body), and
-       UNKNOWN EXTERNAL INPUT never arrives — step_tostring_run answers a concolic with JS_STEP_UNKNOWN and
-       collapses the machine ahead of the body. What is left is the encoder's own buffer. */
+    /* Null here is allocation alone, so it is a CHECK and not a propagated throw: the declared conversion ran
+       §7.1.19 ToString on every known value, so the slot holds a real JSString (a page's own `toString` has run,
+       and would have thrown from the conversion), and an unknown, which it places unconverted, is answered above.
+       What is left is the encoder's own buffer. */
     CHECK(ident != NULL, "cssom: OOM encoding the argument of §8.1's escape()");
     out = css_serialize_identifier(ident, len);
     JS_FreeCString(ctx, ident);
