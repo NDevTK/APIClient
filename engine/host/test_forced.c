@@ -2492,6 +2492,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/tworoot.h"
 #include "fixture/msgimgload.h"
 #include "fixture/getiterfork.h"
+#include "fixture/paattach.h"
 #include "fixture/flexscroll.h"
 #include "fixture/realmfree.h"
 #include "fixture/navrealm.h"
@@ -3443,6 +3444,7 @@ TF_DOCS[] = {
     { "strsearch", HTML_STRSEARCH },
     { "rxsearch", HTML_RXSEARCH },
     { "getiterfork", HTML_GETITERFORK },
+    { "paattach", HTML_PAATTACH },
     { "flexscroll", HTML_FLEXSCROLL },
     { "realmfree", HTML_REALMFREE },
     { "navrealm", HTML_NAVREALM },
@@ -25267,6 +25269,32 @@ TF_UNIT void probes_getiterfork(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `paattach` document (fixture/paattach.h): each arm of the branch inside the middle element's
+   `then`, which runs as the combinator's attach call holding that element's closures, settles its own aggregate
+   with all three elements, and no arm settles one without the middle element. */
+TF_UNIT void probes_paattach(const char *js, Probe *tab, int *n) {
+    const char *pa_why = NULL, *pp_why = NULL, *pw_why = NULL;
+    int pa_tt = 1, pp_tt = 1, pw_tt = 1;
+    fold_row(&pa_tt, &pa_why, param_value_is(js, "/api/pat", "v", "q0-q1A-q2"),
+             "NOT REACHED: no /api/pat record carries v=q0-q1A-q2, so the arm of patThen where the fragment is "
+             "'#pat' never settled its Promise.all with all three elements");
+    fold_row(&pp_tt, &pp_why, param_value_is(js, "/api/pat", "v", "q0-q1P-q2"),
+             "NOT REACHED: no /api/pat record carries v=q0-q1P-q2, so the arm of patThen where the fragment is not "
+             "'#pat' never settled its Promise.all with all three elements");
+    fold_row(&pw_tt, &pw_why,
+             param_value_count(js, "/api/pat", "v") > 0 &&
+             param_value_count_of(js, "/api/pat", "v", "q0-q1A-q2") +
+             param_value_count_of(js, "/api/pat", "v", "q0-q1P-q2") == param_value_count(js, "/api/pat", "v"),
+             "a /api/pat value is neither q0-q1A-q2 nor q0-q1P-q2 (or there is none): an arm's Promise.all settled "
+             "without the element whose `then` call was out when it forked");
+    const Probe rows[] = {
+        { "pat-arm-hash", pa_tt, "patThen", SESS_EXPLORE, pa_why },
+        { "pat-arm-plain", pp_tt, "patThen", SESS_EXPLORE, pp_why },
+        { "pat-whole", pw_tt, "/api/pat", SESS_EXPLORE, pw_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `flexscroll` document (fixture/flexscroll.h): the script after window.scrollTo() runs, so the
    scrolling-area measurement laid out the unstretched column-flex heading under its resting drive. */
 TF_UNIT void probes_flexscroll(const char *js, Probe *tab, int *n) {
@@ -36005,6 +36033,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_tworoot);
     PROBES_DOC(probes_msgimgload);
     PROBES_DOC(probes_getiterfork);
+    PROBES_DOC(probes_paattach);
     PROBES_DOC(probes_flexscroll);
     PROBES_DOC(probes_realmfree);
     PROBES_DOC(probes_navrealm);
