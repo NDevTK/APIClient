@@ -820,7 +820,7 @@ async function handlePopupMessage(msg, sender, sendResponse) {
       if (!ses) { sendResponse({ error: "session not found or expired" }); return; }
       // NO `executed` FIELD. It was `executed: ses.executed || null` — a default over a name NOTHING has ever
       // written: startExploitProbe builds the session with {marker, status, pageUrl, findingId, sourceUrl,
-      // sinkName, waitMs, hits, createdAt, expect, deliveredDocumentId, pocJs, pocWhy} and the only writer
+      // sinkName, waitMs, hits, createdAt, expect, pocJs, pocWhy} and the only writer
       // after that is PROBE_HIT, which appends to `hits`. So the field crossed as null on every reply, and the popup read it as a
       // SECOND source of "did the payload fire" — a whole alternate evidence vocabulary that could never
       // answer. Deleted here and at its reader (lib/popup-security.js), per CLAUDE.md §Architecture: a name

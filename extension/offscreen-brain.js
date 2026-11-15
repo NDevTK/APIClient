@@ -2087,12 +2087,8 @@ function startExploitProbe(msg) {
        an operation becoming a work item takes its inputs WITH it — a PROBE_HIT arrives long after, and reading
        the address back off the finding then would read whatever the store holds by then). `expect` null means
        this session performed no delivery at all, so NO document was ever handed the marker and every hit on it
-       is somebody's claim about a payload that was never sent. `deliveredDocumentId` is latched by the first
-       attributed hit: documentId is the only stable per-document identity (a (tab, frame) pair is reused across
-       navigations at a DIFFERENT origin), so it is what makes "the same document fired twice" distinguishable
-       from "two documents both know the marker". */
+       is somebody's claim about a payload that was never sent. */
     expect: null,
-    deliveredDocumentId: null,
     /* WHAT THE ATTACKER DOCUMENT SAID ABOUT ITS OWN RUN, STATED HERE SO `null` IS A POSITIVE VALUE AND NOT A
        PRODUCER THAT MIGHT NOT HAVE WRITTEN IT. `null` means no attacker document has reported evaluating this
        session's payload; a record means one did, and it carries the browser's own statement of where the
