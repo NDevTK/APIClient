@@ -6,10 +6,18 @@
 //   node testing/egress_relay_rows.mjs
 "use strict";
 import { createContext } from 'node:vm';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { filesIndexedDB } from '../engine/indexeddb_files.mjs';
 import { loadZone, processSiteRpc } from '../engine/zone.mjs';
 
+/* The zone's IndexedDB is a store of files in a directory of its own, removed at exit, as bridge_accept.mjs's. */
+const IDB_DIR = mkdtempSync(join(tmpdir(), 'egress-relay-idb-'));
+process.on('exit', () => rmSync(IDB_DIR, { recursive: true, force: true }));
 const Z = { console, fetch, URL, TextDecoder, TextEncoder, setTimeout, clearTimeout, MessageChannel,
-            AbortController, AbortSignal, atob, swRpc: processSiteRpc, _globalStoreReady: new Promise(() => {}) };
+            AbortController, AbortSignal, atob, swRpc: processSiteRpc, _globalStoreReady: new Promise(() => {}),
+            indexedDB: filesIndexedDB(IDB_DIR) };
 Z.self = Z;
 Z.globalThis = Z;
 Z.module = { exports: {} };
