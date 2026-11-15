@@ -177,6 +177,9 @@ typedef struct FlowAcct {
      * the frontier is known and what its two sides received is not. */
     struct FlowAcct *up;
     int refcount;             /* the owner's reference + every live child's `up` */
+    /* The last flow_site_served_elsewhere walk that counted this family, so a walk counts each family once and
+       allocates nothing (it runs inside a census composed between steps); 0 for none. */
+    uint64_t served_walk;
     /* The work this family has ever received, the quantity flow_weight's aging term is made of: a lifetime count, never
        forgiven, because the aging is a debit in work and an emission is a credit in value (`earned`), and credit and
        debit are kept at one unit, so neither cancels the other. Meaningful only on a root (`up == NULL`); every flow
@@ -4931,27 +4934,22 @@ static double flow_index_key(const Flow *f) {
 
 /* The service the same code site (`kind`, `key`, `seen`) has received in every family's ledger but `f`'s own: what
    the census sets beside `site_served` to say whether a member's unserved site is code another family has run. A
-   walk over the frontier for its families; asked only for the few members a census names. */
+   walk over the frontier for its families, each counted once by its `served_walk` stamp; asked only for the few
+   members a census names. */
 static int64_t flow_site_served_elsewhere(const Flow *f) {
-    const FlowAcct **fams = reclaim_malloc(sizeof *fams * (size_t)(g_flows_n + 1));
-    int nf = 0;
+    static uint64_t walk;
     int64_t sum = 0;
 
-    CHECK(fams != NULL, "flow: OOM collecting the frontier's families for the census");
+    walk++;
     for (int i = 0; i < g_flows_n; i++) {
-        const FlowAcct *fam = g_flows[i]->family;
-        int seen = 0;
+        FlowAcct *fam = g_flows[i]->family;
+        const FlowCodeSite *c;
 
-        if (!fam || fam == f->family) continue;
-        for (int j = 0; j < nf && !seen; j++) seen = fams[j] == fam;
-        if (!seen) fams[nf++] = fam;
-    }
-    for (int j = 0; j < nf; j++) {
-        const FlowCodeSite *c = flow_code_find(fams[j], f->at->code->kind, f->at->code->key);
-
+        if (!fam || fam == f->family || fam->served_walk == walk) continue;
+        fam->served_walk = walk;
+        c = flow_code_find(fam, f->at->code->kind, f->at->code->key);
         if (c) sum += c->served;
     }
-    free(fams);
     return sum;
 }
 
