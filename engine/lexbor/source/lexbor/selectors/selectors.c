@@ -1831,6 +1831,8 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_ACTIVE:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_CHECKED:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_WITHIN:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFINED:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_POPOVER_OPEN:
@@ -1883,12 +1885,6 @@ lxb_selectors_pseudo_class(lxb_selectors_t *selectors,
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FIRST_OF_TYPE:
             return lxb_selectors_pseudo_class_first_of_type(node);
-
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE:
-            break;
-
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_WITHIN:
-            break;
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FULLSCREEN:
             break;

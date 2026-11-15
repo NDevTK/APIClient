@@ -1464,8 +1464,6 @@ lxb_css_selectors_state_pseudo_class(lxb_css_parser_t *parser,
     switch (pseudo->id) {
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_CURRENT:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFAULT:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_WITHIN:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FULLSCREEN:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUTURE:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_IN_RANGE:

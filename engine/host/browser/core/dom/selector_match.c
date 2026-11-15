@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "core/dom/document.h"
+#include "core/dom/flat_tree.h"
 #include "core/dom/node.h"
 #include "core/dom/selector_match.h"
 #include "core/fullscreen/fullscreen.h"
@@ -73,12 +74,39 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
         return (st == INPUT_STATE_CHECKBOX || st == INPUT_STATE_RADIO) &&
                html_form_input_checkedness(lxb_dom_interface_element((lxb_dom_node_t *)node));
     }
-    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS) {
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_VISIBLE) {
         /* `:focus`: an element that has the focus (focus.c states the definition). Focus is a fully active
-           document's, so an element of a document with no active realm has none. */
+           document's, so an element of a document with no active realm has none.
+           Selectors 4 §9.4 `:focus-visible` matches a focused element the UA indicates focus on, by heuristics
+           it chooses. Every focus move this engine makes is a script's (focus.c's focus trigger is "other" at
+           every site), and the corpus's own expectations for that are to indicate: css/selectors/
+           focus-visible-script-focus-001.html "Script focus without any previous user interaction matches
+           :focus-visible" and focus-visible-005.html "Programmatic focus causes :focus-visible to match".
+           Named residual. Not covered: focus the victim's pointer act moves, which those tests expect not to
+           indicate on an element that does not support keyboard input (focus-visible-script-focus-008.html).
+           Next diff: the focus trigger the pointer act passes, recorded per document beside the focused area,
+           with this arm reading it. Absence shows as: `:focus-visible` matching a button the victim clicked. */
         realm = node->owner_document != NULL
                     ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
         return realm != NULL && focus_element_has_the_focus(realm, node);
+    }
+    if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_FOCUS_WITHIN) {
+        /* Selectors 4 §9.5 `:focus-within`: an element `:focus` applies to, or one "whose descendant in the flat
+           tree (including non-element nodes, such as text nodes) matches the conditions for matching :focus".
+           Every element that has the focus is the focused element or a flat-tree ancestor of it (a shadow host),
+           so this is the focused element's flat-tree inclusive ancestors. */
+        JSValue f;
+        const lxb_dom_node_t *n;
+        bool within = false;
+
+        realm = node->owner_document != NULL
+                    ? document_active_realm_of(lxb_dom_interface_node(node->owner_document)) : NULL;
+        if (realm == NULL) return false;
+        f = focus_focused_element(realm);
+        for (n = node_of(f); n != NULL && !within; n = flat_tree_parent(n))
+            within = n == node;
+        JS_FreeValue(realm, f);
+        return within;
     }
     if (id == LXB_CSS_SELECTOR_PSEUDO_CLASS_HOVER || id == LXB_CSS_SELECTOR_PSEUDO_CLASS_ACTIVE) {
         /* `:hover` matches "while the user designates an element with a pointing device", and `:active` while
