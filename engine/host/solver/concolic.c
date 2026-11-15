@@ -3975,9 +3975,10 @@ static void cand_observe_delivery(Flow *f)
 }
 
 /* `payload` as the page reads it after the browser carried it: `at`'s prefix (a referrer's whole attacker page),
-   then each byte percent-encoded where `encode` names it or the carrier serializes it into a URL. */
-static JSValue deliver_through(JSContext *ctx, const SourceDelivery *at, const char *encode, CarrierKind carrier,
-                               const char *payload)
+   then each byte percent-encoded where `encode` names it or the carrier serializes it into a URL. Owned; its
+   length in `*len`. */
+static char *deliver_bytes(const SourceDelivery *at, const char *encode, CarrierKind carrier, const char *payload,
+                           size_t *len)
 {
     const unsigned char *p;
     char *out;
@@ -4008,19 +4009,49 @@ static JSValue deliver_through(JSContext *ctx, const SourceDelivery *at, const c
        without its payload. */
     if (at && at->deliver == SRC_DELIVER_REFERRING_ADDRESS && o > REFERRER_CHROME_LIMIT)
         o = strlen(concolic_attacker_page());
-    {
-        JSValue r = JS_NewStringLen(ctx, out, o);
-        free(out);
-        return r;
+    out[o] = 0;
+    *len = o;
+    return out;
+}
+
+/* The bytes a read of the declared source `src` answers in a candidate world when `payload` is delivered there
+   under `root`'s declaration: concolic_deliver's answer without its observation. Owned; length in `*len`. */
+static char *deliver_value(const char *src, const char *root, const char *payload, size_t *len)
+{
+    const SourceDelivery *at = NULL;   /* the injection point's row, if it has one: the component's prefix */
+    const char *encode;                /* …and the root's percent-encode set, which every derivation inherits */
+    char *out;
+
+    for (int i = 0; i < g_srcs_n; i++)
+        if (src && !strcmp(g_srcs[i].src, src)) { at = &g_srcs[i]; break; }
+    encode = concolic_source_encodes(root);
+    /* The root's declaring member, not the whole root, because a root may name a set: `location.hash +
+       {state}.region` has two members of which only the fragment declares anything, and a whole-string
+       comparison would abort on that ordinary composition. A root with two declaring members never reaches
+       here (root_declared_row refuses first). */
+    DCHECK(!at || (root && root_declared_row(root) >= 0 && &g_srcs[root_declared_row(root)] == at),
+           "a candidate is being delivered at an injection point that names a DECLARED source while its "
+           "delivery root's DECLARING MEMBER names a different one — the two are threaded from an operand "
+           "each, so this value took them from two, and the payload would be percent-encoded for one source "
+           "and prefixed for the other");
+    if (!at && !encode) {                /* nothing carries these bytes: delivered as itself */
+        out = reclaim_strdup(payload);
+        CHECK(out != NULL, "concolic: OOM delivering a candidate");
+        *len = strlen(out);
+        return out;
     }
+    DCHECK(!at || !at->parent, "a candidate was delivered at a derived row's own read — concolic_set_candidate "
+                               "delivers it at the chain's base component, whose real parse yields the row");
+    /* The carrier is asked with the same key as the encode set: the declared and the shared halves of one row's
+       answer, so reading them from different rows would apply one mechanism's rule to another's bytes. */
+    return deliver_bytes(at, encode ? encode : "", root_carrier(root), payload, len);
 }
 
 static JSValue concolic_deliver(JSContext *ctx, const char *src, const char *root, const char *payload)
 {
-    const SourceDelivery *at = NULL;   /* the injection point's row, if it has one: the component's prefix */
-    const char *encode;                /* …and the root's percent-encode set, which every derivation inherits */
-    CarrierKind carrier;               /* …and what the root's mechanism does to a byte that set does not name */
-    int i;
+    char *bytes;
+    size_t n;
+    JSValue r;
 
     /* The one point at which the attacker's bytes become a value in the page's program, so it is the
      * observation site for concolic_candidate_delivered. Both callers reach here through cand_matches, so there
@@ -4049,27 +4080,10 @@ static JSValue concolic_deliver(JSContext *ctx, const char *src, const char *roo
                "delivery is about to be credited to a flow whose own payload is a different string");
         cand_observe_delivery(f);
     }
-    for (i = 0; i < g_srcs_n; i++)
-        if (src && !strcmp(g_srcs[i].src, src)) { at = &g_srcs[i]; break; }
-    encode = concolic_source_encodes(root);
-    /* The root's declaring member, not the whole root, because a root may name a set: `location.hash +
-       {state}.region` has two members of which only the fragment declares anything, and a whole-string
-       comparison would abort on that ordinary composition. The question is whether the encode set and the
-       prefix come from one row. A root with two declaring members never reaches here (root_declared_row
-       refuses first). The walk is side-effect-free, so calling it twice in the condition is fine. */
-    DCHECK(!at || (root && root_declared_row(root) >= 0 && &g_srcs[root_declared_row(root)] == at),
-           "a candidate is being delivered at an injection point that names a DECLARED source while its "
-           "delivery root's DECLARING MEMBER names a different one — the two are threaded from an operand "
-           "each, so this value took them from two, and the payload would be percent-encoded for one source "
-           "and prefixed for the other");
-    if (!at && !encode) return JS_NewString(ctx, payload);   /* nothing carries these bytes: delivered as itself */
-    DCHECK(!at || !at->parent, "a candidate was delivered at a derived row's own read — concolic_set_candidate "
-                               "delivers it at the chain's base component, whose real parse yields the row");
-    if (!encode) encode = "";
-    /* The same key as the encode set: the declared and the shared halves of one row's answer, so reading them
-       from different rows would apply one mechanism's rule to another's bytes. */
-    carrier = root_carrier(root);
-    return deliver_through(ctx, at, encode, carrier, payload);
+    bytes = deliver_value(src, root, payload, &n);
+    r = JS_NewStringLen(ctx, bytes, n);
+    free(bytes);
+    return r;
 }
 /* The installed substitution belongs to the running flow: asserted here, where it is installed by its only
    caller, the scheduler. A mismatch would have an exploring flow read an attacker payload where its concolic
@@ -4553,6 +4567,44 @@ void concolic_set_cosources(char *const *srcs, int n)
     }
 }
 
+/* What a read of gated base `k` answers: its composed bytes through the base's own transform, as
+   concolic_deliver delivers a candidate at its own base. Owned; length in `*len`. */
+static char *gate_value(int k, size_t *len)
+{
+    char *out;
+
+    if (*g_gbase_bytes[k]) return deliver_value(g_gbase_src[k], g_gbase_src[k], g_gbase_bytes[k], len);
+    out = reclaim_strdup("");
+    CHECK(out != NULL, "concolic: OOM reading a gated base");
+    *len = 0;
+    return out;
+}
+
+int concolic_delivered_each(void (*cb)(void *ud, const char *src, const char *kind, const char *read), void *ud)
+{
+    int found = 0;
+    size_t n;
+
+    DCHECK(cb != NULL, "a candidate world's deliveries were walked with nowhere to hand them");
+    if (g_cand_at && g_cand_bytes && src_row(g_cand_at, strlen(g_cand_at)) >= 0) {
+        int row = src_row(g_cand_at, strlen(g_cand_at));
+        char *read = deliver_value(g_cand_at, g_cand_at, g_cand_bytes, &n);
+
+        found++;
+        cb(ud, g_cand_at, deliver_token(g_srcs[row].deliver), read);
+        free(read);
+    }
+    for (int k = 0; k < g_gbase_n; k++) {
+        int row = src_row(g_gbase_src[k], strlen(g_gbase_src[k]));
+        char *read = gate_value(k, &n);
+
+        found++;
+        cb(ud, g_gbase_src[k], deliver_token(g_srcs[row].deliver), read);
+        free(read);
+    }
+    return found;
+}
+
 /* A gated base's read: the composed bytes through the base's own transform. URL §6.1 URL class's search and
    hash getters "return the empty string" for an empty component, so an empty one carries no prefix. These
    are bytes this engine chose, as a further delivery's are. */
@@ -4563,9 +4615,14 @@ static JSValue gate_read(JSContext *ctx, int k)
     CHECK(row >= 0, "concolic: a gated base names no declared row");
     flow_mark_forced_arm(FLOW_FORCED_DELIVERY);
     flow_mark_pinned_value();
-    if (!*g_gbase_bytes[k]) return JS_NewString(ctx, "");
-    return deliver_through(ctx, &g_srcs[row], g_srcs[row].encode ? g_srcs[row].encode : "",
-                           root_carrier(g_srcs[row].src), g_gbase_bytes[k]);
+    {
+        size_t n;
+        char *bytes = gate_value(k, &n);
+        JSValue r = JS_NewStringLen(ctx, bytes, n);
+
+        free(bytes);
+        return r;
+    }
 }
 
 /* Whether the running flow's own candidate bytes have entered the program (the static above says where the

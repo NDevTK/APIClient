@@ -608,6 +608,11 @@ void        concolic_set_gates(char *const *srcs, char *const *vals, char *const
    the navigable's name, a named-access or JSON row, or a row on `own`'s base other than a tuple beside `own`'s
    own tuple. */
 char       *concolic_gate_beside(const char *own, const char *src, const char *payload);
+/* The running candidate world's deliveries at declared base sources: the candidate's own base, then each gated
+   base, each handed to `cb` with its delivery token (emit_delivery's grammar) and the bytes a read of it answers
+   (`read`, borrowed for the call), computed by the function those reads call. Answers how many. */
+int         concolic_delivered_each(void (*cb)(void *ud, const char *src, const char *kind, const char *read),
+                                    void *ud);
 /* The installed gates as given, each handed to `cb` in installation order; answers how many. */
 int         concolic_gates_each(void (*cb)(void *ud, const char *src, const char *equals), void *ud);
 /* The base rows of `root`'s declared members other than `own`'s base whose whole value a gate can carry (an

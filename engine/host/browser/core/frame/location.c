@@ -381,6 +381,38 @@ static JSValue loc_component(JSContext *ctx, const UrlRecord *rec, bool want_que
     return loc_string(ctx, loc_concat(want_query ? "?" : "#", part));
 }
 
+char *location_attack_address(const char *address, const char *src, const char *read)
+{
+    bool query = !strcmp(src, LOCATION_SEARCH_SRC);
+    char **part, *out;
+    UrlRecord rec, back;
+
+    DCHECKF(query || !strcmp(src, LOCATION_HASH_SRC), "an attack address was asked for `%s`, which is not a "
+            "source this component declares", src);
+    DCHECKF(read[0] == '\0' || read[0] == (query ? '?' : '#'), "the delivered read `%s` of `%s` does not begin "
+            "with its component's prefix", read, src);
+    CHECK(url_parse(&rec, address, strlen(address), NULL), "an attack address is built on no URL");
+    part = query ? &rec.query : &rec.fragment;
+    free(*part);
+    /* §7.2.4's search and hash getters answer "" for a null component and for an empty one alike. */
+    *part = read[0] ? reclaim_strdup(read + 1) : NULL;
+    CHECK(!read[0] || *part, "location: OOM composing an attack address");
+    out = url_serialize(&rec, /*exclude_fragment*/ false);
+    CHECK(out, "location: OOM serializing an attack address");
+    CHECK(url_parse(&back, out, strlen(out), NULL), "an attack address does not parse back");
+    {
+        const char *got = query ? back.query : back.fragment;
+
+        DCHECKF(read[0] ? got && !strcmp(got, read + 1) : !got || !*got,
+                "the attack address `%s` reads `%s` back as `%s` where the engine's delivery answered `%s` — "
+                "the source's declared percent-encode set and URL §4.4's parse disagree", out, src,
+                got ? got : "(null)", read);
+    }
+    url_record_free(&back);
+    url_record_free(&rec);
+    return out;
+}
+
 /* THE TWO ATTACKER SOURCES, carrying the example the address actually has: the document was loaded from it, so
    its query and fragment are observed facts, and the value stays concolic so a branch on it still forks. MINTED
    PER READ, never once at the install: a candidate run substitutes a source with a breakout at mint time, so a

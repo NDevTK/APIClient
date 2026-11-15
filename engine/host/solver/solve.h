@@ -49,7 +49,7 @@ void solve_url_sink(JSContext *ctx, JSValueConst arg);
    read for the context probe on a candidate run of the request class. */
 void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base);
 /* …and its fire: a candidate run's request leaving the engine (solver/request_observe.h). */
-void solve_request_parked(const FetchRequest *req);
+void solve_request_parked(JSContext *ctx, const FetchRequest *req);
 
 /* …AND THE SAME PAIR OF DECISIONS FOR A HOST ALGORITHM THAT TURNS A STRING INTO CODE ITSELF. Announces `handler`
    at the JS-context sink UNCONDITIONALLY and returns the program TEXT (owned) that algorithm should compile, or

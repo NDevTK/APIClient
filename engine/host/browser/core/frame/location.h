@@ -18,6 +18,12 @@
 #define LOCATION_SEARCH_SRC   "location.search"
 #define LOCATION_SEARCH_SHAPE "{" LOCATION_SEARCH_SRC "}"
 
+/* The address an attacker opens for a document at `address` to read `src` (one of the two sources above) as
+   `read`, its §7.2.4 getter's answer with the prefix: URL §4.5's serialization of `address` with that
+   component replaced. Owned. Asserts that URL §4.4's parse of the result reads the component back as `read`,
+   so the address carries exactly what the engine's delivery answered. */
+char *location_attack_address(const char *address, const char *src, const char *read);
+
 /* Declared ONCE PER AGENT: the two attacker SOURCES this component owns and how a browser delivers each (a
    source's delivery is a fact about the COMPONENT, not about a document), the brand class, the per-realm slot,
    and the per-realm install this REGISTERS. §7.2.4 gives every Window "a unique instance of a Location object,

@@ -546,7 +546,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        the host is shown. The entry stays outstanding until engine_provide answers it. The request leaves the
        engine here, past §4.1's upgrade and blocking steps, which is the point a request fire reads. */
     case SCHEME_FETCH_NETWORK:
-        request_observe_park(&sf);
+        request_observe_park(ctx, &sf);
         pending_set_int(e, PEND_DUE, engine_reply_due(f));
         free(up_url);
         return;

@@ -21,6 +21,6 @@ int request_observed(const FetchRequest *req, const char *method, RequestPiece p
 
 /* Hands the request leaving the engine to the running flow's fire, when that flow is a candidate. Called once per
    such request by pending_park_request. */
-void request_observe_park(const FetchRequest *req);
+void request_observe_park(JSContext *ctx, const FetchRequest *req);
 
 #endif

@@ -1,6 +1,7 @@
 /* @S solver (see solve.h). For each sink an attacker source reaches, derive a breakout from the sink's real lexical
    context, inject it at the source, re-run the page's own code as a candidate flow, and prove it by firing. */
 #include "solver/solve.h"
+#include "solver/attack.h"
 #include "solver/solve_html.h"
 #include "solver/solve_js.h"
 #include "solver/solve_url.h"
@@ -301,7 +302,7 @@ static const SinkClass *sink_class(int sink);
 static const char      *sink_name(int sink);
 static int              sink_class_of_name(const char *name);
 /* Declared here for the fire marker, which solve_init installs above the store's definition. */
-static void record_sink(int cls, const char *source, const char *poc, char *acts, int under_act);
+static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act);
 static Cand *search_of(const char *src, int sink);
 
 /* A fire-verified PoC. The sink is held as its class, because every fact the reproduction envelope states (CSP,
@@ -310,8 +311,9 @@ static Cand *search_of(const char *src, int sink);
    modelled act, and `under_act` says the fire was verified under one, so composition can assert the two agree. */
 /* `pre` is the precondition the fired run proved its bytes rest on (record_sink), owned; NULL where none. */
 /* `gates` is the JSON array of the attacker sources beside the root the fired run delivered (emit_gates), NULL for
-   none. */
-typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates; }
+   none. `attack` is the attacker's ordered steps the fired world delivered (attack_json), owned. */
+typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates;
+                 char *attack; }
         Finding;
 static Finding *g_sinks = NULL; static int g_sinks_n = 0, g_sinks_cap = 0;
 
@@ -375,7 +377,7 @@ static void gate_tally(void *ud, const char *src, const char *equals, int compos
 
 /* A candidate's fire was observed (the marker called, or a request class's request leaving): a PoC when every act
    its path needs is one a person performs, else a refusal the search records. */
-static void fire_observed(Flow *f) {
+static void fire_observed(JSContext *ctx, Flow *f) {
     int no_act, unsolved;
     char *acts, *refused, *dl;
 
@@ -426,7 +428,8 @@ static void fire_observed(Flow *f) {
             return;
         }
     }
-    record_sink(sink_class_of_name(fire_target_sink(&f->fire)), f->cand_src, f->cand_payload, acts, acts != NULL);
+    record_sink(ctx, sink_class_of_name(fire_target_sink(&f->fire)), f->cand_src, f->cand_payload, acts,
+                acts != NULL);
 }
 
 /* The fire marker X9. Only firing proves a PoC, so the finding is recorded the instant the marker runs and not
@@ -442,10 +445,10 @@ static void fire_observed(Flow *f) {
 static JSValue js_x9(JSContext *ctx, JSValueConst t, int c, JSValueConst *v) {
     Flow *f = flow_running();
 
-    (void)ctx; (void)t; (void)c; (void)v;
+    (void)t; (void)c; (void)v;
     if (!f || !f->cand_src) return JS_UNDEFINED;   /* the page's own call — no substitution, nothing proved */
     if (!engine_running_queued_candidate() && !f->cand_eval_owned) return JS_UNDEFINED;
-    fire_observed(f);
+    fire_observed(ctx, f);
     return JS_UNDEFINED;
 }
 
@@ -1193,7 +1196,7 @@ static char *gates_json(void) {
     return out;
 }
 
-static void record_sink(int cls, const char *source, const char *poc, char *acts, int under_act) {
+static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act) {
     /* A finding is a pending search that solved, so the two lists are one list in two states: the parked emit
        subtracts findings by (class, source), and a finding with no pending twin would report as both fired and
        parked. The twin also supplies the delivery root, because at the marker the value that carried the bytes
@@ -1252,10 +1255,11 @@ static void record_sink(int cls, const char *source, const char *poc, char *acts
         .under_act = under_act,
         .pre = fired_precondition(twin->root),
         .gates = gates_json(),
+        .attack = attack_json(ctx),
     };
     /* A half-stored finding is a corrupt one, not a lost one: `solved` strcmps the source, and solve_json_array
        writes the PoC and the root straight into the report. */
-    CHECK(f->source && f->poc && f->root,
+    CHECK(f->source && f->poc && f->root && f->attack,
           "solve: OOM storing a fire-verified @S PoC — the finding is the proof, and a half-stored one corrupts "
           "every later read of the report rather than losing it. The delivery ROOT is part of that proof: §S(d) "
           "requires every emitted PoC to carry its reproduction envelope, and a finding that lost its root "
@@ -2191,7 +2195,7 @@ void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base) {
 /* The request class's fire oracle: a candidate run's request leaving the engine (solver/request_observe.h) for
    the attacker's host. Arrival and escape are one observation here, since the host is the context the breakout
    leaves, and the request leaving is the fire. */
-void solve_request_parked(const FetchRequest *req) {
+void solve_request_parked(JSContext *ctx, const FetchRequest *req) {
     Cand *e;
 
     if (!is_verifying() || !concolic_candidate_delivered()) return;
@@ -2204,7 +2208,7 @@ void solve_request_parked(const FetchRequest *req) {
     if (!request_observed(req, NULL, REQUEST_PIECE_HOST, NULL, concolic_attacker_site())) return;
     breakout_arrived(e);
     escape_reached(e);
-    fire_observed(flow_running());
+    fire_observed(ctx, flow_running());
 }
 
 /* The delivery root of the search a live candidate belongs to, asked by cold.c when it parks the candidate's
@@ -3076,6 +3080,7 @@ char *solve_json_array(JSContext *ctx) {
         if (g_sinks[i].acts) {
             json_buf_raw(&b, ","); json_buf_key(&b, "acts"); json_buf_raw(&b, g_sinks[i].acts);
         }
+        json_buf_raw(&b, ","); json_buf_key(&b, "attack"); json_buf_raw(&b, g_sinks[i].attack);
         json_buf_raw(&b, "}");
     }
     for (int i = 0; i < g_pending_n; i++) {
@@ -3330,7 +3335,7 @@ void solve_free(void) {
     free(g_pending); g_pending = NULL; g_pending_n = g_pending_cap = 0;
     for (int i = 0; i < g_sinks_n; i++) {
         free(g_sinks[i].source); free(g_sinks[i].root); free(g_sinks[i].poc); free(g_sinks[i].acts);
-        free(g_sinks[i].pre); free(g_sinks[i].gates);
+        free(g_sinks[i].pre); free(g_sinks[i].gates); free(g_sinks[i].attack);
     }
     free(g_sinks); g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
 }
