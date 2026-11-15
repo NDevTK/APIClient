@@ -602,6 +602,10 @@ void       *decide_blob_new(void *seg);
    slot below it, ascending. */
 void decide_blob_state(const void *blob, int *cursor, uint64_t *mint_h, int *mints, const int **owed, int *owed_n);
 void *decide_blob_at(void *seg, int cursor, uint64_t mint_h, int mints, const int *owed, int owed_n);
+/* A digest of a parked flow's whole decision state: every slot of its chain from the bottom (arm, question, root)
+   and the state beyond it (cursor, mint history, owed arrivals). Equal for a member at its park and the member a
+   same-build resume rebuilt from its records, since those carry each of these exactly. */
+uint64_t decide_blob_digest(const void *blob);
 /* The loaded flow's decision state moved onto `path` (a frozen path's blob, decide_freeze_path) at the loaded flow's
    cursor: an arm of a snapshot standing on the path a descendant of that snapshot's instant froze, replaying the
    descendant's arms from where the snapshot stood. The path's slots below the cursor are the loaded flow's own

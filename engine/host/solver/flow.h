@@ -286,6 +286,9 @@ typedef struct Flow {
        (flow_stand_at). `resume_armed` is 0 for every other member. */
     FlowPathCounters resume_pc;
     int resume_armed, resume_met, resume_restored;
+    /* The lineage a host tagged this member or an ancestor it was assembled from with (solver/lineage.h), 0 for
+       none. An observation: read by no weight term, copied to every arm. */
+    uint32_t lineage;
     /* How many address parks the path has made: the next park's slot is this plus one (engine.c's
        pending_park_request). Inherited at a fork. */
     int64_t park_slots;

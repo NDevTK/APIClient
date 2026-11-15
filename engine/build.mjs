@@ -7201,6 +7201,16 @@ function coldRoundTripStages(bin, kind) {
      flows standing on segments this build never wrote — and it would look like a pass. */
   rmSync(store, { force: true });
   rmSync(store + ".writer", { force: true });   /* …and the host's record of which binary parked it */
+  /* THE RUN THE ROUND TRIP IS COMPARED AGAINST: the same document past the park moment with no park, whose
+     lineages session TWO's `resumed-whole-same` row reads member by member. Its own process, for the reason the
+     two sessions are two. */
+  const whole = store + ".whole";
+  rmSync(whole, { force: true });
+  const v0 = bin === null
+    ? skipped("the whole run (--cold-whole)", "the native program did not link")
+    : runChild("the whole run (--cold-whole)", bin, ["--cold-whole", whole],
+               "read its `@H whole-*` rows: the moment it tags at is session ONE's, and `@COLDLINEAGE` lists " +
+               "the members it tagged there.");
   const v1 = bin === null
     ? skipped("session ONE (--cold-park)", "the native program did not link")
     : runChild("session ONE (--cold-park)", bin, ["--cold-park", store],
@@ -7243,7 +7253,8 @@ function coldRoundTripStages(bin, kind) {
                   "and about nothing in the resume: " + oneAbort
                 : "and session ONE did NOT abort — so it ran and parked nothing, which is a finding about the " +
                   "park itself (read its `@H park-*` rows) and not about the resume"))
-    : runChild("session TWO (--cold-resume)", bin, ["--cold-resume", store],
+    : runChild("session TWO (--cold-resume)", bin,
+               ["--cold-resume", store, ...(existsSync(whole) ? ["--cold-whole-ref", whole] : [])],
                "the round-trip line below says what it rebuilt out of the residue; a kind session one " +
                "wrote and this one did not rebuild is the arm to look at.");
   /* AND THE ROUND TRIP IS REPORTED RATHER THAN HINTED AT, which is this file's own recorded lesson applied
@@ -7264,7 +7275,7 @@ function coldRoundTripStages(bin, kind) {
      fixture records having had three times — and `native cold` answered with a cold verdict and no fixture at
      all. The two are INDEPENDENT questions about one binary, so they are two stages of one report, and a red
      cold round trip must not decide whether the fixture is exercised. */
-  return [onHost(v1, STAGE_HOST.NATIVE), onHost(v2, STAGE_HOST.NATIVE)];
+  return [onHost(v0, STAGE_HOST.NATIVE), onHost(v1, STAGE_HOST.NATIVE), onHost(v2, STAGE_HOST.NATIVE)];
 }
 
 /* The trusted zone's acceptance of each native document's last result, asked through extension/bridge.js's own

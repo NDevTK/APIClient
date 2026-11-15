@@ -1,0 +1,79 @@
+/* Lineage request witness — see lineage.h. */
+#include "solver/lineage.h"
+#include "solver/decide.h"
+#include "check.h"
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { uint64_t chain; char **reqs; int n, cap, sorted; } Lineage;
+static Lineage *g_lin;
+static int g_lin_n, g_lin_cap;
+
+uint32_t lineage_tag(Flow *f) {
+    DCHECK(f != NULL && f->started && f->dec_blob != NULL && f != flow_running() && f->lineage == 0,
+           "a member was tagged that never ran, holds the thread or is already tagged — the tag reads the decision "
+           "state a member rests on, which only a started member not switched in holds");
+    if (g_lin_n == g_lin_cap) {
+        Lineage *grown = realloc(g_lin, sizeof *grown * (size_t)(g_lin_cap = g_lin_cap ? 2 * g_lin_cap : 64));
+        CHECK(grown != NULL, "lineage: OOM growing the tagged members");
+        g_lin = grown;
+    }
+    g_lin[g_lin_n] = (Lineage){ decide_blob_digest(f->dec_blob), NULL, 0, 0, 1 };
+    f->lineage = (uint32_t)++g_lin_n;
+    return f->lineage;
+}
+
+void lineage_request(const Flow *f, const char *method, const char *url) {
+    Lineage *l;
+    size_t mn, un;
+    char *s;
+
+    DCHECK(f != NULL && method != NULL && url != NULL, "a parked request was witnessed with no flow or no identity");
+    if (f->lineage == 0) return;
+    DCHECK((int)f->lineage <= g_lin_n, "a member carries a lineage no tag minted");
+    l = &g_lin[f->lineage - 1];
+    if (l->n == l->cap) {
+        char **grown = realloc(l->reqs, sizeof *grown * (size_t)(l->cap = l->cap ? 2 * l->cap : 8));
+        CHECK(grown != NULL, "lineage: OOM growing a lineage's requests");
+        l->reqs = grown;
+    }
+    mn = strlen(method);
+    un = strlen(url);
+    s = malloc(mn + un + 2);
+    CHECK(s != NULL, "lineage: OOM copying a request's identity");
+    memcpy(s, method, mn);
+    s[mn] = ' ';
+    memcpy(s + mn + 1, url, un + 1);
+    l->reqs[l->n++] = s;
+    l->sorted = 0;
+}
+
+int lineage_count(void) { return g_lin_n; }
+
+uint64_t lineage_chain(int i) {
+    DCHECK(i >= 0 && i < g_lin_n, "a lineage was read that no tag minted");
+    return g_lin[i].chain;
+}
+
+static int req_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+int lineage_requests(int i, const char *const **reqs) {
+    Lineage *l;
+
+    DCHECK(i >= 0 && i < g_lin_n && reqs != NULL, "a lineage's requests were read that no tag minted");
+    l = &g_lin[i];
+    if (!l->sorted && l->n > 1) qsort(l->reqs, (size_t)l->n, sizeof *l->reqs, req_cmp);
+    l->sorted = 1;
+    *reqs = (const char *const *)l->reqs;
+    return l->n;
+}
+
+void lineage_free(void) {
+    for (int i = 0; i < g_lin_n; i++) {
+        for (int k = 0; k < g_lin[i].n; k++) free(g_lin[i].reqs[k]);
+        free(g_lin[i].reqs);
+    }
+    free(g_lin);
+    g_lin = NULL;
+    g_lin_n = g_lin_cap = 0;
+}

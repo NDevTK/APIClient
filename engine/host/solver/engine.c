@@ -78,6 +78,7 @@
 #include "solver/source_cut.h"  /* the snapshots a first read of an attacker source leaves */
 #include "check.h"
 #include "solver/pick_ledger.h"   /* the observer of every dispatch and its tenure */
+#include "solver/lineage.h"      /* the requests a tagged member's lineage parks */
 #include "solver/stretch_census.h"  /* the work between two suspend-point offers, by the pass that retired it */
 #include <math.h>
 #include <time.h>
@@ -428,6 +429,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
         fetch_main_report_csp(ctx, req->url, req->destination, req->metadata);
     up_url = fetch_main_upgrade(ctx, req->url, req->destination, req->initiator);
     use_url = up_url ? up_url : req->url;
+    lineage_request(f, req->method, use_url);
     /* The mode is written FIRST because it is part of the identity the outstanding set keys on when the
        address and method arrive (solver/pending.c). Fetch §4.1 Main fetch decides from it what the page may
        read of the reply, so a `fetch(u)` and a `<script src=u>` are two requests with two answers.
@@ -5792,6 +5794,8 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
     sib->close_req = parent->close_req;
     sib->close_req_asked = parent->close_req_asked;
     sib->persist_wrote = parent->persist_wrote;
+    /* The arm continues its parent's timeline, so its parks are witnessed under the parent's tag (lineage.h). */
+    sib->lineage = parent->lineage;
     /* The modelled user acts the parent's world has had performed: the arm stands in them. */
     flow_user_acts_copy(sib, parent);
     /* How far the sequence has been run, so the no-replay assert at the compile site holds for an arm, which has

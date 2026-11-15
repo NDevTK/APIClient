@@ -1133,6 +1133,31 @@ void decide_blob_state(const void *blob, int *cursor, uint64_t *mint_h, int *min
     *owed_n = b->owed_n;
 }
 
+static uint64_t dec_fold(uint64_t h, uint64_t v) {
+    for (int i = 0; i < 8; i++) { h ^= (v >> (8 * i)) & 0xff; h *= 1099511628211ULL; }
+    return h;
+}
+uint64_t decide_blob_digest(const void *blob) {
+    const DecideBlob *b = blob;
+    uint64_t h = 14695981039346656037ULL;
+    int depth = 0, d;
+    const DecSeg **chain;
+
+    DCHECK(b != NULL, "a decision state's digest was asked of a flow that has none");
+    for (const DecSeg *s = b->seg; s; s = s->base) depth++;
+    chain = malloc((size_t)(depth ? depth : 1) * sizeof *chain);
+    CHECK(chain != NULL, "decide: OOM walking a decision chain for its digest");
+    d = depth;
+    for (const DecSeg *s = b->seg; s; s = s->base) chain[--d] = s;
+    for (d = 0; d < depth; d++)
+        for (int i = 0; i < chain[d]->n; i++)
+            h = dec_fold(dec_fold(dec_fold(h, (uint64_t)(uint8_t)chain[d]->e[i]), chain[d]->k[i]), chain[d]->r[i]);
+    free(chain);
+    h = dec_fold(dec_fold(dec_fold(h, (uint64_t)b->c), b->mint_h), (uint64_t)b->mints);
+    for (int i = 0; i < b->owed_n; i++) h = dec_fold(h, (uint64_t)b->owed[i]);
+    return h;
+}
+
 void *decide_blob_at(void *seg, int cursor, uint64_t mint_h, int mints, const int *owed, int owed_n) {
     DecideBlob *b = decide_blob_new(seg);
     int n = seg ? ((DecSeg *)seg)->below + ((DecSeg *)seg)->n : 0;

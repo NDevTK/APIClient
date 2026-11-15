@@ -8,6 +8,7 @@
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include "solver/flow.h"
+#include "solver/lineage.h"
 #include "solver/spill_js.h"   /* the WASM host's disk tier, installed in main */
 #include "solver/world.h"
 #include "solver/metrics.h"
@@ -772,6 +773,10 @@ static int  fixture_cold_moment_met(void);
    that instead, because the fact is then the engine's rather than a flag this host sets beside it. */
 static int  fixture_op_asked(void);
 static void fixture_ask_remote_op(JSContext *ctx);
+/* The members tagged at the park moment (--cold-park, --cold-whole) and the restored members a resume tagged at its
+   first consultation, -1 before the tag; and the comparison of their lineages (defined beside the hooks that tag). */
+static int g_moment_tagged = -1, g_resume_tagged = -1;
+static int fixture_whole_same(long *emitting, const char **why);
 static void fixture_route_peer_post(JSContext *ctx);
 /* The cross-origin peer posts of the messaging, two-message and held-delivery documents: fixture_provide raises a
    latch when the page asks `/api/xdready`, `/api/xdmready` or `/api/chready`, after its handlers are listening,
@@ -2851,9 +2856,8 @@ static const char *HTML_COLD =
        the assert cannot fire on it and the host is never re-shown the request.
        IT IS APPENDED AND NOT INSERTED, for this document's own stated reason and for a second one that is
        specific to this kind of row: a member RESTS here, so everything below this line would never run for
-       the waiting arm. At the end, the waiting arm has run the whole document and the FAILURE arm
-       flow_decline_fork mints — which takes the network error and advances through DYN_SCRIPT_FAILED —
-       finds nothing after it. No statement of this document is lost by either arm.
+       the waiting arm. The FAILURE arm flow_decline_fork mints takes the network error, advances through
+       DYN_SCRIPT_FAILED and runs the one statement after it, so no statement is lost by both arms.
        IT HAS NO BODY AND NEVER WILL, WHICH IS NOT A STUB. The address is refused, so the bytes are not a
        thing this fixture declined to write — they are a thing no party ever asks for, which is the whole
        of what a decline means. A reader looking for what it would have contained has misread the row.
@@ -2861,6 +2865,9 @@ static const char *HTML_COLD =
        be keyed on it by equality rather than by a shape, and a later address that happens to resemble it
        cannot be refused by accident. */
     "<script src=/api/cold/held.js></script>"
+    /* A request a member waiting at the external script makes only after its coordinate, through the arm that
+       takes the script's network error: what a restored member's lineage is compared on (resumed-whole-same). */
+    "<script>fetch('/api/cold/after?a=' + (cfg.admin ? 't' : 'f'));</script>"
     "</body></html>";
 
 /* THE CLOSE-REQUEST DOCUMENT — the fourth, and it exists because the road from HTML §6.12 "The popover
@@ -13833,7 +13840,9 @@ TF_UNIT char *tf_park_load(const char *path) {
    PROVES: a banded row must read 1, and a positive row banded by this field would read 0 and abort. */
 typedef struct { const char *name; int ok; const char *key; unsigned char sess; const char *why;
                  int unaskable; const char *gate; const char *reach; } Probe;
-enum { SESS_EXPLORE = 0, SESS_PARK = 1, SESS_RESUME = 2 };
+/* SESS_WHOLE runs HTML_COLD as SESS_PARK does up to the park moment and then on to its end with no park, the
+   uninterrupted run a park and resume of that document is compared against. */
+enum { SESS_EXPLORE = 0, SESS_PARK = 1, SESS_RESUME = 2, SESS_WHOLE = 3 };
 
 /* WHERE A ROW'S GATE STANDS IN A TABLE, OR -1. SIDE-EFFECT-FREE, which is the whole reason it is a function
    rather than a loop written out at each site: a DCHECK's condition may not have effects, and the two callers
@@ -34153,6 +34162,21 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
                          g_cr.sources_differ == 0 && g_cr.gapsets == g_cr.counters && g_cr.gapsets_differ == 0 &&
                          g_cr.decisions > 0 && g_cr.decisions_differ == 0 && g_cr.paid > 0 && g_cr.paid_differ == 0 &&
                          g_cr.replies > 0 && g_cr.replies_differ == 0 && g_cr.restored == g_cr.restores_owed;
+    /* A restore is the parked member: each restored member's lineage parks in its session exactly what the same
+       member's lineage parks in the run that never parked (--cold-whole), and some lineage parks a request, so the
+       two sets are not both empty. The whole run's own rows say it reached the moment and that its lineages
+       parked anything after it. */
+    long whole_emitting = 0, moment_emitting = 0;
+    const char *whole_why = NULL;
+    int cold_res_whole = g_sess == SESS_RESUME && fixture_whole_same(&whole_emitting, &whole_why);
+    int cold_whole_tagged = g_sess == SESS_WHOLE && g_moment_tagged > 0, cold_whole_emits;
+
+    for (int i = 0; g_sess == SESS_WHOLE && i < lineage_count(); i++) {
+        const char *const *reqs;
+
+        if (lineage_requests(i, &reqs) > 0) moment_emitting++;
+    }
+    cold_whole_emits = g_sess == SESS_WHOLE && moment_emitting > 0;
     /* AND THE QUESTION A PEER ASKED, HANDED BACK RATHER THAN CARRIED. `park-remoteop` is the row about the
        refusal that used to abort here: a park that MET a STARTED cross-agent operation — a program mid-run with
        the zone's rendezvous token on its row — and returned it. A 0 is not a flake and not a reason to soften
@@ -34620,6 +34644,11 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
           .gate = "resumed-orphan-met" },
         { "park-counters", cold_park_counters, "state.code", SESS_PARK, .gate = "park-wrote" },
         { "resumed-stand-series", cold_res_stand, "state.code", SESS_RESUME, .gate = "resumed" },
+        { "resumed-whole-same", cold_res_whole, "/api/cold/after", SESS_RESUME, whole_why, .gate = "resumed" },
+        { "whole-tagged", cold_whole_tagged, "state.code", SESS_WHOLE,
+          "the run never reached the park moment, so no member was tagged and nothing is compared" },
+        { "whole-emitted", cold_whole_emits, "/api/cold/after", SESS_WHOLE,
+          "no member standing at the park moment parked a request after it", .gate = "whole-tagged" },
         /* KEYED ON THE FORK, because that is the program text these two statements are about. A peer's question
            is asked by the host and no document contains it — but what makes the hand-back a mechanism rather
            than a single free() is that ONE question is held by MANY timelines, and this is the line that makes
@@ -36606,9 +36635,9 @@ static int fixture_op_due(void) {
 static int fixture_cold_moment(void) {
     ColdPreview would;
 
-    /* THE SESSION THAT PARKS IS THE ONLY ONE WITH A PEER, asked of `g_sess` rather than of a second flag: the
-       provider runs in all three, and which session this is is already stated once. */
-    if (!g_cold_moment && g_sess == SESS_PARK) {
+    /* THE SESSIONS THAT REACH THE PARK MOMENT ARE THE ONLY ONES WITH A PEER (--cold-park, and --cold-whole, which
+       runs past it), asked of `g_sess` rather than of a second flag: which session this is is stated once. */
+    if (!g_cold_moment && (g_sess == SESS_PARK || g_sess == SESS_WHOLE)) {
         cold_park_preview(&would);
         /* AND THE FOURTH AND FIFTH CONJUNCTS ARE THE ONE MOMENT AN 'r' RECORD IS WRITABLE, asked of what the
            residue WOULD CONTAIN rather than of how long this host has waited. A commitment is a fact about a
@@ -36755,7 +36784,7 @@ static void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const c
 }
 
 static void fixture_route_peer_post(JSContext *ctx) {
-    if (g_post_routed || g_sess != SESS_PARK) return;
+    if (g_post_routed || (g_sess != SESS_PARK && g_sess != SESS_WHOLE)) return;
     g_post_routed = 1;
     fixture_post_from_peer(ctx, "mpeer", "tf-peer-post", "https://peer.example", NULL, NULL);
 }
@@ -36855,6 +36884,17 @@ static void fixture_ask_remote_op(JSContext *ctx) {
    never true never parks, which is furniture, where an assert that is never true crashes and names the half
    that did not engage. The assert sits beside the park-remoteop census, because the engine's survivors exit
    can take the park without this hook returning 1. */
+/* Every started member standing at the park moment, tagged (solver/lineage.h) once, at the consultation that latches
+   it: the members --cold-park writes and --cold-whole runs on. */
+static void fixture_moment_tag(void) {
+    Flow *f;
+
+    if (g_moment_tagged >= 0) return;
+    g_moment_tagged = 0;
+    for (int i = 0; (f = flow_at(i)) != NULL; i++)
+        if (f->started) { lineage_tag(f); g_moment_tagged++; }
+}
+
 static int fixture_want_park(void) {
     /* THE PEER'S POST, ROUTED AT THE EARLIEST INSTANT THIS HOST HAS, AND STRICTLY BEFORE THE MOMENT IS ASKED.
        This seam is the TOP of run_scheduler's loop, so it is the first thing the host does after
@@ -36865,9 +36905,8 @@ static int fixture_want_park(void) {
        expression, for the same reason the delivery's own fork/commit pair is: the record must be in the
        document before the conjunction that asks whether the residue carries one can be true, and C does not
        order the operands of an `&&` the way two lines order two effects.
-       IT IS IDEMPOTENT AND SESS_PARK-ONLY AT ITS OWN DEFINITION, so this is the hook's cadence and not a
-       second gate — and the two guards agree by construction rather than by convention: g_sess is SESS_PARK
-       exactly when --cold-park was given, which is exactly when this hook is the one installed.
+       IT IS IDEMPOTENT AND GUARDED BY SESSION AT ITS OWN DEFINITION, so this is the hook's cadence and not a
+       second gate: g_sess is SESS_PARK or SESS_WHOLE exactly when this hook is the one consulted.
        THE CONTEXT IS THE FIXTURE'S OWN, because this seam takes none: the scheduler asks the host a question
        about MEMORY and hands it no realm. g_probe_ctx is set in main before the scheduler is seeded, which is
        the same realm the provider is handed and the one the probe table renders its result document from. */
@@ -36897,7 +36936,129 @@ static int fixture_want_park(void) {
     /* The question attached, then at least one slice for a member to convert it to a program row, then the park:
        `g_op_asked` is set only on the ask's consultation, which returns, so a park is requested only at a later
        one, and the DCHECK above states it against the two counts. */
+    fixture_moment_tag();
     return 1;
+}
+
+/* --cold-whole's hook: fixture_want_park's consultations, which tag the members at the moment, and no park. */
+static int fixture_whole_hook(void) {
+    (void)fixture_want_park();
+    return 0;
+}
+
+/* --cold-resume's hook: at its first consultation, before any step, every restored member is tagged. */
+static int fixture_resume_hook(void) {
+    Flow *f;
+
+    if (g_resume_tagged >= 0) return 0;
+    g_resume_tagged = 0;
+    for (int i = 0; (f = flow_at(i)) != NULL; i++)
+        if (f->resume_restored) {
+            DCHECK(f->picks == 0, "a restored member was picked before the first consultation of its session");
+            lineage_tag(f);
+            g_resume_tagged++;
+        }
+    return 0;
+}
+
+/* The whole run's lineages, as --cold-whole writes them and --cold-resume reads them (`--cold-whole-ref`): one line
+   per tagged member, its decision-state digest in hex, then each request its lineage parked, tab-separated. */
+static char *g_whole_ref;
+static void tf_whole_store(const char *path) {
+    FILE *f = fopen(path, "wb");
+    int closed;
+
+    CHECK(f, "this host could not open the file the whole run's lineages go to");
+    for (int i = 0; i < lineage_count(); i++) {
+        const char *const *reqs;
+        int n = lineage_requests(i, &reqs);
+
+        fprintf(f, "%016llx", (unsigned long long)lineage_chain(i));
+        for (int k = 0; k < n; k++) fprintf(f, "\t%s", reqs[k]);
+        fputc('\n', f);
+    }
+    closed = fclose(f);
+    CHECK(closed == 0, "this host could not write the whole run's lineages");
+}
+
+static char *tf_whole_load(const char *path) {
+    FILE *f = fopen(path, "rb");
+    char *buf = NULL;
+    size_t n = 0, cap = 0, got;
+    int closed;
+
+    CHECK(f, "this host could not open the whole run's lineages it was asked to compare against");
+    do {
+        if (n + 4096 + 1 > cap) {
+            char *grown = realloc(buf, cap = cap ? 2 * cap : 8192);
+            CHECK(grown != NULL, "this host could not hold the whole run's lineages");
+            buf = grown;
+        }
+        got = fread(buf + n, 1, 4096, f);
+        n += got;
+    } while (got > 0);
+    closed = fclose(f);
+    CHECK(closed == 0, "this host could not read the whole run's lineages");
+    buf[n] = 0;
+    return buf;
+}
+
+/* Whether every restored member's lineage parked in this session exactly the requests the same member's lineage
+   parked in the whole run, the member found there as the one tagged on its decision state, and whether one of them
+   parked any (`*emitting`). `why` is rewritten at each call. */
+static int fixture_whole_same(long *emitting, const char **why) {
+    static char buf[512];
+    int ok = 1;
+
+    *emitting = 0;
+    *why = NULL;
+    if (!g_whole_ref) {
+        *why = "no --cold-whole-ref was given, so the whole run this session is compared against was never read";
+        return 0;
+    }
+    if (g_resume_tagged <= 0) {
+        *why = "no restored member was tagged at this session's first consultation";
+        return 0;
+    }
+    for (int i = 0; i < lineage_count(); i++) {
+        const char *const *reqs;
+        int n = lineage_requests(i, &reqs), found = 0, same = 0;
+        char hex[24];
+
+        if (n > 0) (*emitting)++;
+        snprintf(hex, sizeof hex, "%016llx", (unsigned long long)lineage_chain(i));
+        for (const char *l = g_whole_ref; *l; ) {
+            const char *eol = strchr(l, '\n'), *q = l + 16;
+            int k = 0;
+
+            CHECK(eol != NULL && eol - l >= 16, "the whole run's lineage file holds a line that is not one");
+            if (!strncmp(l, hex, 16)) {
+                found++;
+                for (same = 1; q < eol && k < n; k++) {
+                    size_t len = strlen(reqs[k]);
+                    if (*q != '\t' || (size_t)(eol - q - 1) < len || strncmp(q + 1, reqs[k], len) ||
+                        (q[1 + len] != '\t' && q + 1 + len != eol)) { same = 0; break; }
+                    q += 1 + len;
+                }
+                if (q != eol || k != n) same = 0;
+            }
+            l = eol + 1;
+        }
+        if (found != 1 || !same) {
+            snprintf(buf, sizeof buf, "restored member %d (decision state %s, %d requests here) is %s in the whole "
+                     "run", i, hex, n, found == 0 ? "not a tagged member" : found > 1 ? "several tagged members"
+                                       : "a member whose lineage parked other requests");
+            *why = buf;
+            ok = 0;
+            break;
+        }
+    }
+    if (ok && *emitting == 0) {
+        *why = "no restored member's lineage parked a request in this session, so the comparison is between two "
+               "empty sets";
+        ok = 0;
+    }
+    return ok;
 }
 
 /* XML 1.0 (Fifth Edition) §2.2 Characters, §2.3 Common Syntactic Constructs' [3] `S`, and §2.11 End-of-Line
@@ -50179,12 +50340,17 @@ int main(int argc, char **argv) {
        it" and "the previous session had already found it" would be the same observation. */
     const char *cold_park_path = arg_val(argc, argv, "--cold-park");
     const char *cold_resume_path = arg_val(argc, argv, "--cold-resume");
-    int cold_doc = (cold_park_path || cold_resume_path) ? 1 : 0;
+    const char *cold_whole_path = arg_val(argc, argv, "--cold-whole");
+    const char *cold_whole_ref = arg_val(argc, argv, "--cold-whole-ref");
+    int cold_doc = (cold_park_path || cold_resume_path || cold_whole_path) ? 1 : 0;
     char *cold_residue = NULL;
     /* ONE OF THE TWO PER INVOCATION. The product's steady state is a session that resumes a residue AND
        re-parks what it did not finish, so this is a limit of the FIXTURE's verdict and not of the tier: the
        probe table names one document per run, and a session doing both would have to carry two sets of rows
        under one answer. Said as a refusal rather than left to produce a half-checked run. */
+    DCHECK(!(cold_whole_path && (cold_park_path || cold_resume_path)) && (!cold_whole_ref || cold_resume_path),
+           "the whole run was asked for beside a park or a resume, or its lineages were handed to a session that "
+           "does not resume — the whole run is the third run of HTML_COLD, and only a resume compares against it");
     DCHECK(!(cold_park_path && cold_resume_path),
            "this host was asked to park AND to resume in one invocation — its probe table answers for one "
            "session, so the two halves of the round trip are two runs of this binary");
@@ -50210,7 +50376,7 @@ int main(int argc, char **argv) {
        what decides which rows this run carries. */
     g_doc = doc;
     g_probe_ctx = ctx;
-    g_sess = cold_park_path ? SESS_PARK : cold_resume_path ? SESS_RESUME : SESS_EXPLORE;
+    g_sess = cold_park_path ? SESS_PARK : cold_resume_path ? SESS_RESUME : cold_whole_path ? SESS_WHOLE : SESS_EXPLORE;
     lxb_html_document_t *dom = dom_document_create();
     /* SHARED: the fixture's ACTIVE document, whose tree every flow this run seeds reads.
        §13.2.4.5 ENABLED: this fixture's whole purpose is to run that document's scripts, so its parser takes
@@ -50455,6 +50621,7 @@ int main(int argc, char **argv) {
        choice between it and a boot flow is made once, inside engine_sched_begin, and a residue that arrived
        after that point would be a second seeding of the same document. */
     if (cold_resume_path) cold_residue = tf_park_load(cold_resume_path);
+    if (cold_whole_ref) g_whole_ref = tf_whole_load(cold_whole_ref);
     /* The build a residue names and a resume compares, stated by the two sessions of the round trip, and the
        resuming session's record of which binary parked what it resumes. */
 #if !defined(__EMSCRIPTEN__)
@@ -50467,13 +50634,17 @@ int main(int argc, char **argv) {
        the RESIDUE (a candidate standing on a segment: every arm of the recipe grammar in one member). An
        EXPLORING session's is a statement about the DOCUMENT — every statement it makes answered — because its
        frontier is unbounded and "it drained" is a completion condition no document owes anybody. The --cold-resume
-       session installs neither: its document drains, and its rows are about what the tier REBUILT. */
+       and --cold-whole sessions never park: their documents drain, and their hooks only tag members at an instant
+       (the resume's first consultation, the whole run's park moment) so their lineages can be compared. */
     if (cold_park_path)            engine_set_park_hook(fixture_want_park);
-    else if (!cold_resume_path)    engine_set_park_hook(fixture_have_answers);
+    else if (cold_whole_path)      engine_set_park_hook(fixture_whole_hook);
+    else if (cold_resume_path)     engine_set_park_hook(fixture_resume_hook);
+    else                           engine_set_park_hook(fixture_have_answers);
     /* The fixture document is the one this process was named, the way a person names a seed. */
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
     engine_run(ctx, scripts.bodies, scripts.srcs, scripts.types, scripts.els, lifecycle ? 0 : scripts.n,
                cold_residue);   /* @H + @S detection */
+    if (cold_whole_path) tf_whole_store(cold_whole_path);
     /* No verify call: the candidate re-fires are FLOWS on the same frontier, so engine_run already ran them. */
     doc_scripts_free(&scripts);
     /* THE TREE IS NOT DESTROYED HERE ANY MORE — it goes at the END of this function, where main.c's own
@@ -50544,7 +50715,7 @@ int main(int argc, char **argv) {
        WRITES, so a park that never happened reads 0 in all of them at once and each one's `why` explains a
        different mechanism. Sixteen zeros with sixteen wrong explanations is the several-states-behind-one-
        answer shape, and the state they are all about is this one. */
-    DCHECK(!fixture_cold_moment_met() || engine_frontier_paged(),
+    DCHECK(g_sess == SESS_WHOLE || !fixture_cold_moment_met() || engine_frontier_paged(),
            "this host latched its park moment and the engine reports no frontier written — so the session "
            "ended without parking and the residue for the next one was DELETED rather than stored. The "
            "park hook declines one consultation after the peer's question so a slice can run, and this "
@@ -50653,6 +50824,18 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* The lineages this session tagged (solver/lineage.h): the members at the park moment, or a resume's restored
+       members, each as its decision-state digest and the requests its lineage parked after the tag. */
+    if (cold_doc) {
+        printf("@COLDLINEAGE {\"tagged\":%d,\"lineages\":[", lineage_count());
+        for (int i = 0; i < lineage_count(); i++) {
+            const char *const *reqs;
+
+            printf("%s[\"%016llx\",%d]", i ? "," : "", (unsigned long long)lineage_chain(i),
+                   lineage_requests(i, &reqs));
+        }
+        printf("]}\n");
+    }
     /* One result document — both surfaces and the scheduler's interleave count — serialized directly from the
        C findings. The host parses this one line; the assertions below read the same string. */
     char *js = result_json_at_rest(ctx, NULL);
@@ -50695,6 +50878,9 @@ int main(int argc, char **argv) {
                   "sessions and the arms still exploring, each standing on the decision segments it forked at, "
                   "which is every record kind this document can produce (see HTML_COLD for the one that needs a "
                   "capability nothing here has) — resume it with --cold-resume over the same path"
+                : cold_whole_path
+                ? "PASS: the document ran past the park moment with no park, and the members standing there were "
+                  "tagged and their lineages' requests written for a resume to be compared against"
                 : "PASS: the parked residue was rebuilt into the ONE frontier, and a resumed @S candidate "
                   "replayed its recorded arms back to the sink it was suspended in front of and FIRED there")
             /* Under --min the document is smaller, so the PASS line names the table rather than a list of rows. */
@@ -50762,6 +50948,8 @@ int main(int argc, char **argv) {
        stopped inside, and tearing one down runs that component's own `fini` against that component's agent
        state, which the platform release below has by then given back. */
     solver_frontier_free(ctx);
+    lineage_free();
+    free(g_whole_ref);
     concolic_undeclare_sources("test_forced");   /* the `{state}` precondition tf_realm_install declared */
     /* THE PLATFORM'S OWN LIST, UNDONE — see main.c's teardown: one call, whatever this browser declared. */
     platform_agent_free();
