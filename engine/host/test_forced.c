@@ -20604,7 +20604,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    stub's bytes (`pinSegSpilled`), and a restore read one back (`pinSegFilled`). */
 /* The salerest rows. sale-rest-refusal-read: the result document composed between steps at the floor met a refused
    attempt, counted with the sizes it was refused at, and its twin with the floor lifted met none. sale-rest-composed:
-   the composition at the floor answered a document, funded by moving what the act's sales wrote. */
+   the composition at the floor answered a document, funded by moving what the act's sales wrote.
+   sale-rest-one-round: its refused attempts numbered at most two past the bit length of its last refused ask. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
@@ -21195,6 +21196,18 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&rcm, &rcwhy, g_tf_rest.composed,
              "the composition at the floor answered no document though the act's sales left written members whose "
              "bytes the refusal edge moves to fund it");
+    /* A funding round per refused attempt, its target doubling, so the refused attempts are bounded by the bit
+       length of the last refused ask whatever the number of units the rounds moved. */
+    const char *rowhy = NULL;
+    int row1 = 1, ask_bits = 0;
+    const long refused_at_floor = ra->rest_refusals - rb->rest_refusals;
+
+    while (ask_bits < 63 && ((unsigned long long)ra->rest_refused_ask_kib * 1024ull >> ask_bits) != 0) ask_bits++;
+    fold_row(&row1, &rowhy, g_tf_rest.done && g_tf_rest.floor == 1 && refused_at_floor > 0,
+             "NOT ARMED: the floor was not placed, or the composition at it met no refused attempt");
+    fold_row(&row1, &rowhy, refused_at_floor <= 2 + ask_bits,
+             "the composition at the floor was refused more times than the bit length of its ask allows: a refused "
+             "attempt was retried after moving one unit rather than after funding a doubled target");
     fold_row(&an, &anwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0, "NOT ARMED: the act sold nothing");
     fold_row(&an, &anwhy, gk_end && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                               && !tf_span_has(gk, gk_end, "\"cont GETPROP_YIELD\""),
@@ -21281,6 +21294,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-big-returns", bgr, "slBgB", SESS_EXPLORE, bgrwhy },
         { "sale-rest-refusal-read", rrd, "slRestB", SESS_EXPLORE, rrwhy2 },
         { "sale-rest-composed", rcm, "slRestB", SESS_EXPLORE, rcwhy },
+        { "sale-rest-one-round", row1, "slRestB", SESS_EXPLORE, rowhy },
         { "sale-cell-written", cw, "slClOwe", SESS_EXPLORE, cwwhy },
         { "sale-cell-returns", cr, "slClOwe", SESS_EXPLORE, crwhy },
         { "sale-swap-written", sw, "slSwOwe", SESS_EXPLORE, swwhy },
