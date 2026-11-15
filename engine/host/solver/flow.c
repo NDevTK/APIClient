@@ -181,6 +181,13 @@ static size_t flow_bucket_page(size_t cap) { return cap < FLOW_BUCKET_PAGE ? cap
         b->pages = NULL;                                                                                           \
         b->cap = 0;                                                                                                \
     }                                                                                                              \
+    /* The table's own blocks, its page array and each page, in c_alloc_block's unit. */                           \
+    static size_t Name##_blocks(const Name *b) {                                                                   \
+        size_t s = c_alloc_block(b->pages);                                                                        \
+        for (size_t k = 0; b->pages && k < b->cap / flow_bucket_page(b->cap); k++)                                 \
+            s += c_alloc_block(b->pages[k]);                                                                       \
+        return s;                                                                                                  \
+    }                                                                                                              \
     /* `cap` empty heads into `b`, which holds none: 1, or 0 with `b` still empty when a page was refused. */    \
     static int Name##_make(Name *b, size_t cap) {                                                                 \
         size_t p = flow_bucket_page(cap), n = cap / p;                                                             \
@@ -3466,9 +3473,10 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
     acc->flow += c_alloc_block(f);
     acc->agents += c_alloc_block(f->agents);
     if (a && a->owner == f) {
-        acc->acct += c_alloc_block(a) + c_alloc_block(a->codes) + c_alloc_block(a->sites);
-        for (size_t j = 0; j < a->codes_cap; j++)
-            for (const FlowCodeSite *n = a->codes[j]; n; n = n->hnext) acc->acct += c_alloc_block(n);
+        acc->acct += c_alloc_block(a) + FlowCodeBuckets_blocks(&a->codes) + FlowSiteBuckets_blocks(&a->sites);
+        for (size_t j = 0; j < a->codes.cap; j++)
+            for (const FlowCodeSite *n = *FlowCodeBuckets_at(&a->codes, j); n; n = n->hnext)
+                acc->acct += c_alloc_block(n);
     }
     acc->paid += c_alloc_block(f->paid);
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) + c_alloc_block(f->fire.key) +
