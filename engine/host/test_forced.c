@@ -11720,7 +11720,6 @@ TF_UNIT void tf_agent_init(JSContext *ctx, const char *origin, const char *top_l
        applies to it. That matters most HERE, of the three hosts: the two that root an agent at a real response
        get their answers from §7.4.2.1 "Supporting concepts"' navigation params in one line (§7.4.6 stood here
        and is "Applying the history step", which never mentions them), and this one has to think. */
-    solve_declare_realm_intrinsics();   /* the fire marker, in every realm this agent builds */
     platform_agent_init(ctx, origin, top_level_url, false, OPENER_POLICY_UNSAFE_NONE);
 }
 
@@ -15377,17 +15376,17 @@ static int s_arraylen(const char *js, const char *sink, const char *src, const c
  * spellings. That distinction is the whole of this sink class's remaining question, and it is measurable rather
  * than arguable: run the three escapes an attribute-value hole in `<img alt='{}'>` produces through the real
  * Lexbor parse, delivered as the fragment percent-encode set delivers them, and
- *   `'/src='x'/onerror='X9()'/x9pad='`   ->  <img alt="" src="x" onerror="X9()" x9pad="">   HANDLER
- *   `'><svg onload=X9()>`                ->  <img alt="" %3e%3csvg%20onload="X9()%3E'">     none
- *   `' src=x onerror=X9() x9pad='`       ->  <img alt="" %20src="x%20onerror=X9()%20x9pad=''">  none
+ *   `'/src='x'/onerror='W'/x9pad='`   ->  <img alt="" src="x" onerror="W" x9pad="">   HANDLER
+ *   `'><svg onload=W>`                ->  <img alt="" %3e%3csvg%20onload="W%3E'">     none
+ *   `' src=x onerror=W x9pad='`       ->  <img alt="" %20src="x%20onerror=W%20x9pad=''">  none
  * The last two are what the derivation constructs BEFORE the delivery probe has measured anything, and both
- * carry `X9` into an attribute VALUE — so both raise `reached` and neither can ever fire. `reached:1` on this
+ * carry the witness W into an attribute VALUE — so both raise `reached` and neither can ever fire. `reached:1` on this
  * search is therefore satisfied by a candidate that is known-doomed, and `escaped` is the field that says
  * otherwise: html_fire_walk sets it only where the marker is inside an AUTO-FIRING handler of the real parse,
  * which is HTML §8.1.1 Introduction's "event handler content attributes" and is the definition of an executable
  * position for this class. So the two states a `reached:N, poc absent` record has been saying at once are
  *   escaped:0  only the doomed spellings have arrived — the measured-table escape has not run yet, and
- *   escaped:N  the marker IS in a handler and X9 did not CALL — §@S's "only firing proves it", unproved,
+ *   escaped:N  the marker IS in a handler and W did not post — §@S's "only firing proves it", unproved,
  * and they take opposite work. */
 enum { S_UNSEEN = 0, S_SEEN, S_SEEDED, S_RAN, S_ARRIVED, S_ESCAPED, S_FIRED };
 static int s_stage(const char *js, const char *sink, const char *src) {
@@ -15640,7 +15639,7 @@ static int s_runway(const char *js, const char *sink, const char *src, int stage
  * Both rows were computed from the same bytes by the same function call, and they cannot both be true.
  * WHAT SATISFIED THE OLD ROW was three loose `strstr`s over the WHOLE @S array — the class name, the source,
  * and the payload text — and solve_json_array prints a parked search's OWN CANDIDATE LIST (`payloads`, which
- * for SINK_URL is `javascript:X9()` and `javascript:X9()//`, its two written-down vectors). So a search that
+ * for SINK_URL is `javascript:W` and `javascript:W//`, its two written-down vectors). So a search that
  * had never once arrived at its sink satisfied every conjunct out of its own to-do list. That is the exact
  * defect CLAUDE.md §Architecture names: a plausible datum is indistinguishable from a measurement, and this
  * one was worse than a 0 row because it was the only @S row reading green.
@@ -34532,20 +34531,20 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
        closing quote. The deleted CANDS_JS wrote a second `;` that no §12 rule asks for, and the assertion
        carried it; a payload one byte longer than the state requires is exactly what a derivation must stop
        producing, so the expected text is the derivation's. @S HTML: fire-verified via Lexbor re-parse. */
-    int s_eval = s_poc(ss, "eval", "{state}.code", "';X9()//");
+    int s_eval = s_poc(ss, "eval", "{state}.code", "';" TF_WITNESS "//");
     /* THE SECOND §12 STATE, and it is the half that distinguishes a derivation from a renamed table: the same
        sink class, a different lexical state, and an escape no fixed list contained. The expected text is
        JSON-escaped because the escape IS a LineTerminator — §12.4 puts it outside the comment — so what the
        report carries is a backslash and an `n`, not a byte a payload table could have spelled. */
-    int s_evalc = s_poc(ss, "eval", "{state}.note", "\\nX9()");
-    int s_html = s_poc(ss, "innerHTML", "{state}.html", "<svg onload=X9()>");
-    int s_url = s_poc(ss, "location", "{state}.next", "javascript:X9()");
+    int s_evalc = s_poc(ss, "eval", "{state}.note", "\\n" TF_WITNESS);
+    int s_html = s_poc(ss, "innerHTML", "{state}.html", "<svg onload=" TF_WITNESS ">");
+    int s_url = s_poc(ss, "location", "{state}.next", "javascript:" TF_WITNESS);
     /* THE SOURCE'S BROWSER TRANSFORM, asserted end to end: a breakout through the REAL Location, whose value
        the browser percent-encodes per the fragment set and prefixes with `#`. The apostrophe is not in that set,
-       so `';X9()//` arrives intact and fires — and it fires through `'#';X9()//'`, the leading `#` included.
+       so `';W//` arrives intact and fires — and it fires through `'#';W//'`, the leading `#` included.
        Before the transform existed the payload was handed over raw, so this fired for the wrong reason and an
        HTML-context breakout through the same source would have fired too, which a browser would not. */
-    int s_loc = s_poc(ss, "eval", LOCATION_HASH_SRC, "';X9()//");
+    int s_loc = s_poc(ss, "eval", LOCATION_HASH_SRC, "';" TF_WITNESS "//");
     /* THE NEGATIVE HALF, and it is an assertion about the REPORT, not about a missing line. The same source
        into an HTML sink must produce NO PoC — the fragment set encodes `<`, so every HTML candidate arrives as
        `%3C` and parses as text — and must still be REPORTED, as a parked search carrying the encode set that
@@ -34595,7 +34594,7 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
        have held this: it is a function of the source's measured byte set AND the element the hole is in. */
     /* The document's first statement evals `'` + location.hash + `'`, so the one delivered value must leave that
        eval parsing: each separator is §12.4's `//`, which the markup tokenizer also reads as one. */
-    int s_attr  = s_poc(ss, "innerHTML", ATTR_SRC, "'//src='x'//onerror='X9()'//x9pad='");
+    int s_attr  = s_poc(ss, "innerHTML", ATTR_SRC, "'//src='x'//onerror='" TF_WITNESS "'//x9pad='");
     int s_attrd = s_field(ss, "innerHTML", ATTR_SRC, "\"sourceDelivers\":\"\"");
     /* THE STAGES BEHIND EACH OF THOSE ROWS. The rows above assert the PAYLOAD TEXT, which only a real
        derivation followed by a real fire can produce, and nothing here relaxes them — these say WHERE a run
@@ -35547,20 +35546,20 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
        WHAT THIS ASSERTS IS THE WHOLE ROUND TRIP AT ONCE, and nothing weaker satisfies it: the payload crossed as
        hex and came back through park_unhex, the sink class crossed as a NAME and was re-bound to solve.c's own
        table pointer by solve_resume_candidate, the flow replayed its recorded arms over the segments cold_resume
-       rebuilt, re-reached the eval sink and X9 FIRED there — which §@S says is the only thing that proves a PoC.
+       rebuilt, re-reached the eval sink and the witness FIRED there — which §@S says is the only thing that proves a PoC.
        A session that rebuilt its flows and then went nowhere reports nothing here.
        AND IT WAS THREE LOOSE `strstr`s FOR A CLAIM THAT IS ONE RECORD. The sink class, the source shape and
        the payload text were asked of the whole document independently, so three DIFFERENT records answered
        them between them — and the record that answers all three is the one `s-eval` already asserts a few
-       hundred lines up (`s_poc(ss, "eval", "{state}.code", "';X9()//")`), which is an EXPLORE row. A resume
+       hundred lines up (`s_poc(ss, "eval", "{state}.code", "';" TF_WITNESS "//")`), which is an EXPLORE row. A resume
        whose replay went nowhere while an exploring flow in the same document fired the same sink satisfied
        this row exactly as the round trip does. `s_poc` is that same join, spelled once: the record shape
        solve.h declares, in order, with the payload anchored to its own `poc` key, so a candidate list cannot
        answer it and neither can another sink's entry. */
-    int cold_fired = s_poc(js, "eval", "{state}.code", "';X9()//");
+    int cold_fired = s_poc(js, "eval", "{state}.code", "';" TF_WITNESS "//");
     /* A keyed-root candidate resumed in the second session is delivered at its parent component, so its fire
        passes record_sink's one-delivery assert (concolic_candidate_at_root). */
-    int cold_kfired = s_poc(js, "eval", "{location.search}[ck]", "';X9()//");
+    int cold_kfired = s_poc(js, "eval", "{location.search}[ck]", "';" TF_WITNESS "//");
     const char *nwiso_why = NULL;
  int nwiso_iso = 1;
     fold_row(&nwiso_iso, &nwiso_why, !strstr(js, "\"/api/nwiso/t-sees-f\""),
@@ -51230,6 +51229,9 @@ int main(int argc, char **argv) {
         const char *site = arg_val(argc, argv, "--attacker-site");
         if (site) concolic_set_attacker_site(site);
     }
+    /* The witness marker (solver/solve.h): a fixed token holding every digit of the class, so a filter that
+       refuses any one of them refuses this run's witness (fixture/witnessclass.h). */
+    solve_set_witness_marker(TF_WITNESS_MARKER);
     /* A host turn every N wall microseconds (solver/quantum.h), as a renderer frame states one: this process needs
        no turn, so it is asked for only to show that taking one moves nothing. The in-step entry returns at once. */
     {

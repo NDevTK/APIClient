@@ -732,7 +732,7 @@ static bool loc_navigate_begin(JSContext *ctx, SessionHistoryFragmentNav *w, con
  *   `protocol` is the one that does reach one, and §7.2.4 stops it by name one step later: "if copyURL's
  *      scheme is not an HTTP(S) scheme, then TERMINATE THESE STEPS". `location.protocol = "javascript"` is a
  *      silent no-op, not a navigation.
- * So opening a search from a component setter would queue `javascript:X9()` against an algorithm whose own
+ * So opening a search from a component setter would queue `javascript:W` against an algorithm whose own
  * steps make it unarrivable, and report it for ever as a search merely unfinished — which §@S calls a rung
  * whose absence and whose zero read alike. What a component setter IS is an open redirect, and this engine
  * has no such class: a redirect executes nothing, so there is no marker for it to fire and nothing for the

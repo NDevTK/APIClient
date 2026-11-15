@@ -213,15 +213,16 @@ const _PROBE_INJECTORS = {
     return { armed: true, attackerOrigin: String(self.origin) };
   },
   /* The firing witness, in this attacker document's ISOLATED world: the payload, when it runs in the delivered
-     document, posts its marker to the window that opened or embeds it (`buildLiveDelivery`), which is this one,
-     and HTML §9.3.3 "Posting messages" stamps the event with the poster's origin. A trusted `message` event
-     whose data is the marker is relayed as PROBE_HIT with that origin; the page's own script can dispatch a
-     MessageEvent, but not a trusted one. Nothing runs in the delivered document for it. */
-  pocAttackerWitness: (marker) => {
+     document, posts the witness marker, a Number (solver/solve.h), to the window that opened or embeds it, which
+     is this one, and HTML §9.3.3 "Posting messages" stamps the event with the poster's origin. A trusted
+     `message` event whose data is the marker is relayed as PROBE_HIT under the session's id with that origin; the
+     page's own script can dispatch a MessageEvent, but not a trusted one. Nothing runs in the delivered document
+     for it. */
+  pocAttackerWitness: (session, marker) => {
     if (self.__apiclientWitness) removeEventListener("message", self.__apiclientWitness);
     self.__apiclientWitness = (e) => {
-      if (!e.isTrusted || e.data !== marker) return;
-      chrome.runtime.sendMessage({ type: "PROBE_HIT", hit: { id: marker, origin: String(e.origin) } });
+      if (!e.isTrusted || e.data !== Number(marker)) return;
+      chrome.runtime.sendMessage({ type: "PROBE_HIT", hit: { id: session, origin: String(e.origin) } });
     };
     addEventListener("message", self.__apiclientWitness);
     return { armed: true };

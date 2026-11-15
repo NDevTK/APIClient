@@ -1013,7 +1013,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
                    (`s.textContent = …`, `s.text = …`), so it never went through HTML §13.2.5.4 "Script data
                    state", whose U+0000 NULL row ("Emit a U+FFFD REPLACEMENT CHARACTER character token") is
                    what makes a PARSED inline script NUL-free. ECMAScript §11.1 "Source Text" permits every
-                   code point from U+0000 up, so an assignment of `x="<U+0000>";X9()` is a program a browser
+                   code point from U+0000 up, so an assignment of `x="<U+0000>";W` is a program a browser
                    runs whole and this engine ran the three bytes in front of that code point of. */
                 if (st == SCRIPT_TYPE_MODULE) {
                     engine_queue_element_script(document_doc(ctx), (const char *)txt, n_len, st, el);

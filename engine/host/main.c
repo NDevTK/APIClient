@@ -187,7 +187,6 @@ static void engine_agent_init(JSContext *ctx, const char *origin, const char *to
        the component that reads the response (§7.4.2.1 "Supporting concepts"'s navigation params, which §7.4.5
        "Populating a session history entry" creates by fetching, and which `qjs_init` and `qjs_join` run over the
        zone's header list). core/platform.h says why no host builds the fact struct itself. */
-    solve_declare_realm_intrinsics();   /* the fire marker, in every realm this agent builds */
     platform_agent_init(ctx, origin, top_level_url, requests_oac, opener_policy);
 }
 
@@ -1191,6 +1190,17 @@ QJS_EXPORT void qjs_set_attacker_site(const char *site)
     DCHECK(!g_begun, "the attacker's site was stated after the frontier was seeded — a search may already "
                      "have composed its origins under the previous site");
     concolic_set_attacker_site(site);
+}
+
+/* The witness marker the trusted zone minted (solver/solve.h's solve_set_witness_marker), stated in the same
+   window as the attacker's site: every breakout a search constructs carries it, and live verify reads the
+   attacker page's received post for it. The C entry CHECKs its class. */
+QJS_EXPORT void qjs_set_witness_marker(const char *marker)
+{
+    DCHECK(g_ctx != NULL, "qjs_set_witness_marker ran before qjs_init built the context");
+    DCHECK(!g_begun, "the witness marker was stated after the frontier was seeded — a search may already have "
+                     "constructed its breakouts under none");
+    solve_set_witness_marker(marker);
 }
 
 /* Set-Cookie fields of responses the trusted zone fetched for documents of this agent's origin, as a JSON array

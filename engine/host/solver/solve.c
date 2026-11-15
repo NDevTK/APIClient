@@ -12,7 +12,6 @@
 #include "core/frame/policy_container.h"
 #include "core/html/trusted_types.h"
 #include "core/dom/document.h"
-#include "core/realm.h"              /* the fire marker is declared for every realm */
 #include "core/dom/node.h"             /* node_next_in, the pre-order successor bounded to a subtree */
 #include "solver/concolic.h"
 #include "solver/decide.h"
@@ -440,24 +439,55 @@ static void fire_observed(JSContext *ctx, Flow *f) {
                 acts != NULL);
 }
 
-/* The fire marker X9. Only firing proves a PoC, so the finding is recorded the instant the marker runs and not
-   at flow completion: a flow owes nobody completion, and flow_remove frees a sold flow's substitution without
-   passing solve_flow_end. A call outside a candidate flow is the page's own, since X9 is a global the bundle can
-   reach, and proves nothing. Inside one, the fire is the running search's only when the calling code came from
-   one of its own writes: a program its markup or URL oracle queued (fire_js, reached only past candidate_write),
-   or the evaluation an admitted eval write handed over in place (`cand_eval_owned`). Any other caller is running
-   bytes another write handed to its executor (the host's own navigation, an eval another search owns).
-   Named residual. Not covered: an eval write's function called after a later marker write (`new Function` kept
-   and called) answers that later write's verdict. Next diff builds: the verdict on the function the write made.
-   Absence shows as: an eval search parked with `escaped` above zero and no fire. */
-static JSValue js_x9(JSContext *ctx, JSValueConst t, int c, JSValueConst *v) {
-    Flow *f = flow_running();
+/* The witness: the expression every breakout runs when it fires, the bytes live verify sends unchanged. It posts
+   the marker to the window that opened or embeds the delivered document, the attacker page. The marker is a
+   number so the witness carries no quote, space, `<`, `=`, `#` or `%` for a context or a percent-encode set to
+   act on; the targetOrigin `*` is spelled String.fromCharCode(42) for the same reason. It begins with `void`,
+   a word, so ECMAScript §12.10.1 "Rules of Automatic Semicolon Insertion" treats it as the identifier call
+   it replaced. */
+#define WITNESS_HEAD "void(opener||parent).postMessage("
+#define WITNESS_TAIL ",String.fromCharCode(42))"
+static char g_witness_marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
+static char g_witness[sizeof WITNESS_HEAD + SOLVE_WITNESS_MARKER_DIGITS + sizeof WITNESS_TAIL];
 
-    (void)t; (void)c; (void)v;
-    if (!f || !f->cand_src) return JS_UNDEFINED;   /* the page's own call — no substitution, nothing proved */
-    if (!engine_running_queued_candidate() && !f->cand_eval_owned) return JS_UNDEFINED;
-    fire_observed(ctx, f);
-    return JS_UNDEFINED;
+const char *solve_witness(void)
+{
+    CHECK(g_witness[0], "a breakout was constructed before the host stated the witness marker "
+                        "(solve_set_witness_marker, which every host states before the frontier is seeded)");
+    return g_witness;
+}
+
+/* The fire oracle at the witness's post. Only firing proves a PoC, so the finding is recorded the instant the
+   witness runs and not at flow completion: a flow owes nobody completion, and flow_remove frees a sold flow's
+   substitution without passing solve_flow_end. A post outside a candidate flow is the page's own and proves
+   nothing. Inside one, the fire is the running search's only when the posting code came from one of its own
+   writes: a program its markup or URL oracle queued (fire_js, reached only past candidate_write), or the
+   evaluation an admitted eval write handed over in place (`cand_eval_owned`).
+   Named residual. Not covered: an eval write's function called after a later witness write (`new Function` kept
+   and called) answers that later write's verdict. Next diff builds: the verdict on the function the write made.
+   Absence shows as: an eval search parked with `escaped` above zero and no fire.
+   Named residual. Not covered: the attacker page as a window of the world. The engine's victim has no opener and
+   is its own parent, so the oracle reads the post at the call, where Chrome delivers it to the attacker page as
+   a cross-document message. Next diff builds: the attacker page's WindowProxy as the opener of a world the
+   attack opened (and the parent of one it frames, per document_message_routes), with the oracle at that
+   window's received message. Absence shows as: a fired PoC on a document whose routes are both refused, which
+   live verify reads as delivered and never witnessed. */
+void solve_witness_posted(JSContext *ctx, JSValueConst message, JSValueConst target_origin)
+{
+    Flow *f = flow_running();
+    double v;
+    const char *to;
+    bool any;
+
+    if (!f || !f->cand_src) return;   /* the page's own post: no substitution, nothing proved */
+    if (!engine_running_queued_candidate() && !f->cand_eval_owned) return;
+    if (!JS_IsNumber(message) || !JS_IsString(target_origin)) return;
+    if (JS_ToFloat64(ctx, &v, message) < 0 || v != strtod(g_witness_marker, NULL)) return;
+    to = JS_ToCString(ctx, target_origin);
+    CHECK(to != NULL, "solve: OOM reading a post's target origin");
+    any = !strcmp(to, "*");
+    JS_FreeCString(ctx, to);
+    if (any) fire_observed(ctx, f);
 }
 
 /* Run a fired breakout as more code of the running flow. The sunk code is the page's and may loop, await or
@@ -475,10 +505,10 @@ static void fire_js(JSContext *ctx, const char *src, size_t len, DynPos pos) {
    `javascript:` scheme and nothing else does, so there is no context to derive. Markup and eval sinks derive
    theirs instead, from the real parse of the sink's own output (solve_html.c, §13.2.5) and from the eval
    argument's lexical state (solve_js.c, ECMAScript §12), and each crashes on a state it cannot name. */
-static const char *CANDS_URL[] = {
-    "javascript:X9()",     /* the vector is the javascript: scheme itself, the class's one fixed context */
-    "javascript:X9()//",
-    NULL
+static const char *const CANDS_URL[][2] = {
+    { "javascript:", "" },     /* the vector is the javascript: scheme itself, the class's one fixed context */
+    { "javascript:", "//" },
+    { NULL, NULL }
 };
 
 /* Where a sink class gets its breakouts. These are two different algorithms, not a fallback: a class declares
@@ -499,7 +529,9 @@ enum { SINK_DERIVE_NONE = 0, SINK_DERIVE_HTML, SINK_DERIVE_JS, SINK_DERIVE_URL }
    this table's own name pointer. */
 struct SinkClass {
     const char       *name;      /* the display name a report and a parked entry carry */
-    const char      **vectors;   /* the fixed breakouts of a single-context sink, NULL where `derive` builds them */
+    /* The fixed breakouts of a single-context sink, each the bytes before and after the witness; NULL where
+       `derive` builds them. */
+    const char *const (*vectors)[2];
     int               derive;    /* SINK_DERIVE_*: which parser reads this sink's own output for its context */
     /* The CspInlineType (CSP §4.2.3's `type`) a fired breakout turns on, or -1: eval is governed by no inline
        check but by §4.4.1's string-compilation question, which has no element, no type and no §6.8.2 mapping. */
@@ -531,6 +563,20 @@ static const SinkClass SINKS[] = {
    no language: one token serves every class and is read at the one point every class's sink reaches
    (filter_survived). */
 #define SOLVE_BYTES_LOCATOR "apiclientbytes"
+
+void solve_set_witness_marker(const char *marker)
+{
+    size_t n = strlen(marker);
+
+    CHECK(n == SOLVE_WITNESS_MARKER_DIGITS && strspn(marker, "0123456789") == n && marker[0] != '0',
+          "a witness marker was stated outside its class: fifteen decimal digits, the first not zero");
+    memcpy(g_witness_marker, marker, n + 1);
+    snprintf(g_witness, sizeof g_witness, "%s%s%s", WITNESS_HEAD, marker, WITNESS_TAIL);
+    /* A probe is inert by construction: one carrying the witness would be recorded as a breakout arriving. */
+    DCHECK(!strstr(SOLVE_BYTES_LOCATOR, g_witness_marker) && !strstr(SOLVE_HTML_LOCATOR, g_witness_marker) &&
+           !strstr(SOLVE_JS_LOCATOR, g_witness_marker) && !strstr(SOLVE_URL_LOCATOR, g_witness_marker),
+           "an @S locator carries the witness marker's bytes");
+}
 
 /* The probe's index for the K'th declared byte: one character, so the byte after it is read exactly. A digit
    or a lowercase letter, which the token's own alphabet already is. */
@@ -647,7 +693,7 @@ void solve_init(JSContext *ctx) {
         DCHECK(SINKS[i].name && SINKS[i].fires_on,
                "a sink class was declared without its display name or the fire semantics its oracle gives it — "
                "a PoC cannot state how it reproduces without that row being whole");
-        DCHECK(!!(SINKS[i].vectors && SINKS[i].vectors[0]) != (SINKS[i].derive != SINK_DERIVE_NONE),
+        DCHECK(!!(SINKS[i].vectors && SINKS[i].vectors[0][0]) != (SINKS[i].derive != SINK_DERIVE_NONE),
                "a sink class declared both a fixed vector set and a context derivation, or neither — a "
                "breakout comes from exactly one of the two, and a class with neither is seeded no candidates");
     }
@@ -667,29 +713,11 @@ void solve_init(JSContext *ctx) {
            "the @S byte-delivery locator is not distinct from a context locator — one contains the other, so a "
            "probe built to carry the bytes a source encodes would be routed into a context derivation and the "
            "state it reported would be a state of the probe rather than of the page");
-    DCHECK(!strstr(SOLVE_BYTES_LOCATOR, "X9"),
-           "the @S byte-delivery locator carries the fire marker's own bytes — the probe is inert by "
-           "construction and a marker in it would be recorded as a breakout arriving at its sink");
     /* The eval sink's seam. Markup and URL sinks are reached from the host components that perform them; eval and
        the Function constructor are ECMAScript intrinsics, so the engine announces them (JSEvalSinkFunc) and the
        detector is registered here, beside the marker they fire. */
     JS_SetEvalSinkHook(solve_eval_sink);
     (void)ctx;
-}
-
-/* The fire marker on one realm's global, as the realm is built. */
-static void solve_install_fire_marker(JSContext *ctx) {
-    JSValue g = JS_GetGlobalObject(ctx);
-    JSValue fn = JS_NewCFunction(ctx, js_x9, "X9", 0);
-
-    CHECK(!JS_IsException(fn), "solve: OOM making a realm's fire marker");
-    CHECK(JS_DefinePropertyValueStr(ctx, g, "X9", fn, JS_PROP_C_W_E) >= 0,
-          "solve: a realm's global refused the fire marker");
-    JS_FreeValue(ctx, g);
-}
-
-void solve_declare_realm_intrinsics(void) {
-    realm_declare_intrinsic(solve_install_fire_marker);
 }
 
 /* The search for (source, class), or NULL. This is the read half, separate from sink_search because a lookup
@@ -1119,7 +1147,15 @@ static void add_pending(const char *src, const char *root, int sink) {
     sc = sink_class(sink);
     /* A single-context class's written-down vectors are attacks: the seeder may withdraw a contradicted one, and
        the report marks it. */
-    if (sc->vectors) { for (int c = 0; sc->vectors[c]; c++) push_breakout(e, sc->vectors[c], CAND_ESCAPE); }
+    if (sc->vectors) {
+        for (int c = 0; sc->vectors[c][0]; c++) {
+            char v[256];
+            int k = snprintf(v, sizeof v, "%s%s%s", sc->vectors[c][0], solve_witness(), sc->vectors[c][1]);
+
+            CHECK(k > 0 && (size_t)k < sizeof v, "solve: a written-down breakout did not fit its buffer");
+            push_breakout(e, v, CAND_ESCAPE);
+        }
+    }
     else {
         /* The probes, labelled as probes, so the label rather than the push order carries the fact. */
         push_breakout(e, derive_probe(sc->derive), CAND_PROBE);
@@ -1711,8 +1747,8 @@ static void breakout_arrived(Cand *e) {
            "they are bytes this session's record does not hold and the flow carrying them was not rebuilt "
            "from a park record, which means a candidate was assembled outside both of the search's doors "
            "(solve_seed_candidates and solve_resume_candidate) and nothing knows what it is running");
-    /* The marker is a strong partition, not a proof: `X9` is two characters and a minified bundle names things
-       that way, so the substitution must have entered the program. */
+    /* The witness is a strong partition, not a proof: a page's own string can hold its bytes, so the
+       substitution must have entered the program. */
     DCHECK(concolic_candidate_delivered(),
            "an @S breakout was recorded as ARRIVING for a flow whose payload has not entered the program — "
            "the marker these bytes were found by is the page's own, so the ladder is about to advance a "
@@ -1964,15 +2000,15 @@ void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
         if (!(code = cand_sink_cstr(ctx, arg, 1, &rests))) return;   /* the injection did not reach this read */
         e = candidate_write(ctx, SINK_EVAL);
         /* Before the decline: the engine evaluates this string on return whoever owns the write. */
-        if (strstr(code, "X9")) marker_handed(flow_running(), e != NULL);
+        if (strstr(code, solve_witness())) marker_handed(flow_running(), e != NULL);
         if (!e) { JS_FreeCString(ctx, code); return; }   /* another class's or another write's search */
         if (rests) flow_running()->cand_sink_pre = rests;
         /* The survival rung is a distance to this search's own sink, so it is measured only at a write
            candidate_write admitted: bytes surviving into another search's write bring this one no nearer. */
         filter_survived(code);
         {
-            /* The same partition the markup sink makes: a context probe carries the inert locator and no X9, a
-               derived breakout carries X9 and no locator. It also keeps the page's own evals out of the search:
+            /* The same partition the markup sink makes: a context probe carries the inert locator and no witness, a
+               derived breakout carries the witness and no locator. It also keeps the page's own evals out of the search:
                the engine announces every eval, and one on a literal is neither this search's probe nor its
                breakout, so nothing is derived or counted, and the engine still evaluates it once, as the page
                does. Only the breakout branch is an arrival (see Cand.reached).
@@ -1981,13 +2017,13 @@ void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
                weaker executor, since a direct eval runs in the caller's scope and strictness and
                CreateDynamicFunction creates a function without calling it. */
             if (strstr(code, SOLVE_JS_LOCATOR))  { learn_witness(e, code); derive_from_witness(e); }
-            else if (strstr(code, "X9")) {
+            else if (strstr(code, solve_witness())) {
                 const char *m;
                 breakout_arrived(e);
                 /* The context-escaped rung for the JS class, asked of the same §12 scan that built the escape at
                    every occurrence of the marker; the first that begins an input element answers, since the
                    rung is a boolean about the search. */
-                for (m = code; (m = strstr(m, "X9")) != NULL; m += 2)
+                for (m = code; (m = strstr(m, solve_witness())) != NULL; m += strlen(solve_witness()))
                     if (solve_js_at_source(code, (size_t)(m - code))) { escape_reached(e); break; }
             }
             JS_FreeCString(ctx, code);
@@ -2047,7 +2083,7 @@ JSValue solve_eval_sink_source(JSContext *ctx, JSValueConst handler) {
 }
 
 /* The markup fire oracle's walk. Over the real parse of the sink's output, queue every auto-firing handler
-   (`onload`, `onerror`; `onmouseover` needs interaction) as a program of the flow, so X9 fires only if a
+   (`onload`, `onerror`; `onmouseover` needs interaction) as a program of the flow, so the witness posts only if a
    breakout put code in an auto-firing position; innerHTML does not run <script>. It also answers the
    context-escaped rung: a handler attribute whose value carries the marker is an executable position (HTML
    §8.1.1), and the walk returns whether any did. That differs from `fires`, which counts every auto-firing
@@ -2106,7 +2142,7 @@ static void html_fire(Cand *e, JSContext *ctx, const char *html) {
 }
 
 /* The URL fire oracle: navigating to a `javascript:` URL executes its code, so if the delivered URL's scheme is
-   javascript:, the part after the colon is queued as a program of the flow, and X9 fires only if the breakout
+   javascript:, the part after the colon is queued as a program of the flow, and the witness posts only if the breakout
    made the URL a javascript: one. */
 static void url_fire(Cand *e, JSContext *ctx, const char *url) {
     while (*url == ' ' || *url == '\t' || *url == '\n') url++;   /* leading whitespace is ignored by the URL parser */
@@ -2129,17 +2165,17 @@ void solve_url_sink(JSContext *ctx, JSValueConst arg) {
         Cand *e;
         const char *url, *rests;
         /* What the argument's bytes cannot say (see solve_eval_sink). It matters most here: this class has no context
-           probe, so the marker alone identifies its bytes, and a page that builds a URL containing a minified
-           `X9` would otherwise raise the arrival rung and fire its own address. */
+           probe, so the witness alone identifies its bytes, and a page that builds a URL containing the witness
+           would otherwise raise the arrival rung and fire its own address. */
         if (!concolic_candidate_delivered()) return;
         if (!(url = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
-        if (strstr(url, "X9")) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
+        if (strstr(url, solve_witness())) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
         if (!(e = candidate_write(ctx, SINK_URL))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(url);   /* at this search's own write; see solve_eval_sink */
         /* The partition the other two classes make. This class has no probe, so the marker identifies its bytes
-           (both CANDS_URL vectors carry X9), and the page's own javascript: hrefs are not queued per candidate. */
-        if (strstr(url, "X9")) { breakout_arrived(e); url_fire(e, ctx, url); }
+           (both CANDS_URL vectors carry the witness), and the page's own javascript: hrefs are not queued per candidate. */
+        if (strstr(url, solve_witness())) { breakout_arrived(e); url_fire(e, ctx, url); }
         JS_FreeCString(ctx, url);
         return;
     }
@@ -2156,18 +2192,18 @@ void solve_html_sink(JSContext *ctx, JSValueConst arg) {
            the page writes. */
         if (!concolic_candidate_delivered()) return;
         if (!(html = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
-        if (strstr(html, "X9")) marker_handed(flow_running(), 0);
+        if (strstr(html, solve_witness())) marker_handed(flow_running(), 0);
         if (!(e = candidate_write(ctx, SINK_HTML))) { JS_FreeCString(ctx, html); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(html);   /* at this search's own write; see solve_eval_sink */
         {
             /* Two candidate kinds reach this write, each told apart by bytes the other cannot contain: the context
-               probe carries the inert locator and no X9, a derived breakout carries X9 and no locator. Only the
-               marker can fire, since html_fire reports only through an auto-firing handler whose code calls X9,
+               probe carries the inert locator and no witness, a derived breakout carries the witness and no locator. Only
+               the witness can fire, since html_fire reports only through an auto-firing handler whose code posts it,
                so a string without it is not parsed at all; otherwise every innerHTML the page writes would be
                parsed once per candidate. */
             if (strstr(html, SOLVE_HTML_LOCATOR)) { learn_witness(e, html); derive_from_witness(e); }
-            else if (strstr(html, "X9"))          { breakout_arrived(e); html_fire(e, ctx, html); }
+            else if (strstr(html, solve_witness())) { breakout_arrived(e); html_fire(e, ctx, html); }
             JS_FreeCString(ctx, html);
         }
         return;

@@ -95,7 +95,7 @@ typedef void (*SolveJsEmit)(void *user, const char *breakout);
    two candidates of one search and firing picks, which is §@S's own rule. The constraint still gates each.)
    So for a single-spelling state the constraint does not pick an escape, it DECIDES WHETHER THE ONE ESCAPE
    EXISTS AT ALL: the special-query percent-encode set
-   (URL §1.3 "Percent-encoded bytes") holds U+0027 APOSTROPHE, so `';X9()//` is unsatisfiable through
+   (URL §1.3 "Percent-encoded bytes") holds U+0027 APOSTROPHE, so `';W//` is unsatisfiable through
    `location.search` and emitting it spends a whole document re-run to arrive as `%27`. Zero is then the
    honest answer and the search is parked, exactly as it is for §13.2.5.5 PLAINTEXT. */
 int solve_js_breakouts(const char *output, const SolveDelivered *d, SolveJsEmit emit, void *user);

@@ -170,7 +170,7 @@ const char *concolic_src_c(JSValueConst v);           /* INJECTION IDENTITY: whi
  *
  * ONE FIELD ANSWERED BOTH, AND THE REPORT IT PRODUCED WAS FALSE IN THE WORST DIRECTION. A page doing
  * `eval("var t='" + location.hash.slice(1) + "';")` was fired by this engine on real Chrome at
- * `http://127.0.0.1:8781/#';X9()//` — one navigation, the one actually performed — and the popup's
+ * `http://127.0.0.1:8781/#';W//` — one navigation, the one actually performed — and the popup's
  * reproduction envelope said "the engine declares no browser delivery for this source — ... there is no
  * navigation that reproduces it". `.slice` is a field read of the concolic, so concolic_exotic_get minted
  * `{location.hash}.slice`, the call minted `{location.hash}.slice()`, and the source registry — an exact
@@ -676,7 +676,7 @@ int         concolic_candidate_delivered(void);
    and hands it to the source RAW, so a candidate containing `<` looked like it broke out of an HTML sink fed
    from `location.hash` — when a real browser percent-encodes `<` in a fragment, so the page would have read
    `%3C` and nothing would have happened. CLAUDE.md states the consequence directly: a raw-hash HTML breakout is
-   a FALSE PoC unless the app decodes it, while a JS-context one (`';X9()//`) is REAL, because the fragment set
+   a FALSE PoC unless the app decodes it, while a JS-context one (`';W//`) is REAL, because the fragment set
    encodes backtick and NOT the apostrophe. Those two outcomes are the same candidate through the same source;
    only the delivery tells them apart.
    `encode` lists the bytes this component percent-encodes (C0 controls and DEL are always encoded, so they are

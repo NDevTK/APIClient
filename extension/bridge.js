@@ -1454,6 +1454,36 @@ const _attackerSiteReady = (async () => {
          "writer");
   self.attackerSiteStated(stored !== null && self.attackerSiteRecordIs(stored) ? stored : null);
 })();
+/* The witness marker every instance's breakouts post (solver/solve.h: fifteen decimal digits, the first not
+   zero), minted once into the `prefs` store and stated to each instance at boot, so a candidate parked in one
+   session fires the same bytes in the next and live verify's witness reads the attacker page's post for it.
+   This zone is its only writer, so an unreadable stored value is corruption. */
+const WITNESS_MARKER_CLASS = /^[1-9][0-9]{14}$/;
+function witnessMarkerMint() {
+  const digits = [];
+  while (digits.length < 15) {
+    /* Rejection sampling keeps each digit uniform: 250 is the largest multiple of ten a byte holds. */
+    for (const b of crypto.getRandomValues(new Uint8Array(16)))
+      if (b < 250 && digits.length < 15 && (digits.length > 0 || b % 10 !== 0)) digits.push(b % 10);
+  }
+  return digits.join("");
+}
+let _witnessMarker = null;
+const _witnessMarkerReady = (async () => {
+  let stored = await frontierPref("witnessMarker");
+  DCHECK(stored === null || WITNESS_MARKER_CLASS.test(stored),
+         "the stored witness marker " + JSON.stringify(stored) + " is outside its class — this zone is its only writer");
+  if (stored === null) {
+    stored = witnessMarkerMint();
+    await frontierPrefPut("witnessMarker", stored);
+  }
+  _witnessMarker = stored;
+})();
+self.witnessMarkerNow = function witnessMarkerNow() {
+  DCHECK(_witnessMarker !== null, "the witness marker was read before its restore landed — an instance is stated " +
+                                  "it only after _witnessMarkerReady, and live verify needs an instance's result");
+  return _witnessMarker;
+};
 /* The write-back, taken off the table rather than off the message that changed it, so a grant the chokepoint
    refused is never persisted. */
 function egressPolicyPersist() {
@@ -3742,6 +3772,9 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   await _attackerSiteReady;
   if (self.attackerSiteNow() !== null)
     await rend.renderer.setAttackerSite({ site: self.attackerSiteNow().site });
+  /* And the witness marker, in the same window: every breakout the instance constructs carries it. */
+  await _witnessMarkerReady;
+  await rend.renderer.setWitnessMarker({ marker: self.witnessMarkerNow() });
   /* And the module this renderer runs, which this zone instantiated from programOnce's bytes: the engine's
      binary digest is this statement, never one a residue makes about itself (SECURITY.md). */
   await rend.renderer.setBinaryDigest({ digest: await programDigest() });

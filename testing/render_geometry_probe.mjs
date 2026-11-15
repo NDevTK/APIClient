@@ -197,6 +197,8 @@ async function drive(gluePath, html, steps) {
   while (M.ccall('qjs_load', 'number', [], []) === 1) {}   /* the load qjs_init began, a work quantum per call */
   /* A document this driver names, as a person names a seed (solver/engine.h's engine_set_arrival). */
   M.ccall('qjs_set_arrival', null, ['number'], [cs('observed,undriven,unpinned')]);
+  /* The witness marker (solver/solve.h): a fixed token holding every digit of its class. */
+  M.ccall('qjs_set_witness_marker', null, ['number'], [cs('102345678976543')]);
   M.ccall('qjs_begin', 'void', ['number'], [cs('')]);
 
   /* `qjs_pending` is a SET keyed on the request's identity and is re-reported every step, so accumulating it

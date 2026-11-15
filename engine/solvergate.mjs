@@ -730,6 +730,8 @@ async function child(docPath, schedName) {
     /* Each fixture is a document this gate names, as a person names a seed (solver/engine.h's
        engine_set_arrival). */
     e.M.ccall("qjs_set_arrival", null, ["number"], [e.cs("observed,undriven,unpinned")]);
+    /* The witness marker (solver/solve.h): a fixed token holding every digit of its class. */
+    e.M.ccall("qjs_set_witness_marker", null, ["number"], [e.cs("102345678976543")]);
     e.M.ccall("qjs_begin", "void", ["number"], [e.cs(recipes)]);
     if (sched === "park" && recipes === "")
       /* PARKED BEFORE THE FIRST PICK. engine_sched_slice takes the park at the top of the slice with no flow

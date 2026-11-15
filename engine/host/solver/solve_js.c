@@ -3,6 +3,7 @@
    (https://tc39.es/ecma262/multipage/ecmascript-language-lexical-grammar.html); the escape for each state is
    that state's own exit, not a vector chosen beside it. */
 #include "solver/solve_js.h"
+#include "solver/solve.h"
 #include "check.h"
 #include <stdarg.h>
 #include <stdint.h>
@@ -587,8 +588,8 @@ static Hole scan(Scan *z) {
                    IS AT JS_SOURCE — what the injected call is juxtaposed against. The token it is juxtaposed
                    against is the page's PREFIX ALONE (`retur` of `return`, `typeof` of `typeofX`), so the
                    classification is asked of `at - i` bytes and not of the whole name the page would have
-                   had: which of those two the exit leaves behind is the entire difference between `;X9()`
-                   and ` X9()`, and §12.7.2's ReservedWord list is what tells them apart.
+                   had: which of those two the exit leaves behind is the entire difference between `;W`
+                   and ` W`, and §12.7.2's ReservedWord list is what tells them apart.
                    `sol` IS 0 BY CONSTRUCTION and is written rather than left: a token began before the hole
                    and §12.3's LineTerminator would have ended it, so nothing separates the call from it and
                    §12.10.1 supplies no semicolon. */
@@ -645,7 +646,7 @@ static int emit_one(SolveJsEmit emit, void *user, int *n, const SolveDelivered *
 static int construct(Hole h, const SolveDelivered *d, SolveJsEmit emit, void *user) {
     /* TWO SLOTS, AND THE SECOND IS NOT A SECOND GUESS — it is the one place where §12 hands the question to
        the SYNTACTIC grammar and this component still has an answer worth firing. `if (a)` and `f()` end in
-       the SAME `)`, and the first accepts `X9()` juxtaposed against it while the second requires `;X9()`; no
+       the SAME `)`, and the first accepts `W` juxtaposed against it while the second requires `;W`; no
        classification recorded beside `prev` can separate them, because what differs is which production the
        `)` closes. CLAUDE.md §@S already decides what to do with a question re-execution can settle: it says @S
        searches freely for a firing input because emission is working-PoC-only and fire-verified, so a wrong
@@ -654,7 +655,9 @@ static int construct(Hole h, const SolveDelivered *d, SolveJsEmit emit, void *us
        reads as a claim about ECMAScript and reports as fabricated, which is a wrong finding at a site nobody
        can repair.) So both spellings are pushed as two candidates of ONE search and the fire picks. Every
        other state fills one slot. */
-    const char *escape[2] = { NULL, NULL };
+    /* Each spelling is the bytes before the witness and the bytes after it (solve.h's solve_witness, written W in
+       this file's comments). */
+    const char *escape[2] = { NULL, NULL }, *after[2] = { NULL, NULL };
     char pend[8];
     int n = 0, i, owed;
 
@@ -667,61 +670,61 @@ static int construct(Hole h, const SolveDelivered *d, SolveJsEmit emit, void *us
            when a LineTerminator separates it from the previous token, when the offending token is `}`, or at a
            do-while's `)`. So a call juxtaposed against a preceding token that ENDS an expression, on the same
            line, is not an ASI site at all — it is a SyntaxError. `eval("f()" + x)` with the derived escape was
-           `f()X9()`, which does not parse, so the candidate never compiled, never fired, and the search parked
+           `f()W`, which does not parse, so the candidate never compiled, never fired, and the search parked
            reporting a breakout it had supposedly tried. The separator is written exactly where §12.10.1 does
            not supply one, and nowhere else: after an operator (`cfg=`) a `;` would itself be the SyntaxError.
            (This is the citation that was wrong rather than merely imprecise — it read §12.6 Tokens, and input
             elements are §12. Checking it is what found the missing separator.) */
-        if (h.sol || h.prev == PREV_NONE || h.prev == PREV_OPERATOR) escape[0] = "X9()";
-        else if (h.prev == PREV_OPERAND) escape[0] = ";X9()";
+        if (h.sol || h.prev == PREV_NONE || h.prev == PREV_OPERATOR) { escape[0] = ""; after[0] = ""; }
+        else if (h.prev == PREV_OPERAND) { escape[0] = ";"; after[0] = ""; }
         else {
             /* THE CRASH THAT STOOD HERE PRESCRIBED A REMEDY THAT CANNOT BE BUILT, AND THAT IS THE FINDING.
                It said the five PREV_AMBIG tokens "split differently and each is decidable", and asked for "a
                second classification recorded beside `prev` at each of the sites that sets it — one word of
-               spec per site". Its own worked example refutes it: `f()X9()` does not parse and `if (a)X9()`
+               spec per site". Its own worked example refutes it: `f()W` does not parse and `if (a)W`
                does, and BOTH sites write a `)` — so the fact that decides the boundary is which production
                that `)` closes, which is the syntactic grammar and not something the site setting `prev` can
                know. Its reading of the other four was wrong in the same direction rather than merely
                incomplete: `await` and `of` were said to FORBID the separator, and each is a plain
-               IdentifierReference outside an async body or a for-of head, where `await;X9()` parses and
-               `await X9()` does not.
+               IdentifierReference outside an async body or a for-of head, where `await;W` parses and
+               `await W` does not.
                WHAT IS TRUE OF ALL FIVE IS THAT EACH SPELLING PARSES IN SOME READING AND FIRES WHEN IT DOES:
-               `if(a)X9()` / `f();X9()`, `{}X9()` / `x={};X9()`, `for(x of X9())`, `yield X9()` (which CALLS
-               X9 and yields its result) / `yield;X9()`, `await X9()` / `await;X9()`. So both are emitted and
+               `if(a)W` / `f();W`, `{}W` / `x={};W`, `for(x of W)`, `yield W` (which CALLS
+               W and yields its result) / `yield;W`, `await W` / `await;W`. So both are emitted and
                re-execution decides, which is §@S's own rule for exactly this shape. */
-            escape[0] = ";X9()";
-            escape[1] = "X9()";
+            escape[0] = ";"; after[0] = "";
+            escape[1] = ""; after[1] = "";
         }
         break;
-    case JS_STR_SINGLE:  escape[0] = "';X9()//";  break;   /* §12.9.4 SingleStringCharacters end at `'` */
-    case JS_STR_DOUBLE:  escape[0] = "\";X9()//"; break;   /* §12.9.4 DoubleStringCharacters end at `"` */
+    case JS_STR_SINGLE:  escape[0] = "';"; after[0] = "//";  break;   /* §12.9.4 SingleStringCharacters end at `'` */
+    case JS_STR_DOUBLE:  escape[0] = "\";"; after[0] = "//"; break;   /* §12.9.4 DoubleStringCharacters end at `"` */
     case JS_TEMPLATE:
         /* §12.9.6 TemplateCharacters end at `${` into a substitution whose expression is EVALUATED, and `}`
            returns to a TemplateMiddle/TemplateTail — so the template's own backtick still closes it and this
            exit is strictly shorter than one that ends the literal. The deleted CANDS_JS could not express it:
            its backtick closed a literal whose terminator was still ahead, which parses as a second template. */
-        escape[0] = "${X9()}";
+        escape[0] = "${"; after[0] = "}";
         break;
     case JS_COMMENT_LINE:
         /* §12.4: "the LineTerminator at the end of the line is not considered to be part of the single-line
            comment" — so one byte leaves the state, and §12.10 rule 1 supplies the semicolon across it. */
-        escape[0] = "\nX9()";
+        escape[0] = "\n"; after[0] = "";
         break;
-    case JS_COMMENT_BLOCK: escape[0] = "*/;X9();/*";  break;   /* §12.4 MultiLineComment, left then re-opened */
-    case JS_RE_BODY:       escape[0] = "/;X9()//";    break;   /* §12.9.5 RegularExpressionBody ends at `/` */
+    case JS_COMMENT_BLOCK: escape[0] = "*/;"; after[0] = ";/*";  break;   /* §12.4 MultiLineComment, left then re-opened */
+    case JS_RE_BODY:       escape[0] = "/;"; after[0] = "//";    break;   /* §12.9.5 RegularExpressionBody ends at `/` */
     case JS_RE_BODY_FIRST:
         /* THE SAME EXIT, PLUS THE ONE CHARACTER §12.9.5 REQUIRES IT TO HAVE. Nothing of the body precedes the
            hole, so closing immediately would write `//`, which Note 2 makes a §12.4 SingleLineComment and not
            an empty literal — the fire would be inside the comment it wrote. `a` is a RegularExpressionChar and
            a RegularExpressionFirstChar (that production excludes only `*`, `\`, `/` and `[`), so one character
            is the whole of the difference. */
-        escape[0] = "a/;X9()//";
+        escape[0] = "a/;"; after[0] = "//";
         break;
-    case JS_RE_CLASS:      escape[0] = "]/;X9()//";   break;   /* §12.9.5 RegularExpressionClass ends at `]` */
+    case JS_RE_CLASS:      escape[0] = "]/;"; after[0] = "//";   break;   /* §12.9.5 RegularExpressionClass ends at `]` */
     case JS_RE_FLAGS:
         /* §12.9.5 RegularExpressionFlags is an IdentifierPartChar run; `;` is not one, so the literal ends
            there and there is no exit character to write at all. */
-        escape[0] = ";X9()//";
+        escape[0] = ";"; after[0] = "//";
         break;
 
     case JS_IN_IDENT:
@@ -731,7 +734,7 @@ static int construct(Hole h, const SolveDelivered *d, SolveJsEmit emit, void *us
            IdentifierName ends at the first code point that is not an IdentifierPart, and writing one IS the
            exit. What the crash was actually describing is the second half of its own sentence: the truncated
            prefix is left standing where the syntactic grammar will read it, and if it is an undefined
-           IdentifierReference the program throws a ReferenceError before X9 runs. That is an ordinary parked
+           IdentifierReference the program throws a ReferenceError before W runs. That is an ordinary parked
            @S search — the candidate does not fire and is discarded — and never a reason to construct nothing,
            because the prefix a page concatenates onto is usually a name that page has.
            WHICH exit byte is §12.10.1's question asked of the token the truncation leaves BEHIND, which is why
@@ -759,9 +762,9 @@ static int construct(Hole h, const SolveDelivered *d, SolveJsEmit emit, void *us
            as str_end and tmpl_chars already do, and let `owed` reach this arm. Its absence shows as an eval
            sink whose witness holds a backslash inside the identifier ahead of the locator and whose candidates
            never once fire. */
-        if (h.prev == PREV_OPERATOR)     escape[0] = " X9()";
-        else if (h.prev == PREV_OPERAND) escape[0] = ";X9()";
-        else { escape[0] = ";X9()"; escape[1] = " X9()"; }
+        if (h.prev == PREV_OPERATOR)     { escape[0] = " "; after[0] = ""; }
+        else if (h.prev == PREV_OPERAND) { escape[0] = ";"; after[0] = ""; }
+        else { escape[0] = ";"; after[0] = ""; escape[1] = " "; after[1] = ""; }
         break;
     case JS_IN_NUMBER:
         /* NO DIGIT TERMINATES A NumericLiteral — a digit CONTINUES one, which is the opposite of what the
@@ -782,7 +785,7 @@ static int construct(Hole h, const SolveDelivered *d, SolveJsEmit emit, void *us
            a run every one of those productions is left-recursive in. It is the same argument the pending-`n`
            filler below makes for §12.9.4's SingleEscapeCharacter — one byte, legal in every state that can
            owe it. */
-        escape[0] = "0;X9()";
+        escape[0] = "0;"; after[0] = "";
         break;
     case JS_IN_PRIVATE:
         /* §12.7 `PrivateIdentifier :: # IdentifierName`, so the exit is the IdentifierName's exit and nothing
@@ -798,7 +801,7 @@ static int construct(Hole h, const SolveDelivered *d, SolveJsEmit emit, void *us
            (`this.#pre`), and §12.10.1 supplies no semicolon against it. NO TRAILING `//`, for the reason
            JS_IN_IDENT gives above — a token orphans no terminator, and a real engine measured the comment
            turning this very state's fixture into a SyntaxError by eating the `}` that closes the method. */
-        escape[0] = ";X9()";
+        escape[0] = ";"; after[0] = "";
         break;
     case JS_IN_PRIVATE_FIRST:
         /* NO ESCAPE, AND THAT IS THE ANSWER RATHER THAN A GAP. §12.7 gives `#` no meaning alone —
@@ -892,7 +895,7 @@ static int construct(Hole h, const SolveDelivered *d, SolveJsEmit emit, void *us
            "above either fills the first slot or returns, so an empty one means a state was added to HoleState "
            "and given no answer, and the breakout emitted would be whatever the stack held");
     for (i = 0; i < 2; i++)
-        if (escape[i]) emit_one(emit, user, &n, d, "%s%s", pend, escape[i]);
+        if (escape[i]) emit_one(emit, user, &n, d, "%s%s%s%s", pend, escape[i], solve_witness(), after[i]);
     return n;
 }
 

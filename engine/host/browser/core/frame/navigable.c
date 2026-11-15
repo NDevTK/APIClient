@@ -5216,7 +5216,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
        navigation" — "if url's scheme is `javascript`: QUEUE A GLOBAL TASK on the navigation and traversal task
        source given navigable's active window to NAVIGATE TO A javascript: URL … and return"; and §7.4.2.3.2
        "The javascript: URL special case" step 7 — "let newDocument be the result of EVALUATING A javascript:
-       URL given targetNavigable, url, initiatorOrigin, and userInvolvement". So `window.open("javascript:X9()")`
+       URL given targetNavigable, url, initiatorOrigin, and userInvolvement". So `window.open("javascript:W")`
        runs the program, and this member had no arrival at all.
        IT IS GATED ON STEP 4's OWN CONDITION AND ON NOTHING ELSE. "If url is not the empty string" is what makes
        the encoding-parse happen, so `window.open()` and `window.open("")` reach no destination and are not

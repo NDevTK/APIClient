@@ -4676,7 +4676,7 @@ static JSValue gate_read(JSContext *ctx, int k)
    fact lives and how it travels). It is the precondition of every observation about a candidate's bytes:
    solve.c's sink entries test `concolic_is(arg)`, which is true of every literal the page writes, so without
    this the survival rung would measure the longest run of candidate bytes in strings the page built itself,
-   and a breakout is punctuation (`'><svg onload=X9()>`) found in almost any markup.
+   and a breakout is punctuation (`'><svg onload=W>`) found in almost any markup.
    0 is not "not yet": it states that nothing in this program is this flow's, so a string that looks like the
    candidate's is the page's own. Read at the sink, never latched by a reader.
    It is not FLOW_RUNG_DELIVERED (flow.h), the WFQ's monotone comparator coordinate: this is the live answer

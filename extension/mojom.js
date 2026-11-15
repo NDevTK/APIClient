@@ -863,6 +863,15 @@
                  "person's configuration (lib/attacker-site.js) and the engine CHECKs again" }],
         reply: [WORKING_SET] },
 
+      /* The witness marker the zone minted (main.c's qjs_set_witness_marker), stated in the same window as the
+         attacker's site: every breakout a search constructs carries it. */
+      { ordinal: 39, name: "SetWitnessMarker",
+        params: [
+          { name: "marker", type: "string", retained: false,
+            why: "fifteen decimal digits, the first not zero, which the zone minted (bridge.js witnessMarkerMint) " +
+                 "and the engine CHECKs again" }],
+        reply: [WORKING_SET] },
+
       /* Set-Cookie fields for this instance's jar (main.c's qjs_receive_cookies): every pair of a response the
          zone fetched whose URL has this cluster's origin, crossing after `Init` and before `Begin` for the
          root, and before `Join` for a joined document. */

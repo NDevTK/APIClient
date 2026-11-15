@@ -805,13 +805,16 @@ origin and performs no act of the victim's there: it holds no `debugger` permiss
 input, and `chrome.scripting` injects only into the attacker tab it opened. Its signal is one-sided: a hit says
 the payload's code ran in a document of the delivered origin, not that the sink produced the post.
 
-- `startExploitProbe` in `offscreen-brain.js` mints the marker with `crypto.randomUUID`, and `buildLiveDelivery`
-  rewrites the engine's fire marker into `(opener||parent).postMessage('<marker>','*')`, a post to the attacker
-  page that opened or embeds the delivered document. Every delivery opens the address of the record's `attack`
-  (`solver/attack.c`): the engine composes it from the reads its fired world answered, every address source
-  already placed, and the zone composes none of it. An `address` delivery produces a PoC from it, unless the
-  marker reaches it percent-encoded (a query tuple), which is a stated reason until the engine solves the
-  witness bytes itself. A `cross-document-message` delivery whose acts are
+- The zone mints the witness marker once into its `prefs` store (`witnessMarkerMint` in `bridge.js`: fifteen
+  decimal digits from `crypto.getRandomValues`) and states it to every instance at boot
+  (`SetWitnessMarker`, `qjs_set_witness_marker`). Every breakout the engine solves and fires carries its
+  witness, `void(opener||parent).postMessage(<marker>,String.fromCharCode(42))` (`solver/solve.h`), a post to
+  the attacker page that opened or embeds the delivered document, so Chrome receives the bytes the engine
+  proved against the page's filters and transforms, and `buildLiveDelivery` edits none of them.
+  `startExploitProbe` keys each session by a `crypto.randomUUID`. Every delivery opens the address of the
+  record's `attack` (`solver/attack.c`): the engine composes it from the reads its fired world answered, every
+  address source already placed, and the zone composes none of it. An `address` delivery produces a PoC from
+  it. A `cross-document-message` delivery whose acts are
   messages on one route, with data, from one origin under the attacker site (or none stated) produces one too
   (`_messagePosts`): the attacker page opens the victim and posts the acts' data in order every 250 ms over the
   wait, or embeds it and posts after its load, each post targeting the victim's origin, and the attacker page
@@ -848,7 +851,7 @@ the payload's code ran in a document of the delivered origin, not that the sink 
   latches `delivered` when its url is the delivered address and its frame is the session's route. A document of
   the delivered origin committed at the address apart from the payload's component is recorded as a near miss.
 - The firing witness is the attacker document's: `pocAttackerWitness` relays a trusted `message` event whose
-  data is the marker as `PROBE_HIT`, with the event's origin, which HTML §9.3.3 "Posting messages" stamps with
+  data is the witness marker as `PROBE_HIT` under the session's id, with the event's origin, which HTML §9.3.3 "Posting messages" stamps with
   the poster's; a page script can dispatch a `MessageEvent` but not a trusted one. `_recordProbeHit` records
   every hit and marks it `attributed: false`, with its reason, when the session delivered nothing, when the
   browser's `MessageSender` names a document other than the attacker tab's top frame this session armed, or when
@@ -857,8 +860,9 @@ the payload's code ran in a document of the delivered origin, not that the sink 
 - `POC_RAN` is the attacker document's own account of its run; the offscreen records the browser-stated origin
   beside it and treats it as an explanation, never as evidence of a delivery.
 - The marker rides inside the payload, which is delivered in the page's own address, so any script of the
-  delivered origin that can read it can post it to the attacker page. A positive is fabricable by the origin
-  under test and a negative is suppressible by it. A delivered document whose `opener` is severed (its
+  delivered origin that can read it can post it to the attacker page. The marker is the frontier's, not the
+  session's, so a document of that origin that kept it from an earlier delivery can post it in a later session.
+  A positive is fabricable by the origin under test and a negative is suppressible by it. A delivered document whose `opener` is severed (its
   Cross-Origin-Opener-Policy) and which is not framed has no window to post to, so it fires unwitnessed. The
   verdicts `_pollVerify` renders say so: the fired verdict states that it is not proof the sink produced the
   post, and every non-firing verdict states that it is not a statement that the sink is safe.
@@ -909,7 +913,7 @@ Each residual states what is not covered, what would close it, and how its absen
 | Authority in a path segment | `url-authority` matches capability-URL parameter names and the JWS prefix only; an opaque token in a path reads `unknown` | read the signal off the engine, whose park knows which source each segment came from | `url-authority=unknown` doing all the work at a widened origin whose addresses carry capability tokens |
 | Engine-stated signals | `destination`, `provenance` and `witness` are the engine's words, so an engine that states `observed` or `unpinned` falsely for a request made on its own path reaches the default arms. A document's own drive and witness marks are not this case: the zone's record floors them. What fires is still an uncredentialed GET under every other gate | none in this design; `actor` and the document record are the parts that do not rest on the engine | requests firing by default at an unwidened origin whose provenance the run's own log contradicts |
 | The control is the safety | with nothing refused at every setting, a person who ticks a row without reading it permits its consequence | the surface stating each row's consequence and reliability (built); nothing removes the person's choice | a widened origin firing requests its owner did not expect |
-| Same-origin probe-hit fabrication | the marker is in the delivered address, so any script of the delivered origin that reads it can post it to the attacker page, and the post's origin is all the witness learns of its sender | irreducible by this mechanism | a fired verdict for a sink that never fired, on a page that reads its own address |
+| Same-origin probe-hit fabrication | the marker is in the delivered address, so any script of the delivered origin that reads it can post it to the attacker page, and the post's origin is all the witness learns of its sender; the marker is stable across sessions (a parked candidate's bytes resume verbatim), so a document of that origin that stored it once can post it in every later session | within one delivery, irreducible by this mechanism; across sessions, a marker per verify session, which needs the record to state the witness's marker as a slot of the class the engine proved and the engine to fire the session's instance | a fired verdict for a sink that never fired, on a page that reads its own address or kept a marker from an earlier delivery | a fired verdict for a sink that never fired, on a page that reads its own address |
 | Hit attribution is not tied to the delivered document | `_recordProbeHit` attributes a post from the delivered origin; it does not establish that the posting window is the document `_recordProbeDelivery` latched | the witness comparing the message's `source` with the window the attacker page opened or embeds, which is held in that page's `MAIN` world | an attributed hit while a second document of the delivered origin holds the marker |
 | A registered domain's message origin | a PoC whose message act's origin is `registered-domain` is stated as engine-fired, live-unverified, since no attacker site the person configured holds that name | the person's statement of a registered domain they hold, configured like the attacker site and opened at the act's origin | a PoC whose message act is `originOwned:"registered-domain"` answering `pocWhy` where `attacker-site` message PoCs beside it arm a Run button |
 | Passive learning is page-claimed | `RESPONSE_BODY`, `CONTENT_FORM_SUBMIT` and the `sourceOrigin` / `targetOrigin` on `PM_RECV` / `MC_OPEN` records are built in the page's renderer, and any script there can dispatch the wrapper events, so a page can file records under any address or origin. They do not reach the engine as an `event.origin` | none at this layer; the popup labels them as claims (`_claimedOriginPair`) and refuses to reply to a non-origin (`_isRealTargetOrigin`) | records for an origin the person never visited, learned while on an unrelated page |

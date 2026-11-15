@@ -1670,9 +1670,8 @@ function _messageActsWhy(acts) {
       : "this layer posts messages only for a cross-document-message delivery.");
 }
 
-/* The posts a cross-document-message PoC makes, from its message acts: {route, origin, data: [...]}, with each
-   act's data carrying the marker call where the engine's fire marker stood; or {why} for acts no one attacker
-   window reproduces. Every act is a message with data, all on one route (HTML §9.3.3 "Posting messages" from
+/* The posts a cross-document-message PoC makes, from its message acts: {route, origin, data: [...]}, each act's
+   data as the engine fired it, its witness included; or {why} for acts no one attacker window reproduces. Every act is a message with data, all on one route (HTML §9.3.3 "Posting messages" from
    the window that opened the victim, or from the document embedding it), and all from one origin: the
    attacker site's own (an `attacker-site` act origin, or none stated). A registered domain's origin needs a
    domain the person holds, so it is stated (_messageActsWhy).
@@ -1680,7 +1679,7 @@ function _messageActsWhy(acts) {
    person and the attacker window would have to perform in the engine's order. Next diff builds: the posts
    interleaved with the person's numbered steps, each post armed behind the step before it. Absence shows as: a
    message PoC with a non-message act answering this function's mixed-acts reason. */
-function _messagePosts(acts, call) {
+function _messagePosts(acts) {
   var msgs = acts ? acts.filter(function (a) { return a.kind === "message"; }) : [];
   if (msgs.length === 0)
     return { why: "the engine stated no message act, so there is no data to post" };
@@ -1701,18 +1700,8 @@ function _messagePosts(acts, call) {
   if (origins.length > 1)
     return { why: "its messages need two sender origins (" + origins.join(", ") + "), which no one attacker " +
                   "window has" };
-  function mark(v) {
-    if (typeof v === "string") return v.split("X9()").join(call).split("X9").join(call);
-    if (Array.isArray(v)) return v.map(mark);
-    if (v !== null && typeof v === "object") {
-      var o = {};
-      Object.keys(v).forEach(function (k) { o[k] = mark(v[k]); });
-      return o;
-    }
-    return v;
-  }
   return { route: route, origin: origins.length === 1 ? origins[0] : null,
-           data: msgs.map(function (a) { return mark(a.data); }) };
+           data: msgs.map(function (a) { return a.data; }) };
 }
 
 /* The address the engine's attack opens (solver/attack.c): the victim's address with every address source the
@@ -1733,22 +1722,16 @@ function _attackAddress(attack, pinnedSources) {
   return { url: attack[0].address };
 }
 
-function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack, marker,
+function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack,
                            principalDemand, principalPins, precondition, acts, waitMs, pinnedSources) {
   DCHECK(typeof poc === "string" && poc.length > 0,
          "an @S live-verify was started with no engine poc — solve_json_array emits `poc` on every fire-verified "
          + "entry and only on those, so a probe without one is being built for a PARKED search (sink=" + sinkName + ")");
-  DCHECK(typeof marker === "string" && marker.length > 0,
-         "an @S live-verify was started with no correlation marker — the marker rides INSIDE the payload as "
-         + "a post of '<id>' to the attacker page and is the only thing that ties a real Chrome hit back to this session");
-  /* The witness the payload carries: when it runs in the delivered document it posts the marker to the window
-     that opened it (`opener`) or embeds it (`parent`), the attacker page, whose own listener relays it
-     (background.js pocAttackerWitness). No extension code runs in the delivered document. */
-  var call = "(opener||parent).postMessage('" + marker + "','*')";
-  // The engine's X9 is a bare fire-marker: `onerror=X9`, `javascript:X9`, `';X9()//`. Map every X9 (call or
-  // ref form) to the witness call so the real sink, on firing, posts the proof. Its structure (breakout
-  // + gate prefix + surviving transforms) is untouched.
-  var payload = String(poc).split("X9()").join(call).split("X9").join(call);
+  /* The payload is the engine's bytes, its witness included (solver/solve.h): when it runs in the delivered
+     document it posts this zone's witness marker to the window that opened it (`opener`) or embeds it
+     (`parent`), the attacker page, whose own listener relays it (background.js pocAttackerWitness). No
+     extension code runs in the delivered document, and this layer edits none of the bytes. */
+  var payload = String(poc);
   var context = "engine:" + (sinkName || "?");
   var out = { pocJs: null, payload: payload, context: context, source: source || null };
   if (precondition) {
@@ -1791,22 +1774,12 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
   }
   if (delivery === "address") {
     /* The payload rides the victim's own address, already placed by the engine at the component its prefix
-       names (deliveryPrefix only labels that component for the near-miss reading).
-       Named residual. Not covered: the witness. The engine fire-verified its marker `X9`, and this arm replaces
-       the marker's spelling in the address with the witness call, so Chrome receives bytes the engine did not
-       prove, and a marker a tuple's serializer encoded (`X9%28%29`) has no spelling to replace. Next diff
-       builds: the engine solving and firing the witness expression itself. Absence shows as: a keyed-query PoC
-       answering this arm's encoded-marker reason. */
+       names (deliveryPrefix only labels that component for the near-miss reading). */
     DCHECK(deliveryPrefix === "#" || deliveryPrefix === "?",
            "an `address` delivery arrived whose component is neither `#` nor `?` (got "
            + JSON.stringify(deliveryPrefix) + ") — the result door (docSink) admits only those two");
-    if (pageUrl.indexOf("X9%28") >= 0) {
-      out.why = "the engine's fire marker reaches this address percent-encoded by the query's serializer, so the "
-              + "witness has no spelling to take its place until the engine solves the witness bytes itself.";
-      return out;
-    }
     var frag = deliveryPrefix === "#";
-    out.targetUrl = pageUrl.split("X9()").join(call).split("X9").join(call);
+    out.targetUrl = pageUrl;
     out.targetOrigin = new URL(pageUrl).origin;   // compared against the browser's MessageSender.origin, never the reverse
     // Which component holds the payload: the near-miss reading compares the address apart from it.
     out.deliveryComponent = frag ? "fragment" : "query";
@@ -1883,7 +1856,7 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
       return out;
     }
     if (msgWhy) {
-      var posts = _messagePosts(acts, call);
+      var posts = _messagePosts(acts);
       if ("why" in posts) {
         out.why = _pgWhy + posts.why;
         return out;
@@ -1971,8 +1944,8 @@ function startExploitProbe(msg) {
   }
 
   const wait = Math.max(1000, Math.min(30000, Number(waitMs) || 6000));
-  // The correlation id is a crypto.randomUUID — it rides INSIDE the payload, posted back to the attacker page,
-  // where its witness relays it, and keys this session. Never placed in the URL.
+  // The session's id, a crypto.randomUUID: the attacker page's witness relays a hit under it. The payload carries
+  // the zone's witness marker instead, which every session shares (bridge.js witnessMarkerNow).
   const marker = (self.crypto && crypto.randomUUID)
     ? crypto.randomUUID()
     : ("probe-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10));
@@ -2032,12 +2005,12 @@ function startExploitProbe(msg) {
     /* The origin the attacker page must have, for a message PoC whose acts name one; null opens the site's root. */
     attackerOrigin: null,
   };
-  // ENGINE AGREEMENT: perform the delivery the ENGINE declared, carrying its EXACT poc (X9 -> the witness post).
+  // ENGINE AGREEMENT: perform the delivery the ENGINE declared, carrying its EXACT poc, the witness included.
   // The user runs it by clicking Run on the ATTACKER PAGE, a real registrable origin the trusted zone opens as
   // an ordinary tab and the service worker's named injectors arm; that real click is the user activation
   // window.open needs. When the real page's sink fires, the payload posts the marker to the attacker page, whose
   // witness relays PROBE_HIT, and _recordProbeHit decides whether it came from the delivered origin.
-  var _poc = buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack, marker,
+  var _poc = buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack,
                                principalDemand, principalPins, precondition, acts, wait, pinnedSources);
   DCHECK(!!_poc && typeof _poc === "object" && typeof _poc.payload === "string",
          "buildLiveDelivery answered with no record — it returns {pocJs, payload, context, source} on every "
@@ -2161,7 +2134,8 @@ async function armAttackerPage(ses, act) {
   ses.attackerTabId = tabId;
   /* The witness first, so a fire at the delivered document's load finds it listening; then the Run button, and
      for a PoC with an `open` act the button that opens the address again, the person's step on this page. */
-  const watched = await swRpc("scripting.exec", { op: "pocAttackerWitness", tabId: tabId, args: [ses.marker] });
+  const watched = await swRpc("scripting.exec", { op: "pocAttackerWitness", tabId: tabId,
+                                                  args: [ses.marker, self.witnessMarkerNow()] });
   const listening = (watched || []).find(function (r) { return r && r.frameId === 0; });
   if (!(listening && listening.result && listening.result.armed === true))
     return { error: "the attacker page's witness did not arm, so a fire could not be read back", attackerTabId: tabId };

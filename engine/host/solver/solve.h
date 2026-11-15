@@ -1,5 +1,5 @@
 /* @S SOLVER — the NOVEL contribution. When a concolic ATTACKER source reaches a code-execution sink, construct
- * a breakout DERIVED from the sink context and VERIFY it by FIRING (an X9 marker must actually call), not a
+ * a breakout DERIVED from the sink context and VERIFY it by FIRING (the witness must actually post), not a
  * fixed-payload guess. The emitted finding IS a replay-verified PoC; absence is never a "safe" verdict, only
  * search-not-yet-solved.
  * WHERE EACH CLASS'S BREAKOUT COMES FROM IS A COLUMN OF THE SINK TABLE, and there are exactly two answers.
@@ -17,10 +17,18 @@
 #include "core/fetch/fetch.h"   /* the request a request-class fire reads */
 struct Flow;
 
-/* Declares the X9 fire marker as a per-realm intrinsic (core/realm.h), so every realm of the agent has it: a
-   breakout fires in whichever document's realm its sink ran, a fresh open of the page and a same-origin child
-   included. Called once per agent, before platform_agent_init builds the agent's first realm. */
-void solve_declare_realm_intrinsics(void);
+/* The witness every breakout fires: `void(opener||parent).postMessage(M,String.fromCharCode(42))`, M the marker,
+   a post of the marker to the attacker page that opened or embeds the delivered document. Live verify sends a
+   PoC's bytes unchanged, so the witness is the bytes the engine solved through the page's filters and
+   transforms. The marker is a session token the host mints and states before the frontier is seeded, from one
+   class: SOLVE_WITNESS_MARKER_DIGITS decimal digits, the first not zero, so it is an exact JS Number. */
+#define SOLVE_WITNESS_MARKER_DIGITS 15
+void        solve_set_witness_marker(const char *marker);
+/* The witness's bytes (borrowed, static); CHECKs that a marker was stated. */
+const char *solve_witness(void);
+/* HTML §9.3.3 "Posting messages"' window.postMessage, called with its message and its target origin before the
+   post: the fire oracle for a candidate flow's own code posting the marker to `*`. */
+void        solve_witness_posted(JSContext *ctx, JSValueConst message, JSValueConst target_origin);
 /* Registers the eval sink's seam and checks the @S tables. Call once at engine init. */
 void solve_init(JSContext *ctx);
 void solve_free(void);

@@ -59,8 +59,8 @@
 #define SOLVE_HTML_ELIDE   "apiclientelide"
 
 /* THE FILLER ATTRIBUTE NAME an attribute-context escape ends on, so the template's own closing quote opens an
-   empty attribute value instead of landing inside the injected handler (`onerror=X9()"` is a syntax error;
-   `onerror=X9() x9pad=""` is not). */
+   empty attribute value instead of landing inside the injected handler (`onerror=W"` is a syntax error
+   where W is the witness; `onerror=W x9pad=""` is not). */
 #define SOLVE_HTML_PAD     "x9pad"
 
 /* One constructed breakout. TEXT, never an index: a candidate flow carries its payload as bytes all the way to

@@ -19,10 +19,11 @@
 //   query           the payload is the whole query, fired at load: FIRED
 //   query-gated     the payload is the query, behind the fragment gate `#dev` the attack places beside it: FIRED
 //   query-ungated   negative control: the same page, an attack without the gate: no hit
-//   query-keyed     the payload is the query's `q` tuple, whose serializer encodes the marker: not deliverable
-// Each probe carries the engine's `attack` as solver/attack.c writes it for the case's page: the address with
-// the components placed as the engine's reads answer them (URL §1.3's fragment and special-query sets, URL §5.2
-// for a tuple), so the address Chrome opens is the record's and the extension composes none of it.
+//   query-keyed     the payload is the query's `q` tuple, which its serializer percent-encodes: FIRED
+// Each probe carries the engine's `poc` and `attack` as solver/solve.c and solver/attack.c write them for the
+// case's page: the payload holds the witness (solver/solve.h) with the marker the extension minted, read from its
+// `prefs` store, and the address places it as the engine's reads answer it (URL §1.3's fragment and special-query
+// sets, URL §5.2 for a tuple), so the bytes Chrome receives are the record's and the extension composes none.
 // Exit status 0 is every expectation met.
 //
 //   node testing/live_verify_session.cjs [extension-dir] [case...]
@@ -46,37 +47,42 @@ const PAGES = {
   "/gate.html": `<div id=out></div><script>if(location.hash==="#dev") out.innerHTML=decodeURIComponent(location.search.slice(1));</script>`,
   "/keyed.html": `<div id=out></div><script>out.innerHTML=new URLSearchParams(location.search).get("q");</script>`,
 };
-/* The engine's bytes for the payload `<img src=x onerror=X9()>` at each component (deliver_value's encode sets). */
-const FRAG = "#%3Cimg%20src=x%20onerror=X9()%3E", QUERY = "?%3Cimg%20src=x%20onerror=X9()%3E";
-const KEYED = "?q=%3Cimg+src%3Dx+onerror%3DX9%28%29%3E";
+/* The engine's payload under the extension's witness marker, and its bytes at each component (deliver_value's
+   encode sets): the witness holds none of the fragment or special-query sets' code points. */
+const witnessOf = (marker) => "void(opener||parent).postMessage(" + marker + ",String.fromCharCode(42))";
+const payloadOf = (marker) => "<img src=x onerror=" + witnessOf(marker) + ">";
+const tails = (marker) => ({
+  FRAG: "#%3Cimg%20src=x%20onerror=" + witnessOf(marker) + "%3E",
+  QUERY: "?%3Cimg%20src=x%20onerror=" + witnessOf(marker) + "%3E",
+  KEYED: "?" + new URLSearchParams({ q: payloadOf(marker) }).toString(),
+});
 const FIRED = /^verify-result verify-hit \| FIRED IN THE DELIVERED DOCUMENT/;
 const WAITING = /^verify-result verify-wait \| WAITING ON THE PoC'S STEPS/;
 const hit = (st) => st.hits.length > 0 && st.hits.every((h) => h.attributed === true && typeof h.postedOrigin === "string");
-const CLICK = { page: "/click.html", delivery: "address", deliveryPrefix: "#", tail: FRAG,
+const CLICK = { page: "/click.html", delivery: "address", deliveryPrefix: "#", tail: "FRAG",
                 acts: [{ kind: "click", target: "#go", type: "click" }] };
 const CASES = {
   click: Object.assign({ perform: true, expect: (st, v) => FIRED.test(v) && hit(st) }, CLICK),
   "click-waiting": Object.assign({ perform: false, expect: (st, v) => WAITING.test(v) && st.hits.length === 0 }, CLICK),
-  close: { page: "/close.html", delivery: "address", deliveryPrefix: "#", tail: FRAG, perform: true,
+  close: { page: "/close.html", delivery: "address", deliveryPrefix: "#", tail: "FRAG", perform: true,
            acts: [{ kind: "close-request", target: "document", type: "close-request" }],
            expect: (st, v) => FIRED.test(v) && hit(st) },
-  type: { page: "/type.html", delivery: "user-input", tail: "", perform: true, acts: [{ kind: "input", target: "#q", type: "input" }],
+  type: { page: "/type.html", delivery: "user-input", tail: null, perform: true, acts: [{ kind: "input", target: "#q", type: "input" }],
           expect: (st, v) => FIRED.test(v) && hit(st) && st.typed.text.includes(".postMessage(") },
-  "no-acts": { page: "/load.html", delivery: "address", deliveryPrefix: "#", tail: FRAG, perform: false,
+  "no-acts": { page: "/load.html", delivery: "address", deliveryPrefix: "#", tail: "FRAG", perform: false,
                expect: (st, v) => FIRED.test(v) && hit(st) && st.acts === null },
-  invented: { page: "/click.html", delivery: "address", deliveryPrefix: "#", tail: FRAG, perform: true,
+  invented: { page: "/click.html", delivery: "address", deliveryPrefix: "#", tail: "FRAG", perform: true,
               acts: [{ kind: "click", target: "#invented", type: "click" }],
               expect: (st, v, done) => WAITING.test(v) && st.hits.length === 0 && done[0] === "no element #invented" },
-  query: { page: "/query.html", delivery: "address", deliveryPrefix: "?", tail: QUERY, perform: false,
+  query: { page: "/query.html", delivery: "address", deliveryPrefix: "?", tail: "QUERY", perform: false,
            expect: (st, v) => FIRED.test(v) && hit(st) },
-  "query-gated": { page: "/gate.html", delivery: "address", deliveryPrefix: "?", tail: QUERY + "#dev", perform: false,
+  "query-gated": { page: "/gate.html", delivery: "address", deliveryPrefix: "?", tail: "QUERY", suffix: "#dev", perform: false,
                    pinnedSources: [{ source: "location.hash", equals: "#dev", delivery: "address", deliveryPrefix: "#" }],
                    expect: (st, v) => FIRED.test(v) && hit(st) && st.delivered.url.endsWith("#dev") },
-  "query-ungated": { page: "/gate.html", delivery: "address", deliveryPrefix: "?", tail: QUERY, perform: false,
+  "query-ungated": { page: "/gate.html", delivery: "address", deliveryPrefix: "?", tail: "QUERY", perform: false,
                      expect: (st, v) => !FIRED.test(v) && st.hits.length === 0 },
-  "query-keyed": { page: "/keyed.html", delivery: "address", deliveryPrefix: "?", deliveryKey: "q", tail: KEYED,
-                   perform: false, undeliverable: /percent-encoded by the query's serializer/,
-                   expect: (st, v) => st === null && /percent-encoded by the query's serializer/.test(v) },
+  "query-keyed": { page: "/keyed.html", delivery: "address", deliveryPrefix: "?", deliveryKey: "q", tail: "KEYED",
+                   perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
 };
 
 /* The person's steps, performed by this test in the delivered page as the person's input, from the acts and
@@ -147,9 +153,25 @@ async function runCase(name) {
       if (!(site && site.record)) await sleep(500);
     }
     if (!(site && site.record)) throw new Error("the attacker site was not taken: " + JSON.stringify(site));
-    const probe = { poc: "<img src=x onerror=X9()>", source: "{hash}", sinkName: "innerHTML", sourceUrl: base + c.page,
+    /* The marker the offscreen minted into its `prefs` store at load, read from the same origin's IndexedDB. */
+    let marker = null;
+    for (let i = 0; i < 40 && marker === null; i++) {
+      marker = await popup.evaluate(() => new Promise((res, rej) => {
+        const r = indexedDB.open("apiclient-frontier");
+        r.onerror = () => rej(r.error);
+        r.onsuccess = () => {
+          const g = r.result.transaction("prefs").objectStore("prefs").get("witnessMarker");
+          g.onsuccess = () => { r.result.close(); res(g.result === undefined ? null : g.result); };
+          g.onerror = () => rej(g.error);
+        };
+      }));
+      if (marker === null) await sleep(250);
+    }
+    if (!/^[1-9][0-9]{14}$/.test(String(marker))) throw new Error("no witness marker in the prefs store: " + marker);
+    const probe = { poc: payloadOf(marker), source: "{hash}", sinkName: "innerHTML", sourceUrl: base + c.page,
                     pageUrl: base + c.page, findingId: "live-verify-session-" + name, delivery: c.delivery,
-                    attack: [{ step: "open", address: base + c.page + c.tail }] };
+                    attack: [{ step: "open", address: base + c.page + (c.tail ? tails(marker)[c.tail] : "") +
+                                                (c.suffix || "") }] };
     if (c.acts) probe.acts = c.acts;
     if (c.deliveryPrefix) probe.deliveryPrefix = c.deliveryPrefix;
     if (c.deliveryKey) probe.deliveryKey = c.deliveryKey;

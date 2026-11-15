@@ -47,7 +47,7 @@ void solve_filter_survival(const char *out, const char *cand, FilterObs *o) {
                was designed to avoid: it is the shortest length at which "contiguous" is a CONSTRAINT rather
                than a restatement of "this character appears". Three, four, or half the payload would each be a
                tuning knob; two is where the word in the field's own name starts to mean something.
-               MEASURED: a `<svg onload=X9()>` breakout reported `survivedBy: 1` beside a probe's 14, in a
+               MEASURED: a `<svg onload=W>` breakout reported `survivedBy: 1` beside a probe's 14, in a
                search whose breakout had demonstrably never travelled — a one-byte accident rendered
                indistinguishable from travel, in the field built to tell those apart. */
             if (k < 2 && clen >= 2) k = 0;

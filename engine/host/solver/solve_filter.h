@@ -89,7 +89,7 @@ void solve_filter_survival(const char *out, const char *cand, FilterObs *o);
  * moved/split), observed per re-execution […] so breakout bytes are placed where they survive in the surviving
  * form". A derivation that reads only the first constructs escapes out of bytes that cannot arrive: the
  * fragment percent-encode set (URL §1.3 "Percent-encoded bytes") holds SPACE, `"`, `<`, `>` and `` ` ``, so
- * `'><svg onload=X9()>` is unsatisfiable through `location.hash` BY CONSTRUCTION and the search reported it as
+ * `'><svg onload=W>` is unsatisfiable through `location.hash` BY CONSTRUCTION and the search reported it as
  * an escape that merely did not fire. This table is what a derivation asks instead, and every §13.2.5 / §12
  * exit that has ALTERNATIVE spellings is then chosen by it rather than written down once.
  *

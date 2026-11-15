@@ -521,7 +521,7 @@ static void park_gen_rec(void)
 /* TEXT THIS FILE DID NOT COMPOSE CROSSES AS HEX, and it is the one thing in this document whose charset the
    grammar cannot state. Every other field is composed of digits by this file and park_rec asserts exactly
    that. Two kinds reach here and neither has a charset: an @S BREAKOUT, and a ROUTED RECORD with the TABs of
-   its own transport fields and a peer's base64 payload in it. A BREAKOUT can contain anything: `';X9()//` holds
+   its own transport fields and a peer's base64 payload in it. A BREAKOUT can contain anything: `';W//` holds
    the ';' this file joins records with, an HTML breakout holds the '"' the transport quotes each record with,
    and a payload that survives a filter may be any byte at all. So the choice is a charset PREDICATE that three
    separate consumers would have to be kept in step with — this grammar, the JSON render, and cold_resume's

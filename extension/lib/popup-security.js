@@ -121,10 +121,10 @@ function _encodeSentence(item) {
   // this sentence stated the prior AS the outcome ("so a candidate needing those bytes arrives escaped") on
   // every card that carried one. On a FIRED card that is a flat contradiction of the finding printed two lines
   // above it. Measured: an `innerHTML` sink fed `decodeURIComponent(location.hash.slice(1))` emits
-  // poc `<svg onload=X9()>` with sourceEncodes `" \"<>`"` AND sourceDelivers the SAME set — the page's own
+  // poc `<svg onload=W>` (W the engine's witness) with sourceEncodes `" \"<>`"` AND sourceDelivers the SAME set — the page's own
   // decode hands back every byte the browser encoded — and the envelope told the reader those bytes "arrive
   // escaped" beside a PoC built out of them. Confirmed on real Chrome through the declared delivery: the
-  // fragment arrives as `#%3Csvg%20onload%3DX9()%3E`, the page decodes it, and the handler runs.
+  // fragment arrives as `#%3Csvg%20onload%3DW%3E`, the page decodes it, and the handler runs.
   // THE TWO ARE HELD AGAINST EACH OTHER, which is the whole reason the engine emits both. `sourceDelivers` is
   // the MEASURED subset that reached a sink; its ABSENCE is NOT a licence to report the prior as a result — so
   // with no measurement the sentence says what the browser does and stops there.
@@ -1383,8 +1383,8 @@ function renderSecurityPanel() {
 }
 
 // ── ENGINE-AGREEMENT live verify ─────────────────────────────────────────────
-// The offscreen builds pocJs = the engine's EXACT poc (X9 -> a post of the session marker to the window that
-// opened or embeds the page) delivered to the REAL page via its source. It then opens the ATTACKER PAGE as an
+// The offscreen builds pocJs = the engine's EXACT poc, whose witness posts the zone's marker to the window that
+// opened or embeds the page, delivered to the REAL page via its source. It then opens the ATTACKER PAGE as an
 // ordinary tab at a real registrable origin, and the service worker's named injectors arm a Run button and a
 // witness there; the user clicks Run (a real user gesture for window.open). When the real sink fires, the
 // payload posts the marker to the attacker page and its witness relays it. Nothing runs in the delivered page:
