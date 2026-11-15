@@ -1099,7 +1099,7 @@ void blob_init(JSContext *ctx)
    only the page-visible constructor name would be gone. */
 void blob_install_protos(JSContext *ctx)
 {
-    JSValue blob_p, file_p, prev, ctor, global;
+    JSValue blob_p, file_p, prev, ctor, blob_ctor, global;
 
     DCHECK(g_blob_class != 0, "a realm asked for Blob.prototype before the class was declared");
     DCHECK(g_blob_ctor_stepid >= 0, "a realm asked for Blob before blob_init declared its constructor");
@@ -1141,14 +1141,16 @@ void blob_install_protos(JSContext *ctx)
        still LOCALS: JS_SetClassProto TAKES the reference, so the Web IDL §3.7.1 Interface object pairing reads
        what this function owns rather than a class slot it has already given away. */
     global = JS_GetGlobalObject(ctx);
-    ctor = idl_step_constructor(ctx, "Blob", g_blob_ctor_stepid);
-    CHECK(!JS_IsException(ctor), "the Blob interface object could not be allocated");
-    JS_SetConstructor(ctx, ctor, blob_p);
-    idl_define_global_property_reference(ctx, global, "Blob", ctor);
+    blob_ctor = idl_step_constructor(ctx, "Blob", g_blob_ctor_stepid);
+    CHECK(!JS_IsException(blob_ctor), "the Blob interface object could not be allocated");
+    JS_SetConstructor(ctx, blob_ctor, blob_p);
+    idl_define_global_property_reference(ctx, global, "Blob", JS_DupValue(ctx, blob_ctor));
 
     ctor = idl_step_constructor(ctx, "File", g_file_ctor_stepid);
     CHECK(!JS_IsException(ctor), "the File interface object could not be allocated");
     JS_SetConstructor(ctx, ctor, file_p);
+    JS_SetPrototype(ctx, ctor, blob_ctor);   /* Web IDL §3.7.1's constructorProto: File inherits Blob */
+    JS_FreeValue(ctx, blob_ctor);
     idl_define_global_property_reference(ctx, global, "File", ctor);
     JS_FreeValue(ctx, global);
 
