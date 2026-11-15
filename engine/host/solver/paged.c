@@ -1,34 +1,28 @@
 #include <stdlib.h>
-#include <string.h>
 
 #include "solver/paged.h"
 
 _Static_assert(BUCKET_PAGE == (size_t)1 << 9, "paged_at indexes an interior level by nine bits of the slot");
-
-void paged_init(Paged *a, size_t elem, void *(*calloc_fn)(size_t, size_t))
-{
-    DCHECKF(elem > 0 && elem <= BUCKET_PAGE_BYTES && calloc_fn != NULL,
-            "a paged array of %zu-byte elements was made, which no page-sized leaf holds, or with no allocator", elem);
-    memset(a, 0, sizeof *a);
-    a->elem = elem;
-    while (((size_t)2 << a->leaf_shift) * elem <= BUCKET_PAGE_BYTES) a->leaf_shift++;
-    a->calloc = calloc_fn;
-}
 
 /* The slots the current height addresses. */
 static size_t paged_reach(const Paged *a) { return (size_t)1 << (a->leaf_shift + 9 * a->height); }
 
 int paged_grow(Paged *a, size_t n)
 {
-    const size_t leaf = (size_t)1 << a->leaf_shift;
+    size_t leaf;
 
-    DCHECK(a->elem > 0, "a paged array was grown before it was made");
+    DCHECKF(a->elem > 0 && a->elem <= BUCKET_PAGE_BYTES && a->calloc != NULL,
+            "a paged array of %zu-byte elements was grown, which no page-sized leaf holds, or with no allocator",
+            a->elem);
     if (n <= a->n) return 1;
     if (a->root == NULL) {
         DCHECK(a->n == 0 && a->height == 0, "a paged array with no root holds made slots");
-        if (!(a->root = a->calloc(leaf, a->elem))) return 0;
-        a->n = leaf;
+        a->leaf_shift = 0;
+        while (((size_t)2 << a->leaf_shift) * a->elem <= BUCKET_PAGE_BYTES) a->leaf_shift++;
+        if (!(a->root = a->calloc((size_t)1 << a->leaf_shift, a->elem))) return 0;
+        a->n = (size_t)1 << a->leaf_shift;
     }
+    leaf = (size_t)1 << a->leaf_shift;
     while (paged_reach(a) < n) {
         void **top = a->calloc(BUCKET_PAGE, sizeof *top);
         if (!top) return 0;

@@ -26,6 +26,7 @@
                                           as the frame a modelled potential close request runs as */
 #include "core/idl_args.h"   /* the one point every Web API member passes through — see idl_slowest_step */
 #include "solver/result.h"
+#include "solver/paged.h"   /* the generator-fork stash and the refusal walks' collected ids */
 #include "solver/c_alloc.h"   /* the C heap's running total, RAM pressure's reading */
 #include "solver/ram_limit.h"   /* the limit RAM pressure is a share of */
 #include "core/layout/layout_job.h"   /* the resting layout jobs RAM pressure sheds before it sells */
@@ -5665,19 +5666,15 @@ static int engine_world_reaches_fn(WorldId w, JSValueConst fn) {
 
 /* Generator-state fork stash: clone_deep_flow calls gen_fork for each generator body frame it clones (during
    JS_FlowClone), before engine_fork_finalize has the sibling's delta. Appended here; the finalize drains them onto
-   the new sibling's delta and resets. Filled and fully drained within one fork. */
+   the new sibling's delta and resets. Filled and fully drained within one fork; held in pages (solver/paged.h). */
 typedef struct { JSValueConst genobj; JSForkRecordKind kind; void *g0, *g1; } GenForkRec;
-static GenForkRec *g_genforks = NULL; static int g_genfork_n = 0, g_genfork_cap = 0;
+PAGED_DEFINE(GenForkRecs, GenForkRec)
+static GenForkRecs g_genforks = { PAGED_INIT(GenForkRec, calloc) };
+static int g_genfork_n = 0;
 void engine_gen_fork(JSContext *ctx, JSValueConst genobj, JSForkRecordKind kind, void *base_gd, void *cur_gd) {
     (void)ctx;
-    if (g_genfork_n >= g_genfork_cap) {
-        g_genfork_cap = g_genfork_cap ? g_genfork_cap * 2 : 8;
-        g_genforks = realloc(g_genforks, (size_t)g_genfork_cap * sizeof(GenForkRec));
-        CHECK(g_genforks, "engine: OOM generator-fork stash");
-    }
-    g_genforks[g_genfork_n].genobj = genobj; g_genforks[g_genfork_n].kind = kind;
-    g_genforks[g_genfork_n].g0 = base_gd; g_genforks[g_genfork_n].g1 = cur_gd;
-    g_genfork_n++;
+    CHECK(GenForkRecs_grow(&g_genforks, (size_t)g_genfork_n + 1), "engine: OOM generator-fork stash");
+    *GenForkRecs_at(&g_genforks, (size_t)g_genfork_n++) = (GenForkRec){ genobj, kind, base_gd, cur_gd };
 }
 
 /* The reclaim safepoint's switch, defined with the partial self-park below. Two operations here hold a position in
@@ -5892,9 +5889,10 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     flow_delta_attach(sib, cow_delta_fork(ctx, (CowDelta *)parent->delta));   /* O(1) shared base, then diverges */
     /* Generator-state swaps built by clone_deep_flow for this fork, recorded on the sibling's delta so the shared
        generator object resolves to the sibling's own cloned execution state while it runs. */
-    for (int i = 0; i < g_genfork_n; i++)
-        cow_delta_add_gendata(ctx, (CowDelta *)sib->delta, g_genforks[i].genobj, g_genforks[i].kind,
-                              g_genforks[i].g0, g_genforks[i].g1);
+    for (int i = 0; i < g_genfork_n; i++) {
+        const GenForkRec *g = GenForkRecs_at(&g_genforks, (size_t)i);
+        cow_delta_add_gendata(ctx, (CowDelta *)sib->delta, g->genobj, g->kind, g->g0, g->g1);
+    }
     g_genfork_n = 0;
     /* The DOM analog of the heap fork: the parent's live DOM head is frozen into a shared refcounted base
        segment (refcount 2: the parent gets a fresh empty head over it), so the sibling inherits the pre-fork

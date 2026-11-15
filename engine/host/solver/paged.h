@@ -20,8 +20,8 @@ typedef struct {
     void *(*calloc)(size_t, size_t);   /* reclaim_calloc, or calloc where a sale must not run inside the growth */
 } Paged;
 
-/* An empty array of `elem`-byte elements, `elem` at most a page, growing through `calloc_fn`. */
-void paged_init(Paged *a, size_t elem, void *(*calloc_fn)(size_t, size_t));
+/* An empty array of T, T at most a page, growing through CALLOC: a constant initializer. */
+#define PAGED_INIT(T, CALLOC) { .elem = sizeof(T), .calloc = (CALLOC) }
 /* Makes slots [0, n): 1, or 0 when a block was refused, with the slots made before the refusal still addressable
    (a->n holds how many). Slots already made keep their contents. */
 int paged_grow(Paged *a, size_t n);
@@ -38,12 +38,9 @@ static inline void *paged_at(const Paged *a, size_t i)
     return (char *)node + (i & (((size_t)1 << a->leaf_shift) - 1)) * a->elem;
 }
 
-/* A typed view of a Paged array of T. */
+/* A typed view of a Paged array of T, initialized by `{ PAGED_INIT(T, CALLOC) }`. */
 #define PAGED_DEFINE(Name, T)                                                                                     \
     typedef struct { Paged p; } Name;                                                                             \
-    static inline void Name##_init(Name *a, void *(*calloc_fn)(size_t, size_t)) {                                 \
-        paged_init(&a->p, sizeof(T), calloc_fn);                                                                  \
-    }                                                                                                              \
     static inline T *Name##_at(const Name *a, size_t i) { return (T *)paged_at(&a->p, i); }                       \
     static inline int Name##_grow(Name *a, size_t n) { return paged_grow(&a->p, n); }                             \
     static inline void Name##_free(Name *a) { paged_free(&a->p); }

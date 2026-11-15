@@ -1,5 +1,6 @@
 /* The flow's pending register — see pending.h. */
 #include "solver/pending.h"
+#include "solver/paged.h"
 #include "solver/cow.h"   /* the register is the SCHEDULER's bookkeeping: no delta may capture a write here */
 /* THE FRONTIER'S SIDE OF THE SAME SET. Every mutation of a register runs in this file (pending.h: "one place,
    because every mutation is in this file"), which is exactly why the frontier-wide set of OUTSTANDING records
@@ -42,12 +43,17 @@ static int    g_atoms_ready;
    register: the set spans every flow's registers, so it is engine bookkeeping across flows rather than data a
    flow queued, and a removal moves another flow's member. On the register, that move was a write into the JS
    heap from a parked flow's teardown (pending_free under cow_release_scope_begin), which the delta refuses. An
-   open-addressed table with linear probing and backward-shift deletion, so a removal leaves no tombstone. */
-static JSValue *g_rv_regs;
-static int      g_rv_n, g_rv_cap;
+   open-addressed table with linear probing and backward-shift deletion, so a removal leaves no tombstone.
+   Both are held in pages (solver/paged.h), so a join never asks for a block sized by the set. */
+PAGED_DEFINE(PendRvRegs, JSValue)
+static PendRvRegs g_rv_regs = { PAGED_INIT(JSValue, calloc) };
+static int        g_rv_n;
+#define RV_REG(i) PendRvRegs_at(&g_rv_regs, (size_t)(i))
 typedef struct { const void *reg; int at; } PendRvSlot;
-static PendRvSlot *g_rv_ix;
-static int         g_rv_ix_cap, g_rv_ix_n;
+PAGED_DEFINE(PendRvIx, PendRvSlot)
+static PendRvIx g_rv_ix = { PAGED_INIT(PendRvSlot, calloc) };
+static int      g_rv_ix_cap, g_rv_ix_n;
+#define RV_IX(h) PendRvIx_at(&g_rv_ix, (size_t)(h))
 
 /* WHAT THE FORK DOES WITH EACH FIELD, from the one list in pending.h. */
 static const int PEND_COPY_MODE[PEND_FIELD_COUNT] = {
@@ -97,11 +103,9 @@ void pending_free_ctx(JSContext *ctx)
     DCHECK(g_rv_n == 0, "registers owed a rendezvous outlived the session's context — every register leaves the "
                         "owed set at pending_free, so one was dropped without it");
     DCHECKF(g_rv_ix_n == 0, "the owed set's index still holds %d registers with the set empty", g_rv_ix_n);
-    free(g_rv_regs);
-    g_rv_regs = NULL;
-    g_rv_n = g_rv_cap = 0;
-    free(g_rv_ix);
-    g_rv_ix = NULL;
+    PendRvRegs_free(&g_rv_regs);
+    g_rv_n = 0;
+    PendRvIx_free(&g_rv_ix);
     g_rv_ix_cap = g_rv_ix_n = 0;
     if (g_atoms_ready) {
         for (i = 0; i < PEND_FIELD_COUNT; i++) JS_FreeAtom(ctx, g_field[i]);
@@ -207,7 +211,7 @@ static size_t pend_rv_ix_find(const void *reg)
 {
     size_t m = (size_t)g_rv_ix_cap - 1, h = pend_rv_ix_home(reg);
 
-    while (g_rv_ix[h].reg && g_rv_ix[h].reg != reg) h = (h + 1) & m;
+    while (RV_IX(h)->reg && RV_IX(h)->reg != reg) h = (h + 1) & m;
     return h;
 }
 
@@ -219,9 +223,9 @@ static int pend_rv_at(JSValueConst reg)
 
     if (g_rv_ix_cap == 0) return -1;
     h = pend_rv_ix_find(JS_VALUE_GET_PTR(reg));
-    if (!g_rv_ix[h].reg) return -1;
-    at = g_rv_ix[h].at;
-    DCHECKF(at >= 0 && at < g_rv_n && JS_VALUE_GET_PTR(g_rv_regs[at]) == JS_VALUE_GET_PTR(reg),
+    if (!RV_IX(h)->reg) return -1;
+    at = RV_IX(h)->at;
+    DCHECKF(at >= 0 && at < g_rv_n && JS_VALUE_GET_PTR(*RV_REG(at)) == JS_VALUE_GET_PTR(reg),
             "the owed set's index places a register at %d of %d members, and the member there is another "
             "register — the index and the set are written together in pend_rv_join and pend_rv_leave only",
             at, g_rv_n);
@@ -234,19 +238,22 @@ static void pend_rv_ix_put(const void *reg, int at)
     size_t h;
 
     if ((g_rv_ix_n + 1) * 2 > g_rv_ix_cap) {
-        PendRvSlot *old = g_rv_ix;
+        PendRvIx old = g_rv_ix;
         int ocap = g_rv_ix_cap, i;
 
         g_rv_ix_cap = ocap ? ocap * 2 : 128;
-        g_rv_ix = calloc((size_t)g_rv_ix_cap, sizeof *g_rv_ix);
-        CHECK(g_rv_ix, "engine: OOM growing the index of the set of registers owed a rendezvous");
-        for (i = 0; i < ocap; i++)
-            if (old[i].reg) g_rv_ix[pend_rv_ix_find(old[i].reg)] = old[i];
-        free(old);
+        g_rv_ix = (PendRvIx){ PAGED_INIT(PendRvSlot, calloc) };
+        CHECK(PendRvIx_grow(&g_rv_ix, (size_t)g_rv_ix_cap),
+              "engine: OOM growing the index of the set of registers owed a rendezvous");
+        for (i = 0; i < ocap; i++) {
+            const PendRvSlot *o = PendRvIx_at(&old, (size_t)i);
+            if (o->reg) *RV_IX(pend_rv_ix_find(o->reg)) = *o;
+        }
+        PendRvIx_free(&old);
     }
     h = pend_rv_ix_find(reg);
-    if (!g_rv_ix[h].reg) { g_rv_ix[h].reg = reg; g_rv_ix_n++; }
-    g_rv_ix[h].at = at;
+    if (!RV_IX(h)->reg) { RV_IX(h)->reg = reg; g_rv_ix_n++; }
+    RV_IX(h)->at = at;
 }
 
 /* Removes `reg` from the index, shifting back every later member of its probe run so no lookup stops early. */
@@ -254,15 +261,15 @@ static void pend_rv_ix_del(const void *reg)
 {
     size_t m = (size_t)g_rv_ix_cap - 1, hole = pend_rv_ix_find(reg), j;
 
-    DCHECK(g_rv_ix[hole].reg == reg, "a register left the owed set's index without being in it");
-    g_rv_ix[hole].reg = NULL;
+    DCHECK(RV_IX(hole)->reg == reg, "a register left the owed set's index without being in it");
+    RV_IX(hole)->reg = NULL;
     g_rv_ix_n--;
-    for (j = (hole + 1) & m; g_rv_ix[j].reg; j = (j + 1) & m) {
-        size_t home = pend_rv_ix_home(g_rv_ix[j].reg);
+    for (j = (hole + 1) & m; RV_IX(j)->reg; j = (j + 1) & m) {
+        size_t home = pend_rv_ix_home(RV_IX(j)->reg);
         /* The entry at j may fill the hole when its home is not cyclically within (hole, j]. */
         if (((j - home) & m) >= ((j - hole) & m)) {
-            g_rv_ix[hole] = g_rv_ix[j];
-            g_rv_ix[j].reg = NULL;
+            *RV_IX(hole) = *RV_IX(j);
+            RV_IX(j)->reg = NULL;
             hole = j;
         }
     }
@@ -271,12 +278,8 @@ static void pend_rv_ix_del(const void *reg)
 /* Puts `reg` at the end of the owed set. */
 static void pend_rv_join(JSValueConst reg)
 {
-    if (g_rv_n == g_rv_cap) {
-        JSValue *g = realloc(g_rv_regs, (size_t)(g_rv_cap = g_rv_cap ? g_rv_cap * 2 : 64) * sizeof *g);
-        CHECK(g, "engine: OOM growing the set of registers owed a rendezvous");
-        g_rv_regs = g;
-    }
-    g_rv_regs[g_rv_n] = (JSValue)reg;
+    CHECK(PendRvRegs_grow(&g_rv_regs, (size_t)g_rv_n + 1), "engine: OOM growing the set of registers owed a rendezvous");
+    *RV_REG(g_rv_n) = (JSValue)reg;
     pend_rv_ix_put(JS_VALUE_GET_PTR(reg), g_rv_n++);
     DCHECKF(g_rv_ix_n == g_rv_n && pend_rv_at(reg) == g_rv_n - 1,
             "a register joined the owed set and the index disagrees: %d indexed against %d members, the "
@@ -286,16 +289,16 @@ static void pend_rv_join(JSValueConst reg)
 /* Takes `reg` out of the owed set, moving the last member into its place. */
 static void pend_rv_leave(JSValueConst reg, int at)
 {
-    DCHECK(at >= 0 && at < g_rv_n && JS_VALUE_GET_PTR(g_rv_regs[at]) == JS_VALUE_GET_PTR(reg),
+    DCHECK(at >= 0 && at < g_rv_n && JS_VALUE_GET_PTR(*RV_REG(at)) == JS_VALUE_GET_PTR(reg),
            "a register's index into the owed set names another member — the index and the set are written "
            "together here and in pend_rv_join only");
     pend_rv_ix_del(JS_VALUE_GET_PTR(reg));
-    g_rv_regs[at] = g_rv_regs[--g_rv_n];
-    if (at < g_rv_n) pend_rv_ix_put(JS_VALUE_GET_PTR(g_rv_regs[at]), at);
-    DCHECKF(g_rv_ix_n == g_rv_n && pend_rv_at(reg) == -1 && (at == g_rv_n || pend_rv_at(g_rv_regs[at]) == at),
+    *RV_REG(at) = *RV_REG(--g_rv_n);
+    if (at < g_rv_n) pend_rv_ix_put(JS_VALUE_GET_PTR(*RV_REG(at)), at);
+    DCHECKF(g_rv_ix_n == g_rv_n && pend_rv_at(reg) == -1 && (at == g_rv_n || pend_rv_at(*RV_REG(at)) == at),
             "a register left the owed set and the index disagrees: %d indexed against %d members, the leaver "
             "at %d, the member moved into %d at %d", g_rv_ix_n, g_rv_n, pend_rv_at(reg), at,
-            at < g_rv_n ? pend_rv_at(g_rv_regs[at]) : -2);
+            at < g_rv_n ? pend_rv_at(*RV_REG(at)) : -2);
 }
 
 /* A new register, its two counts zero from its first instant, so no reader meets a missing slot. */
@@ -351,7 +354,7 @@ int pending_owed_register_count(void) { return g_rv_n; }
 JSValueConst pending_owed_register(int i)
 {
     DCHECK(i >= 0 && i < g_rv_n, "the owed set was read past its members");
-    return g_rv_regs[i];
+    return *RV_REG(i);
 }
 
 int pending_count(JSValueConst reg) { return pend_len(reg); }

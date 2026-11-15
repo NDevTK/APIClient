@@ -182,8 +182,8 @@ static bool holders_census(RealmHolders *out) {
         out->unheld_outside = 0;
         return true;
     }
-    RealmTallies_init(&w.tally, reclaim_calloc);
-    RealmHandles_init(&w.handles, reclaim_calloc);
+    w.tally = (RealmTallies){ PAGED_INIT(RealmTally, reclaim_calloc) };
+    w.handles = (RealmHandles){ PAGED_INIT(RealmHandle, reclaim_calloc) };
     cow_chain_stats(&segs, &entries);
     {
         size_t cap = 16, hcap = 16;
