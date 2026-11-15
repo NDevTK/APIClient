@@ -79,9 +79,9 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
            document's, so an element of a document with no active realm has none.
            Selectors 4 §9.4 `:focus-visible` matches a focused element the UA indicates focus on, by heuristics
            it chooses. Every focus move this engine makes is a script's (focus.c's focus trigger is "other" at
-           every site), and the corpus's own expectations for that are to indicate: css/selectors/
-           focus-visible-script-focus-001.html "Script focus without any previous user interaction matches
-           :focus-visible" and focus-visible-005.html "Programmatic focus causes :focus-visible to match".
+           every site), and WPT's tests of that expect it to indicate: css/selectors/
+           focus-visible-script-focus-001.html (script focus with no prior user interaction) and
+           focus-visible-005.html (programmatic focus).
            Named residual. Not covered: focus the victim's pointer act moves, which those tests expect not to
            indicate on an element that does not support keyboard input (focus-visible-script-focus-008.html).
            Next diff: the focus trigger the pointer act passes, recorded per document beside the focused area,
