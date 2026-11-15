@@ -20608,6 +20608,31 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    written member's bytes and met its floor.
    sale-rest-one-round: its refused attempts numbered at most two past the bit length of its last refused ask. */
 static long tf_census_row(const char *js, const char *census, const char *key);
+/* The `_cold` census's `floorOwnersKiB` object: answers its row count (0 when absent) and sets the rows' sum and
+   the `unnamed`, `js` and `flows` rows (-1 where absent). */
+static int tf_floor_owners(const char *js, long *sum, long *unnamed, long *rt, long *flows) {
+    const char *h = strstr(js, "\"_cold\":{"), *p;
+    int rows = 0;
+
+    *sum = 0; *unnamed = *rt = *flows = -1;
+    p = h ? strstr(h, "\"floorOwnersKiB\":{") : NULL;
+    if (!p) return 0;
+    p += strlen("\"floorOwnersKiB\":{");
+    while (*p == '"') {
+        const char *k = p + 1, *q = strchr(k, '"');
+        long v;
+
+        if (!q || q[1] != ':') return 0;
+        v = strtol(q + 2, (char **)&p, 10);
+        if (!strncmp(k, "unnamed\"", 8)) *unnamed = v;
+        if (!strncmp(k, "js\"", 3)) *rt = v;
+        if (!strncmp(k, "flows\"", 6)) *flows = v;
+        *sum += v;
+        rows++;
+        if (*p == ',') p++;
+    }
+    return *p == '}' ? rows : 0;
+}
 TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *fwhy = NULL, *owhy = NULL, *cwhy = NULL, *lwhy = NULL, *xwhy = NULL, *at = strstr(js, "\"sold\":");
     const char *cat = strstr(js, "\"saleCensus\":{\"n\":");
@@ -21264,7 +21289,21 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&fn, &fnwhy, censused >= 2,
              "fewer than two sales took their census: the block the first sale at the floor gave back was not "
              "taken again for the next (`saleUnfunded`)");
+    /* At the floor's answer the census names the live bytes by owner, its rows summing to the live total. */
+    const char *owwhy = NULL;
+    int ow = 1;
+    long ow_sum, ow_unnamed, ow_js, ow_flows, ow_live = tf_census_row(js, "_cold", "floorLiveKiB");
+    int ow_rows = tf_floor_owners(js, &ow_sum, &ow_unnamed, &ow_js, &ow_flows);
+    fold_row(&ow, &owwhy, g_tf_sale.floor == 1 && ow_live > 0,
+             "NOT ARMED: with the floor placed, the floor's census never answered (`floorLiveKiB`)");
+    fold_row(&ow, &owwhy, ow_rows > 0,
+             "the `_cold` census carries no `floorOwnersKiB` object: no owner partition names the floor's live bytes");
+    fold_row(&ow, &owwhy, ow_rows > 0 && ow_sum == ow_live && ow_unnamed >= 0,
+             "the floor's owner rows do not sum to `floorLiveKiB`, or leave a negative remainder");
+    fold_row(&ow, &owwhy, ow_js > 0 && ow_flows > 0,
+             "the runtime's backing or the members' own blocks were named 0 at a floor that holds both");
     const Probe rows[] = {
+        { "sale-floor-owners", ow, "slFloor", SESS_EXPLORE, owwhy },
         { "sale-floor-sells", xt, "slFloor", SESS_EXPLORE, xwhy },
         { "sale-floor-funds-next", fn, "slFloor", SESS_EXPLORE, fnwhy },
         { "sale-chain-spill-returns", cs, "slFloor", SESS_EXPLORE, cswhy },
