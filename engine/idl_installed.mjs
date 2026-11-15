@@ -1268,7 +1268,8 @@ const IFACE_OBJECT = { fn: "idl_interface_object", iface: 1, obj: 2 };
    and `node_install_interface` both mint under the `name` they were handed) is nothing to report — while an
    unreadable name on a CONSTRUCTING mint is exactly the false direction and is reported. Read the other way
    round, the two shared helpers produce two unresolved entries per run that no C change could ever clear. */
-const CONSTRUCTING_FORM = { fn: "idl_step_constructor", iface: 1 };
+/* Its two spellings construct alike; the second is the interface whose §3.7.1 constructor steps are overridden. */
+const CONSTRUCTING_FORMS = [{ fn: "idl_step_constructor", iface: 1 }, { fn: "idl_step_constructor_overridden", iface: 1 }];
 const MINT_FORM = { fn: "JS_NewCFunction2", cb: 1, iface: 2, cproto: 4 };
 /* The cprotos that give the minted object [[Construct]]. quickjs's own set plus this fork's JS_CFUNC_step_ctor;
    a cproto outside it makes an ordinary function and is not this question. */
@@ -2454,9 +2455,9 @@ function generatedRefusal(form, env) {
 
 export function installedMembers(paths, env) {
   const records = [], unresolved = [], offInstaller = [], excluded = [], unselected = [];
-  /* Every interface a page can actually `new` in this engine — the identifiers CONSTRUCTING_FORM names and the
+  /* Every interface a page can actually `new` in this engine — the identifiers CONSTRUCTING_FORMS name and the
      identifiers a MINT_FORM whose callback is not §3.7.1's refusal names. Both, because either alone is a
-     false ABSENT: read as CONSTRUCTING_FORM only, seven built interfaces reported as refusals. */
+     false ABSENT: read as CONSTRUCTING_FORMS only, seven built interfaces reported as refusals. */
   const constructs = new Set();
   /* THE CONSTRUCTING MINTS THIS SCAN COULD NOT READ, kept as their own list beside `unresolved` rather than
      recovered from it by matching a form name — the caller must not re-derive which unresolved entries were
@@ -2918,12 +2919,13 @@ export function installedMembers(paths, env) {
       }
     }
 
-    /* 1b. WHICH INTERFACES THIS FILE MAKES CONSTRUCTIBLE — see CONSTRUCTING_FORM. The identifier is the
+    /* 1b. WHICH INTERFACES THIS FILE MAKES CONSTRUCTIBLE — see CONSTRUCTING_FORMS. The identifier is the
        argument, so a table-driven install (`idl_step_constructor(ctx, NAMES[i], …)`) resolves through the same
        reader every other name here goes through, and one it CANNOT read is reported rather than dropped: an
        unread constructor mint would read as an interface the engine refuses to construct, which is the false
        direction — it would make a dictionary that IS reachable report as unreachable. The definition's own
        header sits in no function body and so is never a call site. */
+    for (const CONSTRUCTING_FORM of CONSTRUCTING_FORMS)
     for (const site of callSites(masked, CONSTRUCTING_FORM.fn)) {
       const f = fnAt(site.at);
       if (!f) continue;

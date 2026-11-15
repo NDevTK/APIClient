@@ -656,7 +656,8 @@ static const char *es_arg_cstring(JSContext *ctx, JSValueConst v, size_t *plen)
     return r;
 }
 
-/* `new EventSource(url, eventSourceInitDict)`. `new_target` supplies the prototype, so a subclass gets its own. */
+/* `new EventSource(url, eventSourceInitDict)`. NewTarget's prototype is placed by the IDL member machine
+   (idl_step_constructor), so a subclass gets its own and this builds over this realm's EventSource.prototype. */
 static JSValue js_es_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv, int magic)
 {
     FetchAddressClass address;
@@ -691,13 +692,9 @@ static JSValue js_es_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
         return JS_ThrowDOMException(ctx, "SyntaxError", "the EventSource URL cannot be parsed");
     /* Steps 6-7. */
     creds = idl_dict_bool(ctx, argv[1], "withCredentials");
-    proto = JS_GetPropertyStr(ctx, new_target, "prototype");
-    if (!JS_IsException(proto) && !JS_IsObject(proto)) {
-        JS_FreeValue(ctx, proto);
-        proto = JS_GetClassProto(ctx, g_es_class);
-        DCHECK(!JS_IsNull(proto), "an EventSource was constructed in a realm that never ran its install");
-    }
-    obj = JS_IsException(proto) ? JS_EXCEPTION : JS_NewObjectProtoClass(ctx, proto, g_es_class);
+    proto = JS_GetClassProto(ctx, g_es_class);
+    DCHECK(!JS_IsNull(proto), "an EventSource was constructed in a realm that never ran its install");
+    obj = JS_NewObjectProtoClass(ctx, proto, g_es_class);
     JS_FreeValue(ctx, proto);
     ser = url_serialize(&rec, /*exclude_fragment*/ false);
     url_record_free(&rec);

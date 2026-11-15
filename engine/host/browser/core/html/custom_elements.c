@@ -2196,7 +2196,7 @@ JSValue custom_elements_html_constructor(JSContext *ctx)
     JSValue ctor;
 
     DCHECK(g_ready, "HTMLElement's interface object was minted before custom_elements_init declared §3.2.3");
-    ctor = idl_step_constructor(ctx, "HTMLElement", g_id_html_ctor);
+    ctor = idl_step_constructor_overridden(ctx, "HTMLElement", g_id_html_ctor);
     CHECK(!JS_IsException(ctor), "the HTMLElement interface object could not be allocated");
     /* §3.2.3 step 7.1's IDENTITY, recorded for THIS realm as the object is made. Asking the global for
        `HTMLElement` instead would read a property the page can reassign, and `window.HTMLElement = X` must not
@@ -2233,7 +2233,7 @@ JSValue custom_elements_element_constructor(JSContext *ctx, const char *iface)
            "HTMLUnknownElement was minted as a CONSTRUCTING interface object — the HTML Standard declares it "
            "with intentionally no [HTMLConstructor], so its interface object must be the one node.c installs "
            "with the shared Illegal-constructor throw and never one of §3.2.3's");
-    ctor = idl_step_constructor(ctx, iface, g_id_html_ctor);
+    ctor = idl_step_constructor_overridden(ctx, iface, g_id_html_ctor);
     CHECK(!JS_IsException(ctor), "an HTML element interface object could not be allocated");
     return ctor;
 }

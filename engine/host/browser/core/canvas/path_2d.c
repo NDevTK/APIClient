@@ -78,7 +78,7 @@ static void p2d_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
 
 /* A new Path2D over a freshly created path, minted in `ctx` — which Web IDL makes the relevant realm of
    whatever built it, so a child navigable's `new Path2D()` is an instance of the CHILD's Path2D. */
-static JSValue p2d_alloc(JSContext *ctx, JSValueConst new_target)
+static JSValue p2d_alloc(JSContext *ctx)
 {
     JSValue proto, obj, path;
     Path2DBox *b;
@@ -86,28 +86,9 @@ static JSValue p2d_alloc(JSContext *ctx, JSValueConst new_target)
     path = canvas_path_new(ctx);
     if (JS_IsException(path)) return path;
 
-    /* Web IDL §3.8 "Platform objects implementing interfaces"'s *internally create a new object implementing
-       the interface*: "If newTarget is undefined, then let prototype be the interface prototype object for
-       interface in realm", otherwise "Let prototype be ? Get(newTarget, `prototype`)" and, where that is not
-       an Object, "Let targetRealm be ? GetFunctionRealm(newTarget)" and the prototype "for interface in
-       targetRealm". The first arm is what makes `class P extends Path2D {}` give its instances their own
-       prototype; the LAST is why this reads the function's realm rather than `ctx` — `Reflect.construct(
-       Path2D, [], otherRealmFunction)` must take the OTHER realm's Path2D.prototype, and a component whose
-       prototypes are per-realm is exactly the one that can tell those apart.
-       THE RECEIVER SLOT OF A CONSTRUCTOR CARRIES NEW.TARGET and not a `this` value — core/idl_args.c says so
-       at the mint — so there is no brand to check here and nothing of §3.7's to ask. */
-    if (JS_IsUndefined(new_target)) {
-        proto = JS_GetClassProto(ctx, g_class);
-    } else {
-        proto = JS_GetPropertyStr(ctx, new_target, "prototype");
-        if (JS_IsException(proto)) { JS_FreeValue(ctx, path); return proto; }
-        if (!JS_IsObject(proto)) {
-            JSContext *target_realm = JS_GetFunctionRealm(ctx, new_target);
-            JS_FreeValue(ctx, proto);
-            if (!target_realm) { JS_FreeValue(ctx, path); return JS_EXCEPTION; }
-            proto = JS_GetClassProto(target_realm, g_class);
-        }
-    }
+    /* Over this realm's Path2D.prototype. Web IDL §3.8's NewTarget prototype — a subclass's, or another
+       realm's — is placed by the IDL member machine (idl_step_constructor). */
+    proto = JS_GetClassProto(ctx, g_class);
     obj = JS_NewObjectProtoClass(ctx, proto, g_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) { JS_FreeValue(ctx, path); return obj; }
@@ -125,8 +106,8 @@ static JSValue js_p2d_ctor(JSContext *ctx, JSValueConst new_target, int argc, JS
     JSValue out, dst, src;
     const Path2DBox *from;
 
-    (void)magic;
-    out = p2d_alloc(ctx, new_target);                                   /* step 1 */
+    (void)magic; (void)new_target;
+    out = p2d_alloc(ctx);                                               /* step 1 */
     if (JS_IsException(out)) return out;
     if (argc < 1 || JS_IsUndefined(argv[0])) return out;                /* step 2 */
 

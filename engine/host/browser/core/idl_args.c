@@ -555,7 +555,7 @@ typedef struct {
        per-member and not a constant. */
     const IdlStepDecl *step;
     /* THE STAGE LABELS THIS MEMBER'S DEFINITION POINTS AT, owned here because they are two lists joined: the
-       two stages this machine owns, and the ones the member's own algorithm declares. Built once per member at
+       three stages this machine owns, and the ones the member's own algorithm declares. Built once per member at
        declaration and freed with the pool — the definition BORROWS it, exactly as JS_RegisterStepDef borrows
        the definition. NULL for a member that declares no steps, which is what "not converted" is. */
     const char **steps;
@@ -598,6 +598,11 @@ typedef struct {
     /* The interface's IDL identifier, for the TypeError §3.7 step 3 throws. Set with the predicate and never
        without it — a name with no test to go with it is a message about a check nobody makes. */
     const char *this_iface;
+    /* Minted by idl_step_constructor: Web IDL §3.7.1's default construct steps, so the machine performs §3.8's
+       prototype read at IDL_STEP_CREATE. False for every other mint, idl_step_constructor_overridden's
+       included. */
+    bool       constructs;
+    bool       ctor_minted;   /* a constructor mint has stated `constructs` */
 } IdlMember;
 
 /* The four values of that field. IDL_SEC_NONE is FIRST so a zeroed pool entry is "not one of §3.5's three",
@@ -605,15 +610,20 @@ typedef struct {
    that reached its step without going through a mint is already a DCHECK at the top of the step. */
 enum { IDL_SEC_NONE = 0, IDL_SEC_METHOD, IDL_SEC_GETTER, IDL_SEC_SETTER };
 
-/* THE TWO STAGES EVERY DECLARED MEMBER PASSES THROUGH BEFORE ITS OWN ALGORITHM STARTS, and they are stages
-   rather than bookkeeping because a flow RESTS at both: the second one is where a page's `toString` or a
-   Proxy's get trap runs, so a member parked there is parked inside the page's code with its own algorithm not
-   yet begun. Naming them here rather than in each member is the same rule as everything else in this file —
-   one declaration, no per-member line to forget — and it is why IDL_STEP_FIRST is 2. */
+/* THE THREE STAGES EVERY DECLARED MEMBER PASSES THROUGH BEFORE ITS OWN ALGORITHM STARTS, and they are stages
+   rather than bookkeeping because a flow RESTS at each: the second is where a page's `toString` or a Proxy's
+   get trap runs, and the third is a constructor's read of NewTarget's `prototype`, which is the page's class
+   or a Proxy — so a member parked there is parked inside the page's code with its own algorithm not yet begun.
+   A member that is not a constructor passes the third in no step. Naming them here rather than in each member
+   is the same rule as everything else in this file — one declaration, no per-member line to forget — and it
+   is why IDL_STEP_FIRST is 3. */
 static const char *const IDL_PROLOGUE_STEPS[] = {
     "Web IDL §3.6 (the operation's argument count: fewer than the required ones is a TypeError)",
     "Web IDL §3.6 (converting each passed argument to its declared IDL type)",
+    "Web IDL §3.7.1 Interface object's construct steps (internally create a new object implementing the "
+    "interface: Web IDL §3.8's Get(newTarget, \"prototype\"))",
 };
+#define IDL_STEP_CREATE (IDL_STEP_FIRST - 1)
 /* The two are one number seen from two sides — how many stages this machine owns, and where a member's own
    stages begin — so they agree at COMPILE time rather than by a comment asking them to. A member's steps would
    otherwise be joined on at the wrong base and every label would name the step next door. */
@@ -772,6 +782,8 @@ static int idl_member_of_step(int stepid) {
     return (stepid >= 0 && stepid < g_step2mem_cap) ? g_step2mem[stepid] : -1;
 }
 static JSRuntime     *g_rt;
+/* `prototype`, which §3.8's NewTarget read holds across its request. Interned by idl_step_constructor. */
+static JSAtom         g_atom_prototype = JS_ATOM_NULL;
 static bool           g_sealed;   /* the first document's install is done — see idl_declared_before_seal */
 static int            g_sealed_at; /* how many members existed then: a member minted after this is a new one */
 
@@ -1126,6 +1138,13 @@ typedef struct {
        suspension would be seen by whatever flow ran next. */
     uint8_t   ce_threw;
     JSValue   ce_exc;
+    /* Web IDL §3.8 internally create a new object implementing the interface's `prototype`, read at
+       IDL_STEP_CREATE and given to the object the constructor's body returns (owned). JS_UNDEFINED for a
+       member that is not a constructor, and for the arm where NewTarget's `prototype` is not an Object and
+       the prototype is this realm's interface prototype object, which the body already built over. */
+    JSValue   ctor_proto;
+    /* 1 = that arm, with GetFunctionRealm(NewTarget) another realm: the prototype is the interface's there. */
+    uint8_t   ctor_other_realm;
 } JSIdlArgsState;
 
 /* THE STATE BLOCK'S TAIL, WHOSE SIZE IS THE MEMBER'S AND NOT THIS MACHINE'S. Three things live after the fixed
@@ -3888,6 +3907,7 @@ static void js_idl_args_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->conv);
     v->val(ctx, &s->vstage);
     v->val(ctx, &s->ce_exc);
+    v->val(ctx, &s->ctor_proto);
     /* §3.2.17's WALK — its source, the dictionary it is building, the member in flight, the sequence cursor and
        EVERY declared frame, named in ONE place that both entries share. The frames are handed in rather than
        stored on the walk, so this is where the argument machine's tail layout meets it. */
@@ -4441,6 +4461,86 @@ static int idl_implementation_check(JSContext *ctx, const IdlMember *m, JSValueC
     return 0;
 }
 
+/* Web IDL §3.8 Platform objects implementing interfaces, "internally create a new object implementing the
+   interface" with NewTarget, steps 3.2-3.3 — performed at §3.7.1 Interface object's construct steps' own
+   place, after overload resolution has converted the arguments and before the constructor steps run.
+   NewTarget is the receiver slot of a JS_CFUNC_step_ctor call. Step 3.2's Get is a request, since NewTarget
+   is the page's class or a Proxy. Owns `in`. 0 once s->ctor_proto is decided, a positive request code, or
+   -1 with the completion live. */
+static int idl_create_prototype(JSContext *ctx, JSIdlArgsState *s, JSValue in, JSValue **out_cb, int *out_argc)
+{
+    JSValue proto = JS_UNDEFINED;
+    JSContext *target;
+    int r;
+
+    DCHECK(g_atom_prototype != JS_ATOM_NULL, "a constructor ran before idl_step_constructor interned `prototype`");
+    DCHECK(JS_IsUndefined(s->ctor_proto), "§3.8's prototype was read twice for one construction");
+    r = step_getprop_run(ctx, &s->hdr, s->hdr.this_val, g_atom_prototype, in, &proto, out_cb, out_argc);
+    if (r) return r;
+    if (JS_IsObject(proto)) {
+        s->ctor_proto = proto;
+        return 0;
+    }
+    JS_FreeValue(ctx, proto);
+    /* Step 3.3: "If prototype is not an Object", targetRealm is ? GetFunctionRealm(newTarget) and the
+       prototype is the interface's in targetRealm. In this realm that is the object the body builds over;
+       another realm's is found once the object exists (idl_create_place). */
+    target = JS_GetFunctionRealm(ctx, s->hdr.this_val);
+    if (!target) return -1;
+    s->ctor_other_realm = target != ctx;
+    return 0;
+}
+
+/* Step 3.3's interface prototype object in GetFunctionRealm(NewTarget), for the object `obj` the body built in
+   this realm. Per-realm class protos are built through one list every realm uses, so where the object's class
+   proto here IS its prototype, the same class's proto there is the same interface's. Owned; JS_UNDEFINED where
+   the class is shared by several interfaces and so does not name one. */
+static JSValue idl_create_other_realm_proto(JSContext *ctx, JSValueConst new_target, JSValueConst obj)
+{
+    JSContext *target = JS_GetFunctionRealm(ctx, new_target);
+    JSClassID cid = JS_GetClassID(obj);
+    JSValue here = JS_GetClassProto(ctx, cid), cur = JS_GetPrototype(ctx, obj), r = JS_UNDEFINED;
+
+    if (!target) {
+        /* A Proxy NewTarget the constructor steps revoked: its realm was decided at the read and is
+           re-derived here. */
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        DFAIL("Web IDL §3.8 step 3.3.1's GetFunctionRealm(NewTarget) succeeded at the prototype read and threw "
+              "after the constructor steps, which revoked a Proxy NewTarget. Carry the realm decided at the "
+              "read across the body instead of re-deriving it");
+    }
+    if (target && JS_IsObject(here) && JS_IsSameValue(ctx, here, cur)) r = JS_GetClassProto(target, cid);
+    JS_FreeValue(ctx, here);
+    JS_FreeValue(ctx, cur);
+    return r;
+}
+
+/* §3.8 step 9: instance.[[Prototype]] is the prototype decided above. The body built the
+   object over its interface prototype object in this realm, which is the answer for a NewTarget that is the
+   interface object itself and for step 3.3's same-realm arm; a subclass's or another interface object's
+   `prototype` replaces it. */
+static void idl_create_place(JSContext *ctx, JSIdlArgsState *s, const IdlMember *m)
+{
+    if (!m->constructs || JS_IsUndefined(s->hdr.this_val)) return;
+    DCHECK(JS_IsObject(s->result),
+           "a Web IDL constructor's steps completed with no object — §3.7.1's construct steps return the object "
+           "§3.8 created, and the body is what creates it here");
+    if (s->ctor_other_realm) {
+        s->ctor_other_realm = 0;
+        s->ctor_proto = idl_create_other_realm_proto(ctx, s->hdr.this_val, s->result);
+        if (!JS_IsObject(s->ctor_proto))
+            DFAIL("Web IDL §3.8 step 3.3.2 names this interface's prototype in another realm, and the object the "
+                  "constructor built wears a class several interfaces share, so the class does not name it. "
+                  "Build a per-realm lookup of an interface prototype object by identifier and place it here");
+    }
+    if (!JS_IsObject(s->ctor_proto)) return;
+    CHECK(JS_SetPrototype(ctx, s->result, s->ctor_proto) == 1,
+          "a platform object the constructor just created refused §3.8 step 9's [[Prototype]] — it is a fresh "
+          "ordinary object, so [[SetPrototypeOf]] cannot fail");
+    JS_FreeValue(ctx, s->ctor_proto);
+    s->ctor_proto = JS_UNDEFINED;
+}
+
 static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSIdlArgsState *s = st;
@@ -4773,6 +4873,8 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         s->ce_after_body = 0;
         s->ce_threw = 0;
         s->ce_exc = JS_UNDEFINED;
+        s->ctor_proto = JS_UNDEFINED;
+        s->ctor_other_realm = 0;
         s->hdr.stage = 1;
     }
 
@@ -6446,7 +6548,16 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
        step indistinguishable from a suspension inside the page's `toString`. Every member passes through this
        line, including the ones whose bodies are plain C: the stage names where the machine is, and after this
        line the machine is inside the member. */
-    if (s->hdr.stage == 1) s->hdr.stage = IDL_STEP_FIRST;
+    if (s->hdr.stage == 1) s->hdr.stage = IDL_STEP_CREATE;
+    if (s->hdr.stage == IDL_STEP_CREATE) {
+        if (m->constructs && !JS_IsUndefined(s->hdr.this_val)) {
+            r = idl_create_prototype(ctx, s, cb_result, out_cb, out_argc);
+            cb_result = JS_UNDEFINED;
+            if (r > 0) return r;
+            if (r < 0) return JS_STEP_ABRUPT;
+        }
+        s->hdr.stage = IDL_STEP_FIRST;
+    }
 
     /* THE BODY RUNS HERE, NOT IN fini. Every declared argument is a real string now, so it has no user code
        left to reach — the claim the declaration makes. It cannot run in fini because the shared teardown
@@ -6521,6 +6632,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    "request into two stages");
             return r;
         }
+        if (r == 0) idl_create_place(ctx, s, m);
         idl_tree_take(ctx, s);
         s->tree_after_body = (r == 0);
         DCHECK(r != 0 || !idl_tree_held(s),
@@ -6549,6 +6661,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
         s->ce_exc = JS_GetException(ctx);
         return idl_ce_finish(ctx, s, JS_UNDEFINED, out_cb, out_argc);
     }
+    idl_create_place(ctx, s, m);
     idl_tree_take(ctx, s);
     s->tree_after_body = 1;
     /* JS_UNDEFINED for the reason the step-body entry above states: a walk that has just been handed its
@@ -10399,7 +10512,8 @@ static void idl_note_construct_mint(const char *id)
 /* The same mint for a member reached with `new` — Web IDL §3.7.1 Interface object's `length`, which is the
    same sentence §3.7.7 states over the effective overload set for CONSTRUCTORS. JS_CFUNC_step_ctor differs
    only in how the receiver slot carries new.target; the pool entry and its name are the same thing. */
-JSValue idl_step_constructor(JSContext *ctx, const char *name, int stepid)
+/* The mint both constructor spellings share; `constructs` is §3.7.1's default construct steps (IdlMember). */
+static JSValue idl_constructor_mint(JSContext *ctx, const char *name, int stepid, bool constructs)
 {
     DCHECK(idl_member_of_step(stepid) >= 0, "a step constructor was minted for a member this pool never "
                                             "declared");
@@ -10426,7 +10540,28 @@ JSValue idl_step_constructor(JSContext *ctx, const char *name, int stepid)
        stated cannot enter it, and before the mint, which cannot fail in a way that unmakes this. */
     idl_note_construct_mint(name);
 #endif
+    if (constructs && g_atom_prototype == JS_ATOM_NULL) {
+        g_atom_prototype = JS_NewAtom(ctx, "prototype");
+        CHECK(g_atom_prototype != JS_ATOM_NULL, "idl: OOM interning `prototype`");
+    }
+    /* Many realms mint one pool entry, so this is written many times with one value — two would be one
+       member performing §3.8's read in one realm and not in another. */
+    DCHECK(!idl_member(idl_member_of_step(stepid))->ctor_minted ||
+           idl_member(idl_member_of_step(stepid))->constructs == constructs,
+           "one constructor member was minted with both Web IDL §3.7.1's default and overridden construct steps");
+    idl_member(idl_member_of_step(stepid))->ctor_minted = true;
+    idl_member(idl_member_of_step(stepid))->constructs = constructs;
     return idl_mint_step(ctx, name, stepid, JS_CFUNC_step_ctor, IDL_SEC_NONE);
+}
+
+JSValue idl_step_constructor(JSContext *ctx, const char *name, int stepid)
+{
+    return idl_constructor_mint(ctx, name, stepid, true);
+}
+
+JSValue idl_step_constructor_overridden(JSContext *ctx, const char *name, int stepid)
+{
+    return idl_constructor_mint(ctx, name, stepid, false);
 }
 
 void idl_install_method_exposed_at(JSContext *ctx, JSValueConst target, const char *name, int stepid,
@@ -10851,6 +10986,8 @@ void idl_args_free(JSContext *ctx)
     free(g_pf);
     g_pf = NULL;
     g_pf_n = 0;
+    if (g_atom_prototype != JS_ATOM_NULL) JS_FreeAtom(ctx, g_atom_prototype);
+    g_atom_prototype = JS_ATOM_NULL;
     /* AND THE RUNTIME IS DONE WITH THIS POOL, which is the statement the block half rests on. */
     g_rt = NULL;
 }

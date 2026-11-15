@@ -551,13 +551,11 @@ static JSValue js_ws_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
         url_record_free(&rec);
         return JS_EXCEPTION;
     }
-    proto = JS_GetPropertyStr(ctx, new_target, "prototype");
-    if (!JS_IsException(proto) && !JS_IsObject(proto)) {
-        JS_FreeValue(ctx, proto);
-        proto = JS_GetClassProto(ctx, g_ws_class);
-        DCHECK(!JS_IsNull(proto), "a WebSocket was constructed in a realm that never ran its install");
-    }
-    obj = JS_IsException(proto) ? JS_EXCEPTION : JS_NewObjectProtoClass(ctx, proto, g_ws_class);
+    /* Over this realm's WebSocket.prototype: NewTarget's prototype is placed by the IDL member machine
+       (idl_step_constructor). */
+    proto = JS_GetClassProto(ctx, g_ws_class);
+    DCHECK(!JS_IsNull(proto), "a WebSocket was constructed in a realm that never ran its install");
+    obj = JS_NewObjectProtoClass(ctx, proto, g_ws_class);
     JS_FreeValue(ctx, proto);
     ser = url_serialize(&rec, /*exclude_fragment*/ false);
     CHECK(ser != NULL, "WebSocket: OOM serializing a socket's URL");

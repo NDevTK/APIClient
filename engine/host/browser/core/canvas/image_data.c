@@ -103,27 +103,15 @@ static void image_data_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mar
     JS_MarkValue(rt, b->data, mark_func);
 }
 
-/* Web IDL §3.8 "Platform objects implementing interfaces"'s *internally create a new object implementing the
-   interface*, in its own order — the same three arms path_2d.c takes, and the LAST of them is why this reads
-   the function's realm rather than `ctx`: `Reflect.construct(ImageData, […], otherRealmFunction)` must take the
-   OTHER realm's ImageData.prototype. */
-static JSValue image_data_alloc(JSContext *ctx, JSValueConst new_target)
+/* Web IDL §3.8 "Platform objects implementing interfaces"'s *create a new object implementing the interface*
+   in `ctx`, over this realm's ImageData.prototype. The constructor's NewTarget prototype is placed by the IDL
+   member machine (idl_step_constructor). */
+static JSValue image_data_alloc(JSContext *ctx)
 {
     JSValue proto, obj;
     ImageDataBox *b;
 
-    if (JS_IsUndefined(new_target)) {
-        proto = JS_GetClassProto(ctx, g_class);
-    } else {
-        proto = JS_GetPropertyStr(ctx, new_target, "prototype");
-        if (JS_IsException(proto)) return proto;
-        if (!JS_IsObject(proto)) {
-            JSContext *target_realm = JS_GetFunctionRealm(ctx, new_target);
-            JS_FreeValue(ctx, proto);
-            if (!target_realm) return JS_EXCEPTION;
-            proto = JS_GetClassProto(target_realm, g_class);
-        }
-    }
+    proto = JS_GetClassProto(ctx, g_class);
     obj = JS_NewObjectProtoClass(ctx, proto, g_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) return obj;
@@ -297,7 +285,7 @@ static JSValue js_image_data_ctor(JSContext *ctx, JSValueConst new_target, int a
     ImageDataBox *b;
     int kind;
 
-    (void)magic;
+    (void)magic; (void)new_target;
     /* EVERY POSITION THIS MEMBER DECLARES IS CONVERTED, WHATEVER THE PAGE PASSED, and that is the argument
        machine's own rule rather than a guarantee this body arranges: Web IDL §3.6 step 16.1 places a declared default
        at every position behind the ones the page reached, and a trailing DICTIONARY position is converted even
@@ -311,7 +299,7 @@ static JSValue js_image_data_ctor(JSContext *ctx, JSValueConst new_target, int a
                       "positions — core/idl_args.c converts every declared position and extends the count "
                       "over the trailing dictionary, so a shorter vector is a member declared with a different "
                       "type list than this body reads");
-    out = image_data_alloc(ctx, new_target);
+    out = image_data_alloc(ctx);
     if (JS_IsException(out)) return out;
     b = JS_GetOpaque(out, g_class);   /* the mint's own object: no flow but this one has seen it */
     DCHECK(b != NULL, "a freshly allocated ImageData carried no record");
@@ -563,7 +551,7 @@ JSValue image_data_new(JSContext *ctx, uint32_t width, uint32_t height, int colo
     DCHECK(g_class != 0, "an ImageData was minted before §8.11.1 was declared");
     DCHECK(color_space >= 0 && color_space < 4, "an ImageData was minted in no PredefinedColorSpace");
 
-    obj = image_data_alloc(ctx, JS_UNDEFINED);
+    obj = image_data_alloc(ctx);
     if (JS_IsException(obj)) return obj;
     b = JS_GetOpaque(obj, g_class);
     CHECK(b != NULL, "§8.11.1: a freshly allocated ImageData carries no record");

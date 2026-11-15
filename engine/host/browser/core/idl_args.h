@@ -898,14 +898,14 @@ int  idl_method_id_dicts(JSContext *ctx, const IdlArgType *types, int nargs,
 typedef int (*IdlStepBody)(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
                            JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc);
 
-/* The first stage that is the member's own. Stages 0 and 1 belong to the hosting machine (the argument-count
-   check and the conversions, both rest points). A body rests on `hdr->stage`, not a private counter, because
-   the driver asserts at do_step_step that a machine's stage is one its declaration names; a private byte is a
-   resume point nothing can check. */
-#define IDL_STEP_FIRST 2
+/* The first stage that is the member's own. Stages 0 to 2 belong to the hosting machine (the argument-count
+   check, the conversions, and a constructor's Get(NewTarget, "prototype"), all rest points). A body rests on
+   `hdr->stage`, not a private counter, because the driver asserts at do_step_step that a machine's stage is
+   one its declaration names; a private byte is a resume point nothing can check. */
+#define IDL_STEP_FIRST 3
 
-/* Bases a member's own stage X-list at IDL_STEP_FIRST. JS_STEP_STAGE_ENUM numbers from zero, and the first two
-   stages belong to the prologue, so every list is expanded as:
+/* Bases a member's own stage X-list at IDL_STEP_FIRST. JS_STEP_STAGE_ENUM numbers from zero, and the first
+   three stages belong to the prologue, so every list is expanded as:
 
        enum { IDL_STEP_STAGE_BASE(QS_STAGES) QS_STAGES(JS_STEP_STAGE_ENUM) };
 
@@ -1316,8 +1316,16 @@ JSValue idl_callback_interface_object(JSContext *ctx, const char *name);
    diagnostic. Its `length` is §3.7.7 Operations' number derived from the declaration (idl_member_length_of). */
 JSValue idl_step_function(JSContext *ctx, const char *name, int stepid);
 /* The interface object for a declared constructor. §3.7.1's `length` is derived from the effective overload
-   set as for §3.7.7, so the caller states none (`new Event()`'s is 1). */
+   set as for §3.7.7, so the caller states none (`new Event()`'s is 1). Web IDL §3.7.1 Interface object's
+   construct steps create the object before the constructor steps run, from §3.8's prototype of NewTarget: the
+   machine reads Get(NewTarget, "prototype") after the conversions and gives the object the body returns that
+   [[Prototype]], so a body builds over its interface prototype object in this realm and never reads
+   NewTarget for it. */
 JSValue idl_step_constructor(JSContext *ctx, const char *name, int stepid);
+/* An interface object whose interface has Web IDL §3.7.1's OVERRIDDEN CONSTRUCTOR STEPS, which replace the
+   default steps — §3.8's NewTarget read included — so its body performs its own (HTML §3.2.3 HTML element
+   constructors steps 10-11). */
+JSValue idl_step_constructor_overridden(JSContext *ctx, const char *name, int stepid);
 
 /* The slowest single member step since the last reset, and which member it was. A step is meant to be short,
    so this tells a scheduler assertion about a long stretch without a suspend point which member was running;
