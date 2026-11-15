@@ -50500,29 +50500,19 @@ int main(int argc, char **argv) {
                g_cr.replies, g_cr.replies_identical, g_cr.replies_differ, g_cr.replies_skipped,
                g_cr.register_replies, g_cr.restored);
         free(unread_kinds);
-        /* The restored members as this session leaves them: the work charged to them here past the prefix their
-           parked counters state, the parks they made beyond the ones their records state, and what they emitted
-           in this session. A member that departed is not walked, so `present` says whether the sums are whole. */
+        /* The restored members as this session leaves them, standing and departed: the work charged to them here
+           past the prefix their parked counters state, their parks against the ones their records state, how many
+           were picked, and how many emitted in this session. */
         {
-            long present = 0, parks = 0, emitted = 0;
-            int64_t prefix = 0, charged = 0;
-            double val = 0.0;
+            FlowRestored live, gone;
 
-            for (int i = 0; flow_at(i); i++) {
-                const Flow *rf = flow_at(i);
-
-                if (!rf->resume_restored) continue;
-                present++;
-                prefix += rf->resume_pc.path_work;
-                charged += rf->pc.path_work - rf->resume_pc.path_work;
-                parks += rf->park_slots;
-                val += rf->val;
-                emitted += rf->val > 0.0;
-            }
-            printf("@COLDRESTORED {\"restored\":%ld,\"present\":%ld,\"prefixWork\":%lld,\"chargedWork\":%lld,"
-                   "\"parksStated\":%ld,\"parksNow\":%ld,\"tracked\":%ld,\"emitters\":%ld,\"emitted\":%.17g}\n",
-                   g_cr.restored, present, (long long)prefix, (long long)charged, g_cr.restored_parks, parks,
-                   g_cr.restored_tracked, emitted, val);
+            flow_restored_census(&live, &gone);
+            printf("@COLDRESTORED {\"restored\":%ld,\"live\":%ld,\"gone\":%ld,\"prefixWork\":%lld,"
+                   "\"chargedWork\":%lld,\"parksStated\":%ld,\"parksNow\":%ld,\"tracked\":%ld,\"picked\":%ld,"
+                   "\"emitters\":%ld}\n",
+                   g_cr.restored, live.members, gone.members, (long long)(live.prefix_work + gone.prefix_work),
+                   (long long)(live.charged_work + gone.charged_work), g_cr.restored_parks, live.parks + gone.parks,
+                   g_cr.restored_tracked, live.picked + gone.picked, live.emitters + gone.emitters);
         }
     }
 

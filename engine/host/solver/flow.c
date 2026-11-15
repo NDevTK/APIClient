@@ -1870,6 +1870,24 @@ void flow_resume_arm(Flow *f, const FlowPathCounters *parked, bool restored) {
     g_resume_armed++;
 }
 
+/* The restored members that have departed (flow.h's flow_restored_census), folded at flow_remove. */
+static FlowRestored g_restored_gone;
+static void flow_restored_add(FlowRestored *r, const Flow *f) {
+    r->members++;
+    r->prefix_work += f->resume_pc.path_work;
+    r->charged_work += f->pc.path_work - f->resume_pc.path_work;
+    r->parks += f->park_slots;
+    r->picked += f->picks > 0;
+    r->emitters += f->val > 0.0;
+}
+void flow_restored_census(FlowRestored *live, FlowRestored *gone) {
+    DCHECK(live != NULL && gone != NULL, "the restored members' census was asked for with nowhere to put it");
+    *live = (FlowRestored){ 0 };
+    for (int i = 0; i < g_flows_n; i++)
+        if (g_flows[i]->resume_restored) flow_restored_add(live, g_flows[i]);
+    *gone = g_restored_gone;
+}
+
 void flow_resume_stand(long *armed, long *met, long *left) {
     DCHECK(armed != NULL && met != NULL && left != NULL, "the resumed stand census was asked for with nowhere to put it");
     *armed = g_resume_armed;
@@ -8063,6 +8081,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         g_stand_moves_gone += f->pc.stand_moves;
         if (f->resume_armed && !f->resume_met && f->pc.stand_moves == f->resume_pc.stand_moves)
             flow_resume_meet(f, -1);
+        if (f->resume_restored) flow_restored_add(&g_restored_gone, f);
         /* And out of the order: the index if it is runnable, the host-owed list if it is not, the two exactly
            partitioning the members. Before acct_depart, which clears the bucket and family the index reads. */
         DCHECK(!f->assembling, "a sibling was removed from the frontier before its assembly ended");

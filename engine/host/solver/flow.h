@@ -2046,6 +2046,11 @@ void  flow_stand_series(uint64_t *digest, int64_t *moves);
    series is asserted to pass through the parked one; a replaying member re-derives them, and its agreement is
    counted. */
 void  flow_resume_arm(Flow *f, const FlowPathCounters *parked, bool restored);
+/* The members the cold tier restored, those standing (`live`) and those departed (`gone`, lifetime): how many, the
+   path work their parked counters state, the work charged to them since, their parks, how many were picked, and
+   how many emitted in this session. */
+typedef struct { long members, parks, picked, emitters; int64_t prefix_work, charged_work; } FlowRestored;
+void  flow_restored_census(FlowRestored *live, FlowRestored *gone);
 /* Members handed parked counters, and of those whose series reached the parked move count, the ones that agreed
    and the ones that left it. Lifetime. */
 void  flow_resume_stand(long *armed, long *met, long *left);
