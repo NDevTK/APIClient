@@ -4066,9 +4066,9 @@ typedef struct JSFlowGraphCross {
        are built onto what `host_object` answers for the class and name (a new reference; JS_UNDEFINED refuses). */
     uint32_t (*host_name)(JSValueConst v, void *opaque);
     JSValue (*host_object)(JSContext *ctx, JSClassID class_id, uint32_t name, void *opaque);
-    /* The read's stamp for a closure its record says a flow built: a timeline handle of this session, or
-       JS_TIMELINE_UNPLACED. The write records only whether a flow built it, since a handle names a timeline of
-       the writing session alone. Unused by a write. */
+    /* The read's stamp for every closure it builds, each of which a flow built: a timeline handle of this session,
+       or JS_TIMELINE_UNPLACED. The write records only that a flow built it, since a handle names a timeline of the
+       writing session alone. Unused by a write. */
     uint32_t timeline;
 } JSFlowGraphCross;
 /* The programs JS_FlowCompileStep compiled in a realm the baseline seal names, each (realm, flags, name, source)
