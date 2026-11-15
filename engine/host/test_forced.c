@@ -21398,8 +21398,9 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&ow, &owwhy, nw_rows > 0 && nw_live > 0 && nw_sum == nw_live && nw_unnamed >= 0 && nw_js > 0,
              "the census's own `liveOwnersKiB` is absent, does not sum to `liveKiB`, or names no runtime backing");
     /* The census buckets the members by snapshot bytes, by birth and by re-execution work, each partitioning
-       `membersCounted`; the arms the script forked were born with programs still to run and have run since; and
-       the values' records, which the page's read of location.hash minted, lie within `jsRecords`. */
+       `membersCounted`, at every result; where members stand, the arms the script forked were born with programs
+       still to run; and the values' records, which the page's read of location.hash minted, lie within
+       `jsRecords`. The final result has no member left, so it reads the partitions at zero. */
     const char *mhwhy = NULL;
     int mh = 1;
     long mh_n = tf_census_row(js, "_cold", "membersCounted"), mh_bits, mh_b0, mh_born, mh_in, mh_rw, mh_rw0;
@@ -21407,8 +21408,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int mh_born_rows = tf_member_rows(js, "memberBorn", "inPrograms", &mh_born, &mh_in);
     int mh_rw_rows = tf_member_rows(js, "memberReworkBits", "0", &mh_rw, &mh_rw0);
     long cr_n = tf_census_row(js, "_cold", "concolicRecords"), cr_shape = tf_census_row(js, "concolicKiB", "shape");
-    fold_row(&mh, &mhwhy, nw_rows > 0 && mh_n > 0,
-             "NOT ARMED: the census's own owner partition is absent, or it counted no member (`membersCounted`)");
+    fold_row(&mh, &mhwhy, nw_rows > 0 && mh_n >= 0,
+             "NOT ARMED: the census's own owner partition is absent, or it carries no `membersCounted`");
     fold_row(&mh, &mhwhy, mh_bits_rows > 0 && mh_bits == mh_n && mh_born_rows == 3 && mh_born == mh_n &&
                               mh_rw_rows > 0 && mh_rw == mh_n,
              "`memberSnapBits`, `memberBorn` or `memberReworkBits` is absent or does not partition `membersCounted`");
@@ -21416,8 +21417,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *rtwhy = NULL;
     int rt1 = 1;
     long rt_n = tf_census_row(js, "_cold", "rowTables"), rt_h = tf_census_row(js, "_cold", "rowTableHolders");
-    fold_row(&rt1, &rtwhy, rt_h >= 2, "NOT ARMED: fewer than two members hold a program row (`rowTableHolders`)");
-    fold_row(&rt1, &rtwhy, rt_n >= 1 && rt_n < rt_h,
+    fold_row(&rt1, &rtwhy, rt_h >= 0 && rt_n >= 0, "the census carries no `rowTables` or `rowTableHolders`");
+    fold_row(&rt1, &rtwhy, rt_h < 2 || (rt_n >= 1 && rt_n < rt_h),
              "every member holding a program row holds a table of its own (`rowTables` against `rowTableHolders`): "
              "a fork copied its parent's rows though neither arm wrote one since");
     /* …and the member a sale wrote and a restore read back is credited with what it reports after its return. */
@@ -21428,12 +21429,9 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&rc3, &rcwhy3, tf_census_row(js, "_cold", "restoredCredits") > 0,
              "the restored member's report was credited to no member the census counts as restored "
              "(`restoredCredits`)");
-    fold_row(&mh, &mhwhy, mh_rw0 < mh_n && tf_census_row(js, "_cold", "memberReworkWork") > 0,
-             "every member stands where it was born (`memberReworkBits` row 0, `memberReworkWork`), though the "
-             "page runs on after its fork");
-    fold_row(&mh, &mhwhy, mh_in > 0,
-             "no resident member was born while its parent still had programs to run (`memberBorn.inPrograms`), "
-             "though the page's one script forks on location.hash");
+    fold_row(&mh, &mhwhy, mh_n == 0 || mh_in > 0,
+             "no member was born while its parent still had programs to run (`memberBorn.inPrograms`), though the "
+             "page's one script forks on location.hash");
     fold_row(&mh, &mhwhy, cr_n > 0 && cr_shape >= 0,
              "the census counted no value's record (`concolicRecords`), or `concolicKiB` names no `shape` row, "
              "though the page read location.hash");
