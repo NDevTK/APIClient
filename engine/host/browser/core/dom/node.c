@@ -2968,8 +2968,8 @@ static JSValue js_node_predicates(JSContext *ctx, JSValueConst this_val, int arg
     lxb_dom_node_t *n = node_of(this_val);
     lxb_dom_node_t *other;
 
-    DCHECK(n != NULL, "a Node predicate ran on a receiver that implements no Node — its declaration brands the "
-                      "receiver with idl_iface_brand(node_class_id())");
+    DCHECK(n != NULL, "a Node predicate ran on a receiver that implements no Node — its declaration states "
+                      "idl_this_iface(node_is_value), so §3.7 step 3 refuses that receiver first");
     if (magic == 0) return JS_NewBool(ctx, n->first_child != NULL);
     DCHECK(argc == 1, "a §4.4 `Node?` predicate reached its body without its declared argument — the position "
                       "is not optional, so §3.6 Overload resolution algorithm's step 5 arity TypeError stands "
@@ -4912,10 +4912,12 @@ static void node_declare_walkers(JSContext *ctx)
        argument and is declared all the same, for §3.7's receiver brand. */
     g_w_same = idl_method_id(ctx, ONE_NODE_OR_NULL, 1, js_node_predicates, 1);
     idl_iface_brand(node_class_id());
+    idl_this_iface(node_is_value, "Node");
     g_w_contains = idl_method_id(ctx, ONE_NODE_OR_NULL, 1, js_node_predicates, 2);
     idl_iface_brand(node_class_id());
+    idl_this_iface(node_is_value, "Node");
     g_w_has_children = idl_method_id(ctx, NULL, 0, js_node_predicates, 0);
-    idl_iface_brand(node_class_id());
+    idl_this_iface(node_is_value, "Node");
     /* §4.4's four MUTATING members — the section that DECLARES them and states their method steps; §4.2.3
        Mutation algorithms is where the algorithms those steps call are written. */
     g_w_append = idl_method_id_step(ctx, ONE_NODE, 1, NULL, 0, &NODE_PRE_INSERT_STEP, 0);
