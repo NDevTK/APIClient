@@ -199,6 +199,10 @@ METRIC(member_snap_bits, "memberSnapBits", GAUGE, "member", PROCESS, "solver/eng
 METRIC(member_born, "memberBorn", GAUGE, "member", PROCESS, "solver/engine.c", OBJECT)
 METRIC(member_rework_bits, "memberReworkBits", GAUGE, "member", PROCESS, "solver/engine.c", OBJECT)
 METRIC(member_rework_work, "memberReworkWork", GAUGE, "unit", PROCESS, "solver/engine.c", INT)
+/* …and the distinct program tables among the members, against the members holding a row (flow_owned_add): a
+   fork's arm shares its parent's table until either writes its rows. */
+METRIC(row_tables, "rowTables", GAUGE, "table", PROCESS, "solver/flow.c", INT)
+METRIC(row_table_holders, "rowTableHolders", GAUGE, "member", PROCESS, "solver/flow.c", INT)
 METRIC(concolic_records, "concolicRecords", GAUGE, "record", PROCESS, "solver/engine.c", INT)
 METRIC(concolic_kib, "concolicKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
 METRIC(forks, "forks", LIFETIME, "fork", AGENT, "solver/engine.c", INT)

@@ -13662,6 +13662,7 @@ typedef struct {
     CowChainBytes resident, stub, heads;
     long own[FLOOR_OWN_N];
     long members_n, snap_bits[ENGINE_MEMBER_BITS][3], born[FLOW_BORN_N][3], rework_bits[ENGINE_MEMBER_BITS][3];
+    long tables, table_holders;
     int64_t rework;
     ConcolicRecordBytes conc;
 } EngineOwners;
@@ -13764,6 +13765,8 @@ static void engine_owners_walk(EngineOwners *w) {
     w->own[FLOOR_OWN_PAID] = (long)ob.paid;
     w->own[FLOOR_OWN_CANDS] = (long)ob.cand;
     w->own[FLOOR_OWN_ROWS] = (long)ob.rows;
+    w->tables = ob.tables;
+    w->table_holders = ob.table_holders;
     w->own[FLOOR_OWN_MEMBER_OTHER] = (long)ob.other;
     w->own[FLOOR_OWN_STUB_GRAPHS] = (long)gb.graph;
     w->own[FLOOR_OWN_STUB_BYTES] = (long)gb.bytes;
@@ -13849,6 +13852,11 @@ long engine_members_json(char *snap, char *born, char *rework, size_t cap, int64
     engine_member_rows_json(rework, cap, np, (const long (*)[3])g_live_owners.rework_bits, ENGINE_MEMBER_BITS);
     *rework_work = g_live_owners.rework;
     return g_live_owners.members_n;
+}
+
+long engine_row_tables(long *holders) {
+    *holders = g_live_owners.table_holders;
+    return g_live_owners.tables;
 }
 
 long engine_concolic_records_json(char *buf, size_t cap) {

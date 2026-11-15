@@ -21412,6 +21412,14 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&mh, &mhwhy, mh_bits_rows > 0 && mh_bits == mh_n && mh_born_rows == 3 && mh_born == mh_n &&
                               mh_rw_rows > 0 && mh_rw == mh_n,
              "`memberSnapBits`, `memberBorn` or `memberReworkBits` is absent or does not partition `membersCounted`");
+    /* …and the arms the script forked, which wrote no program row since, name their parent's table. */
+    const char *rtwhy = NULL;
+    int rt1 = 1;
+    long rt_n = tf_census_row(js, "_cold", "rowTables"), rt_h = tf_census_row(js, "_cold", "rowTableHolders");
+    fold_row(&rt1, &rtwhy, rt_h >= 2, "NOT ARMED: fewer than two members hold a program row (`rowTableHolders`)");
+    fold_row(&rt1, &rtwhy, rt_n >= 1 && rt_n < rt_h,
+             "every member holding a program row holds a table of its own (`rowTables` against `rowTableHolders`): "
+             "a fork copied its parent's rows though neither arm wrote one since");
     fold_row(&mh, &mhwhy, mh_rw0 < mh_n && tf_census_row(js, "_cold", "memberReworkWork") > 0,
              "every member stands where it was born (`memberReworkBits` row 0, `memberReworkWork`), though the "
              "page runs on after its fork");
@@ -21423,6 +21431,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
              "though the page read location.hash");
     const Probe rows[] = {
         { "census-member-heads", mh, "slFloor", SESS_EXPLORE, mhwhy },
+        { "rows-shared", rt1, "slFloor", SESS_EXPLORE, rtwhy },
         { "sale-floor-owners", ow, "slFloor", SESS_EXPLORE, owwhy },
         { "sale-floor-sells", xt, "slFloor", SESS_EXPLORE, xwhy },
         { "sale-floor-funds-next", fn, "slFloor", SESS_EXPLORE, fnwhy },

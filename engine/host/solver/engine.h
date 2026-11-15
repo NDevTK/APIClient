@@ -1302,6 +1302,8 @@ long engine_live_owners_json(char *buf, size_t cap);
    each object partitions. Each buffer holds `cap` bytes. */
 #define ENGINE_MEMBERS_JSON_MAX 2048
 long engine_members_json(char *snap, char *born, char *rework, size_t cap, int64_t *rework_work);
+/* …and the distinct program tables the members hold, with the members holding a row in `*holders`. */
+long engine_row_tables(long *holders);
 /* …and the values' records (concolic.h's ConcolicRecordBytes) as KiB rows `{"records":…,"shape":…,"src":…,
    "root":…,"ident":…,"other":…}`, within `jsRecords`; returns the records counted. */
 long engine_concolic_records_json(char *buf, size_t cap);

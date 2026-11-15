@@ -2408,8 +2408,11 @@ void  flow_rows_own(Flow *f);
  * owner departed is no member's and is not counted. */
 /* Flow::born's values. */
 enum { FLOW_BORN_ARRIVAL = 0, FLOW_BORN_IN_PROGRAMS, FLOW_BORN_AFTER_PROGRAMS, FLOW_BORN_N };
+/* The members' own blocks by what they hold; `tables` counts the distinct program tables among them and
+   `table_holders` the members holding a row. */
 typedef struct FlowOwnedBytes {
     size_t flow, agents, acct, paid, cand, rows, other;
+    long tables, table_holders;
 } FlowOwnedBytes;
 void flow_owned_add(const Flow *f, FlowOwnedBytes *acc);
 

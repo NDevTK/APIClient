@@ -3627,7 +3627,9 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
     acc->paid += c_alloc_block(f->paid);
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
                  flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn);
+    if (f->dyn_n > 0) acc->table_holders++;
     if (!f->dyn_share || f->dyn_share->census_gen != g_rows_census_gen) {
+        if (f->dyn_n > 0) acc->tables++;
         if (f->dyn_share) {
             f->dyn_share->census_gen = g_rows_census_gen;
             acc->rows += c_alloc_block(f->dyn_share);
