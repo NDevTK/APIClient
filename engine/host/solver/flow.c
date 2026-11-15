@@ -212,7 +212,12 @@ typedef struct FlowAcct {
      * `br_fan_max` is a large share of `br_fan_sum` while every burn row is a top-level arm's, so which fork minted
      * the frontier is known and what its two sides received is not. */
     struct FlowAcct *up;
-    int refcount;             /* the owner's reference + every live child's `up` + every route held on it */
+    int refcount;             /* the owner's reference + every live child's `up` */
+    /* On a root: the @S searches holding it as a route (flow_route_hold). A root whose `refcount` falls to zero
+       while held has its bucket folded and stays allocated for the next join; `bucket_folded` keeps that fold
+       to one. */
+    int route_holds;
+    unsigned char bucket_folded;
     /* The last flow_site_served_elsewhere walk that counted this family, so a walk counts each family once and
        allocates nothing (it runs inside a census composed between steps); 0 for none. */
     uint64_t served_walk;
@@ -717,7 +722,7 @@ static void acct_unref(FlowAcct *a) {
         DCHECK(a->branch != NULL,
                "a fork-tree node reached its free with no branch bucket — flow_new, the only mint, points every node "
                "at one, so this node was built somewhere else");
-        if (a->branch == a) g_branch_retired_work += a->sub_work;
+        if (a->branch == a && !a->bucket_folded) { g_branch_retired_work += a->sub_work; a->bucket_folded = 1; }
         /* And the index holds nothing through it: a site leaves its family's heap with its last indexed member,
            and a family leaves the list with its last site, both before the departure that drops the last
            reference. */
@@ -726,6 +731,9 @@ static void acct_unref(FlowAcct *a) {
                    !a->sx_sites[1] && !a->sx_listed[1],
                "a fork-tree node was freed while the order's index still links it — flow_remove takes a member out "
                "of the index before acct_depart, so a node reaching its free is no member's family");
+        /* A root a search holds as a route stays for the candidate that may join it (flow_route_drop frees it). */
+        DCHECK(a->route_holds == 0 || a->up == NULL, "a route is held on a fork-tree node that is not a root");
+        if (a->route_holds > 0) break;
         acct_free_sites(a);
         free(a);
         g_acct_live--;
@@ -2828,7 +2836,8 @@ int flow_stack_empty(const Flow *f) {
    where a compressing walk is forbidden. Callers: the fork (flow_fork_inherit) and a flow rebuilt on another's
    route (flow_add_on_route). */
 static void acct_join(Flow *sib, FlowAcct *under, FlowAcct *fam) {
-    DCHECK(under != NULL && under->refcount > 0 && fam != NULL && fam->up == NULL && sib->family == sib->acct &&
+    DCHECK(under != NULL && (under->refcount > 0 || under->route_holds > 0) && fam != NULL && fam->up == NULL &&
+               sib->family == sib->acct &&
                sib->acct->up == NULL && under != sib->acct,
            "a member joined a family under a node that is freed, through a tag that is not a root, or after a first "
            "join — flow_new mints a root, and a node joined under is a live node of the family named");
@@ -4065,20 +4074,19 @@ Flow *flow_add_restored(JSContext *ctx, WorldId parked) {
 
 /* The world and the account are two questions here as well: the world is a root, since the flow rebuilds its
    state from the baseline, and the account continues the route's, since the flow stands on that flow's decisions
-   (flow_add_unseeded's rule). It stands at the joined family's keyless site, having decided nothing yet. */
+   (flow_add_unseeded's rule). It joins under the family root as a top-level arm, standing at the family's keyless
+   site, having decided nothing yet. */
 Flow *flow_add_on_route(JSContext *ctx, FlowAcct *route) {
-    FlowAcct *fam = route;
     Flow *f;
 
-    CHECK(route != NULL && route->refcount > 0,
-          "a flow was rebuilt on a route whose node is not held — flow_route_hold keeps it for the rebuild");
-    while (fam->up) fam = fam->up;
+    CHECK(route != NULL && route->up == NULL && route->route_holds > 0,
+          "a flow was rebuilt on a route that is not a held family root — flow_route_hold keeps it for the rebuild");
     /* The route's flow held the thread when it froze the path its search replays, so its account is placed; an
        unplaced one here is a route captured off a member that never ran. */
-    DCHECK(fam->placed, "a flow was rebuilt on the route of an account that never held the thread");
+    DCHECK(route->placed, "a flow was rebuilt on the route of an account that never held the thread");
     f = flow_new(ctx, JS_UNDEFINED, world_mint());
     flow_ix_remove(f);
-    acct_join(f, route, fam);
+    acct_join(f, route, route);
     flow_site_leave(f);
     flow_site_join(f, flow_site_of(f->family, 0, 0, 0, 0));
     flow_ix_insert(f);
@@ -4087,16 +4095,21 @@ Flow *flow_add_on_route(JSContext *ctx, FlowAcct *route) {
 }
 
 FlowAcct *flow_route_hold(const Flow *f) {
-    /* A CHECK because the node is load-bearing in release: a candidate rebuilt on the route joins it. */
-    CHECK(f != NULL && f->acct != NULL && f->acct->owner == f,
-          "a route was held off a flow that does not own its fork-tree node, or has departed");
-    f->acct->refcount++;
-    return f->acct;
+    /* A CHECK because the account is load-bearing in release: a candidate rebuilt on the route joins it. */
+    CHECK(f != NULL && f->family != NULL && f->family->up == NULL,
+          "a route was held off a flow that has departed, or whose family tag is not a root");
+    f->family->route_holds++;
+    return f->family;
 }
 
 void flow_route_drop(FlowAcct *route) {
-    DCHECK(route != NULL && route->refcount > 0, "a route's node was dropped with no reference held on it");
-    acct_unref(route);
+    DCHECK(route != NULL && route->up == NULL && route->route_holds > 0,
+           "a route was dropped that no search holds");
+    if (--route->route_holds > 0 || route->refcount > 0) return;
+    DCHECK(route->bucket_folded, "a route's root is freed with its bucket's burn never folded into the census");
+    acct_free_sites(route);
+    free(route);
+    g_acct_live--;
 }
 
 int flow_account_placed(const Flow *f) {

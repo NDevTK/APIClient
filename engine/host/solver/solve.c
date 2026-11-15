@@ -264,9 +264,9 @@ typedef struct {
        The blob holds a reference on the frozen segment. record_sink releases it at the fire, which is what
        closes the search (search_seeds), and solve_free releases what remains. */
     void *reinject;
-    /* The fork-tree node of the flow that froze `reinject` (flow_route_hold), taken and released with it: a
-       candidate rebuilt from the baseline on that path is that flow's arm at the source's read, so it joins this
-       node's account (flow_add_on_route), as an arm forked off `cut` joins the snapshot's. */
+    /* The account (family root) of the flow that froze `reinject` (flow_route_hold), taken and released with it:
+       a candidate rebuilt from the baseline on that path is that flow's arm at the source's read, so it joins this
+       account (flow_add_on_route), as an arm forked off `cut` joins the snapshot's. */
     FlowAcct *route_acct;
     /* The snapshot standing before the first read of the delivery's base source on the frozen path
        (solver/source_cut.h), one reference taken and released with `reinject`; NULL where the detecting flow's

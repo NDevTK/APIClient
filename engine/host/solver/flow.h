@@ -1011,12 +1011,11 @@ Flow *flow_add_restored(JSContext *ctx, WorldId parked);
 /* A flow that rebuilds its state from the baseline and will stand on decisions another flow recorded (an @S
    candidate replaying the path its search froze, solve.c's seed_on_path): unseeded, its world a root, and its
    account a continuation of `route`'s, joined as a fork joins its parent's, because the arm it rebuilds is that
-   flow's arm at the attacker source's read. `route` is a node held with flow_route_hold; the caller keeps its
-   reference. */
+   flow's arm at the attacker source's read. `route` is an account held with flow_route_hold; the caller keeps its
+   hold. */
 Flow *flow_add_on_route(JSContext *ctx, FlowAcct *route);
-/* A reference on `f`'s fork-tree node, the account a later flow standing on `f`'s decisions joins
-   (flow_add_on_route); it keeps the node and its ancestry addressable after `f` departs. Released with
-   flow_route_drop. */
+/* A hold on `f`'s family account, the one a later flow standing on `f`'s decisions joins (flow_add_on_route); it
+   keeps the account addressable after its last member departs. Released with flow_route_drop. */
 FlowAcct *flow_route_hold(const Flow *f);
 void  flow_route_drop(FlowAcct *route);
 /* Whether `f`'s account has held the thread (flow.c's FlowAcct `placed`). */
