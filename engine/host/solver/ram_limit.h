@@ -3,7 +3,8 @@
  * The wasm build's limit is its maximum linear memory. A native process is bounded by its soft RLIMIT_AS and by
  * every memory cgroup on its path. A cgroup is charged by every process in it, so what this process may hold
  * there is its own resident bytes plus the cgroup's headroom: the limit less the charges the kernel would not
- * reclaim before it kills (everything but the clean inactive file cache). That headroom moves with the other
+ * reclaim before it kills (everything but the clean file cache, which its reclaim takes from the active list as
+ * well as the inactive one). That headroom moves with the other
  * processes' charges, so the native limit is read again at every ask; the binding source is the smaller. Past a
  * cgroup's limit the kernel kills, and it refuses only past the address-space limit, so each native read also
  * lowers the soft RLIMIT_AS to what the cgroup leaves: the RAM floor is then a refusal the engine sees. */

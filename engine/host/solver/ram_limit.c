@@ -152,8 +152,10 @@ static uint64_t rl_stat_key(const char *stat, const char *key)
 }
 
 /* The least headroom over every level that states a limit: the limit less what the level is charged and would
-   not reclaim first. That is its usage less its inactive file cache, both hierarchical, except the dirty and
-   writeback pages, which reclaim cannot take before they are written back. False when no level states one. */
+   not reclaim first. That is its usage less its file cache, both hierarchical, except the shared memory the
+   cache counts (tmpfs and shmem, which only swap could take) and the dirty and writeback pages, which reclaim
+   cannot take before they are written back. The active list is reclaimed too: the kernel deactivates its pages
+   before it kills. False when no level states one. */
 static bool rl_cgroup_headroom(uint64_t *out)
 {
     bool any = false;
@@ -164,18 +166,20 @@ static bool rl_cgroup_headroom(uint64_t *out)
         const char *d = g_rl_levels[i].dir;
         bool v2 = g_rl_levels[i].v2;
         char stat[16384];
-        uint64_t limit, usage, inactive = 0, unwritten = 0, charged, room;
+        uint64_t limit, usage, cache = 0, kept = 0, charged, room;
 
         if (!rl_read_u64(d, v2 ? "memory.max" : "memory.limit_in_bytes", &limit)) continue;
         CHECK(rl_read_u64(d, v2 ? "memory.current" : "memory.usage_in_bytes", &usage),
               "a memory cgroup states a limit and no usage, so its headroom cannot be read");
         if (rl_read_file(d, "memory.stat", stat, sizeof stat)) {
-            inactive = rl_stat_key(stat, v2 ? "inactive_file" : "total_inactive_file");
-            unwritten = v2 ? rl_stat_key(stat, "file_dirty") + rl_stat_key(stat, "file_writeback")
-                           : rl_stat_key(stat, "total_dirty") + rl_stat_key(stat, "total_writeback");
+            cache = rl_stat_key(stat, v2 ? "file" : "total_cache");
+            kept = v2 ? rl_stat_key(stat, "shmem") + rl_stat_key(stat, "file_dirty") +
+                            rl_stat_key(stat, "file_writeback")
+                      : rl_stat_key(stat, "total_shmem") + rl_stat_key(stat, "total_dirty") +
+                            rl_stat_key(stat, "total_writeback");
         }
-        inactive = inactive > unwritten ? inactive - unwritten : 0;
-        charged = usage > inactive ? usage - inactive : 0;
+        cache = cache > kept ? cache - kept : 0;
+        charged = usage > cache ? usage - cache : 0;
         room = limit > charged ? limit - charged : 0;
         if (!any || room < *out) *out = room;
         any = true;
