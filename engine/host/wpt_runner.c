@@ -2170,7 +2170,8 @@ static bool wpt_answer_host_requests(JSContext *ctx)
         else if (!strncmp(tab + 1, "xhr.send\t", 9)) {
             char *line;
             JSValue rec, mv, uv, hv, bv;
-            const char *method, *url, *bodys = NULL;
+            const char *method, *url, *b64 = NULL;
+            char *bodys = NULL;
             size_t blen = 0;
             HeaderList hdrs = { 0 };
             FetchRequest req = {0};   /* §2.2.5 metadata stated as "nothing yet": these are the runner's own
@@ -2195,7 +2196,23 @@ static bool wpt_answer_host_requests(JSContext *ctx)
             bv = JS_GetPropertyStr(ctx, rec, "body");
             method = JS_ToCString(ctx, mv);
             url = JS_ToCString(ctx, uv);
-            if (JS_IsString(bv)) bodys = JS_ToCStringLen(ctx, &blen, bv);
+            /* The record's `body` is RFC 4648 §4 base64 of the extracted bytes (xml_http_request.c composes it
+               so), and the bytes are what the request carries — the extension's bridge decodes it the same way. */
+            if (JS_IsString(bv)) {
+                size_t n64 = 0, cap;
+                int err = 0;
+
+                b64 = JS_ToCStringLen(ctx, &n64, bv);
+                CHECK(b64 != NULL, "wpt: OOM reading an XMLHttpRequest record's body");
+                cap = JS_Base64DecodedMax(n64) + 1;
+                bodys = malloc(cap);
+                CHECK(bodys != NULL, "wpt: OOM decoding an XMLHttpRequest record's body");
+                blen = JS_Base64Decode((uint8_t *)bodys, cap, b64, n64, &err);
+                CHECK(err == 0 && blen < cap, "wpt: an XMLHttpRequest record's body is not base64 — the engine "
+                                              "composed it as RFC 4648 §4 base64, so the record was damaged");
+                bodys[blen] = 0;
+                JS_FreeCString(ctx, b64);
+            }
             { JSValue lv = JS_GetPropertyStr(ctx, hv, "length");
               JS_ToUint32(ctx, &hn, lv);
               JS_FreeValue(ctx, lv); }
@@ -2230,7 +2247,7 @@ static bool wpt_answer_host_requests(JSContext *ctx)
             header_list_free(&hdrs);
             if (method) JS_FreeCString(ctx, method);
             if (url) JS_FreeCString(ctx, url);
-            if (bodys) JS_FreeCString(ctx, bodys);
+            free(bodys);
             JS_FreeValue(ctx, mv); JS_FreeValue(ctx, uv); JS_FreeValue(ctx, hv); JS_FreeValue(ctx, bv);
             JS_FreeValue(ctx, rec);
         }
