@@ -4248,10 +4248,11 @@ static long occurrence(const char *s, const char *tok, int last)
     return (long)(p - s);
 }
 
+static const SubFacet *tuple_read(const char *base, int *n);
 char *concolic_url_head(const char *root)
 {
-    int row = root ? root_declared_row(root) : -1, n = 0, placed = 0;
-    const SubFacet *fs;
+    int row = root ? root_declared_row(root) : -1, n = 0, nt = 0, placed = 0;
+    const SubFacet *fs, *ts;
     char pre, *b, *hole, *out;
     size_t len = 0, cap = 64;
 
@@ -4265,7 +4266,8 @@ char *concolic_url_head(const char *root)
     }
     fs = hole ? sub_read(hole, &n) : NULL;
     free(hole);
-    if (!n) return NULL;
+    ts = tuple_read(g_srcs[row].src, &nt);
+    if (!n && !nt) return NULL;
     pre = g_srcs[row].prefix;
     b = reclaim_malloc(cap);
     CHECK(b, "concolic: OOM composing a URL component");
@@ -4296,6 +4298,21 @@ char *concolic_url_head(const char *root)
         memcpy(b + at, next->tok, tn);
         len = at + tn;
         b[len] = 0;
+    }
+    /* Each tuple the path holds the list to carry, after what is placed, with a filler value: URL §5.1's parse
+       yields one tuple per `&`-separated sequence, so a `&` follows the last one and the payload is the next. */
+    for (int i = 0; i < nt; i++) {
+        size_t tn = strlen(ts[i].tok);
+
+        if (!ts[i].holds) continue;
+        while (cap < len + tn + 4) cap *= 2;
+        b = reclaim_realloc(b, cap);
+        CHECK(b, "concolic: OOM composing a URL component");
+        if (len > (pre ? 1u : 0u) && b[len - 1] != '&') b[len++] = '&';
+        memcpy(b + len, ts[i].tok, tn);
+        len += tn;
+        memcpy(b + len, "=x&", 4);
+        len += 3;
     }
     /* What the head proves on its own, which re-execution then decides with the payload behind it. */
     for (int i = 0; i < n; i++) {
@@ -8211,12 +8228,82 @@ JSValue concolic_new_json_parse(JSContext *ctx, JSValueConst text, JSValue value
 }
 
 /* See concolic.h. */
+/* The declared base row whose tuples URL §5.1's parse of the unknown list `list` yields, or -1. The row is keyed over
+   the address component the list's bytes come from, and a candidate rides it as `key=<value>` behind the
+   component's prefix. URL §6.2's constructor strips a leading `?`, so a declared query's own bytes parse to that
+   tuple; a derivation of a component (`location.hash.slice(1)`, the fragment parsed without its `#`) parses to it
+   through the page's own transform, which the candidate's re-run applies and its fire verifies. The fragment's own
+   bytes are excluded, since their first name begins with `#`, and so is a derivation of a derived row, since a
+   keyed row's parent is a base component. A list rooted at two declaring components names no row.
+   Named residual. Not covered: a derivation that is not the component's body after its prefix
+   (`location.hash.split("?")[1]`), whose delivery needs the transform inverted. Next diff builds: the delivery
+   composed through the derivation's recorded operation. Absence shows as: an @S record over such a tuple whose
+   search never fires. */
+static int tuple_base_row(JSValueConst list)
+{
+    const char *root = concolic_root_c(list), *psrc = concolic_src_c(list);
+    int row, own;
+
+    if (!root || root_declared_count(root) > 1) return -1;
+    row = root_declared_row(root);
+    own = row >= 0 && psrc && !strcmp(psrc, g_srcs[row].src);
+    if (row < 0 || !psrc || g_srcs[row].deliver != SRC_DELIVER_ADDRESS || (own && g_srcs[row].prefix != '?') ||
+        (!own && g_srcs[row].parent))
+        return -1;
+    return row;
+}
+
+/* The tuples the running flow's path holds a base row's list to carry or not to (concolic_tuple_facet), keyed by
+   the row's src under "tuple", as SubFacet entries: `tok` the name as URL §5.2 serializes it, `holds`. Borrowed. */
+static const SubFacet *tuple_read(const char *base, int *n)
+{
+    const char *f[1] = { base };
+    char *key = concolic_ident_compose("tuple", f, 1);
+    const Cons *c;
+
+    CHECK(key, "concolic: OOM composing a tuple facet key");
+    c = cons_lookup(key);
+    free(key);
+    *n = c ? c->nsub : 0;
+    return *n ? c->sub : NULL;
+}
+
+void concolic_tuple_facet(JSValueConst list, const char *name, int holds)
+{
+    int row = tuple_base_row(list), i;
+    const char *f[1];
+    char *key;
+    Cons *c;
+    SubFacet *a;
+
+    DCHECK(name != NULL && (holds == 0 || holds == 1), "a tuple facet was filed with no name or no outcome");
+    if (row < 0) return;
+    f[0] = g_srcs[row].src;
+    key = concolic_ident_compose("tuple", f, 1);
+    CHECK(key, "concolic: OOM composing a tuple facet key");
+    c = cons_entry(key);
+    free(key);
+    for (i = 0; i < c->nsub; i++)
+        if (!strcmp(c->sub[i].tok, name)) break;
+    if (i < c->nsub) {
+        DCHECK(c->sub[i].holds == holds, "one path held a list to carry a tuple and not to carry it — the name "
+                                         "chain asks each name once per list and a path takes one arm");
+        return;
+    }
+    a = realloc(c->sub, (size_t)(c->nsub + 1) * sizeof *a);
+    CHECK(a, "concolic: OOM recording a tuple facet");
+    c->sub = a;
+    c->sub[i] = (SubFacet){ reclaim_strdup(name), (signed char)holds, 0, 0, 0 };
+    CHECK(c->sub[i].tok, "concolic: OOM recording a tuple facet's name");
+    c->nsub++;
+}
+
 JSValue concolic_new_urlencoded_value(JSContext *ctx, const char *op, JSValueConst list, JSValueConst name,
                                       const char *key, JSValue example)
 {
     JSValueConst ops[2] = { list, name };
-    const char *psrc = concolic_src_c(list), *fields[3];
-    int row, own, i;
+    const char *fields[3];
+    int row, i;
     char *src, *ident;
     JSValue r;
 
@@ -8228,22 +8315,8 @@ JSValue concolic_new_urlencoded_value(JSContext *ctx, const char *op, JSValueCon
        builds: the members of an unknown record over such an input rooted at the components their bytes are
        parsed from. Absence shows as: an @S record over a `URL().query()` tuple naming both address sources, whose
        search never fires. */
-    if (root_declared_count(concolic_root_c(list)) > 1) return concolic_new_derived(ctx, op, ops, 2, example);
-    row = root_declared_row(concolic_root_c(list));
-    /* The row is keyed over the address component the list's bytes come from, and a candidate rides it as
-       `key=<value>` behind the component's prefix. URL §6.2's constructor strips a leading `?`, so a declared
-       query's own bytes parse to that tuple; a derivation of a component (`location.hash.slice(1)`, the fragment
-       parsed without its `#`) parses to it through the page's own transform, which the candidate's re-run
-       applies and its fire verifies. The fragment's own bytes are excluded, since their first name begins with
-       `#`, and so is a derivation of a derived row, since a keyed row's parent is a base component.
-       Named residual. Not covered: a derivation that is not the component's body after its prefix
-       (`location.hash.split("?")[1]`), whose delivery needs the transform inverted. Next diff builds: the
-       delivery composed through the derivation's recorded operation. Absence shows as: an @S record over such
-       a tuple whose search never fires. */
-    own = row >= 0 && psrc && !strcmp(psrc, g_srcs[row].src);
-    if (row < 0 || !psrc || g_srcs[row].deliver != SRC_DELIVER_ADDRESS || (own && g_srcs[row].prefix != '?') ||
-        (!own && g_srcs[row].parent))
-        return concolic_new_derived(ctx, op, ops, 2, example);
+    row = tuple_base_row(list);
+    if (row < 0) return concolic_new_derived(ctx, op, ops, 2, example);
     src = shapef("%s[%s]", concolic_shape_c(list), key);
     concolic_declare_keyed_source(src, g_srcs[row].src, key);
     for (i = 0; i < 2; i++) fields[i] = ident_of_operand(ctx, ops[i]);

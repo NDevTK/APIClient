@@ -562,14 +562,19 @@ int         concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
 void        concolic_set_candidate(const char *src, const char *root, const char *payload, const char *head,
                                    int lead);
 /* The value a URL-carried base source of `root` begins with, so that every substring facet the running flow
-   filed on it holds (concolic_search_facet): each occurring token at the lowest index its set admits, the
-   payload to follow. Without the component's prefix; owned. NULL where the base is not URL-carried, nothing is
+   filed on it holds (concolic_search_facet): each occurring token at the lowest index its set admits, then each
+   tuple the path holds its list to carry (concolic_tuple_facet) as `name=x&`, the payload to follow. Without the component's prefix; owned. NULL where the base is not URL-carried, nothing is
    filed, or the facets admit no such head. A candidate, decided by re-execution and the fire.
    Named residual: not covered — facets on a derivation of the base (`location.search.slice(1).indexOf(t)`)
-   and a token the payload must also keep out; next diff — map a derivation's facets back through its slice
+   and a token or a tuple the payload must also keep out; next diff — map a derivation's facets back through its slice
    offset, and refuse a payload carrying an excluded token; absence shows as a parked search with
    `substituted` > 0 and `sinkStrings` 0 behind such a gate. */
 char       *concolic_url_head(const char *root);
+/* The running flow's path holds the list `list` (an unknown URLSearchParams list, as §6.2's get(name) and
+   has(name) ask it through the name chain) to carry a tuple named `name` (URL §5.2-serialized) or not to:
+   filed on the base address row its bytes come from, where a keyed row would be (concolic_new_urlencoded_value),
+   for concolic_url_head to compose the tuple ahead of a candidate's payload. Nothing where no row is named. */
+void        concolic_tuple_facet(JSValueConst list, const char *name, int holds);
 /* The branch over a comparison of a search result (an occurrence index, JS_FunctionSearchResult) with a Number,
    on its arm `arm`: narrows the result's set on this path and files what the set proves about the receiver. */
 void        concolic_search_facet(JSValueConst cond, int arm);

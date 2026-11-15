@@ -664,6 +664,8 @@ static int usp_lookup_answer(JSContext *ctx, JSStepHdr *hdr, UspLookupState *s, 
     CHECK(member != NULL, "URLSearchParams: OOM spelling a name for its constraint key");
     rc = idl_name_chain_ask_supplied(ctx, hdr, &s->key, u->unknown, USP_TUPLE_PREDICATE, member, real,
                                      USP_LOOKUP_ALGORITHM, &yes);
+    /* The arm is a fact about the unknown string's own tuples while the page has not written the list. */
+    if (!rc && !u->mutated) concolic_tuple_facet(u->unknown, member, yes);
     if (rc || magic == USP_HAS || !yes) {
         free(member);
         if (rc) return rc;
