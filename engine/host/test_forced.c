@@ -27594,7 +27594,19 @@ TF_UNIT void probes_pocaddr(const char *js, Probe *tab, int *n) {
     fold_row(&na_tt, &na_why, hn_name && s_field(js, "innerHTML", ns, "\"address\":\"https://x.test/p\",\"name\":\"<"),
              "the window-name PoC's attack does not open https://x.test/p under the payload as the window's name, "
              "as the engine's read of window.name answered it");
+    char rs[1024] = "";
+    int hr = s_rooted_source(js, "innerHTML", "document.referrer", rs, sizeof rs);
+    const char *rf_why = NULL, *ra_why = NULL;
+    int rf_tt = 1, ra_tt = 1;
+
+    fold_row(&rf_tt, &rf_why, hr && s_stage(js, "innerHTML", rs) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in document.referrer, so paRef's write never fired");
+    fold_row(&ra_tt, &ra_why, hr && s_field(js, "innerHTML", rs, "\"referrer\":\"https://attacker.test/%3C"),
+             "the referrer PoC's attack does not open the victim from the attacker page whose address holds the "
+             "payload with its `<` percent-encoded, as the engine's read of document.referrer answered it");
     const Probe rows[] = {
+        { "pa-ref-fired", rf_tt, "paRef", SESS_EXPLORE, rf_why },
+        { "pa-ref-attack", ra_tt, "paRef", SESS_EXPLORE, ra_why, .gate = "pa-ref-fired" },
         { "pa-name-fired", nf_tt, "paName", SESS_EXPLORE, nf_why },
         { "pa-name-attack", na_tt, "paName", SESS_EXPLORE, na_why, .gate = "pa-name-fired" },
         { "pa-hash-fired", hf_tt, "paHash", SESS_EXPLORE, hf_why },
