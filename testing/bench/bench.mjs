@@ -16,7 +16,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, appendFileSync, statSync,
+import { readFileSync, writeFileSync, mkdirSync, rmdirSync, existsSync, readdirSync, appendFileSync, statSync,
          createWriteStream } from 'node:fs';
 import { createGzip } from 'node:zlib';
 import { createHash } from 'node:crypto';
@@ -197,7 +197,10 @@ function ownMemcg() {
 
 /* A fresh child memory cgroup holding `capMiB`, for one run. The engine arms its RAM limit from the cgroups it
    stands in (solver/ram_limit.c), so every instance of the page sells to its cold tier at the cap the kernel
-   enforces; a run OOM-killed there ends `memcg-oom`. `release` kills what still stands in it and removes it. */
+   enforces; a run OOM-killed there ends `memcg-oom`. `release` kills what still stands in it, waits for it to
+   leave and removes it, answering the seconds it waited. A killed task leaves cgroup.procs only when its exit
+   has finished, and an engine's exit includes the kernel's eviction of its disk tier's unlinked file
+   (test_forced.c's TF_SPILL), whose cost is the kernel's and grows with the file, so the wait has no count. */
 function runMemcg(tag, capMiB) {
   const m = ownMemcg();
   const dir = join(m.dir, `bench-${process.pid}-${tag.replace(/[^a-z0-9.-]/g, '_')}`);
@@ -209,11 +212,17 @@ function runMemcg(tag, capMiB) {
     peakMiB: () => Math.round(Number(read(m.peak).trim()) / 1048576),
     oomKills: () => { const x = m.oom[1].exec(read(m.oom[0])); return x === null ? 0 : Number(x[1]); },
     release: () => {
-      for (let i = 0; ; i++) {
+      const t0 = Date.now(), killed = new Set();
+      for (;;) {
         const pids = read('cgroup.procs').split('\n').filter(Boolean);
-        for (const pid of pids) try { process.kill(Number(pid), 'SIGKILL'); } catch { /* already gone */ }
-        if (pids.length === 0) { spawnSync('rmdir', [dir]); if (!existsSync(dir)) return; }
-        if (i === 100) throw new Error(`the run's memory cgroup ${dir} still holds ${pids.join(',')} after 100 kills`);
+        if (pids.length === 0) {
+          try { rmdirSync(dir); return (Date.now() - t0) / 1000; } catch (e) { if (e.code !== 'EBUSY') throw e; }
+        }
+        for (const pid of pids) {
+          if (killed.has(pid)) continue;
+          try { process.kill(Number(pid), 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+          killed.add(pid);
+        }
         spawnSync('sleep', ['0.1']);
       }
     },
@@ -309,7 +318,7 @@ function runOne({ page, store, snap, budgets, backstopS, memCapMiB, logDir, runI
       await censusDone;
       await picksDone;
       const memPeakMiB = memcg.peakMiB(), oomKills = memcg.oomKills();
-      memcg.release();
+      const releaseS = memcg.release();
       const endedBy = cut ? cut : oomKills > 0 ? 'memcg-oom'
         : abort !== null ? 'abort' : code === 0 ? 'drained' : `exit ${code}${signal ? ' ' + signal : ''}`;
       let work = 0;
@@ -334,7 +343,7 @@ function runOne({ page, store, snap, budgets, backstopS, memCapMiB, logDir, runI
         instances: inst.size, readings, final,
         wireSends: wire.length, wireMisses: wire.filter((w) => !w.hit).length,
         wireMissed: [...new Set(wire.filter((w) => !w.hit).map((w) => `${w.method} ${w.url}`))].slice(0, 20),
-        load1: [load0, loadavg()[0]], wallS: (Date.now() - t0) / 1000, memPeakMiB, memCapMiB,
+        load1: [load0, loadavg()[0]], wallS: (Date.now() - t0) / 1000, releaseS, memPeakMiB, memCapMiB,
       });
     });
   });
