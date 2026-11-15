@@ -6336,38 +6336,6 @@ static JSValue js_node_iface_ctor(JSContext *ctx, JSValueConst nt, int argc, JSV
     return JS_ThrowTypeError(ctx, "Illegal constructor");
 }
 
-/* Web IDL §3.7.1 Interface object: "If I inherits from some other interface P, then set constructorProto to the
-   interface object of P in realm." `proto` is I's interface prototype object, built over P's (§3.7.3), and P's
-   interface object is the `constructor` JS_SetConstructor gave P's prototype when P was installed, which
-   declaration order puts first. OWNED. */
-static JSValue parent_interface_object(JSContext *ctx, JSValueConst proto)
-{
-    JSValue parent = JS_GetPrototype(ctx, proto), pp = JS_UNDEFINED;
-    JSPropertyDescriptor d;
-    JSAtom k = JS_NewAtom(ctx, "constructor");
-    int r;
-
-    CHECK(k != JS_ATOM_NULL, "the `constructor` atom could not be interned");
-    DCHECK(JS_IsObject(parent), "a DOM interface prototype object has no [[Prototype]] — §3.7.3 builds every one "
-                                "over its inherited interface's");
-    r = JS_GetOwnPropertyNoUserCode(ctx, &d, parent, k);
-    JS_FreeAtom(ctx, k);
-    DCHECK(r == 1 && !(d.flags & (JS_PROP_GETSET)) && JS_IsObject(d.value),
-           "a DOM interface object was installed before the interface it inherits — its prototype's "
-           "[[Prototype]] carries no `constructor`, so §3.7.1's constructorProto has nothing to name");
-    if (r == 1) {
-        JS_FreeValue(ctx, d.getter);
-        JS_FreeValue(ctx, d.setter);
-        pp = JS_GetPropertyStr(ctx, d.value, "prototype");
-        DCHECK(JS_VALUE_GET_PTR(pp) == JS_VALUE_GET_PTR(parent),
-               "the `constructor` of a DOM interface's inherited prototype is not that prototype's interface "
-               "object — JS_SetConstructor links the two both ways, so something rewrote one of them");
-        JS_FreeValue(ctx, pp);
-    }
-    JS_FreeValue(ctx, parent);
-    return r == 1 ? d.value : JS_UNDEFINED;
-}
-
 void node_install_interface(JSContext *ctx, JSValueConst global, const char *name, JSValueConst proto)
 {
     node_install_interface_ctor(ctx, global, name, proto,
@@ -6385,11 +6353,7 @@ void node_install_interface_ctor(JSContext *ctx, JSValueConst global, const char
        off Node's object and `HTMLDivElement.__proto__` be HTMLElement. Every interface installed here inherits
        one (Node inherits EventTarget). Which constants an object carries is stated by the caller that names the
        interface (node_install_interfaces), not here. */
-    {
-        JSValue base = parent_interface_object(ctx, proto);   /* OWNED; JS_SetPrototype borrows */
-        if (JS_IsObject(base)) JS_SetPrototype(ctx, ctor, base);
-        JS_FreeValue(ctx, base);
-    }
+    idl_interface_object_inherit(ctx, ctor, proto);
     idl_define_global_property_reference(ctx, global, name, ctor);
 }
 

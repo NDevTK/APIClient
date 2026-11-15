@@ -10191,6 +10191,35 @@ static JSValue idl_illegal_ctor(JSContext *ctx, JSValueConst this_val, int argc,
     return JS_ThrowTypeError(ctx, "Illegal constructor");
 }
 
+void idl_interface_object_inherit(JSContext *ctx, JSValueConst ctor, JSValueConst proto)
+{
+    JSValue parent = JS_GetPrototype(ctx, proto), pp;
+    JSPropertyDescriptor d;
+    JSAtom k = JS_NewAtom(ctx, "constructor");
+    int r;
+
+    CHECK(k != JS_ATOM_NULL, "the `constructor` atom could not be interned");
+    DCHECK(JS_IsObject(parent), "an interface prototype object has no [[Prototype]] — §3.7.3 builds every one "
+                                "over its inherited interface's");
+    r = JS_GetOwnPropertyNoUserCode(ctx, &d, parent, k);
+    JS_FreeAtom(ctx, k);
+    DCHECK(r == 1 && !(d.flags & JS_PROP_GETSET) && JS_IsObject(d.value),
+           "an interface object was installed before the interface it inherits — its prototype's [[Prototype]] "
+           "carries no `constructor`, so §3.7.1's constructorProto has nothing to name");
+    if (r == 1) {
+        JS_FreeValue(ctx, d.getter);
+        JS_FreeValue(ctx, d.setter);
+        pp = JS_GetPropertyStr(ctx, d.value, "prototype");
+        DCHECK(JS_VALUE_GET_PTR(pp) == JS_VALUE_GET_PTR(parent),
+               "the `constructor` of an inherited interface prototype object is not its interface object — "
+               "JS_SetConstructor links the two both ways, so something rewrote one of them");
+        JS_FreeValue(ctx, pp);
+        if (JS_IsObject(d.value)) JS_SetPrototype(ctx, ctor, d.value);
+        JS_FreeValue(ctx, d.value);
+    }
+    JS_FreeValue(ctx, parent);
+}
+
 JSValue idl_interface_object(JSContext *ctx, const char *name, JSValueConst proto)
 {
     JSValue ctor = JS_NewCFunction2(ctx, idl_illegal_ctor, name, 0, JS_CFUNC_constructor, 0);

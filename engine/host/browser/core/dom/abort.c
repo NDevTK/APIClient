@@ -1759,6 +1759,7 @@ void abort_install_protos(JSContext *ctx)
        realm owns it, and Web IDL §3.7.1 "Interface object"'s pairing above reads a LOCAL rather than a class
        slot it has already given away. */
     JS_SetConstructor(ctx, sigctor, sig_p);
+    idl_interface_object_inherit(ctx, sigctor, sig_p);   /* `interface AbortSignal : EventTarget` */
     JS_SetClassProto(ctx, g_sig_class, sig_p);
 
     ctrl_p = JS_NewObject(ctx);

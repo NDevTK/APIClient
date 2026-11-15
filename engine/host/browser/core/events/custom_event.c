@@ -332,6 +332,7 @@ void custom_event_install_protos(JSContext *ctx)
     ctor = idl_step_constructor(ctx, "CustomEvent", g_ctor_stepid);
     CHECK(!JS_IsException(ctor), "the CustomEvent interface object could not be allocated");
     JS_SetConstructor(ctx, ctor, proto);
+    idl_interface_object_inherit(ctx, ctor, proto);   /* `interface CustomEvent : Event` */
     JS_FreeValue(ctx, proto);
     global = JS_GetGlobalObject(ctx);
     idl_define_global_property_reference(ctx, global, "CustomEvent", ctor);

@@ -1291,6 +1291,13 @@ void idl_this_getters_free(void);
    "no constructor"; it is a crash where the spec says TypeError. */
 JSValue idl_interface_object(JSContext *ctx, const char *name, JSValueConst proto);
 
+/* Web IDL §3.7.1 Interface object: "If I inherits from some other interface P, then set constructorProto to the
+   interface object of P in realm." Sets interface object `ctor`'s [[Prototype]] for an interface that inherits
+   one: `proto` is I's interface prototype object, built over P's (§3.7.3), and P's interface object is the
+   `constructor` JS_SetConstructor gave P's prototype, which declaration order installs first (asserted). Both
+   borrowed. */
+void idl_interface_object_inherit(JSContext *ctx, JSValueConst ctor, JSValueConst proto);
+
 /* §3.8's define the global property references: the one door an interface's name reaches the global through
    (descriptor at IDL_INTERFACE_OBJECT_PROP_FLAGS), and where §3.3.7 step 1 is asked of the identifier. It takes
    an object rather than minting one, so an interface with a constructor keeps it; the component that knows the

@@ -912,19 +912,12 @@ void file_reader_install_proto(JSContext *ctx)
     JS_SetPropertyFunctionList(ctx, ctor, FR_CONSTANTS,
                                (int)(sizeof(FR_CONSTANTS) / sizeof(FR_CONSTANTS[0])));
     JS_SetConstructor(ctx, ctor, proto);
+    idl_interface_object_inherit(ctx, ctor, proto);   /* `interface FileReader : EventTarget` */
     /* THE HANDOVER IS LAST: JS_SetClassProto TAKES the reference, so `proto` is this function's until the realm
        owns it, and the Web IDL §3.7.1 Interface object pairing above reads a local rather than a class slot it
        has given away. */
     JS_SetClassProto(ctx, g_fr_class, proto);
     global = JS_GetGlobalObject(ctx);
-    {
-        /* Web IDL §3.7.1's constructorProto: `interface FileReader : EventTarget`. */
-        JSValue base = JS_GetPropertyStr(ctx, global, "EventTarget");
-
-        DCHECK(JS_IsFunction(ctx, base), "FileReader's interface object was installed before EventTarget's");
-        if (JS_IsObject(base)) JS_SetPrototype(ctx, ctor, base);
-        JS_FreeValue(ctx, base);
-    }
     idl_define_global_property_reference(ctx, global, "FileReader", ctor);
     JS_FreeValue(ctx, global);
 }

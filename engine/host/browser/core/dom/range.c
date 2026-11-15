@@ -2340,16 +2340,8 @@ void range_install(JSContext *ctx, JSValueConst global)
     JS_SetPropertyFunctionList(ctx, ctor, js_range_consts,
                                (int)(sizeof(js_range_consts) / sizeof(js_range_consts[0])));
     JS_SetConstructor(ctx, ctor, proto);
+    idl_interface_object_inherit(ctx, ctor, proto);   /* `interface Range : AbstractRange` */
     JS_FreeValue(ctx, proto);
-    {
-        /* Web IDL §3.7.1: "If I inherits from some other interface P, then set constructorProto to the
-           interface object of P in realm" — `interface Range : AbstractRange`, installed just above. */
-        JSValue base = JS_GetPropertyStr(ctx, global, "AbstractRange");
-
-        DCHECK(JS_IsFunction(ctx, base), "Range's interface object was installed before AbstractRange's");
-        if (JS_IsObject(base)) JS_SetPrototype(ctx, ctor, base);
-        JS_FreeValue(ctx, base);
-    }
     idl_define_global_property_reference(ctx, global, "Range", ctor);
 }
 

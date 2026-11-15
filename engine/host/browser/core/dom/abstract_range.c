@@ -419,6 +419,7 @@ void abstract_range_install(JSContext *ctx, JSValueConst global)
     DCHECK(!JS_IsNull(proto), "StaticRange was installed in a realm that never ran its prototype install");
     sctor = idl_step_constructor(ctx, "StaticRange", g_id_static_ctor);
     JS_SetConstructor(ctx, sctor, proto);
+    idl_interface_object_inherit(ctx, sctor, proto);   /* `interface StaticRange : AbstractRange` */
     JS_FreeValue(ctx, proto);
     idl_define_global_property_reference(ctx, global, "StaticRange", sctor);
 }
