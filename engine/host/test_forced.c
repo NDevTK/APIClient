@@ -21434,6 +21434,14 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&rt1, &rtwhy, rt_h < 2 || (rt_n >= 1 && rt_n < rt_h),
              "every member holding a program row holds a table of its own (`rowTables` against `rowTableHolders`): "
              "a fork copied its parent's rows though neither arm wrote one since");
+    /* …and the paid parses of the script's compile, which no arm has paid for again, are one list its arms name. */
+    const char *pdwhy = NULL;
+    int pd = 1;
+    long pd_n = tf_census_row(js, "_cold", "paidLists"), pd_h = tf_census_row(js, "_cold", "paidListHolders");
+    fold_row(&pd, &pdwhy, pd_h >= 0 && pd_n >= 0, "the census carries no `paidLists` or `paidListHolders`");
+    fold_row(&pd, &pdwhy, pd_h < 2 || (pd_n >= 1 && pd_n < pd_h),
+             "every member holding a paid parse holds a list of its own (`paidLists` against `paidListHolders`): a "
+             "fork copied its parent's paid parses though neither arm paid for one since");
     /* …and the member a sale wrote and a restore read back is credited with what it reports after its return. */
     const char *rcwhy3 = NULL;
     int rc3 = 1;
@@ -21451,6 +21459,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const Probe rows[] = {
         { "census-member-heads", mh, "slFloor", SESS_EXPLORE, mhwhy },
         { "rows-shared", rt1, "slFloor", SESS_EXPLORE, rtwhy },
+        { "paid-shared", pd, "slFloor", SESS_EXPLORE, pdwhy },
         { "sale-restored-credited", rc3, "slForced", SESS_EXPLORE, rcwhy3 },
         { "sale-floor-owners", ow, "slFloor", SESS_EXPLORE, owwhy },
         { "sale-floor-sells", xt, "slFloor", SESS_EXPLORE, xwhy },

@@ -1501,69 +1501,117 @@ struct FlowPaid {
     uint64_t key, len, amount;
 };
 
-static struct FlowPaid *flow_paid_of(Flow *f, FlowPaidKind kind, uint64_t key, uint64_t len)
+/* A path's paid parses, `n` of `cap` entries, named by `refs` members: a fork's arm names its parent's list, and
+   whichever of them writes first takes a copy of its own (flow_paid_own), so every writer holds the only name of
+   the list it writes. `census_gen` is the share census's stamp (flow_shares_census_begin). */
+struct FlowPaidList {
+    int refs, n, cap;
+    unsigned census_gen;
+    struct FlowPaid e[];
+};
+
+static int flow_paid_find(const struct FlowPaidList *l, FlowPaidKind kind, uint64_t key, uint64_t len)
 {
-    for (int i = 0; i < f->paid_n; i++)
-        if (f->paid[i].kind == kind && f->paid[i].key == key && f->paid[i].len == len) return &f->paid[i];
-    return NULL;
+    for (int i = 0; l != NULL && i < l->n; i++)
+        if (l->e[i].kind == kind && l->e[i].key == key && l->e[i].len == len) return i;
+    return -1;
+}
+
+/* Lets go of `f`'s name for its list, freeing the list at its last name. */
+static void flow_paid_unref(Flow *f)
+{
+    struct FlowPaidList *l = f->paid;
+
+    if (l == NULL) return;
+    DCHECK(l->refs >= 1 && l->n >= 1 && l->n <= l->cap, "a member named a paid list with no name, entry or room");
+    f->paid = NULL;
+    if (--l->refs == 0) free(l);
+}
+
+/* The write barrier: gives `f` a list it alone names with room for `room` more entries, copying a shared one. Every
+   writer of a list calls it first. The old list stays named by `f` until the new one holds its entries, so an
+   allocation that sells other members cannot free what is being copied. */
+static struct FlowPaidList *flow_paid_own(Flow *f, int room)
+{
+    struct FlowPaidList *l = f->paid, *own;
+    int n = l != NULL ? l->n : 0, cap;
+
+    DCHECK(room >= 0, "a paid list was asked for negative room");
+    if (l != NULL && l->refs == 1 && n + room <= l->cap) return l;
+    cap = l != NULL && l->refs == 1 ? (n + room > 2 * l->cap ? n + room : 2 * l->cap) : n + room;
+    if (cap < 1) cap = 1;
+    if (l != NULL && l->refs == 1) {
+        own = reclaim_realloc(l, sizeof *own + (size_t)cap * sizeof own->e[0]);
+        CHECK(own != NULL, "engine: OOM growing a flow's paid parses");
+    } else {
+        own = reclaim_malloc(sizeof *own + (size_t)cap * sizeof own->e[0]);
+        CHECK(own != NULL, "engine: OOM giving a flow its own paid parses");
+        own->n = n;
+        own->census_gen = 0;
+        if (n > 0) memcpy(own->e, l->e, (size_t)n * sizeof own->e[0]);
+        if (l != NULL) l->refs--;
+    }
+    own->refs = 1;
+    own->cap = cap;
+    f->paid = own;
+    return own;
 }
 
 uint64_t flow_running_paid(FlowPaidKind kind, uint64_t key, uint64_t len)
 {
-    const struct FlowPaid *p = g_running != NULL ? flow_paid_of(g_running, kind, key, len) : NULL;
+    int i = g_running != NULL ? flow_paid_find(g_running->paid, kind, key, len) : -1;
 
-    return p != NULL ? p->amount : 0;
+    return i >= 0 ? g_running->paid->e[i].amount : 0;
 }
 
 void flow_running_pay(FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t amount)
 {
-    struct FlowPaid *p, *grown;
+    struct FlowPaidList *l;
+    int i;
 
     if (g_running == NULL) return;
-    p = flow_paid_of(g_running, kind, key, len);
-    if (p != NULL) {
-        DCHECKF(amount >= p->amount, "a parse's paid amount fell from %llu to %llu — the path's payments only grow",
-                (unsigned long long)p->amount, (unsigned long long)amount);
-        p->amount = amount;
+    i = flow_paid_find(g_running->paid, kind, key, len);
+    if (i >= 0) {
+        DCHECKF(amount >= g_running->paid->e[i].amount,
+                "a parse's paid amount fell from %llu to %llu — the path's payments only grow",
+                (unsigned long long)g_running->paid->e[i].amount, (unsigned long long)amount);
+        if (amount == g_running->paid->e[i].amount) return;
+        l = flow_paid_own(g_running, 0);
+        l->e[i].amount = amount;
         return;
     }
-    grown = reclaim_realloc(g_running->paid, (size_t)(g_running->paid_n + 1) * sizeof *grown);
-    CHECK(grown != NULL, "engine: OOM recording a flow's paid parse");
-    g_running->paid = grown;
-    grown[g_running->paid_n++] = (struct FlowPaid){ kind, key, len, amount };
+    l = flow_paid_own(g_running, 1);
+    l->e[l->n++] = (struct FlowPaid){ kind, key, len, amount };
 }
 
-int flow_paid_n(const Flow *f) { return f->paid_n; }
+int flow_paid_n(const Flow *f) { return f->paid != NULL ? f->paid->n : 0; }
 
 void flow_paid_at(const Flow *f, int i, FlowPaidKind *kind, uint64_t *key, uint64_t *len, uint64_t *amount)
 {
-    DCHECK(i >= 0 && i < f->paid_n, "a paid parse was read past the flow's list");
-    *kind = f->paid[i].kind;
-    *key = f->paid[i].key;
-    *len = f->paid[i].len;
-    *amount = f->paid[i].amount;
+    DCHECK(i >= 0 && i < flow_paid_n(f), "a paid parse was read past the flow's list");
+    *kind = f->paid->e[i].kind;
+    *key = f->paid->e[i].key;
+    *len = f->paid->e[i].len;
+    *amount = f->paid->e[i].amount;
 }
 
 void flow_paid_put(Flow *f, FlowPaidKind kind, uint64_t key, uint64_t len, uint64_t amount)
 {
-    struct FlowPaid *grown;
+    struct FlowPaidList *l;
 
-    DCHECK(flow_paid_of(f, kind, key, len) == NULL, "a restored member was handed one paid parse twice");
-    grown = reclaim_realloc(f->paid, (size_t)(f->paid_n + 1) * sizeof *grown);
-    CHECK(grown != NULL, "engine: OOM restoring a flow's paid parse");
-    f->paid = grown;
-    grown[f->paid_n++] = (struct FlowPaid){ kind, key, len, amount };
+    DCHECK(flow_paid_find(f->paid, kind, key, len) < 0, "a restored member was handed one paid parse twice");
+    l = flow_paid_own(f, 1);
+    l->e[l->n++] = (struct FlowPaid){ kind, key, len, amount };
 }
 
-/* A fork's arm or a snapshot's: the paid parses of the prefix it continues. */
+/* A fork's arm or a snapshot's: the paid parses of the prefix it continues, named rather than copied. */
 static void flow_paid_inherit(Flow *sib, const Flow *from)
 {
-    DCHECK(sib->paid == NULL && sib->paid_n == 0, "a flow inherited its paid parses twice");
-    if (from->paid_n == 0) return;
-    sib->paid = reclaim_malloc((size_t)from->paid_n * sizeof *sib->paid);
-    CHECK(sib->paid != NULL, "engine: OOM inheriting a flow's paid parses");
-    memcpy(sib->paid, from->paid, (size_t)from->paid_n * sizeof *sib->paid);
-    sib->paid_n = from->paid_n;
+    DCHECK(sib->paid == NULL, "a flow inherited its paid parses twice");
+    if (from->paid == NULL) return;
+    DCHECK(from->paid->refs >= 1, "a member names a paid list nobody holds");
+    from->paid->refs++;
+    sib->paid = from->paid;
 }
 
 /* How many times a finding was offered to the order, and how many of those the order could not be given: the
@@ -3529,9 +3577,10 @@ void flow_release(JSContext *ctx, Flow *f) {
 
 /* A shared program table's count of the members naming it, and the census generation that last counted it. */
 struct FlowRowsShare { int refs; unsigned census_gen; };
+/* The share census's generation, which a shared table's count and a shared paid list carry once counted. */
 static unsigned g_rows_census_gen;
 
-void flow_rows_census_begin(void) {
+void flow_shares_census_begin(void) {
     if (++g_rows_census_gen == 0) g_rows_census_gen = 1;
 }
 
@@ -3642,7 +3691,14 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
             for (const FlowCodeSite *n = *FlowCodeBuckets_at(&a->codes, j); n; n = n->hnext)
                 acc->acct += c_alloc_block(n);
     }
-    acc->paid += c_alloc_block(f->paid);
+    if (f->paid) {
+        acc->paid_holders++;
+        if (f->paid->census_gen != g_rows_census_gen) {
+            f->paid->census_gen = g_rows_census_gen;
+            acc->paid_lists++;
+            acc->paid += c_alloc_block(f->paid);
+        }
+    }
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
                  flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn);
     if (f->dyn_n > 0) acc->table_holders++;
@@ -8364,7 +8420,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->cand_src); free(f->cand_payload); fire_target_clear(&f->fire);
         free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names);
         free(f->env_slots); free(f->env_slot_names);
-        free(f->paid);
+        flow_paid_unref(f);
         for (int k = 0; k < f->cand_dn; k++) { free(f->cand_dsrc[k]); free(f->cand_dval[k]); }
         free(f->cand_dsrc); free(f->cand_dval);
         for (int k = 0; k < f->orphan_chain_n; k++) free(f->orphan_acts[k]);

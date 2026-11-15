@@ -1288,7 +1288,7 @@ char *result_cold_json(void) {
        records (engine_members_json, engine_concolic_records_json). The samples point at these until composed. */
     char snap[ENGINE_MEMBERS_JSON_MAX], born[ENGINE_MEMBERS_JSON_MAX], rework[ENGINE_MEMBERS_JSON_MAX], conc[256];
     int64_t rework_work;
-    long table_holders;
+    long table_holders, paid_holders;
     /* …`frozen`, `chain_recs`: the record entries freezes have frozen, and the frozen chains' records now. */
     char frozen[ENGINE_FLOOR_REC_JSON_MAX], chain_recs[ENGINE_FLOOR_REC_JSON_MAX];
     /* …`ladder`: the same list restricted to members at the orphan ladder (solver/cold.h). */
@@ -1760,6 +1760,8 @@ char *result_cold_json(void) {
     }
     METRIC_SET(row_tables, engine_row_tables(&table_holders));
     METRIC_SET(row_table_holders, table_holders);
+    METRIC_SET(paid_lists, engine_paid_lists(&paid_holders));
+    METRIC_SET(paid_list_holders, paid_holders);
     METRIC_SET(concolic_records, engine_concolic_records_json(conc, sizeof conc));
     METRIC_SET_OBJECT(concolic_kib, conc);
     METRIC_SET(forks, e.forks);

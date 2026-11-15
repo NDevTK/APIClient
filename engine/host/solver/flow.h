@@ -936,10 +936,10 @@ typedef struct Flow {
        core/css/css_cascade_pass.h lists, which a layout job's held record stamps and checks. Zero at birth,
        never inherited: a fork's arm gets a fresh job, so no record spans the fork. */
     uint64_t cascade_writes;
-    /* The parses another flow may have run that this flow's path paid for (flow_running_paid): owned, `paid_n`
-       long, a fact about the executed prefix that a fork's arm inherits. */
-    struct FlowPaid *paid;
-    int paid_n;
+    /* The parses another flow may have run that this flow's path paid for (flow_running_paid): a fact about the
+       executed prefix that a fork's arm inherits, so the arm names its parent's list until either writes
+       (flow.c's FlowPaidList). NULL while the path has paid for none. */
+    struct FlowPaidList *paid;
     /* The path at this member's birth, its parent's at the branch: its coordinate (`pc.path_work`), its decision
        chain's length and its replies taken. What it ran since is `born_work` short of its coordinate, re-derived
        by re-executing from its parent's segment, and the inputs that re-execution reads are the decisions and
@@ -2410,10 +2410,10 @@ int   flow_fetches_for_document(const Flow *f, uint32_t doc);
 void  flow_abort_document_load(Flow *f, uint32_t doc);
 
 /* The bytes `f`'s program table holds itself: every column at its capacity, and the address and token strings
- * its rows copy. The bodies are shared (dyn_body.h) and counted once for the instance, not here; a table several
- * members share is counted at the first of them a census reaches after flow_rows_census_begin. */
+ * its rows copy. The bodies are shared (dyn_body.h) and counted once for the instance, not here; a table or paid
+ * list several members share is counted at the first of them a census reaches after flow_shares_census_begin. */
 size_t flow_rows_bytes(const Flow *f);
-void  flow_rows_census_begin(void);
+void  flow_shares_census_begin(void);
 /* `sib`, which holds no rows, takes `parent`'s program table as a shared one (a fork's arm). */
 void  flow_rows_share(Flow *sib, Flow *parent);
 /* Gives `f` columns of its own before it writes its program table: a copy of a shared table's rows (each body
@@ -2428,10 +2428,11 @@ void  flow_rows_own(Flow *f);
 /* Flow::born's values. */
 enum { FLOW_BORN_ARRIVAL = 0, FLOW_BORN_IN_PROGRAMS, FLOW_BORN_AFTER_PROGRAMS, FLOW_BORN_N };
 /* The members' own blocks by what they hold; `tables` counts the distinct program tables among them and
-   `table_holders` the members holding a row. */
+   `table_holders` the members holding a row, `paid_lists` the distinct paid lists and `paid_holders` the members
+   holding one. */
 typedef struct FlowOwnedBytes {
     size_t flow, agents, acct, paid, cand, rows, other;
-    long tables, table_holders;
+    long tables, table_holders, paid_lists, paid_holders;
 } FlowOwnedBytes;
 void flow_owned_add(const Flow *f, FlowOwnedBytes *acc);
 

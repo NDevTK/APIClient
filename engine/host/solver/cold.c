@@ -45,7 +45,7 @@ bool cold_census(ColdCensus *out)
     DCHECK(out != NULL, "the snapshot census was asked to fill nothing");
     memset(out, 0, sizeof *out);
 
-    flow_rows_census_begin();   /* a table several members share is counted once */
+    flow_shares_census_begin();   /* a table or paid list several members share is counted once */
     for (i = 0; (f = flow_at(i)) != NULL; i++) {
         long e = 0, b = 0;
 

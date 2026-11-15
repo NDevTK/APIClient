@@ -207,6 +207,10 @@ METRIC(row_tables, "rowTables", GAUGE, "table", PROCESS, "solver/flow.c", INT)
 METRIC(restored_credits, "restoredCredits", LIFETIME, "credit", PROCESS, "solver/flow.c", INT)
 METRIC(restored_credit_value, "restoredCreditValue", LIFETIME, "point", PROCESS, "solver/flow.c", INT)
 METRIC(row_table_holders, "rowTableHolders", GAUGE, "member", PROCESS, "solver/flow.c", INT)
+/* …and the distinct paid lists among the members, against the members holding one (flow_owned_add): a fork's arm
+   names its parent's list until either pays for a parse. */
+METRIC(paid_lists, "paidLists", GAUGE, "list", PROCESS, "solver/flow.c", INT)
+METRIC(paid_list_holders, "paidListHolders", GAUGE, "member", PROCESS, "solver/flow.c", INT)
 METRIC(concolic_records, "concolicRecords", GAUGE, "record", PROCESS, "solver/engine.c", INT)
 METRIC(concolic_kib, "concolicKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
 METRIC(forks, "forks", LIFETIME, "fork", AGENT, "solver/engine.c", INT)

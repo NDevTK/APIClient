@@ -1304,6 +1304,8 @@ long engine_live_owners_json(char *buf, size_t cap);
 long engine_members_json(char *snap, char *born, char *rework, size_t cap, int64_t *rework_work);
 /* …and the distinct program tables the members hold, with the members holding a row in `*holders`. */
 long engine_row_tables(long *holders);
+/* …and the distinct paid lists the members hold, with the members holding one in `*holders`. */
+long engine_paid_lists(long *holders);
 /* …and the values' records (concolic.h's ConcolicRecordBytes) as KiB rows `{"records":…,"shape":…,"src":…,
    "root":…,"ident":…,"other":…}`, within `jsRecords`; returns the records counted. */
 long engine_concolic_records_json(char *buf, size_t cap);

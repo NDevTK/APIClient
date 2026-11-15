@@ -13663,7 +13663,7 @@ typedef struct {
     CowChainBytes resident, stub, heads;
     long own[FLOOR_OWN_N];
     long members_n, snap_bits[ENGINE_MEMBER_BITS][3], born[FLOW_BORN_N][3], rework_bits[ENGINE_MEMBER_BITS][3];
-    long tables, table_holders;
+    long tables, table_holders, paid_lists, paid_holders;
     int64_t rework;
     ConcolicRecordBytes conc;
 } EngineOwners;
@@ -13700,7 +13700,7 @@ static void engine_owners_walk(EngineOwners *w) {
     w->js = (long)lc.malloc_size;
     w->reserve = (long)g_sale_held;
     cow_chain_split_begin();
-    flow_rows_census_begin();
+    flow_shares_census_begin();
     for (int m = 0; m < flow_count(); m++) {
         const Flow *f = flow_at(m);
         if (!flow_cold(f) && f->delta) cow_chain_split_resident(f->delta, &w->resident);
@@ -13768,6 +13768,8 @@ static void engine_owners_walk(EngineOwners *w) {
     w->own[FLOOR_OWN_ROWS] = (long)ob.rows;
     w->tables = ob.tables;
     w->table_holders = ob.table_holders;
+    w->paid_lists = ob.paid_lists;
+    w->paid_holders = ob.paid_holders;
     w->own[FLOOR_OWN_MEMBER_OTHER] = (long)ob.other;
     w->own[FLOOR_OWN_STUB_GRAPHS] = (long)gb.graph;
     w->own[FLOOR_OWN_STUB_BYTES] = (long)gb.bytes;
@@ -13858,6 +13860,11 @@ long engine_members_json(char *snap, char *born, char *rework, size_t cap, int64
 long engine_row_tables(long *holders) {
     *holders = g_live_owners.table_holders;
     return g_live_owners.tables;
+}
+
+long engine_paid_lists(long *holders) {
+    *holders = g_live_owners.paid_holders;
+    return g_live_owners.paid_lists;
 }
 
 long engine_concolic_records_json(char *buf, size_t cap) {
