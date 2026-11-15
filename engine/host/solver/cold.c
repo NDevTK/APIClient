@@ -35,7 +35,7 @@
    that part of a snapshot, because that is the only place the size is known without restating a private
    `sizeof` — and a restated one drifts silently the next time an entry kind is added, which is exactly the
    class of wrong-answer-that-looks-like-a-measurement this exists to avoid. */
-void cold_census(ColdCensus *out)
+bool cold_census(ColdCensus *out)
 {
     const Flow *f;
     int i;
@@ -139,11 +139,9 @@ void cold_census(ColdCensus *out)
         if (f->script_i >= out->program_cursor_n) {
             int want = f->script_i + 1;
             long *grown = realloc(out->program_cursors, (size_t)want * sizeof *grown);
-            CHECK(grown != NULL,
-                  "the frontier's program-cursor histogram could not be grown to the cursor a member stands "
-                  "at — this census is the only thing that can say whether the frontier's MASS is advancing "
-                  "or whether a few members are running deep ahead of it, and a histogram that stopped short "
-                  "would report every member past its end as standing nowhere");
+            /* A histogram that stopped short would report every member past its end as standing nowhere, so
+               the census is absent instead. */
+            if (grown == NULL) { cold_census_release(out); return false; }
             memset(grown + out->program_cursor_n, 0,
                    (size_t)(want - out->program_cursor_n) * sizeof *grown);
             out->program_cursors = grown;
@@ -165,12 +163,7 @@ void cold_census(ColdCensus *out)
             if (ahead >= out->programs_ahead_n) {
                 int want = ahead + 1;
                 long *grown = realloc(out->programs_ahead, (size_t)want * sizeof *grown);
-                CHECK(grown != NULL,
-                      "the frontier's remaining-rows histogram could not be grown to the distance a member "
-                      "stands at — this census is the only thing that can say whether the frontier is HELD "
-                      "behind rows it cannot pass, queueing rows faster than it consumes them, or converging "
-                      "on its first retirement, and a histogram that stopped short would report every member "
-                      "past its end as having nothing left to run");
+                if (grown == NULL) { cold_census_release(out); return false; }
                 memset(grown + out->programs_ahead_n, 0,
                        (size_t)(want - out->programs_ahead_n) * sizeof *grown);
                 out->programs_ahead = grown;
@@ -293,11 +286,7 @@ void cold_census(ColdCensus *out)
        apart from the outside. */
     if (out->program_cursor_n == 0) {
         out->program_cursors = reclaim_calloc(1, sizeof *out->program_cursors);
-        CHECK(out->program_cursors != NULL,
-              "the frontier's program-cursor histogram could not be given its one row for an EMPTY frontier — "
-              "the row exists so that `{}` never reaches a reader that refuses one, so failing to allocate it "
-              "publishes a census whose consumers cannot tell a frontier with nobody in it from a composer "
-              "that stopped emitting");
+        if (out->program_cursors == NULL) { cold_census_release(out); return false; }
         out->program_cursor_n = 1;
     }
     DCHECK(out->program_cursors != NULL && out->program_cursor_n > 0,
@@ -312,17 +301,14 @@ void cold_census(ColdCensus *out)
        is 0 on an empty frontier, so the pair agrees there rather than having one half absent. */
     if (out->programs_ahead_n == 0) {
         out->programs_ahead = reclaim_calloc(1, sizeof *out->programs_ahead);
-        CHECK(out->programs_ahead != NULL,
-              "the frontier's remaining-rows histogram could not be given its one row for an EMPTY frontier — "
-              "the row exists so that `{}` never reaches a reader that refuses one, so failing to allocate it "
-              "publishes a census whose consumers cannot tell a frontier with nobody in it from a composer "
-              "that stopped emitting");
+        if (out->programs_ahead == NULL) { cold_census_release(out); return false; }
         out->programs_ahead_n = 1;
     }
     DCHECK(out->programs_ahead != NULL && out->programs_ahead_n > 0,
            "the frontier's remaining-rows histogram left this walk with no rows — the block above gives an "
            "empty frontier distance 0 precisely so that this cannot happen, so reaching here means the walk "
            "was entered on a record it did not clear");
+    return true;
 }
 
 /* See cold.h. WHAT A CENSUS OWNS is the two population-sized histograms — the cursor one and the
@@ -2588,7 +2574,7 @@ char *cold_park_cross_gaps_json(void)
 
     for (int i = 0; i < g_cross_gaps_n; i++) cap += strlen(g_cross_gaps[i].name) + 32;
     b = malloc(cap);
-    CHECK(b != NULL, "cold: OOM rendering the cross-session gap tally");
+    if (b == NULL) return NULL;
     w = (size_t)snprintf(b, cap, "{");
     for (int i = 0; i < g_cross_gaps_n; i++)
         w += (size_t)snprintf(b + w, cap - w, "%s\"%s\":%ld", i ? "," : "", g_cross_gaps[i].name, g_cross_gaps[i].n);

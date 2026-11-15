@@ -1636,7 +1636,9 @@ void solver_agent_free(JSContext *ctx);
  * this sets; core/platform.c asks the runtime's step-machine census), so collapsing them aborts. */
 void solver_frontier_free(JSContext *ctx);
 
-/* The sold members' cost both ways, as a JSON object the caller frees (engine.c's sale census). */
+/* The sold members' cost both ways, as a JSON object the caller frees (engine.c's sale census). Composed between
+   steps, so a refused allocation answers NULL, an absent census, which the composition between steps answers by
+   selling at rest and composing again. */
 char *engine_sale_census_json(void);
 
 #endif

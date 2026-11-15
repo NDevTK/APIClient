@@ -571,6 +571,9 @@ char *result_wfq_json(void) {
     char *pick_fresh = NULL;
     NetReachCensus nr;
     JsonBuf b = JSON_BUF_AT_REST;   /* composed between steps: a refusal makes this census absent */
+    /* A nested object the allocator refused: its row is stated absent so the family's decisions are whole, and
+       the census composed over it is dropped. A set object row's text is borrowed until the rows are rendered. */
+    int lost = 0;
 
     flow_wfq_census(&w);
     /* The four arming buckets in one read, since they are a partition (solver/flow.h). After the census,
@@ -755,8 +758,8 @@ char *result_wfq_json(void) {
                               "\"top\":%s,\"cand\":%s}",
                               w.cand_top_ops.age_quantum, (long long)w.cand_top_ops.priced_work, FLOW_RUNGS_N,
                               w.w_top - w.cand_w_max, top, cand);
-        CHECK(top && cand && cand_terms, "result: OOM composing the candWMax operands");
-        METRIC_SET_OBJECT(cand_terms, cand_terms);   /* borrowed until the rows are rendered below */
+        if (top && cand && cand_terms) METRIC_SET_OBJECT(cand_terms, cand_terms);
+        else { lost = 1; METRIC_ABSENT(cand_terms); }
         free(top); free(cand);
     } else {
         METRIC_ABSENT(cand_terms);
@@ -794,8 +797,8 @@ char *result_wfq_json(void) {
                          "\"top\":%s,\"deep\":%s}",
                          w.cur_deep_top_ops.age_quantum, (long long)w.cur_deep_top_ops.priced_work, FLOW_RUNGS_N,
                          w.cur_deep_w_gap, top, deep);
-        CHECK(top && deep && terms, "result: OOM composing the curDeepWGap operands");
-        METRIC_SET_OBJECT(cur_deep_terms, terms);   /* borrowed until the rows are rendered below */
+        if (top && deep && terms) METRIC_SET_OBJECT(cur_deep_terms, terms);
+        else { lost = 1; METRIC_ABSENT(cur_deep_terms); }
         free(top); free(deep);
     } else {
         METRIC_ABSENT(cur_deep_terms);
@@ -806,8 +809,8 @@ char *result_wfq_json(void) {
                                "\"top\":%s,\"never\":%s}",
                                w.never_picked_top_ops.age_quantum, (long long)w.never_picked_top_ops.priced_work,
                                FLOW_RUNGS_N, w.never_picked_gap, top, never);
-        CHECK(top && never && never_terms, "result: OOM composing the neverPickedGap operands");
-        METRIC_SET_OBJECT(never_picked_terms, never_terms);   /* borrowed until the rows are rendered below */
+        if (top && never && never_terms) METRIC_SET_OBJECT(never_picked_terms, never_terms);
+        else { lost = 1; METRIC_ABSENT(never_picked_terms); }
         free(top); free(never);
     } else {
         METRIC_ABSENT(never_picked_terms);
@@ -820,8 +823,8 @@ char *result_wfq_json(void) {
                                   "\"top\":%s,\"observed\":%s}",
                                   w.observed_top_ops.age_quantum, (long long)w.observed_top_ops.priced_work,
                                   FLOW_RUNGS_N, w.observed_w_gap, top, obs);
-        CHECK(top && obs && observed_terms, "result: OOM composing the observedWGap operands");
-        METRIC_SET_OBJECT(observed_terms, observed_terms);   /* borrowed until the rows are rendered below */
+        if (top && obs && observed_terms) METRIC_SET_OBJECT(observed_terms, observed_terms);
+        else { lost = 1; METRIC_ABSENT(observed_terms); }
         free(top); free(obs);
     } else {
         METRIC_ABSENT(observed_terms);
@@ -834,9 +837,8 @@ char *result_wfq_json(void) {
     if (w.observed_oldest.present) {
         char *ops = w.observed_oldest.ops.present ? weight_operands_json(&w.observed_oldest.ops) : NULL;
 
-        CHECK(!w.observed_oldest.ops.present || ops, "result: OOM composing the oldest observed member's operands");
         /* The operands are absent, not null, for a held or cold member: a census object carries numbers only. */
-        observed_oldest = composef("{\"seq\":%llu,\"cursor\":%d,\"ownWork\":%lld,\"picks\":%lld,"
+        observed_oldest = w.observed_oldest.ops.present && !ops ? NULL : composef("{\"seq\":%llu,\"cursor\":%d,\"ownWork\":%lld,\"picks\":%lld,"
                                    "\"stepUnit\":%d,\"unit\":%d,\"hostOwed\":%d,\"indexed\":%d,\"cold\":%d,"
                                    "\"written\":%d%s%s}",
                                    (unsigned long long)w.observed_oldest.seq, w.observed_oldest.cursor,
@@ -846,8 +848,8 @@ char *result_wfq_json(void) {
                                    w.observed_oldest.written,
                                    ops ? ",\"terms\":" : "", ops ? ops : "");
         free(ops);
-        CHECK(observed_oldest, "result: OOM composing the oldest observed-class member");
-        METRIC_SET_OBJECT(observed_oldest, observed_oldest);   /* borrowed until the rows are rendered below */
+        if (observed_oldest) METRIC_SET_OBJECT(observed_oldest, observed_oldest);
+        else { lost = 1; METRIC_ABSENT(observed_oldest); }
     } else {
         METRIC_ABSENT(observed_oldest);
     }
@@ -860,9 +862,9 @@ char *result_wfq_json(void) {
         row = composef("{\"start\":[%ld,%ld],\"between\":[%ld,%ld],\"program\":[%ld,%ld],\"parked\":[%ld,%ld],"
                        "\"checkpoint\":[%ld,%ld]}", pf[0][0], pf[0][1], pf[1][0], pf[1][1], pf[2][0], pf[2][1],
                        pf[3][0], pf[3][1], pf[4][0], pf[4][1]);
-        CHECK(row, "result: OOM composing picksFreshLife");
         pick_fresh = row;
-        METRIC_SET_OBJECT(picks_fresh_life, pick_fresh);
+        if (pick_fresh) METRIC_SET_OBJECT(picks_fresh_life, pick_fresh);
+        else { lost = 1; METRIC_ABSENT(picks_fresh_life); }
     }
     METRIC_SET(never_sites, w.never_sites);
     METRIC_SET(never_codes, w.never_codes);
@@ -885,8 +887,8 @@ char *result_wfq_json(void) {
         }
         never_top = rows ? composef("%s}", rows) : NULL;
         free(rows);
-        CHECK(never_top, "result: OOM composing neverTopSites");
-        METRIC_SET_OBJECT(never_top_sites, never_top);
+        if (never_top) METRIC_SET_OBJECT(never_top_sites, never_top);
+        else { lost = 1; METRIC_ABSENT(never_top_sites); }
     }
     if (w.assumed_top_ops.present) {
         char *top = weight_operands_json(&w.assumed_top_ops), *as = weight_operands_json(&w.assumed_ops);
@@ -894,8 +896,8 @@ char *result_wfq_json(void) {
                                  "\"top\":%s,\"assumed\":%s}",
                                  w.assumed_top_ops.age_quantum, (long long)w.assumed_top_ops.priced_work,
                                  FLOW_RUNGS_N, w.assumed_w_gap, top, as);
-        CHECK(top && as && assumed_terms, "result: OOM composing the assumedWGap operands");
-        METRIC_SET_OBJECT(assumed_terms, assumed_terms);   /* borrowed until the rows are rendered below */
+        if (top && as && assumed_terms) METRIC_SET_OBJECT(assumed_terms, assumed_terms);
+        else { lost = 1; METRIC_ABSENT(assumed_terms); }
         free(top); free(as);
     } else {
         METRIC_ABSENT(assumed_terms);
@@ -968,6 +970,10 @@ char *result_wfq_json(void) {
     free(assumed_terms);
     free(never_top);
     free(pick_fresh);
+    if (lost) {
+        json_buf_free(&b);
+        return NULL;
+    }
     return json_buf_take(&b);
 }
 
@@ -1294,6 +1300,7 @@ char *result_cold_json(void) {
        cursor_hist_json, which takes each one's name for its asserts. */
     char *cursors;
     char *sale = NULL;
+    char *park_gaps;
     char *ahead;
     char *out;
     ColdResumed resumed;
@@ -1339,7 +1346,7 @@ char *result_cold_json(void) {
     /* …and the stretch census's two rows (solver/stretch_census.h). */
     char *swide, *sover;
 
-    cold_census(&c);
+    if (!cold_census(&c)) return NULL;
     engine_step_unit_runs(&r);
     cursors = cursor_hist_json(c.program_cursors, c.program_cursor_n, "program-cursor");
     ahead   = cursor_hist_json(c.programs_ahead, c.programs_ahead_n, "remaining-rows");
@@ -1620,7 +1627,12 @@ char *result_cold_json(void) {
     witness = endpoint_witness_hist_json();
     swide = stretch_widest_json();
     sover = stretch_overruns_json();
-    if (!cursors || !ahead || !edge || !xedge || !rungs || !doors || !acls || !witness || !swide || !sover) {
+    sale = engine_sale_census_json();
+    park_gaps = cold_park_cross_gaps_json();   /* the row borrows it until the render below */
+    if (!cursors || !ahead || !edge || !xedge || !rungs || !doors || !acls || !witness || !swide || !sover ||
+        !sale || !park_gaps) {
+        free(park_gaps);
+        free(sale);
         free(swide);
         free(sover);
         free(cursors);
@@ -1741,7 +1753,6 @@ char *result_cold_json(void) {
     METRIC_SET(resumed_binary_differs, resumed.binary_differs);
     METRIC_SET(resumed_baseline_differs, resumed.baseline_differs);
     METRIC_SET(resumed_same_build, resumed.same_build);
-    char *park_gaps = cold_park_cross_gaps_json();   /* the row borrows it until the render below */
     {
         ColdParkCross cross;
         ColdParked parked;
@@ -2014,7 +2025,6 @@ char *result_cold_json(void) {
     METRIC_SET_OBJECT(step_units, hist);
     METRIC_SET_OBJECT(program_cursors, cursors);
     METRIC_SET_OBJECT(programs_ahead, ahead);
-    sale = engine_sale_census_json();
     METRIC_SET_OBJECT(sale_census, sale);
     METRIC_SET(ep_minted, ep_minted);
     METRIC_SET(ep_assets, ep_assets);

@@ -448,8 +448,9 @@ typedef struct {
    the record and the record therefore OWNS two buffers. `cold_census_release` is the other half of that and
    every census owes it exactly one call. A THIRD population-sized histogram added here is an obligation at
    BOTH — the walk's grow and that release — and the record's own `memset` at the top of the walk is what makes
-   forgetting the second of them a LEAK rather than a double free. */
-void cold_census(ColdCensus *out);
+   forgetting the second of them a LEAK rather than a double free. Composed between steps, so an allocation the
+   allocator refuses releases the record and answers false, an absent census. */
+bool cold_census(ColdCensus *out);
 
 /* Release what a census OWNS, leaving the record readable as one whose walk found nothing. IDEMPOTENT, so a
    composer with several exits does not have to prove it takes exactly one of them — which is the shape the
@@ -944,7 +945,8 @@ void cold_park_cross(ColdParkCross *out);
 /* How many objects this document's park wrote by content in its born records ('b') that `is` answers true for:
    each is named in another process of the same build by its ordinal there. */
 long cold_park_born_count(bool (*is)(JSValueConst v));
-/* …its `gaps` as a JSON object, `{}` for none; the caller frees it. */
+/* …its `gaps` as a JSON object, `{}` for none; the caller frees it. Composed between steps: NULL when the
+   allocator refuses it. */
 char *cold_park_cross_gaps_json(void);
 
 /* A same-build resume restores each member park_member_restores decides to (ColdResumed's `restored`) from its

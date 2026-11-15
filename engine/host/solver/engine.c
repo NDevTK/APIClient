@@ -13509,7 +13509,7 @@ char *engine_sale_census_json(void) {
     int n;
     long g0o, g0b, bo, bb;
 
-    CHECK(b != NULL, "engine: OOM composing the sale census");
+    if (b == NULL) return NULL;
     JS_FlowGenCensus(JS_GetRuntime(g_sess_ctx), &g0o, &g0b, &bo, &bb);
     n = snprintf(b, cap,
         "{\"n\":%ld,\"framed\":%ld,\"work\":%.0f,\"full\":%.0f,\"own\":%.0f,\"workMax\":%ld,\"fullMax\":%ld,"
