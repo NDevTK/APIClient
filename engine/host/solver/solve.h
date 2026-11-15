@@ -134,6 +134,12 @@ int64_t solve_first_fire_work(void);
 void solve_observe_substitution(struct Flow *f);
 void solve_flow_begin(struct Flow *f);
 void solve_flow_end(struct Flow *f);
+/* The two other edges of a search's flow population, beside the seed and solve_flow_end: an arm a fork minted off
+   a candidate flow, called once the fork has copied the substitution onto `sib`, and a candidate flow retired
+   without finishing (engine.c's FLOW_STEP_RETIRED arm), called before its release. Both ignore a flow that is no
+   sink search's, as solve_flow_end does. */
+void solve_flow_forked(const struct Flow *sib);
+void solve_flow_retired(const struct Flow *f);
 
 /* THE DELIVERY ROOT OF THE SEARCH A LIVE CANDIDATE BELONGS TO — the PARK's half of what the call below is the
    RESUME's half of, asked at the moment cold.c writes that candidate's recipe.

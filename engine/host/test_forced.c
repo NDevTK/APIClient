@@ -2391,6 +2391,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clobber.h"
 #include "fixture/srcreach.h"
 #include "fixture/cutboot.h"
+#include "fixture/candstarve.h"
 #include "fixture/cutshed.h"
 #include "fixture/cutname.h"
 #include "fixture/cutref.h"
@@ -3322,6 +3323,7 @@ TF_DOCS[] = {
     { "srcreach", HTML_SRCREACH },
     { "srcreachneg", HTML_SRCREACHNEG },
     { "cutboot", HTML_CUTBOOT },
+    { "candstarve", HTML_CANDSTARVE },
     { "cutshed", HTML_CUTSHED, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "cutname", HTML_CUTNAME },
     { "cutref", HTML_CUTREF },
@@ -27369,6 +27371,27 @@ TF_UNIT void probes_cutboot(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `candstarve` document (fixture/candstarve.h): the markup search over the decoded fragment fires
+   while the family that detected it emits on every task, from an arm of the fragment's snapshot. */
+TF_UNIT void probes_candstarve(const char *js, Probe *tab, int *n) {
+    char hs[1024] = "";
+    int has = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    const char *fw_why = NULL; int fw_tt = 1;
+
+    fold_row(&fw_tt, &fw_why, has,
+             "NOT REACHED: no innerHTML @S record carries a source rooted in location.hash, so the decoded fragment "
+             "never reached the markup write tainted");
+    fold_row(&fw_tt, &fw_why, sr_census(js, "armsSeeded") > 0,
+             "NOT REACHED: no candidate was forked off the fragment's snapshot");
+    fold_row(&fw_tt, &fw_why, has && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "the innerHTML <- location.hash search did not fire while its document's family kept emitting: its "
+             "candidates were not served as arms of that family");
+    const Probe rows[] = {
+        { "cs-fired", fw_tt, "'csOut'", SESS_EXPLORE, fw_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `cutshed` document (fixture/cutshed.h). The allocator's refusals reach the pager while the
    boot's snapshot is held, and the pager sheds it; engine_frontier_census asserts at every census that the shed
    is one of the refusal edge's five counted exits. Ladder: a snapshot was taken, the edge shed one. */
@@ -36478,6 +36501,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_clobber);
     PROBES_DOC(probes_srcreach);
     PROBES_DOC(probes_cutboot);
+    PROBES_DOC(probes_candstarve);
     PROBES_DOC(probes_cutshed);
     PROBES_DOC(probes_protobody);
     PROBES_DOC(probes_cutsource);

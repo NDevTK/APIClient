@@ -5927,6 +5927,8 @@ static Flow *engine_sibling_assemble_as(JSContext *ctx, Flow *parent, JSValue *c
            claim to be seeded from this session's search list with no row there, which solve.c's arrival assert
            refuses at the first branch a resumed candidate takes. */
         sib->cand_resumed = parent->cand_resumed;
+        /* And the search's population gains the arm (solve.c's Cand `forked`). */
+        solve_flow_forked(sib);
     }
     /* The arm's history read what its parent's did, and stands behind the same snapshots (solver/source_cut.h). */
     source_cut_fork(sib, parent);
@@ -15953,6 +15955,7 @@ static int engine_sched_slice(void) {
                 cur->retired = 1;
                 if (cur->delivery_contradicted) g_cands_contradicted++;
                 else                            g_answer_standbys_retired++;
+                solve_flow_retired(cur);
                 flow_release(ctx, cur);
                 cur = NULL;
             }

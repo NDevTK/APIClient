@@ -125,8 +125,16 @@ typedef struct {
        finishes, not candidates. A candidate session is a tree of flows (engine.c's fork copies the candidate
        identity to every arm), so the arms of one seed each raise it while `tried` rose once, and `ends` may
        exceed `tried`; the only assertable relation is `tried > 0` at the raise. Per session like `tried`:
-       nothing persists it and the resume door does not raise it. See the `candEnds` emit for its residual. */
+       nothing persists it and the resume door does not raise it. */
     int ends;
+    /* The rest of this search's flow population, of which `ends` is one exit. `forked` counts the arms a fork
+       minted off one of its flows (solve_flow_forked); `contradicted` the flows retired because their delivery
+       took an arm their recorded path did not (decide.c's dec_replay), and `retired` those retired for any other
+       reason (solve_flow_retired). A flow is born by a seed or a resume (`tried`) or a fork and leaves by exactly
+       one of the three exits, so `tried + forked - ends - contradicted - retired` is the live population, which
+       solve_json_array emits as `candLive` and asserts against a walk of the frontier. */
+    long forked;
+    int contradicted, retired;
     /* The furthest any candidate of this search has replayed its own recorded decision path, in thousandths of
        Flow.cand_replay (flow_observe_replay writes it per consumed arm; flow_observe_rung pins it to 1.0 at the
        delivery). Integer thousandths so json_buf never prints a locale-dependent float; the unit is in the key,
@@ -2799,6 +2807,33 @@ void solve_flow_end(Flow *f) {
     f->cand_verifying = 0;
 }
 
+/* The search a sink candidate flow belongs to, or NULL for a flow that is none's (no substitution, or a witness
+   verification). A flow carrying a sink substitution belongs to a search this session holds: detection or a
+   resume opened it before the flow could exist. */
+static Cand *flow_search(const Flow *f) {
+    Cand *e;
+
+    if (!f->cand_src || f->fire.kind != FIRE_SINK) return NULL;
+    e = search_of(f->cand_src, sink_class_of_name(fire_target_sink(&f->fire)));
+    DCHECK(e != NULL, "a sink candidate flow names a search this session has no entry for — the search was "
+                      "dropped under a live flow, or the flow carries a substitution neither door made");
+    return e;
+}
+
+void solve_flow_forked(const Flow *sib) {
+    Cand *e = flow_search(sib);
+
+    if (e) e->forked++;
+}
+
+void solve_flow_retired(const Flow *f) {
+    Cand *e = flow_search(f);
+
+    if (!e) return;
+    if (f->delivery_contradicted) e->contradicted++;
+    else                          e->retired++;
+}
+
 /* ── @S JSON emit, written with core/json_buf.h ── Does (class, source) have a fire-verified finding? The
    parked emit skips those. */
 static int solved(int cls, const char *src) {
@@ -3083,6 +3118,17 @@ char *solve_json_array(JSContext *ctx) {
         json_buf_raw(&b, ","); json_buf_key(&b, "attack"); json_buf_raw(&b, g_sinks[i].attack);
         json_buf_raw(&b, "}");
     }
+    /* The live flows of each search, walked once for the population assert below; dev-only, as the assert is. */
+    long *live_of = NULL;
+#if APICLIENT_DEV
+    live_of = g_pending_n ? reclaim_calloc((size_t)g_pending_n, sizeof *live_of) : NULL;
+    CHECK(g_pending_n == 0 || live_of != NULL, "solve: OOM counting the searches' live flows");
+    for (int k = 0; k < flow_count(); k++) {
+        Cand *e = flow_search(flow_at(k));
+
+        if (e) live_of[e - g_pending]++;
+    }
+#endif
     for (int i = 0; i < g_pending_n; i++) {
         char t[32];
         if (solved(g_pending[i].sink, g_pending[i].src)) continue;
@@ -3117,14 +3163,33 @@ char *solve_json_array(JSContext *ctx) {
            so nothing was shown to be turned away and the work is thread. `candEnds:N` means at least one flow
            ended short of that point, and no more: it counts flow finishes while `tried` counts seeds, so N ends
            against N seeds can be one candidate that forked N times. Only `candEnds > 0` beside `tried:0` is
-           impossible. Unconditional; 0 is the load-bearing value. Not a rung and not a credit.
-           Named residual: not covered — whether all of a search's candidates have finished, since nothing
-           counts what is still live; next diff — a per-search live-arm count raised where the fork copies the
-           candidate identity and lowered at solve_flow_end, so `live == 0` gives that reading; absence shows as
-           `candEnds` equal to `tried` reading the same for a finished search and for one candidate that forked
-           as often as the search has seeds. */
+           impossible. Unconditional; 0 is the load-bearing value. Not a rung and not a credit. */
         json_buf_raw(&b, ","); json_buf_key(&b, "candEnds");
         snprintf(t, sizeof t, "%d", g_pending[i].ends); json_buf_raw(&b, t);
+        /* And the rest of the population (Cand's `forked`): arms forked, flows retired as contradicted by their
+           delivery or otherwise, and the live remainder, so `tried + candForked == candEnds + candContradicted +
+           candRetired + candLive` closes on one document. `candLive:0` is a search none of whose flows is
+           running or waiting; `candContradicted` beside `reached:0` names the page's own check, not the
+           schedule, as what turned the candidates away. */
+        {
+            long live = (long)g_pending[i].tried + g_pending[i].forked - g_pending[i].ends -
+                        g_pending[i].contradicted - g_pending[i].retired;
+
+            DCHECKF(live == live_of[i],
+                    "a search's flow population does not close: %d seeded or resumed and %ld forked, against %d "
+                    "ended, %d contradicted and %d retired, leaves %ld, while %ld of its flows stand on the "
+                    "frontier — a birth or an exit of a candidate flow is not counted at its edge",
+                    g_pending[i].tried, g_pending[i].forked, g_pending[i].ends, g_pending[i].contradicted,
+                    g_pending[i].retired, live, live_of[i]);
+            json_buf_raw(&b, ","); json_buf_key(&b, "candForked");
+            snprintf(t, sizeof t, "%ld", g_pending[i].forked); json_buf_raw(&b, t);
+            json_buf_raw(&b, ","); json_buf_key(&b, "candContradicted");
+            snprintf(t, sizeof t, "%d", g_pending[i].contradicted); json_buf_raw(&b, t);
+            json_buf_raw(&b, ","); json_buf_key(&b, "candRetired");
+            snprintf(t, sizeof t, "%d", g_pending[i].retired); json_buf_raw(&b, t);
+            json_buf_raw(&b, ","); json_buf_key(&b, "candLive");
+            snprintf(t, sizeof t, "%ld", live); json_buf_raw(&b, t);
+        }
         /* `substituted` and `sinkStrings` split `turns:N,reached:0,survived:0` into the states it was saying at
            once:
              `substituted:0`                — no run reached its own source read; `candEnds` says whether they
@@ -3290,6 +3355,7 @@ char *solve_json_array(JSContext *ctx) {
         json_buf_raw(&b, "}");
     }
     json_buf_raw(&b, "]");
+    free(live_of);
     return json_buf_take(&b);
 }
 
