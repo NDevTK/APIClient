@@ -995,6 +995,13 @@ static size_t css_color_write_number_at(double v, size_t decimals, char *out, si
     while (len > 0 && buf[len - 1] == '0') len--;
     if (len > 0 && buf[len - 1] == '.') len--;
     buf[len] = 0;
+    /* A negative that rounds to zero on the grid serializes as 0: WPT's color-mix() computed values expect
+       `color(srgb 1 0 0 / 0.5)` where an interpolation leaves -1e-17. */
+    if (len == 2 && buf[0] == '-' && buf[1] == '0') {
+        buf[0] = '0';
+        buf[1] = 0;
+        len = 1;
+    }
 
     CHECK(len + 1 <= cap, "css color: §16.5's serialization ran out of room for a component");
     memcpy(out, buf, len + 1);
