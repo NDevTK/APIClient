@@ -1885,6 +1885,12 @@ char *result_cold_json(void) {
         METRIC_SET(tw_banked_units, (long long)tw.banked_units);
         METRIC_SET(tw_charged_units, (long long)tw.charged_units);
         METRIC_SET(tw_discarded_units, (long long)tw.discarded_units);
+        {
+            JSFlowWorkLedger wl;
+
+            JS_FlowWorkLedgerRead(&wl);
+            METRIC_SET(tw_birth_units, (long long)wl.births);
+        }
         METRIC_SET(tw_script_parse_bytes_all, (long long)tw.script_parse_bytes_all);
         METRIC_SET(tw_script_parse_spans, tw.spans[THREAD_WORK_SCRIPT_PARSE]);
         METRIC_SET(tw_script_parse_bytes, (long long)tw.bytes[THREAD_WORK_SCRIPT_PARSE]);

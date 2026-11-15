@@ -468,6 +468,9 @@ METRIC(step_unit_runs, "stepUnitRuns", LIFETIME, "step", PROCESS, "solver/engine
 METRIC(tw_banked_units, "twBankedUnits", LIFETIME, "unit", PROCESS, "core/timing/event_loop.c", INT)
 METRIC(tw_charged_units, "twChargedUnits", LIFETIME, "unit", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_discarded_units, "twDiscardedUnits", LIFETIME, "unit", PROCESS, "core/timing/thread_work.c", INT)
+/* …and the units JS object births retired as their share of the collector's work on their flows' clocks
+   (quickjs.h's JSFlowWorkLedger `births`), a part of the work rows above. */
+METRIC(tw_birth_units, "twBirthUnits", LIFETIME, "unit", PROCESS, "qjs/quickjs.c", INT)
 METRIC(tw_script_parse_bytes_all, "twScriptParseBytesAll", LIFETIME, "byte", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_script_parse_spans, "twScriptParseSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_script_parse_bytes, "twScriptParseBytes", LIFETIME, "byte", PROCESS, "core/timing/thread_work.c", INT)
