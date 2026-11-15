@@ -409,8 +409,9 @@ typedef struct Flow {
        flow_observe_rung asserts it. 0 is a positive statement: it separates a flow never served, or killed on the
        runway, from one whose bytes are in the program and were eaten by a filter. */
     int cand_rung;
-    /* Whether this candidate's search has fired (flow_retire_fitness): its ladder is zero and stays zero, because
-       its distance is a promise of a finding the product now holds. Carried by a fork. */
+    /* Whether this candidate's ladder is retired (flow_retire_fitness): its search has fired, or it is a probe whose
+       measurement is taken. Its ladder is zero and stays zero, because its distance promises nothing more. Carried
+       by a fork. */
     int cand_retired;
 
     /* Time-travel points (solver/source_cut.h). `src_read` holds the declared attacker sources this flow's
@@ -2154,8 +2155,9 @@ void  flow_observe_survival(Flow *f, double frac);
    Monotone and ordered: it raises `cand_rung`, never lowers it, and refuses a rung whose predecessor this flow
    has not stood on. */
 void  flow_observe_rung(Flow *f, int rung);
-/* Candidate `f`'s search has fired: its ladder goes to zero and the three observers above leave it there
-   (`cand_retired`). Idempotent; re-ranks the member. */
+/* Candidate `f` stands on no rung it can still climb (its search has fired, or it is a probe whose bytes reached
+   their write): its ladder goes to zero and the three observers above leave it there (`cand_retired`). Idempotent;
+   re-ranks the member. */
 void  flow_retire_fitness(Flow *f);
 /* A flow's path marks, read at one instant. `assumed_slot` is the decision slot of a fork's sibling arm when that
    arm takes absent application state as present, `env_slot` when it goes against an environment unknown's example

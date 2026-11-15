@@ -1838,6 +1838,10 @@ static void filter_survived(const char *out) {
 
     solve_filter_survival(out, f->cand_payload, &o);
     DCHECK(o.len > 0, "a candidate flow carries an empty payload — see solve_filter.c's own assert");
+    /* A probe's ladder ends at the write its bytes reach: the measurement it carries is taken there, and no rung
+       above it (arrival, escape, the fire) is one an inert probe can stand on. Its arms run on at no fitness, so
+       they never outrank a breakout of the same search at the same code site. */
+    if (o.run > 0 && cand_kind_of(e, f->cand_payload) == CAND_PROBE) flow_retire_fitness(f);
     /* The fitness, written on this flow before the search-level ratchet, as a reading. Taken unconditionally,
        above the zero return and the improvement test: a run that ties the search's best is no news to the report
        and all the news to the comparator. */

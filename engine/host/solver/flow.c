@@ -2227,8 +2227,10 @@ void flow_observe_rung(Flow *f, int rung) {
 /* A fitness is a promise of a finding, and once the search has fired the product holds that finding, so a promise
    of it orders nothing ("value is novelty against the product"). The member runs on; its ladder no longer lifts its
    share, and the observers do not rebuild it. Without this, a fired search's remaining candidates, which escaped,
-   would keep the largest weight on their share for a finding the product already holds. The pair goes with the
-   fraction, so flow_observe_replay's identity still holds of what is left. */
+   would keep the largest weight on their share for a finding the product already holds. A probe past its write
+   is the same case: it cannot fire, so its delivered and survival rungs would lift its arms above the breakouts
+   built from its own measurement. The pair goes with the fraction, so flow_observe_replay's identity still holds
+   of what is left. */
 void flow_retire_fitness(Flow *f) {
     DCHECK(f != NULL && f->cand_payload != NULL, "a fitness was retired from no flow, or from one with no payload");
     if (f->cand_retired) return;
