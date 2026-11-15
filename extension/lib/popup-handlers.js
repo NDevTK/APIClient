@@ -814,8 +814,7 @@ async function handlePopupMessage(msg, sender, sendResponse) {
     }
 
     // EXPLOIT_PROBE_STATUS: report whether the engine's poc, run against the real page, fired the sink.
-    // Correlation is the relayed apiclientsink(<marker>) hit (intercept.js → content.js → PROBE_HIT). A hit
-    // = REAL EXPLOIT (Chrome agrees with the engine); no hit = divergence / CSP-blocked.
+    // Correlation is the marker the payload posts to the attacker page, relayed by its witness as PROBE_HIT.
     case "EXPLOIT_PROBE_STATUS": {
       const ses = msg.sessionId ? _probeSessions.get(msg.sessionId) : null;
       if (!ses) { sendResponse({ error: "session not found or expired" }); return; }
@@ -849,9 +848,8 @@ async function handlePopupMessage(msg, sender, sendResponse) {
              "a probe session carries no hits array — it is created with hits:[] and PROBE_HIT only ever " +
              "appends to it, so its absence is the one evidence channel this reply has being unreadable");
       /* `delivered` IS THE PREMISE THE STRONGEST VERDICT RESTS ON, so it crosses on every reply and `null` is
-         its POSITIVE value: _recordProbeDelivery latches it when a document ANNOUNCES ITSELF at the delivered
-         address with the browser's own origin and frame, so null MEANS no such document has announced itself
-         yet. The popup used to take that premise from the attacker sandbox's reading of `window.open`'s
+         its POSITIVE value: _recordProbeDelivery latches it from the browser's commit of a document the attacker
+         tab made at the delivered address, so null MEANS no such document has committed yet. The popup used to take that premise from the attacker sandbox's reading of `window.open`'s
          completion value, which HTML §7.2.2.1 "Opening and closing windows" returns null at four of its
          nineteen top-level steps — three of them AFTER step 15's navigate — so a delivery that happened
          reported as one that never did. `deliveredNearMiss` travels beside it because the two together are
@@ -875,7 +873,7 @@ async function handlePopupMessage(msg, sender, sendResponse) {
         pocJs: ses.pocJs,
         ran: ses.ran,
         acts: ses.acts,
-        acted: ses.acted,
+        typed: ses.typed,
         startedAt: ses.createdAt,
       });
       return;

@@ -69,13 +69,28 @@ function toBrain(m) {
 }
 
 // ─── Browser events the offscreen can't observe → forward to the brain ────────
-// Only tab-close: it frees per-tab transient state and is carried by no document
-// message. Navigation/activation/update are NOT forwarded — the brain prioritizes
+// Tab-close, which frees per-tab transient state and is carried by no document message, and the commits of
+// documents a live-verify attacker tab made (below). Other navigation is not forwarded: the brain prioritizes
 // by each document's own CONTENT_SEED arrival, not a tab-level main-frame guess.
-// (webNavigation is still used on demand — getAllFrames via __rpc for GET_FRAMES.)
 chrome.tabs.onRemoved.addListener((tabId) => {
   _attackerTabs.delete(tabId);
+  _attackerOpened.delete(tabId);
   toBrain({ __evt: "TAB_REMOVED", tabId: tabId });
+});
+/* The live-verify delivery's witness is the browser's commit of a document a live-verify attacker tab made: the
+   top-level document of a tab it opened (webNavigation's onCreatedNavigationTarget names the opener), or a frame
+   of the attacker tab itself. Only those commits are relayed, with the browser's url and documentId, so nothing
+   runs in the delivered document for it. `_attackerOpened` maps each such tab to the attacker tab that opened
+   it, in this worker's memory as `_attackerTabs` is. */
+const _attackerOpened = new Map();
+chrome.webNavigation.onCreatedNavigationTarget.addListener((d) => {
+  if (_attackerTabs.has(d.sourceTabId)) _attackerOpened.set(d.tabId, d.sourceTabId);
+});
+chrome.webNavigation.onCommitted.addListener((d) => {
+  const opener = d.frameId === 0 ? _attackerOpened.get(d.tabId) : _attackerTabs.has(d.tabId) ? d.tabId : undefined;
+  if (opener === undefined) return;
+  toBrain({ __evt: "DELIVERY_COMMITTED", ev: { ev: "onCommitted", tabId: d.tabId, frameId: d.frameId,
+                                               documentId: d.documentId, url: d.url, attackerTabId: opener } });
 });
 
 /* The webRequest events of a document's fetch() and XMLHttpRequest traffic (type `xmlhttprequest`), relayed one
@@ -131,9 +146,9 @@ chrome.webRequest.onErrorOccurred.addListener(_wrRelay("onErrorOccurred"), _WR_F
 // own `script-src`, which governs an isolated world and carries no `unsafe-eval`. The MAIN world evaluates
 // fine (the page's CSP governs, and this one has none) and has no `chrome.runtime` at all. So the two
 // capabilities the delivery needs are in two different worlds, and the split below is forced rather than
-// preferred: the MAIN world evaluates and dispatches a CustomEvent, and content.js's ISOLATED world relays it —
-// the same cross-world transport `__uasr_probe_hit` already uses, which is a `document` event rather than a
-// `window.postMessage` precisely so no page handler sees a `message` event that was not the page's.
+// preferred: the MAIN world evaluates and dispatches a CustomEvent, and content.js's ISOLATED world relays it,
+// a `document` event rather than a `window.postMessage` so no page handler sees a `message` event that was not
+// the page's. The witness listens in the ISOLATED world for the one `message` the delivered page posts back.
 /* The live-verify attacker document is an ordinary tab, opened at the address the offscreen named for the
    person's Verify act (offscreen-brain.js _attackerPageAddress: the attacker site the person configured, or a
    constant launcher), and the payload is evaluated in it rather than served from it. A page CSP without 'unsafe-eval' would refuse
@@ -152,10 +167,11 @@ const _PROBE_INJECTORS = {
      fire-verified and what `buildLiveDelivery` shaped for this source's real browser transform; this function
      does not alter it, because altering it would make the thing verified different from the thing run, and
      §LIVE-VERIFY's whole content is that the two are the same artifact.
-     THE MARKER IS THE CORRELATION AND IS CHECKED FOR PRESENCE ONLY. It rides INSIDE the payload as
-     apiclientsink('<id>'), and this document is an untrusted third-party page, so nothing here may assert on
-     what comes back through it — the trusted zone decides delivery from the browser's own facts
-     (offscreen-brain.js `_recordProbeDelivery`), and everything this function states is PAGE-CLAIMED.
+     THE MARKER IS THE CORRELATION AND IS CHECKED FOR PRESENCE ONLY. It rides INSIDE the payload, which posts it
+     back to this window when it runs (`pocAttackerWitness`), and this document is an untrusted third-party page,
+     so nothing here may assert on what comes back through it — the trusted zone decides delivery from the
+     browser's own facts (offscreen-brain.js `_recordProbeDelivery`), and everything this function states is
+     PAGE-CLAIMED.
      IT IS IDEMPOTENT PER MARKER because the offscreen may re-arm a session, and two buttons for one marker
      would let one click report twice and the other never. A second injection for the SAME marker replaces its
      own overlay; one for a DIFFERENT marker replaces it too, since a tab holds one live verify at a time.
@@ -210,34 +226,25 @@ const _PROBE_INJECTORS = {
     });
     return { armed: true, attackerOrigin: String(self.origin) };
   },
-  /* THE PoC's ACTS IN THE DELIVERED DOCUMENT, after the page's own load, in order: a click through HTMLElement's
-     click() (the activation a person's click runs) and any other user-interface event dispatched bubbling. The
-     acts are the engine's statement of what its fire was verified under; nothing here composes one. Each step
-     reports whether its locator resolved, because a target the page did not build is a divergence to read. */
-  pocPerformActs: async (acts) => {
-    if (document.readyState !== "complete")
-      await new Promise((r) => window.addEventListener("load", r, { once: true }));
-    const steps = [];
-    for (const a of acts) {
-      const t = a.target === "window" ? window : a.target === "document" ? document
-              : document.querySelector(a.target);
-      if (!t) { steps.push({ target: a.target, type: a.type, found: false }); continue; }
-      if (a.kind === "click" && typeof t.click === "function") t.click();
-      else if (a.kind === "scroll" && typeof t.scrollIntoView === "function")
-        t.scrollIntoView({ block: "nearest", inline: "nearest" });
-      else if (a.kind === "close-request")
-        t.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true,
-                                                       cancelable: true }));
-      else t.dispatchEvent(new Event(a.type, { bubbles: true, cancelable: true }));
-      steps.push({ target: a.target, type: a.type, found: true });
-    }
-    return { steps: steps };
+  /* The firing witness, in this attacker document's ISOLATED world: the payload, when it runs in the delivered
+     document, posts its marker to the window that opened or embeds it (`buildLiveDelivery`), which is this one,
+     and HTML §9.3.3 "Posting messages" stamps the event with the poster's origin. A trusted `message` event
+     whose data is the marker is relayed as PROBE_HIT with that origin; the page's own script can dispatch a
+     MessageEvent, but not a trusted one. Nothing runs in the delivered document for it. */
+  pocAttackerWitness: (marker) => {
+    if (self.__apiclientWitness) removeEventListener("message", self.__apiclientWitness);
+    self.__apiclientWitness = (e) => {
+      if (!e.isTrusted || e.data !== marker) return;
+      chrome.runtime.sendMessage({ type: "PROBE_HIT", hit: { id: marker, origin: String(e.origin) } });
+    };
+    addEventListener("message", self.__apiclientWitness);
+    return { armed: true };
   },
   /* The PoC's `open` act, on the attacker page that made the first delivery: a button whose click (the victim's,
      which is the transient activation HTML §7.3.1.7 "Navigable target names"' rules for choosing a navigable
      need past a popup blocker, and consume) opens the exact delivered address again in a new window, as the
-     first delivery's `window.open(address, "_blank")` did. The document it makes announces itself at the
-     address (offscreen _recordProbeDelivery), which is the evidence; the handle is not read. */
+     first delivery's `window.open(address, "_blank")` did. The browser's commit of the document it makes is
+     the delivery's evidence (offscreen _recordProbeDelivery); the handle is not read. */
   pocAttackerOpen: (address) => {
     const box = document.getElementById("__apiclient_poc_overlay");
     if (!box) return { armed: false };
@@ -254,6 +261,8 @@ const _PROBE_INJECTORS = {
     return { armed: true };
   },
 };
+/* The world each injector runs in: every one runs in an attacker tab, and none in a document it delivers to. */
+const _PROBE_INJECTOR_WORLD = { pocAttackerButton: "MAIN", pocAttackerWitness: "ISOLATED", pocAttackerOpen: "MAIN" };
 
 /* One cookie RFC 6265bis §5.7 kept, written to the person's default jar: {refused: null} once written (or, for
    an expiry already past, once the cookie it replaces is evicted), or {refused: the browser's reason}. */
@@ -342,32 +351,21 @@ async function _swRpc(msg) {
     // doing nothing.
     // A network send is not an RPC arm: the offscreen document makes it
     // (lib/wire.js), and this worker relays its webRequest events (wire-events.js).
-    // Exploit-probe injection: run a named, predefined injector (above) in the
-    // target tab's MAIN world. Returns the per-frame InjectionResult array (its
-    // `.result` values are serializable) so the brain can merge them.
+    // Exploit-probe injection: run a named, predefined injector (above) in the attacker tab, in the world the
+    // injector names. Returns the per-frame InjectionResult array (its `.result` values are serializable).
     case "scripting.exec": {
       const o = args[0] || {};
       const fn = _PROBE_INJECTORS[o.op];
       if (!fn) throw new Error("unknown scripting op: " + o.op);
       CHECK(o.allFrames === undefined, "scripting.exec was asked for allFrames — it injects the top frame only, "
                                        + "and the one caller arms the attacker document, which is that frame");
-      /* The acts run in the victim's DELIVERED document, which no attacker tab is: that one op runs only in a
-         tab an attacker tab opened (the browser's `openerTabId`, read here), pinned to the document id the
-         offscreen's delivery latch read from the browser, so it reaches that one document and no later
-         navigation of its tab. */
-      const acts = o.op === "pocPerformActs";
-      const opener = acts ? (await chrome.tabs.get(o.tabId)).openerTabId : null;
-      CHECK(acts ? typeof o.documentId === "string" && o.documentId.length > 0 && _attackerTabs.has(opener)
-                 : _attackerTabs.has(o.tabId),
-            acts ? "scripting.exec was asked to perform a PoC's acts in tab " + o.tabId + ", which no attacker tab "
-                   + "opened, or with no delivered document id to pin them to"
-                 : "scripting.exec was asked to arm tab " + o.tabId + ", which is not a tab attackerPage.open "
-                   + "opened and that is still open — the injector runs only in the attacker page this worker created");
-      CHECK(!acts || (o.args[0] || []).every((a) => a.kind !== "open"),
-            "scripting.exec was asked to perform an `open` act in the delivered document — the attacker page opens "
-            + "the address again (pocAttackerOpen), under the victim's click there");
-      const target = acts ? { tabId: o.tabId, documentIds: [o.documentId] } : { tabId: o.tabId };
-      const results = await chrome.scripting.executeScript({ target, world: "MAIN", func: fn, args: o.args || [] });
+      CHECK(_attackerTabs.has(o.tabId),
+            "scripting.exec was asked to arm tab " + o.tabId + ", which is not a tab attackerPage.open opened and "
+            + "that is still open — the injectors run only in the attacker page this worker created");
+      const world = _PROBE_INJECTOR_WORLD[o.op];
+      CHECK(world === "MAIN" || world === "ISOLATED", "the injector " + o.op + " names no world it runs in");
+      const results = await chrome.scripting.executeScript({ target: { tabId: o.tabId }, world, func: fn,
+                                                             args: o.args || [] });
       return (results || []).map((r) => ({ frameId: r && r.frameId, result: r ? r.result : undefined }));
     }
     default: throw new Error("unknown rpc api: " + api);

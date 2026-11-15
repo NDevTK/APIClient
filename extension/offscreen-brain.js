@@ -421,12 +421,9 @@ const globalStore = {
   discoveryChanges: new Map(),
 };
 
-// In-flight exploit-probe sessions, keyed by marker. The EXPLOIT_PROBE
-// handler registers a session before opening the target tab, intercept.js
-// (running in that tab) forwards matching sink hits via content.js →
-// PROBE_HIT, and the handler reads the accumulated hits after its
-// observation window. Non-persistent: sessions outlive only their own
-// observation window (seconds), so loss-on-SW-restart is acceptable.
+// In-flight exploit-probe sessions, keyed by marker. EXPLOIT_PROBE_START registers a session before the attacker
+// page opens the target; the attacker page's witness relays each marker the delivered document posts to it as
+// PROBE_HIT, and the popup reads the accumulated hits. In memory only, for this document's life.
 const _probeSessions = new Map();
 
 // (Key extraction -- KEY_PATTERNS + extractKeysFromText -- extracted to lib/keys.js, loaded first.)
@@ -1487,11 +1484,9 @@ function handleContentMessage(msg, sender) {
     return;
   }
 
-  // PROBE_HIT: a document reports that apiclientsink was called with an active probe marker. Correlating it to
-  // a session is only half the question — WHICH DOCUMENT reported it is the other half, and the record is only
-  // evidence about the sink if that document is the one the payload was delivered to. `_facts` is the ONE
-  // mint's output; the hit's own fields are the untrusted renderer's claims. (`sender.frameId || 0` and
-  // `tabId` were re-derived here beside the mint that already answers both — one record, one derivation.)
+  // PROBE_HIT: an attacker document's witness relays a marker the delivered document posted to it
+  // (background.js pocAttackerWitness). `_facts` is the ONE mint's statement of which document relayed it; the
+  // hit's fields are that renderer's.
   if (msg.type === "PROBE_HIT") {
     _recordProbeHit(msg, _facts);
     return;
@@ -1589,13 +1584,6 @@ function handleContentMessage(msg, sender) {
                     "origin, so this is not a route of this document", msg.seedUrl, _seedOrigin, _docOrigin);
       return;
     }
-    /* AND THIS DOCUMENT IS ALSO A LIVE PROBE'S DELIVERY WITNESS, which is why the call sits HERE rather than
-       anywhere else: the two refusals above are exactly the guarantee the witness needs (a real address, whose
-       origin is the one the BROWSER reported for this document), and `_facts` is the one mint. A document
-       announcing itself is the only browser-backed statement in this extension that a navigable was created
-       and a document committed at an address — §LIVE-VERIFY's premise — and it costs no new message type, no
-       content-script change and no request. */
-    _recordProbeDelivery(msg.seedUrl, _facts);
     bootSpanMark(documentId, "seed");
     /* NO PAGE-SOURCE RECORD IS WRITTEN HERE. Whether this document loads is not known yet — the navigation
        has not happened — and writing "delivered" at the arrival of a SUGGESTION would state a fact this zone
@@ -1673,8 +1661,8 @@ function _pruneProbeSessions() {
 // candidate-replay flow drove through the REAL page code+branches+filters to the sink where it broke out. We do
 // NOT re-derive a payload (a second solver would diverge: no gate-guided prefix, no filter bypass, not the
 // transform-surviving form the engine found). The ONLY edit is (a) mapping the engine's fire-marker X9 to the
-// verifier's proof hook apiclientsink(marker) — intercept.js defines it and relays it (content.js → PROBE_HIT),
-// the same correlation path that verifies any probe — and (b) placing it through the declared mechanism, so
+// verifier's witness, a post of the marker to the attacker page (background.js pocAttackerWitness relays it as
+// PROBE_HIT) — and (b) placing it through the declared mechanism, so
 // real Chrome, not the model, is ground truth. Disagreement is a precise engine-fidelity bug.
 //
 // Returns {pocJs, payload, context, source, delivery} — or pocJs:null with `why` when the declared mechanism is
@@ -1707,9 +1695,9 @@ function _messageActsWhy(acts) {
    attacker site's own (an `attacker-site` act origin, or none stated). A registered domain's origin needs a
    domain the person holds, so it is stated (_messageActsWhy).
    Named residual. Not covered: a PoC whose acts mix a message with a click, typing or another act, which the
-   delivered document and the attacker window would have to perform in the engine's order. Next diff builds:
-   the posts interleaved with `pocPerformActs` segments in act order. Absence shows as: a message PoC with a
-   non-message act answering this function's mixed-acts reason. */
+   person and the attacker window would have to perform in the engine's order. Next diff builds: the posts
+   interleaved with the person's numbered steps, each post armed behind the step before it. Absence shows as: a
+   message PoC with a non-message act answering this function's mixed-acts reason. */
 function _messagePosts(acts, call) {
   var msgs = acts ? acts.filter(function (a) { return a.kind === "message"; }) : [];
   if (msgs.length === 0)
@@ -1784,10 +1772,13 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deli
          + "entry and only on those, so a probe without one is being built for a PARKED search (sink=" + sinkName + ")");
   DCHECK(typeof marker === "string" && marker.length > 0,
          "an @S live-verify was started with no correlation marker — the marker rides INSIDE the payload as "
-         + "apiclientsink('<id>') and is the only thing that ties a real Chrome hit back to this session");
-  var call = "apiclientsink('" + marker + "')";           // the verifier's proof hook (marker = crypto.randomUUID)
+         + "a post of '<id>' to the attacker page and is the only thing that ties a real Chrome hit back to this session");
+  /* The witness the payload carries: when it runs in the delivered document it posts the marker to the window
+     that opened it (`opener`) or embeds it (`parent`), the attacker page, whose own listener relays it
+     (background.js pocAttackerWitness). No extension code runs in the delivered document. */
+  var call = "(opener||parent).postMessage('" + marker + "','*')";
   // The engine's X9 is a bare fire-marker: `onerror=X9`, `javascript:X9`, `';X9()//`. Map every X9 (call or
-  // ref form) to the apiclientsink CALL so the real sink, on firing, relays the proof. Its structure (breakout
+  // ref form) to the witness call so the real sink, on firing, posts the proof. Its structure (breakout
   // + gate prefix + surviving transforms) is untouched.
   var payload = String(poc).split("X9()").join(call).split("X9").join(call);
   var context = "engine:" + (sinkName || "?");
@@ -1821,8 +1812,8 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deli
     return out;
   }
   pageUrl = pinned.url.href;
-  // A message act is a post from another document, which `_performProbeActs` cannot make, so a PoC carrying
-  // one is stated rather than armed with an act that would not be performed.
+  // A message act is a post from another document, which the person's steps in the delivered document cannot
+  // make, so a PoC carrying one beside another delivery is stated rather than armed.
   var msgWhy = _messageActsWhy(acts);
   if (msgWhy && delivery !== "cross-document-message") {
     out.why = msgWhy;
@@ -1934,9 +1925,24 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deli
     return out;
   }
   if (delivery === "user-input") {
-    out.delivery = "the user types attacker-chosen text into a field of the page";
-    out.why = "this source is TEXT the user types into the field the PoC's typing act names. No navigation "
-            + "delivers it, so reproducing it means opening the page and typing the payload by hand.";
+    /* The payload is the text the victim types into the field the PoC's typing act names, so the attacker page
+       opens the page itself and that typing step names the payload as its text.
+       Named residual. Not covered: a PoC with more than one typing act, since an act does not name the source
+       its text is. Next diff builds: the engine stating each typing act's `user-input` source on the act.
+       Absence shows as: a `user-input` PoC whose acts type into two fields answering this arm's reason. */
+    out.delivery = "the victim types attacker-chosen text into a field of the page";
+    var typing = (acts || []).map(function (a, i) { return a.kind === "input" ? i : -1; })
+                             .filter(function (i) { return i >= 0; });
+    if (typing.length !== 1) {
+      out.why = "this source is TEXT the victim types into the field the PoC's typing act names, and the PoC "
+              + "carries " + typing.length + " typing acts, which do not say which one types the payload.";
+      return out;
+    }
+    out.targetUrl = pageUrl;
+    out.targetOrigin = new URL(pageUrl).origin;
+    out.deliveryComponent = "typing";
+    out.typedText = { act: typing[0], text: payload };
+    out.pocJs = "window.open(" + JSON.stringify(out.targetUrl) + ', "_blank");';
     return out;
   }
   if (delivery === "cross-document-message") {
@@ -2057,8 +2063,8 @@ function startExploitProbe(msg) {
   }
 
   const wait = Math.max(1000, Math.min(30000, Number(waitMs) || 6000));
-  // The correlation id is a crypto.randomUUID — it rides INSIDE the payload as apiclientsink("<id>"),
-  // relayed back by intercept.js → content.js, and keys this session. Never placed in the URL.
+  // The correlation id is a crypto.randomUUID — it rides INSIDE the payload, posted back to the attacker page,
+  // where its witness relays it, and keys this session. Never placed in the URL.
   const marker = (self.crypto && crypto.randomUUID)
     ? crypto.randomUUID()
     : ("probe-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10));
@@ -2112,27 +2118,21 @@ function startExploitProbe(msg) {
        another address. */
     delivered: null,
     deliveredNearMiss: null,
-    /* The acts the engine verified the fire under, performed in order in the delivered document once it has
-       announced itself (_performProbeActs), and what performing them reported; both null for a PoC verified
-       under no act. */
+    /* The acts the engine verified the fire under, null for none. Nothing performs them: they are the person's,
+       stated as the PoC's numbered steps (lib/popup-security.js _actSteps), and the session waits for the fire.
+       `typed` is the text a `user-input` delivery's typing step types, the payload: {act, text}, else null. */
     acts: acts || null,
-    acted: null,
-    /* The next act to perform, the attacker tab armAttackerPage opened (where an `open` act is performed), and
-       the documents an open has replaced: a hit from one of those is not the fire the engine verified. */
-    actAt: 0,
+    typed: null,
+    /* The attacker tab armAttackerPage opened, whose commits and witness this session reads. */
     attackerTabId: null,
-    replaced: [],
     /* The origin the attacker page must have, for a message PoC whose acts name one; null opens the site's root. */
     attackerOrigin: null,
   };
-  // ENGINE AGREEMENT: perform the delivery the ENGINE declared, carrying its EXACT poc (X9 -> apiclientsink).
+  // ENGINE AGREEMENT: perform the delivery the ENGINE declared, carrying its EXACT poc (X9 -> the witness post).
   // The user runs it by clicking Run on the ATTACKER PAGE, a real registrable origin the trusted zone opens as
-  // an ordinary tab and the service worker's named injector arms (it was a sandboxed `poc-sandbox.html` iframe
-  // inside the popup, whose OPAQUE origin made every cross-document delivery arrive with `event.origin ===
-  // "null"`) — that real click is
-  // the user activation window.open needs. When the real page's sink fires, intercept.js → content.js →
-  // PROBE_HIT lands on this marker and _recordProbeHit decides whether the reporting document is the one the
-  // payload was delivered to.
+  // an ordinary tab and the service worker's named injectors arm; that real click is the user activation
+  // window.open needs. When the real page's sink fires, the payload posts the marker to the attacker page, whose
+  // witness relays PROBE_HIT, and _recordProbeHit decides whether it came from the delivered origin.
   var _poc = buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, deliveryKey, session.pageUrl, marker,
                                principalDemand, principalPins, precondition, acts, wait, pinnedSources);
   DCHECK(!!_poc && typeof _poc === "object" && typeof _poc.payload === "string",
@@ -2151,6 +2151,7 @@ function startExploitProbe(msg) {
        `buildLiveDelivery` states it on the arm that placed the payload — so it is ASSERTED rather than
        defaulted; a `||` here would be this zone choosing a component on a producer's behalf. */
     DCHECK(_poc.deliveryComponent === "fragment" || _poc.deliveryComponent === "query" ||
+           (_poc.deliveryComponent === "typing" && typeof _poc.typedText === "object") ||
            (_poc.deliveryComponent === "message" && (_poc.route === "opener" || _poc.route === "frame")),
            "a delivery arm produced a pocJs without naming which component of the address it placed the "
            + "payload in, or a message delivery without its route (got " + JSON.stringify(_poc.deliveryComponent)
@@ -2164,6 +2165,7 @@ function startExploitProbe(msg) {
        the attacker window's, so a message PoC leaves no act for the delivered document to perform. */
     session.attackerOrigin = _poc.deliveryComponent === "message" ? _poc.attackerOrigin : null;
     if (_poc.deliveryComponent === "message") session.acts = null;
+    if (_poc.deliveryComponent === "typing") session.typed = _poc.typedText;
   }
   /* THE REASON IS AS REQUIRED AS THE PoC, because one of the two is always the answer: a delivery this layer
      can perform has a pocJs, and one it cannot has the sentence saying which mechanism and why. An absent
@@ -2253,38 +2255,23 @@ async function armAttackerPage(ses, act) {
              attackerTabId: tabId };
   }
   ses.attackerTabId = tabId;
+  /* The witness first, so a fire at the delivered document's load finds it listening; then the Run button, and
+     for a PoC with an `open` act the button that opens the address again, the person's step on this page. */
+  const watched = await swRpc("scripting.exec", { op: "pocAttackerWitness", tabId: tabId, args: [ses.marker] });
+  const listening = (watched || []).find(function (r) { return r && r.frameId === 0; });
+  if (!(listening && listening.result && listening.result.armed === true))
+    return { error: "the attacker page's witness did not arm, so a fire could not be read back", attackerTabId: tabId };
   const results = await swRpc("scripting.exec", { op: "pocAttackerButton", tabId: tabId,
                                                   args: [ses.pocJs, ses.marker] });
   const top = (results || []).find(function (r) { return r && r.frameId === 0; }) || (results || [])[0];
+  if (ses.acts && ses.acts.some(function (a) { return a.kind === "open"; }))
+    await swRpc("scripting.exec", { op: "pocAttackerOpen", tabId: tabId, args: [ses.expect.url] });
   return { success: true, attackerTabId: tabId, attackerPageUrl: tab.url,
            injected: !!(top && top.result && top.result.armed),
            pageClaimedOrigin: (top && top.result && top.result.attackerOrigin) || null };
 }
 
-/* ATTRIBUTE A RELAYED apiclientsink CALL TO A DOCUMENT — the check SECURITY.md names as missing and buildable.
-   Before this, a PROBE_HIT was accepted from ANY document in ANY tab that knew the marker: tabId/frameId were
-   stamped onto the record and never compared, and the reporting document's principal was never looked at. The
-   marker rides INSIDE the payload (it has to — it is what a fired sink relays), and the payload is delivered TO
-   a page, so ANY document that can read that address holds it. A hit from somewhere else is therefore not a
-   weaker hit; it is a different document's claim about someone else's exploit.
-
-   WHAT THIS CLOSES AND WHAT IT DOES NOT. It closes CROSS-DOCUMENT fabrication: a document at another origin,
-   in another tab, in a subframe, or in a second document of the target origin cannot make this zone print a
-   hit as evidence for the sink. It does NOT close the SAME-DOCUMENT case and cannot: `window.apiclientsink` is
-   installed in the page's own main world, so any script in the delivered document can call it, and every fact
-   the hook could report about its own caller is reported BY that world. That residual is irreducible by this
-   mechanism and is what the verdict wording must state (lib/popup-security.js).
-
-   THE DIRECTION OF THE ORIGIN COMPARISON IS THE SECURITY RULE. `facts.origin` is the browser's
-   MessageSender.origin (opaque-unique via _senderOrigin) — the principal, never derived here. `expect.origin`
-   is OUR OWN value: the origin of the address this zone built and handed to window.open. A fact is compared
-   against an expectation; an expectation is never promoted to a fact. (An opaque target — a file:/data: page —
-   parses to "null" while every opaque DOCUMENT gets a per-document `null:<uuid>` token, so such a session can
-   never attribute a hit. That is the spec's rule, not a gap: an opaque origin is same-origin with nothing.)
-
-   A MISMATCH IS RECORDED, NEVER DROPPED. §@S: absence of a PoC is never a "safe" verdict, and a marker
-   surfacing in a document that was never handed it is itself a fact about the page. It lands on the same one
-   `hits` array carrying its own verdict, because two arrays would be two vocabularies for one event. */
+/* Two addresses the URL parser reads as one. `b` may be any text; a non-URL is an answer, not a throw. */
 function _sameAddress(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
   try { return new URL(a).href === new URL(b).href; } catch (_) { return false; }   // b is attacker text; a non-URL is an answer
@@ -2317,214 +2304,62 @@ function _sameAddressIgnoringComponent(a, b, component) {
   } catch (_) { return false; }
 }
 
-/* A DOCUMENT ANNOUNCING ITSELF AT A LIVE PROBE'S DELIVERED ADDRESS IS THE DELIVERY WITNESS — the thing
-   §LIVE-VERIFY's strongest verdict needs and the one thing a `window.open` handle cannot state.
-
-   WHY A `window.open` HANDLE CANNOT STATE IT. HTML §7.2.2.1 "Opening and closing windows"' window open steps
-   return null at FOUR of their 19 top-level steps and navigate at step 15, so steps 17 and 18 answer null for a
-   document that HAS been navigated. HTML §7.3.1.7 "Navigable target names"' rules for choosing a navigable reach
-   step 17 by name: "If currentDocument's opener policy's value is `same-origin` or `same-origin-plus-COEP`, and
-   currentDocument's origin is not same origin with currentDocument's relevant settings object's top-level
-   origin: Set noopener to true. Set name to "_blank". Set windowType to "new with no opener"." Reading the
-   handle would report such a delivery as one that never happened, which is exactly the claim §LIVE-VERIFY
-   converts into "the engine's model diverges from Chrome".
-
-   TWO HALVES, NAMED FOR THEIR PROVENANCE, exactly as `_recordProbeHit` splits them, and for the same reason.
-   ATTRIBUTION is browser-stated: `facts` is the ONE `_browserFacts` mint, so origin and frameId are chrome.*
-   answers a renderer cannot forge. The ADDRESS is the correlation, and the payload — which carries the
-   marker — lives in it, so a document claiming the delivered address must have been able to READ the
-   delivered address. That is the same standing `hit.id` already has: it is page-claimed, it keys the session,
-   and the browser's facts decide whether it is evidence. It also closes the one false positive a weaker
-   comparison would have: a victim page the user already had open is not at the payload address, and a
-   document that IS at the payload address was handed the payload.
-
-   THE ADDRESS IS COMPARED FROM BOTH SOURCES AND THE RECORD SAYS WHICH ANSWERED. `facts.url` is the browser's
-   own statement of this document's address; `seedUrl` is the page's, read off
-   `PerformanceNavigationTiming`'s `name`. A match on the browser-stated one is STRONGER and is named as such,
-   rather than one of the two being assumed to carry what the other does — which is the claim this zone would
-   otherwise be making about a platform field nobody here has measured.
-
-   NO DCHECK ON `seedUrl`, and the CONTENT_SEED arm above is why it needs none: it has already refused a
-   non-string, an empty string, and an address whose origin is not the one the BROWSER reported for this
-   document. This runs behind those refusals and asserts only `facts`, which this zone minted.
-
-   NAMED RESIDUAL — NOT COVERED: a witness requires the payload's own component to survive into at least ONE of
-   the two addresses compared here, and whether either carries it is a property of the platform that nobody in
-   this tree has measured. `facts.url` is `MessageSender.url`; `seedUrl` is
-   `PerformanceNavigationTiming`'s `name`, falling back to `location.href` only where there was no navigation
-   to time. If BOTH drop a fragment, a `#` delivery — the commonest `address` arm — latches no witness however
-   faithfully it was delivered.
-   WHAT THE NEXT DIFF BUILDS: content.js ships the delivered document's own `location.href` on CONTENT_SEED
-   BESIDE `seedUrl`, and this function compares it as a third page-claimed source. It is a new field rather
-   than a widening of `seedUrl` because those two are different facts — `seedUrl` is the address to LOAD, and
-   the seed arm deliberately prefers the timing entry over `location.href` so that an SPA's `pushState` route
-   cannot become the address this zone fetches. Grepped before writing: `location.href` rides RESPONSE_BODY in
-   that file and occurs on NO CONTENT_SEED, so the field does not exist today.
-   HOW ITS ABSENCE WOULD SHOW: a `#` delivery reporting NOT DELIVERED with a NONZERO `deliveredNearMiss` — a
-   top-level document of the delivered origin announcing itself at the delivered address apart from the
-   payload's own component. That pair is the observation, and it is rendered on the verify card; a run in which
-   it never appears is a run in which one of the two addresses carried the component. */
-function _recordProbeDelivery(seedUrl, facts) {
-  _statedFacts(facts);
+/* The delivery witness is the browser's own commit of a document a session's attacker tab made at the delivered
+   address (background.js relays webNavigation.onCommitted for exactly those documents): a top-level document of
+   a tab the attacker tab opened, or a frame of the attacker tab on the frame route. Nothing runs in the
+   delivered document for it. A document of the delivered origin committed at the address apart from the
+   payload's component is recorded as a near miss. The first delivery latches; a later one (an `open` act's
+   second load) is counted. `commit` is the worker's record, {tabId, frameId, documentId, url, attackerTabId}. */
+function _recordProbeDelivery(commit) {
+  DCHECK(Number.isInteger(commit.tabId) && Number.isInteger(commit.frameId) && typeof commit.url === "string" &&
+         typeof commit.documentId === "string" && Number.isInteger(commit.attackerTabId),
+         "the service worker relayed a delivery commit without its tab, frame, document, address or attacker tab");
   for (const ses of _probeSessions.values()) {
     const exp = ses.expect;
-    if (!exp) continue;                 // this session performed no delivery — there is nothing to witness
-    if (ses.delivered) continue;        // latched: the first document to arrive at the address is the delivery
-    if (ses.replaced.indexOf(facts.documentId) >= 0) continue;   // a load an open act already came after
-    if (facts.origin !== exp.origin) continue;
-    /* The document the attacker window made: a frame of the attacker tab on the frame route, a top-level one
-       otherwise, whose opener the latch reads from the browser below. */
-    if (exp.route === "frame" ? facts.tabId !== ses.attackerTabId || facts.frameId === 0 : facts.frameId !== 0)
-      continue;
-    const browserStated = _sameAddress(exp.url, facts.url);
-    const pageClaimed = _sameAddress(exp.url, seedUrl);
-    if (!browserStated && !pageClaimed) {
-      if (_sameAddressIgnoringComponent(exp.url, facts.url, exp.component) ||
-          _sameAddressIgnoringComponent(exp.url, seedUrl, exp.component)) {
-        const nm = ses.deliveredNearMiss || { count: 0, browserStatedUrl: null, pageClaimedUrl: null };
+    if (!exp || ses.attackerTabId !== commit.attackerTabId) continue;
+    if (exp.route === "frame" ? commit.frameId === 0 : commit.frameId !== 0) continue;
+    if (_originOfUrl(commit.url) !== exp.origin) continue;
+    if (!_sameAddress(exp.url, commit.url)) {
+      if (_sameAddressIgnoringComponent(exp.url, commit.url, exp.component)) {
+        const nm = ses.deliveredNearMiss || { count: 0, url: null };
         nm.count += 1;
-        if (nm.browserStatedUrl === null) { nm.browserStatedUrl = facts.url; nm.pageClaimedUrl = seedUrl; }
+        if (nm.url === null) nm.url = commit.url;
         ses.deliveredNearMiss = nm;
       }
       continue;
     }
-    if (exp.route === "opener") _latchIfAttackerOpened(ses, facts, browserStated);
-    else _latchProbeDelivery(ses, facts, browserStated);
+    if (ses.delivered) { ses.delivered.again += 1; continue; }
+    ses.delivered = { documentId: commit.documentId, tabId: commit.tabId, frameId: commit.frameId,
+                      url: commit.url, at: Date.now(), again: 0 };
   }
 }
-/* A top-level document at the delivered address is the delivery only when the attacker tab opened it: the
-   browser's `openerTabId` for its tab, so a tab of the same page the person already had open is not latched. */
-async function _latchIfAttackerOpened(ses, facts, browserStated) {
-  /* A tab closed before the browser answers holds no delivered document. */
-  let tab;
-  try { tab = await swRpc("tabs.get", facts.tabId); }
-  catch (e) { RETHROW_FATAL(e); return; }
-  if (ses.delivered || ses.replaced.indexOf(facts.documentId) >= 0) return;
-  if (typeof ses.attackerTabId !== "number" || tab.openerTabId !== ses.attackerTabId) return;
-  _latchProbeDelivery(ses, facts, browserStated);
-}
-function _latchProbeDelivery(ses, facts, browserStated) {
-  ses.delivered = {
-    documentId: facts.documentId, tabId: facts.tabId,
-    origin: facts.origin, frameId: facts.frameId,
-    addressSource: browserStated ? "browser-stated" : "page-claimed",
-    at: Date.now(),
-  };
-  if (ses.acts) _performProbeActs(ses);
-}
-/* The PoC's acts, in the delivered document and nowhere else: the worker's `pocPerformActs` injector is pinned
-   to that document's id, which is the browser's statement of which document announced itself at the
-   delivered address. A dispatched event is untrusted (`isTrusted` false), so a page that checks it is not
-   reproduced by this run; that residual travels on the record rather than being read as a divergence.
-   An `open` act ends the acts this document gets: the attacker tab is armed to open the delivered address
-   again under the victim's click there, this document is replaced, and the next document announcing itself at
-   the address gets the acts after it. */
-async function _performProbeActs(ses) {
-  const d = ses.delivered;
-  let end = ses.acts.findIndex(function (a, i) { return i >= ses.actAt && a.kind === "open"; });
-  if (end < 0) end = ses.acts.length;
-  const segment = ses.acts.slice(ses.actAt, end);
-  if (!ses.acted) ses.acted = { state: "running", steps: [], error: null,
-                                residual: "each act is dispatched by script, so its event is untrusted (isTrusted false)" };
-  ses.acted.state = "running";
-  ses.actAt = end < ses.acts.length ? end + 1 : end;
-  try {
-    if (segment.length > 0) {
-      const results = await swRpc("scripting.exec", { op: "pocPerformActs", tabId: d.tabId,
-                                                      documentId: d.documentId, args: [segment] });
-      const top = (results || []).find(function (r) { return r && r.frameId === 0; });
-      if (!top || !top.result) { ses.acted.state = "no-result"; return; }
-      Array.prototype.push.apply(ses.acted.steps, top.result.steps);
-    }
-    if (end < ses.acts.length) {
-      DCHECK(typeof ses.attackerTabId === "number",
-             "a PoC's acts were performed before armAttackerPage recorded the attacker tab that delivered them");
-      ses.replaced.push(d.documentId);
-      ses.delivered = null;
-      ses.deliveredDocumentId = null;
-      const results = await swRpc("scripting.exec", { op: "pocAttackerOpen", tabId: ses.attackerTabId,
-                                                      args: [ses.expect.url] });
-      const top = (results || []).find(function (r) { return r && r.frameId === 0; });
-      const armed = !!(top && top.result && top.result.armed);
-      ses.acted.steps.push({ target: ses.acts[end].target, type: "open", found: armed });
-      ses.acted.state = armed ? "awaiting-open" : "no-result";
-      return;
-    }
-    ses.acted.state = "performed";
-  } catch (err) {
-    ses.acted.state = "refused";
-    ses.acted.error = String((err && err.message) || err);
-  }
-}
-/* Does the PoC still wait on an `open` act: one not yet reached, or one armed whose document has not arrived? */
-function _opensPending(ses) {
-  return !!ses.acts && (ses.acts.slice(ses.actAt).some(function (a) { return a.kind === "open"; }) ||
-                        (ses.replaced.length > 0 && ses.delivered === null));
-}
+/* A posted marker, relayed by the attacker document's witness (background.js pocAttackerWitness). `facts` is
+   the browser's statement of which document relayed it, which must be the attacker document this session armed
+   (its tab, top frame); `hit.origin` is the poster's origin as HTML §9.3.3 stamps a trusted MessageEvent, read
+   in that document's renderer, and must be the delivered origin. Any script of the delivered origin that holds
+   the marker can post it, so a hit says the payload's code ran in a document of that origin, not that the sink
+   produced it. A mismatch is recorded, never dropped. */
 function _recordProbeHit(msg, facts) {
-  // `hit` crosses from the UNTRUSTED renderer, so its fields are validated as attacker input rather than
-  // asserted — a DCHECK here would be this zone asserting a hostile producer's correctness, and a page could
-  // abort the offscreen by sending `{type:"PROBE_HIT", hit:{}}`. The legacy `marker` spelling is DELETED:
-  // intercept.js relays `{id, at, url, …}` and always has, so it was a reader with no writer.
   const hit = msg && msg.hit;
   const hid = hit && hit.id;
   if (typeof hid !== "string" || hid === "") return;
   const ses = _probeSessions.get(hid);
   if (!ses) return;                 // no session by that marker — nothing this hit could be evidence about
-
+  const posted = hit && typeof hit.origin === "string" ? hit.origin : null;
   const exp = ses.expect;
   let mismatch = null;
   if (!exp) {
     mismatch = "this session delivered nothing — its engine-declared mechanism is one this zone cannot perform, "
              + "so no document was ever handed this marker";
-  } else if (facts.origin !== exp.origin) {
-    mismatch = "reported by " + facts.origin + ", but the payload was delivered to " + exp.origin;
-  } else if (exp.route === "frame" ? facts.tabId !== ses.attackerTabId || facts.frameId === 0 : facts.frameId !== 0) {
-    mismatch = "reported by frame " + facts.frameId + " of tab " + facts.tabId + ", but the payload was delivered " +
-               "to " + (exp.route === "frame" ? "a frame the attacker page embeds" : "a top-level document");
-  } else if (ses.replaced.indexOf(facts.documentId) >= 0 || _opensPending(ses)) {
-    mismatch = "reported by a load the PoC's `open` act comes after — the engine's fire is in the document the "
-             + "attacker page opens at the address again";
-  } else if (ses.deliveredDocumentId !== null && ses.deliveredDocumentId !== facts.documentId) {
-    mismatch = "reported by a second document of " + exp.origin + " — the delivered one already fired this marker";
+  } else if (facts.tabId !== ses.attackerTabId || facts.frameId !== 0) {
+    mismatch = "relayed by frame " + facts.frameId + " of tab " + facts.tabId + " (" + facts.origin + "), which is "
+             + "not the attacker document this session armed";
+  } else if (posted !== exp.origin) {
+    mismatch = "posted by " + JSON.stringify(posted) + ", but the payload was delivered to " + exp.origin;
   }
-  if (!mismatch && ses.deliveredDocumentId === null) ses.deliveredDocumentId = facts.documentId;   // latch it
-
-  /* TWO HALVES, NAMED FOR THEIR PROVENANCE, because the whole defect this fixes was a record that mixed them.
-     `browserStated` is the ONE mint's output — chrome.* answers a renderer cannot forge. `pageClaimed` is
-     everything intercept.js read inside the page: it is CORROBORATION and never attribution, and the popup
-     labels it as such. `Object.assign({}, msg.hit, …)` used to splice the untrusted half straight onto the
-     record under unmarked names, which is SECURITY.md's "a UI that labels an untrusted claim like a fact". */
   ses.hits.push({
-    id: hid,
-    attributed: !mismatch,
-    mismatch: mismatch,
-    browserStated: {
-      documentId: facts.documentId, origin: facts.origin, url: facts.url,
-      tabId: facts.tabId, frameId: facts.frameId,
-    },
-    pageClaimed: {
-      at: typeof hit.at === "number" ? hit.at : null,
-      url: typeof hit.url === "string" ? hit.url : null,
-      // Was the reporting document still AT the delivered address when the hook ran? BOTH sides go through
-      // the URL parser rather than being compared as strings: the fragment percent-encode set (WHATWG, and
-      // the engine owns the table — a second copy here is the drift CLAUDE.md forbids) means `location.href`
-      // shows an HTML breakout re-encoded, so a raw `indexOf(payload)` is false for every real payload. The
-      // platform normalises both ends identically, which is the only comparison that is spec-faithful.
-      addressMatch: _sameAddress(exp && exp.url, hit.url),
-      /* The caller's own frame, for a HUMAN to read. It is deliberately NOT scored, and the reason is worth
-         stating so nobody later promotes it: there is no shape here that only a fired sink produces. A real
-         `eval(location.hash)` sink fires with the page's own script on the stack and `document.currentScript`
-         set to it — byte-identical to a page script calling the hook directly — so any rule over these fields
-         would call a genuine sink a fabrication. It is context; the verdict never derives strength from it. */
-      stack: typeof hit.stack === "string" ? hit.stack.slice(0, 1024) : null,
-      currentScript: typeof hit.currentScript === "string" ? hit.currentScript : null,
-      eventType: hit.event && typeof hit.event.type === "string" ? hit.event.type : null,
-      eventTarget: hit.event && typeof hit.event.target === "string" ? hit.event.target : null,
-      // The page's world refused to answer at all — itself a signal, so it is recorded rather than defaulted
-      // into "no evidence".
-      unavailable: hit.evidenceUnavailable === true,
-    },
+    id: hid, attributed: !mismatch, mismatch: mismatch, postedOrigin: posted, at: Date.now(),
+    relayedBy: { documentId: facts.documentId, origin: facts.origin, tabId: facts.tabId, frameId: facts.frameId },
   });
 }
 
@@ -2795,6 +2630,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
                                        : !!msg.ev && typeof msg.ev === "object" && typeof msg.ev.ev === "string",
            "the service worker sent the event " + JSON.stringify(msg) + " without its tab id or webRequest record");
     if (msg.__evt === "TAB_REMOVED") _onTabRemoved(msg.tabId);
+    else if (msg.__evt === "DELIVERY_COMMITTED") _recordProbeDelivery(msg.ev);
     else if (msg.__evt === "WEB_REQUEST") webRequestEvent(msg.ev);
     else if (msg.__evt === "WIRE") wireEvent(msg.ev);
     else DFAIL("the service worker sent the event `" + msg.__evt + "`, which this document does not take");

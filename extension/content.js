@@ -11,7 +11,7 @@
 
 (function () {
   // No URL-token probe mode: correlation rides in the PoC payload (the finding's
-  // crypto.randomUUID passed to apiclientsink), never in the URL. A PoC target is
+  // crypto.randomUUID, posted back to the attacker page), never in the URL. A PoC target is
   // just the page with an attacker payload in the hash; the hash is not a value
   // sent to the server, so it must not change the analysis decision. Re-analysis
   // is deduped by the brain's code fingerprint (identical scripts ⇒ cache hit ⇒
@@ -58,40 +58,21 @@
   // Signal intercept.js that the relay is listening — replays buffered events
   document.dispatchEvent(new CustomEvent("__uasr_ready"));
 
-  // Exploit-probe hit relay: when a PoC payload executes, intercept.js's
-  // apiclientsink(id) fires with the finding's crypto.randomUUID (carried INSIDE
-  // the payload, never in the URL). Forward to the offscreen brain, which
-  // correlates the hit to the finding/probe session by that id. Two channels,
-  // because the CustomEvent races content.js's document_idle injection:
-  //   (1) live CustomEvent for hits fired after we're listening, and
-  //   (2) a drain of the durable `data-uasr-hits` documentElement attribute for
-  //       hits intercept.js mirrored there BEFORE content.js loaded.
-  var _uasrSeenHits = new Set();
-  function _forwardProbeHit(hit) {
-    if (!hit) return;
-    var k = (hit.id || "") + "|" + (hit.at || "");
-    if (_uasrSeenHits.has(k)) return;
-    _uasrSeenHits.add(k);
-    try { chrome.runtime.sendMessage({ type: "PROBE_HIT", hit: hit }); }
-    catch (err) { console.warn("[content:probe_hit] sendMessage failed:", err && err.message || err); }
-  }
-  document.addEventListener("__uasr_probe_hit", (e) => { if (e.detail) _forwardProbeHit(e.detail); });
-
   /* THE ATTACKER PAGE'S OWN STATEMENT ABOUT ITS RUN, RELAYED — AND THAT IS ALL IT IS.
      background.js's `pocAttackerButton` injector renders a Run button in the MAIN world of a real registrable
      origin and evaluates the engine's PoC there on the user's click. It cannot reach `chrome.runtime` at all:
      measured in real Chrome at `https://example.com` with an invented-capability control, the MAIN world has no
      `chrome.runtime` and the ISOLATED world's `new Function` throws an `EvalError` naming THIS EXTENSION's own
      `script-src`. So the two halves of the delivery are in two worlds by construction and this is the relay.
-     IT USES A `document` EVENT AND NOT `window.postMessage`, exactly as `__uasr_probe_hit` above does and for
-     the same reason: a `message` event would be visible to every handler the page has, which on an attacker
-     document is the one place a stray listener could read a payload it was not given.
+     IT USES A `document` EVENT AND NOT `window.postMessage`: a `message` event would be visible to every
+     handler the page has, which on an attacker document is the one place a stray listener could read a payload
+     it was not given.
      NOTHING HERE IS EVIDENCE OF A DELIVERY. This runs in a THIRD-PARTY document, so any script on that page
      can dispatch this event with any fields it likes — which is why the shape is COPIED FIELD BY FIELD with the
      types coerced and NOTHING asserted. A DCHECK here would hand an analysed page an abort of the isolated
      world, which is the hazard CLAUDE.md §WHOSE-BYTES-STATE-THE-VALUE names and which offscreen-brain.js's
      `_recordProbeHit` already refuses for this same channel. The DELIVERY verdict stays where the browser's own
-     facts are: `_recordProbeDelivery`, off a document ANNOUNCING ITSELF at the delivered address. What crosses
+     facts are: `_recordProbeDelivery`, off the browser's commit of the delivered document. What crosses
      here is an EXPLANATION of a non-delivery and never proof of one.
      THE MARKER IS REQUIRED AND IS NOT ASSERTED. An event with no marker keys nothing and is DROPPED rather
      than forwarded under `undefined`, which would have the offscreen poll a session it has never held. */
@@ -111,19 +92,6 @@
       } });
     } catch (err) { console.warn("[content:poc_ran] sendMessage failed:", err && err.message || err); }
   });
-  function _drainHitMirror() {
-    try {
-      var raw = document.documentElement.getAttribute("data-uasr-hits");
-      if (!raw) return;
-      JSON.parse(raw).forEach(_forwardProbeHit);
-    } catch (_) {}
-  }
-  _drainHitMirror();
-  try {
-    new MutationObserver(_drainHitMirror).observe(document.documentElement, {
-      attributes: true, attributeFilter: ["data-uasr-hits"],
-    });
-  } catch (_) {}
 
   // ─── postMessage Listener ─────────────────────────────────────────────────
   // Runs in isolated world — no main-world wrapper needed. message events are

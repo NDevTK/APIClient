@@ -918,7 +918,7 @@ function renderSecurityPanel() {
     ]);
 
     // ENGINE AGREEMENT verify: run the engine's EXACT poc against the REAL page in a sandboxed attacker
-    // window; the sink firing apiclientsink is ground truth. WHETHER the delivery can be PERFORMED is
+    // window; the sink firing the witness post is ground truth. WHETHER the delivery can be PERFORMED is
     // decided by the layer that performs it (startExploitProbe -> buildLiveDelivery), never re-decided
     // here. The old second predicate asked `/\{(hash|search|pm)\}/` of a record whose source reads
     // `location.hash`, so it was false for every finding and the card printed a reason ("needs a
@@ -959,11 +959,10 @@ function renderSecurityPanel() {
       verifyRow = domElement("div", { class: "verify-row" }, [
         verifyBtn,
         domElement("span", { class: "verify-hint" }, [
-          "loads the real page with the engine’s EXACT payload in a sandboxed attacker window, under the page’s " +
-          "real CSP/Trusted-Types. A relayed ", domElement("code", {}, ["apiclientsink"]), " call from the " +
-          "delivered document (origin/tab/frame browser-matched) means the payload’s code RAN there — what a " +
-          "fired sink produces, and what the model predicts. It is not proof the SINK produced it: the hook " +
-          "lives in the page’s own world."]),
+          "opens the real page from an attacker page with the engine’s EXACT payload, under the page’s real " +
+          "CSP/Trusted-Types. The payload posts a marker back to the attacker page when it runs; a post from the " +
+          "delivered origin means the payload’s code RAN there — what a fired sink produces, and what the model " +
+          "predicts. Nothing runs in the page for it, and any steps the PoC needs are yours to perform."]),
         domElement("div", { class: "verify-result", "data-key": key }),
       ]);
     } else {
@@ -1383,11 +1382,12 @@ function renderSecurityPanel() {
 }
 
 // ── ENGINE-AGREEMENT live verify ─────────────────────────────────────────────
-// The offscreen builds pocJs = the engine's EXACT poc (X9 -> apiclientsink) delivered to the REAL page via
-// its source. It then opens the ATTACKER PAGE as an ordinary tab at a real registrable origin and the service
-// worker's named injector arms a Run button in that document's MAIN world with the engine's payload; the user
-// clicks it there (a real user gesture for window.open). When the real sink fires, intercept.js's
-// apiclientsink relays a hit keyed by the session marker.
+// The offscreen builds pocJs = the engine's EXACT poc (X9 -> a post of the session marker to the window that
+// opened or embeds the page) delivered to the REAL page via its source. It then opens the ATTACKER PAGE as an
+// ordinary tab at a real registrable origin, and the service worker's named injectors arm a Run button and a
+// witness there; the user clicks Run (a real user gesture for window.open). When the real sink fires, the
+// payload posts the marker to the attacker page and its witness relays it. Nothing runs in the delivered page:
+// the PoC's acts are the person's own steps, listed here, and the panel waits for the fire.
 //
 // IT USED TO BE A SANDBOXED IFRAME INSIDE THIS POPUP, and the reason that went is not tidiness: a
 // `manifest.sandbox.pages` document has an OPAQUE origin, so every cross-document delivery it performed
@@ -1396,19 +1396,10 @@ function renderSecurityPanel() {
 // a no-hit as, which is the one signal this whole path exists to produce.
 //
 // WHAT A HIT PROVES, STATED ONCE HERE BECAUSE EVERY SENTENCE BELOW IS BOUNDED BY IT. The marker rides INSIDE
-// the payload — it must, since it is what a fired sink relays — and the payload is delivered TO the page, so
-// the page holds it. Two consequences, and they are different sizes:
-//   * CROSS-DOCUMENT: closed. The offscreen attributes each hit against the delivery it actually built —
-//     browser-stated MessageSender.origin / tabId / frameId / documentId vs the address this zone navigated to
-//     (offscreen-brain.js `_recordProbeHit`). A hit from any other document is REFUSED as evidence for the
-//     sink and reported as what it is.
-//   * SAME-DOCUMENT: IRREDUCIBLE, and no evidence the hook could carry changes that. `window.apiclientsink` is
-//     installed in the page's own main world, and everything the payload does, a page script can do — there is
-//     no secret to put in a payload that is handed to the page, and no "only the sink path could have done
-//     this" fact, because a real `eval(location.hash)` sink fires with the page's own script on the stack,
-//     which is the same shape a fabricating script has. So the hook reports the caller's frame as CONTEXT for
-//     a human (offscreen `pageClaimed`), the verdict never derives strength from it, and the verdict says
-//     "the payload's code RAN in the delivered document", never "the sink produced it".
+// the payload, so the delivered page holds it. A post from any other origin, or a relay from any document but
+// the attacker page this session armed, is REFUSED as evidence (offscreen-brain.js `_recordProbeHit`). A post
+// from the delivered origin is the payload's code running there or any script of that origin holding the
+// marker, so the verdict says "the payload's code ran", never "the sink produced it".
 // That is the strongest claim the evidence supports, and it is still the claim worth having: the payload only
 // executes if the page's real CSP and Trusted-Types let it, which is exactly what the model predicted.
 /* WHAT THE ATTACKER DOCUMENT SAID ABOUT ITS OWN RUN, AS A SENTENCE AND NEVER AS A VERDICT.
@@ -1501,21 +1492,43 @@ function _actsSentence(acts) {
          + "`" + a.target + "`";
   }).join(", then ");
 }
-/* What performing the PoC's acts in the delivered document reported (offscreen _performProbeActs), stated
-   beside a hit because the hit is evidence only for the run those acts made. Empty for a PoC with no acts. */
-function _actedSentence(snap) {
-  DCHECK("acts" in snap && "acted" in snap,
-         "EXPLOIT_PROBE_STATUS answered without `acts`/`acted` — startExploitProbe declares both on every session");
+/* The PoC's acts as the numbered steps a person performs in the delivered tab, described as a person sees
+   them, with the element each names by its selector. Nothing performs them but the person. `typed` is the
+   session's {act, text} for a `user-input` delivery, whose typing step types the payload. */
+var _DISPATCH_STEP = new Map([
+  ["mousedown", "Press the mouse button on"], ["mouseup", "Press and release the mouse button on"],
+  ["pointerdown", "Press the mouse button on"], ["pointerup", "Press and release the mouse button on"],
+  ["dblclick", "Double-click"], ["contextmenu", "Right-click"], ["auxclick", "Middle-click"],
+  ["mouseover", "Move the pointer over"], ["mouseenter", "Move the pointer over"], ["pointerover", "Move the pointer over"],
+  ["mouseout", "Move the pointer over and then off"], ["mouseleave", "Move the pointer over and then off"],
+  ["pointerout", "Move the pointer over and then off"], ["focus", "Click into"], ["focusin", "Click into"],
+  ["blur", "Click into and then out of"], ["focusout", "Click into and then out of"],
+  ["keydown", "Press a key in"], ["keyup", "Press a key in"], ["keypress", "Press a key in"],
+  ["input", "Change the value of"], ["change", "Change the value of"], ["submit", "Submit the form"],
+]);
+function _actSteps(acts, typed) {
+  return acts.map(function (a, i) {
+    var el = a.target === "window" || a.target === "document" ? "the page" : "the element `" + a.target + "`";
+    if (a.kind === "click") return "Click " + el + ".";
+    if (a.kind === "close-request") return "Press Escape (a close request) in the page.";
+    if (a.kind === "scroll") return "Scroll until " + el + " is in view.";
+    if (a.kind === "drop") return "Drag a file from your desktop and drop it on " + el + ".";
+    if (a.kind === "open") return "On the attacker page, click “Open the page again”; the steps after this one are in "
+                                  + "the page it opens.";
+    if (a.kind === "input")
+      return typed !== null && typed.act === i
+        ? "Click into " + el + " and type exactly: " + typed.text
+        : "Type into " + el + " (the PoC states no text for this step).";
+    if (a.kind === "dispatch" && _DISPATCH_STEP.has(a.type)) return _DISPATCH_STEP.get(a.type) + " " + el + ".";
+    return "Cause a `" + a.type + "` event on " + el + ".";
+  }).map(function (t, i) { return (i + 1) + ". " + t; });
+}
+/* The steps a PoC needs, stated beside every verdict about it. Empty for a PoC with no acts. */
+function _stepsSentence(snap) {
+  DCHECK("acts" in snap && "typed" in snap,
+         "EXPLOIT_PROBE_STATUS answered without `acts`/`typed` — startExploitProbe declares both on every session");
   if (!snap.acts) return "";
-  if (!snap.acted || snap.acted.steps.length === 0)
-    return " The PoC's acts (" + _actsSentence(snap.acts) + ") were not reported performed ("
-      + (snap.acted ? snap.acted.state + (snap.acted.error ? ": " + snap.acted.error : "") : "not started") + ").";
-  return " Performed after the delivery: " + snap.acted.steps.map(function (st) {
-    return st.type + " on `" + st.target + "`" + (st.found ? "" : " (target not found)");
-  }).join(", then ") + (snap.acted.state === "performed" ? ""
-    : snap.acted.state === "awaiting-open" ? ", armed on the attacker page and waiting for the click there"
-    : " (then " + snap.acted.state + (snap.acted.error ? ": " + snap.acted.error : "") + ")")
-    + " — " + snap.acted.residual + ".";
+  return " The PoC's steps, yours to perform in the page it opened: " + _actSteps(snap.acts, snap.typed).join(" ");
 }
 var _ATTACKER_HANDLE = new Map([
   ["window", "its window.open answered a WindowProxy"],
@@ -1579,7 +1592,7 @@ async function _handleVerify(btn) {
       btn.disabled = false; btn.textContent = prev; return;
     }
     // THE MARKER IS THE WHOLE CORRELATION, so it is asserted and never allowed to arrive as `undefined`. It
-    // rides INSIDE the payload as apiclientsink('<id>') and is the only thing that ties a real Chrome hit back
+    // rides INSIDE the payload, which posts it back to the attacker page, and is the only thing that ties a real Chrome hit back
     // to this session, so an absent one polls a session id the offscreen has never held — every live verify
     // would report NOT REPRODUCED whatever Chrome actually did, which is the exact consequence the deleted
     // `snap.executed` read used to have. `pocJs` above was already checked; the id it is useless without was
@@ -1603,7 +1616,9 @@ async function _handleVerify(btn) {
     }
     var openBtn = domElement("button", { class: "verify-open-btn" }, ["Open the attacker page"]);
     domReplaceChildren(resultEl, ["Opens " + start.attackerPageUrl + " in a new tab; its Run PoC button delivers "
-      + "the engine’s PoC to " + start.targetUrl + ". ", openBtn]);
+      + "the engine’s PoC to " + start.targetUrl + "."
+      + (probe.acts ? " Then perform the PoC's steps in the page it opens; nothing performs them for you: "
+                      + _actSteps(probe.acts, null).join(" ") : "") + " ", openBtn]);
     openBtn.addEventListener("click", function () {
       _armVerify(openBtn, resultEl, start.sessionId, probe, navigator.userActivation.isActive);
     }, { once: true });
@@ -1613,23 +1628,12 @@ async function _handleVerify(btn) {
     resultEl.textContent = "verify error: " + (err && err.message || err); btn.disabled = false; btn.textContent = prev;
   }
 }
-// The page's own account of the caller — CONTEXT for a human, never a component of the verdict. intercept.js
-// reads it inside the untrusted main world, so it is prefixed as a claim and is the only place `pageClaimed`
-// is rendered. `unavailable` is a real state (that document refused to describe its own caller) and prints as
-// one rather than folding into "nothing to show" — the same reason the offscreen records it instead of
-// defaulting it away.
-function _hitFrame(pc) {
-  DCHECK(!!pc && typeof pc === "object",
-         "a probe hit reached the panel with no pageClaimed half — _recordProbeHit writes both halves on every "
-         + "hit it pushes, and the split is what keeps the untrusted renderer's claims from being rendered "
-         + "beside the browser's facts with nothing marking which is which");
-  if (pc.unavailable) return " The page’s world refused to describe the caller (Error/currentScript poisoned) — itself a signal.";
-  var bits = [];
-  if (pc.eventType) bits.push("called inside a ‘" + pc.eventType + "’ handler"
-                              + (pc.eventTarget ? " on <" + pc.eventTarget.toLowerCase() + ">" : ""));
-  bits.push(pc.currentScript ? "document.currentScript = " + pc.currentScript : "no script element was executing");
-  if (!pc.addressMatch) bits.push("that document was no longer at the delivered address");
-  return " Page-CLAIMED caller context (read in the page’s own world — context, not evidence): " + bits.join("; ") + ".";
+/* Who posted the attributed marker, as the browser stamps a message's origin, and which document relayed it. */
+function _hitOrigin(h) {
+  DCHECK(typeof h.postedOrigin === "string" && !!h.relayedBy,
+         "a probe hit reached the panel without its posted origin or relaying document — _recordProbeHit writes both");
+  return " The marker was posted from " + h.postedOrigin + " (the origin the browser stamps on a message) to the "
+    + "attacker page, whose witness relayed it.";
 }
 function _refusedReasons(refused) {
   var seen = [];
@@ -1644,8 +1648,10 @@ async function _pollVerify(resultEl, marker, blockers) {
      after any message, and why the last arm's premise is established here. (It used to be established by a
      `_reportDelivery` that ran on the retired iframe's POC_RAN message; there is no such message now, because
      the click is in another tab and this popup may be closed when it happens.) */
-  var delivered = null, nearMiss = null, ran = null;
-  for (var i = 0; i < 20; i++) {
+  var delivered = null, nearMiss = null, ran = null, last = null;
+  /* A PoC with steps waits on the person for as long as this panel is open once the payload is delivered;
+     one without steps is read for the delivery window. */
+  for (var i = 0; i < 20 || (delivered !== null && last !== null && last.acts); i++) {
     await new Promise(function (r) { setTimeout(r, 400); });
     var snap = await new Promise(function (res) { chrome.runtime.sendMessage({ type: "EXPLOIT_PROBE_STATUS", sessionId: marker }, function (r) { res(r); }); });
     // A session that has expired out of the offscreen's LRU answers {error}; that is a real state and the
@@ -1687,6 +1693,7 @@ async function _pollVerify(resultEl, marker, blockers) {
            "EXPLOIT_PROBE_STATUS answered without a `ran` field — the session declares it as null and the "
            + "POC_RAN relay is its only writer, so its absence is that reply broken and every non-delivery "
            + "would be explained by nothing at all");
+    last = snap;
     if (snap.delivered) delivered = snap.delivered;
     if (snap.deliveredNearMiss) nearMiss = snap.deliveredNearMiss;
     ran = snap.ran;
@@ -1711,22 +1718,31 @@ async function _pollVerify(resultEl, marker, blockers) {
       // delivered document, which is what a fired sink produces and is not the same statement as "the sink
       // produced it" — see the section comment above for why no evidence the hook can carry closes that gap.
       resultEl.textContent =
-        "FIRED IN THE DELIVERED DOCUMENT — apiclientsink was called from the document the payload was "
-        + "navigated to (browser-stated origin, tab and frame all match the delivery), so the payload’s code "
-        + "RAN in real Chrome under the page’s own CSP and Trusted-Types. "
+        "FIRED IN THE DELIVERED DOCUMENT — the payload posted this session's marker back from the delivered "
+        + "origin to the attacker page that opened it, so the payload’s code RAN in real Chrome under the page’s "
+        + "own CSP and Trusted-Types. "
         + (blockers.length
             ? "But the engine predicted this vector was dead (" + _blockerNames(blockers) + "), so its policy "
               + "read DIVERGES from Chrome here: the model that called it blocked is wrong (an engine-fidelity "
               + "bug to investigate). "
             : "That is what a fired sink produces, and the engine’s model agrees with Chrome. ")
-        + "NOT proof the SINK produced the call: apiclientsink is installed in the page’s own world, so any "
-        + "script in that document can call it. Cross-document fabrication is refused; the same-document case "
-        + "is irreducible by this mechanism."
-        + _actedSentence(snap)
-        + _hitFrame(fired.pageClaimed)
-        + (refused.length ? " Also refused: " + refused.length + " call(s) with this marker from elsewhere ("
+        + "NOT proof the SINK produced the post: any script of the delivered origin that holds the marker can "
+        + "post it. A post from another origin is refused; one from the delivered origin is irreducible by this "
+        + "mechanism."
+        + (snap.acts ? " This panel does not see the PoC's steps performed: the fire is the PoC verified when it "
+                       + "came after you performed them." : "")
+        + _stepsSentence(snap)
+        + _hitOrigin(fired)
+        + (refused.length ? " Also refused: " + refused.length + " post(s) with this marker from elsewhere ("
                             + _refusedReasons(refused) + ")." : "");
       return;
+    }
+    if (delivered !== null && snap.acts) {
+      resultEl.className = "verify-result verify-wait";
+      resultEl.textContent = "WAITING ON THE PoC'S STEPS — the payload was delivered (the browser committed the "
+        + "page at the delivered address in the tab the attacker page opened) and no marker has been posted back "
+        + "yet. The fire this PoC predicts needs the person's acts, and nothing performs them for you. Not "
+        + "verified until it fires; NOT a statement that the sink is safe." + _stepsSentence(snap);
     }
   }
   /* NO DOCUMENT ANNOUNCED ITSELF AT THE DELIVERED ADDRESS — the arm the handle used to answer, now answered
@@ -1737,12 +1753,12 @@ async function _pollVerify(resultEl, marker, blockers) {
   if (!delivered && !refused.length) {
     resultEl.className = "verify-result verify-miss";
     resultEl.textContent =
-      "NOT DELIVERED — no document announced itself at the delivered address, so nothing this panel can see "
-      + "was ever handed the payload. The premise is the browser's: a document of the delivered origin, in the "
-      + "top-level frame, at the address this zone navigated to (offscreen-brain.js _recordProbeDelivery). "
+      "NOT DELIVERED — the browser committed no document at the delivered address in a tab or frame the "
+      + "attacker page made, so nothing this panel can see was ever handed the payload (offscreen-brain.js "
+      + "_recordProbeDelivery, from webNavigation's commit). "
       + _attackerSaid(ran) + " "
       + (nearMiss
-          ? "A top-level document of that origin DID announce itself " + nearMiss.count + " time(s) at the "
+          ? "A document of that origin WAS committed " + nearMiss.count + " time(s) at the "
             + "delivered address APART FROM the component the payload was placed in — the fragment for a `#` "
             + "delivery, the query for a `?` one — so the payload's own component did not compare. That is the "
             + "reading to open first: it is a delivery that landed at the page and not at the payload, or an "
@@ -1759,34 +1775,20 @@ async function _pollVerify(resultEl, marker, blockers) {
     // counted as a fire.
     resultEl.className = "verify-result verify-miss";
     resultEl.textContent =
-      "REFUSED — apiclientsink fired with this session’s marker " + refused.length + " time(s), and every one "
-      + "came from a document the payload was never delivered to (" + _refusedReasons(refused) + "). The marker "
-      + "rides inside the payload, so any document that can read the delivered address holds it; a call from "
+      "REFUSED — this session’s marker was posted back " + refused.length + " time(s), and every post "
+      + "came from somewhere the payload was not delivered to (" + _refusedReasons(refused) + "). The marker "
+      + "rides inside the payload, so any document that can read the delivered address holds it; a post from "
       + "elsewhere is another document’s claim about this sink, not evidence for it. It IS a fact about the "
       + "page — the marker reached a document that was never handed one. The sink stays REAL and this vector "
       + "stays unverified; NOT a statement that the sink is safe."
       + (blockers.length
-          ? " No call came from the delivered document, which is consistent with the engine’s prediction that "
+          ? " No post came from the delivered origin, which is consistent with the engine’s prediction that "
             + "the page’s own policy kills this vector (" + _blockerNames(blockers) + ")."
           : "");
     return;
   }
   resultEl.className = "verify-result verify-miss";
-  /* WHICH HALF OF THE WITNESS ANSWERED, READ RATHER THAN LEFT ON THE RECORD. The delivered address is compared
-     from two sources and `_recordProbeDelivery` names the one that matched: `browser-stated` is chrome.*'s own
-     statement of that document's address and `page-claimed` is the address the document reported off
-     PerformanceNavigationTiming. Both are real and one is stronger, so the strength is PRINTED instead of
-     assumed — and a reader who sees only `page-claimed` for every fragment delivery has measured, for free,
-     that the browser-stated address does not carry that component. */
-  DCHECK(delivered.addressSource === "browser-stated" || delivered.addressSource === "page-claimed",
-         "a delivery witness reached the panel with no address source — _recordProbeDelivery names the half "
-         + "that matched on every witness it latches, and without it this arm claims a browser-stated premise "
-         + "it has not established the strength of");
-  // Read by the divergence arm below — the one claim in this function whose strength the source decides.
-  var _premise = delivered.addressSource === "browser-stated"
-    ? "The delivered address was matched against the browser's own statement of that document's address. "
-    : "The delivered address was matched against the address that document reported for itself (the browser's "
-      + "own statement of it did not compare); its origin and frame are still the browser's. ";
+  var _premise = "The delivered address is the browser's own record of the document's commit. ";
   // POLICY-RELATIVE no-fire: when the engine already flagged the page's own policy — a CSP, a Trusted-Types
   // requirement, or both — as killing THIS vector, a non-fire is the EXPECTED, confirmed outcome (real sink,
   // dead vector), not an engine-fidelity divergence to chase. The last arm does not OFFER "CSP/Trusted-Types"
@@ -1794,7 +1796,7 @@ async function _pollVerify(resultEl, marker, blockers) {
   // are a No and the remaining explanation is a divergence. A no-fire is NEVER "safe" either — the sink stays
   // REAL and the search stays open.
   resultEl.textContent = blockers.length
-    ? "BLOCKED AS PREDICTED (" + _blockerNames(blockers) + ") — apiclientsink never fired, and the engine said "
+    ? "BLOCKED AS PREDICTED (" + _blockerNames(blockers) + ") — no marker was posted back, and the engine said "
       + "this vector is dead on the real page: "
       + blockers.map(function (b) {
           return b.what === "CSP"
@@ -1808,8 +1810,8 @@ async function _pollVerify(resultEl, marker, blockers) {
     // address, never on the window open steps' handle: HTML §7.2.2.1 returns null at steps 1, 14, 17 and 18
     // and navigates at step 15, so a null handle is also a delivery whose opener was severed. The poll is
     // unconditional so that `delivered` can be read; removing the `delivered` read is removing the premise.
-    : "NOT REPRODUCED — a document DID receive the payload (one announced itself in the top-level frame at the "
-      + "delivered origin and the delivered address) and apiclientsink never fired, and the engine reported "
+    : "NOT REPRODUCED — a document DID receive the payload (the browser committed it at the delivered origin "
+      + "and address) and no marker was posted back, and the engine reported "
       + "neither a blocking CSP nor a Trusted-Types requirement for this vector, so the engine’s model diverges "
       + "from Chrome here (an engine-fidelity bug to investigate). " + _premise
       + "Not a statement that the sink is safe.";
