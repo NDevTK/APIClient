@@ -235,6 +235,34 @@ static _Thread_local uint64_t g_js_dispatch_life __attribute__((tls_model("local
 
 typedef struct JSGCScope { size_t end; uint32_t floor; } JSGCScope;
 
+/* An array of fixed-size elements indexed from 0, held as a tree of blocks of at most JS_PAGE_BYTES: the leaves hold
+   a power of two of elements, and above them each level is a block of JS_PAGE_FAN child pointers, one level added
+   whenever the array outgrows the height it has. So an array the heap's history sizes asks the allocator only for
+   page-sized blocks at every length, which the free chunks a sale gives back can answer; an element's address is
+   stable until js_paged_free. A walk from the root costs one load per level. */
+#define JS_PAGE_BYTES ((size_t)4096)
+#define JS_PAGE_FAN_SHIFT (sizeof(void *) == 8 ? 9 : 10)
+#define JS_PAGE_FAN ((size_t)1 << JS_PAGE_FAN_SHIFT)
+typedef struct JSPaged {
+    void *root;       /* a leaf at height 0, else JS_PAGE_FAN child pointers; NULL while nothing is made */
+    size_t n;         /* slots made: [0, n) are addressable */
+    size_t elem;      /* bytes per element, at most a page */
+    int leaf_shift;   /* log2 of the elements a leaf holds */
+    int height;       /* interior levels above the leaves */
+} JSPaged;
+
+static void js_paged_free(JSRuntime *rt, JSPaged *a);
+
+static inline void *js_paged_at(const JSPaged *a, size_t i)
+{
+    void *node = a->root;
+
+    DCHECKF(i < a->n, "slot %zu was asked of a paged array of %zu made slots", i, a->n);
+    for (int h = a->height; h > 0; h--)
+        node = ((void **)node)[(i >> (a->leaf_shift + JS_PAGE_FAN_SHIFT * (h - 1))) & (JS_PAGE_FAN - 1)];
+    return (char *)node + (i & (((size_t)1 << a->leaf_shift) - 1)) * a->elem;
+}
+
 typedef struct JSGCCycle {
     JSGCCycleStep step;
     struct list_head pending, decref_done, scan_done;
@@ -247,10 +275,10 @@ typedef struct JSGCCycle {
     /* Release scopes (JS_GCReleaseScopeBegin). `rel` holds one counted reference per release a scope noted,
        scope after scope from `rel_head`; scope i ends at scopes[i].end and its trial's floor is scopes[i].floor.
        A scoped trial takes the oldest scope, a whole-heap trial all of them. */
-    JSGCObjectHeader **rel;
-    size_t rel_head, rel_n, rel_cap;
-    JSGCScope *scopes;
-    size_t scope_head, scope_n, scope_cap;
+    JSPaged rel;      /* of JSGCObjectHeader *, gc_rel_at */
+    size_t rel_head, rel_n;
+    JSPaged scopes;   /* of JSGCScope, gc_scope_at */
+    size_t scope_head, scope_n;
     bool scope_open;
     uint32_t scope_floor;
     /* The standing trial: whether it is scoped and its floor; the noted references it has subtracted (`seed`)
@@ -4166,6 +4194,8 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     init_list_head(&rt->gc_cycle.decref_done);
     init_list_head(&rt->gc_cycle.scan_done);
     init_list_head(&rt->gc_cycle.zombies);
+    rt->gc_cycle.rel.elem = sizeof(JSGCObjectHeader *);
+    rt->gc_cycle.scopes.elem = sizeof(JSGCScope);
     rt->gc_cycle.step = JS_GC_CYCLE_IDLE;
     rt->gc_phase = JS_GC_PHASE_NONE;
 
@@ -5191,8 +5221,8 @@ void JS_FreeRuntime(JSRuntime *rt)
     DCHECK(rt->gc_cycle.rel_n == 0 && rt->gc_cycle.scope_n == 0,
            "a release scope's references outlived the runtime's last collection — a whole-heap trial takes "
            "every scope");
-    js_free_rt(rt, rt->gc_cycle.rel);
-    js_free_rt(rt, rt->gc_cycle.scopes);
+    js_paged_free(rt, &rt->gc_cycle.rel);
+    js_paged_free(rt, &rt->gc_cycle.scopes);
 
     /* THE ONE LEAK REPORT, AND IT IS UNCONDITIONAL. It used to be TWO: this census, and quickjs's own
        JS_DUMP_LEAKS object pass above it — which is DELETED, because the pair had a seam and the seam was the
@@ -11182,6 +11212,74 @@ static bool gc_born_after(const JSGCObjectHeader *p, uint32_t floor)
     return false;
 }
 
+/* Frees the blocks under `node`, a subtree of `height` interior levels. */
+static void js_paged_free_node(JSRuntime *rt, void *node, int height)
+{
+    if (node == NULL) return;
+    if (height > 0)
+        for (size_t k = 0; k < JS_PAGE_FAN; k++) js_paged_free_node(rt, ((void **)node)[k], height - 1);
+    js_free_rt(rt, node);
+}
+
+/* Frees every block; the array is empty and may grow again with the same element size. */
+static void js_paged_free(JSRuntime *rt, JSPaged *a)
+{
+    js_paged_free_node(rt, a->root, a->height);
+    a->root = NULL;
+    a->n = 0;
+    a->height = 0;
+}
+
+/* Makes slots [0, n): true, or false when a block was refused, with the slots made before still addressable. Each
+   block is a zeroed page from the runtime's allocator. */
+static bool js_paged_grow(JSRuntime *rt, JSPaged *a, size_t n)
+{
+    size_t leaf;
+
+    DCHECKF(a->elem > 0 && a->elem <= JS_PAGE_BYTES, "a paged array of %zu-byte elements, which no page holds",
+            a->elem);
+    if (n <= a->n) return true;
+    if (a->root == NULL) {
+        a->leaf_shift = 0;
+        while (((size_t)2 << a->leaf_shift) * a->elem <= JS_PAGE_BYTES) a->leaf_shift++;
+        if (!(a->root = js_mallocz_rt(rt, ((size_t)1 << a->leaf_shift) * a->elem))) return false;
+        a->n = (size_t)1 << a->leaf_shift;
+    }
+    leaf = (size_t)1 << a->leaf_shift;
+    while (((size_t)1 << (a->leaf_shift + JS_PAGE_FAN_SHIFT * a->height)) < n) {
+        void **top = js_mallocz_rt(rt, JS_PAGE_FAN * sizeof *top);
+
+        if (!top) return false;
+        top[0] = a->root;
+        a->root = top;
+        a->height++;
+    }
+    while (a->n < n) {
+        void **slot = &a->root;
+
+        for (int h = a->height; h > 0; h--) {
+            void **node = *slot;
+
+            slot = &node[(a->n >> (a->leaf_shift + JS_PAGE_FAN_SHIFT * (h - 1))) & (JS_PAGE_FAN - 1)];
+            if (*slot == NULL &&
+                !(*slot = js_mallocz_rt(rt, h > 1 ? JS_PAGE_FAN * sizeof(void *) : leaf * a->elem)))
+                return false;
+        }
+        a->n += leaf;
+    }
+    return true;
+}
+
+static inline JSGCObjectHeader **gc_rel_at(const JSGCCycle *c, size_t k)
+{
+    return js_paged_at(&c->rel, k);
+}
+
+static inline JSGCScope *gc_scope_at(const JSGCCycle *c, size_t i)
+{
+    return js_paged_at(&c->scopes, i);
+}
+
 /* A release under an open scope left `p`'s count positive. The scope takes the reference the releaser gave up,
    one per noted release, which its trial subtracts and returns. An object at or below the scope's floor is
    shared, so its trial would hold it as a root, and it is not noted. Nor is a release inside an unpriced span:
@@ -11192,16 +11290,9 @@ static void gc_release_note(JSRuntime *rt, JSGCObjectHeader *p)
 
     if (APICLIENT_UNPRICED_OPEN() || !gc_born_after(p, c->scope_floor))
         return;
-    if (c->rel_n == c->rel_cap) {
-        size_t cap = c->rel_cap ? c->rel_cap * 2 : 64;
-        JSGCObjectHeader **rel = js_realloc_rt(rt, c->rel, sizeof(*rel) * cap);
-
-        CHECK(rel != NULL, "OOM noting a release for the collection its scope owes");
-        c->rel = rel;
-        c->rel_cap = cap;
-    }
+    CHECK(js_paged_grow(rt, &c->rel, c->rel_n + 1), "OOM noting a release for the collection its scope owes");
     JS_REF_COUNT(p)++;
-    c->rel[c->rel_n++] = p;
+    *gc_rel_at(c, c->rel_n++) = p;
 }
 
 void JS_GCReleaseScopeBegin(JSRuntime *rt, uint32_t floor_gen)
@@ -11214,22 +11305,15 @@ void JS_GCReleaseScopeBegin(JSRuntime *rt, uint32_t floor_gen)
 void JS_GCReleaseScopeEnd(JSRuntime *rt)
 {
     JSGCCycle *c = &rt->gc_cycle;
-    size_t start = c->scope_n > c->scope_head ? c->scopes[c->scope_n - 1].end : c->rel_head;
+    size_t start = c->scope_n > c->scope_head ? gc_scope_at(c, c->scope_n - 1)->end : c->rel_head;
 
     DCHECK(c->scope_open, "a release scope was closed that was not open");
     c->scope_open = false;
     if (c->rel_n == start)
         return;   /* nothing noted, so nothing the scope could have left as a cycle */
-    if (c->scope_n == c->scope_cap) {
-        size_t cap = c->scope_cap ? c->scope_cap * 2 : 16;
-        JSGCScope *scopes = js_realloc_rt(rt, c->scopes, sizeof(*scopes) * cap);
-
-        CHECK(scopes != NULL, "OOM closing a release scope");
-        c->scopes = scopes;
-        c->scope_cap = cap;
-    }
-    c->scopes[c->scope_n].end = c->rel_n;
-    c->scopes[c->scope_n].floor = c->scope_floor;
+    CHECK(js_paged_grow(rt, &c->scopes, c->scope_n + 1), "OOM closing a release scope");
+    gc_scope_at(c, c->scope_n)->end = c->rel_n;
+    gc_scope_at(c, c->scope_n)->floor = c->scope_floor;
     c->scope_n++;
 }
 
@@ -11352,8 +11436,8 @@ static void gc_trial_seed(JSRuntime *rt)
     c->mut_epoch0 = gc_mut_reading(rt);
     c->seed = c->rel_head;
     if (c->scoped) {
-        c->floor = c->scopes[c->scope_head].floor;
-        c->seed_end = c->scopes[c->scope_head].end;
+        c->floor = gc_scope_at(c, c->scope_head)->floor;
+        c->seed_end = gc_scope_at(c, c->scope_head)->end;
         c->scopes_after = c->scope_head + 1;
     } else {
         c->floor = 0;
@@ -11473,7 +11557,7 @@ static bool gc_decref_step(JSRuntime *rt, uint64_t budget)
             /* Nothing joined is unvisited: the next noted release, which may join more. */
             if (rt->gc_cycle.seed == rt->gc_cycle.seed_end)
                 break;
-            gc_decref_noted(rt, rt->gc_cycle.rel[rt->gc_cycle.seed++]);
+            gc_decref_noted(rt, *gc_rel_at(&rt->gc_cycle, rt->gc_cycle.seed++));
             spent++;
             continue;
         }
@@ -11637,7 +11721,7 @@ static bool gc_free_step(JSRuntime *rt, uint64_t budget)
     /* While every member is whole: a kept object released here to its end frees nothing a member reads. */
     while (spent < budget && c->scope_head < c->scopes_after) {
         if (c->rel_head < c->seed_end) {
-            gc_scope_ref_back(rt, c->rel[c->rel_head++]);
+            gc_scope_ref_back(rt, *gc_rel_at(c, c->rel_head++));
             spent++;
             continue;
         }
@@ -49560,7 +49644,7 @@ uint32_t JS_FlowGraphSettle(JSContext *ctx, JSFlowGraph *g)
     for (i = 0; i < st.n; i++) mark_children(rt, st.h[i], fg_settle_edge);
     /* A release scope's note is a reference the scope took for its trial, not a holder (gc_release_note). */
     for (size_t k = c->rel_head; k < c->rel_n; k++)
-        if (fg_map_get(&st.ix, c->rel[k], &i)) st.in[i]++;
+        if (fg_map_get(&st.ix, *gc_rel_at(c, k), &i)) st.in[i]++;
     for (i = 0; i < st.n; i++) {
         const int outside = JS_REF_COUNT(st.h[i]) - (int)st.in[i] - st.held[i];
 
