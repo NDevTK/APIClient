@@ -655,12 +655,15 @@ static void el_set_attribute_internal(JSContext *ctx, JSValueConst this_val, con
    which calls lxb_dom_element_tag_name, which IS this rule. So `el.nodeName` said `P` while `el.tagName` said
    `p` — two members of one interface that must agree, disagreeing, because one of them reached past the
    function that knows the rule. */
-static JSValue js_el_get_tag(JSContext *ctx, JSValueConst this_val)
+static JSValue js_el_get_tag(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_element_t *el = element_of_value(this_val);
     size_t n = 0;
     const lxb_char_t *t;
-    if (!el) return JS_UNDEFINED;
+
+    (void)magic;
+    DCHECK(el != NULL, "Element.tagName ran on a receiver that implements no Element — reaching the body means "
+                       "idl_install_accessor_this did not brand the receiver");
     t = lxb_dom_element_tag_name(el, &n);
     return t ? JS_NewStringLen(ctx, (const char *)t, n) : JS_UNDEFINED;
 }
@@ -1393,7 +1396,8 @@ static JSValue js_el_name_part(JSContext *ctx, JSValueConst this_val, int magic)
     size_t n = 0;
     const lxb_char_t *v;
 
-    if (!el) return JS_NULL;
+    DCHECK(el != NULL, "an Element name attribute ran on a receiver that implements no Element — reaching the "
+                       "body means idl_install_accessor_this did not brand the receiver");
     switch (magic) {
     case 0: v = lxb_dom_element_local_name(el, &n); break;
     case 1: v = (const lxb_char_t *)element_prefix(el, &n); break;
@@ -2071,17 +2075,6 @@ void element_install_reflections(JSContext *ctx, JSValueConst proto, int base, i
                              g_reflect_set[base + i]);
 }
 
-/* The READ-ONLY members: pure walks over the flow's own tree, so they are ordinary C getters. */
-/* §4.9 the three parts of an element's name, each a pure Lexbor read. */
-static const JSCFunctionListEntry js_element_name_parts[] = {
-    JS_CGETSET_MAGIC_DEF("localName", js_el_name_part, NULL, 0),
-    JS_CGETSET_MAGIC_DEF("prefix", js_el_name_part, NULL, 1),
-    JS_CGETSET_MAGIC_DEF("namespaceURI", js_el_name_part, NULL, 2),
-};
-
-static const JSCFunctionListEntry js_element_readonly[] = {
-    JS_CGETSET_DEF("tagName", js_el_get_tag, NULL),
-};
 
 /* §4.2.3's INSERTION and REMOVING STEPS, over the whole SUBTREE — inserting a subtree connects every element
    in it, and a page building its UI off-tree and appending the root once is the ordinary case, not a corner.
@@ -3381,8 +3374,11 @@ void element_install_proto(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "Element.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "Element");
-    JS_SetPropertyFunctionList(ctx, proto, js_element_readonly,
-                               (int)(sizeof(js_element_readonly) / sizeof(js_element_readonly[0])));
+    /* §4.9's readonly name attributes: pure Lexbor reads, so plain C getters. */
+    idl_install_accessor_this(ctx, proto, "namespaceURI", js_el_name_part, 2, -1, element_is, "Element");
+    idl_install_accessor_this(ctx, proto, "prefix", js_el_name_part, 1, -1, element_is, "Element");
+    idl_install_accessor_this(ctx, proto, "localName", js_el_name_part, 0, -1, element_is, "Element");
+    idl_install_accessor_this(ctx, proto, "tagName", js_el_get_tag, 0, -1, element_is, "Element");
     idl_install_method(ctx, proto, "getAttribute", g_id_get_attr);
     idl_install_method(ctx, proto, "setAttribute", g_id_set_attr);
     idl_install_method(ctx, proto, "matches", g_id_matches);
@@ -3390,9 +3386,9 @@ void element_install_proto(JSContext *ctx)
     idl_install_method(ctx, proto, "closest", g_id_closest);
     dom_token_list_install_element(ctx, proto);   /* §4.9's [SameObject] classList */
     node_install_child_mixin(ctx, proto);    /* remove / before / after / replaceWith */
-    node_install_parent_mixin(ctx, proto);   /* append / prepend / replaceChildren */
+    node_install_parent_mixin(ctx, proto, element_is, "Element");   /* append / prepend / replaceChildren */
     /* DOM §4.2.7: `Element includes NonDocumentTypeChildNode` — previousElementSibling / nextElementSibling. */
-    node_install_non_doctype_child_mixin(ctx, proto);
+    node_install_non_doctype_child_mixin(ctx, proto, element_is, "Element");
     idl_install_accessor_step(ctx, proto, "innerHTML", g_id_inner_get, g_id_inner_set);
     idl_install_accessor_step(ctx, proto, "outerHTML", g_id_outer_get, g_id_outer_set);
     /* §8.5's three partial-interface markup members. `setHTML` is the SAFE one — "set and filter HTML given
@@ -3425,8 +3421,6 @@ void element_install_proto(JSContext *ctx)
     idl_install_method(ctx, proto, "setAttributeNode", g_id_set_attr_node);
     idl_install_method(ctx, proto, "setAttributeNodeNS", g_id_set_attr_node);
     idl_install_method(ctx, proto, "removeAttributeNode", g_id_remove_attr_node);
-    JS_SetPropertyFunctionList(ctx, proto, js_element_name_parts,
-                               (int)(sizeof(js_element_name_parts) / sizeof(js_element_name_parts[0])));
     /* §4.9's OWN reflections, and only those: `id`, `class` and `slot`. `src`, `name` and `content` used to be
        here too, which is three properties Element's IDL does not declare — they belong to HTMLScriptElement,
        to a dozen form interfaces and to HTMLMetaElement, and they are installed there now. */

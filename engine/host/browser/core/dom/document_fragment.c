@@ -97,7 +97,7 @@ void document_fragment_install_proto(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(proto), "DocumentFragment.prototype could not be allocated");
     idl_interface_tag(ctx, proto, "DocumentFragment");
-    node_install_parent_mixin(ctx, proto);
+    node_install_parent_mixin(ctx, proto, document_fragment_is, "DocumentFragment");
     node_install_nonelement_parent_mixin(ctx, proto);   /* §4.2.4, the same one Document includes */
     JS_SetClassProto(ctx, g_frag_class, proto);
 }

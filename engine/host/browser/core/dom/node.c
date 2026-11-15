@@ -350,23 +350,30 @@ static int node_spec_type(const lxb_dom_node_t *n)
     return (n->type == LXB_DOM_NODE_TYPE_SHADOW_ROOT) ? (int)LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT : (int)n->type;
 }
 
+/* The DCHECK tail of every plain C getter here: Web IDL §3.7.6 Attributes' receiver test runs before the body
+   (idl_install_accessor_this), so a receiver that fails it never reaches one. */
+#define BRAND_SKIPPED "reaching the body means idl_install_accessor_this did not brand the receiver"
+
 /* §4.4 nodeType — the numeric constants a page switches on. */
-static JSValue js_node_get_type(JSContext *ctx, JSValueConst this_val)
+static JSValue js_node_get_type(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
-    if (!n) return JS_UNDEFINED;
+
+    (void)magic;
+    DCHECK(n != NULL, "Node.nodeType ran on a receiver that implements no Node — " BRAND_SKIPPED);
     return JS_NewInt32(ctx, node_spec_type(n));
 }
 
 /* §4.4 nodeName: an element's is its qualified name uppercased by the HTML serialiser Lexbor already applies;
    a text node's is "#text" and a comment's "#comment", which the spec fixes rather than derives. */
-static JSValue js_node_get_name(JSContext *ctx, JSValueConst this_val)
+static JSValue js_node_get_name(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
     size_t len = 0;
     const lxb_char_t *s;
 
-    if (!n) return JS_UNDEFINED;
+    (void)magic;
+    DCHECK(n != NULL, "Node.nodeName ran on a receiver that implements no Node — " BRAND_SKIPPED);
     if (n->type == LXB_DOM_NODE_TYPE_TEXT)    return JS_NewString(ctx, "#text");
     if (n->type == LXB_DOM_NODE_TYPE_COMMENT) return JS_NewString(ctx, "#comment");
     /* §4.4's table gives a DocumentFragment "#document-fragment", and a ShadowRoot IS one — lexbor's
@@ -381,7 +388,8 @@ static JSValue js_node_get_name(JSContext *ctx, JSValueConst this_val)
 static JSValue js_node_tree(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
-    if (!n) return JS_NULL;
+
+    DCHECK(n != NULL, "a Node tree accessor ran on a receiver that implements no Node — " BRAND_SKIPPED);
     switch (magic) {
     case 0: return node_wrap(ctx, n->parent);
     case 1: return node_wrap(ctx, n->first_child);
@@ -395,8 +403,10 @@ static JSValue js_node_tree(JSContext *ctx, JSValueConst this_val, int magic)
 /* §4.4 childNodes — a LIVE NodeList, [SameObject], counted off the tree at the moment it is asked. It was a
    static array, which is wrong in the way that costs a page its render: read `.length`, append a row, read it
    again, and the answer did not move. */
-static JSValue js_node_child_nodes(JSContext *ctx, JSValueConst this_val)
+static JSValue js_node_child_nodes(JSContext *ctx, JSValueConst this_val, int magic)
 {
+    (void)magic;
+    DCHECK(node_of(this_val) != NULL, "Node.childNodes ran on a receiver that implements no Node — " BRAND_SKIPPED);
     return collections_child_nodes(ctx, this_val);
 }
 
@@ -1580,13 +1590,13 @@ static JSValue js_cd_get_data(JSContext *ctx, JSValueConst this_val, int magic)
     lxb_dom_node_t *n = node_of(this_val);
     lxb_dom_character_data_t *cd;
 
-    if (!n) return JS_UNDEFINED;
+    DCHECK(n != NULL, "Node.nodeValue or CharacterData.data ran on a receiver that implements no Node — "
+                      BRAND_SKIPPED);
     if (!node_is_chardata(n)) {
-        if (magic == 1 && n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE)
+        DCHECK(magic == 1, "CharacterData.data ran on a node that holds no character data — " BRAND_SKIPPED);
+        if (n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE)
             return attr_value(ctx, this_val);
-        if (magic == 1)
-            return JS_NULL;
-        return JS_ThrowTypeError(ctx, "CharacterData.data read on a node that holds no character data");
+        return JS_NULL;
     }
     cd = lxb_dom_interface_character_data(n);
     /* …AND THE SECOND DOOR OUT OF A §4.12.1 DATA BLOCK. `el.firstChild.data` and `el.firstChild.nodeValue`
@@ -1707,14 +1717,14 @@ static size_t cd_byte_of(const lxb_char_t *s, size_t len, uint32_t want)
     return i;
 }
 
-static JSValue js_cd_get_length(JSContext *ctx, JSValueConst this_val)
+static JSValue js_cd_get_length(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
     lxb_dom_character_data_t *cd;
 
-    if (!n) return JS_NewInt32(ctx, 0);
-    if (!node_is_chardata(n))
-        return JS_ThrowTypeError(ctx, "CharacterData.length read on a node that holds no character data");
+    (void)magic;
+    DCHECK(n != NULL && node_is_chardata(n),
+           "CharacterData.length ran on a receiver that implements no CharacterData — " BRAND_SKIPPED);
     cd = lxb_dom_interface_character_data(n);
     return JS_NewInt32(ctx, (int)cd_units(cd->data.data, cd->data.length));
 }
@@ -2918,7 +2928,7 @@ static JSValue js_node_facts(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_node_t *n = node_of(this_val);
 
-    if (!n) return JS_UNDEFINED;
+    DCHECK(n != NULL, "a Node attribute ran on a receiver that implements no Node — " BRAND_SKIPPED);
     switch (magic) {
     case 0:
         /* §4.4: connected iff the shadow-including root is a DOCUMENT. A node a page has created but not yet
@@ -2958,7 +2968,8 @@ static JSValue js_node_predicates(JSContext *ctx, JSValueConst this_val, int arg
     lxb_dom_node_t *n = node_of(this_val);
     lxb_dom_node_t *other;
 
-    if (!n) return JS_FALSE;
+    DCHECK(n != NULL, "a Node predicate ran on a receiver that implements no Node — its declaration brands the "
+                      "receiver with idl_iface_brand(node_class_id())");
     if (magic == 0) return JS_NewBool(ctx, n->first_child != NULL);
     DCHECK(argc == 1, "a §4.4 `Node?` predicate reached its body without its declared argument — the position "
                       "is not optional, so §3.6 Overload resolution algorithm's step 5 arity TypeError stands "
@@ -4449,8 +4460,9 @@ static JSValue js_node_element_children(JSContext *ctx, JSValueConst this_val, i
     lxb_dom_node_t *n = node_of(this_val), *c, *first = NULL, *last = NULL;
     uint32_t count = 0;
 
-    if (!node_is_parent_node(n))
-        return magic == 3 ? JS_NewInt32(ctx, 0) : (magic == 0 ? JS_UNDEFINED : JS_NULL);
+    DCHECK(n != NULL && node_is_parent_node(n),
+           "a ParentNode attribute ran on a receiver that is no Document, DocumentFragment or Element — "
+           BRAND_SKIPPED);
     if (magic == 0) return collections_children(ctx, this_val);
     for (c = n->first_child; c; c = c->next) {
         if (c->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
@@ -4512,12 +4524,6 @@ static JSValue js_node_by_tag_ns(JSContext *ctx, JSValueConst this_val, int argc
     return r;
 }
 
-static const JSCFunctionListEntry js_parent_node_reads[] = {
-    JS_CGETSET_MAGIC_DEF("children", js_node_element_children, NULL, 0),
-    JS_CGETSET_MAGIC_DEF("firstElementChild", js_node_element_children, NULL, 1),
-    JS_CGETSET_MAGIC_DEF("lastElementChild", js_node_element_children, NULL, 2),
-    JS_CGETSET_MAGIC_DEF("childElementCount", js_node_element_children, NULL, 3),
-};
 
 /* DOM §4.2.7 Mixin NonDocumentTypeChildNode — the sibling half of the tree walk, and the ONE mixin under
    §4.2 Node tree this engine had none of. In DOM §4.2.7's own words the two getters return "the first preceding
@@ -4539,31 +4545,22 @@ static JSValue js_node_element_sibling(JSContext *ctx, JSValueConst this_val, in
 {
     lxb_dom_node_t *n = node_of(this_val), *c;
 
-    if (!n) return JS_NULL;
     /* `Element includes NonDocumentTypeChildNode` and `CharacterData includes NonDocumentTypeChildNode` are
-       the whole of §4.2.7's includes, so a receiver that is neither is a prototype this mixin was installed on
-       and the spec does not put it on — a doctype answering `nextElementSibling` is the exact compatibility
-       break the section exists to prevent, and it would be invisible without this. */
-    DCHECK(n->type == LXB_DOM_NODE_TYPE_ELEMENT || node_is_chardata(n),
-           "§4.2.7's element-sibling getter ran on a node that is neither an Element nor a CharacterData — "
-           "the mixin has been installed on a prototype §4.2.7 does not include (DocumentType is the one the "
-           "section names by hand)");
+       the whole of §4.2.7's includes, and each install brands its receiver with its own interface. */
+    DCHECK(n != NULL && (n->type == LXB_DOM_NODE_TYPE_ELEMENT || node_is_chardata(n)),
+           "§4.2.7's element-sibling getter ran on a receiver that is neither an Element nor a CharacterData — "
+           BRAND_SKIPPED);
     for (c = magic ? n->next : n->prev; c; c = magic ? c->next : c->prev)
         if (c->type == LXB_DOM_NODE_TYPE_ELEMENT)
             return node_wrap(ctx, c);
     return JS_NULL;
 }
 
-static const JSCFunctionListEntry js_non_doctype_child_reads[] = {
-    JS_CGETSET_MAGIC_DEF("previousElementSibling", js_node_element_sibling, NULL, 0),
-    JS_CGETSET_MAGIC_DEF("nextElementSibling", js_node_element_sibling, NULL, 1),
-};
-
-void node_install_non_doctype_child_mixin(JSContext *ctx, JSValueConst proto)
+void node_install_non_doctype_child_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is,
+                                          const char *iface)
 {
-    JS_SetPropertyFunctionList(ctx, proto, js_non_doctype_child_reads,
-                               (int)(sizeof(js_non_doctype_child_reads) /
-                                     sizeof(js_non_doctype_child_reads[0])));
+    idl_install_accessor_this(ctx, proto, "previousElementSibling", js_node_element_sibling, 0, -1, this_is, iface);
+    idl_install_accessor_this(ctx, proto, "nextElementSibling", js_node_element_sibling, 1, -1, this_is, iface);
 }
 
 /* DOM §4.2.4 "Mixin NonElementParentNode" — getElementById, and nothing else is in it.
@@ -4877,7 +4874,7 @@ void node_install_nonelement_parent_mixin(JSContext *ctx, JSValueConst proto)
    per-realm mint is caught (idl_declared_before_seal), and a shared "install these members" helper that mints
    inline is exactly that bug: it works for the first realm and aborts on the second, naming the member. */
 static int g_w_equal = -1, g_w_pos = -1, g_w_append = -1, g_w_remove = -1, g_w_insert = -1, g_w_replace = -1,
-           g_w_normalize = -1, g_w_clone = -1, g_w_same = -1, g_w_contains = -1;
+           g_w_normalize = -1, g_w_clone = -1, g_w_same = -1, g_w_contains = -1, g_w_has_children = -1;
 
 /* EVERY ONE OF §4.4's INTERFACE-TYPED POSITIONS, STATED AS THE TYPE IT IS — and the nullability is not a
    detail these members share, it is what tells them apart. §4.4 "Interface Node" writes
@@ -4912,10 +4909,12 @@ static void node_declare_walkers(JSContext *ctx)
     /* §4.4's two other `Node?` predicates. They were `JS_CFUNC_MAGIC_DEF` rows on the base table, which is a
        member with no declaration at all — so `n.contains(5)` and `n.isSameNode(5)` answered `false` where
        §3.2.15 step 2 throws, the same lost refusal isEqualNode had one row up. hasChildNodes() declares no
-       argument and stays on the table, because a member with nothing to convert has nothing to declare. */
+       argument and is declared all the same, for §3.7's receiver brand. */
     g_w_same = idl_method_id(ctx, ONE_NODE_OR_NULL, 1, js_node_predicates, 1);
     idl_iface_brand(node_class_id());
     g_w_contains = idl_method_id(ctx, ONE_NODE_OR_NULL, 1, js_node_predicates, 2);
+    idl_iface_brand(node_class_id());
+    g_w_has_children = idl_method_id(ctx, NULL, 0, js_node_predicates, 0);
     idl_iface_brand(node_class_id());
     /* §4.4's four MUTATING members — the section that DECLARES them and states their method steps; §4.2.3
        Mutation algorithms is where the algorithms those steps call are written. */
@@ -4946,6 +4945,7 @@ static void node_install_walkers(JSContext *ctx, JSValueConst proto)
     idl_install_method(ctx, proto, "isEqualNode", g_w_equal);
     idl_install_method(ctx, proto, "isSameNode", g_w_same);
     idl_install_method(ctx, proto, "contains", g_w_contains);
+    idl_install_method(ctx, proto, "hasChildNodes", g_w_has_children);
     idl_install_method(ctx, proto, "compareDocumentPosition", g_w_pos);
     idl_install_method(ctx, proto, "appendChild", g_w_append);
     idl_install_method(ctx, proto, "removeChild", g_w_remove);
@@ -5038,13 +5038,15 @@ static int g_id_qs = -1, g_id_qsa = -1, g_id_by_tag = -1, g_id_by_class = -1, g_
    its own declaration on the same three prototypes. */
 static int g_id_move_before = -1;
 
-void node_install_parent_mixin(JSContext *ctx, JSValueConst proto)
+void node_install_parent_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface)
 {
     DCHECK(g_id_qs >= 0, "the ParentNode mixin was installed before it was declared");
     mixin_install(ctx, proto, PARENT_NODE_MIXIN,
                   (unsigned)(sizeof(PARENT_NODE_MIXIN) / sizeof(PARENT_NODE_MIXIN[0])));
-    JS_SetPropertyFunctionList(ctx, proto, js_parent_node_reads,
-                               (int)(sizeof(js_parent_node_reads) / sizeof(js_parent_node_reads[0])));
+    idl_install_accessor_this(ctx, proto, "children", js_node_element_children, 0, -1, this_is, iface);
+    idl_install_accessor_this(ctx, proto, "firstElementChild", js_node_element_children, 1, -1, this_is, iface);
+    idl_install_accessor_this(ctx, proto, "lastElementChild", js_node_element_children, 2, -1, this_is, iface);
+    idl_install_accessor_this(ctx, proto, "childElementCount", js_node_element_children, 3, -1, this_is, iface);
     idl_install_method(ctx, proto, "querySelector", g_id_qs);
     idl_install_method(ctx, proto, "querySelectorAll", g_id_qsa);
     idl_install_method(ctx, proto, "moveBefore", g_id_move_before);
@@ -5090,21 +5092,38 @@ static void node_declare_mixins(JSContext *ctx)
     }
 }
 
-static const JSCFunctionListEntry js_node_base[] = {
-    JS_CFUNC_MAGIC_DEF("hasChildNodes", 0, js_node_predicates, 0),
-    JS_CGETSET_DEF("nodeType", js_node_get_type, NULL),
-    JS_CGETSET_DEF("nodeName", js_node_get_name, NULL),
-    JS_CGETSET_DEF("childNodes", js_node_child_nodes, NULL),
-    JS_CGETSET_MAGIC_DEF("parentNode", js_node_tree, NULL, 0),
-    JS_CGETSET_MAGIC_DEF("firstChild", js_node_tree, NULL, 1),
-    JS_CGETSET_MAGIC_DEF("lastChild", js_node_tree, NULL, 2),
-    JS_CGETSET_MAGIC_DEF("nextSibling", js_node_tree, NULL, 3),
-    JS_CGETSET_MAGIC_DEF("previousSibling", js_node_tree, NULL, 4),
-    JS_CGETSET_MAGIC_DEF("isConnected", js_node_facts, NULL, 0),
-    JS_CGETSET_MAGIC_DEF("ownerDocument", js_node_facts, NULL, 1),
-    JS_CGETSET_MAGIC_DEF("parentElement", js_node_facts, NULL, 2),
-    JS_CGETSET_MAGIC_DEF("baseURI", js_node_facts, NULL, 3),
-};
+/* Web IDL §3.7 Interfaces' implementation-check, step 3's predicates for the plain C attribute getters below:
+   every node wrapper is one class, so which interface a node implements is a question about the node. */
+bool node_is_value(JSValueConst v) { return node_of(v) != NULL; }
+
+static bool character_data_is(JSValueConst v)
+{
+    lxb_dom_node_t *n = node_of(v);
+    return n != NULL && node_is_chardata(n);
+}
+
+bool document_fragment_is(JSValueConst v)
+{
+    lxb_dom_node_t *n = node_of(v);
+    return n != NULL && node_is_document_fragment(n);
+}
+
+/* §4.4 Interface Node's readonly attributes. */
+static void node_install_reads(JSContext *ctx, JSValueConst node_p)
+{
+    idl_install_accessor_this(ctx, node_p, "nodeType", js_node_get_type, 0, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "nodeName", js_node_get_name, 0, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "baseURI", js_node_facts, 3, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "isConnected", js_node_facts, 0, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "ownerDocument", js_node_facts, 1, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "parentNode", js_node_tree, 0, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "parentElement", js_node_facts, 2, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "childNodes", js_node_child_nodes, 0, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "firstChild", js_node_tree, 1, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "lastChild", js_node_tree, 2, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "previousSibling", js_node_tree, 4, -1, node_is_value, "Node");
+    idl_install_accessor_this(ctx, node_p, "nextSibling", js_node_tree, 3, -1, node_is_value, "Node");
+}
 
 /* §4.4 the nodeType and DOCUMENT_POSITION_* constants. Web IDL puts a `const` on BOTH the interface object and
    the prototype, so one table installs both — and a page writes `n.nodeType === Node.ELEMENT_NODE` far more
@@ -5360,9 +5379,6 @@ static const IdlStepDecl NODE_TEXT_SET_STEP = {
     .script_forbidden = node_text_set_script_forbidden
 };
 
-static const JSCFunctionListEntry js_chardata_base[] = {
-    JS_CGETSET_DEF("length", js_cd_get_length, NULL),
-};
 
 /* The interface a node TYPE wears, borrowed — what a component installing its interface object names. */
 JSValue node_type_proto(JSContext *ctx, int node_type)
@@ -6192,11 +6208,10 @@ void node_install_protos(JSContext *ctx)
     node_p = event_target_derived_proto(ctx);
     idl_interface_tag(ctx, node_p, "Node");
     node_install_walkers(ctx, node_p);
-    JS_SetPropertyFunctionList(ctx, node_p, js_node_base,
-                               (int)(sizeof(js_node_base) / sizeof(js_node_base[0])));
+    node_install_reads(ctx, node_p);
     JS_SetPropertyFunctionList(ctx, node_p, js_node_consts,
                                (int)(sizeof(js_node_consts) / sizeof(js_node_consts[0])));
-    idl_install_accessor(ctx, node_p, "nodeValue", js_cd_get_data, 1, g_id_nodevalue);
+    idl_install_accessor_this(ctx, node_p, "nodeValue", js_cd_get_data, 1, g_id_nodevalue, node_is_value, "Node");
     idl_install_accessor_step(ctx, node_p, "textContent", g_id_textcontent_get, g_id_textcontent);
     idl_install_method(ctx, node_p, "lookupPrefix", g_id_lookup_prefix);
     idl_install_method(ctx, node_p, "lookupNamespaceURI", g_id_lookup_ns);
@@ -6209,9 +6224,8 @@ void node_install_protos(JSContext *ctx)
     cd = JS_NewObjectProto(ctx, node_p);
     CHECK(!JS_IsException(cd), "CharacterData.prototype could not be allocated");
     idl_interface_tag(ctx, cd, "CharacterData");
-    JS_SetPropertyFunctionList(ctx, cd, js_chardata_base,
-                               (int)(sizeof(js_chardata_base) / sizeof(js_chardata_base[0])));
-    idl_install_accessor(ctx, cd, "data", js_cd_get_data, 0, g_id_data);
+    idl_install_accessor_this(ctx, cd, "length", js_cd_get_length, 0, -1, character_data_is, "CharacterData");
+    idl_install_accessor_this(ctx, cd, "data", js_cd_get_data, 0, g_id_data, character_data_is, "CharacterData");
     {
         /* THE `length` COLUMN IS GONE FROM THIS TABLE because Web IDL §3.7.7 Operations computes it — it read
            `{ 2, 1, 2, 2, 3 }`, which is each member's DECLARED ARITY and is what §3.7.7 explicitly is not:
@@ -6232,7 +6246,7 @@ void node_install_protos(JSContext *ctx)
     /* DOM §4.2.7 Mixin NonDocumentTypeChildNode: `CharacterData includes NonDocumentTypeChildNode` — a Text
        node's `nextElementSibling` is real, which is how a page walks off a text node to the element after it,
        and how lit-html finds a part's node from a marker comment. */
-    node_install_non_doctype_child_mixin(ctx, cd);
+    node_install_non_doctype_child_mixin(ctx, cd, character_data_is, "CharacterData");
     {
         JSValue text_proto = JS_NewObjectProto(ctx, cd);
         JSValue comment_proto = JS_NewObjectProto(ctx, cd);
@@ -6322,13 +6336,36 @@ static JSValue js_node_iface_ctor(JSContext *ctx, JSValueConst nt, int argc, JSV
     return JS_ThrowTypeError(ctx, "Illegal constructor");
 }
 
-/* §4.4 an interface object INHERITS from its parent interface's object, which is what makes `Text.ELEMENT_NODE`
-   read. Node's is installed first and read back here rather than cached, so there is one of it. */
-static JSValue node_interface_object(JSContext *ctx, JSValueConst global)
+/* Web IDL §3.7.1 Interface object: "If I inherits from some other interface P, then set constructorProto to the
+   interface object of P in realm." `proto` is I's interface prototype object, built over P's (§3.7.3), and P's
+   interface object is the `constructor` JS_SetConstructor gave P's prototype when P was installed, which
+   declaration order puts first. OWNED. */
+static JSValue parent_interface_object(JSContext *ctx, JSValueConst proto)
 {
-    JSValue n = JS_GetPropertyStr(ctx, (JSValue)global, "Node");
-    DCHECK(JS_IsObject(n), "a derived DOM interface object was installed before `Node` was");
-    return n;
+    JSValue parent = JS_GetPrototype(ctx, proto), pp = JS_UNDEFINED;
+    JSPropertyDescriptor d;
+    JSAtom k = JS_NewAtom(ctx, "constructor");
+    int r;
+
+    CHECK(k != JS_ATOM_NULL, "the `constructor` atom could not be interned");
+    DCHECK(JS_IsObject(parent), "a DOM interface prototype object has no [[Prototype]] — §3.7.3 builds every one "
+                                "over its inherited interface's");
+    r = JS_GetOwnPropertyNoUserCode(ctx, &d, parent, k);
+    JS_FreeAtom(ctx, k);
+    DCHECK(r == 1 && !(d.flags & (JS_PROP_GETSET)) && JS_IsObject(d.value),
+           "a DOM interface object was installed before the interface it inherits — its prototype's "
+           "[[Prototype]] carries no `constructor`, so §3.7.1's constructorProto has nothing to name");
+    if (r == 1) {
+        JS_FreeValue(ctx, d.getter);
+        JS_FreeValue(ctx, d.setter);
+        pp = JS_GetPropertyStr(ctx, d.value, "prototype");
+        DCHECK(JS_VALUE_GET_PTR(pp) == JS_VALUE_GET_PTR(parent),
+               "the `constructor` of a DOM interface's inherited prototype is not that prototype's interface "
+               "object — JS_SetConstructor links the two both ways, so something rewrote one of them");
+        JS_FreeValue(ctx, pp);
+    }
+    JS_FreeValue(ctx, parent);
+    return r == 1 ? d.value : JS_UNDEFINED;
 }
 
 void node_install_interface(JSContext *ctx, JSValueConst global, const char *name, JSValueConst proto)
@@ -6343,24 +6380,15 @@ void node_install_interface_ctor(JSContext *ctx, JSValueConst global, const char
     DCHECK(JS_IsObject(proto), "a DOM interface object was installed with no prototype behind it");
     CHECK(!JS_IsException(ctor), "a DOM interface object could not be allocated");
     JS_SetConstructor(ctx, ctor, proto);   /* .prototype and .constructor, both directions, one call */
-    /* Web IDL §3.7.1 Interface object: an interface object whose interface INHERITS another has THAT
+    /* Web IDL §3.7.1 Interface object: an interface object whose interface inherits another has that
        interface's object as its [[Prototype]], which is what makes `Text.ELEMENT_NODE` read §4.4's constants
-       off Node's object rather than each object repeating the table. §4.4's Node is the base and keeps
-       %Function.prototype%.
-       WHICH CONSTANTS AN OBJECT CARRIES IS NOT DECIDED HERE ANY MORE. §3.7.5 Constants puts them on the
-       interface object as well as the prototype, and the install stood in this shared helper under the
-       run-time `is_node` pointer comparison below — so the interface the eighteen §4.4 constants landed on was
-       decided at run time and the Web IDL gap audit could attribute none of them. It is stated by the caller
-       that names the interface (node_install_interfaces), where the object is Node's and nothing else's. */
+       off Node's object and `HTMLDivElement.__proto__` be HTMLElement. Every interface installed here inherits
+       one (Node inherits EventTarget). Which constants an object carries is stated by the caller that names the
+       interface (node_install_interfaces), not here. */
     {
-        JSValue base_proto = node_proto(ctx);
-        bool is_node = JS_VALUE_GET_PTR(proto) == JS_VALUE_GET_PTR(base_proto);
-        JS_FreeValue(ctx, base_proto);
-        if (!is_node) {
-            JSValue base = node_interface_object(ctx, global);   /* OWNED by this read; JS_SetPrototype borrows */
-            JS_SetPrototype(ctx, ctor, base);
-            JS_FreeValue(ctx, base);
-        }
+        JSValue base = parent_interface_object(ctx, proto);   /* OWNED; JS_SetPrototype borrows */
+        if (JS_IsObject(base)) JS_SetPrototype(ctx, ctor, base);
+        JS_FreeValue(ctx, base);
     }
     idl_define_global_property_reference(ctx, global, name, ctor);
 }

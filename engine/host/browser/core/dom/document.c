@@ -4551,7 +4551,7 @@ void document_install_proto(JSContext *ctx)
                          "Touch and TouchList are absent, so a touch handler would have nothing to be handed");
     /* §4.5: `Document includes ParentNode` (not ChildNode, since a document has no parent) and
        `NonElementParentNode`, the same getElementById DocumentFragment includes. */
-    node_install_parent_mixin(ctx, proto);
+    node_install_parent_mixin(ctx, proto, document_is, "Document");
     node_install_nonelement_parent_mixin(ctx, proto);
     /* HTML §6.2's `visibilityState` and `hidden`: one source and the comparison the spec defines over it. */
     page_visibility_install(ctx, proto);
@@ -5251,8 +5251,8 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
            constructor, so `new XMLDocument()` is Web IDL §3.7.1 "Interface object"'s "Interface objects whose
            interfaces are not declared with a constructor operation will throw when called, both as a function and
            as a constructor", which is idl_interface_object's shared throw.
-           Its [[Prototype]] is the `Document` interface object, written here because node_install_interface_ctor
-           answers `Node` for every base. §3.7.1: "Let constructorProto be
+           Its [[Prototype]] is the `Document` interface object, written here because idl_interface_object leaves
+           %Function.prototype%. §3.7.1: "Let constructorProto be
            realm.[[Intrinsics]].[[%Function.prototype%]]. If I inherits from some other interface P, then set
            constructorProto to the interface object of P in realm." It is read back off the global, so the object
            linked to is the one the page reaches and `XMLDocument.__proto__ === Document` holds. Installed after

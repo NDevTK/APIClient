@@ -126,7 +126,8 @@ static JSValue js_attr_get(JSContext *ctx, JSValueConst this_val, int magic)
     const lxb_char_t *s;
     size_t len = 0;
 
-    if (!a) return JS_UNDEFINED;
+    DCHECK(a != NULL, "an Attr attribute ran on a receiver that implements no Attr — reaching the body means "
+                      "idl_install_accessor_this did not brand the receiver");
     switch (magic) {
     case 0: s = lxb_dom_attr_qualified_name(a, &len); break;
     case 1: s = lxb_dom_attr_local_name(a, &len); break;
@@ -153,8 +154,11 @@ static JSValue js_attr_get(JSContext *ctx, JSValueConst this_val, int magic)
 static JSValue js_attr_owner(JSContext *ctx, JSValueConst this_val, int magic)
 {
     lxb_dom_attr_t *a = attr_node_of(this_val);
+
     (void)magic;
-    return (a && a->owner) ? element_wrap(ctx, a->owner) : JS_NULL;
+    DCHECK(a != NULL, "Attr.ownerElement ran on a receiver that implements no Attr — reaching the body means "
+                      "idl_install_accessor_this did not brand the receiver");
+    return a->owner ? element_wrap(ctx, a->owner) : JS_NULL;
 }
 
 /* Named residual. Not covered: step 3, get trusted type compliant attribute value, between steps 1 and 4 —
@@ -196,14 +200,6 @@ static JSValue js_attr_set_value(JSContext *ctx, JSValueConst this_val, JSValueC
     return attr_set_existing_value(ctx, this_val, val);
 }
 
-static const JSCFunctionListEntry js_attr_reads[] = {
-    JS_CGETSET_MAGIC_DEF("name", js_attr_get, NULL, 0),
-    JS_CGETSET_MAGIC_DEF("localName", js_attr_get, NULL, 1),
-    JS_CGETSET_MAGIC_DEF("namespaceURI", js_attr_get, NULL, 3),
-    JS_CGETSET_MAGIC_DEF("prefix", js_attr_get, NULL, 4),
-    JS_CGETSET_MAGIC_DEF("specified", js_attr_get, NULL, 5),
-    JS_CGETSET_MAGIC_DEF("ownerElement", js_attr_owner, NULL, 0),
-};
 
 /* ---- NamedNodeMap §4.9.1 ------------------------------------------------------------------------------- */
 
@@ -833,9 +829,14 @@ void attr_install_protos(JSContext *ctx)
     JS_FreeValue(ctx, base);
     CHECK(!JS_IsException(attr_p), "Attr.prototype could not be allocated");
     idl_interface_tag(ctx, attr_p, "Attr");
-    JS_SetPropertyFunctionList(ctx, attr_p, js_attr_reads,
-                               (int)(sizeof(js_attr_reads) / sizeof(js_attr_reads[0])));
-    idl_install_accessor(ctx, attr_p, "value", js_attr_get, 2, g_set_value_id);
+    /* §4.9.2 Interface Attr's attributes, in its IDL's order. */
+    idl_install_accessor_this(ctx, attr_p, "namespaceURI", js_attr_get, 3, -1, attr_is, "Attr");
+    idl_install_accessor_this(ctx, attr_p, "prefix", js_attr_get, 4, -1, attr_is, "Attr");
+    idl_install_accessor_this(ctx, attr_p, "localName", js_attr_get, 1, -1, attr_is, "Attr");
+    idl_install_accessor_this(ctx, attr_p, "name", js_attr_get, 0, -1, attr_is, "Attr");
+    idl_install_accessor_this(ctx, attr_p, "value", js_attr_get, 2, g_set_value_id, attr_is, "Attr");
+    idl_install_accessor_this(ctx, attr_p, "ownerElement", js_attr_owner, 0, -1, attr_is, "Attr");
+    idl_install_accessor_this(ctx, attr_p, "specified", js_attr_get, 5, -1, attr_is, "Attr");
     JS_SetClassProto(ctx, g_attr_class, attr_p);
 
     nnm_p = JS_NewObject(ctx);

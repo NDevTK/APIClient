@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/idl_args.h"   /* IdlThisIs, the brand the mixin installers take */
 
 void node_init(JSContext *ctx);
 /* §4.4's prototypes for ONE realm — Node, CharacterData, Text, Comment. Declared into core/realm.h's list. */
@@ -32,6 +33,10 @@ JSValueConst node_internal_slots(JSContext *ctx, lxb_dom_node_t *n);
 JSValueConst node_internal_slots_peek(const lxb_dom_node_t *n);
 /* The Lexbor node behind any wrapper, or NULL if `v` is not one. */
 lxb_dom_node_t *node_of(JSValueConst v);
+/* Web IDL §3.7 step 3's "implements Node" and "implements DocumentFragment" (a ShadowRoot is one): every node
+   wrapper is one class, so the answer is the node's. */
+bool node_is_value(JSValueConst v);
+bool document_fragment_is(JSValueConst v);
 /* The class node_wrap builds a Document's wrapper with, which implements Node's brand; from document_init. */
 void node_set_document_class(JSClassID cls);
 void node_document_class_free(void);
@@ -88,11 +93,14 @@ void node_child_node_remove_start(JSStepHdr *hdr, NodeRemoveState *s, lxb_dom_no
    interfaces §4.2.7 includes: `Element includes NonDocumentTypeChildNode` and `CharacterData includes
    NonDocumentTypeChildNode`. Deliberately NOT beside ChildNode above: §4.2.7's note keeps these two members
    off doctypes, which is the only reason the standard splits the mixin in two. */
-void node_install_non_doctype_child_mixin(JSContext *ctx, JSValueConst proto);
+void node_install_non_doctype_child_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is,
+                                          const char *iface);
 /* §4.2.4 NonElementParentNode — getElementById, on Document and DocumentFragment. One implementation over its
    RECEIVER, for the reason ParentNode's members are: a mixin is what the IDL says these are. */
 void node_install_nonelement_parent_mixin(JSContext *ctx, JSValueConst proto);
-void node_install_parent_mixin(JSContext *ctx, JSValueConst proto);
+/* §4.2.6 Mixin ParentNode. `this_is`/`iface` are the including interface's §3.7 brand for the mixin's plain C
+   attribute getters (idl_install_accessor_this), since a mixin member is reached on every including interface. */
+void node_install_parent_mixin(JSContext *ctx, JSValueConst proto, IdlThisIs this_is, const char *iface);
 /* §4.2.3's CHILDREN CHANGED STEPS — "specifications may define children changed steps for all or some nodes.
  * The algorithm is passed no argument and is called from insert, remove, and replace data."
  *
