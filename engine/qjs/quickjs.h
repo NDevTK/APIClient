@@ -3951,11 +3951,13 @@ JS_EXTERN JSValue *JS_FlowClone(JSContext *ctx, JSValue *flow);
    generation), which no sibling shares and which a serialized delta would have to write. The walk stops at an
    object born at or before `floor` (shared with a sibling, or gen-0 baseline) and at function bytecode (code,
    named by its script), counting each distinct stop. A stashed heap-frame chain (tramp_top) is counted, and
-   walked as the collector's own mark walks it. Begin, feed roots, End; not reentrant. */
+   walked as the collector's own mark walks it. Begin, feed roots, End; not reentrant. The walk's own storage is
+   host memory; a refused growth stops the walk and `refused` says so, the counts then describing a prefix. */
 typedef struct {
     long priv_objs, priv_bytes, priv_strings, priv_string_bytes;
     long shared_born, baseline, bytecode;
     long cells, coros, coro_slots, tramp_frames, parks;
+    bool refused;
 } JSFlowReach;
 JS_EXTERN void JS_FlowReachBegin(JSContext *ctx, uint32_t floor);
 JS_EXTERN void JS_FlowReachValue(JSValueConst v);
@@ -4036,6 +4038,10 @@ typedef struct JSFlowGraphRoots {
        (a sibling's shared object, a body of no recorded program, a symbol no build predefines, a realm or cell
        the baseline seal did not name) is a `processLocal` gap. */
     bool cross_session;
+    /* The write's host storage may be refused (a RAM-pressure sale, funded only by the block it gave back): a
+       refused growth abandons the write, which answers NULL and leaves the heap as it found it. Unset, a refusal
+       is the physical floor and stops the process. */
+    bool refusable;
 } JSFlowGraphRoots;
 /* The same walk where a case has no writer yet is recorded rather than stopped on: a class, a value tag, a symbol
    key, a property kind, a weak key or target, an open cell, and every part of a frame (a base by its kind and its

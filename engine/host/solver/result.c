@@ -1695,6 +1695,7 @@ char *result_cold_json(void) {
     }
     METRIC_SET(sold_named, e.sold_named);
     METRIC_SET(sale_over_reserve, e.sale_over_reserve);
+    METRIC_SET(sale_refused, e.sale_refused);
     METRIC_SET(sale_reserve_kib, e.sale_reserve_kib);
     METRIC_SET(sale_need_max_kib, e.sale_need_max_kib);
     METRIC_SET(floor_live_kib, e.floor_live_kib);

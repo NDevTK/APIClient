@@ -1425,6 +1425,7 @@ typedef struct {
     long restored_spilled;    /* picks that read a written stub's bytes back from the disk tier */
     long sold_named;          /* objects and cells written stubs read back as themselves (JS_FlowGraphSettle) */
     long sale_over_reserve;   /* funded sales whose allocations asked for more than the block they gave back */
+    long sale_refused;        /* funded sales whose census, survey or write the allocator refused in their block */
     long sale_reserve_kib;    /* the sale reserve held now, 0 when the allocator refused it or it was given */
     long sale_need_max_kib;   /* the most one sale's allocations asked for (c_alloc.h's span) */
     /* What held memory at the RAM floor's last answer (engine.c's engine_floor_census), all 0 before the first:

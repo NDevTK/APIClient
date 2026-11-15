@@ -154,6 +154,7 @@ METRIC(chain_rec_by_class, "chainRecByClass", GAUGE, "KiB", PROCESS, "solver/eng
    (JS_FlowGraphSettle): objects and closure cells, summed over sales. */
 METRIC(sold_named, "soldNamed", LIFETIME, "object", PROCESS, "solver/engine.c", INT)
 METRIC(sale_over_reserve, "saleOverReserve", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
+METRIC(sale_refused, "saleRefused", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 METRIC(sale_reserve_kib, "saleReserveKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(sale_need_max_kib, "saleNeedMaxKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 /* …and what held memory at the RAM floor's last answer (engine_floor_census), 0 before the first: the C heap's

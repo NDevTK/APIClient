@@ -13140,11 +13140,20 @@ static struct {
 } g_sale_graph;
 static int sale_count_bucket(uint32_t v) { return v < SALE_HIST - 1 ? (int)v : SALE_HIST - 1; }
 
-static void sale_graph_take(const Flow *f, const SaleRoots *roots) {
+/* The survey, kept for sale_graph_record with its bytes given back (their length stays readable); NULL when its
+   storage was refused. */
+static JSFlowGraph *sale_graph_survey(const Flow *f, const SaleRoots *roots) {
     JSFlowGraphRoots gr = { .vals = roots->v, .frames = roots->frames, .parked = roots->parked,
                             .n_vals = (int)roots->n, .n_frames = (int)roots->n_frames,
-                            .n_parked = (int)roots->n_parked };
+                            .n_parked = (int)roots->n_parked, .refusable = true };
     JSFlowGraph *g = JS_FlowGraphSurvey(g_sess_ctx, &gr, f->delta ? cow_delta_fork_gen(f->delta) : 0);
+    size_t n;
+
+    if (g) free(JS_FlowGraphTakeBytes(g, &n));
+    return g;
+}
+
+static void sale_graph_record(JSFlowGraph *g) {
     const uint8_t *bytes;
     const JSValue *anchors;
     JSFlowGraphFrames fr;
@@ -13180,13 +13189,21 @@ static void sale_graph_take(const Flow *f, const SaleRoots *roots) {
     JS_FlowGraphFree(g_sess_ctx, g);
 }
 
-static void engine_sale_census_take(const Flow *f) {
+/* The sale's census of the member, measured before it is recorded so a sale withdrawn after it records nothing. */
+typedef struct {
     CowSerialCensus hc;
     DomSerialCensus dc;
     JSFlowReach r;
-    int64_t work = 0;
-    long full, own, framed = 0;
+    int64_t work;
+    long framed;
+    JSFlowGraph *g;
+} SaleCensus;
+
+/* Answers 0, holding nothing, when the walk's or the survey's storage was refused. */
+static int engine_sale_census_measure(const Flow *f, SaleCensus *c) {
     SaleRoots roots = { 0 };
+    int64_t work = 0;
+    long framed = 0;
 
     roots.frames = malloc(sizeof *roots.frames * (size_t)(f->n_agents + 1));
     roots.parked = malloc(sizeof *roots.parked * (size_t)(f->n_agents + 1));
@@ -13211,15 +13228,30 @@ static void engine_sale_census_take(const Flow *f) {
         }
         sale_reach_parked(f->agents[i].parked, &roots);
     }
-    memset(&hc, 0, sizeof hc);
-    if (f->delta) cow_delta_serial_census(f->delta, sale_reach_val, &roots, &hc);
-    JS_FlowReachEnd(&r);
-    sale_graph_take(f, &roots);
+    memset(&c->hc, 0, sizeof c->hc);
+    if (f->delta) cow_delta_serial_census(f->delta, sale_reach_val, &roots, &c->hc);
+    JS_FlowReachEnd(&c->r);
+    c->g = c->r.refused ? NULL : sale_graph_survey(f, &roots);
     free(roots.v);
     free(roots.frames);
     free(roots.parked);
-    dom_cow_serial_census(f->dom, f->dom_n, f->dom_base, &dc);
+    if (c->g == NULL) return 0;
+    dom_cow_serial_census(f->dom, f->dom_n, f->dom_base, &c->dc);
+    c->work = work;
+    c->framed = framed;
+    return 1;
+}
 
+static void engine_sale_census_record(const Flow *f, SaleCensus *c) {
+    const CowSerialCensus hc = c->hc;
+    const DomSerialCensus dc = c->dc;
+    const JSFlowReach r = c->r;
+    const int64_t work = c->work;
+    const long framed = c->framed;
+    long full, own;
+
+    sale_graph_record(c->g);
+    c->g = NULL;
     own = (hc.head + f->dom_n) * SALE_ENTRY_BYTES + r.priv_bytes + r.priv_string_bytes + dc.head_bytes
           + r.coro_slots * (long)sizeof(JSValue) + hc.host_bytes_head;
     full = r.priv_bytes + r.priv_string_bytes + r.coro_slots * (long)sizeof(JSValue) + hc.host_bytes
@@ -13334,18 +13366,21 @@ char *engine_sale_census_json(void) {
    No bound on a sale's need is known before it (the survey follows the member's graph), so the block is twice
    the last funded sale's span (c_alloc.h), not the largest, and a refused block is asked again at half down to
    that need. SALE_RESERVE_FIRST, standing until a sale is measured, is a placeholder no run chose. With nothing
-   left to sell, the block funds the asker (`pagedReserve`).
-   Named residual. Not covered: a sale asking more than the block given back; a block refused even at the last
-   need (what the sale freed lies in the free lists in pieces); a block given at the floor is asked again only
-   after the next sale, which runs unfunded. Next diff builds: the write's graph bytes streamed to the stub's
-   storage, so the block funds only the walk's identity tables and the head bytes. Absence shows as:
-   `saleOverReserve` above zero and `saleUnfunded` climbing with `sold`. */
+   left to sell, the block funds the asker (`pagedReserve`). A sale the allocator refuses inside its block is
+   withdrawn (`saleRefused`, engine_sale_release), and its span, which counts the refused request, sizes the next.
+   Named residual. Not covered: a block refused even at the last need (what the sale freed lies in the free lists
+   in pieces), after which the member's next sale runs unfunded; a block given at the floor is asked again only
+   after the next sale. Next diff builds: the write's graph bytes streamed to the stub's storage, so the block
+   funds only the walk's identity tables and the head bytes. Absence shows as: `saleRefused` above zero and
+   `saleUnfunded` climbing with `sold`. */
 #define SALE_RESERVE_FIRST ((size_t)4 << 20)
 static void *g_sale_reserve;
 static size_t g_sale_reserve_bytes = SALE_RESERVE_FIRST, g_sale_need_max, g_sale_need_last;
 static size_t g_sale_held;    /* the block held now, in bytes; 0 with none */
 static size_t g_sale_given;   /* the block the open sale gave back, in bytes */
 static long g_sale_unfunded, g_sale_over_reserve, g_reclaim_reserve;
+/* Funded sales whose census, survey or write the allocator refused inside the block they gave back. */
+static long g_sale_refused;
 
 static void engine_sale_reserve_hold(void) {
     for (size_t b = g_sale_reserve_bytes; g_sale_reserve == NULL; b /= 2) {
@@ -13700,7 +13735,8 @@ static void sale_head_gap(const char *kind, void *arg) {
 /* The gaps a write of `f` would meet, each kind tallied once for this sale: a DOM head (dom_cow.c writes none),
    the delta head's kinds with no writer, and the graph survey's over the roots the write takes, the flow's ring
    of parked bases among them. Only the one agent's roots are gathered; a member of several agents waits on its
-   reason whatever its gaps. The roots and the head's bytes are left in `vals`/`head` for the write. */
+   reason whatever its gaps. The roots and the head's bytes are left in `vals`/`head` for the write. Answers -1,
+   tallying nothing, when the survey's storage was refused. */
 static int sale_shape_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static void sale_shape_tally(char **kinds, int n, int more) {
     char shape[SALE_SHAPE_NAME];
@@ -13729,25 +13765,26 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
     sale_val_take(JS_DupValue(g_sess_ctx, f->pending), vals);
     sale_val_take(JS_DupValue(g_sess_ctx, f->orphan_claim_fn), vals);
     sale_val_take(JS_DupValue(g_sess_ctx, f->agents[0].jobs), vals);
+    if (f->delta) cow_delta_head_gaps((const CowDelta *)f->delta, sale_head_gap, &hg);
+    if (hg.n == 0 && f->delta)
+        *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take,
+                                       sale_act_take, vals, head);
+    gr = (JSFlowGraphRoots){ .vals = vals->v, .frames = frames, .parked = parked, .acts = vals->a,
+                             .n_vals = vals->n, .n_frames = frames[0] != NULL, .n_parked = parked[0] != NULL,
+                             .n_acts = vals->na, .refusable = true };
+    g = JS_FlowGraphSurvey(g_sess_ctx, &gr, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0);
+    if (g == NULL) return -1;
     if (f->dom_n) {
         sale_tally(&g_sale_gap_kinds, &g_sale_gap_kinds_n, "dom head");
         kinds[n_kinds++] = strdup("dom head");   /* first, so the array has room */
         gaps++;
     }
-    if (f->delta) cow_delta_head_gaps((const CowDelta *)f->delta, sale_head_gap, &hg);
     for (int i = 0; i < hg.n; i++) {
         sale_tally(&g_sale_gap_kinds, &g_sale_gap_kinds_n, hg.seen[i]);
         if (n_kinds < SALE_SHAPE_KINDS) kinds[n_kinds++] = strdup(hg.seen[i]);
         else more = 1;
         gaps++;
     }
-    if (hg.n == 0 && f->delta)
-        *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take,
-                                       sale_act_take, vals, head);
-    gr = (JSFlowGraphRoots){ .vals = vals->v, .frames = frames, .parked = parked, .acts = vals->a,
-                             .n_vals = vals->n, .n_frames = frames[0] != NULL, .n_parked = parked[0] != NULL,
-                             .n_acts = vals->na };
-    g = JS_FlowGraphSurvey(g_sess_ctx, &gr, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0);
     n_gaps = JS_FlowGraphGap(g_sess_ctx, g, UINT32_MAX, name, sizeof name, &refs);
     for (uint32_t i = 0; i < n_gaps; i++) {
         JS_FlowGraphGap(g_sess_ctx, g, i, name, sizeof name, &refs);
@@ -13763,22 +13800,30 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
     return gaps;
 }
 
-/* The write itself, over the roots and head bytes sale_write_gaps gathered and found whole. */
+/* The write itself, over the roots and head bytes sale_write_gaps gathered and found whole; NULL, with `vals` and
+   `head` still the caller's, when the write's storage was refused. */
 static FlowSold *sale_write(Flow *f, SaleVals *vals, uint8_t *head, size_t head_n) {
-    FlowSold *s = calloc(1, sizeof *s);
+    FlowSold *s;
     JSValue *frames[1] = { f->agents[0].frame };
     void *parked[1] = { f->parked };
     JSFlowGraphRoots gr = { .vals = vals->v, .frames = frames, .parked = parked, .acts = vals->a,
                             .n_vals = vals->n, .n_frames = frames[0] != NULL, .n_parked = parked[0] != NULL,
-                            .n_acts = vals->na, .released = true };
+                            .n_acts = vals->na, .released = true, .refusable = true };
+    JSFlowGraph *g;
 
-    CHECK(s != NULL, "engine: OOM writing a sold member");
     DCHECK(f->delta != NULL && head != NULL, "a member was written with no delta head to write");
     /* One agent's parks ride Flow::parked while the flow is switched out (flow_switch_out); its own slot holds a
        set only while another agent is selected. */
     DCHECK(f->n_agents == 1 && f->cur_agent == 0 && f->agents[0].parked == NULL,
            "a member written for its sale holds parks off its flow's ring, which the write does not take");
-    s->g = JS_FlowGraphWriteFlow(g_sess_ctx, &gr, cow_delta_fork_gen((const CowDelta *)f->delta));
+    g = JS_FlowGraphWriteFlow(g_sess_ctx, &gr, cow_delta_fork_gen((const CowDelta *)f->delta));
+    if (g == NULL) return NULL;
+    s = calloc(1, sizeof *s);
+    if (s == NULL) {   /* refused as the write's own storage is */
+        JS_FlowGraphFree(g_sess_ctx, g);
+        return NULL;
+    }
+    s->g = g;
     s->n_vals = vals->n;
     s->head = head;
     s->head_n = head_n;
@@ -13843,7 +13888,9 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
 /* A sale: the member stays in the registry as a cold-resident stub (flow.h's `cold`) and gives back what its
    bytes or its recipe hold. A member whose every part has a writer is written (sale_write) and its pick
    restores it within the session; any other waits for the session's park, which writes its recipe
-   (cold_park_flow). No request is cancelled.
+   (cold_park_flow). No request is cancelled. A funded sale whose census or survey the allocator refuses inside
+   the block it gave back is withdrawn before anything leaves the member: it stays resident and the refused need
+   sizes the next block; one whose write is refused after the hand-backs waits as an unfunded one.
    Named residual. Not covered: a member with a gap or a named reason (sale_unwritable) is not written, and its
    return re-executes its recipe next session. Next diff builds: the writers the outcome's gap tally names, most
    sales first. Absence shows as: `soldWaitsGap` and `soldWaitsOther` above zero beside `soldRestores`. */
@@ -13857,13 +13904,23 @@ static void engine_sale_release(Flow *tail) {
     uint8_t *head = NULL;
     size_t head_n = 0;
     JSValue stand_ins;
+    SaleCensus census = { .g = NULL };
 
     /* A sale is residency: what it bears (the register's stand-ins) owes no collection. */
     JS_GCResidencyBegin(JS_GetRuntime(g_sess_ctx));
-    if (funded) engine_sale_census_take(tail);
-    else g_sale_unfunded++;
+    if (!funded) g_sale_unfunded++;
+    if (funded && (!engine_sale_census_measure(tail, &census) ||
+                   (gaps = sale_write_gaps(tail, &vals, &head, &head_n)) < 0)) {
+        if (census.g) JS_FlowGraphFree(g_sess_ctx, census.g);
+        sale_vals_free(&vals);
+        free(head);
+        g_sale_refused++;
+        engine_sale_reserve_retake(funded);
+        JS_GCResidencyEnd(JS_GetRuntime(g_sess_ctx));
+        return;
+    }
     if (funded) {
-        gaps = sale_write_gaps(tail, &vals, &head, &head_n);
+        engine_sale_census_record(tail, &census);
         other = sale_unwritable(tail);
     }
     /* The synchronous requests leave with the flow, counted (see g_paged_reqs); an answered HOSTREQ entry still
@@ -13883,10 +13940,12 @@ static void engine_sale_release(Flow *tail) {
     if (!funded) g_sold_waits_unfunded++;
     else if (gaps) g_sold_waits_gap++;
     else if (other) { g_sold_waits_other++; sale_tally(&g_sale_other_reasons, &g_sale_other_reasons_n, other); }
-    else {
-        tail->sold = sale_write(tail, &vals, head, head_n);
+    else if ((tail->sold = sale_write(tail, &vals, head, head_n)) != NULL) {
         head = NULL;
         g_sold_restores++;
+    } else {
+        g_sale_refused++;
+        g_sold_waits_unfunded++;
     }
     sale_vals_free(&vals);
     free(head);
@@ -14010,6 +14069,8 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
        on. A tail flow's dying prefix cannot be a segment the running flow stands on (a shared segment has a second
        reference), so the release moves nothing in the live heap or document. */
     g_reclaim_sales++;
+    /* A withdrawn sale still gave its block back, which is what the asker retries on; the next ask finds the
+       member again, under a block its refused need sized or unfunded. */
     engine_sale_release(tail);
     return 1;
 }
@@ -16002,6 +16063,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->sold_spilled = g_sold_spilled;
     out->restored_spilled = g_restored_spilled;
     out->sale_over_reserve = g_sale_over_reserve;
+    out->sale_refused = g_sale_refused;
     out->sale_reserve_kib = (long)(g_sale_held / 1024);
     out->floor_live_kib = g_floor.live / 1024;
     out->floor_footprint_kib = g_floor.footprint / 1024;

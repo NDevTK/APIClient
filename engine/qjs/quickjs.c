@@ -30,6 +30,7 @@
 #include <inttypes.h>
 #include <string.h>
 #include <assert.h>
+#include <setjmp.h>
 #if !defined(_MSC_VER)
 #include <sys/time.h>
 #if defined(_WIN32)
@@ -47392,7 +47393,9 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
 
 /* JS_FlowReach* — see quickjs.h. The visited set and the work stack are host malloc, not the runtime's, because
    the walk runs inside a RAM-pressure sale and a runtime allocation there would ask for a second sale. The
-   release is spelled `(free)` because this file forbids the raw one for runtime memory, which this is not. */
+   release is spelled `(free)` because this file forbids the raw one for runtime memory, which this is not. A
+   refused growth is the sale's block running out, not the floor: it is recorded and every later visit reads as
+   seen, so the walk ends with what it had counted. */
 static struct {
     JSRuntime *rt;
     uint32_t floor;
@@ -47409,7 +47412,7 @@ static bool reach_seen(const void *p)
         size_t ncap = g_reach.set_cap ? g_reach.set_cap * 2 : 4096, i;
         const void **ns = calloc(ncap, sizeof *ns);
 
-        CHECK(ns != NULL, "flow reach census: OOM growing the visited set");
+        if (ns == NULL) { g_reach.r.refused = true; return true; }
         for (i = 0; i < g_reach.set_cap; i++) {
             const void *q = g_reach.set[i];
             if (!q) continue;
@@ -47468,7 +47471,7 @@ static void reach_mark(JSRuntime *rt, JSGCObjectHeader *gp)
     if (g_reach.stk_n == g_reach.stk_cap) {
         size_t ncap = g_reach.stk_cap ? g_reach.stk_cap * 2 : 1024;
         JSGCObjectHeader **ns = (realloc)(g_reach.stk, ncap * sizeof *ns);
-        CHECK(ns != NULL, "flow reach census: OOM growing the work stack");
+        if (ns == NULL) { g_reach.r.refused = true; return; }
         g_reach.stk = ns; g_reach.stk_cap = ncap;
     }
     g_reach.stk[g_reach.stk_n++] = gp;
@@ -47676,9 +47679,18 @@ struct JSFlowGraph {
     const JSFlowGraphCross *cross;   /* a cross-session read's: its rebuilt objects go to `built` */
 };
 
+/* The open refusable write's escape (JSFlowGraphRoots.refusable), NULL outside one; writes do not nest. A refused
+   host allocation inside it leaves every pointer as it was (realloc keeps the old block), and fg_write frees the
+   partial writer and graph, each of which holds only what it counted. */
+static jmp_buf *fg_refuse;
+static void fg_refused(const void *q)
+{
+    if (q == NULL && fg_refuse != NULL) longjmp(*fg_refuse, 1);
+}
 static void *fg_grow(void *p, size_t n)
 {
     void *q = (realloc)(p, n);
+    fg_refused(q);
     CHECK(q != NULL, "flow graph: OOM growing a serialized graph's host storage");
     return q;
 }
@@ -47706,6 +47718,7 @@ static void fg_map_put(FGMap *m, const void *k, uint32_t v)
     if ((m->n + 1) * 2 > m->cap) {
         FGMap g = { NULL, m->cap ? m->cap * 2 : 256, 0 };
         g.s = calloc(g.cap, sizeof *g.s);
+        fg_refused(g.s);
         CHECK(g.s != NULL, "flow graph: OOM growing an identity table");
         for (size_t i = 0; i < m->cap; i++)
             if (m->s[i].k) fg_map_put(&g, m->s[i].k, m->s[i].v);
@@ -48104,6 +48117,7 @@ static void fg_str_put(FGStrMap *m, const FGStr *k)
     if ((m->n + 1) * 2 > m->cap) {
         FGStrMap g = { NULL, m->cap ? m->cap * 2 : 256, 0 };
         g.s = calloc(g.cap, sizeof *g.s);
+        fg_refused(g.s);
         CHECK(g.s != NULL, "flow graph: OOM growing the string table");
         for (size_t j = 0; j < m->cap; j++)
             if (m->s[j].u) fg_str_put(&g, &m->s[j]);
@@ -48136,6 +48150,8 @@ typedef struct {
     FGMap coros;        /* the coroutine records a survey's frame walk has entered */
     FGMap cfn_ix;       /* JSFlowGraph.cfns by pointer */
     JSObject *rec_owner;   /* the object whose class record fg_record is writing */
+    FGBuf rbuf, abuf, bbuf;   /* the value roots, the activation roots and the bodies, joined at the write's end */
+    void *scratch;      /* a block one writer step holds across fg_put (fg_chain_calls), freed with the writer */
 } FGWriter;
 /* The promise family's bodies, defined beside its records. */
 static void fg_promise(FGWriter *w, FGBuf *out, JSObject *p);
@@ -48271,9 +48287,10 @@ static uint32_t fg_anchor(FGWriter *w, JSValueConst v)
     uint32_t i;
 
     if (fg_map_get(&w->anch, JS_VALUE_GET_PTR(v), &i)) return i;
-    i = g->n_anchors++;
+    i = g->n_anchors;
     g->anchors = fg_room(g->anchors, i, &g->cap_anchors, sizeof *g->anchors);
     g->anchors[i] = js_dup(v);
+    g->n_anchors++;
     fg_map_put(&w->anch, JS_VALUE_GET_PTR(v), i);
     return i;
 }
@@ -48318,12 +48335,16 @@ static void fg_value(FGWriter *w, FGBuf *out, JSValueConst v)
     case JS_TAG_STRING: fg_string(w, out, JS_VALUE_GET_STRING(v)); return;
     case JS_TAG_STRING_ROPE: {
         JSStringRope *r = JS_VALUE_GET_PTR(v);
-        uint8_t *u = fg_grow(NULL, ((size_t)r->len << r->is_wide_char) + 1);
-        uint32_t got = fg_rope_copy(v, u, 0, r->is_wide_char);
+        uint8_t *u;
+        uint32_t got;
+
+        /* held before it is written from, so a refused write frees it with the writer */
+        w->held = fg_grow(w->held, sizeof *w->held * (w->n_held + 1));
+        u = fg_grow(NULL, ((size_t)r->len << r->is_wide_char) + 1);
+        w->held[w->n_held++] = u;
+        got = fg_rope_copy(v, u, 0, r->is_wide_char);
         CHECK(got == r->len, "flow graph: a rope's leaves do not add up to the length it records");
         fg_units(w, out, u, r->len, r->is_wide_char);
-        w->held = fg_grow(w->held, sizeof *w->held * (w->n_held + 1));
-        w->held[w->n_held++] = u;
         return;
     }
     case JS_TAG_OBJECT: {
@@ -48479,14 +48500,13 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
 {
     const uint8_t *b = rec;
     size_t sz = l->self_size ? l->self_size(rec) : l->size;
-    uint8_t *img = fg_grow(NULL, sz);
+    uint8_t *img;
 
-    memcpy(img, rec, sz);
+    if (l->self_size) fg_u32(out, (uint32_t)sz);
+    fg_put(out, rec, sz);   /* the image, its value and field slots then zeroed where it landed */
+    img = out->b + out->len - sz;
     for (int i = 0; i < l->n_val; i++) memset(img + l->val_off[i], 0, sizeof(JSValue));
     for (int i = 0; i < l->n_fields; i++) memset(img + l->fields[i].off, 0, js_record_field_size(l->fields[i].kind));
-    if (l->self_size) fg_u32(out, (uint32_t)sz);
-    fg_put(out, img, sz);
-    (free)(img);
     for (int i = 0; i < l->n_val; i++) fg_value(w, out, *(const JSValue *)(b + l->val_off[i]));
     for (int i = 0; i < l->n_fields; i++) {
         const JSRecordField *f = &l->fields[i];
@@ -48577,9 +48597,10 @@ static void fg_cell(FGWriter *w, FGBuf *out, JSVarRef *vr)
     }
     if (vr->flow_gen <= w->floor) {
         if (!fg_map_get(&w->cell_anch, vr, &i)) {
-            i = g->n_cells++;
+            i = g->n_cells;
             g->cells = fg_room(g->cells, i, &g->cap_cells, sizeof *g->cells);
             g->cells[i] = vr;
+            g->n_cells++;
             JS_REF_COUNT(vr)++;
             fg_map_put(&w->cell_anch, vr, i);
         }
@@ -48930,62 +48951,88 @@ static void fg_body(FGWriter *w, FGBuf *out, uint32_t id)
     }
 }
 
+/* The writer's own storage, given back at the write's end or at a refusal. */
+static void fg_writer_free(FGWriter *w)
+{
+    (free)(w->rbuf.b); (free)(w->abuf.b); (free)(w->bbuf.b); (free)(w->fbuf.b); (free)(w->order); (free)(w->kinds);
+    for (uint32_t i = 0; i < w->n_held; i++) (free)(w->held[i]);
+    (free)(w->held); (free)(w->objs.s); (free)(w->strs.s); (free)(w->anch.s); (free)(w->cells.s); (free)(w->cell_anch.s);
+    (free)(w->shared.s); (free)(w->fvals.b); (free)(w->frame_sfs.s); (free)(w->coros.s); (free)(w->cfn_ix.s);
+    (free)(w->acts.s); (free)(w->scratch);
+    (free)(w);
+}
+
 /* The frames are walked after the value roots and before the bodies, so a body's open cell finds the frame it
-   aliases and an object only a frame reaches is written. */
+   aliases and an object only a frame reaches is written. A refusable write (JSFlowGraphRoots.refusable) escapes
+   from a refused host allocation to here, where the partial graph's counted references are given back by
+   JS_FlowGraphFree; the hold, which takes references on the written objects, allocates before it takes any. */
 static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t floor, bool survey, bool hold,
                              const JSFlowGraphCross *x)
 {
-    FGWriter w = { 0 };
-    FGBuf rbuf = { 0 }, abuf = { 0 }, bbuf = { 0 };
+    FGWriter *w = calloc(1, sizeof *w);
     JSFlowGraph *g = calloc(1, sizeof *g);
+    jmp_buf esc;
 
-    CHECK(g != NULL, "flow graph: OOM allocating a serialized graph");
     DCHECK(!r->cross_session || (!hold && r->n_frames == 0 && r->n_parked == 0 && r->n_acts == 0),
            "a flow graph was asked for its cross-session form over frames or as a held write — the cross-session "
            "writer of frames is not built (solver/cold.h's residual)");
     DCHECK(!x || r->cross_session, "a flow graph was handed born names outside a cross-session write");
-    w.ctx = ctx; w.floor = floor; w.g = g; w.survey = survey; w.cross = r->cross_session; w.x = x;
-    for (int i = 0; i < r->n_vals; i++) fg_value(&w, &rbuf, r->vals[i]);
-    if (r->n_frames || r->n_parked) fg_frames(&w, r);
-    fg_u32(&abuf, (uint32_t)r->n_acts);
-    for (int i = 0; i < r->n_acts; i++) fg_act_root(&w, &abuf, r->acts[i]);
-    for (uint32_t i = 0; i < w.n_order; i++) fg_body(&w, &bbuf, i);
+    DCHECK(!r->refusable || !x, "a cross-session write was asked to be refusable — its built names are handed out as "
+                                "it goes, which a refusal could not take back");
+    DCHECK(fg_refuse == NULL, "flow graph: a write was begun inside a refusable one — the escape is one static");
+    if (r->refusable && (w == NULL || g == NULL)) { (free)(w); (free)(g); return NULL; }
+    CHECK(w != NULL && g != NULL, "flow graph: OOM allocating a serialized graph");
+    if (r->refusable) {
+        if (setjmp(esc)) {
+            fg_refuse = NULL;
+            g_fg_frames = NULL;
+            fg_writer_free(w);
+            JS_FlowGraphFree(ctx, g);
+            return NULL;
+        }
+        fg_refuse = &esc;
+    }
+    w->ctx = ctx; w->floor = floor; w->g = g; w->survey = survey; w->cross = r->cross_session; w->x = x;
+    for (int i = 0; i < r->n_vals; i++) fg_value(w, &w->rbuf, r->vals[i]);
+    if (r->n_frames || r->n_parked) fg_frames(w, r);
+    fg_u32(&w->abuf, (uint32_t)r->n_acts);
+    for (int i = 0; i < r->n_acts; i++) fg_act_root(w, &w->abuf, r->acts[i]);
+    for (uint32_t i = 0; i < w->n_order; i++) fg_body(w, &w->bbuf, i);
     g->n_roots = (uint32_t)r->n_vals;
-    g->n_objs = w.n_order;
-    fg_u32(&g->bytes, w.n_order);
-    if (w.n_order) fg_put(&g->bytes, w.kinds, w.n_order);
-    for (uint32_t i = 0; i < w.n_order; i++)   /* the class of each object whose kind does not fix it */
-        if (w.kinds[i] >= FG_RECORD) fg_u32(&g->bytes, w.order[i]->class_id);
+    g->n_objs = w->n_order;
+    fg_u32(&g->bytes, w->n_order);
+    if (w->n_order) fg_put(&g->bytes, w->kinds, w->n_order);
+    for (uint32_t i = 0; i < w->n_order; i++)   /* the class of each object whose kind does not fix it */
+        if (w->kinds[i] >= FG_RECORD) fg_u32(&g->bytes, w->order[i]->class_id);
     fg_u32(&g->bytes, (uint32_t)r->n_vals);
-    if (rbuf.len) fg_put(&g->bytes, rbuf.b, rbuf.len);
+    if (w->rbuf.len) fg_put(&g->bytes, w->rbuf.b, w->rbuf.len);
     fg_u32(&g->bytes, g->frames.bases);
     fg_u32(&g->bytes, (uint32_t)r->n_frames);
     fg_u32(&g->bytes, (uint32_t)r->n_parked);
-    if (w.fbuf.len) fg_put(&g->bytes, w.fbuf.b, w.fbuf.len);
-    fg_put(&g->bytes, abuf.b, abuf.len);
-    if (bbuf.len) fg_put(&g->bytes, bbuf.b, bbuf.len);
+    if (w->fbuf.len) fg_put(&g->bytes, w->fbuf.b, w->fbuf.len);
+    fg_put(&g->bytes, w->abuf.b, w->abuf.len);
+    if (w->bbuf.len) fg_put(&g->bytes, w->bbuf.b, w->bbuf.len);
     if (x && x->built && !survey)
-        for (uint32_t i = 0; i < w.n_order; i++) x->built(JS_MKPTR(JS_TAG_OBJECT, w.order[i]), x->opaque);
+        for (uint32_t i = 0; i < w->n_order; i++) x->built(JS_MKPTR(JS_TAG_OBJECT, w->order[i]), x->opaque);
     if (hold) {   /* the write's own references, given back or kept by JS_FlowGraphSettle */
         DCHECK(!survey, "flow graph: a survey held what it wrote — a survey's graph is never read");
+        g->held_objs = fg_grow(NULL, sizeof *g->held_objs * (w->n_order + 1));
+        g->held_cells = fg_grow(NULL, sizeof *g->held_cells * (w->n_priv_cells + 1));
+    }
+    fg_refuse = NULL;   /* nothing below allocates */
+    if (hold) {
         g->holding = true;
         g->floor = floor;
-        g->held_objs = fg_grow(NULL, sizeof *g->held_objs * (w.n_order + 1));
-        for (uint32_t i = 0; i < w.n_order; i++) { g->held_objs[i] = w.order[i]; JS_REF_COUNT(w.order[i])++; }
+        for (uint32_t i = 0; i < w->n_order; i++) { g->held_objs[i] = w->order[i]; JS_REF_COUNT(w->order[i])++; }
         for (uint32_t i = 0; i < g->n_acts; i++) JS_REF_COUNT(g->acts[i])++;
-        g->n_held_cells = w.n_priv_cells;
-        g->held_cells = fg_grow(NULL, sizeof *g->held_cells * (w.n_priv_cells + 1));
-        for (size_t j = 0; j < w.cells.cap; j++)
-            if (w.cells.s[j].k) {
-                g->held_cells[w.cells.s[j].v] = (JSVarRef *)w.cells.s[j].k;
-                JS_REF_COUNT(g->held_cells[w.cells.s[j].v])++;
+        g->n_held_cells = w->n_priv_cells;
+        for (size_t j = 0; j < w->cells.cap; j++)
+            if (w->cells.s[j].k) {
+                g->held_cells[w->cells.s[j].v] = (JSVarRef *)w->cells.s[j].k;
+                JS_REF_COUNT(g->held_cells[w->cells.s[j].v])++;
             }
     }
-    (free)(rbuf.b); (free)(abuf.b); (free)(bbuf.b); (free)(w.fbuf.b); (free)(w.order); (free)(w.kinds);
-    for (uint32_t i = 0; i < w.n_held; i++) (free)(w.held[i]);
-    (free)(w.held); (free)(w.objs.s); (free)(w.strs.s); (free)(w.anch.s); (free)(w.cells.s); (free)(w.cell_anch.s);
-    (free)(w.shared.s); (free)(w.fvals.b); (free)(w.frame_sfs.s); (free)(w.coros.s); (free)(w.cfn_ix.s);
-    (free)(w.acts.s);
+    fg_writer_free(w);
     return g;
 }
 
@@ -88135,6 +88182,8 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
     JSValue *cbuf = s->frame.arg_buf, *cend;
     uint32_t i = n;
 
+    DCHECK(w->scratch == NULL, "flow graph: a writer step's scratch block is held twice");
+    w->scratch = ts;
     for (TrampFrame *t = s->tramp_top; t; t = t->up) ts[--i] = t;
     DCHECK(i == 0, "flow graph: a base's chain is not the length its walk counted");
     cend = ts[0]->caller_sp;
@@ -88269,6 +88318,7 @@ static void fg_chain_calls(FGWriter *w, FGBuf *out, JSAsyncFunctionState *s, uin
         fg_links(w, out, t->cont_state, t->cont_kind);
         csf = sf; cb = b; cbuf = base; cend = end;
     }
+    w->scratch = NULL;
     (free)(ts);
 }
 
