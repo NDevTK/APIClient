@@ -4316,7 +4316,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
         f->pin_blob = m->pin_blob;
         m->pin_blob = NULL;
     }
-    f->delta = m->head;
+    if (m->head) flow_delta_attach(f, m->head);   /* a live member's chain is pinned, as every attach pins it */
     m->head = NULL;
     if (!JS_IsUndefined(m->reg)) {
         for (int k = 0, n = pending_count(m->reg); k < n; k++) {
