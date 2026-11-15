@@ -29,7 +29,7 @@ PAGED_DEFINE(RealmTallies, RealmTally)
    Object.prototype — chained in a hash table by address. A delta naming any of them keeps the realm reachable. */
 typedef struct RealmHandle {
     const void         *obj;
-    int                 realm;
+    int                 realm;     /* -1 for a WindowProxy two live realms list */
     int                 which;     /* its index in the realm's four handles */
     long                from_gc;   /* edges some GC object's mark reports naming it */
     struct RealmHandle *next;
@@ -160,7 +160,7 @@ static void holder_edge(void *arg, const void *target) {
     HolderWalk *w = arg;
     RealmHandle *h = handle_of(w, target);
 
-    if (h != NULL && RealmTallies_at(&w->tally, (size_t)h->realm)->holders == 0) h->from_gc++;
+    if (h != NULL && h->realm >= 0 && RealmTallies_at(&w->tally, (size_t)h->realm)->holders == 0) h->from_gc++;
 }
 
 #if APICLIENT_DEV
@@ -215,10 +215,13 @@ static bool holders_census(RealmHolders *out) {
                the Window and the realm borrow), so holding it is not holding the realm. */
             if (k == 1 && window_proxy_destroyed(proxy)) continue;
             if ((h = handle_of(&w, JS_VALUE_GET_PTR(handles[k]))) != NULL) {
-                /* One object two of one realm's handles answers that realm either way; two realms' would make the
-                   census credit one of them with the other's holders. */
-                DCHECKF(h->realm == i, "one object is handle %d of live realm %d and handle %d of live realm %d",
-                        h->which, h->realm, k, i);
+                /* A navigable has one WindowProxy and a realm per timeline that loaded its document, so its proxy
+                   is every such realm's and names none of them: a delta holds a timeline's realm through the
+                   Window its captured proxy record saves. Every other handle is its own realm's. */
+                DCHECKF(h->realm == i || (k == 1 && h->which == 1),
+                        "one object is handle %d of live realm %d and handle %d of live realm %d", h->which, h->realm,
+                        k, i);
+                if (h->realm != i) h->realm = -1;
                 continue;
             }
             h = RealmHandles_at(&w.handles, (size_t)w.n_handles++);
@@ -254,9 +257,11 @@ static bool holders_census(RealmHolders *out) {
         JS_GCEdgesEach(JS_GetRuntime(navigable_realm_at(0)), holder_edge, &w);
         for (long k = 0; k < w.n_handles; k++) {
             const RealmHandle *h = RealmHandles_at(&w.handles, (size_t)k);
-            RealmTally *t = RealmTallies_at(&w.tally, (size_t)h->realm);
+            RealmTally *t;
             long ext;
 
+            if (h->realm < 0) continue;
+            t = RealmTallies_at(&w.tally, (size_t)h->realm);
             if (t->holders != 0) continue;
             ext = JS_ValueRefCount(JS_MKPTR(JS_TAG_OBJECT, (void *)h->obj)) - h->from_gc;
             DCHECKF(ext >= 0, "a handle of an unheld realm reads %ld references from GC edges, above its count",

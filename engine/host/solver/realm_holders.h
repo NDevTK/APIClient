@@ -11,7 +11,8 @@
  * sharing it, so the collection after the last such member is sold is the one that can free it.
  *
  * Per live realm (core/frame/navigable.h), counts the frontier members whose delta (head and frozen chain,
- * cow_delta_objects) owns a reference to its global, its WindowProxy (unless destroyed), its Document object or an
+ * cow_delta_objects) owns a reference to its global, its WindowProxy (unless destroyed, or listed by another live
+ * realm, as a navigable's proxy is by each timeline's realm of it), its Document object or an
  * object whose prototype chain reaches its Object.prototype; for the realms no delta names, counts the references
  * to those handles from outside the GC graph (JS_GCNamedBy), which root a realm against every collection. A
  * null-prototype object of a realm, suspended frames, jobs, foreign world segments and the pre-fork baseline are
