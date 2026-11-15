@@ -523,8 +523,32 @@ static JSValue js_wasm_store_op(JSContext *ctx, JSValueConst this_val, int argc,
     uint8_t b;
     double r = -1;
 
-    (void)this_val;
     if (s == NULL) return JS_ThrowTypeError(ctx, "wasmStoreOp: not a store");
+    /* Over unknown input (a driven function's argument): the op runs on the operands' examples, so the store
+       holds what an example wrote, and the answer is derived from the unknown operands in argument order. An
+       operand with no example writes nothing and answers an unknown with none: no record is written from a
+       value nobody computed. */
+    {
+        JSValueConst unk[3];
+        JSValue ex[4], real = JS_UNDEFINED;
+        int n = 0, k;
+        bool all = true;
+
+        for (k = 1; k < 4; k++)
+            if (concolic_is(argv[k])) unk[n++] = argv[k];
+        if (n > 0) {
+            ex[0] = JS_DupValue(ctx, argv[0]);
+            for (k = 1; k < 4; k++) {
+                ex[k] = concolic_is(argv[k]) ? concolic_example(ctx, argv[k]) : JS_DupValue(ctx, argv[k]);
+                if (concolic_is(argv[k]) && JS_IsUndefined(ex[k])) all = false;
+                DCHECK(!concolic_is(ex[k]), "wasmStoreOp: an unknown's example is itself unknown");
+            }
+            if (all) real = js_wasm_store_op(ctx, this_val, 4, (JSValueConst *)ex);
+            for (k = 0; k < 4; k++) JS_FreeValue(ctx, ex[k]);
+            if (JS_IsException(real)) return real;
+            return concolic_new_derived(ctx, "wasmStoreOp", unk, n, real);
+        }
+    }
     if (JS_ToUint32(ctx, &i, argv[2]) < 0 || JS_ToUint32(ctx, &v, argv[3]) < 0) return JS_EXCEPTION;
     op = JS_ToCString(ctx, argv[1]);
     if (op == NULL) return JS_EXCEPTION;
