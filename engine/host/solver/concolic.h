@@ -657,9 +657,10 @@ int         concolic_candidate_at_root(const char *root);
 #define CONCOLIC_ROOT_SIG_WHOLE 0x80000000u
 uint32_t    concolic_root_sig(JSValueConst v);
 /* What the running flow's deliveries say about a slot with signature `sig`: DELIVERED when the slot was over one
-   declared base whose every read this flow answers with delivered bytes, so the decision was answered by running
-   the real predicate on them and asked nothing; TOUCHES when a delivered base may be among its members (a joint
-   root, a Bloom hit, a hash two declared bases share); NONE when no delivered source is among them. */
+   declared base whose every read this flow answers with delivered bytes (a co-source's pinned bytes among them),
+   so the decision was answered by running the real predicate on them and asked nothing; TOUCHES when a delivered
+   base may be among its members (a joint root, a Bloom hit, a hash two declared bases share); NONE when no
+   delivered source is among them. */
 #define CONCOLIC_ROOT_SIG_NONE      0
 #define CONCOLIC_ROOT_SIG_TOUCHES   1
 #define CONCOLIC_ROOT_SIG_DELIVERED 2

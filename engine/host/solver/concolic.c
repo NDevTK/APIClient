@@ -4862,9 +4862,11 @@ static int root_sig_against(uint32_t sig, const char *src) {
     return (sig & (1u << (h % 31u))) ? CONCOLIC_ROOT_SIG_TOUCHES : CONCOLIC_ROOT_SIG_NONE;
 }
 
-/* See concolic.h. The delivered sources are src_delivered's own population: the candidate's read, the gate
-   bases and the further deliveries. The candidate's root members join the partial half only, so a slot over an
-   undeclared root the candidate substitutes beneath is never read as untouched. */
+/* See concolic.h. The delivered sources are src_delivered's own population, the candidate's read, the gate bases
+   and the further deliveries, and the co-sources, whose reads answer the bytes the world holds pinned
+   (concolic_set_cosources): a delivery too, so a recorded decision over one is answered by the real predicate on
+   those bytes. The candidate's root members join the partial half only, so a slot over an undeclared root the
+   candidate substitutes beneath is never read as untouched. */
 int concolic_root_sig_delivered(uint32_t sig) {
     const char *p;
     size_t n;
@@ -4876,6 +4878,8 @@ int concolic_root_sig_delivered(uint32_t sig) {
     for (int i = 0; i < g_gbase_n; i++) ROOT_SIG_TAKE(g_gbase_src[i]);
     for (int i = 0; i < g_dl_n; i++) ROOT_SIG_TAKE(g_dl_src[i]);
 #undef ROOT_SIG_TAKE
+    for (int i = 0; i < g_co_n; i++)
+        if ((v = root_sig_against(sig, g_co_src[i])) > best) best = v;
     if (best == CONCOLIC_ROOT_SIG_NONE && !(sig & CONCOLIC_ROOT_SIG_WHOLE) && g_cand_at && src_delivered(g_cand_at))
         for (int i = 0; root_member(g_cand_root, i, &p, &n); i++)
             if (sig & (1u << (root_name_hash(p, n) % 31u))) return CONCOLIC_ROOT_SIG_TOUCHES;
