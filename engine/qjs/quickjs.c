@@ -50608,8 +50608,7 @@ static JSStepHdr *fg_rmachine(FGReader *r)
     memcpy(h, fg_take(r, sz), sz);
     CHECK(h->def == def && h->argc == (int)argc, "flow graph: a machine's bytes disagree with its definition");
     h->census_prev = h->census_next = NULL;
-    h->outer = NULL;
-    h->outer_kind = CONT_NONE;
+    h->outer = NULL;   /* the requester is the chain's next link, which fg_rlinks binds against this kind */
     h->argv = (JSValue *)((uint8_t *)h + sz);
     for (uint32_t i = 0; i < argc; i++) h->argv[i] = fg_rvalue(r);
     h->this_val = fg_rvalue(r);
@@ -50661,7 +50660,11 @@ static void *fg_rlinks(FGReader *r, uint8_t kind)
         } else first = st;
         prev = st; prev_kind = kind; prev_off = off;
         kind = fg_r8(r);
-        if (kind != CONT_NONE && !cont_kind_recordless(kind) && !fg_r8(r)) {
+        CHECK(!(prev_kind == CONT_STEP || prev_kind == CONT_STEP_YIELD) || ((JSStepHdr *)prev)->outer_kind == kind,
+              "flow graph: a machine's bytes name a requester kind its chain did not write");
+        /* A requester with no record (a for-of `.next()`, an iterator step's call, a setter) is its kind alone,
+           and its delivery routes by that kind, so it is bound here as an absent recorded one is. */
+        if (kind != CONT_NONE && (cont_kind_recordless(kind) || !fg_r8(r))) {
             cont_outer_set(prev, prev_kind, NULL, kind);
             break;
         }
