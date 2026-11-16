@@ -31,7 +31,8 @@ typedef enum {
        a payload is substituted at, the declared browser source the bytes arrive through, and that root's derived
        rows (concolic_source_chain; an empty field for none). */
     RECIPE_FINDING = 'F',
-    /* P piece*: the payload delivered at the source, a pieced value whose witness markers are `@w` slots. */
+    /* P piece*: the payload delivered at the source, a pieced value whose witness markers are `@w` slots; a
+       request finding's has none, since its fire is the request leaving for the attacker's host. */
     RECIPE_PAYLOAD = 'P',
     /* W frames path: a sink write the finding's search owns, by the call path the page stood on when it handed
        the sink its value (JS_RunningCallPathHash: its frame count in decimal, its hash in 16 lower-case hex).

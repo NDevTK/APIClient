@@ -1579,9 +1579,8 @@ char *solve_record_recipe(JSContext *ctx, const char *head, char *const *gsrc, c
 /* The running flow's recipe (solver/recipe.h), which just fired search `e`'s finding `fd`: the inputs a re-fire
    executes, into `fd`'s recipe, its length, its digest and the marker its witness fired under, empty for the
    request class, whose fire is the request leaving for the attacker's host and whose breakout carries no witness.
-   Named residual. Not covered: a request finding's re-fire, whose recipe payload has no witness slot. Next diff
-   builds: the attacker's host named under the session's marker, as a re-fire's slot. Absence shows as: a request
-   finding's recipe that solve_recipe_member refuses with `the recipe's payload carries no witness slot`. */
+   Its re-fire needs no slot either: the re-fire's record is the member's (refire_of), and live verify attributes
+   the request to its session by the document it delivered (offscreen-brain.js _probeRequestHits). */
 static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
 {
     const Flow *f = flow_running();
@@ -2788,7 +2787,7 @@ int solve_recipe_member(const char *text, size_t len, const char *marker, const 
     e = cls < 0 ? NULL : search_of(r->src, cls);
     recipe_digest_hex(text, len, digest);
     *why = cls < 0 ? "the recipe names a sink class this build does not have"
-         : !slot ? "the recipe's payload carries no witness slot"
+         : !slot && cls != SINK_REQUEST ? "the recipe's payload carries no witness slot"
          : !r->nwrite ? "the recipe names no sink write"
          : e && e->root && strcmp(e->root, r->root) ? "this instance's search for the recipe's finding has another root"
          : NULL;
