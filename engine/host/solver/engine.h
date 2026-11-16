@@ -737,6 +737,12 @@ enum { ENGINE_ANSWER_HOST, ENGINE_ANSWER_PEER };
    arrival word (engine_arrival_token), present exactly when `world` is; the arm that takes the answer takes it. */
 int      engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
                             int completion, int source);
+/* The trusted zone's answer to a rendezvous that is a network send (XHR §3.5.6's fetch, an `xhr.send` op): its reply
+   record `value`, whose body is null for the network error, and the two statements engine_provide takes, `how`
+   (solver/reply_record.h's words) and `reach` (a provenance word). Recorded in the reply store under the request's
+   identity and stamped on the asking entry, whose flow's trail then names it, and delivered as a host answer.
+   Returns engine_host_answer's answer. A send's answer arrives through here only, and nothing else does. */
+int      engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char *reach, JSValueConst value);
 /* The peer's word that no timeline holding the rendezvous `req` names will answer again (`remoteop.exhausted`).
    Marks every entry of the request; an unanswered one, a standby or an issuer nothing answered, retires at its
    flow's next step. Returns how many waiting entries it reached. */

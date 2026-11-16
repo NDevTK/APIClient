@@ -684,6 +684,23 @@
                  "is a number or a document NAME is" }],
         reply: [WORKING_SET] },
 
+      /* The answer to a rendezvous that is a network send (an `xhr.send` op), which the engine records as a reply
+         under the request's identity, as it records a Provide: HostAnswer refuses such an answer. */
+      { ordinal: 41, name: "HostReply",
+        params: [
+          { name: "request", type: "int32", retained: false,
+            why: "the id engine_host_reply walks every flow's register for, on HostAnswer's rule" },
+          { name: "how", type: "string", retained: false,
+            why: "how this zone produced the answer: `sent`, `answered-locally` or `unknown`, Provide's words" },
+          { name: "reach", type: "string", retained: false,
+            why: "the asking document's reach, off this zone's record of it: a provenance word, as Provide's" },
+          { name: "answer", type: "string", retained: false,
+            why: "the reply record as JSON (Fetch §2.2.6 \"Responses\"' status, status message, header list, URL " +
+                 "list, type and computed type), a record with no body for the network error" },
+          { name: "body", type: "array<uint8>?", retained: false,
+            why: "the reply's bytes beside the record; `null` is the network error's absent body" }],
+        reply: [WORKING_SET] },
+
       { ordinal: 16, name: "GetHostNotices",
         params: [],
         reply: [

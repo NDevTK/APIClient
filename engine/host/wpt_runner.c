@@ -1225,8 +1225,9 @@ static int wpt_request_finish(JSContext *ctx, WptRequest *r)
         JSValue reply = wpt_reply_value(ctx, r, status, &r->hdrs, body, len);
         if (r->deliver == WPT_DELIVER_XHR) {
             /* Also the host's own — XHR §3.5.6's fetch, answered out of the network; a network error is a
-               reply that component reads, never a thrown value. */
-            engine_host_answer(ctx, r->id, NULL, NULL, reply, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST);
+               reply that component reads, never a thrown value. Through the reply seam, which records it, as
+               this host's provides are recorded: a send it made, for its one document a person opened. */
+            engine_host_reply(ctx, r->id, REPLY_HOW_TOKEN_SENT, PENDING_PROVENANCE_OBSERVED, reply);
             filled = 1;
         } else {
             /* This host is the server the request reaches, and its one document is the session's own. */

@@ -4191,16 +4191,16 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
      removed at finalize, so nothing in this realm is freed by hand or can read the instance's memory. */
   eng.lines = lines; eng.fkey = fkey; eng.prior = prior; eng.persist = persist;
   eng.fetched = fetched; eng.fetchedDocument = fetchedDocument; eng.fetchedXhr = fetchedXhr;
-  /* A re-fire instance sends nothing (refireAnswer).
-     Named residual. Not covered: a document load or an XMLHttpRequest the fired path consumed, which no `R` entry
-     names: the engine records a reply only where a pending fill answers it (engine.c's engine_provide), and
-     these are host answers (engine_host_answer). Next diff builds: a host answer recorded on the asking flow's
-     reply trail, then answered here from its `R` entry as a fetch is. Absence shows as: a re-fire diverging on
-     a frame or an XMLHttpRequest the fired path loaded. */
+  /* A re-fire instance sends nothing: a fetch and an XMLHttpRequest are answered from the recipe's `R` entries
+     (refireAnswer), which the engine records for both (engine_provide, engine_host_reply).
+     Named residual. Not covered: a document load the fired path consumed, which no `R` entry names: its answer is a
+     host answer (engine_host_answer) the engine does not record. Next diff builds: the load's answer recorded as a
+     reply under its request, then answered here from its `R` entry. Absence shows as: a re-fire diverging on a
+     frame the fired path loaded. */
   if (eng.refire !== null) {
     eng.fetchedDocument = async (u) => ({ url: u, headers: {}, bytes: null, declined: "refire-unrecorded",
                                           setCookies: [] });
-    eng.fetchedXhr = async () => ({ declined: "refire-unrecorded" });
+    eng.fetchedXhr = (rec) => refireXhrAnswer(eng, rec);
   }
   eng.code = code; eng.html = html; eng._forceparkSteps = _forceparkSteps;
   /* The document's reach grade, asserted at the one door every instance passes, because the three closures
@@ -4697,7 +4697,8 @@ async function engineFetchXhr(eng, rec, doc, signal, onBodyRead) {
       CHECK(r.refusal.kind === "network" || r.refusal.kind === "decline",
             "safeFetch graded an XHR's refusal `" + r.refusal.kind + "`, which is neither word it states");
       if (r.refusal.kind === "decline") return { declined: r.refusal.reason };
-      return { meta: { status: 0, statusText: r.statusText, headers: [] }, bytes: null };
+      /* `unknown`, for engineProvide's residual: a refusal before any send folds with a failure after one. */
+      return { meta: { status: 0, statusText: r.statusText, headers: [] }, bytes: null, how: "unknown" };
     }
     /* The type the chokepoint computed, relayed as `fetched` does: this zone is the only one that may answer
        it (safeFetch saw the body and ran the sniff), and solver/reply_decode.c reads `computedType` rather than
@@ -4706,15 +4707,20 @@ async function engineFetchXhr(eng, rec, doc, signal, onBodyRead) {
            "safeFetch answered an XHR with no computed content type — solver/reply_decode.c reads this " +
            "field instead of re-deriving a type from the raw header, so an absent stamp is a producer " +
            "that failed and never a resource whose type is unknown");
+    /* The URL list and filtered type are the record's as `fetched` relays them: the engine records the reply
+       under the request (engine_host_reply), and a recipe's `R` entry states both. */
+    DCHECK(Array.isArray(r.urlList) && r.urlList.length >= 1 &&
+           (r.type === "basic" || r.type === "cors" || r.type === "opaque"),
+           "safeFetch answered an XHR with no URL list or no filtered-response type — it states both on every reply");
     return { meta: { status: r.status, statusText: r.statusText, headers: Object.entries(r.headers),
-                     computedType: r.computedType },
-             bytes: r.body };
+                     urlList: r.urlList, computedType: r.computedType, type: r.type },
+             bytes: r.body, how: "sent" };
   } catch (e) {
     /* A thrown fetch is the network error that becomes the page's `error` event (XHR §3.5.6 handle errors);
        an invariant abort is rethrown. No `body` key in the record: `bytes: null` states there are none, and a
        second spelling is what `fetch_reply_set_body` DCHECKs against. */
     RETHROW_FATAL(e);
-    return { meta: { status: 0, statusText: "", headers: [] }, bytes: null };
+    return { meta: { status: 0, statusText: "", headers: [] }, bytes: null, how: "unknown" };
   }
 }
 /* One pending line, split in one place, mirroring the engine's `engine_pending_split` so the grammar cannot
@@ -5102,7 +5108,7 @@ async function engineKeepBody(eng, a) {
    and written to IndexedDB under `refire:<digest>` (lib/persistence.js), so a record outlives the offscreen
    document as the finding does; a session reads it back from there when this document's map has none.
    Named residual. Not covered: a body the instance was handed on a path this zone did not keep (a cross-agent
-   answer, an XMLHttpRequest). Next diff builds: every reply path through engineKeepBody. Absence shows as: a
+   answer). Next diff builds: every reply path through engineKeepBody. Absence shows as: a
    re-fire declining `refire-body-unkept` for a reply its recipe records. */
 const _refireRecords = new Map();
 const REFIRE_RECORD_KEY = (digest) => "refire:" + digest;
@@ -5199,6 +5205,25 @@ async function refireAnswer(eng, method, mode, policy, referrer, url, credential
   return { meta: { status: r.status, statusText: r.text, headers, urlList: r.urls.split("\n"),
                    computedType: r.sniffed, type: r.type },
            bytes };
+}
+/* A re-fire instance's XMLHttpRequest (its `xhr.send` record `rec`), answered from the recipe as refireAnswer
+   answers a fetch, by the identity the engine records it under (engine_host_reply): fetchedXhr's answer shape, a
+   recorded network error as XHR §3.5.6's record with no body, `answered-locally` since nothing is sent. The
+   record is the instance's statement and so input: one xhrRecordRefusal refuses retires the instance. */
+async function refireXhrAnswer(eng, rec) {
+  let q;
+  try { q = JSON.parse(rec); } catch (_) { q = undefined; }
+  const refused = xhrRecordRefusal(q, rec);
+  if (refused !== null) {
+    if (!eng._crashed) engineRefuse(eng, refused);
+    return { refused };
+  }
+  const body = requestBodyOf(q);
+  const a = await refireAnswer(eng, q.method, q.mode, q.referrerPolicy, q.referrer, q.url, q.credentials,
+                               { body: body.body });
+  if (a !== null && "refusal" in a) return { declined: a.refusal.reason };
+  if (a === null) return { meta: { status: 0, statusText: "", headers: [] }, bytes: null, how: "answered-locally" };
+  return { meta: a.meta, bytes: a.bytes, how: "answered-locally" };
 }
 /* The header list and body of one pending line, by the line's identity (content.mojom.Renderer.GetRequest):
    `{headers: [[name, value, class], …], body: Uint8Array | null, bodyClass}`, each header value with the
@@ -6305,7 +6330,8 @@ async function engineServiceHostRequests(eng) {
         (r) => {
           DCHECK(!r.refused, "a retired instance's XMLHttpRequest answer was delivered — engineDeliverLanded reads " +
                              "the crashed mark before every delivery");
-          return r.declined ? engineDeclineRendezvous(eng, id, r.declined) : engineAnswer(eng, id, r.meta, r.bytes);
+          return r.declined ? engineDeclineRendezvous(eng, id, r.declined)
+                            : engineReply(eng, id, r.how, askerDoc.reach, r.meta, r.bytes);
         },
         null);
       continue;
@@ -6457,6 +6483,15 @@ async function engineDeclineRendezvous(eng, id, reason) {
    normal completion: this zone fetched bytes and ran no program that could throw. */
 async function engineAnswer(eng, id, meta, bytes) {
   await eng.r.renderer.hostAnswer({ request: id, answer: JSON.stringify(meta), completion: 0, body: bytes });
+}
+/* A network send's answer (an `xhr.send` rendezvous), which the engine records under the request's identity: the
+   reply record and its bytes, how this zone produced it and the asking document's reach, as engineProvide states
+   them. Its body is kept on the instance by digest (engineKeepBody), so a re-fire record can carry it. */
+async function engineReply(eng, id, how, reach, meta, bytes) {
+  DCHECK(typeof how === "string" && typeof reach === "string",
+         "a send's answer states no `how` or no `reach` — fetchedXhr states how, and the asker's record its reach");
+  if (bytes instanceof Uint8Array) await engineKeepBody(eng, { meta, bytes });
+  await eng.r.renderer.hostReply({ request: id, how, reach, answer: JSON.stringify(meta), body: bytes });
 }
 async function engineFinalize(eng) {
   /* Ask the engine for its result (qjs_result, the same composition qjs_emit_partial makes), before teardown,

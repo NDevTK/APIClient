@@ -2684,6 +2684,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/refire.h"
 #include "fixture/refiredrive.h"
 #include "fixture/refirereq.h"
+#include "fixture/refirexhr.h"
 #include "fixture/determinism.h"
 #include "fixture/keyfork.h"
 #include "fixture/regexfacet.h"
@@ -3651,6 +3652,7 @@ TF_DOCS[] = {
     { "refire", HTML_REFIRE },
     { "refiredrive", HTML_REFIREDRIVE },
     { "refirereq", HTML_REFIREREQ },
+    { "refirexhr", HTML_REFIREXHR },
     { "determinism", HTML_DETERMINISM },
     { "keyfork", HTML_KEYFORK },
     { "regexfacet", HTML_REGEXFACET },
@@ -11548,7 +11550,12 @@ static int hostreq_answer_all(JSContext *ctx)
                already have read. */
             /* This fixture stands in for the trusted zone and answers out of its own tables, so every answer
                it gives is a NORMAL completion — there is no peer program here to have thrown in one. */
-            n += engine_host_answer(ctx, id, NULL, NULL, v, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST);
+            /* A send's answer goes through the reply seam, which records it, under the words this host's provides
+               state. */
+            if (!strncmp(tab + 1, "xhr.send\t", 9))
+                n += engine_host_reply(ctx, id, TF_REPLY_HOW, TF_REPLY_REACH, v);
+            else
+                n += engine_host_answer(ctx, id, NULL, NULL, v, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST);
             JS_FreeValue(ctx, v);
         }
         p = end + 1;
@@ -28131,6 +28138,59 @@ static void fixture_ask_refiredrive(const char *js) {
     g_rd_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
 }
 
+/* The re-fire-past-an-XHR document's ask (fixture_ask_refirexhr): solve_refire's answer, -1 before the ask, and
+   how many `R` entries of the finding's recipe name the send's address, -1 before it is read. */
+static int g_rx_a = -1, g_rx_replies = -1;
+
+/* The rows of the `refirexhr` document (fixture/refirexhr.h): the finding fires in an XMLHttpRequest's load
+   handler, its recipe names the send's reply as an `R` entry, and a re-fire of it under a session marker meets
+   that entry. */
+TF_UNIT void probes_refirexhr(const char *js, Probe *tab, int *n) {
+    char hs[1024] = "";
+    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    const char *f_why = NULL, *q_why = NULL, *r_why = NULL, *wa = "postMessage(" TF_REFIRE_A ",";
+    int f_tt = 1, q_tt = 1, r_tt = 1;
+
+    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the load handler's write never fired");
+    fold_row(&q_tt, &q_why, g_rx_replies == 1,
+             "the finding's recipe names no `R` entry for the XMLHttpRequest its fired path consumed");
+    fold_row(&r_tt, &r_why, g_rx_a == 1, "a re-fire of the finding under a session marker was not queued");
+    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1,
+             "the re-fire of a recipe with an XMLHttpRequest's `R` entry states no poc carrying its marker's witness");
+    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a recipe with an XMLHttpRequest's `R` "
+                                                          "entry diverged");
+    const Probe rows[] = {
+        { "rx-fired", f_tt, "rxOut", SESS_EXPLORE, f_why },
+        { "rx-recipe-reply", q_tt, "rxOut", SESS_EXPLORE, q_why, .gate = "rx-fired" },
+        { "rx-refired", r_tt, "rxOut", SESS_EXPLORE, r_why, .gate = "rx-recipe-reply" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The re-fire-past-an-XHR document's host act, asked at rest once its search fired in `js`: the recipe's `R`
+   entries for the send's address counted, and one re-fire under a session marker. */
+static void fixture_ask_refirexhr(const char *js) {
+    char hs[1024] = "";
+    size_t len;
+    char *text;
+    const char *why = NULL;
+    Recipe *r;
+
+    if (g_rx_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "innerHTML", hs) != S_FIRED)
+        return;
+    text = rf_recipe_of(js, &len);
+    r = text ? recipe_read(text, len, &why) : NULL;
+    g_rx_replies = 0;
+    for (int i = 0; r && i < r->nreply; i++)
+        g_rx_replies += !strcmp(r->reply[i].url, "https://x.test/data/jsonrest-x.json") &&
+                        !strcmp(r->reply[i].method, "GET");
+    recipe_free(r);
+    free(text);
+    g_rx_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+}
+
 /* The re-fire-of-a-request document's ask (fixture_ask_refirereq): solve_refire's answer, -1 before the ask. */
 static int g_rr_a = -1;
 
@@ -37603,6 +37663,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_refire);
     PROBES_DOC(probes_refiredrive);
     PROBES_DOC(probes_refirereq);
+    PROBES_DOC(probes_refirexhr);
     PROBES_DOC(probes_determinism);
     PROBES_DOC(probes_keyfork);
     PROBES_DOC(probes_regexfacet);
@@ -38237,6 +38298,13 @@ static int fixture_have_answers(void) {
 
         CHECK(rj, "the fixture could not render the result document the re-fire act reads");
         fixture_ask_refiredrive(rj);
+        free(rj);
+    }
+    if (g_doc == HTML_REFIREXHR && g_sess == SESS_EXPLORE && g_rx_a < 0) {
+        char *rj = tf_result_text(g_probe_ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refirexhr(rj);
         free(rj);
     }
     if (g_doc == HTML_REFIREREQ && g_sess == SESS_EXPLORE && g_rr_a < 0) {
@@ -50348,6 +50416,26 @@ static int abi_pay(void)
                 free(json);
                 free(body);
             }
+            paid++;
+        } else if (!strcmp(verb, "reply")) {
+            /* A send's answer (qjs_host_reply): `reply<TAB>id<TAB>how<TAB>reach<TAB>record<TAB>body`. */
+            const char *id_f = abi_take(&p, "request id"), *how_f = abi_take(&p, "reply how"),
+                       *reach_f = abi_take(&p, "reply reach");
+            char *end, *json;
+
+            json_f = abi_take(&p, "reply record");
+            body_f = abi_take(&p, "reply body");
+            CHECKF(p == NULL, "a reply carries a field after its body — this host is OLDER than the zone that wrote "
+                              "it. trailing=[%s]", p ? p : "");
+            id = strtoul(id_f, &end, 10);
+            CHECKF(*id_f != '\0' && *end == '\0', "a reply names a request id that is not a number: `%s`", id_f);
+            json = abi_bytes(json_f, &json_n, "reply record");
+            body = abi_maybe_bytes(body_f, &body_n, "reply body");
+            DCHECK(json_n == strlen(json), "a reply record carries a NUL — it reaches the ABI as a C string");
+            DCHECK(body_n <= (size_t)UINT_MAX, "a reply's body is longer than the ABI's length parameter can name");
+            qjs_host_reply((unsigned)id, how_f, reach_f, json, body, (unsigned)body_n);
+            free(json);
+            free(body);
             paid++;
         } else if (!strcmp(verb, "join")) {
             /* A second document of this instance's origin-keyed agent cluster (SECURITY.md: one instance per

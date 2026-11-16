@@ -1342,11 +1342,12 @@ async function main() {
       settle(declineAnswer(id, raw.refusal.reason));
       return;
     }
+    /* A send's answer is a `reply` (qjs_host_reply): the record whole, how it was produced and the asking
+       document's reach, which the engine records it under, as a `provide` states them. */
     const rec = replyRecord(raw, `the XMLHttpRequest ${abs}`);
-    const meta = rec ? { status: rec.meta.status, statusText: rec.meta.statusText, headers: rec.meta.headers,
-                         computedType: rec.meta.computedType }
-                     : { status: 0, statusText: raw.statusText, headers: [] };
-    settle(['answer', String(id), b64(JSON.stringify(meta)), '0', rec ? b64(rec.bytes) : ABSENT].join('\t'));
+    const meta = rec ? rec.meta : { status: 0, statusText: raw.statusText, headers: [] };
+    settle(['reply', String(id), rec ? 'sent' : 'unknown', doc.reach, b64(JSON.stringify(meta)),
+            rec ? b64(rec.bytes) : ABSENT].join('\t'));
   };
 
   const workFetch = async (e, id, judged, destination, initiator, provenance, pinned, driven, credentials,

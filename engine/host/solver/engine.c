@@ -1230,6 +1230,9 @@ static long long g_gc_sale_batches, g_gc_sale_objects;
 static uint64_t g_pressure_batch_live;
 static uint64_t g_pressure_yield;
 
+/* Whether the rendezvous op `op` is a network send the zone answers with a reply record (an `xhr.send`). */
+static int host_op_is_send(const char *op) { return !strncmp(op, "xhr.send\t", 9); }
+
 uint32_t engine_host_request(JSContext *ctx, const char *op) {
     Flow *f = flow_running();
     JSValue e;
@@ -1245,6 +1248,9 @@ uint32_t engine_host_request(JSContext *ctx, const char *op) {
     /* Which document asked: the realm the operation was entered with. The trusted zone judges the request
        against that document's record (engine_host_requests). */
     pending_set_int(e, PEND_DOC, (int)document_environment_doc(ctx));
+    /* A network send takes a park slot, as pending_park_request's parks do: its answer is a reply record that a
+       trail row names by the slot (host_reply_record). */
+    if (host_op_is_send(op)) pending_set_int(e, PEND_SLOT, ++f->park_slots);
     id = mint_req();   /* the ask half of the rate above, counted at the mint */
     /* Both names of one rendezvous, equal at the first ask and not the same field. `PEND_REQ` is what this
        returns, so the asking machine stores it in its step state, inside a frame a fork clones verbatim;
@@ -1696,8 +1702,91 @@ static StepUnit deliver_admits(JSContext *ctx, const Flow *f, const char *vec);
 static int peer_marks_word_ok(const char *word, size_t len);
 static long g_peer_marks_refused;
 
+/* One string member `k` of the send record `q` (xml_http_request.c's xhr_request_op), owned. */
+static char *send_record_str(JSContext *ctx, JSValueConst q, const char *k) {
+    JSValue v = JS_GetPropertyStr(ctx, q, k);
+    const char *s = JS_ToCString(ctx, v);
+    char *out;
+
+    DCHECKF(JS_IsString(v), "an xhr.send record states no `%s` — xhr_request_op writes every member", k);
+    CHECK(s != NULL, "engine: OOM reading a send record's member");
+    out = reclaim_strdup(s);
+    CHECK(out != NULL, "engine: OOM reading a send record's member");
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, v);
+    return out;
+}
+
+static const char *engine_asker_name(JSValueConst p);
+
+/* The answer `value` to send entry `p`, recorded in the reply store under the request's identity, read off the
+   entry's op as the engine wrote it, and stamped on the entry beside the park slot its ask took, so
+   engine_trail_arrivals rows it on its flow's trail. A record whose body is null is the network error (XHR §3.5.6
+   "The send() method" leaves the response one) and is recorded as JS_NULL, as engine_provide records one. */
+static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, const char *how,
+                              const char *reach, JSValueConst value) {
+    const char *rec = op + 9;
+    JSValue q = JS_ParseJSON(ctx, rec, strlen(rec), "<xhr.send>"), bv, rb;
+    char *method, *mode, *policy, *referrer, *url, *cred;
+    ReplyRecordKey k = { 0 };
+    uint64_t id;
+
+    DCHECK(!JS_IsException(q) && JS_IsObject(q), "an xhr.send op's record is not the JSON object xhr_request_op wrote");
+    DCHECK(pending_get_int(p, PEND_SLOT) > 0 && pending_get_int(p, PEND_REPLY_ID) == 0,
+           "a send's answer is recorded on an entry with no park slot, or one already recorded — engine_host_request "
+           "counts the slot and a send is answered once");
+    method = send_record_str(ctx, q, "method"); mode = send_record_str(ctx, q, "mode");
+    policy = send_record_str(ctx, q, "referrerPolicy"); referrer = send_record_str(ctx, q, "referrer");
+    url = send_record_str(ctx, q, "url"); cred = send_record_str(ctx, q, "credentials");
+    k = (ReplyRecordKey){ method, mode, policy, referrer, url, cred, 0, { 0 } };
+    bv = JS_GetPropertyStr(ctx, q, "body");
+    if (!JS_IsNull(bv)) {
+        const char *b64 = JS_ToCString(ctx, bv);
+        size_t bl = b64 ? strlen(b64) : 0, n;
+        uint8_t *bytes = reclaim_malloc(JS_Base64DecodedMax(bl) + 1);
+        int err = 0;
+
+        DCHECK(JS_IsString(bv), "an xhr.send record's body is neither null nor base64 text");
+        CHECK(b64 != NULL && bytes != NULL, "engine: OOM reading a send record's body");
+        n = JS_Base64Decode(bytes, JS_Base64DecodedMax(bl) + 1, b64, bl, &err);
+        DCHECK(!err, "an xhr.send record's body is not RFC 4648 §4 base64 — xhr_request_op encodes it");
+        reply_record_key_body(&k, bytes, n);
+        free(bytes);
+        JS_FreeCString(ctx, b64);
+    }
+    JS_FreeValue(ctx, bv);
+    rb = JS_IsObject(value) ? JS_GetPropertyStr(ctx, value, "body") : JS_NULL;
+    if (!JS_IsNull(rb) && !JS_IsUndefined(rb)) {
+        JSValue ul = JS_GetPropertyStr(ctx, value, "urlList");
+
+        DCHECK(JS_IsArray(ul), "a send's reply record carries no URL list — the zone states Fetch §2.2.6's list on "
+                               "every reply it answers a send with");
+        JS_FreeValue(ctx, ul);
+    }
+    id = reply_record_add(ctx, &k, engine_asker_name(p), engine_provenance_of_token(reach),
+                          (int)pending_get_int(p, PEND_PROV), (int)pending_get_int(p, PEND_DRIVEN),
+                          reply_how_of_token(how), JS_IsNull(rb) || JS_IsUndefined(rb) ? JS_NULL : value);
+    pending_set_int(p, PEND_REPLY_ID, (int64_t)id);
+    JS_FreeValue(ctx, rb);
+    JS_FreeValue(ctx, q);
+    free(method); free(mode); free(policy); free(referrer); free(url); free(cred);
+}
+
+static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
+                       int completion, int source, const char *how, const char *reach);
+
 int engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
                        int completion, int source) {
+    return host_answer(ctx, req, world, marks, value, completion, source, NULL, NULL);
+}
+
+int engine_host_reply(JSContext *ctx, uint32_t req, const char *how, const char *reach, JSValueConst value) {
+    DCHECK(how != NULL && reach != NULL, "a send's answer states no `how` or no `reach`");
+    return host_answer(ctx, req, NULL, NULL, value, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST, how, reach);
+}
+
+static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
+                       int completion, int source, const char *how, const char *reach) {
     int extra = 0, fixed = 0, refused = 0;
     StepUnit verdict;
 
@@ -1773,6 +1862,19 @@ int engine_host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
                        (source == ENGINE_ANSWER_PEER && !pending_get_int(p, PEND_ANSWER_EXHAUSTED)),
                        "a standby took an answer that is not a peer timeline's — a zone answer, or one arriving "
                        "after the peer said every timeline had answered");
+                if (source == ENGINE_ANSWER_HOST) {
+                    JSValue ov = pending_get(p, PEND_OP);
+                    const char *op = JS_ToCString(ctx, ov);
+
+                    CHECK(op != NULL, "engine: OOM reading an answered rendezvous's op");
+                    DCHECKF((how != NULL) == host_op_is_send(op),
+                            "a rendezvous was answered through the wrong seam — a network send's answer arrives "
+                            "through engine_host_reply, which states how it was produced, and no other answer "
+                            "does (op `%.40s`)", op);
+                    if (how) host_reply_record(ctx, p, op, how, reach, value);
+                    JS_FreeCString(ctx, op);
+                    JS_FreeValue(ctx, ov);
+                }
                 pending_set(p, PEND_VALUE, JS_DupValue(ctx, value));
                 pending_set(p, PEND_COMPLETION, JS_NewInt32(ctx, completion));
                 /* The timeline is written with the value, so a flow that took an answer can address its next
@@ -4405,8 +4507,9 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
         }
         JS_FreeValue(ctx, tok);
     }
-    /* Named residual. Not covered: a streamed reply, a rendezvous answer (engine_host_answer) and a decline
-       (engine_decline) leave no record, so a replay of a path that took one would send or ask again. Next diff
+    /* Named residual. Not covered: a streamed reply, a rendezvous answer other than a send's (engine_host_answer;
+       engine_host_reply records a send's) and a decline (engine_decline) leave no record, so a replay of a path
+       that took one would send or ask again. Next diff
        builds: the streamed record at the body's end (solver/reply_body.c), then the other two. Absence shows
        as: a returning member whose path took a streamed fetch lists that request to the host again; and a
        returning waiting arm whose refusal lands after its recorded slot races a deadline against the request

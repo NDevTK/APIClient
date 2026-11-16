@@ -1996,6 +1996,27 @@ QJS_EXPORT void qjs_host_answer(unsigned req, const char *json, unsigned complet
     }
 }
 
+/* The answer to a rendezvous that is a network send (XHR §3.5.6's fetch): the reply record as JSON with its bytes
+   beside it, as qjs_host_answer's, and `how` and `reach`, the two statements qjs_provide's reply carries, which the
+   engine records the reply under (solver/engine.h's engine_host_reply). */
+QJS_EXPORT void qjs_host_reply(unsigned req, const char *how, const char *reach, const char *json, const char *body,
+                               unsigned body_len)
+{
+    JSValue v;
+
+    DCHECK(g_begun, "a send's answer was provided to an engine that never ran");
+    DCHECK(how != NULL && reach != NULL && json != NULL && (body != NULL || body_len == 0),
+           "a send's answer arrived without its `how`, its `reach` or its record, or with a length and no bytes");
+    engine_rest_arm();
+    v = JS_ParseJSON(g_ctx, json, strlen(json), "<host-reply>");
+    DCHECK(JS_IsObject(v), "a send's answer is not a reply record — the zone answers XHR §3.5.6's fetch with one, "
+                           "whose body is absent for the network error");
+    if (body && JS_IsObject(v)) fetch_reply_set_body(g_ctx, v, (const uint8_t *)body, (size_t)body_len);
+    engine_rest_disarm();
+    engine_host_reply(g_ctx, (uint32_t)req, how, reach, v);
+    JS_FreeValue(g_ctx, v);
+}
+
 /* The trusted zone refusing to perform a synchronous request: `qjs_decline` refuses an address, this a rendezvous,
  * keyed by the id the engine put on its `qjs_host_requests` line. It is not a `completion` on qjs_host_answer:
  * ECMA-262 6.2.4's return and throw are completions of a call, and a refusal is the call not happening, so widening
