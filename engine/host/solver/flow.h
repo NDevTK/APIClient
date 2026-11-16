@@ -916,9 +916,11 @@ typedef struct Flow {
     /* The cross-agent operations this path has taken, in take order, by record and never by token: an input of the
        path, which its take lands in the decision record as an arrival slot keyed by the record (engine.c's
        flow_perform) and the park writes as 'M' records. Entries below `op_done` this run has performed; a rebuild
-       by re-execution sets it to 0 and re-performs each where its slot stands, answering no peer. Owned, copied at
-       a fork. */
+       by re-execution sets it to 0 and re-performs each where its slot stands, answering no peer. `op_open` marks
+       an entry whose program still owes its peer the answer; a park's hand-back drops such an entry, since the zone
+       asks it again. Owned, copied at a fork. */
     char **op_log;
+    unsigned char *op_open;
     int op_log_n, op_done;
 
     /* Dev-only stamps for the assertion sub-linear ordering rests on: a member not holding the thread cannot

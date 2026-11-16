@@ -3119,6 +3119,8 @@ void cold_park_flow(Flow *f)
        parked mid-replay still owes the rest), which its replay re-performs where each one's arrival slot stands
        (flow.h's `op_log`). */
     for (int k = 0; k < f->op_log_n; k++) {
+        DCHECK(!f->op_open[k], "a parked path's log holds an operation still owing its peer an answer — the "
+                               "hand-back before every park drops each one (perform_log_handed_back)");
         park_open_rec();
         park_str(k < f->op_done ? "M1" : "M0");
         park_hex(f->op_log[k]);

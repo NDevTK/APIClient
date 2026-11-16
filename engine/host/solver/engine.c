@@ -2226,6 +2226,7 @@ void engine_notify_worlds_parked(JSContext *ctx, const char *const *vectors, int
 /* What the hand-back did, counted at the retraction itself so the numbers agree with the notices that left.
    engine.h says what each one states. */
 static long g_retract_flows, g_retract_started, g_retract_back;
+static void perform_log_handed_back(Flow *f, int n);   /* the log's half of a hand-back, with the log below */
 
 void engine_retract_census(long *flows, long *started, long *handed_back)
 {
@@ -2382,6 +2383,7 @@ static void engine_retract_span(JSContext *ctx, Flow *only)
             free(f->dyn_token[k]);
             f->dyn_token[k] = NULL;
         }
+        perform_log_handed_back(f, owned);
         g_retract_flows += held;
         /* The postcondition, asserted where it is produced as well as where cold.c reads it: both disjuncts of
            flow_owes_answer are addressed above, so a flow still owing one holds a token in a third place. */
@@ -3576,9 +3578,14 @@ static uint64_t perform_what(const char *record)
 static void perform_log_push(Flow *f, const char *record)
 {
     char **grown = reclaim_realloc(f->op_log, (size_t)(f->op_log_n + 1) * sizeof *grown);
+    unsigned char *open;
 
     CHECK(grown != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_log = grown;
+    open = reclaim_realloc(f->op_open, (size_t)(f->op_log_n + 1));
+    CHECK(open != NULL, "engine: OOM logging a cross-agent operation the path took");
+    f->op_open = open;
+    f->op_open[f->op_log_n] = 0;
     f->op_log[f->op_log_n] = reclaim_strdup(record);
     CHECK(f->op_log[f->op_log_n] != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_log_n++;
@@ -3593,8 +3600,34 @@ static void perform_log_fork(Flow *sib, const Flow *parent)
 {
     DCHECK(sib->op_log == NULL && sib->op_log_n == 0, "a fork's arm already held a log of operations taken");
     for (int i = 0; i < parent->op_log_n; i++)
-        if (parent != g_perform_taker || i != g_perform_at) perform_log_push(sib, parent->op_log[i]);
+        if (parent != g_perform_taker || i != g_perform_at) {
+            perform_log_push(sib, parent->op_log[i]);
+            sib->op_open[sib->op_log_n - 1] = parent->op_open[i];
+        }
     sib->op_done = parent->op_done;
+}
+
+/* A question handed back at a park (engine_retract_span): the entries of `f`'s log whose programs owed it an answer
+   leave the log, so its replay does not re-perform them; the zone's re-ask lands at the arrival slot each one's
+   take recorded, which holds it until the replay stands there. `n` is how many started rows the hand-back took. */
+static void perform_log_handed_back(Flow *f, int n)
+{
+    int k = 0, dropped = 0;
+
+    for (int i = 0; i < f->op_log_n; i++) {
+        if (f->op_open[i]) {
+            DCHECK(i < f->op_done, "an operation owing its peer an answer was never performed on this run");
+            free(f->op_log[i]);
+            dropped++;
+            continue;
+        }
+        f->op_log[k] = f->op_log[i];
+        f->op_open[k++] = 0;
+    }
+    DCHECKF(dropped == n, "a hand-back took %d started rows and the log held %d operations owing an answer — a row "
+            "and its take are opened and answered together", n, dropped);
+    f->op_log_n = k;
+    f->op_done -= dropped;
 }
 
 /* The running flow `f` takes `record` here: its log holds it as performed, and the take lands its arrival slot
@@ -3606,7 +3639,7 @@ static void perform_taken(Flow *f, const char *record)
            "an operation was taken out of its path's order — a peer's question is taken only once the replay has "
            "re-performed every operation its record owes");
     if (g_perform_at < 0) perform_log_push(f, record);
-    f->op_done++;
+    g_perform_at = f->op_done++;
     g_perform_taker = NULL;
     decide_arrival_landed(PERFORM_TAKEN, perform_what(record));
 }
@@ -3842,12 +3875,6 @@ void engine_perform(JSContext *ctx, const char *token, const char *record)
            is not a refusal either (two forests, or a generation a park ended): uncertainty keeps the arm, so a
            wrong-agent addressee narrows nothing. */
         if (addressee != NULL && world_vec_relate_held(addressee, f->world) == WORLD_REL_CONTRADICT) continue;
-        for (int k = f->op_done; k < f->op_log_n; k++)
-            if (!strcmp(f->op_log[k], record))
-                DFAIL("a peer asked again an operation this replay owes from its record (a question handed back at "
-                      "a park) — the replay's re-performance answers nobody and the re-ask calls again, so the call "
-                      "is made twice. Build the re-ask taken by the owed entry, performed once at its slot under the "
-                      "new token");
         /* A held snapshot never runs a program, so the question waits on its queue for the arms forked off it
            later, each answering its own copy; arms already forked are live and take it below. Its shed spends the
            token (engine_shed_standby), so a question no arm took still reaches its last holder's edge. */
@@ -9463,6 +9490,8 @@ static void flow_perform(JSContext *ctx, Flow *f)
                                "(a cross-agent operation arrived from a marked or branched asker — no predicate "
                                "was asked)", token != NULL);
         perform_taken(f, record);
+        /* The row owes its peer the answer until its program completes (flow_answer_perform). */
+        f->op_open[g_perform_at] = token != NULL;
         deliver_commit_taken(ctx, f, remote_op_worlds(op), arm);
         deliver_take_marks(f, marks);
         own = token ? reclaim_strdup(token) : NULL;
@@ -9609,6 +9638,14 @@ static void flow_answer_perform(JSContext *ctx, Flow *f, JSValueConst cv)
        stays DYN_CROSS_AGENT_OP (it is what the program is, and the cursor advances past it), so from here an
        answered row asserts that nothing asks it for a token again. */
     f->dyn_token[row] = NULL;
+    /* And its take stops owing: rows run in take order, so it is the oldest open entry. */
+    {
+        int i = 0;
+
+        while (i < f->op_log_n && !f->op_open[i]) i++;
+        DCHECK(i < f->op_log_n, "a cross-agent operation's program answered with no take of its path owing it");
+        if (i < f->op_log_n) f->op_open[i] = 0;
+    }
     perform_token_spent(ctx, token);
     free(token);
 }
