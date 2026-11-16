@@ -30,6 +30,9 @@
 //                  attacker page's button for the post due after that step: FIRED
 //   request        a request-class finding: the page fetches the address its fragment names, and the hit is
 //                  webRequest's record of the delivered document's request to the attacker site: FIRED
+//   request-img, request-beacon, request-script, request-es
+//                  the same through an image load, a beacon, a script load and an EventSource: FIRED, each hit
+//                  of that webRequest type
 // Exit status 0 is every expectation met.
 //
 //   node testing/live_verify_session.cjs [extension-dir] [case...]
@@ -58,12 +61,20 @@ const PAGES = {
 <script>var armed=false; go.addEventListener("click",(e)=>{ if(e.isTrusted) armed=true; });
 addEventListener("message",(e)=>{ if(armed) out.innerHTML=e.data; });</script>`,
   "/request.html": `<div id=out></div><script>fetch(decodeURIComponent(location.hash.slice(1)));</script>`,
+  "/request-img.html": `<div id=out></div><script>new Image().src = decodeURIComponent(location.hash.slice(1));</script>`,
+  "/request-beacon.html": `<div id=out></div><script>navigator.sendBeacon(decodeURIComponent(location.hash.slice(1)));</script>`,
+  "/request-script.html": `<div id=out></div><script>var s = document.createElement("script");
+s.src = decodeURIComponent(location.hash.slice(1)); document.head.appendChild(s);</script>`,
+  "/request-es.html": `<div id=out></div><script>new EventSource(decodeURIComponent(location.hash.slice(1)));</script>`,
 };
 const FIRED = /^verify-result verify-hit \| FIRED IN THE DELIVERED DOCUMENT/;
 const WAITING = /^verify-result verify-wait \| WAITING ON THE PoC'S STEPS/;
 const hit = (st) => st.hits.length > 0 && st.hits.every((h) => h.attributed === true && typeof h.postedOrigin === "string");
 const CLICK = { page: "/click.html" };
 const LOAD = { page: "/load.html", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) && st.acts === null };
+/* A request-class case: every hit is webRequest's record of the delivered document's request, of `type`. */
+const REQUEST = (page, type) => ({ page, perform: false, expect: (st, v) => FIRED.test(v) && hit(st) &&
+                                     st.hits.every((h) => !!h.request && h.request.type === type) });
 const CASES = {
   click: Object.assign({ perform: true, expect: (st, v) => FIRED.test(v) && hit(st) }, CLICK),
   "click-waiting": Object.assign({ perform: false, expect: (st, v) => WAITING.test(v) && st.hits.length === 0 }, CLICK),
@@ -81,8 +92,11 @@ const CASES = {
   "click-message": { page: "/click-message.html", perform: true, posts: true,
                      expect: (st, v, done) => FIRED.test(v) && hit(st) && st.acts.length === 1 &&
                                               done.includes("posted after step 1") },
-  request: { page: "/request.html", perform: false,
-             expect: (st, v) => FIRED.test(v) && hit(st) && st.hits.every((h) => !!h.request) },
+  request: REQUEST("/request.html", "xmlhttprequest"),
+  "request-img": REQUEST("/request-img.html", "image"),
+  "request-beacon": REQUEST("/request-beacon.html", "ping"),
+  "request-script": REQUEST("/request-script.html", "script"),
+  "request-es": REQUEST("/request-es.html", "other"),
 };
 
 /* The person's steps, performed by this test in the delivered page as the person's input, from the acts and

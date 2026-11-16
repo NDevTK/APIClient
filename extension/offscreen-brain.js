@@ -2281,17 +2281,14 @@ function _recordProbeDelivery(commit) {
   _probeRequestHits();
 }
 /* The requests to the attacker site webRequest reported leaving a tab's document (background.js's WEB_REQUEST
-   relay of fetch() and XMLHttpRequest traffic), each {documentId, url, method, at}, kept as long as a session
-   is, since a document's request and its commit reach this zone by two relays in either order. */
+   relay of fetch() and XMLHttpRequest traffic, and its PROBE_REQUEST relay of a live-verify document's other
+   requests), each {requestId, documentId, type, url, method, at}, kept as long as a session is, since a
+   document's request and its commit reach this zone by two relays in either order. */
 const _probeRequests = [];
 /* A request-class finding's firing witness (solve.c's `request-observed`): the request the delivered document
-   sends to a host the attacker site holds, as the browser's webRequest record states it, so nothing runs in
-   the delivered document or the attacker page for it. A session whose delivery has latched takes each such
-   request of that document once, as an attributed hit.
-   Named residual. Not covered: a request of a type other than fetch() and XMLHttpRequest (a navigation, an
-   image or a script load), which the worker does not relay. Next diff builds: the worker relaying every type's
-   onBeforeRequest for the documents a live-verify attacker tab made. Absence shows as: a request-class finding
-   whose door is a subresource load delivered and never answering a hit. */
+   sends to a host the attacker site holds, of whatever type, as the browser's webRequest record states it, so
+   nothing runs in the delivered document or the attacker page for it. A session whose delivery has latched takes
+   each such request of that document, by its documentId, once, as an attributed hit. */
 function _probeRequestHits() {
   const now = Date.now();
   for (let i = _probeRequests.length - 1; i >= 0; i--)
@@ -2302,17 +2299,20 @@ function _probeRequestHits() {
       if (r.documentId !== ses.delivered.documentId) continue;
       if (ses.hits.some(function (h) { return h.request && h.request.requestId === r.requestId; })) continue;
       ses.hits.push({ id: ses.marker, attributed: true, mismatch: null, postedOrigin: ses.expect.origin, at: r.at,
-                      request: { requestId: r.requestId, url: r.url, method: r.method },
+                      request: { requestId: r.requestId, url: r.url, method: r.method, type: r.type },
                       relayedBy: { documentId: r.documentId, origin: ses.expect.origin, tabId: ses.delivered.tabId,
                                    frameId: ses.delivered.frameId } });
     }
   }
 }
 function _recordProbeRequest(ev) {
+  DCHECK(typeof ev.requestId === "string" && typeof ev.documentId === "string" && ev.documentId !== "" &&
+         typeof ev.type === "string" && typeof ev.url === "string" && typeof ev.method === "string",
+         "the service worker relayed a document's request without its id, document, type, address or method");
   if (ev.ev !== "onBeforeRequest" || !URL.canParse(ev.url)) return;
   if (attackerSiteReaches(new URL(ev.url)) !== "attacker-site") return;
-  _probeRequests.push({ requestId: ev.requestId, documentId: ev.documentId, url: ev.url, method: ev.method,
-                        at: Date.now() });
+  _probeRequests.push({ requestId: ev.requestId, documentId: ev.documentId, type: ev.type, url: ev.url,
+                        method: ev.method, at: Date.now() });
   _probeRequestHits();
 }
 /* A posted marker, relayed by the attacker document's witness (background.js pocAttackerWitness). `facts` is
@@ -2580,7 +2580,8 @@ const CONTENT_TYPES = new Set([
 // reach it by broadcast, and the SW forwards only browser events no document message carries (navigation is
 // not one: a document's CONTENT_SEED drives its priority).
 //   • __evt TAB_REMOVED (the SW's frameless hop) → _onTabRemoved
-//   • __evt WEB_REQUEST (the SW's frameless hop) → webRequestEvent (lib/web-request.js)
+//   • __evt WEB_REQUEST (the SW's frameless hop) → webRequestEvent (lib/web-request.js) and _recordProbeRequest
+//   • __evt PROBE_REQUEST (the SW's frameless hop) → _recordProbeRequest, a live-verify document's other requests
 //   • __evt WIRE (the SW's frameless hop) → wireEvent (lib/wire.js), this document's own sends
 //   • CONTENT_TYPES from a web-page origin   → handleContentMessage (UNTRUSTED;
 //                    real browser-verified sender = tab/frame/url)
@@ -2614,6 +2615,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.__evt === "TAB_REMOVED") _onTabRemoved(msg.tabId);
     else if (msg.__evt === "DELIVERY_COMMITTED") _recordProbeDelivery(msg.ev);
     else if (msg.__evt === "WEB_REQUEST") { _recordProbeRequest(msg.ev); webRequestEvent(msg.ev); }
+    else if (msg.__evt === "PROBE_REQUEST") _recordProbeRequest(msg.ev);
     else if (msg.__evt === "WIRE") wireEvent(msg.ev);
     else DFAIL("the service worker sent the event `" + msg.__evt + "`, which this document does not take");
     return;

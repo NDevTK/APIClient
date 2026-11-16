@@ -4,8 +4,8 @@
 // lifetime + IndexedDB. The SW holds NO state — it is evicted freely. Its only
 // jobs:
 //   1. own the offscreen document's lifecycle (create it; wake it on startup),
-//   2. forward browser events the offscreen can't observe (tab removal, and the webRequest events of a
-//      document's fetch() and XMLHttpRequest traffic) to the brain,
+//   2. forward browser events the offscreen can't observe (tab removal, the webRequest events of a document's
+//      fetch() and XMLHttpRequest traffic, and a live-verify document's other requests) to the brain,
 //   3. perform privileged chrome.tabs.* calls the offscreen can't, as RPC, and own the live-verify attacker
 //      tab: it opens the address the offscreen judged and keeps, in memory only, which tabs it opened for it,
 //   4. relay the webRequest events of the offscreen document's own sends, which it makes (lib/wire.js) and
@@ -110,7 +110,7 @@ function _wrRelay(name) {
   return (d) => {
     if (d.tabId < 0 || !d.documentId) return;
     const ev = { ev: name, requestId: d.requestId, documentId: d.documentId, tabId: d.tabId, frameId: d.frameId,
-                 url: d.url, method: d.method };
+                 type: d.type, url: d.url, method: d.method };
     if (d.requestBody) {
       ev.requestBody = d.requestBody.raw
         ? { raw: d.requestBody.raw.map((p) => (p.bytes ? { b64: _wrB64(p.bytes) } : { file: p.file })) }
@@ -130,6 +130,22 @@ chrome.webRequest.onHeadersReceived.addListener(_wrRelay("onHeadersReceived"), _
 chrome.webRequest.onBeforeRedirect.addListener(_wrRelay("onBeforeRedirect"), _WR_FILTER, ["responseHeaders"]);
 chrome.webRequest.onCompleted.addListener(_wrRelay("onCompleted"), _WR_FILTER, ["responseHeaders"]);
 chrome.webRequest.onErrorOccurred.addListener(_wrRelay("onErrorOccurred"), _WR_FILTER);
+/* A request-class finding's witness through every other door (an image, a script, a beacon, a WebSocket, an
+   EventSource): the onBeforeRequest of a subresource request made by a document a live-verify attacker tab made
+   (a tab it opened, or a frame of its own), relayed through the chain above with the browser's documentId, so the
+   brain attributes it by document exactly as it attributes a fetch(). fetch() and XMLHttpRequest traffic arrives
+   by the relay above, and a navigation names no document of its own in onBeforeRequest. webRequest only
+   observes, and no other tab's traffic leaves here. */
+const _PROBE_RELAYED_ELSEWHERE = new Set(["xmlhttprequest", "main_frame", "sub_frame"]);
+chrome.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.tabId < 0 || !d.documentId || _PROBE_RELAYED_ELSEWHERE.has(d.type)) return;
+  if (!(_attackerOpened.has(d.tabId) || (_attackerTabs.has(d.tabId) && d.frameId !== 0))) return;
+  const m = { __evt: "PROBE_REQUEST", ev: { ev: "onBeforeRequest", requestId: d.requestId, documentId: d.documentId,
+                                            tabId: d.tabId, frameId: d.frameId, type: d.type, url: d.url,
+                                            method: d.method } };
+  _wrChain = _wrChain.then(() => ensureOffscreen()).then(() => chrome.runtime.sendMessage(m)).catch((e) =>
+    console.warn("[bg:webRequest] probe relay failed for %s: %s", d.url, e && e.message || e));
+}, { urls: ["<all_urls>"] });
 
 // ─── Privileged chrome.* RPC for the offscreen brain ──────────────────────────
 // The brain runs in a document and can't call chrome.tabs.*; it sends a {__rpc} message and the SW performs
