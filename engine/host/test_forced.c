@@ -28276,7 +28276,7 @@ static void fixture_ask_refirexhr(const char *js) {
    page never reads, which no request record may be rooted in. */
 TF_UNIT void probes_requestdoors(const char *js, Probe *tab, int *n) {
     static const char *const key[4] = { "[img]", "[beacon]", "[script]", "[es]" };
-    static const char *const row[4] = { "rd-img", "rd-beacon", "rd-script", "rd-es" };
+    static const char *const row[4] = { "qd-img", "qd-beacon", "qd-script", "qd-es" };
     const char *why[4] = { NULL, NULL, NULL, NULL }, *x_why = NULL;
     int tt[4] = { 1, 1, 1, 1 }, x_tt = 1, i;
     char src[4][1024], none[1024] = "";
@@ -28291,14 +28291,14 @@ TF_UNIT void probes_requestdoors(const char *js, Probe *tab, int *n) {
         fold_row(&tt[i], &why[i], has && s_field(js, "request", src[i], "\"recipeDigest\":\""),
                  "the fired request finding states no recipe, so no re-fire can run it");
     }
-    fold_row(&x_tt, &x_why, !s_rooted_source(js, "request", "[rdNever]", none, sizeof none),
+    fold_row(&x_tt, &x_why, !s_rooted_source(js, "request", "[qdNever]", none, sizeof none),
              "a request-class record is rooted in a query value the page never reads");
     const Probe rows[] = {
-        { row[0], tt[0], "rdOut", SESS_EXPLORE, why[0] },
-        { row[1], tt[1], "rdOut", SESS_EXPLORE, why[1] },
-        { row[2], tt[2], "rdOut", SESS_EXPLORE, why[2] },
-        { row[3], tt[3], "rdOut", SESS_EXPLORE, why[3] },
-        { "rd-invented", x_tt, "rdOut", SESS_EXPLORE, x_why, .gate = "rd-img" },
+        { row[0], tt[0], "qdOut", SESS_EXPLORE, why[0] },
+        { row[1], tt[1], "qdOut", SESS_EXPLORE, why[1] },
+        { row[2], tt[2], "qdOut", SESS_EXPLORE, why[2] },
+        { row[3], tt[3], "qdOut", SESS_EXPLORE, why[3] },
+        { "qd-invented", x_tt, "qdOut", SESS_EXPLORE, x_why, .gate = "qd-img" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
