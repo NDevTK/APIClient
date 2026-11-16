@@ -1573,14 +1573,14 @@ static void fired_answer(const char *key, int truth, int seen, void *ud)
     recipe_add_answer(ud, key, truth);
 }
 
-/* One value of the environment the fired path ran under, as its recipe's `E` entry. */
+/* One environment value the fired path read, as its recipe's `E` entry. */
 static void fired_env(const char *api, uint32_t call, const char *value, void *ud)
 {
     recipe_add_env(ud, api, call, value);
 }
 
 /* The entries of `r` the running candidate world `f` states of itself: its payload, its further deliveries, the
-   drives it called, the forced arms it took, the replies it consumed and the environment values it ran under. */
+   drives it called, the forced arms it took, the replies it consumed and the environment values it read. */
 static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
 {
     uint64_t *chain;
@@ -1593,7 +1593,7 @@ static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
     free(chain); free(doc);
     concolic_truths_each(fired_answer, r);
     trail_replies(ctx, f, r);
-    env_record_each(fired_env, r);
+    env_record_each_read(fired_env, r);
 }
 
 char *solve_record_recipe(JSContext *ctx, const char *head, char *const *gsrc, char *const *gval, int ngate,

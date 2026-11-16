@@ -69,8 +69,8 @@ typedef enum {
        `name: value\r\n` lines in list order, and its body by the SHA-256 in hex of its octets, which a body
        store keeps by that digest — with every response field empty for a network error. */
     RECIPE_REPLY = 'R',
-    /* E api call value: an environment value the run executed under, by its API's name and the call's number
-       in decimal, then the value (solver/env_record.h's spelling of each); a re-fire adopts it before it runs. */
+    /* E api call value: an environment value the fired path read, by its API's name and the call's number in
+       decimal, then the value (solver/env_record.h's spelling of each); a re-fire adopts it before it runs. */
     RECIPE_ENVIRONMENT = 'E',
 } RecipeKind;
 

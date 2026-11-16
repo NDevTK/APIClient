@@ -5,7 +5,9 @@
 
 #include "check.h"
 #include "cutils.h"   /* js__gettimeofday_us: the wall clock, read only under env_record_draw */
+#include "solver/concolic.h"   /* the running flow's read bits ride its constraint blob */
 #include "solver/env_record.h"
+#include "solver/flow.h"       /* flow_running: whose path a read is */
 #include "solver/reclaim.h"
 
 typedef struct {
@@ -19,6 +21,8 @@ static EnvEntry *g_env;
 static int g_env_n, g_env_cap;
 /* The API whose host draw is running, ENV_API_N for none: what the DCHECK at every host read asks. */
 static EnvApi g_drawing = ENV_API_N;
+/* The APIs read at host time, on every flow's behalf (1u << EnvApi). */
+static unsigned g_host_read;
 
 /* ECMAScript §21.4.1.1 Time Values and Time Range: a time value's magnitude is at most 8.64e15 milliseconds. */
 #define ENV_TIME_VALUE_MAX 8640000000000000LL
@@ -138,8 +142,17 @@ void env_record_adopt(const char *api, uint32_t call, const char *value) {
     env_insert((EnvApi)env_api_of(api), call, v);
 }
 
-void env_record_each(void (*fn)(const char *api, uint32_t call, const char *value, void *ud), void *ud) {
-    for (int i = 0; i < g_env_n; i++) fn(ENV_APIS[g_env[i].api].name, g_env[i].call, g_env[i].value, ud);
+void env_record_note_read(EnvApi api) {
+    DCHECK((unsigned)api < ENV_API_N, "a read of an environment API the record does not enumerate");
+    if (flow_running()) concolic_note_env_read(1u << api);
+    else g_host_read |= 1u << api;
+}
+
+void env_record_each_read(void (*fn)(const char *api, uint32_t call, const char *value, void *ud), void *ud) {
+    const unsigned read = g_host_read | (flow_running() ? concolic_env_read() : 0);
+
+    for (int i = 0; i < g_env_n; i++)
+        if (read & (1u << g_env[i].api)) fn(ENV_APIS[g_env[i].api].name, g_env[i].call, g_env[i].value, ud);
 }
 
 int env_record_json(JsonBuf *b) {

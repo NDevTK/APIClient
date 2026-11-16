@@ -1787,6 +1787,9 @@ int         concolic_branch_decided(const char *key);
    on the path is then a second value under one name. An entailed or unobserved truth is filed unseen. */
 int         concolic_branch_seen(const char *key);
 void        concolic_clear_pins(void);                        /* per-flow: clear the whole constraint */
+/* The running flow's environment reads: raise `api_bit` (1u << EnvApi), and the bits its path has raised. */
+void        concolic_note_env_read(unsigned api_bit);
+unsigned    concolic_env_read(void);
 /* Swap the per-flow pin map when the scheduler interleaves flows: suspend freezes the head for a fork, which both
    arms then share; park moves it into the blob for a switch-out, unfrozen; resume restores either. */
 void       *concolic_pins_suspend(void);

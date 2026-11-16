@@ -32,8 +32,11 @@ int env_record_answered(EnvApi api, uint32_t call);
 const char *env_record_refusal(const char *api, uint32_t call, const char *value);
 /* Adopts `value` (asserted adoptable by env_record_refusal); one equal to the record's is no change. */
 void env_record_adopt(const char *api, uint32_t call, const char *value);
-/* Each entry, in (API, call) order. */
-void env_record_each(void (*fn)(const char *api, uint32_t call, const char *value, void *ud), void *ud);
+/* A read of `api`'s value by the running flow's path, or, with no flow running, by the host for state every flow
+   reads (a cookie's expiry received at host time). */
+void env_record_note_read(EnvApi api);
+/* Each entry the running flow's path, or the host on every path's behalf, has read: what its recipe states. */
+void env_record_each_read(void (*fn)(const char *api, uint32_t call, const char *value, void *ud), void *ud);
 /* The record as a JSON array of {api, call, value}: the document a host hands a later instance to run under it.
    Answers 0 when `b` was lost to a refusal. */
 int env_record_json(JsonBuf *b);

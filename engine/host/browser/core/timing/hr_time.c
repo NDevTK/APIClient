@@ -307,6 +307,7 @@ JSValue hr_time_origin_timestamp(JSContext *ctx)
            "HR-TIME §4 stores the clock's moment at this environment's creation, which its creator states to "
            "realm_install_intrinsics");
     hr_time_wall_reading();
+    env_record_note_read(ENV_WALL_CLOCK);
     /* §4 step 3: "Return the duration from the estimated monotonic time of the Unix epoch to timeOrigin." */
     return hr_duration(ctx, JS_NewFloat64(ctx, g_epoch_estimate_ms), origin);   /* consumes both */
 }
@@ -362,6 +363,7 @@ JSValue hr_time_wall_now(JSContext *ctx)
     JSValue elapsed, start, sp[2];
 
     hr_time_wall_reading();
+    env_record_note_read(ENV_WALL_CLOCK);
     elapsed = hr_duration(ctx, JS_NewFloat64(ctx, g_session_moment_ms), hr_time_unsafe_shared_current(ctx));
     /* §21.4.1.1 Time Values and Time Range: millisecond precision, so the elapsed part is floored. */
     if (!concolic_is(elapsed)) {

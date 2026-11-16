@@ -1916,6 +1916,9 @@ static int g_cand_delivered;
    One flow never mints one ordinal twice. Two siblings minting the same one is not a collision: a value is
    flow-private at creation, and a value created before the fork carries one name in both arms. */
 static uint32_t g_mint_ord;
+/* The environment values (solver/env_record.h's EnvApi bits) this flow's path has read, so its recipe states the
+   ones it depends on and no other. Carried by the blob like `mint_ord`; a replay raises it again. */
+static unsigned g_env_read;
 
 /* The per-flow concolic state's clear, not only the pins'. Callers: decide_enter gives a fresh flow an empty
    state, flow.c's teardown clears when no flow is left to own it, and concolic_pins_resume clears before
@@ -1932,8 +1935,12 @@ void concolic_clear_pins(void) {
     /* The mint counter too: left set, a flow would mint an ordinal a sibling already spent and put two values
        under one name. A fresh flow has created nothing. */
     g_mint_ord = 0;
+    g_env_read = 0;
     g_ex_contra_any = g_pin_any = g_type_facet_any = 0;
 }
+
+void concolic_note_env_read(unsigned api_bit) { g_env_read |= api_bit; }
+unsigned concolic_env_read(void) { return g_env_read; }
 
 /* Per-flow constraint state is swappable so interleaved flows keep their own narrowing: suspend freezes the
    live head onto the chain and returns a reference to it, the sibling's whole starting knowledge at a fork;
@@ -1943,7 +1950,7 @@ void concolic_clear_pins(void) {
    is named after flow.h's `pin_blob` slot; its content is this component's. `head` is a parked flow's head
    (NULL in a fork's blob), with its `head_bytes` as the census counts them. */
 typedef struct {
-    ConsSeg *seg; int delivered; uint32_t mint_ord; uint8_t ex_contra_any, pin_any, type_facet_any;
+    ConsSeg *seg; int delivered; uint32_t mint_ord; unsigned env_read; uint8_t ex_contra_any, pin_any, type_facet_any;
     Cons *head; int head_n, head_cap; int *head_hash; int head_hash_cap; long head_bytes;
     int rest;   /* a written stub's: it holds no reach on `seg` (concolic_pins_blob_rest) */
 } PinBlob;
@@ -1962,6 +1969,7 @@ void *concolic_pins_suspend(void) {
     b->rest = 0;
     b->delivered = g_cand_delivered;
     b->mint_ord = g_mint_ord;   /* taken, not moved, for the same reason */
+    b->env_read = g_env_read;
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
     b->type_facet_any = (uint8_t)g_type_facet_any;
     if (g_pins_n == 0) {
@@ -2017,6 +2025,7 @@ void *concolic_pins_park(void) {
              "flow whose constraint is lost would re-fork every branch it has already decided");
     b->delivered = g_cand_delivered;
     b->mint_ord = g_mint_ord;
+    b->env_read = g_env_read;
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
     b->type_facet_any = (uint8_t)g_type_facet_any;
     DCHECK(g_pins != NULL || (g_pins_n == 0 && g_pins_hash == NULL),
@@ -2051,6 +2060,7 @@ void concolic_pins_resume(void *blob) {
        before it. */
     g_cand_delivered = b->delivered;
     g_mint_ord = b->mint_ord;
+    g_env_read = b->env_read;
     g_ex_contra_any = b->ex_contra_any; g_pin_any = b->pin_any; g_type_facet_any = b->type_facet_any;
 }
 /* A constraint that has learned nothing, for a flow that resumes without having run in this session (the cold
@@ -2070,6 +2080,7 @@ void *concolic_pins_blob_empty(void) {
     /* Nothing minted: the replay re-creates every value it named in the same order, so a carried count would
        shift every name off the one it recorded and every replayed question would miss its key. */
     b->mint_ord = 0;
+    b->env_read = 0;   /* the replay reads the environment again */
     return b;
 }
 
