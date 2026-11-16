@@ -48,11 +48,6 @@ void close_request_run_visit(JSContext *ctx, CloseRequestRun *r, JSStepVisit *v)
     close_watcher_run_visit(ctx, &r->cw, v);
 }
 
-void close_request_run_unlock(JSContext *ctx, CloseRequestRun *r)
-{
-    close_watcher_run_unlock(ctx, &r->cw);
-}
-
 /* "Whenever the user agent receives a potential close request targeted at a Document document, it must queue a
    global task on the user interaction task source given document's relevant global object to perform the
    following close request steps:", 9 steps. */
@@ -229,11 +224,8 @@ static JSValue js_close_request_flow_fini(JSContext *ctx, void *st, bool take_re
 {
     JSCloseRequestFlow *s = st;
 
-    /* §6.10.2's "is running cancel action", GIVEN BACK if this task was abandoned holding it — a flow dropped
-       inside the page's own `cancel` handler would otherwise leave that watcher refusing every later request
-       for the rest of the session. Not a reference, so no declaration names it and the visit above is what
-       releases the record's references. */
-    close_request_run_unlock(ctx, &s->rq);
+    /* Nothing is written here: a task torn down holding §6.10.2's "is running cancel action" set it in its own
+       flow's world, which goes with the flow, and the visit above releases the record's references. */
     return take_result ? JS_NewBool(ctx, s->alternative) : JS_UNDEFINED;
 }
 

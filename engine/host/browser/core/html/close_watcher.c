@@ -675,7 +675,8 @@ void close_watcher_run_visit(JSContext *ctx, CloseWatcherRun *r, JSStepVisit *v)
     html_dialog_close_visit(ctx, &r->dlg, v);
 }
 
-void close_watcher_run_unlock(JSContext *ctx, CloseWatcherRun *r)
+/* Request to close step 9: clear the flag step 7 set. */
+static void cw_run_unlock(JSContext *ctx, CloseWatcherRun *r)
 {
     if (JS_IsUndefined(r->running)) return;
     cw_set_running_cancel(ctx, r->running, false);
@@ -766,10 +767,8 @@ int close_watcher_request_to_close_run(JSContext *wctx, JSStepHdr *hdr, CloseWat
     if (r->rphase == CWR_CANCEL) {
         bool should_continue = true;
 
-        /* Step 7, then step 8's action, then step 9. The flag is taken ONCE per run and recorded on the run,
-           so a flow ABANDONED inside the page's `cancel` handler still gives it back: close_watcher_run_unlock
-           is what a holding machine's `release` calls, and without it that watcher's step 3 would refuse every
-           later request for the rest of the session. */
+        /* Step 7, then step 8's action, then step 9. The flag is taken once per run and recorded on the run,
+           so a resume into the action does not take it again. */
         if (JS_IsUndefined(r->running)) {
             cw_set_running_cancel(wctx, watcher, true);                             /* step 7 */
             r->running = JS_DupValue(wctx, watcher);
@@ -778,7 +777,7 @@ int close_watcher_request_to_close_run(JSContext *wctx, JSStepHdr *hdr, CloseWat
                                   &should_continue, out_cb, out_argc);
         if (rc) return rc;
         in = JS_UNDEFINED;   /* the action CONSUMED it */
-        close_watcher_run_unlock(wctx, r);                                          /* step 9 */
+        cw_run_unlock(wctx, r);                                                     /* step 9 */
         if (!should_continue) {                                                     /* step 10 */
             /* Step 10.1, in the standard's own words. It is the assert that catches a cancel action returning
                false for a FALSE canPreventClose — see the file header for why §6.10.2's struct-item prose

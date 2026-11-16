@@ -164,12 +164,6 @@ void close_request_run_init(CloseRequestRun *r);
 /* WHAT THIS RUN OWNS — the calling machine's `visit` forwards to it, so a fork inside step 7 gives each arm
    its own event rather than two flows one. It forwards to step 7's own request for the same reason. */
 void close_request_run_visit(JSContext *ctx, CloseRequestRun *r, JSStepVisit *v);
-/* GIVE BACK whatever step 7 is still holding on an ABANDONED flow — §6.10.2's request to close step 7 sets a
-   watcher's "is running cancel action" and its step 9 clears it, so a flow dropped inside the page's own
-   `cancel` handler would otherwise leave that watcher refusing every later request for the rest of the
-   session. THIS is what a holding machine's `release` calls; it reads owned state, so it must run before the
-   declaration is discharged. Idempotent, and safe on a run that never reached step 7. */
-void close_request_run_unlock(JSContext *ctx, CloseRequestRun *r);
 
 /* HTML §6.10.1 "Close requests"' CLOSE REQUEST STEPS, 9 steps, for the Document `document` the potential close
    request was targeted at.

@@ -210,17 +210,6 @@ static void cwi_visit(JSContext *ctx, void *st, JSStepVisit *v)
     close_watcher_run_visit(ctx, &s->run, v);
 }
 
-/* An ABANDONED run gives back request to close's step 7 flag, which its step 9 would otherwise have cleared:
-   a flow dropped inside the page's own `cancel` handler must not leave this watcher refusing every later
-   request at step 3. It READS the run's own owned field, so it must run before the declaration is discharged,
-   which is exactly what this hook is. */
-static void cwi_release(JSContext *ctx, void *st)
-{
-    CwiState *s = st;
-
-    close_watcher_run_unlock(ctx, &s->run);
-}
-
 static int cwi_body(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
                     JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -265,7 +254,7 @@ static int cwi_body(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSVal
 }
 
 static const IdlStepDecl CWI_DECL = {
-    cwi_body, sizeof(CwiState), cwi_visit, cwi_release,
+    cwi_body, sizeof(CwiState), cwi_visit, NULL,
     "HTML §6.10.3 The CloseWatcher interface's requestClose() and close()", CWI_STEPS
 };
 

@@ -205,10 +205,9 @@ typedef struct {
        JSValue, so close_watcher_run_visit forwards to the operation that owns BOTH its clone and its teardown
        rather than naming it as a value. */
     DialogCloseRun *dlg;
-    /* THE WATCHER WHOSE "is running cancel action" THIS RUN SET AND STILL OWES A CLEAR (owned), or undefined.
-       It is a FLAG and not a reference, which is why it is here rather than left to the declaration: a flow
-       abandoned inside the page's `cancel` handler must not leave that watcher refusing every later request at
-       step 3 for the rest of the session. Same shape and same reason as form_entry_list.h's `flag_set`. */
+    /* The watcher whose "is running cancel action" this run set at request to close step 7 and clears at its
+       step 9 (owned), or undefined. A flow torn down between the two writes nothing: the flag is a property in
+       that flow's own world and goes with its delta. */
     JSValue  running;
     EventFireCb cb;     /* the fire request's buffer: [this, dispatch, target, event, targetOverride] */
 } CloseWatcherRun;
@@ -219,10 +218,6 @@ void close_watcher_run_init(CloseWatcherRun *r);
 /* WHAT THIS RUN OWNS — the calling machine's `visit` forwards to it, so a fork mid-dispatch gives each arm its
    own event rather than two flows one. */
 void close_watcher_run_visit(JSContext *ctx, CloseWatcherRun *r, JSStepVisit *v);
-/* GIVE BACK step 7's flag that step 9 would otherwise have cleared. THIS is what a holding machine's `release`
-   calls: the flag is not a reference, so no declaration can name it, and it READS the run's own `running`, so
-   it must run before that declaration is discharged. Idempotent, and safe on a run that never took one. */
-void close_watcher_run_unlock(JSContext *ctx, CloseWatcherRun *r);
 
 /* §6.10.2's "To REQUEST TO CLOSE A CLOSE WATCHER closeWatcher with boolean requireHistoryActionActivation",
    12 steps. `*pproceed` takes the answer — false only through step 10, where the cancel action prevented the
