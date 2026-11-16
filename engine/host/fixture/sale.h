@@ -738,9 +738,9 @@ static const char HTML_SALECTL[] =
     TF_CANVAS_INK
     "</body></html>";
 
-/* `sale`'s shape inside a function the page never calls, so both arms are drives and the act sells the owing one
-   with the named reason "drive" (engine.c's sale_unwritable): it is not written, and its report is reached only
-   if its pick rebuilds it from its recipe within the session. */
+/* `sale`'s shape inside a function the page never calls, so both arms are drives and the act sells the owing one:
+   it is written like any member, and its report is reached only if its pick restores it, its call frame and its
+   drive's claim state with it, within the session. */
 static const char HTML_SALEDRIVE[] =
     "<!doctype html><html><body>"
     "<script>"

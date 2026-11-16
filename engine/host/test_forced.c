@@ -20803,8 +20803,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    the composition at the floor answered a document, or was refused only once the refusal edge had moved every
    written member's bytes and met its floor.
    sale-rest-one-round: its refused attempts numbered at most two past the bit length of its last refused ask. */
-/* sale-drive-rebuilt: in saledrive, a member was sold unwritten for the reason "drive" and a pick rebuilt an
-   unwritten stub (`rebuilt`). sale-drive-returns: the drive owing the request reported within the session. */
+/* sale-drive-restored: in saledrive, no sale waited for the reason "drive" and a pick restored a written stub
+   (`restored`). sale-drive-returns: the drive owing the request reported within the session. */
 static long tf_census_row(const char *js, const char *census, const char *key);
 /* The `_cold` census's owner object `obj` (`floorOwnersKiB` or `liveOwnersKiB`): answers its row count (0 when
    absent) and sets the rows' sum and the `unnamed`, `js` and `flows` rows (-1 where absent). */
@@ -21529,11 +21529,12 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&dv, &dvwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
              "NOT ARMED: the act sold nothing: no bill listed /api/sl-drive-owed with a member to sell beside the "
              "one switched in");
-    fold_row(&dv, &dvwhy, wor && strchr(wor, '}') && tf_span_has(wor, strchr(wor, '}'), "\"drive\""),
-             "no sale waited for the reason \"drive\" (`waitsOtherReasons`), so no drive was sold unwritten");
-    fold_row(&dv, &dvwhy, tf_census_row(js, "_cold", "rebuilt") > 0,
-             "no pick rebuilt an unwritten stub (`rebuilt`): an unwritten stub did not return within the session");
-    fold_row(&dr2, &drwhy2, dv, "NOT ARMED: sale-drive-rebuilt did not hold");
+    fold_row(&dv, &dvwhy, wor && strchr(wor, '}') && !tf_span_has(wor, strchr(wor, '}'), "\"drive\""),
+             "a sale waited for the reason \"drive\" (`waitsOtherReasons`), or the result carries none: a drive "
+             "was sold unwritten");
+    fold_row(&dv, &dvwhy, tf_census_row(js, "_cold", "restored") > 0,
+             "no pick restored a written stub (`restored`): the sold drive did not return within the session");
+    fold_row(&dr2, &drwhy2, dv, "NOT ARMED: sale-drive-restored did not hold");
     fold_row(&dr2, &drwhy2, param_value_is(js, "/api/sl-drive-done", "b", "22"),
              "NOT REACHED: no /api/sl-drive-done?b=22 record, so the drive sold unwritten while it owed "
              "/api/sl-drive-owed did not report after its rebuild");
@@ -21663,7 +21664,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-spill-returns", st, "slForced", SESS_EXPLORE, stwhy },
         { "sale-forced-returns", ft, "slForced", SESS_EXPLORE, fwhy },
         { "sale-own-returns", ot, "slOwn", SESS_EXPLORE, owhy },
-        { "sale-drive-rebuilt", dv, "slDrive", SESS_EXPLORE, dvwhy },
+        { "sale-drive-restored", dv, "slDrive", SESS_EXPLORE, dvwhy },
         { "sale-drive-returns", dr2, "slDrive", SESS_EXPLORE, drwhy2 },
         { "sale-async-returns", yt, "slAsync", SESS_EXPLORE, awhy },
         { "sale-keep-same-record", kt, "slKeep", SESS_EXPLORE, kwhy },

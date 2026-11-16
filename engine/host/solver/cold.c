@@ -3021,10 +3021,10 @@ void cold_park_flow(Flow *f)
        Asked only of a drive that HAS its function: a resumed one that has not yet been handed one carries the
        locator alone, which is exactly the state this record exists to create. */
     if (f->orphan) {
-        DCHECK(!JS_IsUndefined(f->fn) || f->orphan_want,
-               "a driven orphan holds no function and is not waiting for one — those are the only two states a "
-               "drive has, so this flow lost its function while still claiming to be driving it and its record "
-               "would name a body nothing in this session is calling");
+        DCHECK(!JS_IsUndefined(f->fn) || f->orphan_want || f->sold != NULL,
+               "a driven orphan holds no function, is not waiting for one and is no written stub (whose bytes hold "
+               "it) — so this flow lost its function while still claiming to be driving it and its record would "
+               "name a body nothing in this session is calling");
         DCHECK(JS_IsUndefined(f->fn) || JS_OrphanHash(pending_ctx(), f->fn) == f->orphan_hash,
                "a driven orphan's recorded locator does not name the function it is driving — the record about "
                "to be written would send a later session to a different body and run this flow's recorded path "

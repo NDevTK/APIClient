@@ -14166,8 +14166,6 @@ static const char *sale_unwritable(const Flow *f) {
     /* a peer's question is handed back at the sale (engine_retract_flow) */
     if (flow_perform_pending(f) > 0) return "operation";
     for (int k = 0; k < f->dyn_n; k++) if (f->dyn_token[k]) return "operation";
-    /* a drive's acts are freed for its replay at the bulk */
-    if (f->orphan) return "drive";
     return NULL;
 }
 

@@ -3796,9 +3796,10 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
         dom_base_release(f->dom_base); f->dom_base = NULL;
         concolic_pins_blob_free(f->pin_blob); f->pin_blob = NULL;
     }
-    /* A stub also gives back, here so one release scope sees them, the values a replay re-derives: its queued
-       jobs, and a drive's function, which leaves the drive waiting for its body as the cold tier's rebuild leaves
-       one (the chain names every member a replay calls). A stub's record reads the locator, not the function. */
+    /* A stub also gives back, here so one release scope sees them, the values its restore reads back or its
+       replay re-derives: its queued jobs and a drive's function. An unwritten drive is left waiting for its body
+       as the cold tier's rebuild leaves one (the chain names every member a replay calls); a written one keeps its
+       claim state, since its restore reads its frame and both functions back. */
     if (f->cold) {
         for (int i = 0; i < f->n_agents; i++) { JS_FreeValue(ctx, f->agents[i].jobs); f->agents[i].jobs = JS_UNDEFINED; }
         JS_FreeValue(ctx, f->fn); f->fn = JS_UNDEFINED;
@@ -3806,7 +3807,7 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
 #if APICLIENT_DEV
         f->bulk_reads.fn = JS_VALUE_GET_PTR(f->fn);
 #endif
-        if (f->orphan) {
+        if (f->orphan && !f->sold) {
             DCHECK(f->orphan_chain_n > 0, "a sold drive names no member of its chain");
             f->orphan_want = 1;
             f->orphan_hash = 0;
