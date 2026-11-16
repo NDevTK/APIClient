@@ -4249,6 +4249,24 @@ static long occurrence(const char *s, const char *tok, int last)
 }
 
 static const SubFacet *tuple_read(const char *base, int *n);
+/* Whether a candidate over `root` delivers the tuple `name` of the base row `base` itself: `root`'s own keyed
+   row, or a keyed row of the base the running flow's path pinned. */
+static int tuple_delivered(const char *root, int base, const char *name)
+{
+    const char *own = concolic_source_delivery_key(root);
+
+    if (own && !strcmp(own, name)) return 1;
+    for (int i = 0; i < g_srcs_n; i++) {
+        const Cons *c;
+
+        if (!g_srcs[i].key || !g_srcs[i].parent || strcmp(g_srcs[i].parent, g_srcs[base].src) ||
+            strcmp(g_srcs[i].key, name))
+            continue;
+        c = cons_lookup(g_srcs[i].src);
+        if (c && c->val) return 1;
+    }
+    return 0;
+}
 char *concolic_url_head(const char *root)
 {
     int row = root ? root_declared_row(root) : -1, n = 0, nt = 0, placed = 0;
@@ -4300,11 +4318,14 @@ char *concolic_url_head(const char *root)
         b[len] = 0;
     }
     /* Each tuple the path holds the list to carry, after what is placed, with a filler value: URL §5.1's parse
-       yields one tuple per `&`-separated sequence, so a `&` follows the last one and the payload is the next. */
+       yields one tuple per `&`-separated sequence, so a `&` follows the last one and the payload is the next. A
+       tuple the delivery itself carries is not composed here: the candidate's own keyed row, or a keyed row of
+       this base the path pinned, which a gate delivers (concolic_path_gates). §6.2's get answers the first tuple
+       of a name, so a filler ahead of it would shadow the delivered value. */
     for (int i = 0; i < nt; i++) {
         size_t tn = strlen(ts[i].tok);
 
-        if (!ts[i].holds) continue;
+        if (!ts[i].holds || tuple_delivered(root, row, ts[i].tok)) continue;
         while (cap < len + tn + 4) cap *= 2;
         b = reclaim_realloc(b, cap);
         CHECK(b, "concolic: OOM composing a URL component");
