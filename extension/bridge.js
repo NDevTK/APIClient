@@ -1096,6 +1096,8 @@ function linesToAnalysis(lines, msg, outcome, eng) {
     if (eng !== null) refireKeep(eng, result.securitySinks);
     analysis._park = result._park;
     analysis._parkWhy = result._parkWhy;
+    /* The environment those recipes ran under, which the park stores beside them (environmentLines). */
+    analysis.environment = result.environment;
     /* The run's novelty record, which the finish checks its parked row's value against (`landed`, `paid`). */
     analysis._novelty = result._novelty;
     /* The unbuilt engine code the instance crossed, which the popup states beside the surface and findings. */
