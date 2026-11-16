@@ -631,16 +631,30 @@ int timer_active_count(JSContext *ctx)
     return count;
 }
 
+/* An entry's deadline as the race against an arrival names it: the event loop's task insertion order its
+   arming took (TE_SEQ), which only timer_set advances, so it counts the timer initialization steps and their
+   re-arms across the agent's globals on this path and names one arming. */
+static void timer_deadline_name(EventLoopDeadlineName *name, double seq)
+{
+    DCHECK(seq >= 0 && seq == (double)(uint64_t)seq,
+           "a timer's task insertion order is not a non-negative integer — timer_set writes the event loop's "
+           "counter, which starts at 0 and only counts up");
+    snprintf(name->s, sizeof name->s,
+             "HTML §8.7 Timers: the expiry of the timer armed at task insertion order %llu", (unsigned long long)seq);
+}
+
 /* The timer source as the event loop's deadline race reads it (event_loop.h's EventLoopDeadlineOps). The
    deadline is the entry timer_run_due walks to, so the race and the step ask the same keys. */
 static int timer_deadline_pending(JSContext *ctx) { return timer_active_count(ctx) > 0; }
 
-static int timer_deadline(JSContext *ctx, JSValue *when)
+static int timer_deadline(JSContext *ctx, JSValue *when, EventLoopDeadlineName *name)
 {
     double seq = 0;
     int idx = -1;
 
-    return timer_earliest(ctx, &idx, when, &seq) != NULL;
+    if (timer_earliest(ctx, &idx, when, &seq) == NULL) return 0;
+    timer_deadline_name(name, seq);
+    return 1;
 }
 
 static const EventLoopDeadlineOps timer_deadline_ops = { timer_deadline_pending, timer_deadline, timer_run_due };
@@ -1362,10 +1376,12 @@ int timer_run_due(JSContext *ctx)
     int idx = -1, nest = 0, repeat = 0;
     JSContext *docctx = timer_earliest(ctx, &idx, &whenv, &seq);
     JSValue q, e, handler, timeout, this_arg;
+    EventLoopDeadlineName name;
     uint32_t n, handle;
 
     if (!docctx)
         return 0;
+    timer_deadline_name(&name, seq);
 
     /* THE CLOCK MOVES TO THIS TASK'S EXPIRY, AND WHETHER IT MOVES AT ALL IS A QUESTION.
        §8.7's map of active timers holds `startTime plus milliseconds`, and this engine's virtual clock jumps
@@ -1411,7 +1427,7 @@ int timer_run_due(JSContext *ctx)
             /* Neither is before the other, so the expiry IS the moment the loop stands at: the task is due
                now and the move retires the work that got here without manufacturing any time. */
             event_loop_advance_to(docctx, whenv, whenv);
-        } else if (!event_loop_deadline_first(docctx, whenv)) {
+        } else if (!event_loop_deadline_first(docctx, whenv, name.s)) {
             /* STRICTLY AHEAD, AND IN THIS TIMELINE THE OWED REPLIES ARRIVE FIRST (event_loop_deadline_first
                asked their arrival against this expiry; its other arm moves the clock below). Under HTML §8.7 Timers
                the wait that makes this task due runs "in parallel" with everything else, so a reply the host

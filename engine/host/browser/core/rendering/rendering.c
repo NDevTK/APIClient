@@ -1451,6 +1451,19 @@ void rendering_census(RenderingCensus *out)
    the clock has already passed it while work was due. That comparison is of two moments on one clock and a
    fork wherever either is unknown, which either can be once a timer with an unknown expiry has fired: on one
    arm the page's animation callbacks see the frame they asked for, on the other the moment the timer left. */
+/* The next frame's deadline as the race against an arrival names it: the rendering opportunity it would be on
+   this timeline, which its moment (the clock at the last one, plus the frame interval) is not. */
+static void rendering_deadline_name(JSContext *ctx, EventLoopDeadlineName *name)
+{
+    double taken = event_loop_render_opportunities(ctx);
+
+    DCHECK(taken >= 0 && taken == (double)(uint64_t)taken,
+           "the rendering opportunities a timeline has taken are not a count — event_loop_set_last_render "
+           "adds one to a record field that starts at 0");
+    snprintf(name->s, sizeof name->s, "HTML §8.1.7.3 Processing model: rendering opportunity number %llu",
+             (unsigned long long)taken + 1);
+}
+
 static JSValue rendering_next_frame(JSContext *ctx, JSValueConst now)
 {
     JSValue last = event_loop_last_render(ctx), ms = JS_NewFloat64(ctx, RENDERING_FRAME_MS);
@@ -1468,6 +1481,7 @@ static JSValue rendering_next_frame(JSContext *ctx, JSValueConst now)
 int rendering_run_opportunity(JSContext *ctx, bool due_only)
 {
     JSValue now, next;
+    EventLoopDeadlineName name;
     JSContext *topctx;
     JSValue driver;
 
@@ -1521,7 +1535,8 @@ int rendering_run_opportunity(JSContext *ctx, bool due_only)
        time, and the answer is what event_loop_advance_to's premise invariant reads.
        On the arm where the arrival is first nothing is dropped: the frame is not consumed, the last render
        opportunity time is not moved, and the flow parks host-owed until the reply is paid. */
-    if (event_loop_before(ctx, now, next) && !event_loop_deadline_first(ctx, next)) {
+    rendering_deadline_name(ctx, &name);
+    if (event_loop_before(ctx, now, next) && !event_loop_deadline_first(ctx, next, name.s)) {
         JS_FreeValue(ctx, next);
         JS_FreeValue(ctx, now);
         return rendering_declined(RENDERING_DECLINE_REPLY_OWED);
@@ -1571,7 +1586,7 @@ int rendering_run_opportunity(JSContext *ctx, bool due_only)
    the frame rendering_run_opportunity would take, which that step re-derives on the deadline-first arm. */
 static int rendering_deadline_pending(JSContext *ctx) { return rendering_any_opportunity(ctx, NULL); }
 
-static int rendering_deadline(JSContext *ctx, JSValue *when)
+static int rendering_deadline(JSContext *ctx, JSValue *when, EventLoopDeadlineName *name)
 {
     JSValue now;
 
@@ -1579,6 +1594,7 @@ static int rendering_deadline(JSContext *ctx, JSValue *when)
     now = event_loop_now(ctx);
     *when = rendering_next_frame(ctx, now);
     JS_FreeValue(ctx, now);
+    rendering_deadline_name(ctx, name);
     return 1;
 }
 

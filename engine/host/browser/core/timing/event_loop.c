@@ -18,7 +18,8 @@
    that is answered by the object's properties riding the per-flow COW delta rather than by a second object. */
 static int g_slot = -1;
 static JSAtom  g_atom_now = JS_ATOM_NULL, g_atom_render = JS_ATOM_NULL, g_atom_seq = JS_ATOM_NULL,
-               g_atom_nest = JS_ATOM_NULL, g_atom_work = JS_ATOM_NULL, g_atom_licence = JS_ATOM_NULL;
+               g_atom_nest = JS_ATOM_NULL, g_atom_work = JS_ATOM_NULL, g_atom_licence = JS_ATOM_NULL,
+               g_atom_frames = JS_ATOM_NULL;
 
 /* A FIELD OF THE RECORD, as the VALUE it is. OWNED. The two moments may be unknown external input; the
    insertion counter may not, and el_num_get below is where that half is asserted. */
@@ -152,6 +153,9 @@ static void event_loop_agent_install(JSContext *ctx, JSAgentRecord *agent)
     /* 1 between event_loop_deadline_first answering that a deadline comes before the owed replies and the move
        to it; a per-flow fact, so it rides the delta like the clock. */
     JS_SetProperty(ctx, rec, g_atom_licence, JS_NewFloat64(ctx, 0));
+    /* The rendering opportunities this timeline has taken, which names the next frame's deadline in the race
+       against an arrival (event_loop_render_opportunities). */
+    JS_SetProperty(ctx, rec, g_atom_frames, JS_NewFloat64(ctx, 0));
     /* THE CLOCK STARTS AT A KNOWN MOMENT and becomes unknown only where a task source's own due moment is —
        which is what makes HIGH RESOLUTION TIME Level 3 §4 Time Origin, stamped from this clock at every
        realm's creation, a real number for every document created before the first such task fires. */
@@ -171,8 +175,10 @@ void event_loop_init(JSContext *ctx)
     g_atom_nest = JS_NewAtom(ctx, "runningTimerNestingLevel");
     g_atom_work = JS_NewAtom(ctx, "retiredWorkSinceBase");
     g_atom_licence = JS_NewAtom(ctx, "deadlineBeforeReplies");
+    g_atom_frames = JS_NewAtom(ctx, "renderOpportunitiesTaken");
     CHECK(g_atom_now != JS_ATOM_NULL && g_atom_render != JS_ATOM_NULL && g_atom_seq != JS_ATOM_NULL
-          && g_atom_nest != JS_ATOM_NULL && g_atom_work != JS_ATOM_NULL && g_atom_licence != JS_ATOM_NULL,
+          && g_atom_nest != JS_ATOM_NULL && g_atom_work != JS_ATOM_NULL && g_atom_licence != JS_ATOM_NULL
+          && g_atom_frames != JS_ATOM_NULL,
           "event loop: the record's own keys could not be interned");
     g_slot = JS_NewAgentSlot(JS_GetRuntime(ctx));
     agent_declare_install(event_loop_agent_install);
@@ -195,6 +201,8 @@ void event_loop_init(JSContext *ctx)
                      "the base was last set absolutely");
     agent_state_atom("event_loop", &g_atom_licence,
                      "the key on that record licensing one move to a deadline that came before the owed replies");
+    agent_state_atom("event_loop", &g_atom_frames,
+                     "the key on that record counting the rendering opportunities this timeline has taken");
 }
 
 /* THE RUNTIME, NOT A REALM, and it is core/platform.c's release column that calls it — see core/platform.h.
@@ -223,7 +231,9 @@ void event_loop_free(JSRuntime *rt)
     JS_FreeAtomRT(rt, g_atom_nest);
     JS_FreeAtomRT(rt, g_atom_work);
     JS_FreeAtomRT(rt, g_atom_licence);
+    JS_FreeAtomRT(rt, g_atom_frames);
     g_atom_now = g_atom_render = g_atom_seq = g_atom_nest = g_atom_work = g_atom_licence = JS_ATOM_NULL;
+    g_atom_frames = JS_ATOM_NULL;
 }
 
 /* THE CLOCK IS THE BASE PLUS THE WORK RETIRED SINCE THE BASE — see event_loop.h for why it is stored as two
@@ -356,7 +366,7 @@ static int el_example_ms(JSContext *ctx, JSValueConst m, double *out)
 
 /* THE TWO HALVES OF THE ORDER QUESTION — the ask, which forks, and the read, which never does. They share the
    relation's NAME, which is the whole reason the read can discharge what the ask decided. */
-static int el_rel(JSContext *ctx, JSValueConst a, JSValueConst b, const char *op, int ask)
+static int el_rel(JSContext *ctx, JSValueConst a, const char *a_name, JSValueConst b, const char *op, int ask)
 {
     JSValue pred;
     int d, real;
@@ -379,7 +389,7 @@ static int el_rel(JSContext *ctx, JSValueConst a, JSValueConst b, const char *op
         return op == EL_SAME;
     if (!concolic_is(a) && !concolic_is(b))
         return op == EL_BEFORE ? el_num_before(ctx, a, b) : 0;   /* identical was handled above, so == is 0 */
-    pred = concolic_new_rel(ctx, op, a, b);
+    pred = a_name ? concolic_new_rel_named(ctx, op, a_name, a, b) : concolic_new_rel(ctx, op, a, b);
     /* The relation over the two moments' examples is the predicate's example, so the arm a session carrying
        those values takes is the primary one and the other is priced as an assumption (decide.c's real arm).
        concolic_new_rel attaches none because it holds the relation's name and not its semantics. */
@@ -405,17 +415,17 @@ static int el_rel(JSContext *ctx, JSValueConst a, JSValueConst b, const char *op
 
 int event_loop_before(JSContext *ctx, JSValueConst a, JSValueConst b)
 {
-    return el_rel(ctx, a, b, EL_BEFORE, 1);
+    return el_rel(ctx, a, NULL, b, EL_BEFORE, 1);
 }
 
 int event_loop_before_decided(JSContext *ctx, JSValueConst a, JSValueConst b)
 {
-    return el_rel(ctx, a, b, EL_BEFORE, 0);
+    return el_rel(ctx, a, NULL, b, EL_BEFORE, 0);
 }
 
 int event_loop_coincident(JSContext *ctx, JSValueConst a, JSValueConst b)
 {
-    return el_rel(ctx, a, b, EL_SAME, 1);
+    return el_rel(ctx, a, NULL, b, EL_SAME, 1);
 }
 
 JSValue event_loop_moment_plus(JSContext *ctx, JSValueConst moment, JSValueConst delta)
@@ -483,11 +493,15 @@ static const char EL_ARRIVAL[] = "HTML §8.1.7.3 Processing model: the arrival o
 /* `when` < the timeline's next arrival, the one predicate both halves ask. The arrival is named by how many
    replies this timeline has taken: one unknown per arrival, so after one arrives the deadline is raced against
    the next, and a request issued with none arriving only moves the next arrival earlier, which an answered race
-   already covers. `answered` is the delivery half: the host has paid the reply, so it arrived no later than the
-   clock, and the clock's example is the arrival's. On the idle half the example is the earliest due point of an
-   answer the flow has not landed (solver/pending.h's pending_next_due), the clock's example plus the reply-clock
-   work still ahead of it at EVENT_LOOP_WORK_PER_MS; a register with no due point gives the arrival none. */
-static int el_deadline_before_next_arrival(JSContext *ctx, JSValueConst when, int answered)
+   already covers. The deadline is named by `name` (its source's EventLoopDeadlineName), not by `when`: the
+   moment comes off the work clock, so a re-execution whose delivery changed the work before the timer was armed
+   asks the same race at another moment, and the key must name the race for the record to answer it. Each race
+   is one slot, answered in order by name, and a second ask of one name on a path is decided by the first.
+   `answered` is the delivery half: the host has paid the reply, so it arrived no later than the clock, and the
+   clock's example is the arrival's. On the idle half the example is the earliest due point of an answer the
+   flow has not landed (solver/pending.h's pending_next_due), the clock's example plus the reply-clock work
+   still ahead of it at EVENT_LOOP_WORK_PER_MS; a register with no due point gives the arrival none. */
+static int el_deadline_before_next_arrival(JSContext *ctx, JSValueConst when, const char *name, int answered)
 {
     char src[sizeof EL_ARRIVAL + 32], shape[sizeof src + 2];
     Flow *f = flow_running();
@@ -507,23 +521,26 @@ static int el_deadline_before_next_arrival(JSContext *ctx, JSValueConst when, in
         JS_FreeValue(ctx, now);
     }
     arrival = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER, example);
-    first = event_loop_before(ctx, when, arrival);
+    DCHECK(name != NULL && name[0] != '\0',
+           "a deadline was raced against an arrival with no name — the name is the race's key, and its moment "
+           "depends on the work done before it was armed");
+    first = el_rel(ctx, when, name, arrival, EL_BEFORE, 1);
     JS_FreeValue(ctx, arrival);
     if (first) el_num_set(ctx, g_atom_licence, 1);
     return first;
 }
 
-int event_loop_deadline_first(JSContext *ctx, JSValueConst when)
+int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name)
 {
     if (event_loop_may_advance()) return 1;
     g_deadline_race_asked++;
-    return el_deadline_before_next_arrival(ctx, when, 0);
+    return el_deadline_before_next_arrival(ctx, when, name, 0);
 }
 
-int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when)
+int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when, const char *name)
 {
     g_deadline_arrival_asked++;
-    return el_deadline_before_next_arrival(ctx, when, 1);
+    return el_deadline_before_next_arrival(ctx, when, name, 1);
 }
 
 void event_loop_deadline_source_set(EventLoopDeadline which, const EventLoopDeadlineOps *ops)
@@ -548,15 +565,17 @@ int event_loop_deadline_pending(JSContext *ctx)
 int event_loop_race_arrival(JSContext *ctx)
 {
     JSValue best = JS_UNDEFINED, now;
+    EventLoopDeadlineName best_name, name;
     int src = -1, k, first = 0, ran;
 
     for (k = 0; k < EVENT_LOOP_DEADLINE_N; k++) {
         JSValue when = JS_UNDEFINED;
 
-        if (g_deadline_ops[k] != NULL && g_deadline_ops[k]->deadline(ctx, &when) &&
+        if (g_deadline_ops[k] != NULL && g_deadline_ops[k]->deadline(ctx, &when, &name) &&
             (src < 0 || event_loop_before(ctx, when, best))) {
             JS_FreeValue(ctx, best);
             best = when;
+            best_name = name;
             src = k;
         } else {
             JS_FreeValue(ctx, when);
@@ -565,7 +584,7 @@ int event_loop_race_arrival(JSContext *ctx)
     if (src < 0) return 0;
     now = event_loop_now(ctx);
     /* A deadline the clock has reached is a due task, ordered by arrival and not raced. */
-    if (event_loop_before(ctx, now, best)) first = event_loop_deadline_before_arrival(ctx, best);
+    if (event_loop_before(ctx, now, best)) first = event_loop_deadline_before_arrival(ctx, best, best_name.s);
     JS_FreeValue(ctx, now);
     JS_FreeValue(ctx, best);
     /* A candidate whose delivery contradicted its recorded path at that ask has no timeline from here: the
@@ -713,7 +732,10 @@ void event_loop_set_last_render(JSContext *ctx, JSValueConst when)
            "caller can produce and could not be evaluated at all once a moment may be unknown");
     JS_FreeValue(ctx, now);
     el_set(ctx, g_atom_render, when);
+    el_num_set(ctx, g_atom_frames, el_num_get(ctx, g_atom_frames) + 1);
 }
+
+double event_loop_render_opportunities(JSContext *ctx) { return el_num_get(ctx, g_atom_frames); }
 
 /* HTML §8.7 Timers's timer initialization steps step 3, ASKED — see event_loop.h. */
 int event_loop_timer_nesting(JSContext *ctx)

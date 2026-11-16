@@ -991,6 +991,12 @@ JSValue     concolic_new_cmp(JSContext *ctx, const char *src, int op, ConcolicLi
    of a constraint key. The result is a predicate value to hand to solver_decide; it pins nothing (an ordering
    determines no value, and an equality against an unknown has none to pin to). Operands are BORROWED. */
 JSValue     concolic_new_rel(JSContext *ctx, const char *op, JSValueConst a, JSValueConst b);
+/* …and the same relation where the component names operand `a` by the question it stands for rather than by its
+   value: a deadline on the event loop's clock, whose moment depends on how much work preceded it while the
+   question (which timer or frame, against which arrival) does not. The key holds `a_name`; the example is still
+   run over `a`'s value. `a_name` is borrowed and non-empty. */
+JSValue     concolic_new_rel_named(JSContext *ctx, const char *op, const char *a_name, JSValueConst a,
+                                   JSValueConst b);
 /* …AND THE MINT OVER TWO PREDICATES, for a component whose own algorithm answers ONE boolean whose truth is
  * the conjunction of two undecided comparisons over DIFFERENT operand pairs — CSS Typed OM 1 §4.3.1 Common
  * Numeric Operations, and the CSSNumericValue Superclass's `equals`, over two items whose `value` internal

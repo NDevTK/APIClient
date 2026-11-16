@@ -257,7 +257,14 @@ uint64_t event_loop_work_banked_life(void);
  * source's frame, a deadline of the same kind, asks the same predicate (core/rendering/rendering.c). */
 int event_loop_may_advance(void);
 
-/* Does the deadline `when`, ahead of the clock, come before the answers still to arrive on this flow? 1 when
+/* A deadline's name in the race against an arrival: the question it stands for, which a re-execution asks again
+   whatever the moment (a timer by the task insertion order it was armed at, a frame by how many rendering
+   opportunities the timeline has taken). Both counts are the path's own acts, the same on a replay of it. */
+#define EVENT_LOOP_DEADLINE_NAME_MAX 160
+typedef struct { char s[EVENT_LOOP_DEADLINE_NAME_MAX]; } EventLoopDeadlineName;
+
+/* Does the deadline `when` (named `name`), ahead of the clock, come before the answers still to arrive on this
+   flow? 1 when
    none can (event_loop_may_advance); otherwise the predicate `when` < their arrival, asked through event_loop_before
    (a restartable fork, so only between a flow's tasks), and a 1 licenses the one forward move to `when` that
    follows. The arrival is the timeline's next one, one unknown per arrival (named by flow.h's `replies_taken`),
@@ -269,13 +276,13 @@ int event_loop_may_advance(void);
    between answered replies, held until the deadline race's measured family size decides it, since it is the
    same principle at factorial cost. Absence shows as: a page whose behaviour depends on which of two requests
    answers first explored in one order only. */
-int event_loop_deadline_first(JSContext *ctx, JSValueConst when);
+int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name);
 
 /* The same predicate asked before an arrival that has already been answered: the delivery arm's half of the
    race (event_loop_race_arrival below). Asked whatever is owed, since the reply about to be delivered is the
    arrival in question; a 1 licenses the move as above. The paid arrival's example is the clock, so the run
    carrying the examples delivers it first and the deadline-first arm is an assumption. */
-int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when);
+int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when, const char *name);
 
 /* The event loop's clock-driven task sources, in the order the idle ladder asks them: HTML §8.1.7.3 Processing
    model's in-parallel half (the rendering task source) and HTML §8.7 Timers (the timer task source). */
@@ -283,11 +290,11 @@ typedef enum { EVENT_LOOP_DEADLINE_RENDERING, EVENT_LOOP_DEADLINE_TIMER, EVENT_L
 
 /* What a clock-driven source answers the loop. `pending` is a read: 1 when the source may hold a deadline for
    the running flow; it asks nothing a fork would decide. `deadline` answers 1 and the source's next deadline
-   in `*when` (JS_UNDEFINED on entry, owned by the caller on return); it may ask the order among the source's
-   own entries. `run` is the source's idle step (1 when it queued or fired its task). */
+   in `*when` (JS_UNDEFINED on entry, owned by the caller on return) and its name in `*name`; it may ask the
+   order among the source's own entries. `run` is the source's idle step (1 when it queued or fired its task). */
 typedef struct {
     int (*pending)(JSContext *ctx);
-    int (*deadline)(JSContext *ctx, JSValue *when);
+    int (*deadline)(JSContext *ctx, JSValue *when, EventLoopDeadlineName *name);
     int (*run)(JSContext *ctx);
 } EventLoopDeadlineOps;
 
@@ -345,6 +352,8 @@ JSValue event_loop_last_render(JSContext *ctx);
    can only be answered by forking, and an invariant that forks is an invariant that manufactures the world in
    which it holds. */
 void event_loop_set_last_render(JSContext *ctx, JSValueConst when);
+/* How many times the setter above has run on this timeline: the rendering opportunities taken, per flow. */
+double event_loop_render_opportunities(JSContext *ctx);
 
 /* IS MOMENT `a` BEFORE MOMENT `b` ON THIS CLOCK? — the one comparison of two moments this engine has, and a
  * FORK wherever either is unknown: both orders are real programs (the page's other timer runs second in one

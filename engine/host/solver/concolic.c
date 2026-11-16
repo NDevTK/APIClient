@@ -6477,10 +6477,11 @@ JSValue concolic_new_cmp(JSContext *ctx, const char *src, int op, ConcolicLit ki
  * the spec relation it performs and this file composes the identity, as it composes `rel%d` for the
  * interpreter; length-prefixed fields keep the two namespaces apart.
  * It pins nothing: an ordering determines no value, and an equality whose other side is unknown has no
- * concrete value to pin to. Both operands are borrowed. */
-JSValue concolic_new_rel(JSContext *ctx, const char *op, JSValueConst a, JSValueConst b) {
+ * concrete value to pin to. Both operands are borrowed. `a_name`, where given, stands for `a`'s identity and
+ * shape (concolic_new_rel_named); `a` still gives the example and, when unknown, the root. */
+static JSValue rel_new(JSContext *ctx, const char *op, const char *a_name, JSValueConst a, JSValueConst b) {
     JSValueConst opq;
-    char *sa, *sb, *shape;
+    char *sa, *sb, *shape, *ia;
 
     DCHECK(op != NULL,
            "a component asked for a relation over two values without naming the RELATION — the operator is "
@@ -6491,13 +6492,32 @@ JSValue concolic_new_rel(JSContext *ctx, const char *op, JSValueConst a, JSValue
            "two concrete operands is decided by running it, and minting a predicate for it would put a fork "
            "in the frontier over a question the engine can already answer");
     opq = concolic_is(a) ? a : b;
-    sa = derived_operand_shape(ctx, a);
+    if (a_name) {
+        sa = shapef("{%s}", a_name);
+        ia = concolic_ident_compose("named", &a_name, 1);
+        CHECK(ia, "concolic: OOM composing a named operand's identity");
+    } else {
+        sa = derived_operand_shape(ctx, a);
+        ia = ident_of_operand(ctx, a);
+    }
     sb = derived_operand_shape(ctx, b);
     shape = shapef("%s(%s, %s)", op, sa, sb);
     free(sa); free(sb);
     return pred_new(ctx, op, concolic_src_c(opq), concolic_root_c(opq), root_whose_of(opq),
-                    ident_of_operand(ctx, a), ident_of_operand(ctx, b),
+                    ia, ident_of_operand(ctx, b),
                     OPCMP_NONE, CMP_ALGO_NONE, CONCOLIC_LIT_NONE, NULL, NULL, shape);
+}
+
+JSValue concolic_new_rel(JSContext *ctx, const char *op, JSValueConst a, JSValueConst b) {
+    return rel_new(ctx, op, NULL, a, b);
+}
+
+JSValue concolic_new_rel_named(JSContext *ctx, const char *op, const char *a_name, JSValueConst a,
+                               JSValueConst b) {
+    DCHECK(a_name != NULL && a_name[0] != '\0',
+           "a relation over a named operand was minted with no name — the name is the operand's whole identity "
+           "in the key, so an empty one would make every such operand one question");
+    return rel_new(ctx, op, a_name, a, b);
 }
 
 /* The tag that puts a conjunction in its own namespace. Length-prefixed fields keep any tag from spelling
