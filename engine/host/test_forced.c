@@ -20791,7 +20791,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    index answered every compared ask as a walk of the order did. sale-many-spill-index: the pager's pick of the
    stub whose bytes go to the disk tier stood over a thousand written stubs and read at most four per family it
    read off an index. sale-many-chain-index: the chain spill's pick stood over a thousand written stubs, set stubs
-   aside and had cow.c wake some, and the dev oracle compared its answers with a walk of the written list.
+   aside and had cow.c wake some. sale-many-chain-oracle: the dev oracle compared the chain spill's answers with a
+   walk of the written list. The two oracle rows are unaskable in a release build, which compiles neither oracle
+   (solver/flow.c's flow_pick_oracle and flow_sx_oracle) and states their census rows as 0.
    sale-many-pin-spill: a frozen path-constraint segment only written stubs stood on moved to the disk tier with a
    stub's bytes (`pinSegSpilled`), and a restore read one back (`pinSegFilled`). */
 /* The salehead rows. sale-head-pages: the act read a delta holding at least half the arm's entries in its head or one
@@ -20907,8 +20909,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *wpwwhy = NULL, *wprwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
-    const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL, *mpwhy = NULL;
-    int mp = 1;
+    const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL, *mpwhy = NULL, *mowhy = NULL;
+    int mp = 1, mo = 1;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
 
     fold_row(&lt, &lwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
@@ -21431,11 +21433,13 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&mc, &mcwhy, g_tf_many.chained > 0 && tf_census_row(js, "_cold", "chainPickReads") > 0 &&
                               tf_census_row(js, "_cold", "soldPickStandingMax") >= 1000 &&
                               tf_census_row(js, "_cold", "chainPickSlept") > 0 &&
-                              tf_census_row(js, "_cold", "chainPickWoken") > 0 &&
-                              tf_census_row(js, "_cold", "chainPickOracleAsks") > 0,
+                              tf_census_row(js, "_cold", "chainPickWoken") > 0,
              "NOT ARMED: the act moved no frozen segment, or the chain spill's pick set no stub aside or cow.c woke "
-             "none, over a thousand written stubs, or no pick the dev oracle compared (`chainPickReads`, "
-             "`chainPickSlept`, `chainPickWoken`, `chainPickOracleAsks`)");
+             "none, over a thousand written stubs (`chainPickReads`, `soldPickStandingMax`, `chainPickSlept`, "
+             "`chainPickWoken`)");
+    fold_row(&mo, &mowhy, mc && tf_census_row(js, "_cold", "chainPickOracleAsks") > 0,
+             "NOT ARMED: sale-many-chain-index did not arm, or no chain spill pick the dev oracle compared "
+             "(`chainPickOracleAsks`)");
     fold_row(&mp, &mpwhy, g_tf_many.moved > 0 && tf_census_row(js, "_cold", "pinSegSpilled") > 0,
              "the act moved written stubs' bytes to the disk tier and no frozen path-constraint segment went with "
              "them (`pinSegSpilled`): the constraint chain only stubs stand on stays resident at the floor");
@@ -21712,9 +21716,10 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-asyncres-returns", rr, "slArOwe", SESS_EXPLORE, rrwhy },
         { "sale-find-written", fw, "slFdOwe", SESS_EXPLORE, fwwhy },
         { "sale-find-returns", fr, "slFdOwe", SESS_EXPLORE, frwhy },
-        { "sale-many-index", mi, "slManyB", SESS_EXPLORE, miwhy },
+        { "sale-many-index", mi, "slManyB", SESS_EXPLORE, miwhy, .unaskable = !APICLIENT_DEV },
         { "sale-many-spill-index", ms, "slManyB", SESS_EXPLORE, mswhy },
         { "sale-many-chain-index", mc, "slManyB", SESS_EXPLORE, mcwhy },
+        { "sale-many-chain-oracle", mo, "slManyB", SESS_EXPLORE, mowhy, .unaskable = !APICLIENT_DEV },
         { "sale-many-pin-spill", mp, "slManyB", SESS_EXPLORE, mpwhy },
         { "sale-big-shared", bgw, "slBgB", SESS_EXPLORE, bgwwhy },
         { "sale-big-returns", bgr, "slBgB", SESS_EXPLORE, bgrwhy },
