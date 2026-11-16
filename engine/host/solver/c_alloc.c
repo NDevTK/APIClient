@@ -75,6 +75,19 @@ int c_alloc_probe_pages(size_t n)
     return held;
 }
 
+size_t c_alloc_largest(size_t below)
+{
+    size_t lo = 0, hi = below;
+
+    while (lo + 1 < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        void *p = malloc(mid);
+
+        if (p) { *(volatile char *)p = 0; free(p); lo = mid; } else hi = mid;
+    }
+    return lo;
+}
+
 size_t c_alloc_span_take(size_t *refused)
 {
     if (refused) *refused = 0;
@@ -323,6 +336,20 @@ int c_alloc_probe_pages(size_t n)
         first = next;
     }
     return held;
+}
+
+size_t c_alloc_largest(size_t below)
+{
+    size_t lo = 0, hi = below;
+
+    C_ALLOC_ENTER();
+    while (lo + 1 < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        void *p = C_ALLOC_MALLOC(mid);
+
+        if (p) { *(volatile char *)p = 0; C_ALLOC_FREE(p); lo = mid; } else hi = mid;
+    }
+    return lo;
 }
 
 void c_alloc_span_open(void)

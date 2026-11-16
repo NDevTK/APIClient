@@ -13963,8 +13963,9 @@ static void engine_member_bucket(long (*row)[3], long snap, long recipe) {
     (*row)[2] += recipe;
 }
 static EngineOwners g_floor;
-/* The request the RAM floor's last answer refused, in bytes as its allocator asked (0 before the first floor). */
-static size_t g_floor_wanted;
+/* The request the RAM floor's last answer refused, in bytes as its allocator asked, and the largest block the
+   allocator answered there below its footprint (both 0 before the first floor). */
+static size_t g_floor_wanted, g_floor_largest;
 
 /* A walk of the registry, the chains and the runtime's objects into `w` that allocates nothing, since the floor
    runs it where the allocator has refused. */
@@ -14836,6 +14837,7 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
            may not act. */
         g_reclaim_floor++;
         g_floor_wanted = wanted;
+        g_floor_largest = c_alloc_largest(c_alloc_footprint());
         engine_floor_census();
         return 0;
     }
@@ -16966,6 +16968,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->floor_live_kib = g_floor.live / 1024;
     out->floor_footprint_kib = g_floor.footprint / 1024;
     out->floor_wanted_bytes = (long)g_floor_wanted;
+    out->floor_largest_bytes = (long)g_floor_largest;
     out->floor_js_kib = g_floor.js / 1024;
     out->floor_reserve_kib = g_floor.reserve / 1024;
     out->floor_stubs = g_floor.stubs;

@@ -1688,6 +1688,7 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(floor_live_kib, e.floor_live_kib);
     METRIC_SET(floor_footprint_kib, e.floor_footprint_kib);
     METRIC_SET(floor_wanted_bytes, e.floor_wanted_bytes);
+    METRIC_SET(floor_largest_bytes, e.floor_largest_bytes);
     METRIC_SET(floor_js_kib, e.floor_js_kib);
     METRIC_SET(floor_reserve_kib, e.floor_reserve_kib);
     METRIC_SET(floor_stubs, e.floor_stubs);

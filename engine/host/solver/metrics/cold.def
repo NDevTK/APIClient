@@ -167,6 +167,9 @@ METRIC(floor_live_kib, "floorLiveKiB", GAUGE, "KiB", PROCESS, "solver/engine.c",
 METRIC(floor_footprint_kib, "floorFootprintKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 /* …and the request that answer refused, in bytes. */
 METRIC(floor_wanted_bytes, "floorWantedBytes", GAUGE, "byte", PROCESS, "solver/engine.c", INT)
+/* …and the largest block the allocator answered there below its footprint (c_alloc_largest), so footprint less
+   live is read beside what of it one request can use. */
+METRIC(floor_largest_bytes, "floorLargestBytes", GAUGE, "byte", PROCESS, "solver/engine.c", INT)
 METRIC(floor_js_kib, "floorJsKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(floor_reserve_kib, "floorReserveKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(floor_stubs, "floorStubs", GAUGE, "member", PROCESS, "solver/engine.c", INT)

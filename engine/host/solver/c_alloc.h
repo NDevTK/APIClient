@@ -53,6 +53,11 @@ size_t c_alloc_block_watch_take(size_t outer);
    this is the question its funding asks. */
 int c_alloc_probe_pages(size_t n);
 
+/* The largest block under `below` bytes the allocator answers now, to the byte, by bisection: each probe is
+   allocated and freed at once, through the allocator underneath. At the RAM floor it is how far the free chunks
+   are from serving a refused request, which their total cannot say. */
+size_t c_alloc_largest(size_t below);
+
 typedef struct CAllocCensus {
     size_t    arena;
     long long residue;
