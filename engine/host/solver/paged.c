@@ -105,17 +105,11 @@ static size_t paged_node_blocks(const void *node, int h)
 
 size_t paged_blocks(const Paged *a) { return a->root ? paged_node_blocks(a->root, a->height) : 0; }
 
-static size_t paged_node_block_max(const void *node, int h)
+size_t paged_ask_max(const Paged *a)
 {
-    size_t most = c_alloc_block(node);
+    size_t leaf;
 
-    if (h > 0)
-        for (size_t k = 0; k < BUCKET_PAGE; k++)
-            if (((void *const *)node)[k]) {
-                size_t b = paged_node_block_max(((void *const *)node)[k], h - 1);
-                if (b > most) most = b;
-            }
-    return most;
+    if (a->root == NULL) return 0;
+    leaf = (a->sealed && a->height == 0 ? a->n : (size_t)1 << a->leaf_shift) * a->elem;
+    return a->height > 0 && BUCKET_PAGE_BYTES > leaf ? BUCKET_PAGE_BYTES : leaf;
 }
-
-size_t paged_block_max(const Paged *a) { return a->root ? paged_node_block_max(a->root, a->height) : 0; }

@@ -35,9 +35,10 @@ int paged_grow(Paged *a, size_t n);
 void paged_seal(Paged *a, size_t n);
 /* Frees every block; the array is empty and may grow again. */
 void paged_free(Paged *a);
-/* Its blocks' bytes in c_alloc_block's unit, for an owner census, and the largest of them. */
+/* Its blocks' bytes in c_alloc_block's unit, for an owner census. */
 size_t paged_blocks(const Paged *a);
-size_t paged_block_max(const Paged *a);
+/* The largest block it asked the allocator for, in bytes asked: a page at most. */
+size_t paged_ask_max(const Paged *a);
 /* The elements of `elem` bytes a full leaf holds: a power of two, as many as fit a page. */
 size_t paged_leaf_slots(size_t elem);
 

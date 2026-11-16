@@ -586,11 +586,11 @@ long cow_delta_seg_entries_max(const CowDelta *d) {
 }
 
 size_t cow_delta_block_max(const CowDelta *d) {
-    size_t most = paged_block_max(&d->e.p) > paged_block_max(&d->hash.p) ? paged_block_max(&d->e.p)
-                                                                          : paged_block_max(&d->hash.p);
+    size_t most = paged_ask_max(&d->e.p) > paged_ask_max(&d->hash.p) ? paged_ask_max(&d->e.p)
+                                                                          : paged_ask_max(&d->hash.p);
 
     for (const CowSeg *s = d->base; s != NULL; s = s->base)
-        if (paged_block_max(&s->e.p) > most) most = paged_block_max(&s->e.p);
+        if (paged_ask_max(&s->e.p) > most) most = paged_ask_max(&s->e.p);
     return most;
 }
 

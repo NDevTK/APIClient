@@ -638,8 +638,8 @@ void cow_delta_objects(const CowDelta *d, CowSegEnter enter, CowObjectVisit visi
    is NOT shared with any sibling and therefore the part a pager pays for once per parked flow. `bytes` is the
    delta's whole host allocation (the struct, its entry array at capacity, and its hash index). */
 void cow_delta_head_stats(const CowDelta *d, long *entries, long *bytes);
-/* The most entries one segment of `d`'s chain holds, and the largest block `d`'s storage holds in c_alloc_block's
-   unit: its head's entries and index, and the entries of each segment of its chain still here. */
+/* The most entries one segment of `d`'s chain holds, and the largest block `d`'s storage asked the allocator for,
+   in bytes asked: its head's entries and index, and the entries of each segment of its chain still here. */
 long cow_delta_seg_entries_max(const CowDelta *d);
 size_t cow_delta_block_max(const CowDelta *d);
 
