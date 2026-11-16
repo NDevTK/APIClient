@@ -1742,6 +1742,10 @@ double flow_credit_paid_value(void) { return g_credit_paid_value; }
 static int64_t g_credit_restored = 0;
 static double  g_credit_restored_value = 0.0;
 int64_t flow_credit_restored(double *value) { *value = g_credit_restored_value; return g_credit_restored; }
+/* The same for the members an unwritten stub's rebuild returned (Flow::rebuilt). */
+static int64_t g_credit_rebuilt = 0;
+static double  g_credit_rebuilt_value = 0.0;
+int64_t flow_credit_rebuilt(double *value) { *value = g_credit_rebuilt_value; return g_credit_rebuilt; }
 
 /* Credit the running flow with newly emitted value (a new @H endpoint or @S PoC): its family's reward rises by `v`
    and nothing else of the account moves, so a flow outranks another by what it produced net of the work it was
@@ -1780,6 +1784,7 @@ int flow_credit_emit(double v) {
     g_credit_paid++;   /* and the arm that reached an account: the ledger write and its count are one event */
     g_credit_paid_value += v;
     if (g_running->restored) { g_credit_restored++; g_credit_restored_value += v; }
+    if (g_running->rebuilt) { g_credit_rebuilt++; g_credit_rebuilt_value += v; }
     /* And the frontier's clock, because the ledger it reads has just grown. This is frontier_vt_serve's one
        event, and it makes v(t) a continuing relation: without it every account never served would stand at the
        largest ledger as of its last pick, and be passed by the findings the producer makes during the slice it
@@ -3463,6 +3468,7 @@ void flow_rebuild_begin(Flow *f) {
        re-derived from the series' start. */
     flow_site_move(f, flow_site_for(f, 0, 0));
     flow_resume_arm(f, &reached, false);
+    f->rebuilt = 1;
     g_rebuilt++;
 }
 

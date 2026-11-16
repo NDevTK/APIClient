@@ -207,6 +207,9 @@ METRIC(row_tables, "rowTables", GAUGE, "table", PROCESS, "solver/flow.c", INT)
    what the tier's members found after their return. */
 METRIC(restored_credits, "restoredCredits", LIFETIME, "credit", PROCESS, "solver/flow.c", INT)
 METRIC(restored_credit_value, "restoredCreditValue", LIFETIME, "point", PROCESS, "solver/flow.c", INT)
+/* …and the same for members an unwritten stub's rebuild returned (flow_credit_rebuilt). */
+METRIC(rebuilt_credits, "rebuiltCredits", LIFETIME, "credit", PROCESS, "solver/flow.c", INT)
+METRIC(rebuilt_credit_value, "rebuiltCreditValue", LIFETIME, "point", PROCESS, "solver/flow.c", INT)
 METRIC(row_table_holders, "rowTableHolders", GAUGE, "member", PROCESS, "solver/flow.c", INT)
 /* …and the distinct paid lists among the members, against the members holding one (flow_owned_add): a fork's arm
    names its parent's list until either pays for a parse. */

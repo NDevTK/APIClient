@@ -1723,6 +1723,8 @@ int result_cold_json(JsonBuf *b) {
 
         METRIC_SET(restored_credits, flow_credit_restored(&restored_value));
         METRIC_SET(restored_credit_value, (long)restored_value);
+        METRIC_SET(rebuilt_credits, flow_credit_rebuilt(&restored_value));
+        METRIC_SET(rebuilt_credit_value, (long)restored_value);
     }
     METRIC_SET(row_tables, engine_row_tables(&table_holders));
     METRIC_SET(row_table_holders, table_holders);

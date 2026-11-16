@@ -918,6 +918,9 @@ typedef struct Flow {
     /* Whether a sale wrote this member and a restore read it back within the session at least once: an
        observation for the census (flow_credit_restored); no weight term reads it. Never inherited. */
     unsigned char restored;
+    /* Whether an unwritten stub's pick rebuilt this member within the session at least once (flow_rebuild_begin):
+       an observation for the census (flow_credit_rebuilt); no weight term reads it. Never inherited. */
+    unsigned char rebuilt;
     /* Its links in two populations the index re-keys or re-admits as a whole: its family's away list (members
        whose own silence is non-zero in the current window, the ones an emission re-keys) and the host-owed list
        (members out of the index, re-admitted by flow_wake_owed_holding). NULL-linked, owned by flow.c. */
@@ -2333,6 +2336,8 @@ void  flow_rebuild_end(Flow *f);
 long  flow_rebuilt_count(void);
 /* The paid credits made by members a restore read back (Flow::restored), and their value in `*value`. Lifetime. */
 int64_t flow_credit_restored(double *value);
+/* The paid credits made by members a rebuild returned (Flow::rebuilt), and their value in `*value`. Lifetime. */
+int64_t flow_credit_rebuilt(double *value);
 /* Gives resident member `f`, which holds none, delta `d` (a CowDelta), pinned (cow.h's cow_delta_pin): a resident
    member's chain is one a switch-in may apply, so flow.c pins it while the member is resident (flow_sale_begin
    unpins it, flow_restore_end pins it again, flow_release_bulk unpins it before the release). */
