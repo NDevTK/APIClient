@@ -873,7 +873,8 @@ static void fixture_route_gadget_post(JSContext *ctx);
  * record is the arrival; the `el` param is the claim. `injnull` is the marker for an EMPTY slot rather than a
  * silence, so a row can tell "no arm ran this program" from "an arm ran it with no element" — two facts that
  * an absent param cannot separate. */
-typedef struct { const char *at; const char *type; const char *body; } TfServed;
+/* `len` is the body's byte count, or 0 for a body that is a C string (an image's bytes hold NULs). */
+typedef struct { const char *at; const char *type; const char *body; size_t len; } TfServed;
 /* The regexp literal rxmod.js and rxworker.js each hold: 327680 pattern characters by macro repetition (see
    fixture/rxmodule.h and fixture/rxworker.h). */
 #define RXM_A16 "aaaaaaaaaaaaaaaa"
@@ -948,7 +949,14 @@ typedef struct { const char *at; const char *type; const char *body; } TfServed;
 #define JSONREST_BODY "[" JSONREST_1000("1") JSONREST_1000("2") JSONREST_1000("3") JSONREST_1000("4")          \
                       JSONREST_1000("5") JSONREST_1000("6") JSONREST_1000("7") JSONREST_1000("8")          \
                       JSONREST_1000("9") JSONREST_1000("1") "{\"i\":-1,\"v\":\"\"}]"
+/* msgimgload's third Image: a 1x1 PNG, so its own load task fires `load` rather than HTML §4.8.4.3.5's
+   "Otherwise" arm's `error`, which a JSON body takes. */
+static const char MSGIMGLOAD_PREVIEW_PNG[] =
+    "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01"
+    "\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0d\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0"
+    "\xf0\x1f\x00\x05\x00\x01\xff\x89\x99\x3d\x1d\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 static const TfServed TF_SERVED[] = {
+    { "https://x.test/img/p.png", "image/png", MSGIMGLOAD_PREVIEW_PNG, sizeof MSGIMGLOAD_PREVIEW_PNG - 1 },
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-s.json", "application/json", JSONREST_BODY },
@@ -1212,6 +1220,10 @@ static int tf_own_document_at(const char *asked, size_t n) {
     own = !strcmp(bare, g_tf_doc_url);
     free(bare);
     return own;
+}
+
+static size_t tf_served_len(const TfServed *sv) {
+    return sv->len ? sv->len : strlen(sv->body);
 }
 
 static const TfServed *tf_served_at(const char *abs) {
@@ -2139,6 +2151,7 @@ static int fixture_provide(JSContext *ctx) {
                control, and a third answered to a `<script src>` park rather than to a `fetch()` at all. */
             const TfServed *sv = tf_served_at(abs);
             const char *rbody = sv ? sv->body : "{\"region\":\"us-west-2\"}";
+            size_t rlen = sv ? tf_served_len(sv) : strlen(rbody);
             const char *rtype = sv ? sv->type : "application/json";
 
             header_list_append(&eh, "x-echo-method", method);
@@ -2164,7 +2177,7 @@ static int fixture_provide(JSContext *ctx) {
             if (sv) g_tf_served_answers[sv - TF_SERVED]++;
             reply = !strcmp(abs, TF_BODY_FLOOR_URL) ? tf_body_floor(ctx)
                     : !strcmp(abs, TF_PROTO_BODY_URL) ? tf_proto_body(ctx)
-                    : fetch_reply_new(ctx, 200, "OK", &eh, rbody, strlen(rbody), (const char *const *)&abs, 1, rtype,
+                    : fetch_reply_new(ctx, 200, "OK", &eh, rbody, rlen, (const char *const *)&abs, 1, rtype,
                                       "basic");
             header_list_free(&eh);
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
@@ -11551,7 +11564,7 @@ static int hostreq_answer_all(JSContext *ctx)
                 sv = tf_served_at(url);
                 CHECK(sv != NULL, "an XMLHttpRequest asked an address under /data/ that TF_SERVED does not hold");
                 header_list_append(&eh, "content-type", sv->type);
-                v = fetch_reply_new(ctx, 200, "OK", &eh, sv->body, strlen(sv->body), (const char *const *)&url, 1,
+                v = fetch_reply_new(ctx, 200, "OK", &eh, sv->body, tf_served_len(sv), (const char *const *)&url, 1,
                                     sv->type, "basic");
                 header_list_free(&eh);
                 free(url);
