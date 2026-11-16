@@ -277,6 +277,12 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
  * declares its policy; a second copy could disagree with the hook table and mint frontier members inside a
  * verification. */
 int engine_session_forks(void);
+/* A decision that made or consumed a slot of the running member's vector in a forking session (decide.c's
+   decide_arm) stands the member at the code it was asked at, named by the page frame standing there: a fork's
+   parent before its arm copies its site, a replay where the fork that recorded the slot stood, so a path
+   re-executed from its vector makes the forked path's moves at the same framed coordinates. `forked` says the
+   branch's fork hook assembles an arm next (engine_prepare_fork answered 1). No-op with no page frame standing. */
+void engine_stand_at_decision(JSContext *ctx, int forked);
 
 /* Run the scripts to frontier exhaustion in one call: seed the first flow, bracket each run with the decision
    state and per-flow COW delta, and drain the frontier by WFQ order. It is a forking session stepped to the

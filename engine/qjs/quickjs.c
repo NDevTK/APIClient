@@ -26972,6 +26972,9 @@ void JS_FlowBirthShareLoad(uint32_t share)
     g_flow_birth_frac = share;
 }
 uint64_t JS_FlowPeekRetiredWork(void) { return g_flow_work_retired; }
+/* Set across a branch fork's hook call: its clone resumes at the OP_if, whose dispatch the count already holds. */
+static _Thread_local uint64_t g_flow_fork_redispatch;
+uint64_t JS_FlowForkRedispatchWork(void) { return g_flow_fork_redispatch; }
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
    shares with priced code is work only where a release build makes it too. */
 /* The non-opcode shares of the retired work, lifetime over the thread (JS_FlowWorkLedgerRead). */
@@ -27547,7 +27550,9 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the branch fork could not snapshot the flow — the other arm would be dropped, "
                                   "and the frontier never drops a work item");
+                g_flow_fork_redispatch = 1;
                 js_flow_fork_hook(ctx, cl);
+                g_flow_fork_redispatch = 0;
             }
             sf->cur_sp = NULL;
         } else if (gen_state == g_flow_base_gen) {
@@ -27566,7 +27571,9 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the deep branch fork could not snapshot the chain — the other arm would be "
                                   "dropped, and the frontier never drops a work item");
+                g_flow_fork_redispatch = 1;
                 js_flow_fork_hook(ctx, cl);
+                g_flow_fork_redispatch = 0;
             }
             gen_state->tramp_top = NULL;   /* the parent's chain is still live in tf_top, not stashed */
             sf->cur_sp = NULL;

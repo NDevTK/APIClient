@@ -1975,6 +1975,7 @@ static int dec_answer_here(const char *key, JSValueConst subject, uint32_t asked
 static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, const char *op, int completion,
                       int restartable, int nonforking, int real_arm, int refined, int *forked, const char *site) {
     uint32_t asked = key ? dec_key_hash(key) : dec_site_hash(ctx, subject, op, completion, site);
+    const int c0 = g_c;
     int arm = -1;
     *forked = 0;
     DCHECK(!flow_running() || !flow_running()->delivery_contradicted,
@@ -2060,6 +2061,10 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
     if (key && g_ans) dec_answer_met(key, asked, arm);
     DCHECK(g_c <= dec_total(), "the decision cursor ran past the vector — a branch answered without consuming "
                                "its recorded slot, so the next one will read that slot as its own");
+    /* A slot made or consumed is where the recorded run forked, so the member stands there on every pass over it;
+       a refined arm takes no slot and makes no move on either pass. */
+    DCHECK(g_c == c0 || g_c == c0 + 1, "a decision moved the cursor by other than its one slot");
+    if (g_c != c0 && engine_session_forks()) engine_stand_at_decision(ctx, *forked);
     return arm;
 }
 

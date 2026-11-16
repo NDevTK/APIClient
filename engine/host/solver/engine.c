@@ -5781,6 +5781,21 @@ static void engine_stand_rest(JSContext *ctx) {
     JS_FlowStandArm(left);
 }
 
+/* Raised by a decision that stood its member for the fork its hook assembles next (engine_stand_at_decision),
+   lowered by that assembly, whose clone's resume point names another byte of the same branch. */
+static int g_fork_stood;
+
+void engine_stand_at_decision(JSContext *ctx, int forked) {
+    Flow *f = flow_running();
+    uint64_t site;
+
+    DCHECK(f != NULL && g_in_step > 0 && !g_fork_stood && (!forked || g_fork_dec != NULL),
+           "a decision stood its member with no member stepping, with an earlier fork's stand unconsumed, or for a "
+           "fork that prepared no arm");
+    if (JS_RunningSiteHash(ctx, &site)) engine_stand_running(f, FLOW_SITE_CODE, site);
+    g_fork_stood = forked;
+}
+
 static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone, void *dec_blob,
                                      void *pin_blob, FlowPathMarks marks) {
     DCHECK(parent != NULL, "a sibling was assembled with no parent flow — every field below is copied from one");
@@ -5814,11 +5829,16 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     WorldId fork_point = parent->world;
     /* The parent's clock at the branch, so the arm's delta holds the work the open step has run up to it. */
     if (parent == flow_running()) engine_work_settle(ctx);
-    /* The decision this fork is taken at is where both arms stand (solver/flow.c's FlowSite): the page frame
-       standing at the branch names it, so the parent is moved there before the arm copies its site. A fork asked
-       with no page frame standing (between tasks, at a park) or for a flow not holding the thread leaves the
-       parent where it stood. */
-    {
+    /* The decision this fork is taken at is where both arms stand (solver/flow.c's FlowSite), so the parent is
+       moved there before the arm copies its site: by the decision itself when it made a slot (read at the ask,
+       as its replay reads it), otherwise here, named by the page frame standing at the fork. A fork asked with no
+       page frame standing (between tasks, at a park) or for a flow not holding the thread leaves the parent where
+       it stood. */
+    if (g_fork_stood) {
+        DCHECK(parent == flow_running() && clone != NULL,
+               "a decision's stand was consumed by an assembly that is not its branch's fork of the running member");
+        g_fork_stood = 0;
+    } else {
         uint64_t site;
         if (parent == flow_running() && JS_RunningSiteHash(ctx, &site))
             engine_stand_running(parent, FLOW_SITE_CODE, site);
@@ -5833,14 +5853,20 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        other: it is an arm of the attacker source the snapshot stands before, which is no assumption and costs
        nothing, so it joins the snapshot's family and ranks as the snapshot does. */
     flow_fork_inherit(sib, parent, marks);
-    /* The arm's coordinate is the parent's at the branch: its coordinate at the open step's entry, which the
-       inheritance copied, and what that step ran before the fork, its compile work left out as the step's
-       closing charge leaves it out (flow_age_running). A parent not holding the thread rests at its
-       coordinate. */
+    /* The arm's coordinate is the parent's at the arm's resume point: its coordinate at the open step's entry,
+       which the inheritance copied, and what that step ran before the fork, its compile work left out as the
+       step's closing charge leaves it out (flow_age_running), less the opcode a branch fork's clone resumes in
+       front of and retires again, so an arm and a replay consuming its slot reach each move at one coordinate.
+       A parent not holding the thread rests at its coordinate. */
+    DCHECK(JS_FlowForkRedispatchWork() == 0 || (parent == flow_running() && g_in_step > 0 && clone != NULL),
+           "a fork whose clone resumes in front of a dispatched opcode was assembled outside the running parent's "
+           "step, or with no clone");
     if (parent == flow_running() && g_in_step > 0) {
+        const int64_t again = (int64_t)JS_FlowForkRedispatchWork();
+
         sib->pc.path_work += g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
-                          - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile);
-        sib->pc.framed_work += engine_step_framed();
+                          - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile) - again;
+        sib->pc.framed_work += engine_step_framed() - again;
     }
     if (parent == flow_running()) sib->pc.birth_share = JS_FlowBirthShareRead();
     sib->started = 1;                 /* hot: resume from the blobs (and the cloned frame, when there is one) */
