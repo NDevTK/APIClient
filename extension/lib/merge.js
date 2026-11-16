@@ -310,6 +310,34 @@ function mergeASTResultsIntoVDD(tab, results) {
 
 // ── Cross-document aggregation: the brain merges each document's results into the one global moat
 //    (SECURITY.md) ──
+/* A sink record's identity, the one solve.c's record_sink and its parked rows are keyed by: the sink class and
+   the source. A document's snapshot holds each identity once, fired or parked (solve.c emits a parked row only
+   for an identity no fire solved). */
+function _securitySinkIdentity(e) {
+  DCHECK(e !== null && typeof e === "object" && typeof e.sink === "string" && typeof e.source === "string",
+         "an @S sink record reached the moat with no sink class or no source — solve.c writes both on every row");
+  return e.sink + "\n" + e.source;
+}
+
+/* The moat's sinks for one address: `held` (the moat's) with `from` (one document's snapshot) folded in. Two
+   documents at one address each report their own growing snapshot, so replacing the held list with the newest
+   document's would drop what the other found. A fired record stands over a parked one for the same identity, as
+   solve.c's own emission decides it within a run, and a held fired record is kept over a later one. */
+function _unionSecuritySinks(held, from) {
+  var out = held.slice(), at = new Map(), seen = new Set();
+  for (var i = 0; i < out.length; i++) at.set(_securitySinkIdentity(out[i]), i);
+  for (var j = 0; j < from.length; j++) {
+    var e = from[j], id = _securitySinkIdentity(e);
+    DCHECK(!seen.has(id),
+           "one document's @S snapshot holds the sink identity `" + id + "` twice — solve.c emits each (sink, " +
+           "source) once, fired or parked, so a second row is a record this identity does not name");
+    seen.add(id);
+    if (!at.has(id)) { at.set(id, out.length); out.push(e); continue; }
+    if (out[at.get(id)].search === "parked") out[at.get(id)] = e;
+  }
+  return out;
+}
+
 /* The per-parameter union, one document's parameter into the moat's. The caller copies whole a param the
    existing record lacks; a param both have keeps the existing declaration (type, location and description are
    functions of the same URL and verb) and merges the observations. */
@@ -711,12 +739,19 @@ function mergeToGlobal(tab) {
 
     /* The key is the source address. `linesToAnalysis` asserts `msg.sourceUrl` is a non-empty string and the
        finding is minted from it, so nothing is defaulted here; the record is checked through the shape
-       lib/store-record.js declares. */
+       lib/store-record.js declares. The document's own record is not written into: the moat holds a new one. */
     for (var sf = 0; sf < tab._securityFindings.length; sf++) {
       var finding = tab._securityFindings[sf];
-      checkStoreRecord("securityFindings", finding.sourceUrl, finding,
+      var heldFinding = globalStore.securityFindings.get(finding.sourceUrl);
+      var moatFinding = {
+        sourceUrl: finding.sourceUrl,
+        pageUrl: finding.pageUrl,
+        securitySinks: heldFinding ? _unionSecuritySinks(heldFinding.securitySinks, finding.securitySinks)
+                                   : _unionSecuritySinks([], finding.securitySinks),
+      };
+      checkStoreRecord("securityFindings", moatFinding.sourceUrl, moatFinding,
                        "lib/merge.js filing this document's @S findings into the moat");
-      globalStore.securityFindings.set(finding.sourceUrl, finding);
+      globalStore.securityFindings.set(moatFinding.sourceUrl, moatFinding);
     }
   }
   scheduleSave();
