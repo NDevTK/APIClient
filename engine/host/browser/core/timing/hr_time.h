@@ -140,6 +140,10 @@ JSValue hr_time_current(JSContext *ctx);   /* OWNED */
    The elapsed part is the event loop's virtual clock (event_loop_now), which is work the flow retired, so a
    replay of the path reads the same value on every host. OWNED. */
 JSValue hr_time_wall_now(JSContext *ctx);
+/* That current time as a time value a C record holds (a cookie's expiry, a File's default lastModified): the
+   example of the unknown an exploring host answers, else the value. Every page-visible current time reads this
+   or hr_time_wall_now, so the agent's one wall-clock reading is the only clock a path depends on. */
+double hr_time_current_time_value(JSContext *ctx);
 /* The session start that example is built on, which the cold tier writes into a residue's generation record. */
 double hr_time_session_start(void);
 /* …and hands back when a later session resumes that residue, before any flow reads the current time, so a

@@ -34,13 +34,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#include <math.h>
 
 #include "solver/engine.h"   /* a jar write survives a fresh load of the page */
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/frame/secure_context.h"
+#include "core/timing/hr_time.h"
 #include "core/loader/cookie_jar.h"
 #include "core/url/origin.h"
 #include "core/url/public_suffix.h"
@@ -366,7 +367,14 @@ static char *cj_entry(bool secure, bool http_only, long long expiry, bool persis
     return e;
 }
 
-static void cj_entry_parse(const char *e, size_t elen, bool *secure, bool *http_only,
+/* RFC 6265bis-22's "the current date and time", in seconds: ECMAScript's current time, so a cookie's expiry and
+   the page's Date.now() read one clock. Asked only where an expiry is read or computed. */
+static long long cj_now_s(JSContext *ctx)
+{
+    return (long long)floor(hr_time_current_time_value(ctx) / 1000.0);
+}
+
+static void cj_entry_parse(JSContext *ctx, const char *e, size_t elen, bool *secure, bool *http_only,
                            bool *expired, const char **value, size_t *vlen)
 {
     const char *p = e + 2, *end = e + elen;
@@ -391,7 +399,7 @@ static void cj_entry_parse(const char *e, size_t elen, bool *secure, bool *http_
     DCHECK(p < end && *p == ':', "a cookie store entry's header is unterminated");
     p++;
     /* §5.7: "A cookie is "expired" if the cookie has an expiry date in the past." */
-    *expired = persistent && expiry <= (long long)time(NULL);
+    *expired = persistent && expiry <= cj_now_s(ctx);
     *value = p;
     *vlen = (size_t)(end - p);
 }
@@ -584,7 +592,7 @@ static bool cj_has_ctl(const char *s, size_t n)
 /* §5.6's unparsed-attributes algorithm and §5.6.1-§5.6.6, appending to `a` (zeroed by the caller). The
    cookie-attribute-list keeps, per attribute-name, what §5.7 reads of its last member. SameSite (§5.6.7) is
    not recognized; see cookie_store.c's residual. */
-static void cj_parse_attrs(const char *attrs, size_t attrs_len, CookieJarAttributes *a)
+static void cj_parse_attrs(JSContext *ctx, const char *attrs, size_t attrs_len, CookieJarAttributes *a)
 {
     while (attrs_len) {
         const char *piece = attrs, *aeq;
@@ -623,7 +631,7 @@ static void cj_parse_attrs(const char *attrs, size_t attrs_len, CookieJarAttribu
                 /* Step 6's limit is applied at the store; the digits stop accumulating past it. */
                 a->max_age_seen = true;
                 a->have_expiry = true;
-                a->expiry = (neg || secs == 0) ? LLONG_MIN : (long long)time(NULL) + secs;   /* step 7 */
+                a->expiry = (neg || secs == 0) ? LLONG_MIN : cj_now_s(ctx) + secs;   /* step 7 */
             }
         } else if (cj_ci_eq(aname, alen, "expires")) {
             /* §5.6.1; step 4's limit is applied at the store. §5.7 step 6 reads Expires only when no Max-Age
@@ -689,7 +697,7 @@ static void cj_receive(JSContext *ctx, const UrlRecord *uri, const char *s, size
     if (name_len + value_len > 4096) return;   /* step 5 */
 
     memset(&a, 0, sizeof a);
-    cj_parse_attrs(attrs, attrs_len, &a);
+    cj_parse_attrs(ctx, attrs, attrs_len, &a);
     /* The value as a JS string: its bytes, or, cut from an unknown, the unknown's own piece where the value's
        units lie inside one (concolic_piece_slice), else a derivation of the whole set-cookie-string. */
     if (!concolic_is(sc)) {
@@ -845,7 +853,7 @@ static bool cj_shadows_secure(JSContext *ctx, const char *name, size_t nlen, con
             v = JS_GetProperty(ctx, jar, tab[i].atom);
             CHECK(!JS_IsException(v), "a stored cookie could not be read back");
             e = cj_entry_text(ctx, v, &elen, NULL);
-            cj_entry_parse(e, elen, &osec, &ohttp, &oexp, &ov, &ovlen);
+            cj_entry_parse(ctx, e, elen, &osec, &ohttp, &oexp, &ov, &ovlen);
             found = osec &&
                     (cj_domain_match(od, odlen, dom, dlen, cj_is_host_name(od, odlen)) ||
                      cj_domain_match(dom, dlen, od, odlen, new_is_name)) &&
@@ -866,7 +874,7 @@ static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *na
     size_t dlen = 0, plen, klen, hostlen;
     char *host, *dom = NULL, *path = NULL, *key;
     bool host_is_name, host_only, secure_conn = cj_secure_scheme(uri);
-    long long now = (long long)time(NULL), expiry = attrs->expiry;
+    long long now = attrs->have_expiry ? cj_now_s(ctx) : 0, expiry = attrs->expiry;
     JSValueConst jar = cj_jar();
     JSAtom atom;
 
@@ -958,7 +966,7 @@ static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *na
             const char *oe = cj_entry_text(ctx, old, &olen, NULL), *ov;
             bool osec, oexp;
 
-            cj_entry_parse(oe, olen, &osec, &old_http_only, &oexp, &ov, &ovlen);
+            cj_entry_parse(ctx, oe, olen, &osec, &old_http_only, &oexp, &ov, &ovlen);
             JS_FreeCString(ctx, oe);
         }
         JS_FreeValue(ctx, old);
@@ -1112,7 +1120,7 @@ static CjHit *cj_collect(JSContext *ctx, const UrlRecord *uri, uint32_t *out_nhi
         JS_FreeValue(ctx, v);
         CHECK(k != NULL, "a stored cookie's key could not be read as a string");
         cj_key_parse(k, klen, &name, &nlen, &dom, &dlen, &host_only, &path, &plen);
-        cj_entry_parse(e, elen, &secure, &http_only, &expired, &value, &vlen);
+        cj_entry_parse(ctx, e, elen, &secure, &http_only, &expired, &value, &vlen);
         keep = !expired && cj_retrievable(&r, dom, dlen, host_only, path, plen, secure, http_only);
         /* §5.7's eviction rule, at the one moment an expired cookie is known to exist. It is a property write
            on the jar like any other, so it belongs to the flow that made the read and to no sibling.
@@ -1276,7 +1284,7 @@ JSValue cookie_jar_observable_changes(JSContext *ctx, const UrlRecord *uri)
                "a cookie change carries a type that is neither of §7.4's two — the enumeration is this store's "
                "own and cj_record_change is the only writer of it");
         cj_key_parse(k, klen, &name, &nlen, &dom, &dlen, &host_only, &path, &plen);
-        cj_entry_parse(e, elen, &secure, &http_only, &expired, &value, &vlen);
+        cj_entry_parse(ctx, e, elen, &secure, &http_only, &expired, &value, &vlen);
         /* `expired` is deliberately not consulted — see cookie_jar.h. */
         if (!cj_retrievable(&r, dom, dlen, host_only, path, plen, secure, http_only)) {
             JS_FreeCString(ctx, k);

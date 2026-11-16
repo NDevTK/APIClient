@@ -37,6 +37,7 @@
 #include "core/idl_args.h"
 #include "core/agent_state.h"
 #include "core/realm.h"
+#include "core/timing/hr_time.h"
 #include "core/idl_iter.h"
 #include "core/encoding/text_stream.h"
 #include "core/streams/readable_stream.h"
@@ -950,10 +951,14 @@ static int js_blob_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         JS_FreeValue(ctx, part);
     }
     if (is_file) {
-        /* §4.1: `lastModified` defaults to NOW. It is a real clock read — a File the page builds and then
-           inspects has a real timestamp, and answering 0 would be a value this engine invented. */
+        /* File API §4.1 Constructor step 3.3: without `lastModified`, "set d to the current date and time
+           represented as the number of milliseconds since the Unix Epoch (which is the equivalent of Date.now()
+           [ECMA-262])" — ECMAScript's current time, so a File and Date.now() read one clock.
+           Named residual. Not covered: the default as the unknown an exploring host makes the current time;
+           the record holds its example. Next diff builds: the File record holding the time value as a JSValue.
+           Absence shows as: a gate comparing a File's default lastModified with Date.now() forking both arms. */
         JSValue lm_v = idl_dict_get(ctx, options, "lastModified");
-        int64_t lm = js__gettimeofday_us() / 1000;
+        int64_t lm = (int64_t)hr_time_current_time_value(ctx);
         size_t nlen = 0;
         const char *n_str;
 

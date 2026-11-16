@@ -33,7 +33,6 @@
 #include <limits.h>
 #include <math.h>
 #include <string.h>
-#include <time.h>
 
 #include "check.h"
 #include "quickjs.h"
@@ -46,6 +45,7 @@
 #include "core/idl_args.h"
 #include "core/loader/cookie_jar.h"
 #include "core/realm.h"
+#include "core/timing/hr_time.h"
 #include "core/url/origin.h"
 #include "core/url/registrable_domain.h"
 #include "core/url/url.h"
@@ -411,7 +411,7 @@ static bool cs_set_cookie(JSContext *ctx, const UrlRecord *url, const CsCookie *
         if (c.max_age <= 0) {
             attrs.expiry = LLONG_MIN;
         } else {
-            long long now = (long long)time(NULL);
+            long long now = (long long)floor(hr_time_current_time_value(ctx) / 1000.0);
 
             long long delta = (long long)c.max_age;
 

@@ -50,7 +50,9 @@
 #include "core/dom/document_metadata.h"
 #include "core/dom/node.h"
 #include "core/idl_args.h"
+#include "core/intl/system_time_zone.h"
 #include "core/loader/cookie_jar.h"
+#include "core/timing/hr_time.h"
 #include "core/url/origin.h"
 #include "core/url/url.h"
 
@@ -146,14 +148,17 @@ static bool dm_origin_is_opaque(lxb_dom_document_t *dom)
    answer, and it is the standard's own answer rather than a placeholder. */
 static JSValue dm_last_modified(JSContext *ctx)
 {
-    time_t now = time(NULL);
-    struct tm *lt = localtime(&now);
+    /* The current date and time is ECMAScript's, and the user's local time zone is the one Date's local time
+       reads (§21.4.1.25 LocalTime), so `lastModified` and `new Date().toString()` agree. */
+    int64_t utc_ms = (int64_t)hr_time_current_time_value(ctx);
+    time_t local_s = (time_t)((utc_ms - (int64_t)system_time_zone_offset(utc_ms) * 60000) / 1000);
+    struct tm lt;
     char buf[32];
 
-    CHECK(lt != NULL, "lastModified: the platform could not break the current time down into a local date, and "
-                      "§3.1.4 defines the member's value in the user's local time zone");
-    snprintf(buf, sizeof buf, "%02d/%02d/%04d %02d:%02d:%02d", lt->tm_mon + 1, lt->tm_mday, lt->tm_year + 1900,
-             lt->tm_hour, lt->tm_min, lt->tm_sec);
+    CHECK(gmtime_r(&local_s, &lt) != NULL,
+          "lastModified: ECMAScript's current time did not break down into a calendar date");
+    snprintf(buf, sizeof buf, "%02d/%02d/%04d %02d:%02d:%02d", lt.tm_mon + 1, lt.tm_mday, lt.tm_year + 1900,
+             lt.tm_hour, lt.tm_min, lt.tm_sec);
     return JS_NewString(ctx, buf);
 }
 

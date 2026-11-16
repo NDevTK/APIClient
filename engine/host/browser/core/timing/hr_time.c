@@ -428,6 +428,21 @@ JSValue hr_time_wall_now(JSContext *ctx)
     return sp[0];
 }
 
+double hr_time_current_time_value(JSContext *ctx)
+{
+    JSValue now = hr_time_wall_now(ctx);
+    JSValue ex = concolic_is(now) ? concolic_example(ctx, now) : JS_DupValue(ctx, now);
+    double t = 0;
+
+    DCHECK(JS_IsNumber(ex), "ECMAScript's current time carries no Number example — hr_time_wall_now mints the "
+                            "session start with its reading and adds an elapsed time that is a Number or an "
+                            "unknown with a Number example");
+    JS_ToFloat64(ctx, &t, ex);
+    JS_FreeValue(ctx, ex);
+    JS_FreeValue(ctx, now);
+    return t;
+}
+
 double hr_time_session_start(void)
 {
     DCHECK(g_epoch_known || g_session_wall_recorded,
