@@ -47853,7 +47853,8 @@ enum { FG_GAP_CLASS = 1, FG_GAP_TAG, FG_GAP_SYMBOL_KEY, FG_GAP_PROP_KIND, FG_GAP
    anchor born after the seal and shared with a sibling, one born at generation 0 after the seal, a symbol no build
    predefines, a function body, a realm or a closed cell the seal did not name, and a host's object for a thing
    the host names in this process only (JSFlowGraphCross.host_name). */
-enum { FG_PL_SHARED_BORN, FG_PL_UNSEALED, FG_PL_SYMBOL, FG_PL_BODY, FG_PL_REALM, FG_PL_CELL, FG_PL_HOST };
+enum { FG_PL_SHARED_BORN, FG_PL_UNSEALED, FG_PL_SYMBOL, FG_PL_BODY, FG_PL_REALM, FG_PL_CELL, FG_PL_HOST,
+       FG_PL_BORROWED };
 /* An FG_GAP_FRAME_BASE id past the FLOW_BASE_* kinds: a base standing in a direct eval's parse (JSEvalHold). */
 enum { FG_BASE_HOLDS_EVAL = 3 };
 typedef struct { const void *k; uint32_t v; } FGSlot;
@@ -48790,7 +48791,10 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
         if (!ptr) { fg_u8(out, 'N'); continue; }
         if (f->kind == JS_REC_REALM) { fg_u8(out, 'P'); fg_u32(out, fg_realm(w, (JSContext *)ptr)); continue; }
         if (f->kind == JS_REC_BORROWED) {
-            uint32_t nm = f->borrow->name(rec, b + f->off);
+            uint32_t nm;
+
+            if (w->cross && f->borrow->process_local) { fg_cross_gap(w, out, FG_PL_BORROWED); continue; }
+            nm = f->borrow->name(rec, b + f->off);
 
             if (!nm && w->survey) { fg_gap_ref(w, out, FG_GAP_BORROWED, 0, f->borrow); continue; }
             if (!nm) {
@@ -49763,7 +49767,8 @@ static void fg_gap_name(JSContext *ctx, const FGGap *gap, char *buf, size_t cap)
                                          "asyncGeneratorDrive", "anchor", "callHoldsEval", "asyncResume" };
     static const char *const field[] = { "strbuf", "slots", "atom", "array", "shared", "maprec",
                                          "reexec", "tree", "machine", "views" };
-    static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell", "host" };
+    static const char *const pl[] = { "sharedBorn", "unsealed", "symbol", "body", "realm", "cell", "host",
+                                      "borrowed" };
     char name[ATOM_GET_STR_BUF_SIZE];
     int id = gap->id;
     size_t n, k;
@@ -51128,7 +51133,21 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
         }
         if (kinds[i] == FG_MAP) fg_rmap(&r, JS_VALUE_GET_OBJ(o));
         if (kinds[i] == FG_ABUF) fg_rabuf(&r, JS_VALUE_GET_OBJ(o));
-        CHECK(JS_SetPrototypeInternal(ctx, o, proto, false) >= 0, "flow graph: a rebuilt object refused its prototype");
+        /* The writer wrote the shape's link, so a class that computes its prototype has it written back as a
+           slot: its [[SetPrototypeOf]] answers from its record, which is not resolved until the read's end. */
+        {
+            const JSClassExoticMethods *pem = js_exotic_getproto(ctx->rt, JS_VALUE_GET_OBJ(o));
+
+            if (pem && !pem->prototype_slot_settable) {
+                CHECK(JS_IsNull(proto) || JS_IsObject(proto),
+                      "flow graph: a rebuilt object's prototype is neither an Object nor null");
+                CHECK(js_proto_slot_write(ctx, JS_VALUE_GET_OBJ(o), JS_IsNull(proto) ? NULL : JS_VALUE_GET_OBJ(proto))
+                          == 0, "flow graph: OOM reshaping a rebuilt object for its prototype");
+            } else {
+                CHECK(JS_SetPrototypeInternal(ctx, o, proto, false) >= 0,
+                      "flow graph: a rebuilt object refused its prototype");
+            }
+        }
         JS_FreeValue(ctx, proto);
         if (kinds[i] == FG_ARRAY) {
             uint8_t mode = fg_r8(&r), lfl = fg_r8(&r);

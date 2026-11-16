@@ -1187,16 +1187,19 @@ typedef enum JSRecordKind {
     JS_REC_BORROWED,      /* a pointer the record borrows, to a target `borrow` names, or NULL */
     JS_REC_CACHE,         /* an owned pointer to state derived from the rest of the record (`cache`), or NULL */
 } JSRecordKind;
-/* A borrowed pointer's names (JS_REC_BORROWED): `name` answers the target's name, nonzero and the same in another
-   process of this build, or 0 for a target with none, which a flow graph cannot write. `resolve` answers the
+/* A borrowed pointer's names (JS_REC_BORROWED): `name` answers the target's name, nonzero and (unless
+   `process_local`) the same in another process of this build, or 0 for a target with none, which a flow graph
+   cannot write. `resolve` answers the
    target a rebuilt record names, or NULL for a name with no target here, which refuses the record; it runs once
    every record of the graph is rebuilt, so it may read values the record holds. Both are given the record that
    holds the field and the field's address in it. A name is never an address: what it resolves to is the
-   resolver's own. */
+   resolver's own. `process_local` states that a name is a handle of this process only (an agent's own table's),
+   so a cross-session write records the field as a `processLocal borrowed` gap. */
 typedef struct JSRecordBorrow {
     const char *what;
     uint32_t (*name)(const void *rec, const void *field);
     void *(*resolve)(const void *rec, const void *field, uint32_t name);
+    bool process_local;
 } JSRecordBorrow;
 /* A derived state's statement (JS_REC_CACHE): a flow graph writes only whether it is present, and `rebuild`
    derives a present one again from the rebuilt record before any borrowed pointer resolves (NULL refuses the

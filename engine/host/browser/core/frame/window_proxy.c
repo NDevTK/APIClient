@@ -4093,60 +4093,30 @@ void window_proxy_assert_surface_owned(JSContext *ctx, JSValueConst global)
 
 /* The record's layout (quickjs.h's JSRecordLayout), by which the runtime releases and marks it and a flow graph
    writes it: the seven values, the realm borrowed from `window`, every string as the runtime's interned copy, and
-   the two origins by name. The rest is plain data; `doc` and `creator` are this instance's ids, which a flow
-   graph's in-session form reads back in the process that wrote it. */
-/* An origin by FNV-1a over what recreates the same record, the cross-session form's rule (proxy_name_origin_of):
-   "agent" for this agent's own, and a tuple origin's §7.1.1 serialization where no document.domain of this agent
-   can rewrite it, the `origin` of a document a peer hosts or a top-level origin whose domain is its host. Any other
-   has no name, which a survey records as the record's gap. A name resolves to the first record named by it in
-   this process; two serializations sharing a hash leave the second unnamed. */
-typedef struct { uint32_t name; const Origin *o; const char *key; } ProxyOriginName;
-static ProxyOriginName *g_origin_names;
-static int g_origin_names_n, g_origin_names_cap;
-
-static uint32_t proxy_origin_name_of_key(const Origin *o, const char *key)
-{
-    uint32_t h = 2166136261u;
-    int i;
-
-    for (const char *c = key; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
-    if (h == 0) h = 1;
-    for (i = 0; i < g_origin_names_n; i++)
-        if (g_origin_names[i].name == h) return strcmp(g_origin_names[i].key, key) ? 0 : h;
-    if (g_origin_names_n == g_origin_names_cap) {
-        int cap = g_origin_names_cap ? g_origin_names_cap * 2 : 8;
-        ProxyOriginName *g = lexbor_realloc(g_origin_names, (size_t)cap * sizeof *g);
-
-        CHECK(g != NULL, "window proxy: OOM naming an origin for a flow graph");
-        g_origin_names = g;
-        g_origin_names_cap = cap;
-    }
-    g_origin_names[g_origin_names_n++] = (ProxyOriginName){ h, o, proxy_intern(key) };
-    return h;
-}
+   the two origins by the agent's handle. The rest is plain data; `doc` and `creator` are this instance's ids,
+   which only the in-session form carries: the origin, never NULL, is a cross-session write's gap. */
+/* An origin by the agent's own handle for it (origin_id), which names the one record in this process and none
+   in another, so the in-session form reads it back as itself and a cross-session write records a processLocal
+   gap. An opaque origin is one record like any other, so identity, which §7.1.1 step 1 compares, survives.
+   Named residual. Not covered: a cross-session write of a proxy, whose origins have no name another process
+   resolves. Next diff builds: the cross-session form's names (proxy_name_origin_of's "agent" and tuple
+   serializations) as the borrow's names. Absence shows as: `processLocal borrowed` in the cross census. */
 static uint32_t proxy_origin_borrow_name(const void *rec, const void *field)
 {
     const ProxyData *p = rec;
-    const Origin *o = *(const Origin *const *)field;
-    bool fixed;
 
     DCHECK(field == &p->origin || field == &p->top_level_origin,
            "a WindowProxy's origin name was asked of a field that is neither of its two origins");
-    if (o == origin_agent()) return proxy_origin_name_of_key(o, "agent");
-    if (origin_is_opaque(o)) return 0;
-    fixed = field == &p->origin ? !world_doc_hosted(p->doc) : origin_effective_domain(o) == origin_host(o);
-    return fixed ? proxy_origin_name_of_key(o, origin_serialized(o)) : 0;
+    return origin_id(*(const Origin *const *)field);
 }
 static void *proxy_origin_borrow_resolve(const void *rec, const void *field, uint32_t name)
 {
     (void)rec;
     (void)field;
-    for (int i = 0; i < g_origin_names_n; i++)
-        if (g_origin_names[i].name == name) return (void *)g_origin_names[i].o;
-    return NULL;
+    return (void *)origin_by_id(name);
 }
 static const JSRecordBorrow PROXY_ORIGIN_BORROW = { "window proxy origin", proxy_origin_borrow_name,
-                                                    proxy_origin_borrow_resolve };
+                                                    proxy_origin_borrow_resolve, true };
 #define WP_INTERNED(f) { WP_OFF(f), JS_REC_INTERNED, 0, NULL, NULL, NULL, NULL }
 #define WP_ORIGIN(f) { WP_OFF(f), JS_REC_BORROWED, 0, NULL, NULL, &PROXY_ORIGIN_BORROW, NULL }
 static const JSRecordField PROXY_FIELDS[] = {
@@ -4258,7 +4228,6 @@ void window_proxy_init(JSContext *ctx)
         agent_state_atom(WP_COMPONENT, &g_xo_fallback[i],
                          "one of §7.2.1.3.2 CrossOriginPropertyFallback ( P )'s names, interned");
     agent_state_ptr(WP_COMPONENT, &g_live_navs, "every live WindowProxy of this agent, scanned on its per-flow doc");
-    agent_state_ptr(WP_COMPONENT, &g_origin_names, "every origin a flow graph wrote a WindowProxy's record by name");
     /* §7.2.2.1's name is an attacker source where it is minted unknown (window_proxy_name_value): another
        document names this navigable and then navigates it here. */
     concolic_declare_source(WP_COMPONENT, WINDOW_NAME_SRC, "", 0, SRC_DELIVER_NAVIGABLE_NAME);
@@ -4303,9 +4272,6 @@ void window_proxy_free(JSRuntime *rt)
     free(g_live_navs);
     g_live_navs = NULL;
     g_live_navs_n = g_live_navs_cap = 0;
-    free(g_origin_names);
-    g_origin_names = NULL;
-    g_origin_names_n = g_origin_names_cap = 0;
     /* The step-9 ask is a census of one agent, like navigable.h's three, so it goes back with the agent that
        performed the releases rather than accumulating across a host that builds a second browser. */
     g_step9_releases = 0;

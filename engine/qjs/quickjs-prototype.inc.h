@@ -199,6 +199,23 @@ void *JS_ObjStateSave(JSContext *ctx, JSValueConst obj)
     return st;
 }
 
+/* The prototype slot of `p` written as `proto` (borrowed; the slot takes its own reference): the shape link a
+   class that computes its prototype keeps beside its answer, which [[SetPrototypeOf]] never writes for it.
+   -1 where the reshape was refused. */
+static int js_proto_slot_write(JSContext *ctx, JSObject *p, JSObject *proto)
+{
+    JSShape *sh;
+
+    if (p->shape->proto == proto) return 0;
+    if (js_shape_prepare_update(ctx, p, NULL)) return -1;
+    sh = p->shape;
+    if (proto) js_dup(JS_MKPTR(JS_TAG_OBJECT, proto));
+    if (sh->proto) JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, sh->proto));
+    sh->proto = proto;
+    if (proto) proto->is_prototype = true;
+    return 0;
+}
+
 void JS_ObjStateRestore(JSContext *ctx, JSValueConst obj, void *blob)
 {
     JSObject *p = JS_VALUE_GET_OBJ(obj);
@@ -210,20 +227,9 @@ void JS_ObjStateRestore(JSContext *ctx, JSValueConst obj, void *blob)
            "an object's captured state disagrees with its class about whether it keeps an internal slot — a "
            "JSObject does not change class, so the entry was read off a different object than it names");
     p->extensible = st->extensible;
-    if (p->shape->proto != st->proto) {
-        JSShape *sh;
-        if (js_shape_prepare_update(ctx, p, NULL))
-            CHECK_FAIL("a COW object-state restore could not reshape an object to put its PROTOTYPE back: a "
-                       "dropped baseline prototype leaves one flow's __proto__ write standing for every sibling");
-        sh = p->shape;
-        if (st->proto)
-            js_dup(JS_MKPTR(JS_TAG_OBJECT, st->proto));
-        if (sh->proto)
-            JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, sh->proto));
-        sh->proto = st->proto;
-        if (st->proto)
-            st->proto->is_prototype = true;
-    }
+    if (js_proto_slot_write(ctx, p, st->proto))
+        CHECK_FAIL("a COW object-state restore could not reshape an object to put its PROTOTYPE back: a "
+                   "dropped baseline prototype leaves one flow's __proto__ write standing for every sibling");
     if (st->has_data)
         set_value(ctx, &p->u.object_data, js_dup(st->object_data));
 }
