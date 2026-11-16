@@ -119,6 +119,17 @@ SolveWriteSite solve_write_site_here(JSContext *ctx);
    time where no page frame names it. Detected over the unknown answer where the request is declined; read for
    the probe and the breakout where a candidate's serve act answered it. */
 void solve_program_sink(JSContext *ctx, JSValueConst text, SolveWriteSite at);
+/* A classic script whose `src` is an unknown `address` (HTML §4.12.1.1 prepare the script element, which this
+   engine cannot fetch): where the address's own bytes leave its host open, the program is the attacker's answer
+   to that request (core/fetch/reply_source.h's reply_source_attacker of its display shape), which HTML §8.1.4.3
+   Creating scripts compiles whole, so it is announced at the JS-context sink (solve_program_sink) at `at`, the
+   page write that prepared the element. A candidate whose serve act answers the same script is announced at its
+   delivery, at the park's write.
+   Named residual. Not covered: a module script, whose fetch settles the module map (HTML §8.1.4.2 fetch a single
+   module script). Next diff builds: the module map's settle over the attacker's answer. Absence shows as: an
+   `import()` whose specifier an attacker source supplies reaching no finding where the same address in a
+   `<script src>` does. */
+void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, SolveWriteSite at);
 /* A request whose scheme and host an attacker source decides (solver/endpoint.c's mint), with `url` the address
    the page handed it, `base` the document base URL it resolves against and `at` the page write that composed
    it, which a door whose request is made in a later task or microtask carries from where it was started:

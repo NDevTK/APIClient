@@ -6798,37 +6798,6 @@ static int flow_decline_fork_at(JSContext *ctx, const Flow *f) {
     return i >= 0 && flow_decline_held(ctx, f, i) ? -1 : i;
 }
 
-/* A classic script whose request went to another origin over an unknown address: where the address's own bytes
-   leave the host open, its program is the attacker's answer (the attacker-server source flow_success_arm names
-   for a fetch()), which HTML §8.1.4.3 Creating scripts compiles whole, so the JS-context sink is announced over
-   that source at the page write that parked the request (solve_program_sink).
-   Named residual. Not covered: a module script, whose fetch settles the module map (HTML §8.1.4.2 fetch a
-   single module script), and a success arm for the program, which would run that unknown and so compiles nothing
-   an example does not name. Next diff builds: the module map's settle over the attacker's answer. Absence shows
-   as: an `import()` whose specifier an attacker source supplies reaching no finding where the same address in
-   a `<script src>` does. */
-static void flow_attacker_program_declined(JSContext *ctx, JSValueConst e) {
-    JSValue av = pending_get(e, PEND_ADDRESS_VALUE), uv, body;
-    const char *u, *as;
-    char *rs;
-
-    if (url_unknown_host_open(ctx, av, document_base_url(ctx))) {
-        uv = pending_get(e, PEND_URL);
-        u = JS_ToCString(ctx, uv);
-        CHECK(u != NULL, "engine: OOM reading a declined program's request name");
-        rs = reply_source_attacker(u);
-        as = concolic_src_c(av);
-        solve_attacker_reply_named(rs, as ? as : concolic_shape_c(av));
-        body = fetch_reply_attacker_body(ctx, rs);
-        solve_program_sink(ctx, body, program_park_write(e));
-        JS_FreeValue(ctx, body);
-        free(rs);
-        JS_FreeCString(ctx, u);
-        JS_FreeValue(ctx, uv);
-    }
-    JS_FreeValue(ctx, av);
-}
-
 static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
     {
         JSValue e = pending_entry(f->pending, i), se, pe, reason;
@@ -6887,8 +6856,6 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
         /* An unknown address's origin first: it decides whether the success arm below exists. */
         cross = pending_get_int(e, PEND_ADDRESS) != FETCH_ADDRESS_UNKNOWN ? -1
               : !flow_unaddressed_same_origin(ctx, f, e, in_program, in_job);
-        if (cross == 1 && (kind == FLOW_PENDING_SCRIPT || kind == FLOW_PENDING_DOCSCRIPT))
-            flow_attacker_program_declined(ctx, e);
         /* The waiting arm is completion 1 of a recorded choice, asked first; a flow whose recorded path chose
            it is that arm, and only a new choice mints it as a sibling. */
         if (decide_completion_held(DECLINE_WAITS, &dblob) == 1) {

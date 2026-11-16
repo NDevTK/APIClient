@@ -30,6 +30,7 @@
 #include "core/frame/window_message.h"   /* the delivery sources a recipe's `D` entries name */
 #include "solver/reply_record.h"     /* the replies a fired path consumed, which its recipe states */
 #include "core/fetch/reply_source.h"  /* the attacker-server rows a recipe's serve acts name */
+#include "core/fetch/fetch.h"         /* the attacker's answer a script's unknown address compiles */
 #include "core/crypto/secure_hash.h"
 #include "core/fetch/headers.h"
 #include "core/frame/navigable.h"   /* the script source a javascript: navigation runs */
@@ -2890,6 +2891,22 @@ void solve_program_sink(JSContext *ctx, JSValueConst text, SolveWriteSite at) {
     thread_work_analysis_begin(&a);
     eval_sink_at(ctx, text, at);
     thread_work_analysis_end(&a);
+}
+void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, SolveWriteSite at) {
+    const char *shape = concolic_shape_c(address), *as = concolic_src_c(address);
+    char *rs;
+    JSValue body;
+
+    DCHECK(concolic_is(address) && shape != NULL, "a script's unknown address was announced with no display shape");
+    if (!url_unknown_host_open(ctx, address, document_base_url(ctx))) return;
+    rs = reply_source_attacker(shape);
+    /* The identity the request class searches the same address under (detect_sink), so the search
+       at this answer finds the fire that points the script at the attacker's host. */
+    solve_attacker_reply_named(rs, as ? as : shape);
+    body = fetch_reply_attacker_body(ctx, rs);
+    solve_program_sink(ctx, body, at);
+    JS_FreeValue(ctx, body);
+    free(rs);
 }
 void solve_url_sink(JSContext *ctx, JSValueConst arg) {
     ThreadWorkAnalysis a;

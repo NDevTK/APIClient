@@ -886,6 +886,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
                "attribute values through it (and this request's provenance is `observed`, which the running "
                "path cannot say) or an element's shadow entry is being read for the wrong element");
         endpoint_record(ctx, "GET", t, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_SCRIPT_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
+        solve_attacker_program_unknown(ctx, t, solve_write_site_here(ctx));
         return;
     }
     /* HTML §4.12.1.1's `src` BRANCH IS ENTERED ON THE ATTRIBUTE's presence, as the document scan's is:
