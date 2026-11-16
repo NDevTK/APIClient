@@ -7713,6 +7713,9 @@ JSValue concolic_tostr_hook(JSContext *ctx, JSValueConst v) {
     JSValue ex, example = JS_UNDEFINED, r;
 
     if (!concolic_is(v)) return JS_UNINITIALIZED;
+    /* §7.1.19 ToString ( arg ) step 1: "If arg is a String, return arg." A String in every world is its own
+       string form, so it keeps its one record and every domain filed on it. */
+    if (cty_of_operand(v) == CTY_STRING) return JS_DupValue(ctx, v);
     src = concolic_src_c(v);
     root = concolic_root_c(v);
     sh = concolic_shape_c(v);
@@ -11133,6 +11136,25 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
            "a concatenation reached the concolic derivation without naming which spec algorithm it is — "
            "13.15.3 and 22.1.3.5 disagree about the numeric arm, so an unnamed caller has no answer here");
     if (!ca && !cb) return 0;
+    /* §13.15.3 ApplyStringOrNumericBinaryOperator ( leftValue, opText, rightValue ) step 1 over the empty String
+       and a String in every world: ToPrimitive and §7.1.19 ToString return a String unchanged, and the
+       string-concatenation with no code units is that String, so the result is the unknown operand itself
+       and keeps its one record. §22.1.3.5 String.prototype.concat over the same operands is the same String. */
+    if (ca != cb && cty_of_operand(ca ? a : b) == CTY_STRING && JS_IsString(ca ? b : a)) {
+        JSValueConst u = ca ? a : b;
+        size_t kn = 0;
+        const char *ks = JS_ToCStringLen(ctx, &kn, ca ? b : a);
+
+        CHECK(ks, "concolic +: OOM reading the concrete operand of a concatenation");
+        JS_FreeCString(ctx, ks);
+        if (kn == 0) {
+            JSValue same = JS_DupValue(ctx, u);
+
+            JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
+            sp[-2] = same;
+            return 1;
+        }
+    }
 
     /* The operands as a concatenation renders them: a String operand's own bytes, unquoted. */
     char *sha = ca ? reclaim_strdup(concolic_shape_c(a) ? concolic_shape_c(a) : "{}") : cstr_dup(ctx, a);
