@@ -14,7 +14,7 @@
 // token in a reproduction envelope is exactly the silence this record exists to end.
 var _FIRES_ON = {
   "sink-evaluates": "auto-fires: the sink evaluates the payload where it stands — no interaction, no navigation",
-  "parse-insert":   "auto-fires at insertion: the injected markup's onload/onerror handler runs when the page parses it — no click needed",
+  "parse-insert":   "auto-fires at insertion: the browser dispatches the injected markup's onload/onerror handler when the page inserts it — no click needed",
   "navigation":     "fires on navigation: the payload is a javascript: URL, so it runs when the navigation this sink starts is performed (for a form action, on submission)",
   "request-observed": "proven by the request: the page sends it to a host the attacker's bytes chose, and it is seen leaving the browser with that host",
 };
@@ -641,6 +641,11 @@ function _parkedProgress(item) {
     return item.reached + ' breakout' + (item.reached === 1 ? "" : "s") + ' arrived at the sink and NONE '
          + 'reached an executable position — the bytes are still inside the literal, comment or text they were '
          + 'written into, so the parse never runs them (' + got + ' survived). A question about the payload';
+  if (item.fires === undefined && item.sink === "innerHTML")
+    return item.escaped + ' arrival' + (item.escaped === 1 ? "" : "s") + ' put the marker in an event handler of '
+         + 'the parsed markup and the browser never dispatched it — the element\'s event does not fire in this '
+         + 'context (an svg written after the document loaded, an img whose src loads), so a question about the '
+         + 'element the escape ends in';
   if (item.fires === undefined)
     return item.escaped + ' arrival' + (item.escaped === 1 ? "" : "s") + ' reached an executable position and '
          + 'the marker did not call — this sink EVALUATES its own argument, so the escape is out of its §12 '
