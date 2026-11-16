@@ -23810,14 +23810,13 @@ TF_UNIT void probes_weakhold(const char *js, Probe *tab, int *n) {
 /* The rows of the `frcells` document (fixture/frcells.h): each arm's unregister answers its own [[Cells]]. */
 TF_UNIT void probes_frcells(const char *js, Probe *tab, int *n) {
     const char *why = NULL; int tt = 1;
-    fold_row(&tt, &why, param_value_is(js, "/api/frcell", "v", "reg-true"),
-             "NOT REACHED: the arm that registered a cell never removed it by its token");
-    fold_row(&tt, &why, param_value_is(js, "/api/frcell", "v", "none-false"),
-             "NOT REACHED: the arm that registered nothing never asked unregister, or found a cell");
-    fold_row(&tt, &why, !param_value_is(js, "/api/frcell", "v", "none-true"),
-             "the arm that registered nothing removed a cell: a sibling's register reached its [[Cells]]");
-    fold_row(&tt, &why, !param_value_is(js, "/api/frcell", "v", "reg-false"),
-             "the arm that registered a cell found none: a sibling's unregister removed it from its [[Cells]]");
+    fold_row(&tt, &why, param_value_is(js, "/api/frcell", "v", "a-false-true") &&
+                            param_value_is(js, "/api/frcell", "v", "b-false-true"),
+             "NOT REACHED, or a cell crossed: each arm states `<arm>-false-true` (no cell under the other arm's token, "
+             "its own cell removed), and one arm did not");
+    fold_row(&tt, &why, !param_value_is(js, "/api/frcell", "v", "a-true-true") &&
+                            !param_value_is(js, "/api/frcell", "v", "b-true-true"),
+             "an arm removed a cell under the other arm's token: a sibling's register reached its [[Cells]]");
     const Probe rows[] = {
         { "registry-cells-per-flow", tt, "/api/frcell", SESS_EXPLORE, why },
     };
