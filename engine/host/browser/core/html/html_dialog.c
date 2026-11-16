@@ -1797,12 +1797,6 @@ typedef struct {
     JSValue         watcher;    /* request to close the dialog step 7's close watcher (owned) */
     DialogCloseRun *closing;    /* close()'s delegate — OPAQUE and heap-held, named in the visit below */
     CloseWatcherRun run;        /* requestClose()'s §6.10.2 request, whose cursors and event this holds */
-    /* REQUEST TO CLOSE THE DIALOG STEP 4'S LATCH, WHICH ITS STEP 8 OWES BACK. It is a FLAG and not a
-       reference, so no declaration can name it: a flow abandoned inside the page's own `cancel` handler must
-       not leave this dialog's enable close watcher for request close TRUE for the rest of the session, which
-       would make its watcher's getEnabledState answer true for every later close request regardless of the
-       closedby attribute. Same shape and same reason as close_watcher.h's own `running`. */
-    uint8_t         enabled_set;
     uint8_t         rphase;     /* whether step 7's request has been entered — DM_RUN's own cursor */
 } DialogMemberState;
 
@@ -1815,21 +1809,6 @@ static void dialog_member_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->watcher);
     html_dialog_close_visit(ctx, &s->closing, v);
     close_watcher_run_visit(ctx, &s->run, v);
-}
-
-/* What this member took and must give back on every exit: one latch, which is not a reference, so no
-   declaration can name it, and it reads state this hook still holds, which is why it runs here and before the
-   declaration is discharged. Request to close's "is running cancel action" is not here: its step 9 clears it,
-   and a flow torn down before then writes nothing. `closing` and the run's own JSValues are NOT freed here: they are
-   references, the visit above names them, and the teardown that follows this hook is what releases them. */
-static void dialog_member_release(JSContext *ctx, void *st)
-{
-    DialogMemberState *s = st;
-
-    if (s->enabled_set && JS_IsObject(s->subject)) {
-        ds_clear(ctx, s->subject, DS_ENABLE_CW_REQ_CLOSE);                  /* step 8, for an abandoned run */
-        s->enabled_set = 0;
-    }
 }
 
 /* §4.11.4's "To request to close dialog element subject, given null or a string returnValue and null or an
@@ -1863,7 +1842,6 @@ static int dialog_request_to_close_run(JSContext *ctx, JSStepHdr *hdr, DialogMem
                "path beside html_dialog_parsed rather than testing here, because §4.11.4 asserts at this step "
                "and a test would hide the missing hook from every other caller of the setup steps");
         ds_set(ctx, s->subject, DS_ENABLE_CW_REQ_CLOSE, JS_TRUE);                             /* step 4 */
-        s->enabled_set = 1;
         /* Steps 5 and 6 — the two fields §6.10.2's close action for this kind reads when it RUNS, which is
            why they are written here and not handed to the establish: the watcher was established when the
            `open` attribute arrived, and these are this request's own arguments. */
@@ -1889,9 +1867,10 @@ static int dialog_request_to_close_run(JSContext *ctx, JSStepHdr *hdr, DialogMem
                                             in, &proceed, out_cb, out_argc);
     if (rc) return rc;
     /* Step 8 — and it runs on BOTH of step 7's outcomes, which is why it is here rather than inside the arm
-       that closed: a cancelled request leaves the dialog open and must still put the flag back. */
+       that closed: a cancelled request leaves the dialog open and must still put the flag back. It is the
+       latch's one clear: step 4 set it in this flow's own world, so a flow torn down between the two takes it
+       with its delta and its teardown writes nothing. */
     ds_clear(ctx, s->subject, DS_ENABLE_CW_REQ_CLOSE);
-    s->enabled_set = 0;
     return 0;
 }
 
@@ -1910,7 +1889,6 @@ static int dialog_member_body(JSContext *ctx, JSStepHdr *hdr, void *state, int a
         s->subject = s->retval = s->watcher = JS_UNDEFINED;
         s->closing = NULL;
         close_watcher_run_init(&s->run);
-        s->enabled_set = 0;
         s->rphase = 0;
         /* Web IDL §3.7.7 Operations' BRAND CHECK, and it is a THROW rather than an assert for the reason this
            file's two accessors state: a page reaches a method off the prototype with `.call` on anything at
@@ -1958,7 +1936,7 @@ static int dialog_member_body(JSContext *ctx, JSStepHdr *hdr, void *state, int a
    or `cancel` handler throwing, and §4.11.4 gives the member no step that swallows it. `unforkable` is NULL
    because both delegates hold only JSValues and their own cursors, every one of which the visit above names. */
 static const IdlStepDecl DIALOG_MEMBER_DECL = {
-    dialog_member_body, sizeof(DialogMemberState), dialog_member_visit, dialog_member_release,
+    dialog_member_body, sizeof(DialogMemberState), dialog_member_visit, NULL,
     "HTML §4.11.4 The dialog element's close() and requestClose()", DIALOG_MEMBER_STEPS,
     .catches_abrupt = 0, .unforkable = NULL
 };

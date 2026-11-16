@@ -2519,6 +2519,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/candstarve.h"
 #include "fixture/candbase.h"
 #include "fixture/svgparseload.h"
+#include "fixture/dialogteardown.h"
 #include "fixture/cutshed.h"
 #include "fixture/cutname.h"
 #include "fixture/cutref.h"
@@ -3476,6 +3477,7 @@ TF_DOCS[] = {
     { "candstarve", HTML_CANDSTARVE },
     { "candbase", HTML_CANDBASE },
     { "svgparseload", HTML_SVGPARSELOAD },
+    { "dialogteardown", HTML_DIALOGTEARDOWN },
     { "cutshed", HTML_CUTSHED, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "cutname", HTML_CUTNAME },
     { "cutref", HTML_CUTREF },
@@ -28664,6 +28666,20 @@ TF_UNIT void probes_closerequest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `dialogteardown` document (fixture/dialogteardown.h): the cancel listener ran inside
+   requestClose(), so the flow the session tears down at its end stands between request to close the dialog's
+   step 4 and step 8. Reaching the row at all is the run's teardown writing nothing into a world. */
+TF_UNIT void probes_dialogteardown(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, !!strstr(js, "\"/api/dt-cancel\""),
+             "NOT REACHED: there is no /api/dt-cancel record, so requestClose() never ran the cancel listener and "
+             "no flow stood inside the request when the session ended");
+    const Probe rows[] = {
+        { "dt-teardown-in-cancel", tt, "function dtOnCancel", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `cwmix` document (fixture/cwmix.h): a modelled close request closed the modal dialog and
    left the parsed one open, and none closed the parsed one, whose close watcher is disabled. */
 TF_UNIT void probes_cwmix(const char *js, Probe *tab, int *n) {
@@ -37594,6 +37610,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_cuthold);
     PROBES_DOC(probes_typedinput);
     PROBES_DOC(probes_closerequest);
+    PROBES_DOC(probes_dialogteardown);
     PROBES_DOC(probes_cwmix);
     PROBES_DOC(probes_typeoffacet);
     PROBES_DOC(probes_sparoute);
