@@ -145,7 +145,7 @@ const coldFields = sourceFact(() => censusDefRowSet(["cold"],
    "outOfProgramsAtTheLadderUnits", "programCursors",
    "programsAhead", "epDoors", "epAddressClass", "epWitnessClass",
    "ramLimitSource", "saleCensus", "parkCrossGaps", "floorChainStubRecByClass", "recFrozenByClass", "chainRecByClass",
-   "restRefusedBits", "floorOwnersKiB", "liveOwnersKiB", "floorJsOwnersKiB", "jsOwnersKiB", "memberSnapBits", "memberBorn", "memberReworkBits", "concolicKiB"],
+   "restRefusedBits", "floorOwnersKiB", "liveOwnersKiB", "floorJsOwnersKiB", "jsOwnersKiB", "jsFrameBits", "memberSnapBits", "memberBorn", "memberReworkBits", "concolicKiB"],
   "the @COLD reader states which rows it requires of the frontier census, and it takes that set from the " +
   "composer's declaration rather than from a list beside it"));
 /* Checks that `parts` sum to `total` within one census, before any reading quotes them. The engine asserts
@@ -3546,6 +3546,16 @@ function censusReading(out) {
                           `${owners}.js ${x[owners].js}: each row is a KiB count of at least 0 and \`unwalked\` ` +
                           `is the remainder`);
       }
+    /* The `frames` row by each heap call frame's bit length, rows `[frames, KiB]` rounded down, so their KiB lie
+       within that row by under one per row (solver/engine.c's engine_live_js_frame_bits_json). */
+    for (const x of [c.a, c.b]) {
+      const rows = Object.values(x.jsFrameBits), kib = rows.reduce((t, r) => t + r[1], 0);
+      if (rows.some(r => r.length !== 2 || r.some(v => !Number.isInteger(v) || v < 0) || r[0] === 0) ||
+          kib > x.jsOwnersKiB.frames || kib + rows.length < x.jsOwnersKiB.frames)
+        throw new Error(`[build] the @COLD census's jsFrameBits ${JSON.stringify(x.jsFrameBits)} does not ` +
+                        `partition jsOwnersKiB.frames ${x.jsOwnersKiB.frames}: each row is [frames, KiB] with at ` +
+                        `least one frame, and the KiB sum to the row less under one per row`);
+    }
     /* The members by snapshot bytes, by birth and by re-execution work partition `membersCounted`, each row
        `[members, snapshot KiB, recipe KiB]` (solver/engine.c's engine_members_json); the values' records lie within
        `jsRecords`, each row rounded down (engine_concolic_records_json). */

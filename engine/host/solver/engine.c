@@ -14128,6 +14128,28 @@ long engine_live_js_owners_json(char *buf, size_t cap) {
     return (long)(g_live_owners.heap.flow_born / 1024);
 }
 
+void engine_live_js_frame_bits_json(char *buf, size_t cap) {
+    const JSHeapCensus *h = &g_live_owners.heap;
+    size_t hi = 0, sum = 0;
+
+    DCHECK(buf != NULL && cap > 2, "a frame census was composed into nothing");
+    buf[hi++] = '{';
+    for (int b = 0; b < JS_HEAP_FRAME_BITS; b++) {
+        int n;
+
+        if (h->frame_n[b] == 0) continue;
+        n = snprintf(buf + hi, cap - hi, "%s\"%d\":[%zu,%zu]", hi > 1 ? "," : "", b, h->frame_n[b],
+                     h->frame_bytes[b] / 1024);
+        DCHECKF(n > 0 && (size_t)n < cap - hi, "a frame census overran its %zu bytes at bit length %d", cap, b);
+        hi += (size_t)n;
+        sum += h->frame_bytes[b];
+    }
+    DCHECKF(sum == h->own[JS_HEAP_FRAMES], "the frame census's rows sum to %zu bytes, not the `frames` row's %zu",
+            sum, h->own[JS_HEAP_FRAMES]);
+    buf[hi++] = '}';
+    buf[hi] = 0;
+}
+
 /* Rows `"name":[members,snapshotKiB,recipeKiB]` from `rows[i]`, KiB rounded down. */
 static void engine_member_rows_json(char *buf, size_t cap, const char *const *names, const long (*rows)[3], int n) {
     size_t hi = 0;

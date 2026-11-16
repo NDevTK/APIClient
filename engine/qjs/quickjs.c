@@ -12137,7 +12137,7 @@ static size_t js_block_backing(const void *ptr)
     return large_block_backing(((const JSLargeBlockPrefix *)b - 1)->size);
 }
 
-static size_t js_heap_frames_backing(void);
+static size_t js_heap_frames_backing(JSHeapCensus *out);
 static size_t js_heap_steps_backing(JSRuntime *rt);
 
 static JSHeapOwner js_heap_object_owner(JSClassID id)
@@ -12267,7 +12267,7 @@ void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out)
     for (int q = 0; q < 3; q++)
         list_for_each(el, job_heads[q])
             out->own[JS_HEAP_JOBS] += js_block_backing(list_entry(el, JSJobEntry, link));
-    out->own[JS_HEAP_FRAMES] = js_heap_frames_backing();
+    out->own[JS_HEAP_FRAMES] = js_heap_frames_backing(out);
     out->own[JS_HEAP_STEPS] = js_heap_steps_backing(rt);
     out->own[JS_HEAP_RUNTIME] = sizeof(JSRuntime) + js_block_backing(rt->class_array) +
                                 js_block_backing(rt->shape_hash);
@@ -21509,13 +21509,22 @@ static TrampFrame *tramp_frame_new(JSRuntime *rt)
 }
 
 /* This thread's live heap call frames, each with the locals an ordinary activation allocated (an async or native
-   frame's live in its state), in JS_HeapCensus's unit. */
-static size_t js_heap_frames_backing(void)
+   frame's live in its state), in JS_HeapCensus's unit, each also counted in `out`'s histogram by its bit length. */
+static size_t js_heap_frames_backing(JSHeapCensus *out)
 {
     size_t n = 0;
 
-    for (const TrampFrame *tf = g_tramp_frames; tf; tf = tf->census_next)
-        n += js_block_backing(tf) + (tf->b ? js_block_backing(tf->local_buf) : 0);
+    memset(out->frame_n, 0, sizeof out->frame_n);
+    memset(out->frame_bytes, 0, sizeof out->frame_bytes);
+    for (const TrampFrame *tf = g_tramp_frames; tf; tf = tf->census_next) {
+        size_t one = js_block_backing(tf) + (tf->b ? js_block_backing(tf->local_buf) : 0);
+        int bits = 0;
+
+        while (bits < JS_HEAP_FRAME_BITS - 1 && (one >> bits) != 0) bits++;
+        out->frame_n[bits]++;
+        out->frame_bytes[bits] += one;
+        n += one;
+    }
     return n;
 }
 

@@ -1031,9 +1031,12 @@ typedef enum JSHeapOwner {
     JS_HEAP_UNWALKED,
     JS_HEAP_OWNER_N
 } JSHeapOwner;
+/* The heap call frames of `frames` by the bit length of each one's backing bytes (the frame with its locals). */
+#define JS_HEAP_FRAME_BITS 32
 typedef struct JSHeapCensus {
     size_t own[JS_HEAP_OWNER_N];
     size_t flow_born;
+    size_t frame_n[JS_HEAP_FRAME_BITS], frame_bytes[JS_HEAP_FRAME_BITS];
 } JSHeapCensus;
 JS_EXTERN void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out);
 JS_EXTERN const char *JS_HeapOwnerName(JSHeapOwner k);

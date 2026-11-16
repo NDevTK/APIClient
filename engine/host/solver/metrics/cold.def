@@ -192,6 +192,9 @@ METRIC(live_owners_kib, "liveOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c
 METRIC(floor_js_owners_kib, "floorJsOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
 METRIC(js_owners_kib, "jsOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
 METRIC(js_flow_born_kib, "jsFlowBornKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+/* …and that census's `frames` row by the bit length of each heap call frame's bytes, `"bits":[frames,KiB]`
+   (engine_live_js_frame_bits_json). */
+METRIC(js_frame_bits, "jsFrameBits", GAUGE, "frame", PROCESS, "solver/engine.c", OBJECT)
 /* …and from the same walk every member's snapshot bytes against its recipe bytes, `[members, snapshot KiB,
    recipe KiB]` per bit length of the snapshot bytes, per Flow::born and per bit length of the re-execution work
    since birth, each partitioning `membersCounted`, with that work summed in `memberReworkWork`

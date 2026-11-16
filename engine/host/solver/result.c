@@ -1251,8 +1251,10 @@ int result_cold_json(JsonBuf *b) {
     char owners[ENGINE_FLOOR_OWNERS_JSON_MAX];
     /* …`now`: this census's live bytes by owner (engine_live_owners_json). */
     char now[ENGINE_FLOOR_OWNERS_JSON_MAX];
-    /* …`js_floor`, `js_now`: the `js` row of each by what holds it inside the runtime. */
+    /* …`js_floor`, `js_now`: the `js` row of each by what holds it inside the runtime; `js_frames`: this census's
+       `frames` row by each frame's bit length. */
     char js_floor[ENGINE_FLOOR_OWNERS_JSON_MAX], js_now[ENGINE_FLOOR_OWNERS_JSON_MAX];
+    char js_frames[ENGINE_FLOOR_OWNERS_JSON_MAX];
     /* …`snap`, `born`, `rework`, `conc`: the members by snapshot, birth and re-execution work, and the values'
        records (engine_members_json, engine_concolic_records_json). The samples point at these until composed. */
     char snap[ENGINE_MEMBERS_JSON_MAX], born[ENGINE_MEMBERS_JSON_MAX], rework[ENGINE_MEMBERS_JSON_MAX], conc[256];
@@ -1706,6 +1708,8 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET_OBJECT(floor_js_owners_kib, js_floor);
     METRIC_SET(js_flow_born_kib, engine_live_js_owners_json(js_now, sizeof js_now));
     METRIC_SET_OBJECT(js_owners_kib, js_now);
+    engine_live_js_frame_bits_json(js_frames, sizeof js_frames);
+    METRIC_SET_OBJECT(js_frame_bits, js_frames);
     METRIC_SET(members_counted, engine_members_json(snap, born, rework, ENGINE_MEMBERS_JSON_MAX, &rework_work));
     METRIC_SET_OBJECT(member_snap_bits, snap);
     METRIC_SET_OBJECT(member_born, born);
