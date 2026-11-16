@@ -1817,8 +1817,8 @@ static void dialog_member_visit(JSContext *ctx, void *st, JSStepVisit *v)
     close_watcher_run_visit(ctx, &s->run, v);
 }
 
-/* WHAT THIS MEMBER TOOK AND MUST GIVE BACK ON EVERY EXIT. One latch, which is not a reference — so no
-   declaration can name it, and it READS state this hook still holds, which is why it runs here and before the
+/* What this member took and must give back on every exit: one latch, which is not a reference, so no
+   declaration can name it, and it reads state this hook still holds, which is why it runs here and before the
    declaration is discharged. Request to close's "is running cancel action" is not here: its step 9 clears it,
    and a flow torn down before then writes nothing. `closing` and the run's own JSValues are NOT freed here: they are
    references, the visit above names them, and the teardown that follows this hook is what releases them. */
