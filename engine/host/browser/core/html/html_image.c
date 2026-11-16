@@ -230,16 +230,22 @@ static void img_abort_both(JSContext *ctx, JSValueConst st)
     img_forget_data(ctx, st);
 }
 
-/* An attribute's value, or NULL when the element does not have it. §4.8.4.3.5's value question — "it has a src
-   attribute specified whose value is not the empty string" — answers "no candidate" for NULL and "" alike; the
-   two that ask about PRESENCE ("the element has a src attribute", and `complete`'s "the src attribute's value
-   is the empty string") ask `lxb_dom_element_has_attribute`. */
+/* An attribute's value, or NULL when the element does not have it or its value is the empty string. Lexbor
+   answers an empty value as NULL or as a zero-length string depending on how the markup spelled it (`src`,
+   `src=""`), and both are §4.8.4.3.5's empty string, so this file spells emptiness once, as NULL. Its value
+   question — "it has a src attribute specified whose value is not the empty string" — answers "no candidate"
+   for both; the two that ask about PRESENCE ("the element has a src attribute", and `complete`'s "the src
+   attribute's value is the empty string") ask `lxb_dom_element_has_attribute`. */
 static const char *img_attr(lxb_dom_element_t *el, const char *name, size_t *out_n)
 {
     size_t n = 0;
     const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)name, strlen(name), &n);
 
-    if (out_n) *out_n = v ? n : 0;
+    if (v == NULL || n == 0) {
+        if (out_n) *out_n = 0;
+        return NULL;
+    }
+    if (out_n) *out_n = n;
     return (const char *)v;
 }
 
@@ -1314,8 +1320,8 @@ void html_image_update(JSContext *ctx, lxb_dom_element_t *el)
        the element's LAST SELECTED SOURCE to selected source." */
     selected = img_uses_srcset_or_picture(el) ? NULL : img_attr(el, "src", &selected_n);
     DCHECK(selected == NULL || selected_n > 0,
-           "Lexbor answered a `src` attribute with a zero-length value — see the same assert in the "
-           "continuation; emptiness has exactly one spelling in this file and it is the NULL");
+           "img_attr answered a zero-length `src` value — emptiness has exactly one spelling in this file and "
+           "img_attr is where it is made NULL");
     if (selected) {
         JSValue s = JS_NewStringLen(ctx, selected, selected_n);
         CHECK(!JS_IsException(s), "§4.8.4.3.5: OOM keeping an img element's last selected source");
