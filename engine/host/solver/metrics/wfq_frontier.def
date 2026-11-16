@@ -125,6 +125,10 @@ METRIC(compile_work_life, "compileWorkLife", LIFETIME, "unit", PROCESS, "solver/
 METRIC(frameless_work_life, "framelessWorkLife", LIFETIME, "unit", PROCESS, "solver/flow.c", INT)
 METRIC(act_work_life, "actWorkLife", LIFETIME, "unit", PROCESS, "solver/flow.c", INT)
 METRIC(site_work_life, "siteWorkLife", LIFETIME, "unit", PROCESS, "solver/flow.c", INT)
+/* …and, outside all of it, the work of re-execution below a rebuilt member's recorded coordinate, charged to no
+   account or site, and its compile share. */
+METRIC(prefix_work_life, "prefixWorkLife", LIFETIME, "unit", PROCESS, "solver/flow.c", INT)
+METRIC(prefix_compile_work_life, "prefixCompileWorkLife", LIFETIME, "unit", PROCESS, "solver/flow.c", INT)
 METRIC(br_depth_max, "brDepthMax", GAUGE, "level", AGENT, "solver/flow.c", INT)
 /* …and which fork inside a bucket did the minting. A fan is the live members forked directly
    off one non-root node (solver/flow.h); `brFanDepth` 1 is the top-level arm minting the

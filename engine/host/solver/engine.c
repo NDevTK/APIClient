@@ -10715,9 +10715,10 @@ static void engine_stand_entry(Flow *f, const DynBody *pb) {
            "a program's entry was stood at by a member that was not standing at that row's compile — the start "
            "rung names the compile's site, and nothing runs between it and the compile");
     engine_stand_running(f, FLOW_SITE_CODE, dyn_body_digest(pb));
-    DCHECKF(flow_compile_site_work_lifetime() >= engine_row_compile_work(),
-            "the compile sites were charged %lld units and the row compiles ran %lld — a row's compile ran while its "
-            "member stood away from the compile's site", (long long)flow_compile_site_work_lifetime(),
+    DCHECKF(flow_compile_site_work_lifetime() + flow_prefix_compile_work_lifetime() >= engine_row_compile_work(),
+            "the compile sites were charged %lld units, re-execution below a recorded coordinate compiled %lld, and "
+            "the row compiles ran %lld — a row's compile ran while its member stood away from the compile's site",
+            (long long)flow_compile_site_work_lifetime(), (long long)flow_prefix_compile_work_lifetime(),
             (long long)engine_row_compile_work());
 }
 
@@ -12725,9 +12726,11 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
 }
 
 static void engine_sale_restore(JSContext *ctx, Flow *f);
+static void engine_sale_rebuild(JSContext *ctx, Flow *f);
 static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply its delta + solver state */
-    /* A written stub's pick: its bulk first, read back in place. */
-    if (flow_cold(f)) engine_sale_restore(ctx, f);
+    /* A stub's pick: a written one's bulk first, read back in place; an unwritten one rebuilt from its recipe. */
+    if (flow_cold(f) && f->sold) engine_sale_restore(ctx, f);
+    else if (flow_cold(f)) engine_sale_rebuild(ctx, f);
     JS_PutParkedFlows(JS_GetRuntime(ctx), f->parked);
     f->parked = NULL;
     /* Nothing the interpreter has counted so far is this flow's: the retired-opcode count moves the event loop's
@@ -13539,8 +13542,8 @@ static void engine_sale_reserve_retake(int funded) {
 /* Each sale's outcome, one of four, so the four sum to `sold` (asserted at the sale): the member was written
    and its pick restores it (`restores`); the sale ran unfunded and wrote nothing; a part of the member has no
    writer (a gap, tallied by kind, once per sale per kind); or the member holds something its bytes cannot carry
-   back (a named reason). A member that waits returns next session by its recipe. `restored` counts the picks
-   that read a written stub back. */
+   back (a named reason). A member that waits returns at its pick by its recipe (flow.c's `rebuilt` counts
+   those). `restored` counts the picks that read a written stub back. */
 static long g_sold_restores, g_sold_waits_unfunded, g_sold_waits_gap, g_sold_waits_other, g_restored;
 static long g_sold_named;   /* objects and cells written stubs read back as themselves (JS_FlowGraphSettle) */
 /* Written stubs whose bytes the pager moved to the disk tier at the floor (engine_sale_spill), and the picks that
@@ -14235,15 +14238,43 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
     JS_GCResidencyEnd(rt);
 }
 
+/* An unwritten stub's pick (flow_switch_in): rebuilt in place from the baseline, as the cold tier rebuilds a
+   recipe next session ('f' record): `started` on its recorded path from cursor 0 with an empty pin blob, seeded
+   with the root document's programs, its drive chain, deliveries and commitments its own. Its account and world
+   are kept, so it continues as the member it was. Runs with nothing switched in, before the switch-in attaches a
+   delta. The stand-ins go after the seed, whose parks name their pairs again first.
+   Named residual. Not covered: a kept ancestor nearer than the baseline, a held standby on the stub's path. Next
+   diff builds: the rebuild forked off that standby (engine_cut_arm's door). Absence shows as: `prefixWorkLife`
+   growing by each rebuilt member's whole path from the baseline. */
+static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
+    JSValue stand_ins = f->pending;
+    void *path = f->dec_blob;
+
+    DCHECK(f->started == (path != NULL) && !f->paged,
+           "an unwritten stub's recorded path and its start mark disagree, or its recipe is already in the park "
+           "document — a stub that ran stands on its chain, and the park writes a member once");
+    f->pending = JS_UNDEFINED;
+    flow_rebuild_begin(f);
+    if (path) {
+        f->dec_blob = decide_blob_new((void *)decide_blob_seg(path));
+        decide_blob_free(path);
+        f->pin_blob = concolic_pins_blob_empty();
+    }
+    flow_seed(f);
+    pending_free(ctx, &stand_ins);
+    flow_rebuild_end(f);
+}
+
 /* A sale: the member stays in the registry as a cold-resident stub (flow.h's `cold`) and gives back what its
    bytes or its recipe hold. A member whose every part has a writer is written (sale_write) and its pick
-   restores it within the session; any other waits for the session's park, which writes its recipe
-   (cold_park_flow). No request is cancelled. A funded sale whose census or survey the allocator refuses inside
+   restores it; any other keeps its recipe and its pick rebuilds it from the baseline (engine_sale_rebuild), both
+   within the session. No request is cancelled. A funded sale whose census or survey the allocator refuses inside
    the block it gave back is withdrawn before anything leaves the member, answering 0: it stays resident and the
    refused need sizes the next block; one whose write is refused after the hand-backs waits as an unfunded one.
-   Named residual. Not covered: a member with a gap or a named reason (sale_unwritable) is not written, and its
-   return re-executes its recipe next session. Next diff builds: the writers the outcome's gap tally names, most
-   sales first. Absence shows as: `soldWaitsGap` and `soldWaitsOther` above zero beside `soldRestores`. */
+   Named residual. Not covered: whether a member is written is decided by its writers, not by whether storing its
+   bytes costs less than re-executing its recipe. Next diff builds: the writers the outcome's gap tally names, most
+   sales first. Absence shows as: `rebuilt` beside `soldWaitsGap` and `soldWaitsOther`, its prefix work in
+   `prefixWorkLife`. */
 static int engine_sale_release(Flow *tail) {
     /* Which population is sold, read before the sale: `cand_src` is the whole question (solver/engine.h). */
     const int was_cand = tail->cand_src != NULL;
@@ -15700,6 +15731,8 @@ static int engine_sched_slice(void) {
 #if APICLIENT_DEV
             int64_t age_notch0 = flow_family_notch(cur);
 #endif
+            int charged;
+
             now = quantum_thread_us();
             /* The other half, from the same two readings, never a third: `t_slice0` was taken just before the
                step and `now` just after, so this arm is the step alone and the two arms sum to the turn. */
@@ -15829,7 +15862,7 @@ static int engine_sched_slice(void) {
             {
                 const int64_t frameless = (int64_t)JS_FlowFramelessWorkLife() - step_frameless0;
 
-                flow_age_running(step_work, (int64_t)JS_FlowCompileWorkLife() - step_compile0, frameless);
+                charged = flow_age_running(step_work, (int64_t)JS_FlowCompileWorkLife() - step_compile0, frameless);
             }
             /* The stand's count and the coordinate are one quantity read two ways: quickjs counts down what the
                path retired under a page frame and the charge above added it. */
@@ -15850,10 +15883,11 @@ static int engine_sched_slice(void) {
                identity: flow_family_notch divides by the cooperative quantum and the charge adds the same units to
                `fam_work`, so a full quantum moves it at least one notch. A charge under one quantum is exempt: it
                is below anything this scheduler decides. */
-            DCHECK(step_work < ENGINE_QUANTUM_WORK || flow_family_notch(cur) > age_notch0,
+            DCHECK(!charged || step_work < ENGINE_QUANTUM_WORK || flow_family_notch(cur) > age_notch0,
                    "a flow consumed a whole cooperative quantum and its rank did not move — the aging term is "
                    "quantised coarser than the thread is handed over");
 #endif
+            (void)charged;
             /* And the completed unit, an observation the census publishes (`visMin`/`visMax`): a visit is a
              * program that ended, a job, a delivery or a lifecycle stage, never a slice of thread time. The
              * predicate is HTML §8.1.4.4 "Calling scripts"'s, step 3 of clean up after running script, "if the

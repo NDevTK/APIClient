@@ -536,8 +536,8 @@ typedef struct Flow {
        (pending_stand_ins). It is out of the host-owed list and out of the pager's tail, so no query sells it.
        A stub whose sale wrote it (`sold`) keeps its host-owed mark and stands on the written list; while it is not
        host-owed it stands in the order's index in a class of its own (FlowIxTreap's `stub`), so the pick reads it
-       as it reads a resident member, and its pick restores it in place (engine.c). An unwritten stub is in no
-       query. */
+       as it reads a resident member, and its pick restores it in place (engine.c). An unwritten stub stands in the
+       index in a stub class too, and its pick rebuilds it from its recipe (engine.c's engine_sale_rebuild). */
     int cold;
     FlowSold *sold;
     /* Is the fork assembling this sibling (flow_assembly_begin to flow_assembly_end)? It is then out of the order's
@@ -2257,8 +2257,15 @@ int   flow_path_victim_act(const Flow *f);
    banked mid-step to sites it moved off and to act sites. `compile` is the part of `us` that was a compile's
    (JS_FlowCompileWorkLife's rise over the step, asserted within `us`), left out of the path's coordinate.
    `frameless` is the part that ran with no page frame standing (JS_FlowFramelessWorkLife's rise, disjoint from
-   `compile`), what the step banked to act sites included, left out of the stand's clock. */
-void  flow_age_running(int64_t us, int64_t compile, int64_t frameless);
+   `compile`), what the step banked to act sites included, left out of the stand's clock.
+   A step a rebuilt member begins below its recorded coordinate (`resume_pc.path_work`) is re-execution: it moves
+   the path's counters and charges no account or site, counted apart (flow_prefix_work_lifetime). Answers whether
+   the step was charged. */
+int   flow_age_running(int64_t us, int64_t compile, int64_t frameless);
+/* Lifetime: the work of re-execution steps below a rebuilt member's recorded coordinate, charged to nothing, and
+   their compile share. */
+int64_t flow_prefix_work_lifetime(void);
+int64_t flow_prefix_compile_work_lifetime(void);
 /* Lifetime: the work charged to code sites, which is all work charged, and its compile, frameless and act-banked
    shares (flow_age_running). */
 int64_t flow_site_work_lifetime(void);
@@ -2307,8 +2314,8 @@ void  flow_release_bulk(JSContext *ctx, Flow *f);
    read. One sale at a time, asserted. flow_release frees a stub's remainder like any member's.
    A stub the sale wrote (`sold`, set before begin) is on the written list with its host-owed mark kept, and
    keeps what its restore reads and the bytes do not hold: its delta's frozen chain, its DOM base, its pin blob,
-   its program rows and cursor, and its snapshot references. The end puts a written stub that is not host-owed in
-   the order's index, in a stub class, under the key begin read. */
+   its program rows and cursor, and its snapshot references. The end puts a written stub that is not host-owed, and
+   every unwritten stub, in the order's index, in a stub class, under the key begin read. */
 void  flow_sale_begin(Flow *f);
 void  flow_sale_end(Flow *f, JSValue stand_ins);
 /* The flow.c halves of a written stub's restore: begin takes it out of the order's index before engine.c reads
@@ -2316,6 +2323,14 @@ void  flow_sale_end(Flow *f, JSValue stand_ins);
    class (it was picked, so it is not host-owed), with its rank unmoved. */
 void  flow_restore_begin(Flow *f);
 void  flow_restore_end(Flow *f);
+/* The flow.c halves of an unwritten stub's rebuild at its pick (engine.c's engine_sale_rebuild): begin takes it out
+   of the order's index, makes it resident with every path-derived field at a from-baseline member's value and its
+   account, world and recipe kept, and arms its replay with the counters its path had reached; end puts it back in
+   the index in a resident class with its rank unmoved. The caller installs the replay between the two. */
+void  flow_rebuild_begin(Flow *f);
+void  flow_rebuild_end(Flow *f);
+/* Unwritten stubs rebuilt within the session. Lifetime. */
+long  flow_rebuilt_count(void);
 /* The paid credits made by members a restore read back (Flow::restored), and their value in `*value`. Lifetime. */
 int64_t flow_credit_restored(double *value);
 /* Gives resident member `f`, which holds none, delta `d` (a CowDelta), pinned (cow.h's cow_delta_pin): a resident

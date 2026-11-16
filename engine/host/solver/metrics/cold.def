@@ -104,13 +104,14 @@ METRIC(cold, "cold", GAUGE, "member", AGENT, "solver/flow.c", INT)
    and the most one sale's allocations asked for. */
 METRIC(sale_unfunded, "saleUnfunded", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 /* …and each sale's one outcome, the four summing to `sold`: written for its pick to restore, or waiting for the
-   session's park (unfunded, a part with no writer, a named reason; the census's `waitsGapKinds` and
-   `waitsOtherReasons` tally them), and the written stubs a pick read back. */
+   pick to rebuild (unfunded, a part with no writer, a named reason; the census's `waitsGapKinds` and
+   `waitsOtherReasons` tally them), the written stubs a pick read back, and the unwritten ones a pick rebuilt. */
 METRIC(sold_restores, "soldRestores", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 METRIC(sold_waits_unfunded, "soldWaitsUnfunded", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 METRIC(sold_waits_gap, "soldWaitsGap", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 METRIC(sold_waits_other, "soldWaitsOther", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 METRIC(restored, "restored", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
+METRIC(rebuilt, "rebuilt", LIFETIME, "member", PROCESS, "solver/flow.c", INT)
 METRIC(sold_spilled, "soldSpilled", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 METRIC(restored_spilled, "restoredSpilled", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 /* …and the pager's pick of the written stub whose bytes go first (flow.c's flow_sold_least_resident): its asks,

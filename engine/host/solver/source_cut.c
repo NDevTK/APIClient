@@ -275,6 +275,12 @@ void source_cut_flow_cold(Flow *f) {
     f->cuts_n = 0;
 }
 
+void source_cut_flow_rebuild(Flow *f) {
+    DCHECK(f->standby_of == NULL && f->cuts_n == 0 && f->cut_due_n == 0,
+           "a rebuilt stub holds a snapshot's place or a reference its sale gave back (source_cut_flow_cold)");
+    strv_free(&f->src_read, &f->src_read_n);
+}
+
 void source_cut_flow_release(Flow *f) {
     strv_free(&f->src_read, &f->src_read_n);
     source_cut_log_free(f->deliv_log);

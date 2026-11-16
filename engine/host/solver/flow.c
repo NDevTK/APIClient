@@ -465,6 +465,12 @@ int64_t flow_compile_work_lifetime(void) { return g_compile_work; }
 int64_t flow_frameless_work_lifetime(void) { return g_frameless_work; }
 int64_t flow_act_work_lifetime(void) { return g_act_work; }
 int64_t flow_charged_work_lifetime(void) { return g_charged_work; }
+/* The work of re-execution steps below a rebuilt member's recorded coordinate, outside every total above, and its
+   compile share (flow_age_running): lifetime. */
+static int64_t g_prefix_work = 0;
+static int64_t g_prefix_compile_work = 0;
+int64_t flow_prefix_work_lifetime(void) { return g_prefix_work; }
+int64_t flow_prefix_compile_work_lifetime(void) { return g_prefix_compile_work; }
 static int64_t g_branch_retired_work = 0;
 
 /* The price of one priced decision (flow_priced: an assumption, or an arm against an environment unknown's
@@ -2103,10 +2109,16 @@ static void flow_code_charge(FlowCodeSite *c, int64_t us) {
     frontier_rank_changed();
 }
 
+/* Whether `f` re-executes below the coordinate its rebuild recorded: its work there is the recipe's, charged once
+   when the path first ran it. Read off the coordinate at the step's open, which only the step's close moves. */
+static int flow_in_prefix(const Flow *f) {
+    return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
+}
+
 void flow_site_bank_running(int64_t us) {
     DCHECK(g_running != NULL && g_running->at != NULL && us >= 0,
            "work was banked to a site with no flow running, at no site, or as a negative amount");
-    if (us == 0) return;
+    if (us == 0 || flow_in_prefix(g_running)) return;
     g_running->site_banked += us;
     flow_code_charge(g_running->at->code, us);
 }
@@ -2114,7 +2126,7 @@ void flow_site_bank_running(int64_t us) {
 void flow_act_bank_running(uint64_t act, int64_t us) {
     DCHECK(g_running != NULL && g_running->family != NULL && act != 0 && us >= 0,
            "frameless work was banked to an act site with no flow running, for no act, or as a negative amount");
-    if (us == 0) return;
+    if (us == 0 || flow_in_prefix(g_running)) return;
     g_running->act_banked += us;
     g_act_work += us;
     flow_code_charge(flow_code_of(g_running->family, FLOW_SITE_ACT, act), us);
@@ -2729,7 +2741,7 @@ int flow_path_peer_pinned(const Flow *f) {
    No `if (g_running)` guard: the one caller charges between a switch-in and a finish, so a charge with nothing
    running means the scheduler lost track of which flow burned the time, and discarding it would stop a monopolizer
    aging. */
-void flow_age_running(int64_t us, int64_t compile, int64_t frameless) {
+int flow_age_running(int64_t us, int64_t compile, int64_t frameless) {
     DCHECK(g_running != NULL,
            "work was charged with no flow running — the scheduler charges the flow it just stepped");
     DCHECK(compile >= 0 && compile <= us,
@@ -2749,6 +2761,20 @@ void flow_age_running(int64_t us, int64_t compile, int64_t frameless) {
        at the call site produces one. */
     DCHECK(us >= 0, "a negative thread-time charge reached the WFQ — the aging clock must be monotonic, and a "
                     "negative charge would raise the flow's weight");
+    /* Re-execution below the recorded coordinate moves the path's counters and is charged to nothing: the work is
+       the recipe's, charged when the path first ran it. A step that opens below the coordinate is uncharged whole.
+       Named residual. Not covered: the part of such a step past the coordinate. Next diff builds: the step's charge
+       split at the coordinate. Absence shows as: a rebuilt member's charged work short of its departure's
+       `path_work` less its recorded one by under one quantum. */
+    if (flow_in_prefix(g_running)) {
+        DCHECK(g_running->site_banked == 0 && g_running->act_banked == 0,
+               "a re-execution step below its recorded coordinate banked work to a site — the banks skip it");
+        g_running->pc.path_work += ran;
+        g_running->pc.framed_work += ran - frameless;
+        g_prefix_work += us;
+        g_prefix_compile_work += compile;
+        return 0;
+    }
     /* The account both halves land on, asserted before either reads it: the own half is read over the account's
        silence window (FlowAcct's `emit_gen`), so the first statement dereferences the family pointer. */
     DCHECK(g_running->family != NULL && g_running->family->up == NULL,
@@ -2849,6 +2875,7 @@ void flow_age_running(int64_t us, int64_t compile, int64_t frameless) {
     /* That a slice of the thread moves the rank it is charged to is asserted where the charge meets the pick, in
        engine.c's scheduler loop, the one place both are visible; the claim is about their order. FLOW_SILENCE_WORK
        states what a charge the pick cannot see costs. */
+    return 1;
 }
 
 /* Is this member between units of work, asked of any member and not only the one holding the thread (which is why
@@ -3370,6 +3397,72 @@ void flow_restore_end(Flow *f) {
 }
 static int64_t g_cold_departed;
 
+/* An unwritten stub's rebuild. A from-baseline member's path-derived fields are flow_new's; a stub keeps its
+   recipe (decision chain, deliveries, commitments, drive chain, candidate), its account and its world, so the
+   replay continues the member it was. Its path counters restart and the replay is armed with the ones the path
+   had reached, or with the ones an unfinished earlier replay was still re-deriving. */
+static long g_rebuilt;
+
+void flow_rebuild_begin(Flow *f) {
+    FlowPathCounters reached;
+
+    DCHECK(f != NULL && f->cold && f->sold == NULL && f->bulk_released && f->ix_in && !f->owed && !f->held &&
+               f != g_running && g_running == NULL && g_sale_of == NULL && g_restore_of == NULL,
+           "a rebuild began on a member that is not an unwritten stub in the order's index, or with a member "
+           "switched in, or inside a sale or a restore");
+    DCHECK(f->delta == NULL && f->dom == NULL && f->dom_base == NULL && f->pin_blob == NULL && f->parked == NULL &&
+               f->dyn_n == 0 && f->script_i == 0 && JS_IsUndefined(f->fn),
+           "an unwritten stub holds a delta, a document, a pin blob, a parked continuation, program rows or a "
+           "function — its sale gives back every one");
+    for (int i = 0; i < f->n_agents; i++)
+        DCHECK(f->agents[i].frame == NULL && f->agents[i].parked == NULL && JS_IsUndefined(f->agents[i].jobs) &&
+                   (i == 0 || (f->agents[i].realm == NULL && JS_IsUndefined(f->agents[i].program))),
+               "an unwritten stub's agent holds a frame, parks, jobs, or a realm or program the bulk gives back");
+    flow_ix_remove(f);
+    reached = flow_in_prefix(f) ? f->resume_pc : f->pc;
+    f->cold = 0;
+    f->bulk_released = 0;
+    g_cold_n--;
+    /* Every field a replay re-derives, at flow_new's value (cold.c's 'u' record lists the scalars among them). */
+    f->n_agents = 1; f->cur_agent = 0; f->agents[0].work = 0;
+    f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
+                                .stand_digest = 14695981039346656037ULL, .stand_moves = 0, .reply_skip = 0 };
+    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
+    f->visits = 0; f->park_slots = 0; f->unit_seq = 0; f->step_unit = STEP_UNIT_NONE;
+    reply_trail_release(f->trail); f->trail = NULL; f->trail_seen = 0;
+    f->in_compile = 0; f->reporting = 0; f->close_req = 0; f->close_req_asked = 0; f->persist_wrote = 0;
+    f->delivery_contradicted = 0; f->path_forced = 0; f->forced_by = 0; f->path_pinned = 0;
+    f->path_peer_driven = 0; f->path_peer_pinned = 0;
+    f->replies_taken = 0; f->replies_landed = 0; f->timers_at_step_end = -1;
+    f->spin_row = 0; f->last_compiled = -1; f->imm_at = -1; f->imm_next = 0;
+    f->dispatch_due = 0; f->call_pos = 0; f->orphan_argc = 0;
+    f->orphan_walk_gen = 0; f->orphan_memo_owed = 0; f->orphan_walk_read = 0;
+    free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names);
+    free(f->env_slots); free(f->env_slot_names);
+    f->assumed_reads = 0; f->assumed_read_names = NULL;
+    f->assumed_slots = NULL; f->assumed_slot_names = NULL; f->assumed_slots_n = 0;
+    f->env_slots = NULL; f->env_slot_names = NULL; f->env_slots_n = 0;
+    flow_paid_unref(f);
+    for (int k = 0; k < f->user_acts_n; k++) free(f->user_acts[k]);
+    free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);
+    f->user_acts = NULL; f->user_act_at = NULL; f->user_act_attacker = NULL; f->user_acts_n = 0;
+    flow_acts_asked_release(f);
+    source_cut_flow_rebuild(f);
+    flow_resume_arm(f, &reached, false);
+    g_rebuilt++;
+}
+
+void flow_rebuild_end(Flow *f) {
+    DCHECK(f != NULL && !f->cold && !f->ix_in && f->resume_armed && f->started == (f->dec_blob != NULL) &&
+               f != g_running,
+           "a rebuild ended on a member its begin did not make resident, or with no replay armed, or with a recorded "
+           "path and the start mark apart");
+    flow_ix_insert(f);
+    frontier_rank_changed();
+}
+
+long flow_rebuilt_count(void) { return g_rebuilt; }
+
 int flow_cold(const Flow *f) { return f->cold; }
 int flow_cold_count(void) { return g_cold_n; }
 int64_t flow_cold_departed(void) { return g_cold_departed; }
@@ -3463,11 +3556,12 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
     }
 #endif
     g_sale_of = NULL;
-    /* A written stub keeps its rank: its key stood still across the sale (asserted above), so it is indexed as it
-       stood, in a stub class, and a sale moves no pick; one keeping its host-owed mark is filed under the records
-       whose wake makes its pick due. */
-    if (f->sold && !f->owed) flow_ix_insert(f);
-    else if (f->sold) flow_holds_index(f);
+    /* A stub keeps its rank: its key stood still across the sale (asserted above), so it is indexed as it stood,
+       in a stub class, and a sale moves no pick; a written one keeping its host-owed mark is filed under the records
+       whose wake makes its pick due. An unwritten one owes nothing a wake answers: its rebuild re-asks. */
+    DCHECK(f->sold || !f->owed, "an unwritten stub kept a host-owed mark — its sale clears it");
+    if (!f->owed) flow_ix_insert(f);
+    else flow_holds_index(f);
     /* And its bytes are here, so the pager's disk-tier picks read it, host-owed or not. */
     if (f->sold) {
         flow_sx_insert(f, SX_BYTES);
@@ -5886,9 +5980,9 @@ static void flow_ix_insert(Flow *f) {
     FlowIxTreap *c;
     DCHECK(f != NULL && !f->ix_in && !flow_host_owed(f) && f->family != NULL && (f->acct || f->acct_up) &&
            f->at != NULL && f->ix_t.seq != 0 && !f->held && !f->assembling &&
-           (!f->cold || (f->sold != NULL && f->bulk_released && f != g_sale_of)),
-           "a member entered the order's index twice, while host-owed, held or assembling, as a stub its sale did not "
-           "write or one still being sold, without the site and family its key is read against, or without the "
+           (!f->cold || (f->bulk_released && f != g_sale_of)),
+           "a member entered the order's index twice, while host-owed, held or assembling, as a stub still being "
+           "sold, without the site and family its key is read against, or without the "
            "sequence number flow_new gives it — the index holds exactly the runnable order, each member once");
     st = f->at;
     DCHECK(st->fam == f->family,
