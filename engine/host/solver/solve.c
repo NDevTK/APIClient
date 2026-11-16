@@ -280,6 +280,9 @@ typedef struct {
        a candidate rebuilt from the baseline on that path is that flow's arm at the source's read, so it joins this
        account (flow_add_on_route), as an arm forked off `cut` joins the snapshot's. */
     FlowAcct *route_acct;
+    /* The priced decisions the flow that froze `reinject` rested on at the freeze (flow_assumed and
+       flow_against_env), which a fork of it carries and a candidate on its path is born with (DCHECK_BORN_AS_FORK). */
+    int route_assumed, route_env;
     /* The snapshot standing before the first read of the delivery's base source on the frozen path
        (solver/source_cut.h), one reference taken and released with `reinject`; NULL where the detecting flow's
        history holds none. `cut_seeded` counts candidates forked off it (`seededAtCut`); `cut_why` names why the
@@ -1282,6 +1285,8 @@ static void cand_learn_path(Cand *e) {
     DCHECK(e->route_acct == NULL,
            "a search's route account was taken twice for one route — it is taken with the path");
     e->route_acct = flow_route_hold(f);
+    e->route_assumed = flow_assumed(f);
+    e->route_env = flow_against_env(f);
     /* And the snapshot on this path that precedes every read of the source the payload is delivered at: a
        candidate forked off it answers each of those reads with the delivery, and replays the path from there. */
     DCHECK(e->cut == NULL, "a search's cut was taken twice for one route — it is taken with the path");
@@ -2934,6 +2939,24 @@ static const char *cut_refusal(const Cand *e, const char *dl) {
 /* A candidate flow of search `e` carrying `payload`, rebuilt from the baseline and standing on the frozen `path`
    (a decide_freeze_path blob, borrowed) in the account `acct` held for it, seated on the drives `chain` that
    path called. */
+/* A candidate is that detecting flow's arm at its source's read, so at each door into the queue its account and
+   priced decisions are what a fork of the detecting flow would carry (flow.c's fork rank-neutrality, the terms
+   that live on the account or the path rather than on the code site the member stands at). Expanded at each door.
+   witness_verify's seed is exempt by design: it is no search's and stands on its own account. A resumed
+   candidate's search holds no route, so that door is not asked.
+   Named residual. Not covered: a finding's re-fire (solve_seed_candidates' last loop), which stands on the fired
+   flow's account and whose finding keeps no priced count. Next diff builds: Finding.fired carrying the fired
+   flow's flow_assumed and flow_against_env, asked here. Absence shows as: a re-fire ranking above its search's
+   other candidates on a page whose fired path rested on an assumption. */
+#define DCHECK_BORN_AS_FORK(e, f)                                                                                \
+    DCHECKF((f)->family == (e)->route_acct && flow_assumed(f) == (e)->route_assumed &&                           \
+                flow_against_env(f) == (e)->route_env,                                                           \
+            "a candidate was born with account %s, %d assumptions and %d arms against an environment example, "  \
+            "where a fork of the flow that froze its path carries that flow's account, %d and %d — a candidate "   \
+            "ranked unlike that fork outranks or trails the world it replays",                                   \
+            (f)->family == (e)->route_acct ? "the route's" : "another", flow_assumed(f), flow_against_env(f),     \
+            (e)->route_assumed, (e)->route_env)
+
 static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *acct, const uint64_t *chain,
                                 const int *chain_doc, int chain_n, const char *payload) {
     Flow *f;
@@ -3001,10 +3024,12 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
         flow_observed_class_moved(f);
         e->cut_seeded++;
+        DCHECK_BORN_AS_FORK(e, f);
         return f;
     }
     e->cut_why = why;
     f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_n, payload);
+    DCHECK_BORN_AS_FORK(e, f);
     if (dl) flow_deliveries_parse(f, dl);
     else if (e->dl_tmpl) {
         char *chosen;
