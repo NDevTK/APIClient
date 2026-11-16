@@ -11,7 +11,7 @@
 
 /* The kinds in recipe order, the one table the writer's order and the reader's refusal both read. */
 static const char RECIPE_ORDER[] = { RECIPE_FINDING, RECIPE_PAYLOAD, RECIPE_WRITE, RECIPE_HEAD, RECIPE_LEAD, RECIPE_GATE,
-                                     RECIPE_COSOURCE, RECIPE_DELIVERY, RECIPE_DRIVE, RECIPE_ANSWER, RECIPE_REPLY,
+                                     RECIPE_COSOURCE, RECIPE_DELIVERY, RECIPE_SERVE, RECIPE_DRIVE, RECIPE_ANSWER, RECIPE_REPLY,
                                      RECIPE_ENVIRONMENT };
 
 static int recipe_rank(char kind) {
@@ -62,6 +62,8 @@ void recipe_free(Recipe *r) {
     free(r->cosrc);
     for (int i = 0; i < r->ndl; i++) { free(r->dl[i].src); pieced_free(&r->dl[i].val); }
     free(r->dl);
+    for (int i = 0; i < r->nserve; i++) { free(r->serve[i].method); free(r->serve[i].url); free(r->serve[i].src); }
+    free(r->serve);
     free(r->drive);
     free(r->write);
     for (int i = 0; i < r->nans; i++) free(r->ans[i].key);
@@ -134,6 +136,14 @@ void recipe_add_gate(Recipe *r, const char *src, const char *val) {
 
     g->src = recipe_strdup(src);
     g->val = recipe_strdup(val);
+}
+
+void recipe_add_serve(Recipe *r, const char *method, const char *url, const char *src) {
+    RecipeServe *v = recipe_grow(&r->serve, &r->nserve, sizeof *r->serve);
+
+    v->method = recipe_strdup(method);
+    v->url = recipe_strdup(url);
+    v->src = recipe_strdup(src);
 }
 
 void recipe_add_cosource(Recipe *r, const char *src) {
@@ -248,6 +258,14 @@ static int str_cmp(const void *a, const void *b) { return strcmp(*(char *const *
 static int dl_cmp(const void *a, const void *b) {
     return strcmp(((const RecipeDelivery *)a)->src, ((const RecipeDelivery *)b)->src);
 }
+/* A serve act's order: by its request, URL then method, then by its source. */
+static int serve_cmp(const void *a, const void *b) {
+    const RecipeServe *x = a, *y = b;
+    int c = strcmp(x->url, y->url);
+
+    if (!c) c = strcmp(x->method, y->method);
+    return c ? c : strcmp(x->src, y->src);
+}
 static int ans_cmp(const void *a, const void *b) {
     return strcmp(((const RecipeAnswer *)a)->key, ((const RecipeAnswer *)b)->key);
 }
@@ -332,6 +350,15 @@ char *recipe_write(const Recipe *r, size_t *len) {
             put_kind(&w, RECIPE_DELIVERY); put_str(&w, d[i].src); put_pieced(&w, &d[i].val); put_end(&w);
         }
         free(d);
+    }
+    {
+        RecipeServe *v = sorted_copy(r->serve, r->nserve, sizeof *r->serve, serve_cmp);
+
+        for (int i = 0; i < r->nserve; i++) {
+            put_kind(&w, RECIPE_SERVE); put_str(&w, v[i].method); put_str(&w, v[i].url); put_str(&w, v[i].src);
+            put_end(&w);
+        }
+        free(v);
     }
     for (int i = 0; i < r->ndrive; i++) {
         put_kind(&w, RECIPE_DRIVE);
@@ -545,6 +572,15 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
             if (!take_pieced(&in, &d->val)) goto refused;
             if (prev && strcmp(prev, d->src) >= 0) REFUSE("delivery entries out of order or repeated");
             free(prev); prev = recipe_strdup(d->src);
+            break;
+        }
+        case RECIPE_SERVE: {
+            RecipeServe *v = recipe_grow(&r->serve, &r->nserve, sizeof *r->serve);
+
+            LIT(v->method); LIT(v->url); LIT(v->src);
+            if (!*v->method || !*v->url || !*v->src) REFUSE("a serve act with an empty method, URL or source");
+            if (r->nserve > 1 && serve_cmp(&r->serve[r->nserve - 2], v) >= 0)
+                REFUSE("serve entries out of order or repeated");
             break;
         }
         case RECIPE_DRIVE: {

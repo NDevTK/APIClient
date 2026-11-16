@@ -13,6 +13,7 @@
 #include "core/intersection_observer/intersection_observer.h"   /* a scroll act's target */
 #include "core/mime/mime_type.h"   /* §4.4 "Is a JavaScript MIME type": what makes a reply a program rather
                                        than a Response, asked at the fetch delivery below */
+#include "core/fetch/reply_source.h"   /* the attacker's answer a declined request's body is */
 #include "core/fetch/scheme_fetch.h"   /* Fetch §4.3 Scheme fetch: who answers a park's address — this agent
                                           or the host — asked once, at the one place a park takes one */
 #include "solver/engine.h"
@@ -550,6 +551,18 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        engine here, past §4.1's upgrade and blocking steps, which is the point a request fire reads. */
     case SCHEME_FETCH_NETWORK:
         request_observe_park(ctx, &sf);
+        /* A request to the attacker's site that the running world's serve act answers (solver/recipe.h's `S`):
+           the attacker's server is that act, executed here as a recorded reply is, so nothing is sent. A host
+           the attacker does not own is never asked, so no act answers for another party. */
+        if (request_observed(&sf, NULL, REQUEST_PIECE_HOST, NULL, concolic_attacker_site())) {
+            const char *served = solve_attacker_serve(sf.method, sf.url);
+
+            if (served) {
+                pending_set(e, PEND_VALUE, fetch_reply_attacker_served(ctx, sf.url, fetch_mode_token(sf.mode),
+                                                                       served));
+                break;
+            }
+        }
         pending_set_int(e, PEND_DUE, engine_reply_due(f));
         free(up_url);
         return;
@@ -6551,9 +6564,16 @@ static int flow_success_arm(JSContext *ctx, Flow *f, int i, int in_program, int 
         uv = pending_get(e, PEND_URL);
         u = JS_ToCString(ctx, uv);
         CHECK(u != NULL, "engine: OOM reading a declined fetch's request name");
-        if (url_unknown_host_open(ctx, av, document_base_url(ctx)))
-            reply = fetch_reply_unaddressed(ctx, cv, m, u);
-        else
+        if (url_unknown_host_open(ctx, av, document_base_url(ctx))) {
+            char *rs = reply_source_attacker(u);
+            const char *as = concolic_src_c(av);
+
+            /* The identity a request class search over this address is keyed by (solve.c's detect_sink), so a
+               search at this answer finds the fire that points the request at the attacker's host. */
+            solve_attacker_reply_named(rs, as ? as : concolic_shape_c(av));
+            reply = fetch_reply_unaddressed(ctx, cv, m, rs);
+            free(rs);
+        } else
             reply = fetch_reply_unaddressed_world(ctx, cv, m, u);
         JS_FreeCString(ctx, u);
         JS_FreeValue(ctx, uv);

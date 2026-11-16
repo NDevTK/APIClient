@@ -51,6 +51,11 @@ typedef enum {
     /* D source piece*: a further delivery at a declared source, the JSON text of the structured value an attacker
        delivers there (a message's data), pieced as `P` is. */
     RECIPE_DELIVERY = 'D',
+    /* S method url source: a serve act, the attacker's server answering the request `method` `url` (a URL under
+       the attacker's site, as Fetch §2.2.5 serializes it) with the bytes delivered at the attacker-server source
+       `source` (the payload when it is the finding's own base). A re-fire answers that request from this entry
+       and sends nothing; it is the attacker's act, where an `R` entry is a reply another party sent. */
+    RECIPE_SERVE = 'S',
     /* O locator document: a drive the fired path called, in call order — a function the page never called, or a
        listener the person's act reaches — by its cross-session name (16 lower-case hex digits of quickjs's
        JS_OrphanHash locator) and the document load it was called in (flow_document_ordinal), decimal. */
@@ -95,6 +100,7 @@ typedef struct { char *lit; size_t len; char slot; } RecipePiece;
 typedef struct { RecipePiece *p; int n; } RecipePieced;
 typedef struct { char *src, *val; } RecipeGate;
 typedef struct { char *src; RecipePieced val; } RecipeDelivery;
+typedef struct { char *method, *url, *src; } RecipeServe;
 typedef struct { uint64_t locator; int doc; } RecipeDrive;
 typedef struct { int frames; uint64_t path; } RecipeWrite;
 typedef struct { char *key; int arm; } RecipeAnswer;
@@ -119,6 +125,7 @@ typedef struct Recipe {
     RecipeGate *gate; int ngate;
     char **cosrc; int ncosrc;
     RecipeDelivery *dl; int ndl;
+    RecipeServe *serve; int nserve;
     RecipeDrive *drive; int ndrive;
     RecipeAnswer *ans; int nans;
     RecipeReply *reply; int nreply;
@@ -137,6 +144,7 @@ char   *recipe_pieced_fill(const RecipePieced *v, const char *marker);
 void    recipe_add_gate(Recipe *r, const char *src, const char *val);
 void    recipe_add_cosource(Recipe *r, const char *src);
 void    recipe_add_delivery(Recipe *r, const char *src, const char *val);
+void    recipe_add_serve(Recipe *r, const char *method, const char *url, const char *src);
 void    recipe_add_drive(Recipe *r, uint64_t locator, int doc);
 void    recipe_add_write(Recipe *r, int frames, uint64_t path);
 void    recipe_add_answer(Recipe *r, const char *key, int arm);

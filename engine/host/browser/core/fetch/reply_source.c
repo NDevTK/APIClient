@@ -79,6 +79,7 @@ char *reply_source_attacker(const char *request)
 {
     char *enc, *name;
     size_t n;
+    int ok;
 
     DCHECK(request != NULL && *request, "the attacker's answer was named after no request");
     enc = reply_source_name(request, strlen(request));
@@ -87,21 +88,19 @@ char *reply_source_attacker(const char *request)
     CHECK(name != NULL, "reply source: OOM naming the attacker's answer");
     snprintf(name, n, REPLY_ATTACKER_PREFIX "%s", enc);
     free(enc);
-    if (!concolic_source_declared_by(REPLY_COMPONENT, name))
-        concolic_declare_source(REPLY_COMPONENT, name, "", 0, SRC_DELIVER_ATTACKER_SERVER);
+    ok = reply_source_attacker_declare(name);
+    CHECK(ok, "reply source: the attacker's answer's own name is refused");
     return name;
 }
 
-char *reply_source_attacker_request(const char *src)
+int reply_source_attacker_declare(const char *src)
 {
-    size_t pn = strlen(REPLY_ATTACKER_PREFIX), n;
-    char *request;
+    size_t pn = strlen(REPLY_ATTACKER_PREFIX);
 
-    DCHECK(src != NULL && !strncmp(src, REPLY_ATTACKER_PREFIX, pn),
-           "a request was asked of a source that is not the attacker's answer to one");
-    request = url_percent_decode(src + pn, strlen(src + pn), &n);
-    CHECK(request != NULL, "reply source: OOM decoding the attacker's request name");
-    return request;
+    if (strncmp(src, REPLY_ATTACKER_PREFIX, pn) || !src[pn]) return 0;
+    if (!concolic_source_declared_by(REPLY_COMPONENT, src))
+        concolic_declare_source(REPLY_COMPONENT, src, "", 0, SRC_DELIVER_ATTACKER_SERVER);
+    return 1;
 }
 
 void reply_source_free(void)

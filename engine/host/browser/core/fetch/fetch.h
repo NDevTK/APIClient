@@ -560,12 +560,18 @@ JSValue fetch_main_same_origin_unknown(JSContext *ctx, JSValueConst current);
    the unknown `address`, went to another origin (fetch_main_same_origin_unknown answered false), under §4.1 Main
    fetch step 12's rows for `mode`: JS_UNINITIALIZED for `same-origin`, whose only completion is the network error;
    an opaque reply for `no-cors`; for `cors` a cors reply whose body is the attacker source the attacker's server
-   writes for the request named `name`, its display shape (reply_source_attacker), because whoever chose the
+   writes for that request, `src` (reply_source_attacker of its display shape), because whoever chose the
    address chose the server and its headers (an exact Access-Control-Allow-Origin and
    Access-Control-Allow-Credentials: true pass the CORS check in every credentials mode). Its URL list is
    «current», §4.1 Main fetch's clone of the request's URL list, so §5.5 Response class's `url` answers the record's
    serialization as a derivation. Marked `unobserved`, like fetch_reply_unknown's. */
-JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char *mode, const char *name);
+JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char *mode, const char *src);
+/* The attacker's server's answer to a request it was sent at `url`, a URL under the attacker's site, from the
+   serve act the running world holds for it (solve_attacker_serve): its body is the attacker-server source `src`,
+   under §4.1 Main fetch step 12's rows for `mode`: JS_NULL (a network error) for `same-origin`, a cors reply for
+   `cors` (the attacker writes the CORS headers that pass), and an opaque one for `no-cors`, whose body a
+   classic script still runs. Marked `unobserved`: no host sent it. */
+JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char *mode, const char *src);
 /* The same rows for a request whose unknown address leaves its host to the page's bytes (url_unknown_host_open
    answers 0): the server at another origin is the page's choice, so a `cors` reply's body is the world's, an
    unknown sourced at the reply name of `name`, the request's display shape, as fetch_reply_unknown's is. */

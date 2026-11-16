@@ -22,9 +22,9 @@ void  reply_source_declare(const char *name);
    never the observed precondition reply_source_declare names, because these bytes are the attacker's act and
    those a server's answer the world observed. */
 char *reply_source_attacker(const char *request);
-/* The request an attacker-server row `src` (reply_source_attacker's name) is the answer to: its display shape,
-   malloc'd. */
-char *reply_source_attacker_request(const char *src);
+/* Declares the attacker-server row named `src` on first use, for a name read from a recipe's serve act, which is
+   input: answers 0, declaring nothing, for a name that is not one reply_source_attacker spells. */
+int   reply_source_attacker_declare(const char *src);
 void  reply_source_free(void);
 
 #endif

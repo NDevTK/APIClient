@@ -120,6 +120,18 @@ SolveWriteSite solve_write_site_here(JSContext *ctx);
 void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at);
 /* …and its fire: a candidate run's request leaving the engine (solver/request_observe.h). */
 void solve_request_parked(JSContext *ctx, const FetchRequest *req);
+/* The attacker's answer to a request: `reply` the attacker-server base source its body is
+   (core/fetch/reply_source.h's reply_source_attacker), named while its address is unknown, and `address` the
+   identity the request class searches that address under (the source a search over it is keyed by). A search
+   at `reply` delivers the request class's fire for `address` as its address link. Both borrowed. */
+void solve_attacker_reply_named(const char *reply, const char *address);
+/* The attacker-server base source whose bytes the attacker's server answers the request `method` `url` with in
+   the running world, or NULL where its candidate holds no serve act for it: the act its search's address link
+   states, or a re-fire's recipe `S` entry. Borrowed. */
+const char *solve_attacker_serve(const char *method, const char *url);
+/* The request the running world's serve act for the attacker-server base `src` answers: its URL, and its method
+   in `*method`; NULL where it holds none. Borrowed. */
+const char *solve_attacker_serve_url(const char *src, const char **method);
 /* A script fetch whose host an attacker source decides (solver/endpoint.c's mint, at a door whose reply becomes a
    program), with `url` and `base` as solve_request_sink takes them: detected on an exploring flow, and read for
    the context probe and the breakout's arrival on a candidate run of the script class. */

@@ -12,9 +12,10 @@ struct Flow;
    attacker document it is opened from, each from the bytes those reads answered (concolic_delivered_each,
    location_attack_address). Each message act follows in act order as `{"step":"post","route":R,"origin":O,
    "originOwned":W,"data":D,"after":k}` (act_list_each_post): the delivered origin and data, posted after the
-   first k of the person's acts. A serve act the attacker's server performs follows the open step as
-   `{"step":"serve","request":Q,"body":B}`: the request Q, by its display shape, answered with the bytes B the
-   world's read of its body source answered. Asserts a candidate is installed and `f` is switched in.
+   first k of the person's acts. Each serve act the attacker's server performs precedes the open step, since the
+   server holds its answer before the victim is opened, as `{"step":"serve","method":M,"url":U,"body":B}`: the
+   request M U under the attacker's site (the world's serve act, solve_attacker_serve_url) answered with the bytes
+   B the world's read of its body source answered. Asserts a candidate is installed and `f` is switched in.
    The record is also a resume recipe across builds, so a step names what it delivers by source, component and
    bytes, and an act by a spec-level anchor, never by a task ordinal, a code position or an ordinal over a
    mutable set; a step kind this array does not yet hold is a new `step` value. */

@@ -1538,30 +1538,48 @@ static JSValue fetch_reply_unaddressed_list(JSContext *ctx, JSValueConst current
     return list;
 }
 
-JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char *mode, const char *name)
+/* The body the attacker's server writes: a read of the attacker-server source `src`, the world's bytes, which a
+   candidate delivered at that source answers instead. */
+static JSValue fetch_attacker_body(JSContext *ctx, const char *src)
+{
+    size_t n = strlen(src) + 3;
+    char *shape = lexbor_malloc(n);
+    JSValue body;
+
+    CHECK(shape != NULL, "fetch: OOM spelling the attacker's reply body's provenance");
+    snprintf(shape, n, "{%s}", src);   /* a source's shape is its provenance in braces (concolic.h) */
+    body = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_ALL, JS_UNDEFINED);
+    lexbor_free(shape);
+    return body;
+}
+
+JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char *mode, const char *src)
 {
     FetchMode m = fetch_mode_of_token(mode);
-    JSValue list, body;
-    char *src, *shape;
-    size_t n;
+    JSValue list;
 
-    DCHECK(name != NULL && *name, "the attacker's reply was built with no request name to source it at");
+    DCHECK(src != NULL && *src, "the attacker's reply was built with no source for its body");
     list = fetch_reply_unaddressed_list(ctx, current, m);
     if (JS_IsUndefined(list))
         return JS_UNINITIALIZED;
     if (m == FETCH_MODE_NO_CORS)
         return fetch_reply_forced(ctx, list, "opaque", JS_UNDEFINED);
-    src = reply_source_attacker(name);
-    n = strlen(src) + 3;
-    shape = lexbor_malloc(n);
-    CHECK(shape != NULL, "fetch: OOM spelling the attacker's reply body's provenance");
-    snprintf(shape, n, "{%s}", src);   /* a source's shape is its provenance in braces (concolic.h) */
-    /* The world's: the attacker's server writes these bytes, and a candidate delivered at the source answers
-       them instead. */
-    body = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_ALL, JS_UNDEFINED);
-    lexbor_free(shape);
-    free(src);
-    return fetch_reply_forced(ctx, list, "cors", body);
+    return fetch_reply_forced(ctx, list, "cors", fetch_attacker_body(ctx, src));
+}
+
+JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char *mode, const char *src)
+{
+    FetchMode m = fetch_mode_of_token(mode);
+    const char *list[1] = { url };
+
+    DCHECK(src != NULL && *src && url != NULL && *url, "the attacker's server answered with no source or no URL");
+    /* §4.1 Main fetch step 12: a `same-origin` request to another origin is a network error. */
+    if (m == FETCH_MODE_SAME_ORIGIN)
+        return JS_NULL;
+    DCHECK(m == FETCH_MODE_NO_CORS || m == FETCH_MODE_CORS,
+           "a request reached the attacker's server in a mode §4.1 step 12 does not answer over HTTP(S)");
+    return fetch_reply_forced(ctx, response_url_list(ctx, list, 1), m == FETCH_MODE_CORS ? "cors" : "opaque",
+                              fetch_attacker_body(ctx, src));
 }
 
 JSValue fetch_reply_unaddressed_world(JSContext *ctx, JSValueConst current, const char *mode, const char *name)

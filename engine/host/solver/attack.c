@@ -14,12 +14,12 @@
 #include "core/dom/document.h"
 #include "core/frame/location.h"
 #include "core/json_buf.h"
-#include "core/fetch/reply_source.h"
 #include "solver/act_list.h"
 #include "solver/attack.h"
 #include "solver/concolic.h"
 #include "solver/flow.h"
 #include "solver/reclaim.h"
+#include "solver/solve.h"
 
 /* The open step's fields the delivered sources compose: the address; for a window-name delivery, the name
    HTML §7.2.2.1 "Opening and closing windows"' window open steps take as the target the victim is opened under;
@@ -46,20 +46,17 @@ static void attack_place(void *ud, const char *src, const char *kind, const char
         return;
     }
     if (!strcmp(kind, "attacker-server")) {
-        char *request = reply_source_attacker_request(src);
+        const char *method = NULL, *url = solve_attacker_serve_url(src, &method);
 
-        /* The request must reach the attacker's server for its answer to be read, and the address that makes it
-           do so is the request class's delivery for the same request, which this open step does not yet carry. */
-        if (strchr(request, '{'))
-            DFAIL("a PoC's serve act answers a request whose address is still an unknown — compose the open "
-                  "step's address from the request class's fired delivery for that request, so the attack "
-                  "points the request at the attacker's server before its answer is served");
-        json_buf_raw(&o->serve, ",{");
+        /* A search at the attacker's answer seeds only once linked to the request class's fire, whose gate
+           points the request at the attacker's host (solve.c's search_link), so its world holds the act. */
+        CHECK(url != NULL, "attack: a world delivered the attacker's answer with no serve act naming its request");
+        json_buf_raw(&o->serve, "{");
         json_buf_key(&o->serve, "step"); json_buf_str(&o->serve, "serve");
-        json_buf_raw(&o->serve, ","); json_buf_key(&o->serve, "request"); json_buf_str(&o->serve, request);
+        json_buf_raw(&o->serve, ","); json_buf_key(&o->serve, "method"); json_buf_str(&o->serve, method);
+        json_buf_raw(&o->serve, ","); json_buf_key(&o->serve, "url"); json_buf_str(&o->serve, url);
         json_buf_raw(&o->serve, ","); json_buf_key(&o->serve, "body"); json_buf_str(&o->serve, read);
-        json_buf_raw(&o->serve, "}");
-        free(request);
+        json_buf_raw(&o->serve, "},");
         return;
     }
     if (strcmp(kind, "address")) return;
@@ -99,13 +96,14 @@ char *attack_json(JSContext *ctx, const Flow *f)
     DCHECK(concolic_candidate_delivered(), "an attack was composed for a world whose candidate has not delivered");
     DCHECK(f == flow_running(), "an attack was composed from a flow that is not the world switched in");
     concolic_delivered_each(attack_place, &o);
-    json_buf_raw(&b, "[{");
+    json_buf_raw(&b, "[");
+    json_buf_splice(&b, &o.serve);
+    json_buf_raw(&b, "{");
     json_buf_key(&b, "step"); json_buf_str(&b, "open");
     json_buf_raw(&b, ","); json_buf_key(&b, "address"); json_buf_str(&b, o.address);
     if (o.name) { json_buf_raw(&b, ","); json_buf_key(&b, "name"); json_buf_str(&b, o.name); }
     if (o.referrer) { json_buf_raw(&b, ","); json_buf_key(&b, "referrer"); json_buf_str(&b, o.referrer); }
     json_buf_raw(&b, "}");
-    json_buf_splice(&b, &o.serve);
     act_list_each_post(f, attack_post, &b);
     json_buf_raw(&b, "]");
     free(o.address);

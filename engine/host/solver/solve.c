@@ -29,6 +29,7 @@
 #include "solver/recipe.h"           /* the fired recipe a finding carries and a re-fire seeds */
 #include "core/frame/window_message.h"   /* the delivery sources a recipe's `D` entries name */
 #include "solver/reply_record.h"     /* the replies a fired path consumed, which its recipe states */
+#include "core/fetch/reply_source.h"  /* the attacker-server rows a recipe's serve acts name */
 #include "core/crypto/secure_hash.h"
 #include "core/fetch/headers.h"
 #include "core/frame/navigable.h"   /* the script source a javascript: navigation runs */
@@ -324,6 +325,13 @@ typedef struct {
        every write the page derives from it, and each such write is the search of the identity that reached it
        there. Grown at every detection, deduped; owned. */
     SolveWriteSite *site; int nsite, sitecap;
+    /* The address link of a search whose base is the attacker's answer to a request (an `attacker-server`
+       source): the request class's fire for that request (search_link) gave every candidate a gate holding
+       the fire's address bytes, and the request it observed leaving, `serve_method` and `serve_url`, is the one
+       the attacker's server answers with this search's source (solve_attacker_serve). Owned; NULL until linked,
+       and an unlinked search of that base seeds nothing, since its request would reach no attacker. Reset with
+       the gates it composes. */
+    char *serve_method, *serve_url;
 } Cand;
 static Cand *g_pending = NULL; static int g_pending_n = 0, g_pending_cap = 0;
 
@@ -348,10 +356,22 @@ static Cand *search_of(const char *src, int sink);
    none. `attack` is the attacker's ordered steps the fired world delivered (attack_json), owned. */
 /* `recipe` is the fired world's recipe in solver/recipe.h's format (fired_recipe), `recipe_len` its length and
    `digest` its SHA-256; `marker` the witness marker its payload fired under. */
+/* `left_method` and `left_url` are a request finding's request as its fire observed it leave for the attacker's
+   host (request_parked_at), owned; NULL for every other class. */
 typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates;
                  char *attack; char *recipe; size_t recipe_len; char digest[65];
-                 char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; }
+                 char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; char *left_method, *left_url; }
         Finding;
+/* The request a request class fire observed leaving, held from request_parked_at to the record_sink its
+   fire_observed reaches; NULL outside that call. */
+static const FetchRequest *g_request_left = NULL;
+
+/* Each attacker's answer to a request and the identity the request class searches that request's address
+   under (solve_attacker_reply_named): `reply` the attacker-server base source, `address` the request search's
+   source. Owned; released at solve_free. */
+typedef struct { char *reply, *address; } ReplyAddress;
+static ReplyAddress *g_reply_addr = NULL;
+static int g_reply_addr_n = 0;
 static Finding *g_sinks = NULL; static int g_sinks_n = 0, g_sinks_cap = 0;
 
 /* Whether the running flow's world asked anything of a declared principal (an origin's pin, or any branch its
@@ -1399,6 +1419,8 @@ static void cand_route_release(Cand *e) {
     for (int k = 0; k < e->ngate; k++) { free(e->gate_src[k]); free(e->gate_val[k]); }
     free(e->gate_src); free(e->gate_val);
     e->gate_src = NULL; e->gate_val = NULL; e->ngate = 0;
+    free(e->serve_method); free(e->serve_url);
+    e->serve_method = NULL; e->serve_url = NULL;
     e->seeded = 0; e->vf_seeded = 0;
 }
 
@@ -1717,6 +1739,7 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     for (int i = 0; i < e->nsite; i++) recipe_add_write(r, e->site[i].frames, e->site[i].path);
     for (int i = 0; i < e->ngate; i++) recipe_add_gate(r, e->gate_src[i], e->gate_val[i]);
     for (int i = 0; i < e->nco; i++) recipe_add_cosource(r, e->co_src[i]);
+    if (e->serve_url) recipe_add_serve(r, e->serve_method, e->serve_url, concolic_delivery_base(e->root));
     recipe_of_world(ctx, f, r);
     fd->recipe = recipe_write(r, &fd->recipe_len);
     recipe_digest_hex(fd->recipe, fd->recipe_len, fd->digest);
@@ -1765,6 +1788,9 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         (void)delivered;
     }
     sink_class(cls);   /* the row exists before anything is stored against it */
+    DCHECK((cls == SINK_REQUEST) == (g_request_left != NULL),
+           "a request finding was recorded without the request its fire observed leaving, or another class's "
+           "finding with one — request_parked_at holds it across the one fire_observed it calls");
     DCHECK(!under_act || acts != NULL, "a fire verified under an engine drive was stored with no act stated — "
                                        "js_x9 refuses a drive with no user act before it records");
     for (int i = 0; i < g_sinks_n; i++)
@@ -1783,11 +1809,13 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         .pre = fired_precondition(twin->root),
         .gates = gates_json(),
         .attack = attack_json(ctx, flow_running()),
+        .left_method = cls == SINK_REQUEST ? reclaim_strdup(g_request_left->method) : NULL,
+        .left_url = cls == SINK_REQUEST ? reclaim_strdup(g_request_left->url) : NULL,
     };
     fired_recipe(ctx, twin, f);
     /* A half-stored finding is a corrupt one, not a lost one: `solved` strcmps the source, and solve_json_array
        writes the PoC and the root straight into the report. */
-    CHECK(f->source && f->poc && f->root && f->attack,
+    CHECK(f->source && f->poc && f->root && f->attack && (cls != SINK_REQUEST || (f->left_method && f->left_url)),
           "solve: OOM storing a fire-verified @S PoC — the finding is the proof, and a half-stored one corrupts "
           "every later read of the report rather than losing it. The delivery ROOT is part of that proof: §S(d) "
           "requires every emitted PoC to carry its reproduction envelope, and a finding that lost its root "
@@ -2805,7 +2833,129 @@ static void request_parked_at(JSContext *ctx, const FetchRequest *req) {
     if (!request_observed(req, NULL, REQUEST_PIECE_HOST, NULL, concolic_attacker_site())) return;
     breakout_arrived(e);
     escape_reached(e);
+    g_request_left = req;
     fire_observed(ctx, flow_running());
+    g_request_left = NULL;
+}
+
+/* Whether `root` is delivered at the attacker's answer to a request: its base's delivery is the attacker's
+   server's (concolic.h's SRC_DELIVER_ATTACKER_SERVER). */
+static int root_is_attacker_server(const char *root) {
+    const char *kind = NULL;
+    char prefix = 0;
+
+    return concolic_source_delivery(root, &kind, &prefix) && !strcmp(kind, "attacker-server");
+}
+
+void solve_attacker_reply_named(const char *reply, const char *address) {
+    ReplyAddress *grown;
+
+    DCHECK(reply && *reply && address && *address,
+           "an attacker's answer was named after no request, or a request after no address identity");
+    for (int i = 0; i < g_reply_addr_n; i++)
+        if (!strcmp(g_reply_addr[i].reply, reply)) {
+            DCHECKF(!strcmp(g_reply_addr[i].address, address),
+                    "the attacker's answer `%s` was named after two requests, searched as `%s` and `%s` — the "
+                    "answer's name is the request's display shape, which one address identity spells", reply,
+                    g_reply_addr[i].address, address);
+            return;
+        }
+    grown = realloc(g_reply_addr, (size_t)(g_reply_addr_n + 1) * sizeof *grown);
+    CHECK(grown, "solve: OOM naming an attacker's answer");
+    g_reply_addr = grown;
+    g_reply_addr[g_reply_addr_n].reply = reclaim_strdup(reply);
+    g_reply_addr[g_reply_addr_n].address = reclaim_strdup(address);
+    CHECK(g_reply_addr[g_reply_addr_n].reply && g_reply_addr[g_reply_addr_n].address,
+          "solve: OOM naming an attacker's answer");
+    g_reply_addr_n++;
+}
+
+/* Links search `e` to the request whose answer its base is, when that is the attacker's answer to a request:
+   the request class's fire for the same request (its search's source is the identity the answer was named
+   with) composed bytes at the address's root that sent the request to the attacker's host, so those bytes are
+   learned as a gate every candidate delivers, and the request that fire observed leaving is the one the
+   attacker's server answers. Answers whether `e` is linked or needs no link; an unlinked search waits for that
+   fire, since without it the request reaches no server the attacker runs. */
+static int search_link(Cand *e) {
+    const char *base, *address = NULL;
+
+    if (e->serve_url || !root_is_attacker_server(e->root)) return 1;
+    base = concolic_delivery_base(e->root);
+    CHECK(base != NULL, "solve: an attacker's answer's root names no declared base");
+    for (int i = 0; i < g_reply_addr_n && !address; i++)
+        if (!strcmp(g_reply_addr[i].reply, base)) address = g_reply_addr[i].address;
+    if (!address) return 0;
+    for (int i = 0; i < g_sinks_n; i++) {
+        const Finding *fd = &g_sinks[i];
+        char *val;
+
+        if (fd->cls != SINK_REQUEST || strcmp(fd->source, address)) continue;
+        val = concolic_gate_beside(e->root, fd->root, fd->poc);
+        DCHECKF(val != NULL, "a request finding's address bytes at `%s` compose no gate beside `%s` — the "
+                "request class delivers at an address component, which a gate always carries", fd->root, e->root);
+        if (!val) return 0;
+        gate_learn(e, fd->root, val, 1);
+        free(val);
+        e->serve_method = reclaim_strdup(fd->left_method);
+        e->serve_url = reclaim_strdup(fd->left_url);
+        CHECK(e->serve_method && e->serve_url, "solve: OOM linking a search to its request");
+        return 1;
+    }
+    return 0;
+}
+
+/* The serve act the running world's candidate holds for `src`, a re-fire's from its recipe's `S` entries: the
+   index into `rf`'s entries, or for a search's own, -1 with `*e` its search; -2 for none. */
+static int serve_of(const Flow *f, const char *src, Cand **ep) {
+    Refire *rf;
+
+    *ep = NULL;
+    if (!f || !f->cand_src || f->fire.kind != FIRE_SINK) return -2;
+    if ((rf = refire_of(f))) {
+        for (int i = 0; i < rf->r->nserve; i++)
+            if (!strcmp(rf->r->serve[i].src, src)) return i;
+        return -2;
+    }
+    *ep = search_of(f->cand_src, sink_class_of_name(fire_target_sink(&f->fire)));
+    CHECK(*ep != NULL, "solve: a candidate world names no search");
+    if (!(*ep)->serve_url || strcmp(concolic_delivery_base((*ep)->root), src)) return -2;
+    return -1;
+}
+
+const char *solve_attacker_serve(const char *method, const char *url) {
+    const Flow *f = flow_running();
+    Refire *rf;
+    Cand *e;
+
+    DCHECK(method && *method && url && *url, "the attacker's server was asked to answer a request with no method "
+                                            "or no URL");
+    if (!f || !f->cand_src || f->fire.kind != FIRE_SINK) return NULL;
+    if ((rf = refire_of(f))) {
+        for (int i = 0; i < rf->r->nserve; i++)
+            if (!strcmp(rf->r->serve[i].method, method) && !strcmp(rf->r->serve[i].url, url))
+                return rf->r->serve[i].src;
+        return NULL;
+    }
+    e = search_of(f->cand_src, sink_class_of_name(fire_target_sink(&f->fire)));
+    CHECK(e != NULL, "solve: a candidate world names no search");
+    if (!e->serve_url || strcmp(e->serve_method, method) || strcmp(e->serve_url, url)) return NULL;
+    return concolic_delivery_base(e->root);
+}
+
+const char *solve_attacker_serve_url(const char *src, const char **method) {
+    const Flow *f = flow_running();
+    Cand *e;
+    int i = serve_of(f, src, &e);
+
+    if (i == -2) return NULL;
+    if (i >= 0) {
+        Refire *rf = refire_of(f);
+
+        *method = rf->r->serve[i].method;
+        return rf->r->serve[i].url;
+    }
+    *method = e->serve_method;
+    return e->serve_url;
 }
 
 /* The six sink entries, each run inside an analysis span (core/timing/thread_work.h): what a detection or a
@@ -2947,7 +3097,7 @@ int solve_refires_owed(void) {
 
 int solve_seeds_owed(void) {
     for (int i = 0; i < g_pending_n; i++)
-        if (search_seeds(&g_pending[i]) &&
+        if (search_seeds(&g_pending[i]) && search_link(&g_pending[i]) &&
             (g_pending[i].seeded < g_pending[i].npl || g_pending[i].vf_seeded < g_pending[i].nvf)) return 1;
     return solve_refires_owed();
 }
@@ -2977,6 +3127,9 @@ int solve_recipe_member(const char *text, size_t len, const char *marker, const 
     for (int i = 0; !*why && i < r->ndl; i++)
         if (!window_message_delivery_source_named(r->dl[i].src))
             *why = "the recipe delivers at a source that is not a cross-document message's";
+    for (int i = 0; !*why && i < r->nserve; i++)
+        if (!reply_source_attacker_declare(r->serve[i].src))
+            *why = "the recipe serves a request at a source that is not the attacker's answer to one";
     for (int i = 0; !*why && i < g_refires_n; i++)
         if (!strcmp(g_refires[i].digest, digest) && !strcmp(g_refires[i].marker, marker))
             *why = "the recipe was already asked under this marker";
@@ -3363,6 +3516,7 @@ int solve_seed_candidates(JSContext *ctx) {
         /* Asked again at every drain, because between a breakout's append and its seeding another candidate of
            the same search can fire, close it, and release the path the install below reads. */
         if (!search_seeds(e)) continue;
+        if (!search_link(e)) continue;
         for (; e->seeded < e->npl; e->seeded++) {
             Flow *f;
             /* Withdrawn: this search's own measurement has since contradicted this spelling, so it does not
@@ -4266,6 +4420,8 @@ void solve_free(void) {
         free(g_pending[i].co_src);
         sender_pins_free(&g_pending[i].pp);
         sender_pins_free(&g_pending[i].snd);
+        free(g_pending[i].serve_method);
+        free(g_pending[i].serve_url);
         free(g_pending[i].site);
         free(g_pending[i].src);
         free(g_pending[i].root);
@@ -4275,8 +4431,11 @@ void solve_free(void) {
         free(g_sinks[i].source); free(g_sinks[i].root); free(g_sinks[i].poc); free(g_sinks[i].acts);
         free(g_sinks[i].pre); free(g_sinks[i].gates); free(g_sinks[i].attack);
         free(g_sinks[i].recipe);
+        free(g_sinks[i].left_method); free(g_sinks[i].left_url);
     }
     free(g_sinks); g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
+    for (int i = 0; i < g_reply_addr_n; i++) { free(g_reply_addr[i].reply); free(g_reply_addr[i].address); }
+    free(g_reply_addr); g_reply_addr = NULL; g_reply_addr_n = 0;
     for (int i = 0; i < g_refires_n; i++) {
         Refire *rf = &g_refires[i];
 
