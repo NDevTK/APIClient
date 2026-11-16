@@ -216,6 +216,17 @@ bool cold_census(ColdCensus *out)
            everything else that names them; a `sizeof` restated here would have to know the record's shape,
            which is exactly what drifts the next time a field is added. */
         out->pend_count += pending_count(f->pending);
+        /* Each row awaiting bytes has its park on the member's register. A written stub's register is in its
+           bytes, its live one only the keyed stand-ins, so its rows are bounded by the length the sale recorded;
+           an unwritten stub released its rows with its bulk. */
+        DCHECKF(f->bulk_released ? engine_flow_rows_awaiting(f) <= (f->sold ? f->sold->track_n : 0)
+                                 : engine_flow_rows_unparked(f) == 0,
+                "a member (stub %d, written %d) stands on %d rows owed their bytes, %d of them with no park "
+                "naming them on a register of %d records — a row and its park are created and retired together, "
+                "so this member will wait at that row on a reply nothing asks for",
+                f->bulk_released, f->sold != NULL, engine_flow_rows_awaiting(f),
+                f->bulk_released ? -1 : engine_flow_rows_unparked(f),
+                f->sold ? f->sold->track_n : pending_count(f->pending));
         out->pend_bytes += pending_bytes(f->pending);
         /* …AND THE DEBT INSIDE THAT LENGTH, IN THE UNIT THE DELIVERY ARM CONSUMES — see cold.h. Asked of the
            register itself for the same reason its bytes are: the predicate that decides what

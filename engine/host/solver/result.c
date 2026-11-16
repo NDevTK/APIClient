@@ -1292,7 +1292,7 @@ int result_cold_json(JsonBuf *b) {
     long orph_scripts;
     /* The clock licence's pair — see core/timing/event_loop.h. Both or neither at the accessor. */
     long adv_asked, adv_declined, adv_raced, adv_raced_arrival;
-    long awaiting_rows;   /* the awaited-rows gauge, read once below and used by the assert and the row */
+    long awaiting_rows;   /* the awaited-rows gauge */
     /* what the emitted @H array is a fraction of, and what of it predates any program — endpoint.h */
     long ep_minted, ep_assets, ep_emitted, ep_pre_program;
     long ep_asks, ep_ask_pre, ep_ask_sup, ep_ask_merged, ep_ask_minted, ep_ask_merged_pre;
@@ -1427,25 +1427,12 @@ int result_cold_json(JsonBuf *b) {
     cold_resumed(&resumed);
     cold_preview_census(&pv);
     engine_frontier_census(&e);
-    /* The awaited-rows gauge, read once so the assert below and the emitted row are the same sample. */
     awaiting_rows = engine_rows_awaiting_bytes();
     /* What the emitted @H array is a fraction of, read once beside the other gauges; endpoint.c asserts the two
        arms sum to the mint where all three are in one hand. */
     endpoint_surface_census(&ep_minted, &ep_assets, &ep_emitted, &ep_pre_program);
     endpoint_ask_census(&ep_asks, &ep_ask_pre, &ep_ask_sup, &ep_ask_merged, &ep_ask_minted,
                         &ep_ask_merged_pre, &ep_ask_origin_finding, &ep_ask_origin_driven);
-    /* Rows awaiting bytes are a subset of the register entries owing them. Every row standing as an external
-       script has one entry naming it by `dyn_id` on the same member's register: engine.c pushes both at the
-       one creating site, flow_deliver_one_reply removes the entry and flips the row's kind in one activation,
-       a fork duplicates both, and HTML §7.5.10 "Destroying documents"' removal walk takes both. An excess is a
-       row whose park was retired without it, which this sees for every row of every member. */
-    DCHECK(awaiting_rows <= c.pend_count,
-           "more program rows of the frontier are standing on an address than there are pending register "
-           "entries to owe them bytes — a row awaiting a program and the park that names it are created and "
-           "retired together at every site that does either, so this is a row whose park was taken without "
-           "it: that member will stop at this position for the rest of the session on a reply nothing will "
-           "ever be asked for, and `rowsAwaitingBytes` is about to be published as a debt the reply door does "
-           "not hold");
     decide_replay_stats(&rp_hits, &rp_left, &rp_left_arms);
     decide_delivery_stats(&rp_delivered, &rp_contradicted);
     decide_refine_stats(&rf_asked, &rf_refined);

@@ -1501,6 +1501,12 @@ void engine_frontier_census(EngineFrontierCensus *out);
  * copies its parent's rows, so no inequality against the at-seed row holds in either direction (forks raise
  * it, sales lower it) and none is asserted. */
 long engine_rows_awaiting_bytes(void);
+/* One member's share of that gauge: its rows still owed their bytes (DYN_SCRIPT_SRC). */
+int engine_flow_rows_awaiting(const struct Flow *f);
+/* How many of those rows no FLOW_PENDING_DOCSCRIPT entry on the member's register names by `dyn_id`.
+ * engine_queue_into makes the park with the row and the delivery retires both, so a resident member's answer is
+ * 0. Not asked of a stub, whose register holds only its keyed stand-ins. */
+int engine_flow_rows_unparked(const struct Flow *f);
 
 /* Whether any program has started in this instance: one monotone bit (`g_prog_starts` crossing zero), read by
  * the @H surface to mark records minted before the page's own code ran a line. Provenance answers the firing

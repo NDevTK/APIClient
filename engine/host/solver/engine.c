@@ -8752,20 +8752,50 @@ static DynKind flow_dyn_kind(const Flow *f) {
    each member's table (flow.h's `dyn_cand`) and a fork copies it, so one row awaited by N members counts N times,
    each independently stopped there. It is a second walk of the frontier, like `flow_host_owed_count()`, because the
    struct `engine_frontier_census` fills is documented as lifetime counts.
-   Named residual. Not covered: this walks the members the registry holds, so a member the level-1 pager sold takes
-   its awaited rows with it. Next diff builds: the same count taken as a member is written out, carried on the
-   park's record beside `sold` (the residue is a recipe with no rows to recompute from, solver/cold.h). Absence
-   shows as: on a run with nonzero `sold`, this row falling with no delivery made. */
+   A written stub keeps its rows (flow_sale_end) and is counted; an unwritten one releases them.
+   Named residual. Not covered: a member sold unwritten takes its awaited rows with it. Next diff builds: the same
+   count taken as a member is written out, carried on the park's record beside `sold` (the residue is a recipe with
+   no rows to recompute from, solver/cold.h). Absence shows as: on a run with nonzero `soldWaitsGap`, this row
+   falling with no delivery made. */
 long engine_rows_awaiting_bytes(void)
 {
     long n = 0;
     Flow *f;
 
-    for (int i = 0; (f = flow_at(i)) != NULL; i++) {
-        /* The parallel arrays are allocated together (solver/flow.h), so a member with no rows has none. */
-        if (!f->dyn_cand) continue;
-        for (int r = 0; r < f->dyn_n; r++)
-            if ((DynKind)f->dyn_cand[r] == DYN_SCRIPT_SRC) n++;
+    for (int i = 0; (f = flow_at(i)) != NULL; i++) n += engine_flow_rows_awaiting(f);
+    return n;
+}
+
+/* See engine.h. */
+int engine_flow_rows_awaiting(const Flow *f)
+{
+    int n = 0;
+
+    /* The parallel arrays are allocated together (solver/flow.h), so a member with no rows has none. */
+    if (!f->dyn_cand) return 0;
+    for (int r = 0; r < f->dyn_n; r++)
+        if ((DynKind)f->dyn_cand[r] == DYN_SCRIPT_SRC) n++;
+    return n;
+}
+
+/* See engine.h. */
+int engine_flow_rows_unparked(const Flow *f)
+{
+    int n = 0;
+
+    DCHECK(!f->bulk_released, "a stub's register is its stand-ins, which name only its keyed records");
+    if (!f->dyn_cand) return 0;
+    for (int r = 0; r < f->dyn_n; r++) {
+        int parked = 0;
+
+        if ((DynKind)f->dyn_cand[r] != DYN_SCRIPT_SRC) continue;
+        for (int j = 0, m = pending_count(f->pending); j < m && !parked; j++) {
+            JSValue pe = pending_entry(f->pending, j);
+            parked = pending_get_int(pe, PEND_KIND) == FLOW_PENDING_DOCSCRIPT &&
+                     (uint64_t)pending_get_int(pe, PEND_SCRIPT_ROW) == f->dyn_id[r];
+            JS_FreeValue(pending_ctx(), pe);
+        }
+        n += !parked;
     }
     return n;
 }
