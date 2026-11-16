@@ -80,7 +80,8 @@ void solve_init(JSContext *ctx);
 void solve_free(void);
 
 /* eval(arg): a JS-context code-execution sink. innerHTML=arg: an HTML-context sink. Detection records the
-   source; a candidate re-run executes/re-parses the injected value so firing can be observed. */
+   source; a candidate re-run executes/re-parses the injected value so firing can be observed. Each sink entry
+   runs inside an analysis span (core/timing/thread_work.h), so nothing it does is charged to the running flow. */
 /* THE JS ONE IS REACHED DIFFERENTLY FROM THE OTHER TWO, and the difference is OWNERSHIP rather than taste. A
    markup sink and a URL sink are HOST operations, so the browser component that performs one calls its
    detector directly. `eval` is not: 19.2.1 "eval ( source )" and 20.2.1.1.1 CreateDynamicFunction are
@@ -94,9 +95,7 @@ void solve_free(void);
    `eval(location.hash)` takes step 2 and is DETECTED here, while a candidate run's substitution makes the very
    same expression a real String whose bytes this function scans for its own locator and its own breakout.
    AND IT FIRES NOTHING — the engine compiles and runs those bytes the moment this call returns, which is the
-   fire oracle §@S asks for. A modelled evaluation beside the real one runs every PoC twice.
-   Each sink entry below runs inside an analysis span (core/timing/thread_work.h), so nothing it does is charged to
-   the running flow. */
+   fire oracle §@S asks for. A modelled evaluation beside the real one runs every PoC twice. */
 void solve_eval_sink(JSContext *ctx, JSValueConst arg);
 void solve_html_sink(JSContext *ctx, JSValueConst arg);
 void solve_url_sink(JSContext *ctx, JSValueConst arg);
