@@ -15158,6 +15158,16 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     DCHECK(flow_count() == 0,
            "a session began over a frontier that already has members — the boot flow and a parked residue are "
            "alternative seedings");
+    /* Whether the session forks, written before any seeding, since a re-fire's seat asks it
+       (engine_orphan_wait_seat), and where callers that bypass the hook table set below can be held to it. That
+       table carries the
+       explore/verify policy into the interpreter; a C builtin asking the decision seam by symbol
+       (core/dom/abort.c, core/timing/timer.c) never consults it, so a candidate re-fire, one concrete path, could
+       mint frontier members during its own verification. Asserted rather than answered, because a non-forking
+       answer means something different per site (the interpreter falls through to ToBool, the step driver takes
+       outcome 0, the timer order has no third answer), and one answer for all would choose a page's timer order
+       at random. */
+    g_sess_forking = forking;
     /* The baseline is whole before either seeding: a park names its build by it and a resume compares it. */
     cold_set_baseline_digest(engine_baseline_seal(ctx));
     /* A residue refused whole for an older name spelling seeds the boot flow, as no residue does. An instance
@@ -15186,14 +15196,6 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     dom_cow_set_ctx(ctx);                   /* the DOM delta needs ctx for the attribute taint-shadow dup/free */
     cow_set_ctx(ctx);                       /* …and the heap delta needs one for the component records it captures */
     JS_SetFlowControlHooks(forking ? &FC_EXPLORE : &FC_VERIFY);   /* preempt always on; fork only when exploring */
-    /* The same bit, written where callers that bypass that table can be held to it. The hook table carries the
-       explore/verify policy into the interpreter; a C builtin asking the decision seam by symbol
-       (core/dom/abort.c, core/timing/timer.c) never consults it, so a candidate re-fire, one concrete path, could
-       mint frontier members during its own verification. Asserted rather than answered, because a non-forking
-       answer means something different per site (the interpreter falls through to ToBool, the step driver takes
-       outcome 0, the timer order has no third answer), and one answer for all would choose a page's timer order
-       at random. */
-    g_sess_forking = forking;
     JS_SetJobEnqueueHook(engine_enqueue_job);   /* async as flow: reactions route to the enqueuing flow's queue */
     JS_SetJobDropHook(engine_drop_jobs);        /* …and §7.5.10 step 5 takes them back off it */
     JS_SetJobRemoveHook(engine_remove_job);     /* …and a toggle task tracker takes one back off, by name */
