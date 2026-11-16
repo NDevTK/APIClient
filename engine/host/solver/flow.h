@@ -685,9 +685,12 @@ typedef struct Flow {
        resumed flow's replay re-reaches each read and slot. Each `*_names` array is its count's names, index for
        index: the source a read took as present, the root a slot's subject names (flow_priced_name interns
        both, so the arrays are owned and the strings are not). They are what a record states (flow_priced_each)
-       and no weight reads them. */
+       and no weight reads them. `assumed_read_at` is each read's decision cursor (decide_cursor) when it was
+       taken, index for index and ascending, so a replay that leaves its route at a slot drops the route's reads
+       taken past it. */
     int   assumed_reads;
     const char **assumed_read_names;
+    int  *assumed_read_at;
     int  *assumed_slots;
     const char **assumed_slot_names;
     int   assumed_slots_n;
@@ -1201,10 +1204,10 @@ uint64_t flow_work_seq_next(void);
 /* The clock moved past `stamp`, one a member the cold tier restores carries from the session that issued it, so
    every stamp issued after it is younger than all of that member's. */
 void flow_work_seq_past(uint64_t stamp);
-/* A member the cold tier restores (cold.c's 'a' record) takes its priced reads, assumed slots and environment
-   slots, ascending, holding none, and stands in the class of its priced count. */
-void flow_priced_restore(Flow *f, int nr, const char *const *rn, int ns, const int *sl, const char *const *sn, int ne,
-                         const int *el, const char *const *en);
+/* A member the cold tier restores (cold.c's 'a' record) takes its priced reads with their cursors, assumed slots
+   and environment slots, ascending, holding none, and stands in the class of its priced count. */
+void flow_priced_restore(Flow *f, int nr, const char *const *rn, const int *ra, int ns, const int *sl,
+                         const char *const *sn, int ne, const int *el, const char *const *en);
 /* Does this flow hold a task older than the row at its cursor? §8.1.7.3 step 2.1's choice, answered from the
    stamps. `row_seq` is the cursor row's `dyn_run` (its arrival as a runnable item, never its name); the caller
    passes it because only the caller has established that a row exists (`seq_compiles`). Answers 0 when no task
@@ -2242,7 +2245,7 @@ int   flow_against_env(const Flow *f);
    idempotent per slot as flow_note_assumed_slot is, with its name in the same form. */
 void  flow_note_env_slot(int slot, const char *name);
 /* The running flow's decision vector now ends at slot `c` (decide.c's dec_leave_path): its assumed and env slots
-   at or above go. */
+   at or above go, and so do the route's reads awaiting its replay that the route took past slot `c`. */
 void  flow_priced_truncate(int c);
 /* An owned copy of a flow's priced decisions at one instant: its reads' names in order and its slot lists, names
    interned (flow_priced_name). A search freezes its route's with the path (solve.c's cand_learn_path). */

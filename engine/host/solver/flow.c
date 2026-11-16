@@ -2494,8 +2494,9 @@ FlowPathMarks flow_path_marks(const Flow *f) {
 
 int flow_assumed(const Flow *f) {
     DCHECK(f->assumed_reads >= 0 && f->assumed_slots_n >= 0 && (f->assumed_slots_n == 0) == !f->assumed_slots &&
-           (f->assumed_slots_n == 0) == !f->assumed_slot_names && (f->assumed_reads == 0) == !f->assumed_read_names,
-           "a flow's assumption count is negative, or a slot or name list and its length disagree");
+           (f->assumed_slots_n == 0) == !f->assumed_slot_names && (f->assumed_reads == 0) == !f->assumed_read_names &&
+           (f->assumed_reads == 0) == !f->assumed_read_at,
+           "a flow's assumption count is negative, or a slot, name or cursor list and its length disagree");
     return f->assumed_reads + f->assumed_slots_n;
 }
 
@@ -2604,6 +2605,17 @@ static void flow_name_push(const char ***names, int n, const char *name) {
     (*names)[n] = name;
 }
 
+/* Appends a priced read of `name` (interned) taken at decision cursor `at` to `f`'s reads. */
+static void flow_read_push(Flow *f, const char *name, int at) {
+    int *g;
+    DCHECK(at >= 0, "a priced read was taken at a negative decision cursor");
+    flow_name_push(&f->assumed_read_names, f->assumed_reads, name);
+    g = realloc(f->assumed_read_at, (size_t)(f->assumed_reads + 1) * sizeof *g);
+    CHECK(g, "flow: OOM recording a priced read's cursor");
+    f->assumed_read_at = g;
+    g[f->assumed_reads++] = at;
+}
+
 /* Appends `slot` and its interned `name` to one of a flow's priced slot lists (`*v`, `*names`, `*n`), which stay
    ascending because a flow's decisions are consumed in cursor order and a fork's sibling arm is the slot past
    every one its parent holds. */
@@ -2636,8 +2648,7 @@ static void flow_env_slot_push(Flow *f, int slot, const char *name) {
    the route's decisions still awaiting their replay, since the arm resumes where `src` stands and re-meets them. */
 static void flow_reads_inherit(Flow *sib, const Flow *src) {
     DCHECK(sib->assumed_reads == 0 && !sib->assumed_read_names, "a flow inherited priced reads twice");
-    for (int i = 0; i < src->assumed_reads; i++) flow_name_push(&sib->assumed_read_names, i, src->assumed_read_names[i]);
-    sib->assumed_reads = src->assumed_reads;
+    for (int i = 0; i < src->assumed_reads; i++) flow_read_push(sib, src->assumed_read_names[i], src->assumed_read_at[i]);
     sib->route_reads_lo = src->route_reads_lo;
     sib->route_reads_hi = src->route_reads_hi;
     sib->route_slots_end = src->route_slots_end;
@@ -2658,12 +2669,11 @@ static void flow_priced_moved(Flow *f) {
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 
-void flow_priced_restore(Flow *f, int nr, const char *const *rn, int ns, const int *sl, const char *const *sn, int ne,
-                         const int *el, const char *const *en) {
+void flow_priced_restore(Flow *f, int nr, const char *const *rn, const int *ra, int ns, const int *sl,
+                         const char *const *sn, int ne, const int *el, const char *const *en) {
     DCHECK(f->assumed_reads == 0 && f->assumed_slots_n == 0 && f->env_slots_n == 0,
            "a restored member's priced decisions were installed over ones it holds");
-    for (int i = 0; i < nr; i++) flow_name_push(&f->assumed_read_names, i, flow_priced_name(rn[i]));
-    f->assumed_reads = nr;
+    for (int i = 0; i < nr; i++) flow_read_push(f, flow_priced_name(rn[i]), ra[i]);
     for (int i = 0; i < ns; i++) flow_assumed_slot_push(f, sl[i], flow_priced_name(sn[i]));
     for (int i = 0; i < ne; i++) flow_env_slot_push(f, el[i], flow_priced_name(en[i]));
     DCHECK_ROUTE_READS(f);
@@ -2729,8 +2739,7 @@ void flow_note_assumed_read(const char *name) {
         f->route_reads_lo++;
         return;
     }
-    flow_name_push(&f->assumed_read_names, f->assumed_reads, in);
-    f->assumed_reads++;
+    flow_read_push(f, in, decide_cursor());
     flow_priced_moved(f);
 }
 
@@ -2751,20 +2760,33 @@ void flow_note_env_slot(int slot, const char *name) {
 
 void flow_priced_truncate(int c) {
     Flow *f = g_running;
-    int a, e;
+    int a, e, k, w;
     DCHECK(f != NULL && c >= 0, "a priced-slot truncation was asked with no flow running or below slot 0");
+    DCHECK_ROUTE_READS(f);
     a = flow_slot_truncate(&f->assumed_slots, &f->assumed_slot_names, &f->assumed_slots_n, c);
     e = flow_slot_truncate(&f->env_slots, &f->env_slot_names, &f->env_slots_n, c);
     if (f->route_slots_end > c) f->route_slots_end = c;
-    /* Named residual. Not covered: a route's read awaiting its replay that the route took past slot `c`, which a
-       candidate leaving its path here never meets and keeps priced. Next diff builds: each read stamped with its
-       cursor, so the reads past `c` go with the slots. Absence shows as: a candidate whose replay left its route
-       ranking behind its search's other candidates by an assumption's price. */
-    if (a || e) flow_priced_moved(f);
+    /* The route's reads still awaiting the replay that the route took past slot `c` go; the rest keep their
+       order, which is the order the replay re-meets them in, and the reads this run appended after them stay. */
+    for (k = w = f->route_reads_lo; k < f->assumed_reads; k++) {
+        if (k < f->route_reads_hi && f->assumed_read_at[k] > c) continue;
+        f->assumed_read_names[w] = f->assumed_read_names[k];
+        f->assumed_read_at[w++] = f->assumed_read_at[k];
+    }
+    if (w < k) {
+        f->route_reads_hi -= k - w;
+        f->assumed_reads = w;
+        if (!w) {
+            free(f->assumed_read_names); f->assumed_read_names = NULL;
+            free(f->assumed_read_at); f->assumed_read_at = NULL;
+        }
+        DCHECK_ROUTE_READS(f);
+    }
+    if (a || e || w < k) flow_priced_moved(f);
 }
 
 struct FlowPricedRoute {
-    const char **rn; int nr;
+    const char **rn; int *ra; int nr;
     int *sl; const char **sn; int ns;
     int *el; const char **en; int ne;
 };
@@ -2785,8 +2807,10 @@ FlowPricedRoute *flow_priced_freeze(const Flow *f) {
     DCHECK(flow_assumed(f) >= 0 && flow_against_env(f) >= 0, "a route was frozen off a flow whose priced lists disagree");
     if (f->assumed_reads) {
         r->rn = malloc((size_t)f->assumed_reads * sizeof *r->rn);
-        CHECK(r->rn, "flow: OOM freezing a route's priced decisions");
+        r->ra = malloc((size_t)f->assumed_reads * sizeof *r->ra);
+        CHECK(r->rn && r->ra, "flow: OOM freezing a route's priced decisions");
         memcpy(r->rn, f->assumed_read_names, (size_t)f->assumed_reads * sizeof *r->rn);
+        memcpy(r->ra, f->assumed_read_at, (size_t)f->assumed_reads * sizeof *r->ra);
     }
     r->nr = f->assumed_reads;
     flow_priced_copy(&r->sl, &r->sn, f->assumed_slots, f->assumed_slot_names, f->assumed_slots_n);
@@ -2798,7 +2822,7 @@ FlowPricedRoute *flow_priced_freeze(const Flow *f) {
 
 void flow_priced_route_free(FlowPricedRoute *r) {
     if (!r) return;
-    free(r->rn); free(r->sl); free(r->sn); free(r->el); free(r->en);
+    free(r->rn); free(r->ra); free(r->sl); free(r->sn); free(r->el); free(r->en);
     free(r);
 }
 
@@ -2834,12 +2858,11 @@ void flow_priced_take_route(Flow *f, const FlowPricedRoute *r) {
     DCHECK(r != NULL && f->cand_payload != NULL && f->route_reads_lo == f->route_reads_hi,
            "a route's priced decisions were given to no candidate, or to one already awaiting a route's reads");
     DCHECKF(held <= r->nr, "an arm born on a route holds %d priced reads where the route held %d — the snapshot it "
-                           "resumes is the route's earlier instant, and reads are only appended", held, r->nr);
+                           "resumes is the route's earlier instant, whose reads are a prefix of the route's", held, r->nr);
     for (int i = 0; i < held; i++)
-        DCHECK(f->assumed_read_names[i] == r->rn[i],
+        DCHECK(f->assumed_read_names[i] == r->rn[i] && f->assumed_read_at[i] == r->ra[i],
                "an arm born on a route holds a priced read the route's own reads do not hold at that position");
-    for (int i = held; i < r->nr; i++) flow_name_push(&f->assumed_read_names, i, r->rn[i]);
-    f->assumed_reads = r->nr;
+    for (int i = held; i < r->nr; i++) flow_read_push(f, r->rn[i], r->ra[i]);
     f->route_reads_lo = held;
     f->route_reads_hi = r->nr;
     DCHECK_ROUTE_READS(f);
@@ -3591,9 +3614,9 @@ void flow_rebuild_begin(Flow *f) {
     f->spin_row = 0; f->last_compiled = -1; f->imm_at = -1; f->imm_next = 0;
     f->dispatch_due = 0; f->call_pos = 0; f->orphan_argc = 0;
     f->orphan_walk_gen = 0; f->orphan_memo_owed = 0; f->orphan_walk_read = 0;
-    free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names);
+    free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
     free(f->env_slots); free(f->env_slot_names);
-    f->assumed_reads = 0; f->assumed_read_names = NULL;
+    f->assumed_reads = 0; f->assumed_read_names = NULL; f->assumed_read_at = NULL;
     f->assumed_slots = NULL; f->assumed_slot_names = NULL; f->assumed_slots_n = 0;
     f->env_slots = NULL; f->env_slot_names = NULL; f->env_slots_n = 0;
     flow_paid_unref(f);
@@ -4036,7 +4059,8 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
                   flow_strv_blocks(f->user_acts, f->user_acts_n) + c_alloc_block(f->user_act_at) +
                   c_alloc_block(f->user_act_attacker) + flow_strv_blocks(f->acts_asked, f->acts_asked_n) +
                   c_alloc_block(f->assumed_slots) + c_alloc_block(f->assumed_slot_names) +
-                  c_alloc_block(f->assumed_read_names) + c_alloc_block(f->env_slots) +
+                  c_alloc_block(f->assumed_read_names) + c_alloc_block(f->assumed_read_at) +
+                  c_alloc_block(f->env_slots) +
                   c_alloc_block(f->env_slot_names) + c_alloc_block(f->holds);
 }
 
@@ -8738,7 +8762,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         /* The candidate it was verifying: the strings and the target's key are this flow's copies, freed nowhere
            else for a removed flow (the teardown walks the flows still there). */
         free(f->cand_src); free(f->cand_payload); fire_target_clear(&f->fire);
-        free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names);
+        free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
         free(f->env_slots); free(f->env_slot_names);
         flow_paid_unref(f);
         for (int k = 0; k < f->cand_dn; k++) { free(f->cand_dsrc[k]); free(f->cand_dval[k]); }

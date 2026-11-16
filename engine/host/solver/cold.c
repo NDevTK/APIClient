@@ -867,7 +867,8 @@ static void park_rec_decision(const Flow *f)
 
 /* The assumed application state and environment arms the path rests on (flow.h's `assumed_reads`, `assumed_slots`
    and `env_slots`), one 'a' record after the flow's 'u' record when it holds any: `a<reads>,<slots>,<envs>`, then
-   each read's name in hex, then each slot and each environment slot as `<slot>,<hex name>`, ascending. The writer
+   each read as `<decision cursor>,<hex name>` in its order, then each slot and each environment slot as
+   `<slot>,<hex name>`, ascending. The writer
    and the reader's comparison render through one function, so the two cannot spell it differently. */
 typedef void (*ParkPut)(const char *s, size_t n, void *arg);
 typedef struct { char *b; size_t n, cap; } ParkBuf;
@@ -902,21 +903,22 @@ static void park_put_hex(ParkPut put, void *arg, const char *s)
         put(pair, 2, arg);
     }
 }
-static void park_assumed_render(ParkPut put, void *arg, int nr, const char *const *rn, int ns, const int *sl,
-                                const char *const *sn, int ne, const int *el, const char *const *en)
+static void park_assumed_render(ParkPut put, void *arg, int nr, const char *const *rn, const int *ra, int ns,
+                                const int *sl, const char *const *sn, int ne, const int *el, const char *const *en)
 {
     char head[48];
     int n = snprintf(head, sizeof head, "a%d,%d,%d", nr, ns, ne);
 
     put(head, (size_t)n, arg);
-    for (int i = 0; i < nr; i++) park_put_hex(put, arg, rn[i]);
+    for (int i = 0; i < nr; i++) { park_put_num(put, arg, ra[i]); park_put_hex(put, arg, rn[i]); }
     for (int i = 0; i < ns; i++) { park_put_num(put, arg, sl[i]); park_put_hex(put, arg, sn[i]); }
     for (int i = 0; i < ne; i++) { park_put_num(put, arg, el[i]); park_put_hex(put, arg, en[i]); }
 }
 static void park_rec_assumed(const Flow *f)
 {
     for (int i = 0; i < f->assumed_reads; i++)
-        DCHECK(f->assumed_read_names[i] && *f->assumed_read_names[i], "an assumed read has no name");
+        DCHECK(f->assumed_read_names[i] && *f->assumed_read_names[i] && f->assumed_read_at[i] >= 0,
+               "an assumed read has no name, or no decision cursor");
     for (int i = 0; i < f->assumed_slots_n; i++)
         DCHECK(f->assumed_slot_names[i] && *f->assumed_slot_names[i] && f->assumed_slots[i] >= 0 &&
                    (i == 0 || f->assumed_slots[i] > f->assumed_slots[i - 1]),
@@ -926,7 +928,8 @@ static void park_rec_assumed(const Flow *f)
                    (i == 0 || f->env_slots[i] > f->env_slots[i - 1]),
                "an environment slot has no name, or the slots are not ascending");
     park_open_rec();
-    park_assumed_render(park_put_doc, NULL, f->assumed_reads, f->assumed_read_names, f->assumed_slots_n,
+    park_assumed_render(park_put_doc, NULL, f->assumed_reads, f->assumed_read_names, f->assumed_read_at,
+                        f->assumed_slots_n,
                         f->assumed_slots, f->assumed_slot_names, f->env_slots_n, f->env_slots, f->env_slot_names);
     g_parked_census.assumed++;
 }
@@ -3629,7 +3632,7 @@ typedef struct {
     JSValue reg;
     uint8_t *standing;
     int standing_n, unread;
-    int nr, ns, ne, *sl, *el;
+    int nr, ns, ne, *ra, *sl, *el;
     const char **rn, **sn, **en;   /* interned (flow_priced_name) */
     ParkRows rows;
     DynBody **row_body;
@@ -3663,7 +3666,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     JS_FreeValue(ctx, m->reg);
     free(m->standing);
     free(m->rn); free(m->sn); free(m->en);
-    free(m->sl); free(m->el);
+    free(m->ra); free(m->sl); free(m->el);
     free(m->rows.row); free(m->row_body); free(m->row_doc); free(m->row_realm); free(m->row_el);
     park_strs_free(m->row_url, m->rows.n);
     free(m->paid_kind); free(m->paid_key); free(m->paid_len); free(m->paid_amount);
@@ -4037,7 +4040,7 @@ static void park_assumed_read(const char *p, const char *end, ParkMember *m, Col
     const char *q = p + 1;
     int nr, ns, ne;
     const char **rn, **sn, **en;
-    int *sl, *el;
+    int *ra, *sl, *el;
     ParkBuf w = { 0 };
 
     nr = (int)park_field_num(&q, end, 0);
@@ -4049,9 +4052,14 @@ static void park_assumed_read(const char *p, const char *end, ParkMember *m, Col
           "cold: an 'a' record states no assumption, or more than its bytes can hold");
     rn = calloc((size_t)nr + 1, sizeof *rn); sn = calloc((size_t)ns + 1, sizeof *sn);
     en = calloc((size_t)ne + 1, sizeof *en);
+    ra = calloc((size_t)nr + 1, sizeof *ra);
     sl = calloc((size_t)ns + 1, sizeof *sl); el = calloc((size_t)ne + 1, sizeof *el);
-    CHECK(rn && sn && en && sl && el, "cold: OOM reading an 'a' record");
-    for (int i = 0; i < nr; i++) rn[i] = park_field_name(&q, end);
+    CHECK(rn && sn && en && ra && sl && el, "cold: OOM reading an 'a' record");
+    for (int i = 0; i < nr; i++) {
+        q = park_comma(q);
+        ra[i] = (int)park_field_num(&q, end, 0);
+        rn[i] = park_field_name(&q, end);
+    }
     for (int i = 0; i < ns; i++) {
         q = park_comma(q);
         sl[i] = (int)park_field_num(&q, end, i ? sl[i - 1] + 1 : 0);
@@ -4063,7 +4071,7 @@ static void park_assumed_read(const char *p, const char *end, ParkMember *m, Col
         en[i] = park_field_name(&q, end);
     }
     CHECK(q == end, "cold: an 'a' record holds more than its counts state");
-    park_assumed_render(park_put_buf, &w, nr, rn, ns, sl, sn, ne, el, en);
+    park_assumed_render(park_put_buf, &w, nr, rn, ra, ns, sl, sn, ne, el, en);
     c->assumed++;
     bool same = w.n == (size_t)(end - p) && !memcmp(w.b, p, w.n);
 
@@ -4071,12 +4079,12 @@ static void park_assumed_read(const char *p, const char *end, ParkMember *m, Col
     if (same) {
         c->assumed_identical++;
         m->nr = nr; m->ns = ns; m->ne = ne;
-        m->rn = rn; m->sn = sn; m->en = en; m->sl = sl; m->el = el;
+        m->rn = rn; m->sn = sn; m->en = en; m->ra = ra; m->sl = sl; m->el = el;
         return;
     }
     c->assumed_differ++;
     m->unread++;
-    free(rn); free(sn); free(en); free(sl); free(el);
+    free(rn); free(sn); free(en); free(ra); free(sl); free(el);
 }
 
 /* The 'y', 'z', 'l' and 't' records (park_rows_shared, park_rec_rows, park_rec_sources), read with CHECK: every
@@ -4678,7 +4686,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
     if (paint) f->paint_owed = 1;   /* the newborn's mark flow_new laid when the host asks every world */
     if (f->unit_seq > stamp) stamp = f->unit_seq;
     if (m->nr + m->ns + m->ne)
-        flow_priced_restore(f, m->nr, m->rn, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
+        flow_priced_restore(f, m->nr, m->rn, m->ra, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
     if (m->row_body) {
         const int n = m->rows.n;
 
