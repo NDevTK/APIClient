@@ -1937,10 +1937,41 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
   out.why = "the engine declared the delivery mechanism `" + delivery + "`, which this layer has no arm for.";
   return out;
 }
-function startExploitProbe(msg) {
+/* A verify session's witness marker (solver/solve.h's class: fifteen decimal digits, the first not zero), minted
+   for one session and never stored, so a document that kept an earlier session's marker posts nothing this
+   session counts. Rejection sampling keeps each digit uniform: 250 is the largest multiple of ten an octet holds. */
+function verifyMarkerMint() {
+  const digits = [];
+  while (digits.length < 15) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16)))
+      if (b < 250 && digits.length < 15 && (digits.length > 0 || b % 10 !== 0)) digits.push(b % 10);
+  }
+  return digits.join("");
+}
+
+/* The finding's recipe fired under `witness` in an instance of the session's own (bridge.js refireProvision):
+   {poc, attack, acts, diverged} from that instance's `securityRefires` record for the marker, or {why}. */
+async function _refireUnder(recipeDigest, session, witness) {
+  const out = await self.refireProvision(recipeDigest, session, witness);
+  if ("refused" in out) return { why: out.refused };
+  if (out._run !== "complete") {
+    const last = out.resolverErrors.at(-1);
+    return { why: "the re-fire's instance ended without an answer" + (last ? ": " + last.message : "") };
+  }
+  DCHECK(Array.isArray(out.securityRefires),
+         "a complete re-fire analysis carries no securityRefires — linesToAnalysis copies the engine's list, which " +
+         "resultDocumentRefusal requires");
+  const f = out.securityRefires.find(function (r) { return r.marker === witness; });
+  if (f === undefined) return { why: "the re-fire ran to its end and the sink did not fire under this session's marker" };
+  return { poc: f.poc, attack: f.attack, acts: "acts" in f ? f.acts : undefined,
+           diverged: "diverged" in f ? f.diverged : null };
+}
+
+async function startExploitProbe(msg) {
   _pruneProbeSessions();
-  const { waitMs, findingId, sinkName, poc, source, delivery, deliveryPrefix, precondition,
-          principalDemand, principalPins, acts, pinnedSources, attack } = msg || {};
+  const { waitMs, findingId, sinkName, source, delivery, deliveryPrefix, precondition,
+          principalDemand, principalPins, pinnedSources, recipeDigest } = msg || {};
+  let { poc, acts, attack } = msg || {};
   if (!poc) throw new Error("need the engine's poc (the fire-verified breakout input from the @S finding)");
   DCHECK(acts === undefined || (Array.isArray(acts) && acts.length > 0 && acts.every(function (a) {
            return a && ["click", "dispatch", "input", "drop", "scroll", "close-request", "message",
@@ -1960,15 +1991,25 @@ function startExploitProbe(msg) {
 
   const wait = Math.max(1000, Math.min(30000, Number(waitMs) || 6000));
   // The session's id, a crypto.randomUUID: the attacker page's witness relays a hit under it. The payload carries
-  // the zone's witness marker instead, which every session shares (bridge.js witnessMarkerNow).
-  const marker = (self.crypto && crypto.randomUUID)
-    ? crypto.randomUUID()
-    : ("probe-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10));
+  // the session's witness marker, which the finding's recipe is fired under before anything is delivered.
+  const marker = crypto.randomUUID();
+  const witness = verifyMarkerMint();
+  /* The PoC delivered is the re-fire's: the finding's poc carries the analysis marker, which no page is shown. */
+  let refireWhy = null, diverged = null;
+  if (!precondition) {
+    const rf = typeof recipeDigest === "string"
+      ? await _refireUnder(recipeDigest, marker, witness)
+      : { why: "the engine build that recorded this finding states no recipe, so it cannot fire under this session's marker" };
+    if ("why" in rf) refireWhy = rf.why;
+    else { poc = rf.poc; attack = rf.attack; acts = rf.acts; diverged = rf.diverged; }
+  }
   const session = {
     // `prepared` is the only state a STORED session has ever had — it was written "running" here and
     // overwritten below before the map ever saw it, so the transition was to nobody. It is stated once, where
     // it is true, and the state a session would need for a lifecycle it does not have is not invented.
-    marker, status: "prepared", pageUrl: pageUrl || null,
+    marker, witnessMarker: witness, status: "prepared", pageUrl: pageUrl || null,
+    /* The divergence rule's reason (solver/recipe.h) where the re-fire fired off its recipe's path, else null. */
+    diverged,
     findingId: findingId || null, sourceUrl: (msg && msg.sourceUrl) || null,
     sinkName: sinkName || null, waitMs: wait,
     /* NO `finishedAt` AND NO `error`. Both were written here, to null, and by nothing else ever — this
@@ -2027,8 +2068,9 @@ function startExploitProbe(msg) {
   // an ordinary tab and the service worker's named injectors arm; that real click is the user activation
   // window.open needs. When the real page's sink fires, the payload posts the marker to the attacker page, whose
   // witness relays PROBE_HIT, and _recordProbeHit decides whether it came from the delivered origin.
-  var _poc = buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack,
-                               principalDemand, principalPins, precondition, acts, wait, pinnedSources);
+  var _poc = refireWhy !== null ? { pocJs: null, payload: String(poc), why: refireWhy }
+    : buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack,
+                        principalDemand, principalPins, precondition, acts, wait, pinnedSources);
   DCHECK(!!_poc && typeof _poc === "object" && typeof _poc.payload === "string",
          "buildLiveDelivery answered with no record — it returns {pocJs, payload, context, source} on every "
          + "arm including the ones it cannot perform, so an absent one is that function having grown a path "
@@ -2165,7 +2207,7 @@ async function armAttackerPage(ses, act) {
   /* The witness first, so a fire at the delivered document's load finds it listening; then the Run button, and
      for a PoC with an `open` act the button that opens the address again, the person's step on this page. */
   const watched = await swRpc("scripting.exec", { op: "pocAttackerWitness", tabId: tabId,
-                                                  args: [ses.marker, self.witnessMarkerNow()] });
+                                                  args: [ses.marker, ses.witnessMarker] });
   const listening = (watched || []).find(function (r) { return r && r.frameId === 0; });
   if (!(listening && listening.result && listening.result.armed === true))
     return { error: "the attacker page's witness did not arm, so a fire could not be read back", attackerTabId: tabId };

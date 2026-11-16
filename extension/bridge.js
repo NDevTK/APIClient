@@ -1033,6 +1033,9 @@ function linesToAnalysis(lines, msg, outcome, eng) {
   if (result) {
     analysis.fetchCallSites = result.fetchCallSites;
     analysis.securitySinks = result.securitySinks;
+    /* The re-fires this instance was handed and fired, which a verify session reads (refireProvision). */
+    analysis.securityRefires = result.securityRefires;
+    if (eng !== null) refireKeep(eng, result.securitySinks);
     analysis._park = result._park;
     analysis._parkWhy = result._parkWhy;
     /* The run's novelty record, which the finish checks its parked row's value against (`landed`, `paid`). */
@@ -1120,7 +1123,7 @@ function analysisEgressRefusal(a) {
   return null;
 }
 /* The engine-document fields every consumer reads, refused at linesToAnalysis' door when any is absent. */
-const ENGINE_DOC_FIELDS = ["fetchCallSites", "securitySinks", "_park", "_parkWhy", "_novelty", "_instanceGaps"];
+const ENGINE_DOC_FIELDS = ["fetchCallSites", "securitySinks", "securityRefires", "_park", "_parkWhy", "_novelty", "_instanceGaps"];
 /* Whether an analysis carries an engine document, asked in one place so the fields cannot drift apart across
    consumers. True means an @RESULT arrived and was accepted; false means none did and `_run` says which
    absence. linesToAnalysis copies all of them or none and refuses a document missing one, so a record with some
@@ -1483,36 +1486,6 @@ const _attackerSiteReady = (async () => {
          "writer");
   self.attackerSiteStated(stored !== null && self.attackerSiteRecordIs(stored) ? stored : null);
 })();
-/* The witness marker every instance's breakouts post (solver/solve.h: fifteen decimal digits, the first not
-   zero), minted once into the `prefs` store and stated to each instance at boot, so a candidate parked in one
-   session fires the same bytes in the next and live verify's witness reads the attacker page's post for it.
-   This zone is its only writer, so an unreadable stored value is corruption. */
-const WITNESS_MARKER_CLASS = /^[1-9][0-9]{14}$/;
-function witnessMarkerMint() {
-  const digits = [];
-  while (digits.length < 15) {
-    /* Rejection sampling keeps each digit uniform: 250 is the largest multiple of ten a byte holds. */
-    for (const b of crypto.getRandomValues(new Uint8Array(16)))
-      if (b < 250 && digits.length < 15 && (digits.length > 0 || b % 10 !== 0)) digits.push(b % 10);
-  }
-  return digits.join("");
-}
-let _witnessMarker = null;
-const _witnessMarkerReady = (async () => {
-  let stored = await frontierPref("witnessMarker");
-  DCHECK(stored === null || WITNESS_MARKER_CLASS.test(stored),
-         "the stored witness marker " + JSON.stringify(stored) + " is outside its class — this zone is its only writer");
-  if (stored === null) {
-    stored = witnessMarkerMint();
-    await frontierPrefPut("witnessMarker", stored);
-  }
-  _witnessMarker = stored;
-})();
-self.witnessMarkerNow = function witnessMarkerNow() {
-  DCHECK(_witnessMarker !== null, "the witness marker was read before its restore landed — an instance is stated " +
-                                  "it only after _witnessMarkerReady, and live verify needs an instance's result");
-  return _witnessMarker;
-};
 /* The write-back, taken off the table rather than off the message that changed it, so a grant the chokepoint
    refused is never persisted. */
 function egressPolicyPersist() {
@@ -3574,7 +3547,14 @@ function engineReserve(cluster, docId, msg, referenced) {
                    the map. `asked` is raised at the call and `declined` at the refusal in engineServiceFetch's
                    one loop, so the sum is bounded by `asked`. Both are lifetime counts of ask events, not of
                    distinct addresses (an @S candidate re-fire asks again). */
-                _egress: egressLog() };
+                _egress: egressLog(),
+                /* The reply bodies this instance was handed, by the SHA-256 of their octets, kept for its life so a
+                   finding's recipe can take the ones its `R` entries name (refireKeep). */
+                _bodies: new Map(),
+                /* A verify session's re-fire this instance runs (refireProvision), or null: then its requests
+                   are answered from the recipe's replies and none is sent. */
+                refire: msg.refire === undefined ? null : msg.refire,
+                _refireAsked: new Map() };
   _pool.push(eng);
   _provisioned.set(docId, { groupId: msg.groupId, ended: null });
   _reserveStats.made++;
@@ -3801,6 +3781,15 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   await _attackerSiteReady;
   if (self.attackerSiteNow() !== null)
     await rend.renderer.setAttackerSite({ site: self.attackerSiteNow().site });
+  /* And a verify session's recipe, in the same window: the engine seeds it in place of a boot flow. */
+  if (eng.refire !== null) {
+    const _refusal = (await rend.renderer.refire({ recipe: eng.refire.recipe, marker: eng.refire.marker })).refusal;
+    if (_refusal !== "") {
+      const why = "the engine refused the re-fire: " + _refusal;
+      engineRefuse(eng, why);
+      throw engineBootRefusal(why);
+    }
+  }
   /* And the module this renderer runs, which this zone instantiated from programOnce's bytes: the engine's
      binary digest is this statement, never one a residue makes about itself (SECURITY.md). */
   await rend.renderer.setBinaryDigest({ digest: await programDigest() });
@@ -4163,6 +4152,15 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
      removed at finalize, so nothing in this realm is freed by hand or can read the instance's memory. */
   eng.lines = lines; eng.fkey = fkey; eng.prior = prior; eng.persist = persist;
   eng.fetched = fetched; eng.fetchedDocument = fetchedDocument; eng.fetchedXhr = fetchedXhr;
+  /* A re-fire instance sends nothing (refireAnswer).
+     Named residual. Not covered: a document load or an XMLHttpRequest the recipe records, since the recipe's
+     replies are answered on the pending seam only. Next diff builds: both answered from the `R` entry of their
+     identity. Absence shows as: a re-fire diverging on a frame or an XMLHttpRequest the fired path loaded. */
+  if (eng.refire !== null) {
+    eng.fetchedDocument = async (u) => ({ url: u, headers: {}, bytes: null, declined: "refire-unrecorded",
+                                          setCookies: [] });
+    eng.fetchedXhr = async () => ({ declined: "refire-unrecorded" });
+  }
   eng.code = code; eng.html = html; eng._forceparkSteps = _forceparkSteps;
   /* The document's reach grade, asserted at the one door every instance passes, because the three closures
      above state it on every request; failing here names the composer (ambient seed, declared route, child
@@ -4995,9 +4993,11 @@ async function engineIssueLines(eng, requests, awaited) {
     if (eng._crashed) return;
     engineIssue(eng, key,
       (signal, onBodyRead, onHead, onChunk) => { eng._egress.asked++;
+                    if (eng.refire !== null)
+                      return refireAnswer(eng, method, mode, referrerPolicy, referrer, url, credentials, content);
                     return eng.fetched(method, url, destination, provenance, pinned, driven, address, credentials,
                                        mode, referrerPolicy, referrer, content, asker, signal,
-                                       onBodyRead, onHead, onChunk, awaited); },
+                                       onBodyRead, onHead, onChunk, awaited).then((a) => engineKeepBody(eng, a)); },
       (answer) => engineDeliverReply(eng, id, line, answer, reach),
       destination === "" && mode !== "websocket" ? id : null, reach);
   }
@@ -5042,6 +5042,95 @@ async function engineDeliverReply(eng, id, line, answer, reach) {
     return;
   }
   await engineProvide(eng, id, answer, reach);
+}
+/* The SHA-256 of `bytes` as 64 lower-case hex digits: the digest a recipe's `R` entry names a body by. */
+async function octetsDigestHex(bytes) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  let hex = "";
+  for (const b of d) hex += b.toString(16).padStart(2, "0");
+  return hex;
+}
+/* `fetched`'s answer `a`, passed through, with its body kept on the instance by its digest (eng._bodies). */
+async function engineKeepBody(eng, a) {
+  if (a && a.meta && a.bytes instanceof Uint8Array) eng._bodies.set(await octetsDigestHex(a.bytes), a.bytes);
+  return a;
+}
+/* What a verify session re-fires a finding from, by the finding's recipe digest: the recipe, the principal of the
+   instance that fired it, the replies its `R` entries name with their bodies, and that instance's root document
+   as this zone provisioned it. Taken when the finding's analysis is built, while the instance holds the bodies.
+   Named residual. Not covered: a record outlives neither the offscreen document nor a body the instance was
+   handed on a path this zone did not keep (a cross-agent answer, an XMLHttpRequest). Next diff builds: the
+   record and its bodies in IndexedDB beside the finding, and every reply path through engineKeepBody. Absence
+   shows as: a verify session answering that this zone holds no record of the finding's recipe. */
+const _refireRecords = new Map();
+function refireKeep(eng, sinks) {
+  for (const s of sinks) {
+    if (!("recipe" in s) || _refireRecords.has(s.recipeDigest)) continue;
+    const replies = self.recipeReplies(s.recipe);
+    if (typeof replies === "string") {
+      console.warn("[bridge] " + eng.msg.sourceUrl + ": a finding's recipe is kept with no replies (" + replies + ")");
+      continue;
+    }
+    const bodies = new Map();
+    for (const r of replies) if (r.digest !== "" && eng._bodies.has(r.digest)) bodies.set(r.digest, eng._bodies.get(r.digest));
+    const m = eng.msg;
+    _refireRecords.set(s.recipeDigest, {
+      recipe: s.recipe, principal: eng.origin, replies, bodies,
+      root: { code: eng.code, html: eng.html, sourceUrl: m.sourceUrl, responseHeaders: m.responseHeaders,
+              topLevelUrl: m.topLevelUrl, credentialed: m.credentialed, provenance: m.provenance,
+              arrival: m.arrival, sandbox: m.sandbox, addressSpace: m.addressSpace } });
+  }
+}
+/* A verify session's instance: the finding's root document provisioned again under its own browsing-context
+   group, `refire:<session>`, with the recipe handed before Begin under the session's `marker`. The group is
+   minted per session and no document outside the instance is in it (nothing opened, embeds or holds a
+   WindowProxy for it), so the instance is the one agent cluster of (that group, the finding's principal), and
+   registerRenderer's one-instance-per-cluster refusal holds as it does for a `cold:` rehydration. Answers the
+   instance's analysis, or {refused} naming why there is none. */
+async function refireProvision(recipeDigest, session, marker) {
+  const rec = _refireRecords.get(recipeDigest);
+  if (rec === undefined)
+    return { refused: "this zone holds no record of the finding's recipe, so its document cannot be provisioned again" };
+  const oct = new Uint8Array(rec.recipe.length / 2);
+  for (let i = 0; i < oct.length; i++) oct[i] = parseInt(rec.recipe.substr(2 * i, 2), 16);
+  if (await octetsDigestHex(oct) !== recipeDigest)
+    return { refused: "the finding's recipe does not have the digest its finding states" };
+  const root = rec.root;
+  const msg = { type: "AST_ANALYZE", sourceUrl: root.sourceUrl, origin: rec.principal, groupId: "refire:" + session,
+                responseHeaders: root.responseHeaders, topLevelUrl: root.topLevelUrl, credentialed: root.credentialed,
+                provenance: root.provenance, arrival: root.arrival, sandbox: root.sandbox,
+                addressSpace: root.addressSpace, persist: false,
+                refire: { recipe: rec.recipe, marker, replies: rec.replies, bodies: rec.bodies } };
+  DCHECK(hostClusterOf(clusterKeyOf(msg)) === null,
+         "a verify session's group already has an instance — the group is minted from the session's own id, so " +
+         "two sessions were given one id");
+  /* `null` creator, `u`/`N`/`null`/`none`/`-,-`: a top-level document nothing embeds or opened. Not referenced. */
+  const eng = engineCreate(root.code, root.html, msg, false, null, root.topLevelUrl, null, "u", "N", "null",
+                           "none", "-,-", root.sandbox, 0);
+  const done = new Promise((resolve, reject) => eng._resolvers.push({ msg, resolve, reject }));
+  _hostKick();
+  return await done;
+}
+/* The answer to a re-fire instance's request: the recipe's reply to the request's identity at its occurrence
+   among this instance's asks, its body from the record by digest. A request it records none for is declined, and
+   none is sent: the instance's member is the tool's act, and its world is the recipe's. */
+async function refireAnswer(eng, method, mode, policy, referrer, url, credentials, content) {
+  const body = content.body === null ? "" : await octetsDigestHex(content.body);
+  const id = [method, mode, policy, referrer, url, credentials, body].join("\n");
+  const occurrence = eng._refireAsked.has(id) ? eng._refireAsked.get(id) : 0;
+  eng._refireAsked.set(id, occurrence + 1);
+  const r = eng.refire.replies.find((e) => e.method === method && e.mode === mode && e.policy === policy &&
+                                          e.referrer === referrer && e.url === url && e.credentials === credentials &&
+                                          e.body === body && e.occurrence === occurrence);
+  if (r === undefined) return { refusal: { kind: "decline", reason: "refire-unrecorded" } };
+  if (r.status === null) return null;
+  const bytes = eng.refire.bodies.get(r.digest);
+  const headers = self.recipeReplyHeaders(r.headers);
+  if (bytes === undefined || headers === null)
+    return { refusal: { kind: "decline", reason: bytes === undefined ? "refire-body-unkept" : "refire-reply-malformed" } };
+  return { meta: { status: r.status, statusText: r.text, headers, urlList: r.urls.split("\n"),
+                   computedType: r.sniffed, type: r.type },
+           bytes };
 }
 /* The header list and body of one pending line, by the line's identity (content.mojom.Renderer.GetRequest):
    `{headers: [[name, value, class], …], body: Uint8Array | null, bodyClass}`, each header value with the
@@ -7175,7 +7264,9 @@ const _hostOps = {
        still qualifies everything a later snapshot adds. */
     const hasWork = partial.fetchCallSites.length || partial.securitySinks.length ||
                     partial.resolverErrors.length || partial._instanceGaps.length;
-    if (!hasWork) return;
+    /* A re-fire instance's run is the verify session's (refireProvision), whose finalize answers it: its replies
+       are the recipe's, so what it learns again is no new fact for the store. */
+    if (!hasWork || eng.refire !== null) return;
     /* The merge callback is the other half of this edge: offscreen-brain.js installs it before this file
        loads, so its absence is a broken load order. */
     DCHECK(typeof self.onFrontierAdvance === "function",
@@ -7647,6 +7738,7 @@ function _hostKick() {
 /* The offscreen kicks the pool on idle so parked cold recipes are pulled in (admission re-checks the frontier)
    even when no new document arrives, so the one attention keeps advancing across sessions. */
 self.kickHostPool = _hostKick;
+self.refireProvision = refireProvision;
 /* A browser restart resumes the parked frontier by value order with no page visited, so the pool is kicked
    when this document starts, once the cumulative store that a resumed engine's findings merge into is read. */
 _globalStoreReady.then(_hostKick);

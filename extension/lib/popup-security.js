@@ -953,6 +953,8 @@ function renderSecurityPanel() {
       // the fired path pinned, which the delivery refuses where the attack does not state them yet.
       if (item.attack)          probeObj.attack = item.attack;
       if (item.pinnedSources)   probeObj.pinnedSources = item.pinnedSources;
+      // The finding's recipe, by its digest: the session fires it under a marker of its own before delivering.
+      if (item.recipeDigest)    probeObj.recipeDigest = item.recipeDigest;
       var probe = JSON.stringify(probeObj);
       var verifyBtn = domElement("button", { class: "verify-btn", "data-probe": probe, "data-key": key },
                                  ["Verify in real Chrome"]);

@@ -543,6 +543,38 @@ static Refire *refire_of(const Flow *f)
     return NULL;
 }
 
+/* Fetch §2.2.6's URL list of reply `v` (a record, not a network error) as its URLs joined by `\n`, malloc'd. */
+static char *reply_url_list_text(JSContext *ctx, JSValueConst v)
+{
+    JSValue ul = JS_GetPropertyStr(ctx, v, "urlList");
+    int64_t n = 0;
+    size_t at = 0;
+    char *out = malloc(1);
+
+    CHECK(out != NULL && !JS_IsException(ul) && JS_GetLength(ctx, ul, &n) == 0,
+          "solve: OOM reading a reply's URL list");
+    DCHECKF(JS_IsArray(ul) && n >= 1, "a reply the zone handed carries no URL list of at least one URL (%lld)",
+            (long long)n);
+    *out = 0;
+    for (int64_t i = 0; i < n; i++) {
+        JSValue e = JS_GetPropertyInt64(ctx, ul, i);
+        const char *u = JS_ToCString(ctx, e);
+        size_t k;
+
+        CHECK(u != NULL, "solve: OOM reading a reply's URL list");
+        k = strlen(u);
+        out = realloc(out, at + k + 2);
+        CHECK(out != NULL, "solve: OOM reading a reply's URL list");
+        if (i) out[at++] = '\n';
+        memcpy(out + at, u, k + 1);
+        at += k;
+        JS_FreeCString(ctx, u);
+        JS_FreeValue(ctx, e);
+    }
+    JS_FreeValue(ctx, ul);
+    return out;
+}
+
 /* The replies flow `f`'s path consumed, appended to `r` as `R` entries: each answered record of its trail once, in
    arrival order, with the occurrence of its identity among them. A reply this engine modelled (an unobserved
    record) is no input of the run and states none. */
@@ -562,7 +594,7 @@ static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r)
         JSValue v = reply_record_reply(ctx, rec);
         ReplyRecordKey k;
         RecipeReply rep = { 0 };
-        char *hdr = NULL;
+        char *hdr = NULL, *text = NULL, *sniffed = NULL, *urls = NULL;
 
         if (!JS_IsNull(v) && fetch_reply_unobserved(ctx, v)) { JS_FreeValue(ctx, v); continue; }
         reply_record_key(rec, &k);
@@ -581,6 +613,7 @@ static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r)
         rep.status = -1;
         hdr = reclaim_strdup("");
         CHECK(hdr != NULL, "solve: OOM stating a reply's header list");
+        rep.text = rep.type = rep.sniffed = rep.urls = "";
         if (!JS_IsNull(v)) {
             HeaderList hl = { 0 };
             JSValue body = fetch_reply_body(ctx, v);
@@ -590,6 +623,11 @@ static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r)
             SecureHash h;
 
             rep.status = fetch_reply_status(ctx, v);
+            rep.text = text = fetch_reply_status_text(ctx, v);
+            rep.sniffed = sniffed = fetch_reply_computed_type(ctx, v);
+            rep.type = fetch_reply_type(ctx, v) == FETCH_REPLY_BASIC ? "basic"
+                     : fetch_reply_type(ctx, v) == FETCH_REPLY_CORS ? "cors" : "opaque";
+            rep.urls = urls = reply_url_list_text(ctx, v);
             fetch_reply_header_list(ctx, v, &hl);
             for (int e = 0; e < hl.n; e++) {
                 size_t add = strlen(hl.e[e].name) + strlen(hl.e[e].value) + 4;
@@ -608,7 +646,7 @@ static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r)
         }
         rep.headers = hdr;
         recipe_add_reply(r, &rep);
-        free(hdr);
+        free(hdr); free(text); free(sniffed); free(urls);
         JS_FreeValue(ctx, v);
     }
     free(ids);
@@ -642,8 +680,9 @@ static const char *refire_divergence(JSContext *ctx, Refire *rf, const Flow *f)
             met = !strcmp(a->method, b->method) && !strcmp(a->mode, b->mode) && !strcmp(a->policy, b->policy) &&
                   !strcmp(a->referrer, b->referrer) && !strcmp(a->url, b->url) &&
                   !strcmp(a->credentials, b->credentials) && !strcmp(a->body, b->body) &&
-                  a->occurrence == b->occurrence && a->status == b->status && !strcmp(a->headers, b->headers) &&
-                  !strcmp(a->digest, b->digest);
+                  a->occurrence == b->occurrence && a->status == b->status && !strcmp(a->text, b->text) &&
+                  !strcmp(a->type, b->type) && !strcmp(a->sniffed, b->sniffed) && !strcmp(a->urls, b->urls) &&
+                  !strcmp(a->headers, b->headers) && !strcmp(a->digest, b->digest);
         }
         if (!met) why = "a reply the recipe states was never asked, or was answered otherwise";
     }

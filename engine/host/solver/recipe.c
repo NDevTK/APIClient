@@ -68,7 +68,7 @@ void recipe_free(Recipe *r) {
     for (int i = 0; i < r->nreply; i++) {
         RecipeReply *p = &r->reply[i];
         free(p->method); free(p->mode); free(p->policy); free(p->referrer); free(p->url); free(p->credentials);
-        free(p->headers);
+        free(p->text); free(p->type); free(p->sniffed); free(p->urls); free(p->headers);
     }
     free(r->reply);
     free(r);
@@ -175,9 +175,13 @@ void recipe_add_reply(Recipe *r, const RecipeReply *rep) {
     p->method = recipe_strdup(rep->method); p->mode = recipe_strdup(rep->mode);
     p->policy = recipe_strdup(rep->policy); p->referrer = recipe_strdup(rep->referrer);
     p->url = recipe_strdup(rep->url); p->credentials = recipe_strdup(rep->credentials);
+    p->text = recipe_strdup(rep->text); p->type = recipe_strdup(rep->type);
+    p->sniffed = recipe_strdup(rep->sniffed); p->urls = recipe_strdup(rep->urls);
     p->headers = recipe_strdup(rep->headers);
-    DCHECK((rep->status < 0) == !*rep->digest && (rep->status >= 0 || !*rep->headers),
-           "a recorded reply states a body digest without a status, or a network error with a part of a response");
+    DCHECK((rep->status < 0) == !*rep->digest && (rep->status < 0) == !*rep->type && (rep->status < 0) == !*rep->urls &&
+           (rep->status >= 0 || (!*rep->headers && !*rep->text && !*rep->sniffed)),
+           "a recorded reply states a body digest, a type or a URL list without a status, or a network error with a "
+           "part of a response");
 }
 
 /* The writer's buffer. */
@@ -339,6 +343,7 @@ char *recipe_write(const Recipe *r, size_t *len) {
             put_str(&w, num);
             if (p[i].status < 0) put_str(&w, "");
             else { snprintf(num, sizeof num, "%d", p[i].status); put_str(&w, num); }
+            put_str(&w, p[i].text); put_str(&w, p[i].type); put_str(&w, p[i].sniffed); put_str(&w, p[i].urls);
             put_str(&w, p[i].headers);
             put_str(&w, p[i].digest);
             put_end(&w);
@@ -561,13 +566,17 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
             else if (!dec_of(status, 999, &v)) { free(status); REFUSE("a reply's status is not a decimal"); }
             else p->status = (int)v;
             free(status);
+            LIT(p->text); LIT(p->type); LIT(p->sniffed); LIT(p->urls);
             LIT(p->headers);
             LIT(digest);
             if (*digest && !is_hex(digest, 64)) { free(digest); REFUSE("a reply's body digest is not SHA-256 hex"); }
             memcpy(p->digest, digest, strlen(digest) + 1);
             free(digest);
-            if ((p->status < 0) != !*p->digest || (p->status < 0 && *p->headers))
+            if ((p->status < 0) != !*p->digest || (p->status < 0) != !*p->urls ||
+                (p->status < 0 && (*p->headers || *p->text || *p->type || *p->sniffed)))
                 REFUSE("a reply states a body without a status, or a network error with a part of a response");
+            if (p->status >= 0 && strcmp(p->type, "basic") && strcmp(p->type, "cors") && strcmp(p->type, "opaque"))
+                REFUSE("a reply's filtered type is none of basic, cors and opaque");
             if (have_prev_reply && reply_cmp(&prev_reply, p) >= 0)
                 REFUSE("reply entries out of order, or two replies to one asking");
             prev_reply = *p;

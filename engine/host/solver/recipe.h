@@ -59,12 +59,14 @@ typedef enum {
        A question its replay re-derives (an example answered it, the constraint entailed it, or its subject is a
        delivered source) is no entry, so a PoC is a recipe with no `Q` entry. */
     RECIPE_ANSWER = 'Q',
-    /* R method mode policy referrer url credentials body occurrence status headers digest: a reply the fired
-       path consumed, by its request's identity (solver/reply_record.h's ReplyRecordKey, the request body by its
-       SHA-256 in hex or an empty field for a null body) and the occurrence of that identity on the path (0 for
-       its first answer); then the response — its status in decimal, its header list as `name: value\r\n` lines
-       in list order, and its body by the SHA-256 in hex of its octets, which a body store keeps by that digest —
-       with all three fields empty for a network error. */
+    /* R method mode policy referrer url credentials body occurrence status text type sniffed urls headers
+       digest: a reply the fired path consumed, by its request's identity (solver/reply_record.h's
+       ReplyRecordKey, the request body by its SHA-256 in hex or an empty field for a null body) and the
+       occurrence of that identity on the path (0 for its first answer); then the response as the host handed it
+       (core/fetch/fetch.h's fetch_reply_new) — its status in decimal, its status message, its filtered type
+       (`basic`, `cors` or `opaque`), the host's computed type, its URL list joined by `\n`, its header list as
+       `name: value\r\n` lines in list order, and its body by the SHA-256 in hex of its octets, which a body
+       store keeps by that digest — with every response field empty for a network error. */
     RECIPE_REPLY = 'R',
 } RecipeKind;
 
@@ -97,6 +99,7 @@ typedef struct {
     char body[65];    /* the request body's SHA-256 in hex, "" for a null body */
     long occurrence;
     int status;       /* -1 for a network error */
+    char *text, *type, *sniffed, *urls;   /* status message, filtered type, computed type, URL list; "" for a network error */
     char *headers;    /* "" for a network error */
     char digest[65];  /* the response body's SHA-256 in hex, "" for a network error */
 } RecipeReply;

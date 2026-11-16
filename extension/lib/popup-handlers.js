@@ -750,7 +750,7 @@ async function handlePopupMessage(msg, sender, sendResponse) {
     // and retrieve results later without losing them.
     case "EXPLOIT_PROBE_START": {
       try {
-        const session = startExploitProbe(msg);
+        const session = await startExploitProbe(msg);
         // Return the EXACT PoC JS so the popup displays AND the sandbox runs the
         // one artifact.
         // `pocWhy` is the OTHER answer and it was being dropped here: when the source's engine-declared
@@ -867,6 +867,8 @@ async function handlePopupMessage(msg, sender, sendResponse) {
          rather than one merged answer. */
       sendResponse({
         success: true, status: ses.status, marker: ses.marker, pageUrl: ses.pageUrl,
+        /* The session's own witness marker and the re-fire's divergence reason, null for a re-fire on its path. */
+        witnessMarker: ses.witnessMarker, diverged: ses.diverged,
         hits: ses.hits.slice(),
         delivered: ses.delivered,
         deliveredNearMiss: ses.deliveredNearMiss,
