@@ -165,6 +165,7 @@ static void holder_edge(void *arg, const void *target) {
 
 #if APICLIENT_DEV
 static bool g_root_path_dumped;   /* a @REALMROOT chain was printed */
+static int  g_root_path_owed = -1;   /* the unheld realm whose chain is printed after the composition, or -1 */
 #endif
 
 /* `unheld` receives the first unheld realm that is not condemned, or -1. */
@@ -310,11 +311,18 @@ bool realm_holders_census(RealmHolders *out) {
             "the realm-holder census over %d live realms asked the allocator for one block of %zu bytes — a block "
             "sized by the realms or the segments; page the structure", navigable_realm_count(), block);
 #if APICLIENT_DEV
-    /* The chain that keeps the first unheld realm a root still reaches, printed once per process
-       (JS_GCDumpRootPath's @REALMROOT block): a census that finds a realm no flow names, and a collection that
-       cannot free it, is a holder to name. A walk of the whole heap, outside the census's block watch. */
-    if (unheld >= 0 && !g_root_path_dumped)
-        g_root_path_dumped = JS_GCDumpRootPath(JS_GetRuntime(navigable_realm_at(unheld)), navigable_realm_at(unheld));
+    if (unheld >= 0 && !g_root_path_dumped) g_root_path_owed = unheld;
 #endif
     return ok;
 }
+
+#if APICLIENT_DEV
+/* See realm_holders.h. */
+void realm_holders_root_path_dump(void) {
+    const int unheld = g_root_path_owed;
+
+    g_root_path_owed = -1;
+    if (unheld < 0 || g_root_path_dumped || unheld >= navigable_realm_count()) return;
+    g_root_path_dumped = JS_GCDumpRootPath(JS_GetRuntime(navigable_realm_at(unheld)), navigable_realm_at(unheld));
+}
+#endif

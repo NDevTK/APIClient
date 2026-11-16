@@ -26,6 +26,7 @@
                                           as the frame a modelled potential close request runs as */
 #include "core/idl_args.h"   /* the one point every Web API member passes through — see idl_slowest_step */
 #include "solver/result.h"
+#include "solver/realm_holders.h"   /* the dev @REALMROOT dump, after a composition between steps */
 #include "solver/paged.h"   /* the generator-fork stash and the refusal walks' collected ids */
 #include "solver/c_alloc.h"   /* the C heap's running total, RAM pressure's reading */
 #include "solver/ram_limit.h"   /* the limit RAM pressure is a share of */
@@ -14827,6 +14828,9 @@ int engine_compose_at_rest(int (*compose)(void *arg), void *arg, size_t *need) {
                 "a composition between steps asked the allocator for one block of %zu bytes — a block sized by what "
                 "it composes, which at the RAM floor only new address space can answer; compose into pages "
                 "(core/json_buf.h)", block);
+#if APICLIENT_DEV
+        realm_holders_root_path_dump();   /* a whole-heap walk, outside the composition's block watch */
+#endif
         if (ok) {
             *need = ask;
             break;

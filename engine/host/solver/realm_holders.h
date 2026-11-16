@@ -26,5 +26,12 @@ typedef struct {
     long unheld_outside;    /* those references, summed over the unheld realms' handles */
 } RealmHolders;
 bool realm_holders_census(RealmHolders *out);
+#if APICLIENT_DEV
+/* The chain that keeps the first unheld realm the last census found a root still reaches, printed once per process
+   (JS_GCDumpRootPath's @REALMROOT block): a realm no flow names that a collection cannot free is a holder to name.
+   A walk of the whole heap, so it is asked after a composition between steps ends (engine_compose_at_rest), never
+   inside one; nothing steps between the census and it. */
+void realm_holders_root_path_dump(void);
+#endif
 
 #endif

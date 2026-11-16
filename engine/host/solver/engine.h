@@ -534,7 +534,7 @@ void engine_force_layout_shed(void);
    because its walks hold the frontier with the safepoint closed. `compose` builds the whole of it and answers 1,
    or answers 0 having released every piece when a block was refused; `need` is the caller's record of the last fitted composition's allocation
    span, which funds the first attempt and is rewritten when one fits. Each attempt is funded first: the platform's
-   limit is read again and members are sold or moved at rest (engine_reclaim_at_rest) until one block of the target
+   limit is read again and members are sold or moved at rest (engine_reclaim_at_rest) until the target in pages
    fits, the target doubling past every refused attempt's span, so the attempts are bounded by the need's bit
    length. Returns 1 once composed; 0 when an attempt made at the floor was refused too, where the caller's CHECK is
    the answer. The census's restCompositions, restComposeAttempts and restComposeAttemptsMax count the attempts,
