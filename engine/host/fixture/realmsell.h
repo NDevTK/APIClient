@@ -1,8 +1,8 @@
 /* THE REALM SELL DOCUMENT: a popup opened inside one arm of a fork and left open, named by nothing but that arm,
    which then parks on a reply while the other arm keeps working. The popup's traversable is part of the holder's
    world, so once ordinary RAM pressure sells the holder (the document is served with a small share, its TF_DOCS
-   row) nothing names the realm, and the collection pressure owes after the sale frees it. One of test_forced.c's
-   exploring documents. It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+   row) nothing names the realm, and the collection pressure owes after the sale frees it; the holder stays on the
+   frontier, and its rebuild's open() makes a realm again. One of test_forced.c's exploring documents. It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_REALMSELL_H
 #define ENGINE_HOST_FIXTURE_REALMSELL_H
 #ifndef TF_CANVAS_INK

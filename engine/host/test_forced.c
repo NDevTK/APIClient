@@ -33198,8 +33198,11 @@ TF_UNIT void probes_gcpaid(const char *js, Probe *tab, int *n) {
 /* The rows of the `realmsell` document. */
 TF_UNIT void probes_realmsell(const char *js, Probe *tab, int *n) {
     /* RAM pressure sells a parked arm that alone names a child realm, and the collection pressure owes after the
-       sale frees it: the release path of a sold flow's realm, end to end. Ladder: the realm existed, pressure sold
-       a flow, and the result document's heap census finds no realm live. */
+       sale frees it: the release path of a sold flow's realm, end to end. A sold holder stays on the frontier and
+       is rebuilt by re-execution, whose open() makes a realm again, so the census is read for what a sale owes
+       whatever the schedule: within one sample a realm was reclaimed (`childRealmsMade` above the peak), and
+       every live realm is named by a resident member's delta, so none outlived its sold holder. Ladder: the realm
+       existed, pressure sold a flow, a realm was reclaimed, none is unheld. */
     const char *rsell_why = NULL;
     int rsell_tt = 1;
     fold_row(&rsell_tt, &rsell_why, navigable_realm_made() >= 1,
@@ -33208,10 +33211,14 @@ TF_UNIT void probes_realmsell(const char *js, Probe *tab, int *n) {
     fold_row(&rsell_tt, &rsell_why, tf_census_row(js, "_cold", "soldFlows") >= 1,
              "the realm was made and RAM pressure sold no flow, so its holder was never sold: the other arm's "
              "growth did not pass the share's footprint mark after the holder parked");
-    fold_row(&rsell_tt, &rsell_why, tf_census_row(js, "_heap", "childRealms") == 0,
-             "pressure sold the holder and the realm is still live in the result document's heap census: no "
-             "collection finished after the sale, or something holds it from outside every flow — read "
-             "`childRealmsUnheldRooted` and the @REALMROOT chain"); 
+    fold_row(&rsell_tt, &rsell_why,
+             tf_census_row(js, "_heap", "childRealmsMade") > tf_census_row(js, "_heap", "childRealmsPeak"),
+             "pressure sold the holder and `_heap.childRealmsMade` is not above `childRealmsPeak` in the same "
+             "sample: no realm was reclaimed, so no collection finished after the sale");
+    fold_row(&rsell_tt, &rsell_why, tf_census_row(js, "_heap", "childRealmsUnheld") == 0,
+             "a live child realm is named by no resident member's delta: the sold holder's realm outlived its "
+             "sale, or something holds it from outside every flow — read `childRealmsUnheldRooted` and the "
+             "@REALMROOT chain");
     const Probe rows[] = {
         { "realm-sell", rsell_tt, "/api/realmsell", SESS_EXPLORE, rsell_why },
     };
