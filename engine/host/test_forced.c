@@ -37717,7 +37717,7 @@ static int fixture_have_answers(void) {
     fixture_route_gadget_post(g_probe_ctx);
     /* And for the same reason the re-fire document's host act, asked at the first consultation after its fire. */
     if (g_doc == HTML_REFIRE && g_rf_a < 0) {
-        char *rj = result_json_at_rest(g_probe_ctx, NULL);
+        char *rj = tf_result_text(g_probe_ctx);
 
         CHECK(rj, "the fixture could not render the result document the re-fire act reads");
         fixture_ask_refire(rj);
