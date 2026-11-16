@@ -74,6 +74,12 @@ static int g_mints = 0;
    blob; a cold resume starts at cursor 0 with none. */
 static int *g_owed = NULL;
 static int g_owed_n = 0, g_owed_cap = 0;
+/* A recipe member's forced arms (decide_blob_answering): a refcounted set shared by every blob of the member's
+   family, and the running flow's own record of each answer, 0 not asked, 1 asked and met, 2 asked and refused by
+   an arm the constraint or the facets had already decided. Per flow, so the record rides every blob. */
+typedef struct { int refcount, n; char **key; uint32_t *asked; signed char *arm; } DecAnswers;
+static DecAnswers *g_ans = NULL;
+static unsigned char *g_ans_met = NULL;
 static JSValue g_cur_fn = JS_UNDEFINED;   /* borrowed from the running Flow (alive for the run) */
 static int g_running = 0;
 
@@ -248,9 +254,19 @@ void decide_chain_stats(long *segs, long *entries, long *bytes) {
 
 /* The running flow's decision state is over: release its chain and empty its head. `g_dec` is the one reusable
    head buffer and is not freed here; decide_free owns it. */
+static void dec_answers_unref(DecAnswers *a) {
+    if (!a || --a->refcount > 0) return;
+    for (int i = 0; i < a->n; i++) free(a->key[i]);
+    free(a->key); free(a->asked); free(a->arm); free(a);
+}
+
 static void dec_clear(void) {
     dec_seg_unref(g_dec_base);
     g_dec_base = NULL; g_dec_below = 0; g_dec_n = 0;
+    dec_answers_unref(g_ans);
+    g_ans = NULL;
+    free(g_ans_met);
+    g_ans_met = NULL;
 }
 
 static int dec_total(void) { return g_dec_below + g_dec_n; }
@@ -434,6 +450,8 @@ static DecSeg *dec_seg_arm(DecSeg *base, int arm, uint32_t asked, uint32_t roots
 /* A fresh flow stands on nothing: an empty vector, cursor 0, and every branch it reaches is a new decision. A flow
    that carries a recorded path resumes over the chain the cold tier rebuilt, at cursor 0, so the shared chain is
    the one representation of a decision vector. */
+static void dec_enter_answers(Flow *f);   /* below DecideBlob */
+
 void decide_enter(JSContext *ctx, Flow *f) {
     (void)ctx;
     dec_clear();   /* whatever the previous flow was standing on is not this one's */
@@ -445,6 +463,8 @@ void decide_enter(JSContext *ctx, Flow *f) {
     g_cur_fn = f->fn;   /* borrowed */
     g_running = 1;
     concolic_clear_pins();   /* pins are per-flow: this run re-derives them as it replays its EQ gates */
+    /* A recipe member enters fresh with its answers (decide_blob_answering), which become the running flow's. */
+    if (f->dec_blob) dec_enter_answers(f);
 }
 
 void decide_leave(JSContext *ctx) {
@@ -940,7 +960,18 @@ void decide_refine_stats(long *asked, long *refined) {
    decide_resume restores and re-binds cur_fn. The cold tier rebuilds a parked flow into the same shape. A blob is
    a pointer at a segment and a cursor, O(1) whatever the vector's depth. Every arm a flow owes is a slot in its
    chain under the question it answers, so the chain and cursor are the whole of what crosses the cold tier. */
-typedef struct { DecSeg *seg; int c; uint64_t mint_h; int mints; int *owed; int owed_n; } DecideBlob;
+typedef struct { DecSeg *seg; int c; uint64_t mint_h; int mints; int *owed; int owed_n; DecAnswers *ans;
+                 unsigned char *ans_met; } DecideBlob;
+/* `n` answer records copied, malloc'd; NULL for none. */
+static unsigned char *dec_met_copy(const unsigned char *met, int n) {
+    unsigned char *c;
+
+    if (!met) return NULL;
+    c = reclaim_malloc((size_t)n);
+    CHECK(c != NULL, "decide: OOM copying a recipe member's answer record");
+    memcpy(c, met, (size_t)n);
+    return c;
+}
 /* What every blob a fork or suspend takes from the running flow besides its chain: the mint count at its history,
    which the sibling shares because it shares the history up to here, and the arrivals it owes behind the cursor. */
 static void dec_blob_take_mints(DecideBlob *b) {
@@ -949,6 +980,9 @@ static void dec_blob_take_mints(DecideBlob *b) {
     b->owed = g_owed_n ? reclaim_malloc((size_t)g_owed_n * sizeof *b->owed) : NULL;
     CHECK(!g_owed_n || b->owed, "decide: OOM copying a flow's owed arrivals");
     if (g_owed_n) memcpy(b->owed, g_owed, (size_t)g_owed_n * sizeof *b->owed);
+    b->ans = g_ans;
+    if (g_ans) g_ans->refcount++;
+    b->ans_met = g_ans ? dec_met_copy(g_ans_met, g_ans->n) : NULL;
 }
 /* Installs `n` owed arrival slots as the running flow's. */
 static void dec_owed_set(const int *owed, int n) {
@@ -984,10 +1018,22 @@ void decide_resume(void *blob, JSValueConst fn) {
     DCHECK(b->owed_n == 0 || b->owed[b->owed_n - 1] < g_c,
            "a flow resumed owing an arrival slot at or past its cursor — only a slot passed over is owed");
     dec_owed_set(b->owed, b->owed_n);
+    g_ans = b->ans;
+    if (g_ans) g_ans->refcount++;
+    g_ans_met = g_ans ? dec_met_copy(b->ans_met, g_ans->n) : NULL;
     g_cur_fn = fn;   /* borrowed from the resuming Flow */
     g_running = 1;
 }
-void decide_blob_free(void *blob) { DecideBlob *b = blob; if (b) { dec_seg_unref(b->seg); free(b->owed); free(b); } }
+void decide_blob_free(void *blob) {
+    DecideBlob *b = blob;
+
+    if (!b) return;
+    dec_seg_unref(b->seg);
+    free(b->owed);
+    dec_answers_unref(b->ans);
+    free(b->ans_met);
+    free(b);
+}
 
 /* The cold tier's read and write of this chain (decide.h says why the segments, not a flattened vector, cross).
    The pointers are opaque to the caller, which names a segment by a park-local ordinal it assigns. */
@@ -1091,7 +1137,95 @@ void *decide_blob_new(void *seg) {
     b->mints = 0;
     b->owed = NULL;
     b->owed_n = 0;
+    b->ans = NULL;
+    b->ans_met = NULL;
     return b;
+}
+
+void *decide_blob_answering(const char *const *keys, const int *arms, int n) {
+    DecideBlob *b = decide_blob_new(NULL);
+    DecAnswers *a;
+
+    DCHECK(n > 0, "a recipe member's answers were installed with none — a recipe with no forced arm stands on an "
+                  "ordinary blob");
+    a = reclaim_malloc(sizeof *a);
+    CHECK(a != NULL, "decide: OOM installing a recipe's forced arms");
+    a->refcount = 1;
+    a->n = n;
+    a->key = reclaim_malloc((size_t)n * sizeof *a->key);
+    a->asked = reclaim_malloc((size_t)n * sizeof *a->asked);
+    a->arm = reclaim_malloc((size_t)n);
+    CHECK(a->key && a->asked && a->arm, "decide: OOM installing a recipe's forced arms");
+    for (int i = 0; i < n; i++) {
+        DCHECK(arms[i] == 0 || arms[i] == 1, "a recipe's forced arm is neither arm");
+        a->key[i] = reclaim_strdup(keys[i]);
+        CHECK(a->key[i] != NULL, "decide: OOM installing a recipe's forced arms");
+        a->asked[i] = dec_key_hash(keys[i]);
+        a->arm[i] = (signed char)arms[i];
+    }
+    b->ans = a;
+    b->ans_met = reclaim_malloc((size_t)n);
+    CHECK(b->ans_met != NULL, "decide: OOM installing a recipe's forced arms");
+    memset(b->ans_met, 0, (size_t)n);
+    return b;
+}
+
+/* The running flow's recipe answer to `key` (whose question hash is `asked`), or -1 for none. */
+static int dec_answer_of(const char *key, uint32_t asked) {
+    for (int i = 0; g_ans && i < g_ans->n; i++)
+        if (g_ans->asked[i] == asked && !strcmp(g_ans->key[i], key)) return i;
+    return -1;
+}
+
+/* Records that the question `key` was asked and took `arm`, against the recipe answer it may have. */
+static void dec_answer_met(const char *key, uint32_t asked, int arm) {
+    int i = dec_answer_of(key, asked);
+
+    if (i < 0 || g_ans_met[i]) return;
+    g_ans_met[i] = arm == g_ans->arm[i] ? 1 : 2;
+}
+
+static void dec_enter_answers(Flow *f) {
+    DecideBlob *b = f->dec_blob;
+
+    DCHECK(decide_blob_answers_only(b), "a flow that never ran carries a recorded decision path");
+    g_ans = b->ans;
+    g_ans_met = b->ans_met;
+    b->ans = NULL;
+    b->ans_met = NULL;
+    decide_blob_free(b);
+    f->dec_blob = NULL;
+}
+
+int decide_blob_answers_only(const void *blob) {
+    const DecideBlob *b = blob;
+
+    return b->seg == NULL && b->c == 0 && b->owed_n == 0 && b->ans != NULL;
+}
+
+int decide_blob_answers(const void *blob) {
+    const DecideBlob *b = blob;
+
+    return b->ans ? b->ans->n : 0;
+}
+
+int decide_answers_unmet(void) {
+    int n = 0;
+
+    DCHECK(g_running, "a recipe member's answers were counted with no flow's decision state loaded");
+    for (int i = 0; g_ans && i < g_ans->n; i++) n += g_ans_met[i] != 1;
+    return n;
+}
+
+int decide_running_asked(const char *key, uint32_t *roots) {
+    uint32_t h = dec_key_hash(key), k, r;
+
+    DCHECK(g_running, "the running flow's vector was searched with no flow's decision state loaded");
+    for (int i = 0, t = dec_total(); i < t; i++) {
+        (void)dec_at(i, &k, &r);
+        if (k == h) { *roots = r; return 1; }
+    }
+    return 0;
 }
 
 void decide_blob_state(const void *blob, int *cursor, uint64_t *mint_h, int *mints, const int **owed, int *owed_n) {
@@ -1112,7 +1246,8 @@ static uint64_t dec_fold(uint64_t h, uint64_t v) {
 /* The digest of a decision state as its parts: the frozen chain under `seg`, then `n` head slots, then the state
    beyond them. */
 static uint64_t dec_digest(const DecSeg *seg, const signed char *e, const uint32_t *k, const uint32_t *r, int n,
-                           int c, uint64_t mint_h, int mints, const int *owed, int owed_n) {
+                           int c, uint64_t mint_h, int mints, const int *owed, int owed_n,
+                           const unsigned char *met, int met_n) {
     uint64_t h = 14695981039346656037ULL;
     int depth = 0, d;
     const DecSeg **chain;
@@ -1129,17 +1264,20 @@ static uint64_t dec_digest(const DecSeg *seg, const signed char *e, const uint32
     for (int i = 0; i < n; i++) h = dec_fold(dec_fold(dec_fold(h, (uint64_t)(uint8_t)e[i]), k[i]), r[i]);
     h = dec_fold(dec_fold(dec_fold(h, (uint64_t)c), mint_h), (uint64_t)mints);
     for (int i = 0; i < owed_n; i++) h = dec_fold(h, (uint64_t)owed[i]);
+    for (int i = 0; i < met_n; i++) h = dec_fold(h, (uint64_t)met[i]);
     return h;
 }
 uint64_t decide_blob_digest(const void *blob) {
     const DecideBlob *b = blob;
 
     DCHECK(b != NULL, "a decision state's digest was asked of a flow that has none");
-    return dec_digest(b->seg, NULL, NULL, NULL, 0, b->c, b->mint_h, b->mints, b->owed, b->owed_n);
+    return dec_digest(b->seg, NULL, NULL, NULL, 0, b->c, b->mint_h, b->mints, b->owed, b->owed_n, b->ans_met,
+                      b->ans ? b->ans->n : 0);
 }
 uint64_t decide_running_digest(void) {
     DCHECK(g_running, "the running flow's decision digest was asked with no flow's decision state installed");
-    return dec_digest(g_dec_base, g_dec, g_dec_k, g_dec_r, g_dec_n, g_c, g_mint_h, g_mints, g_owed, g_owed_n);
+    return dec_digest(g_dec_base, g_dec, g_dec_k, g_dec_r, g_dec_n, g_c, g_mint_h, g_mints, g_owed, g_owed_n,
+                      g_ans_met, g_ans ? g_ans->n : 0);
 }
 
 void *decide_blob_at(void *seg, int cursor, uint64_t mint_h, int mints, const int *owed, int owed_n) {
@@ -1874,6 +2012,13 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
         if (key) g_branch_refined++;
     } else if (g_c < dec_total() && (arm = dec_replay(asked)) >= 0) {   /* REPLAY: a recorded decision */
         /* the cursor moved inside dec_replay, and only because the slot answered this question */
+    } else if (arm != DEC_REPLAY_CONTRADICTED && key && dec_answer_of(key, asked) >= 0) {
+        /* A recipe's forced arm: an input of the run this member re-executes, recorded as a slot as an answered
+           decision is, so the path it stands on holds every arm it took. */
+        if (g_c < dec_total()) dec_leave_path();
+        arm = g_ans->arm[dec_answer_of(key, asked)];
+        dec_append(arm, asked, concolic_root_sig(subject));
+        g_c++;
     } else if (arm == DEC_REPLAY_CONTRADICTED) {
         /* The delivery took an arm the recorded path did not, so this candidate's timeline does not exist from
            here: no slot, no fork, and the flow parks before its arm (engine.c's preempt policy answers yes for it)
@@ -1912,6 +2057,7 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
        `*forked` says only whether the caller owes a snapshot. It is applied after the fork's freeze, so the
        sibling's frozen constraint does not carry this flow's arm. */
     if (key) concolic_constrain_branch(key, arm, real_arm != REAL_ARM_UNOBSERVED && real_arm == arm);
+    if (key && g_ans) dec_answer_met(key, asked, arm);
     DCHECK(g_c <= dec_total(), "the decision cursor ran past the vector — a branch answered without consuming "
                                "its recorded slot, so the next one will read that slot as its own");
     return arm;

@@ -1,0 +1,601 @@
+/* solver/recipe.c — the one recipe format's values, canonical writer and reader. See recipe.h for the grammar. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/crypto/secure_hash.h"
+#include "check.h"
+#include "solver/recipe.h"
+#include "solver/reclaim.h"
+#include "solver/solve.h"
+
+/* The kinds in recipe order, the one table the writer's order and the reader's refusal both read. */
+static const char RECIPE_ORDER[] = { RECIPE_FINDING, RECIPE_PAYLOAD, RECIPE_WRITE, RECIPE_HEAD, RECIPE_LEAD, RECIPE_GATE,
+                                     RECIPE_COSOURCE, RECIPE_DELIVERY, RECIPE_DRIVE, RECIPE_ANSWER, RECIPE_REPLY };
+
+static int recipe_rank(char kind) {
+    for (int i = 0; i < (int)sizeof RECIPE_ORDER; i++)
+        if (RECIPE_ORDER[i] == kind) return i;
+    return -1;
+}
+
+static char *recipe_strdup(const char *s) {
+    char *d = reclaim_strdup(s);
+
+    CHECK(d != NULL, "recipe: OOM copying a field");
+    return d;
+}
+
+/* Grows `*arr` (of `*n` members of `size` bytes) by one zeroed member and answers it. */
+static void *recipe_grow(void *arr_p, int *n, size_t size) {
+    void **arr = arr_p;
+    char *g = realloc(*arr, (size_t)(*n + 1) * size);
+
+    CHECK(g != NULL, "recipe: OOM growing an entry list");
+    *arr = g;
+    memset(g + (size_t)*n * size, 0, size);
+    return g + (size_t)(*n)++ * size;
+}
+
+Recipe *recipe_new(void) {
+    Recipe *r = reclaim_malloc(sizeof *r);
+
+    CHECK(r != NULL, "recipe: OOM");
+    memset(r, 0, sizeof *r);
+    return r;
+}
+
+static void pieced_free(RecipePieced *v) {
+    for (int i = 0; i < v->n; i++) free(v->p[i].lit);
+    free(v->p);
+    v->p = NULL; v->n = 0;
+}
+
+void recipe_free(Recipe *r) {
+    if (!r) return;
+    free(r->sink); free(r->src); free(r->root); free(r->chain); free(r->head);
+    pieced_free(&r->payload);
+    for (int i = 0; i < r->ngate; i++) { free(r->gate[i].src); free(r->gate[i].val); }
+    free(r->gate);
+    for (int i = 0; i < r->ncosrc; i++) free(r->cosrc[i]);
+    free(r->cosrc);
+    for (int i = 0; i < r->ndl; i++) { free(r->dl[i].src); pieced_free(&r->dl[i].val); }
+    free(r->dl);
+    free(r->drive);
+    free(r->write);
+    for (int i = 0; i < r->nans; i++) free(r->ans[i].key);
+    free(r->ans);
+    for (int i = 0; i < r->nreply; i++) {
+        RecipeReply *p = &r->reply[i];
+        free(p->method); free(p->mode); free(p->policy); free(p->referrer); free(p->url); free(p->credentials);
+        free(p->headers);
+    }
+    free(r->reply);
+    free(r);
+}
+
+static void pieced_lit(RecipePieced *v, const char *at, size_t n) {
+    RecipePiece *p;
+
+    if (!n) return;
+    p = recipe_grow(&v->p, &v->n, sizeof *v->p);
+    p->lit = reclaim_malloc(n + 1);
+    CHECK(p->lit != NULL, "recipe: OOM copying a piece");
+    memcpy(p->lit, at, n);
+    p->lit[n] = 0;
+    p->len = n;
+}
+
+static int witness_marker_at(const char *m) {
+    return strspn(m, "0123456789") == SOLVE_WITNESS_MARKER_DIGITS && m[0] != '0' &&
+           !strncmp(m + SOLVE_WITNESS_MARKER_DIGITS, WITNESS_TAIL, sizeof WITNESS_TAIL - 1);
+}
+
+void recipe_pieced_of(RecipePieced *out, const char *bytes) {
+    const size_t h = sizeof WITNESS_HEAD - 1;
+    const char *from = bytes, *at = bytes;
+
+    DCHECK(out->n == 0 && bytes != NULL, "a pieced value was composed into a non-empty one, or of no bytes");
+    while ((at = strstr(at, WITNESS_HEAD))) {
+        if (!witness_marker_at(at + h)) { at += h; continue; }
+        pieced_lit(out, from, (size_t)(at + h - from));
+        ((RecipePiece *)recipe_grow(&out->p, &out->n, sizeof *out->p))->slot = RECIPE_SLOT_WITNESS;
+        from = at = at + h + SOLVE_WITNESS_MARKER_DIGITS;
+    }
+    pieced_lit(out, from, strlen(from));
+}
+
+char *recipe_pieced_fill(const RecipePieced *v, const char *marker) {
+    size_t n = 0, at = 0;
+    char *out;
+
+    CHECK(strlen(marker) == SOLVE_WITNESS_MARKER_DIGITS && strspn(marker, "0123456789") == SOLVE_WITNESS_MARKER_DIGITS &&
+          marker[0] != '0', "a recipe's witness slot was filled with a marker outside the witness class");
+    for (int i = 0; i < v->n; i++) n += v->p[i].lit ? v->p[i].len : SOLVE_WITNESS_MARKER_DIGITS;
+    out = reclaim_malloc(n + 1);
+    CHECK(out != NULL, "recipe: OOM filling a pieced value");
+    for (int i = 0; i < v->n; i++) {
+        const char *s = v->p[i].lit ? v->p[i].lit : marker;
+        size_t k = v->p[i].lit ? v->p[i].len : SOLVE_WITNESS_MARKER_DIGITS;
+
+        DCHECK(v->p[i].lit || v->p[i].slot == RECIPE_SLOT_WITNESS, "a recipe slot of a class with no filler");
+        memcpy(out + at, s, k);
+        at += k;
+    }
+    out[at] = 0;
+    return out;
+}
+
+void recipe_add_gate(Recipe *r, const char *src, const char *val) {
+    RecipeGate *g = recipe_grow(&r->gate, &r->ngate, sizeof *r->gate);
+
+    g->src = recipe_strdup(src);
+    g->val = recipe_strdup(val);
+}
+
+void recipe_add_cosource(Recipe *r, const char *src) {
+    *(char **)recipe_grow(&r->cosrc, &r->ncosrc, sizeof *r->cosrc) = recipe_strdup(src);
+}
+
+void recipe_add_delivery(Recipe *r, const char *src, const char *val) {
+    RecipeDelivery *d = recipe_grow(&r->dl, &r->ndl, sizeof *r->dl);
+
+    d->src = recipe_strdup(src);
+    recipe_pieced_of(&d->val, val);
+}
+
+void recipe_add_drive(Recipe *r, uint64_t locator, int doc) {
+    RecipeDrive *d = recipe_grow(&r->drive, &r->ndrive, sizeof *r->drive);
+
+    DCHECK(doc >= 0, "a drive was recorded in a document load before the first");
+    d->locator = locator;
+    d->doc = doc;
+}
+
+void recipe_add_write(Recipe *r, int frames, uint64_t path) {
+    RecipeWrite *w = recipe_grow(&r->write, &r->nwrite, sizeof *r->write);
+
+    DCHECK(frames > 0, "a sink write was recorded at host time, which no page frame names");
+    w->frames = frames;
+    w->path = path;
+}
+
+void recipe_add_answer(Recipe *r, const char *key, int arm) {
+    RecipeAnswer *a = recipe_grow(&r->ans, &r->nans, sizeof *r->ans);
+
+    DCHECK(key && *key && (arm == 0 || arm == 1), "a forced arm was recorded with no question or no arm");
+    a->key = recipe_strdup(key);
+    a->arm = arm;
+}
+
+void recipe_add_reply(Recipe *r, const RecipeReply *rep) {
+    RecipeReply *p = recipe_grow(&r->reply, &r->nreply, sizeof *r->reply);
+
+    *p = *rep;
+    p->method = recipe_strdup(rep->method); p->mode = recipe_strdup(rep->mode);
+    p->policy = recipe_strdup(rep->policy); p->referrer = recipe_strdup(rep->referrer);
+    p->url = recipe_strdup(rep->url); p->credentials = recipe_strdup(rep->credentials);
+    p->headers = recipe_strdup(rep->headers);
+    DCHECK((rep->status < 0) == !*rep->digest && (rep->status >= 0 || !*rep->headers),
+           "a recorded reply states a body digest without a status, or a network error with a part of a response");
+}
+
+/* The writer's buffer. */
+typedef struct { char *b; size_t n, cap; } RecipeBuf;
+
+static void buf_put(RecipeBuf *w, const char *s, size_t n) {
+    if (w->n + n + 1 > w->cap) {
+        size_t cap = w->cap ? w->cap : 256;
+        char *g;
+
+        while (cap < w->n + n + 1) cap *= 2;
+        g = realloc(w->b, cap);
+        CHECK(g != NULL, "recipe: OOM writing");
+        w->b = g; w->cap = cap;
+    }
+    memcpy(w->b + w->n, s, n);
+    w->n += n;
+    w->b[w->n] = 0;
+}
+
+static void put_lit(RecipeBuf *w, const char *s, size_t n) {
+    char len[24];
+
+    snprintf(len, sizeof len, "%zu:", n);
+    buf_put(w, len, strlen(len));
+    buf_put(w, s, n);
+}
+
+static void put_str(RecipeBuf *w, const char *s) { put_lit(w, s, strlen(s)); }
+static void put_kind(RecipeBuf *w, char kind) { buf_put(w, &kind, 1); }
+static void put_end(RecipeBuf *w) { buf_put(w, "\n", 1); }
+
+static void put_pieced(RecipeBuf *w, const RecipePieced *v) {
+    DCHECK(v->n > 0, "a pieced value with no piece was written — a payload and a delivery are never empty");
+    for (int i = 0; i < v->n; i++) {
+        if (v->p[i].lit) { put_lit(w, v->p[i].lit, v->p[i].len); continue; }
+        buf_put(w, "@", 1);
+        buf_put(w, &v->p[i].slot, 1);
+    }
+}
+
+static int write_cmp(const void *pa, const void *pb) {
+    const RecipeWrite *a = pa, *b = pb;
+
+    if (a->frames != b->frames) return a->frames < b->frames ? -1 : 1;
+    return a->path < b->path ? -1 : a->path > b->path;
+}
+static int gate_cmp(const void *a, const void *b) {
+    return strcmp(((const RecipeGate *)a)->src, ((const RecipeGate *)b)->src);
+}
+static int str_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static int dl_cmp(const void *a, const void *b) {
+    return strcmp(((const RecipeDelivery *)a)->src, ((const RecipeDelivery *)b)->src);
+}
+static int ans_cmp(const void *a, const void *b) {
+    return strcmp(((const RecipeAnswer *)a)->key, ((const RecipeAnswer *)b)->key);
+}
+static int reply_cmp(const void *pa, const void *pb) {
+    const RecipeReply *a = pa, *b = pb;
+    int c;
+
+    if ((c = strcmp(a->method, b->method)) || (c = strcmp(a->mode, b->mode)) || (c = strcmp(a->policy, b->policy)) ||
+        (c = strcmp(a->referrer, b->referrer)) || (c = strcmp(a->url, b->url)) ||
+        (c = strcmp(a->credentials, b->credentials)) || (c = strcmp(a->body, b->body)))
+        return c;
+    if (a->occurrence != b->occurrence) return a->occurrence < b->occurrence ? -1 : 1;
+    return 0;
+}
+
+/* `n` members of `size` sorted into a copy by `cmp`, malloc'd; asserts no two compare equal. */
+static void *sorted_copy(const void *arr, int n, size_t size, int (*cmp)(const void *, const void *)) {
+    char *c = malloc(n ? (size_t)n * size : 1);
+
+    CHECK(c != NULL, "recipe: OOM sorting a set");
+    if (n) memcpy(c, arr, (size_t)n * size);
+    qsort(c, (size_t)n, size, cmp);
+    for (int i = 1; i < n; i++)
+        DCHECK(cmp(c + (size_t)(i - 1) * size, c + (size_t)i * size) < 0,
+               "a recipe set holds one member twice — each kind's members are unique on the fields it sorts by");
+    return c;
+}
+
+char *recipe_write(const Recipe *r, size_t *len) {
+    RecipeBuf w = { 0 };
+    char num[24];
+
+    CHECK(r->sink && r->src && r->root && r->payload.n > 0, "a recipe was written with no finding or no payload");
+    buf_put(&w, RECIPE_MAGIC, sizeof RECIPE_MAGIC - 1);
+    put_kind(&w, RECIPE_FINDING);
+    put_str(&w, r->sink); put_str(&w, r->src); put_str(&w, r->root); put_str(&w, r->chain ? r->chain : "");
+    put_end(&w);
+    put_kind(&w, RECIPE_PAYLOAD); put_pieced(&w, &r->payload); put_end(&w);
+    {
+        RecipeWrite *s = sorted_copy(r->write, r->nwrite, sizeof *r->write, write_cmp);
+
+        for (int i = 0; i < r->nwrite; i++) {
+            put_kind(&w, RECIPE_WRITE);
+            snprintf(num, sizeof num, "%d", s[i].frames);
+            put_str(&w, num);
+            snprintf(num, sizeof num, "%016llx", (unsigned long long)s[i].path);
+            put_str(&w, num);
+            put_end(&w);
+        }
+        free(s);
+    }
+    if (r->head) { put_kind(&w, RECIPE_HEAD); put_str(&w, r->head); put_end(&w); }
+    if (r->lead) {
+        DCHECK(r->lead > 0, "a recipe's lead is negative");
+        snprintf(num, sizeof num, "%d", r->lead);
+        put_kind(&w, RECIPE_LEAD); put_str(&w, num); put_end(&w);
+    }
+    {
+        RecipeGate *g = sorted_copy(r->gate, r->ngate, sizeof *r->gate, gate_cmp);
+
+        for (int i = 0; i < r->ngate; i++) {
+            put_kind(&w, RECIPE_GATE); put_str(&w, g[i].src); put_str(&w, g[i].val); put_end(&w);
+        }
+        free(g);
+    }
+    {
+        char **c = sorted_copy(r->cosrc, r->ncosrc, sizeof *r->cosrc, str_cmp);
+
+        for (int i = 0; i < r->ncosrc; i++) { put_kind(&w, RECIPE_COSOURCE); put_str(&w, c[i]); put_end(&w); }
+        free(c);
+    }
+    {
+        RecipeDelivery *d = sorted_copy(r->dl, r->ndl, sizeof *r->dl, dl_cmp);
+
+        for (int i = 0; i < r->ndl; i++) {
+            put_kind(&w, RECIPE_DELIVERY); put_str(&w, d[i].src); put_pieced(&w, &d[i].val); put_end(&w);
+        }
+        free(d);
+    }
+    for (int i = 0; i < r->ndrive; i++) {
+        put_kind(&w, RECIPE_DRIVE);
+        snprintf(num, sizeof num, "%016llx", (unsigned long long)r->drive[i].locator);
+        put_str(&w, num);
+        snprintf(num, sizeof num, "%d", r->drive[i].doc);
+        put_str(&w, num);
+        put_end(&w);
+    }
+    {
+        RecipeAnswer *a = sorted_copy(r->ans, r->nans, sizeof *r->ans, ans_cmp);
+
+        for (int i = 0; i < r->nans; i++) {
+            put_kind(&w, RECIPE_ANSWER); put_str(&w, a[i].key); put_str(&w, a[i].arm ? "1" : "0"); put_end(&w);
+        }
+        free(a);
+    }
+    {
+        RecipeReply *p = sorted_copy(r->reply, r->nreply, sizeof *r->reply, reply_cmp);
+
+        for (int i = 0; i < r->nreply; i++) {
+            put_kind(&w, RECIPE_REPLY);
+            put_str(&w, p[i].method); put_str(&w, p[i].mode); put_str(&w, p[i].policy);
+            put_str(&w, p[i].referrer); put_str(&w, p[i].url); put_str(&w, p[i].credentials);
+            put_str(&w, p[i].body);
+            snprintf(num, sizeof num, "%ld", p[i].occurrence);
+            put_str(&w, num);
+            if (p[i].status < 0) put_str(&w, "");
+            else { snprintf(num, sizeof num, "%d", p[i].status); put_str(&w, num); }
+            put_str(&w, p[i].headers);
+            put_str(&w, p[i].digest);
+            put_end(&w);
+        }
+        free(p);
+    }
+    *len = w.n;
+    return w.b;
+}
+
+/* The reader's cursor over input text. */
+typedef struct { const char *p, *end; const char *why; } RecipeIn;
+
+/* One literal field into an owned NUL-terminated copy, or NULL with `in->why` set. */
+static char *take_lit(RecipeIn *in, size_t *len_out) {
+    size_t n = 0;
+    const char *d = in->p;
+    char *s;
+
+    if (in->p >= in->end || *in->p < '0' || *in->p > '9') { in->why = "a field is not a length-prefixed literal"; return NULL; }
+    if (*in->p == '0' && in->p + 1 < in->end && in->p[1] != ':') { in->why = "a field's length has a leading zero"; return NULL; }
+    while (in->p < in->end && *in->p >= '0' && *in->p <= '9') {
+        if (n > (size_t)(in->end - d)) { in->why = "a field's length runs past the text"; return NULL; }
+        n = n * 10 + (size_t)(*in->p++ - '0');
+    }
+    if (in->p >= in->end || *in->p++ != ':') { in->why = "a field's length is not followed by `:`"; return NULL; }
+    if (n > (size_t)(in->end - in->p)) { in->why = "a field's length runs past the text"; return NULL; }
+    if (memchr(in->p, 0, n)) { in->why = "a field holds a NUL octet"; return NULL; }
+    s = reclaim_malloc(n + 1);
+    CHECK(s != NULL, "recipe: OOM reading a field");
+    memcpy(s, in->p, n);
+    s[n] = 0;
+    in->p += n;
+    if (len_out) *len_out = n;
+    return s;
+}
+
+static int at_end(const RecipeIn *in) { return in->p < in->end && *in->p == '\n'; }
+
+/* A pieced value: at least one piece, no empty literal, no two literals side by side, slots of known class. */
+static int take_pieced(RecipeIn *in, RecipePieced *v) {
+    int last_lit = 0;
+
+    while (in->p < in->end && !at_end(in)) {
+        if (*in->p == '@') {
+            if (in->p + 1 >= in->end || in->p[1] != RECIPE_SLOT_WITNESS) { in->why = "a slot of no known class"; return 0; }
+            ((RecipePiece *)recipe_grow(&v->p, &v->n, sizeof *v->p))->slot = RECIPE_SLOT_WITNESS;
+            in->p += 2;
+            last_lit = 0;
+            continue;
+        }
+        {
+            size_t n;
+            char *s = take_lit(in, &n);
+            RecipePiece *p;
+
+            if (!s) return 0;
+            if (!n || last_lit) { free(s); in->why = "a pieced value holds an empty literal or two literals side by side"; return 0; }
+            p = recipe_grow(&v->p, &v->n, sizeof *v->p);
+            p->lit = s; p->len = n;
+            last_lit = 1;
+        }
+    }
+    if (!v->n) { in->why = "a pieced value has no piece"; return 0; }
+    return 1;
+}
+
+static int is_hex(const char *s, size_t n) {
+    return strlen(s) == n && strspn(s, "0123456789abcdef") == n;
+}
+
+/* A decimal with no sign and no leading zero, into `*v`; 0 when `s` is not one or overflows `max`. */
+static int dec_of(const char *s, long max, long *v) {
+    long x = 0;
+
+    if (!*s || (s[0] == '0' && s[1]) || strspn(s, "0123456789") != strlen(s)) return 0;
+    for (; *s; s++) {
+        if (x > (max - (*s - '0')) / 10) return 0;
+        x = x * 10 + (*s - '0');
+    }
+    *v = x;
+    return 1;
+}
+
+Recipe *recipe_read(const char *text, size_t len, const char **why) {
+    RecipeIn in = { text, text + len, NULL };
+    Recipe *r = recipe_new();
+    int last = -1, seen_f = 0, seen_p = 0;
+    char *prev = NULL;   /* the previous set member's sort text, for the order refusal */
+    RecipeReply prev_reply;
+    int have_prev_reply = 0;
+
+#define REFUSE(msg) do { in.why = (msg); goto refused; } while (0)
+#define LIT(dst) do { if (!((dst) = take_lit(&in, NULL))) goto refused; } while (0)
+    if (len < sizeof RECIPE_MAGIC - 1 || memcmp(text, RECIPE_MAGIC, sizeof RECIPE_MAGIC - 1))
+        REFUSE("the text does not begin with this format's magic and version");
+    in.p += sizeof RECIPE_MAGIC - 1;
+    while (in.p < in.end) {
+        char kind = *in.p++;
+        int rank = recipe_rank(kind);
+
+        if (rank < 0) REFUSE("an entry of a kind this format does not have");
+        if (rank < last) REFUSE("an entry out of the format's kind order");
+        if (rank == last && (kind == RECIPE_FINDING || kind == RECIPE_PAYLOAD || kind == RECIPE_HEAD ||
+                             kind == RECIPE_LEAD))
+            REFUSE("a kind that occurs once occurs twice");
+        if (rank != last) { free(prev); prev = NULL; have_prev_reply = 0; }
+        last = rank;
+        switch (kind) {
+        case RECIPE_FINDING:
+            LIT(r->sink); LIT(r->src); LIT(r->root); LIT(r->chain);
+            if (!*r->sink || !*r->src || !*r->root) REFUSE("a finding entry with an empty sink, source or root");
+            if (!*r->chain) { free(r->chain); r->chain = NULL; }
+            seen_f = 1;
+            break;
+        case RECIPE_PAYLOAD:
+            if (!take_pieced(&in, &r->payload)) goto refused;
+            seen_p = 1;
+            break;
+        case RECIPE_WRITE: {
+            char *fr, *path;
+            long v;
+            RecipeWrite *s = recipe_grow(&r->write, &r->nwrite, sizeof *r->write);
+
+            LIT(fr);
+            if (!dec_of(fr, 1 << 30, &v) || v == 0) { free(fr); REFUSE("a sink write's frame count is not a positive decimal"); }
+            free(fr);
+            s->frames = (int)v;
+            LIT(path);
+            if (!is_hex(path, 16)) { free(path); REFUSE("a sink write's path is not sixteen lower-case hex digits"); }
+            s->path = strtoull(path, NULL, 16);
+            free(path);
+            if (r->nwrite > 1 && write_cmp(&r->write[r->nwrite - 2], s) >= 0)
+                REFUSE("sink write entries out of order or repeated");
+            break;
+        }
+        case RECIPE_HEAD:
+            LIT(r->head);
+            break;
+        case RECIPE_LEAD: {
+            char *s;
+            long v;
+
+            LIT(s);
+            if (!dec_of(s, 1 << 30, &v) || v == 0) { free(s); REFUSE("a lead that is not a positive decimal"); }
+            free(s);
+            r->lead = (int)v;
+            break;
+        }
+        case RECIPE_GATE: {
+            RecipeGate *g = recipe_grow(&r->gate, &r->ngate, sizeof *r->gate);
+
+            LIT(g->src); LIT(g->val);
+            if (prev && strcmp(prev, g->src) >= 0) REFUSE("gate entries out of order or repeated");
+            free(prev); prev = recipe_strdup(g->src);
+            break;
+        }
+        case RECIPE_COSOURCE: {
+            char **c = recipe_grow(&r->cosrc, &r->ncosrc, sizeof *r->cosrc);
+
+            LIT(*c);
+            if (prev && strcmp(prev, *c) >= 0) REFUSE("co-source entries out of order or repeated");
+            free(prev); prev = recipe_strdup(*c);
+            break;
+        }
+        case RECIPE_DELIVERY: {
+            RecipeDelivery *d = recipe_grow(&r->dl, &r->ndl, sizeof *r->dl);
+
+            LIT(d->src);
+            if (!take_pieced(&in, &d->val)) goto refused;
+            if (prev && strcmp(prev, d->src) >= 0) REFUSE("delivery entries out of order or repeated");
+            free(prev); prev = recipe_strdup(d->src);
+            break;
+        }
+        case RECIPE_DRIVE: {
+            char *loc, *doc;
+            long v;
+            RecipeDrive *d = recipe_grow(&r->drive, &r->ndrive, sizeof *r->drive);
+
+            LIT(loc);
+            if (!is_hex(loc, 16)) { free(loc); REFUSE("a drive's locator is not sixteen lower-case hex digits"); }
+            d->locator = strtoull(loc, NULL, 16);
+            free(loc);
+            LIT(doc);
+            if (!dec_of(doc, 1 << 30, &v)) { free(doc); REFUSE("a drive's document load is not a decimal"); }
+            free(doc);
+            d->doc = (int)v;
+            break;
+        }
+        case RECIPE_ANSWER: {
+            char *arm;
+            RecipeAnswer *a = recipe_grow(&r->ans, &r->nans, sizeof *r->ans);
+
+            LIT(a->key);
+            if (!*a->key) REFUSE("a forced arm with no question");
+            LIT(arm);
+            if (strcmp(arm, "0") && strcmp(arm, "1")) { free(arm); REFUSE("a forced arm that is neither 0 nor 1"); }
+            a->arm = arm[0] == '1';
+            free(arm);
+            if (prev && strcmp(prev, a->key) >= 0) REFUSE("forced arms out of order or repeated");
+            free(prev); prev = recipe_strdup(a->key);
+            break;
+        }
+        case RECIPE_REPLY: {
+            char *body, *occ, *status, *digest;
+            long v;
+            RecipeReply *p = recipe_grow(&r->reply, &r->nreply, sizeof *r->reply);
+
+            LIT(p->method); LIT(p->mode); LIT(p->policy); LIT(p->referrer); LIT(p->url); LIT(p->credentials);
+            LIT(body);
+            if (*body && !is_hex(body, 64)) { free(body); REFUSE("a reply's request body digest is not SHA-256 hex"); }
+            memcpy(p->body, body, strlen(body) + 1);
+            free(body);
+            LIT(occ);
+            if (!dec_of(occ, 1L << 30, &v)) { free(occ); REFUSE("a reply's occurrence is not a decimal"); }
+            free(occ);
+            p->occurrence = v;
+            LIT(status);
+            if (!*status) p->status = -1;
+            else if (!dec_of(status, 999, &v)) { free(status); REFUSE("a reply's status is not a decimal"); }
+            else p->status = (int)v;
+            free(status);
+            LIT(p->headers);
+            LIT(digest);
+            if (*digest && !is_hex(digest, 64)) { free(digest); REFUSE("a reply's body digest is not SHA-256 hex"); }
+            memcpy(p->digest, digest, strlen(digest) + 1);
+            free(digest);
+            if ((p->status < 0) != !*p->digest || (p->status < 0 && *p->headers))
+                REFUSE("a reply states a body without a status, or a network error with a part of a response");
+            if (have_prev_reply && reply_cmp(&prev_reply, p) >= 0)
+                REFUSE("reply entries out of order, or two replies to one asking");
+            prev_reply = *p;
+            have_prev_reply = 1;
+            break;
+        }
+        }
+        if (!at_end(&in)) REFUSE("an entry holds more fields than its kind has");
+        in.p++;
+    }
+    if (!seen_f || !seen_p) REFUSE("a recipe with no finding or no payload");
+    free(prev);
+    return r;
+refused:
+    free(prev);
+    recipe_free(r);
+    *why = in.why;
+    return NULL;
+#undef LIT
+#undef REFUSE
+}
+
+void recipe_digest_hex(const char *text, size_t len, char out[65]) {
+    SecureHash h;
+    uint8_t d[32];
+
+    secure_hash_init(&h, SECURE_HASH_SHA256);
+    secure_hash_update(&h, (const uint8_t *)text, len);
+    secure_hash_finish(&h, d, sizeof d);
+    for (int i = 0; i < 32; i++) snprintf(out + 2 * i, 3, "%02x", d[i]);
+}

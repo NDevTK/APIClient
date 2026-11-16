@@ -600,6 +600,21 @@ void        decide_seg_set_park_id(const void *seg, long id);
    the flow's arms are already recorded — it replays them from the top as it re-runs the document, and forks
    normally the moment the cursor reaches the end of what the recipe knew. */
 void       *decide_blob_new(void *seg);
+/* A from-baseline member's decision state answering a recipe's forced arms (solver/recipe.h's `Q` entries), the
+   one `dec_blob` a flow that never ran may carry: decide_enter takes its answers, and a question the constraint,
+   the facets and the vector leave open is answered from the `n` (key, arm) pairs before it forks, recorded as a
+   slot as any decision is. Copies its arguments. */
+void       *decide_blob_answering(const char *const *keys, const int *arms, int n);
+/* Whether `blob` is decide_blob_answering's: answers on no chain, at cursor 0. */
+int         decide_blob_answers_only(const void *blob);
+/* How many of the running flow's recipe answers its run has not met: never asked, or asked and decided on the
+   other arm (recipe.h's divergence rule). 0 for a flow with none. */
+int         decide_answers_unmet(void);
+/* How many recipe answers the parked decision state `blob` carries. */
+int         decide_blob_answers(const void *blob);
+/* Whether the running flow's vector holds a slot answering the question `key`, and that slot's subject root
+   signature (concolic_root_sig) through `roots`. */
+int         decide_running_asked(const char *key, uint32_t *roots);
 /* A parked flow's decision state beyond its chain: its cursor, the mint history it stands at (decide_history_name)
    and the arrival slots it owes, borrowed (cold.c's 'x' record writes them). decide_blob_at is the same-build
    rebuild of that state over `seg`, the owed slots copied; it asserts the cursor within the chain and each owed

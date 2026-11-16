@@ -169,6 +169,7 @@
 #include "solver/novelty.h"
 #include "solver/result.h"
 #include "solver/solve.h"
+#include "solver/recipe.h"   /* the refire document reads its finding's recipe back */
 #include "solver/cold.h"      /* the cross-session tier: this host's residue, and what a resume rebuilt */
 #include "solver/dom_cow.h"   /* dom_attr_capture — the DOM write host-edge records into the per-flow DOM delta */
 #include "solver/attr_shadow.h"   /* the (element, slot) taint shadow — freed with the frontier at teardown */
@@ -202,6 +203,8 @@
 #define TF_REFIRE_A "200000000000002"
 #define TF_REFIRE_B "300000000000003"
 #define TF_REFIRE_FILTERED "188888888888888"
+/* …and the marker a fresh instance re-fires an earlier invocation's recipe under (SESS_REFIRE). */
+#define TF_REFIRE_FRESH "400000000000004"
 
 /* THERE IS NO `eval` STAND-IN HERE, AND ITS ABSENCE IS THE POINT. This fixture used to install a C function
    named `eval` over the intrinsic, which funnelled its argument into solve_eval_sink and returned undefined —
@@ -14104,8 +14107,9 @@ TF_UNIT char *tf_park_load(const char *path) {
 typedef struct { const char *name; int ok; const char *key; unsigned char sess; const char *why;
                  int unaskable; const char *gate; const char *reach; } Probe;
 /* SESS_WHOLE runs HTML_COLD as SESS_PARK does up to the park moment and then on to its end with no park, the
-   uninterrupted run a park and resume of that document is compared against. */
-enum { SESS_EXPLORE = 0, SESS_PARK = 1, SESS_RESUME = 2, SESS_WHOLE = 3 };
+   uninterrupted run a park and resume of that document is compared against. SESS_REFIRE runs a document in a
+   fresh instance whose only member is a recipe an earlier invocation's finding stated (`--refire-recipe`). */
+enum { SESS_EXPLORE = 0, SESS_PARK = 1, SESS_RESUME = 2, SESS_WHOLE = 3, SESS_REFIRE = 4 };
 
 /* WHERE A ROW'S GATE STANDS IN A TABLE, OR -1. SIDE-EFFECT-FREE, which is the whole reason it is a function
    rather than a loop written out at each site: a DCHECK's condition may not have effects, and the two callers
@@ -14493,7 +14497,7 @@ typedef struct {
  *
  * WHERE AN ARRAY ENDS IS ASSERTED FROM THE TWO PRODUCERS AND NOT PATTERN-MATCHED OFF THE OUTPUT. Each array's
  * own composer separates its records with a bare `,` and closes with `]`; solver/result.c's result_json then
- * composes the document as `{"fetchCallSites":<eps>,"securitySinks":<sinks>,"pageErrors":…`. So a record's `}`
+ * composes the document as `{"fetchCallSites":<eps>,"securitySinks":<sinks>,"securityRefires":…`. So a record's `}`
  * is followed by `,{` or by `]` plus the key `after_array` names, and by nothing else. That is the fact a span
  * may not reach past, it is stated nowhere else in this file, and a producer that changes either half crashes
  * HERE instead of silently handing every row below a span that is not a record. */
@@ -14544,7 +14548,7 @@ static const char *emitted_rec_end(const char *in, const char *surface, const ch
     DCHECKF(p[1] != ']' || strncmp(p + 2, after_array, strlen(after_array)) == 0,
             "THE %s ARRAY DOES NOT END WHERE THIS READER BELIEVES IT DOES: its `]` is not followed by `%s`. "
             "solver/result.c's result_json composes the document as "
-            "`{\"fetchCallSites\":<eps>,\"securitySinks\":<sinks>,\"pageErrors\":…`, so each array's close is "
+            "`{\"fetchCallSites\":<eps>,\"securitySinks\":<sinks>,\"securityRefires\":…`, so each array's close is "
             "followed by the next surface's key and by nothing else. THIS IS THE ASSERT THAT BOUNDS THE LAST "
             "RECORD: every other record is bounded by the one after it, and the last one is bounded only by "
             "where the array stops — which is why a far edge SEARCHED for rather than scanned ran off the end "
@@ -15367,7 +15371,7 @@ static const char *s_record(const char *js, const char *sink, const char *src, s
        is what the scan's own contract asks for — and the @S array is what result_json writes `,"pageErrors":`
        immediately after. The span is INCLUSIVE of the closing brace, which is the extent the readers below
        already assumed when the edge was the next record's first byte. */
-    end = emitted_rec_end(e + 1, "@S sink", ",\"pageErrors\":");
+    end = emitted_rec_end(e + 1, "@S sink", ",\"securityRefires\":");
     *span = (size_t)(end - e) + 1;
     return e;
 }
@@ -27650,8 +27654,56 @@ TF_UNIT void probes_witnessclass(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The re-fire document's asks (fixture_ask_refire): each answer of solve_refire, -1 before the ask. */
+/* The re-fire document's asks (fixture_ask_refire): each answer of solve_refire, -1 before the ask; and whether
+   the finding's recipe read back and re-wrote to its own bytes and digest with no analysis marker in it. */
 static int g_rf_a = -1, g_rf_b = -1, g_rf_filtered = -1, g_rf_again = -1, g_rf_analysis = -1, g_rf_unknown = -1;
+static int g_rf_canon = -1;
+
+/* The octets of the `recipe` hex string that follows the first `"recipe":"` in `js`, malloc'd with `*n`; NULL for
+   none. */
+static char *rf_recipe_of(const char *js, size_t *n) {
+    const char *at = strstr(js, "\"recipe\":\""), *end;
+    char *out;
+
+    if (!at) return NULL;
+    at += sizeof "\"recipe\":\"" - 1;
+    end = strchr(at, '"');
+    CHECK(end && (end - at) % 2 == 0, "a finding's recipe is not whole octets of hex");
+    *n = (size_t)(end - at) / 2;
+    out = malloc(*n + 1);
+    CHECK(out, "the fixture could not hold a finding's recipe");
+    for (size_t i = 0; i < *n; i++) {
+        unsigned v;
+
+        CHECK(sscanf(at + 2 * i, "%2x", &v) == 1, "a finding's recipe is not hex");
+        out[i] = (char)v;
+    }
+    out[*n] = 0;
+    return out;
+}
+
+/* Whether the recipe in `js` reads back and re-writes to its own bytes, its digest is the one the finding states,
+   and it holds the witness as a slot rather than the analysis marker. */
+static int rf_recipe_canonical(const char *js) {
+    size_t n, m;
+    char *text = rf_recipe_of(js, &n), *again, digest[65], stated[80];
+    const char *why = NULL, *d = strstr(js, "\"recipeDigest\":\"");
+    Recipe *r;
+    int ok;
+
+    if (!text || !d) { free(text); return 0; }
+    r = recipe_read(text, n, &why);
+    if (!r) { free(text); return 0; }
+    again = recipe_write(r, &m);
+    recipe_digest_hex(text, n, digest);
+    snprintf(stated, sizeof stated, "\"recipeDigest\":\"%s\"", digest);
+    ok = m == n && !memcmp(again, text, n) && !strncmp(d, stated, strlen(stated)) &&
+         !memmem(text, n, TF_WITNESS_MARKER, sizeof TF_WITNESS_MARKER - 1) && memmem(text, n, "@w", 2);
+    recipe_free(r);
+    free(again);
+    free(text);
+    return ok;
+}
 
 /* Whether the re-fire record for `marker` in `js` carries `needle` in its `poc` (in_attack 0) or its `attack`
    (in_attack 1); -1 for no such record. The record is `{"marker":M,"poc":…[,"acts":…],"attack":[…]}`, and its
@@ -27697,6 +27749,29 @@ TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
     fold_row(&o_tt, &o_why, hh && s_field(js, "innerHTML", hs, "\"poc\":\"") &&
                             s_field(js, "innerHTML", hs, TF_WITNESS),
              "the finding's own record no longer carries the analysis marker's witness");
+    int c_tt = 1;
+    const char *c_why = NULL;
+
+    fold_row(&c_tt, &c_why, g_rf_canon == 1,
+             "the finding's recipe does not read back and re-write to its own bytes and stated digest, or it "
+             "carries the analysis marker rather than a witness slot");
+    {
+        int n_tt = 1, l_tt = 1;
+        const char *n_why = NULL, *l_why = NULL, *wn = "postMessage(" TF_REFIRE_FRESH ",";
+
+        fold_row(&n_tt, &n_why, rf_record_has(js, TF_REFIRE_FRESH, 0, wn) == 1 &&
+                                rf_record_has(js, TF_REFIRE_FRESH, 1, wn) == 1,
+                 "the fresh instance's re-fire of the recipe states no poc and attack carrying its own marker");
+        fold_row(&n_tt, &n_why, !strstr(js, "\"diverged\":"),
+                 "the fresh instance's re-fire states that it diverged from its recipe");
+        fold_row(&l_tt, &l_why, !strstr(js, "\"recipe\":\""),
+                 "the fresh instance fired a finding of its own beside the recipe's re-fire");
+        const Probe fresh[] = {
+            { "rf-fresh", n_tt, "rfOut", SESS_REFIRE, n_why },
+            { "rf-fresh-alone", l_tt, "rfOut", SESS_REFIRE, l_why },
+        };
+        probes_append(tab, n, fresh, (int)COUNTOF(fresh));
+    }
     const Probe rows[] = {
         { "rf-fired", f_tt, "rfOut", SESS_EXPLORE, f_why },
         { "rf-asked", k_tt, "rfOut", SESS_EXPLORE, k_why, .gate = "rf-fired" },
@@ -27704,6 +27779,7 @@ TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
         { "rf-session-b", b_tt, "rfOut", SESS_EXPLORE, b_why, .gate = "rf-fired" },
         { "rf-filtered", x_tt, "rfOut", SESS_EXPLORE, x_why, .gate = "rf-session-a" },
         { "rf-own", o_tt, "rfOut", SESS_EXPLORE, o_why, .gate = "rf-fired" },
+        { "rf-recipe", c_tt, "rfOut", SESS_EXPLORE, c_why, .gate = "rf-fired" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
@@ -27716,6 +27792,7 @@ static void fixture_ask_refire(const char *js) {
     if (g_rf_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
         s_stage(js, "innerHTML", hs) != S_FIRED)
         return;
+    g_rf_canon = rf_recipe_canonical(js);
     g_rf_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
     g_rf_b = solve_refire(hs, "innerHTML", TF_REFIRE_B);
     g_rf_filtered = solve_refire(hs, "innerHTML", TF_REFIRE_FILTERED);
@@ -37751,7 +37828,7 @@ static int fixture_have_answers(void) {
     /* Before the sampling gate, so the post leaves at the first consultation after the page asked for it. */
     fixture_route_gadget_post(g_probe_ctx);
     /* And for the same reason the re-fire document's host act, asked at the first consultation after its fire. */
-    if (g_doc == HTML_REFIRE && g_rf_a < 0) {
+    if (g_doc == HTML_REFIRE && g_sess == SESS_EXPLORE && g_rf_a < 0) {
         char *rj = tf_result_text(g_probe_ctx);
 
         CHECK(rj, "the fixture could not render the result document the re-fire act reads");
@@ -51731,6 +51808,9 @@ int main(int argc, char **argv) {
     const char *cold_resume_path = arg_val(argc, argv, "--cold-resume");
     const char *cold_whole_path = arg_val(argc, argv, "--cold-whole");
     const char *cold_whole_ref = arg_val(argc, argv, "--cold-whole-ref");
+    /* A recipe in hex, as a finding of an earlier `--doc refire` run states it: this run is a fresh instance
+       whose only member is that recipe, under TF_REFIRE_FRESH. */
+    const char *refire_recipe_path = arg_val(argc, argv, "--refire-recipe");
     int cold_doc = (cold_park_path || cold_resume_path || cold_whole_path) ? 1 : 0;
     char *cold_residue = NULL;
     /* ONE OF THE TWO PER INVOCATION. The product's steady state is a session that resumes a residue AND
@@ -51765,7 +51845,10 @@ int main(int argc, char **argv) {
        what decides which rows this run carries. */
     g_doc = doc;
     g_probe_ctx = ctx;
-    g_sess = cold_park_path ? SESS_PARK : cold_resume_path ? SESS_RESUME : cold_whole_path ? SESS_WHOLE : SESS_EXPLORE;
+    g_sess = cold_park_path ? SESS_PARK : cold_resume_path ? SESS_RESUME : cold_whole_path ? SESS_WHOLE
+           : refire_recipe_path ? SESS_REFIRE : SESS_EXPLORE;
+    DCHECK(!refire_recipe_path || (doc == HTML_REFIRE && !cold_doc),
+           "`--refire-recipe` was given for a document other than `refire`, or beside the cold round trip");
     lxb_html_document_t *dom = dom_document_create();
     /* SHARED: the fixture's ACTIVE document, whose tree every flow this run seeds reads.
        §13.2.4.5 ENABLED: this fixture's whole purpose is to run that document's scripts, so its parser takes
@@ -52012,6 +52095,28 @@ int main(int argc, char **argv) {
     if (cold_resume_path) cold_residue = tf_park_load(cold_resume_path);
     if (cold_resume_path) tf_cold_late_load(cold_resume_path);
     if (cold_whole_ref) g_whole_ref = tf_whole_load(cold_whole_ref);
+    if (refire_recipe_path) {
+        FILE *rfp = fopen(refire_recipe_path, "rb");
+        char hex[1 << 16], *text;
+        size_t hn, tn;
+        const char *why = "the recipe file did not read";
+
+        CHECK(rfp, "the fixture could not open `--refire-recipe`");
+        hn = fread(hex, 1, sizeof hex - 1, rfp);
+        CHECK(hn < sizeof hex - 1, "the fixture's recipe file is larger than the fixture reads");
+        fclose(rfp);
+        while (hn && (hex[hn - 1] == '\n' || hex[hn - 1] == '"')) hn--;
+        hex[hn] = 0;
+        {
+            char js_like[sizeof hex + 16];
+
+            snprintf(js_like, sizeof js_like, "\"recipe\":\"%s\"", hex);
+            text = rf_recipe_of(js_like, &tn);
+        }
+        CHECK(text && solve_recipe_member(text, tn, TF_REFIRE_FRESH, &why),
+              "the fixture's recipe was refused as a frontier member");
+        free(text);
+    }
     /* The build a residue names and a resume compares, stated by the two sessions of the round trip, and the
        resuming session's record of which binary parked what it resumes. */
 #if !defined(__EMSCRIPTEN__)

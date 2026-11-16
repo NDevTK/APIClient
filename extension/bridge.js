@@ -303,6 +303,26 @@ function docSinkAttack(a, f) {
   return !("referrer" in s) || (typeof s.referrer === "string" && docSinkUrl(s.referrer))
     ? null : f + "[0].referrer " + JSON.stringify(s.referrer) + " is not an http(s) URL the URL parser reads back as itself";
 }
+/* A fired world's recipe as solver/solve.c states it: the text of solver/recipe.h's format in lower-case hex
+   beside its SHA-256. The zone carries the text and reads none of it here. */
+function docRecipe(hex, digest, f) {
+  if (!(typeof hex === "string" && hex.length > 0 && hex.length % 2 === 0 && /^[0-9a-f]*$/.test(hex)))
+    return f + ".recipe is not lower-case hex of whole octets";
+  return typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest) ? null
+    : f + ".recipeDigest is not a SHA-256 in lower-case hex";
+}
+/* One fired re-fire of a recipe this instance was handed (solve.c's solve_refires_json). */
+function docRefire(e, f) {
+  if (!docIsRecord(e)) return f + " is not an object";
+  if (!(/^[1-9][0-9]{14}$/.test(e.marker) && /^[0-9a-f]{64}$/.test(e.recipeDigest) && docIsName(e.sink) &&
+        docIsName(e.source) && docIsName(e.poc)))
+    return f + " is not {marker, recipeDigest, sink, source, poc} of the witness class and a SHA-256";
+  if ("diverged" in e && !docIsName(e.diverged)) return f + ".diverged is not a non-empty reason";
+  const acts = !("acts" in e) ? null
+    : Array.isArray(e.acts) && e.acts.length > 0 ? docEach(e.acts, f + ".acts", docSinkAct)
+    : f + ".acts is not a non-empty array";
+  return acts || docSinkAttack(e.attack, f + ".attack");
+}
 function docSink(e, f) {
   if (!docIsRecord(e)) return f + " is not an object";
   if ("delivery" in e && SINK_DELIVERIES.indexOf(e.delivery) < 0)
@@ -336,6 +356,9 @@ function docSink(e, f) {
   if (why === null && ("attack" in e) !== ("poc" in e))
     why = f + " states an attack exactly where it is not a fire-verified entry";
   if (why === null && "attack" in e) why = docSinkAttack(e.attack, f + ".attack");
+  if (why === null && (("recipe" in e) !== ("poc" in e) || ("recipeDigest" in e) !== ("poc" in e)))
+    why = f + " states a recipe exactly where it is not a fire-verified entry";
+  if (why === null && "recipe" in e) why = docRecipe(e.recipe, e.recipeDigest, f);
   if (why === null && "acts" in e)
     why = ("poc" in e ? null : f + " states acts on a parked search, which only a fire-verified entry carries") ||
           (Array.isArray(e.acts) && e.acts.length > 0 ? null : f + ".acts is not a non-empty array") ||
@@ -502,6 +525,7 @@ const RESULT_COUNTERS = Object.freeze(["_switches", "_flows", "_candidates", "_j
 function resultDocumentRefusal(r, complete) {
   let why = docObject(r, "the @RESULT document") || docEndpoints(r.fetchCallSites) ||
     docArray(r.securitySinks, "securitySinks") || docEach(r.securitySinks, "securitySinks", docSink) ||
+    docArray(r.securityRefires, "securityRefires") || docEach(r.securityRefires, "securityRefires", docRefire) ||
     docArray(r.pageErrors, "pageErrors") ||
     docArray(r.pageErrorsRetracted, "pageErrorsRetracted") || docArray(r.pageErrorsExplored, "pageErrorsExplored") ||
     docArray(r.routedPosts, "routedPosts") || docEach(r.routedPosts, "routedPosts", docRoutedPost) ||

@@ -2839,6 +2839,10 @@ void cold_park_flow(Flow *f)
 
     DCHECK(f != NULL, "the cold tier was asked to write the recipe of no flow at all");
     DCHECK(!g_park_dry, "a member was written inside a dry walk of the park's writers");
+    /* This document holds no recipe answers, so a recipe member it rebuilt would fork the arms its recipe forced. */
+    if (f->dec_blob && decide_blob_answers(f->dec_blob))
+        DFAIL("a recipe member (solve_recipe_member) was parked to the cold tier, whose park document holds no "
+              "recipe answers; build: the cold tier written in solver/recipe.h's format, as that header maps it");
     /* THE NAMESPACE THE RESIDUE RESUMES INTO IS THE FIRST THING IN IT. Before any segment ordinal and before
        any flow, because both are read back in one forward pass and a flow rebuilt before the generation is
        installed mints under the ended session's names. */

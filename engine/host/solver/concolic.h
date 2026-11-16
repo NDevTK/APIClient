@@ -1472,6 +1472,11 @@ typedef void (*ConcolicDecisionVisit)(ConcolicDecision what, const char *spellin
 /* Visits every assumed decision the running flow's constraint holds, once per key, with concolic_pins_each's
    walk, order and invariants. Borrowed for the visit; the visitor must not write the constraint. */
 void concolic_assumed_decisions_each(ConcolicDecisionVisit visit, void *ud);
+/* Visits every decided truth the running flow's constraint holds, once per key, with concolic_pins_each's walk,
+   order and invariants: the key, its truth, and whether it was taken on its example's arm (concolic_branch_seen).
+   Borrowed for the visit; the visitor must not write the constraint. */
+typedef void (*ConcolicTruthVisit)(const char *key, int truth, int seen, void *ud);
+void concolic_truths_each(ConcolicTruthVisit visit, void *ud);
 /* THE HOLE A REPORT PRINTS, SPELLED ONCE — the joint between a constraint recorded at a BRANCH and a domain
    emitted at a REQUEST, which are the two ends §Solver-half's two-facts rule has to connect.
    A shape is what the @H surface renders where the code computed no value, and the BRACES DO NOT SIT IN THE

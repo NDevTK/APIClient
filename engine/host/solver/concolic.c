@@ -3084,6 +3084,20 @@ void concolic_assumed_decisions_each(ConcolicDecisionVisit visit, void *ud) {
     cons_each(decisions_each_one, &d);
 }
 
+typedef struct { ConcolicTruthVisit visit; void *ud; } TruthsEach;
+static void truths_each_one(const Cons *e, void *ud) {
+    const TruthsEach *t = ud;
+    if (e->truth >= 0) t->visit(e->key, e->truth, e->truth_seen, t->ud);
+}
+
+void concolic_truths_each(ConcolicTruthVisit visit, void *ud) {
+    TruthsEach t;
+
+    DCHECK(visit != NULL, "the decided truths were enumerated with no visitor");
+    t.visit = visit; t.ud = ud;
+    cons_each(truths_each_one, &t);
+}
+
 void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg) {
     Cons *c;
 

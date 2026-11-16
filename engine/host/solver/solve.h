@@ -24,18 +24,35 @@ struct Flow;
    transforms. The marker is a session token the host mints and states before the frontier is seeded, from one
    class: SOLVE_WITNESS_MARKER_DIGITS decimal digits, the first not zero, so it is an exact JS Number. */
 #define SOLVE_WITNESS_MARKER_DIGITS 15
+/* The witness: the expression every breakout runs when it fires, the bytes live verify sends unchanged. It posts
+   the marker to the window that opened or embeds the delivered document, the attacker page. The marker is a
+   number so the witness carries no quote, space, `<`, `=`, `#` or `%` for a context or a percent-encode set to
+   act on; the targetOrigin `*` is spelled String.fromCharCode(42) for the same reason. It begins with `void`,
+   a word, so ECMAScript §12.10.1 "Rules of Automatic Semicolon Insertion" treats it as the identifier call
+   it replaced. */
+#define WITNESS_HEAD "void(opener||parent).postMessage("
+#define WITNESS_TAIL ",String.fromCharCode(42))"
 void        solve_set_witness_marker(const char *marker);
 /* The witness's bytes (borrowed, static); CHECKs that a marker was stated. */
 const char *solve_witness(void);
 /* The fire oracle: `data` is a message the attacker page's window received (solver/attacker_window.h), and a
    candidate flow's own code posting the marker its own payload carries fires its search. */
 void        solve_witness_received(JSContext *ctx, JSValueConst data);
-/* Re-fire the finding of (`src`, sink class `sink_name`) under `marker`, a session's marker of the witness's class
-   (CHECKed): its fired recipe is seeded as an ordinary candidate flow at the next pick, `marker` in its witness's
-   slot, and its fire states that session's `poc`, `attack` and `acts` as the finding's `refires` member, never a
-   new finding. Answers 1 when queued, 0 when this instance holds no such finding with a witness, or the marker is
-   the analysis marker, the fired one or one already asked. */
+/* Queue `len` octets of recipe text (solver/recipe.h) as one frontier member under `marker`, a session's marker of
+   the witness's class (CHECKed): a from-baseline flow seeded at the next pick, `marker` in every witness slot, its
+   forced arms answered and its drives seated. Its fire states that session's record in `securityRefires`
+   (solve_refires_json), never a new finding and never paid. Answers 1 when queued, else 0 with `*why` naming the
+   refusal: text this format refuses, a sink class this build lacks, no witness slot, a search of this instance
+   for the finding with another root, the analysis marker, the finding's fired one, or one already asked. */
+int         solve_recipe_member(const char *text, size_t len, const char *marker, const char **why);
+/* solve_recipe_member over the recipe of this instance's finding of (`src`, sink class `sink_name`); 0 when it
+   holds none. */
 int         solve_refire(const char *src, const char *sink_name, const char *marker);
+/* Whether a queued recipe's member is still to be seeded: before a session begins, the session's only seeding. */
+int         solve_refires_owed(void);
+/* The fired re-fires as a JSON array into `b`: each its marker, recipe digest, sink, source, `diverged` (the
+   divergence rule's reason, absent for a re-fire), `poc`, `acts` where the fire states acts, and `attack`. */
+int         solve_refires_json(JsonBuf *b);
 /* Registers the eval sink's seam and checks the @S tables. Call once at engine init. */
 void solve_init(JSContext *ctx);
 void solve_free(void);

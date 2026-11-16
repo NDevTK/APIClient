@@ -2253,6 +2253,7 @@ void result_census_free(ResultCensus *c) {
 int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
     JsonBuf eps = JSON_BUF_AT_REST;
     JsonBuf sinks = JSON_BUF_AT_REST;
+    JsonBuf refires = JSON_BUF_AT_REST;
     /* The routed posts this sender made whose messages held unknowns (solver/post_index.h). */
     JsonBuf posts = JSON_BUF_AT_REST;
     JsonBuf errs = JSON_BUF_AT_REST;
@@ -2296,6 +2297,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
     int ok = 1;
     ok &= endpoint_json_array(&eps);
     ok &= solve_json_array(&sinks, ctx);
+    ok &= solve_refires_json(&refires);
     ok &= post_index_json(&posts);
     ok &= errs_json_array(&errs, ERRS_STANDING);
     ok &= errs_json_array(&errsRetracted, ERRS_RETRACTED);
@@ -2317,7 +2319,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
     const JsonBuf *forkAtp = c ? &c->fork_at : &forkAt;
 
     if (!ok) {
-        json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&posts); json_buf_free(&errs);
+        json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
         json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
         json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent);
         json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
@@ -2403,10 +2405,12 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
         metrics_schema_json(&schema);
         cold_park_json(&park);
         {
-            const JsonBuf *const pieces[] = { &eps, &sinks, &errs, &errsRetracted, &errsExplored, &posts, &gaps,
+            const JsonBuf *const pieces[] = { &eps, &sinks, &refires, &errs, &errsRetracted, &errsExplored, &posts, &gaps,
                                               &scensus, &layoutm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
                                               &absent, &novelty, &quantum, &park };
-        json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"fetchCallSites\":%s,\"securitySinks\":%s,\"pageErrors\":%s,"
+        json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"fetchCallSites\":%s,\"securitySinks\":%s,"
+                             /* …and the re-fires of recipes this instance was handed (solve_refires_json). */
+                             "\"securityRefires\":%s,\"pageErrors\":%s,"
                              /* The ones this engine named and then took back — beside `pageErrors` because the two
                                 are disjoint and read together; errs_json_array states the three facts they keep
                                 apart. */
@@ -2541,7 +2545,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
                              "\"_novelty\":%s,"
                              "\"_quantum\":%s,\"_park\":%s,\"_parkWhy\":\"%s\"}",
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
-                     JSON_BUF_PIECE, JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
                      engine_jobs_queued(), engine_jobs_run(), engine_units_done(), held, made, segf,
                      routedDelivered, routedRefused, routedZeroDelivery, engine_peer_marks_refused(),
@@ -2577,7 +2581,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
         json_buf_free(&schema);
         json_buf_free(&park);
     }
-    json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&posts); json_buf_free(&errs);
+    json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
     json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
     json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent);
     json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);

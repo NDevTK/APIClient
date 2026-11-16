@@ -1,0 +1,146 @@
+/* solver/recipe.h — the one recipe format: a run's inputs, each named so it survives the instance, the session and
+ * the build that recorded it. A fired finding carries its recipe, a re-fire seeds it as a frontier member
+ * (solve_recipe_member), and live verify and cross-build resume read the same entries.
+ *
+ * The encoding is canonical: one recipe value has one byte string, so a recipe is stored and compared by its
+ * SHA-256 (recipe_digest_hex). recipe_write sorts every set-valued kind and recipe_read refuses an entry out of
+ * that order, so two writes of one recipe are byte-equal and no two byte strings read as one recipe.
+ *
+ *     recipe  = magic entry*
+ *     magic   = "apiclient-recipe/1" "\n"
+ *     entry   = kind field* "\n"         kinds appear in the order of RecipeKind below
+ *     field   = length ":" octets        a literal: `length` in decimal without a leading zero, then that many
+ *                                        octets, none of them NUL
+ *             | "@" class                a slot a session fills (pieced fields only): `w` is the witness marker,
+ *                                        SOLVE_WITNESS_MARKER_DIGITS decimal digits, the first not zero */
+#ifndef ENGINE_HOST_SOLVER_RECIPE_H
+#define ENGINE_HOST_SOLVER_RECIPE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define RECIPE_MAGIC "apiclient-recipe/1\n"
+/* The slot class of the witness marker: a recipe states the witness by its class, never by a marker, so its
+   digest is the same for every session that fills it. */
+#define RECIPE_SLOT_WITNESS 'w'
+
+/* The entry kinds, in the order a recipe holds them. `F` and `P` occur once; `H` and `L` at most once; `O` keeps
+   the order the fired path called its drives in; every other kind is a set, written sorted by its fields. */
+typedef enum {
+    /* F sink source root chain: the finding the recipe fires — solve.c's sink class name, the injection identity
+       a payload is substituted at, the declared browser source the bytes arrive through, and that root's derived
+       rows (concolic_source_chain; an empty field for none). */
+    RECIPE_FINDING = 'F',
+    /* P piece*: the payload delivered at the source, a pieced value whose witness markers are `@w` slots. */
+    RECIPE_PAYLOAD = 'P',
+    /* W frames path: a sink write the finding's search owns, by the call path the page stood on when it handed
+       the sink its value (JS_RunningCallPathHash: its frame count in decimal, its hash in 16 lower-case hex).
+       Named residual. Not covered: a write named across builds, since the hash folds bytecode offsets. Next
+       diff builds: the write named by the cross-session locators of its frames' bodies and their source
+       positions. Absence shows as: a re-fire under another build that never fires at a write it reaches. */
+    RECIPE_WRITE = 'W',
+    /* H bytes: the address component the delivery begins with (concolic_url_head); absent for none. */
+    RECIPE_HEAD = 'H',
+    /* L units: the filler units delivered before the payload (solve.c's search lead), decimal; absent for 0. */
+    RECIPE_LEAD = 'L',
+    /* G source value: another attacker source the path pinned, delivered as that String (concolic_set_gates). */
+    RECIPE_GATE = 'G',
+    /* C source: an attacker source the searched value is a function of, read as its world holds it. */
+    RECIPE_COSOURCE = 'C',
+    /* D source piece*: a further delivery at a declared source, the JSON text of the structured value an attacker
+       delivers there (a message's data), pieced as `P` is. */
+    RECIPE_DELIVERY = 'D',
+    /* O locator document: a drive the fired path called, in call order — a function the page never called, or a
+       listener the person's act reaches — by its cross-session name (16 lower-case hex digits of quickjs's
+       JS_OrphanHash locator) and the document load it was called in (flow_document_ordinal), decimal. */
+    RECIPE_DRIVE = 'O',
+    /* Q key arm: a forced arm — a question the fired path decided with no example of its run answering it, keyed
+       by the question's constraint key itself (decide.c's decide_key or outcome_key text) and answered `0` or `1`.
+       A question its replay re-derives (an example answered it, the constraint entailed it, or its subject is a
+       delivered source) is no entry, so a PoC is a recipe with no `Q` entry. */
+    RECIPE_ANSWER = 'Q',
+    /* R method mode policy referrer url credentials body occurrence status headers digest: a reply the fired
+       path consumed, by its request's identity (solver/reply_record.h's ReplyRecordKey, the request body by its
+       SHA-256 in hex or an empty field for a null body) and the occurrence of that identity on the path (0 for
+       its first answer); then the response — its status in decimal, its header list as `name: value\r\n` lines
+       in list order, and its body by the SHA-256 in hex of its octets, which a body store keeps by that digest —
+       with all three fields empty for a network error. */
+    RECIPE_REPLY = 'R',
+} RecipeKind;
+
+/* The divergence rule, which every reader of a recipe applies in one way. A replay of a recipe is its re-fire
+   only when every entry it states was met: every `Q` question was asked and took its arm, every `R` identity was
+   asked and answered with the recorded reply, and every `O` drive was seated. A recorded answer the replay never
+   asks is a premise that failed, so the run is new exploration and is never stated as resumed; a question the
+   recipe does not answer forks as any question does; an anchor that never occurs is stated by name.
+   Named residual. Not covered: environment values (the clock, Math.random, crypto) by API and call, and the
+   person's acts by a spec-level anchor rather than by the name of the listener their act reaches. Next diff
+   builds: an `E api call bytes` kind the environment's mint answers from, and an `A` kind naming the act by its
+   event and target. Absence shows as: a re-fire whose fire depends on a random or clock value diverging. */
+
+/* How cold.c's park document maps onto this format, for the diff that moves the cold tier onto it: an `s` slot
+   whose question is a predicate is a `Q` entry once the park writes the key itself rather than its 32-bit hash; a
+   site or arrival slot has no durable question and forks again; `c` is `F` and `P` with its deliveries as `D`;
+   `o` is `O`; the `R` reply records are `R` entries; a flow's reward and every heap, program, cut and constraint
+   record are a snapshot's cache over the recipe, rebuilt by re-execution, and map to nothing. */
+
+/* One piece of a pieced value: `len` octets at `lit`, or a slot of class `slot` (lit NULL). */
+typedef struct { char *lit; size_t len; char slot; } RecipePiece;
+typedef struct { RecipePiece *p; int n; } RecipePieced;
+typedef struct { char *src, *val; } RecipeGate;
+typedef struct { char *src; RecipePieced val; } RecipeDelivery;
+typedef struct { uint64_t locator; int doc; } RecipeDrive;
+typedef struct { int frames; uint64_t path; } RecipeWrite;
+typedef struct { char *key; int arm; } RecipeAnswer;
+typedef struct {
+    char *method, *mode, *policy, *referrer, *url, *credentials;
+    char body[65];    /* the request body's SHA-256 in hex, "" for a null body */
+    long occurrence;
+    int status;       /* -1 for a network error */
+    char *headers;    /* "" for a network error */
+    char digest[65];  /* the response body's SHA-256 in hex, "" for a network error */
+} RecipeReply;
+
+/* A recipe as values. Every string is owned and NUL-free; `chain` and `head` are NULL for none. */
+typedef struct Recipe {
+    char *sink, *src, *root, *chain;
+    RecipePieced payload;
+    RecipeWrite *write; int nwrite;
+    char *head;
+    int lead;
+    RecipeGate *gate; int ngate;
+    char **cosrc; int ncosrc;
+    RecipeDelivery *dl; int ndl;
+    RecipeDrive *drive; int ndrive;
+    RecipeAnswer *ans; int nans;
+    RecipeReply *reply; int nreply;
+} Recipe;
+
+/* An empty recipe to build into, and its release. */
+Recipe *recipe_new(void);
+void    recipe_free(Recipe *r);
+/* `bytes` (NUL-terminated) split into literal pieces with every witness in it — WITNESS_HEAD, a marker of the
+   witness class, WITNESS_TAIL (solver/solve.h) — holding a `@w` slot where its marker was. */
+void    recipe_pieced_of(RecipePieced *out, const char *bytes);
+/* The bytes of `v` with every slot filled by `marker` (asserted of the witness class), malloc'd. */
+char   *recipe_pieced_fill(const RecipePieced *v, const char *marker);
+/* Appenders for the set and sequence kinds; every argument is copied. */
+void    recipe_add_gate(Recipe *r, const char *src, const char *val);
+void    recipe_add_cosource(Recipe *r, const char *src);
+void    recipe_add_delivery(Recipe *r, const char *src, const char *val);
+void    recipe_add_drive(Recipe *r, uint64_t locator, int doc);
+void    recipe_add_write(Recipe *r, int frames, uint64_t path);
+void    recipe_add_answer(Recipe *r, const char *key, int arm);
+void    recipe_add_reply(Recipe *r, const RecipeReply *rep);
+
+/* The canonical text of `r` (malloc'd, NUL-terminated, `*len` its length). Asserts `r` holds a finding and a
+   payload and no two set members that are equal. */
+char   *recipe_write(const Recipe *r, size_t *len);
+/* Reads `len` octets of recipe text into a new recipe, or answers NULL with `*why` naming the first refusal. The
+   text is input (another instance wrote it, and the zone carried it), so a malformed one is refused, never
+   asserted on. */
+Recipe *recipe_read(const char *text, size_t len, const char **why);
+/* The SHA-256 of `len` octets of recipe text, as 64 lower-case hex digits and a NUL. */
+void    recipe_digest_hex(const char *text, size_t len, char out[65]);
+
+#endif

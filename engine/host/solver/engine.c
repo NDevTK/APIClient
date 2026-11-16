@@ -12750,7 +12750,7 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
        blob with its reference on the frozen segment, keeping the prefix under it alive. A flow on a recorded path
        is installed as a triple (`started`, `dec_blob`, `pin_blob`) by cold.c's 'f' and 'c' arms and by solve.c's
        @S re-injection. */
-    DCHECK(f->started || f->dec_blob == NULL,
+    DCHECK(f->started || f->dec_blob == NULL || decide_blob_answers_only(f->dec_blob),
            "a flow that never ran carries a recorded decision path — decide_enter would ignore it and leak its "
            "segment; whatever installed it set `dec_blob` without `started`");
     /* And a flow standing on a recorded path continues an account that has held the thread: a fork's parent's, a
@@ -15072,8 +15072,14 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
            "alternative seedings");
     /* The baseline is whole before either seeding: a park names its build by it and a resume compares it. */
     cold_set_baseline_digest(engine_baseline_seal(ctx));
-    /* A residue refused whole for an older name spelling seeds the boot flow, as no residue does. */
-    if (!(recipes && *recipes && cold_resume(ctx, recipes)))
+    /* A residue refused whole for an older name spelling seeds the boot flow, as no residue does. An instance
+       handed recipes before its session (solve_recipe_member) is the third seeding: its only members are those
+       recipes, so nothing but their re-fires runs in it. */
+    DCHECK(!(solve_refires_owed() && recipes && *recipes),
+           "a session was handed both a parked residue and recipes to re-fire — they are alternative seedings");
+    if (solve_refires_owed())
+        (void)solve_seed_candidates(ctx);
+    else if (!(recipes && *recipes && cold_resume(ctx, recipes)))
         flow_add(ctx, JS_UNDEFINED, WORLD_NONE);   /* the first flow: the page's scripts, empty decision vector */
     /* The routing latch is answered here, where the answer is known: the resume above is the session's one
        opening of an inherited claim, and a candidate's seat reopens the latch for its own. Closing it here rather than on the

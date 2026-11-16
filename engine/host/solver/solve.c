@@ -24,6 +24,10 @@
 #include "solver/act_list.h"   /* the acts a fire was verified under */
 #include "solver/source_cut.h" /* the snapshot a candidate forks from instead of the baseline */
 #include "solver/witness_verify.h"   /* the URL head a witness verification is delivered behind */
+#include "solver/recipe.h"           /* the fired recipe a finding carries and a re-fire seeds */
+#include "solver/reply_record.h"     /* the replies a fired path consumed, which its recipe states */
+#include "core/crypto/secure_hash.h"
+#include "core/fetch/headers.h"
 
 /* Where a composed message's payload goes until a candidate takes it (Cand.dl_tmpl): a String the injection
    member's facets admit, alphanumeric so its JSON spelling is itself between quotes. */
@@ -239,6 +243,9 @@ typedef struct {
        collapse into `tried:0,resumed:0`. A withdrawal creates the slot and raises nothing else, so add_pending
        reads this to account for an entry standing at `tried:0`. */
     int resumed_withdrawn;
+    /* Whether only a recipe member opened this search (refire_seed): no detection of this instance reached it,
+       so it states nothing a parked search states, and its member's fire is a re-fire record. */
+    int by_recipe;
     /* Has detection opened this search (add_pending). This is not the same as having created the slot: a cold
        resume runs at engine init, so in a resuming session it creates the slot first, and only detection,
        standing at the sink with the value that arrived, can take the probe and the re-injection path. */
@@ -315,6 +322,7 @@ static int              sink_class_of_name(const char *name);
 /* Declared here for the fire marker, which solve_init installs above the store's definition. */
 static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act);
 static int  refire_fired(JSContext *ctx, const Flow *f, char *acts);
+static int  chain_take(const Flow *f, uint64_t **chain, int **doc);
 static Cand *search_of(const char *src, int sink);
 
 /* A fire-verified PoC. The sink is held as its class, because every fact the reproduction envelope states (CSP,
@@ -324,21 +332,11 @@ static Cand *search_of(const char *src, int sink);
 /* `pre` is the precondition the fired run proved its bytes rest on (record_sink), owned; NULL where none. */
 /* `gates` is the JSON array of the attacker sources beside the root the fired run delivered (emit_gates), NULL for
    none. `attack` is the attacker's ordered steps the fired world delivered (attack_json), owned. */
-/* `fired` is the fired flow's own recipe (fired_recipe_take), which a re-fire (solve_refire) replays from the
-   baseline with another marker in the witness's slot; `rf` the re-fires asked of this finding, `rf_seeded` the
-   cursor of those seeded. */
-typedef struct {
-    void *path;       /* decide_freeze_path at the fire: a reference on the frozen segment */
-    FlowAcct *acct;   /* the fired flow's family account (flow_route_hold), the one its re-fire joins */
-    uint64_t *chain; int *chain_doc; int chain_n;   /* the drives that flow had called, as cand_learn_path takes */
-    char *payload;    /* the substitution it carried, before concolic_candidate_poc shaped the record's `poc` */
-    char *dl;         /* its deliveries (flow_deliveries_text), NULL for none */
-} FiredRecipe;
-/* One re-fire: the session marker it carries, and once its flow fired, the record's bytes for that session (`poc`,
-   `attack`, and `acts` where the finding states acts), all owned; `poc` NULL until the fire. */
-typedef struct { char *marker; char *poc; char *attack; char *acts; } Refire;
+/* `recipe` is the fired world's recipe in solver/recipe.h's format (fired_recipe), `recipe_len` its length and
+   `digest` its SHA-256; `marker` the witness marker its payload fired under. */
 typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates;
-                 char *attack; FiredRecipe fired; Refire *rf; int nrf, rf_seeded; }
+                 char *attack; char *recipe; size_t recipe_len; char digest[65];
+                 char marker[SOLVE_WITNESS_MARKER_DIGITS + 1]; }
         Finding;
 static Finding *g_sinks = NULL; static int g_sinks_n = 0, g_sinks_cap = 0;
 
@@ -458,14 +456,6 @@ static void fire_observed(JSContext *ctx, Flow *f) {
                 acts != NULL);
 }
 
-/* The witness: the expression every breakout runs when it fires, the bytes live verify sends unchanged. It posts
-   the marker to the window that opened or embeds the delivered document, the attacker page. The marker is a
-   number so the witness carries no quote, space, `<`, `=`, `#` or `%` for a context or a percent-encode set to
-   act on; the targetOrigin `*` is spelled String.fromCharCode(42) for the same reason. It begins with `void`,
-   a word, so ECMAScript §12.10.1 "Rules of Automatic Semicolon Insertion" treats it as the identifier call
-   it replaced. */
-#define WITNESS_HEAD "void(opener||parent).postMessage("
-#define WITNESS_TAIL ",String.fromCharCode(42))"
 static char g_witness_marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
 static char g_witness[sizeof WITNESS_HEAD + SOLVE_WITNESS_MARKER_DIGITS + sizeof WITNESS_TAIL];
 
@@ -515,28 +505,161 @@ static int witness_marker_is(const char *marker)
     return n == SOLVE_WITNESS_MARKER_DIGITS && strspn(marker, "0123456789") == n && marker[0] != '0';
 }
 
-/* A fire of flow `f` that is a re-fire (solve_refire) of a finding: its record's bytes for the re-fire's session,
-   composed from this world as record_sink composes the finding's, taking `acts`. Answers 0, taking nothing, for a
-   fire whose marker no re-fire of its finding carries. A re-fire pays nothing: the finding is the identity. */
-static int refire_fired(JSContext *ctx, const Flow *f, char *acts)
+/* A re-fire: a recipe seeded as one frontier member under a session's marker (solve_recipe_member). `r` is the
+   recipe read back from its text and `digest` that text's SHA-256; `gsrc`/`gval` and `co` are its `G` and `C`
+   entries as concolic_set_gates and concolic_set_cosources read them, and `payload` its payload filled with
+   `marker`. Once its member fired, `poc`, `attack` and `acts` are that session's record, all owned, and
+   `diverged` names the divergence rule's reason (solver/recipe.h) where the fire is not the recipe's re-fire. */
+typedef struct {
+    Recipe *r;
+    char digest[65], marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
+    int cls, seeded;
+    char **gsrc, **gval, **co, *payload;
+    char *poc, *attack, *acts;
+    const char *diverged;
+} Refire;
+static Refire *g_refires = NULL;
+static int g_refires_n = 0;
+
+/* The re-fire flow `f` is a member of: its search's (class, source) and its witness's marker, or NULL. */
+static Refire *refire_of(const Flow *f)
 {
     int cls = sink_class_of_name(fire_target_sink(&f->fire));
     CandWitness w;
-    const Cand *e;
-    Refire *rf = NULL;
 
-    if (!cand_witness(f, w)) return 0;
-    for (int i = 0; i < g_sinks_n && !rf; i++) {
-        if (g_sinks[i].cls != cls || strcmp(g_sinks[i].source, f->cand_src)) continue;
-        for (int k = 0; k < g_sinks[i].nrf && !rf; k++)
-            if (!strncmp(g_sinks[i].rf[k].marker, witness_marker_of(w), SOLVE_WITNESS_MARKER_DIGITS))
-                rf = &g_sinks[i].rf[k];
+    if (!f->cand_payload || !cand_witness(f, w)) return NULL;
+    for (int i = 0; i < g_refires_n; i++)
+        if (g_refires[i].cls == cls && !strcmp(g_refires[i].r->src, f->cand_src) &&
+            !strncmp(g_refires[i].marker, witness_marker_of(w), SOLVE_WITNESS_MARKER_DIGITS))
+            return &g_refires[i];
+    return NULL;
+}
+
+/* The replies flow `f`'s path consumed, appended to `r` as `R` entries: each answered record of its trail once, in
+   arrival order, with the occurrence of its identity among them. A reply this engine modelled (an unobserved
+   record) is no input of the run and states none. */
+static void trail_replies(JSContext *ctx, const Flow *f, Recipe *r)
+{
+    uint64_t *ids = NULL;
+    int n = 0;
+
+    for (const ReplyTrailRow *t = f->trail; t; t = reply_trail_up(t)) {
+        if (n && ids[n - 1] == reply_trail_id(t)) continue;
+        ids = realloc(ids, (size_t)(n + 1) * sizeof *ids);
+        CHECK(ids != NULL, "solve: OOM walking a fired path's replies");
+        ids[n++] = reply_trail_id(t);
     }
+    for (int i = n - 1; i >= 0; i--) {
+        const ReplyRecord *rec = reply_record_by_id(ids[i]);
+        JSValue v = reply_record_reply(ctx, rec);
+        ReplyRecordKey k;
+        RecipeReply rep = { 0 };
+        char *hdr = NULL;
+
+        if (!JS_IsNull(v) && fetch_reply_unobserved(ctx, v)) { JS_FreeValue(ctx, v); continue; }
+        reply_record_key(rec, &k);
+        rep.method = (char *)k.method; rep.mode = (char *)k.mode; rep.policy = (char *)k.referrer_policy;
+        rep.referrer = (char *)k.referrer; rep.url = (char *)k.url; rep.credentials = (char *)k.credentials;
+        if (k.has_body)
+            for (int b = 0; b < REPLY_BODY_DIGEST_LEN; b++) snprintf(rep.body + 2 * b, 3, "%02x", k.body_digest[b]);
+        for (int j = 0; j < r->nreply; j++) {
+            const RecipeReply *o = &r->reply[j];
+
+            rep.occurrence += !strcmp(o->method, rep.method) && !strcmp(o->mode, rep.mode) &&
+                              !strcmp(o->policy, rep.policy) && !strcmp(o->referrer, rep.referrer) &&
+                              !strcmp(o->url, rep.url) && !strcmp(o->credentials, rep.credentials) &&
+                              !strcmp(o->body, rep.body);
+        }
+        rep.status = -1;
+        hdr = reclaim_strdup("");
+        CHECK(hdr != NULL, "solve: OOM stating a reply's header list");
+        if (!JS_IsNull(v)) {
+            HeaderList hl = { 0 };
+            JSValue body = fetch_reply_body(ctx, v);
+            size_t bn, at = 0;
+            const uint8_t *bytes = fetch_body_bytes(ctx, body, &bn);
+            uint8_t d[32];
+            SecureHash h;
+
+            rep.status = fetch_reply_status(ctx, v);
+            fetch_reply_header_list(ctx, v, &hl);
+            for (int e = 0; e < hl.n; e++) {
+                size_t add = strlen(hl.e[e].name) + strlen(hl.e[e].value) + 4;
+
+                DCHECK(!hl.e[e].shape, "a reply the zone handed holds a header whose value is no bytes");
+                hdr = realloc(hdr, at + add + 1);
+                CHECK(hdr != NULL, "solve: OOM stating a reply's header list");
+                at += (size_t)snprintf(hdr + at, add + 1, "%s: %s\r\n", hl.e[e].name, hl.e[e].value);
+            }
+            header_list_free(&hl);
+            secure_hash_init(&h, SECURE_HASH_SHA256);
+            secure_hash_update(&h, bytes, bn);
+            secure_hash_finish(&h, d, sizeof d);
+            for (int b = 0; b < 32; b++) snprintf(rep.digest + 2 * b, 3, "%02x", d[b]);
+            JS_FreeValue(ctx, body);
+        }
+        rep.headers = hdr;
+        recipe_add_reply(r, &rep);
+        free(hdr);
+        JS_FreeValue(ctx, v);
+    }
+    free(ids);
+}
+
+/* Why the fire of re-fire `rf`'s member `f` (the running flow) is not the recipe's re-fire, by recipe.h's
+   divergence rule, or NULL when every entry the recipe states was met. */
+static const char *refire_divergence(JSContext *ctx, Refire *rf, const Flow *f)
+{
+    const Recipe *r = rf->r;
+    Recipe *now = recipe_new();
+    const char *why = NULL;
+    uint64_t *chain;
+    int *doc, called;
+
+    if (decide_answers_unmet()) why = "a forced arm the recipe states was never asked, or was decided on the other arm";
+    called = chain_take(f, &chain, &doc);
+    if (!why && called != r->ndrive) why = "a drive the recipe states was never called";
+    for (int i = 0; !why && i < called; i++)
+        if (chain[i] != r->drive[i].locator || doc[i] != r->drive[i].doc)
+            why = "a drive the recipe states was never called";
+    free(chain); free(doc);
+    trail_replies(ctx, f, now);
+    for (int i = 0; !why && i < r->nreply; i++) {
+        const RecipeReply *a = &r->reply[i];
+        int met = 0;
+
+        for (int j = 0; !met && j < now->nreply; j++) {
+            const RecipeReply *b = &now->reply[j];
+
+            met = !strcmp(a->method, b->method) && !strcmp(a->mode, b->mode) && !strcmp(a->policy, b->policy) &&
+                  !strcmp(a->referrer, b->referrer) && !strcmp(a->url, b->url) &&
+                  !strcmp(a->credentials, b->credentials) && !strcmp(a->body, b->body) &&
+                  a->occurrence == b->occurrence && a->status == b->status && !strcmp(a->headers, b->headers) &&
+                  !strcmp(a->digest, b->digest);
+        }
+        if (!met) why = "a reply the recipe states was never asked, or was answered otherwise";
+    }
+    recipe_free(now);
+    return why;
+}
+
+/* A fire of flow `f` that is a re-fire's member: the session's record composed from this world as record_sink
+   composes a finding's, taking `acts`. Answers 0, taking nothing, for a fire no re-fire owns. A re-fire pays
+   nothing: the recipe's finding is the identity. A later fire by another arm replaces a record only where the
+   first diverged and the later one does not. */
+static int refire_fired(JSContext *ctx, const Flow *f, char *acts)
+{
+    Refire *rf = refire_of(f);
+    const char *why;
+
     if (!rf) return 0;
-    if (rf->poc) { free(acts); return 1; }   /* the re-fire's own fire was reached again, by another arm */
-    e = search_of(f->cand_src, cls);
-    CHECK(e != NULL && e->root != NULL, "a re-fire fired for a search this session has no root for");
-    rf->poc = concolic_candidate_poc(e->root, f->cand_payload, e->url_head, e->lead);
+    DCHECK(f == flow_running(), "a re-fire's fire was recorded for a flow that is not switched in");
+    if (rf->poc && !rf->diverged) { free(acts); return 1; }
+    why = refire_divergence(ctx, rf, f);
+    if (rf->poc && why) { free(acts); return 1; }
+    free(rf->poc); free(rf->attack); free(rf->acts);
+    rf->diverged = why;
+    rf->poc = concolic_candidate_poc(rf->r->root, f->cand_payload, rf->r->head, rf->r->lead);
     rf->attack = attack_json(ctx);
     rf->acts = acts;
     CHECK(rf->poc && rf->attack, "solve: OOM recording a re-fire's bytes");
@@ -1211,6 +1334,7 @@ static void add_pending(const char *src, const char *root, int sink) {
     Cand *e = sink_search(src, sink, &created);
     const SinkClass *sc;
 
+    e->by_recipe = 0;
     /* Before the early returns, because most detections find this entry rather than create it; on a found entry
        this is the equality assert that says both ends of the cold tier agree on how these bytes arrive. */
     cand_learn_root(e, root);
@@ -1349,27 +1473,51 @@ static char *gates_json(void) {
     return out;
 }
 
-/* The recipe of the running flow, which just fired: its path frozen here, its account, its called drives, its
-   payload and its deliveries, so a re-fire replays exactly the decisions the proof took. */
-static FiredRecipe fired_recipe_take(void) {
-    const Flow *f = flow_running();
-    FiredRecipe r = { 0 };
+/* One decided truth of the fired path as a forced arm of its recipe: a question it forked at (a slot of its
+   vector) that no example answered, over a subject no delivered source roots. */
+static void fired_answer(const char *key, int truth, int seen, void *ud)
+{
+    uint32_t roots;
 
-    CHECK(f != NULL && f->cand_payload != NULL, "a fire's recipe was taken with no candidate flow switched in");
-    r.path = decide_freeze_path();
-    r.acct = flow_route_hold(f);
-    r.chain_n = chain_take(f, &r.chain, &r.chain_doc);
-    r.payload = reclaim_strdup(f->cand_payload);
-    CHECK(r.payload != NULL, "solve: OOM keeping a fired PoC's recipe");
-    r.dl = flow_deliveries_text(f);
-    return r;
+    if (seen || !decide_running_asked(key, &roots) || concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_NONE)
+        return;
+    recipe_add_answer(ud, key, truth);
 }
 
-static void fired_recipe_free(FiredRecipe *r) {
-    decide_blob_free(r->path);
-    flow_route_drop(r->acct);
-    free(r->chain); free(r->chain_doc); free(r->payload); free(r->dl);
-    *r = (FiredRecipe){ 0 };
+/* The running flow's recipe (solver/recipe.h), which just fired search `e`'s finding `fd`: the inputs a re-fire
+   executes, into `fd`'s recipe, its length, its digest and the marker its witness fired under. */
+static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
+{
+    const Flow *f = flow_running();
+    Recipe *r = recipe_new();
+    uint64_t *chain;
+    int *doc, called;
+    CandWitness w;
+
+    CHECK(f != NULL && f->cand_payload != NULL && cand_witness(f, w),
+          "a fire's recipe was taken with no candidate flow carrying a witness switched in");
+    memcpy(fd->marker, witness_marker_of(w), SOLVE_WITNESS_MARKER_DIGITS);
+    fd->marker[SOLVE_WITNESS_MARKER_DIGITS] = 0;
+    r->sink = reclaim_strdup(sink_name(e->sink));
+    r->src = reclaim_strdup(f->cand_src);
+    r->root = reclaim_strdup(e->root);
+    r->chain = concolic_source_chain(e->root);
+    r->head = e->url_head ? reclaim_strdup(e->url_head) : NULL;
+    CHECK(r->sink && r->src && r->root && (!e->url_head || r->head), "solve: OOM composing a fired recipe");
+    r->lead = e->lead;
+    recipe_pieced_of(&r->payload, f->cand_payload);
+    for (int i = 0; i < e->nsite; i++) recipe_add_write(r, e->site[i].frames, e->site[i].path);
+    for (int i = 0; i < e->ngate; i++) recipe_add_gate(r, e->gate_src[i], e->gate_val[i]);
+    for (int i = 0; i < e->nco; i++) recipe_add_cosource(r, e->co_src[i]);
+    for (int i = 0; i < f->cand_dn; i++) recipe_add_delivery(r, f->cand_dsrc[i], f->cand_dval[i]);
+    called = chain_take(f, &chain, &doc);
+    for (int i = 0; i < called; i++) recipe_add_drive(r, chain[i], doc[i]);
+    free(chain); free(doc);
+    concolic_truths_each(fired_answer, r);
+    trail_replies(ctx, f, r);
+    fd->recipe = recipe_write(r, &fd->recipe_len);
+    recipe_digest_hex(fd->recipe, fd->recipe_len, fd->digest);
+    recipe_free(r);
 }
 
 static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act) {
@@ -1432,8 +1580,8 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         .pre = fired_precondition(twin->root),
         .gates = gates_json(),
         .attack = attack_json(ctx),
-        .fired = fired_recipe_take(),
     };
+    fired_recipe(ctx, twin, f);
     /* A half-stored finding is a corrupt one, not a lost one: `solved` strcmps the source, and solve_json_array
        writes the PoC and the root straight into the report. */
     CHECK(f->source && f->poc && f->root && f->attack,
@@ -2484,58 +2632,130 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
    PoC. Idempotent, so the scheduler asks again whenever the frontier drains: a derived breakout is appended
    after its probe has run and a sink in late-loaded code is found after the first drain, and the cursor
    picks both up without seeding anything twice. */
+int solve_refires_owed(void) {
+    for (int i = 0; i < g_refires_n; i++)
+        if (!g_refires[i].seeded) return 1;
+    return 0;
+}
+
 int solve_seeds_owed(void) {
     for (int i = 0; i < g_pending_n; i++)
         if (search_seeds(&g_pending[i]) &&
             (g_pending[i].seeded < g_pending[i].npl || g_pending[i].vf_seeded < g_pending[i].nvf)) return 1;
-    for (int i = 0; i < g_sinks_n; i++)
-        if (g_sinks[i].rf_seeded < g_sinks[i].nrf) return 1;
-    return 0;
+    return solve_refires_owed();
 }
 
-/* `s` (owned copy, malloc'd) with every witness it holds carrying `marker` in its slot. The marker's class has
-   one length, so a length-prefixed text (flow_deliveries_text) stays well formed. */
-static char *witness_remarked(const char *s, const char *marker)
+int solve_recipe_member(const char *text, size_t len, const char *marker, const char **why)
 {
-    char *out = reclaim_strdup(s), *h;
+    Recipe *r;
+    Refire *rf;
+    char digest[65];
+    int cls = -1, slot = 0;
+    const Cand *e;
 
-    CHECK(out != NULL, "solve: OOM placing a re-fire's marker");
-    for (h = strstr(out, WITNESS_HEAD); h; h = strstr(h + 1, WITNESS_HEAD)) {
-        char *m = h + sizeof WITNESS_HEAD - 1;
-
-        if (strspn(m, "0123456789") == SOLVE_WITNESS_MARKER_DIGITS &&
-            !strncmp(m + SOLVE_WITNESS_MARKER_DIGITS, WITNESS_TAIL, sizeof WITNESS_TAIL - 1))
-            memcpy(m, marker, SOLVE_WITNESS_MARKER_DIGITS);
-    }
-    return out;
+    CHECK(witness_marker_is(marker), "a re-fire's marker is outside the witness marker's class: fifteen decimal "
+                                     "digits, the first not zero");
+    if (!strcmp(marker, g_witness_marker)) { *why = "the marker is this instance's own analysis marker"; return 0; }
+    if (!(r = recipe_read(text, len, why))) return 0;
+    for (int i = 0; i < SINK_CLASS_N; i++)
+        if (!strcmp(SINKS[i].name, r->sink)) cls = i;
+    for (int i = 0; i < r->payload.n; i++) slot |= r->payload.p[i].lit == NULL;
+    e = cls < 0 ? NULL : search_of(r->src, cls);
+    recipe_digest_hex(text, len, digest);
+    *why = cls < 0 ? "the recipe names a sink class this build does not have"
+         : !slot ? "the recipe's payload carries no witness slot"
+         : !r->nwrite ? "the recipe names no sink write"
+         : e && e->root && strcmp(e->root, r->root) ? "this instance's search for the recipe's finding has another root"
+         : NULL;
+    for (int i = 0; !*why && i < g_refires_n; i++)
+        if (!strcmp(g_refires[i].digest, digest) && !strcmp(g_refires[i].marker, marker))
+            *why = "the recipe was already asked under this marker";
+    for (int i = 0; !*why && i < g_sinks_n; i++)
+        if (g_sinks[i].recipe && !strcmp(g_sinks[i].digest, digest) && !strcmp(g_sinks[i].marker, marker))
+            *why = "the marker is the one the recipe's finding fired under";
+    if (*why) { recipe_free(r); return 0; }
+    g_refires = realloc(g_refires, (size_t)(g_refires_n + 1) * sizeof *g_refires);
+    CHECK(g_refires != NULL, "solve: OOM queueing a re-fire");
+    rf = &g_refires[g_refires_n++];
+    *rf = (Refire){ .r = r, .cls = cls };
+    memcpy(rf->digest, digest, sizeof digest);
+    memcpy(rf->marker, marker, SOLVE_WITNESS_MARKER_DIGITS + 1);
+    rf->gsrc = reclaim_malloc((size_t)(r->ngate + 1) * sizeof *rf->gsrc);
+    rf->gval = reclaim_malloc((size_t)(r->ngate + 1) * sizeof *rf->gval);
+    rf->co = reclaim_malloc((size_t)(r->ncosrc + 1) * sizeof *rf->co);
+    CHECK(rf->gsrc && rf->gval && rf->co, "solve: OOM queueing a re-fire");
+    for (int i = 0; i < r->ngate; i++) { rf->gsrc[i] = r->gate[i].src; rf->gval[i] = r->gate[i].val; }
+    for (int i = 0; i < r->ncosrc; i++) rf->co[i] = r->cosrc[i];
+    rf->payload = recipe_pieced_fill(&r->payload, marker);
+    return 1;
 }
 
 int solve_refire(const char *src, const char *sink_name, const char *marker)
 {
-    CandWitness w;
-    Finding *fd = NULL;
-    void *grown;
-    int cls = -1;
+    const char *why;
 
-    for (int i = 0; i < SINK_CLASS_N; i++)
-        if (!strcmp(SINKS[i].name, sink_name)) cls = i;
+    for (int i = 0; i < g_sinks_n; i++)
+        if (!strcmp(SINKS[g_sinks[i].cls].name, sink_name) && !strcmp(g_sinks[i].source, src))
+            return g_sinks[i].recipe && solve_recipe_member(g_sinks[i].recipe, g_sinks[i].recipe_len, marker, &why);
     CHECK(witness_marker_is(marker), "a re-fire's marker is outside the witness marker's class: fifteen decimal "
                                      "digits, the first not zero");
-    for (int i = 0; i < g_sinks_n && !fd; i++)
-        if (g_sinks[i].cls == cls && !strcmp(g_sinks[i].source, src)) fd = &g_sinks[i];
-    if (!fd || !payload_witness(fd->fired.payload, w)) return 0;
-    /* A re-fire under the analysis marker or the fired one would be the finding's own fire again. */
-    if (!strcmp(marker, g_witness_marker) || !strncmp(witness_marker_of(w), marker, SOLVE_WITNESS_MARKER_DIGITS))
-        return 0;
-    for (int k = 0; k < fd->nrf; k++)
-        if (!strcmp(fd->rf[k].marker, marker)) return 0;
-    grown = realloc(fd->rf, (size_t)(fd->nrf + 1) * sizeof *fd->rf);
-    CHECK(grown, "solve: OOM queueing a re-fire");
-    fd->rf = grown;
-    fd->rf[fd->nrf] = (Refire){ reclaim_strdup(marker), NULL, NULL, NULL };
-    CHECK(fd->rf[fd->nrf].marker != NULL, "solve: OOM queueing a re-fire");
-    fd->nrf++;
-    return 1;
+    return 0;
+}
+
+/* Re-fire `rf`'s one frontier member: a from-baseline flow carrying the recipe's payload under its marker, its
+   deliveries, its forced arms as answers and its drives, in a family of its own. Its search is this instance's
+   for the recipe's finding, or one the recipe opens. */
+static void refire_seed(JSContext *ctx, Refire *rf)
+{
+    const Recipe *r = rf->r;
+    int created = 0;
+    Cand *e = sink_search(r->src, rf->cls, &created);
+    Flow *f;
+
+    if (created) e->by_recipe = 1;
+    cand_learn_root(e, r->root);
+    for (int i = 0; i < r->nwrite; i++) search_learn_site(e, (WriteSite){ r->write[i].frames, r->write[i].path });
+    e->tried++;
+    e->resumed++;
+    g_cands_seeded++;
+    if (r->chain) concolic_declare_source_chain(r->chain);
+    f = flow_add_unseeded(ctx, JS_UNDEFINED, WORLD_NONE);
+    f->cand_src = reclaim_strdup(r->src);
+    f->cand_payload = reclaim_strdup(rf->payload);
+    CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a re-fire");
+    fire_target_sink_set(&f->fire, sink_name(rf->cls));
+    /* The payload rides the flow, not a row of the search's list, as a cold-resumed candidate's does. */
+    f->cand_resumed = 1;
+    for (int i = 0; i < r->ndl; i++) {
+        char *v = recipe_pieced_fill(&r->dl[i].val, rf->marker);
+
+        flow_delivery_add(f, r->dl[i].src, v);
+        free(v);
+    }
+    flow_observed_class_moved(f);
+    flow_seed(f);
+    DCHECK(f->dec_blob == NULL && f->pin_blob == NULL && !f->started,
+           "a freshly added flow already carries decision state");
+    /* A fresh member at the frontier's clock, standing on no recorded path: decide_enter takes its answers. */
+    if (r->nans) {
+        const char **keys = reclaim_malloc((size_t)r->nans * sizeof *keys);
+        int *arms = reclaim_malloc((size_t)r->nans * sizeof *arms);
+
+        CHECK(keys && arms, "solve: OOM seeding a re-fire's forced arms");
+        for (int i = 0; i < r->nans; i++) { keys[i] = r->ans[i].key; arms[i] = r->ans[i].arm; }
+        f->dec_blob = decide_blob_answering(keys, arms, r->nans);
+        free(keys); free(arms);
+    }
+    if (r->ndrive) {
+        uint64_t *loc = reclaim_malloc((size_t)r->ndrive * sizeof *loc);
+        int *doc = reclaim_malloc((size_t)r->ndrive * sizeof *doc);
+
+        CHECK(loc && doc, "solve: OOM seating a re-fire's drives");
+        for (int i = 0; i < r->ndrive; i++) { loc[i] = r->drive[i].locator; doc[i] = r->drive[i].doc; }
+        engine_orphan_wait_seat(f, loc, doc, r->ndrive);
+        free(loc); free(doc);
+    }
+    rf->seeded = 1;
 }
 
 /* One `<n>:<bytes>` field of a deliveries text at `*p`, as a borrowed span; advances past it. The text is this
@@ -2852,27 +3072,9 @@ int solve_seed_candidates(JSContext *ctx) {
                "a detected sink has neither a candidate to run nor a run behind it — its class opened no "
                "search for it, so it would be reported as parked forever with nothing ever tried");
     }
-    /* A re-fire: the finding's own recipe from the baseline, the session's marker in its witness's slot. */
-    for (int i = 0; i < g_sinks_n; i++) {
-        Finding *fd = &g_sinks[i];
-        Cand *e = search_of(fd->source, fd->cls);
-
-        CHECK(e != NULL, "a finding is being re-fired with no search behind it — record_sink CHECKs the twin");
-        for (; fd->rf_seeded < fd->nrf; fd->rf_seeded++) {
-            const char *m = fd->rf[fd->rf_seeded].marker;
-            char *payload = witness_remarked(fd->fired.payload, m);
-            char *dl = fd->fired.dl ? witness_remarked(fd->fired.dl, m) : NULL;
-            Flow *f = seed_from_baseline(ctx, e, fd->fired.path, fd->fired.acct, fd->fired.chain,
-                                         fd->fired.chain_doc, fd->fired.chain_n, payload);
-
-            if (dl) flow_deliveries_parse(f, dl);
-            free(payload);
-            free(dl);
-            added++;
-            g_cands_seeded++;
-            e->tried++;
-        }
-    }
+    /* A re-fire: the one member each queued recipe is. */
+    for (int i = 0; i < g_refires_n; i++)
+        if (!g_refires[i].seeded) { refire_seed(ctx, &g_refires[i]); added++; }
     return added;
 }
 
@@ -2958,6 +3160,7 @@ static void observe_runway(Cand *e, const Flow *f) {
 void solve_flow_begin(Flow *f) {
     const char *root = NULL, *head = NULL;
     const Cand *rc = NULL;
+    const Refire *rf = NULL;
     char *const *gsrc = NULL, *const *gval = NULL, *const *ghead = NULL;
     int ngate = 0, lead = 0;
 
@@ -2975,6 +3178,14 @@ void solve_flow_begin(Flow *f) {
         gsrc = rc ? rc->gate_src : NULL;
         gval = rc ? rc->gate_val : NULL;
         ngate = rc ? rc->ngate : 0;
+        /* A re-fire's member is delivered as its recipe states, whatever its search has learned since. */
+        if ((rf = refire_of(f))) {
+            head = rf->r->head;
+            lead = rf->r->lead;
+            gsrc = rf->gsrc;
+            gval = rf->gval;
+            ngate = rf->r->ngate;
+        }
     } else if (f && f->cand_src && f->fire.kind == FIRE_REQUEST) {
         root = f->cand_src;
         head = witness_verify_head(fire_target_key(&f->fire));
@@ -2983,7 +3194,8 @@ void solve_flow_begin(Flow *f) {
     concolic_set_candidate(f ? f->cand_src : NULL, root, f ? f->cand_payload : NULL, head, lead);
     concolic_set_deliveries(f ? f->cand_dsrc : NULL, f ? f->cand_dval : NULL, f ? f->cand_dn : 0);
     concolic_set_gates(gsrc, gval, ghead, ngate);
-    concolic_set_cosources(rc ? rc->co_src : NULL, rc ? rc->nco : 0);
+    if (rf) concolic_set_cosources(rf->co, rf->r->ncosrc);
+    else concolic_set_cosources(rc ? rc->co_src : NULL, rc ? rc->nco : 0);
     endpoint_suppress(f && f->cand_src ? 1 : 0);
     /* A witness verification substitutes and suppresses like a sink candidate and is no search's: its sinks
        take the exploration arm, which detect_sink then declines. */
@@ -3280,6 +3492,29 @@ static void emit_delivery(JsonBuf *b, JSContext *ctx, const Cand *e, const char 
    how far its search got and the constraint every candidate had to survive; for `innerHTML` fed from
    `location.hash` the fragment set contains `<`, which is a constraint and not a claim that the sink is safe,
    since a page that decodes its fragment breaks out with the same candidate. */
+int solve_refires_json(JsonBuf *b) {
+    int m = 0;
+
+    json_buf_raw(b, "[");
+    for (int i = 0; i < g_refires_n; i++) {
+        const Refire *rf = &g_refires[i];
+
+        if (!rf->poc) continue;
+        json_buf_raw(b, m++ ? ",{" : "{");
+        json_buf_key(b, "marker"); json_buf_str(b, rf->marker);
+        json_buf_raw(b, ","); json_buf_key(b, "recipeDigest"); json_buf_str(b, rf->digest);
+        json_buf_raw(b, ","); json_buf_key(b, "sink"); json_buf_str(b, rf->r->sink);
+        json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, rf->r->src);
+        if (rf->diverged) { json_buf_raw(b, ","); json_buf_key(b, "diverged"); json_buf_str(b, rf->diverged); }
+        json_buf_raw(b, ","); json_buf_key(b, "poc"); json_buf_str(b, rf->poc);
+        if (rf->acts) { json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, rf->acts); }
+        json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, rf->attack);
+        json_buf_raw(b, "}");
+    }
+    json_buf_raw(b, "]");
+    return 1;
+}
+
 int solve_json_array(JsonBuf *b, JSContext *ctx) {
     int n = 0;
     json_buf_raw(b, "[");
@@ -3361,23 +3596,16 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, g_sinks[i].acts);
         }
         json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, g_sinks[i].attack);
-        /* The re-fires that fired, each a session's bytes beside the finding's (solve_refire). */
-        {
-            int m = 0;
+        /* The recipe it fired from (solver/recipe.h), as hex since its fields hold any octet, and its digest. */
+        json_buf_raw(b, ","); json_buf_key(b, "recipeDigest"); json_buf_str(b, g_sinks[i].digest);
+        json_buf_raw(b, ","); json_buf_key(b, "recipe"); json_buf_raw(b, "\"");
+        for (size_t k = 0; k < g_sinks[i].recipe_len; k++) {
+            char hx[3];
 
-            for (int k = 0; k < g_sinks[i].nrf; k++) {
-                const Refire *rf = &g_sinks[i].rf[k];
-
-                if (!rf->poc) continue;
-                json_buf_raw(b, m++ ? ",{" : ",\"refires\":[{");
-                json_buf_key(b, "marker"); json_buf_str(b, rf->marker);
-                json_buf_raw(b, ","); json_buf_key(b, "poc"); json_buf_str(b, rf->poc);
-                if (rf->acts) { json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, rf->acts); }
-                json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, rf->attack);
-                json_buf_raw(b, "}");
-            }
-            if (m) json_buf_raw(b, "]");
+            snprintf(hx, sizeof hx, "%02x", (unsigned char)g_sinks[i].recipe[k]);
+            json_buf_raw(b, hx);
         }
+        json_buf_raw(b, "\"");
         json_buf_raw(b, "}");
     }
     /* The live flows of each search, walked once for the population assert below; dev-only, as the assert is. */
@@ -3393,7 +3621,7 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
 #endif
     for (int i = 0; i < g_pending_n; i++) {
         char t[32];
-        if (solved(g_pending[i].sink, g_pending[i].src)) continue;
+        if (solved(g_pending[i].sink, g_pending[i].src) || g_pending[i].by_recipe) continue;
         if (n++) json_buf_raw(b, ",");
         json_buf_raw(b, "{"); json_buf_key(b, "sink"); json_buf_str(b, sink_name(g_pending[i].sink));
         json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, g_pending[i].src);
@@ -3667,12 +3895,15 @@ void solve_free(void) {
     for (int i = 0; i < g_sinks_n; i++) {
         free(g_sinks[i].source); free(g_sinks[i].root); free(g_sinks[i].poc); free(g_sinks[i].acts);
         free(g_sinks[i].pre); free(g_sinks[i].gates); free(g_sinks[i].attack);
-        fired_recipe_free(&g_sinks[i].fired);
-        for (int k = 0; k < g_sinks[i].nrf; k++) {
-            free(g_sinks[i].rf[k].marker); free(g_sinks[i].rf[k].poc); free(g_sinks[i].rf[k].attack);
-            free(g_sinks[i].rf[k].acts);
-        }
-        free(g_sinks[i].rf);
+        free(g_sinks[i].recipe);
     }
     free(g_sinks); g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
+    for (int i = 0; i < g_refires_n; i++) {
+        Refire *rf = &g_refires[i];
+
+        recipe_free(rf->r);
+        free(rf->gsrc); free(rf->gval); free(rf->co); free(rf->payload);
+        free(rf->poc); free(rf->attack); free(rf->acts);
+    }
+    free(g_refires); g_refires = NULL; g_refires_n = 0;
 }
