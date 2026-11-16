@@ -2685,6 +2685,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pocaddr.h"
 #include "fixture/witnessclass.h"
 #include "fixture/refire.h"
+#include "fixture/determinism.h"
 #include "fixture/msgimgload.h"
 #include "fixture/getiterfork.h"
 #include "fixture/paattach.h"
@@ -3645,6 +3646,7 @@ TF_DOCS[] = {
     { "pocaddr", HTML_POCADDR },
     { "witnessclass", HTML_WITNESSCLASS },
     { "refire", HTML_REFIRE },
+    { "determinism", HTML_DETERMINISM },
     { "tworoot", HTML_TWOROOT },
     { "msgimgload", HTML_MSGIMGLOAD },
     { "xwinfwd", HTML_XWINFWD },
@@ -27900,6 +27902,32 @@ static int rf_record_has(const char *js, const char *marker, int in_attack, cons
     return memmem(from, (size_t)(to - from), needle, strlen(needle)) != NULL;
 }
 
+/* The rows of the `determinism` document (fixture/determinism.h): the exploring session fires the fragment's write
+   with a recipe and emits both requests, and a fresh instance re-fires that recipe to the same write without
+   diverging. Whether two instances agree is engine/determinism.mjs's question, asked across processes. */
+TF_UNIT void probes_determinism(const char *js, Probe *tab, int *n) {
+    char hs[1024] = "";
+    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    int path = !!strstr(js, "\"/api/dt-path\""), clock = !!strstr(js, "\"/api/dt-clock\"");
+    const char *f_why = NULL, *q_why = NULL, *r_why = NULL, *w = "postMessage(" TF_REFIRE_FRESH ",";
+    int f_tt = 1, q_tt = 1, r_tt = 1;
+
+    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so dtOut's write never fired");
+    fold_row(&f_tt, &f_why, strstr(js, "\"recipe\":\"") != NULL, "dtOut's fired finding states no recipe");
+    fold_row(&q_tt, &q_why, path && clock, "the page's two requests were not both emitted");
+    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_FRESH, 0, w) == 1 && rf_record_has(js, TF_REFIRE_FRESH, 1, w) == 1,
+             "the fresh instance's re-fire of the recipe states no poc and attack carrying its own marker");
+    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the fresh instance's re-fire diverged from its recipe");
+    fold_row(&r_tt, &r_why, path && clock, "the fresh instance's re-fire did not emit both of the page's requests");
+    const Probe rows[] = {
+        { "dt-fired", f_tt, "dtOut", SESS_EXPLORE, f_why },
+        { "dt-requests", q_tt, "/api/dt-path", SESS_EXPLORE, q_why },
+        { "dt-refired", r_tt, "dtOut", SESS_REFIRE, r_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `refire` document (fixture/refire.h): a fired finding re-fired under two session markers states
    each session's bytes beside the finding's, and a session marker its filter refuses states none. */
 TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
@@ -37390,6 +37418,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_pocaddr);
     PROBES_DOC(probes_witnessclass);
     PROBES_DOC(probes_refire);
+    PROBES_DOC(probes_determinism);
     PROBES_DOC(probes_msgimgload);
     PROBES_DOC(probes_getiterfork);
     PROBES_DOC(probes_paattach);
@@ -52032,8 +52061,8 @@ int main(int argc, char **argv) {
     g_probe_ctx = ctx;
     g_sess = cold_park_path ? SESS_PARK : cold_resume_path ? SESS_RESUME : cold_whole_path ? SESS_WHOLE
            : refire_recipe_path ? SESS_REFIRE : SESS_EXPLORE;
-    DCHECK(!refire_recipe_path || (doc == HTML_REFIRE && !cold_doc),
-           "`--refire-recipe` was given for a document other than `refire`, or beside the cold round trip");
+    DCHECK(!refire_recipe_path || ((doc == HTML_REFIRE || doc == HTML_DETERMINISM) && !cold_doc),
+           "`--refire-recipe` was given for a document with no re-fire rows, or beside the cold round trip");
     lxb_html_document_t *dom = dom_document_create();
     /* SHARED: the fixture's ACTIVE document, whose tree every flow this run seeds reads.
        §13.2.4.5 ENABLED: this fixture's whole purpose is to run that document's scripts, so its parser takes
