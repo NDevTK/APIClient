@@ -2087,7 +2087,9 @@ static bool park_heap_slots(Flow *f, ParkCrossKinds *k, uint8_t **head, size_t *
    as a sale records it, and 3 for a keyed record in flight at the zone: pending_index_in_flight), then one
    JS_FlowGraphCrossWrite over the register array at the head's floor. NULL, with
    the gap kinds in `k`, when a part of it has no name; an empty register is not written. `*standing` is malloc'd,
-   one byte per record. */
+   one byte per record. A register holding a host request is the gap `register host request`: its rendezvous is
+   named by this session's mint and owed by this session's zone, so, as at a sale (engine.c's sale_unwritable),
+   the member replays and asks again, and no restore installs a register the owed set must hold. */
 static uint8_t *park_register(Flow *f, ParkCrossKinds *k, size_t *len, uint8_t **standing, int *standing_n)
 {
     ParkVals pv = { 0 };
@@ -2096,6 +2098,7 @@ static uint8_t *park_register(Flow *f, ParkCrossKinds *k, size_t *len, uint8_t *
     *standing = NULL;
     *standing_n = 0;
     if (JS_IsUndefined(f->pending) || pending_count(f->pending) == 0) return NULL;
+    if (pending_count_kind(f->pending, FLOW_PENDING_HOSTREQ) > 0) park_cross_kind(k, "register host request");
     park_vals_put(&pv, JS_DupValue(pending_ctx(), f->pending));
     b = park_slot_bytes(&pv, f->delta ? cow_delta_fork_gen((const CowDelta *)f->delta) : 0, "register", k, len);
     park_vals_free(&pv);

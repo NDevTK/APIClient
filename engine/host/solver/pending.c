@@ -1708,14 +1708,24 @@ JSValue pending_stand_ins(JSValueConst reg)
     return out;
 }
 
+/* A restore installs a register without placing it in the owed set, so the register it installs owes no
+   rendezvous: its writer hands every host request back first (engine.c's sale_unwritable, cold.c's
+   park_register gap). */
+static void pend_restore_owes_none(JSValueConst reg)
+{
+    DCHECKF(!JS_IsObject(reg) || pend_rv_owed(reg, PEND_RV_SYNC) + pend_rv_owed(reg, PEND_RV_ASYNC) == 0,
+            "a restored register is owed %d blocking and %d async rendezvous — the restore does not join it to the "
+            "owed set, so the host would never be asked; its writer must hand every host request back",
+            JS_IsObject(reg) ? pend_rv_owed(reg, PEND_RV_SYNC) : 0,
+            JS_IsObject(reg) ? pend_rv_owed(reg, PEND_RV_ASYNC) : 0);
+}
+
 int pending_track_states(JSValueConst reg, uint8_t **out)
 {
     int n = JS_IsObject(reg) ? pend_len(reg) : 0;
     uint8_t *t = malloc(n ? (size_t)n : 1);
 
-    CHECK(t != NULL, "engine: OOM recording a sold register's standing in the outstanding set");
-    DCHECK(!JS_IsObject(reg) || pend_rv_at(reg) < 0,
-           "a register owed a rendezvous was written for a restore — the sale writes only a register owing none");
+    CHECK(t != NULL, "engine: OOM recording a written register's standing in the outstanding set");
     for (int i = 0; i < n; i++) {
         JSValue e = pending_entry(reg, i);
         t[i] = pending_index_keyed(e) ? 2 : pending_index_tracked(e) ? 1 : 0;
@@ -1732,6 +1742,7 @@ void pending_restore(JSValueConst reg, JSValueConst stand_ins, const uint8_t *tr
 
     DCHECK(n == (JS_IsObject(reg) ? pend_len(reg) : 0),
            "a restored register holds another number of records than its sale recorded");
+    pend_restore_owes_none(reg);
     for (int i = 0; i < n; i++) {
         JSValue e = pending_entry(reg, i), c = JS_UNDEFINED;
         int answered = pending_get_int(e, PEND_HAVE_VALUE) || pending_entry_declined(e);
@@ -1764,6 +1775,7 @@ void pending_restore_crossed(JSValueConst reg, const uint8_t *track, int n)
 {
     DCHECK(n == (JS_IsObject(reg) ? pend_len(reg) : 0),
            "a rebuilt register holds another number of records than its record's standing names");
+    pend_restore_owes_none(reg);
     for (int i = 0; i < n; i++) {
         JSValue e = pending_entry(reg, i);
 
