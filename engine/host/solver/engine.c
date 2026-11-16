@@ -1186,7 +1186,7 @@ static long g_flows_sold_flows, g_flows_sold_cands;
    later without a counter fires there; a sale exit sells one member, so `sales == sold`. Instance totals like
    `g_flows_sold`, never per session: the question is whether the edge has ever fired. */
 static long g_reclaim_asks, g_reclaim_over, g_reclaim_unarmed, g_reclaim_floor, g_reclaim_shed, g_reclaim_sales,
-    g_reclaim_withdrawn, g_reclaim_raised;
+    g_reclaim_withdrawn, g_reclaim_raised, g_reclaim_trimmed;
 /* RAM pressure's policy (engine.h's engine_set_ram_share): the share in permille, the limit it is a share of (0:
    none known, so pressure sells nothing), and the sales it made, a subset of `g_flows_sold`. */
 static unsigned g_ram_share = ENGINE_RAM_SHARE_DEFAULT;
@@ -14694,6 +14694,13 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
         }
     }
     if (!tail) {
+        /* Then the arena's free pages, given back to the platform: under a memory cgroup the blocks the sales and
+           sheds freed stay charged until released, so a block no free chunk fits is refused while the live bytes
+           stand far below the limit. A trim that releases nothing answers the next ask. */
+        if (c_alloc_trim()) {
+            g_reclaim_trimmed++;
+            return 1;
+        }
         /* The ceiling is what the platform left at the last read, so the floor reads it afresh: headroom another
            process in the memory cgroup gave back since then funds the asker. */
         uint64_t was = g_ram_ceiling ? g_ram_ceiling : UINT64_MAX;
@@ -16790,6 +16797,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->paged_reserve      = g_reclaim_reserve;
     out->paged_withdrawn    = g_reclaim_withdrawn;
     out->paged_raised       = g_reclaim_raised;
+    out->paged_trimmed      = g_reclaim_trimmed;
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;
     cow_chain_out_stats(&out->chain_out_segs, &out->chain_out_bytes, &out->chain_spilled, &out->chain_filled);
@@ -16932,22 +16940,23 @@ void engine_frontier_census(EngineFrontierCensus *out)
             "%ld at engine_queue_fetched_script) — a door queued a program through a second compile door",
             out->net_prog_fetch_queued, out->net_prog_xhr_queued, out->net_prog_queued);
     /* And the refusal edge's own partition, which makes a zero `sold` readable: every engine_reclaim_tail call
-       leaves by one of eleven exits (a request past the whole limit, declined because the safepoint is unarmed,
+       leaves by one of twelve exits (a request past the whole limit, declined because the safepoint is unarmed,
        answered at the floor, a held snapshot shed, a sale, a written stub's bytes or a chain segment moved to the
-       disk tier, a written stub's snapshot shed, the sale's block given, a sale withdrawn, a ceiling raised), so
-       the arms are the whole of the asks, and this catches a twelfth exit added without a counter. `asks` alone
+       disk tier, a written stub's snapshot shed, the sale's block given, a sale withdrawn, the arena's free pages
+       given back, a ceiling raised), so the arms are the whole of the asks, and this catches a thirteenth exit
+       added without a counter. `asks` alone
        separates "the allocator never refused" from "the pager was consulted and could do nothing". A sale exit
        sells one flow, and a held snapshot's shed at the edge is one of the sheds `cuts_shed` counts. */
     DCHECKF(out->paged_over + out->paged_unarmed + out->paged_floor + out->paged_shed + out->paged_sales +
                 out->sold_spilled + out->chain_spilled + out->snaps_shed + out->paged_reserve +
-                out->paged_withdrawn + out->paged_raised == out->paged_asks,
+                out->paged_withdrawn + out->paged_trimmed + out->paged_raised == out->paged_asks,
             "the census's reclaim rows do not partition the allocator's asks (%ld past the limit + %ld unarmed + %ld "
             "at the floor + %ld shed + %ld sales + %ld written stubs spilled + %ld chain segments spilled + %ld "
-            "written stubs' snapshots shed + %ld blocks given + %ld sales withdrawn + %ld ceilings raised against "
-            "%ld) — engine_reclaim_tail has eleven exits that each count themselves", out->paged_over,
-            out->paged_unarmed, out->paged_floor, out->paged_shed, out->paged_sales, out->sold_spilled,
-            out->chain_spilled, out->snaps_shed, out->paged_reserve, out->paged_withdrawn, out->paged_raised,
-            out->paged_asks);
+            "written stubs' snapshots shed + %ld blocks given + %ld sales withdrawn + %ld trims + %ld ceilings "
+            "raised against %ld) — engine_reclaim_tail has twelve exits that each count themselves",
+            out->paged_over, out->paged_unarmed, out->paged_floor, out->paged_shed, out->paged_sales,
+            out->sold_spilled, out->chain_spilled, out->snaps_shed, out->paged_reserve, out->paged_withdrawn,
+            out->paged_trimmed, out->paged_raised, out->paged_asks);
     DCHECKF(out->paged_sales == out->sold,
             "the census counts %ld sale exits against %ld flows sold — engine_sale_release runs once per sale exit",
             out->paged_sales, out->sold);

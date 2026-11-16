@@ -50,6 +50,11 @@ size_t c_alloc_block_watch_take(size_t outer);
    this is the question its funding asks. */
 int c_alloc_probe_pages(size_t n);
 
+/* Gives the free pages inside the allocator's arena back to the platform where it can, answering whether any went:
+   glibc's malloc_trim releases them (MADV_DONTNEED), so a memory cgroup stops charging them while the address space
+   stays mapped. 0 in wasm, whose linear memory never shrinks, and under a sanitizer, which owns malloc. */
+int c_alloc_trim(void);
+
 typedef struct CAllocCensus {
     size_t    arena;
     long long residue;

@@ -53,6 +53,7 @@ void c_alloc_census(CAllocCensus *out)
 
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
+int c_alloc_trim(void) { return 0; }
 size_t c_alloc_block_watch_open(void) { return 0; }
 size_t c_alloc_block_watch_take(size_t outer) { (void)outer; return 0; }
 
@@ -374,7 +375,10 @@ size_t c_alloc_span_take(size_t *refused)
 #if defined(__EMSCRIPTEN__)
 size_t malloc_footprint(void);   /* emscripten's dlmalloc exports it as a weak alias of dlmalloc_footprint */
 size_t c_alloc_footprint(void) { return malloc_footprint(); }
+int c_alloc_trim(void) { return 0; }
 #else
+int c_alloc_trim(void) { return malloc_trim(0); }
+
 size_t c_alloc_footprint(void)
 {
     DCHECK(g_first == 2, "the allocator's footprint was asked for before anything was allocated through it");
