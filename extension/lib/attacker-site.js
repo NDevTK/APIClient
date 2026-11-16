@@ -26,6 +26,15 @@ function attackerSiteRefusal(input) {
   return null;
 }
 
+/* The path a live verify hands the attacker's server a PoC's serve acts at, on the attacker page's own origin. The
+   person's server meets it this way: at every name under the site, a `POST` there with the JSON body
+   `{"method":M,"url":U,"body":B}` (a serve act of solver/attack.c's record) is stored and answered 204, and from
+   then on a request with method M to the URL U is answered 200 with the bytes B, `Content-Type:
+   text/javascript` (a classic script runs it, and `fetch()`'s body readers ignore the type), and the
+   `Access-Control-Allow-Origin` (the request's `Origin`) and `Access-Control-Allow-Credentials: true` an attacker
+   writes, so Fetch §4.10 "CORS check" passes in every credentials mode. */
+const ATTACKER_SITE_SERVE_PATH = "/apiclient/serve";
+
 /* The requirements a live verify puts on the site, in the order the check meets them on one send. */
 const ATTACKER_SITE_REQUIREMENTS = Object.freeze(["wildcard-dns", "certificate", "serves", "csp", "coop"]);
 
@@ -169,4 +178,5 @@ if (typeof self !== "undefined") {
   self.attackerSiteStated = attackerSiteStated;
   self.attackerSiteNow = attackerSiteNow;
   self.attackerSiteRecordIs = attackerSiteRecordIs;
+  self.ATTACKER_SITE_SERVE_PATH = ATTACKER_SITE_SERVE_PATH;
 }

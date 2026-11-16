@@ -1682,16 +1682,23 @@ function _attackPosts(steps) {
 /* The open step of the engine's attack (solver/attack.c): the victim's address with every address source the
    fired world delivered already placed, the window name it is opened under and the address of the attacker
    document it is opened from where a source delivers one, the bytes its reads answered, so this layer composes
-   none of it; and the post steps after it. A pin on another mechanism is not yet a step of the attack, so it is
-   answered as a reason. Answers {url, name, referrer, posts} (name and referrer null for none) or {why}. */
+   none of it; the serve acts before it, which the attacker's server holds before the victim opens; and the post
+   steps after it. A pin on another mechanism is not yet a step of the attack, so it is answered as a reason.
+   Answers {url, name, referrer, serves, posts} (name and referrer null for none) or {why}. */
 function _attackAddress(attack, pinnedSources) {
   if (!Array.isArray(attack))
     return { why: "the engine build that recorded this finding states no attack, so there is no address to open." };
-  DCHECK(attack.length >= 1 && attack[0].step === "open" && typeof attack[0].address === "string" &&
+  var k = 0;
+  while (k < attack.length && attack[k].step === "serve") k++;
+  var serves = attack.slice(0, k);
+  attack = attack.slice(k);
+  DCHECK(serves.every(function (s) {
+           return typeof s.method === "string" && typeof s.url === "string" && typeof s.body === "string"; }) &&
+         attack.length >= 1 && attack[0].step === "open" && typeof attack[0].address === "string" &&
          (!("name" in attack[0]) || typeof attack[0].name === "string") &&
          (!("referrer" in attack[0]) || typeof attack[0].referrer === "string") &&
          attack.slice(1).every(function (s) { return s.step === "post" && "data" in s && Number.isInteger(s.after); }),
-         "an attack arrived that is not an open step and posts — bridge.js docSinkAttack admits no other");
+         "an attack arrived that is not serve acts, an open step and posts — bridge.js docSinkAttack admits no other");
   var name = "name" in attack[0] ? attack[0].name : null;
   var referrer = "referrer" in attack[0] ? attack[0].referrer : null;
   for (var i = 0; i < (pinnedSources || []).length; i++) {
@@ -1701,7 +1708,7 @@ function _attackAddress(attack, pinnedSources) {
                     + ", which the attacker sets by the `" + g.delivery + "` delivery the engine's attack does not "
                     + "state as a step yet." };
   }
-  return { url: attack[0].address, name: name, referrer: referrer, posts: attack.slice(1) };
+  return { url: attack[0].address, name: name, referrer: referrer, serves: serves, posts: attack.slice(1) };
 }
 
 /* The Run button's delivery for an arm that performs one: the attacker window makes the victim's document and
@@ -1712,7 +1719,9 @@ function _attackAddress(attack, pinnedSources) {
    the initial about:blank, which the target origin argument drops. On the frame route it embeds the victim and
    posts those after the frame's load. Each post names the victim's origin as its target origin. A post due after
    the person's k-th act is armed as its own button (background.js pocAttackerPost), which posts to the window the
-   attacker page made last, kept as `__apiclientVictim`. The completion value is the victim's WindowProxy, which the
+   attacker page made last, kept as `__apiclientVictim`. Before it makes the victim's document it hands its own
+   server each of `victim.serves` (lib/attacker-site.js's ATTACKER_SITE_SERVE_PATH), synchronously, so the server
+   holds every answer the victim's requests are due. The completion value is the victim's WindowProxy, which the
    Run button reads by identity only. */
 function _armRun(out, victim, posts, waitMs) {
   if ("why" in posts) { out.why = posts.why; return out; }
@@ -1726,6 +1735,11 @@ function _armRun(out, victim, posts, waitMs) {
   var U = JSON.stringify(victim.url), T = JSON.stringify(new URL(victim.url).origin), D = JSON.stringify(first);
   var meta = victim.unsafeUrl ? " var m = document.createElement(\"meta\"); m.name = \"referrer\";"
                                 + " m.content = \"unsafe-url\"; document.head.appendChild(m);" : "";
+  meta += (victim.serves || []).map(function (sv) {
+    return " (function () { var x = new XMLHttpRequest(); x.open(\"POST\", "
+           + JSON.stringify(ATTACKER_SITE_SERVE_PATH) + ", false); x.send(" + JSON.stringify(JSON.stringify(sv)) + ");"
+           + " if (x.status !== 204) throw new Error(\"the attacker's server refused a serve act: \" + x.status); })();";
+  }).join("");
   out.route = route;
   out.attackerOrigin = posts.origin;
   out.laterPosts = posts.posts.filter(function (p) { return p.after > 0; });
@@ -1822,6 +1836,18 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
     out.delivery = "the attacker page, at an address holding the payload, opens the victim under the unsafe-url "
                  + "referrer policy";
     return _armRun(out, { url: pageUrl, name: null, unsafeUrl: true }, posts, waitMs);
+  }
+  if (delivery === "attacker-server") {
+    /* The payload is the attacker's server's answer to a request the open step's address points at it: the
+       attacker page hands its server the serve acts, then opens the victim there. */
+    DCHECK(opened.serves.length > 0, "an attacker-server PoC arrived whose attack holds no serve act — "
+                                     + "solver/attack.c states one for every attacker-server delivery");
+    out.targetUrl = pageUrl;
+    out.targetOrigin = new URL(pageUrl).origin;
+    out.deliveryComponent = "serve";
+    out.delivery = "the attacker's server answers the victim's request, which the address points at it, with the "
+                 + "payload";
+    return _armRun(out, { url: pageUrl, name: null, unsafeUrl: false, serves: opened.serves }, posts, waitMs);
   }
   if (delivery === "user-file") {
     out.delivery = "the user hands the document an attacker-supplied file";

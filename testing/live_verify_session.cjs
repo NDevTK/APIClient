@@ -33,8 +33,12 @@
 //   request-img, request-beacon, request-script, request-es
 //                  the same through an image load, a beacon, a script load and an EventSource: FIRED, each hit
 //                  of that webRequest type
-//   script         a script-class finding: the page loads a script from the address its fragment names, and the
-//                  attacker site's server answers the PoC's path with the program that posts the marker: FIRED
+//   script         an eval finding at the attacker's answer to a script request: the page loads a script from the
+//                  address its fragment names, the attacker page hands the attacker site's server the PoC's serve
+//                  act, and the program the server answers it with posts the marker: FIRED
+//   reply          an innerHTML finding at the attacker's answer to a fetch: the page fetches the address its
+//                  fragment names and writes a field of the JSON reply into markup, which the server's answer
+//                  from the PoC's serve act breaks out of: FIRED
 // Exit status 0 is every expectation met.
 //
 //   node testing/live_verify_session.cjs [extension-dir] [case...]
@@ -68,6 +72,8 @@ addEventListener("message",(e)=>{ if(armed) out.innerHTML=e.data; });</script>`,
   "/request-script.html": `<div id=out></div><script>var s = document.createElement("script");
 s.src = decodeURIComponent(location.hash.slice(1)); document.head.appendChild(s);</script>`,
   "/request-es.html": `<div id=out></div><script>new EventSource(decodeURIComponent(location.hash.slice(1)));</script>`,
+  "/reply.html": `<div id=out></div><script>fetch(decodeURIComponent(location.hash.slice(1))).then((r) => r.json())
+.then((j) => { out.innerHTML = j.msg; });</script>`,
 };
 const FIRED = /^verify-result verify-hit \| FIRED IN THE DELIVERED DOCUMENT/;
 const WAITING = /^verify-result verify-wait \| WAITING ON THE PoC'S STEPS/;
@@ -98,7 +104,8 @@ const CASES = {
   "request-img": REQUEST("/request-img.html", "image"),
   "request-beacon": REQUEST("/request-beacon.html", "ping"),
   "request-script": REQUEST("/request-script.html", "script"),
-  script: { page: "/request-script.html", sink: "script", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
+  script: { page: "/request-script.html", sink: "eval", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
+  reply: { page: "/reply.html", sink: "innerHTML", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
   /* Chrome 155 reports an EventSource's request as webRequest type `xmlhttprequest` (measured). */
   "request-es": REQUEST("/request-es.html", "xmlhttprequest"),
 };
@@ -124,9 +131,9 @@ async function performSteps(page, st) {
 }
 
 /* The attacker site's server: every name under it answers over a certificate minted for the name the client
-   indicates, all over one run key. A script request is answered as the extension's zone answers an engine's
-   (lib/attacker-site.js's attackerSiteAnswer): its path, percent-decoded, as JavaScript; anything else gets one
-   page. */
+   indicates, all over one run key. It meets the requirement lib/attacker-site.js's ATTACKER_SITE_SERVE_PATH
+   states: a serve act posted there is held, and a request it names is answered with its body. A navigation gets
+   the attacker page; any other request 404, which a server holding no act for it answers. */
 async function attackerSite(dir) {
   const key = path.join(dir, "key.pem");
   execSync(`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ${JSON.stringify(key)}`, { stdio: "ignore" });
@@ -134,19 +141,35 @@ async function attackerSite(dir) {
                         `openssl enc -base64`).toString().trim();
   const certFor = (n) => execSync(`openssl req -x509 -new -key ${JSON.stringify(key)} -days 1 -subj "/CN=${n}" ` +
                                   `-addext "subjectAltName=DNS:${n}"`).toString();
-  const pem = fs.readFileSync(key), ctxs = new Map();
+  const pem = fs.readFileSync(key), ctxs = new Map(), serves = new Map();
   const ctxFor = (n) => { if (!ctxs.has(n)) ctxs.set(n, tls.createSecureContext({ key: pem, cert: certFor(n) })); return ctxs.get(n); };
   const server = https.createServer({ key: pem, cert: certFor(SITE),
                                       SNICallback: (n, cb) => cb(null, ctxFor(n === SITE || n.endsWith("." + SITE) ? n : SITE)) },
     (q, r) => {
-      if (q.headers["sec-fetch-dest"] === "script") {
-        r.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store",
-                           "access-control-allow-origin": q.headers.origin || "*",
-                           "access-control-allow-credentials": "true" });
-        return r.end(decodeURIComponent(q.url.split(/[?#]/)[0].slice(1)));
+      const cors = { "access-control-allow-origin": q.headers.origin || "*", "access-control-allow-credentials": "true",
+                     "cache-control": "no-store" };
+      if (q.method === "POST" && q.url === "/apiclient/serve") {
+        let b = "";
+        q.on("data", (d) => { b += d; });
+        q.on("end", () => {
+          const act = JSON.parse(b);
+          serves.set(act.method + " " + act.url, act.body);
+          r.writeHead(204, { "cache-control": "no-store" });
+          r.end();
+        });
+        return;
       }
-      r.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-      r.end("<!doctype html><title>attacker</title><p>attacker page");
+      const key = q.method + " https://" + q.headers.host + q.url;
+      if (serves.has(key)) {
+        r.writeHead(200, Object.assign({ "content-type": "text/javascript" }, cors));
+        return r.end(serves.get(key));
+      }
+      if (q.headers["sec-fetch-dest"] === "document") {
+        r.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+        return r.end("<!doctype html><title>attacker</title><p>attacker page");
+      }
+      r.writeHead(404, cors);
+      r.end();
     });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   return { server, spki };

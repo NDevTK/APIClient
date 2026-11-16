@@ -293,8 +293,10 @@ function docSinkPinned(g, f) {
     ? null : f + " is not {source, equals, delivery: address|navigable-name[, deliveryPrefix: #|?[, deliveryKey]]} "
            + "with a prefix exactly on an address and a key only beside the query";
 }
-/* A fire-verified entry's `attack` (solver/attack.c): the attacker's ordered steps. The first is the open of an
-   http(s) address, under an optional window name, from an optional referrer address, each address one the URL
+/* A fire-verified entry's `attack` (solver/attack.c): the attacker's ordered steps. It begins with the serve acts
+   the attacker's server holds before the victim is opened, each a request (an http method token and an http(s)
+   URL the URL parser reads back as itself) and the body the server answers it with. The open of an http(s)
+   address follows, under an optional window name, from an optional referrer address, each address one the URL
    parser reads back as itself, which is the bytes the engine's reads answered. Each message act of `acts` follows
    as a post on that act's route, from its origin (with who holds it), carrying its data, after the number of the
    person's acts (every act that is not a message) that stand before it in `acts`. */
@@ -316,17 +318,32 @@ function docSinkPost(s, f, act, after) {
     ? null : f + " is not the post of its message act: its route, origin, data or count of the person's acts " +
              "before it (" + after + ") differ";
 }
+function docSinkServe(s, f) {
+  const keys = docIsRecord(s) ? Object.keys(s).join(",") : null;
+  return keys === "step,method,url,body" && s.step === "serve" && typeof s.method === "string" &&
+         /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(s.method) && docSinkUrl(s.url) && typeof s.body === "string"
+    ? null : f + " is not {step: serve, method, url, body} with a method token and an http(s) URL";
+}
 function docSinkAttack(a, f, acts) {
-  if (!(Array.isArray(a) && a.length >= 1)) return f + " is not a non-empty array";
+  if (!Array.isArray(a)) return f + " is not an array";
+  let k = 0;
+  for (; k < a.length && docIsRecord(a[k]) && a[k].step === "serve"; k++) {
+    const why = docSinkServe(a[k], f + "[" + k + "]");
+    if (why !== null) return why;
+  }
+  a = a.slice(k);
+  if (a.length < 1) return f + " holds no open step after its serve acts";
   const s = a[0];
   const keys = docIsRecord(s) ? Object.keys(s).join(",") : null;
   if (!(/^step,address(,name)?(,referrer)?$/.test(keys) && (!("name" in s) || typeof s.name === "string") &&
         s.step === "open" && typeof s.address === "string"))
-    return f + "[0] is not {step: open, address} with an optional string name and referrer";
+    return f + "[" + k + "] is not {step: open, address} with an optional string name and referrer";
   if (!docSinkUrl(s.address))
-    return f + "[0].address " + JSON.stringify(s.address) + " is not an http(s) URL the URL parser reads back as itself";
+    return f + "[" + k + "].address " + JSON.stringify(s.address) +
+           " is not an http(s) URL the URL parser reads back as itself";
   if ("referrer" in s && !(typeof s.referrer === "string" && docSinkUrl(s.referrer)))
-    return f + "[0].referrer " + JSON.stringify(s.referrer) + " is not an http(s) URL the URL parser reads back as itself";
+    return f + "[" + k + "].referrer " + JSON.stringify(s.referrer) +
+           " is not an http(s) URL the URL parser reads back as itself";
   const messages = [], afters = [];
   let person = 0;
   for (const act of acts || []) {
@@ -337,7 +354,7 @@ function docSinkAttack(a, f, acts) {
   if (a.length - 1 !== messages.length)
     return f + " states " + (a.length - 1) + " posts beside " + messages.length + " message acts";
   for (let i = 1; i < a.length; i++) {
-    const why = docSinkPost(a[i], f + "[" + i + "]", messages[i - 1], afters[i - 1]);
+    const why = docSinkPost(a[i], f + "[" + (k + i) + "]", messages[i - 1], afters[i - 1]);
     if (why !== null) return why;
   }
   return null;
