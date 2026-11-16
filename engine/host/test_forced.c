@@ -27520,7 +27520,7 @@ TF_UNIT void probes_scriptsrc(const char *js, Probe *tab, int *n) {
              "attacker cannot move off that host was read as one it points at its own server");
     const Probe rows[] = {
         { "ss-to-found", fd_tt, "ssTo", SESS_EXPLORE, fd_why },
-        { "ss-to-fired", fr_tt, "ssTo", SESS_EXPLORE, fr_why, .reach = "ss-to-found" },
+        { "ss-to-fired", fr_tt, "ssTo", SESS_EXPLORE, fr_why, .gate = "ss-to-found" },
         { "ss-fixed-no-finding", fx_tt, "ssFx", SESS_EXPLORE, fx_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
@@ -27540,7 +27540,7 @@ TF_UNIT void probes_scriptsrccsp(const char *js, Probe *tab, int *n) {
              "the attacker's host");
     const Probe rows[] = {
         { "ssc-to-found", fd_tt, "sscTo", SESS_EXPLORE, fd_why },
-        { "ssc-to-blocked", pk_tt, "sscTo", SESS_EXPLORE, pk_why, .reach = "ssc-to-found" },
+        { "ssc-to-blocked", pk_tt, "sscTo", SESS_EXPLORE, pk_why, .gate = "ssc-to-found" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
