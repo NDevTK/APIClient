@@ -545,12 +545,13 @@ static JSValue js_loc_get(JSContext *ctx, JSValueConst this_val, int magic)
     return v;
 }
 
-/* The members' getter steps as one step machine, magic the member index. Its one stage rests before a member
+/* The members' getter steps as one step machine, magic the member index. Its first stage rests before a member
    that reads the attacker sources (search, hash, and href, which serializes both): the solver may ask for a
-   snapshot standing before the read (concolic_source_cut_due), which the read waits for by yielding and asking
-   again. Every other member reads at once. */
+   snapshot standing before the read (concolic_source_cut_due), which the read waits for by yielding into the
+   second stage, so the re-entry reads without parsing the address again. Every other member reads at once. */
 #define LOC_GET_STAGES(X) \
-    X(LOC_GET_READ, "HTML §7.2.4 The Location interface: the attribute's getter steps")
+    X(LOC_GET_READ, "HTML §7.2.4 The Location interface: the attribute's getter steps") \
+    X(LOC_GET_CUT, "HTML §7.2.4 The Location interface: the attribute's getter steps, past the source cut")
 enum { IDL_STEP_STAGE_BASE(LOC_GET_STAGES) LOC_GET_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const LOC_GET_STEPS[] = { LOC_GET_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -567,9 +568,11 @@ static int loc_get_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
 
     (void)st; (void)argc; (void)argv; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
-    DCHECK(hdr->stage == LOC_GET_READ, "a Location getter resumed into a stage §7.2.4 does not have");
-    if (!loc_brand(ctx, hdr->this_val)) return -1;
-    if (magic == LOC_HREF || magic == LOC_SEARCH || magic == LOC_HASH) {
+    DCHECK(hdr->stage == LOC_GET_READ || (hdr->stage == LOC_GET_CUT && (magic == LOC_HREF || magic == LOC_SEARCH ||
+                                                                       magic == LOC_HASH)),
+           "a Location getter resumed into a stage §7.2.4 does not have");
+    if (hdr->stage == LOC_GET_READ && !loc_brand(ctx, hdr->this_val)) return -1;
+    if (hdr->stage == LOC_GET_READ && (magic == LOC_HREF || magic == LOC_SEARCH || magic == LOC_HASH)) {
         UrlRecord rec;
         bool attacker;
 
@@ -578,8 +581,10 @@ static int loc_get_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
         url_record_free(&rec);
         if (attacker && ((magic == LOC_HREF && concolic_source_cut_due(SRCS, 2)) ||
                          (magic == LOC_SEARCH && concolic_source_cut_due(SRCS, 1)) ||
-                         (magic == LOC_HASH && concolic_source_cut_due(SRCS + 1, 1))))
+                         (magic == LOC_HASH && concolic_source_cut_due(SRCS + 1, 1)))) {
+            hdr->stage = LOC_GET_CUT;
             return JS_STEP_YIELD;
+        }
     }
     *presult = js_loc_get(ctx, hdr->this_val, magic);
     return JS_IsException(*presult) ? -1 : JS_STEP_DONE;
