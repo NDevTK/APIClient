@@ -20,9 +20,11 @@ struct Flow;
 
 /* The witness every breakout fires: `void(top.opener||top).postMessage(M,String.fromCharCode(42))`, M the
    marker, a post of the marker to the attacker page that opened or embeds the delivered document's top-level
-   traversable. Live verify sends a PoC's bytes unchanged, so the witness is the bytes the engine solved
-   through the page's filters and transforms. The marker is a session token the host mints and states before the frontier is seeded, from one
-   class: SOLVE_WITNESS_MARKER_DIGITS decimal digits, the first not zero, so it is an exact JS Number. */
+   traversable. Live verify sends a
+   PoC's bytes unchanged, so the witness is the bytes the engine solved through the page's filters and
+   transforms. The marker is a token of one class: SOLVE_WITNESS_MARKER_DIGITS decimal digits, the first not
+   zero, so it is an exact JS Number. An instance's breakouts carry the analysis marker solve_init mints; a re-fire
+   carries the marker of the verify session that asked it (solve_recipe_member). */
 #define SOLVE_WITNESS_MARKER_DIGITS 15
 /* The witness: the expression every breakout runs when it fires, the bytes live verify sends unchanged. It posts
    the marker to the attacker page from any document of the victim's tree: the page is the top-level
@@ -38,8 +40,10 @@ struct Flow;
    it replaced. */
 #define WITNESS_HEAD "void(top.opener||top).postMessage("
 #define WITNESS_TAIL ",String.fromCharCode(42))"
+/* Replaces the analysis marker solve_init minted with `marker` (CHECKed of the class): the native fixture's literal,
+   so its rows can name the witness's bytes. No other host states one. */
 void        solve_set_witness_marker(const char *marker);
-/* The witness's bytes (borrowed, static); CHECKs that a marker was stated. */
+/* The witness's bytes (borrowed, static); CHECKs that solve_init minted a marker. */
 const char *solve_witness(void);
 /* The fire oracle: `data` is a message the attacker page's window received (solver/attacker_window.h), and a
    candidate flow's own code posting the marker its own payload carries fires its search. */

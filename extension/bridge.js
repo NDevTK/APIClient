@@ -3801,9 +3801,6 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   await _attackerSiteReady;
   if (self.attackerSiteNow() !== null)
     await rend.renderer.setAttackerSite({ site: self.attackerSiteNow().site });
-  /* And the witness marker, in the same window: every breakout the instance constructs carries it. */
-  await _witnessMarkerReady;
-  await rend.renderer.setWitnessMarker({ marker: self.witnessMarkerNow() });
   /* And the module this renderer runs, which this zone instantiated from programOnce's bytes: the engine's
      binary digest is this statement, never one a residue makes about itself (SECURITY.md). */
   await rend.renderer.setBinaryDigest({ digest: await programDigest() });

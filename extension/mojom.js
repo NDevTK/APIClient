@@ -863,14 +863,21 @@
                  "person's configuration (lib/attacker-site.js) and the engine CHECKs again" }],
         reply: [WORKING_SET] },
 
-      /* The witness marker the zone minted (main.c's qjs_set_witness_marker), stated in the same window as the
-         attacker's site: every breakout a search constructs carries it. */
-      { ordinal: 39, name: "SetWitnessMarker",
+      /* A verify session's re-fire (main.c's qjs_refire), stated in the same window as the attacker's site: the
+         finding's recipe becomes this instance's one frontier member under the session's marker. Ordinal 39 was
+         `SetWitnessMarker` and is not reused: the engine mints its own analysis marker (solve.c's solve_init). */
+      { ordinal: 40, name: "Refire",
         params: [
+          { name: "recipe", type: "string", retained: false,
+            why: "lower-case hex of a finding's recipe octets (solver/recipe.h), as the instance that fired it " +
+                 "stated them and this zone carried them; the engine reads them as input and refuses a malformed one" },
           { name: "marker", type: "string", retained: false,
-            why: "fifteen decimal digits, the first not zero, which the zone minted (bridge.js witnessMarkerMint) " +
-                 "and the engine CHECKs again" }],
-        reply: [WORKING_SET] },
+            why: "fifteen decimal digits, the first not zero, which this zone minted for one verify session and " +
+                 "never reuses; the engine CHECKs the class" }],
+        reply: [
+          { name: "refusal", type: "string",
+            why: "\"\" when the recipe is queued, else solve_recipe_member's reason for refusing it" },
+          WORKING_SET] },
 
       /* Set-Cookie fields for this instance's jar (main.c's qjs_receive_cookies): every pair of a response the
          zone fetched whose URL has this cluster's origin, crossing after `Init` and before `Begin` for the

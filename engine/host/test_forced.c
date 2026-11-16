@@ -51847,9 +51847,6 @@ int main(int argc, char **argv) {
         const char *site = arg_val(argc, argv, "--attacker-site");
         if (site) concolic_set_attacker_site(site);
     }
-    /* The witness marker (solver/solve.h): a fixed token holding every digit of the class, so a filter that
-       refuses any one of them refuses this run's witness (fixture/witnessclass.h). */
-    solve_set_witness_marker(TF_WITNESS_MARKER);
     /* A host turn every N wall microseconds (solver/quantum.h), as a renderer frame states one: this process needs
        no turn, so it is asked for only to show that taking one moves nothing. The in-step entry returns at once. */
     {
@@ -52022,6 +52019,9 @@ int main(int argc, char **argv) {
     endpoint_init();
     novelty_set_scope("https://x.test");   /* the origin of the address tf_realm_install below gives the document */
     solve_init(ctx);
+    /* The witness marker in place of the minted one (solver/solve.h): a fixed token holding every digit of the
+       class, so a filter that refuses any one of them refuses this run's witness (fixture/witnessclass.h). */
+    solve_set_witness_marker(TF_WITNESS_MARKER);
     /* The schema every census line of this stream is declared in, once per instance, so a reader takes a
        family's row set and kinds from the artifact that printed its rows. */
     char *metrics_schema = metrics_schema_text();

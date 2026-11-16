@@ -263,8 +263,6 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
   if (!/^(observed|derived|forced),(driven|undriven),(pinned|unpinned)$/.test(arrival))
     fail(`an instance for ${url} was made with the arrival \`${arrival}\`, which is not engine.h's arrival word`);
   M.ccall('qjs_set_arrival', null, ['number'], [cs(arrival)]);
-  /* The witness marker (solver/solve.h): a fixed token holding every digit of its class. */
-  M.ccall('qjs_set_witness_marker', null, ['number'], [cs('102345678976543')]);
   M.ccall('qjs_begin', 'void', ['number'], [cs(recipes || '')]);
   return { M, cs, str, provide, answer, docId, tag: `${docId}/s${++instanceSerial}`,
            docUrl: url, origin: new URL(url).origin, done: false };

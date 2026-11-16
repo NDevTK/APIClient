@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <unistd.h>   /* getentropy, the analysis marker's source */
 #include "core/dom/node_interface.h"   /* dom_document_create, where a Document is made */
 #include "core/html/html_parse.h"      /* html_parse_document, which owns the tokens it produces */
 #include "solver/reclaim.h"
@@ -469,8 +470,7 @@ static char g_witness[sizeof WITNESS_HEAD + SOLVE_WITNESS_MARKER_DIGITS + sizeof
 
 const char *solve_witness(void)
 {
-    CHECK(g_witness[0], "a breakout was constructed before the host stated the witness marker "
-                        "(solve_set_witness_marker, which every host states before the frontier is seeded)");
+    CHECK(g_witness[0], "a breakout was constructed before solve_init minted the analysis marker");
     return g_witness;
 }
 
@@ -782,6 +782,23 @@ static const SinkClass SINKS[] = {
    (filter_survived). */
 #define SOLVE_BYTES_LOCATOR "apiclientbytes"
 
+/* A fresh analysis marker into `out`: SOLVE_WITNESS_MARKER_DIGITS uniform decimal digits from the host's
+   entropy (getentropy, which emscripten answers from crypto.getRandomValues), the first not zero. Rejection
+   sampling keeps each digit uniform: 250 is the largest multiple of ten an octet holds. */
+static void witness_marker_mint(char out[SOLVE_WITNESS_MARKER_DIGITS + 1])
+{
+    int n = 0;
+
+    while (n < SOLVE_WITNESS_MARKER_DIGITS) {
+        unsigned char b[32];
+
+        CHECK(getentropy(b, sizeof b) == 0, "the host refused the entropy an analysis marker is minted from");
+        for (size_t i = 0; i < sizeof b && n < SOLVE_WITNESS_MARKER_DIGITS; i++)
+            if (b[i] < 250 && (n > 0 || b[i] % 10 != 0)) out[n++] = (char)('0' + b[i] % 10);
+    }
+    out[n] = 0;
+}
+
 void solve_set_witness_marker(const char *marker)
 {
     CHECK(witness_marker_is(marker), "a witness marker was stated outside its class: fifteen decimal digits, the "
@@ -894,6 +911,12 @@ static int sink_class_of_name(const char *name) {
 
 /* Defined after SINKS so the one entry every session passes through can assert the table. */
 void solve_init(JSContext *ctx) {
+    char marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
+
+    /* The analysis marker is this instance's own and no other party's: a verify session fires its finding's
+       recipe under a marker it minted (solve_recipe_member), so nothing outside the engine needs this one. */
+    witness_marker_mint(marker);
+    solve_set_witness_marker(marker);
     g_pending = NULL; g_pending_n = g_pending_cap = 0;
     g_cands_seeded = 0;
     g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;

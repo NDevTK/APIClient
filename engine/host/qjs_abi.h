@@ -136,7 +136,9 @@ QJS_EXPORT void qjs_set_referenced(int referenced);
 QJS_EXPORT void qjs_set_arrival(const char *arrival);
 /* The attacker's site the person configured, a lowercase domain, stated before qjs_begin (main.c). */
 QJS_EXPORT void qjs_set_attacker_site(const char *site);
-QJS_EXPORT void qjs_set_witness_marker(const char *marker);
+/* A verify session's recipe (hex) as this instance's one frontier member under its marker, stated before
+   qjs_begin; "" when queued, else the refusal (main.c). */
+QJS_EXPORT const char *qjs_refire(const char *recipe_hex, const char *marker);
 /* Set-Cookie [URL, field] pairs (JSON) for this agent's jar, stated after qjs_init (main.c). */
 QJS_EXPORT void qjs_receive_cookies(const char *pairs_json);
 QJS_EXPORT int qjs_referenced(void);

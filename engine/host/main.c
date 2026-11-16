@@ -1193,15 +1193,36 @@ QJS_EXPORT void qjs_set_attacker_site(const char *site)
     concolic_set_attacker_site(site);
 }
 
-/* The witness marker the trusted zone minted (solver/solve.h's solve_set_witness_marker), stated in the same
-   window as the attacker's site: every breakout a search constructs carries it, and live verify reads the
-   attacker page's received post for it. The C entry CHECKs its class. */
-QJS_EXPORT void qjs_set_witness_marker(const char *marker)
+/* A verify session's re-fire (solver/solve.h's solve_recipe_member): `recipe_hex` is the lower-case hex of a
+   finding's recipe octets as the zone carried it from the instance that fired it, and `marker` the session's own,
+   which the zone minted. Stated after qjs_init and before qjs_begin, so engine_sched_begin seeds only the recipe.
+   The hex is input another instance wrote, so a malformed one is refused; the marker is the zone's, so its class
+   is CHECKed. Answers "" when queued, else the refusal (static). */
+QJS_EXPORT const char *qjs_refire(const char *recipe_hex, const char *marker)
 {
-    DCHECK(g_ctx != NULL, "qjs_set_witness_marker ran before qjs_init built the context");
-    DCHECK(!g_begun, "the witness marker was stated after the frontier was seeded — a search may already have "
-                     "constructed its breakouts under none");
-    solve_set_witness_marker(marker);
+    size_t n, i;
+    char *text;
+    const char *why = NULL;
+    int ok;
+
+    DCHECK(g_ctx != NULL, "qjs_refire ran before qjs_init built the context");
+    DCHECK(!g_begun, "a re-fire was stated after the frontier was seeded — engine_sched_begin seeds a handed "
+                     "recipe in place of a boot flow, so a later one would be a member of a session it never begins");
+    n = strlen(recipe_hex);
+    if (n == 0 || n % 2 || strspn(recipe_hex, "0123456789abcdef") != n)
+        return "the recipe is not lower-case hex of whole octets";
+    text = malloc(n / 2);
+    CHECK(text != NULL, "qjs_refire: OOM decoding a recipe");
+    for (i = 0; i < n / 2; i++) {
+        const char h = recipe_hex[2 * i], l = recipe_hex[2 * i + 1];
+
+        text[i] = (char)(((h <= '9' ? h - '0' : h - 'a' + 10) << 4) | (l <= '9' ? l - '0' : l - 'a' + 10));
+    }
+    ok = solve_recipe_member(text, n / 2, marker, &why);
+    free(text);
+    DCHECKF(ok == (why == NULL), "solve_recipe_member answered %d beside the refusal %s — it names a reason "
+            "exactly when it queues nothing", ok, why ? why : "(none)");
+    return ok ? "" : why;
 }
 
 /* Set-Cookie fields of responses the trusted zone fetched for documents of this agent's origin, as a JSON array
