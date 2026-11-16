@@ -4062,9 +4062,25 @@ JS_EXTERN int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals
    this process, so the bytes are read back only within it. */
 JS_EXTERN uint8_t *JS_FlowGraphTakeBytes(JSFlowGraph *g, size_t *len);
 JS_EXTERN void JS_FlowGraphPutBytes(JSFlowGraph *g, uint8_t *bytes, size_t len);
-/* The host bytes a graph asks for beside its serialized bytes (its anchors, cells, realms, holds and the settle's
-   named lists), at each array's capacity, and the flat strings it anchors that no other holder keeps: what a
-   write keeps in RAM after its bytes move to a disk tier. */
+/* A written graph's held arrays taken out for a disk tier beside its bytes: its anchors, closed cells, realms, C
+   code addresses and their kinds, host objects and their names, and resolving pairs, each as the bytes it is
+   (JS_FlowGraphHeldLens, from the graph's counts). Every reference they hold stays counted while they are out, so
+   what they name stays live and the bytes are read back only within this process. Take hands the caller each
+   array, allocated with the C library's malloc and owned until put back; Put takes arrays of those lengths back,
+   NULL for an empty one. A graph whose arrays are out is not read, and is freed by JS_FlowGraphFreeHeldOut, whose
+   `read` copies `len` bytes at `off` of the parts laid end to end in JS_FLOW_GRAPH_HELD_* order into `buf`. The
+   settle's holds stay with the graph, since a wake asks them of a written stub. */
+enum { JS_FLOW_GRAPH_HELD_ANCHORS, JS_FLOW_GRAPH_HELD_CELLS, JS_FLOW_GRAPH_HELD_REALMS, JS_FLOW_GRAPH_HELD_CFNS,
+       JS_FLOW_GRAPH_HELD_CFN_KINDS, JS_FLOW_GRAPH_HELD_HOSTS, JS_FLOW_GRAPH_HELD_HOST_NAMES,
+       JS_FLOW_GRAPH_HELD_RES, JS_FLOW_GRAPH_HELD_N };
+typedef void JSFlowGraphHeldRead(void *opaque, size_t off, void *buf, size_t len);
+JS_EXTERN void JS_FlowGraphHeldLens(const JSFlowGraph *g, size_t lens[JS_FLOW_GRAPH_HELD_N]);
+JS_EXTERN void JS_FlowGraphTakeHeld(JSFlowGraph *g, void *parts[JS_FLOW_GRAPH_HELD_N]);
+JS_EXTERN void JS_FlowGraphPutHeld(JSFlowGraph *g, void *const parts[JS_FLOW_GRAPH_HELD_N]);
+JS_EXTERN void JS_FlowGraphFreeHeldOut(JSContext *ctx, JSFlowGraph *g, JSFlowGraphHeldRead *read, void *opaque);
+/* The host bytes a graph keeps beside its serialized bytes: its held arrays at each one's capacity while they are
+   resident, its holds and the settle's named lists, and the flat strings it anchors that no other holder keeps
+   (while its arrays are out, as the take measured them). */
 JS_EXTERN size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g);
 /* The C library blocks JS_FlowGraphFree gives back, each measured by `block`, which answers a live block's bytes
    and 0 for NULL, added to `acc` by what they hold: the graph itself, its serialized bytes while resident, its

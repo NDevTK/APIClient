@@ -13778,20 +13778,22 @@ void engine_spill_drop(uint64_t key, size_t len) {
     g_spill->drop(key, len);
 }
 
-/* A written stub's bytes, moved to the disk tier: the graph's, its delta head's and its register's standing.
-   They hold in-process pointers and are kept as they are, which is sound because they are read back only within
-   this session, by this process. Answers 0 when the store refused them, which leaves the stub as it was.
+/* A written stub's bytes, moved to the disk tier: the graph's, its delta head's, its register's standing and the
+   graph's held arrays (JS_FlowGraphTakeHeld), whose references stay counted. They hold in-process pointers and
+   are kept as they are, which is sound because they are read back only within this session, by this process.
+   Answers 0 when the store refused them, which leaves the stub as it was.
    Its heap chain's segments no resident chain reaches move separately (engine_chain_spill); its constraint chain's
    move with its bytes (concolic_pins_chain_spill).
-   Named residual. Not covered: a stub's DOM base, DOM head entries and its pin blob's head, its graph's anchors
-   (the strings only it holds among them), cells and holds, the component bytes and records its moved segments'
-   entries own, and segments a resident chain also reaches stay resident. Next diff builds: the component blocks
-   written beside their segment's entries. Absence shows as: `pagedFloor` rising with `floorChainStubPodKiB`,
+   Named residual. Not covered: a stub's DOM base, DOM head entries and its pin blob's head, the strings only its
+   graph anchors, its cells and holds, the component bytes and records its moved segments' entries own, and
+   segments a resident chain also reaches stay resident. Next diff builds: the component blocks written beside
+   their segment's entries. Absence shows as: `pagedFloor` rising with `floorChainStubPodKiB`,
    `floorChainStubRecKiB` and `floorStubHeldKiB` a large part of `floorLiveKiB`. */
 static int engine_sale_spill(Flow *f) {
     FlowSold *s = f->sold;
-    EngineSpillPart parts[3];
-    size_t gn = 0;
+    EngineSpillPart parts[3 + JS_FLOW_GRAPH_HELD_N];
+    void *held[JS_FLOW_GRAPH_HELD_N];
+    size_t gn = 0, lens[JS_FLOW_GRAPH_HELD_N], hn = 0;
     uint8_t *gb;
 
     DCHECK(f->cold && s != NULL && s->spill_key == 0, "a stub was spilled that is not a written one, or twice");
@@ -13801,18 +13803,27 @@ static int engine_sale_spill(Flow *f) {
         return 0;
     }
     gb = JS_FlowGraphTakeBytes(s->g, &gn);
+    JS_FlowGraphHeldLens(s->g, lens);
+    JS_FlowGraphTakeHeld(s->g, held);
     parts[0] = (EngineSpillPart){ gb, gn };
     parts[1] = (EngineSpillPart){ s->head, s->head_n };
     parts[2] = (EngineSpillPart){ s->track, (size_t)s->track_n };
-    if (g_spill->write(parts, 3, &s->spill_key) != 0) {
+    for (int k = 0; k < JS_FLOW_GRAPH_HELD_N; k++) {
+        parts[3 + k] = (EngineSpillPart){ held[k], lens[k] };
+        hn += lens[k];
+    }
+    if (g_spill->write(parts, 3 + JS_FLOW_GRAPH_HELD_N, &s->spill_key) != 0) {
         s->spill_key = 0;
         JS_FlowGraphPutBytes(s->g, gb, gn);
+        JS_FlowGraphPutHeld(s->g, held);
         return 0;
     }
     DCHECK(s->spill_key != 0, "the disk tier stored a written stub's bytes and named the entry 0");
     flow_sold_spilled(f);
     s->g_n = gn;
+    s->held_n = hn;
     free(gb);
+    for (int k = 0; k < JS_FLOW_GRAPH_HELD_N; k++) free(held[k]);
     free(s->head); s->head = NULL;
     free(s->track); s->track = NULL;
     /* With the bytes given back, the frozen constraint segments only stubs stand on go too. */
@@ -14179,22 +14190,34 @@ static int engine_chain_spill(const Flow *keep) {
 
 /* A spilled stub's bytes, read back from the disk tier before its restore reads them. */
 static void engine_sale_fill(FlowSold *s) {
-    uint8_t *bufs[3];
-    size_t lens[3] = { s->g_n, s->head_n, (size_t)s->track_n };
+    enum { N = 3 + JS_FLOW_GRAPH_HELD_N };
+    uint8_t *bufs[N];
+    void *held[JS_FLOW_GRAPH_HELD_N];
+    size_t lens[N] = { s->g_n, s->head_n, (size_t)s->track_n }, all = 0;
 
     DCHECK(s->spill_key != 0 && g_spill != NULL, "a stub's bytes were read back that are not on the disk tier");
-    for (int i = 0; i < 3; i++) {
+    JS_FlowGraphHeldLens(s->g, lens + 3);
+    for (int i = 0; i < N; i++) {
         bufs[i] = reclaim_malloc(lens[i] ? lens[i] : 1);
         CHECK(bufs[i] != NULL, "engine: OOM reading a written stub's bytes back from the disk tier");
+        all += lens[i];
     }
-    CHECK(g_spill->read(s->spill_key, 0, bufs, lens, 3) == 0,
+    DCHECKF(all == s->g_n + s->head_n + (size_t)s->track_n + s->held_n, "a spilled stub's parts measure %zu bytes "
+            "against the %zu its write stored", all, s->g_n + s->head_n + (size_t)s->track_n + s->held_n);
+    CHECK(g_spill->read(s->spill_key, 0, bufs, lens, N) == 0,
           "the disk tier could not give back a written stub's bytes, which are the only copy of its state");
-    g_spill->drop(s->spill_key, lens[0] + lens[1] + lens[2]);
+    g_spill->drop(s->spill_key, all);
     s->spill_key = 0;
+    s->held_n = 0;
     JS_FlowGraphPutBytes(s->g, s->g_n ? bufs[0] : NULL, s->g_n);
     if (!s->g_n) free(bufs[0]);
     s->head = bufs[1];
     s->track = bufs[2];
+    for (int k = 0; k < JS_FLOW_GRAPH_HELD_N; k++) {
+        held[k] = lens[3 + k] ? bufs[3 + k] : NULL;
+        if (!lens[3 + k]) free(bufs[3 + k]);
+    }
+    JS_FlowGraphPutHeld(s->g, held);
     g_restored_spilled++;
 }
 static void sale_tally(SaleTally **t, int *n, const char *name) {

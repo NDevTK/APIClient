@@ -240,6 +240,7 @@ typedef struct FlowSold {
     int dom_n, dom_cap, dom_vals;
     uint64_t spill_key;   /* the disk tier's key while the bytes are there, 0 while they are resident */
     size_t g_n;           /* the graph's byte length while they are there */
+    size_t held_n;        /* its held arrays' (JS_FlowGraphTakeHeld), written after the track */
 } FlowSold;
 
 typedef struct Flow {

@@ -1381,6 +1381,15 @@ void flow_agents_fork(JSContext *ctx, Flow *sib, const Flow *parent)
 
 Flow *flow_at(int i) { return (i >= 0 && i < g_flows_n) ? FLOW_AT(i) : NULL; }
 
+/* A spilled stub's held arrays, read back from its disk tier entry, where they follow the track (JSFlowGraphHeldRead). */
+static void flow_sold_held_read(void *opaque, size_t off, void *buf, size_t len) {
+    const FlowSold *s = opaque;
+
+    DCHECK(s->spill_key != 0 && off + len <= s->held_n, "a written stub's held arrays were read past what its "
+                                                       "disk tier entry holds, or from a stub not on the tier");
+    engine_spill_read(s->spill_key, s->g_n + s->head_n + (size_t)s->track_n + off, buf, len);
+}
+
 /* flow_cow_entries_naming's deltas: the running one, then every member's. */
 static const CowDelta *flow_delta_at(int i, void *arg)
 {
@@ -1393,9 +1402,23 @@ int flow_cow_entries_naming(JSValueConst v)
     int r = cow_entries_naming_over(v, flow_delta_at, g_flows_n + 1, NULL);
 
     for (Flow *m = g_rest_head; m; m = m->rest_next) {
+        const FlowSold *s = m->sold;
         const JSValue *a;
-        uint32_t na = JS_FlowGraphAnchors(m->sold->g, &a);
-        for (uint32_t k = 0; k < na; k++) r += JS_VALUE_GET_PTR(a[k]) == JS_VALUE_GET_PTR(v);
+        uint32_t na = JS_FlowGraphAnchors(s->g, &a);
+        JSValue chunk[256];
+        const uint32_t cn = (uint32_t)(sizeof chunk / sizeof *chunk);
+
+        if (!s->spill_key) {
+            for (uint32_t k = 0; k < na; k++) r += JS_VALUE_GET_PTR(a[k]) == JS_VALUE_GET_PTR(v);
+            continue;
+        }
+        /* The anchors are the first held part, written after the track (engine_sale_spill). */
+        for (uint32_t k = 0; k < na; k += cn) {
+            uint32_t n = na - k < cn ? na - k : cn;
+
+            flow_sold_held_read((void *)s, (size_t)k * sizeof *chunk, chunk, (size_t)n * sizeof *chunk);
+            for (uint32_t j = 0; j < n; j++) r += JS_VALUE_GET_PTR(chunk[j]) == JS_VALUE_GET_PTR(v);
+        }
     }
     return r;
 }
@@ -3517,10 +3540,11 @@ void flow_delta_attach(Flow *f, void *d) {
 }
 
 void flow_sold_free(JSContext *ctx, FlowSold *s) {
-    if (s->spill_key) engine_spill_drop(s->spill_key, s->g_n + s->head_n + (size_t)s->track_n);
     for (int i = 0; i < s->n_cells; i++) JS_VarRefUnref(ctx, s->cells[i]);
     free(s->cells);
-    if (s->g) JS_FlowGraphFree(ctx, s->g);
+    /* A spilled graph's held references are given back from the disk tier's copy, read before it is dropped. */
+    if (s->g) JS_FlowGraphFreeHeldOut(ctx, s->g, s->spill_key ? flow_sold_held_read : NULL, s);
+    if (s->spill_key) engine_spill_drop(s->spill_key, s->g_n + s->head_n + (size_t)s->track_n + s->held_n);
     if (s->dom) dom_buf_free(s->dom, s->dom_n);   /* before the stub's DOM base, as flow_release_bulk orders them */
     free(s->head);
     free(s->track);

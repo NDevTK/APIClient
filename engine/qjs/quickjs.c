@@ -48002,6 +48002,10 @@ struct JSFlowGraph {
     JSAsyncFunctionData **acts, **named_acts;
     uint32_t n_acts, cap_acts;
     const JSFlowGraphCross *cross;   /* a cross-session read's: its rebuilt objects go to `built` */
+    /* The held arrays are with the caller (JS_FlowGraphTakeHeld), their references still counted; `out_strs` is
+       what the flat strings only this graph anchored held at the take. */
+    bool held_out;
+    size_t out_strs;
 };
 
 /* The open refusable write's escape (JSFlowGraphRoots.refusable), NULL outside one; writes do not nest. A refused
@@ -51328,12 +51332,14 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
 
 int JS_FlowGraphRead(JSContext *ctx, const JSFlowGraph *g, JSValue *roots)
 {
+    DCHECK(!g->held_out, "a flow graph was read while its held arrays were taken out (JS_FlowGraphTakeHeld)");
     return fg_read(ctx, g, roots, NULL, NULL, NULL);
 }
 int JS_FlowGraphReadFlow(JSContext *ctx, JSFlowGraph *g, JSValue *vals, JSValue **frames, void **parked, void **acts)
 {
     DCHECK(g->bytes.b != NULL || g->bytes.len == 0,
            "a flow graph was read while its bytes were taken out (JS_FlowGraphTakeBytes) and not put back");
+    DCHECK(!g->held_out, "a flow graph was read while its held arrays were taken out (JS_FlowGraphTakeHeld)");
     JSGCCycle *c = &ctx->rt->gc_cycle;
     const uint64_t born0 = c->residency_births;
     int ret;
@@ -51370,27 +51376,100 @@ void JS_FlowGraphPutBytes(JSFlowGraph *g, uint8_t *bytes, size_t len)
 
 size_t JS_FlowGraphBytes(const JSFlowGraph *g, const uint8_t **bytes) { *bytes = g->bytes.b; return g->bytes.len; }
 
+/* The flat strings among `n` anchors that no holder but their graph keeps, in bytes. */
+static size_t fg_sole_strs(const JSValue *anchors, uint32_t n)
+{
+    size_t b = 0;
+
+    for (uint32_t i = 0; i < n; i++) {
+        JSString *str = JS_VALUE_GET_TAG(anchors[i]) == JS_TAG_STRING ? JS_VALUE_GET_STRING(anchors[i]) : NULL;
+
+        if (str && str->kind == JS_STRING_KIND_NORMAL && JS_REF_COUNT(str) == 1)
+            b += sizeof *str + ((size_t)str->len << str->is_wide_char);
+    }
+    return b;
+}
+
 size_t JS_FlowGraphHeldBytes(const JSFlowGraph *g)
 {
     const size_t p = sizeof(void *);
     size_t n = sizeof *g;
 
-    n += (size_t)g->cap_anchors * sizeof(JSValue) + (size_t)g->cap_cells * p + (size_t)g->n_realms * p;
-    n += (size_t)g->cap_cfns * (p + 1) + (size_t)g->cap_hosts * (sizeof(JSValue) + sizeof(uint32_t));
-    n += (size_t)g->n_gaps * sizeof(FGGap) + (size_t)g->cap_res * sizeof(FGRes) + (size_t)g->cap_acts * p;
+    if (!g->held_out) {
+        n += (size_t)g->cap_anchors * sizeof(JSValue) + (size_t)g->cap_cells * p + (size_t)g->n_realms * p;
+        n += (size_t)g->cap_cfns * (p + 1) + (size_t)g->cap_hosts * (sizeof(JSValue) + sizeof(uint32_t));
+        n += (size_t)g->cap_res * sizeof(FGRes);
+    }
+    n += (size_t)g->n_gaps * sizeof(FGGap) + (size_t)g->cap_acts * p;
     if (g->held_objs) n += ((size_t)g->n_objs + 1) * p;
     if (g->held_cells) n += ((size_t)g->n_held_cells + 1) * p;
     if (g->named_objs) n += ((size_t)g->n_objs + 1) * p;
     if (g->named_cells) n += ((size_t)g->n_held_cells + 1) * p;
     if (g->named_list) n += ((size_t)g->n_named + 1) * p;
     if (g->named_acts) n += ((size_t)g->n_acts + 1) * p;
-    for (uint32_t i = 0; i < g->n_anchors; i++) {   /* a flat string no holder but this graph keeps */
-        JSString *str = JS_VALUE_GET_TAG(g->anchors[i]) == JS_TAG_STRING ? JS_VALUE_GET_STRING(g->anchors[i]) : NULL;
+    return n + (g->held_out ? g->out_strs : fg_sole_strs(g->anchors, g->n_anchors));
+}
 
-        if (str && str->kind == JS_STRING_KIND_NORMAL && JS_REF_COUNT(str) == 1)
-            n += sizeof *str + ((size_t)str->len << str->is_wide_char);
+void JS_FlowGraphHeldLens(const JSFlowGraph *g, size_t lens[JS_FLOW_GRAPH_HELD_N])
+{
+    lens[JS_FLOW_GRAPH_HELD_ANCHORS] = (size_t)g->n_anchors * sizeof *g->anchors;
+    lens[JS_FLOW_GRAPH_HELD_CELLS] = (size_t)g->n_cells * sizeof *g->cells;
+    lens[JS_FLOW_GRAPH_HELD_REALMS] = (size_t)g->n_realms * sizeof *g->realms;
+    lens[JS_FLOW_GRAPH_HELD_CFNS] = (size_t)g->n_cfns * sizeof *g->cfns;
+    lens[JS_FLOW_GRAPH_HELD_CFN_KINDS] = (size_t)g->n_cfns * sizeof *g->cfn_kinds;
+    lens[JS_FLOW_GRAPH_HELD_HOSTS] = (size_t)g->n_hosts * sizeof *g->hosts;
+    lens[JS_FLOW_GRAPH_HELD_HOST_NAMES] = (size_t)g->n_hosts * sizeof *g->host_names;
+    lens[JS_FLOW_GRAPH_HELD_RES] = (size_t)g->n_res * sizeof *g->res;
+}
+
+/* Each held array's field, in JS_FLOW_GRAPH_HELD_* order. */
+static void **fg_held_slot(JSFlowGraph *g, int part)
+{
+    switch (part) {
+    case JS_FLOW_GRAPH_HELD_ANCHORS: return (void **)&g->anchors;
+    case JS_FLOW_GRAPH_HELD_CELLS: return (void **)&g->cells;
+    case JS_FLOW_GRAPH_HELD_REALMS: return (void **)&g->realms;
+    case JS_FLOW_GRAPH_HELD_CFNS: return (void **)&g->cfns;
+    case JS_FLOW_GRAPH_HELD_CFN_KINDS: return (void **)&g->cfn_kinds;
+    case JS_FLOW_GRAPH_HELD_HOSTS: return (void **)&g->hosts;
+    case JS_FLOW_GRAPH_HELD_HOST_NAMES: return (void **)&g->host_names;
+    case JS_FLOW_GRAPH_HELD_RES: return (void **)&g->res;
+    default: DFAIL("a flow graph's held part was named past JS_FLOW_GRAPH_HELD_N"); return NULL;
     }
-    return n;
+}
+
+void JS_FlowGraphTakeHeld(JSFlowGraph *g, void *parts[JS_FLOW_GRAPH_HELD_N])
+{
+    DCHECK(!g->held_out && !g->holding && g->n_gaps == 0,
+           "a flow graph's held arrays were taken out twice, before its settle, or from a survey's graph");
+    g->out_strs = fg_sole_strs(g->anchors, g->n_anchors);
+    for (int k = 0; k < JS_FLOW_GRAPH_HELD_N; k++) {
+        void **slot = fg_held_slot(g, k);
+
+        parts[k] = *slot;
+        *slot = NULL;
+    }
+    g->cap_anchors = g->n_anchors;
+    g->cap_cells = g->n_cells;
+    g->cap_cfns = g->n_cfns;
+    g->cap_hosts = g->n_hosts;
+    g->cap_res = g->n_res;
+    g->held_out = true;
+}
+
+void JS_FlowGraphPutHeld(JSFlowGraph *g, void *const parts[JS_FLOW_GRAPH_HELD_N])
+{
+    size_t lens[JS_FLOW_GRAPH_HELD_N];
+
+    DCHECK(g->held_out, "a flow graph's held arrays were put back while it held them");
+    JS_FlowGraphHeldLens(g, lens);
+    for (int k = 0; k < JS_FLOW_GRAPH_HELD_N; k++) {
+        DCHECKF(parts[k] != NULL || lens[k] == 0, "a flow graph's held part %d was put back as no block for %zu "
+                "bytes", k, lens[k]);
+        *fg_held_slot(g, k) = parts[k];
+    }
+    g->out_strs = 0;
+    g->held_out = false;
 }
 uint32_t JS_FlowGraphAnchors(const JSFlowGraph *g, const JSValue **anchors) { *anchors = g->anchors; return g->n_anchors; }
 
@@ -51406,7 +51485,64 @@ void JS_FlowGraphBlocksAdd(const JSFlowGraph *g, size_t (*block)(const void *p),
                   block(g->hosts) + block(g->host_names) + block(g->gaps);
 }
 
+/* Gives back the references `len` bytes of held part `part` hold, whole elements of it. */
+static void fg_held_release(JSContext *ctx, int part, const void *elems, size_t len)
+{
+    switch (part) {
+    case JS_FLOW_GRAPH_HELD_ANCHORS:
+    case JS_FLOW_GRAPH_HELD_HOSTS:
+        DCHECK(len % sizeof(JSValue) == 0, "a flow graph's held values were released as a part of one");
+        for (size_t i = 0; i < len / sizeof(JSValue); i++) JS_FreeValue(ctx, ((const JSValue *)elems)[i]);
+        return;
+    case JS_FLOW_GRAPH_HELD_CELLS:
+        DCHECK(len % sizeof(JSVarRef *) == 0, "a flow graph's held cells were released as a part of one");
+        for (size_t i = 0; i < len / sizeof(JSVarRef *); i++) free_var_ref(ctx->rt, ((JSVarRef *const *)elems)[i]);
+        return;
+    case JS_FLOW_GRAPH_HELD_REALMS:
+        DCHECK(len % sizeof(JSContext *) == 0, "a flow graph's held realms were released as a part of one");
+        for (size_t i = 0; i < len / sizeof(JSContext *); i++) JS_FreeContext(((JSContext *const *)elems)[i]);
+        return;
+    default:   /* code addresses, kinds, names and resolving pairs, which hold no reference */
+        return;
+    }
+}
+
+/* Each held part's references, in the order a resident free gives them back: from the array, or while out in
+   chunks `read` copies from the caller's copy, at the part's offset in the parts laid end to end. */
+static void fg_held_free(JSContext *ctx, JSFlowGraph *g, JSFlowGraphHeldRead *read, void *opaque)
+{
+    static const int ORDER[] = { JS_FLOW_GRAPH_HELD_ANCHORS, JS_FLOW_GRAPH_HELD_CELLS, JS_FLOW_GRAPH_HELD_REALMS,
+                                 JS_FLOW_GRAPH_HELD_HOSTS };
+    size_t lens[JS_FLOW_GRAPH_HELD_N], off[JS_FLOW_GRAPH_HELD_N], at = 0;
+    JSValue chunk[256];   /* a whole number of every part's elements */
+
+    DCHECKF(g->held_out == (read != NULL), "a flow graph was freed %s while its held arrays were %s",
+            read ? "from the caller's copy" : "from its arrays", g->held_out ? "taken out" : "resident");
+    JS_FlowGraphHeldLens(g, lens);
+    for (int k = 0; k < JS_FLOW_GRAPH_HELD_N; k++) { off[k] = at; at += lens[k]; }
+    for (size_t o = 0; o < countof(ORDER); o++) {
+        const int k = ORDER[o];
+
+        if (!g->held_out) {
+            fg_held_release(ctx, k, *fg_held_slot(g, k), lens[k]);
+            continue;
+        }
+        for (size_t done = 0; done < lens[k]; ) {
+            size_t n = lens[k] - done < sizeof chunk ? lens[k] - done : sizeof chunk;
+
+            read(opaque, off[k] + done, chunk, n);
+            fg_held_release(ctx, k, chunk, n);
+            done += n;
+        }
+    }
+}
+
 void JS_FlowGraphFree(JSContext *ctx, JSFlowGraph *g)
+{
+    JS_FlowGraphFreeHeldOut(ctx, g, NULL, NULL);
+}
+
+void JS_FlowGraphFreeHeldOut(JSContext *ctx, JSFlowGraph *g, JSFlowGraphHeldRead *read, void *opaque)
 {
     gc_absent(ctx->rt, -(int64_t)g->absent);
     for (uint32_t i = 0; g->holding && i < g->n_objs; i++) JS_FreeValue(ctx, JS_MKPTR(JS_TAG_OBJECT, g->held_objs[i]));
@@ -51421,13 +51557,10 @@ void JS_FlowGraphFree(JSContext *ctx, JSFlowGraph *g)
     (free)(g->acts); (free)(g->named_acts);
     (free)(g->held_objs); (free)(g->held_cells); (free)(g->named_objs); (free)(g->named_cells); (free)(g->res);
     (free)(g->named_list);
-    for (uint32_t i = 0; i < g->n_anchors; i++) JS_FreeValue(ctx, g->anchors[i]);
-    for (uint32_t i = 0; i < g->n_cells; i++) free_var_ref(ctx->rt, g->cells[i]);
+    fg_held_free(ctx, g, read, opaque);
     (free)(g->cells);
-    for (uint32_t i = 0; i < g->n_realms; i++) JS_FreeContext(g->realms[i]);
     (free)(g->realms);
     (free)(g->cfns); (free)(g->cfn_kinds);
-    for (uint32_t i = 0; i < g->n_hosts; i++) JS_FreeValue(ctx, g->hosts[i]);
     (free)(g->hosts); (free)(g->host_names);
     (free)(g->gaps);
     (free)(g->anchors); (free)(g->bytes.b); (free)(g);
