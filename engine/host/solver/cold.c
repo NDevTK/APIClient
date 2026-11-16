@@ -695,6 +695,18 @@ static void park_rec_cand(const Flow *f, long id)
         park_str(",");
         free(dl);
     }
+    /* The re-fire the candidate is a member of (Flow.cand_refire) by its recipe digest and marker, `-` for none:
+       both are hex and decimal digits, so the field needs no hex of its own. */
+    if (f->cand_refire) {
+        const char *digest, *marker;
+
+        solve_refire_name(f->cand_refire, &digest, &marker);
+        park_str(digest);
+        park_str(marker);
+    } else {
+        park_str("-");
+    }
+    park_str(",");
     /* THE PAYLOAD IS LAST AND STAYS LAST. The 'c' arm reads it to the record's `end` and not to a separator,
        which is what makes it the field a new one goes BEFORE: appended after, its hex would be read as the
        payload's own and every resumed candidate would inject a string no session ever built. */
@@ -5364,6 +5376,26 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 }
                 q = park_comma(q);
             }
+            {
+                const char *fb;
+                char digest[65], marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
+
+                for (fb = q; q < end && *q != ','; q++)
+                    ;
+                DCHECK(q < end, "a parked @S candidate has no payload after its re-fire field — a residue from a "
+                                "build whose 'c' record carried none; drop it and re-seed");
+                if (!(q - fb == 1 && *fb == '-')) {
+                    /* The park document is this instance's own, and a re-fire instance's is never resumed by
+                       another (its analysis does not persist), so the re-fire is still queued. */
+                    DCHECK(q - fb == 64 + SOLVE_WITNESS_MARKER_DIGITS,
+                           "a parked candidate's re-fire field is not a recipe digest and a marker");
+                    memcpy(digest, fb, 64); digest[64] = 0;
+                    memcpy(marker, fb + 64, SOLVE_WITNESS_MARKER_DIGITS); marker[SOLVE_WITNESS_MARKER_DIGITS] = 0;
+                    fl->cand_refire = solve_refire_named(digest, marker);
+                    DCHECK(fl->cand_refire > 0, "a parked candidate names a re-fire this instance has not queued");
+                }
+                q = park_comma(q);
+            }
             fl->cand_payload = park_unhex(q, end);
             flow_observed_class_moved(fl);
             /* THE SINK BINDS BACK TO THE TABLE'S OWN POINTER, and the same call tells the search how these
@@ -5414,6 +5446,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    it would tell solve.c's arrival check to read a substitution that no longer exists. */
                 free(fl->cand_src);     fl->cand_src = NULL;
                 free(fl->cand_payload); fl->cand_payload = NULL;
+                fl->cand_refire = 0;
                 flow_observed_class_moved(fl);
                 c->cands_withdrawn++;
             } else {

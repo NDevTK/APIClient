@@ -70,6 +70,10 @@ char       *solve_record_recipe(JSContext *ctx, const char *head, char *const *g
 /* solve_recipe_member over the recipe of this instance's finding of (`src`, sink class `sink_name`); 0 when it
    holds none. */
 int         solve_refire(const char *src, const char *sink_name, const char *marker);
+/* The re-fire queued for recipe `digest` (64 lower-case hex) under `marker`, as Flow.cand_refire names it, or 0. */
+int         solve_refire_named(const char *digest, const char *marker);
+/* The recipe digest and marker of queued re-fire `refire` (a Flow.cand_refire), borrowed. */
+void        solve_refire_name(int refire, const char **digest, const char **marker);
 /* Whether a queued recipe's member is still to be seeded: before a session begins, the session's only seeding. */
 int         solve_refires_owed(void);
 /* The fired re-fires as a JSON array into `b`: each its marker, recipe digest, sink, source, `diverged` (the

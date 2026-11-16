@@ -374,6 +374,10 @@ typedef struct Flow {
        row in this session's list, from one assembled outside both doors. Set only by the cold tier's rebuild
        arm, never parked (a re-park writes a 'c' record and comes back through the same arm); carried by a fork. */
     int cand_resumed;      /* this candidate was rebuilt from a park record, so its payload has no row here */
+    /* The re-fire (solve.c's solve_recipe_member) this candidate is a member of, as its queue index plus one, or 0:
+       a recipe's member is that re-fire whatever its payload carries, since a request finding's carries no
+       witness. Set by its seeding, carried by a fork, and crossing the cold tier in the 'c' record. */
+    int cand_refire;
     /* This member's birth raised its search's `tried` (a seed or a resume, never a fork) and no switch-in has
        served it yet: solve.c's drain record counts it unserved until solve_flow_begin clears it. */
     int cand_unserved;

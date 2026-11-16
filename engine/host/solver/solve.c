@@ -537,18 +537,33 @@ typedef struct {
 static Refire *g_refires = NULL;
 static int g_refires_n = 0;
 
-/* The re-fire flow `f` is a member of: its search's (class, source) and its witness's marker, or NULL. */
+/* The re-fire flow `f` is a member of (its `cand_refire`), or NULL. A member carries its recipe's source and sink
+   class, which refire_seed gave it and a fork or the cold tier carries. */
 static Refire *refire_of(const Flow *f)
 {
-    int cls = sink_class_of_name(fire_target_sink(&f->fire));
-    CandWitness w;
+    Refire *rf;
 
-    if (!f->cand_payload || !cand_witness(f, w)) return NULL;
+    if (!f->cand_refire) return NULL;
+    DCHECKF(f->cand_refire <= g_refires_n, "a flow names re-fire %d of the %d queued", f->cand_refire, g_refires_n);
+    rf = &g_refires[f->cand_refire - 1];
+    DCHECK(f->cand_src && f->fire.kind == FIRE_SINK && !strcmp(rf->r->src, f->cand_src) &&
+           rf->cls == sink_class_of_name(fire_target_sink(&f->fire)),
+           "a re-fire's member carries another source or sink class than its recipe's");
+    return rf;
+}
+
+int solve_refire_named(const char *digest, const char *marker)
+{
     for (int i = 0; i < g_refires_n; i++)
-        if (g_refires[i].cls == cls && !strcmp(g_refires[i].r->src, f->cand_src) &&
-            !strncmp(g_refires[i].marker, witness_marker_of(w), SOLVE_WITNESS_MARKER_DIGITS))
-            return &g_refires[i];
-    return NULL;
+        if (!strcmp(g_refires[i].digest, digest) && !strcmp(g_refires[i].marker, marker)) return i + 1;
+    return 0;
+}
+
+void solve_refire_name(int refire, const char **digest, const char **marker)
+{
+    DCHECKF(refire >= 1 && refire <= g_refires_n, "re-fire %d of the %d queued was named", refire, g_refires_n);
+    *digest = g_refires[refire - 1].digest;
+    *marker = g_refires[refire - 1].marker;
 }
 
 /* Fetch §2.2.6's URL list of reply `v` (a record, not a network error) as its URLs joined by `\n`, malloc'd. */
@@ -2895,6 +2910,7 @@ static void refire_seed(JSContext *ctx, Refire *rf)
     fire_target_sink_set(&f->fire, sink_name(rf->cls));
     /* The payload rides the flow, not a row of the search's list, as a cold-resumed candidate's does. */
     f->cand_resumed = 1;
+    f->cand_refire = (int)(rf - g_refires) + 1;
     for (int i = 0; i < r->ndl; i++) {
         char *v = recipe_pieced_fill(&r->dl[i].val, rf->marker);
 

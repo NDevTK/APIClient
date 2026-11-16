@@ -528,7 +528,7 @@ void cold_census_release(ColdCensus *out);
  *                                 refuses it BY NAME rather than reading it as a shorter chain of arms that
  *                                 would all be plausible and all be unverifiable.
  *     f<seg-id|->,<val>           a flow standing on that segment, carrying its WFQ reward
- *     c<seg-id|->,<val>,<sink>,<src-hex>,<root-hex>,<payload-hex>
+ *     c<seg-id|->,<val>,<sink>,<src-hex>,<root-hex>,<chain-hex|->,<deliveries-hex|->,<refire|->,<payload-hex>
  *                                 an @S CANDIDATE SESSION: an 'f' record PLUS the substitution that makes it a
  *                                 candidate rather than an exploration flow. A candidate is an ordinary member
  *                                 of the one frontier, so it branches and is preempted like anything else and
