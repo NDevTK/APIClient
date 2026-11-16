@@ -3459,6 +3459,9 @@ void flow_rebuild_begin(Flow *f) {
     f->user_acts = NULL; f->user_act_at = NULL; f->user_act_attacker = NULL; f->user_acts_n = 0;
     flow_acts_asked_release(f);
     source_cut_flow_rebuild(f);
+    /* And it stands where a from-baseline member stands, at its family's keyless site, so its stand series is
+       re-derived from the series' start. */
+    flow_site_move(f, flow_site_for(f, 0, 0));
     flow_resume_arm(f, &reached, false);
     g_rebuilt++;
 }
@@ -7013,11 +7016,11 @@ static int64_t g_ix_asks;      /* lifetime: the runnable asks those entries were
 
 #if APICLIENT_DEV
 /* Is `m` in the runnable order, read off its own fields and not off the index: a resident member neither held,
-   assembling nor host-owed, or a written stub not host-owed and not being sold. What the index holds, as the
-   oracles below re-derive it. */
+   assembling nor host-owed, or a stub not host-owed and not being sold. What the index holds, as the oracles below
+   re-derive it. */
 static int flow_in_order(const Flow *m) {
     if (m->held || m->assembling || flow_host_owed(m)) return 0;
-    return !m->cold || (m->sold != NULL && m != g_sale_of);
+    return !m->cold || m != g_sale_of;
 }
 
 /* The runnable ask answered by walking every member with the order's comparator: the maximum of the members in
@@ -7215,9 +7218,9 @@ static void flow_ix_check(void) {
         if (m->cold) {
             DCHECK(m->ix_in == flow_in_order(m) && (m->sold || !flow_host_owed(m)) && m->bulk_released &&
                        (m->sold != NULL) == (m->rest_prev != NULL || g_rest_head == m),
-                   "a stub stands in the order's index other than exactly while it is written and not host-owed, is "
-                   "marked host-owed without being written, holds its bulk, or stands on the written list exactly "
-                   "when it is not written");
+                   "a stub stands in the order's index other than exactly while it is not host-owed, is marked "
+                   "host-owed without being written, holds its bulk, or stands on the written list exactly when it "
+                   "is not written");
             if (!m->ix_in) continue;
         } else if (flow_host_owed(m)) {
             DCHECK(!m->ix_in, "a host-owed member stands in the order's index — the runnable ask would offer it");
