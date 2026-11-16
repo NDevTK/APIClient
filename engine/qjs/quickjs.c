@@ -26864,12 +26864,6 @@ static _Thread_local JSAsyncFunctionState *g_flow_base_gen = NULL;
 /* A fork's assembly is on the C stack (JSFlowControlHooks.fork): the host builds the arm's records, which are no
    flow's births, as a fork's clone is no flow's work (js_flow_birth_retire). */
 static _Thread_local int g_flow_fork_depth;
-static inline void js_flow_fork_hook(JSContext *ctx, JSValue *cl)
-{
-    g_flow_fork_depth++;
-    g_flow_control.fork(ctx, cl);
-    g_flow_fork_depth--;
-}
 
 /* The yield request: the engine's one suspend-point mechanism, polled at every dispatch (V8's StackGuard
    interrupt request, SpiderMonkey's interruptBits_). Anything may raise it (a back-edge, a call, a fork, the
@@ -26905,6 +26899,22 @@ void JS_RequestFlowYield(void) { FLOW_YIELD_REQUEST(JS_PREEMPT_HOST); }
  * every opcode. Discarded at a flow's switch-in (JS_FlowDiscardRetiredWork): what stands there then is host
  * work or a finished flow's residue, neither of them the incoming flow's. */
 static _Thread_local uint64_t g_flow_work_retired __attribute__((tls_model("local-exec"))) = 0;
+/* Set across a fork's hook call (js_flow_fork_hook): what of the retired count its clone retires again, because
+   the clone resumes at the ask the fork answered and asks it again, re-dispatching a branch's OP_if or a machine's
+   step on the way. */
+static _Thread_local uint64_t g_flow_fork_redispatch;
+/* `again`: the units of the retired count the clone retires again on resume (JS_FlowForkRedispatchWork). */
+static inline void js_flow_fork_hook(JSContext *ctx, JSValue *cl, uint64_t again)
+{
+    DCHECKF(again <= g_flow_work_retired, "a fork states %llu units its clone retires again, more than the %llu "
+            "the retired count holds — the count was taken between the ask and the fork",
+            (unsigned long long)again, (unsigned long long)g_flow_work_retired);
+    g_flow_fork_depth++;
+    g_flow_fork_redispatch = again;
+    g_flow_control.fork(ctx, cl);
+    g_flow_fork_redispatch = 0;
+    g_flow_fork_depth--;
+}
 
 /* The running flow's work left until its next rest of the stand (JSFlowControlHooks.stand), counted in the work
    above that a page frame stood over: what serves the code the flow stands at, never a compile or frameless work.
@@ -26976,9 +26986,6 @@ void JS_FlowBirthShareLoad(uint32_t share)
     g_flow_birth_frac = share;
 }
 uint64_t JS_FlowPeekRetiredWork(void) { return g_flow_work_retired; }
-/* Set across a branch fork's hook call: its clone resumes at the OP_if, whose dispatch the count already holds,
-   and re-runs the branch hook, whose work the count holds too (branch_arm_fork). */
-static _Thread_local uint64_t g_flow_fork_redispatch;
 uint64_t JS_FlowForkRedispatchWork(void) { return g_flow_fork_redispatch; }
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
    shares with priced code is work only where a release build makes it too. */
@@ -27566,9 +27573,7 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the branch fork could not snapshot the flow — the other arm would be dropped, "
                                   "and the frontier never drops a work item");
-                g_flow_fork_redispatch = again;
-                js_flow_fork_hook(ctx, cl);
-                g_flow_fork_redispatch = 0;
+                js_flow_fork_hook(ctx, cl, again);
             }
             sf->cur_sp = NULL;
         } else if (gen_state == g_flow_base_gen) {
@@ -27587,9 +27592,7 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the deep branch fork could not snapshot the chain — the other arm would be "
                                   "dropped, and the frontier never drops a work item");
-                g_flow_fork_redispatch = again;
-                js_flow_fork_hook(ctx, cl);
-                g_flow_fork_redispatch = 0;
+                js_flow_fork_hook(ctx, cl, again);
             }
             gen_state->tramp_top = NULL;   /* the parent's chain is still live in tf_top, not stashed */
             sf->cur_sp = NULL;
@@ -31414,7 +31417,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
    expands AT the site, so __FILE__/__LINE__ are the caller's already and only the name had to be carried.
    What each chain keeps at its OWN site is what is genuinely its own: the question it composed, the phase byte
    it asserts, and what its two arms mean. */
-#define OUTCOME_FORK_SNAPSHOT(algo_, st_, kind_, oom_action_) do {                                          \
+#define OUTCOME_FORK_SNAPSHOT(algo_, st_, kind_, asked_at_, oom_action_) do {                               \
         TrampFrame *fk_tf_;                                                                                 \
         JSValue *fk_cl_;                                                                                    \
         if (gen_state == NULL)                                                                              \
@@ -31444,7 +31447,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CHECK(fk_cl_ != NULL,                                                                               \
               algo_ "'s outcome fork could not snapshot the flow — the other completion would be dropped, "  \
                     "and the frontier never drops a work item");                                            \
-        js_flow_fork_hook(ctx, fk_cl_);                                                                     \
+        js_flow_fork_hook(ctx, fk_cl_, g_flow_work_retired - (asked_at_));                                  \
         gen_state->tramp_top = NULL;   /* the parent's chain is live in tf_top */                           \
         sf->cur_sp = NULL;             /* running again */                                                  \
         tramp_frame_free(rt, fk_tf_);                                                                       \
@@ -31568,6 +31571,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 JSValue *cb = NULL; int cbn = 0;
                 TrampFrame *prev_chain = g_step_chain;
                 JSStepHdr *prev_running = g_step_running;
+                /* The retired count at this step's dispatch: a fork's clone re-enters the machine at its ask, so
+                   it retires the step's dispatch, its body and the fork question again. */
+                uint64_t step_at;
                 int st;
                 g_step_chain = tf_top; g_step_running = h;
                 /* THE STAGE IS A SPEC STEP, ASSERTED WHERE EVERY MACHINE PASSES. A converted machine declares
@@ -31582,6 +31588,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     bool abrupt_in = JS_IsException(ret_val);
                     /* A machine step is a dispatch of a built-in and retires one unit, as an opcode does, past
                        the offer above so a step that parks in front of it is counted once, when it runs. */
+                    step_at = g_flow_work_retired;
                     FLOW_WORK_COUNT();
                     g_work_machine_steps++;
                     js_flow_frameless_charge(rt, 1);
@@ -32233,7 +32240,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                         CHECK(cl != NULL, "the fork could not snapshot the flow — the other arm would be "
                                           "dropped, and the frontier never drops a work item");
-                        js_flow_fork_hook(ctx, cl);
+                        js_flow_fork_hook(ctx, cl, g_flow_work_retired - step_at);
                         gen_state->tramp_top = NULL;   /* the parent's chain is live in tf_top, never stashed */
                         sf->cur_sp = NULL;             /* running again */
                         h->park_in = JS_UNINITIALIZED;
@@ -33709,10 +33716,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     snprintf(askop, sizeof askop, "LengthOfArrayLike>%" PRId64, al->fork_probe);
                     if (al->fork_phase == ARGL_FORK_ASK) {
                         int harm;
+                        uint64_t asked_at;
                         /* WRITTEN ON EVERY ASK, including the sibling's first one: a clone carries the key of
                            the ask it was forked at, and re-asking there overwrites it with the identical
                            value. */
                         al->fork_ask_key = step_fork_key(askop);
+                        asked_at = g_flow_work_retired;
                         harm = g_flow_control.outcome
                              ? g_flow_control.outcome(ctx, al->coerce, askop, 2,
                                                       JS_OUTCOME_REAL_UNSTATED, JS_FLOW_SITE_HERE) : -1;
@@ -33728,7 +33737,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                    "of its own decision vector; an arm baked into the clone is a second, weaker "
                                    "answer to a question the vector already answers");
                             OUTCOME_FORK_SNAPSHOT("7.3.19 CreateListFromArrayLike", al, CONT_ARG_LIST_YIELD,
-                                                  JS_ThrowOutOfMemory(ctx); goto do_arg_list_throw);
+                                                  asked_at, JS_ThrowOutOfMemory(ctx); goto do_arg_list_throw);
                         }
                         al->fork_arm = harm & 0xff;
                         al->fork_phase = ARGL_FORK_ANSWERED;
@@ -34113,10 +34122,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         snprintf(askop, sizeof askop, "ArraySetLength>%u", al->fork_probe);
                     if (al->fork_phase == AL_FORK_ASK) {
                         int harm;
+                        uint64_t asked_at;
                         /* WRITTEN ON EVERY ASK, including the sibling's first one: a clone carries the key of
                            the ask it was forked at, and re-asking there overwrites it with the identical
                            value. */
                         al->fork_ask_key = step_fork_key(askop);
+                        asked_at = g_flow_work_retired;
                         harm = g_flow_control.outcome
                              ? g_flow_control.outcome(ctx, al->val, askop, 2,
                                                       JS_OUTCOME_REAL_UNSTATED, JS_FLOW_SITE_HERE) : -1;
@@ -34135,7 +34146,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                    "arm out of its own decision vector; an arm baked into the clone is a "
                                    "second, weaker answer to a question the vector already answers");
                             OUTCOME_FORK_SNAPSHOT("10.4.2.4 ArraySetLength", al, CONT_ARRAY_LEN_YIELD,
-                                                  JS_ThrowOutOfMemory(ctx); goto do_array_len_throw);
+                                                  asked_at, JS_ThrowOutOfMemory(ctx); goto do_array_len_throw);
                         }
                         al->fork_arm = harm & 0xff;
                         al->fork_phase = AL_FORK_ANSWERED;
