@@ -14662,9 +14662,25 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     }
     if (!tail) {
         const Flow *keep = g_reclaim_keep ? g_reclaim_keep : flow_running();
+        Flow *w;
 
         /* Then a frozen segment only written stubs stand on, counted by cow.c (`chainSpilled`). */
         if (engine_chain_spill(keep)) return 1;
+        /* Then the snapshot of the written stub lowest in the order whose bytes are on the disk tier: its recipe
+           rebuilds it, so what it kept resident (its graph's holds and the objects its anchors alone kept, its
+           chains' segments and its pin blob) is given back, funded by the sale's block as a sale is. */
+        if ((w = flow_sold_shed_least(keep)) != NULL) {
+            const int funded = engine_sale_reserve_give();
+            JSRuntime *srt = JS_GetRuntime(g_sess_ctx);
+
+            JS_GCResidencyBegin(srt);
+            JS_GCReleaseScopeBegin(srt, w->delta ? cow_delta_fork_gen(w->delta) : 0);
+            flow_sold_shed(g_sess_ctx, w);
+            JS_GCReleaseScopeEnd(srt);
+            JS_GCResidencyEnd(srt);
+            engine_sale_reserve_retake(funded);
+            return 1;
+        }
         /* Then the sale's block: with nothing left to sell it funds no sale, so it funds the asker. */
         if (g_sale_reserve != NULL) {
             free(g_sale_reserve);
@@ -16788,6 +16804,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->restored = g_restored;
     out->sold_named = g_sold_named;
     out->sold_spilled = g_sold_spilled;
+    out->snaps_shed = flow_snaps_shed();
     out->restored_spilled = g_restored_spilled;
     out->sale_over_reserve = g_sale_over_reserve;
     out->sale_refused = g_sale_refused;
@@ -16912,21 +16929,22 @@ void engine_frontier_census(EngineFrontierCensus *out)
             "%ld at engine_queue_fetched_script) — a door queued a program through a second compile door",
             out->net_prog_fetch_queued, out->net_prog_xhr_queued, out->net_prog_queued);
     /* And the refusal edge's own partition, which makes a zero `sold` readable: every engine_reclaim_tail call
-       leaves by one of ten exits (a request past the whole limit, declined because the safepoint is unarmed,
+       leaves by one of eleven exits (a request past the whole limit, declined because the safepoint is unarmed,
        answered at the floor, a held snapshot shed, a sale, a written stub's bytes or a chain segment moved to the
-       disk tier, the sale's block given, a sale withdrawn, a ceiling raised), so the arms are the whole of the
-       asks, and this catches an eleventh exit added without a counter. `asks` alone separates "the allocator
-       never refused" from "the pager was consulted and could do nothing". A sale exit sells one flow, and a shed
-       at the edge is one of the sheds `cuts_shed` counts. */
+       disk tier, a written stub's snapshot shed, the sale's block given, a sale withdrawn, a ceiling raised), so
+       the arms are the whole of the asks, and this catches a twelfth exit added without a counter. `asks` alone
+       separates "the allocator never refused" from "the pager was consulted and could do nothing". A sale exit
+       sells one flow, and a held snapshot's shed at the edge is one of the sheds `cuts_shed` counts. */
     DCHECKF(out->paged_over + out->paged_unarmed + out->paged_floor + out->paged_shed + out->paged_sales +
-                out->sold_spilled + out->chain_spilled + out->paged_reserve + out->paged_withdrawn +
-                out->paged_raised == out->paged_asks,
+                out->sold_spilled + out->chain_spilled + out->snaps_shed + out->paged_reserve +
+                out->paged_withdrawn + out->paged_raised == out->paged_asks,
             "the census's reclaim rows do not partition the allocator's asks (%ld past the limit + %ld unarmed + %ld "
             "at the floor + %ld shed + %ld sales + %ld written stubs spilled + %ld chain segments spilled + %ld "
-            "blocks given + %ld sales withdrawn + %ld ceilings raised against %ld) — engine_reclaim_tail has ten "
-            "exits that each count themselves", out->paged_over, out->paged_unarmed, out->paged_floor,
-            out->paged_shed, out->paged_sales, out->sold_spilled, out->chain_spilled, out->paged_reserve,
-            out->paged_withdrawn, out->paged_raised, out->paged_asks);
+            "written stubs' snapshots shed + %ld blocks given + %ld sales withdrawn + %ld ceilings raised against "
+            "%ld) — engine_reclaim_tail has eleven exits that each count themselves", out->paged_over,
+            out->paged_unarmed, out->paged_floor, out->paged_shed, out->paged_sales, out->sold_spilled,
+            out->chain_spilled, out->snaps_shed, out->paged_reserve, out->paged_withdrawn, out->paged_raised,
+            out->paged_asks);
     DCHECKF(out->paged_sales == out->sold,
             "the census counts %ld sale exits against %ld flows sold — engine_sale_release runs once per sale exit",
             out->paged_sales, out->sold);

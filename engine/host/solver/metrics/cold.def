@@ -81,7 +81,7 @@ METRIC(net_prog_xhr_queued_life, "netProgXhrQueuedLife", LIFETIME, "program", PR
 /* `sold` and `resumed` are outcome censuses over gates with legitimate declining arms.
    `sold` is gated on the allocator's refusal, so 0 is the RAM floor never met; its ask side is
    `pagedAsks` with its exits (`pagedOver`, `pagedUnarmed`, `pagedFloor`, `pagedShed`,
-   `pagedSales`, `soldSpilled`, `chainSpilled`, `pagedReserve`). `resumed` is gated in the trusted zone on a
+   `pagedSales`, `soldSpilled`, `chainSpilled`, `snapsShed`, `pagedReserve`). `resumed` is gated in the trusted zone on a
    key of the document's address plus bundle id that no document publishes, so 0 is no residue
    written, a key miss (the design working on a changed bundle), or a rebuild that produced
    nothing — only the last a defect, and separating them is a trusted-zone diff.
@@ -113,6 +113,8 @@ METRIC(sold_waits_other, "soldWaitsOther", LIFETIME, "member", PROCESS, "solver/
 METRIC(restored, "restored", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 METRIC(rebuilt, "rebuilt", LIFETIME, "member", PROCESS, "solver/flow.c", INT)
 METRIC(sold_spilled, "soldSpilled", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
+/* …and the written stubs on the disk tier whose snapshot the floor shed, after which a pick rebuilds them. */
+METRIC(snaps_shed, "snapsShed", LIFETIME, "member", PROCESS, "solver/flow.c", INT)
 METRIC(restored_spilled, "restoredSpilled", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 /* …and the pager's pick of the written stub whose bytes go first (flow.c's flow_sold_least_resident): its asks,
    the written stubs they read, the families they read off an index, and the most written stubs standing at one

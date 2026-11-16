@@ -1449,8 +1449,8 @@ typedef struct {
     long paged_reqs;         /* synchronous requests a sale took with it */
     /* Whether the allocator's refusal edge reached the pager at all, which a zero `sold` cannot say:
        `paged_over + paged_unarmed + paged_floor + paged_shed + paged_sales + sold_spilled + chain_spilled +
-       paged_reserve + paged_withdrawn + paged_raised == paged_asks` and `paged_sales == sold`, asserted at
-       engine_frontier_census. */
+       snaps_shed + paged_reserve + paged_withdrawn + paged_raised == paged_asks` and `paged_sales == sold`,
+       asserted at engine_frontier_census. */
     long paged_asks;         /* times the allocator's refusal edge reached this engine (engine_reclaim_tail) */
     long paged_over;         /* …declined because the request exceeds the instance's whole limit */
     long paged_unarmed;      /* …declined because the reclaim safepoint was not armed (outside the flow step) */
@@ -1466,6 +1466,7 @@ typedef struct {
     long sold_restores, sold_waits_unfunded, sold_waits_gap, sold_waits_other;
     long restored;            /* written stubs a pick read back */
     long sold_spilled;        /* written stubs whose bytes the pager moved to the disk tier at the floor */
+    long snaps_shed;          /* written stubs on the disk tier whose snapshot the floor shed (flow_sold_shed) */
     /* Frozen heap segments only written stubs stood on, whose entries the pager moved to the disk tier at the floor
        (cow.h's cow_chain_spill), lifetime; read back by a restore, lifetime; and on the tier now, with their
        entries' bytes. */

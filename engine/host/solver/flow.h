@@ -927,11 +927,12 @@ typedef struct Flow {
     FlowIxNode ix_qt, ix_qs, ix_c;   /* …and its node in its class's heap, keyed on its birth sequence */
     unsigned char ix_in;
     /* While it is a written stub on the written list and no sale or restore is open on it: its node in its site's
-       heap in each of the pager's two indexes (flow.c's flow_sx_* banner: SX_BYTES while its bytes are here, SX_CHAIN
-       while it is not set aside), whether it stands there, and its waiter while the chain index sets it aside
-       (`cx_wait.filed`: its chain held no loose segment at an ask). Owned by flow.c. */
+       heap in each of the pager's indexes (flow.c's flow_sx_* banner: SX_BYTES while its bytes are here, SX_SHED
+       while they are on the disk tier, both in the first node, and SX_CHAIN while it is not set aside), whether it
+       stands in each, and its waiter while the chain index sets it aside (`cx_wait.filed`: its chain held no loose
+       segment at an ask). Owned by flow.c. */
     FlowIxNode ix_sx[2];
-    unsigned char sx_in[2];
+    unsigned char sx_in[3];
     CowWait cx_wait;
     /* Held out of the pick for good (flow_set_held): a snapshot another flow forks from, never stepped itself. */
     unsigned char held;
@@ -2401,6 +2402,16 @@ int64_t flow_chain_pick_oracle_asks(void);
    they read, the families they read off the index, the most written stubs standing at one ask (lifetime, and a
    high-water mark), and in a dev build the asks compared with a walk of the written list (zero in release). */
 Flow *flow_sold_least_resident(const Flow *keep);
+/* The written stub lowest in the order, other than `keep`, whose bytes are on the disk tier: the one whose snapshot
+   the RAM floor sheds first (engine.c's engine_reclaim_tail), read off the pager's SX_SHED index; NULL when none
+   stands. Not inside a sale; a restore's stub is in no index. */
+Flow *flow_sold_shed_least(const Flow *keep);
+/* Sheds written stub `f`'s snapshot, which its recipe rebuilds: its bytes and graph, its frozen chains, DOM base
+   and pin blob go, and it stands on as an unwritten stub that its pick rebuilds from the baseline
+   (engine_sale_rebuild), in the order where it stood, owing nothing a wake answers. The caller holds the release
+   scope the frees run in. */
+void  flow_sold_shed(JSContext *ctx, Flow *f);
+long  flow_snaps_shed(void);
 /* Whether member `a` stands below member `b` in the order (flow_order_cmp). */
 int   flow_ranks_below(const Flow *a, const Flow *b);
 void  flow_sold_spilled(Flow *f);

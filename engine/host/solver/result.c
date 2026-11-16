@@ -1643,6 +1643,7 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(restored, e.restored);
     METRIC_SET(rebuilt, flow_rebuilt_count());
     METRIC_SET(sold_spilled, e.sold_spilled);
+    METRIC_SET(snaps_shed, e.snaps_shed);
     METRIC_SET(restored_spilled, e.restored_spilled);
     METRIC_SET(sold_pick_asks, flow_sold_pick_asks());
     METRIC_SET(sold_pick_reads, flow_sold_pick_reads());
