@@ -32430,11 +32430,14 @@ TF_UNIT void probes_uspiter(const char *js, Probe *tab, int *n) {
 }
 
 /* The rows of the `fileparse-text` document (fixture/fileparsetext.h). Reach and taint only; the two
-   statements' sources are told apart by the query parameter each composes (`file=` and `doc=`). */
+   statements' sources are told apart by the query parameter each composes (`file=` and `doc=`), which the
+   attacker's answer to a request names percent-encoded (`file%3D`, core/fetch/reply_source.h). */
 TF_UNIT void probes_fileparse_text(const char *js, Probe *tab, int *n) {
     char open_src[1024] = "", pinned_src[1024] = "";
-    int has_open = s_rooted_source(js, "eval", "file=", open_src, sizeof open_src);
-    int has_pinned = s_rooted_source(js, "eval", "doc=", pinned_src, sizeof pinned_src);
+    int has_open = s_rooted_source(js, "eval", "attacker-server:", open_src, sizeof open_src) &&
+                   strstr(open_src, "file%3D") != NULL;
+    int has_pinned = s_rooted_source(js, "eval", "doc=", pinned_src, sizeof pinned_src) ||
+                     s_rooted_source(js, "eval", "doc%3D", pinned_src, sizeof pinned_src);
     const char *so_why = NULL; int so_tt = 1;
     fold_row(&so_tt, &so_why, !!strstr(js, "\"/api/fpt-parsed-open\""),
              "NOT REACHED: there is no /api/fpt-parsed-open record, so the unrestricted statement never walked a "
@@ -32446,8 +32449,9 @@ TF_UNIT void probes_fileparse_text(const char *js, Probe *tab, int *n) {
                "not read as a request whose host the attacker decides"); }
     const char *sq_why = NULL; int sq_tt = 1;
     fold_row(&sq_tt, &sq_why, has_open,
-             "NOT REACHED: no eval @S record carries a source rooted in the query's `file=`, so the reply to an "
-             "address whose origin the attacker chooses did not reach new Function as attacker input");
+             "NOT REACHED: no eval @S record is rooted in the attacker's answer to the fetch of the query's "
+             "`file=`, so the reply to an address whose origin the attacker chooses did not reach new Function as "
+             "attacker input");
     const char *rf_why = NULL; int rf_tt = 1;
     fold_row(&rf_tt, &rf_why, !!strstr(js, "\"/api/fpt-refused\""),
              "NOT REACHED: there is no /api/fpt-refused record, so no world's `doc=` resolved to another origin: "
