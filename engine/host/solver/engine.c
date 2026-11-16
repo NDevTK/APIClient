@@ -6941,8 +6941,9 @@ static long g_orphan_resumes_built, g_orphan_resumes_off_record;
    seated and members handed a body. Kept apart from the inherited pair, which states a residue's round trip. */
 static long g_orphan_waits_seated, g_orphan_waits_met;
 /* Whether any claim is still open: a latch set by a walk that found none, rather than a counter that flow_remove,
-   flow_release and the park would all have to decrement. cold_resume opens claims before any flow is picked, and
-   engine_orphan_wait_seat reopens the latch for a candidate it seats. engine_orphan_born reads it at every
+   flow_release and the park would all have to decrement. cold_resume opens claims before any flow is picked,
+   engine_orphan_wait_seat reopens the latch for a candidate it seats, and engine_sale_rebuild for an unwritten
+   drive its pick makes resident again with its wait (flow_release_bulk). engine_orphan_born reads it at every
    function object the runtime builds, so the latch is what makes that hook cheap; it is set at seeding
    (engine_orphan_claim_open). */
 static int g_orphan_claims_closed;
@@ -7681,7 +7682,7 @@ static void engine_drive_dispatch(JSContext *ctx, Flow *f) {
 static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int argc, int n) {
     OrphanTake t = { fn, argc, n };
     void *dblob;
-    int recorded;
+    int recorded, claimant;
     uint64_t hash;
 
     /* The take's own row, raised here rather than at either exit below: the two exits (route, seed) are already
@@ -7732,10 +7733,12 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
        (a candidate standing on a drive's whole path, solve.c's `route_on_drive`) is the record of a drive this flow
        is not: it leaves its path here, and the drive, the detecting flow's own timeline, is not minted again. */
     recorded = decide_arrival_recorded(ORPHAN_SEED_WHY, hash);
-    if (recorded == 1 && !(f->orphan_want && JS_IsUndefined(f->orphan_claim_fn) &&
-                           f->orphan_chain[f->orphan_claim_at] == hash))
-        decide_leave_path();
+    claimant = f->orphan_want && JS_IsUndefined(f->orphan_claim_fn) && f->orphan_chain[f->orphan_claim_at] == hash;
+    if (recorded == 1 && !claimant) decide_leave_path();
     if (recorded >= 0) {
+        DCHECK(!(recorded == 1 && claimant && g_orphan_claims_closed),
+               "a replay met the seed of the drive it is, waiting for this body, with the claims latch closed — the "
+               "door that made this member a resident claimant did not reopen it, so no walk hands it its body");
         if (recorded == 0) {
             (void)decide_fork_arrival(ORPHAN_SEED_WHY, hash, &dblob);
             DCHECK(dblob == NULL, "a recorded seed minted a sibling on its replay");
@@ -14315,6 +14318,8 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     flow_seed(f);
     pending_free(ctx, &stand_ins);
     flow_rebuild_end(f);
+    /* A drive's stub waits for its body (flow_release_bulk), and its replay is handed it by the routing walks. */
+    if (f->orphan_want) g_orphan_claims_closed = 0;
 }
 
 /* A sale: the member stays in the registry as a cold-resident stub (flow.h's `cold`) and gives back what its
