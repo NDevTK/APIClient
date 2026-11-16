@@ -433,7 +433,8 @@ static JSValue loc_source(JSContext *ctx, const UrlRecord *rec, bool want_query)
    them and the two sources above: `new URL(location.href).searchParams.get(k)` reaches the same unknown that
    `new URLSearchParams(location.search).get(k)` does, and a candidate delivered at either mint arrives
    through it. Where both mints hold the observed components as examples, the example is the serialization
-   itself, asserted. A computed address (a route the page pushed)
+   itself, asserted, unless this path took an arm against the composition's own example
+   (`document.URL !== 'about:blank'`), which leaves it none. A computed address (a route the page pushed)
    is the run's own value and derives through loc_of_address. `rec` is borrowed. */
 static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
 {
@@ -461,7 +462,7 @@ static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
     v = concolic_string_concat(ctx, concolic_string_concat(ctx, loc_string(ctx, prefix), q), h);
 #if APICLIENT_DEV
     APICLIENT_UNPRICED_BLOCK
-    if (observed) {
+    if (observed && !(concolic_is(v) && concolic_example_state(v) == CONCOLIC_EX_CONTRADICTED)) {
         char *want = url_serialize(rec, /*exclude_fragment*/ false);
         JSValue ex = concolic_is(v) ? concolic_example_string(ctx, v) : JS_DupValue(ctx, v);
         const char *got = JS_IsString(ex) ? JS_ToCString(ctx, ex) : NULL;
