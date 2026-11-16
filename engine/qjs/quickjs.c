@@ -12112,6 +12112,9 @@ static size_t js_block_backing(const void *ptr)
     return large_block_backing(((const JSLargeBlockPrefix *)b - 1)->size);
 }
 
+static size_t js_heap_frames_backing(void);
+static size_t js_heap_steps_backing(JSRuntime *rt);
+
 static JSHeapOwner js_heap_object_owner(JSClassID id)
 {
     if (id >= JS_CLASS_INIT_COUNT)
@@ -12140,7 +12143,8 @@ const char *JS_HeapOwnerName(JSHeapOwner k)
 {
     static const char *const names[JS_HEAP_OWNER_N] = {
         "arenaFree", "plain", "arrays", "functions", "promises", "coroutines", "host", "builtin", "bytecode",
-        "shapes", "varRefs", "activations", "contexts", "strings", "atoms", "jobs", "runtime", "unwalked",
+        "shapes", "varRefs", "activations", "frames", "steps", "contexts", "strings", "atoms", "jobs", "runtime",
+        "buffers", "unwalked",
     };
     DCHECK((unsigned)k < JS_HEAP_OWNER_N, "a heap owner outside JSHeapOwner was asked for its name");
     return names[k];
@@ -12176,6 +12180,13 @@ void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out)
                     n += js_block_backing(p->u.array.u.values);
                 if (p->class_id == JS_CLASS_BYTECODE_FUNCTION)
                     n += js_block_backing(p->u.func.var_refs);
+                if (p->class_id == JS_CLASS_ARRAY_BUFFER && p->u.array_buffer) {
+                    const JSArrayBuffer *abuf = p->u.array_buffer;
+
+                    out->own[JS_HEAP_BUFFERS] += js_block_backing(abuf) + js_block_backing(abuf->span) +
+                                                 (abuf->free_func == js_array_buffer_free ? js_block_backing(abuf->data)
+                                                                                          : 0);
+                }
                 if (l && p->u.opaque) {
                     l = js_record_concrete(l, p->u.opaque);
                     if (l->runtime_memory)
@@ -12231,6 +12242,8 @@ void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out)
     for (int q = 0; q < 3; q++)
         list_for_each(el, job_heads[q])
             out->own[JS_HEAP_JOBS] += js_block_backing(list_entry(el, JSJobEntry, link));
+    out->own[JS_HEAP_FRAMES] = js_heap_frames_backing();
+    out->own[JS_HEAP_STEPS] = js_heap_steps_backing(rt);
     out->own[JS_HEAP_RUNTIME] = sizeof(JSRuntime) + js_block_backing(rt->class_array) +
                                 js_block_backing(rt->shape_hash);
     for (int k = 0; k < JS_HEAP_UNWALKED; k++)
@@ -21404,6 +21417,9 @@ typedef struct TrampFrame {
        callback BODY LOOP preempts the BASE flow at any depth — never drive-to-completion. */
     void *cont_state;
     uint8_t cont_kind;   /* CONT_NONE / CONT_STEP / … */
+    /* This thread's live frames (g_tramp_frames), linked by tramp_frame_new and unlinked by tramp_frame_free, so
+       the heap census reaches every frame whichever chain holds it. A struct copy keeps the copy's own links. */
+    struct TrampFrame *census_prev, *census_next;
 } TrampFrame;
 
 /* THE HEAP CALL STACK'S OWN CENSUS — one constructor, one destructor, and a count between them.
@@ -21421,6 +21437,7 @@ typedef struct TrampFrame {
    and run-test262 runs its corpus on several threads at once. A process-wide counter is then one number for
    several stacks — its DCHECK fires on a race rather than on a defect, which is exactly what it did. */
 static _Thread_local int g_tramp_frames_live;
+static _Thread_local TrampFrame *g_tramp_frames;
 
 static TrampFrame *tramp_frame_new(JSRuntime *rt)
 {
@@ -21458,8 +21475,33 @@ static TrampFrame *tramp_frame_new(JSRuntime *rt)
         tf->sf.cur_gc_obj = NULL;
         tf->sf.eval_hold = NULL;   /* the embedded frame holds no direct eval, for cur_gc_obj's reason */
         g_tramp_frames_live++;
+        tf->census_prev = NULL;
+        tf->census_next = g_tramp_frames;
+        if (g_tramp_frames) g_tramp_frames->census_prev = tf;
+        g_tramp_frames = tf;
     }
     return tf;
+}
+
+/* This thread's live heap call frames, each with the locals an ordinary activation allocated (an async or native
+   frame's live in its state), in JS_HeapCensus's unit. */
+static size_t js_heap_frames_backing(void)
+{
+    size_t n = 0;
+
+    for (const TrampFrame *tf = g_tramp_frames; tf; tf = tf->census_next)
+        n += js_block_backing(tf) + (tf->b ? js_block_backing(tf->local_buf) : 0);
+    return n;
+}
+
+/* The live step machines' states, each one block with its arguments behind it. */
+static size_t js_heap_steps_backing(JSRuntime *rt)
+{
+    size_t n = 0;
+
+    for (const JSStepHdr *h = rt->step_census; h; h = h->census_next)
+        n += js_block_backing(h);
+    return n;
 }
 
 static void tramp_frame_free(JSRuntime *rt, TrampFrame *tf)
@@ -21467,6 +21509,9 @@ static void tramp_frame_free(JSRuntime *rt, TrampFrame *tf)
     DCHECK(g_tramp_frames_live > 0, "a heap call frame was freed that the census never saw allocated — either it "
                                     "came from somewhere other than tramp_frame_new, or it is being freed twice");
     g_tramp_frames_live--;
+    if (tf->census_prev) tf->census_prev->census_next = tf->census_next;
+    else g_tramp_frames = tf->census_next;
+    if (tf->census_next) tf->census_next->census_prev = tf->census_prev;
     js_free_rt(rt, tf);
 }
 
@@ -47349,7 +47394,13 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
         TrampFrame *ct = tramp_frame_new(ctx->rt);
         if (!ct) { js_free(ctx, oa); js_free(ctx, ca); return NULL; }   /* OOM: partial leak on the abort path */
         ca[i] = ct;
-        *ct = *otf;   /* scalars + BORROWED values (cur_func/this_val/new_target stay borrowed); fix pointers below */
+        {
+            TrampFrame *prev = ct->census_prev, *next = ct->census_next;
+
+            *ct = *otf;   /* scalars + BORROWED values (cur_func/this_val/new_target stay borrowed); fix pointers below */
+            ct->census_prev = prev;
+            ct->census_next = next;
+        }
         /* A direct eval's hold is not borrowed: the copy takes the checked source and sheds the parse. */
         ct->sf.eval_hold = js_eval_hold_clone(ctx, otf->sf.eval_hold);
         /* ...except an OWNED callee: the struct copy duplicates the FLAG, so the clone must duplicate the

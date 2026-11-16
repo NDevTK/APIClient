@@ -1019,12 +1019,15 @@ typedef enum JSHeapOwner {
     JS_HEAP_BYTECODE,     /* function bytecode with its line table, source and network sites */
     JS_HEAP_SHAPES,
     JS_HEAP_VAR_REFS,     /* closure cells */
-    JS_HEAP_ACTIVATIONS,  /* async activations with their frames: parked continuations */
+    JS_HEAP_ACTIVATIONS,  /* async activations with their frames */
+    JS_HEAP_FRAMES,       /* heap call frames with their locals: the stacks of running and parked flows */
+    JS_HEAP_STEPS,        /* built-ins' step machines */
     JS_HEAP_CONTEXTS,     /* realms with their prototype and constructor tables */
     JS_HEAP_STRINGS,
     JS_HEAP_ATOMS,        /* atom strings, the atom table and its hash */
     JS_HEAP_JOBS,         /* queued jobs and tasks */
     JS_HEAP_RUNTIME,      /* the runtime, its class table and its shape hash */
+    JS_HEAP_BUFFERS,      /* ArrayBuffers' records and the data they allocated */
     JS_HEAP_UNWALKED,
     JS_HEAP_OWNER_N
 } JSHeapOwner;
