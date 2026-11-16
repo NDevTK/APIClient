@@ -735,21 +735,22 @@ static int holds_own_witness(const char *s)
    sold flow's substitution without passing solve_flow_end. A message outside a candidate flow is the page's own
    and proves nothing. Inside one, the fire is the running search's only when the posting code came from one of
    its own writes: a program its URL oracle queued (fire_js, reached only past candidate_write), the evaluation an
-   admitted eval write handed over in place, or an event handler the browser dispatched whose source is the
-   witness an admitted markup write carried (`cand_write_owned`).
+   admitted eval write handed over in place (`cand_eval_owned`), or, for a markup search, an event handler the
+   browser dispatched whose source holds the search's witness.
    Named residual. Not covered: an eval write's function called after a later witness write (`new Function` kept
    and called) answers that later write's verdict. Next diff builds: the verdict on the function the write made.
    Absence shows as: an eval search parked with `escaped` above zero and no fire. */
-/* Whether the code posting now is an event handler the browser compiled from the witness `own` that flow `f`'s
-   admitted markup write carried: the nearest page frame runs a function compiled under HTML §8.1.8.1's handler
-   script name whose source holds the witness. The page's own handler, or its own code posting a number it read,
-   holds no witness in its source. */
+/* Whether flow `f` runs a markup search and the code posting now is an event handler the browser compiled from
+   its witness `own`: the nearest page frame runs a function compiled under HTML §8.1.8.1's handler script name
+   whose source holds the witness. The page's own handler, or its own code posting a number it read, holds no
+   witness in its source. It is asked of the search's class and not of the flow's last sink write, because the
+   handler runs in a later task (an img's `error`) after the page's later writes. */
 static int markup_handler_posting(JSContext *ctx, const Flow *f, const char *own)
 {
     size_t n = 0, wl = strlen(own);
     const char *src;
 
-    if (f->cand_write_owned != CAND_WRITE_MARKUP) return 0;
+    if (f->fire.kind != FIRE_SINK || sink_class_of_name(fire_target_sink(&f->fire)) != SINK_HTML) return 0;
     src = JS_RunningPageSource(ctx, EVENT_HANDLER_SCRIPT_NAME, &n);
     if (!src) return 0;
     for (size_t i = 0; i + wl <= n; i++)
@@ -767,8 +768,7 @@ void solve_witness_received(JSContext *ctx, JSValueConst data)
     if (!f || !f->cand_src) return;   /* the page's own post: no substitution, nothing proved */
     if (!JS_IsNumber(data)) return;
     if (!(own = cand_witness(f, w))) return;   /* a probe carries no witness, so its post is the page's own */
-    if (!engine_running_queued_candidate() && f->cand_write_owned != CAND_WRITE_EVAL &&
-        !markup_handler_posting(ctx, f, own))
+    if (!engine_running_queued_candidate() && !f->cand_eval_owned && !markup_handler_posting(ctx, f, own))
         return;
     if (JS_ToFloat64(ctx, &v, data) < 0 || v != strtod(own + sizeof WITNESS_HEAD - 1, NULL)) return;
     fire_observed(ctx, f);
@@ -2378,11 +2378,10 @@ static const char *cand_sink_cstr(JSContext *ctx, JSValueConst arg, int strings_
     return JS_ToCString(ctx, arg);
 }
 
-/* A string carrying the marker was handed to a sink: which of this flow's admitted writes it was, so the browser
-   code that may now run it (an eval in place, a markup parse's event handlers) is this search's.
-   solve_witness_received reads it for code no oracle queued. */
-static void marker_handed(Flow *f, CandWrite owned) {
-    f->cand_write_owned = owned;
+/* A string carrying the marker was handed to a sink: whether the in-place executor that may now run it is
+   this flow's own (an eval write candidate_write admitted). js_x9 reads it for code no oracle queued. */
+static void marker_handed(Flow *f, int eval_owned) {
+    f->cand_eval_owned = eval_owned;
 }
 
 
@@ -2405,7 +2404,7 @@ void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
         if (!(code = cand_sink_cstr(ctx, arg, 1, &rests))) return;   /* the injection did not reach this read */
         e = candidate_write(ctx, SINK_EVAL);
         /* Before the decline: the engine evaluates this string on return whoever owns the write. */
-        if (holds_own_witness(code)) marker_handed(flow_running(), e ? CAND_WRITE_EVAL : CAND_WRITE_NONE);
+        if (holds_own_witness(code)) marker_handed(flow_running(), e != NULL);
         if (!e) { JS_FreeCString(ctx, code); return; }   /* another class's or another write's search */
         if (rests) flow_running()->cand_sink_pre = rests;
         /* The survival rung is a distance to this search's own sink, so it is measured only at a write
@@ -2570,7 +2569,7 @@ void solve_url_sink(JSContext *ctx, JSValueConst arg) {
         /* What the argument's bytes cannot say (see solve_eval_sink). */
         if (!concolic_candidate_delivered()) return;
         if (!(url = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
-        if (holds_own_witness(url)) marker_handed(flow_running(), CAND_WRITE_NONE);   /* the host's own navigation may run it */
+        if (holds_own_witness(url)) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
         if (!(e = candidate_write(ctx, SINK_URL))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(url);   /* at this search's own write; see solve_eval_sink */
@@ -2610,9 +2609,8 @@ void solve_html_sink(JSContext *ctx, JSValueConst arg) {
            the page writes. */
         if (!concolic_candidate_delivered()) return;
         if (!(html = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
-        e = candidate_write(ctx, SINK_HTML);
-        if (holds_own_witness(html)) marker_handed(flow_running(), e ? CAND_WRITE_MARKUP : CAND_WRITE_NONE);
-        if (!e) { JS_FreeCString(ctx, html); return; }   /* another class's or write's */
+        if (holds_own_witness(html)) marker_handed(flow_running(), 0);
+        if (!(e = candidate_write(ctx, SINK_HTML))) { JS_FreeCString(ctx, html); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(html);   /* at this search's own write; see solve_eval_sink */
         {

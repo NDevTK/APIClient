@@ -5932,8 +5932,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        heap where the payload was already read, into the other arm. Without `cand_src` solve_flow_begin (which
        installs the running flow's substitution unconditionally) would re-read the source as an ordinary concolic
        value, solve_flow_end would never record the arm's PoC, and endpoint_suppress (keyed on the same field)
-       would let it record @H endpoints built from a breakout string. `cand_write_owned` travels (the write the
-       arm's marker came from is the parent's); `cand_verifying` does not, since solve_flow_begin re-derives it from
+       would let it record @H endpoints built from a breakout string. `cand_eval_owned` travels (the eval the
+       arm is inside is the parent's write); `cand_verifying` does not, since solve_flow_begin re-derives it from
        `cand_src` at every switch-in. */
     if (parent->cand_src) {
         DCHECK(parent->cand_payload && parent->fire.kind != FIRE_NONE,
@@ -5945,7 +5945,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
         CHECK(sib->cand_src && sib->cand_payload, "engine: OOM forking an @S candidate session's substitution");
         fire_target_copy(&sib->fire, &parent->fire);
         flow_deliveries_copy(sib, parent);
-        sib->cand_write_owned = parent->cand_write_owned;
+        sib->cand_eval_owned = parent->cand_eval_owned;
         sib->cand_sink_pre = parent->cand_sink_pre;
         /* Where the payload came from is a fact about the bytes, so both arms have it; an arm without it would
            claim to be seeded from this session's search list with no row there, which solve.c's arrival assert
