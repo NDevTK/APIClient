@@ -1,22 +1,17 @@
 /* The `load` event an `svg` element is sent.
  *
- * SVG 2 §15.2 "Supported events" dispatches `load` "only to structurally external elements and to the Window",
- * and adds that "the load event on 'svg' elements is only dispatched when all resources in the document have been
- * completely loaded". Chrome sends it in two cases, both measured in Chrome for Testing 155.0.8059.84 (scratchpad
- * svg1-probe/ and svg2-probe/svg2-svgprobe.cjs), and this file builds both:
- *  - an outermost `svg` (one whose parent is not an SVG element, or is a `foreignObject`) that is connected when
- *    the document finishes loading gets `load` after readiness is "complete" and before the window's `load`, in
- *    tree order and in shadow trees too; one inserted after the window's `load`, or removed before it, gets none.
- *  - a nested `svg` gets `load` when an HTML fragment parser pops it, in pop order, before the fragment is placed
- *    or returned, connected or not (innerHTML, outerHTML, insertAdjacentHTML, createContextualFragment, and
- *    setHTMLUnsafe called with no options argument). The event is trusted, does not bubble and is not
- *    cancelable. Chrome dispatches it only where the element has a `load` listener or an ancestor element has a
- *    capture one, decided at each pop, and sends none where the parse's node document has no browsing context
- *    (template contents, createHTMLDocument) or where setHTML, or setHTMLUnsafe with any second argument, parsed.
- * Named residual. Not covered: a nested `svg` a document parse pops (a loaded document's own markup, or a
+ * SVG 2 §15.2 "Supported events" dispatches `load` "only to structurally external elements and to the Window".
+ * Chrome for Testing 155.0.8059.84 also sends it in two cases, measured (scratchpad svg1-probe/, svg2-probe/):
+ *  - an outermost `svg` (parent not an SVG element, or a `foreignObject`) connected when the document finishes
+ *    loading, after readiness is "complete" and before the window's `load`, in tree order, shadow trees too;
+ *  - a nested `svg` an HTML fragment parser pops, in pop order, before the fragment is placed or returned,
+ *    connected or not, trusted, not bubbling, not cancelable; only where it has a `load` listener or an
+ *    ancestor element a capture one, and never where the parse's node document has no browsing context or
+ *    setHTML, or setHTMLUnsafe given a second argument, parsed.
+ * Named residual. Not covered: a nested `svg` a document parse pops (a document's own markup, a
  * document.write), which Chrome sends at the pop. Next diff builds: the parser suspension core/html/html_parse.h
- * owes, stopping a document parse at the pop to dispatch. Absence shows as: a page's own `<svg><svg onload>`
- * markup runs its handler in Chrome and not here. */
+ * owes, stopping a document parse at the pop. Absence shows as: a page's own `<svg><svg onload>` markup runs
+ * its handler in Chrome and not here. */
 #include <stddef.h>
 
 #include "check.h"
