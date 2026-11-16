@@ -21,7 +21,7 @@ static const char HTML_STATESINKS[] =
        newline and the call. */
     "eval('//' + state.note);"
     "document.body.appendChild(document.createElement('div')).innerHTML = '<div>' + state.html + '</div>';"   /* @S HTML: source in HTML text -> breakout an auto-firing element */
-    "setLocation(state.next);"   /* @S URL: attacker controls the whole URL -> breakout javascript:X9() */
+    "location.href = state.next;"   /* @S URL: attacker controls the whole URL -> breakout javascript:X9() */
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

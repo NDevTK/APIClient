@@ -216,14 +216,8 @@
    never running one. The engine announces the real 19.2.1 and 20.2.1.1.1 now (JS_SetEvalSinkHook, registered
    by solve_init), so these rows drive the intrinsic and the sink's own evaluation is what fires them.
    The markup rows write the real `innerHTML`, whose fragment parse and the browser's dispatch of the handler it
-   builds are what fire them. setLocation stays a stand-in because what it stands in for is a HOST operation
-   this fixture does not perform; `eval` was never in that class. */
-/* the location host-edge: a URL-context sink (setLocation(x) stands in for location = x / el.href = x). */
-static JSValue js_url_sink(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
-    (void)this_val;
-    if (argc > 0) solve_url_sink(ctx, argv[0]);
-    return JS_UNDEFINED;
-}
+   builds are what fire them, and the navigation rows set the real `location.href`, whose javascript: URL the
+   browser's own navigation evaluates. */
 
 /* THIS DOCUMENT'S CHUNK SERVER, AS ONE TABLE, because three readers ask one question of it and a second copy
    of the answer is exactly what would let them disagree: the load edge below serves the BODY, the queue is
@@ -2770,7 +2764,7 @@ static const char *HTML_MIN =
     " delete globalThis.gdTag;"
     "eval(\"'\" + state.code + \"'\");"                    /* @S eval re-fire flow */
     "document.body.appendChild(document.createElement('div')).innerHTML = '<div>' + state.html + '</div>';"   /* @S innerHTML re-fire flow */
-    "setLocation(state.next);"                              /* @S location re-fire flow */
+    "location.href = state.next;"                           /* @S location re-fire flow */
     "function* ggf(){ if (cfg.admin) { yield 'ggADMIN'; } else { yield 'ggPUBLIC'; } } var ggi = ggf(); fetch('/api/genfork?v=' + ggi.next().value);"   /* generator-body fork */
     "function* g2f(){ var a = cfg.admin ? 'A' : 'P'; var b = state.beta ? 'X' : 'Y'; yield 'g2:'+a+b; } var g2i = g2f(); fetch('/api/gen2fork?v=' + g2i.next().value);"   /* gen dedup-REPLACE re-fork */
     "function* gof(){ if (cfg.admin) { yield 'ofA'; } else { yield 'ofP'; } } var ofr=''; for (const x of gof()) { ofr += x; } fetch('/api/genofork?v=' + ofr);"   /* FOR-OF generator-body fork */
@@ -11934,7 +11928,6 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
        these is this fixture's, which is why it is here and not in the list. */
     tf_global_define(ctx, g, "loadScript", JS_NewCFunction(ctx, js_load_script, "loadScript", 1));   /* lazy-chunk load */
     /* `eval` is NOT installed — see the note where its stand-in used to be defined. The intrinsic is the sink. */
-    tf_global_define(ctx, g, "setLocation", JS_NewCFunction(ctx, js_url_sink, "setLocation", 1));   /* the location/URL sink */
     /* THE SYNCHRONOUS HOST READ. A step member, because suspending and answering at the same call site is the
        only thing a plain C body cannot do — minted and defined here rather than installed through
        idl_install_method, which defines the same function object (idl_step_function's mint) but claims Web IDL
