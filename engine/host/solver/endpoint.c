@@ -2620,7 +2620,7 @@ void endpoint_candidate_request(JSContext *ctx, JSValueConst url, int door, Solv
         solve_request_sink(ctx, url, document_base_url(ctx), at);
     /* And where the script class reads its probe and its breakout's arrival. */
     if (g_suppress && f && f->fire.kind == FIRE_SINK && door_loads_program(door))
-        solve_script_sink(ctx, url, document_base_url(ctx));
+        solve_script_sink(ctx, url, document_base_url(ctx), at);
 }
 
 void endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
@@ -2845,7 +2845,7 @@ void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
             solve_request_sink(ctx, url, document_base_url(ctx), at);
             /* A program load the attacker points at its own server also runs the attacker's code: the script
                class's search over the same address. */
-            if (door_loads_program(door)) solve_script_sink(ctx, url, document_base_url(ctx));
+            if (door_loads_program(door)) solve_script_sink(ctx, url, document_base_url(ctx), at);
         } else {
             g_ask_origin_driven++;
         }

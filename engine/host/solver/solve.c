@@ -2754,14 +2754,15 @@ static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base, 
    request class reads it, and one carrying the witness is the breakout arriving at the fetch, which escapes
    where the address's host is the attacker's site. The fire is the fetched program posting the marker
    (program_posting). */
-static void script_sink_at(JSContext *ctx, JSValueConst url, const char *base) {
+static void script_sink_at(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at) {
     if (is_verifying()) {
         Cand *e;
         const char *s;
 
+        cand_note_write(SINK_SCRIPT, at);
         if (concolic_is(url)) return;
         if (!concolic_candidate_delivered()) return;
-        if (!(e = candidate_write(ctx, SINK_SCRIPT))) return;
+        if (!(e = candidate_write(SINK_SCRIPT, at))) return;
         if (!(s = JS_ToCString(ctx, url))) return;
         filter_survived(s);
         if (strstr(s, SOLVE_URL_LOCATOR)) {
@@ -2785,7 +2786,7 @@ static void script_sink_at(JSContext *ctx, JSValueConst url, const char *base) {
         JS_FreeCString(ctx, s);
         return;
     }
-    detect_sink(ctx, url, SINK_SCRIPT);
+    detect_sink(ctx, url, SINK_SCRIPT, at);
 }
 
 /* The request class's fire oracle: a candidate run's request leaving the engine (solver/request_observe.h) for
@@ -2837,11 +2838,11 @@ void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, Solv
     request_sink_at(ctx, url, base, at);
     thread_work_analysis_end(&a);
 }
-void solve_script_sink(JSContext *ctx, JSValueConst url, const char *base) {
+void solve_script_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at) {
     ThreadWorkAnalysis a;
 
     thread_work_analysis_begin(&a);
-    script_sink_at(ctx, url, base);
+    script_sink_at(ctx, url, base, at);
     thread_work_analysis_end(&a);
 }
 void solve_request_parked(JSContext *ctx, const FetchRequest *req) {

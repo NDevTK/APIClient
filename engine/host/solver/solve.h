@@ -123,7 +123,7 @@ void solve_request_parked(JSContext *ctx, const FetchRequest *req);
 /* A script fetch whose host an attacker source decides (solver/endpoint.c's mint, at a door whose reply becomes a
    program), with `url` and `base` as solve_request_sink takes them: detected on an exploring flow, and read for
    the context probe and the breakout's arrival on a candidate run of the script class. */
-void solve_script_sink(JSContext *ctx, JSValueConst url, const char *base);
+void solve_script_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at);
 
 /* …AND THE SAME PAIR OF DECISIONS FOR A HOST ALGORITHM THAT TURNS A STRING INTO CODE ITSELF. Announces `handler`
    at the JS-context sink UNCONDITIONALLY and returns the program TEXT (owned) that algorithm should compile, or
