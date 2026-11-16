@@ -2394,8 +2394,9 @@ JS_EXTERN int64_t JS_FlowStandLeft(void);
    already banked to know the running flow's whole work so far. */
 JS_EXTERN uint64_t JS_FlowPeekRetiredWork(void);
 /* Asked inside JSFlowControlHooks.fork: the units of the count above that the clone handed to the hook will retire
-   again on resume, because it resumes in front of an opcode already dispatched (a branch fork at its OP_if), so
-   the arm's coordinate is the parent's less these. Zero for a clone that resumes past its ask (a step machine's). */
+   again on resume, because it resumes in front of an opcode already dispatched (a branch fork at its OP_if: that
+   dispatch and the branch hook's work, which the clone asks again), so the arm's coordinate is the parent's less
+   these. Zero for a clone that resumes past its ask (a step machine's). */
 JS_EXTERN uint64_t JS_FlowForkRedispatchWork(void);
 /* Takes the retired-work count, leaving it zero: the scheduler banks it on the running flow's clock where a
    step ends with that flow still running, so work retired after the step's last poll is not lost. */

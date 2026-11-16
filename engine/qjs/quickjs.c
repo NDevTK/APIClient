@@ -26976,7 +26976,8 @@ void JS_FlowBirthShareLoad(uint32_t share)
     g_flow_birth_frac = share;
 }
 uint64_t JS_FlowPeekRetiredWork(void) { return g_flow_work_retired; }
-/* Set across a branch fork's hook call: its clone resumes at the OP_if, whose dispatch the count already holds. */
+/* Set across a branch fork's hook call: its clone resumes at the OP_if, whose dispatch the count already holds,
+   and re-runs the branch hook, whose work the count holds too (branch_arm_fork). */
 static _Thread_local uint64_t g_flow_fork_redispatch;
 uint64_t JS_FlowForkRedispatchWork(void) { return g_flow_fork_redispatch; }
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
@@ -27538,7 +27539,16 @@ uint64_t JS_SyncDriveToCompletionCount(void) { return __atomic_load_n(&g_sync_dr
    the flow base DFAILs before it can return, so there was never a non-base fork for the gate to protect. */
 static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                            JSStackFrame *sf, JSValue *sp, void *tf_top, JSAsyncFunctionState *gen_state) {
+    /* The clone re-dispatches the OP_if and asks the branch hook again, so what it retires again is that one unit
+       and everything the parent's hook call retired. */
+    const uint64_t asked_at = g_flow_work_retired;
     int harm = (g_flow_control.branch && JS_VALUE_GET_TAG(op1) == JS_TAG_OBJECT) ? g_flow_control.branch(ctx, op1) : -1;
+    uint64_t again;
+
+    DCHECKF(g_flow_work_retired >= asked_at, "the branch hook took the retired-work count (%llu at the ask, %llu "
+            "after it), so the work its clone asks again is not in the count", (unsigned long long)asked_at,
+            (unsigned long long)g_flow_work_retired);
+    again = 1 + (g_flow_work_retired - asked_at);
     if (harm >= 0 && (harm & 0x100)) {
         harm &= 0xff;
         if (gen_state == g_flow_base_gen && tf_top == NULL) {
@@ -27556,7 +27566,7 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the branch fork could not snapshot the flow — the other arm would be dropped, "
                                   "and the frontier never drops a work item");
-                g_flow_fork_redispatch = 1;
+                g_flow_fork_redispatch = again;
                 js_flow_fork_hook(ctx, cl);
                 g_flow_fork_redispatch = 0;
             }
@@ -27577,7 +27587,7 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
                 JSValue *cl = JS_FlowClone(ctx, (JSValue *)gen_state);
                 CHECK(cl != NULL, "the deep branch fork could not snapshot the chain — the other arm would be "
                                   "dropped, and the frontier never drops a work item");
-                g_flow_fork_redispatch = 1;
+                g_flow_fork_redispatch = again;
                 js_flow_fork_hook(ctx, cl);
                 g_flow_fork_redispatch = 0;
             }

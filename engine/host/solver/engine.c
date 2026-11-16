@@ -5859,7 +5859,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     /* The arm's coordinate is the parent's at the arm's resume point: its coordinate at the open step's entry,
        which the inheritance copied, and what that step ran before the fork, its compile work left out as the
        step's closing charge leaves it out (flow_age_running), less the opcode a branch fork's clone resumes in
-       front of and retires again, so an arm and a replay consuming its slot reach each move at one coordinate.
+       front of and the branch question it asks again, both of which it retires again, so an arm and a replay
+       consuming its slot reach each move at one coordinate.
        A parent not holding the thread rests at its coordinate. */
     DCHECK(JS_FlowForkRedispatchWork() == 0 || (parent == flow_running() && g_in_step > 0 && clone != NULL),
            "a fork whose clone resumes in front of a dispatched opcode was assembled outside the running parent's "
