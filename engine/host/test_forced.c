@@ -37164,6 +37164,33 @@ static int s_fired_with(const char *js, const char *sink, const char *const *nee
     return 0;
 }
 
+/* Whether a fired `sink` record states, among its acts, a message act for `handler` whose own text holds `data`.
+   An act is the text from its `{"kind":` to the next act's or the record's end; a record's earlier acts are the
+   messages its world delivered before the one that fired, so a handler named there need not be the one that
+   wrote. */
+static int s_fired_act(const char *js, const char *sink, const char *handler, const char *data)
+{
+    char head[64], h[96];
+    const char *at;
+
+    snprintf(head, sizeof head, "{\"sink\":\"%s\"", sink);
+    snprintf(h, sizeof h, "\"handler\":\"%s\"", handler);
+    for (at = strstr(js, head); at; at = strstr(at + 1, head)) {
+        const char *next = strstr(at + 1, "{\"sink\":"), *end = next ? next : at + strlen(at);
+        size_t len = (size_t)(end - at);
+
+        if (!memmem(at, len, "\"poc\":", 6)) continue;
+        for (const char *a = memmem(at, len, "{\"kind\":", 8); a && a < end;) {
+            const char *b = memmem(a + 1, (size_t)(end - a - 1), "{\"kind\":", 8), *ae = b ? b : end;
+
+            if (memmem(a, (size_t)(ae - a), h, strlen(h)) && memmem(a, (size_t)(ae - a), data, strlen(data)))
+                return 1;
+            a = b;
+        }
+    }
+    return 0;
+}
+
 /* The rows of the `libstate` document (fixture/libstate.h): the request built from the served state object is
    sighted in a world that assumed nothing. */
 TF_UNIT void probes_libstate(const char *js, Probe *tab, int *n) {
@@ -37359,7 +37386,6 @@ TF_UNIT void probes_msgorigin(const char *js, Probe *tab, int *n) {
     snprintf(own, sizeof own, "\"origins\":[\"https://trusted.example.%s\",\"https://xtrusted.example\"]",
              concolic_attacker_site());
     const char *const SUB[] = { "\"handler\":\"moSub\"", "\"kind\":\"show\"", own };
-    static const char *const EXACT[] = { "\"handler\":\"moExact\"" };
     const char *ms_why = NULL; int ms_tt = 1;
     fold_row(&ms_tt, &ms_why, !!strstr(js, "\"/api/mo-sub-entered\""),
              "NOT REACHED: there is no /api/mo-sub-entered record, so moSub was never driven");
@@ -37370,11 +37396,10 @@ TF_UNIT void probes_msgorigin(const char *js, Probe *tab, int *n) {
     const char *me_why = NULL; int me_tt = 1;
     fold_row(&me_tt, &me_why, !!strstr(js, "\"/api/mo-exact-entered\""),
              "NOT REACHED: there is no /api/mo-exact-entered record, so moExact was never driven");
-    fold_row(&me_tt, &me_why, !s_fired_with(js, "innerHTML", EXACT, 1),
-             "a fired innerHTML record states a moExact message: its exact check admits only another site's "
-             "origin, which no sender the attacker owns presents");
+    fold_row(&me_tt, &me_why, !s_fired_act(js, "innerHTML", "moExact", "\"kind\":\"show\""),
+             "a fired innerHTML record states a moExact message whose data's kind is 'show': its exact check "
+             "admits only another site's origin, which no sender the attacker owns presents");
     static const char *const SUFFIX[] = { "\"handler\":\"moSuffix\"", "trusted.example", "\"kind\":\"show\"" };
-    static const char *const DOTSUFFIX[] = { "\"handler\":\"moDotSuffix\"" };
     const char *mf_why = NULL; int mf_tt = 1;
     fold_row(&mf_tt, &mf_why, !!strstr(js, "\"/api/mo-suffix-entered\""),
              "NOT REACHED: there is no /api/mo-suffix-entered record, so moSuffix was never driven");
@@ -37384,9 +37409,9 @@ TF_UNIT void probes_msgorigin(const char *js, Probe *tab, int *n) {
     const char *md_why = NULL; int md_tt = 1;
     fold_row(&md_tt, &md_why, !!strstr(js, "\"/api/mo-dotsuffix-entered\""),
              "NOT REACHED: there is no /api/mo-dotsuffix-entered record, so moDotSuffix was never driven");
-    fold_row(&md_tt, &md_why, !s_fired_with(js, "innerHTML", DOTSUFFIX, 1),
-             "a fired innerHTML record states a moDotSuffix message: its check admits only subdomains of another "
-             "site, which no sender the attacker owns presents");
+    fold_row(&md_tt, &md_why, !s_fired_act(js, "innerHTML", "moDotSuffix", "\"kind\":\"show\""),
+             "a fired innerHTML record states a moDotSuffix message whose data's kind is 'show': its check admits "
+             "only subdomains of another site, which no sender the attacker owns presents");
     static const char *const TWIN[] = { ".twinMarkup\"" };
     const char *mt_why = NULL; int mt_tt = 1;
     fold_row(&mt_tt, &mt_why, !!strstr(js, "\"/api/mo-twin-armed\""),
