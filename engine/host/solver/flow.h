@@ -374,6 +374,11 @@ typedef struct Flow {
        decide.c's route-end test (solve_candidate_short_of_write) no longer applies. Carried by a fork; a
        rebuilt candidate re-runs the write. */
     int cand_at_write;
+    /* A write its own search's detection stood at handed this candidate's markup to a parse that makes an event
+       handler holding its witness (solve.c's html_escape_rung): only then is a markup handler posting the witness
+       this search's fire, since the same bytes reach every write the page derives from the root. Carried by a
+       fork; a rebuilt candidate re-runs the write. */
+    int cand_markup_exec;
     int cand_verifying;    /* this flow is a candidate run: the sink takes the concrete arg */
     /* Where this candidate's payload came from: a park record it was rebuilt from (1), or this session's search
        list (0). solve.c's arrival check reads it to tell a resumed candidate, whose payload legitimately has no

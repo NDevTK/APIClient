@@ -790,15 +790,19 @@ static int holds_own_witness(const char *s)
    Absence shows as: an eval search parked with `escaped` above zero and no fire. */
 /* Whether flow `f` runs a markup search and the code posting now is an event handler the browser compiled from
    its witness `own`: the nearest page frame runs a function compiled under HTML §8.1.8.1's handler script name
-   whose source holds the witness. The page's own handler, or its own code posting a number it read, holds no
-   witness in its source. It is asked of the search's class and not of the flow's last sink write, because the
+   whose source holds the witness, and one of the search's own writes made such a handler (`cand_markup_exec`).
+   The page's own handler, or its own code posting a number it read, holds no witness in its source; a handler
+   another write of the same bytes made (a decoding of the root the search's own write receives encoded) is that
+   write's search's. It is asked of the search's class and not of the flow's last sink write, because the
    handler runs in a later task (an img's `error`) after the page's later writes. */
 static int markup_handler_posting(JSContext *ctx, const Flow *f, const char *own)
 {
     size_t n = 0, wl = strlen(own);
     const char *src;
 
-    if (f->fire.kind != FIRE_SINK || sink_class_of_name(fire_target_sink(&f->fire)) != SINK_HTML) return 0;
+    if (f->fire.kind != FIRE_SINK || sink_class_of_name(fire_target_sink(&f->fire)) != SINK_HTML ||
+        !f->cand_markup_exec)
+        return 0;
     src = JS_RunningPageSource(ctx, EVENT_HANDLER_SCRIPT_NAME, &n);
     if (!src) return 0;
     for (size_t i = 0; i + wl <= n; i++)
@@ -2581,7 +2585,10 @@ static void html_escape_rung(Cand *e, const char *html) {
         }
     }
     dom_document_destroy(doc);
-    if (at_exec) escape_reached(e);
+    if (at_exec) {
+        escape_reached(e);
+        flow_running()->cand_markup_exec = 1;
+    }
 }
 
 /* The navigation class's context-escaped rung: whether the delivered URL, parsed against the document base as the

@@ -6060,6 +6060,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
         flow_deliveries_copy(sib, parent);
         sib->cand_eval_owned = parent->cand_eval_owned;
         sib->cand_at_write = parent->cand_at_write;
+        sib->cand_markup_exec = parent->cand_markup_exec;
         sib->cand_sink_pre = parent->cand_sink_pre;
         /* Where the payload came from is a fact about the bytes, so both arms have it; an arm without it would
            claim to be seeded from this session's search list with no row there, which solve.c's arrival assert
