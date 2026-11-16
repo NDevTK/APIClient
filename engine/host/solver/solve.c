@@ -1537,7 +1537,11 @@ static void fired_answer(const char *key, int truth, int seen, void *ud)
 }
 
 /* The running flow's recipe (solver/recipe.h), which just fired search `e`'s finding `fd`: the inputs a re-fire
-   executes, into `fd`'s recipe, its length, its digest and the marker its witness fired under. */
+   executes, into `fd`'s recipe, its length, its digest and the marker its witness fired under, empty for the
+   request class, whose fire is the request leaving for the attacker's host and whose breakout carries no witness.
+   Named residual. Not covered: a request finding's re-fire, whose recipe payload has no witness slot. Next diff
+   builds: the attacker's host named under the session's marker, as a re-fire's slot. Absence shows as: a request
+   finding's recipe that solve_recipe_member refuses with `the recipe's payload carries no witness slot`. */
 static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
 {
     const Flow *f = flow_running();
@@ -1546,10 +1550,15 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     int *doc, called;
     CandWitness w;
 
-    CHECK(f != NULL && f->cand_payload != NULL && cand_witness(f, w),
-          "a fire's recipe was taken with no candidate flow carrying a witness switched in");
-    memcpy(fd->marker, witness_marker_of(w), SOLVE_WITNESS_MARKER_DIGITS);
-    fd->marker[SOLVE_WITNESS_MARKER_DIGITS] = 0;
+    CHECK(f != NULL && f->cand_payload != NULL, "a fire's recipe was taken with no candidate flow switched in");
+    if (cand_witness(f, w)) {
+        memcpy(fd->marker, witness_marker_of(w), SOLVE_WITNESS_MARKER_DIGITS);
+        fd->marker[SOLVE_WITNESS_MARKER_DIGITS] = 0;
+    } else {
+        DCHECKF(e->sink == SINK_REQUEST, "a %s fire's recipe was taken from a candidate carrying no witness — that "
+                "class's fire is the witness running", sink_name(e->sink));
+        fd->marker[0] = 0;
+    }
     r->sink = reclaim_strdup(sink_name(e->sink));
     r->src = reclaim_strdup(f->cand_src);
     r->root = reclaim_strdup(e->root);
