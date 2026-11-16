@@ -27529,22 +27529,22 @@ TF_UNIT void probes_scriptsrc(const char *js, Probe *tab, int *n) {
 }
 
 /* The rows of the `replysrc` document (fixture/replysrc.h). A reply field reaching innerHTML from a fetch whose
-   whole address the fragment supplies is an html-class finding rooted in the attacker's answer to that request,
+   whole address the fragment supplies is an innerHTML finding rooted in the attacker's answer to that request,
    which fires when the attacker's server writes the breakout, the armed positive control; one from a fixed host
    never fires, the invented negative control. */
 TF_UNIT void probes_replysrc(const char *js, Probe *tab, int *n) {
     const char *fd_why = NULL, *fr_why = NULL, *fx_why = NULL;
     int fd_tt = 1, fr_tt = 1, fx_tt = 1;
     char to_src[1024] = "", fx_src[1024] = "";
-    int has_to = s_rooted_source(js, "html", "attacker-server:", to_src, sizeof to_src);
-    int has_fx = s_rooted_source(js, "html", "rs-fixed", fx_src, sizeof fx_src);
+    int has_to = s_rooted_source(js, "innerHTML", "attacker-server:", to_src, sizeof to_src);
+    int has_fx = s_rooted_source(js, "innerHTML", "rs-fixed", fx_src, sizeof fx_src);
 
     fold_row(&fd_tt, &fd_why, has_to,
-             "NOT REACHED: no html-class record is rooted in the attacker's answer to the fragment's fetch, so a "
+             "NOT REACHED: no innerHTML record is rooted in the attacker's answer to the fragment's fetch, so a "
              "reply the attacker's server writes was not read as attacker input");
-    fold_row(&fr_tt, &fr_why, has_to && s_stage(js, "html", to_src) == S_FIRED,
+    fold_row(&fr_tt, &fr_why, has_to && s_stage(js, "innerHTML", to_src) == S_FIRED,
              "the attacker's answer to the fragment's fetch did not fire at innerHTML");
-    fold_row(&fx_tt, &fx_why, !(has_fx && s_stage(js, "html", fx_src) == S_FIRED),
+    fold_row(&fx_tt, &fx_why, !(has_fx && s_stage(js, "innerHTML", fx_src) == S_FIRED),
              "a fixed host's reply fired at innerHTML, so a server the attacker cannot make answer was read as one "
              "it writes");
     const Probe rows[] = {

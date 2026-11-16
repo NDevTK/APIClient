@@ -1,6 +1,6 @@
 /* THE REPLY-SOURCE DOCUMENT: replies whose body reaches markup. One fetches the address the fragment supplies,
    so the attacker points it at its own server and writes the reply: a field of its JSON reaches innerHTML, an
-   html-class finding rooted in the attacker's answer to that request, the armed positive control. One fetches a
+   innerHTML finding rooted in the attacker's answer to that request, the armed positive control. One fetches a
    fixed host's path with the same value in its query, a server the attacker cannot make answer: its reply is the
    world's, the invented negative control, and never fires.
    One of test_forced.c's exploring documents (its TF_DOCS table); it ends with TF_CANVAS_INK. */
