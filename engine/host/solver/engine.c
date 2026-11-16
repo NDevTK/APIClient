@@ -12021,9 +12021,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                         flow_install_base(f, prog_ctx, JS_FlowInstantiate(prog_ctx, fn));
                         JS_FreeValue(prog_ctx, fn);
                     } else {
-                        /* The parse failed and the exception is pending: no program starts (§4.12.1.1's "if el's
-                           result is null, then fire an event named error at el, and return"), and nothing is held,
-                           since a SyntaxError is not a fact about the bytes a later timeline may inherit. */
+                        /* The parse failed and the exception is pending: no program starts, and nothing is held,
+                           since a SyntaxError is not a fact about the bytes a later timeline may inherit. The
+                           element's result is not null (HTML §8.1.4.3 Creating scripts keeps the script and sets its
+                           error to rethrow), so the failure is reported below rather than fired at the element. */
                         flow_frame(f) = NULL;
                     }
                 }
@@ -12055,8 +12056,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
             /* How many programs started, counted where `started` is decided and nowhere else: the module arm
                answers from `mr > 0`, the classic from `flow_frame(f) != NULL`, and this is the first line with either
                answer in hand. A failed compile is not a start (a SyntaxError or the OOM floor leaves `started`
-               false), as §4.12.1.1's "if el's result is null, then fire an event named error at el, and return"
-               says. */
+               false): §8.1.4.4's run steps take the error to rethrow as the evaluation status without evaluating. */
             DCHECK(!f->in_compile,
                    "a program's start is counted while the flow still stands inside its row's compile — both "
                    "compile arms lower the mark and both park arms return, so a park arm fell through to the count");
@@ -12083,32 +12083,58 @@ static int flow_step(JSContext *ctx, Flow *f) {
                             "The engine is down to the flow that is running; what carries past this is the "
                             "HOST's Level-1 eviction (engine_request_park), which gives up this whole document's "
                             "residue for a document worth more");
+                g_step_unit = STEP_UNIT_NO_COMPILE;
+                /* A page script whose source does not parse is a script with an error to rethrow, and its bytes
+                   are input. HTML §8.1.4.3 Creating scripts' create a classic script step 11 sets it from
+                   ParseScript's first error, and run a classic script (§8.1.4.4 Calling scripts) step 6 takes it as
+                   the evaluationStatus that step 8's third bullet reports (§8.1.4.6 Runtime script errors). A
+                   module's ParseModule error is its parse error (create a JavaScript module script step 8), made
+                   its error to rethrow by §8.1.4.2 Fetching scripts' fetch the descendants of and link a module
+                   script step 2; run a module script steps 6 and 8 reject evaluationPromise with it and report on
+                   rejection. For a module this is the parse only: a graph that fails to load or link rejects the
+                   evaluation of a module that started, reported by module_report_rejection. */
+                if (kind == DYN_PAGE_SCRIPT && stype == SCRIPT_TYPE_MODULE) {
+                    JSValue ev = JS_NewSettledPromise(prog_ctx, true, exc);
+
+                    CHECK(!JS_IsException(ev), "HTML §8.1.4.4: OOM holding a module script's rejected evaluation");
+                    module_report_rejection(prog_ctx, ev);
+                    JS_FreeValue(prog_ctx, ev);
+                    JS_FreeValue(ctx, exc);
+                    ENGINE_LEAVE_ROW(f);
+                    return 0;
+                }
+                if (kind == DYN_PAGE_SCRIPT) {
+                    /* The report is the row's remaining work, as a runtime throw's is, inside §4.12.1.1's classic
+                       bracket (steps 1-2 here, step 4 at the report's completion), so an `error` listener reads
+                       the element from `document.currentScript`. */
+                    if (flow_dyn_el(f)) {
+                        JSValue old = document_current_script_set(prog_ctx, flow_dyn_el(f));
+
+                        DCHECK(JS_IsNull(old), "a classic script whose parse failed found this document's "
+                                               "currentScript set — the previous row's restore was skipped");
+                        JS_FreeValue(prog_ctx, old);
+                    }
+                    flow_frame(f) = report_exception_flow(prog_ctx, exc);
+                    f->reporting = 1;
+                    JS_FreeValue(ctx, exc);
+                    return 0;
+                }
                 /* An @S candidate that does not parse is a dead candidate: the search tries several breakouts per
                    sink because most do not fit most contexts. A `javascript:` URL that does not parse is HTML
                    §7.4.2.3.2's abrupt evaluation, which produces no Document and no navigation
-                   (`<a href="javascript:{{{">` is a link that does nothing). A page script that does not compile
-                   still asserts. */
-                /* For a module this is the parse only: §8.1.4.4's module entry loads the graph (16.2.1.6.1.1,
-                   asynchronous; the host fetches each specifier) and links it on that load's fulfilment, so a graph
-                   that fails to load or link rejects the evaluation promise and is reported by
-                   module_report_rejection, as HTML's "set moduleScript's error to rethrow" says. What fails before
-                   a module starts is 16.2.1.7.1 ParseModule, the page's own SyntaxError. */
+                   (`<a href="javascript:{{{">` is a link that does nothing). */
                 /* A cross-agent operation's program is the engine's own text (core/frame/remote_op.c), so it parses
                    or this engine wrote it wrong, and skipping it would leave the peer's flow parked on an answer
-                   never coming. The asserts carry the SyntaxError, the part a reader can act on: `exc` holds the
-                   message and, through the error's stack slot, the position. */
+                   never coming. A host instrument's program is text the host wrote, so it parses or the instrument
+                   is wrong; skipping it would leave the driver an empty register. The asserts carry the
+                   SyntaxError: `exc` holds the message and, through the error's stack slot, the position. */
 #if APICLIENT_DEV
-                /* And a host instrument's program is text the host wrote, so it parses or the instrument is wrong;
-                   skipping it would leave the driver an empty register, reading as a document with no geometry. */
-                if (kind == DYN_PAGE_SCRIPT || kind == DYN_CROSS_AGENT_OP || kind == DYN_VALUE_DUMP) {
+                if (kind == DYN_CROSS_AGENT_OP || kind == DYN_VALUE_DUMP) {
                     char et[320];
 
                     result_error_text(ctx, exc, et, sizeof et);
                     DFAILF("%s — the compile reported: %s",
-                           kind == DYN_PAGE_SCRIPT
-                               ? "flow_step: a page <script>/chunk did not start — its source did not COMPILE "
-                                 "(a classic script's program, or a module script's 16.2.1.7.1 ParseModule)"
-                           : kind == DYN_CROSS_AGENT_OP
+                           kind == DYN_CROSS_AGENT_OP
                                ? "the program that performs a cross-agent operation did not compile — it is "
                                  "this engine's own text, and skipping it parks the asking flow on an answer "
                                  "nothing will send"
@@ -12120,11 +12146,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
 #endif
                 JS_FreeValue(ctx, exc);
                 /* Step over it. Not advancing would leave the flow at the same unparseable body, compiled again on
-                   every step, never finishing and never progressing; a dead candidate is skipped. This is the one
-                   arm of the ladder that advances the cursor without running anything, so it has its own row: a
-                   frontier standing here is stepping through bodies (a run of dead @S candidates, or a page whose
-                   modules do not parse), and the work that answers it is at the compile, never the scheduler. */
-                g_step_unit = STEP_UNIT_NO_COMPILE;
+                   every step, never finishing and never progressing. The row counts the parser's verdict whichever
+                   arm answered it: a frontier standing here is stepping through bodies that do not parse, and the
+                   work that answers it is at the compile, never the scheduler. */
                 ENGINE_LEAVE_ROW(f);
                 return 0;
             }
