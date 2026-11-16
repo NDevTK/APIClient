@@ -14606,6 +14606,17 @@ static int engine_sale_release(Flow *tail) {
 static void engine_shed_standby(JSContext *ctx, Flow *s);
 static void engine_ram_limit_read(void);
 
+/* The refusal edge's exits that gave blocks back to the allocator (a held snapshot shed, a sale, a written stub's
+   bytes or a chain segment moved, a written stub's snapshot shed, the sale's block given), lifetime, and their count
+   at the last trim. */
+static long g_trim_exits = -1;
+static long engine_freeing_exits(void) {
+    long segs, bytes, spills, fills;
+
+    cow_chain_out_stats(&segs, &bytes, &spills, &fills);
+    return g_reclaim_shed + g_reclaim_sales + g_sold_spilled + spills + flow_snaps_shed() + g_reclaim_reserve;
+}
+
 static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     Flow *tail, *here;
 
@@ -14696,10 +14707,14 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     if (!tail) {
         /* Then the arena's free pages, given back to the platform: under a memory cgroup the blocks the sales and
            sheds freed stay charged until released, so a block no free chunk fits is refused while the live bytes
-           stand far below the limit. A trim that releases nothing answers the next ask. */
-        if (c_alloc_trim()) {
-            g_reclaim_trimmed++;
-            return 1;
+           stand far below the limit. A trim walks the whole arena, so it is asked once per exit that freed blocks
+           since the last (engine_freeing_exits); one that releases nothing answers the next ask. */
+        if (engine_freeing_exits() != g_trim_exits) {
+            g_trim_exits = engine_freeing_exits();
+            if (c_alloc_trim()) {
+                g_reclaim_trimmed++;
+                return 1;
+            }
         }
         /* The ceiling is what the platform left at the last read, so the floor reads it afresh: headroom another
            process in the memory cgroup gave back since then funds the asker. */
