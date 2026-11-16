@@ -309,22 +309,25 @@ size_t c_alloc_block(const void *p)
 
 int c_alloc_span_measured(void) { return 1; }
 
+/* The blocks are given back in the order they were taken, so those the probe took from the arena's top are given
+   back last and the top is trimmed once, rather than once per trim threshold's worth of blocks freed top first. */
 int c_alloc_probe_pages(size_t n)
 {
-    void *head = NULL;
+    void *first = NULL, **last = NULL;
     int held = 1;
 
     C_ALLOC_ENTER();
     for (size_t got = 0; got < n; got += BUCKET_PAGE_BYTES) {
         void **p = C_ALLOC_MALLOC(BUCKET_PAGE_BYTES);
         if (!p) { held = 0; break; }
-        *p = head;
-        head = p;
+        *p = NULL;
+        if (last) *last = p; else first = p;
+        last = p;
     }
-    while (head) {
-        void *next = *(void **)head;
-        C_ALLOC_FREE(head);
-        head = next;
+    while (first) {
+        void *next = *(void **)first;
+        C_ALLOC_FREE(first);
+        first = next;
     }
     return held;
 }
