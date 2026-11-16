@@ -11,7 +11,8 @@
 
 /* The kinds in recipe order, the one table the writer's order and the reader's refusal both read. */
 static const char RECIPE_ORDER[] = { RECIPE_FINDING, RECIPE_PAYLOAD, RECIPE_WRITE, RECIPE_HEAD, RECIPE_LEAD, RECIPE_GATE,
-                                     RECIPE_COSOURCE, RECIPE_DELIVERY, RECIPE_DRIVE, RECIPE_ANSWER, RECIPE_REPLY };
+                                     RECIPE_COSOURCE, RECIPE_DELIVERY, RECIPE_DRIVE, RECIPE_ANSWER, RECIPE_REPLY,
+                                     RECIPE_ENVIRONMENT };
 
 static int recipe_rank(char kind) {
     for (int i = 0; i < (int)sizeof RECIPE_ORDER; i++)
@@ -71,6 +72,8 @@ void recipe_free(Recipe *r) {
         free(p->text); free(p->type); free(p->sniffed); free(p->urls); free(p->headers);
     }
     free(r->reply);
+    for (int i = 0; i < r->nenv; i++) { free(r->env[i].api); free(r->env[i].value); }
+    free(r->env);
     free(r);
 }
 
@@ -184,6 +187,15 @@ void recipe_add_reply(Recipe *r, const RecipeReply *rep) {
            "part of a response");
 }
 
+void recipe_add_env(Recipe *r, const char *api, uint32_t call, const char *value) {
+    RecipeEnv *e = recipe_grow(&r->env, &r->nenv, sizeof *r->env);
+
+    DCHECK(api && *api && value, "an environment value was recorded with no API or no value");
+    e->api = recipe_strdup(api);
+    e->call = call;
+    e->value = recipe_strdup(value);
+}
+
 /* The writer's buffer. */
 typedef struct { char *b; size_t n, cap; } RecipeBuf;
 
@@ -238,6 +250,12 @@ static int dl_cmp(const void *a, const void *b) {
 }
 static int ans_cmp(const void *a, const void *b) {
     return strcmp(((const RecipeAnswer *)a)->key, ((const RecipeAnswer *)b)->key);
+}
+static int env_cmp(const void *pa, const void *pb) {
+    const RecipeEnv *a = pa, *b = pb;
+    int c = strcmp(a->api, b->api);
+
+    return c ? c : a->call < b->call ? -1 : a->call > b->call;
 }
 static int reply_cmp(const void *pa, const void *pb) {
     const RecipeReply *a = pa, *b = pb;
@@ -349,6 +367,17 @@ char *recipe_write(const Recipe *r, size_t *len) {
             put_end(&w);
         }
         free(p);
+    }
+    {
+        RecipeEnv *e = sorted_copy(r->env, r->nenv, sizeof *r->env, env_cmp);
+
+        for (int i = 0; i < r->nenv; i++) {
+            put_kind(&w, RECIPE_ENVIRONMENT); put_str(&w, e[i].api);
+            snprintf(num, sizeof num, "%u", e[i].call);
+            put_str(&w, num); put_str(&w, e[i].value);
+            put_end(&w);
+        }
+        free(e);
     }
     *len = w.n;
     return w.b;
@@ -581,6 +610,22 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
                 REFUSE("reply entries out of order, or two replies to one asking");
             prev_reply = *p;
             have_prev_reply = 1;
+            break;
+        }
+        case RECIPE_ENVIRONMENT: {
+            char *call;
+            long v;
+            RecipeEnv *e = recipe_grow(&r->env, &r->nenv, sizeof *r->env);
+
+            LIT(e->api);
+            if (!*e->api) REFUSE("an environment value with no API");
+            LIT(call);
+            if (!dec_of(call, (long)UINT32_MAX, &v)) { free(call); REFUSE("an environment value's call is not a decimal"); }
+            free(call);
+            e->call = (uint32_t)v;
+            LIT(e->value);
+            if (r->nenv > 1 && env_cmp(&r->env[r->nenv - 2], e) >= 0)
+                REFUSE("environment values out of order, or two values of one call");
             break;
         }
         }

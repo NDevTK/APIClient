@@ -172,6 +172,7 @@
 #include "solver/result.h"
 #include "solver/solve.h"
 #include "solver/recipe.h"   /* the refire document reads its finding's recipe back */
+#include "solver/env_record.h"   /* `--environment`: a run handed an earlier run's environment */
 #include "solver/cold.h"      /* the cross-session tier: this host's residue, and what a resume rebuilt */
 #include "solver/dom_cow.h"   /* dom_attr_capture — the DOM write host-edge records into the per-flow DOM delta */
 #include "solver/attr_shadow.h"   /* the (element, slot) taint shadow — freed with the frontier at teardown */
@@ -14028,6 +14029,45 @@ TF_UNIT char *tf_park_claiming(const char *recipes, uint64_t claim) {
     return out;
 }
 #endif
+
+/* `--environment`: the JSON array an earlier run's result states as `environment`, adopted into this instance's
+   record before any flow runs, so every value it names is answered rather than drawn. The file is the harness's
+   input, so an entry the record refuses aborts the run with the refusal. */
+TF_UNIT void tf_environment_adopt(JSContext *ctx, const char *path) {
+    FILE *f = fopen(path, "rb");
+    char buf[1 << 14];
+    size_t n;
+    JSValue doc;
+    int64_t len = 0;
+    int closed, got;
+
+    CHECK(f, "the fixture could not open `--environment`");
+    n = fread(buf, 1, sizeof buf - 1, f);
+    closed = fclose(f);
+    CHECK(n < sizeof buf - 1 && closed == 0, "the fixture's environment document is larger than it reads");
+    buf[n] = 0;
+    doc = JS_ParseJSON(ctx, buf, n, "<environment>");
+    got = JS_IsArray(doc) ? JS_GetLength(ctx, doc, &len) : -1;
+    CHECK(got == 0, "the fixture's environment document is no array");
+    for (int64_t i = 0; i < len; i++) {
+        JSValue e = JS_GetPropertyInt64(ctx, doc, i);
+        JSValue api = JS_GetPropertyStr(ctx, e, "api"), call = JS_GetPropertyStr(ctx, e, "call");
+        JSValue value = JS_GetPropertyStr(ctx, e, "value");
+        const char *a = JS_IsString(api) ? JS_ToCString(ctx, api) : NULL;
+        const char *v = JS_IsString(value) ? JS_ToCString(ctx, value) : NULL;
+        uint32_t c = 0;
+        int read = JS_IsNumber(call) ? JS_ToUint32(ctx, &c, call) : -1;
+        const char *why;
+
+        CHECK(a && v && read == 0, "an entry of the fixture's environment document is not {api, call, value}");
+        why = env_record_refusal(a, c, v);
+        CHECKF(why == NULL, "the fixture's environment document was refused: %s", why ? why : "");
+        env_record_adopt(a, c, v);
+        JS_FreeCString(ctx, a); JS_FreeCString(ctx, v);
+        JS_FreeValue(ctx, api); JS_FreeValue(ctx, call); JS_FreeValue(ctx, value); JS_FreeValue(ctx, e);
+    }
+    JS_FreeValue(ctx, doc);
+}
 
 /* …AND BACK. The residue is handed to engine_sched_begin exactly as read: no join, no split, no re-encode —
    the one translation the extension performs (an array joined by ';') exists because IndexedDB stores JSON,
@@ -52316,6 +52356,10 @@ int main(int argc, char **argv) {
     /* A recipe in hex, as a finding of an earlier `--doc refire` run states it: this run is a fresh instance
        whose only member is that recipe, under TF_REFIRE_FRESH. */
     const char *refire_recipe_path = arg_val(argc, argv, "--refire-recipe");
+    /* An earlier run's `environment` document (solver/env_record.h): this run answers every environment value
+       from it rather than drawing one, which is how engine/determinism.mjs asks whether a run is a function of
+       its inputs. */
+    const char *environment_path = arg_val(argc, argv, "--environment");
     int cold_doc = (cold_park_path || cold_resume_path || cold_whole_path) ? 1 : 0;
     char *cold_residue = NULL;
     /* ONE OF THE TWO PER INVOCATION. The product's steady state is a session that resumes a residue AND
@@ -52600,6 +52644,7 @@ int main(int argc, char **argv) {
     if (cold_resume_path) cold_residue = tf_park_load(cold_resume_path);
     if (cold_resume_path) tf_cold_late_load(cold_resume_path);
     if (cold_whole_ref) g_whole_ref = tf_whole_load(cold_whole_ref);
+    if (environment_path) tf_environment_adopt(ctx, environment_path);
     if (refire_recipe_path) {
         FILE *rfp = fopen(refire_recipe_path, "rb");
         char hex[1 << 16], *text;

@@ -1202,8 +1202,6 @@ struct JSContext {
     JSValue global_this;
     JSValue global_var_obj; /* contains the global let/const definitions */
 
-    double time_origin;
-
     /* when the counter reaches zero, JSRutime.interrupt_handler is called */
     int interrupt_counter;
 
@@ -5647,8 +5645,7 @@ JSContext *JS_NewContext(JSRuntime *rt)
         JS_AddIntrinsicPromise(ctx) ||
         JS_AddIntrinsicWeakRef(ctx) ||
         JS_AddIntrinsicShadowRealm(ctx) ||
-        JS_AddIntrinsicAToB(ctx) ||
-        JS_AddPerformance(ctx)) {
+        JS_AddIntrinsicAToB(ctx)) {
         JS_FreeContext(ctx);
         return NULL;
     }
@@ -94897,38 +94894,6 @@ int JS_AddIntrinsicTypedArrays(JSContext *ctx)
     if (JS_AddIntrinsicAtomics(ctx))
         return -1;
 #endif
-    return 0;
-}
-
-/* Performance */
-
-static double js__now_ms(void)
-{
-    return js__hrtime_ns() / 1e6;
-}
-
-static JSValue js_perf_now(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
-{
-    return js_float64(js__now_ms() - ctx->time_origin);
-}
-
-static const JSCFunctionListEntry js_perf_proto_funcs[] = {
-    JS_CFUNC_DEF2("now", 0, js_perf_now, JS_PROP_ENUMERABLE),
-};
-
-int JS_AddPerformance(JSContext *ctx)
-{
-    ctx->time_origin = js__now_ms();
-
-    JSValue performance = JS_NewObject(ctx);
-    JS_SetPropertyFunctionList(ctx, performance, js_perf_proto_funcs, countof(js_perf_proto_funcs));
-    JS_DefinePropertyValueStr(ctx, performance, "timeOrigin",
-                           js_float64(ctx->time_origin),
-                           JS_PROP_ENUMERABLE);
-    JS_DefinePropertyValueStr(ctx, ctx->global_obj, "performance",
-                           js_dup(performance),
-                           JS_PROP_WRITABLE | JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE);
-    JS_FreeValue(ctx, performance);
     return 0;
 }
 

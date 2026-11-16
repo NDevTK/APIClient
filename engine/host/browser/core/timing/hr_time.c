@@ -1,16 +1,18 @@
 /* HIGH RESOLUTION TIME Level 3 §4. See hr_time.h for what this is and why the time origin is an environment
    field rather than a static, a document field or a concolic. */
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #include "check.h"
 #include "quickjs.h"
-#include "cutils.h"            /* §4's WALL CLOCK — js__gettimeofday_us, the one real clock this engine reads */
 #include "core/agent_state.h"
 #include "core/frame/agent_cluster.h"
 #include "core/realm.h"
 #include "core/timing/event_loop.h"
 #include "core/timing/hr_time.h"
 #include "solver/concolic.h"   /* the clock is a MOMENT, so §4's operations run over unknown external input */
+#include "solver/env_record.h" /* §4's wall clock, the one reading the environment record keeps for this agent */
 
 /* §4's TIME RESOLUTION, in the millisecond unit DOMHighResTimeStamp is measured in. Step 1: "let time
    resolution be 100 microseconds, or a higher implementation-defined value". Step 2: "if
@@ -21,42 +23,29 @@
 #define HR_TIME_RESOLUTION_MS          0.1
 #define HR_TIME_RESOLUTION_ISOLATED_MS 0.005
 
-/* §4's ESTIMATED MONOTONIC TIME OF THE UNIX EPOCH — "Each group of environment settings objects that could
+/* §4's estimated monotonic time of the Unix epoch — "Each group of environment settings objects that could
  * possibly communicate in any way has an estimated monotonic time of the Unix epoch, a moment on the monotonic
- * clock". A GROUP, so it is AGENT state and not realm state: CLAUDE.md's §Security makes an instance an
- * origin-keyed agent cluster, which is exactly the set of settings objects §4's own note gestures at ("needs to
- * be specified better ... similar to familiar with but includes Workers"), and every realm this agent builds
- * shares one estimate. Two estimates in one agent would make `performance.timeOrigin` of a document and of its
- * same-origin child disagree about when 1970 was, which is the only thing this value is FOR.
+ * clock". A group, so it is agent state and not realm state: an instance is one origin-keyed agent cluster and
+ * every realm it builds shares one estimate, so a document and its same-origin child agree about when 1970 was.
  *
- * IT IS THE ONE PLACE THE WALL CLOCK ENTERS §4, and the flag is the latch rather than a sentinel value in the
- * double, because a legitimate estimate is a large NEGATIVE number (the monotonic clock starts at zero long
- * after 1970) and so no value of the double is free to mean "unset". core/agent_state.h has a kind per
- * PRE-INIT VALUE and none for a `double`; the flag is the state that decides whether the double means anything,
- * so the flag is what the release owes and what platform_agent_free checks.
+ * It is the one place the wall clock enters §4. Flags are the latches rather than a sentinel in the double,
+ * because a legitimate estimate is a large negative number; g_epoch_known is the flag the release owes and
+ * platform_agent_free checks, and g_wall_known says the reading below has been taken.
  *
- * WHY A REAL CLOCK READ IS THE HONEST ANSWER HERE AND NOT ELSEWHERE IN THIS FILE. The MONOTONIC clock is the
- * event loop's virtual clock and must stay so — hr_time_unsafe_shared_current's residual says why, and a wall
- * clock there would make every timestamp a per-run disagreement that §Testing's solver differential reports as
- * a scheduling bug. The WALL clock is a different question: §4 reads it exactly ONCE per agent, to place the
- * monotonic clock's zero relative to the Unix epoch, and the alternative is not determinism but a FABRICATION —
- * an engine that answers `performance.timeOrigin` from the monotonic origin alone reports every document as
- * having been navigated to in January 1970, and `new Date(performance.timeOrigin + performance.now())` renders
- * it. That is a plausible datum rather than an absence, which is the one thing this tree refuses. This engine
- * already hands the page the same reading through ECMAScript's `Date.now()` (hr_time_wall_now, as the example of
- * its session start) and through File §4.1's `lastModified`, so the entropy is not new and §9.2 Clock drift's
- * own comparison — `performance.timeOrigin` against `Date.now() - performance.now()` — is the relationship a
- * page can already make either way. What WOULD be new is the two disagreeing. */
+ * The monotonic clock is the event loop's virtual clock and must stay so. The wall clock is read once per agent,
+ * to place the monotonic clock's zero against the Unix epoch, and the reading is an input the environment record
+ * keeps (solver/env_record.h), so a re-execution answers it rather than reading again. Not reading it would be a
+ * fabrication: `new Date(performance.timeOrigin + performance.now())` would render January 1970. Date.now()
+ * (hr_time_wall_now) and File §4.1's `lastModified` hand the page the same reading, so HR-TIME §9.2 Clock drift's
+ * comparison of `performance.timeOrigin` against `Date.now() - performance.now()` finds the two agreeing. */
 static int    g_epoch_known;         /* §4's "whose value is initialized by the following steps", once per agent */
-static double g_epoch_estimate_ms;   /* defined ONLY while g_epoch_known — see above for why no value can latch */
-/* The same install's two readings, kept for ECMAScript's current time (hr_time_wall_now): the monotonic moment
-   and the wall clock floored to a millisecond. Defined only while g_epoch_known. The wall reading is the
-   session's: a residue resumed from an earlier session hands back that session's (`recorded`), which the
-   install then keeps, and no read of the current time may precede the hand-back (`reads`). */
+static double g_epoch_estimate_ms;   /* defined ONLY while g_wall_known — see above for why no value can latch */
+/* The first realm's monotonic moment, defined only while g_epoch_known, and the wall-clock reading placed against
+   it: the environment record's (solver/env_record.h), read at the first ask and kept with the epoch estimate it
+   initializes while g_wall_known. The record never changes an answered entry, so the pair cannot go stale. */
 static double g_session_moment_ms;
 static double g_session_wall_ms;
-static int    g_session_wall_recorded;
-static long   g_session_wall_reads;
+static int    g_wall_known;
 
 /* §4 STEP 3's FLOOR, run on a number. The one arithmetic in this file, so that the known path and the example
    of the unknown path cannot drift apart — and so that every call of `coarsen time` this component makes rounds
@@ -84,36 +73,18 @@ static void hr_time_install(JSContext *ctx)
 {
     JSValue moment = realm_time_origin(ctx);
 
-    /* §4's FOUR STEPS THAT INITIALIZE THE GROUP'S ESTIMATED MONOTONIC TIME OF THE UNIX EPOCH, run at the FIRST
-     * realm this agent builds and at no other. §4 states the estimate as a property of the group and gives no
-     * moment for it; the first realm's install is the earliest moment at which both clocks are readable, and
-     * doing it here rather than in hr_time_init is forced — hr_time_init runs in core/platform.c's DECLARE pass,
-     * which is where the event loop's own record is BUILT, so a monotonic read there would ask a clock that
-     * does not exist yet. A LATER moment would be worse than merely late: `event_loop_now` is PER FLOW, so an
-     * estimate initialized on first read would be fixed out of whichever flow happened to touch
-     * `performance.timeOrigin` first and would then be an agent-wide fact minted inside one flow's timeline.
-     * The first realm's install runs before any flow does, which is what makes this a group fact rather than
-     * one flow's. */
+    /* §4's four steps that initialize the group's estimated monotonic time of the Unix epoch. Step 2's moment is
+       taken at the first realm this agent builds: hr_time_init runs in core/platform.c's declare pass, before the
+       event loop's record exists, and `event_loop_now` is per flow, so a later read would make an agent-wide fact
+       one flow's. Step 1's reading is the environment record's, which is the instance's and no flow's, so it is
+       read at the first ask (hr_time_wall_reading), where steps 3 and 4 run. */
     if (!g_epoch_known) {
-        double monotonic_ms = 0, wall_ms;
+        double monotonic_ms = 0;
 
-        /* §4 step 2: "Let monotonic time be the monotonic clock's unsafe current time." It is the first
-           realm's stated time origin, which its creator read from the clock at the build (nothing creates the
-           first realm earlier) — one read and not two, so the group's estimate and the first environment's
-           origin cannot be placed against each other by a clock that moved in between. The read is therefore BEFORE step 1's below rather than
-           after, and that reordering is unobservable STRUCTURALLY rather than by a property of the clock. It
-           used to be argued from one — "this monotonic clock advances only when a task source becomes due, so
-           it holds one moment for the whole of an install" — and that argument DIED when the clock got its
-           second mover (core/timing/event_loop.h: work the running flow retired). What holds instead is
-           stronger and does not depend on which movers the clock has: there is only ONE read here, at the top
-           of this function, and everything between it and the wall-clock read below is C. No opcode is
-           dispatched across that span, so no work is banked across it, so there is no moment for the two steps
-           to be placed against each other by — whatever moves the clock.
-           Before any flow has run, the loop has reached no task source, so this is the agent's starting moment
-           and is KNOWN. The assert is what says so: the day a realm is first built after an unknown timeout has
-           moved the clock (core/timing/event_loop.h's §8.7 `timeout` reaching the map of active timers), the
-           estimate would be a derivation over unknown input and every `performance.timeOrigin` in the agent
-           would fork. */
+        /* §4 step 2: "Let monotonic time be the monotonic clock's unsafe current time." It is the first realm's
+           stated time origin, read once, so the estimate and that origin are placed by one moment. Before any flow
+           has run the loop has reached no task source, so the moment is known. Step 1's wall clock is read by
+           hr_time_wall_reading at the first ask, from the environment record, and steps 3 and 4 run there. */
         DCHECK(JS_IsNumber(moment),
                "HR-TIME §4's estimated monotonic time of the Unix epoch was initialized from a monotonic "
                "moment this run does not KNOW — the estimate is one fact for the whole agent, so a derivation "
@@ -121,27 +92,28 @@ static void hr_time_install(JSContext *ctx)
                "it. BUILD the group fact where the group is created rather than at the first realm: carry the "
                "agent's starting moment on the agent (core/agent_state.h) and initialize this from that");
         JS_ToFloat64(ctx, &monotonic_ms, moment);
-        /* §4 step 1: "Let wall time be the wall clock's unsafe current time." The ONE wall-clock read in this
-           file — see the estimate's declaration above for why it is here and nowhere else. */
-        wall_ms = (double)js__gettimeofday_us() / 1000.0;
-        /* §4 step 3: "Let epoch time be monotonic time - (wall time - Unix epoch)". The Unix epoch is "the
-           moment on the wall clock corresponding to 1 January 1970 00:00:00 UTC", which is the moment this
-           clock reports as zero, so `wall time - Unix epoch` is the reading itself.
-           §4 step 4: "Initialize the estimated monotonic time of the Unix epoch to the result of calling
-           coarsen time with epoch time." NOTE THE ARGUMENT LIST: step 4 passes NO crossOriginIsolatedCapability,
-           so `coarsen time`'s optional second argument takes its declared default of false and that algorithm's
-           OWN step 1 — 100 microseconds — is the grid. It is also the only grid available here: a group has no
-           environment whose capability could be asked, and the first realm's Document does not exist yet. That
-           is why this is hr_floor at the ordinary resolution and NOT hr_time_coarsen, whose whole contract is
-           to ask an environment (and whose non-negative assertion is about moments of THIS clock; §4's epoch
-           time is legitimately far in this clock's past, which is the entire point of it). */
-        g_epoch_estimate_ms = hr_floor(monotonic_ms - wall_ms, HR_TIME_RESOLUTION_MS);
         g_session_moment_ms = monotonic_ms;
-        if (!g_session_wall_recorded)
-            g_session_wall_ms = floor(wall_ms);
         g_epoch_known = 1;
     }
     JS_FreeValue(ctx, moment);
+}
+
+/* §4 steps 1, 3 and 4 at the first ask of either wall-clock reader: step 1's reading is the environment record's
+   (solver/env_record.h), so a resumed residue, a re-fire recipe or a host's environment document that stated it
+   answers here, and otherwise the record draws it. Step 4 passes no cross-origin isolated capability, so `coarsen
+   time` takes its default of false and the grid is 100 microseconds; that is hr_floor and not hr_time_coarsen,
+   whose contract is to ask an environment, which a group does not have. */
+static void hr_time_wall_reading(void)
+{
+    const char *v;
+
+    DCHECK(g_epoch_known, "the wall clock was asked before the first realm's install took §4's monotonic moment");
+    if (g_wall_known) return;
+    v = env_record_answer(ENV_WALL_CLOCK, 0);
+    g_session_wall_ms = strtod(v, NULL);
+    /* Step 3: "Let epoch time be monotonic time - (wall time - Unix epoch)", the epoch being the reading's zero. */
+    g_epoch_estimate_ms = hr_floor(g_session_moment_ms - g_session_wall_ms, HR_TIME_RESOLUTION_MS);
+    g_wall_known = 1;
 }
 
 JSValue hr_time_origin(JSContext *ctx)
@@ -334,6 +306,7 @@ JSValue hr_time_origin_timestamp(JSContext *ctx)
            "an environment's TIME ORIGIN is neither a moment on the monotonic clock nor a derivation of one — "
            "HR-TIME §4 stores the clock's moment at this environment's creation, which its creator states to "
            "realm_install_intrinsics");
+    hr_time_wall_reading();
     /* §4 step 3: "Return the duration from the estimated monotonic time of the Unix epoch to timeOrigin." */
     return hr_duration(ctx, JS_NewFloat64(ctx, g_epoch_estimate_ms), origin);   /* consumes both */
 }
@@ -388,9 +361,7 @@ JSValue hr_time_wall_now(JSContext *ctx)
 {
     JSValue elapsed, start, sp[2];
 
-    DCHECK(g_epoch_known, "ECMAScript's current time was asked before the first realm's install read the wall "
-                          "clock, which every realm's construction runs before any script");
-    g_session_wall_reads++;
+    hr_time_wall_reading();
     elapsed = hr_duration(ctx, JS_NewFloat64(ctx, g_session_moment_ms), hr_time_unsafe_shared_current(ctx));
     /* §21.4.1.1 Time Values and Time Range: millisecond precision, so the elapsed part is floored. */
     if (!concolic_is(elapsed)) {
@@ -445,19 +416,24 @@ double hr_time_current_time_value(JSContext *ctx)
 
 double hr_time_session_start(void)
 {
-    DCHECK(g_epoch_known || g_session_wall_recorded,
-           "the session's start time was asked before the first realm's install read it or a residue handed it back");
+    hr_time_wall_reading();
     return g_session_wall_ms;
 }
 
 void hr_time_session_start_adopt(double wall_ms)
 {
-    DCHECK(g_session_wall_reads == 0,
+    char v[24];
+    const char *why;
+
+    DCHECK(!env_record_answered(ENV_WALL_CLOCK, 0),
            "a resumed residue handed back its session's start time after a flow had already read the current time "
            "against this session's reading — the two reads would disagree about when the session began");
-    DCHECK(wall_ms == floor(wall_ms), "a recorded session start is not a whole millisecond");
-    g_session_wall_ms = wall_ms;
-    g_session_wall_recorded = 1;
+    DCHECK(wall_ms == floor(wall_ms) && wall_ms >= 0, "a recorded session start is not a whole millisecond");
+    snprintf(v, sizeof v, "%.0f", wall_ms);
+    why = env_record_refusal("wall-clock", 0, v);
+    DCHECKF(why == NULL, "a resumed residue's session start was refused by the environment record: %s",
+            why ? why : "");
+    env_record_adopt("wall-clock", 0, v);
 }
 
 JSValue hr_time_current(JSContext *ctx)
@@ -491,6 +467,5 @@ void hr_time_free(void)
     g_epoch_estimate_ms = 0.0;
     g_session_moment_ms = 0.0;
     g_session_wall_ms = 0.0;
-    g_session_wall_recorded = 0;
-    g_session_wall_reads = 0;
+    g_wall_known = 0;
 }

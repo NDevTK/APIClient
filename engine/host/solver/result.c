@@ -8,6 +8,7 @@
 #include "solver/c_alloc.h"   /* the C heap's running total against the allocator's reading, per census */
 #include "solver/realm_holders.h"   /* which resident flows hold each child realm's Window, per census */
 #include "solver/endpoint.h"
+#include "solver/env_record.h"   /* `environment`: the values this instance ran under */
 #include "solver/novelty.h"
 #include "solver/rung_entry.h"  /* the invoker rungs' denominator, read beside `stepUnitRuns` */
 #include "solver/solve.h"
@@ -2248,6 +2249,8 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
     JsonBuf refires = JSON_BUF_AT_REST;
     /* The routed posts this sender made whose messages held unknowns (solver/post_index.h). */
     JsonBuf posts = JSON_BUF_AT_REST;
+    /* The environment this instance ran under (solver/env_record.h), which a host hands a later instance. */
+    JsonBuf env = JSON_BUF_AT_REST;
     JsonBuf errs = JSON_BUF_AT_REST;
     /* …and the ones this engine took back (see errs_json_array). Kept apart from `pageErrors`: a page that
        raised nothing and one that handled everything it raised are different pages. */
@@ -2291,6 +2294,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
     ok &= solve_json_array(&sinks, ctx);
     ok &= solve_refires_json(&refires);
     ok &= post_index_json(&posts);
+    ok &= env_record_json(&env);
     ok &= errs_json_array(&errs, ERRS_STANDING);
     ok &= errs_json_array(&errsRetracted, ERRS_RETRACTED);
     ok &= errs_json_array(&errsExplored, ERRS_EXPLORED);
@@ -2312,6 +2316,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
 
     if (!ok) {
         json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
+        json_buf_free(&env);
         json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
         json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent);
         json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);
@@ -2397,7 +2402,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
         metrics_schema_json(&schema);
         cold_park_json(&park);
         {
-            const JsonBuf *const pieces[] = { &eps, &sinks, &refires, &errs, &errsRetracted, &errsExplored, &posts, &gaps,
+            const JsonBuf *const pieces[] = { &eps, &sinks, &refires, &errs, &errsRetracted, &errsExplored, &posts, &env, &gaps,
                                               &scensus, &layoutm, &schema, wfqp, coldp, heapp, swapp, forkAtp,
                                               &absent, &novelty, &quantum, &park };
         json_buf_printf_pieces(doc, pieces, sizeof pieces / sizeof *pieces, "{\"fetchCallSites\":%s,\"securitySinks\":%s,"
@@ -2412,6 +2417,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
                                 this array decides. */
                              "\"pageErrorsExplored\":%s,"
                              "\"routedPosts\":%s,"
+                             "\"environment\":%s,"
                              "\"_instanceGaps\":%s,"
                              /* `_switches` is not `_unitsDone`'s denominator. A switch is counted only where the
                                 pick returns a different member (engine.c, beside flow_credit_pick); a unit at
@@ -2537,7 +2543,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
                              "\"_novelty\":%s,"
                              "\"_quantum\":%s,\"_park\":%s,\"_parkWhy\":\"%s\"}",
                      JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
-                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
+                     JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE, JSON_BUF_PIECE,
                      engine_switch_count(), flow_created_count(), solve_candidate_count(),
                      engine_jobs_queued(), engine_jobs_run(), engine_units_done(), held, made, segf,
                      routedDelivered, routedRefused, routedZeroDelivery, engine_peer_marks_refused(),
@@ -2574,6 +2580,7 @@ int result_json_census(JsonBuf *doc, JSContext *ctx, const ResultCensus *c) {
         json_buf_free(&park);
     }
     json_buf_free(&eps); json_buf_free(&sinks); json_buf_free(&refires); json_buf_free(&posts); json_buf_free(&errs);
+        json_buf_free(&env);
     json_buf_free(&errsRetracted); json_buf_free(&errsExplored); json_buf_free(&wfq); json_buf_free(&cold);
     json_buf_free(&heap); json_buf_free(&swap); json_buf_free(&forkAt); json_buf_free(&absent);
     json_buf_free(&quantum); json_buf_free(&novelty); json_buf_free(&gaps);

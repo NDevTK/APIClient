@@ -1,0 +1,41 @@
+/* solver/env_record.h — the instance's environment record: every value the host environment supplies that no path
+ * computes, named by API and call, so that a re-execution, a resume and a re-fire answer it from the record and
+ * never draw it again.
+ *
+ * The first ask of a draw takes it from the host and records it; every later ask, in any flow, answers the record.
+ * A value stated before the first ask (a resumed residue's, a re-fire recipe's `E` entry, a host's environment
+ * document) is adopted and answers the first ask too. The record is the instance's, not a flow's: every flow of one
+ * instance runs under one environment, so no entry is COW state. This file holds the engine's only reads of host
+ * state that reaches a page; each sits under the draw that records it. */
+#ifndef ENGINE_HOST_SOLVER_ENV_RECORD_H
+#define ENGINE_HOST_SOLVER_ENV_RECORD_H
+
+#include <stdint.h>
+
+#include "core/json_buf.h"
+
+typedef enum {
+    /* HR-TIME §4's wall clock: its unsafe current time at the instance's first ask, floored to a millisecond, as a
+       decimal count of milliseconds since the Unix epoch. Call 0 is the one reading; core/timing/hr_time.c is its
+       reader, and Date.now() and performance.timeOrigin are derived from it. */
+    ENV_WALL_CLOCK,
+    ENV_API_N
+} EnvApi;
+
+/* Draw `call` of `api`: the record's value, else the host's draw, recorded. Borrowed for the instance's life. */
+const char *env_record_answer(EnvApi api, uint32_t call);
+/* Whether draw `call` of `api` has answered an ask. */
+int env_record_answered(EnvApi api, uint32_t call);
+/* Why `value` cannot be adopted as draw `call` of the API named `api`, or NULL when it can: a name this build does
+   not have, a value outside that API's form, or a value other than the one the record already holds. The three
+   are input (a residue, a recipe, a host's document), so they are refused, never asserted on. */
+const char *env_record_refusal(const char *api, uint32_t call, const char *value);
+/* Adopts `value` (asserted adoptable by env_record_refusal); one equal to the record's is no change. */
+void env_record_adopt(const char *api, uint32_t call, const char *value);
+/* Each entry, in (API, call) order. */
+void env_record_each(void (*fn)(const char *api, uint32_t call, const char *value, void *ud), void *ud);
+/* The record as a JSON array of {api, call, value}: the document a host hands a later instance to run under it.
+   Answers 0 when `b` was lost to a refusal. */
+int env_record_json(JsonBuf *b);
+
+#endif

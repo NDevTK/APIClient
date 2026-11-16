@@ -1,9 +1,9 @@
 /* THE DETERMINISM DOCUMENT: a markup write of the decoded fragment, beside two requests whose addresses carry what
    the page reads from inputs a browser does not fix. `/api/dt-path` carries the ones this engine answers as a
    function of the path — Math.random, crypto.getRandomValues and randomUUID, performance.now, and a WeakRef whose
-   target the page holds — and `/api/dt-clock` carries Date.now(), whose session start is the agent's wall-clock
-   reading. engine/determinism.mjs runs it, and re-fires its finding's recipe, in fresh instances and compares
-   their result documents. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
+   target the page holds — and `/api/dt-clock` carries Date.now(), whose session start is the environment
+   record's wall-clock reading. engine/determinism.mjs runs it, again under the first run's environment, and
+   re-fires its finding's recipe, in fresh instances and compares their result documents. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
    TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_DETERMINISM_H
 #define ENGINE_HOST_FIXTURE_DETERMINISM_H

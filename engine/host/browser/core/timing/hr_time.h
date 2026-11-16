@@ -133,8 +133,8 @@ JSValue hr_time_relative(JSContext *ctx, JSValueConst unsafe_moment);
 JSValue hr_time_current(JSContext *ctx);   /* OWNED */
 
 /* ECMAScript §21.4.2.1 Date ( ...values )'s "the time value (UTC) identifying the current time" — what
-   JSConcolicHooks.clock and %Date.now% answer. It is the wall clock read once by the first realm's install,
-   plus this flow's elapsed monotonic time floored to a millisecond, so it is a function of the path. An
+   JSConcolicHooks.clock and %Date.now% answer: the environment record's wall-clock reading (solver/env_record.h)
+   plus this flow's elapsed monotonic time floored to a millisecond, a function of the path and the record. An
    exploring host makes that session start an unknown the visitor's clock supplies (`{Date.now()}`), with the
    reading as its example: a time-of-day gate forks, while two reads stay ordered by their elapsed time.
    The elapsed part is the event loop's virtual clock (event_loop_now), which is work the flow retired, so a
@@ -144,7 +144,8 @@ JSValue hr_time_wall_now(JSContext *ctx);
    example of the unknown an exploring host answers, else the value. Every page-visible current time reads this
    or hr_time_wall_now, so the agent's one wall-clock reading is the only clock a path depends on. */
 double hr_time_current_time_value(JSContext *ctx);
-/* The session start that example is built on, which the cold tier writes into a residue's generation record. */
+/* The session start that example is built on (drawn into the record at the first ask), which the cold tier writes
+   into a residue's generation record. */
 double hr_time_session_start(void);
 /* …and hands back when a later session resumes that residue, before any flow reads the current time, so a
    resumed flow replays the example its first session computed. */

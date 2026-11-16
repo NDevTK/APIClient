@@ -1,5 +1,7 @@
-/* Whether one run of a document is a function of its inputs: the native fixture runs `doc` in two fresh instances,
- * then re-fires the first run's finding recipe in two more, and each pair's result documents must agree.
+/* Whether one run of a document is a function of its inputs: the native fixture runs `doc` in a fresh instance and
+ * again in a second one handed the first's `environment` document (solver/env_record.h), then re-fires the first
+ * run's finding recipe, which carries that environment, in two more; each pair's result documents must agree, and
+ * the re-fires must state the environment the first run drew.
  *   node engine/determinism.mjs <native binary> <doc> [--out <dir>] [--timeout <s>]
  * A record the engine emits (every top-level key without `_`) must be byte-identical. The engine's census (the
  * `_` keys) must be identical apart from the leaves VOLATILE names, which measure the host rather than the run.
@@ -90,13 +92,24 @@ const o = argv();
 const out = o.out ?? mkdtempSync(join(tmpdir(), `determinism-${o.doc}-`));
 mkdirSync(out, { recursive: true });
 const pair = (args, tag) => Promise.all([1, 2].map((i) => run(o.bin, args, join(out, `${tag}-${i}.log`), o.timeout)));
-const failed = (rs, tag) => rs.some((r, i) => {
-  console.log(`${tag}-${i + 1}: exit ${r.code}${r.signal ? ` signal ${r.signal}` : ''}${r.result ? '' : ', no @RESULT'}`);
+/* The `environment` a result states, refused as a run failure when absent: the engine emits it on every document. */
+const environmentOf = (r, tag) => {
+  if (!Array.isArray(r.environment)) { console.log(`${tag}: its result states no environment`); process.exit(2); }
+  return r.environment;
+};
+const failed = (rs, tag, from = 1) => rs.some((r, i) => {
+  console.log(`${tag}-${i + from}: exit ${r.code}${r.signal ? ` signal ${r.signal}` : ''}${r.result ? '' : ', no @RESULT'}`);
   return r.signal !== null || !r.result;
 });
 
-const explore = await pair(['--doc', o.doc], 'explore');
-if (failed(explore, 'explore')) process.exit(2);
+const first = await run(o.bin, ['--doc', o.doc], join(out, 'explore-1.log'), o.timeout);
+if (failed([first], 'explore')) process.exit(2);
+const drawn = environmentOf(first.result, 'explore-1');
+const envFile = join(out, 'environment.json');
+writeFileSync(envFile, JSON.stringify(drawn) + '\n');
+const second = await run(o.bin, ['--doc', o.doc, '--environment', envFile], join(out, 'explore-2.log'), o.timeout);
+if (failed([second], 'explore', 2)) process.exit(2);
+const explore = [first, second];
 let agree = report('explore twice', compare(explore[0].result, explore[1].result));
 const fired = (explore[0].result.securitySinks ?? []).find((s) => typeof s.recipe === 'string');
 if (!fired) {
@@ -107,6 +120,10 @@ if (!fired) {
   const refire = await pair(['--doc', o.doc, '--refire-recipe', recipe], 'refire');
   if (failed(refire, 'refire')) process.exit(2);
   agree = report('refire twice', compare(refire[0].result, refire[1].result)) && agree;
+  const stated = JSON.stringify(environmentOf(refire[0].result, 'refire-1'));
+  const same = stated === JSON.stringify(drawn);
+  console.log(`refire environment: ${same ? 'AGREE' : 'DIFFER'} — ${stated} | ${JSON.stringify(drawn)}`);
+  agree = same && agree;
 }
 console.log(`determinism ${o.doc}: ${agree ? 'AGREE' : 'DIFFER'} (logs in ${out})`);
 process.exit(agree ? 0 : 1);

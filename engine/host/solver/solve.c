@@ -25,6 +25,7 @@
 #include "solver/act_list.h"   /* the acts a fire was verified under */
 #include "solver/source_cut.h" /* the snapshot a candidate forks from instead of the baseline */
 #include "solver/witness_verify.h"   /* the URL head a witness verification is delivered behind */
+#include "solver/env_record.h"   /* the environment a fired recipe states and a re-fire adopts */
 #include "solver/recipe.h"           /* the fired recipe a finding carries and a re-fire seeds */
 #include "core/frame/window_message.h"   /* the delivery sources a recipe's `D` entries name */
 #include "solver/reply_record.h"     /* the replies a fired path consumed, which its recipe states */
@@ -1572,8 +1573,14 @@ static void fired_answer(const char *key, int truth, int seen, void *ud)
     recipe_add_answer(ud, key, truth);
 }
 
+/* One value of the environment the fired path ran under, as its recipe's `E` entry. */
+static void fired_env(const char *api, uint32_t call, const char *value, void *ud)
+{
+    recipe_add_env(ud, api, call, value);
+}
+
 /* The entries of `r` the running candidate world `f` states of itself: its payload, its further deliveries, the
-   drives it called, the forced arms it took and the replies it consumed. */
+   drives it called, the forced arms it took, the replies it consumed and the environment values it ran under. */
 static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
 {
     uint64_t *chain;
@@ -1586,6 +1593,7 @@ static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
     free(chain); free(doc);
     concolic_truths_each(fired_answer, r);
     trail_replies(ctx, f, r);
+    env_record_each(fired_env, r);
 }
 
 char *solve_record_recipe(JSContext *ctx, const char *head, char *const *gsrc, char *const *gval, int ngate,
@@ -2857,7 +2865,11 @@ int solve_recipe_member(const char *text, size_t len, const char *marker, const 
     for (int i = 0; !*why && i < g_sinks_n; i++)
         if (g_sinks[i].recipe && !strcmp(g_sinks[i].digest, digest) && !strcmp(g_sinks[i].marker, marker))
             *why = "the marker is the one the recipe's finding fired under";
+    /* The environment the finding fired under is the one this instance runs under, or the recipe is refused: a
+       re-execution answers every environment value from its record and draws none. */
+    for (int i = 0; !*why && i < r->nenv; i++) *why = env_record_refusal(r->env[i].api, r->env[i].call, r->env[i].value);
     if (*why) { recipe_free(r); return 0; }
+    for (int i = 0; i < r->nenv; i++) env_record_adopt(r->env[i].api, r->env[i].call, r->env[i].value);
     g_refires = realloc(g_refires, (size_t)(g_refires_n + 1) * sizeof *g_refires);
     CHECK(g_refires != NULL, "solve: OOM queueing a re-fire");
     rf = &g_refires[g_refires_n++];
