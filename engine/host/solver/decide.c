@@ -2061,9 +2061,9 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
     if (key && g_ans) dec_answer_met(key, asked, arm);
     DCHECK(g_c <= dec_total(), "the decision cursor ran past the vector — a branch answered without consuming "
                                "its recorded slot, so the next one will read that slot as its own");
-    /* A slot made or consumed is where the recorded run forked, so the member stands there on every pass over it;
-       a refined arm takes no slot and makes no move on either pass. */
-    DCHECK(g_c == c0 || g_c == c0 + 1, "a decision moved the cursor by other than its one slot");
+    /* A slot made or consumed (a candidate's replay may consume several, its delivery's among them) is where the
+       recorded run forked, so the member stands there on every pass over it; a refined arm takes no slot and makes
+       no move on either pass. */
     if (g_c != c0 && engine_session_forks()) engine_stand_at_decision(ctx, *forked);
     return arm;
 }
