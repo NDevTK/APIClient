@@ -35428,7 +35428,10 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
        JSON-escaped because the escape IS a LineTerminator — §12.4 puts it outside the comment — so what the
        report carries is a backslash and an `n`, not a byte a payload table could have spelled. */
     int s_evalc = s_poc(ss, "eval", "{state}.note", "\\n" TF_WITNESS);
-    int s_html = s_poc(ss, "innerHTML", "{state}.html", "<iframe onload=" TF_WITNESS ">");
+    /* Either firing element solve_html derives fires at a connected write: the iframe at its insertion, the
+       nested svg at its pop. */
+    int s_html = s_poc(ss, "innerHTML", "{state}.html", "<iframe onload=" TF_WITNESS ">") ||
+                 s_poc(ss, "innerHTML", "{state}.html", "<svg><svg onload=" TF_WITNESS ">");
     int s_url = s_poc(ss, "location", "{state}.next", "javascript:" TF_WITNESS);
     /* THE SOURCE'S BROWSER TRANSFORM, asserted end to end: a breakout through the REAL Location, whose value
        the browser percent-encodes per the fragment set and prefixes with `#`. The apostrophe is not in that set,
