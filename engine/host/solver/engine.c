@@ -5781,8 +5781,10 @@ static void engine_stand_rest(JSContext *ctx) {
     JS_FlowStandArm(left);
 }
 
-/* Raised by a decision that stood its member for the fork its hook assembles next (engine_stand_at_decision),
-   lowered by that assembly, whose clone's resume point names another byte of the same branch. */
+/* Raised by a decision that stood its member under a page frame for the fork its hook assembles next
+   (engine_stand_at_decision), lowered by that assembly, whose clone's resume point names another byte of the same
+   branch. A decision asked with no page frame standing (flow_step's same-origin ask of a declined request, whose
+   arm may clone a job's parked continuation and no frame) stands nothing, and its assembly names no place. */
 static int g_fork_stood;
 
 void engine_stand_at_decision(JSContext *ctx, int forked) {
@@ -5792,7 +5794,8 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
     DCHECK(f != NULL && g_in_step > 0 && !g_fork_stood && (!forked || g_fork_dec != NULL),
            "a decision stood its member with no member stepping, with an earlier fork's stand unconsumed, or for a "
            "fork that prepared no arm");
-    if (JS_RunningSiteHash(ctx, &site)) engine_stand_running(f, FLOW_SITE_CODE, site);
+    if (!JS_RunningSiteHash(ctx, &site)) return;
+    engine_stand_running(f, FLOW_SITE_CODE, site);
     g_fork_stood = forked;
 }
 
