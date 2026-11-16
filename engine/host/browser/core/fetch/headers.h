@@ -51,6 +51,9 @@ typedef enum {
 bool  header_name_valid(const char *name, size_t len);
 char *header_value_normalize_valid(const char *value, size_t len, size_t *pn);
 bool  header_forbidden_request(const char *lower_name, const char *value);
+/* Fetch §2.2.2 Headers' "CORS-safelisted request-header" over a lowercased name and its value, for an algorithm
+   outside this component that asks it of a header it builds (Beacon §3 step 6.3.2's Content-Type). */
+bool  header_cors_safelisted(const char *lower_name, const char *value);
 
 void  header_list_free(HeaderList *l);
 /* §5.1 append: lowercase the name, keep the pair. Both strings are COPIED. */

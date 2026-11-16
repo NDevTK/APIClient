@@ -6,30 +6,10 @@
  * TWICE — the address is never recorded, and the call throws `TypeError: navigator.sendBeacon is not a
  * function`, which aborts the flow at that line and takes everything after it with it.
  *
- * THE REQUEST IS DERIVED AND NEVER SENT, AND THAT IS A STRUCTURAL FACT RATHER THAN A CHECK. HTML §4.10.22.3
- * "Form submission algorithm" is the same shape and core/html/html_form.c says so at the same place: the
- * operation composes the request and ends at `endpoint_record`, and there is simply no network seam on the
- * path — its step 26's plan-to-navigate is the one step that is not performed. Read the two rules
- * this sits between, because they look opposed and are about different questions:
- *
- *   WHETHER A REQUEST EXISTS AT ALL is the browser half's model of the operation, and it is decided ONCE, at
- *   the definition, by the SPEC. §3's request initialization writes `method: POST` as a constant — §1's own
- *   list of non-goals says the method is not customizable — so "is this state-mutating?" is answered by the
- *   standard and not by a value a page computed. There is no predicate to write and no per-call decision that
- *   could be wrong: this file calls no FetchProvider, so no `if` can be bypassed, mis-ordered or forgotten.
- *
- *   WHETHER A REQUEST THE ENGINE ASKS FOR MAY GO OUT is the TRUSTED ZONE's, and that is what "a safety `if`
- *   inside the engine is a layering violation" forbids. `fetch(url, {method: m})` takes its method from PAGE
- *   DATA, so the question is per call — and the engine must not answer it. It hands the whole request, method
- *   and body included, to `FetchProvider.owe`, and `extension/lib/safe-fetch.js` decides. A method predicate
- *   written inside the sandbox would be both a layering violation and worthless: the sandbox is attacker-
- *   controlled, so the trusted zone has to apply the rule anyway.
- *
- * AND THE NON-DELIVERY IS NOT OBSERVABLE THROUGH THIS MEMBER'S OWN CONTRACT, which is why this is a faithful
- * implementation rather than a hole. §2.1.4 "Return Value" defines the boolean as whether the user agent
- * "is able to successfully queue the data for transfer", and states outright that "since the actual data
- * transfer happens asynchronously, this method does not provide any information whether the data transfer has
- * succeeded or not". A page cannot tell a user agent that queued and never dispatched from one that did.
+ * The request is fetched as every other request is: §3 step 7 builds it and parks it on the running flow
+ * (engine_pending_resource_url), and the trusted zone decides whether it leaves, as it decides a fetch()'s. The
+ * engine holds no method predicate: §3 writes `POST` as a constant, and egress is one rule over the request's
+ * signals in that zone, never a per-door choice here.
  *
  * THE BOOLEAN IS COMPUTED, NEVER A CONSTANT, and it splits exactly where the knowledge does. §3 step 6.2
  * refuses a payload that exceeds the keepalive quota, which Fetch §4.6 "HTTP-network-or-cache fetch" states as
@@ -48,11 +28,8 @@
  * on the @H surface that no user agent ever creates. The `false` it returns is what carries the information
  * forward: the page's own fallback runs, and the surface learns whatever THAT sends.
  *
- * corsMode (steps 5 and 6.3.1/6.3.2) IS DELIBERATELY NOT COMPUTED. Its only consumer is the `mode` of the
- * request step 7 fetches, and step 7 fetches nothing here; the @H record carries a method, a URL, headers and
- * a body and has no place to put it. A value nothing reads is dead code, and dead code that looks like a
- * modelled fact is worse than an absence. The Content-Type step 6.3.3 appends is a different matter — it is a
- * HEADER, the record holds headers, and a reviewer replaying the call needs it. */
+ * corsMode (steps 5 and 6.3.1-6.3.2) is the mode of step 7's request, and step 6.3.3's Content-Type is a header
+ * of both that request and the @H record. */
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -127,6 +104,102 @@ static JSValue beacon_queue_result(JSContext *ctx, const char *url_text)
     free(name);
     free(hole);
     return v;
+}
+
+/* Fetch §2.2.5's processResponse of §3 step 7's fetch: the Beacon standard states none, so the reply is taken and
+   nothing is done with it. */
+static JSValue beacon_response(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)this_val; (void)argc; (void)argv;
+    return JS_UNDEFINED;
+}
+
+/* §3 step 7: "Let req be a new request" with method `POST`, url parsedUrl, header list headerList, credentials
+   mode `include`, body transmittedData and mode corsMode, then "Fetch req", parked on the running flow with the
+   request's client `env` (this's relevant settings object). `url_arg` is the page's url argument, `url_owned`
+   step 3's serialization of a concrete one; `b` is step 6's extraction (b->has false for a null `data`), and
+   `mime` its content type or NULL. */
+static void beacon_fetch(JSContext *ctx, JSContext *env, JSValueConst url_arg, const char *url_owned,
+                         const BodyState *b, const char *mime)
+{
+    FetchRequest req = { 0 };
+    HeaderList hl = { 0 };
+    FetchAddressClass address = FETCH_ADDRESS_CONCRETE;
+    char *ex_url = NULL, *ground = NULL;
+    size_t ground_len = 0;
+    FetchMode mode = FETCH_MODE_NO_CORS;    /* step 5 */
+    JSValue deliver;
+
+    if (concolic_is(url_arg)) {
+        /* Step 3 over the example where the run holds a string one, else over the display shape, as EventSource's
+           constructor parses its unknown url: the example's world reaches step 7 only when it parses to an
+           http(s) URL and sends there, and every other world parks the unknown, which the park declines. */
+        JSValue ex = concolic_example(ctx, url_arg);
+        const char *t = JS_IsString(ex) ? JS_ToCString(ctx, ex) : NULL;
+        const char *shape = concolic_shape_c(url_arg);
+        UrlRecord rec;
+        bool http = false;
+
+        DCHECK(shape != NULL, "an unknown beacon address reached step 7 with no display shape");
+        url_record_init(&rec);
+        if (t && fetch_parse_url(env, &rec, t, strlen(t))) {
+            http = rec.scheme && (!strcmp(rec.scheme, "http") || !strcmp(rec.scheme, "https"));
+            if (!http) url_record_free(&rec);
+        }
+        if (t) JS_FreeCString(ctx, t);
+        JS_FreeValue(ctx, ex);
+        address = http ? FETCH_ADDRESS_EXAMPLE : FETCH_ADDRESS_UNKNOWN;
+        if (!http) url_record_init(&rec);
+        if (!http && !fetch_parse_url(env, &rec, shape, strlen(shape))) {
+            DFAIL("an unknown beacon address's display shape does not resolve against the API base URL (an opaque "
+                  "base), so step 7 has no request to park; build the park of an unknown address from its unknown "
+                  "URL record (fetch_request_current_url_unknown)");
+            return;
+        }
+        ex_url = url_serialize(&rec, /*exclude_fragment*/ false);
+        url_record_free(&rec);
+        CHECK(ex_url != NULL, "beacon: OOM serializing step 3's parse of an unknown address");
+    } else {
+        DCHECK(url_owned != NULL, "a concrete beacon address reached step 7 without step 3's serialization");
+    }
+    if (b->has) {
+        const char *bytes = NULL;
+        size_t len = 0;
+        BodyContent kind = body_state_content(b, &bytes, &len);
+
+        /* Step 6.3: a content type makes the request `cors` unless (Content-Type, it) is CORS-safelisted. */
+        if (mime) {
+            if (!header_cors_safelisted("content-type", mime)) mode = FETCH_MODE_CORS;
+            header_list_append(&hl, "Content-Type", mime);
+        }
+        if (kind == BODY_SHAPE) ground = body_state_example_bytes(ctx, b, &ground_len);
+        req.body = ground ? ground : bytes;
+        req.body_len = ground ? ground_len : len;
+        req.body_class = fetch_body_class_of(b, ground != NULL);
+    } else {
+        req.body_class = FETCH_BODY_NONE;
+    }
+    req.method = "POST";
+    req.url = address == FETCH_ADDRESS_CONCRETE ? url_owned : ex_url;
+    req.destination = "";
+    req.headers = &hl;
+    req.metadata = csp_request_metadata_unstated();
+    req.credentials = FETCH_CREDENTIALS_INCLUDE;
+    req.mode = mode;
+    req.referrer = "client";
+    req.referrer_policy = "";
+    req.address = address;
+    req.address_value = address == FETCH_ADDRESS_UNKNOWN ? url_arg : JS_UNDEFINED;
+    req.address_url = JS_UNDEFINED;
+    req.method_class = FETCH_METHOD_CONCRETE;
+    deliver = JS_NewCFunction(env, beacon_response, "beacon", 1);
+    CHECK(!JS_IsException(deliver), "beacon: OOM allocating step 7's processResponse");
+    fetch_main_report_csp(env, req.url, req.destination, req.metadata);
+    engine_pending_resource_url(env, deliver, &req);
+    JS_FreeValue(env, deliver);
+    header_list_free(&hl);
+    js_free(ctx, ground);
+    free(ex_url);
 }
 
 /* BEACON §3 "Processing Model". */
@@ -336,7 +409,7 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
            "§3 step 7 was reached with a body record naming no bytes — a body is bytes WITH a type, and a "
            "record holding one of the two is what solver/endpoint.h refuses to represent");
 
-    /* ---- §3 step 7's REQUEST, derived and recorded. See the file comment for why it is not fetched. -------
+    /* ---- §3 step 7's request, recorded on the @H surface and fetched. ----------------------------------------
        `ctx` AND NOT `env`, DELIBERATELY: endpoint_record's context is what it reads the URL VALUE with
        (url_display and url_example of the argument beside it) and carries no environment fact of its own, so
        passing `env` here would change nothing and would imply a keying this surface does not have.
@@ -353,6 +426,7 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
        browser distinguishes by client would be indistinguishable in the emitted @H surface. */
     endpoint_record(ctx, "POST", url_value, nhdrs ? hdrs : NULL, nhdrs, ebp,
                     engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_BEACON, FETCH_CREDENTIALS_UNPLACED);
+    beacon_fetch(ctx, env, url_arg, url_owned, &b, mime);
 
     ret = beacon_queue_result(ctx, url_text);
 

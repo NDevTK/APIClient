@@ -689,6 +689,11 @@ static int header_is_cors_safelisted(const char *lower_name, const char *value)
     return 0;
 }
 
+bool header_cors_safelisted(const char *lower_name, const char *value)
+{
+    return header_is_cors_safelisted(lower_name, value) != 0;
+}
+
 /* Fetch §2.2.2 Headers' "no-CORS-safelisted request-header NAME": one of four. It is its own predicate
    because `delete` asks the NAME question on its own — with no value to ask the value question about. */
 static int header_is_no_cors_safelisted_name(const char *lower_name)
