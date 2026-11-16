@@ -712,8 +712,11 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
     bool on_shadow = magic == SHADOW_ROOT_SET_INNER_HTML || magic == SHADOW_ROOT_SET_HTML_UNSAFE ||
                      magic == SHADOW_ROOT_SET_HTML;
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
+    /* FRAG_SVG_LOAD's dispatch is the one request this machine makes, so only its answer is kept. */
+    if (hdr->stage != FRAG_SVG_LOAD) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
     *presult = JS_UNDEFINED;
     DCHECK(magic >= 0 && magic < (int)(sizeof(FRAG_SINK) / sizeof(FRAG_SINK[0])),
            "the fragment-parse machine was declared with a magic no member of element.h's list names");
@@ -893,11 +896,16 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
                §8.5.4's innerHTML setter is not one of them and passes false. */
             fragment_parse_begin(ctx, s, el, target, FRAG_INTO_REPLACE_ALL, html, filtered, scripting);
         }
+        /* Measured in Chrome for Testing 155.0.8059.84 (scratchpad svg2-probe/svg2-svgprobe.cjs): setHTML, and
+           setHTMLUnsafe given a second argument (even `undefined` or `{}`), send no nested svg its parse-end
+           `load`, where setHTMLUnsafe(html) and the unfiltered members do. The count is the page's own: the
+           declaration gives the body the defaulted dictionary either way. */
+        s->svg_load = !safe && !(unsafe && hdr->argc > 1);
         JS_FreeCString(ctx, html);
         hdr->stage = FRAG_FEED;
         return JS_STEP_YIELD;
     }
-    return fragment_parse_step(ctx, hdr, s);
+    return fragment_parse_step(ctx, hdr, s, cb_result, out_cb, out_argc);
 }
 
 static const char *const EL_SET_HTML_STEPS[] = {
@@ -1010,8 +1018,11 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
 {
     FragmentParse *s = st;
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
+    /* FRAG_SVG_LOAD's dispatch is the one request this machine makes, so only its answer is kept. */
+    if (hdr->stage != FRAG_SVG_LOAD) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
     *presult = JS_UNDEFINED;
 
     if (hdr->stage == FRAG_TRUSTED) {
@@ -1108,7 +1119,7 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
         hdr->stage = FRAG_FEED;
         return JS_STEP_YIELD;
     }
-    return fragment_parse_step(ctx, hdr, s);
+    return fragment_parse_step(ctx, hdr, s, cb_result, out_cb, out_argc);
 }
 
 static const char *const EL_ADJACENT_HTML_STEPS[] = {

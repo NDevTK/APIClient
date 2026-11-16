@@ -33,6 +33,7 @@
 #include "core/html/event_handler_attribute.h"
 #include "core/html/image_input_type.h"
 #include "core/html/sanitizer.h"
+#include "core/dom/shadow_root.h"
 #include "core/idl_args.h"
 #include "solver/dom_cow.h"
 #include "core/timing/thread_work.h"   /* the bytes an HTML parser is fed, for the thread-work census */
@@ -64,6 +65,7 @@
 struct FragParseCache {
     lxb_html_parser_t *parser;    /* this parse's own, and the tree its §13.4 temporary document holds */
     size_t             fed;       /* how many bytes of `html` it has been fed */
+    SvgPopObserver     svg_obs;   /* the tree builder's pop observer, while the parse sends svg loads */
 };
 
 /* The cache's teardown, and the abandoned parse's: chunk_end hands back the root §13.4 step 8 created, with the
@@ -72,7 +74,11 @@ struct FragParseCache {
 static void frag_parse_cache_destroy(JSContext *ctx, void *p)
 {
     FragParseCache *c = p;
-    lxb_dom_node_t *root = lxb_html_parse_fragment_chunk_end(c->parser);
+    lxb_dom_node_t *root;
+
+    /* An abandoned parse's pops are nobody's: the state the observer writes into may already be gone. */
+    c->parser->tree->popped = NULL;
+    root = lxb_html_parse_fragment_chunk_end(c->parser);
 
     dom_cow_parse_release(c->parser->tree);
     lxb_html_parser_destroy(c->parser);
@@ -119,6 +125,7 @@ void fragment_parse_visit(JSContext *ctx, void *st, JSStepVisit *v)
        between two steps is its to name, and a driver that listed those fields would be a second statement of
        another component's ownership. Inert for an HTML parse, whose `xf` is all-zero. */
     xml_fragment_visit(ctx, &s->xf, v);
+    svg_parse_loads_visit(ctx, &s->svg, v);
     sanitizer_walk_visit(ctx, &s->san, v);
     node_insert_visit(ctx, &s->in, v);
     node_replace_all_visit(ctx, &s->ra, v);
@@ -127,7 +134,7 @@ void fragment_parse_visit(JSContext *ctx, void *st, JSStepVisit *v)
 
 /* WHY A FORK WAITS: from the end of the feed until FRAG_FRAGMENT has emptied it, this machine owns the tree the
    parse produced (`frag`, with the sanitizer walk's cursors inside it). It is not copied, because no fork needs
-   it: HTML §8.5.4's setter and the members beside it run as one operation in one task, and until FRAG_DONE
+   it: HTML §8.5.4's setter and the members beside it run as one operation in one task, and until FRAG_SVG_LOAD
    nothing runs the page's code — §4.2.3's insertion and removal steps enqueue custom element reactions, which run at the
    member's [CEReactions] epilogue after this machine returns, and queue mutation records; the post-connection and
    children changed steps, which do run it (a Fragment-mode script under setHTMLUnsafe's runScripts, a `script`
@@ -260,6 +267,8 @@ void fragment_parse_begin(JSContext *ctx, FragmentParse *s, lxb_dom_element_t *c
     s->where = (uint8_t)where;
     s->allow_declarative = allow_declarative;
     s->scripting = (uint8_t)scripting;
+    s->svg_load = 1;
+    svg_parse_loads_init(&s->svg);
     s->len = strlen(html);
     s->html = js_malloc(ctx, s->len + 1);
     CHECK(s->html != NULL, "the fragment parse could not copy its markup");
@@ -315,10 +324,42 @@ static bool fragment_place_start(JSContext *ctx, JSStepHdr *hdr, FragmentParse *
     }
 }
 
+/* Whether the parse's node document has a browsing context, as Chrome decides it for the nested svg elements'
+   `load`: it parses a template's contents, and markup whose target is inside them, in the inert template
+   contents owner document. */
+static bool fragment_svg_load_live(const FragmentParse *s)
+{
+    lxb_dom_node_t *t = s->anchor ? s->anchor : lxb_dom_interface_node(s->context);
+    lxb_dom_node_t *root = shadow_root_shadow_including_root(t);
+
+    if (node_is_document_fragment(root) && !shadow_root_is(root)) {
+        lxb_dom_element_t *host = lxb_dom_interface_document_fragment(root)->host;
+
+        if (host != NULL && lxb_html_tree_node_is(lxb_dom_interface_node(host), LXB_TAG_TEMPLATE) &&
+            lxb_dom_interface_node(lxb_html_interface_template(host)->content) == root)
+            return false;
+    }
+    return JS_IsObject(document_window_of(t));
+}
+
 /* ONE STEP of the parse-and-place; see fragment_parser.h. */
-int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s)
+int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s, JSValue cb_result, JSValue **out_cb,
+                        int *out_argc)
 {
     int st = hdr->stage;
+
+    if (st == FRAG_SVG_LOAD) {
+        /* Named residual. Not covered: Chrome runs these listeners at each pop, while the parse is still
+           building the tree. Next diff builds: the fragment parse as step state a fork copies, its feed
+           stopping at a nested svg pop. Absence shows as: a listener reading what the markup puts after its svg
+           sees it here and not in Chrome. */
+        int r = svg_parse_loads_step(ctx, &s->svg, cb_result, out_cb, out_argc);
+
+        if (r != 0)
+            return r;
+        return fragment_place_start(ctx, hdr, s) ? JS_STEP_YIELD : JS_STEP_ABRUPT;
+    }
+    JS_FreeValue(ctx, cb_result);
 
     if (st >= FRAG_IN_TAKE && st < FRAG_IN_TAKE + NODE_INSERT_PHASE_N)
         return node_insert_run(ctx, hdr, &s->in, FRAG_IN_TAKE);
@@ -376,6 +417,8 @@ int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s)
             dom_cow_parse_declare(s->pc->parser->tree,
                                   lxb_dom_interface_node(s->pc->parser->tree->document),
                                   DOM_PARSE_ROOT_PRIVATE);
+            if (s->svg_load)
+                svg_parse_loads_observe(s->pc->parser->tree, &s->pc->svg_obs, ctx, &s->svg);
             return JS_STEP_YIELD;
         }
         if (s->pc->fed < s->len) {
@@ -555,7 +598,9 @@ int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s)
         }
         dom_cow_destroy_private(ctx, s->frag, /*with_children*/ false);
         s->frag = NULL;   /* the claim is spent: fragment_parse_release owns whatever `frag` still names */
-        return fragment_place_start(ctx, hdr, s) ? JS_STEP_YIELD : JS_STEP_ABRUPT;
+        svg_parse_loads_placed(ctx, &s->svg, s->fragment, s->svg_load && !s->is_xml && fragment_svg_load_live(s));
+        hdr->stage = FRAG_SVG_LOAD;
+        return JS_STEP_YIELD;
     }
     default:
         DCHECK(hdr->stage == FRAG_DONE, "the fragment machine resumed into a stage it does not have");

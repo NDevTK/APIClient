@@ -31,6 +31,12 @@ typedef lxb_status_t
 (*lxb_html_tree_append_attr_f)(lxb_html_tree_t *tree,
                                lxb_dom_attr_t *attr, void *ctx);
 
+/* An embedder's observer of the stack of open elements: called with every element popped off it, after the
+   pop and before the next token, in pop order. */
+typedef void
+(*lxb_html_tree_popped_f)(lxb_html_tree_t *tree, lxb_dom_node_t *node,
+                          void *ctx);
+
 typedef struct {
     lexbor_array_obj_t *text_list;
     bool               have_non_ws;
@@ -60,6 +66,8 @@ struct lxb_html_tree {
     lxb_html_tree_insertion_mode_f mode;
     lxb_html_tree_insertion_mode_f original_mode;
     lxb_html_tree_append_attr_f    before_append_attr;
+    lxb_html_tree_popped_f         popped;      /* NULL: nothing observes the pops */
+    void                           *popped_ctx;
 
     lxb_status_t                   status;
 

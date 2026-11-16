@@ -2518,6 +2518,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/armnode.h"
 #include "fixture/candstarve.h"
 #include "fixture/candbase.h"
+#include "fixture/svgparseload.h"
 #include "fixture/cutshed.h"
 #include "fixture/cutname.h"
 #include "fixture/cutref.h"
@@ -3474,6 +3475,7 @@ TF_DOCS[] = {
     { "armnode", HTML_ARMNODE },
     { "candstarve", HTML_CANDSTARVE },
     { "candbase", HTML_CANDBASE },
+    { "svgparseload", HTML_SVGPARSELOAD },
     { "cutshed", HTML_CUTSHED, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "cutname", HTML_CUTNAME },
     { "cutref", HTML_CUTREF },
@@ -28425,6 +28427,30 @@ TF_UNIT void probes_candbase(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `svgparseload` document (fixture/svgparseload.h): the nested svg elements' parse-end `load`
+   reached the listeners Chrome reaches, in pop order, and a markup write on an element in no document fired. */
+TF_UNIT void probes_svgparseload(const char *js, Probe *tab, int *n) {
+    int st = s_stage(js, "innerHTML", "{state}.spldh");
+    const char *lg_why = NULL, *fd_why = NULL; int lg_tt = 1, fd_tt = 1;
+
+    fold_row(&lg_tt, &lg_why, param_value_is(js, "/api/spl", "log",
+                                             "c.b.d.r.x.s.T.U.v.V.p.q.Q.N.true-false-false.E"),
+             "the /api/spl log is not Chrome's (c.b.d.r.x.s.T.U.v.V.p.q.Q.N.true-false-false.E): a nested svg's "
+             "parse-end load was sent out of pop order, after its member returned, where Chrome sends none, or "
+             "not at all");
+    fold_row(&fd_tt, &fd_why, st != S_UNSEEN,
+             "NOT REACHED: no innerHTML @S record carries {state}.spldh, so the state never reached the markup "
+             "write tainted");
+    fold_row(&fd_tt, &fd_why, st == S_FIRED,
+             "the innerHTML <- {state}.spldh search did not fire on an element in no document: only a nested "
+             "svg's parse-end load fires there, so its candidate was not derived or the load was not sent");
+    const Probe rows[] = {
+        { "spl-order", lg_tt, "'splOut'", SESS_EXPLORE, lg_why },
+        { "spl-detached-fired", fd_tt, "'splOut'", SESS_EXPLORE, fd_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `cutshed` document (fixture/cutshed.h). The allocator's refusals reach the pager while the
    boot's snapshot is held, and the pager sheds it; engine_frontier_census asserts at every census that the shed
    is one of the refusal edge's five counted exits. Ladder: a snapshot was taken, the edge shed one. */
@@ -37561,6 +37587,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_armnode);
     PROBES_DOC(probes_candstarve);
     PROBES_DOC(probes_candbase);
+    PROBES_DOC(probes_svgparseload);
     PROBES_DOC(probes_cutshed);
     PROBES_DOC(probes_protobody);
     PROBES_DOC(probes_cutsource);

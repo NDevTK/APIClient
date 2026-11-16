@@ -12,9 +12,13 @@
 
 
 lxb_inline lxb_status_t
-lxb_html_tree_open_elements_pop_cb(lxb_dom_node_t *node)
+lxb_html_tree_open_elements_pop_cb(lxb_html_tree_t *tree, lxb_dom_node_t *node)
 {
     lxb_html_document_open_elements_pop_f pop_cb;
+
+    if (tree->popped != NULL) {
+        tree->popped(tree, node, tree->popped_ctx);
+    }
 
     if (node->local_name > LXB_TAG__TEXT
         && node->local_name < LXB_TAG__LAST_ENTRY
@@ -76,13 +80,13 @@ lxb_html_tree_open_elements_pop_until_tag_id(lxb_html_tree_t *tree,
                 tree->open_elements->length++;
             }
             else {
-                status |= (unsigned) lxb_html_tree_open_elements_pop_cb(node);
+                status |= (unsigned) lxb_html_tree_open_elements_pop_cb(tree, node);
             }
 
             break;
         }
 
-        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(node);
+        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(tree, node);
     }
 
     return (status == LXB_STATUS_OK) ? LXB_STATUS_OK : LXB_STATUS_ERROR;
@@ -103,7 +107,7 @@ lxb_html_tree_open_elements_pop_until_h123456(lxb_html_tree_t *tree)
 
         node = list[ tree->open_elements->length ];
 
-        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(node);
+        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(tree, node);
 
         switch (node->local_name) {
             case LXB_TAG_H1:
@@ -143,7 +147,7 @@ lxb_html_tree_open_elements_pop_until_td_th(lxb_html_tree_t *tree)
 
         node = list[ tree->open_elements->length ];
 
-        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(node);
+        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(tree, node);
 
         switch (node->local_name) {
             case LXB_TAG_TD:
@@ -184,13 +188,13 @@ lxb_html_tree_open_elements_pop_until_node(lxb_html_tree_t *tree,
                 tree->open_elements->length++;
             }
             else {
-                status |= (unsigned) lxb_html_tree_open_elements_pop_cb(poped);
+                status |= (unsigned) lxb_html_tree_open_elements_pop_cb(tree, poped);
             }
 
             break;
         }
 
-        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(poped);
+        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(tree, poped);
     }
 
     return (status == LXB_STATUS_OK) ? LXB_STATUS_OK : LXB_STATUS_ERROR;
@@ -208,7 +212,7 @@ lxb_html_tree_open_elements_pop_all(lxb_html_tree_t *tree)
 
     while (tree->open_elements->length != 0) {
         node = list[ --tree->open_elements->length ];
-        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(node);
+        status |= (unsigned) lxb_html_tree_open_elements_pop_cb(tree, node);
     }
 
     return (status == LXB_STATUS_OK) ? LXB_STATUS_OK : LXB_STATUS_ERROR;
@@ -222,7 +226,7 @@ lxb_html_tree_open_elements_pop(lxb_html_tree_t *tree)
     node = (lxb_dom_node_t *) lexbor_array_pop(tree->open_elements);
 
     if (node != NULL) {
-        lxb_html_tree_open_elements_pop_cb(node);
+        lxb_html_tree_open_elements_pop_cb(tree, node);
     }
 
     return node;

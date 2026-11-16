@@ -12,6 +12,7 @@
 #include <string.h>
 #include "core/dom/node_interface.h"   /* the ONE place a Document is made — see that header */
 #include "core/html/html_parse.h"      /* …and the ONE place one is parsed, which owns the tokens it produces */
+#include "core/svg/svg_load_event.h"   /* which svg elements Chrome treats as outermost */
 #include "solver/reclaim.h"
 
 /* THE ELIDE TOKEN MUST BE THE LOCATOR'S LENGTH, because renaming the other occurrences is how each occurrence
@@ -188,11 +189,9 @@ static HoleState text_state_of(const lxb_char_t *tag, size_t n) {
    bare; `x`, a relative URL whose fetch must fail, for the others.
    Each row's event fired after an innerHTML insertion made after the window's `load`, measured in Chrome for
    Testing 155.0.8059.84 (img with an empty or a failing src; `input` as type=image and `link` as a stylesheet).
-   `<embed src=x onerror>` fired in no insertion mode there, so it is not a row; nor is `svg`, whose `load`
-   Chrome sends an outermost svg only at the document's load and a nested one only at the end of its parse.
-   Named residual. Not covered: a handler added to a page's own `svg` element, which fires in those two cases.
-   Next diff builds: the svg row with its firing condition read from the sink's parse context. Absence shows
-   as: an attribute hole on an `svg` element whose search derives no `<`-free candidate. */
+   `<embed src=x onerror>` fired in no insertion mode there, so it is not a row. Nor is `svg`, whose `load`
+   is not an insertion's: Chrome sends a nested svg its `load` when a fragment parse pops it, connected or not
+   (core/svg/svg_load_event.c), which autofire_svg_nested and firing_element read from the parse context. */
 static const struct { const char *tag; const char *event; const char *resource; const char *fails; } AUTOFIRE[] = {
     { "iframe", "onload",  NULL,   NULL },   /* HTML §4.8.5: a srcless iframe loads about:blank and fires `load` */
     { "img",    "onerror", "src",  ""   },
@@ -219,6 +218,13 @@ static int autofire_of(const lxb_char_t *tag, size_t n) {
     int i;
     for (i = 0; i < AUTOFIRE_N; i++) if (name_is(tag, n, AUTOFIRE[i].tag)) return i;
     return -1;
+}
+
+/* Whether the hole's element is an `svg` the parse nests, whose `onload` Chrome dispatches when the fragment
+   parser pops it, with no resource and no insertion. */
+static int autofire_svg_nested(const Locate *lo) {
+    return lo->el != NULL && !svg_load_is_outermost_svg(lxb_dom_interface_node(lo->el)) &&
+           lxb_dom_interface_node(lo->el)->ns == LXB_NS_SVG && lxb_dom_interface_node(lo->el)->local_name == LXB_TAG_SVG;
 }
 
 /* DOES THIS ELEMENT ALREADY CARRY THE ATTRIBUTE — asked of the element the PROBE parse put the hole in, which
@@ -253,9 +259,11 @@ static void failing_resource(char *b, size_t n, int af, const char *vq) {
    pair: §13.2.5.8 "Tag name state" leaves on whitespace to §13.2.5.32 "Before attribute name state" AND on
    U+002F SOLIDUS to §13.2.5.40 "Self-closing start tag state", whose "Anything else" is a parse error that
    RECONSUMES in the before attribute name state — so `<iframe/onload=W>` (W the witness, solve.h) is the
-   spelling for a source that cannot carry a space. Answers 0 when no spelling of it survives this source, which is a search that has not
-   solved and not a capability that is missing. */
-static int firing_element(char *b, size_t n, const SolveDelivered *d) {
+   spelling for a source that cannot carry a space. Into `b[1]` it writes the element that fires where the
+   fragment is never connected, `<svg><svg onload=W>`, whose inner svg gets `load` at its pop. Answers how many
+   it wrote, 0 when no spelling survives this source, which is a search that has not solved and not a
+   capability that is missing. */
+static int firing_element(char b[][160], const SolveDelivered *d) {
     const char *sep = solve_delivered_byte(d, ' ') ? " " : solve_delivered_byte(d, '/') ? "/" : NULL;
     int k;
 
@@ -265,10 +273,13 @@ static int firing_element(char *b, size_t n, const SolveDelivered *d) {
            "count and the ordering are two statements of one fact and every construction here reads row 0 as "
            "THE minimal firing element, so a row inserted without moving the count makes each constructed "
            "breakout name an element whose handler waits on a resource nothing has broken");
-    if (!sep || !solve_delivered_byte(d, '<') || !solve_delivered_byte(d, '>')) { b[0] = 0; return 0; }
-    k = snprintf(b, n, "<%s%s%s=%s>", AUTOFIRE[0].tag, sep, AUTOFIRE[0].event, solve_witness());
-    CHECK(k > 0 && (size_t)k < n, "solve_html: the firing element did not fit its buffer");
-    return 1;
+    if (!sep || !solve_delivered_byte(d, '<') || !solve_delivered_byte(d, '>')) { b[0][0] = 0; return 0; }
+    k = snprintf(b[0], sizeof b[0], "<%s%s%s=%s>", AUTOFIRE[0].tag, sep, AUTOFIRE[0].event, solve_witness());
+    CHECK(k > 0 && (size_t)k < sizeof b[0], "solve_html: the firing element did not fit its buffer");
+    /* The element that fires where the fragment is never connected: a nested svg's parse-end `load`. */
+    k = snprintf(b[1], sizeof b[1], "<svg><svg%sonload=%s>", sep, solve_witness());
+    CHECK(k > 0 && (size_t)k < sizeof b[1], "solve_html: the parse-end firing element did not fit its buffer");
+    return 2;
 }
 
 /* AN ESCAPE THE SOURCE CANNOT CARRY IS NOT EMITTED, and this is the one place that decides it — every
@@ -451,12 +462,12 @@ static HoleState attr_state_of(const char *witness, size_t at) {
    the state rather than an omission: the name this state is building CONTAINS the locator, so it is never
    equal to `src`/`href`/`data` and the page's own resource is never the attribute the payload sits in. */
 static int construct_name(HoleState st, const Locate *lo, const SolveDelivered *d,
-                          const char *fire, int have_fire, SolveHtmlEmit emit, void *user) {
+                          char fire[][160], int have_fire, SolveHtmlEmit emit, void *user) {
     const char *sep, *vq, *ev, *res;
     char tail[64];
     int n = 0, af, k;
 
-    if (have_fire) emit_one(emit, user, &n, d, ">%s", fire);
+    for (int f = 0; f < have_fire; f++) emit_one(emit, user, &n, d, ">%s", fire[f]);
     sep = solve_delivered_byte(d, ' ') ? " " : solve_delivered_byte(d, '/') ? "/" : NULL;
     if (!sep) return n;
     vq = *sep != '/' ? "" :
@@ -471,11 +482,11 @@ static int construct_name(HoleState st, const Locate *lo, const SolveDelivered *
         return n;
     }
     af = autofire_of(lo->tag, lo->tag_n);
-    if (af < 0) return n;
-    ev = AUTOFIRE[af].event;
-    res = AUTOFIRE[af].resource;
+    if (af < 0 && !autofire_svg_nested(lo)) return n;
+    ev = af < 0 ? "onload" : AUTOFIRE[af].event;
+    res = af < 0 ? NULL : AUTOFIRE[af].resource;
     if (!res) {
-        /* Fires on insertion alone — the handler is the whole escape. */
+        /* Fires on insertion, or at the nested svg's pop, alone — the handler is the whole escape. */
         emit_one(emit, user, &n, d, "%s%s=%s%s%s%s", sep, ev, vq, solve_witness(), vq, tail);
     } else if (!has_attribute(lo->el, res)) {
         /* THE ELEMENT NEEDS A RESOURCE AND HAS NONE, so the escape supplies one that fails. Where it already
@@ -491,15 +502,15 @@ static int construct_name(HoleState st, const Locate *lo, const SolveDelivered *
 
 static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, const SolveJoint *j,
                      const char *witness, size_t at, SolveHtmlEmit emit, void *user) {
-    char fire[160], tail[64];
+    char fire[2][160], tail[64];
     const char *q, *sep, *vq, *ev, *res, *need, *seps[2];
     int n = 0, af, have_fire;
 
-    have_fire = firing_element(fire, sizeof fire, d);
+    have_fire = firing_element(fire, d);
     switch (st) {
     case HOLE_DATA:
         /* §13.2.5.1: a `<` here is already the tag open state, so the escape IS the firing element. */
-        if (have_fire) emit_one(emit, user, &n, d, "%s", fire);
+        for (int f = 0; f < have_fire; f++) emit_one(emit, user, &n, d, "%s", fire[f]);
         return n;
     case HOLE_RCDATA:
     case HOLE_RAWTEXT:
@@ -507,8 +518,8 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
         /* §13.2.5.2/.3/.4 leave only through their less-than-sign states, and §13.2.5.11/.14/.17 emit an end
            tag only for the APPROPRIATE one — the element whose start tag opened the state. So the escape is
            that element's end tag and nothing shorter. */
-        if (have_fire)
-            emit_one(emit, user, &n, d, "</%.*s>%s", (int)lo->tag_n, (const char *)lo->tag, fire);
+        for (int f = 0; f < have_fire; f++)
+            emit_one(emit, user, &n, d, "</%.*s>%s", (int)lo->tag_n, (const char *)lo->tag, fire[f]);
         return n;
     case HOLE_PLAINTEXT:
         /* §13.2.5.5 consumes every remaining character of the input and has no transition out at all. There is
@@ -517,13 +528,13 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
         return 0;
     case HOLE_COMMENT:
         /* §13.2.5.45 -> .50 comment end dash -> .51 comment end, which emits on `>`. */
-        if (have_fire) emit_one(emit, user, &n, d, "-->%s", fire);
+        for (int f = 0; f < have_fire; f++) emit_one(emit, user, &n, d, "-->%s", fire[f]);
         return n;
     case HOLE_CDATA:
         /* §13.2.5.69 leaves on `]` to §13.2.5.70 "CDATA section bracket state", which leaves on a second `]`
            to §13.2.5.71 "CDATA section end state", whose `>` switches to the data state. `]]>` is the whole
            exit and nothing shorter is one — a `<` inside the section is a character token like any other. */
-        if (have_fire) emit_one(emit, user, &n, d, "]]>%s", fire);
+        for (int f = 0; f < have_fire; f++) emit_one(emit, user, &n, d, "]]>%s", fire[f]);
         return n;
     case HOLE_ATTR_NAME:
     case HOLE_TAG_NAME:
@@ -536,15 +547,15 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
     q = st == HOLE_ATTR_DOUBLE ? "\"" : st == HOLE_ATTR_SINGLE ? "'" : "";
     /* TAG INJECTION: end the value with the quote that opened it (nothing, when it was unquoted — §13.2.5.38
        gives `>` its own transition straight to the data state), close the tag, inject the firing element. */
-    if (have_fire) emit_one(emit, user, &n, d, "%s>%s", q, fire);
+    for (int f = 0; f < have_fire; f++) emit_one(emit, user, &n, d, "%s>%s", q, fire[f]);
     /* …AND THE SAME STATE WITHOUT A `<`, which is a SECOND escape rather than a second guess: §@S(2) is about
        which bytes SURVIVE to the sink, and a source (or a filter) that eats `<` kills the vector above while
        leaving this one — a handler added to the element the hole is already inside. It exists only where that
        element dispatches something on its own, which is what the table above answers. */
     af = autofire_of(lo->tag, lo->tag_n);
-    if (af < 0) return n;
-    ev = AUTOFIRE[af].event;
-    res = AUTOFIRE[af].resource;
+    if (af < 0 && !autofire_svg_nested(lo)) return n;
+    ev = af < 0 ? "onload" : AUTOFIRE[af].event;
+    res = af < 0 ? NULL : AUTOFIRE[af].resource;
     /* THE SEPARATOR BETWEEN THE CLOSED VALUE AND THE NEXT ATTRIBUTE NAME, which is where §13.2.5 gives two
        spellings and where a written-down one made the whole family unsatisfiable from a fragment.
          - whitespace: §13.2.5.39 "After attribute value (quoted) state" switches to §13.2.5.32 "Before
@@ -588,7 +599,7 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
             tail[0] = 0;
         }
         if (!res) {
-            /* Fires on insertion alone — the handler is the whole escape. */
+            /* Fires on insertion, or at the nested svg's pop, alone — the handler is the whole escape. */
             emit_one(emit, user, &n, d, "%s%s%s=%s%s%s%s", q, sep, ev, vq, solve_witness(), vq, tail);
         } else if (name_is(lo->attr, lo->attr_n, res)) {
             /* The hole is the resource, so the payload's own leading bytes are the row's failing value: nothing

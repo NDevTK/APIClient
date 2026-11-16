@@ -1768,8 +1768,11 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
     FragmentParse *s = st;
     int r;
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
+    /* FRAG_SVG_LOAD's dispatch is the one request this machine makes, so only its answer is kept. */
+    if (hdr->stage != FRAG_SVG_LOAD) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
     *presult = JS_UNDEFINED;
 
     if (hdr->stage == FRAG_TRUSTED) {
@@ -1856,7 +1859,7 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
         hdr->stage = FRAG_FEED;
         return JS_STEP_YIELD;
     }
-    r = fragment_parse_step(ctx, hdr, s);
+    r = fragment_parse_step(ctx, hdr, s, cb_result, out_cb, out_argc);
     /* STEP 7's RETURN: HTML §13.4 step 24's fragment, which FRAG_FRAGMENT has filled. */
     if (r == 0) *presult = node_wrap(ctx, s->fragment);
     return r;

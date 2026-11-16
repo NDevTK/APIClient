@@ -492,6 +492,9 @@ void event_target_remove_listener(JSContext *ctx, JSValueConst target, const cha
    an event handler attribute (`upload.onprogress = f`) registers a listener too, and a component keeping its
    own count would answer no for exactly the way most pages write it. */
 bool event_target_has_any_listener(JSContext *ctx, JSValueConst target);
+/* Whether `target`'s event listener list holds a live listener for `type`, a capture one only when
+   `capture_only`. Reads the list's own records and runs no page code. */
+bool event_target_has_listener_for(JSContext *ctx, JSValueConst target, const char *type, bool capture_only);
 /* The type under which `fn` is a live listener on `target`, or NULL; the first match in list order. malloc'd. */
 char *event_target_listener_type_of(JSContext *ctx, JSValueConst target, JSValueConst fn);
 /* Hands each live listener on `target` to `visit` with its type, in the order event_target_listener_type_of

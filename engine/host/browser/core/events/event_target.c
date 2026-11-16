@@ -905,6 +905,27 @@ bool event_target_has_any_listener(JSContext *ctx, JSValueConst target)
     return any;
 }
 
+bool event_target_has_listener_for(JSContext *ctx, JSValueConst target, const char *type, bool capture_only)
+{
+    JSValue map = listener_map(ctx, event_target_receiver(ctx, target), 0);
+    JSValue arr;
+    uint32_t k, len;
+    bool any = false;
+
+    if (!JS_IsObject(map)) { JS_FreeValue(ctx, map); return false; }
+    arr = JS_GetPropertyStr(ctx, map, type);
+    len = JS_IsArray(arr) ? arr_len(ctx, arr) : 0;
+    for (k = 0; k < len && !any; k++) {
+        JSValue rec = JS_GetPropertyUint32(ctx, arr, k);
+
+        any = !rec_flag(ctx, rec, "removed") && (!capture_only || rec_flag(ctx, rec, "capture"));
+        JS_FreeValue(ctx, rec);
+    }
+    JS_FreeValue(ctx, arr);
+    JS_FreeValue(ctx, map);
+    return any;
+}
+
 /* The type under which `fn` is registered on `target`: §2.7's event listener list searched for an entry whose
    callback is `fn` and whose removed flag is unset. Reads the list's own records and runs no page code. */
 bool event_target_listeners_each(JSContext *ctx, JSValueConst target,

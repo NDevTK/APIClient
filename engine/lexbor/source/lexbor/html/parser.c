@@ -310,6 +310,16 @@ lxb_html_parse_fragment_chunk_end(lxb_html_parser_t *parser)
     }
 
     parser->status = lxb_html_tree_end(parser->tree);
+
+    /* HTML 13.2.7 "The end" step 5, which the fragment case reaches too: "Repeatedly pop the current node off
+       the stack of open elements until it is empty." */
+    if (parser->status == LXB_STATUS_OK) {
+        parser->status = lxb_html_tree_open_elements_pop_all(parser->tree);
+    }
+    else {
+        (void) lxb_html_tree_open_elements_pop_all(parser->tree);
+    }
+
     if (parser->status != LXB_STATUS_OK) {
         lxb_html_html_element_interface_destroy(lxb_html_interface_html(parser->root));
 

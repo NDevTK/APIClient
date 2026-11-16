@@ -29,6 +29,7 @@
 #include "core/html/xml_fragment.h"
 #include "core/dom/node_insert.h"
 #include "core/dom/node_replace.h"
+#include "core/svg/svg_load_event.h"
 
 /* Where the parsed nodes go: the DOM §4.2.3 algorithm each member runs over the fragment, around `anchor`.
    REPLACE_ALL is replace all within anchor (§8.5.4 step 5, §8.6.4 set and filter HTML's last step); REPLACE is
@@ -82,6 +83,8 @@ typedef enum { FRAG_SCRIPTING_INERT = 0, FRAG_SCRIPTING_FRAGMENT = 1 } FragScrip
                   "newChildren, per step)") \
     X(FRAG_FRAGMENT, "HTML §13.4 \"Parsing HTML fragments\" step 17 (the parser's root insertion target is " \
                      "step 16's fragment: one of root's children into it per step)") \
+    X(FRAG_SVG_LOAD, "SVG 2 §15.2 \"Supported events\"' `load`, which Chrome sends each nested `svg` element " \
+                     "the parse popped, before the fragment is placed (core/svg/svg_load_event.c)") \
     X(FRAG_DONE,  "HTML §8.5.4 step 5 / §8.5.5 step 7 / §8.5.6 step 6 / §8.5.7 step 7 / §8.6.4 " \
                   "\"Sanitization algorithms\"' set and filter HTML step 9 (the fragment is placed or returned)")
 /* THE PLACEMENT'S STAGES, after the shared ones: insertAdjacentHTML declares the insert block, and the members
@@ -150,6 +153,10 @@ typedef struct {
        (all-zero, owning nothing) for every HTML parse. */
     uint8_t          is_xml;
     XmlFragmentParse xf;
+    /* Whether this member's parse sends the nested svg elements' `load` (FRAG_SVG_LOAD): true from
+       fragment_parse_begin, cleared by a member Chrome parses without sending it. */
+    uint8_t       svg_load;
+    SvgParseLoads svg;
 } FragmentParse;
 
 /* THE THREE HALVES OF THE OWNERSHIP DECLARATION a member puts on its IdlStepDecl. See core/idl_args.h for why
@@ -159,7 +166,8 @@ void fragment_parse_release(JSContext *ctx, void *st);
 const char *fragment_parse_unforkable(const void *st);
 /* Why the page's code must not run at `stage`: every stage between FRAG_START and FRAG_DONE is inside HTML
    §8.5.4's operation, whose parse runs no script and whose placement runs the page's code only in DOM §4.2.3
-   insert's post-connection steps, after every node is inserted — that is, after FRAG_DONE. */
+   insert's post-connection steps, after every node is inserted — that is, after FRAG_DONE. FRAG_SVG_LOAD is
+   the one exception: Chrome runs the nested svg elements' `load` listeners there. */
 const char *fragment_parse_script_forbidden(int stage, const void *st);
 
 /* The markup a fragment parse runs over: a string's own bytes, or for an unknown its example's (the real
@@ -178,9 +186,11 @@ void fragment_parse_begin(JSContext *ctx, FragmentParse *s, lxb_dom_element_t *c
    next. */
 void fragment_parse_placement(FragmentParse *s, JSStepHdr *hdr);
 
-/* ONE STEP of the parse-and-place. Returns JS_STEP_YIELD while there is more, 0 when the fragment is placed
-   (or, for FRAG_INTO_RETURN, is `fragment`), or JS_STEP_ABRUPT having thrown. Every caller is a member body
-   that returns whatever this returns. */
-int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s);
+/* ONE STEP of the parse-and-place. Returns JS_STEP_YIELD while there is more, JS_STEP_CALL at FRAG_SVG_LOAD's
+   dispatch, 0 when the fragment is placed (or, for FRAG_INTO_RETURN, is `fragment`), or JS_STEP_ABRUPT having
+   thrown. Every caller is a member body that returns whatever this returns; `cb_result` is the answer its last
+   request delivered, and is consumed. */
+int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s, JSValue cb_result, JSValue **out_cb,
+                        int *out_argc);
 
 #endif
