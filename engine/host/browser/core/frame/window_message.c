@@ -656,6 +656,19 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
    twice) share a name. Next diff builds: the per-record id engine.c's routed-record ledger names as its own
    residual, carried with the record, hashed here in place of the text. Absence shows as: a handler's second
    identical message reading the first one's pinned value. */
+bool window_message_delivery_source_named(const char *src)
+{
+    static const char *const prefix[] = { MESSAGE_DATA_SRC ":", MESSAGE_ORIGIN_SRC ":" };
+
+    for (size_t i = 0; i < sizeof prefix / sizeof *prefix; i++) {
+        size_t n = strlen(prefix[i]);
+
+        if (strncmp(src, prefix[i], n) || strlen(src + n) != 16) continue;
+        return strspn(src + n, "0123456789abcdef") == 16;
+    }
+    return false;
+}
+
 void window_message_record_id(const char *record, char out[17])
 {
     uint64_t h = 1469598103934665603ull;

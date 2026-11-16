@@ -259,7 +259,7 @@ async function runCase(name) {
            runs[1].st.hits.length === runs[0].st.hits.length;
     if (!ok) bad += 1;
     for (const { verdict, st, done } of runs) {
-      console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${verdict.slice(0, 110)}`);
+      console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${ok ? verdict.slice(0, 110) : verdict}`);
       console.log(`     marker ${st && st.witnessMarker}; the test as the person: ${JSON.stringify(done)}; hits ` +
                   `${JSON.stringify(st && st.hits ? st.hits.map((h) => [h.attributed, h.postedOrigin, h.mismatch]) : st)}`);
     }

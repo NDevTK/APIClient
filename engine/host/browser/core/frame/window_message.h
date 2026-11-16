@@ -37,6 +37,10 @@ void window_message_delivery_sources(const char *record, const char *sequence, c
 /* A routed record's identity: FNV-1a 64 over its whole text, as 16 hex digits and a NUL. The receiver names a
    delivery's sources by it and the sender its routed-post index record (solver/post_index.h). */
 void window_message_record_id(const char *record, char out[17]);
+/* Whether `src` is spelled as window_message_delivery_sources names a delivery's data or origin source: the
+   prefix, a colon and a record id's sixteen lower-case hex digits. A name read off another instance's recipe is
+   asked this before it is installed, since that instance's page declared it and this one's has not yet. */
+bool window_message_delivery_source_named(const char *src);
 
 /* Installs `postMessage` on the global and mints this navigable's one WindowProxy. `origin` is this document's
    serialized origin — the value every message this window sends carries as `event.origin`, and the one a

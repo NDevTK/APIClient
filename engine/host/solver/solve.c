@@ -25,6 +25,7 @@
 #include "solver/source_cut.h" /* the snapshot a candidate forks from instead of the baseline */
 #include "solver/witness_verify.h"   /* the URL head a witness verification is delivered behind */
 #include "solver/recipe.h"           /* the fired recipe a finding carries and a re-fire seeds */
+#include "core/frame/window_message.h"   /* the delivery sources a recipe's `D` entries name */
 #include "solver/reply_record.h"     /* the replies a fired path consumed, which its recipe states */
 #include "core/crypto/secure_hash.h"
 #include "core/fetch/headers.h"
@@ -2791,6 +2792,9 @@ int solve_recipe_member(const char *text, size_t len, const char *marker, const 
          : !r->nwrite ? "the recipe names no sink write"
          : e && e->root && strcmp(e->root, r->root) ? "this instance's search for the recipe's finding has another root"
          : NULL;
+    for (int i = 0; !*why && i < r->ndl; i++)
+        if (!window_message_delivery_source_named(r->dl[i].src))
+            *why = "the recipe delivers at a source that is not a cross-document message's";
     for (int i = 0; !*why && i < g_refires_n; i++)
         if (!strcmp(g_refires[i].digest, digest) && !strcmp(g_refires[i].marker, marker))
             *why = "the recipe was already asked under this marker";

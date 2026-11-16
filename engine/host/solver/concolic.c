@@ -4388,7 +4388,9 @@ void concolic_set_deliveries(char *const *srcs, char *const *vals, int n) {
     for (int i = 0; i < n; i++) {
         int row = src_row(srcs[i], strlen(srcs[i]));
 
-        DCHECK(deliv_find(srcs[i]) < 0 && row >= 0 && g_srcs[row].deliver == SRC_DELIVER_CROSS_DOCUMENT_MESSAGE,
+        /* A re-fire installs its recipe's deliveries before its page declares their sources, so the source's
+           declaration is asserted where the delivery is read (concolic_derived_shaped). */
+        DCHECK(deliv_find(srcs[i]) < 0 && (row < 0 || g_srcs[row].deliver == SRC_DELIVER_CROSS_DOCUMENT_MESSAGE),
                "a further delivery names a source twice, or a source that is not a cross-document message's: "
                "only a message's data and origin are delivered this way");
         (void)row;
@@ -10050,6 +10052,12 @@ static JSValue concolic_derived_shaped(JSContext *ctx, const char *shape, const 
        goes through, so a source installed as a plain property value (location.hash, document.cookie) is
        substituted too. */
     if (deliv_find(src) >= 0) {   /* a further delivery, before the search's bytes: it carries them inside */
+        int row = src_row(src, strlen(src));
+
+        DCHECK(row >= 0 && g_srcs[row].deliver == SRC_DELIVER_CROSS_DOCUMENT_MESSAGE,
+               "a further delivery was read at a source no component declared a cross-document message's: only a "
+               "message's data and origin are delivered this way");
+        (void)row;
         JS_FreeValue(ctx, example);
         free(ident);
         return deliver_structured(ctx, deliv_find(src));
