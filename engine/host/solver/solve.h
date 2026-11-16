@@ -94,7 +94,9 @@ void solve_free(void);
    `eval(location.hash)` takes step 2 and is DETECTED here, while a candidate run's substitution makes the very
    same expression a real String whose bytes this function scans for its own locator and its own breakout.
    AND IT FIRES NOTHING — the engine compiles and runs those bytes the moment this call returns, which is the
-   fire oracle §@S asks for. A modelled evaluation beside the real one runs every PoC twice. */
+   fire oracle §@S asks for. A modelled evaluation beside the real one runs every PoC twice.
+   Each sink entry below runs inside an analysis span (core/timing/thread_work.h), so nothing it does is charged to
+   the running flow. */
 void solve_eval_sink(JSContext *ctx, JSValueConst arg);
 void solve_html_sink(JSContext *ctx, JSValueConst arg);
 void solve_url_sink(JSContext *ctx, JSValueConst arg);

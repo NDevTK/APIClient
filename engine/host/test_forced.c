@@ -52712,8 +52712,9 @@ int main(int argc, char **argv) {
     if (arg_val(argc, argv, "--host-turn-us")) {
         fflush(stdout);   /* the line is stderr's; a buffered @RESULT would otherwise be cut by it */
         fprintf(stderr, "[test-forced] host turns taken in a step: %lld at dispatch, %lld at host work, %lld in a "
-                        "residency span\n", quantum_step_turns(QUANTUM_TURN_DISPATCH), quantum_step_turns(QUANTUM_TURN_HOST_WORK),
-                quantum_step_turns(QUANTUM_TURN_RESIDENCY));
+                        "residency span, %lld in an analysis span\n", quantum_step_turns(QUANTUM_TURN_DISPATCH),
+                quantum_step_turns(QUANTUM_TURN_HOST_WORK), quantum_step_turns(QUANTUM_TURN_RESIDENCY),
+                quantum_step_turns(QUANTUM_TURN_ANALYSIS));
     }
     /* The verdict: the run is over, so a row still 0 will not be reached. */
     char unanswered[PROBE_UNANSWERED_MAX], unasked[PROBE_UNANSWERED_MAX];

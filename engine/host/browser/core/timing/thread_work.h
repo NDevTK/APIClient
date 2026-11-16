@@ -149,6 +149,19 @@ void thread_work_residency_end(void);
 bool thread_work_residency_open(void);
 uint64_t thread_work_residency_units(void);
 
+/* An analysis span: the solver's own bookkeeping at a point the running flow reached (solver/solve.c's sink
+   entries), whose amount reads solver state other flows wrote, such as which searches and candidates are open.
+   That amount is no function of the flow's path, so while a span is open a charge retires nothing on the flow's
+   clock and counts in no census row; it still offers the host its turn. Spans nest. The outermost `end` asserts
+   that nothing else retired on the clock inside it (opcodes, births, compile work), since the span runs no page
+   code. `begin` fills the caller's record, which `end` reads. */
+typedef struct {
+    uint64_t retired;   /* the thread's retired work at the outermost begin (quickjs.h's JSFlowWorkLedger) */
+    int depth;
+} ThreadWorkAnalysis;
+void thread_work_analysis_begin(ThreadWorkAnalysis *a);
+void thread_work_analysis_end(ThreadWorkAnalysis *a);
+
 /* Retired work the scheduler discarded where it switched a flow in (solver/engine.c's flow_switch_in). */
 void thread_work_note_discarded(uint64_t units);
 

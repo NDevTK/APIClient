@@ -38,9 +38,11 @@ void quantum_set_host_turn_us(int64_t us);
    takes its turn between qjs_step calls. */
 void quantum_set_step_turn(void (*take)(void));
 /* Where a step offered the host its turn: the interpreter (every suspend point it offers, and every
-   ENGINE_QUANTUM_ASK_EVERY dispatches), host work charged to the running flow, or a residency span's uncharged
-   re-derivation. */
-typedef enum { QUANTUM_TURN_DISPATCH, QUANTUM_TURN_HOST_WORK, QUANTUM_TURN_RESIDENCY, QUANTUM_TURN_N } QuantumTurnSite;
+   ENGINE_QUANTUM_ASK_EVERY dispatches), host work charged to the running flow, a residency span's uncharged
+   re-derivation, or an analysis span's uncharged bookkeeping (core/timing/thread_work.h). */
+typedef enum {
+    QUANTUM_TURN_DISPATCH, QUANTUM_TURN_HOST_WORK, QUANTUM_TURN_RESIDENCY, QUANTUM_TURN_ANALYSIS, QUANTUM_TURN_N
+} QuantumTurnSite;
 /* Offers the host its turn after `units` of work at `site`. The clock is read once per ENGINE_QUANTUM_ASK_EVERY
    units offered, a cadence and nothing else; when the hold has lasted the turn, the stated entry runs and the
    step goes on from the same statement. The turn moves no rank, account, work count or slice boundary

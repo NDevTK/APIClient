@@ -20,6 +20,8 @@ static uint64_t g_charged_units[THREAD_WORK_N];
 /* The units charged inside residency spans (thread_work_residency_begin), whose depth quickjs keeps, since a
    compile's charges are made there (JS_FlowResidencyBegin). */
 static uint64_t g_residency_units;
+/* The open analysis spans (thread_work_analysis_begin). */
+static int g_analysis_depth;
 /* The open spans' inner time: `g_inner[d]` is the thread CPU the spans nested directly inside the open span at
    depth `d` took, which that span subtracts from its own. */
 static int64_t *g_inner;
@@ -100,6 +102,36 @@ bool thread_work_residency_open(void) { return JS_FlowResidencyOpen(); }
 
 uint64_t thread_work_residency_units(void) { return g_residency_units + JS_FlowResidencyWorkLife(); }
 
+/* Every unit the thread retired on a flow's clock: the dispatch with its compile shares, the host charges and the
+   births (quickjs.h's JSFlowWorkLedger, whose `dispatch` already holds its two non-opcode shares). */
+static uint64_t thread_work_retired_life(void)
+{
+    JSFlowWorkLedger l;
+
+    JS_FlowWorkLedgerRead(&l);
+    return l.dispatch + l.script_tokenize + l.tokenize_unrested + l.json_tokenize + l.regexp_compile + l.codegen +
+           l.compile_paid + l.host + l.births;
+}
+
+void thread_work_analysis_begin(ThreadWorkAnalysis *a)
+{
+    DCHECK(a != NULL, "an analysis span was begun with no record to hold it");
+    a->depth = g_analysis_depth++;
+    a->retired = a->depth == 0 ? thread_work_retired_life() : 0;
+}
+
+void thread_work_analysis_end(ThreadWorkAnalysis *a)
+{
+    DCHECKF(a != NULL && g_analysis_depth == a->depth + 1, "an analysis span begun at depth %d ended at depth %d",
+            a ? a->depth : -1, g_analysis_depth - 1);
+    g_analysis_depth--;
+    DCHECKF(g_analysis_depth > 0 || thread_work_retired_life() == a->retired,
+            "an analysis span retired %llu units on the flow's clock (%llu at its begin) — the span runs the "
+            "solver's bookkeeping and no page code, and a charge inside it retires nothing, so a unit here is an "
+            "opcode, a birth or a compile that reads other flows' solver state",
+            (unsigned long long)(thread_work_retired_life() - a->retired), (unsigned long long)a->retired);
+}
+
 void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
 {
     static const uint64_t PER_KIB[THREAD_WORK_N] = {
@@ -131,6 +163,10 @@ void thread_work_charge(ThreadWorkKind kind, uint64_t bytes)
     if (JS_FlowResidencyOpen()) {
         g_residency_units += units;
         quantum_step_turn_point(QUANTUM_TURN_RESIDENCY, units);
+        return;
+    }
+    if (g_analysis_depth > 0) {
+        quantum_step_turn_point(QUANTUM_TURN_ANALYSIS, units);
         return;
     }
     g_charged += units;

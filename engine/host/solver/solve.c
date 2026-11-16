@@ -32,6 +32,7 @@
 #include "core/fetch/headers.h"
 #include "core/frame/navigable.h"   /* the script source a javascript: navigation runs */
 #include "core/url/url.h"
+#include "core/timing/thread_work.h"   /* the sink entries' analysis span */
 
 /* Where a composed message's payload goes until a candidate takes it (Cand.dl_tmpl): a String the injection
    member's facets admit, alphanumeric so its JSON spelling is itself between quotes. */
@@ -2385,7 +2386,7 @@ static void marker_handed(Flow *f, int eval_owned) {
 }
 
 
-void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
+static void eval_sink_at(JSContext *ctx, JSValueConst arg) {
     if (is_verifying()) {                          /* candidate run: the arg is the injected, concrete code */
         Cand *e;
         const char *code, *rests;
@@ -2562,7 +2563,7 @@ static void url_fire(Cand *e, JSContext *ctx, const char *url) {
 }
 /* location = arg (or el.href = arg): a URL-context sink. A candidate run's navigation carrying the context probe
    is the witness, read with the document base beside it, which the navigation's parse resolves against. */
-void solve_url_sink(JSContext *ctx, JSValueConst arg) {
+static void url_sink_at(JSContext *ctx, JSValueConst arg) {
     if (is_verifying()) {
         Cand *e;
         const char *url, *rests;
@@ -2601,7 +2602,7 @@ void solve_url_sink(JSContext *ctx, JSValueConst arg) {
 
 /* innerHTML = arg: an HTML-context sink. Detection records the source; the candidate run re-parses the injected
    HTML and fires its handlers. */
-void solve_html_sink(JSContext *ctx, JSValueConst arg) {
+static void html_sink_at(JSContext *ctx, JSValueConst arg) {
     if (is_verifying()) {
         Cand *e;
         const char *html, *rests;
@@ -2631,7 +2632,7 @@ void solve_html_sink(JSContext *ctx, JSValueConst arg) {
 /* A request whose scheme and host an attacker source decides: the request class. Detection records the source;
    a candidate run's request carrying the context probe is the witness, read with the document base beside it
    because a relative address's parse depends on it. */
-void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base) {
+static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base) {
     if (is_verifying()) {
         Cand *e;
         const char *s;
@@ -2657,7 +2658,7 @@ void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base) {
 /* The request class's fire oracle: a candidate run's request leaving the engine (solver/request_observe.h) for
    the attacker's host. Arrival and escape are one observation here, since the host is the context the breakout
    leaves, and the request leaving is the fire. */
-void solve_request_parked(JSContext *ctx, const FetchRequest *req) {
+static void request_parked_at(JSContext *ctx, const FetchRequest *req) {
     Cand *e;
 
     if (!is_verifying() || !concolic_candidate_delivered()) return;
@@ -2671,6 +2672,44 @@ void solve_request_parked(JSContext *ctx, const FetchRequest *req) {
     breakout_arrived(e);
     escape_reached(e);
     fire_observed(ctx, flow_running());
+}
+
+/* The five sink entries, each run inside an analysis span (core/timing/thread_work.h): what a detection or a
+   candidate's arrival does here reads the search table other flows wrote, so none of it is the flow's work. */
+void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
+    ThreadWorkAnalysis a;
+
+    thread_work_analysis_begin(&a);
+    eval_sink_at(ctx, arg);
+    thread_work_analysis_end(&a);
+}
+void solve_url_sink(JSContext *ctx, JSValueConst arg) {
+    ThreadWorkAnalysis a;
+
+    thread_work_analysis_begin(&a);
+    url_sink_at(ctx, arg);
+    thread_work_analysis_end(&a);
+}
+void solve_html_sink(JSContext *ctx, JSValueConst arg) {
+    ThreadWorkAnalysis a;
+
+    thread_work_analysis_begin(&a);
+    html_sink_at(ctx, arg);
+    thread_work_analysis_end(&a);
+}
+void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base) {
+    ThreadWorkAnalysis a;
+
+    thread_work_analysis_begin(&a);
+    request_sink_at(ctx, url, base);
+    thread_work_analysis_end(&a);
+}
+void solve_request_parked(JSContext *ctx, const FetchRequest *req) {
+    ThreadWorkAnalysis a;
+
+    thread_work_analysis_begin(&a);
+    request_parked_at(ctx, req);
+    thread_work_analysis_end(&a);
 }
 
 /* The delivery root of the search a live candidate belongs to, asked by cold.c when it parks the candidate's
