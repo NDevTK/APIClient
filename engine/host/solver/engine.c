@@ -15749,8 +15749,15 @@ static int engine_sched_slice(void) {
                 engine_reclaim_set(prev_reclaim);
             }
             solve_flow_begin(best);   /* the substitution is live only while its own flow runs */
-            /* An attack world's victim is opened by the attacker page (solver/attacker_window.h). */
-            if (best->cand_src) attacker_window_open(ctx);
+            /* An attack world's victim is opened by the attacker page (solver/attacker_window.h), asked at every
+               switch-in and acting once per world. It sets up the victim's browsing context, the attacker page's
+               act and not the victim's, so its work is discarded as the switch-in's is: on the victim's clock it
+               would fall where a switch-in falls, which the schedule decides and the path does not. */
+            if (best->cand_src) {
+                attacker_window_open(ctx);
+                thread_work_note_discarded(JS_FlowDiscardRetiredWork());
+                engine_retired_zeroed();
+            }
             /* A minted drive's first dispatch, after its own substitution is installed: until solve_flow_begin
                the installed candidate is the previous flow's, whose payload a source read would answer. */
             if (best->dispatch_due) engine_drive_dispatch(ctx, best);
