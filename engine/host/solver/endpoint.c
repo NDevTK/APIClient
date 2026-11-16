@@ -885,49 +885,35 @@ static char *url_display(JSContext *ctx, JSValueConst url) {
  * adjacently, but no census joins them. Next diff builds: one keyed census row joining the two, as
  * testing/corpus/site.mjs keys `door|witnessClass`. Absence shows as: a census reader bounding the `unasked`
  * concolic population from two histograms instead of reading it. */
-/* Whether the run determined the origin `url` (a concolic address) requests from: the page's bytes ahead of the
-   first hole, parsed by URL §4.4 "URL parsing" against the document base, decide its scheme and host
-   (url_prefix_decides_host), or the address holds an example (concolic_example_string: HELD or DETERMINED) that
-   parses against that base, whose origin is the one this flow's world requests from.
+/* The serialization of the origin the concolic address `url` requests from, as this run determined it, or NULL:
+   Fetch §4.1 Main fetch step 12 tests the request's current URL's origin, and that URL is the URL parser's record
+   of the address against the document base (fetch_request_current_url_unknown, the one Fetch's same-origin test
+   reads). URL §6.1 URL class's origin getter over it (url_member_unknown) is a string where the record's page bytes
+   or a record it was derived from decide it, so a setter that keeps the host (`search`, `pathname`, ...) keeps the
+   origin; otherwise it is an unknown, answered here by its example. Owned.
    Named residual. Not covered: an address whose host comes from an operand holding an example and whose later
    segment holds none (`cfg.apiHost + "/u/" + <an absent global's member>`) reads undetermined, because an
    example is held per value and a concatenation's pieces are recorded only where every operand holds one. Next
    diff builds: the example of the address's bytes through the end of its authority, from the operand pieces
    that cover it. Absence shows as: an `origin-undetermined` row whose shape begins with a reply field's hole. */
-static int address_origin_determined(JSContext *ctx, JSValueConst url) {
-    char *disp = url_display(ctx, url);
-    unsigned char *hole = concolic_shape_hole_mask(url);
-    const char *b = document_base_url(ctx);
-    UrlRecord base;
-    size_t n = 0;
-    int determined;
+static char *address_origin(JSContext *ctx, JSValueConst url) {
+    JSValue current = fetch_request_current_url_unknown(ctx, url, JS_UNDEFINED);
+    JSValue origin = url_member_unknown(ctx, current, URL_ORIGIN);
+    JSValue s = concolic_is(origin) ? concolic_example_string(ctx, origin) : JS_DupValue(ctx, origin);
+    char *out = NULL;
 
-    CHECK(disp && hole, "endpoint: OOM reading an address's page bytes");
-    while (disp[n] && !hole[n]) n++;
-    url_record_init(&base);
-    CHECKF(b && url_parse(&base, b, strlen(b), NULL),
-           "endpoint: the document base URL `%s` does not parse — HTML §2.4.1 makes it a URL record", b ? b : "");
-    determined = url_prefix_decides_host(url_prefix_state(disp, n, &base));
-    free(hole);
-    free(disp);
-    if (!determined) {
-        JSValue ex = concolic_example_string(ctx, url);
+    JS_FreeValue(ctx, origin);
+    JS_FreeValue(ctx, current);
+    if (JS_IsString(s)) {
+        const char *c = JS_ToCString(ctx, s);
 
-        if (JS_IsString(ex)) {
-            size_t len;
-            const char *s = JS_ToCStringLen(ctx, &len, ex);
-            UrlRecord rec;
-
-            CHECK(s != NULL, "endpoint: OOM reading an address's example");
-            url_record_init(&rec);
-            determined = url_parse(&rec, s, len, &base);
-            url_record_free(&rec);
-            JS_FreeCString(ctx, s);
-        }
-        JS_FreeValue(ctx, ex);
+        CHECK(c != NULL, "endpoint: OOM reading an address's origin");
+        out = strdup(c);
+        CHECK(out != NULL, "endpoint: OOM reading an address's origin");
+        JS_FreeCString(ctx, c);
     }
-    url_record_free(&base);
-    return determined;
+    JS_FreeValue(ctx, s);
+    return out;
 }
 
 static int address_class_of(JSContext *ctx, JSValueConst url) {
@@ -939,8 +925,12 @@ static int address_class_of(JSContext *ctx, JSValueConst url) {
        it would be two answers to one question. Nothing is asserted about the answer: the pair
        `!!root == !!root_whose` is asserted at `concolic_alloc`. */
     if (!concolic_root_whose_any(url, CONCOLIC_WHOSE_WORLD)) return EPA_UNKNOWN_UNPROVEN;
-    if (!address_origin_determined(ctx, url)) return EPA_UNKNOWN_ORIGIN_OPEN;
-    return EPA_UNKNOWN;
+    {
+        char *o = address_origin(ctx, url);
+
+        free(o);
+        return o ? EPA_UNKNOWN : EPA_UNKNOWN_ORIGIN_OPEN;
+    }
 }
 
 /* The params of one observed request, in the order a reviewer meets them (path, query, body), owned until merged
@@ -2414,53 +2404,36 @@ static int assume_set_within(const EpAssumeSet *a, const EpAssumeSet *b) {
 /* The origin `url` requests from, against the request's origin (Fetch §4.1 Main fetch's same-origin test is over
    the request's current URL and its origin, the client's: HTML §8.1.3.2 Environment settings objects' origin,
    which for a document is the document's and for a worker its global's, both this agent's one origin,
-   origin_agent): the bytes the run determined it from are a concrete
-   address's own, or for a concolic one the page bytes ahead of its first hole where they decide the host
-   (url_prefix_decides_host), else its example (address_origin_determined's two arms). An opaque origin is same
-   origin with nothing.
+   origin_agent): a concrete address parsed against the document base, a concolic one's origin as the run
+   determined it (address_origin), whose serialization is compared as fetch_main_same_origin_unknown compares it.
+   An opaque origin is same origin with nothing.
    Named residual. Not covered: same site, which needs the registrable domain of both hosts, so a sibling
    subdomain of the app reads `cross-origin`. Next diff builds: a `same-site` member read through
    core/url/registrable_domain.h. Absence shows as: an app's own API subdomain sorting with third parties. */
 static int address_destination(JSContext *ctx, JSValueConst url) {
-    char *disp = url_display(ctx, url);
-    const char *b = document_base_url(ctx);
-    UrlRecord base, target;
-    char *ex = NULL;
-    const char *bytes = disp;
-    size_t n;
-    int dest = EPDST_UNKNOWN, ok;
+    const Origin *self = origin_agent();
+    int dest = EPDST_UNKNOWN;
 
-    CHECK(disp, "endpoint: OOM reading an address's page bytes");
-    url_record_init(&base); url_record_init(&target);
-    CHECKF(b && url_parse(&base, b, strlen(b), NULL),
-           "endpoint: the API base URL `%s` does not parse — HTML §2.4.1 makes it a URL record", b ? b : "");
-    n = strlen(disp);
     if (concolic_is(url)) {
-        unsigned char *hole = concolic_shape_hole_mask(url);
-        CHECK(hole, "endpoint: OOM reading an address's page bytes");
-        for (n = 0; disp[n] && !hole[n]; n++) {}
-        if (!url_prefix_decides_host(url_prefix_state(disp, n, &base))) {
-            JSValue exv = concolic_example_string(ctx, url);
-            bytes = NULL;
-            if (JS_IsString(exv)) {
-                const char *s = JS_ToCStringLen(ctx, &n, exv);
-                CHECK(s != NULL, "endpoint: OOM reading an address's example");
-                ex = malloc(n + 1);
-                CHECK(ex, "endpoint: OOM reading an address's example");
-                memcpy(ex, s, n); ex[n] = 0;
-                JS_FreeCString(ctx, s);
-                bytes = ex;
-            }
-            JS_FreeValue(ctx, exv);
-        }
-        free(hole);
+        char *o = address_origin(ctx, url);
+
+        if (o) dest = !origin_is_opaque(self) && !strcmp(o, origin_serialized(self)) ? EPDST_SAME_ORIGIN
+                                                                                       : EPDST_CROSS_ORIGIN;
+        free(o);
+    } else {
+        char *disp = url_display(ctx, url);
+        const char *b = document_base_url(ctx);
+        UrlRecord base, target;
+
+        CHECK(disp, "endpoint: OOM reading an address");
+        url_record_init(&base); url_record_init(&target);
+        CHECKF(b && url_parse(&base, b, strlen(b), NULL),
+               "endpoint: the API base URL `%s` does not parse — HTML §2.4.1 makes it a URL record", b ? b : "");
+        if (url_parse(&target, disp, strlen(disp), &base))
+            dest = origin_same_as_url(self, &target) ? EPDST_SAME_ORIGIN : EPDST_CROSS_ORIGIN;
+        url_record_free(&target); url_record_free(&base);
+        free(disp);
     }
-    ok = bytes && url_parse(&target, bytes, n, &base);
-    if (ok)
-        dest = origin_same_as_url(origin_agent(), &target) ? EPDST_SAME_ORIGIN : EPDST_CROSS_ORIGIN;
-    url_record_free(&target); url_record_free(&base);
-    free(ex);
-    free(disp);
     return dest;
 }
 

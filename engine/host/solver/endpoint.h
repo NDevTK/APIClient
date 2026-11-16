@@ -171,11 +171,12 @@ const char *endpoint_door_token(int door);
        is minted unknown so a gate over it forks (a data block, a global an inline script wrote), and a      \
        value no mint could attribute (concolic.h's `UNSTATED`, or no root at all). */                        \
     X(EPA_UNKNOWN_UNPROVEN, "unknown-unproven")                                                              \
-    /* the run did not determine it, some root is the world's, and its origin is undetermined: no page byte \
-       ahead of the first hole decides the scheme and host against the document base (URL §4.4 "URL         \
-       parsing"), and the address holds no example to parse (concolic.h's NONE or CONTRADICTED), as in a    \
-       host read out of an absent cookie. A request whose origin no run determined names no endpoint of the  \
-       app. A host from a reply field the run holds an example of is `unknown`. */                           \
+    /* the run did not determine it, some root is the world's, and its origin is undetermined: the origin   \
+       of the request's current URL (URL §6.1 URL class's origin getter over the record Fetch §4.1 Main      \
+       fetch step 12 tests) is decided neither by the record's page bytes nor by a record a setter derived   \
+       it from, and holds no example (concolic.h's NONE or CONTRADICTED), as in a host read out of an absent \
+       cookie. A request whose origin no run determined names no endpoint of the app. A host from a reply    \
+       field the run holds an example of is `unknown`, and so is `u.search = x` on a page-fixed `u`. */      \
     X(EPA_UNKNOWN_ORIGIN_OPEN, "origin-undetermined")                                                        \
     /* the run did not determine it, and some root is one a document, a server, an attacker or the            \
        environment supplied (concolic.h's `WORLD`: the location fragment, an absent server-injected global,  \
