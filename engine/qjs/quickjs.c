@@ -95310,65 +95310,57 @@ static const JSClassShortDef js_weakref_class_def[] = {
     { JS_ATOM_WeakRef, js_weakref_finalizer, js_weakref_mark }, /* JS_CLASS_WEAK_REF */
 };
 
-/* ECMA-262 §26.2 FinalizationRegistry Objects: a cell of [[Cells]], whose [[WeakRefTarget]] is held as a WeakRef's
-   is (see JSWeakRefData), so its cleanup is never due. */
-typedef struct JSFinRecEntry {
-    struct list_head link;
-    JSValue target;   /* OWNED */
-    JSValue held_val;
-    JSValue token;
-    JSValue cb;
-    JSContext *ctx;
-} JSFinRecEntry;
+/* ECMA-262 §26.2.4 Properties of FinalizationRegistry Instances. [[Cells]] is an internal Array with a null
+   prototype, the cells flat in it as (target, held value, unregister token) triples, so a flow's register and
+   unregister are slot writes that ride its COW delta like any page array's, and no fork shares one flow's cells
+   with another. The record itself is written once, at construction. A cell's [[WeakRefTarget]] is held as a
+   WeakRef's is (see JSWeakRefData). An empty [[UnregisterToken]] is undefined, which CanBeHeldWeakly refuses as
+   a token, so no unregister matches it. */
+#define FINREC_CELL_TARGET 0
+#define FINREC_CELL_HELD   1
+#define FINREC_CELL_TOKEN  2
+#define FINREC_CELL_WIDTH  3
 
 typedef struct JSFinalizationRegistryData {
-    struct list_head entries;
-    JSContext *ctx;
-    JSValue cb;
+    JSValue cells;      /* OWNED: [[Cells]] */
+    JSValue cb;         /* OWNED: [[CleanupCallback]] */
+    JSContext *realm;   /* OWNED: [[Realm]] */
 } JSFinalizationRegistryData;
-
-static void js_finrec_free(JSRuntime *rt, JSFinRecEntry *fre)
-{
-    JS_FreeValueRT(rt, fre->target);
-    JS_FreeValueRT(rt, fre->held_val);
-    JS_FreeValueRT(rt, fre->token);
-    JS_FreeValueRT(rt, fre->cb);
-    JS_FreeContext(fre->ctx);
-    js_free_rt(rt, fre);
-}
 
 static void js_finrec_finalizer(JSRuntime *rt, JSValueConst val)
 {
     JSFinalizationRegistryData *frd = JS_GetOpaque(val, JS_CLASS_FINALIZATION_REGISTRY);
-    if (frd) {
-        struct list_head *el, *el1;
 
-        list_for_each_safe(el, el1, &frd->entries) {
-            JSFinRecEntry *fre = list_entry(el, JSFinRecEntry, link);
-            list_del(&fre->link);
-            js_finrec_free(rt, fre);
-        }
-        JS_FreeValueRT(rt, frd->cb);
-        js_free_rt(rt, frd);
-    }
+    if (!frd)
+        return;
+    JS_FreeValueRT(rt, frd->cells);
+    JS_FreeValueRT(rt, frd->cb);
+    JS_FreeContext(frd->realm);
+    js_free_rt(rt, frd);
 }
 
-static void js_finrec_mark(JSRuntime *rt, JSValueConst val,
-                           JS_MarkFunc *mark_func)
+static void js_finrec_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
 {
     JSFinalizationRegistryData *frd = JS_GetOpaque(val, JS_CLASS_FINALIZATION_REGISTRY);
-    if (frd) {
-        JS_MarkValue(rt, frd->cb, mark_func);
-        struct list_head *el;
-        list_for_each(el, &frd->entries) {
-            JSFinRecEntry *fre = list_entry(el, JSFinRecEntry, link);
-            JS_MarkValue(rt, fre->target, mark_func);
-            JS_MarkValue(rt, fre->held_val, mark_func);
-            JS_MarkValue(rt, fre->token, mark_func);
-            JS_MarkValue(rt, fre->cb, mark_func);
-            mark_func(rt, &fre->ctx->header);
-        }
-    }
+
+    if (!frd)
+        return;
+    JS_MarkValue(rt, frd->cells, mark_func);
+    JS_MarkValue(rt, frd->cb, mark_func);
+    mark_func(rt, &frd->realm->header);
+}
+
+/* [[Cells]]'s slots as this flow's world holds them: a dense array this file alone writes, so every index below
+   its length is an own data slot. Borrowed. */
+static JSValue *js_finrec_cells(JSFinalizationRegistryData *frd, uint32_t *len)
+{
+    JSObject *p = JS_VALUE_GET_OBJ(frd->cells);
+
+    DCHECK(p->class_id == JS_CLASS_ARRAY && p->fast_array && p->u.array.count % FINREC_CELL_WIDTH == 0,
+           "a FinalizationRegistry's [[Cells]] is not a dense array of whole cells: only register and unregister "
+           "write it, each a whole cell at a time, and a COW swap restores the dense slots it captured");
+    *len = p->u.array.count;
+    return p->u.array.u.values;
 }
 
 /* 26.2.1.1 steps 1-2: NewTarget and IsCallable(cleanupCallback), both before the `prototype` read. */
@@ -95381,79 +95373,103 @@ static int js_finrec_ctor_precheck(JSContext *ctx, const JSStepHdr *h)
     return check_function(ctx, step_arg(h, 0)) ? -1 : 0;
 }
 
-/* 26.2.1.1 steps 3+ — everything done ON the object the create made. It OWNS obj. */
+/* 26.2.1.1 steps 4-7 on the object the create made, which this owns: [[Realm]], [[CleanupCallback]] and an
+   empty [[Cells]]. */
 static JSValue js_finrec_ctor_body(JSContext *ctx, JSValueConst obj_,
                                    int argc, JSValueConst *argv)
 {
-    JSValueConst cb = argv[0];
     JSValue obj = (JSValue)obj_;
-    JSFinalizationRegistryData *frd = js_malloc(ctx, sizeof(*frd));
-    if (!frd) {
+    JSValue cells = JS_NewObjectProtoClass(ctx, JS_NULL, JS_CLASS_ARRAY);
+    JSFinalizationRegistryData *frd;
+
+    if (JS_IsException(cells)) {
         JS_FreeValue(ctx, obj);
         return JS_EXCEPTION;
     }
-    init_list_head(&frd->entries);
-    frd->ctx = ctx;
-    frd->cb = js_dup(cb);
+    frd = js_malloc(ctx, sizeof(*frd));
+    if (!frd) {
+        JS_FreeValue(ctx, cells);
+        JS_FreeValue(ctx, obj);
+        return JS_EXCEPTION;
+    }
+    frd->cells = cells;
+    frd->cb = js_dup(argv[0]);
+    frd->realm = JS_DupContext(ctx);
     JS_SetOpaqueInternal(obj, frd);
     return obj;
 }
 
+/* ECMA-262 §26.2.3.2 FinalizationRegistry.prototype.register ( target, heldValue [ , unregisterToken ] ). */
 static JSValue js_finrec_register(JSContext *ctx, JSValueConst this_val,
                                   int argc, JSValueConst *argv)
 {
     JSFinalizationRegistryData *frd = JS_GetOpaque2(ctx, this_val, JS_CLASS_FINALIZATION_REGISTRY);
-    if (!frd)
-        return JS_EXCEPTION;
-
     JSValueConst target = argv[0];
     JSValueConst held_val = argv[1];
-    // The function length needs to return 2, so the 3rd argument won't be initialized.
+    /* The function's length is 2, so a third argument the caller left out is not in argv. */
     JSValueConst token = argc > 2 ? argv[2] : JS_UNDEFINED;
+    uint32_t len;
 
+    if (!frd)
+        return JS_EXCEPTION;
     if (!is_valid_weakref_target(target))
         return JS_ThrowTypeError(ctx, "invalid target");
-    if (js_same_value(ctx, target, this_val))
-        return JS_UNDEFINED;
-    if (!JS_IsUndefined(held_val) && js_same_value(ctx, target, held_val))
+    if (js_same_value(ctx, target, held_val))
         return JS_ThrowTypeError(ctx, "held value cannot be the target");
     if (!JS_IsUndefined(token) && !is_valid_weakref_target(token))
         return JS_ThrowTypeError(ctx, "invalid unregister token");
-
-    JSFinRecEntry *fre = js_malloc(ctx, sizeof(*fre));
-    if (!fre)
+    /* Steps 6-7: append the cell, one slot write per field. */
+    js_finrec_cells(frd, &len);
+    if (JS_DefinePropertyValueUint32(ctx, frd->cells, len + FINREC_CELL_TARGET, js_dup(target),
+                                     JS_PROP_C_W_E | JS_PROP_THROW) < 0
+        || JS_DefinePropertyValueUint32(ctx, frd->cells, len + FINREC_CELL_HELD, js_dup(held_val),
+                                        JS_PROP_C_W_E | JS_PROP_THROW) < 0
+        || JS_DefinePropertyValueUint32(ctx, frd->cells, len + FINREC_CELL_TOKEN, js_dup(token),
+                                        JS_PROP_C_W_E | JS_PROP_THROW) < 0)
         return JS_EXCEPTION;
-    fre->cb = js_dup(frd->cb);
-    fre->ctx = JS_DupContext(frd->ctx);
-    fre->target = js_dup(target);
-    fre->held_val = js_dup(held_val);
-    fre->token = js_dup(token);
-    list_add_tail(&fre->link, &frd->entries);
-
     return JS_UNDEFINED;
 }
 
+/* Removes from [[Cells]] each cell whose `field` is SameValue to `v`, keeping the others in order: survivors move
+   down over the removed slots and the length drops, each a slot write. Answers whether any was removed, or -1. */
+static int js_finrec_remove(JSContext *ctx, JSFinalizationRegistryData *frd, int field, JSValueConst v)
+{
+    uint32_t len, i, j = 0;
+    JSValue *slot = js_finrec_cells(frd, &len);
+    int k;
+
+    for (i = 0; i < len; i += FINREC_CELL_WIDTH) {
+        if (js_same_value(ctx, slot[i + field], v))
+            continue;
+        if (j != i) {
+            for (k = 0; k < FINREC_CELL_WIDTH; k++) {
+                if (JS_SetPropertyUint32(ctx, frd->cells, j + k, js_dup(slot[i + k])) < 0)
+                    return -1;
+                slot = js_finrec_cells(frd, &len);
+            }
+        }
+        j += FINREC_CELL_WIDTH;
+    }
+    if (j == len)
+        return 0;
+    if (JS_SetProperty(ctx, frd->cells, JS_ATOM_length, js_uint32(j)) < 0)
+        return -1;
+    return 1;
+}
+
+/* ECMA-262 §26.2.3.3 FinalizationRegistry.prototype.unregister ( unregisterToken ). */
 static JSValue js_finrec_unregister(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     JSFinalizationRegistryData *frd = JS_GetOpaque2(ctx, this_val, JS_CLASS_FINALIZATION_REGISTRY);
+    int removed;
+
     if (!frd)
         return JS_EXCEPTION;
-
-    JSValueConst token = argv[0];
-    if (!is_valid_weakref_target(token))
+    if (!is_valid_weakref_target(argv[0]))
         return JS_ThrowTypeError(ctx, "invalid unregister token");
-
-    struct list_head *el, *el1;
-    bool removed = false;
-    list_for_each_safe(el, el1, &frd->entries) {
-        JSFinRecEntry *fre = list_entry(el, JSFinRecEntry, link);
-        if (js_same_value(ctx, fre->token, token)) {
-            list_del(&fre->link);
-            js_finrec_free(ctx->rt, fre);
-            removed = true;
-        }
-    }
-
+    removed = js_finrec_remove(ctx, frd, FINREC_CELL_TOKEN, argv[0]);
+    if (removed < 0)
+        return JS_EXCEPTION;
     return js_bool(removed);
 }
 
