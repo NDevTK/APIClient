@@ -978,10 +978,10 @@ void solve_init(JSContext *ctx) {
        also spray its list, and one with neither is seeded nothing and parks forever. `tt` may be -1, since the
        standard makes the URL sink no Trusted Types sink. */
     for (int i = 0; i < SINK_CLASS_N; i++) {
-        DCHECK(!!SINKS[i].queues_fire == (SINKS[i].derive == SINK_DERIVE_NONE),
+        DCHECK(!!SINKS[i].queues_fire == (SINKS[i].derive == SINK_DERIVE_NAV),
                "a sink class disagrees with itself about who runs a fired breakout — eval and markup breakouts "
                "are run by the browser and the request class's proof is the request leaving, so only the "
-               "written-down URL class queues a program");
+               "navigation class queues a program");
         DCHECK(SINKS[i].name && SINKS[i].fires_on,
                "a sink class was declared without its display name or the fire semantics its oracle gives it — "
                "a PoC cannot state how it reproduces without that row being whole");
