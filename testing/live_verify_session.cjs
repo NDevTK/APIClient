@@ -53,7 +53,7 @@ const PAGES = {
 };
 /* The engine's payload under the extension's witness marker, and its bytes at each component (deliver_value's
    encode sets): the witness holds none of the fragment or special-query sets' code points. */
-const witnessOf = (marker) => "void(opener||parent).postMessage(" + marker + ",String.fromCharCode(42))";
+const witnessOf = (marker) => "void(top.opener||top).postMessage(" + marker + ",String.fromCharCode(42))";
 const payloadOf = (marker) => "<img src=x onerror=" + witnessOf(marker) + ">";
 const tails = (marker) => ({
   FRAG: "#%3Cimg%20src=x%20onerror=" + witnessOf(marker) + "%3E",

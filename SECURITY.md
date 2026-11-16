@@ -808,9 +808,10 @@ the payload's code ran in a document of the delivered origin, not that the sink 
 - The zone mints the witness marker once into its `prefs` store (`witnessMarkerMint` in `bridge.js`: fifteen
   decimal digits from `crypto.getRandomValues`) and states it to every instance at boot
   (`SetWitnessMarker`, `qjs_set_witness_marker`). Every breakout the engine solves and fires carries its
-  witness, `void(opener||parent).postMessage(<marker>,String.fromCharCode(42))` (`solver/solve.h`), a post to
-  the attacker page that opened or embeds the delivered document, so Chrome receives the bytes the engine
-  proved against the page's filters and transforms, and `buildLiveDelivery` edits none of them.
+  witness, `void(top.opener||top).postMessage(<marker>,String.fromCharCode(42))` (`solver/solve.h`), a post to
+  the attacker page that opened or embeds the delivered document's top-level traversable, so Chrome receives
+  the bytes the engine proved against the page's filters and transforms, and `buildLiveDelivery` edits none of
+  them.
   `startExploitProbe` keys each session by a `crypto.randomUUID`. Every delivery opens the address of the
   record's `attack` (`solver/attack.c`): the engine composes it from the reads its fired world answered, every
   address source already placed, and the zone composes none of it. An `address` delivery produces a PoC from

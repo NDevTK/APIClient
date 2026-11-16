@@ -199,7 +199,7 @@
 /* The witness marker this host states (solver/solve.h's class): every decimal digit, the first not zero. The
    witness is spelled here so a row's needle is one literal run (engine/probegate.mjs reads it). */
 #define TF_WITNESS_MARKER "102345678976543"
-#define TF_WITNESS "void(opener||parent).postMessage(" TF_WITNESS_MARKER ",String.fromCharCode(42))"
+#define TF_WITNESS "void(top.opener||top).postMessage(" TF_WITNESS_MARKER ",String.fromCharCode(42))"
 /* The re-fire document's session markers (fixture/refire.h): two outside its filter, one holding `88`. */
 #define TF_REFIRE_A "200000000000002"
 #define TF_REFIRE_B "300000000000003"

@@ -18,19 +18,25 @@
 #include "core/fetch/fetch.h"   /* the request a request-class fire reads */
 struct Flow;
 
-/* The witness every breakout fires: `void(opener||parent).postMessage(M,String.fromCharCode(42))`, M the marker,
-   a post of the marker to the attacker page that opened or embeds the delivered document. Live verify sends a
-   PoC's bytes unchanged, so the witness is the bytes the engine solved through the page's filters and
-   transforms. The marker is a session token the host mints and states before the frontier is seeded, from one
+/* The witness every breakout fires: `void(top.opener||top).postMessage(M,String.fromCharCode(42))`, M the
+   marker, a post of the marker to the attacker page that opened or embeds the delivered document's top-level
+   traversable. Live verify sends a PoC's bytes unchanged, so the witness is the bytes the engine solved
+   through the page's filters and transforms. The marker is a session token the host mints and states before the frontier is seeded, from one
    class: SOLVE_WITNESS_MARKER_DIGITS decimal digits, the first not zero, so it is an exact JS Number. */
 #define SOLVE_WITNESS_MARKER_DIGITS 15
 /* The witness: the expression every breakout runs when it fires, the bytes live verify sends unchanged. It posts
-   the marker to the window that opened or embeds the delivered document, the attacker page. The marker is a
+   the marker to the attacker page from any document of the victim's tree: the page is the top-level
+   traversable's opener when it opened the victim, and the top-level traversable itself when it embeds it.
+   HTML §7.2.2 "The Window object" declares `top` [LegacyUnforgeable], and §7.2.1.3.1 "CrossOriginProperties
+   ( O )" lists `opener` and `postMessage`, so both reads pass a cross-origin top.
+   Named residual. Not covered: a sink in an auxiliary browsing context the victim itself opened, whose top's
+   opener is the victim. Next diff builds: the witness walking openers to the attacker page's window. Absence
+   shows as: a search on a popup's sink that escapes and never fires. The marker is a
    number so the witness carries no quote, space, `<`, `=`, `#` or `%` for a context or a percent-encode set to
    act on; the targetOrigin `*` is spelled String.fromCharCode(42) for the same reason. It begins with `void`,
    a word, so ECMAScript §12.10.1 "Rules of Automatic Semicolon Insertion" treats it as the identifier call
    it replaced. */
-#define WITNESS_HEAD "void(opener||parent).postMessage("
+#define WITNESS_HEAD "void(top.opener||top).postMessage("
 #define WITNESS_TAIL ",String.fromCharCode(42))"
 void        solve_set_witness_marker(const char *marker);
 /* The witness's bytes (borrowed, static); CHECKs that a marker was stated. */
