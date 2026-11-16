@@ -3216,9 +3216,10 @@ static const char *HTML_POPOVER =
    and `frame` is HTML §15.3.2's container frame element margins that peer's container stated. `xfo`, when set, is
    the `X-Frame-Options` value the document's response carries (HTML §7.7). `shed`, when set, arms the forced
    pressure act that sheds every resting layout job at each slice (engine_force_layout_shed), unless the run is
-   its no-pressure twin (`--pressure-act none`). */
+   its no-pressure twin (`--pressure-act none`). `cookie`, when set, is a second Set-Cookie field of the root
+   document's own response, received beside every document's `rootc` before any script runs. */
 static const struct { const char *name; const char *src; OpenerPolicyValue coop; unsigned share; const char *frame;
-                      const char *xfo; int shed; }
+                      const char *xfo; int shed; const char *cookie; }
 TF_DOCS[] = {
     { "css", HTML_CSS },
     { "timers", HTML_TIMERS },
@@ -3679,7 +3680,7 @@ TF_DOCS[] = {
     { "refireclickmsg", HTML_REFIRECLICKMSG },
     { "requestdoors", HTML_REQUESTDOORS },
     { "refirexhr", HTML_REFIREXHR },
-    { "determinism", HTML_DETERMINISM },
+    { "determinism", HTML_DETERMINISM, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 0, "dtexp=1; Path=/; Max-Age=86400" },
     { "keyfork", HTML_KEYFORK },
     { "regexfacet", HTML_REGEXFACET },
     { "tworoot", HTML_TWOROOT },
@@ -3812,6 +3813,15 @@ static int tf_doc_shed(const char *name) {
     for (i = 0; name && i < COUNTOF(TF_DOCS); i++)
         if (!strcmp(TF_DOCS[i].name, name)) return TF_DOCS[i].shed;
     return 0;
+}
+
+/* Document `name`'s second root Set-Cookie field, or NULL for none. */
+static const char *tf_doc_cookie(const char *name) {
+    size_t i;
+
+    for (i = 0; name && i < COUNTOF(TF_DOCS); i++)
+        if (!strcmp(TF_DOCS[i].name, name)) return TF_DOCS[i].cookie;
+    return NULL;
 }
 
 /* How many exploring documents contain `key` — the row-to-document declaration probes_eval asserts. */
@@ -14055,27 +14065,25 @@ TF_UNIT char *tf_park_claiming(const char *recipes, uint64_t claim) {
 #endif
 
 /* `--environment`: an earlier run's `environment` entries, one `api call value` line each (engine/determinism.mjs
-   writes them from the result's array), adopted into this instance's record before any flow runs, so every value
-   they name is answered rather than drawn. Read in C rather than through the runtime, so the harness's own parse
-   is no work the instance's census counts. An entry the record refuses aborts the run with the refusal. */
+   writes them from the result's array), adopted into this instance's record before the root's cookies and any
+   flow, as main.c's qjs_adopt_environment adopts a residue's, so every value they name is answered rather than
+   drawn. Read in C rather than through the runtime, so the harness's own parse is no work the instance's census
+   counts. A file the record refuses aborts the run with the refusal. */
 TF_UNIT void tf_environment_adopt(const char *path) {
     FILE *f = fopen(path, "rb");
-    char line[256], api[64], value[64];
-    unsigned call;
+    char text[4096];
+    size_t n;
+    const char *why;
     int closed;
 
     CHECK(f, "the fixture could not open `--environment`");
-    while (fgets(line, sizeof line, f)) {
-        const char *why;
-        int fields = sscanf(line, "%63s %u %63s", api, &call, value);
-
-        CHECK(fields == 3, "a line of the fixture's environment file is not `api call value`");
-        why = env_record_refusal(api, call, value);
-        CHECKF(why == NULL, "the fixture's environment file was refused: %s", why ? why : "");
-        env_record_adopt(api, call, value);
-    }
+    n = fread(text, 1, sizeof text - 1, f);
+    CHECK(n < sizeof text - 1, "the fixture's environment file is larger than the fixture reads");
+    text[n] = 0;
     closed = fclose(f);
     CHECK(closed == 0, "the fixture could not close `--environment`");
+    why = env_record_adopt_lines(text);
+    CHECKF(why == NULL, "the fixture's environment file was refused: %s", why ? why : "");
 }
 
 /* …AND BACK. The residue is handed to engine_sched_begin exactly as read: no join, no split, no re-encode —
@@ -28063,8 +28071,8 @@ TF_UNIT void probes_determinism(const char *js, Probe *tab, int *n) {
     char hs[1024] = "";
     int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
     int path = !!strstr(js, "\"/api/dt-path\""), clock = !!strstr(js, "\"/api/dt-clock\"");
-    const char *f_why = NULL, *q_why = NULL, *r_why = NULL, *w = "postMessage(" TF_REFIRE_FRESH ",";
-    int f_tt = 1, q_tt = 1, r_tt = 1;
+    const char *f_why = NULL, *q_why = NULL, *r_why = NULL, *c_why = NULL, *w = "postMessage(" TF_REFIRE_FRESH ",";
+    int f_tt = 1, q_tt = 1, r_tt = 1, c_tt = 1;
 
     fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
              "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so dtOut's write never fired");
@@ -28073,8 +28081,14 @@ TF_UNIT void probes_determinism(const char *js, Probe *tab, int *n) {
     fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_FRESH, 0, w) == 1 && rf_record_has(js, TF_REFIRE_FRESH, 1, w) == 1,
              "the fresh instance's re-fire of the recipe states no poc and attack carrying its own marker");
     fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the fresh instance's re-fire diverged from its recipe");
+    /* The root's `dtexp` cookie carries a Max-Age, so its receipt read the clock before any script ran; it is
+       live when the page reads it. */
+    fold_row(&c_tt, &c_why, param_value_is(js, "/api/dt-clock", "c", "live"),
+             "NOT REACHED: no /api/dt-clock states the root's expiring `dtexp` cookie live, so its receipt, the "
+             "instance's first read of the clock, did not reach the page");
     const Probe rows[] = {
         { "dt-fired", f_tt, "dtOut", SESS_EXPLORE, f_why },
+        { "dt-cookie-expiry", c_tt, "/api/dt-clock", SESS_EXPLORE, c_why },
         { "dt-requests", q_tt, "/api/dt-path", SESS_EXPLORE, q_why },
         { "dt-refired", r_tt, "dtOut", SESS_REFIRE, r_why },
     };
@@ -52855,12 +52869,20 @@ int main(int argc, char **argv) {
     /* The trusted host's half: what it is owed, and how it pays. */
     engine_set_provider(fixture_provide, tf_provider_holds);
     engine_set_provider_host_holds(tf_host_holds);
+    /* An earlier run's environment, before the root's cookies: a field with an expiry reads the clock. */
+    if (environment_path) tf_environment_adopt(environment_path);
     /* The root document's own response's Set-Cookie, received at the baseline before any script runs, as
        main.c's qjs_receive_cookies hands an instance its root's fields after qjs_init. */
     {
-        static const char ROOT_PAIRS[] = "[[\"https://x.test/p\",\"rootc=1; Path=/p\"]]";
-        JSValue root_pairs = JS_ParseJSON(ctx, ROOT_PAIRS, sizeof ROOT_PAIRS - 1, "<root set-cookie>");
+        char pairs[512];
+        const char *extra = tf_doc_cookie(doc_name);
+        int w = extra ? snprintf(pairs, sizeof pairs, "[[\"https://x.test/p\",\"rootc=1; Path=/p\"],"
+                                                      "[\"https://x.test/p\",\"%s\"]]", extra)
+                      : snprintf(pairs, sizeof pairs, "[[\"https://x.test/p\",\"rootc=1; Path=/p\"]]");
+        JSValue root_pairs;
 
+        CHECK(w > 0 && (size_t)w < sizeof pairs, "the fixture's root Set-Cookie list did not fit its buffer");
+        root_pairs = JS_ParseJSON(ctx, pairs, (size_t)w, "<root set-cookie>");
         CHECK(!JS_IsException(root_pairs), "the fixture's root Set-Cookie list is not JSON");
         cookie_jar_receive_http_pairs(ctx, root_pairs);
         JS_FreeValue(ctx, root_pairs);
@@ -52873,7 +52895,6 @@ int main(int argc, char **argv) {
     if (cold_resume_path) cold_residue = tf_park_load(cold_resume_path);
     if (cold_resume_path) tf_cold_late_load(cold_resume_path);
     if (cold_whole_ref) g_whole_ref = tf_whole_load(cold_whole_ref);
-    if (environment_path) tf_environment_adopt(environment_path);
     if (refire_recipe_path) {
         FILE *rfp = fopen(refire_recipe_path, "rb");
         char hex[1 << 16], *text;

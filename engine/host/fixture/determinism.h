@@ -2,7 +2,8 @@
    the page reads from inputs a browser does not fix. `/api/dt-path` carries the ones this engine answers as a
    function of the path — Math.random, crypto.getRandomValues and randomUUID, performance.now, and a WeakRef whose
    target the page holds — and `/api/dt-clock` carries Date.now(), whose session start is the environment
-   record's wall-clock reading. engine/determinism.mjs runs it, again under the first run's environment, and
+   record's wall-clock reading, and whether the root response's `dtexp` cookie, whose Max-Age the jar resolves
+   against that reading at receipt (its TF_DOCS row), is live. engine/determinism.mjs runs it, again under the first run's environment, and
    re-fires its finding's recipe, in fresh instances and compares their result documents. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
    TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_DETERMINISM_H
@@ -21,7 +22,7 @@ static const char HTML_DETERMINISM[] =
     "var dtVals = [Math.random(), Array.prototype.join.call(dtBytes, '.'), crypto.randomUUID(),"
     "              performance.now(), dtRef.deref() === dtHeld ? 'held' : 'gone'];"
     "fetch('/api/dt-path?v=' + encodeURIComponent(dtVals.join('|')));"
-    "fetch('/api/dt-clock?t=' + Date.now());"
+    "fetch('/api/dt-clock?t=' + Date.now() + '&c=' + (document.cookie.indexOf('dtexp=1') < 0 ? 'none' : 'live'));"
     "document.getElementById('dtOut').innerHTML = dtFrag;"
     "</script>"
     TF_CANVAS_INK

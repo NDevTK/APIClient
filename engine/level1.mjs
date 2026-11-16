@@ -1227,7 +1227,7 @@ async function mintDrive(minted, slices) {
     : Object.fromEntries([...censusRows[f].numeric.map((k) => [k, 0]), ...censusRows[f].object.map((k) => [k, {}])]);
   const doc = (sinks) => {
     const d = { fetchCallSites: [], securitySinks: sinks, securityRefires: [], pageErrors: [], pageErrorsRetracted: [], pageErrorsExplored: [],
-                routedPosts: [], ...Object.fromEntries(Object.keys(censusRows).map((f) => [f, declaredCensus(f)])),
+                routedPosts: [], environment: [], ...Object.fromEntries(Object.keys(censusRows).map((f) => [f, declaredCensus(f)])),
                 _quantum: { sliceWork: 1, price: 'work', priceIsCpu: false },
                 _absent: { rows: 0 }, _forkAt: {}, _park: [], _instanceGaps: [],
                 _parkWhy: 'none', _metricsSchema: { families: [{ family: 'scensus', identities: [],

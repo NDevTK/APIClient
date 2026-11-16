@@ -24,14 +24,16 @@ typedef enum {
 
 /* Draw `call` of `api`: the record's value, else the host's draw, recorded. Borrowed for the instance's life. */
 const char *env_record_answer(EnvApi api, uint32_t call);
-/* Whether draw `call` of `api` has answered an ask. */
-int env_record_answered(EnvApi api, uint32_t call);
 /* Why `value` cannot be adopted as draw `call` of the API named `api`, or NULL when it can: a name this build does
    not have, a value outside that API's form, or a value other than the one the record already holds. The three
    are input (a residue, a recipe, a host's document), so they are refused, never asserted on. */
 const char *env_record_refusal(const char *api, uint32_t call, const char *value);
 /* Adopts `value` (asserted adoptable by env_record_refusal); one equal to the record's is no change. */
 void env_record_adopt(const char *api, uint32_t call, const char *value);
+/* Adopts each entry of `text` in order, one `api call value` line each (the result's `environment`, as a host
+   stores it beside a residue): answers NULL, or why the first refused line cannot be adopted, the lines before it
+   having been adopted. The refusal is borrowed; a caller refuses the instance on it. */
+const char *env_record_adopt_lines(const char *text);
 /* A read of `api`'s value by the running flow's path, or, with no flow running, by the host for state every flow
    reads (a cookie's expiry received at host time). */
 void env_record_note_read(EnvApi api);

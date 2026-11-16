@@ -148,7 +148,8 @@ double hr_time_current_time_value(JSContext *ctx);
    into a residue's generation record. */
 double hr_time_session_start(void);
 /* …and hands back when a later session resumes that residue, before any flow reads the current time, so a
-   resumed flow replays the example its first session computed. */
+   resumed flow replays the example its first session computed. A host read before it (a cookie's expiry) has
+   answered the same reading from the environment the zone stated (main.c's qjs_adopt_environment). */
 void hr_time_session_start_adopt(double wall_ms);
 
 #endif

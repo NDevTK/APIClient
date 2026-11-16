@@ -427,14 +427,13 @@ void hr_time_session_start_adopt(double wall_ms)
     char v[24];
     const char *why;
 
-    DCHECK(!env_record_answered(ENV_WALL_CLOCK, 0),
-           "a resumed residue handed back its session's start time after a flow had already read the current time "
-           "against this session's reading — the two reads would disagree about when the session began");
     DCHECK(wall_ms == floor(wall_ms) && wall_ms >= 0, "a recorded session start is not a whole millisecond");
     snprintf(v, sizeof v, "%.0f", wall_ms);
     why = env_record_refusal("wall-clock", 0, v);
-    DCHECKF(why == NULL, "a resumed residue's session start was refused by the environment record: %s",
-            why ? why : "");
+    /* The record may already answer it: the zone states the residue's environment before the jar's first
+       receipt (main.c's qjs_adopt_environment), and a cookie's expiry reads it there. */
+    DCHECKF(why == NULL, "a resumed residue's session start disagrees with the environment record, which a read "
+            "before the resume answered with another session's start: %s", why ? why : "");
     env_record_adopt("wall-clock", 0, v);
 }
 

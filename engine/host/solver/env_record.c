@@ -14,7 +14,6 @@ typedef struct {
     EnvApi api;
     uint32_t call;
     char *value;     /* owned */
-    int answered;    /* an ask has been answered with `value` */
 } EnvEntry;
 
 static EnvEntry *g_env;
@@ -102,14 +101,7 @@ const char *env_record_answer(EnvApi api, uint32_t call) {
         g_drawing = ENV_API_N;
         e = env_insert(api, call, v);
     }
-    e->answered = 1;
     return e->value;
-}
-
-int env_record_answered(EnvApi api, uint32_t call) {
-    const EnvEntry *e = env_find(api, call);
-
-    return e != NULL && e->answered;
 }
 
 static int env_api_of(const char *name) {
@@ -140,6 +132,44 @@ void env_record_adopt(const char *api, uint32_t call, const char *value) {
     v = reclaim_strdup(value);
     CHECK(v != NULL, "env_record: OOM adopting an entry");
     env_insert((EnvApi)env_api_of(api), call, v);
+}
+
+/* One `api call value` line of `text` at `*at`, advancing past it: 1, 0 at the end, or -1 when malformed. */
+static int env_line(const char **at, char *api, size_t api_n, uint32_t *call, char *value, size_t value_n) {
+    const char *p = *at, *end = strchr(p, '\n');
+    const char *sp1, *sp2;
+    char *stop;
+    unsigned long c;
+
+    if (!*p) return 0;
+    if (!end) end = p + strlen(p);
+    *at = *end ? end + 1 : end;
+    sp1 = memchr(p, ' ', (size_t)(end - p));
+    sp2 = sp1 ? memchr(sp1 + 1, ' ', (size_t)(end - sp1 - 1)) : NULL;
+    if (!sp2 || sp1 == p || sp2 == sp1 + 1 || sp2 + 1 == end || memchr(sp2 + 1, ' ', (size_t)(end - sp2 - 1)) ||
+        (size_t)(sp1 - p) >= api_n || (size_t)(end - sp2 - 1) >= value_n || sp1[1] < '0' || sp1[1] > '9')
+        return -1;
+    c = strtoul(sp1 + 1, &stop, 10);
+    if (stop != sp2 || c > UINT32_MAX) return -1;
+    memcpy(api, p, (size_t)(sp1 - p)); api[sp1 - p] = 0;
+    memcpy(value, sp2 + 1, (size_t)(end - sp2 - 1)); value[end - sp2 - 1] = 0;
+    *call = (uint32_t)c;
+    return 1;
+}
+
+const char *env_record_adopt_lines(const char *text) {
+    char api[64], value[64];
+    uint32_t call;
+    const char *at, *why;
+    int r;
+
+    DCHECK(text != NULL, "an environment's lines were adopted from no text");
+    for (at = text; (r = env_line(&at, api, sizeof api, &call, value, sizeof value)) != 0;) {
+        if (r < 0) return "an environment line is not `api call value`";
+        if ((why = env_record_refusal(api, call, value))) return why;
+        env_record_adopt(api, call, value);
+    }
+    return NULL;
 }
 
 void env_record_note_read(EnvApi api) {

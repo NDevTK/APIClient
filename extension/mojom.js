@@ -896,6 +896,19 @@
             why: "\"\" when the recipe is queued, else solve_recipe_member's reason for refusing it" },
           WORKING_SET] },
 
+      /* The environment a resumed residue ran under (main.c's qjs_adopt_environment), crossing after `Init` and
+         before `ReceiveCookies`: a cookie's expiry is the instance's first clock read. */
+      { ordinal: 42, name: "AdoptEnvironment",
+        params: [
+          { name: "lines", type: "string", retained: false,
+            why: "one `api call value` line per entry of the `environment` the parked instance's result stated, " +
+                 "which this zone stored beside its residue; the engine reads them as input and refuses one its " +
+                 "record cannot adopt" }],
+        reply: [
+          { name: "refusal", type: "string",
+            why: "\"\" when every line is adopted, else the environment record's reason for refusing one" },
+          WORKING_SET] },
+
       /* Set-Cookie fields for this instance's jar (main.c's qjs_receive_cookies): every pair of a response the
          zone fetched whose URL has this cluster's origin, crossing after `Init` and before `Begin` for the
          root, and before `Join` for a joined document. */

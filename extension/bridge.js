@@ -444,6 +444,19 @@ function docRoutedPost(p, f) {
            typeof s.shape === "string" && typeof s.path === "string")
     ? null : f + " is not {id: 16 hex, target, targetOrigin, relation, symbols: [{source, shape, path}, ...]}";
 }
+/* A row of `environment` (solver/env_record.h): one value the instance's environment supplied, by API and call.
+   The engine refuses a name or a value it cannot adopt; this zone asks only that each field can cross as one
+   `api call value` line (environmentLines). */
+function docEnvironmentEntry(e, f) {
+  return docIsRecord(e) && typeof e.api === "string" && /^[a-z][a-z0-9-]*$/.test(e.api) &&
+         Number.isSafeInteger(e.call) && e.call >= 0 && typeof e.value === "string" && /^[!-~]+$/.test(e.value)
+    ? null : f + " is not {api: a lower-case name, call: a count, value: printable ASCII with no space}";
+}
+/* The `environment` a result states, as the lines main.c's qjs_adopt_environment reads: one `api call value` per
+   entry, in the result's order. */
+function environmentLines(env) {
+  return env.map((e) => e.api + " " + e.call + " " + e.value).join("\n");
+}
 /* A row of `_instanceGaps` (solver/gap_report.h): one DFAIL construct the engine instance crossed in a release
    build, by the construct's file and message, with a line that locates it and its lifetime count of crossings. */
 function docGap(g, f) {
@@ -568,6 +581,7 @@ function resultDocumentRefusal(r, complete) {
     docArray(r.pageErrors, "pageErrors") ||
     docArray(r.pageErrorsRetracted, "pageErrorsRetracted") || docArray(r.pageErrorsExplored, "pageErrorsExplored") ||
     docArray(r.routedPosts, "routedPosts") || docEach(r.routedPosts, "routedPosts", docRoutedPost) ||
+    docArray(r.environment, "environment") || docEach(r.environment, "environment", docEnvironmentEntry) ||
     /* Present on every document, so its absence is refused: an empty list states that the instance crossed no
        unbuilt code, which a document without the field does not state. */
     docArray(r._instanceGaps, "_instanceGaps") || docEach(r._instanceGaps, "_instanceGaps", docGap);
@@ -1835,7 +1849,8 @@ async function frontierResidency() {
       /* `provenance` goes through frontierProvenance, so an entry predating the field leaves stating the word
          its population supports. */
       const shed = { key: e.key, sourceUrl: e.sourceUrl, topLevelUrl: e.topLevelUrl, origin: e.origin,
-                     responseHeaders: e.responseHeaders, recipes: e.recipes, value: e.value, pulls: e.pulls, at: e.at,
+                     responseHeaders: e.responseHeaders, recipes: e.recipes, environment: e.environment,
+                     value: e.value, pulls: e.pulls, at: e.at,
                      credentialed: e.credentialed, provenance: frontierProvenance(e), arrival: frontierArrival(e),
                      sandbox: frontierSandbox(e), addressSpace: frontierAddressSpace(e), shed: true };
       frontierRecord(shed, "was shed to the configured share");
@@ -2434,7 +2449,8 @@ async function _frontierRederive(e, held) {
     return { bytes: r.body, headers: r.headers };
   }
   const strandedEntry = { key: e.key, sourceUrl: e.sourceUrl, topLevelUrl: e.topLevelUrl, origin: e.origin,
-                          responseHeaders: e.responseHeaders, recipes: e.recipes, value: e.value,
+                          responseHeaders: e.responseHeaders, recipes: e.recipes, environment: e.environment,
+                          value: e.value,
                           pulls: e.pulls, at: e.at, credentialed: e.credentialed, provenance: frontierProvenance(e),
                           arrival: frontierArrival(e), sandbox: frontierSandbox(e),
                           addressSpace: frontierAddressSpace(e), shed: true, stranded: true };
@@ -3832,9 +3848,6 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   /* And the module this renderer runs, which this zone instantiated from programOnce's bytes: the engine's
      binary digest is this statement, never one a residue makes about itself (SECURITY.md). */
   await rend.renderer.setBinaryDigest({ digest: await programDigest() });
-  /* And the Set-Cookie fields the zone holds for this cluster, the root document's own response's among them,
-     in the same window: the jar has them before the root's first script runs. */
-  await zoneOpenJar(eng);
   /* Never 0: document_bundle_id folds an empty scan to 1, since a 0 would key every unidentifiable document to
      one frontier entry. */
   /* `>>> 0` because the wire carries an i32 (mojom `int32 bundleId`) for a C `unsigned`; the reader
@@ -3903,6 +3916,20 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   /* …beside this zone's record of the module that parked it, which an entry an older build wrote lacks: the
      engine then replays it rather than restoring. */
   const _writer = _residue !== "" && prior.program !== undefined ? prior.program : "";
+  /* The environment the residue's recipes ran under, stated before the jar opens: a cookie's expiry is the
+     instance's first read of the clock, and an environment stated after it would meet a reading already drawn.
+     An entry an older build wrote carries none, and its instance draws its own. */
+  if (_residue !== "" && typeof prior.environment === "string") {
+    const _refusal = (await rend.renderer.adoptEnvironment({ lines: prior.environment })).refusal;
+    if (_refusal !== "") {
+      const why = "the engine refused the residue's environment: " + _refusal;
+      engineRefuse(eng, why);
+      throw engineBootRefusal(why);
+    }
+  }
+  /* And the Set-Cookie fields the zone holds for this cluster, the root document's own response's among them,
+     after the environment and before Begin: the jar has them before the root's first script runs. */
+  await zoneOpenJar(eng);
   await rend.renderer.begin({ recipes: _residue, writer: _writer });
   bootSpanMark(eng.docId, "begun");
   /* An open referrer policy entry's answer, read after Begin and before any step so it is the parse's
@@ -7231,7 +7258,8 @@ async function admitSeatLand(seat) {
       if (!back) return null;
       doc = frontierDoc({ key: stored.key, sourceUrl: stored.sourceUrl, topLevelUrl: stored.topLevelUrl,
                           origin: stored.origin, responseHeaders: back.headers, html: back.bytes, code: "",
-                          recipes: stored.recipes, value: stored.value, pulls: stored.pulls, at: stored.at,
+                          recipes: stored.recipes, environment: stored.environment, value: stored.value,
+                          pulls: stored.pulls, at: stored.at,
                           credentialed: stored.credentialed, provenance: frontierProvenance(stored),
                           arrival: frontierArrival(stored), sandbox: frontierSandbox(stored),
                           addressSpace: frontierAddressSpace(stored) },
@@ -7768,6 +7796,9 @@ const _hostOps = {
         provenance: _parkProvenance, arrival: eng.msg.arrival, sandbox: eng.msg.sandbox,
         addressSpace: eng.msg.addressSpace,
         credentialed: eng.msg.credentialed, recipes: result._park.join(";"),
+        /* The environment the recipes ran under, which the resuming instance adopts before its jar's first
+           receipt (engineRoot). */
+        environment: environmentLines(result.environment),
         /* The document's Level-1 account: the resumed row's plus this instance's, so service and value are
            carried across every park and session. */
         value: _account.value, pulls: _account.pulls, at: _account.at,
