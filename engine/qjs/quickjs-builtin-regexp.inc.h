@@ -1296,6 +1296,33 @@ static const char *js_regexp_spelling(JSContext *ctx, JSValueConst rx, char flag
     return JS_ToCString(ctx, JS_MKPTR(JS_TAG_STRING, re->pattern));
 }
 
+/* States on `r` (match_literal) the literal every match of the program `bc` holds, for an `r` that is truthy
+   exactly where that program matches the unknown `subject`. 0, or -1 on an allocation refused. A literal
+   holding U+0000 is cut there, since the host reads a C string; a cut run is no longer the whole program. */
+static int js_regexp_match_state(JSContext *ctx, JSValueConst r, JSValueConst subject, const uint8_t *bc)
+{
+    uint32_t *cps;
+    uint8_t *lit;
+    size_t at = 0;
+    int at_start, whole, n, i;
+
+    if (!g_concolic.is(r)) return 0;
+    n = lre_match_literal(bc, NULL, 0, &at_start, &whole);
+    if (n == 0) return 0;
+    cps = js_malloc(ctx, sizeof *cps * (size_t)n);
+    lit = cps ? js_malloc(ctx, (size_t)n * UTF8_CHAR_LEN_MAX + 1) : NULL;
+    if (!lit) { js_free(ctx, cps); return -1; }
+    i = lre_match_literal(bc, cps, n, &at_start, &whole);
+    DCHECK(i == n, "one program answered two literal lengths");
+    for (i = 0; i < n && cps[i] != 0; i++) at += utf8_encode(lit + at, cps[i]);
+    if (i < n) whole = 0;
+    lit[at] = 0;
+    if (at) g_concolic.match_literal(ctx, r, subject, (const char *)lit, at_start, whole);
+    js_free(ctx, lit);
+    js_free(ctx, cps);
+    return 0;
+}
+
 /* §22.2.7.2 RegExpBuiltinExec over an unknown subject, for a regexp that is neither global nor sticky (whose
    lastIndex the algorithm then neither reads into the match nor writes): seeds the matcher from index 0 over
    every String the subject's domain admits (JSConcolicHooks.string_domain). 1 where seeded, 0 where the regexp
@@ -1397,6 +1424,9 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
                 s->result = g_concolic.predicate(ctx, step_arg(&s->hdr, 0), "RegExp.exec", args, 2);
                 JS_FreeCString(ctx, args[0]);
                 if (JS_IsException(s->result)) return -1;
+                re = js_get_regexp(ctx, s->hdr.this_val, true);
+                if (!re || js_regexp_match_state(ctx, s->result, step_arg(&s->hdr, 0), str8(re->bytecode)) < 0)
+                    return -1;
                 r = js_regexp_exec_domain_begin(ctx, s);
                 if (r <= 0) return r;
                 s->hdr.stage = REX_DOMAIN;
@@ -2665,19 +2695,22 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         if (r) return r < 0 ? -1 : r;
         if (!search) {   /* test steps 4-5 */
             /* The built-in matcher over an unknown subject decided the pattern's own predicate of the subject:
-               the answer is that predicate, filed under the subject on the arm a branch takes.
-               Named residual. Not covered: the facet a holding test fixes on the subject's domain where the
-               domain can state it (an anchored literal prefix, a length bound). Next diff builds: the matcher's
-               prefix and length bound over the true arm, filed as the String domain's facets. Absence shows
-               as: a later `startsWith` over the subject that the test's prefix decides still forking. */
+               the answer is that predicate, filed under the subject on the arm a branch takes, with the literal
+               its program fixes (js_regexp_match_state).
+               Named residual. Not covered: a length bound the program fixes (`^[0-9]{3,}$`). Next diff builds:
+               the program's least match length, filed as a bound on the subject's length. Absence shows as: a
+               later `length >= 3` over the subject that the test's true arm decides still forking. */
             if (g_concolic.is(s->res) && builtin && g_concolic.is(s->str)) {
                 char flags[9];
                 const char *args[2] = { js_regexp_spelling(ctx, s->hdr.this_val, flags), flags };
+                JSRegExp *re;
 
                 if (!args[0]) return -1;
                 s->result = g_concolic.predicate(ctx, s->str, "RegExp.test", args, 2);
                 JS_FreeCString(ctx, args[0]);
                 if (JS_IsException(s->result)) return -1;
+                re = js_get_regexp(ctx, s->hdr.this_val, true);
+                if (!re || js_regexp_match_state(ctx, s->result, s->str, str8(re->bytecode)) < 0) return -1;
                 if (g_concolic.is(s->result))
                     g_concolic.type_fix(ctx, s->result, JS_LANG_TYPE_BOOLEAN);   /* step 5 answers a Boolean */
                 return 0;

@@ -250,6 +250,12 @@ typedef struct {
        call result and copied onto a comparison of it with a Number (search_carry). Owned. */
     char *search_recv, *search_tok;
     uint8_t search_last;
+    /* The match a RegExp program's result answers (concolic_match_literal_hook): `match_recv` is the subject's
+       identity, `match_lit` the literal every match holds, at index 0 where `match_at_start`, and absent from a
+       subject the program does not match where `match_whole`. Written on the result and carried through a
+       negation. Owned. */
+    char *match_recv, *match_lit;
+    uint8_t match_at_start, match_whole;
     /* A derivation whose operands are kept (concolic_new_derived_kept): `kept_op` its operation and `kept` its
        `kept_n` operands, all owned, `kept_op` NULL on every other value. */
     char *kept_op;
@@ -317,7 +323,8 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     C_CSTR(shape), C_CSTR(src), C_CSTR(root), C_CSTR(ident), C_CSTR(br_key), C_CSTR(cmp_tok), C_CSTR(cmp_subj),
     C_CSTR(cmp_subj_ident), C_CSTR(typeof_of), C_CSTR(cmp_typeof_of), C_CSTR(rel_tok), C_CSTR(rel_subj),
     C_CSTR(member), C_CSTR(facet_src), C_CSTR(sp_meth), C_CSTR(sp_subj), C_CSTR(key_atom), C_CSTR(str_of),
-    C_CSTR(str_of_shape), C_CSTR(search_recv), C_CSTR(search_tok), C_CSTR(kept_op),
+    C_CSTR(str_of_shape), C_CSTR(search_recv), C_CSTR(search_tok), C_CSTR(match_recv), C_CSTR(match_lit),
+    C_CSTR(kept_op),
     { offsetof(Concolic, sp_args), JS_REC_CSTR_ARRAY, 0, c_sp_nargs, NULL },
     { offsetof(Concolic, conj), JS_REC_CSTR_ARRAY, 0, c_conj_n, NULL },
     { offsetof(Concolic, aff), JS_REC_RECORD, 0, NULL, &AFF_LAYOUT },
@@ -2614,6 +2621,36 @@ void concolic_search_facet(JSValueConst cond, int arm)
     if (r->lo > r->hi) return;
     if (r->lo >= 0) sub_file(c->search_recv, c->search_tok, 1, c->search_last, r->lo, r->hi);
     else if (r->hi <= -1) sub_file(c->search_recv, c->search_tok, 0, c->search_last, -1, -1);
+}
+
+void concolic_match_facet(JSValueConst cond, int arm)
+{
+    const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;
+
+    if (!c || !c->match_recv) return;
+    DCHECK(arm == 0 || arm == 1, "a match's facet was filed for an arm that is neither taken nor not-taken");
+    if (arm) sub_file(c->match_recv, c->match_lit, 1, 0, 0, c->match_at_start ? 0 : INFINITY);
+    else if (c->match_whole) sub_file(c->match_recv, c->match_lit, 0, 0, -1, -1);
+}
+
+/* JSConcolicHooks.match_literal (quickjs.h states the contract): the match facts on `r`, filed by a branch over
+   it (concolic_match_facet). A subject with no identity has no row to file under. */
+static void concolic_match_literal_hook(JSContext *ctx, JSValueConst r, JSValueConst subject, const char *lit,
+                                        int at_start, int whole)
+{
+    Concolic *c = JS_GetOpaque(r, g_concolic_class);
+
+    (void)ctx;
+    DCHECK(c != NULL && concolic_is(subject) && lit && *lit,
+           "a match's literal was stated on a value that is not an unknown, over a subject that is not one, or "
+           "with no literal");
+    DCHECK(c->match_recv == NULL, "a match result was given the literal of a second program");
+    c->match_recv = domain_subject(subject);
+    if (!c->match_recv) return;
+    c->match_lit = reclaim_strdup(lit);
+    CHECK(c->match_lit, "concolic: OOM recording a match's literal");
+    c->match_at_start = (uint8_t)!!at_start;
+    c->match_whole = (uint8_t)!!whole;
 }
 
 /* The whose-mask of an operand: the one in-file read, spelled once because every derivation that threads a root
@@ -6286,6 +6323,17 @@ static void search_carry_fields(Concolic *d, const Concolic *s) {
     d->search_last = s->search_last;
 }
 
+/* The match facts of `s` onto `d`, its negation. */
+static void match_carry_fields(Concolic *d, const Concolic *s) {
+    if (!s->match_recv) return;
+    DCHECK(d->match_recv == NULL, "a negation was given the match facts of two operands");
+    d->match_recv = reclaim_strdup(s->match_recv);
+    d->match_lit = reclaim_strdup(s->match_lit);
+    CHECK(d->match_recv && d->match_lit, "concolic: OOM carrying a match's subject through a negation");
+    d->match_at_start = s->match_at_start;
+    d->match_whole = s->match_whole;
+}
+
 /* A comparison `res` of the unknown `opq` with the concrete `other`: a search result compared with a Number
    carries the search, which decide.c's branch narrows (concolic_search_facet). */
 static void search_carry(JSValueConst res, JSValueConst opq, JSValueConst other) {
@@ -6336,6 +6384,7 @@ static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
     d->cmp_typeof = s->cmp_typeof;
     d->cmp_subj_types = s->cmp_subj_types;
     search_carry_fields(d, s);
+    match_carry_fields(d, s);
     d->rel_op  = s->rel_op;
     d->rel_num = s->rel_num;
     if (s->rel_op != REL_NONE && s->facet_src) {
@@ -11489,6 +11538,7 @@ static JSConcolicHooks g_hooks = {
     .key_value = concolic_key_value_hook,
     .builtin = concolic_builtin_hook,
     .predicate = concolic_predicate_hook,
+    .match_literal = concolic_match_literal_hook,
     .example = concolic_example,
     .call = concolic_call_hook,
     .derived = concolic_new_derived,

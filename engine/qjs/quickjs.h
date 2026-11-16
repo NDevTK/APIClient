@@ -3328,6 +3328,12 @@ typedef struct JSConcolicHooks {
        own spelling (a pattern's source and flags), which a branch over its truthiness files under the subject's
        identity on the arm it takes. */
     JSValue (*predicate)(JSContext *ctx, JSValueConst subject, const char *op, const char *const *args, int n);
+    /* `r`, an unknown a builtin answered over the unknown `subject`, is truthy in exactly the worlds where a
+       RegExp program matches the subject, and every match holds the literal `lit` (UTF-8, lre_match_literal's
+       run): states on `r` what that fixes on the subject, which a branch over r's truthiness files under the
+       subject's identity on the arm it takes. `at_start` and `whole` are lre_match_literal's. */
+    void (*match_literal)(JSContext *ctx, JSValueConst r, JSValueConst subject, const char *lit, int at_start,
+                          int whole);
     /* THE OPERAND'S CONCRETE EXAMPLE, so the operator can RUN THE REAL OPERATION on it and hand the answer
        back as the derived value's example. §solver is explicit that this is the only sound way an example
        propagates — the engine runs the real op on the concrete, never a rule that predicts what it would have
@@ -3472,7 +3478,7 @@ typedef struct JSConcolicHooks {
     X(derived) X(example) X(call) X(type_fix) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
     X(string_length_reached) X(json_parse) X(member_never_callable) X(has_property) X(to_str)                   \
-    X(builtin) X(predicate) X(lead) X(own_key_mint) X(get_value_base) X(key_stored)
+    X(builtin) X(predicate) X(match_literal) X(lead) X(own_key_mint) X(get_value_base) X(key_stored)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
 JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);

@@ -567,9 +567,10 @@ int         concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op);
 void        concolic_set_candidate(const char *src, const char *root, const char *payload, const char *head,
                                    int lead);
 /* The value a URL-carried base source of `root` begins with, so that every substring facet the running flow
-   filed on it holds (concolic_search_facet): each occurring token at the lowest index its set admits, then each
-   tuple the path holds its list to carry (concolic_tuple_facet) as `name=x&`, the payload to follow. Without the component's prefix; owned. NULL where the base is not URL-carried, nothing is
-   filed, or the facets admit no such head. A candidate, decided by re-execution and the fire.
+   filed on it holds (concolic_search_facet, concolic_match_facet): each occurring token at the lowest index its
+   set admits, then each tuple the path holds its list to carry (concolic_tuple_facet) as `name=x&`, the payload
+   to follow. Without the component's prefix; owned. NULL where the base is not URL-carried, nothing is filed,
+   or the facets admit no such head. A candidate, decided by re-execution and the fire.
    Named residual: not covered — facets on a derivation of the base (`location.search.slice(1).indexOf(t)`)
    and a token or a tuple the payload must also keep out; next diff — map a derivation's facets back through its slice
    offset, and refuse a payload carrying an excluded token; absence shows as a parked search with
@@ -583,6 +584,10 @@ void        concolic_tuple_facet(JSValueConst list, const char *name, int holds)
 /* The branch over a comparison of a search result (an occurrence index, JS_FunctionSearchResult) with a Number,
    on its arm `arm`: narrows the result's set on this path and files what the set proves about the receiver. */
 void        concolic_search_facet(JSValueConst cond, int arm);
+/* The branch over the truthiness of a RegExp match's result (`cond`, or its negation), on its arm `arm`: files
+   the literal the program fixes on the subject, which occurs (at index 0 for an anchored program) on the true
+   arm, and does not occur on the false arm of a program that is the literal alone. */
+void        concolic_match_facet(JSValueConst cond, int arm);
 /* The running flow's further deliveries (flow.h's `cand_dsrc`/`cand_dval`), installed after its candidate at
    every switch-in: each a cross-document message's data or origin source whose read answers the value its JSON
    text spells, the payload's own delivery included where the search injects inside that message. */

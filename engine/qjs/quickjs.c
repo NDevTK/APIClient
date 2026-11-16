@@ -78893,7 +78893,7 @@ static const char *const js_str_matchAll_steps[];
 static const char *const js_str_search_steps[];
 static const JSTrampStepDef js_str_match_def =
     { sizeof(JSStrMatch), js_str_match_step, js_str_match_fini, JS_ATOM_Symbol_match, .visit = js_str_match_visit,
-      .algorithm = "22.1.3.13 String.prototype.match", .steps = js_str_match_steps };
+      .algorithm = "22.1.3.13 String.prototype.match", .steps = js_str_match_steps, .match_of_arg0 = 1 };
 static const JSTrampStepDef js_str_matchAll_def =
     { sizeof(JSStrMatch), js_str_match_step, js_str_match_fini, JS_ATOM_Symbol_matchAll, .visit = js_str_match_visit,
       .algorithm = "22.1.3.14 String.prototype.matchAll", .steps = js_str_matchAll_steps };
@@ -83142,6 +83142,22 @@ static int js_concolic_call_prefix_step(JSContext *ctx, JSConcolicCall *s)
     return 0;
 }
 
+static int js_regexp_match_state(JSContext *ctx, JSValueConst r, JSValueConst subject, const uint8_t *bc);
+/* The literal a match of argument 0's program fixes on the unknown receiver, stated on the call's unknown result
+   where the callee declares match_of_arg0 (js_regexp_match_state). 0, or -1 on an allocation refused. */
+static int js_concolic_call_match_state(JSContext *ctx, JSConcolicCall *s)
+{
+    JSObject *fp = JS_VALUE_GET_TAG(s->cb[1]) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(s->cb[1]) : NULL;
+
+    if (!fp || fp->class_id != JS_CLASS_C_FUNCTION || fp->u.cfunc.cproto != JS_CFUNC_step ||
+        !tramp_step_def_of(s->cb[1])->match_of_arg0 ||
+        s->hdr.argc < 1 || !g_concolic.is(s->hdr.this_val) || g_concolic.is(s->hdr.argv[0]) ||
+        !js_concolic_call_regexp_builtin(ctx, s->hdr.argv[0]))
+        return 0;
+    return js_regexp_match_state(ctx, s->result, s->hdr.this_val,
+                                 str8(JS_VALUE_GET_OBJ(s->hdr.argv[0])->u.regexp.bytecode));
+}
+
 static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSConcolicCall *s = st;
@@ -83201,7 +83217,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
                                         (JSValueConst *)s->hdr.argv, JS_UNDEFINED);
             /* The hook's own throw (a callee no remaining type of its parent holds) is the call's completion. */
             if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; return -1; }
-            return 0;
+            return js_concolic_call_match_state(ctx, s);
         }
         s->hdr.stage = CCALL_RUN;
         *out_cb = s->cb;
@@ -83238,6 +83254,7 @@ static int js_concolic_call_step(JSContext *ctx, void *st, JSValue cb_result, JS
         if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; return -1; }
         if (JS_IsUndefined(s->thrown) && g_concolic.is(s->result)) {
             js_concolic_call_unit_map(ctx, s);
+            if (js_concolic_call_match_state(ctx, s) < 0) return -1;
             r = js_concolic_call_prefix_begin(ctx, s);
             if (r < 0) return -1;
             if (r) s->hdr.stage = CCALL_PREFIX;

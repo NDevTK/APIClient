@@ -84,6 +84,11 @@ int lre_get_flags(const uint8_t *bc_buf);
 /* The one-character set a non-sticky program matches at every position and only there, as sorted inclusive
    pairs (the first `cap` written); its pair count, or -1 where the program is not one such class. */
 int lre_char_class(const uint8_t *bc_buf, uint32_t *pairs, int cap);
+/* The literal every String the program matches holds: the code points of the program's leading run of exact
+   character opcodes (the first `cap` written), its length or 0. `*at_start` where every match begins at index 0
+   (the run follows a non-multiline `^`), `*whole` where the program is that literal alone, unanchored, and reads
+   no lastIndex, so a subject it does not match holds no occurrence of it. */
+int lre_match_literal(const uint8_t *bc_buf, uint32_t *cps, int cap, int *at_start, int *whole);
 const char *lre_get_groupnames(const uint8_t *bc_buf);
 /* ---- One MATCH, suspendably. ------------------------------------------------------------------------
    lre_exec_backtrack's interpreter loop never recursed — it has always been an explicit backtracking stack —

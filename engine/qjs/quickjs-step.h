@@ -387,6 +387,11 @@ typedef struct JSTrampStepDef {
        (§22.1.3.9 String.prototype.indexOf), JS_SEARCH_RESULT_LAST for the last at or before it (§22.1.3.11
        String.prototype.lastIndexOf); 0 for any other. Read through JS_FunctionSearchResult. */
     unsigned char search_result;
+    /* Whether the algorithm's result, over an argument 0 that is a RegExp whose protocol is all builtins, is null
+       in exactly the worlds where that RegExp's program matches nowhere in ToString(this value): §22.1.3.13
+       String.prototype.match, whose step 3.b.i answers §22.2.6.8's, null at its step 5 and step 10.b.i exactly
+       there. Read by the unknown-callee [[Call]] machine. */
+    uint8_t match_of_arg0;
     /* Whether the algorithm is §22.1.3.23 String.prototype.split ( separator, substringLimit ), whose result over
        a String separator is the receiver's ranges in order. Read through JS_FunctionIsStringSplit. */
     uint8_t string_split;
