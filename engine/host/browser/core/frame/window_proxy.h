@@ -378,7 +378,7 @@ long long window_proxy_destroy_releases(void);
  * question rather than a detail beside it.
  *
  * A RECORD THE COLLECTOR HAS ALREADY TAKEN ANSWERS FALSE, and that is a POSITIVE STATEMENT rather than a
- * default filling a hole: proxy_finalizer frees the record whole, so a proxy with none holds no binding to
+ * default filling a hole: the runtime releases the record whole, so a proxy with none holds no binding to
  * anything and nothing can read a realm through it. §7.5.10's own note is why that case exists at all — "Even
  * after destruction, the Document object itself might still be accessible to script, in the case where we are
  * destroying a child navigable" — so the proxy and the realm are two objects one collection may take in
@@ -387,7 +387,7 @@ long long window_proxy_destroy_releases(void);
  * PURE: no allocation, no JS value touched, no reference taken, no page code run — it is called from inside a
  * collection (the realm-teardown hook fires there), where allocating or dup'ing would re-enter the walk that
  * is running, and where a COW capture would dup values onto an object being torn down. It reads the record
- * through the route proxy_finalizer and proxy_gc_mark take for that same reason, and it tests the `window`
+ * through JS_GetAnyOpaque for that same reason, and it tests the `window`
  * slot's TAG without dereferencing it, because the Window may itself already have been finalized. */
 bool window_proxy_realm_dangling(JSValueConst proxy, JSContext *realm);
 

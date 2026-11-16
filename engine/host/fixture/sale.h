@@ -701,6 +701,27 @@ static const char HTML_SALEMARK[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* `sale`'s shape where the busy arm opens a named popup before its loop (HTML §7.2.2.1 window open steps), so the
+   member sold beside the owing one holds a WindowProxy born in its own flow, its navigable's record unmaterialized;
+   its report reads the popup's `closed`, `name` and `opener` back, and asks the rules for choosing a navigable for
+   the same name again, which answers the navigable the member held. */
+static const char HTML_SALEWPROXY[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slWpOwe = location.hash === '#owe';"
+    "if (slWpOwe) {"
+    "  fetch('/api/sl-wproxy-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-wproxy-done?b=' + t.length); });"
+    "} else {"
+    "  var slWpW = open('', 'slwp');"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-wproxy-busy?n=' + slN + '&c=' + (slWpW.closed ? 1 : 0) + '&m=' + slWpW.name +"
+    "        '&o=' + (slWpW.opener === window ? 1 : 0) + '&s=' + (open('', 'slwp') === slWpW ? 1 : 0));"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
 /* `saleawait`'s shape where the promise the activation awaits is rejected before the busy loop, so the member
    sold beside the owing one holds the rejection's queued reaction job, whose handler is the await continuation's
    reject function alone, with the activation still suspended at its await; its report reads the caught reason. */

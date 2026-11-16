@@ -1964,7 +1964,7 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-store-owed", "/api/sl-take-owed", "/api/sl-await-owed",
                                         "/api/sl-indexof-owed", "/api/sl-pairs-owed", "/api/sl-wide-owed",
                                         "/api/sl-dom-owed", "/api/sl-tokens-owed", "/api/sl-mark-owed",
-                                        "/api/sl-awaitrej-owed", "/api/sl-drive-owed" };
+                                        "/api/sl-awaitrej-owed", "/api/sl-drive-owed", "/api/sl-wproxy-owed" };
 
     urls = tf_sale_big_act(tf_sale_many_act(urls));
     if (g_tf_pressure_none) return urls;
@@ -3327,6 +3327,7 @@ TF_DOCS[] = {
     { "saledom", HTML_SALEDOM },
     { "saletokens", HTML_SALETOKENS },
     { "salemark", HTML_SALEMARK },
+    { "salewproxy", HTML_SALEWPROXY },
     { "saleawaitrej", HTML_SALEAWAITREJ },
     { "layoutshed", HTML_LAYOUTSHED, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 1 },
     { "cssparsetwin", HTML_CSSPARSETWIN },
@@ -20902,6 +20903,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     int dmw = 1, dmr = 1, tlw = 1, tlr = 1, pmw = 1, pmr = 1, ajw = 1, ajr = 1;
     const char *dmwwhy = NULL, *dmrwhy = NULL, *tlwwhy = NULL, *tlrwhy = NULL, *pmwwhy = NULL, *pmrwhy = NULL;
     const char *ajwwhy = NULL, *ajrwhy = NULL;
+    int wpw = 1, wpr = 1;
+    const char *wpwwhy = NULL, *wprwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
     const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL, *mpwhy = NULL;
@@ -21312,6 +21315,20 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                                     && param_value_is(js, "/api/sl-mark-busy", "k", "1"),
                  "NOT REACHED: no /api/sl-mark-busy?n=100000&m=slpm&d=3&k=1 record, so the member holding its own "
                  "PerformanceMark did not return within the session reading its name, detail and brand");
+        fold_row(&wpw, &wpwwhy, armed, unarmed);
+        fold_row(&wpw, &wpwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class WindowProxy #"),
+                 "a sale waited on a navigable's proxy (`class WindowProxy`), or the result carries no "
+                 "`waitsGapKinds`: the member's own popup was not written");
+        fold_row(&wpr, &wprwhy, armed, unarmed);
+        fold_row(&wpr, &wprwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&wpr, &wprwhy, param_value_is(js, "/api/sl-wproxy-busy", "n", "100000")
+                                    && param_value_is(js, "/api/sl-wproxy-busy", "c", "0")
+                                    && param_value_is(js, "/api/sl-wproxy-busy", "m", "slwp")
+                                    && param_value_is(js, "/api/sl-wproxy-busy", "o", "1")
+                                    && param_value_is(js, "/api/sl-wproxy-busy", "s", "1"),
+                 "NOT REACHED: no /api/sl-wproxy-busy?n=100000&c=0&m=slwp&o=1&s=1 record, so the member holding its "
+                 "own popup did not return within the session reading the popup's state and choosing it by name");
         fold_row(&ajw, &ajwwhy, armed, unarmed);
         fold_row(&ajw, &ajwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe"),
                  "a sale waited on an await continuation's closure (`class AsyncFunctionReject`), or the result "
@@ -21730,6 +21747,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-tokens-returns", tlr, "slTlOwe", SESS_EXPLORE, tlrwhy },
         { "sale-mark-written", pmw, "slPmOwe", SESS_EXPLORE, pmwwhy },
         { "sale-mark-returns", pmr, "slPmOwe", SESS_EXPLORE, pmrwhy },
+        { "sale-wproxy-written", wpw, "slWpOwe", SESS_EXPLORE, wpwwhy },
+        { "sale-wproxy-returns", wpr, "slWpOwe", SESS_EXPLORE, wprwhy },
         { "sale-awaitrej-written", ajw, "slAjOwe", SESS_EXPLORE, ajwwhy },
         { "sale-awaitrej-returns", ajr, "slAjOwe", SESS_EXPLORE, ajrwhy },
         { "sale-control-reaches", ct, "slCtl", SESS_EXPLORE, cwhy },

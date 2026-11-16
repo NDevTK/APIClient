@@ -72,7 +72,7 @@ typedef struct {
        navigated navigable is materialized at creation, one still holding its initial about:blank Document only
        when something reads through it. */
     JSContext *realm;
-    char      *url;    /* the navigable's address, for a realm not yet materialized (owned) */
+    const char *url;   /* the navigable's address, for a realm not yet materialized (interned) */
     /* HTML §7.3.2.1 "Creating browsing contexts"' unsafeContextCreationTime ("Let unsafeContextCreationTime be the
        unsafe shared current time"), read from the creating flow's clock when §7.4 created this navigable. Its
        initial about:blank's navigation start time is that moment coarsened, and §7.2.2.6 makes the Window's time
@@ -99,7 +99,7 @@ typedef struct {
        walking the tree for the element whose slot names this proxy would cost the tree, and
        create-a-new-child-navigable is given the element.
        A strong reference that closes a cycle on purpose: the element's wrapper holds this proxy in its own hidden
-       slot, which proxy_gc_mark accounts for, as `window` holds the proxy back through the realm's global.
+       slot, which the record's layout marks, as `window` holds the proxy back through the realm's global.
        The reader confirms it against that forward slot (window_proxy_container), which makes it per flow with
        nothing to capture: §7.3.1.6's destroy-a-child-navigable severs the relation by clearing the element's
        content navigable, an ordinary property write the DOM COW delta isolates. */
@@ -115,9 +115,8 @@ typedef struct {
        NULL means nobody stated it, not an answer: a navigable whose parent is a remote proxy is a child navigable
        by §7.3.1.3 and has a container, so core/dom/document.c crashes on the absence rather than reading it as
        §9.7 step 1's null container, which would return `Enabled` for every supported feature.
-       POD and owned by the component, like `top_level_url`: proxy_strdup'd, inside the record a write captures,
-       and never freed on a navigation because a parked flow's saved bytes still name it. */
-    char   *remote_container;
+       Interned (proxy_intern) like `top_level_url`, so a parked flow's saved bytes still name live memory. */
+    const char *remote_container;
     /* What §3.1.3's steps answered, for that same navigable only: HTML §3.1.3 "Ancestor origins"' internal ancestor
        origin objects list, as core/dom/document.h serializes one.
        The slot above's sibling: both are results the creating instance computed because their inputs live in its
@@ -127,17 +126,15 @@ typedef struct {
        NULL means nobody stated it, as above: a navigable whose parent is a remote proxy has ancestors, so
        core/dom/document.c crashes on the absence rather than reading it as the empty list, which would tell a
        cross-origin frame it is the top of its own tree.
-       POD and owned by the component: proxy_strdup'd into the never-released list, inside the record a write
-       captures, so a parked flow's saved bytes name live memory. It is not on PROXY_VALS, which names only this
-       record's JSValues. */
-    char   *remote_ancestor_origins;
+       Interned (proxy_intern), so a parked flow's saved bytes name live memory. */
+    const char *remote_ancestor_origins;
     /* What the container answered to HTML §15.3.2 "The page"'s third margin source, for that same navigable only:
        its `marginheight` and `marginwidth` as core/css/css_presentational_hints.h serializes them. The element is
        in the creating instance, which composes the answer from it at §7.3.1.3's create. NULL means the container
        is in this heap or there is none; navigable_root_frame_owner states it for every navigable rooted under a
        peer parent. POD and owned like the two above. */
-    char   *remote_frame_owner;
-    char   *name;      /* §7.2.2.1's name: the browsing context's, not the element's (owned; see proxy_of) */
+    const char *remote_frame_owner;
+    const char *name;  /* §7.2.2.1's name: the browsing context's, not the element's (interned) */
     /* The name as the page last wrote it when that value was concolic (`window.name = window.name.replace(…)`
        over the attacker's name), so a later read returns the same unknown with its example; `name` then holds
        the example's bytes, which named access compares. JS_UNDEFINED when `name` is the whole value. */
@@ -172,8 +169,8 @@ typedef struct {
        be a different same-origin document with a different container. A creation fact, so like `is_popup` no
        flow changes it.
        One value rather than one field per item, so an item added to the container reaches every mint that must
-       state where its answer comes from. Every string it names is proxy_strdup'd and outlives every flow, so a
-       parked flow resuming onto its saved copy of this POD struct resumes onto live memory.
+       state where its answer comes from. Every string it names is interned (proxy_intern) and outlives every
+       flow, so a parked flow resuming onto its saved copy of this POD struct resumes onto live memory.
        serialized_policy_container_none for a navigable with an address (its container comes with its response)
        and for the root. */
     SerializedPolicyContainer creator_policy;
@@ -186,7 +183,7 @@ typedef struct {
        the base.
        NULL for the root navigable (nothing created it) and for a navigable created with a real address (its
        Document comes from a response and §2.4.3's about base URL is null for it). Owned. */
-    char   *creator_base_url;
+    const char *creator_base_url;
     /* §7.1.5's determine the creation sandboxing flags for this navigable, taken at creation for `creator_policy`'s
        reason: §7.3.2.1 hands this set to the initial about:blank Document as its active sandboxing flag set, and
        the realm that lazily materializes that Document need not be its creator's. A creation fact like
@@ -209,10 +206,9 @@ typedef struct {
        container because it is the same kind of fact: decided by the operation that created the navigable, read
        when a realm is built. §7.4 makes a child navigable inherit its creator's and gives an auxiliary one its own
        address, and §7.4.5's navigation of a top-level traversable moves it while a nested navigable's stays where
-       its creation put it. Per flow like `url`, since navigating a top-level traversable moves it. A POD pointer
-       inside the record a write captures, never freed on a navigation because a parked flow's saved bytes still
-       name the old one. */
-    char   *top_level_url;
+       its creation put it. Per flow like `url`, since navigating a top-level traversable moves it. Interned, so a
+       parked flow's saved bytes still name the old one after a navigation. */
+    const char *top_level_url;
     /* HTML §8.1.3.1's top-level origin, the other field of that pair, separate because its definition says "This
        is distinct from the top-level creation URL's origin when sandboxing, workers, and worklets are involved."
        §7.3.2.1 "Creating browsing contexts" answers them differently (the URL is `about:blank` for a top-level
@@ -423,7 +419,7 @@ static bool proxy_name_creator(JSContext *ctx, const void *rec, const void *fiel
 /* The inverses, in the resuming process (cow.h's CowRecordName `unname`). Each refuses with CHECK a value its name
    could not have handed; a document and a world resolve in this instance's own tables, and an origin is this
    agent's own or a peer's tuple, which by construction is never a document this agent hosts. */
-static char *proxy_strdup(const char *s);
+static const char *proxy_intern(const char *s);
 static const char *proxy_unname_str(JSContext *ctx, JSValueConst name)
 {
     size_t n;
@@ -442,7 +438,7 @@ static void proxy_unname_cstr(JSContext *ctx, void *rec, void *field, JSValueCon
     (void)rec;
     if (JS_IsNull(name)) { *(char **)field = NULL; return; }
     s = proxy_unname_str(ctx, name);
-    *(char **)field = proxy_strdup(s);
+    *(const char **)field = proxy_intern(s);
     JS_FreeCString(ctx, s);
 }
 static void proxy_unname_realm(JSContext *ctx, void *rec, void *field, JSValueConst name)
@@ -590,9 +586,8 @@ static const CowRecord PROXY_REC = { sizeof(ProxyData), PROXY_VALS, 7, .host = &
 /* The read accessor answers the flow's view as a const record and captures nothing; proxy_for_write captures before
    it answers a mutable one, and every write holds that pointer. `origin` is a POD pointer and `doc` a POD id inside
    the captured bytes; a navigation replaces them rather than mutating their targets, so the byte copy describes the
-   binding completely. So the strings are not freed on navigation: a delta's saved bytes still name the old pointer,
-   and freeing it would resume a parked flow onto freed memory. The component owns them and releases them at
-   teardown, one string per navigation, the only arrangement in which a parked flow's binding stays readable. */
+   binding completely. So no string is freed on navigation: a delta's saved bytes still name the old pointer, which
+   is the runtime's interned copy (proxy_intern) and lives as long as any parked flow can. */
 static const ProxyData *proxy_of(JSValueConst v)
 {
     return JS_GetOpaque(v, g_proxy_class);
@@ -609,7 +604,7 @@ static ProxyData *proxy_for_write(JSValueConst v)
 /* Write one of the four slots, never `JS_FreeValue(ctx, p->f); p->f = <build one>;` (see cow.h for the order).
    Releasing the old value is the hazard here: `window` names a global, so giving it back runs the page's own
    platform finalizers, and an allocation in them is a collection (js_trigger_gc's one caller is
-   JS_NewObjectFromShape), which reaches this record through proxy_gc_mark and decrefs whatever the slot still
+   JS_NewObjectFromShape), which reaches this record through its layout's mark and decrefs whatever the slot still
    names. Publishing first keeps the slot correct throughout.
    The record and its layout are bound here, so no site can pass a slot of one record with another's layout. Every
    write goes through it except the two mints: before JS_SetOpaque the record is unreachable by the collector and
@@ -681,23 +676,15 @@ bool window_proxy_is_window(JSContext *ctx, JSValueConst v)
     return same;
 }
 
-/* Every string this proxy has ever held, so a delta that still names an older one resumes onto live memory.
-   A list rather than a single slot for the reason the accessor's comment gives. */
-typedef struct OwnedStr { char *s; struct OwnedStr *next; } OwnedStr;
-static OwnedStr *g_strings;
-
-static char *proxy_strdup(const char *s)
+/* Every string a proxy holds is the runtime's interned copy (JS_REC_INTERNED), which lives until the runtime is
+   freed, so a delta that still names an older one resumes onto live memory and no record frees one. */
+static const char *proxy_intern(const char *s)
 {
-    OwnedStr *e;
-    char *c;
+    const char *c;
+
     if (!s) return NULL;
-    c = reclaim_strdup(s);
-    CHECK(c != NULL, "window proxy: OOM recording an origin");
-    e = lexbor_malloc(sizeof *e);
-    CHECK(e != NULL, "window proxy: OOM recording an origin");
-    e->s = c;
-    e->next = g_strings;
-    g_strings = e;
+    c = JS_InternName(g_wp_rt, s);
+    CHECK(c != NULL, "window proxy: OOM interning a navigable's string");
     return c;
 }
 
@@ -709,9 +696,9 @@ static char *proxy_strdup(const char *s)
    solver/world.c's record warns against), so the key is read off the row's own record at the scan, under
    whichever delta is applied, and the answer is the asking timeline's. Two timelines each holding a realm for one
    name is then a question with two answers rather than a collision.
-   Borrowed, like the remote rows above: proxy_finalizer takes a row out, so this is exactly the set of live
+   Borrowed, like the remote rows above: proxy_index_owner takes a row out, so this is exactly the set of live
    proxies and names keep nothing alive. A scan of either table passes over a row a standing collection's
-   verdict frees (nav_row_gone): the finalizer is about to take it out, and handing the proxy back would take
+   verdict frees (nav_row_gone): its release is about to take it out, and handing the proxy back would take
    a reference on an object being freed. */
 static JSValueConst *g_live_navs;
 static int           g_live_navs_n, g_live_navs_cap;
@@ -743,7 +730,7 @@ static void live_nav_record(JSValueConst proxy)
         g_live_navs = g;
         g_live_navs_cap = cap;
     }
-    g_live_navs[g_live_navs_n++] = proxy;   /* borrowed: proxy_finalizer takes the row out */
+    g_live_navs[g_live_navs_n++] = proxy;   /* borrowed: proxy_index_owner takes the row out */
 }
 
 /* Which of this agent's navigables is the document named `doc`, in the timeline that is asking; JS_UNDEFINED when
@@ -813,67 +800,40 @@ static JSValueConst live_nav_of_global(JSValueConst global)
     return JS_UNDEFINED;
 }
 
-/* The record as a collector entry sees it: JS_GetAnyOpaque, not JS_GetOpaque(val, g_proxy_class).
-   core/agent_state.h states the rule: window_proxy_free gives the class id back and the collection that finalizes
-   this agent's object graph runs after the release column, so a lookup against that id would answer NULL for every
-   proxy a page still held and free none of them. The collector dispatched through the class, so it already has
-   the id. */
-static ProxyData *proxy_collector_record(JSValueConst val)
+/* The live-navigable table is this class's index over its owners (JSRecordLayout.index_owner): a proxy the runtime
+   is about to release leaves it first, since a row names its object by pointer and the next scan would read a freed
+   record, and a proxy a flow graph's read rebuilt enters it, so the restored timeline answers its document with the
+   navigable it held. Called by the runtime with the record whole; it reads only the table and, for a rebuilt one,
+   the record. */
+static void proxy_index_owner(JSValueConst owner, bool present)
 {
-    JSClassID cid = 0;
-
-    return JS_GetAnyOpaque(val, &cid);
-}
-
-static void proxy_finalizer(JSRuntime *rt, JSValue val)
-{
-    ProxyData *p = proxy_collector_record(val);
     int i;
-    (void)rt;
-    /* The live-navigable row goes first, unconditionally: it names this object by pointer, so a row left behind
-       would have the next scan read a freed record's `doc` and hand back a freed proxy. Above the `p` assert
-       because the table's claim is about the object, not the record hanging off it. */
-    for (i = 0; i < g_live_navs_n; i++)
-        if (JS_VALUE_GET_PTR(g_live_navs[i]) == JS_VALUE_GET_PTR(val)) {
-            g_live_navs[i] = g_live_navs[--g_live_navs_n];
-            break;
-        }
-    /* Both mints attach the record with nothing between JS_NewObjectClass and JS_SetOpaque that allocates on the JS
-       heap or returns (proxy_strdup is malloc and JS_DupValue a refcount), so a WindowProxy with no record cannot
-       exist. */
-    DCHECK(p != NULL, "a WindowProxy was finalized with no §7.2.3 record — both mints attach one before the "
-                      "object can reach a collection");
-    JS_FreeValueRT(rt, p->window);
-    JS_FreeValueRT(rt, p->name_val);
-    JS_FreeValueRT(rt, p->created);
-    JS_FreeValueRT(rt, p->parent);
-    JS_FreeValueRT(rt, p->opener);
-    JS_FreeValueRT(rt, p->container);
-    JS_FreeValueRT(rt, p->session_shed);
-    free(p);   /* the strings are the component's, released at teardown — see proxy_of */
-}
 
-static void proxy_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
-{
-    const ProxyData *p = proxy_collector_record(val);
-    /* An unmarked child is worse than a leaked parent: it keeps the internal reference gc_decref subtracts, so
-       gc_scan reads it as rooted from outside the heap and it is never collected. That is what reading the record
-       through a released class id would cost here, silently (core/agent_state.h). */
-    DCHECK(p != NULL, "a WindowProxy was marked with no §7.2.3 record — both mints attach one before the "
-                      "object can reach a collection");
-    /* The Window holds the proxy (as `window`) and the proxy holds the Window: a cycle the collector has to see or
-       every navigable leaks its global. `parent` and `opener` close cycles of their own: a child names its
-       creator's Window, which reaches the child through the element wrapper that holds it. */
-    JS_MarkValue(rt, p->window, mark_func);
-    JS_MarkValue(rt, p->name_val, mark_func);
-    JS_MarkValue(rt, p->created, mark_func);
-    JS_MarkValue(rt, p->parent, mark_func);
-    JS_MarkValue(rt, p->opener, mark_func);
-    /* §7.3.1.3's container closes a tighter cycle: the element's wrapper holds this proxy in a hidden own slot and
-       this record holds the wrapper back, so an unmarked container would leak every `<iframe>` a page inserted
-       together with the navigable it presents. */
-    JS_MarkValue(rt, p->container, mark_func);
-    JS_MarkValue(rt, p->session_shed, mark_func);
+    if (!present) {
+        for (i = 0; i < g_live_navs_n; i++)
+            if (JS_VALUE_GET_PTR(g_live_navs[i]) == JS_VALUE_GET_PTR(owner)) {
+                g_live_navs[i] = g_live_navs[--g_live_navs_n];
+                break;
+            }
+        return;
+    }
+#if APICLIENT_DEV
+    {
+        const ProxyData *p = JS_GetOpaque(owner, g_proxy_class);
+
+        DCHECK(p != NULL && p->doc != 0, "a rebuilt WindowProxy carries no §7.2.3 record or names no document");
+        for (i = 0; i < g_live_navs_n; i++) {
+            const ProxyData *q = JS_GetOpaque(g_live_navs[i], g_proxy_class);
+
+            DCHECK(JS_VALUE_GET_PTR(g_live_navs[i]) != JS_VALUE_GET_PTR(owner),
+                   "a rebuilt WindowProxy is already a row of the live-navigable table — a read builds a fresh object");
+            DCHECK(nav_row_gone(g_live_navs[i]) || q == NULL || q->doc != p->doc || !world_eq(q->creator, p->creator),
+                   "a rebuilt WindowProxy names a document a live navigable of its creating timeline already names — "
+                   "the sale gave the original back, so two navigables would answer one document");
+        }
+    }
+#endif
+    live_nav_record(owner);
 }
 
 /* Materialize the active document: the one place a realm is built. Every member that reads through to the active
@@ -1002,7 +962,7 @@ void window_proxy_navigate(JSContext *ctx, JSValueConst proxy, JSContext *realm,
     wp_set(ctx, proxy, p, &p->window, JS_GetGlobalObject(realm));
     p->doc    = doc;
     /* The old strings are not freed: a parked flow's saved bytes still name them (see proxy_of). */
-    p->url    = proxy_strdup(url);
+    p->url    = proxy_intern(url);
     DCHECK(origin != NULL, "a navigable was navigated to a document with no origin — §7.3.2.1's determine "
                            "the origin answers for every Document, and a navigation's answer is the one the "
                            "LOAD computed, never re-derived here from the address (that second answer is what "
@@ -1016,7 +976,7 @@ void window_proxy_navigate(JSContext *ctx, JSValueConst proxy, JSContext *realm,
     DCHECK(top_level_url != NULL && *top_level_url,
            "a navigable was navigated with no top-level creation URL for the new document's environment — the "
            "realm the caller just built has one, and these two must be the same string");
-    p->top_level_url = proxy_strdup(top_level_url);
+    p->top_level_url = proxy_intern(top_level_url);
     /* Its top-level origin moved with it, from the same caller for the same reason: §7.4.5's fetch gives a
        top-level traversable's new environment the new document's origin and a nested navigable's the parent
        environment's, one decision about the operation's target, so moving the URL without the origin would key
@@ -1063,11 +1023,11 @@ void window_proxy_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t 
     p->realm = NULL;
     wp_set(ctx, proxy, p, &p->window, JS_UNDEFINED);
     p->doc = doc;
-    p->url = proxy_strdup(url);       /* the old strings stay: a parked flow's saved bytes still name them */
+    p->url = proxy_intern(url);       /* the old strings stay: a parked flow's saved bytes still name them */
     DCHECK(origin != NULL, "a navigable was navigated to a peer's document with no origin — the load computed one");
     p->origin = origin;               /* borrowed, and replaced rather than mutated; see the field */
     /* A top-level traversable's environment moves with its document (HTML §8.1.3.1): its address and origin. */
-    p->top_level_url = proxy_strdup(url);
+    p->top_level_url = proxy_intern(url);
     p->top_level_origin = origin;
     p->ever_navigated = 1;
     p->active_document++;
@@ -1189,14 +1149,14 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
     p->name_val = JS_UNDEFINED;
     p->session_shed = JS_UNDEFINED;
     p->realm  = NULL;
-    p->url    = url ? proxy_strdup(url) : NULL;   /* NULL only for the self proxy, whose realm is already built */
+    p->url    = url ? proxy_intern(url) : NULL;   /* NULL only for the self proxy, whose realm is already built */
     p->created = created;
     DCHECK(origin != NULL, "a navigable was created with no origin — §7.3.2.1's determine-the-origin "
                            "answers for every Document, including the initial about:blank one §7.4 creates a "
                            "navigable with, and the answer is a RECORD whose identity the same-origin check "
                            "compares");
     p->origin = origin;   /* borrowed: an origin lives for the agent (core/url/origin.h) */
-    p->name   = name && *name ? proxy_strdup(name) : NULL;
+    p->name   = name && *name ? proxy_intern(name) : NULL;
     /* §7.4 named it: this mint is the one §7.4's create-a-new-navigable reaches, so its name is the navigable's,
        including the empty one `open(url)` with no target gives. */
     p->name_known = 1;
@@ -1215,27 +1175,27 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
        reproduce, and serialized_embedder_policy refuses a NULL. The two values are scalars and ride the struct. */
     p->creator_policy =
         serialized_policy_container(creator_policy.csp && *creator_policy.csp
-                                        ? proxy_strdup(creator_policy.csp) : NULL,
+                                        ? proxy_intern(creator_policy.csp) : NULL,
                                     creator_policy.csp_report_only && *creator_policy.csp_report_only
-                                        ? proxy_strdup(creator_policy.csp_report_only) : NULL,
-                                    proxy_strdup(creator_policy.self_origin),
+                                        ? proxy_intern(creator_policy.csp_report_only) : NULL,
+                                    proxy_intern(creator_policy.self_origin),
                                     serialized_embedder_policy(creator_policy.embedder.value,
-                                                               proxy_strdup(creator_policy.embedder.endpoint),
+                                                               proxy_intern(creator_policy.embedder.endpoint),
                                                                creator_policy.embedder.report_only_value,
-                                                               proxy_strdup(creator_policy.embedder
+                                                               proxy_intern(creator_policy.embedder
                                                                                 .report_only_endpoint)),
                                     /* …and §7.1.7's integrity policy item, deep-copied like the policy text beside
                                        it: this record outlives the call that built it, so a borrowed item would
                                        dangle by the time a deferred realm materializes. */
                                     creator_policy.integrity_policy && *creator_policy.integrity_policy
-                                        ? proxy_strdup(creator_policy.integrity_policy) : NULL,
+                                        ? proxy_intern(creator_policy.integrity_policy) : NULL,
                                     /* …and its referrer policy item, copied for the same reason. */
                                     creator_policy.referrer_policy
-                                        ? proxy_strdup(creator_policy.referrer_policy) : NULL);
+                                        ? proxy_intern(creator_policy.referrer_policy) : NULL);
     /* §7.4's `let creatorBaseURL be null` is the absence of a creator, so NULL is a real state: the root navigable
        has no creator, and a navigable created with an address takes its Document from a response, which §2.4.3
        gives a null about base URL. */
-    p->creator_base_url = creator_base_url && *creator_base_url ? proxy_strdup(creator_base_url) : NULL;
+    p->creator_base_url = creator_base_url && *creator_base_url ? proxy_intern(creator_base_url) : NULL;
     /* §7.1.5's creation sandboxing flags, decided by §7.4's create (see the field). An empty set is the ordinary
        answer (no `<iframe sandbox>`, no propagating opener), not "not yet known": §7.1.5 says a browsing context's
        popup sandboxing flag set starts empty and an absent `sandbox` attribute is an empty iframe sandboxing flag
@@ -1256,7 +1216,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
            "a navigable was created with no TOP-LEVEL CREATION URL — HTML §8.1.3.5 reads it to decide whether "
            "the documents of this navigable are SECURE CONTEXTS, and §7.4 says which url it is: the creator's "
            "for a nested navigable, this navigable's own address for an auxiliary one");
-    p->top_level_url = proxy_strdup(top_level_url);
+    p->top_level_url = proxy_intern(top_level_url);
     /* Every environment has a top-level origin too, asserted separately because it is a separate field with a
        separate answer: §7.3.2.1 gives a top-level browsing context the URL `about:blank` and the origin of the
        initial Document it creates, neither derived from the other. Without one, Permissions §5.1 step 5 would key
@@ -1414,7 +1374,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
     DCHECK(origin != NULL, "a remote navigable was minted with no origin — the peer's principal is what every "
                            "cross-origin filter over this proxy compares, and it is stated by the trusted zone");
     p->origin = origin;   /* borrowed, and never same origin with this agent's; see origin_parse */
-    p->name   = name && *name ? proxy_strdup(name) : NULL;
+    p->name   = name && *name ? proxy_intern(name) : NULL;
     p->name_known = 1;   /* §7.4 named it, in this instance, before the notice crossed */
     DCHECK(JS_IsUndefined(parent) || window_proxy_is(parent),
            "a navigable was minted with a §7.3.1.3 parent that is neither a WindowProxy nor JS_UNDEFINED — §7.2.2.4 "
@@ -1587,7 +1547,7 @@ JSValue window_proxy_for_document(JSContext *ctx, uint32_t doc, const Origin *or
        top-level rather than unknown. Next diff builds: a local navigable rebuildable from an arriving identity,
        which needs the opener policy and §7.1.5 sandboxing flag set window_proxy_new_self takes (fields
        remote_object.c's record does not cross for a hosted document), or the remote reference holding the
-       borrowed live-navigable row alive (proxy_finalizer drops the row while a peer still names it, which is
+       borrowed live-navigable row alive (proxy_index_owner drops the row while a peer still names it, which is
        why this state exists). How its absence shows: in dev, an abort at the hosted-no-navigable assert above on
        an instance whose peer held a reference across a collection; in release, a delivered message whose
        `source` is undefined, or a navigable whose `parent` answers itself while an element in another document
@@ -1820,14 +1780,12 @@ bool window_proxy_destroyed(JSValueConst proxy)
    entry point and not a caller of the accessor above.
    Not proxy_of, the distinction the collector entries draw: there is no flow here. The caller is quickjs's
    realm-teardown hook, which fires inside a collection, where a capture would dup this record's JSValues onto an
-   object being torn down. proxy_finalizer and proxy_gc_mark skip the capture for that reason;
-   this read is narrower than theirs, two field loads and no reference touched. */
+   object being torn down; this read is two field loads and no reference touched. */
 bool window_proxy_realm_dangling(JSValueConst proxy, JSContext *realm)
 {
     JSClassID cid = 0;
-    /* proxy_collector_record's call with its second output kept. The collector may discard the class id because
-       it was dispatched through the class; this caller was handed a value, so the id is the only thing that can
-       say what it holds. JS_GetAnyOpaque for the reason at proxy_collector_record: window_proxy_free gives the
+    /* This caller was handed a value, so the class id is the only thing that can say what it holds.
+       JS_GetAnyOpaque rather than JS_GetOpaque against g_proxy_class: window_proxy_free gives the
        class id back, and the collection that reaches a realm teardown runs after the release column
        (core/dom/document.c: a child navigable's document is released from that hook, inside JS_RunGC or
        JS_FreeRuntime, both after platform_agent_free). */
@@ -1846,7 +1804,7 @@ bool window_proxy_realm_dangling(JSValueConst proxy, JSContext *realm)
            "the realm-borrow question was asked of an object that is not a §7.2.3 WindowProxy — it is answered "
            "by reading a ProxyData off the class opaque, so a foreign class's record would be read with this "
            "record's layout and the answer would be two fields of somebody else's struct");
-    /* The collector already took the record, a positive answer: proxy_finalizer frees a ProxyData whole, so a
+    /* The collector already took the record, a positive answer: the runtime releases a ProxyData whole, so a
        proxy with none holds no binding and no realm can be read through it. §7.5.10's note makes this reachable
        ("Even after destruction, the Document object itself might still be accessible to script, in the case where
        we are destroying a child navigable"), so the proxy and the realm are two objects one collection may take
@@ -2112,7 +2070,7 @@ JSValue window_proxy_name_assign(JSContext *ctx, JSValueConst proxy, JSValueCons
         if (!n) return JS_EXCEPTION;
         wp_set(ctx, proxy, p, &p->name_val, JS_UNDEFINED);
     }
-    p->name = proxy_strdup(n);
+    p->name = proxy_intern(n);
     p->name_known = 1;
     JS_FreeCString(ctx, n);
     return JS_UNDEFINED;
@@ -2810,9 +2768,7 @@ static JSValueConst proxy_target_window(JSContext *ctx, JSValueConst obj, const 
  * installed on §7.2.3's surface is an attribute and can be handed any receiver a page can write (proxy_member_get
  * reads that), but a hook in JSClassExoticMethods is reached by quickjs off the object's own class id, so `obj`
  * is a WindowProxy by construction and its opaque was set by a mint. A defaulted `if (!p) return …` would answer
- * "no such property", success, refusal or an empty window, each indistinguishable from the real answer. The
- * finalizer and gc_mark read their record through proxy_collector_record instead of proxy_of, because they run
- * inside a collection. */
+ * "no such property", success, refusal or an empty window, each indistinguishable from the real answer. */
 static JSValueConst proxy_forwarded_object(JSContext *ctx, JSValueConst obj, JSAtom prop)
 {
     const ProxyData *p = proxy_of(obj);
@@ -3455,7 +3411,7 @@ void window_proxy_set_remote_container(JSValueConst proxy, const char *serialize
     DCHECK(p->remote_container == NULL,
            "a navigable was given a SECOND cross-instance §7.3.1.3 container — the relation is created once, "
            "and a navigable never changes which element presents it");
-    p->remote_container = proxy_strdup(serialized_policy);
+    p->remote_container = proxy_intern(serialized_policy);
 }
 
 const char *window_proxy_remote_container(JSValueConst proxy)
@@ -3479,7 +3435,7 @@ void window_proxy_set_remote_frame_owner(JSValueConst proxy, const char *seriali
     DCHECK(p->remote_frame_owner == NULL,
            "a navigable was given a second cross-instance container frame element — a navigable never changes "
            "which element presents it");
-    p->remote_frame_owner = proxy_strdup(serialized_margins);
+    p->remote_frame_owner = proxy_intern(serialized_margins);
 }
 
 const char *window_proxy_remote_frame_owner(JSValueConst proxy)
@@ -3507,7 +3463,7 @@ void window_proxy_set_remote_ancestor_origins(JSValueConst proxy, const char *se
     DCHECK(p->remote_ancestor_origins == NULL,
            "a navigable was given a SECOND cross-instance §3.1.3 ancestor origins list — the list is a "
            "snapshot taken when its Document was created, so a second statement describes a second creation");
-    p->remote_ancestor_origins = proxy_strdup(serialized_list);
+    p->remote_ancestor_origins = proxy_intern(serialized_list);
 }
 
 const char *window_proxy_remote_ancestor_origins(JSValueConst proxy)
@@ -4135,12 +4091,106 @@ void window_proxy_assert_surface_owned(JSContext *ctx, JSValueConst global)
 }
 #endif
 
+/* The record's layout (quickjs.h's JSRecordLayout), by which the runtime releases and marks it and a flow graph
+   writes it: the seven values, the realm borrowed from `window`, every string as the runtime's interned copy, and
+   the two origins by name. The rest is plain data; `doc` and `creator` are this instance's ids, which a flow
+   graph's in-session form reads back in the process that wrote it. */
+/* An origin by FNV-1a over what recreates the same record, the cross-session form's rule (proxy_name_origin_of):
+   "agent" for this agent's own, and a tuple origin's §7.1.1 serialization where no document.domain of this agent
+   can rewrite it, the `origin` of a document a peer hosts or a top-level origin whose domain is its host. Any other
+   has no name, which a survey records as the record's gap. A name resolves to the first record named by it in
+   this process; two serializations sharing a hash leave the second unnamed. */
+typedef struct { uint32_t name; const Origin *o; const char *key; } ProxyOriginName;
+static ProxyOriginName *g_origin_names;
+static int g_origin_names_n, g_origin_names_cap;
+
+static uint32_t proxy_origin_name_of_key(const Origin *o, const char *key)
+{
+    uint32_t h = 2166136261u;
+    int i;
+
+    for (const char *c = key; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+    if (h == 0) h = 1;
+    for (i = 0; i < g_origin_names_n; i++)
+        if (g_origin_names[i].name == h) return strcmp(g_origin_names[i].key, key) ? 0 : h;
+    if (g_origin_names_n == g_origin_names_cap) {
+        int cap = g_origin_names_cap ? g_origin_names_cap * 2 : 8;
+        ProxyOriginName *g = lexbor_realloc(g_origin_names, (size_t)cap * sizeof *g);
+
+        CHECK(g != NULL, "window proxy: OOM naming an origin for a flow graph");
+        g_origin_names = g;
+        g_origin_names_cap = cap;
+    }
+    g_origin_names[g_origin_names_n++] = (ProxyOriginName){ h, o, proxy_intern(key) };
+    return h;
+}
+static uint32_t proxy_origin_borrow_name(const void *rec, const void *field)
+{
+    const ProxyData *p = rec;
+    const Origin *o = *(const Origin *const *)field;
+    bool fixed;
+
+    DCHECK(field == &p->origin || field == &p->top_level_origin,
+           "a WindowProxy's origin name was asked of a field that is neither of its two origins");
+    if (o == origin_agent()) return proxy_origin_name_of_key(o, "agent");
+    if (origin_is_opaque(o)) return 0;
+    fixed = field == &p->origin ? !world_doc_hosted(p->doc) : origin_effective_domain(o) == origin_host(o);
+    return fixed ? proxy_origin_name_of_key(o, origin_serialized(o)) : 0;
+}
+static void *proxy_origin_borrow_resolve(const void *rec, const void *field, uint32_t name)
+{
+    (void)rec;
+    (void)field;
+    for (int i = 0; i < g_origin_names_n; i++)
+        if (g_origin_names[i].name == name) return (void *)g_origin_names[i].o;
+    return NULL;
+}
+static const JSRecordBorrow PROXY_ORIGIN_BORROW = { "window proxy origin", proxy_origin_borrow_name,
+                                                    proxy_origin_borrow_resolve };
+#define WP_INTERNED(f) { WP_OFF(f), JS_REC_INTERNED, 0, NULL, NULL, NULL, NULL }
+#define WP_ORIGIN(f) { WP_OFF(f), JS_REC_BORROWED, 0, NULL, NULL, &PROXY_ORIGIN_BORROW, NULL }
+static const JSRecordField PROXY_FIELDS[] = {
+    { WP_OFF(realm), JS_REC_REALM, 0, NULL, NULL, NULL, NULL },
+    WP_ORIGIN(origin),
+    WP_ORIGIN(top_level_origin),
+    WP_INTERNED(url),
+    WP_INTERNED(remote_container),
+    WP_INTERNED(remote_ancestor_origins),
+    WP_INTERNED(remote_frame_owner),
+    WP_INTERNED(name),
+    WP_INTERNED(creator_policy.csp),
+    WP_INTERNED(creator_policy.csp_report_only),
+    WP_INTERNED(creator_policy.self_origin),
+    WP_INTERNED(creator_policy.embedder.endpoint),
+    WP_INTERNED(creator_policy.embedder.report_only_endpoint),
+    WP_INTERNED(creator_policy.integrity_policy),
+    WP_INTERNED(creator_policy.referrer_policy),
+    WP_INTERNED(creator_base_url),
+    WP_INTERNED(top_level_url),
+};
+#undef WP_INTERNED
+#undef WP_ORIGIN
+/* A rebuilt record's plain bytes are input: a document, an origin, flags that are flags, and a realm exactly where
+   a Window is held (the realm is borrowed from it). */
+static bool proxy_record_valid(const void *rec)
+{
+    const ProxyData *p = rec;
+
+    return p->doc != 0 && p->origin != NULL && p->name_known <= 1 && p->is_popup <= 1 && p->is_auxiliary <= 1 &&
+           p->ever_navigated <= 1 && p->created_by_web_content <= 1 && p->closing <= 1 && p->destroyed <= 1 &&
+           p->bc_discarded <= 1 && (p->realm != NULL) == JS_IsObject(p->window);
+}
+static const JSRecordLayout PROXY_LAYOUT = {
+    .size = sizeof(ProxyData), .val_off = PROXY_VALS, .n_val = 7, .fields = PROXY_FIELDS,
+    .n_fields = (int)(sizeof PROXY_FIELDS / sizeof PROXY_FIELDS[0]), .valid = proxy_record_valid,
+    .index_owner = proxy_index_owner,
+};
+
 void window_proxy_init(JSContext *ctx)
 {
     /* §7.2.3.5's cross-origin branch is the class's, not the prototype's: it runs before the prototype walk, which
        is why a name that is not a member can be refused at all. */
-    JSClassDef d = { "WindowProxy", .finalizer = proxy_finalizer, .gc_mark = proxy_gc_mark,
-                     .exotic = &PROXY_EXOTIC };
+    JSClassDef d = { "WindowProxy", .exotic = &PROXY_EXOTIC, .record = &PROXY_LAYOUT };
     JSRuntime *rt = JS_GetRuntime(ctx);
     int i;
 
@@ -4207,8 +4257,8 @@ void window_proxy_init(JSContext *ctx)
     for (i = 0; i < XO_FALLBACK_N; i++)
         agent_state_atom(WP_COMPONENT, &g_xo_fallback[i],
                          "one of §7.2.1.3.2 CrossOriginPropertyFallback ( P )'s names, interned");
-    agent_state_ptr(WP_COMPONENT, &g_strings, "every origin and name string a proxy of this agent recorded");
     agent_state_ptr(WP_COMPONENT, &g_live_navs, "every live WindowProxy of this agent, scanned on its per-flow doc");
+    agent_state_ptr(WP_COMPONENT, &g_origin_names, "every origin a flow graph wrote a WindowProxy's record by name");
     /* §7.2.2.1's name is an attacker source where it is minted unknown (window_proxy_name_value): another
        document names this navigable and then navigates it here. */
     concolic_declare_source(WP_COMPONENT, WINDOW_NAME_SRC, "", 0, SRC_DELIVER_NAVIGABLE_NAME);
@@ -4229,7 +4279,6 @@ JSValue window_proxy_proto(JSContext *ctx)
    JS_FreeAtom would (JS_FreeAtom is JS_FreeAtomRT(ctx->rt, a)). */
 void window_proxy_free(JSRuntime *rt)
 {
-    OwnedStr *e = g_strings;
     int i;
 
     /* Not `if (!g_wp_rt) return;`: this runs from a release column that runs only where platform_agent_init ran,
@@ -4245,8 +4294,6 @@ void window_proxy_free(JSRuntime *rt)
            "and its six pool entries are registrations in that runtime, and giving them back against another "
            "frees atoms of a heap this component never interned into");
     concolic_undeclare_sources(WP_COMPONENT);
-    while (e) { OwnedStr *n = e->next; free(e->s); free(e); e = n; }
-    g_strings = NULL;
     /* §7.2.1.3.1 CrossOriginProperties ( O )'s and §7.2.1.3.2 CrossOriginPropertyFallback ( P )'s names,
        released with the agent that interned them. */
     for (i = 0; i < CROSS_ORIGIN_NAME_N; i++) { JS_FreeAtomRT(rt, g_xo_atom[i]); g_xo_atom[i] = JS_ATOM_NULL; }
@@ -4256,6 +4303,9 @@ void window_proxy_free(JSRuntime *rt)
     free(g_live_navs);
     g_live_navs = NULL;
     g_live_navs_n = g_live_navs_cap = 0;
+    free(g_origin_names);
+    g_origin_names = NULL;
+    g_origin_names_n = g_origin_names_cap = 0;
     /* The step-9 ask is a census of one agent, like navigable.h's three, so it goes back with the agent that
        performed the releases rather than accumulating across a host that builds a second browser. */
     g_step9_releases = 0;
@@ -4269,8 +4319,8 @@ void window_proxy_free(JSRuntime *rt)
     g_xo_getter_slot = JS_INVALID_CLASS_ID;
     /* The class id, for core/agent_state.h's reason: a class is registered in a runtime and the id names a class
        that is gone, so every JS_GetOpaque against it would answer about whichever class the next agent's runtime
-       hands that number to. proxy_finalizer and proxy_gc_mark read the record through JS_GetAnyOpaque because
-       this line runs before the collection that reaches them. */
+       hands that number to. The record's release and mark are the runtime's, by the class's layout, which this id
+       does not reach. */
     g_proxy_class = 0;
     /* the prototypes are the realms', released with their contexts, and the origins are the agent's, released by
        origin_release with everything else that outlives a realm */

@@ -1180,7 +1180,7 @@ typedef enum JSRecordKind {
     JS_REC_PTR_ARRAY,     /* an owned array of `count` owned pointers to records laid out by `sub`, or NULL */
     JS_REC_RECORD,        /* an owned pointer to one record laid out by `sub`, or NULL */
     JS_REC_VALUE_IF,      /* JSValue: owned where `count` answers nonzero, and not a value otherwise */
-    JS_REC_INTERNED,      /* const char *: a name the runtime interns and owns (js_ab_codec_intern), or NULL */
+    JS_REC_INTERNED,      /* const char *: a name the runtime interns and owns (JS_InternName), or NULL */
     JS_REC_NULL,          /* a pointer the record holds only before an object owns it, NULL from then on */
     JS_REC_REALM,         /* JSContext *: a realm the record borrows, which outlives it */
     JS_REC_OWNER,         /* JSValue: the object whose record this is, not owned; a class's own layout only */
@@ -1240,7 +1240,15 @@ struct JSRecordLayout {
     /* The family's concrete layouts, NULL for a record of one shape; a family states no values or fields of its
        own, and `size` is the header every concrete layout begins with. A class's own layout only. */
     const JSRecordVariants *variants;
+    /* A component's index over the class's owners, which the runtime does not hold: told `false` of an owner
+       the runtime is about to release, its record still whole, and `true` of an owner a flow graph's read
+       rebuilt, once every record of the graph is resolved. It frees and marks nothing and allocates nothing on
+       the JS heap. NULL for a class nothing indexes. A class's own layout only. */
+    void (*index_owner)(JSValueConst owner, bool present);
 };
+
+/* The runtime's one copy of `s` (JS_REC_INTERNED), which lives until the runtime is freed; NULL on OOM. */
+JS_EXTERN const char *JS_InternName(JSRuntime *rt, const char *s);
 
 typedef void JSClassFinalizer(JSRuntime *rt, JSValueConst val);
 typedef void JSClassGCMark(JSRuntime *rt, JSValueConst val,

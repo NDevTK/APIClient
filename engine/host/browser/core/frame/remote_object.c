@@ -634,7 +634,7 @@ char *remote_object_encode(JSContext *ctx, JSValueConst v)
      * reference per (doc, gen, id) for exactly that reason. THE KEEPING IS window_proxy.c's, because a navigable's
      * proxy is the navigable's, and its row BORROWS: core/dom/document.h refuses an OWNING table keyed by
      * document, and correctly, since a navigable is created per `open()` per flow and owning rows would root
-     * every one the frontier ever made. A borrowed row is cleared by proxy_finalizer, so the table is the set
+     * every one the frontier ever made. A borrowed row is cleared at the proxy's release (proxy_index_owner), so the table is the set
      * of remote navigables still alive and keeps nothing alive itself. */
     {
         JSValueConst nav = window_proxy_navigable_of(ctx, v);   /* the two spellings, resolved in one place */

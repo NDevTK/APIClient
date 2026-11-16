@@ -6388,6 +6388,8 @@ static void js_record_field_check(const JSRecordField *f, const JSRecordLayout *
             "kind needs, or carries one it does not", (unsigned)f->off, (int)f->kind);
     DCHECKF(f->kind != JS_REC_OWNER || top, "a record layout's field at offset %u is its owner's reference in a "
             "sub-record, which no object owns", (unsigned)f->off);
+    DCHECKF(!f->sub || !f->sub->index_owner, "a record layout's field at offset %u names a sub-record that "
+            "indexes owners, which no object owns", (unsigned)f->off);
     DCHECKF(!f->sub || f->sub->runtime_memory == l->runtime_memory,
             "a record layout's field at offset %u names a sub-record from another allocator — a record and "
             "everything it owns come from one", (unsigned)f->off);
@@ -10621,6 +10623,8 @@ static void free_object(JSRuntime *rt, JSObject *p)
         (*finalizer)(rt, JS_MKPTR(JS_TAG_OBJECT, p));
     if (rt->class_array[p->class_id].record && p->u.opaque) {
         const JSRecordLayout *l = js_record_concrete(rt->class_array[p->class_id].record, p->u.opaque);
+        if (rt->class_array[p->class_id].record->index_owner)
+            rt->class_array[p->class_id].record->index_owner(JS_MKPTR(JS_TAG_OBJECT, p), false);
         js_record_release(rt, p->u.opaque, l);
         js_record_free(rt, l, p->u.opaque);
     }
@@ -47835,6 +47839,10 @@ static bool fg_class_is_brand(JSRuntime *rt, JSClassID id)
            (!c->exotic || c->exotic->state_is_own_properties) && !c->is_realm_value_slot;
 }
 static const char *js_ab_codec_intern(JSRuntime *rt, const uint8_t *name, uint32_t len);
+const char *JS_InternName(JSRuntime *rt, const char *s)
+{
+    return js_ab_codec_intern(rt, (const uint8_t *)s, (uint32_t)strlen(s));
+}
 /* A parked graph this writer cannot write whole would resume as a different heap, so the release build stops
    too; the dev build's DCHECK above each use names what to build. */
 #define FG_NO_WRITER() CHECK_FAIL("flow graph: a parked graph holds a value or object no writer can write")
@@ -51185,6 +51193,13 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     (free)(bases);
     if (g->cross && g->cross->built)
         for (uint32_t i = 0; i < r.n_objs; i++) g->cross->built(r.objs[i], g->cross->opaque);
+    /* A named object is itself and indexed already; its scratch body is released unindexed. */
+    for (uint32_t i = 0; i < r.n_objs; i++) {
+        const JSClassID cid = JS_VALUE_GET_OBJ(r.objs[i])->class_id;
+        const JSRecordLayout *l = kinds[i] == FG_RECORD ? ctx->rt->class_array[cid].record : NULL;
+
+        if (l && l->index_owner && !(scratch && g->named_objs[i])) l->index_owner(r.objs[i], true);
+    }
     for (uint32_t i = 0; i < r.n_objs; i++) JS_FreeValue(ctx, r.objs[i]);
     for (uint32_t i = 0; scratch && i < r.n_objs; i++)
         if (g->named_objs[i]) JS_FreeValue(ctx, scratch[i]);
