@@ -198,6 +198,10 @@
    witness is spelled here so a row's needle is one literal run (engine/probegate.mjs reads it). */
 #define TF_WITNESS_MARKER "102345678976543"
 #define TF_WITNESS "void(opener||parent).postMessage(" TF_WITNESS_MARKER ",String.fromCharCode(42))"
+/* The re-fire document's session markers (fixture/refire.h): two outside its filter, one holding `88`. */
+#define TF_REFIRE_A "200000000000002"
+#define TF_REFIRE_B "300000000000003"
+#define TF_REFIRE_FILTERED "188888888888888"
 
 /* THERE IS NO `eval` STAND-IN HERE, AND ITS ABSENCE IS THE POINT. This fixture used to install a C function
    named `eval` over the intrinsic, which funnelled its argument into solve_eval_sink and returned undefined —
@@ -2633,6 +2637,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/tworoot.h"
 #include "fixture/pocaddr.h"
 #include "fixture/witnessclass.h"
+#include "fixture/refire.h"
 #include "fixture/msgimgload.h"
 #include "fixture/getiterfork.h"
 #include "fixture/paattach.h"
@@ -3582,6 +3587,7 @@ TF_DOCS[] = {
     { "closureflag", HTML_CLOSUREFLAG },
     { "pocaddr", HTML_POCADDR },
     { "witnessclass", HTML_WITNESSCLASS },
+    { "refire", HTML_REFIRE },
     { "tworoot", HTML_TWOROOT },
     { "msgimgload", HTML_MSGIMGLOAD },
     { "xwinfwd", HTML_XWINFWD },
@@ -27630,6 +27636,80 @@ TF_UNIT void probes_witnessclass(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The re-fire document's asks (fixture_ask_refire): each answer of solve_refire, -1 before the ask. */
+static int g_rf_a = -1, g_rf_b = -1, g_rf_filtered = -1, g_rf_again = -1, g_rf_analysis = -1, g_rf_unknown = -1;
+
+/* Whether the re-fire record for `marker` in `js` carries `needle` in its `poc` (in_attack 0) or its `attack`
+   (in_attack 1); -1 for no such record. The record is `{"marker":M,"poc":…[,"acts":…],"attack":[…]}`, and its
+   attack ends at the first `"}]}` after the key. */
+static int rf_record_has(const char *js, const char *marker, int in_attack, const char *needle) {
+    char key[64];
+    const char *at, *attack, *end, *from, *to;
+
+    snprintf(key, sizeof key, "{\"marker\":\"%s\"", marker);
+    if (!(at = strstr(js, key)) || !(attack = strstr(at, "\"attack\":[")) || !(end = strstr(attack, "\"}]}")))
+        return -1;
+    from = in_attack ? attack : at;
+    to = in_attack ? end : attack;
+    return memmem(from, (size_t)(to - from), needle, strlen(needle)) != NULL;
+}
+
+/* The rows of the `refire` document (fixture/refire.h): a fired finding re-fired under two session markers states
+   each session's bytes beside the finding's, and a session marker its filter refuses states none. */
+TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
+    char hs[1024] = "";
+    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    const char *f_why = NULL, *k_why = NULL, *a_why = NULL, *b_why = NULL, *x_why = NULL, *o_why = NULL;
+    int f_tt = 1, k_tt = 1, a_tt = 1, b_tt = 1, x_tt = 1, o_tt = 1;
+    const char *wa = "postMessage(" TF_REFIRE_A ",", *wb = "postMessage(" TF_REFIRE_B ",";
+
+    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so rfOut's write never fired");
+    fold_row(&k_tt, &k_why, g_rf_a == 1 && g_rf_b == 1 && g_rf_filtered == 1,
+             "a re-fire of the fired finding under a session marker was not queued");
+    fold_row(&k_tt, &k_why, g_rf_again == 0 && g_rf_analysis == 0 && g_rf_unknown == 0,
+             "a re-fire was queued under a marker already asked, under the analysis marker, or for a finding this "
+             "instance does not hold");
+    fold_row(&a_tt, &a_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1 && rf_record_has(js, TF_REFIRE_A, 1, wa) == 1,
+             "the first session's re-fire states no poc and attack carrying its own marker's witness");
+    fold_row(&a_tt, &a_why, rf_record_has(js, TF_REFIRE_A, 1, TF_WITNESS_MARKER) == 0,
+             "the first session's attack carries the analysis marker");
+    fold_row(&b_tt, &b_why, rf_record_has(js, TF_REFIRE_B, 0, wb) == 1 && rf_record_has(js, TF_REFIRE_B, 1, wb) == 1,
+             "the second session's re-fire states no poc and attack carrying its own marker's witness");
+    fold_row(&x_tt, &x_why, a_tt && g_rf_filtered == 1,
+             "NOT REACHED: the first session's re-fire has not fired, or the filtered one was not asked");
+    fold_row(&x_tt, &x_why, rf_record_has(js, TF_REFIRE_FILTERED, 0, "postMessage(") == -1,
+             "the re-fire under a marker holding `88` fired through a filter refusing `88`");
+    fold_row(&o_tt, &o_why, hh && s_field(js, "innerHTML", hs, "\"poc\":\"") &&
+                            s_field(js, "innerHTML", hs, TF_WITNESS),
+             "the finding's own record no longer carries the analysis marker's witness");
+    const Probe rows[] = {
+        { "rf-fired", f_tt, "rfOut", SESS_EXPLORE, f_why },
+        { "rf-asked", k_tt, "rfOut", SESS_EXPLORE, k_why, .gate = "rf-fired" },
+        { "rf-session-a", a_tt, "rfOut", SESS_EXPLORE, a_why, .gate = "rf-fired" },
+        { "rf-session-b", b_tt, "rfOut", SESS_EXPLORE, b_why, .gate = "rf-fired" },
+        { "rf-filtered", x_tt, "rfOut", SESS_EXPLORE, x_why, .gate = "rf-session-a" },
+        { "rf-own", o_tt, "rfOut", SESS_EXPLORE, o_why, .gate = "rf-fired" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The re-fire document's host act, asked at rest once its search fired in `js` (the result document), as live
+   verify asks one: the two session markers, the filtered one, and three that must be refused. */
+static void fixture_ask_refire(const char *js) {
+    char hs[1024] = "";
+
+    if (g_rf_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "innerHTML", hs) != S_FIRED)
+        return;
+    g_rf_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+    g_rf_b = solve_refire(hs, "innerHTML", TF_REFIRE_B);
+    g_rf_filtered = solve_refire(hs, "innerHTML", TF_REFIRE_FILTERED);
+    g_rf_again = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+    g_rf_analysis = solve_refire(hs, "innerHTML", TF_WITNESS_MARKER);
+    g_rf_unknown = solve_refire("{invented}", "innerHTML", TF_REFIRE_B);
+}
+
 /* The rows of the `cutboot` document (fixture/cutboot.h): the markup search over the decoded fragment fires
    after the document's long setup. */
 TF_UNIT void probes_cutboot(const char *js, Probe *tab, int *n) {
@@ -37005,6 +37085,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_tworoot);
     PROBES_DOC(probes_pocaddr);
     PROBES_DOC(probes_witnessclass);
+    PROBES_DOC(probes_refire);
     PROBES_DOC(probes_msgimgload);
     PROBES_DOC(probes_getiterfork);
     PROBES_DOC(probes_paattach);
@@ -37622,6 +37703,14 @@ static int fixture_have_answers(void) {
 
     /* Before the sampling gate, so the post leaves at the first consultation after the page asked for it. */
     fixture_route_gadget_post(g_probe_ctx);
+    /* And for the same reason the re-fire document's host act, asked at the first consultation after its fire. */
+    if (g_doc == HTML_REFIRE && g_rf_a < 0) {
+        char *rj = result_json_at_rest(g_probe_ctx, NULL);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refire(rj);
+        free(rj);
+    }
     if (engine_sched_events() < next) return 0;
     next = engine_sched_events() + PROBE_SAMPLE_EVERY;
     /* THE RESULT DOCUMENT, RENDERED AT A STEP BOUNDARY WITH NO FLOW SWITCHED IN — which is the position this
