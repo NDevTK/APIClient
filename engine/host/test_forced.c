@@ -27836,7 +27836,7 @@ TF_UNIT void probes_srcreach(const char *js, Probe *tab, int *n) {
         { "sr3-hash-params", "/api/sr3-arm", "{location.hash}.slice(1)[src]", 1 },
         { "sr4-hash-decode", "/api/sr4-arm", "{location.hash}.slice(1)", 1 },
         { "sr5-hash-match", "/api/sr5-arm", "{location.hash}.match(", 0 },
-        { "sr6-hash-exec", "/api/sr6-arm", "{location.hash}.RegExp.exec().1", 1 },
+        { "sr6-hash-exec", "/api/sr6-arm", "RegExp.exec({location.hash}, ", 0 },
         { "sr7-hash-json", "/api/sr7-arm", ".JSON.parse().srf", 0 },
         { "sr8-array-join", "/api/sr8-arm", "{location.search}[srg]", 1 },
         { "sr9-replace-fn", "/api/sr9-arm", "{location.search}[srh]", 1 },
@@ -27883,7 +27883,7 @@ TF_UNIT void probes_srcreach(const char *js, Probe *tab, int *n) {
        element; sr4 decodes the same bytes into its write. Every candidate over the fragment reaches sr4. */
     {
         int f4 = sr_fired(js, "{location.hash}.slice(1)", 1);
-        int f5 = sr_fired(js, "{location.hash}.match(", 0), f6 = sr_fired(js, "{location.hash}.RegExp.exec().1", 1);
+        int f5 = sr_fired(js, "{location.hash}.match(", 0), f6 = sr_fired(js, "RegExp.exec({location.hash}, ", 0);
         int f20 = sr_fired(js, LOCATION_HASH_SRC, 1);
         const char *fo_why = NULL; int fo_tt = 1;
 

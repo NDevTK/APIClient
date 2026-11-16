@@ -3323,10 +3323,10 @@ typedef struct JSConcolicHooks {
        the original source. JS_UNINITIALIZED when the operand is not concolic. */
     JSValue (*builtin)(JSContext *ctx, JSValueConst v, const char *op, JSValue example);
     /* A builtin's own predicate over the unknown `subject`, decided by its algorithm rather than by a method the
-       page read off the unknown (§22.2.7.2 RegExpBuiltinExec's match): the unknown derived from the subject by
-       `op` that the builtin answers, stamped with the call predicate `op` over `n` arguments, each the page's
-       own spelling (a pattern's source and flags), which a branch over its truthiness files under the subject's
-       identity on the arm it takes. */
+       page read off the unknown (§22.2.7.2 RegExpBuiltinExec's match): the unknown derived by `op` from the
+       subject and the `n` arguments, each the page's own spelling (a pattern's source and flags), so two
+       patterns over one subject are two questions; stamped with the call predicate `op` over those arguments,
+       which a branch over its truthiness files under the subject's identity on the arm it takes. */
     JSValue (*predicate)(JSContext *ctx, JSValueConst subject, const char *op, const char *const *args, int n);
     /* `r`, an unknown a builtin answered over the unknown `subject`, is truthy in exactly the worlds where a
        RegExp program matches the subject, and every match holds the literal `lit` (UTF-8, lre_match_literal's
