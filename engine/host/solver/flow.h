@@ -2357,6 +2357,8 @@ int64_t flow_chain_pick_oracle_asks(void);
    they read, the families they read off the index, the most written stubs standing at one ask (lifetime, and a
    high-water mark), and in a dev build the asks compared with a walk of the written list (zero in release). */
 Flow *flow_sold_least_resident(const Flow *keep);
+/* Whether member `a` stands below member `b` in the order (flow_order_cmp). */
+int   flow_ranks_below(const Flow *a, const Flow *b);
 void  flow_sold_spilled(Flow *f);
 int64_t flow_sold_pick_asks(void);
 int64_t flow_sold_pick_reads(void);

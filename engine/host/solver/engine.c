@@ -14410,16 +14410,21 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
         }
     }
     tail = flow_worst(g_reclaim_keep ? g_reclaim_keep : flow_running());
-    /* With no resident member left to sell, a written stub's bytes move to the disk tier before the floor: they
-       are the only copy of its state within this build, so they are relocated, never given back. */
-    if (!tail) {
+    /* The cold tail is relocated in the value order: a written stub standing below the resident tail has its bytes
+       moved to the disk tier before that member is sold. The bytes are the only copy of its state within this
+       build, so they are relocated, never given back; with the disk share full the tail is sold. */
+    {
         const Flow *keep = g_reclaim_keep ? g_reclaim_keep : flow_running();
         Flow *w = flow_sold_least_resident(keep);
 
-        if (w && engine_sale_spill(w)) {
+        if (w && (!tail || flow_ranks_below(w, tail)) && engine_sale_spill(w)) {
             g_sold_spilled++;
             return 1;
         }
+    }
+    if (!tail) {
+        const Flow *keep = g_reclaim_keep ? g_reclaim_keep : flow_running();
+
         /* Then a frozen segment only written stubs stand on, counted by cow.c (`chainSpilled`). */
         if (engine_chain_spill(keep)) return 1;
         /* Then the sale's block: with nothing left to sell it funds no sale, so it funds the asker. */

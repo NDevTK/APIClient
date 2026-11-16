@@ -6184,6 +6184,16 @@ int64_t flow_chain_pick_slept(void) { return g_cpick_slept; }
 int64_t flow_chain_pick_woken(void) { return g_cpick_woken; }
 int64_t flow_chain_pick_oracle_asks(void) { return g_cpick_oracle_asks; }
 
+int flow_ranks_below(const Flow *a, const Flow *b) {
+    FlowOrderKey ka, kb;
+
+    DCHECK(a != NULL && b != NULL && a != b, "two members were compared in the order where one is absent or both "
+                                            "are one member");
+    ka = flow_order_key(a);
+    kb = flow_order_key(b);
+    return flow_order_cmp(&ka, &kb) < 0;
+}
+
 static void sx_weigh(Flow *m, Flow **least, FlowOrderKey *lk, int64_t *reads) {
     FlowOrderKey key = flow_order_key(m);
 
