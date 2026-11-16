@@ -1946,6 +1946,7 @@ async function _refireUnder(recipeDigest, session, witness) {
          "resultDocumentRefusal requires");
   const f = out.securityRefires.find(function (r) { return r.marker === witness; });
   if (f === undefined) return { why: "the re-fire ran to its end and the sink did not fire under this session's marker" };
+  if ("left" in f) return { why: "the re-fire left its recipe's path before the sink fired: " + f.left };
   return { poc: f.poc, attack: f.attack, acts: "acts" in f ? f.acts : undefined,
            diverged: "diverged" in f ? f.diverged : null };
 }

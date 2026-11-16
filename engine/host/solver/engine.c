@@ -6057,6 +6057,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
            refuses at the first branch a resumed candidate takes. */
         sib->cand_resumed = parent->cand_resumed;
         sib->cand_refire = parent->cand_refire;
+        sib->cand_refire_left = parent->cand_refire_left;
         /* And the search's population gains the arm (solve.c's Cand `forked`). */
         solve_flow_forked(sib);
     }
@@ -6091,7 +6092,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        new one is visible, and this checks they arrived. */
     DCHECK(!!sib->cand_src == !!parent->cand_src && !!sib->cand_payload == !!parent->cand_payload &&
            sib->fire.kind == parent->fire.kind && sib->cand_dn == parent->cand_dn &&
-           sib->cand_resumed == parent->cand_resumed && sib->cand_refire == parent->cand_refire,
+           sib->cand_resumed == parent->cand_resumed && sib->cand_refire == parent->cand_refire &&
+           sib->cand_refire_left == parent->cand_refire_left,
            "an arm of an @S candidate session left the fork without the substitution or its provenance — both are "
            "copied with the arm, which is the payload's flow continued");
     /* The rank that substitution is the denominator of: flow.h's "every non-candidate stands at exactly 0",

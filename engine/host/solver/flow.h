@@ -384,6 +384,9 @@ typedef struct Flow {
        a recipe's member is that re-fire whatever its payload carries, since a request finding's carries no
        witness. Set by its seeding, carried by a fork, and crossing the cold tier in the 'c' record. */
     int cand_refire;
+    /* Whether this re-fire member has left its recipe's path (solve.c's solve_refire_left), naming the divergence
+       rule's reason, or NULL. Static text; carried by a fork, and kept on a stub across the cold tier. */
+    const char *cand_refire_left;
     /* This member's birth raised its search's `tried` (a seed or a resume, never a fork) and no switch-in has
        served it yet: solve.c's drain record counts it unserved until solve_flow_begin clears it. */
     int cand_unserved;

@@ -350,12 +350,17 @@ function docRecipe(hex, digest, f) {
   return typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest) ? null
     : f + ".recipeDigest is not a SHA-256 in lower-case hex";
 }
-/* One fired re-fire of a recipe this instance was handed (solve.c's solve_refires_json). */
+/* One verdict of a re-fire of a recipe this instance was handed (solve.c's solve_refires_json): its fire, or
+   `left`, the reason its path was left with no fire. */
 function docRefire(e, f) {
   if (!docIsRecord(e)) return f + " is not an object";
   if (!(/^[1-9][0-9]{14}$/.test(e.marker) && /^[0-9a-f]{64}$/.test(e.recipeDigest) && docIsName(e.sink) &&
-        docIsName(e.source) && docIsName(e.poc)))
-    return f + " is not {marker, recipeDigest, sink, source, poc} of the witness class and a SHA-256";
+        docIsName(e.source)))
+    return f + " is not {marker, recipeDigest, sink, source} of the witness class and a SHA-256";
+  if ("left" in e)
+    return docIsName(e.left) && Object.keys(e).length === 5 ? null
+      : f + " states its path was left beside a fire, or names no reason";
+  if (!docIsName(e.poc)) return f + ".poc is not a non-empty string";
   if ("diverged" in e && !docIsName(e.diverged)) return f + ".diverged is not a non-empty reason";
   const acts = !("acts" in e) ? null
     : Array.isArray(e.acts) && e.acts.length > 0 ? docEach(e.acts, f + ".acts", docSinkAct)
@@ -5203,8 +5208,8 @@ async function refireProvision(recipeDigest, session, marker) {
   /* `null` creator, `u`/`N`/`null`/`none`/`-,-`: a top-level document nothing embeds or opened. Not referenced. */
   const eng = engineCreate(root.code, root.html, msg, false, null, root.topLevelUrl, null, "u", "N", "null",
                            "none", "-,-", root.sandbox, 0);
-  /* Answered by the first snapshot holding the marker's record on the recipe's path (streamPartial), else by
-     the instance's finalize. */
+  /* Answered by the first snapshot holding the marker's record (streamPartial), else by the instance's
+     finalize. */
   const done = new Promise((resolve, reject) => {
     eng.refire.answer = resolve;
     eng._resolvers.push({ msg, resolve, reject });
@@ -7396,12 +7401,12 @@ const _hostOps = {
     const hasWork = partial.fetchCallSites.length || partial.securitySinks.length ||
                     partial.resolverErrors.length || partial._instanceGaps.length;
     /* A re-fire instance's run is the verify session's (refireProvision), and its replies are the recipe's, so
-       what it learns again is no new fact for the store. Its question is answered by its marker's record on the
-       recipe's path: the session takes the snapshot, and the instance parks, which ends its run with nothing kept
-       (it persists nothing). */
+       what it learns again is no new fact for the store. Its question is answered by its marker's first record,
+       which the engine emits the moment the verdict is reached: the fire, or the recipe's path left with none.
+       The session takes the snapshot, and the instance parks, which ends its run with nothing kept (it persists
+       nothing). */
     if (eng.refire !== null) {
-      if (!eng.refire.answered &&
-          partial.securityRefires.some((r) => r.marker === eng.refire.marker && !("diverged" in r))) {
+      if (!eng.refire.answered && partial.securityRefires.some((r) => r.marker === eng.refire.marker)) {
         eng.refire.answered = true;
         eng.refire.answer(partial);
         await eng.r.renderer.requestPark();

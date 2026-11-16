@@ -3,7 +3,7 @@
 #include "solver/concolic.h"
 #include "solver/flow.h"
 #include "solver/engine.h"
-#include "solver/solve.h"     /* solve_candidate_short_of_write: where a candidate's recorded route ends */
+#include "solver/solve.h"     /* where a candidate's recorded route ends; a re-fire member leaving its path */
 #include "solver/reclaim.h"   /* the engine's own allocations ask for a flow back before they fail */
 #include "check.h"
 #include "core/json_buf.h"   /* json_buf_block: the fork census's block is counted in the census's footprint */
@@ -1178,12 +1178,14 @@ static int dec_answer_of(const char *key, uint32_t asked) {
     return -1;
 }
 
-/* Records that the question `key` was asked and took `arm`, against the recipe answer it may have. */
+/* Records that the question `key` was asked and took `arm`, against the recipe answer it may have. The other arm
+   is the member leaving its recipe's path, stated the moment it is taken. */
 static void dec_answer_met(const char *key, uint32_t asked, int arm) {
     int i = dec_answer_of(key, asked);
 
     if (i < 0 || g_ans_met[i]) return;
     g_ans_met[i] = arm == g_ans->arm[i] ? 1 : 2;
+    if (g_ans_met[i] == 2) solve_refire_left("a forced arm the recipe states was decided on the other arm");
 }
 
 static void dec_enter_answers(Flow *f) {

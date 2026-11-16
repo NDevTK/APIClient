@@ -522,14 +522,16 @@ static int witness_marker_is(const char *marker)
    recipe read back from its text and `digest` that text's SHA-256; `gsrc`/`gval` and `co` are its `G` and `C`
    entries as concolic_set_gates and concolic_set_cosources read them, and `payload` its payload filled with
    `marker`. Once its member fired, `poc`, `attack` and `acts` are that session's record, all owned, and
-   `diverged` names the divergence rule's reason (solver/recipe.h) where the fire is not the recipe's re-fire. */
+   `diverged` names the divergence rule's reason (solver/recipe.h) where the fire is not the recipe's re-fire.
+   `left` is the verdict a re-fire that never fired reaches: the reason its last member on the recipe's path left
+   it or ended, the moment that happens (refire_path_left). */
 typedef struct {
     Recipe *r;
     char digest[65], marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
     int cls, seeded;
     char **gsrc, **gval, **co, *payload;
     char *poc, *attack, *acts;
-    const char *diverged;
+    const char *diverged, *left;
 } Refire;
 static Refire *g_refires = NULL;
 static int g_refires_n = 0;
@@ -710,10 +712,43 @@ static const char *refire_divergence(JSContext *ctx, Refire *rf, const Flow *f)
     return why;
 }
 
+/* Whether re-fire `k` has a member other than `except` standing on its recipe's path: a flow of its family, in
+   memory or a stub, that has not left the path and was not retired. */
+static int refire_on_path(int k, const Flow *except)
+{
+    for (int i = 0; ; i++) {
+        const Flow *g = flow_at(i);
+
+        if (!g) return 0;
+        if (g != except && g->cand_refire == k && !g->cand_refire_left && !g->retired) return 1;
+    }
+}
+
+/* Member `f` of a re-fire no longer stands on its recipe's path, for `why`: the re-fire's verdict is that the
+   path was left when no other member stands on it and none fired. */
+static void refire_path_left(const Flow *f, const char *why)
+{
+    Refire *rf = refire_of(f);
+
+    if (!rf || rf->poc || rf->left || refire_on_path(f->cand_refire, f)) return;
+    rf->left = why;
+}
+
+void solve_refire_left(const char *why)
+{
+    Flow *f = flow_running();
+
+    DCHECK(f != NULL && why != NULL, "a re-fire member's departure was stated with no flow switched in or no reason");
+    if (!f->cand_refire || f->cand_refire_left) return;
+    f->cand_refire_left = why;
+    refire_path_left(f, why);
+}
+
 /* A fire of flow `f` that is a re-fire's member: the session's record composed from this world as record_sink
    composes a finding's, taking `acts`. Answers 0, taking nothing, for a fire no re-fire owns. A re-fire pays
    nothing: the recipe's finding is the identity. A later fire by another arm replaces a record only where the
-   first diverged and the later one does not. */
+   first diverged and the later one does not; a re-fire whose path was left states that verdict alone, since
+   every later fire is a departed member's. */
 static int refire_fired(JSContext *ctx, const Flow *f, char *acts)
 {
     Refire *rf = refire_of(f);
@@ -721,7 +756,7 @@ static int refire_fired(JSContext *ctx, const Flow *f, char *acts)
 
     if (!rf) return 0;
     DCHECK(f == flow_running(), "a re-fire's fire was recorded for a flow that is not switched in");
-    if (rf->poc && !rf->diverged) { free(acts); return 1; }
+    if (rf->left || (rf->poc && !rf->diverged)) { free(acts); return 1; }
     why = refire_divergence(ctx, rf, f);
     if (rf->poc && why) { free(acts); return 1; }
     free(rf->poc); free(rf->attack); free(rf->acts);
@@ -3451,6 +3486,7 @@ void solve_flow_begin(Flow *f) {
    flow's state, and clearing in two places is how an asymmetry gets in. */
 void solve_flow_end(Flow *f) {
     if (!f || !f->cand_src || f->fire.kind == FIRE_REQUEST) return;   /* a verification is no search's; see solve_flow_begin */
+    if (f->cand_refire && !f->cand_refire_left) refire_path_left(f, "the member's run ended without the fire");
     /* The last runway reading this candidate will offer, which switch-in sampling cannot take for a flow that
        holds the thread from its final switch-in to its end. Taken before `cand_verifying` is cleared. */
     Cand *e = search_of(f->cand_src, sink_class_of_name(fire_target_sink(&f->fire)));
@@ -3513,6 +3549,9 @@ void solve_flow_forked(const Flow *sib) {
 void solve_flow_retired(const Flow *f) {
     Cand *e = flow_search(f);
 
+    if (f->cand_refire && !f->cand_refire_left)
+        refire_path_left(f, f->delivery_contradicted ? "the delivery contradicted an arm of the recipe's path"
+                                                     : "the member's timeline was retired");
     if (!e) return;
     DCHECK(!f->cand_unserved, "a candidate retired that no switch-in served — a retirement is a step's outcome, "
                               "so this birth left by an exit the drain record does not count");
@@ -3714,12 +3753,18 @@ int solve_refires_json(JsonBuf *b) {
     for (int i = 0; i < g_refires_n; i++) {
         const Refire *rf = &g_refires[i];
 
-        if (!rf->poc) continue;
+        if (!rf->poc && !rf->left) continue;
+        DCHECK(!(rf->poc && rf->left), "a re-fire states both a fire and that its path was left without one");
         json_buf_raw(b, m++ ? ",{" : "{");
         json_buf_key(b, "marker"); json_buf_str(b, rf->marker);
         json_buf_raw(b, ","); json_buf_key(b, "recipeDigest"); json_buf_str(b, rf->digest);
         json_buf_raw(b, ","); json_buf_key(b, "sink"); json_buf_str(b, rf->r->sink);
         json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, rf->r->src);
+        if (rf->left) {
+            json_buf_raw(b, ","); json_buf_key(b, "left"); json_buf_str(b, rf->left);
+            json_buf_raw(b, "}");
+            continue;
+        }
         if (rf->diverged) { json_buf_raw(b, ","); json_buf_key(b, "diverged"); json_buf_str(b, rf->diverged); }
         json_buf_raw(b, ","); json_buf_key(b, "poc"); json_buf_str(b, rf->poc);
         if (rf->acts) { json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, rf->acts); }

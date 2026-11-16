@@ -76,8 +76,13 @@ int         solve_refire_named(const char *digest, const char *marker);
 void        solve_refire_name(int refire, const char **digest, const char **marker);
 /* Whether a queued recipe's member is still to be seeded: before a session begins, the session's only seeding. */
 int         solve_refires_owed(void);
-/* The fired re-fires as a JSON array into `b`: each its marker, recipe digest, sink, source, `diverged` (the
-   divergence rule's reason, absent for a re-fire), `poc`, `acts` where the fire states acts, and `attack`. */
+/* The running flow, a re-fire member, has left its recipe's path for the divergence rule's reason `why` (static):
+   an observation its run made falsified an entry the recipe states. */
+void        solve_refire_left(const char *why);
+/* The re-fires with a verdict as a JSON array into `b`, each its marker, recipe digest, sink and source, then
+   either its fire's `diverged` (the divergence rule's reason, absent for a re-fire), `poc`, `acts` where the
+   fire states acts, and `attack`, or `left`: the reason the last member standing on the recipe's path left it
+   or ended, with no fire. */
 int         solve_refires_json(JsonBuf *b);
 /* Registers the eval sink's seam and checks the @S tables. Call once at engine init. */
 void solve_init(JSContext *ctx);
