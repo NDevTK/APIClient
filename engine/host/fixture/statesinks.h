@@ -20,7 +20,7 @@ static const char HTML_STATESINKS[] =
        OUTSIDE the comment and §12.10 rule 1 inserts the semicolon across it, so the whole escape is one
        newline and the call. */
     "eval('//' + state.note);"
-    "setInnerHTML('<div>' + state.html + '</div>');"   /* @S HTML: source in HTML text -> breakout an auto-firing element */
+    "document.body.appendChild(document.createElement('div')).innerHTML = '<div>' + state.html + '</div>';"   /* @S HTML: source in HTML text -> breakout an auto-firing element */
     "setLocation(state.next);"   /* @S URL: attacker controls the whole URL -> breakout javascript:X9() */
     "</script>"
     TF_CANVAS_INK

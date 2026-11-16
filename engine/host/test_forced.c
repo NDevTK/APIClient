@@ -215,14 +215,9 @@
    global made `eval(x)` fail 13.3.6.1's identity test against %eval%, so the rows named for direct eval were
    never running one. The engine announces the real 19.2.1 and 20.2.1.1.1 now (JS_SetEvalSinkHook, registered
    by solve_init), so these rows drive the intrinsic and the sink's own evaluation is what fires them.
-   setInnerHTML and setLocation stay stand-ins because what they stand in for is a HOST operation this fixture
-   does not perform; `eval` was never in that class. */
-/* the innerHTML host-edge: an HTML-context sink (setInnerHTML(x) stands in for el.innerHTML = x). */
-static JSValue js_html_sink(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
-    (void)this_val;
-    if (argc > 0) solve_html_sink(ctx, argv[0]);
-    return JS_UNDEFINED;
-}
+   The markup rows write the real `innerHTML`, whose fragment parse and the browser's dispatch of the handler it
+   builds are what fire them. setLocation stays a stand-in because what it stands in for is a HOST operation
+   this fixture does not perform; `eval` was never in that class. */
 /* the location host-edge: a URL-context sink (setLocation(x) stands in for location = x / el.href = x). */
 static JSValue js_url_sink(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
@@ -2749,7 +2744,7 @@ static const char *HTML_MIN =
     " fetch('/api/gdel?v=' + globalThis.gdTag + (globalThis.gdGone === undefined ? 'gdSOLE' : 'gdLEAK'));"
     " delete globalThis.gdTag;"
     "eval(\"'\" + state.code + \"'\");"                    /* @S eval re-fire flow */
-    "setInnerHTML('<div>' + state.html + '</div>');"       /* @S innerHTML re-fire flow */
+    "document.body.appendChild(document.createElement('div')).innerHTML = '<div>' + state.html + '</div>';"   /* @S innerHTML re-fire flow */
     "setLocation(state.next);"                              /* @S location re-fire flow */
     "function* ggf(){ if (cfg.admin) { yield 'ggADMIN'; } else { yield 'ggPUBLIC'; } } var ggi = ggf(); fetch('/api/genfork?v=' + ggi.next().value);"   /* generator-body fork */
     "function* g2f(){ var a = cfg.admin ? 'A' : 'P'; var b = state.beta ? 'X' : 'Y'; yield 'g2:'+a+b; } var g2i = g2f(); fetch('/api/gen2fork?v=' + g2i.next().value);"   /* gen dedup-REPLACE re-fork */
@@ -11904,7 +11899,6 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
        these is this fixture's, which is why it is here and not in the list. */
     tf_global_define(ctx, g, "loadScript", JS_NewCFunction(ctx, js_load_script, "loadScript", 1));   /* lazy-chunk load */
     /* `eval` is NOT installed — see the note where its stand-in used to be defined. The intrinsic is the sink. */
-    tf_global_define(ctx, g, "setInnerHTML", JS_NewCFunction(ctx, js_html_sink, "setInnerHTML", 1));   /* the innerHTML sink */
     tf_global_define(ctx, g, "setLocation", JS_NewCFunction(ctx, js_url_sink, "setLocation", 1));   /* the location/URL sink */
     /* THE SYNCHRONOUS HOST READ. A step member, because suspending and answering at the same call site is the
        only thing a plain C body cannot do — minted and defined here rather than installed through
@@ -35445,7 +35439,7 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
         { "json-fork", jsonfork_tt, "/api/jsonok", SESS_EXPLORE, jsonfork_why },
         { "s-eval", s_eval, "state.code", SESS_EXPLORE },
         { "s-evalc", s_evalc, "state.note", SESS_EXPLORE },
-        { "s-html", s_html, "setInnerHTML('<div>' + state.html + '</div>')", SESS_EXPLORE },
+        { "s-html", s_html, "innerHTML = '<div>' + state.html + '</div>'", SESS_EXPLORE },
         { "s-url", s_url, "state.next", SESS_EXPLORE },
         { "s-loc", s_loc, "eval(\"'\" + location.hash + \"'\")", SESS_EXPLORE },
         { "s-park", s_park, "lhHost.innerHTML = location.hash", SESS_EXPLORE, s_park_why },
@@ -35511,14 +35505,14 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
         { "s-evalc-witnessed", s_evalc_wit, "state.note", SESS_EXPLORE },
         { "s-evalc-derived", s_evalc_built, "state.note", SESS_EXPLORE },
         { "s-evalc-atsink", st_evalc >= S_ARRIVED, "state.note", SESS_EXPLORE },
-        { "s-html-seen", st_html >= S_SEEN, "setInnerHTML('<div>' + state.html + '</div>')", SESS_EXPLORE },
-        { "s-html-ran", st_html >= S_RAN, "setInnerHTML('<div>' + state.html + '</div>')", SESS_EXPLORE },
-        { "s-html-runway", s_html_way, "setInnerHTML('<div>' + state.html + '</div>')", SESS_EXPLORE },
-        { "s-html-substituted", s_html_sub, "setInnerHTML('<div>' + state.html + '</div>')", SESS_EXPLORE },
-        { "s-html-sinkstrings", s_html_str, "setInnerHTML('<div>' + state.html + '</div>')", SESS_EXPLORE },
-        { "s-html-witnessed", s_html_wit, "setInnerHTML('<div>' + state.html + '</div>')", SESS_EXPLORE },
-        { "s-html-derived", s_html_built, "setInnerHTML('<div>' + state.html + '</div>')", SESS_EXPLORE },
-        { "s-html-atsink", st_html >= S_ARRIVED, "setInnerHTML('<div>' + state.html + '</div>')", SESS_EXPLORE },
+        { "s-html-seen", st_html >= S_SEEN, "innerHTML = '<div>' + state.html + '</div>'", SESS_EXPLORE },
+        { "s-html-ran", st_html >= S_RAN, "innerHTML = '<div>' + state.html + '</div>'", SESS_EXPLORE },
+        { "s-html-runway", s_html_way, "innerHTML = '<div>' + state.html + '</div>'", SESS_EXPLORE },
+        { "s-html-substituted", s_html_sub, "innerHTML = '<div>' + state.html + '</div>'", SESS_EXPLORE },
+        { "s-html-sinkstrings", s_html_str, "innerHTML = '<div>' + state.html + '</div>'", SESS_EXPLORE },
+        { "s-html-witnessed", s_html_wit, "innerHTML = '<div>' + state.html + '</div>'", SESS_EXPLORE },
+        { "s-html-derived", s_html_built, "innerHTML = '<div>' + state.html + '</div>'", SESS_EXPLORE },
+        { "s-html-atsink", st_html >= S_ARRIVED, "innerHTML = '<div>' + state.html + '</div>'", SESS_EXPLORE },
         { "s-url-seen", st_url >= S_SEEN, "state.next", SESS_EXPLORE },
         { "s-url-ran", st_url >= S_RAN, "state.next", SESS_EXPLORE },
         /* AND THE URL SEARCH HAS BOTH, WHICH IS THE ASYMMETRY WORTH READING. It declares SINK_DERIVE_NONE, so it
