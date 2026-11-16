@@ -34,6 +34,7 @@
  * IDENTITY (solver/concolic.h), so it is compared, keyed and substituted as these bytes. A reviewer reading
  * `{https%3A%2F%2Fapi.example.com%2Fv1%2Fconfig}.region` percent-decodes it the way they would percent-decode
  * any other component of a URL. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -68,6 +69,39 @@ void reply_source_declare(const char *name)
     DCHECK(name != NULL && *name, "a reply's bytes were declared under no name");
     if (!concolic_source_precondition_declared_by(REPLY_COMPONENT, name))
         concolic_declare_observed_precondition(REPLY_COMPONENT, name, SRC_PRE_APPLICATION_STATE);
+}
+
+/* The attacker-server rows' prefix, which keeps them apart from every precondition row: those are named by
+   reply_source_name alone, which never spells a colon outside its percent-encoding. */
+#define REPLY_ATTACKER_PREFIX "attacker-server:"
+
+char *reply_source_attacker(const char *request)
+{
+    char *enc, *name;
+    size_t n;
+
+    DCHECK(request != NULL && *request, "the attacker's answer was named after no request");
+    enc = reply_source_name(request, strlen(request));
+    n = sizeof REPLY_ATTACKER_PREFIX + strlen(enc);
+    name = malloc(n);
+    CHECK(name != NULL, "reply source: OOM naming the attacker's answer");
+    snprintf(name, n, REPLY_ATTACKER_PREFIX "%s", enc);
+    free(enc);
+    if (!concolic_source_declared_by(REPLY_COMPONENT, name))
+        concolic_declare_source(REPLY_COMPONENT, name, "", 0, SRC_DELIVER_ATTACKER_SERVER);
+    return name;
+}
+
+char *reply_source_attacker_request(const char *src)
+{
+    size_t pn = strlen(REPLY_ATTACKER_PREFIX), n;
+    char *request;
+
+    DCHECK(src != NULL && !strncmp(src, REPLY_ATTACKER_PREFIX, pn),
+           "a request was asked of a source that is not the attacker's answer to one");
+    request = url_percent_decode(src + pn, strlen(src + pn), &n);
+    CHECK(request != NULL, "reply source: OOM decoding the attacker's request name");
+    return request;
 }
 
 void reply_source_free(void)

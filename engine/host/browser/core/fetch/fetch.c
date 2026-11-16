@@ -1538,21 +1538,30 @@ static JSValue fetch_reply_unaddressed_list(JSContext *ctx, JSValueConst current
     return list;
 }
 
-JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char *mode, JSValueConst address)
+JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char *mode, const char *name)
 {
     FetchMode m = fetch_mode_of_token(mode);
-    JSValueConst operand[1];
-    JSValue list;
+    JSValue list, body;
+    char *src, *shape;
+    size_t n;
 
-    DCHECK(concolic_is(address), "a reply to an unknown address was built for a known one");
+    DCHECK(name != NULL && *name, "the attacker's reply was built with no request name to source it at");
     list = fetch_reply_unaddressed_list(ctx, current, m);
     if (JS_IsUndefined(list))
         return JS_UNINITIALIZED;
     if (m == FETCH_MODE_NO_CORS)
         return fetch_reply_forced(ctx, list, "opaque", JS_UNDEFINED);
-    operand[0] = address;
-    return fetch_reply_forced(ctx, list, "cors",
-                              concolic_new_derived(ctx, "Response.body", operand, 1, JS_UNDEFINED));
+    src = reply_source_attacker(name);
+    n = strlen(src) + 3;
+    shape = lexbor_malloc(n);
+    CHECK(shape != NULL, "fetch: OOM spelling the attacker's reply body's provenance");
+    snprintf(shape, n, "{%s}", src);   /* a source's shape is its provenance in braces (concolic.h) */
+    /* The world's: the attacker's server writes these bytes, and a candidate delivered at the source answers
+       them instead. */
+    body = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_ALL, JS_UNDEFINED);
+    lexbor_free(shape);
+    free(src);
+    return fetch_reply_forced(ctx, list, "cors", body);
 }
 
 JSValue fetch_reply_unaddressed_world(JSContext *ctx, JSValueConst current, const char *mode, const char *name)

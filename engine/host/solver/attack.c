@@ -14,6 +14,7 @@
 #include "core/dom/document.h"
 #include "core/frame/location.h"
 #include "core/json_buf.h"
+#include "core/fetch/reply_source.h"
 #include "solver/act_list.h"
 #include "solver/attack.h"
 #include "solver/concolic.h"
@@ -25,7 +26,7 @@
    and for a referrer delivery, the address of the attacker document the victim is opened from, the bytes
    `document.referrer` answered (HTML §3.1.4 "Resource metadata management"). All owned; `name` and `referrer`
    NULL where no source delivers one. */
-typedef struct { char *address; char *name; char *referrer; } AttackOpen;
+typedef struct { char *address; char *name; char *referrer; JsonBuf serve; } AttackOpen;
 
 static void attack_place(void *ud, const char *src, const char *kind, const char *read)
 {
@@ -42,6 +43,23 @@ static void attack_place(void *ud, const char *src, const char *kind, const char
         DCHECK(o->referrer == NULL, "two delivered sources each name the document the attack opens the victim from");
         o->referrer = reclaim_strdup(read);
         CHECK(o->referrer != NULL, "attack: OOM composing a PoC's referrer");
+        return;
+    }
+    if (!strcmp(kind, "attacker-server")) {
+        char *request = reply_source_attacker_request(src);
+
+        /* The request must reach the attacker's server for its answer to be read, and the address that makes it
+           do so is the request class's delivery for the same request, which this open step does not yet carry. */
+        if (strchr(request, '{'))
+            DFAIL("a PoC's serve act answers a request whose address is still an unknown — compose the open "
+                  "step's address from the request class's fired delivery for that request, so the attack "
+                  "points the request at the attacker's server before its answer is served");
+        json_buf_raw(&o->serve, ",{");
+        json_buf_key(&o->serve, "step"); json_buf_str(&o->serve, "serve");
+        json_buf_raw(&o->serve, ","); json_buf_key(&o->serve, "request"); json_buf_str(&o->serve, request);
+        json_buf_raw(&o->serve, ","); json_buf_key(&o->serve, "body"); json_buf_str(&o->serve, read);
+        json_buf_raw(&o->serve, "}");
+        free(request);
         return;
     }
     if (strcmp(kind, "address")) return;
@@ -74,7 +92,7 @@ char *attack_json(JSContext *ctx, const Flow *f)
     JsonBuf b = { 0 };
     /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
        answered, and a page that rewrote its URL before the fire rewrote it after that open. */
-    AttackOpen o = { reclaim_strdup(document_creation_url(ctx)), NULL, NULL };
+    AttackOpen o = { reclaim_strdup(document_creation_url(ctx)), NULL, NULL, { 0 } };
     char *out;
 
     CHECK(o.address != NULL, "attack: OOM composing a PoC's address");
@@ -87,6 +105,7 @@ char *attack_json(JSContext *ctx, const Flow *f)
     if (o.name) { json_buf_raw(&b, ","); json_buf_key(&b, "name"); json_buf_str(&b, o.name); }
     if (o.referrer) { json_buf_raw(&b, ","); json_buf_key(&b, "referrer"); json_buf_str(&b, o.referrer); }
     json_buf_raw(&b, "}");
+    json_buf_splice(&b, &o.serve);
     act_list_each_post(f, attack_post, &b);
     json_buf_raw(&b, "]");
     free(o.address);

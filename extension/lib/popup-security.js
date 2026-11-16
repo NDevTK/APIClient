@@ -40,6 +40,8 @@ var _DELIVERY = {
   "user-input":        function ()  { return "the user must type the attacker's text into the field the typing act names — no navigation delivers it"; },
   // HTML §7.2.2.1: the name belongs to the navigable, so the document that opens or embeds the victim sets it.
   "navigable-name":    function ()  { return "the attacker names the victim's window (window.open(url, name), an iframe name, or window.name and then a navigation) — the name is the payload"; },
+  // The attacker's server answers a request the page sends to an origin the attacker chose (Fetch §4.1 Main fetch).
+  "attacker-server":   function ()  { return "the attacker's server answers the page's request with the payload — the request must reach the attacker's origin"; },
   // HTML §9.3.3 "Posting messages". No navigation and no plant: the attacker holds a SECOND DOCUMENT open
   // beside the victim — the victim in an iframe on the attacker's page, or opened as a popup — and posts to it
   // while it runs. The bytes are not transformed on the way in (§9.3.3 step 7's StructuredSerializeWithTransfer

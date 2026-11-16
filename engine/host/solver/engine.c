@@ -6542,21 +6542,21 @@ static int flow_success_arm(JSContext *ctx, Flow *f, int i, int in_program, int 
         JSValue av = pending_get(e, PEND_ADDRESS_VALUE), cv = pending_get(e, PEND_ADDRESS_URL);
 
         /* Another origin (Fetch §4.1 Main fetch step 12's test answered false or left open) is the address
-           author's server only where the address's own bytes leave its host open, and its reply carries the
-           address's provenance, which is where an @S search can meet the attacker's bytes in a reply. A host the
-           page's bytes fix is a server the page chose: the attacker cannot make it answer, so its reply is the
-           world's, named after the request (its display shape, PEND_URL). This branch decides whose bytes the
-           reply holds, the provenance signal; the request's own record is graded by its address either way. */
-        if (url_unknown_host_open(ctx, av, document_base_url(ctx))) {
-            reply = fetch_reply_unaddressed(ctx, cv, m, av);
-        } else {
-            uv = pending_get(e, PEND_URL);
-            u = JS_ToCString(ctx, uv);
-            CHECK(u != NULL, "engine: OOM reading a declined fetch's request name");
+           author's server only where the address's own bytes leave its host open: its body is then the attacker
+           source that server writes, named after the request (its display shape, PEND_URL), which is where an
+           @S search meets the attacker's bytes in a reply. A host the page's bytes fix is a server the page
+           chose: the attacker cannot make it answer, so its reply is the world's, under the same name. This
+           branch decides whose bytes the reply holds, the provenance signal; the request's own record is graded
+           by its address either way. */
+        uv = pending_get(e, PEND_URL);
+        u = JS_ToCString(ctx, uv);
+        CHECK(u != NULL, "engine: OOM reading a declined fetch's request name");
+        if (url_unknown_host_open(ctx, av, document_base_url(ctx)))
+            reply = fetch_reply_unaddressed(ctx, cv, m, u);
+        else
             reply = fetch_reply_unaddressed_world(ctx, cv, m, u);
-            JS_FreeCString(ctx, u);
-            JS_FreeValue(ctx, uv);
-        }
+        JS_FreeCString(ctx, u);
+        JS_FreeValue(ctx, uv);
         JS_FreeValue(ctx, cv);
         JS_FreeValue(ctx, av);
     } else {

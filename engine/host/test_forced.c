@@ -2558,6 +2558,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/twinread.h"
 #include "fixture/requestsink.h"
 #include "fixture/scriptsrc.h"
+#include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
 #include "fixture/recordrank.h"
 #include "fixture/requestpieces.h"
@@ -3695,6 +3696,7 @@ TF_DOCS[] = {
     { "requestsink", HTML_REQUESTSINK },
     { "scriptsrc", HTML_SCRIPTSRC },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
+    { "replysrc", HTML_REPLYSRC },
     { "storedreq", HTML_STOREDREQ },
     { "recordrank", HTML_RECORDRANK },
     { "recordrankframe", HTML_RECORDRANKFRAME, OPENER_POLICY_SAME_ORIGIN, .xfo = "DENY" },
@@ -27526,6 +27528,33 @@ TF_UNIT void probes_scriptsrc(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `replysrc` document (fixture/replysrc.h). A reply field reaching innerHTML from a fetch whose
+   whole address the fragment supplies is an html-class finding rooted in the attacker's answer to that request,
+   which fires when the attacker's server writes the breakout, the armed positive control; one from a fixed host
+   never fires, the invented negative control. */
+TF_UNIT void probes_replysrc(const char *js, Probe *tab, int *n) {
+    const char *fd_why = NULL, *fr_why = NULL, *fx_why = NULL;
+    int fd_tt = 1, fr_tt = 1, fx_tt = 1;
+    char to_src[1024] = "", fx_src[1024] = "";
+    int has_to = s_rooted_source(js, "html", "attacker-server:", to_src, sizeof to_src);
+    int has_fx = s_rooted_source(js, "html", "rs-fixed", fx_src, sizeof fx_src);
+
+    fold_row(&fd_tt, &fd_why, has_to,
+             "NOT REACHED: no html-class record is rooted in the attacker's answer to the fragment's fetch, so a "
+             "reply the attacker's server writes was not read as attacker input");
+    fold_row(&fr_tt, &fr_why, has_to && s_stage(js, "html", to_src) == S_FIRED,
+             "the attacker's answer to the fragment's fetch did not fire at innerHTML");
+    fold_row(&fx_tt, &fx_why, !(has_fx && s_stage(js, "html", fx_src) == S_FIRED),
+             "a fixed host's reply fired at innerHTML, so a server the attacker cannot make answer was read as one "
+             "it writes");
+    const Probe rows[] = {
+        { "rs-to-found", fd_tt, "rsTo", SESS_EXPLORE, fd_why },
+        { "rs-to-fired", fr_tt, "rsTo", SESS_EXPLORE, fr_why, .gate = "rs-to-found" },
+        { "rs-fixed-no-fire", fx_tt, "rsQ", SESS_EXPLORE, fx_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `scriptsrccsp` document: the fragment's script search under `script-src 'self'` is found and
    never fires, since CSP §6.7.1.1 refuses the attacker's host before the request leaves. */
 TF_UNIT void probes_scriptsrccsp(const char *js, Probe *tab, int *n) {
@@ -38008,6 +38037,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_requestsink);
     PROBES_DOC(probes_scriptsrc);
     PROBES_DOC(probes_scriptsrccsp);
+    PROBES_DOC(probes_replysrc);
     PROBES_DOC(probes_storedreq);
     PROBES_DOC(probes_recordrank);
     PROBES_DOC(probes_recordrankframe);

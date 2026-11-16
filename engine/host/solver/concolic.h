@@ -738,6 +738,12 @@ typedef enum {
        the document that opens it (`open(url, name)`), by an embedder's iframe `name`, or by a page that assigns
        `window.name` and then navigates that navigable to the victim. The string is carried as written. */
     SRC_DELIVER_NAVIGABLE_NAME,
+    /* The attacker's server answers a request the page sends to an origin the attacker chose (Fetch §4.1 Main
+       fetch's same-origin test answered false over an address whose host the attacker's bytes decide): the
+       reply's body is whatever bytes that server writes, so it is a source of its own, named by the request.
+       Carried verbatim: a body reader decodes the bytes the server sent and nothing transforms them on the way.
+       The PoC states it as a serve act, the request and the bytes the attacker's server answers it with. */
+    SRC_DELIVER_ATTACKER_SERVER,
 } SourceDeliverKind;
 /* AND EVERY ROW NAMES ITS CLAIMANT — the declare, the give-back and the ask-first below are one mechanism
    around that one field. A declaration here is core/platform.h's FOURTH paragraph exactly: the STORAGE is this component's array and

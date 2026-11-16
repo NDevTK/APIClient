@@ -17,6 +17,14 @@ char *reply_source_name(const char *url, size_t len);
    precondition's result and never an attacker PoC. Called where a reply's received bytes become a value;
    idempotent. reply_source_free gives every such row back. */
 void  reply_source_declare(const char *name);
+/* The body the attacker's server answers the request named `request` (its display shape) with, as the attacker
+   source it is (SRC_DELIVER_ATTACKER_SERVER): the name, malloc'd, declared on first use. A row of its own and
+   never the observed precondition reply_source_declare names, because these bytes are the attacker's act and
+   those a server's answer the world observed. */
+char *reply_source_attacker(const char *request);
+/* The request an attacker-server row `src` (reply_source_attacker's name) is the answer to: its display shape,
+   malloc'd. */
+char *reply_source_attacker_request(const char *src);
 void  reply_source_free(void);
 
 #endif

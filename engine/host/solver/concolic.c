@@ -3502,6 +3502,7 @@ static const char *deliver_token(SourceDeliverKind k)
     case SRC_DELIVER_CROSS_DOCUMENT_MESSAGE: return "cross-document-message";
     case SRC_DELIVER_USER_INPUT:        return "user-input";
     case SRC_DELIVER_NAVIGABLE_NAME:    return "navigable-name";
+    case SRC_DELIVER_ATTACKER_SERVER:   return "attacker-server";
     }
     DFAIL("a source declared a delivery mechanism with no report token — the token is what the reproduction "
           "envelope states and what the delivery layer switches on, so the mechanism would cross as nothing");
@@ -4010,6 +4011,7 @@ static CarrierKind root_carrier(const char *root)
     case SRC_DELIVER_CROSS_DOCUMENT_MESSAGE: return CARRIER_VERBATIM;   /* HTML §9.3.3 steps 7/8.4 */
     case SRC_DELIVER_USER_INPUT:             return CARRIER_VERBATIM;   /* input_value.c sanitizes at the edit */
     case SRC_DELIVER_NAVIGABLE_NAME:         return CARRIER_VERBATIM;   /* HTML §7.2.2.1: the name as written */
+    case SRC_DELIVER_ATTACKER_SERVER:        return CARRIER_VERBATIM;   /* the body as the server writes it */
     }
     DFAIL("a source declared a delivery mechanism that does not say what it does to an UNDECLARED byte — the "
           "declared set is only the part that distinguishes one component from its siblings, so every "

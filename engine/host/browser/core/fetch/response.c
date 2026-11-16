@@ -277,8 +277,8 @@ static char *response_body_source(JSContext *ctx, JSValueConst v)
     if (JS_IsNull(last))
         return NULL;                                  /* the response's URL is null */
     /* An unknown URL names no reply source, which reply_source.h spells from an address's bytes. A response at
-       one is fetch_reply_unaddressed's, whose body is an unknown derived from the address, so bytes a reader holds
-       of it are that unknown's example and its provenance is the derivation's: there is nothing to add. */
+       one is fetch_reply_unaddressed's or fetch_reply_unaddressed_world's, whose body is already a source named
+       after the request, so bytes a reader holds of it are that source's example: there is nothing to add. */
     url = concolic_is(last) ? NULL : response_url_serialized(ctx, last);
     JS_FreeValue(ctx, last);
     if (!url)

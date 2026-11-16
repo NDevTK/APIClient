@@ -237,7 +237,7 @@ function docEndpoints(rows) {
    on a parked one. `originCandidates` lists each message origin source with the origins its candidate runs
    deliver. These are what the live-verify layer (offscreen-brain.js) performs a delivery from. */
 const SINK_DELIVERIES = Object.freeze(["address", "referring-address", "user-file", "cross-document-message",
-                                       "user-input", "navigable-name"]);
+                                       "user-input", "navigable-name", "attacker-server"]);
 const SINK_PRECONDITIONS = Object.freeze(["same-origin", "application-state"]);
 const SINK_DEMANDS = Object.freeze(["none", "unforgeable"]);
 function docSinkPin(p, f) {

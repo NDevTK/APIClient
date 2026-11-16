@@ -1104,7 +1104,7 @@ const RECORD_FIELDS = Object.freeze({
                  of: (f) => f.credentials.map((c) => c === null ? "not stated" : c) },
   destination: { vocab: RECORD_DESTINATIONS, of: (f) => f.destinations },
   delivery: { vocab: ["address", "referring-address", "user-file", "cross-document-message", "user-input",
-                      "navigable-name"],
+                      "navigable-name", "attacker-server"],
               of: (f) => f.needs === null ? []
                 : f.needs.deliveries.flatMap((d) => d.sources.map((x) => x.delivery)) },
   "victim act": { vocab: ["none", "needed"],
