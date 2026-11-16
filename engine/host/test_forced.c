@@ -2686,6 +2686,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/witnessclass.h"
 #include "fixture/refire.h"
 #include "fixture/determinism.h"
+#include "fixture/keyfork.h"
+#include "fixture/regexfacet.h"
 #include "fixture/msgimgload.h"
 #include "fixture/getiterfork.h"
 #include "fixture/paattach.h"
@@ -3647,6 +3649,8 @@ TF_DOCS[] = {
     { "witnessclass", HTML_WITNESSCLASS },
     { "refire", HTML_REFIRE },
     { "determinism", HTML_DETERMINISM },
+    { "keyfork", HTML_KEYFORK },
+    { "regexfacet", HTML_REGEXFACET },
     { "tworoot", HTML_TWOROOT },
     { "msgimgload", HTML_MSGIMGLOAD },
     { "xwinfwd", HTML_XWINFWD },
@@ -27928,6 +27932,66 @@ TF_UNIT void probes_determinism(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `keyfork` document (fixture/keyfork.h): each handler the table holds, and the miss, is an arm
+   the page's own control flow reaches. */
+TF_UNIT void probes_keyfork(const char *js, Probe *tab, int *n) {
+    static const char *const url[] = { "/api/kf-inbox", "/api/kf-settings", "/api/kf-none" };
+    static const char *const name[] = { "kf-inbox", "kf-settings", "kf-none" };
+    Probe rows[3];
+
+    for (int i = 0; i < 3; i++) {
+        const char *why = NULL;
+        int tt = 1;
+
+        fold_row(&tt, &why, emitted_record_has(js, url[i], "\"driven\":false"),
+                 "the arm of kfRoutes[location.hash.slice(1)] that reaches this request was never the page's own "
+                 "act: the read answered one unknown rather than one arm per key the table holds and one for none");
+        rows[i] = (Probe){ name[i], tt, url[i], SESS_EXPLORE, why };
+    }
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* Whether some value of `pname` on a record of `url` satisfies `holds`. */
+static int rx_param_holds(const char *js, const char *url, const char *pname, int (*holds)(const char *b, size_t n)) {
+    EmittedRec r[EMITTED_REC_MAX];
+    const char *v, *b;
+    size_t m;
+    int cnt = emitted_records(js, url, r, EMITTED_REC_MAX);
+
+    for (int i = 0; i < cnt; i++)
+        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &m)) != NULL; )
+            if (holds(b, m)) return 1;
+    return 0;
+}
+static int rx_digits3(const char *b, size_t n) {
+    for (size_t i = 0; i < n; i++) if (b[i] < '0' || b[i] > '9') return 0;
+    return n >= 3;
+}
+static int rx_user_prefix(const char *b, size_t n) { return n >= 5 && !memcmp(b, "user-", 5); }
+static int rx_admin(const char *b, size_t n) { return memmem(b, n, "admin", 5) != NULL; }
+
+/* The rows of the `regexfacet` document (fixture/regexfacet.h): each test's true arm sends an example its
+   pattern matches. */
+TF_UNIT void probes_regexfacet(const char *js, Probe *tab, int *n) {
+    static const char *const url[] = { "/api/rx-digits", "/api/rx-prefix", "/api/rx-contains" };
+    static const char *const name[] = { "rx-digits", "rx-prefix", "rx-contains" };
+    static int (*const holds[])(const char *, size_t) = { rx_digits3, rx_user_prefix, rx_admin };
+    Probe rows[3];
+
+    for (int i = 0; i < 3; i++) {
+        const char *why = NULL;
+        int tt = 1;
+
+        fold_row(&tt, &why, emitted_record_has(js, url[i], "\"driven\":false"),
+                 "NOT REACHED: the test's true arm never sent its request");
+        fold_row(&tt, &why, rx_param_holds(js, url[i], "u", holds[i]),
+                 "the test's true arm sent no `u` its pattern matches: the arm's domain does not state what the "
+                 "test answered");
+        rows[i] = (Probe){ name[i], tt, url[i], SESS_EXPLORE, why };
+    }
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `refire` document (fixture/refire.h): a fired finding re-fired under two session markers states
    each session's bytes beside the finding's, and a session marker its filter refuses states none. */
 TF_UNIT void probes_refire(const char *js, Probe *tab, int *n) {
@@ -37419,6 +37483,8 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_witnessclass);
     PROBES_DOC(probes_refire);
     PROBES_DOC(probes_determinism);
+    PROBES_DOC(probes_keyfork);
+    PROBES_DOC(probes_regexfacet);
     PROBES_DOC(probes_msgimgload);
     PROBES_DOC(probes_getiterfork);
     PROBES_DOC(probes_paattach);

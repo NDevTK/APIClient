@@ -1,0 +1,23 @@
+/* THE REGEXP-GATE DOCUMENT: three ECMAScript §22.2.6.16 RegExp.prototype.test gates over the decoded fragment —
+   an anchored class with a length bound, an anchored prefix, and an unanchored literal — each guarding a request
+   that carries the fragment. Each true arm's request must carry an example the pattern matches, since the arm
+   runs in a world where the test answered true. One of test_forced.c's exploring documents (its TF_DOCS table).
+   It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
+#ifndef ENGINE_HOST_FIXTURE_REGEXFACET_H
+#define ENGINE_HOST_FIXTURE_REGEXFACET_H
+#ifndef TF_CANVAS_INK
+#error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
+#endif
+
+static const char HTML_REGEXFACET[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var rxU = decodeURIComponent(location.hash.slice(1));"
+    "if (/^[0-9]{3,}$/.test(rxU)) fetch('/api/rx-digits?u=' + rxU); else fetch('/api/rx-nondigits');"
+    "if (/^user-/.test(rxU)) fetch('/api/rx-prefix?u=' + rxU);"
+    "if (/admin/.test(rxU)) fetch('/api/rx-contains?u=' + rxU);"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
+#endif
