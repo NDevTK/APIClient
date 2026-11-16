@@ -1773,9 +1773,9 @@ static int dec_respelled_at(uint32_t asked_sig) {
  * Any other slot there is a program question this run did not ask. With a delivered slot passed before it, no
  * touching one, over no delivered source, and a program question asked (an arrival lands when it lands), the
  * delivered bytes took an arm the recorded path did not: DEC_REPLAY_CONTRADICTED, and the caller prunes the
- * candidate. A touching slot that dec_respelled_at finds is the asked question under its old key, and answers it;
- * with another touching slot passed it is a divergence. On a divergence the delivery's slots at the cursor are
- * consumed as far as the first arrival. */
+ * candidate. A touching slot that dec_respelled_at finds is the asked question under its old key, and answers it.
+ * Otherwise the delivery's slots at the cursor, over or touching it, are consumed as far as the first arrival or
+ * program question, and what stands there diverges. */
 static int dec_replay(uint32_t asked, uint32_t asked_sig) {
     uint32_t recorded, roots;
     int arm, respelled = -1;
@@ -1805,14 +1805,14 @@ static int dec_replay(uint32_t asked, uint32_t asked_sig) {
         else if (at == total || recorded != asked) {
             /* The asked question is not recorded past the run. A program question standing there with a
                delivery consumed before it, none touching, and over no delivered source, is the contradiction.
-               Otherwise the delivery's slots at the cursor are consumed as far as the first arrival, and the
-               rest diverges. */
+               Otherwise the delivery's slots at the cursor are consumed as far as the first arrival or program
+               question: a touching slot the asked question is no respelling of was answered by the real
+               predicate on the delivered bytes, and the rest diverges. */
             if (at < total && own && !touched && blocked == CONCOLIC_ROOT_SIG_NONE && !dec_key_is_arrival(asked))
                 return DEC_REPLAY_CONTRADICTED;
             while (g_c < total) {
                 (void)dec_at(g_c, &recorded, &roots);
-                if (dec_key_is_arrival(recorded) ||
-                    concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_DELIVERED)
+                if (dec_key_is_arrival(recorded) || concolic_root_sig_delivered(roots) == CONCOLIC_ROOT_SIG_NONE)
                     break;
                 g_c++; g_replay_delivered++;
                 flow_observe_replay(f, g_c, total);
