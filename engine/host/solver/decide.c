@@ -1889,8 +1889,19 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
     } else {
         /* A new decision, or one this flow's vector no longer describes; after dec_leave_path those are the same
            state, so there is one fork. A slot answering another question is a divergence, not an abort: the
-           recorded tail is left behind and this branch forks like any other. */
-        if (g_c < dec_total()) dec_leave_path();
+           recorded tail is left behind and this branch forks like any other.
+           A candidate's delivery may not be what makes it ask another question here: an observation that
+           falsifies its path's premise (an arrival or completion its record does not hold) leaves the path at
+           that site first (decide_completion, decide_arrival), after which no slot stands at the cursor. */
+        if (g_c < dec_total()) {
+            DCHECKF(!flow_running() || flow_running()->cand_payload == NULL,
+                    "a candidate's delivery made the page ask `%s` at slot %d of its recorded path of %d, where the "
+                    "path asked another question and no observation had left it — the delivery contradicts the "
+                    "path; compose the delivery from the path's facets on the delivered source (concolic_url_head) "
+                    "or prune the arm as DEC_REPLAY_CONTRADICTED does", key ? key : "(a site's outcome)", g_c,
+                    dec_total());
+            dec_leave_path();
+        }
         /* Whether that means a fork is the session's to say, asked here only. Leaving the path happens either way;
            a session that explores mints the sibling, and one that does not takes the arm the site declared. */
         arm = engine_session_forks() ? dec_fork_here(ctx, key, subject, asked, restartable, real_arm, forked,
