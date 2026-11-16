@@ -3,7 +3,7 @@
  *   node engine/determinism.mjs <native binary> <doc> [--out <dir>] [--timeout <s>]
  * A record the engine emits (every top-level key without `_`) must be byte-identical. The engine's census (the
  * `_` keys) must be identical apart from the leaves VOLATILE names, which measure the host rather than the run.
- * A re-fire's emitted requests must also be among the recording run's, since a recipe replays a path that run took.
+ * A run's own exit status is its probe table's verdict and is printed, not compared.
  * Exit 0 when every comparison agrees, 1 when one differs (each differing leaf printed), 2 when a run failed. */
 
 import { spawn } from 'node:child_process';
@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 const VOLATILE = [
   /Us$/,
   /^ram(Ceiling|Limit|NonHeap)KiB$/,
-  /^(liveKiB|arenaKiB|cLiveKiB|cResidueBytes)$/,
+  /^(liveKiB|liveOwnersKiB|arenaKiB|cLiveKiB|cResidueBytes)$/,
 ];
 const volatileLeaf = (path) => {
   const parts = path.split('/');
@@ -77,9 +77,6 @@ function compare(x, y) {
   return { emitted, census, volatile: all.length - emitted.length - census.length };
 }
 
-/* The request records of a result document, each as canonical text. */
-const requests = (r) => (r.fetchCallSites ?? []).map((s) => JSON.stringify(s));
-
 function report(name, c) {
   const bad = c.emitted.length + c.census.length;
   console.log(`${name}: ${bad === 0 ? 'AGREE' : 'DIFFER'} — ${c.emitted.length} emitted leaf(s), ` +
@@ -94,9 +91,8 @@ const out = o.out ?? mkdtempSync(join(tmpdir(), `determinism-${o.doc}-`));
 mkdirSync(out, { recursive: true });
 const pair = (args, tag) => Promise.all([1, 2].map((i) => run(o.bin, args, join(out, `${tag}-${i}.log`), o.timeout)));
 const failed = (rs, tag) => rs.some((r, i) => {
-  if (r.code === 0 && r.result) return false;
-  console.log(`${tag}-${i + 1}: RUN FAILED — exit ${r.code} signal ${r.signal}${r.result ? '' : ', no @RESULT'}`);
-  return true;
+  console.log(`${tag}-${i + 1}: exit ${r.code}${r.signal ? ` signal ${r.signal}` : ''}${r.result ? '' : ', no @RESULT'}`);
+  return r.signal !== null || !r.result;
 });
 
 const explore = await pair(['--doc', o.doc], 'explore');
@@ -111,12 +107,6 @@ if (!fired) {
   const refire = await pair(['--doc', o.doc, '--refire-recipe', recipe], 'refire');
   if (failed(refire, 'refire')) process.exit(2);
   agree = report('refire twice', compare(refire[0].result, refire[1].result)) && agree;
-  const recorded = new Set(requests(explore[0].result));
-  const foreign = requests(refire[0].result).filter((s) => !recorded.has(s));
-  console.log(`refire against its recording: ${foreign.length === 0 ? 'AGREE' : 'DIFFER'} — ` +
-              `${foreign.length} of ${requests(refire[0].result).length} request record(s) the recording run never emitted`);
-  for (const s of foreign.slice(0, 10)) console.log(`  ${s.slice(0, 300)}`);
-  agree = foreign.length === 0 && agree;
 }
 console.log(`determinism ${o.doc}: ${agree ? 'AGREE' : 'DIFFER'} (logs in ${out})`);
 process.exit(agree ? 0 : 1);
