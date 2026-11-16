@@ -4,9 +4,9 @@
    check filed somewhere the emission does not look.
    `ijclosure` checks the fragment in one function, stores it in a closure variable, and a second function checks
    the variable. `ijparam` passes it through two functions' parameters. `ijprop` copies it through an object
-   property and an array element. `ijstr` checks `String(h)` and `'' + h`, which ECMAScript §7.1.17 ToString (
-   argument ) step 1 and §13.15.3 ApplyStringOrNumericBinaryOperator make the same String as `h`. `ijoverride`
-   checks through a page wrapper over String.prototype.startsWith, with the native method on the query as its
+   property and an array element. `ijstr` checks `String(h)` and `'' + h`, which ECMAScript §7.1.19 ToString (
+   arg ) step 1 and §13.15.3 ApplyStringOrNumericBinaryOperator make the same String as `h`. `ijoverride` checks
+   through a page wrapper over String.prototype.startsWith, with the native method on the query as its
    control. `ijwrapped` sends through a page wrapper over fetch. `ijcollide` reads two members of an absent global
    whose display shapes are both `.a.b` (`o['a.b']` and `o.a.b`): a check on one is no fact about the other, and
    the control member `o.c.d` shows the check is filed at all.

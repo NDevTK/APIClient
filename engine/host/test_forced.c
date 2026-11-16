@@ -24649,7 +24649,7 @@ TF_UNIT void probes_identjoin(const char *js, Probe *tab, int *n) {
              "the check through an array element (`a[0] !== '#f'`) is not in the param's excludes");
     fold_row(&st, &st_why, st, "NOT REACHED: there is no /api/ijstr record");
     fold_row(&st, &st_why, param_domain_has(js, "/api/ijstr", "v", "excludes", "\"#g\""),
-             "ECMAScript §7.1.17 ToString ( argument ) step 1 returns a String argument itself, and the check on "
+             "ECMAScript §7.1.19 ToString ( arg ) step 1 returns a String argument itself, and the check on "
              "`String(h)` is not in the excludes of `h`");
     fold_row(&st, &st_why, param_domain_has(js, "/api/ijstr", "v", "excludes", "\"#h\""),
              "`'' + h` is the String `h`, and the check on it is not in the excludes of `h`");
