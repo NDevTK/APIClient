@@ -278,15 +278,15 @@ JSValue aes_gcm_generate_key(JSContext *ctx, uint32_t length_bits, bool extracta
         return JS_ThrowDOMException(ctx, "OperationError", "%s",
                                     "an AES-GCM key must be 128, 192 or 256 bits long");
     /* STEP 3: "Generate an AES key of length equal to the length member of normalizedAlgorithm." The source is
-       §10.1's stream, reached through crypto.h's entry so that BOTH members draw from the one position this
-       realm's Crypto carries — that header states what a second stream would cost a forked search.
+       §10.1's stream, reached through crypto.h's entry so that the draw counts this realm's Crypto carries
+       name it — that header states what a second stream would cost a forked search.
        STEP 4 — "If the key generation step fails, then throw an OperationError" — HAS NO ARM HERE AND THAT IS
-       A STATEMENT RATHER THAN AN OMISSION: the draw is a counter mixer over a position that cannot fail, so
+       A STATEMENT RATHER THAN AN OMISSION: the draw is a counter mixer over a name that cannot fail, so
        the step's condition is false by construction. A device-backed source would put its failure here. */
     DCHECK(length_bits / 8u <= sizeof material,
            "§29.4.3 step 3 was asked for more key material than step 2 admits — the three lengths step 2 "
            "leaves standing are 128, 192 and 256 bits and this buffer holds the largest of them");
-    crypto_random_bytes(ctx, material, length_bits / 8u);
+    crypto_random_bytes(ctx, CRYPTO_DRAW_AES_KEY, material, length_bits / 8u);
     /* STEPS 5-13. `byte_len * 8` inside that tail IS §29.4.3 step 8's "the length member of
        normalizedAlgorithm", and the equality is asserted rather than left to the reader — the two chapters
        write that one sentence differently and they agree here only because step 3 drew exactly this many

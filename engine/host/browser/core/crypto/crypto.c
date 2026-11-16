@@ -21,39 +21,48 @@ static int       g_id_random_uuid = -1;
 
 /* ---- §10.1's randomness --------------------------------------------------------------------------------- */
 
-/* THIS REALM'S DRAW POSITION, counted in 64-bit words. crypto.h argues why §10.1 is answered from a
-   reproducible stream rather than from entropy, and why this lives on the object instead of in a static. */
-typedef struct { uint64_t drawn; } CryptoStream;
+/* THIS REALM'S DRAW COUNTS, one per API that draws (CryptoDraw): a draw is named by its API and its call, the
+   count of that API's earlier draws in this realm. crypto.h argues why §10.1 is answered from a reproducible
+   stream rather than from entropy, why a draw is named this way, and why this lives on the object. */
+typedef struct { uint64_t calls[CRYPTO_DRAW_N]; } CryptoStream;
 
-/* SplitMix64's finalizer over the position (Steele, Lea and Flood, "Fast splittable pseudorandom number
-   generators", OOPSLA 2014). What matters here is that it is a BIJECTION on 64 bits — the multiply is by an
-   odd constant and the finalizer is invertible — so two different positions cannot yield the same word and
-   distinct draws are distinct with nothing having to check. It is not a CSPRNG and crypto.h says what must
-   therefore never rest on it. */
-static uint64_t crypto_stream_word(uint64_t position)
+/* SplitMix64's finalizer over a word's name (Steele, Lea and Flood, "Fast splittable pseudorandom number
+   generators", OOPSLA 2014). It is a BIJECTION on 64 bits — the multiply is by an odd constant and the
+   finalizer is invertible — and the name packs the API, the call and the word's index into disjoint bits, so
+   two distinct words of any two draws cannot be equal and nothing has to check. It is not a CSPRNG and crypto.h
+   says what must therefore never rest on it. */
+#define CRYPTO_WORD_INDEX_BITS 24
+#define CRYPTO_CALL_BITS       32
+static uint64_t crypto_stream_word(CryptoDraw draw, uint64_t call, uint64_t index)
 {
-    uint64_t z = (position + 1) * UINT64_C(0x9E3779B97F4A7C15);
+    uint64_t z;
 
+    DCHECK(index >> CRYPTO_WORD_INDEX_BITS == 0 && call >> CRYPTO_CALL_BITS == 0,
+           "a §10.1 draw's word index or call count left the bits its name packs them into, so two draws "
+           "would share a word; widen the name");
+    z = ((uint64_t)draw << (CRYPTO_CALL_BITS + CRYPTO_WORD_INDEX_BITS) | call << CRYPTO_WORD_INDEX_BITS | index) + 1;
+    z *= UINT64_C(0x9E3779B97F4A7C15);
     z = (z ^ (z >> 30)) * UINT64_C(0xBF58476D1CE4E5B9);
     z = (z ^ (z >> 27)) * UINT64_C(0x94D049BB133111EB);
     return z ^ (z >> 31);
 }
 
-/* Fill `n` bytes from this realm's stream and advance it.
-   THE ADVANCE IS CAPTURED BEFORE IT HAPPENS. It is a write to a C record behind a class opaque, which
-   solver/cow.h gives as its own worked example of a write that does not time-travel on its own: without this,
-   the first arm of a fork to draw would move the position for every sibling, and a context switch would not
-   put it back. Captured, each arm draws from the position the FORK was taken at — the same bytes a rewound
-   and replayed execution observes — which is the whole of what makes §10.1 answerable at all here. */
-static void crypto_stream_take(JSContext *ctx, JSValueConst crypto_obj, CryptoStream *s,
+/* Fill `n` bytes with this realm's next draw of `draw` and count it.
+   THE COUNT IS CAPTURED BEFORE IT MOVES. It is a write to a C record behind a class opaque, which solver/cow.h
+   gives as its own worked example of a write that does not time-travel on its own: without this, the first arm
+   of a fork to draw would move the count for every sibling, and a context switch would not put it back.
+   Captured, each arm draws from the count the FORK was taken at — the same bytes a rewound and replayed
+   execution observes — which is the whole of what makes §10.1 answerable at all here. */
+static void crypto_stream_take(JSContext *ctx, JSValueConst crypto_obj, CryptoStream *s, CryptoDraw draw,
                                uint8_t *out, size_t n)
 {
     size_t i;
 
-    cow_capture_host_state(ctx, crypto_obj, &s->drawn, sizeof s->drawn);
+    DCHECK((unsigned)draw < CRYPTO_DRAW_N, "a §10.1 draw named no API this stream counts");
+    cow_capture_host_state(ctx, crypto_obj, &s->calls[draw], sizeof s->calls[draw]);
     for (i = 0; i < n; i++)
-        out[i] = (uint8_t)(crypto_stream_word(s->drawn + i / 8) >> (8 * (i % 8)));
-    s->drawn += (n + 7) / 8;
+        out[i] = (uint8_t)(crypto_stream_word(draw, s->calls[draw], i / 8) >> (8 * (i % 8)));
+    s->calls[draw]++;
 }
 
 /* crypto.h's ENTRY, and the two lines above it are the whole of it: this realm's Crypto, and a draw through
@@ -83,7 +92,7 @@ static void crypto_stream_take(JSContext *ctx, JSValueConst crypto_obj, CryptoSt
    position read as free to place thematically, so it is kept where it was written.
    RETIREMENT: both records go when core/realm.h can refuse a declaration order in which an install reads a
    per-realm value whose writer is declared later, because the caller's row is then not a thing to remember. */
-void crypto_random_bytes(JSContext *ctx, uint8_t *out, size_t n)
+void crypto_random_bytes(JSContext *ctx, CryptoDraw draw, uint8_t *out, size_t n)
 {
     JSValue obj = realm_value_get(ctx, g_obj_slot);
     CryptoStream *s;
@@ -94,7 +103,7 @@ void crypto_random_bytes(JSContext *ctx, uint8_t *out, size_t n)
     s = JS_GetOpaque(obj, g_crypto_class);
     CHECK(s != NULL, "this realm's Crypto carries no §10.1 draw position — crypto_install_realm sets the "
                      "opaque on the object it puts in the slot, so the two have come apart");
-    crypto_stream_take(ctx, obj, s, out, n);
+    crypto_stream_take(ctx, obj, s, draw, out, n);
     JS_FreeValue(ctx, obj);
 }
 
@@ -185,16 +194,16 @@ static JSValue js_crypto_get_random_values(JSContext *ctx, JSValueConst this_val
 
     /* STEPS 4-6: "Let bytes be a byte sequence of length byteLength. Fill bytes with cryptographically secure
        random bytes. Write bytes into array."
-       THE ZERO-LENGTH VIEW TAKES NO WORD FROM THE STREAM, and that is §10.1.1 read literally rather than an
-       optimisation: step 4's byte sequence is empty, so there is nothing to fill and nothing to write, and a
-       realm whose page called this on an empty view must be at the position it was at before. Guarded rather
+       THE ZERO-LENGTH VIEW IS NO DRAW, and that is §10.1.1 read literally rather than an optimisation: step 4's
+       byte sequence is empty, so there is nothing to fill and nothing to write, and the next draw is named as
+       it would have been without this call. Guarded rather
        than left to the loop because `base` is legitimately NULL for a zero-length buffer that a component
        built through JS_NewArrayBuffer with no storage, and `base + off` would be arithmetic on it. */
     if (len > 0) {
         CHECK(base != NULL,
               "§10.1.1 reached a view with bytes to fill whose ArrayBuffer has no storage — "
               "JS_GetArrayBufferView had just accepted it as neither detached nor out of bounds");
-        crypto_stream_take(ctx, this_val, s, base + off, len);
+        crypto_stream_take(ctx, this_val, s, CRYPTO_DRAW_RANDOM_VALUES, base + off, len);
     }
     JS_FreeValue(ctx, buf);
 
@@ -219,7 +228,7 @@ static JSValue js_crypto_random_uuid(JSContext *ctx, JSValueConst this_val,
 
     /* "To generate a random UUID" STEPS 1-2: "Let bytes be a byte sequence of length 16. Fill bytes with
        cryptographically secure random bytes." */
-    crypto_stream_take(ctx, this_val, s, b, sizeof b);
+    crypto_stream_take(ctx, this_val, s, CRYPTO_DRAW_RANDOM_UUID, b, sizeof b);
     /* STEP 3: "Set the 4 most significant bits of bytes[6], which represent the UUID version, to 0100."
        STEP 4: "Set the 2 most significant bits of bytes[8], which represent the UUID variant, to 10." */
     b[6] = (uint8_t)((b[6] & 0x0F) | 0x40);
@@ -300,13 +309,13 @@ static void crypto_install_realm(JSContext *ctx)
     obj = JS_NewObjectProtoClass(ctx, proto, g_crypto_class);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "this realm's Crypto could not be allocated");
-    /* THE DRAW POSITION IS BUILT WITH THE REALM, never on the first read: a lazily-built record would be
+    /* THE DRAW COUNTS ARE BUILT WITH THE REALM, never on the first read: a lazily-built record would be
        created inside whichever FLOW happened to draw first, so it would be that flow's private object and
        every sibling would get a stream of its own — the same reason core/realm.h builds this whole object
-       eagerly. It starts at zero in every realm, which crypto.h argues for as a schedule-independence trade
+       eagerly. They start at zero in every realm, which crypto.h argues for as a schedule-independence trade
        rather than an oversight. */
     stream = lexbor_calloc(1, sizeof *stream);
-    CHECK(stream != NULL, "this realm's §10.1 draw position could not be allocated");
+    CHECK(stream != NULL, "this realm's §10.1 draw counts could not be allocated");
     JS_SetOpaque(obj, stream);
     realm_value_set(ctx, g_obj_slot, obj);
 

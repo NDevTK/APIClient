@@ -57,11 +57,16 @@
  * for a device, and it is NOT §Bind before build's banned hand-rolled crypto for that reason: it is not
  * cryptography, and it is not offered as any.
  *
- * THE POSITION IS PER REALM AND IT TIME-TRAVELS. It is a C record behind a class opaque, which is precisely
- * where solver/cow.h says a write is invisible to every property hook and every engine hook, so it is captured
- * at its mutation point: two arms of a fork each draw from the position the FORK was taken at — which is what
- * a rewound-and-replayed execution must observe — and a context switch restores it. Held in a module static it
- * would be the §per-realm-fact defect as well, one counter answering every document's question.
+ * A DRAW IS NAMED BY ITS API AND ITS CALL (CryptoDraw, and the count of that API's earlier draws), and its
+ * bytes are a function of the name. One position shared by every API would name a draw by the words every
+ * earlier draw took, which a build that draws differently at a realm's install, or takes another length of key
+ * material, would shift for every later draw; a count over one API's calls moves only with the page's calls.
+ *
+ * THE COUNTS ARE PER REALM AND THEY TIME-TRAVEL. They are a C record behind a class opaque, which is precisely
+ * where solver/cow.h says a write is invisible to every property hook and every engine hook, so each is captured
+ * at its mutation point: two arms of a fork each draw from the counts the FORK was taken at — which is what
+ * a rewound-and-replayed execution must observe — and a context switch restores them. Held in a module static
+ * they would be the §per-realm-fact defect as well, one counter answering every document's question.
  *
  * EVERY REALM'S STREAM STARTS AT THE SAME PLACE, AND THAT IS A CHOSEN TRADE RATHER THAN AN OVERSIGHT. Seeding
  * realms apart needs something realm-distinct, and the only such thing available is a creation ORDINAL — but
@@ -84,6 +89,15 @@
 
 #include "quickjs.h"
 
+/* The APIs that draw from a realm's stream, each counting its own draws. */
+typedef enum {
+    CRYPTO_DRAW_RANDOM_VALUES,   /* §10.1.1 getRandomValues */
+    CRYPTO_DRAW_RANDOM_UUID,     /* §10.1.2 randomUUID */
+    CRYPTO_DRAW_AES_KEY,         /* §29.4.3 Generate Key, step 3's key material */
+    CRYPTO_DRAW_CLIENT_ID,       /* HTML's environment id, drawn at a realm's install (core/locks) */
+    CRYPTO_DRAW_N
+} CryptoDraw;
+
 /* Declared ONCE PER AGENT; the per-realm install registers itself through core/realm.h. */
 void crypto_init(JSContext *ctx);
 void crypto_free(void);
@@ -102,9 +116,10 @@ void crypto_free(void);
  * why it has to be stated here rather than discovered — it shows as two arms nothing downstream of the key can
  * tell apart, never as a wrong ciphertext.
  *
- * `out` RECEIVES `n` BYTES AND THE POSITION ADVANCES BY THEM. The stream is a counter mixer standing in for a
- * device and everything the paragraphs above say about what must never rest on it holds here unchanged: this
- * is reproducible by construction, so a key drawn from it is a key a replay reproduces. */
-void crypto_random_bytes(JSContext *ctx, uint8_t *out, size_t n);
+ * `out` RECEIVES `n` BYTES, THE NEXT DRAW OF `draw`, AND THAT API'S COUNT ADVANCES BY ONE. The stream is a
+ * counter mixer standing in for a device and everything the paragraphs above say about what must never rest on
+ * it holds here unchanged: this is reproducible by construction, so a key drawn from it is a key a replay
+ * reproduces. */
+void crypto_random_bytes(JSContext *ctx, CryptoDraw draw, uint8_t *out, size_t n);
 
 #endif

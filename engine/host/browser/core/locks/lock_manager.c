@@ -1465,7 +1465,7 @@ static void lock_manager_install_realm(JSContext *ctx)
        RETIREMENT: this record goes when core/realm.h can refuse a declaration order in which an install reads
        a per-realm value whose writer is declared later, because this row's position is then not a thing a
        reader of this file has to know. */
-    crypto_random_bytes(ctx, u, sizeof u);
+    crypto_random_bytes(ctx, CRYPTO_DRAW_CLIENT_ID, u, sizeof u);
     u[6] = (uint8_t)((u[6] & 0x0f) | 0x40);
     u[8] = (uint8_t)((u[8] & 0x3f) | 0x80);
     snprintf(uuid, sizeof uuid,
