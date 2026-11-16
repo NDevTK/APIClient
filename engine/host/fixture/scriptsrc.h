@@ -2,7 +2,7 @@
    address from the fragment, so the attacker points it at its own server and the program that server answers
    runs in the page's origin: a script-class finding. One appends a query value to a fixed host's path, which the
    attacker cannot move off that host: no script-class finding, the invented negative control. The second document
-   loads the first's fragment script under `script-src 'self' 'unsafe-inline'`, whose §6.7.1.1 pre-request check
+   loads a fragment script the same way under `script-src 'self' 'unsafe-inline'`, whose §6.7.1.1 pre-request check
    refuses the attacker's host, so its search is found and never fires.
    Exploring documents of test_forced.c (its TF_DOCS table); each ends with TF_CANVAS_INK. */
 #ifndef ENGINE_HOST_FIXTURE_SCRIPTSRC_H
@@ -27,6 +27,10 @@ static const char HTML_SCRIPTSRC[] =
 static const char HTML_SCRIPTSRCCSP[] =
     "<!doctype html><html><head>"
     "<meta http-equiv='Content-Security-Policy' content=\"script-src 'self' 'unsafe-inline'\">"
-    "</head><body>" SCRIPTSRC_PROGRAM TF_CANVAS_INK "</body></html>";
+    "</head><body><script>"
+    "var sscTo = location.hash.slice(1);"
+    "if (sscTo !== '') { var sscEl = document.createElement('script'); sscEl.src = sscTo;"
+    "                    document.body.appendChild(sscEl); }"
+    "</script>" TF_CANVAS_INK "</body></html>";
 
 #endif

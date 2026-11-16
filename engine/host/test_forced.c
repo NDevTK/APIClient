@@ -27539,8 +27539,8 @@ TF_UNIT void probes_scriptsrccsp(const char *js, Probe *tab, int *n) {
              "the fragment's script address fired under `script-src 'self'`, whose pre-request check refuses "
              "the attacker's host");
     const Probe rows[] = {
-        { "ssc-to-found", fd_tt, "ssTo", SESS_EXPLORE, fd_why },
-        { "ssc-to-blocked", pk_tt, "ssTo", SESS_EXPLORE, pk_why, .reach = "ssc-to-found" },
+        { "ssc-to-found", fd_tt, "sscTo", SESS_EXPLORE, fd_why },
+        { "ssc-to-blocked", pk_tt, "sscTo", SESS_EXPLORE, pk_why, .reach = "ssc-to-found" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
