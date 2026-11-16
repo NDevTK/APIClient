@@ -3661,7 +3661,8 @@ void flow_rebuild_begin(Flow *f) {
     reply_trail_release(f->trail); f->trail = NULL; f->trail_seen = 0;
     f->op_done = 0;   /* the replay re-performs every operation its path took */
     f->in_compile = 0; f->reporting = 0; f->close_req = 0; f->close_req_asked = 0; f->persist_wrote = 0;
-    f->delivery_contradicted = 0; f->path_forced = 0; f->forced_by = 0; f->path_pinned = 0;
+    f->delivery_contradicted = 0; f->cand_measured = 0; f->path_forced = 0; f->forced_by = 0;
+    f->path_pinned = 0;
     f->path_peer_driven = 0; f->path_peer_pinned = 0;
     f->replies_taken = 0; f->replies_landed = 0; f->timers_at_step_end = -1;
     f->spin_row = 0; f->last_compiled = -1; f->imm_at = -1; f->imm_next = 0;

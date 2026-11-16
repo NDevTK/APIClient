@@ -283,9 +283,9 @@ const char *solve_candidate_root(const char *src, const char *sink_name);
        written by a build that PREDATES that narrowing names a payload carrying a byte the carrier can neither
        percent-encode nor hold. Handed the root and not the bytes, this door registered such a record as a live
        candidate and the whole session then rested on concolic_deliver's abort to notice, one document re-run
-       later, with the crash naming the delivery site rather than the record. It is refused HERE, with the same
-       solve_delivered_ok the seed door asks of a freshly derived escape, so the two doors onto a candidate
-       flow share ONE refusal instead of one door having none.
+       later, with the crash naming the delivery site rather than the record. It is refused HERE, against the
+       same delivery table the seed door asks of a freshly derived escape (solve_delivered_refuted, since the
+       bytes were derived under an earlier session's measurement).
    Returns the table's pointer, or NULL for a record this session declines — and the two NULLs are different
    facts the caller must not merge. A sink-class NAME this build's table does not have is a residue written by
    a build whose classes this one has dropped, and it ABORTS in dev before returning. A refused PAYLOAD is not

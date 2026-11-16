@@ -87,7 +87,7 @@ void solve_filter_survival(const char *out, const char *cand, FilterObs *o) {
            "that is not there orders the search by a measurement of nothing");
 }
 
-/* THE DELIVERABILITY TABLE — see the header for why it is observed rather than read off the declaration. */
+/* The deliverability table; see the header for why a declared byte awaits a run. */
 
 void solve_delivered_all(SolveDelivered *d)
 {
@@ -95,6 +95,43 @@ void solve_delivered_all(SolveDelivered *d)
                       "constraint every derived escape is constructed under, and an uninitialised one is read "
                       "out of whatever the pending array's realloc last held");
     memset(d->ok, 1, sizeof d->ok);
+    memset(d->awaiting, 0, sizeof d->awaiting);
+}
+
+void solve_delivered_await(SolveDelivered *d, const char *encodes)
+{
+    DCHECK(d != NULL && encodes != NULL && *encodes,
+           "a source's percent-encode set was handed to no table, or is empty — a source that transforms no byte "
+           "has no measurement to await");
+    for (const unsigned char *p = (const unsigned char *)encodes; *p; p++) {
+        /* Asked once per search, at its root: a byte already measured would be a second root's declaration. */
+        DCHECK(d->ok[*p] && !d->awaiting[*p],
+               "a declared byte was set awaiting its measurement on a table that has already measured it — the "
+               "declaration is taken once, when the search learns its root, before any probe can run");
+        d->ok[*p] = 0;
+        d->awaiting[*p] = 1;
+    }
+}
+
+int solve_delivered_observe(SolveDelivered *d, char c, int arrived)
+{
+    unsigned char b = (unsigned char)c;
+
+    DCHECK(d != NULL, "a delivery observation was recorded in no table");
+    if (d->awaiting[b]) {
+        d->awaiting[b] = 0;
+        d->ok[b] = arrived ? 1 : 0;
+        return 1;
+    }
+    if (d->ok[b] && !arrived) { d->ok[b] = 0; return 1; }
+    return 0;
+}
+
+int solve_delivered_awaiting(const SolveDelivered *d)
+{
+    DCHECK(d != NULL, "the awaiting question was asked of no table");
+    for (int i = 0; i < 256; i++) if (d->awaiting[i]) return 1;
+    return 0;
 }
 
 int solve_delivered_byte(const SolveDelivered *d, char c)
@@ -104,9 +141,8 @@ int solve_delivered_byte(const SolveDelivered *d, char c)
     return d->ok[(unsigned char)c] != 0;
 }
 
-/* EVERY BYTE, INCLUDING THE ONES A DERIVATION DID NOT CHOOSE. An escape is a SEQUENCE and it fires or it does
-   not: one byte the source cannot carry defeats the whole of it, so the question is asked about the finished
-   string rather than about the exit transition alone. */
+/* Every byte, including the ones a derivation did not choose: one byte the source cannot carry defeats the whole
+   escape. */
 int solve_delivered_ok(const SolveDelivered *d, const char *s)
 {
     const unsigned char *p;
@@ -116,4 +152,11 @@ int solve_delivered_ok(const SolveDelivered *d, const char *s)
            "stops a breakout being seeded for a whole document re-run it cannot survive");
     for (p = (const unsigned char *)s; *p; p++) if (!d->ok[*p]) return 0;
     return 1;
+}
+
+int solve_delivered_refuted(const SolveDelivered *d, const char *s)
+{
+    DCHECK(d != NULL && s != NULL, "a refutation was asked with no table or no bytes");
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) if (!d->ok[*p] && !d->awaiting[*p]) return 1;
+    return 0;
 }

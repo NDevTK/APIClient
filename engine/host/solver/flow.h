@@ -199,7 +199,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(StepUnit, step_unit, 0, STEP_UNIT_N - 1) X(int, cur_agent, 0, INT32_MAX) X(int, in_compile, 0, 1) \
     X(int, reporting, 0, 1) X(int, close_req, 0, 1) X(int, close_req_asked, 0, 1) X(int, persist_wrote, 0, 1) \
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
-    X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) X(int, path_pinned, 0, 1) \
+    X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
+    X(int, path_pinned, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) X(uint32_t, replies_taken, 0, UINT32_MAX) \
     X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
     X(uint64_t, agents[0].work, 0, INT64_MAX) X(int, route_reads_lo, 0, INT32_MAX) \
@@ -581,6 +582,10 @@ typedef struct Flow {
        timeline does not exist from that branch on: the preempt policy parks it at the arm's first dispatch and
        its next step retires it by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
     int delivery_contradicted;
+    /* Has this candidate emitted the measurement its search asked of it at its own write (solve.c's
+       candidate_measured)? That output proves it done: the preempt policy parks it and its next step retires it
+       by the FLOW_STEP_RETIRED arm. Never copied to a sibling, since it forks no more. */
+    int cand_measured;
 
     /* Has this flow told the scheduler it can make no progress? A flow answers FLOW_STEP_OWED when all it has
        left belongs to the host (an unanswered fetch, a document script whose text has not arrived, an

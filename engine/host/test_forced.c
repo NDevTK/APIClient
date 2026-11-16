@@ -27947,7 +27947,7 @@ TF_UNIT void probes_srcreach(const char *js, Probe *tab, int *n) {
         { "sr20-location-string", "/api/sr20-arm", LOCATION_HASH_SRC, 1 },
     };
     static char why[COUNTOF(SR)][160];
-    Probe rows[COUNTOF(SR) + 3];
+    Probe rows[COUNTOF(SR) + 4];
     long reached = sr_census(js, "_sinkReached"), tainted = sr_census(js, "_sinkTainted");
     const char *ng_why = NULL; int ng_tt = 1;
 
@@ -27997,6 +27997,20 @@ TF_UNIT void probes_srcreach(const char *js, Probe *tab, int *n) {
         fold_row(&fj_tt, &fj_why, f7 >= 0, "NOT REACHED: no markup @S record's source holds `.JSON.parse().srf`");
         fold_row(&fj_tt, &fj_why, f7 != 0, "the JSON member's own write (sr7) has no fire-verified record");
         rows[COUNTOF(SR) + 2] = (Probe){ "sr7-fire-json", fj_tt, "srRow('sr7'", SESS_EXPLORE, fj_why };
+    }
+    /* sr5's write receives the fragment undecoded, so the delivery probe measures `<` not arriving and the
+       derivation holds no escape: the search parks naming the source's transform, and no escape runs. */
+    {
+        char src[1024];
+        int has = s_rooted_source(js, "innerHTML", "{location.hash}.match(", src, sizeof src);
+        const char *se_why = NULL; int se_tt = 1, enc;
+
+        fold_row(&se_tt, &se_why, has, "NOT REACHED: no markup @S record's source holds `{location.hash}.match(`");
+        enc = has && s_field(js, "innerHTML", src, "\"noBreakout\":\"source-encodes\"");
+        fold_row(&se_tt, &se_why, enc, "sr5's search does not state that the source's transform refuses every escape");
+        fold_row(&se_tt, &se_why, enc && s_num(js, "innerHTML", src, "tried") <= s_num(js, "innerHTML", src, "probes"),
+                 "sr5's search ran an escape the measured delivery cannot carry");
+        rows[COUNTOF(SR) + 3] = (Probe){ "sr5-source-encodes", se_tt, "srRow('sr5'", SESS_EXPLORE, se_why };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

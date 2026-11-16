@@ -136,12 +136,13 @@ typedef struct {
     int ends;
     /* The rest of this search's flow population, of which `ends` is one exit. `forked` counts the arms a fork
        minted off one of its flows (solve_flow_forked); `contradicted` the flows retired because their delivery
-       took an arm their recorded path did not (decide.c's dec_replay), and `retired` those retired for any other
-       reason (solve_flow_retired). A flow is born by a seed or a resume (`tried`) or a fork and leaves by exactly
-       one of the three exits, so `tried + forked - ends - contradicted - retired` is the live population, which
-       solve_json_array emits as `candLive` and asserts against a walk of the frontier. */
+       took an arm their recorded path did not (decide.c's dec_replay), `measured` those retired once they emitted
+       their measurement (candidate_measured), and `retired` those retired for any other reason
+       (solve_flow_retired). A flow is born by a seed or a resume (`tried`) or a fork and leaves by exactly one of
+       the four exits, so `tried + forked - ends - contradicted - measured - retired` is the live population,
+       which solve_json_array emits as `candLive` and asserts against a walk of the frontier. */
     long forked;
-    int contradicted, retired;
+    int contradicted, measured, retired;
     /* How many of the `tried` births a switch-in has served (solve_flow_begin, off Flow.cand_unserved). A birth
        leaves only through `ends`, `contradicted` or `retired`, each of which follows a switch-in, so every
        unserved birth is a member still standing: `tried - served` is the drain record's unserved count, and a
@@ -259,10 +260,10 @@ typedef struct {
        resume runs at engine init, so in a resuming session it creates the slot first, and only detection,
        standing at the sink with the value that arrived, can take the probe and the re-injection path. */
     int opened;
-    /* `deliv` is the delivery table: which bytes of a candidate reach this sink. It is measured
-       (observe_delivery) rather than read off the source's percent-encode declaration, because a page that runs
-       decodeURIComponent over its own fragment receives the `<` the browser encoded; the declaration only
-       decides which bytes the delivery probe asks about. It starts permissive and only narrows.
+    /* `deliv` is the delivery table: which bytes of a candidate reach this sink (solve_filter.h). The source's
+       percent-encode declaration sets its bytes awaiting (cand_learn_root), and the delivery probe's run decides
+       each (observe_delivery), because a page that runs decodeURIComponent over its own fragment receives the
+       `<` the browser encoded. A measured byte only narrows.
        `deliv_seen` is raised only by a run that found a probe token, so the report emits a measured set only
        when one was taken. `deliv_runs` counts delivery-probe arrivals at a sink whether or not a token
        survived: a probe the page destroyed is evidence, not a probe that never ran.
@@ -305,6 +306,10 @@ typedef struct {
     /* The §4.4 context of a navigation's witness that holds no breakout (solve_url_nav_breakouts' token, static),
        from the last witness derived; NULL while every witness read held one or none was read (`noBreakout`). */
     const char *nav_why;
+    /* `source-encodes` when the last derivation built no escape under the measured delivery table while the
+       same witnesses hold escapes under a table where every byte arrives: the source's transform, measured on
+       the path, is what refuses them. Static; NULL otherwise, and while a declared byte awaits its run. */
+    const char *enc_why;
     /* The drives the flow standing at this sink had called (its chain's called members: each body's locator and
        the document ordinal it was called in), frozen with `reinject` because the decisions replayed are those of
        a run that called these bodies in this order. Each candidate is seated on them (engine_orphan_wait_seat).
@@ -351,6 +356,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
 static int  refire_fired(JSContext *ctx, const Flow *f, char *acts);
 static int  chain_take(const Flow *f, uint64_t **chain, int **doc);
 static Cand *search_of(const char *src, int sink);
+static void candidate_measured(void);
 
 /* A fire-verified PoC. The sink is held as its class, because every fact the reproduction envelope states (CSP,
    Trusted Types, what makes the breakout run) is a column of the class row. */
@@ -493,6 +499,9 @@ static void fire_observed(JSContext *ctx, Flow *f) {
     if (refire_fired(ctx, f, acts)) return;
     record_sink(ctx, sink_class_of_name(fire_target_sink(&f->fire)), f->cand_src, f->cand_payload, acts,
                 acts != NULL);
+    /* The PoC is this candidate's output. */
+    DCHECK(f == flow_running(), "a fire was recorded for a flow that does not hold the thread");
+    candidate_measured();
 }
 
 static char g_witness_marker[SOLVE_WITNESS_MARKER_DIGITS + 1];
@@ -1248,7 +1257,15 @@ static int cand_arrival_is_attack(const Cand *e, const Flow *f) {
    value composed from two attacker sources. */
 static void cand_learn_root(Cand *e, const char *root) {
     DCHECK(e && root, "a sink search was told how its bytes arrive by nothing, or was told nothing");
-    if (!e->root) { e->root = reclaim_strdup(root); CHECK(e->root, "solve: OOM recording a sink's delivery root"); }
+    if (!e->root) {
+        const char *enc = concolic_source_encodes(root);
+
+        e->root = reclaim_strdup(root);
+        CHECK(e->root, "solve: OOM recording a sink's delivery root");
+        /* The source's transform is known from here: its declared bytes carry no escape until a run shows them
+           arriving. */
+        if (enc && *enc) solve_delivered_await(&e->deliv, enc);
+    }
     else DCHECK(!strcmp(e->root, root),
            "one sink search has been handed two different delivery ROOTS for one injection identity — the root "
            "is a SET a derivation UNIONS rather than replaces, so one injection identity CAN name a value that "
@@ -2038,6 +2055,11 @@ static void queue_derived(void *user, const char *breakout) {
     push_breakout(e, breakout, CAND_ESCAPE);
 }
 
+/* The emit of a derivation asked only whether an escape exists: it queues nothing. */
+static void drop_derived(void *user, const char *breakout) {
+    DCHECK(user != NULL && breakout != NULL && *breakout, "a counted derivation emitted no escape");
+}
+
 /* Keep the string a context probe's run handed this sink, so the derivation can be re-run on it. Deduped by
    text: the same template rendered twice gives the same witness. */
 static void learn_witness(Cand *e, const char *out) {
@@ -2137,6 +2159,21 @@ static void derive_breakouts(Cand *e) {
         else if (derive == SINK_DERIVE_NAV)
             built += solve_url_nav_breakouts(e->wit[i], &e->deliv, queue_derived, e, &e->nav_why);
     }
+    /* Why nothing was built, where the delivery is what refuses it: the same witnesses under a table where every
+       byte arrives. Asked only once every declared byte is measured, since an awaiting byte is not a refusal. */
+    e->enc_why = NULL;
+    if (built == 0 && derive != SINK_DERIVE_NAV && !solve_delivered_awaiting(&e->deliv)) {
+        SolveDelivered all;
+        int open = 0;
+
+        solve_delivered_all(&all);
+        for (int i = 0; i < e->nwit && open == 0; i++) {
+            if      (derive == SINK_DERIVE_HTML) open += solve_html_breakouts(e->wit[i], &all, &joint, drop_derived, e);
+            else if (derive == SINK_DERIVE_JS)   open += solve_js_breakouts(e->wit[i], &all, drop_derived, e);
+            else if (derive == SINK_DERIVE_URL)  open += solve_url_breakouts(e->wit[i], &all, drop_derived, e);
+        }
+        if (open > 0) e->enc_why = "source-encodes";
+    }
     free(js);
     DCHECK(built == 0 || cand_has_escape(e) || search_solved(e),
            "a derivation constructed an escape that this search does not hold — the constructed count and the "
@@ -2181,10 +2218,10 @@ static void derive_from_witness(Cand *e) {
    declared byte, so the character after that token in the string a real re-execution handed a real sink is
    that byte or it is not. Percent-encoded, dropped and entity-escaped all read as "did not arrive", since a
    re-encoded byte cannot break a sink out of its context (solve_filter.h). A token that did not arrive says
-   nothing about its byte, so uncertainty keeps the arm. A narrowing re-runs the derivation on the witnesses.
-   Withdrawing entries the narrowing now contradicts is not done here: which entries those are is a pure
-   function of `pl` and this monotone table, so the two sites that would spend on one
-   (solve_seed_candidates, breakout_arrived) recompute it. */
+   nothing about its byte, which keeps awaiting. A change re-runs the derivation on the witnesses: a byte shown
+   arriving opens the escapes it spells, one shown not arriving narrows. Withdrawing entries a narrowing
+   contradicts is not done here: which entries those are is a pure function of `pl` and the table, so the two
+   sites that would spend on one (solve_seed_candidates, breakout_arrived) recompute it. */
 static void observe_delivery(Cand *e, const char *out) {
     const char *enc;
     size_t tl = sizeof SOLVE_BYTES_LOCATOR - 1, n, i;
@@ -2211,10 +2248,7 @@ static void observe_delivery(Cand *e, const char *out) {
         if (!(p = strstr(out, tok))) continue;          /* this token never arrived: says nothing about the byte */
         /* The probe's own token got here, so the character after it is an observation of that byte. */
         e->deliv_seen = 1;
-        if ((unsigned char)p[tl + 1] == b) continue;    /* delivered as itself */
-        if (!e->deliv.ok[b]) continue;                  /* already observed, and the table only narrows */
-        e->deliv.ok[b] = 0;
-        changed = 1;
+        changed |= solve_delivered_observe(&e->deliv, (char)b, (unsigned char)p[tl + 1] == b);
     }
     if (changed && e->nwit > 0) derive_from_witness(e);
 }
@@ -2272,7 +2306,8 @@ static void breakout_arrived(Cand *e) {
    this search's own sink. Below it, FLOW_RUNG_DELIVERED is observed at the source read (concolic.c), so rung 0 is
    bytes that never entered the program, a delivered flow at `cand_surv == 0` is bytes that survived to no
    sink, and a nonzero fraction is this measurement. The search-level pair is the report's ratchet over the
-   best observation. CHECKs, because the pointers are dereferenced below. */
+   best observation. CHECKs, because the pointers are dereferenced below. Answers the surviving run, 0 where none
+   of the candidate's bytes is in the string. */
 /* A candidate of `e` reached the search's own write with its first `units` code units gone and everything after
    them present: a derivation of the page's removes that many units of the delivered value before the write.
    Every candidate seeded from here delivers that many filler units before its payload (concolic_set_candidate),
@@ -2292,7 +2327,7 @@ static void search_learn_lead(Cand *e, int units) {
     e->seeded = 0;
 }
 
-static void filter_survived(const char *out) {
+static int filter_survived(const char *out) {
     Flow *f = flow_running();
     FilterObs o;
     Cand *e;
@@ -2345,7 +2380,7 @@ static void filter_survived(const char *out) {
        above the zero return and the improvement test: a run that ties the search's best is no news to the report
        and all the news to the comparator. */
     flow_observe_survival(f, (double)o.run / (double)o.len);
-    if (o.run == 0) return;                  /* none of this candidate is in this string: an observation of 0 */
+    if (o.run == 0) return o.run;                  /* none of this candidate is in this string: an observation of 0 */
     if (o.at > 0 && o.at + o.run == o.len) search_learn_lead(e, o.at);   /* its head went, its tail arrived */
     /* Which candidate this is, recorded before the ratchet erases the distinction. No row (idx < 0) is a
        cold-resumed candidate whose payload rides the flow rather than `pl`; the search-level pair still records
@@ -2364,7 +2399,7 @@ static void filter_survived(const char *out) {
     }
     /* Cross-multiplied so the comparison is exact rather than a float one, and so the zero state — no
        observation yet, held as 0/0 — is the one case that falls through rather than comparing against itself. */
-    if (e->surv_len != 0 && (long)o.run * e->surv_len <= (long)e->surv_run * o.len) return;
+    if (e->surv_len != 0 && (long)o.run * e->surv_len <= (long)e->surv_run * o.len) return o.run;
     DCHECK((double)o.run / (double)o.len > (e->surv_len ? (double)e->surv_run / (double)e->surv_len : 0.0),
            "the filter-survival ratchet is about to record a run that does not improve on its best — the "
            "comparison one line up is the whole of the ratchet");
@@ -2379,6 +2414,7 @@ static void filter_survived(const char *out) {
            "measured, or recorded a run with no position — the offset is into the candidate and the run is a "
            "substring of it by construction, so a segment running past its own end names bytes of some other "
            "string, and the mutation these offsets exist to aim would be aimed at them");
+    return o.run;
 }
 
 /* The context-escaped rung. Between arriving (`reached`) and firing (the marker calls, which only re-execution
@@ -2486,6 +2522,24 @@ static const char *cand_sink_cstr(JSContext *ctx, JSValueConst arg, int strings_
     return JS_ToCString(ctx, arg);
 }
 
+/* The running candidate has emitted the measurement its search asked of it at a write its search owns: a probe's
+   reading, a breakout's arrival that did not escape, or its fire. That output proves it done, so it retires at
+   its next step (engine.c's NEXT_RETIRE arm) instead of exploring the rest of the document, which the search's
+   base exploration explores over the symbolic source. A stored or second-order search's write is its final
+   sink, so a candidate runs through every storage round-trip before it.
+   Named residual. Not covered: a later write of the same search on the candidate's path, whose context only a
+   candidate continuing past this write reads. Next diff builds: a route frozen per write, so each write's
+   candidates end at it. Absence shows as: a search whose detections stood at more writes than it has witnesses. */
+static void candidate_measured(void) {
+    Flow *f = flow_running();
+
+    DCHECK(f != NULL && f->cand_src != NULL && f->fire.kind == FIRE_SINK,
+           "a measurement was recorded for a flow that is no sink search's candidate");
+    if (f->cand_measured) return;
+    f->cand_measured = 1;
+    JS_RequestFlowYield();
+}
+
 /* A string carrying the marker was handed to a sink: whether the in-place executor that may now run it is
    this flow's own (an eval write candidate_write admitted). js_x9 reads it for code no oracle queued. */
 static void marker_handed(Flow *f, int eval_owned) {
@@ -2497,6 +2551,7 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     if (is_verifying()) {                          /* candidate run: the arg is the injected, concrete code */
         Cand *e;
         const char *code, *rests;
+        int run, escaped = 0;
         /* What the argument's bytes cannot say: a concrete string is also every literal the page writes, and a
            breakout is punctuation, so a run of a byte or two is found in almost any string. What answers it is
            whether this flow's substitution has been performed (concolic.h), which only the component performing
@@ -2518,7 +2573,7 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
         if (rests) flow_running()->cand_sink_pre = rests;
         /* The survival rung is a distance to this search's own sink, so it is measured only at a write
            candidate_write admitted: bytes surviving into another search's write bring this one no nearer. */
-        filter_survived(code);
+        run = filter_survived(code);
         {
             /* The same partition the markup sink makes: a context probe carries the inert locator and no witness, a
                derived breakout carries the witness and no locator. It also keeps the page's own evals out of the search:
@@ -2538,8 +2593,9 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
                    every occurrence of the marker; the first that begins an input element answers, since the
                    rung is a boolean about the search. */
                 for (m = code; (m = strstr(m, own)) != NULL; m += strlen(own))
-                    if (solve_js_at_source(code, (size_t)(m - code))) { escape_reached(e); break; }
+                    if (solve_js_at_source(code, (size_t)(m - code))) { escape_reached(e); escaped = 1; break; }
             }
+            if (run > 0 && !escaped) candidate_measured();
             JS_FreeCString(ctx, code);
         }
         return;                                 /* the marker records the PoC when the engine runs these bytes */
@@ -2602,7 +2658,7 @@ JSValue solve_eval_sink_source(JSContext *ctx, JSValueConst handler) {
    the fire is the browser's own dispatch of the handler the sink's parse built. The walk is the subtree through
    node_next_in, which needs no stack, because the tree's depth is the candidate's data. The document allocation
    and the parse status are CHECKs: HTML §13.2 tree construction rejects no input, so a non-OK status is memory. */
-static void html_escape_rung(Cand *e, const char *html) {
+static int html_escape_rung(Cand *e, const char *html) {
     CandWitness w;
     const char *own = cand_witness(flow_running(), w);
     size_t wl;
@@ -2640,23 +2696,27 @@ static void html_escape_rung(Cand *e, const char *html) {
         escape_reached(e);
         flow_running()->cand_markup_exec = 1;
     }
+    return at_exec;
 }
 
 /* The navigation class's context-escaped rung: whether the delivered URL, parsed against the document base as the
    navigation parses it, is a javascript: one. It runs nothing: the browser's own navigation evaluates it (HTML
    §7.4.2.3.2 "Evaluate a javascript: URL"), and the witness posts only if the breakout made it a program. */
-static void url_escape_rung(Cand *e, JSContext *ctx, const char *url) {
+static int url_escape_rung(Cand *e, JSContext *ctx, const char *url) {
     const char *base_s = document_base_url(ctx);
     UrlRecord base, u;
     bool parsed;
+    int escaped;
 
     url_record_init(&base);
     url_record_init(&u);
     parsed = (!base_s || url_parse(&base, base_s, strlen(base_s), NULL)) &&
              url_parse(&u, url, strlen(url), base_s ? &base : NULL);
     url_record_free(&base);
-    if (parsed && !strcmp(u.scheme, "javascript")) escape_reached(e);
+    escaped = parsed && !strcmp(u.scheme, "javascript");
+    if (escaped) escape_reached(e);
     url_record_free(&u);
+    return escaped;
 }
 /* location = arg (or el.href = arg): a URL-context sink. A candidate run's navigation carrying the context probe
    is the witness, read with the document base beside it, which the navigation's parse resolves against. */
@@ -2664,6 +2724,7 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
     if (is_verifying()) {
         Cand *e;
         const char *url, *rests;
+        int run, escaped = 0;
         cand_note_write(SINK_URL, solve_write_site_here(ctx));
         /* What the argument's bytes cannot say (see solve_eval_sink). */
         if (!concolic_candidate_delivered()) return;
@@ -2671,7 +2732,7 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
         if (holds_own_witness(url)) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
         if (!(e = candidate_write(SINK_URL, solve_write_site_here(ctx)))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
-        filter_survived(url);   /* at this search's own write; see solve_eval_sink */
+        run = filter_survived(url);   /* at this search's own write; see solve_eval_sink */
         /* The partition the other classes make: the context probe carries the inert locator and no witness, a
            derived breakout the witness and no locator, so the page's own javascript: hrefs are not queued per
            candidate. */
@@ -2690,8 +2751,9 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
             }
         } else if (holds_own_witness(url)) {
             breakout_arrived(e);
-            url_escape_rung(e, ctx, url);
+            escaped = url_escape_rung(e, ctx, url);
         }
+        if (run > 0 && !escaped) candidate_measured();
         JS_FreeCString(ctx, url);
         return;
     }
@@ -2704,6 +2766,7 @@ static void html_sink_at(JSContext *ctx, JSValueConst arg) {
     if (is_verifying()) {
         Cand *e;
         const char *html, *rests;
+        int run, escaped = 0;
         /* What the argument's bytes cannot say (see solve_eval_sink): a concrete string is also every literal
            the page writes. */
         cand_note_write(SINK_HTML, solve_write_site_here(ctx));
@@ -2712,7 +2775,7 @@ static void html_sink_at(JSContext *ctx, JSValueConst arg) {
         if (holds_own_witness(html)) marker_handed(flow_running(), 0);
         if (!(e = candidate_write(SINK_HTML, solve_write_site_here(ctx)))) { JS_FreeCString(ctx, html); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
-        filter_survived(html);   /* at this search's own write; see solve_eval_sink */
+        run = filter_survived(html);   /* at this search's own write; see solve_eval_sink */
         {
             /* Two candidate kinds reach this write, each told apart by bytes the other cannot contain: the context
                probe carries the inert locator and no witness, a derived breakout carries the witness and no
@@ -2720,7 +2783,8 @@ static void html_sink_at(JSContext *ctx, JSValueConst arg) {
                component that owns each handler's event dispatches it, so the witness posts only where a browser
                would run it. A string without the witness is not parsed for the rung. */
             if (strstr(html, SOLVE_HTML_LOCATOR)) { learn_witness(e, html); derive_from_witness(e); }
-            else if (holds_own_witness(html)) { breakout_arrived(e); html_escape_rung(e, html); }
+            else if (holds_own_witness(html)) { breakout_arrived(e); escaped = html_escape_rung(e, html); }
+            if (run > 0 && !escaped) candidate_measured();
             JS_FreeCString(ctx, html);
         }
         return;
@@ -2742,7 +2806,10 @@ static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base, 
            is not an observation of that search's filter. */
         if (!(e = candidate_write(SINK_REQUEST, at))) return;
         if (!(s = JS_ToCString(ctx, url))) return;
-        filter_survived(s);
+        /* A request breakout's measurement is its fire, the request leaving (request_parked_at); a probe's is
+           its reading here. */
+        if (filter_survived(s) > 0 && cand_kind_of(e, flow_running()->cand_payload) == CAND_PROBE)
+            candidate_measured();
         if (strstr(s, SOLVE_URL_LOCATOR)) {
             char *w = solve_url_witness(base, s);
             learn_witness(e, w);
@@ -3018,15 +3085,13 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
         /* The root goes on before the entry is visible to any reader. On a later record for the same sink this
            is cand_learn_root's equality assert, the one check that a park document's records agree. */
         cand_learn_root(e, root);
-        /* And the payload is refused here, at the first instant it can be asked, with solve_delivered_ok, the
-           predicate solve_seed_candidates asks of a derived escape, so both doors share one refusal. The premise
-           this falsifies is that these bytes reach the sink as themselves: a run of this search measured that one
-           of them does not arrive. It is pruning, not a cap: there is no count, age or seen-set, and the world survives,
-           since cold.c drops the candidate fields and the flow comes back as an exploration flow that replays to
-           this sink, detects, and re-derives against the narrowed table. No probe can be refused here: both
-           probes are printable US-ASCII by construction. Only the withdrawal is counted, because no run is
-           spent. */
-        if (!solve_delivered_ok(&e->deliv, payload)) {
+        /* And the payload is refused here, at the first instant it can be asked. The bytes were derived under an
+           earlier session's measurement, so what falsifies them is a run of this search measuring one of them as
+           not arriving (solve_delivered_refuted); a byte still awaiting this session's probe does not. It is
+           pruning, not a cap: cold.c drops the candidate fields and the flow comes back as an exploration flow
+           that replays to this sink, detects, and re-derives against the table. Only the withdrawal is counted,
+           because no run is spent. */
+        if (solve_delivered_refuted(&e->deliv, payload)) {
             e->resumed_withdrawn++;
             return NULL;
         }
@@ -3482,8 +3547,9 @@ int solve_seed_candidates(JSContext *ctx) {
                (observe_delivery), so an escape built while everything delivered can stay in `pl` after its
                permission is gone; seeded, it would cost a whole document re-run that can only arrive
                transformed. This prunes a contradicted arm and is not a bound: the one question is whether
-               something positive (a delivery run, or the root's carrier declaration) contradicts these bytes
-               arriving, and the table never widens, so a withdrawal is permanent and the cursor stays a cursor.
+               a delivery run contradicts these bytes arriving. An entry holds no byte awaiting its measurement
+               (queue_derived pushes only deliverable bytes) and a measured byte only narrows, so a withdrawal is
+               permanent and the cursor stays a cursor.
                The entry stays in `pl`, so the report can say an escape was built and withdrawn (`withdrawn`).
                Probes are never withdrawn: the delivery probe is built from the very bytes in question and the
                context probe is ASCII alphanumeric, so both are measurements rather than attacks. */
@@ -3762,11 +3828,13 @@ void solve_flow_retired(const Flow *f) {
 
     if (f->cand_refire && !f->cand_refire_left)
         refire_path_left(f, f->delivery_contradicted ? "the delivery contradicted an arm of the recipe's path"
+                            : f->cand_measured       ? "the member's bytes reached its write and did not escape"
                                                      : "the member's timeline was retired");
     if (!e) return;
     DCHECK(!f->cand_unserved, "a candidate retired that no switch-in served — a retirement is a step's outcome, "
                               "so this birth left by an exit the drain record does not count");
     if (f->delivery_contradicted) e->contradicted++;
+    else if (f->cand_measured)    e->measured++;
     else                          e->retired++;
 }
 
@@ -4142,24 +4210,26 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         json_buf_raw(b, ","); json_buf_key(b, "candEnds");
         snprintf(t, sizeof t, "%d", g_pending[i].ends); json_buf_raw(b, t);
         /* And the rest of the population (Cand's `forked`): arms forked, flows retired as contradicted by their
-           delivery or otherwise, and the live remainder, so `tried + candForked == candEnds + candContradicted +
-           candRetired + candLive` closes on one document. `candLive:0` is a search none of whose flows is
+           delivery, retired at their measurement or otherwise, and the live remainder, so `tried + candForked ==
+           candEnds + candContradicted + candMeasured + candRetired + candLive` closes on one document. `candLive:0` is a search none of whose flows is
            running or waiting; `candContradicted` beside `reached:0` names the page's own check, not the
            schedule, as what turned the candidates away. */
         {
             long live = (long)g_pending[i].tried + g_pending[i].forked - g_pending[i].ends -
-                        g_pending[i].contradicted - g_pending[i].retired;
+                        g_pending[i].contradicted - g_pending[i].measured - g_pending[i].retired;
 
             DCHECKF(live == live_of[i],
                     "a search's flow population does not close: %d seeded or resumed and %ld forked, against %d "
-                    "ended, %d contradicted and %d retired, leaves %ld, while %ld of its flows stand on the "
-                    "frontier — a birth or an exit of a candidate flow is not counted at its edge",
+                    "ended, %d contradicted, %d measured and %d retired, leaves %ld, while %ld of its flows stand "
+                    "on the frontier — a birth or an exit of a candidate flow is not counted at its edge",
                     g_pending[i].tried, g_pending[i].forked, g_pending[i].ends, g_pending[i].contradicted,
-                    g_pending[i].retired, live, live_of[i]);
+                    g_pending[i].measured, g_pending[i].retired, live, live_of[i]);
             json_buf_raw(b, ","); json_buf_key(b, "candForked");
             snprintf(t, sizeof t, "%ld", g_pending[i].forked); json_buf_raw(b, t);
             json_buf_raw(b, ","); json_buf_key(b, "candContradicted");
             snprintf(t, sizeof t, "%d", g_pending[i].contradicted); json_buf_raw(b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "candMeasured");
+            snprintf(t, sizeof t, "%d", g_pending[i].measured); json_buf_raw(b, t);
             json_buf_raw(b, ","); json_buf_key(b, "candRetired");
             snprintf(t, sizeof t, "%d", g_pending[i].retired); json_buf_raw(b, t);
             json_buf_raw(b, ","); json_buf_key(b, "candLive");
@@ -4254,9 +4324,13 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             json_buf_raw(b, ","); json_buf_key(b, "witnessed");
             snprintf(t, sizeof t, "%d", g_pending[i].nwit); json_buf_raw(b, t);
         }
-        if (g_pending[i].nav_why) {
+        /* One key, two producers: the navigation class's §4.4 reading, and the delivery's refusal, which every
+           other derived class states. */
+        DCHECK(!g_pending[i].nav_why || !g_pending[i].enc_why,
+               "a navigation search states a delivery refusal — its derivation reports its own reason");
+        if (g_pending[i].nav_why || g_pending[i].enc_why) {
             json_buf_raw(b, ","); json_buf_key(b, "noBreakout");
-            json_buf_str(b, g_pending[i].nav_why);
+            json_buf_str(b, g_pending[i].nav_why ? g_pending[i].nav_why : g_pending[i].enc_why);
         }
         emit_delivery_probed(b, &g_pending[i]);
         /* `probes`: how many of `payloads`' entries are probes, from their labels. `payloads.length > probes` is

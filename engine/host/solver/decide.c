@@ -2032,8 +2032,9 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
     const int c0 = g_c;
     int arm = -1;
     *forked = 0;
-    DCHECK(!flow_running() || !flow_running()->delivery_contradicted,
-           "a candidate whose delivery contradicted its recorded path asked another decision before it parked — "
+    DCHECK(!flow_running() || (!flow_running()->delivery_contradicted && !flow_running()->cand_measured),
+           "a candidate whose delivery contradicted its recorded path, or that emitted its measurement, asked "
+           "another decision before it parked — "
            "the contradiction raises the yield request and the preempt policy parks it at the next dispatch, so "
            "a second ask means C code ran on between the two");
     /* The ask, counted above all three arms so a zero `branchRefined` beside a zero `branchAsked` says no

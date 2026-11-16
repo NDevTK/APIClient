@@ -330,6 +330,9 @@ METRIC(answer_standbys_retired, "answerStandbysRetired", LIFETIME, "flow", PROCE
 /* @S candidates the same arm retired because their delivery contradicted an arm their recorded path took
    (solver/decide.c's dec_replay): a pruned timeline, never a leave that keeps exploring. */
 METRIC(cands_contradicted, "candsContradicted", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
+/* @S candidates the same arm retired once they emitted the measurement their search asked of them at its own write
+   (solver/solve.c's candidate_measured): a probe's reading, an arrival that did not escape, or the fire. */
+METRIC(cands_measured, "candsMeasured", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
 /* The exhaustion's two ends: sent by the answering instance when its last holder lets a rendezvous go, and
    delivered to the asking one. A standby left and never retired beside a zero here is an exhaustion not sent. */
 METRIC(perform_exhausted, "performExhausted", LIFETIME, "rendezvous", PROCESS, "solver/engine.c", INT)

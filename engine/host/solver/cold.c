@@ -5443,9 +5443,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                the search and could not refuse the record — a residue written before this build's carrier
                declaration narrowed the delivery table came back as a live candidate, and the session then
                rested on concolic_deliver's abort to notice, a whole document re-run later, at a site that
-               names the delivery rather than the record. Passing them is what lets solve.c ask the SAME
-               solve_delivered_ok it asks of a freshly derived escape, so a refusal is spelled once for both
-               doors instead of existing at only one of them. */
+               names the delivery rather than the record. Passing them is what lets solve.c refuse the
+               record at this door, with the delivery table it asks of a freshly derived escape. */
             {
                 const char *sink = solve_resume_candidate(fl->cand_src, root, sname, fl->cand_payload);
 

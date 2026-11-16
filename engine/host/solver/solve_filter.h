@@ -81,55 +81,37 @@ typedef struct {
    the real HTML parser. `cand` is bounded by the buffer a constructed breakout is built in, not by the page. */
 void solve_filter_survival(const char *out, const char *cand, FilterObs *o);
 
-/* WHICH BYTES OF A CANDIDATE REACH A SINK AS THEMSELVES — the OTHER half of §@S's "solved JOINTLY", and the
- * half a derivation was constructing without.
- *
- * §@S(1) is the sink's parse context and §@S(2) is "per-flow CHARACTER/SEGMENT PROVENANCE through the real
- * filter — which bytes survive to which positions and in what form (dropped/escaped/case-folded/re-encoded/
- * moved/split), observed per re-execution […] so breakout bytes are placed where they survive in the surviving
- * form". A derivation that reads only the first constructs escapes out of bytes that cannot arrive: the
- * fragment percent-encode set (URL §1.3 "Percent-encoded bytes") holds SPACE, `"`, `<`, `>` and `` ` ``, so
- * `'><svg onload=W>` is unsatisfiable through `location.hash` BY CONSTRUCTION and the search reported it as
- * an escape that merely did not fire. This table is what a derivation asks instead, and every §13.2.5 / §12
- * exit that has ALTERNATIVE spellings is then chosen by it rather than written down once.
- *
- * IT IS OBSERVED, NEVER ASSUMED, WHICH IS WHY IT IS A TABLE AND NOT THE DECLARED PERCENT-ENCODE SET. A page
- * that runs `decodeURIComponent` over its own fragment receives `<` even though the browser encoded it, so the
- * declaration is a PRIOR and not a fact: taking it as the constraint would decline the one markup breakout this
- * engine already fires. What the declaration decides is WHICH BYTES ARE WORTH MEASURING (solve.c builds its
- * delivery probe out of exactly that set); what the run decides is the answer.
- *
- * SOUND-ONLY, IN THE SAME DIRECTION §Solver-half prunes branches: a byte is cleared only by something that
- * CONTRADICTS its arrival, so a source whose probe has not come back yet keeps every arm. An over-tight table
- * declines an escape that would have fired; an over-loose one merely spends a document re-run.
- * A RUN is what contradicts an arrival, for exactly the reason given: the browser percent-encoded the byte on
- * the way in and the page may decode it back, so the declaration is a prior. Every declared mechanism either
- * percent-encodes a byte or carries it verbatim, so no declaration alone clears one; the declared ENCODE bytes
- * are never pre-cleared, which would refuse the delivery probe BUILT out of exactly those bytes.
- * `deliv_seen` is the search's answer to whether a run has observed anything, and the report's measured set
- * is emitted only under it.
- * (The instruction that stood here — that neither paragraph above may gain a double quote, because the
- * fragment-set listing beside the URL §1.3 citation spells U+0022 inside a code span — is RETIRED, and is
- * recorded rather than deleted so that a reader who spots that unbalanced mark does not re-impose it. It was
- * a contract naming a hazard and offering no exit from it: the one thing an author could do about it was not
- * write, for as long as the tool defect stood. `citegen.mjs` now reads a quotation mark inside a backtick
- * code span as a CHARACTER BEING SHOWN rather than a delimiter, which is this tree's own convention for a
- * specimen, so the listing is balanced to it and the paragraphs above may quote whatever they need to. The
- * retired note was also wrong about the mechanism in the direction that matters, which is why it is worth
- * keeping: with no later mark in the block the scan did not swallow the next quotation, it STOPPED — 2897
- * characters of this comment went unread by every channel, counted nowhere, which is the silent zero rather
- * than a false finding.) */
-typedef struct SolveDelivered { unsigned char ok[256]; } SolveDelivered;
+/* Which bytes of a candidate reach a sink as themselves: the filter-survival half of solving path, breakout and
+   survival jointly. A derivation chooses among the spellings of one exit transition by this table and emits
+   nothing outside it.
+   A source's percent-encode set (URL §1.3 "Percent-encoded bytes") states which bytes the browser transforms on
+   the way in; whether the path restores them (a page running decodeURIComponent over its own fragment) is a fact
+   about the path, measured by the delivery probe's run. So a declared byte starts awaiting that measurement and
+   carries no escape until a run shows it arriving; an escape is never derived out of a byte the source's
+   transform is known to change and no run has shown restored. A measured byte only narrows afterwards: a run
+   that shows it not arriving clears it for good. Undeclared bytes deliver. */
+typedef struct SolveDelivered {
+    unsigned char ok[256];        /* reaches the sink as itself */
+    unsigned char awaiting[256];  /* declared by the source's transform, and no run has measured it yet */
+} SolveDelivered;
 
-/* EVERYTHING DELIVERS — the initial state of a search's table, and all a search can honestly hold before it
-   knows its own source: the carrier half is seeded from the declaration the moment the root arrives, and the
-   encode half waits for a run. */
+/* Everything delivers: the table of a search whose source is not known yet. */
 void solve_delivered_all(SolveDelivered *d);
-/* Does this one byte reach the sink as itself? Used where a derivation CHOOSES between two spellings of one
-   §13.2.5 / §12 exit transition. */
+/* The source's declared percent-encode set `encodes`, each byte awaiting its measurement. Asked once, when the
+   search learns its root. */
+void solve_delivered_await(SolveDelivered *d, const char *encodes);
+/* A run's observation of byte `c`: `arrived` says the probe's run handed it to the sink as itself. Answers
+   whether the table changed. */
+int  solve_delivered_observe(SolveDelivered *d, char c, int arrived);
+/* Whether any declared byte still awaits its measurement. */
+int  solve_delivered_awaiting(const SolveDelivered *d);
+/* Does this one byte reach the sink as itself? Where a derivation chooses between two spellings of one exit. */
 int  solve_delivered_byte(const SolveDelivered *d, char c);
-/* …and the same question about a whole constructed escape — the gate every emitted breakout passes, and the
-   two-sided assert the seeder re-states about what it was handed. */
+/* The same of a whole constructed escape, every byte of which must arrive: the gate every derived breakout and
+   every seeded candidate passes. */
 int  solve_delivered_ok(const SolveDelivered *d, const char *s);
+/* Whether a run has measured some byte of `s` as not arriving: the refusal of bytes an earlier session derived
+   (a parked candidate), whose measurement this session has not repeated yet. */
+int  solve_delivered_refuted(const SolveDelivered *d, const char *s);
 
 #endif

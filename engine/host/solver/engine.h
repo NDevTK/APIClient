@@ -1431,6 +1431,7 @@ typedef struct {
     long answer_standbys;    /* standbys left before a peer answer was taken (flow_answer_standby) */
     long answer_standbys_retired; /* flows retired on a peer's exhaustion (engine_host_exhausted) */
     long cands_contradicted;      /* candidates retired because their delivery contradicted a recorded arm */
+    long cands_measured;          /* candidates retired once they emitted their search's measurement */
     long cuts_shed;               /* held snapshots released (engine_shed_standby, solver/source_cut.h) */
     long perform_exhausted;  /* `remoteop.exhausted` notices this instance sent (perform_token_spent) */
     long host_exhausted;     /* exhaustions this instance was delivered (engine_host_exhausted) */

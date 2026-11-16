@@ -1153,6 +1153,8 @@ static long g_answer_standbys, g_answer_standbys_retired;
 /* Candidates retired because their delivery contradicted an arm of their recorded path (Flow.delivery_contradicted),
    a departure arm of its own beside the standbys the FLOW_STEP_RETIRED arm also ends. */
 static long g_cands_contradicted;
+/* Candidates retired at their search's measurement (Flow.cand_measured): a timeline whose output is emitted. */
+static long g_cands_measured;
 /* Held snapshots released by engine_shed_standby: the fifth cause of a departure. */
 static long g_cuts_shed;
 /* Exhaustions this instance sent as the answering side, and those it was delivered as the asking side. */
@@ -9998,6 +10000,9 @@ static int preempt_hook(int kind) {
        not exist from the branch it met it at: it parks at the arm's first dispatch, before the arm acts, and its
        next step retires it. */
     if (cur && cur->delivery_contradicted) return 1;
+    /* A candidate that has emitted its search's measurement (Flow.cand_measured) is done: it parks at the next
+       dispatch and its next step retires it. */
+    if (cur && cur->cand_measured) return 1;
     /* A read parked for a snapshot standing before it (solver/source_cut.h): the ladder's first rung takes the
        snapshot at the flow's next step, before the frame resumes into the read. */
     if (cur && source_cut_due(cur)) return 1;
@@ -11061,7 +11066,10 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
         nu.due = HOOK_UNDECIDED;
         return nu;
     }
-    if (!task_done && (f->delivery_contradicted || flow_answer_exhausted(f))) { nu.arm = NEXT_RETIRE; return nu; }
+    if (!task_done && (f->delivery_contradicted || f->cand_measured || flow_answer_exhausted(f))) {
+        nu.arm = NEXT_RETIRE;
+        return nu;
+    }
     /* NO FORK RUNG WHILE THE SELECTED AGENT STANDS INSIDE AN ATOMIC OPERATION: the flow resumes it, and each such
        operation ends within its own work (flow_agent_atomic says where), after which the rung is due again. */
     if (flow_agent_atomic(ctx, f)) {
@@ -11255,6 +11263,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
            writers are the reply-delivery arm and §13.2.7 step 3's arm, meaning this step performed its task. */
         if (nu.arm == NEXT_RETIRE) {
             g_step_unit = f->delivery_contradicted ? STEP_UNIT_RETIRE_CONTRADICTED_DELIVERY
+                        : f->cand_measured         ? STEP_UNIT_RETIRE_MEASURED_CANDIDATE
                                                    : STEP_UNIT_RETIRE_EXHAUSTED_ASK;
             return FLOW_STEP_RETIRED;
         }
@@ -16704,6 +16713,7 @@ static int engine_sched_slice(void) {
                 flow_switch_out(ctx, cur);
                 cur->retired = 1;
                 if (cur->delivery_contradicted) g_cands_contradicted++;
+                else if (cur->cand_measured)    g_cands_measured++;
                 else                            g_answer_standbys_retired++;
                 solve_flow_retired(cur);
                 flow_release(ctx, cur);
@@ -17188,6 +17198,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->answer_standbys    = g_answer_standbys;
     out->answer_standbys_retired = g_answer_standbys_retired;
     out->cands_contradicted = g_cands_contradicted;
+    out->cands_measured = g_cands_measured;
     out->cuts_shed = g_cuts_shed;
     out->perform_exhausted = g_perform_exhausted;
     out->host_exhausted = g_host_exhausted;
@@ -17294,19 +17305,19 @@ void engine_frontier_census(EngineFrontierCensus *out)
        "this engine retires nothing" is a subtraction across them. Exact by construction: solver/flow.c's
        `flow_remove` is the one line a member leaves the frontier on, `flow_release` its one caller, and that has
        four callers on a live instance: flow_finish (raising `g_finished`), the FLOW_STEP_RETIRED arm (raising
-       `g_answer_standbys_retired` or `g_cands_contradicted`), engine_shed_standby (raising `g_cuts_shed`) and
+       `g_answer_standbys_retired`, `g_cands_contradicted` or `g_cands_measured`), engine_shed_standby (raising `g_cuts_shed`) and
        flow_registry_free's drain (raising the last arm). A sale is not among them: a sold member stays in the
        registry as a stub and leaves by the drain. None is reset by a session
        boundary (the sale totals carry at engine_sched_begin, and flow_registry_init does not reset arrivals and
        departures). The last term reads 0 at every census hosts take today, since the drain runs after the report,
        but keeps the identity true at every instant. It catches a departure path added later without an arm, which
        any reclamation gated on something other than completion would be. */
-    DCHECKF(out->finished + out->answer_standbys_retired + out->cands_contradicted + out->cuts_shed +
-                (long)flow_departures_teardown() == (long)flow_departures(),
+    DCHECKF(out->finished + out->answer_standbys_retired + out->cands_contradicted + out->cands_measured +
+                out->cuts_shed + (long)flow_departures_teardown() == (long)flow_departures(),
             "the frontier's departure causes do not partition its departures (%ld finished + %ld retired "
-            "+ %ld contradicted + %ld shed + %lld with the registry against %lld) — flow_release is flow_remove's "
-            "one caller, so another exit moved the total",
-            out->finished, out->answer_standbys_retired, out->cands_contradicted, out->cuts_shed,
+            "+ %ld contradicted + %ld measured + %ld shed + %lld with the registry against %lld) — flow_release "
+            "is flow_remove's one caller, so another exit moved the total",
+            out->finished, out->answer_standbys_retired, out->cands_contradicted, out->cands_measured, out->cuts_shed,
             (long long)flow_departures_teardown(), (long long)flow_departures());
     /* And the seed table's partition, about a table built once per session: `held` is a row whose source text this
        instance has, `awaited` one whose bytes the reply door still owes, `refused` one whose `src` did not
