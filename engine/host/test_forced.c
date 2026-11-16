@@ -52869,6 +52869,30 @@ int main(int argc, char **argv) {
     /* The trusted host's half: what it is owed, and how it pays. */
     engine_set_provider(fixture_provide, tf_provider_holds);
     engine_set_provider_host_holds(tf_host_holds);
+    /* A re-fire's recipe, whose `E` entries are an environment, before the root's cookies for the same reason as
+       `--environment`, as the zone states `Refire` before the jar opens. */
+    if (refire_recipe_path) {
+        FILE *rfp = fopen(refire_recipe_path, "rb");
+        char hex[1 << 16], *text;
+        size_t hn, tn;
+        const char *why = "the recipe file did not read";
+
+        CHECK(rfp, "the fixture could not open `--refire-recipe`");
+        hn = fread(hex, 1, sizeof hex - 1, rfp);
+        CHECK(hn < sizeof hex - 1, "the fixture's recipe file is larger than the fixture reads");
+        fclose(rfp);
+        while (hn && (hex[hn - 1] == '\n' || hex[hn - 1] == '"')) hn--;
+        hex[hn] = 0;
+        {
+            char js_like[sizeof hex + 16];
+
+            snprintf(js_like, sizeof js_like, "\"recipe\":\"%s\"", hex);
+            text = rf_recipe_of(js_like, &tn);
+        }
+        CHECKF(text && solve_recipe_member(text, tn, TF_REFIRE_FRESH, &why),
+               "the fixture's recipe was refused as a frontier member: %s", why);
+        free(text);
+    }
     /* An earlier run's environment, before the root's cookies: a field with an expiry reads the clock. */
     if (environment_path) tf_environment_adopt(environment_path);
     /* The root document's own response's Set-Cookie, received at the baseline before any script runs, as
@@ -52895,28 +52919,6 @@ int main(int argc, char **argv) {
     if (cold_resume_path) cold_residue = tf_park_load(cold_resume_path);
     if (cold_resume_path) tf_cold_late_load(cold_resume_path);
     if (cold_whole_ref) g_whole_ref = tf_whole_load(cold_whole_ref);
-    if (refire_recipe_path) {
-        FILE *rfp = fopen(refire_recipe_path, "rb");
-        char hex[1 << 16], *text;
-        size_t hn, tn;
-        const char *why = "the recipe file did not read";
-
-        CHECK(rfp, "the fixture could not open `--refire-recipe`");
-        hn = fread(hex, 1, sizeof hex - 1, rfp);
-        CHECK(hn < sizeof hex - 1, "the fixture's recipe file is larger than the fixture reads");
-        fclose(rfp);
-        while (hn && (hex[hn - 1] == '\n' || hex[hn - 1] == '"')) hn--;
-        hex[hn] = 0;
-        {
-            char js_like[sizeof hex + 16];
-
-            snprintf(js_like, sizeof js_like, "\"recipe\":\"%s\"", hex);
-            text = rf_recipe_of(js_like, &tn);
-        }
-        CHECK(text && solve_recipe_member(text, tn, TF_REFIRE_FRESH, &why),
-              "the fixture's recipe was refused as a frontier member");
-        free(text);
-    }
     /* The build a residue names and a resume compares, stated by the two sessions of the round trip, and the
        resuming session's record of which binary parked what it resumes. */
 #if !defined(__EMSCRIPTEN__)
