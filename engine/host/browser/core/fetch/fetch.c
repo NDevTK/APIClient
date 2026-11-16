@@ -1514,18 +1514,17 @@ JSValue fetch_main_same_origin_unknown(JSContext *ctx, JSValueConst current)
     return same;
 }
 
-JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char *mode, JSValueConst address)
+/* The URL list «current» of a reply to an unknown address under `m`, or JS_UNDEFINED for `same-origin`, whose
+   only completion at another origin is the network error. */
+static JSValue fetch_reply_unaddressed_list(JSContext *ctx, JSValueConst current, FetchMode m)
 {
-    FetchMode m = fetch_mode_of_token(mode);
-    JSValueConst operand[1];
     JSValue list;
 
-    DCHECK(concolic_is(address), "a reply to an unknown address was built for a known one");
     DCHECK(concolic_is(current), "a reply to an unknown address was built without the request's unknown current "
                                  "URL — §4.1 Main fetch clones the request's URL list into the response's, and "
                                  "the display shape of the address is no URL");
     if (m == FETCH_MODE_SAME_ORIGIN)
-        return JS_UNINITIALIZED;
+        return JS_UNDEFINED;
     /* §4.1 Main fetch: "If internalResponse's URL list is empty, then set it to a clone of request's URL list",
        which is « current URL » for a request no redirect grew. Defined, never [[Set]], for response_url_list's
        reason: the Array's prototype is the page's. */
@@ -1533,13 +1532,53 @@ JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char
     CHECK(!JS_IsException(list), "fetch: OOM building an unaddressed reply's URL list");
     CHECK(JS_DefinePropertyValueUint32(ctx, list, 0, JS_DupValue(ctx, current), JS_PROP_C_W_E) >= 0,
           "fetch: an unaddressed reply's URL list refused the request's current URL");
+    DCHECK(m == FETCH_MODE_NO_CORS || m == FETCH_MODE_CORS,
+           "a fetch() reached §4.1 step 12 in a mode §5.4's constructor cannot set — `navigate` and `websocket` "
+           "are refused there");
+    return list;
+}
+
+JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char *mode, JSValueConst address)
+{
+    FetchMode m = fetch_mode_of_token(mode);
+    JSValueConst operand[1];
+    JSValue list;
+
+    DCHECK(concolic_is(address), "a reply to an unknown address was built for a known one");
+    list = fetch_reply_unaddressed_list(ctx, current, m);
+    if (JS_IsUndefined(list))
+        return JS_UNINITIALIZED;
     if (m == FETCH_MODE_NO_CORS)
         return fetch_reply_forced(ctx, list, "opaque", JS_UNDEFINED);
-    DCHECK(m == FETCH_MODE_CORS, "a fetch() reached §4.1 step 12 in a mode §5.4's constructor cannot set — "
-                                 "`navigate` and `websocket` are refused there");
     operand[0] = address;
     return fetch_reply_forced(ctx, list, "cors",
                               concolic_new_derived(ctx, "Response.body", operand, 1, JS_UNDEFINED));
+}
+
+JSValue fetch_reply_unaddressed_world(JSContext *ctx, JSValueConst current, const char *mode, const char *name)
+{
+    FetchMode m = fetch_mode_of_token(mode);
+    JSValue list, body;
+    char *src, *shape;
+    size_t n;
+
+    DCHECK(name != NULL && *name, "a page-chosen server's reply was built with no request name to source it at");
+    list = fetch_reply_unaddressed_list(ctx, current, m);
+    if (JS_IsUndefined(list))
+        return JS_UNINITIALIZED;
+    if (m == FETCH_MODE_NO_CORS)
+        return fetch_reply_forced(ctx, list, "opaque", JS_UNDEFINED);
+    src = reply_source_name(name, strlen(name));
+    CHECK(src != NULL, "fetch: a request's name has no reply source name");
+    n = strlen(src) + 3;
+    shape = lexbor_malloc(n);
+    CHECK(shape != NULL, "fetch: OOM spelling an unknown reply body's provenance");
+    snprintf(shape, n, "{%s}", src);   /* a source's shape is its provenance in braces (concolic.h) */
+    /* The world's, as fetch_reply_unknown's body is: the server states these bytes, and no example. */
+    body = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_ALL, JS_UNDEFINED);
+    lexbor_free(shape);
+    free(src);
+    return fetch_reply_forced(ctx, list, "cors", body);
 }
 
 /* One of fetch_reply_unknown's two fields, read as the record's OWN slot: every other record lacks both, and a

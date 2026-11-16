@@ -565,6 +565,10 @@ JSValue fetch_main_same_origin_unknown(JSContext *ctx, JSValueConst current);
    «current», §4.1 Main fetch's clone of the request's URL list, so §5.5 Response class's `url` answers the record's
    serialization as a derivation. Marked `unobserved`, like fetch_reply_unknown's. */
 JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char *mode, JSValueConst address);
+/* The same rows for a request whose unknown address leaves its host to the page's bytes (url_unknown_host_open
+   answers 0): the server at another origin is the page's choice, so a `cors` reply's body is the world's, an
+   unknown sourced at the reply name of `name`, the request's display shape, as fetch_reply_unknown's is. */
+JSValue fetch_reply_unaddressed_world(JSContext *ctx, JSValueConst current, const char *mode, const char *name);
 /* Whether a record is fetch_reply_unknown's, and its unknown body (owned, or JS_UNDEFINED for one of bytes). */
 bool    fetch_reply_unobserved(JSContext *ctx, JSValueConst reply);
 JSValue fetch_reply_unknown_body(JSContext *ctx, JSValueConst reply);

@@ -6389,8 +6389,8 @@ static int flow_answer_exhausted(const Flow *f) {
  * the return says which (1: `f` took the success). Its path is marked forced when the reply is delivered
  * (flow_deliver_one_reply), because a sibling is born with no mark its parent lacks. A `same-origin` request to
  * another origin has no success to explore. `cross` is this flow's answer to §4.1 step 12's same-origin test for
- * an unknown address (flow_unaddressed_same_origin): 1 another origin, whose server the address's author chose,
- * and 0 this one, whose bytes stay owed to a grounded address and get no arm here; -1 for an address of bytes.
+ * an unknown address (flow_unaddressed_same_origin): 1 another origin, and 0 this one, whose bytes stay owed to a
+ * grounded address and get no arm here; -1 for an address of bytes.
  * Named residual. Not covered: an XMLHttpRequest's declined send, whose answer is a host request's
  * (FLOW_PENDING_HOSTREQ) and has no reply record to be unknown. Next diff builds: the same arm through
  * engine_host_answer's record. How its absence shows: an address built from `xhr.response` behind a declined
@@ -6420,14 +6420,22 @@ static int flow_success_arm(JSContext *ctx, Flow *f, int i, int in_program, int 
            lists the request's current URL. */
         JSValue av = pending_get(e, PEND_ADDRESS_VALUE), cv = pending_get(e, PEND_ADDRESS_URL);
 
-        /* This arm's reply is the server whoever chose the address chose, which is where an @S search can meet
-           the attacker's bytes in a reply. Another origin (Fetch §4.1 Main fetch step 12's test answered false or
-           left open) is the address author's server only where the address's own bytes leave its host open; a
-           host the page's bytes fix is a server the page chose, whose bytes are the world's. */
-        DCHECK(url_unknown_host_open(ctx, av, document_base_url(ctx)),
-               "a reply carrying the address's provenance was minted for a request whose host the page's bytes "
-               "decide — that server is the page's choice, so its reply is the world's, not the address author's");
-        reply = fetch_reply_unaddressed(ctx, cv, m, av);
+        /* Another origin (Fetch §4.1 Main fetch step 12's test answered false or left open) is the address
+           author's server only where the address's own bytes leave its host open, and its reply carries the
+           address's provenance, which is where an @S search can meet the attacker's bytes in a reply. A host the
+           page's bytes fix is a server the page chose: the attacker cannot make it answer, so its reply is the
+           world's, named after the request (its display shape, PEND_URL). This branch decides whose bytes the
+           reply holds, the provenance signal; the request's own record is graded by its address either way. */
+        if (url_unknown_host_open(ctx, av, document_base_url(ctx))) {
+            reply = fetch_reply_unaddressed(ctx, cv, m, av);
+        } else {
+            uv = pending_get(e, PEND_URL);
+            u = JS_ToCString(ctx, uv);
+            CHECK(u != NULL, "engine: OOM reading a declined fetch's request name");
+            reply = fetch_reply_unaddressed_world(ctx, cv, m, u);
+            JS_FreeCString(ctx, u);
+            JS_FreeValue(ctx, uv);
+        }
         JS_FreeValue(ctx, cv);
         JS_FreeValue(ctx, av);
     } else {
