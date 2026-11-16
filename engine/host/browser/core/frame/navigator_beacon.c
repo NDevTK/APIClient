@@ -225,7 +225,6 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
     /* The address as the @H surface must see it: the JSValue endpoint_record reads (a concolic passes through
        as itself so its shape is preserved), and the TEXT the queue result is named against. */
     JSValueConst url_value;
-    JSValue url_str = JS_UNDEFINED;
     const char *url_c = NULL;      /* JS_ToCString'd, freed with JS_FreeCString */
     char *url_owned = NULL;        /* url_serialize'd, freed with free */
     const char *url_text;
@@ -298,16 +297,15 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
             JS_FreeCString(ctx, url_c);
             return JS_ThrowTypeError(ctx, "sendBeacon could not parse its URL");
         }
-        /* The address the surface records is the PARSED one, which is what step 3 produced and what steps 7's
-           request carries — a relative reference is an endpoint nothing can replay. */
+        /* Step 3's parse is what step 7's request carries and what the queue result is named by; the surface
+           records the url the page passed, as fetch() records its input, because the request class reads the
+           URL parser's state at the attacker's bytes off that input (solver/solve_url.c). */
         url_owned = url_serialize(&rec, /*exclude_fragment*/ false);
         url_record_free(&rec);
         JS_FreeCString(ctx, url_c);
         url_c = NULL;
         CHECK(url_owned, "beacon: OOM serializing §3 step 3's parsed URL");
-        url_str = JS_NewString(ctx, url_owned);
-        if (JS_IsException(url_str)) { free(url_owned); return JS_EXCEPTION; }
-        url_value = url_str;
+        url_value = url_arg;
         url_text = url_owned;
     }
 
@@ -329,7 +327,6 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
         if (body_extract(ctx, &b, data, /*keepalive*/ true, &mime) < 0) {
             free(mime);
             body_state_free(JS_GetRuntime(ctx), &b);
-            JS_FreeValue(ctx, url_str);
             free(url_owned);
             return JS_EXCEPTION;
         }
@@ -352,7 +349,6 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
         if (bkind == BODY_BYTES && blen > BEACON_KEEPALIVE_QUOTA_BYTES) {
             free(mime);
             body_state_free(JS_GetRuntime(ctx), &b);
-            JS_FreeValue(ctx, url_str);
             free(url_owned);
             return JS_FALSE;
         }
@@ -433,7 +429,6 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
     free(mime);
     free(espan);
     body_state_free(JS_GetRuntime(ctx), &b);
-    JS_FreeValue(ctx, url_str);
     free(url_owned);
     return ret;
 }

@@ -718,11 +718,12 @@ static JSValue js_es_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     set = es_set_of(ctx);
     JS_SetPropertyUint32(ctx, set, es_set_len(ctx, set), JS_DupValue(ctx, obj));
     JS_FreeValue(ctx, set);
-    /* Step 8's request is an endpoint at the object's own address. */
+    /* Step 8's request is an endpoint, recorded by the url the page passed, as fetch() records its input: the
+       request class reads the URL parser's state at the attacker's bytes off that input (solver/solve_url.c). */
     {
         EndpointHeader eh = { "Accept", "text/event-stream", NULL };
 
-        endpoint_record(ctx, "GET", concolic_is(argv[0]) ? argv[0] : d->url, &eh, 1, NULL,
+        endpoint_record(ctx, "GET", argv[0], &eh, 1, NULL,
                         engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_EVENT_SOURCE,
                         cors_potential_request_credentials(creds ? CORS_USE_CREDENTIALS : CORS_ANONYMOUS));
     }

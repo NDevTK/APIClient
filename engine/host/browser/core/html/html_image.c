@@ -872,7 +872,9 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
                "empty string, so an empty one here is one of those two disagreeing with its own assert");
         cand = img_url_absolute(ctx, ss.items[i].url, strlen(ss.items[i].url));
         if (!cand) continue;   /* HTML §2.4.2's failure: an address that is not one names no endpoint */
-        uv = JS_NewString(ctx, cand);
+        /* Recorded as written, as fetch() records its input: the request class reads the URL parser's state at
+           the attacker's bytes off that input (solver/solve_url.c). */
+        uv = JS_NewString(ctx, ss.items[i].url);
         CHECK(!JS_IsException(uv), "§4.8.4.3.7: OOM naming an image candidate for the endpoint surface");
         endpoint_record(ctx, "GET", uv, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_IMAGE_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
         JS_FreeValue(ctx, uv);
