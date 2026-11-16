@@ -8469,6 +8469,34 @@ JSValue concolic_builtin_hook(JSContext *ctx, JSValueConst v, const char *op, JS
     return concolic_new_derived(ctx, op, &v, 1, example);
 }
 
+/* JSConcolicHooks.predicate (quickjs.h states the contract): the value derived from the subject, its predicate
+   stamped as concolic_call_hook stamps a method's, over the subject's domain identity. A subject with no
+   identity has no row to file under, so the result carries no predicate. */
+static JSValue concolic_predicate_hook(JSContext *ctx, JSValueConst subject, const char *op, const char *const *args,
+                                      int n)
+{
+    JSValue r;
+    char *subj, **spelled = NULL;
+
+    DCHECK(concolic_is(subject) && op != NULL && n >= 0 && (n == 0 || args != NULL),
+           "a builtin's predicate was asked over a subject that is not an unknown, or with no operation or args");
+    r = concolic_new_derived(ctx, op, &subject, 1, JS_UNDEFINED);
+    if (!concolic_is(r)) return r;
+    subj = domain_subject(subject);
+    if (!subj) return r;
+    if (n) {
+        spelled = reclaim_calloc((size_t)n, sizeof *spelled);
+        CHECK(spelled, "concolic: OOM spelling the arguments of a builtin's predicate");
+        for (int i = 0; i < n; i++) {
+            spelled[i] = reclaim_strdup(args[i]);
+            CHECK(spelled[i], "concolic: OOM spelling an argument of a builtin's predicate");
+        }
+    }
+    pred_set_strpred(r, op, spelled, n, subj);   /* consumes `spelled` */
+    free(subj);
+    return r;
+}
+
 /* The bytes a DOM member needs from an argument that may be unknown: a selector, an attribute name, a class
    token, an element id. The IDL boundary passes unknown input through as itself, so a bare JS_ToCString would
    crash `document.querySelector(location.hash)`. An unknown name denotes its shape: a real string, stable per
@@ -11415,6 +11443,7 @@ static JSConcolicHooks g_hooks = {
        unknown stands, and the taint that makes the sink behind it visible would be gone. */
     .key_value = concolic_key_value_hook,
     .builtin = concolic_builtin_hook,
+    .predicate = concolic_predicate_hook,
     .example = concolic_example,
     .call = concolic_call_hook,
     .derived = concolic_new_derived,

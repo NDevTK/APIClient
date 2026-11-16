@@ -1264,6 +1264,38 @@ fail:
 enum { REX_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_regexp_exec_steps[] = { REX_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
+/* Whether `f` is §22.2.7.2 RegExpBuiltinExec, as %RegExp.prototype.exec% or the engine's own callable for it. */
+static bool js_regexp_exec_is_builtin(JSValueConst f)
+{
+    const JSObject *p;
+
+    if (!JS_IsObject(f)) return false;
+    p = JS_VALUE_GET_OBJ(f);
+    return p->class_id == JS_CLASS_C_FUNCTION && p->u.cfunc.cproto == JS_CFUNC_step &&
+           p->u.cfunc.magic == STEPDEF_REGEXP_EXEC;
+}
+
+/* A RegExp's [[OriginalSource]], owed JS_FreeCString, and its flags into `flags` in §22.2.6.4 get
+   RegExp.prototype.flags' order, read off its own slots, never through a Get a subclass can override.
+   NULL with an exception pending. */
+static const char *js_regexp_spelling(JSContext *ctx, JSValueConst rx, char flags[9])
+{
+    static const struct { int bit; char c; } order[] = {
+        { LRE_FLAG_INDICES, 'd' }, { LRE_FLAG_GLOBAL, 'g' }, { LRE_FLAG_IGNORECASE, 'i' },
+        { LRE_FLAG_MULTILINE, 'm' }, { LRE_FLAG_DOTALL, 's' }, { LRE_FLAG_UNICODE, 'u' },
+        { LRE_FLAG_UNICODE_SETS, 'v' }, { LRE_FLAG_STICKY, 'y' },
+    };
+    JSRegExp *re = js_get_regexp(ctx, rx, true);
+    int f, k = 0;
+
+    if (!re) return NULL;
+    f = lre_get_flags(str8(re->bytecode));
+    for (size_t i = 0; i < sizeof order / sizeof order[0]; i++)
+        if (f & order[i].bit) flags[k++] = order[i].c;
+    flags[k] = 0;
+    return JS_ToCString(ctx, JS_MKPTR(JS_TAG_STRING, re->pattern));
+}
+
 /* §22.2.7.2 RegExpBuiltinExec over an unknown subject, for a regexp that is neither global nor sticky (whose
    lastIndex the algorithm then neither reads into the match nor writes): seeds the matcher from index 0 over
    every String the subject's domain admits (JSConcolicHooks.string_domain). 1 where seeded, 0 where the regexp
@@ -1358,7 +1390,13 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
                    (js_regexp_exec_domain_begin), it is null in every world instead. */
                 JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
                 JS_FreeValue(ctx, ex);
-                s->result = js_concolic_derive(ctx, step_arg(&s->hdr, 0), "RegExp.exec", JS_UNDEFINED);
+                char flags[9];
+                const char *args[2] = { js_regexp_spelling(ctx, s->hdr.this_val, flags), flags };
+
+                if (!args[0]) return -1;
+                s->result = g_concolic.predicate(ctx, step_arg(&s->hdr, 0), "RegExp.exec", args, 2);
+                JS_FreeCString(ctx, args[0]);
+                if (JS_IsException(s->result)) return -1;
                 r = js_regexp_exec_domain_begin(ctx, s);
                 if (r <= 0) return r;
                 s->hdr.stage = REX_DOMAIN;
@@ -1559,6 +1597,7 @@ static JSValue js_regexp_exec_fini(JSContext *ctx, void *st, bool take_result)
    suspendable executor has to convert. Dead code that LOOKS load-bearing is worse than none. */
 
 enum { EX_PH_START = 0, EX_PH_CALL };
+
 
 /* 22.2.7.1 RegExpExec(R, S) as a sub-sequence. Two of its steps are the page's code — step 3's
    `? Get(R, "exec")` and step 5's `? Call(exec, R, «S»)` when that is callable — and JS_RegExpExec reached both
@@ -2614,12 +2653,33 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         s->hdr.stage = RES_EXEC;
     }
     if (s->hdr.stage == RES_EXEC) {
+        /* Read while the call's answer is being delivered, before the request gives the method back. */
+        bool builtin = s->hdr.exec_phase == EX_PH_CALL && js_regexp_exec_is_builtin(s->hdr.coerce);
+
         r = step_reexec_run(ctx, &s->hdr, s->hdr.this_val, s->str, s->cbx, cb_result, &s->res,
                             out_cb, out_argc);
         cb_result = JS_UNDEFINED;
         if (r) return r < 0 ? -1 : r;
         if (!search) {   /* test steps 4-5 */
-            /* An unknown match is a predicate of the match, `match !== null`, through the hook that owns
+            /* The built-in matcher over an unknown subject decided the pattern's own predicate of the subject:
+               the answer is that predicate, filed under the subject on the arm a branch takes.
+               Named residual. Not covered: the facet a holding test fixes on the subject's domain where the
+               domain can state it (an anchored literal prefix, a length bound). Next diff builds: the matcher's
+               prefix and length bound over the true arm, filed as the String domain's facets. Absence shows
+               as: a later `startsWith` over the subject that the test's prefix decides still forking. */
+            if (g_concolic.is(s->res) && builtin && g_concolic.is(s->str)) {
+                char flags[9];
+                const char *args[2] = { js_regexp_spelling(ctx, s->hdr.this_val, flags), flags };
+
+                if (!args[0]) return -1;
+                s->result = g_concolic.predicate(ctx, s->str, "RegExp.test", args, 2);
+                JS_FreeCString(ctx, args[0]);
+                if (JS_IsException(s->result)) return -1;
+                if (g_concolic.is(s->result))
+                    g_concolic.type_fix(ctx, s->result, JS_LANG_TYPE_BOOLEAN);   /* step 5 answers a Boolean */
+                return 0;
+            }
+            /* Any other unknown match is a predicate of the match, `match !== null`, through the hook that owns
                §7.2.14 over an unknown. */
             if (g_concolic.is(s->res)) {
                 JSValue pair[2] = { js_dup(s->res), JS_NULL };

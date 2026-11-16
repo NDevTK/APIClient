@@ -1728,7 +1728,8 @@ RelOp       concolic_rel(JSValueConst v, const char **ptok, double *pnum, const 
  * RETIREMENT: this record goes when a branch over a comparison of a call result files a domain fact under
  * the receiver's hole. */
 typedef struct {
-    const char *method;         /* the property NAME the page read off the unknown — an atom, never a guess */
+    const char *method;         /* the property NAME the page read off the unknown — an atom, never a guess —
+                                   or a builtin's own operation over it (JSConcolicHooks.predicate) */
     const char *const *args;    /* every argument, each as the page's own §7.1.19 ToString of it */
     int nargs;                  /* …and how many; 0 is a real answer (`x.trim()` tested as a condition) */
     const char *subject;        /* the identity of the RECEIVER — what its domain row is filed under */

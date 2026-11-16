@@ -3279,6 +3279,12 @@ typedef struct JSConcolicHooks {
        The result keeps the source's identity, so a later branch still forks and a later sink still solves for
        the original source. JS_UNINITIALIZED when the operand is not concolic. */
     JSValue (*builtin)(JSContext *ctx, JSValueConst v, const char *op, JSValue example);
+    /* A builtin's own predicate over the unknown `subject`, decided by its algorithm rather than by a method the
+       page read off the unknown (§22.2.7.2 RegExpBuiltinExec's match): the unknown derived from the subject by
+       `op` that the builtin answers, stamped with the call predicate `op` over `n` arguments, each the page's
+       own spelling (a pattern's source and flags), which a branch over its truthiness files under the subject's
+       identity on the arm it takes. */
+    JSValue (*predicate)(JSContext *ctx, JSValueConst subject, const char *op, const char *const *args, int n);
     /* THE OPERAND'S CONCRETE EXAMPLE, so the operator can RUN THE REAL OPERATION on it and hand the answer
        back as the derived value's example. §solver is explicit that this is the only sound way an example
        propagates — the engine runs the real op on the concrete, never a rule that predicts what it would have
@@ -3423,7 +3429,7 @@ typedef struct JSConcolicHooks {
     X(derived) X(example) X(call) X(type_fix) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
     X(string_length_reached) X(json_parse) X(member_never_callable) X(has_property) X(to_str)                   \
-    X(builtin) X(lead) X(own_key_mint) X(get_value_base) X(key_stored)
+    X(builtin) X(predicate) X(lead) X(own_key_mint) X(get_value_base) X(key_stored)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
 JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);
