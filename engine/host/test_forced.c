@@ -1962,7 +1962,8 @@ static const char *tf_sale_act(const char *urls) {
                                         "/api/sl-swap-owed", "/api/sl-dispatch-owed", "/api/sl-usp-owed",
                                         "/api/sl-spread-owed", "/api/sl-cdp-owed", "/api/sl-rf-owed",
                                         "/api/sl-store-owed", "/api/sl-take-owed", "/api/sl-await-owed",
-                                        "/api/sl-indexof-owed", "/api/sl-pairs-owed", "/api/sl-wide-owed",
+                                        "/api/sl-indexof-owed", "/api/sl-pairs-owed", "/api/sl-pairsof-owed",
+                                        "/api/sl-wide-owed",
                                         "/api/sl-dom-owed", "/api/sl-tokens-owed", "/api/sl-mark-owed",
                                         "/api/sl-awaitrej-owed", "/api/sl-drive-owed", "/api/sl-wproxy-owed" };
 
@@ -3322,6 +3323,7 @@ TF_DOCS[] = {
     { "saleawait", HTML_SALEAWAIT },
     { "saleindexof", HTML_SALEINDEXOF },
     { "salepairs", HTML_SALEPAIRS },
+    { "salepairsof", HTML_SALEPAIRSOF },
     { "salebody", HTML_SALEBODY },
     { "salewide", HTML_SALEWIDE },
     { "protobody", HTML_PROTOBODY },
@@ -20781,7 +20783,7 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    the member owing the reply, which reported after a throw of its own. sale-await-*: as sale-find-*, for a member
    sold holding an activation suspended at its await that only the await continuation's closures name.
    sale-indexof-*, sale-pairs-*: as sale-find-*, for a member sold in a getter Array.prototype.indexOf read, or at a
-   Web IDL pair iterator's next. */
+   Web IDL pair iterator's next. sale-pairsof-*: as sale-pairs-*, for that next called by a for-of loop. */
 /* sale-dom-*: as sale-store-*, for a member whose DOM head holds a created element's link and an attribute it set
    on a baseline element. sale-tokens-*: the same for a member holding the DOMTokenList its own read built and the
    class attribute the list wrote. sale-mark-*: the same for a member holding a PerformanceMark it minted.
@@ -20898,6 +20900,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *awwwhy = NULL, *awrwhy = NULL;
     int ixw = 1, ixr = 1, prw = 1, prr = 1;
     const char *ixwwhy = NULL, *ixrwhy = NULL, *prwwhy = NULL, *prrwhy = NULL;
+    int pfw = 1, pfr = 1;
+    const char *pfwwhy = NULL, *pfrwhy = NULL;
     const char *bfwhy = NULL, *brwhy = NULL;
     int bf = 1, br = 1;
     const char *wfwhy = NULL, *wswhy = NULL;
@@ -21262,6 +21266,18 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
                                     && param_value_is(js, "/api/sl-pairs-busy", "g", "1"),
                  "NOT REACHED: no /api/sl-pairs-busy record with n=100000 and g=1, so the member sold at the ask did "
                  "not return within the session on the arm whose query holds a pair");
+        fold_row(&pfw, &pfwwhy, armed, unarmed);
+        fold_row(&pfw, &pfwwhy, gk_end && !tf_span_has(gk, gk_end, "Iterator prototype object nextSteps")
+                                    && !tf_span_has(gk, gk_end, "\"stepField views\""),
+                 "a sale waited on the pair iterator's nextSteps or an unaudited state (`views`), or the result "
+                 "carries no `waitsGapKinds`: the IDL member's machine resting at its ask was not written");
+        fold_row(&pfr, &pfrwhy, armed, unarmed);
+        fold_row(&pfr, &pfrwhy, wrote > 0 && restored > 0,
+                 "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
+        fold_row(&pfr, &pfrwhy, param_value_is(js, "/api/sl-pairsof-busy", "n", "100000")
+                                    && param_value_is(js, "/api/sl-pairsof-busy", "g", "1"),
+                 "NOT REACHED: no /api/sl-pairsof-busy record with n=100000 and g=1, so the member sold at the ask "
+                 "did not return within the session through the loop's [value, done] delivery");
         fold_row(&aww, &awwwhy, armed, unarmed);
         fold_row(&aww, &awwwhy, gk_end && !tf_span_has(gk, gk_end, "\"class AsyncFunctionRe"),
                  "a sale waited on an await continuation's closure (`class AsyncFunctionResolve` or `Reject`), or "
@@ -21739,6 +21755,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-indexof-returns", ixr, "slIxOwe", SESS_EXPLORE, ixrwhy },
         { "sale-pairs-written", prw, "slPrOwe", SESS_EXPLORE, prwwhy },
         { "sale-pairs-returns", prr, "slPrOwe", SESS_EXPLORE, prrwhy },
+        { "sale-pairsof-written", pfw, "slPoOwe", SESS_EXPLORE, pfwwhy },
+        { "sale-pairsof-returns", pfr, "slPoOwe", SESS_EXPLORE, pfrwhy },
         { "sale-body-floor-funded", bf, "slBdOwe", SESS_EXPLORE, bfwhy },
         { "sale-body-floor-reports", br, "slBdOwe", SESS_EXPLORE, brwhy },
         { "sale-wide-floor-refused", wf, "slWdOwe", SESS_EXPLORE, wfwhy },

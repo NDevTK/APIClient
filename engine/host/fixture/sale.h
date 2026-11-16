@@ -601,6 +601,27 @@ static const char HTML_SALEPAIRS[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* `salepairs`' shape where the iterator's next is called by a for-of loop that destructures each pair, so the
+   member sold beside the owing one may rest at the iterator's ask with the loop's [value, done] delivery as the
+   machine's requester. */
+static const char HTML_SALEPAIRSOF[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slPoP = new URLSearchParams(location.search);"
+    "var slPoOwe = location.hash === '#owe';"
+    "if (slPoOwe) {"
+    "  fetch('/api/sl-pairsof-owed').then(function (r) { return r.text(); })"
+    "    .then(function (t) { fetch('/api/sl-pairsof-done?b=' + t.length); });"
+    "} else {"
+    "  var slPoG = 0;"
+    "  for (let [slPoK, slPoV] of slPoP.entries()) { slPoG = 1; break; }"
+    TF_SALE_BUSY
+    "  fetch('/api/sl-pairsof-busy?n=' + slN + '&g=' + slPoG);"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
 /* `sale`'s shape whose owed reply is delivered with the allocator at its floor (test_forced.c's tf_body_floor),
    built from the trusted zone's two halves as qjs_provide builds it, its body large enough to need memory the
    floor holds none of; the owing arm reports the length it read. */
