@@ -487,6 +487,10 @@ typedef struct Flow {
        function once handed one. The flow then builds its own call frame in its own timeline, because the
        receiver and arguments are concolic objects owned by the minting flow. */
     int orphan_want;
+    /* Whether the wait was seated this session on a seeded @S candidate (engine_orphan_wait_seat), not rebuilt
+       from a park record. The act's record: a re-fire's member carries its payload on the flow
+       (`cand_resumed`) and is seated all the same. */
+    int orphan_seated;
     /* The callee's declared formal parameter count, handed over by the take beside the function. Live state, not
        part of the recipe, since it is a fact about the body this session compiled. Meaningful while `orphan_want`
        is set (the call still to build). */

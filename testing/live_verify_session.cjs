@@ -164,8 +164,12 @@ async function runCase(name) {
         state.securityFindings = state.securityFindings.filter((f) => typeof f.pageUrl === "string" && f.pageUrl.startsWith(page));
         if (invented) for (const f of state.securityFindings) for (const s of f.securitySinks) if (s.recipeDigest) s.recipeDigest = invented;
         tabData = state; _lastSecFp = null; renderSecurityPanel();
-        document.querySelector("#security-findings .verify-btn").closest(".card").id = "lv-card";
+        /* The panel's card itself, moved to the top of the page so the person can see and click it. */
+        const card = document.querySelector("#security-findings .verify-btn").closest(".card");
+        card.id = "lv-card";
+        document.body.prepend(card);
       }, state, base + c.page, c.recipeDigest || null);
+      await popup.bringToFront();
       await popup.click("#lv-card .verify-btn");
       await popup.waitForFunction(() => document.querySelector("#lv-card .verify-open-btn") !== null ||
                                         /^not deliverable/.test(document.querySelector("#lv-card .verify-result").textContent),
@@ -173,6 +177,7 @@ async function runCase(name) {
       const why = await popup.$eval("#lv-card .verify-result", (e) => e.textContent);
       if (/^not deliverable/.test(why)) { out.push({ verdict: why, st: null, done: [], hooked: null }); continue; }
       const attT = browser.waitForTarget((t) => t.type() === "page" && t.url().startsWith("https://" + SITE), { timeout: 30000 });
+      await popup.bringToFront();
       await popup.click("#lv-card .verify-open-btn");
       const attacker = await (await attT).page();
       await attacker.waitForSelector("#__apiclient_poc_overlay button", { timeout: 30000 });

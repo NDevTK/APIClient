@@ -5931,6 +5931,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        a decision vector than its parent, so it carries the drives its parent has called (their chain, the body
        running now in `fn` and its name) and the cold tier writes them for it. */
     sib->orphan_want = 0;
+    sib->orphan_seated = 0;
     /* The arm drives the same body. */
     sib->orphan_argc = parent->orphan ? parent->orphan_argc : 0;
     /* The wait does not travel. A parked drive is one flow, so its claim is held by one: the claimant, whose
@@ -6948,7 +6949,7 @@ static int g_orphan_claims_closed;
 
 /* Whether `f`'s wait was seated this session on a seeded @S candidate rather than rebuilt from a park record. */
 static int orphan_wait_seated(const Flow *f) {
-    return f->cand_src != NULL && !f->cand_resumed;
+    return f->orphan_seated;
 }
 
 /* Whether chain member `k` calls a body an earlier member called in the same load: a listener's later event, which
@@ -7054,7 +7055,7 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
 }
 
 void engine_orphan_wait_seat(Flow *f, const uint64_t *hash, const int *doc, int n) {
-    DCHECK(f && hash && doc && n > 0 && f->cand_src && !f->cand_resumed && !f->orphan && f->orphan_chain_n == 0 &&
+    DCHECK(f && hash && doc && n > 0 && f->cand_src && !f->orphan_seated && !f->orphan && f->orphan_chain_n == 0 &&
                JS_IsUndefined(f->fn),
            "a wait was seated on something other than a fresh, unseeded @S candidate holding no drive — the seat is "
            "the candidate's whole chain, so a flow already driving would carry two");
@@ -7062,6 +7063,7 @@ void engine_orphan_wait_seat(Flow *f, const uint64_t *hash, const int *doc, int 
            "a candidate was seated on a chain of drives in a session that does not fork — engine_orphan_resume "
            "builds a waiting drive's call only in a forking session");
     f->orphan = 1;
+    f->orphan_seated = 1;
     flow_observed_class_moved(f);
     f->orphan_hash = 0;
     f->orphan_want = 1;
