@@ -14032,43 +14032,28 @@ TF_UNIT char *tf_park_claiming(const char *recipes, uint64_t claim) {
 }
 #endif
 
-/* `--environment`: the JSON array an earlier run's result states as `environment`, adopted into this instance's
-   record before any flow runs, so every value it names is answered rather than drawn. The file is the harness's
-   input, so an entry the record refuses aborts the run with the refusal. */
-TF_UNIT void tf_environment_adopt(JSContext *ctx, const char *path) {
+/* `--environment`: an earlier run's `environment` entries, one `api call value` line each (engine/determinism.mjs
+   writes them from the result's array), adopted into this instance's record before any flow runs, so every value
+   they name is answered rather than drawn. Read in C rather than through the runtime, so the harness's own parse
+   is no work the instance's census counts. An entry the record refuses aborts the run with the refusal. */
+TF_UNIT void tf_environment_adopt(const char *path) {
     FILE *f = fopen(path, "rb");
-    char buf[1 << 14];
-    size_t n;
-    JSValue doc;
-    int64_t len = 0;
-    int closed, got;
+    char line[256], api[64], value[64];
+    unsigned call;
+    int closed;
 
     CHECK(f, "the fixture could not open `--environment`");
-    n = fread(buf, 1, sizeof buf - 1, f);
-    closed = fclose(f);
-    CHECK(n < sizeof buf - 1 && closed == 0, "the fixture's environment document is larger than it reads");
-    buf[n] = 0;
-    doc = JS_ParseJSON(ctx, buf, n, "<environment>");
-    got = JS_IsArray(doc) ? JS_GetLength(ctx, doc, &len) : -1;
-    CHECK(got == 0, "the fixture's environment document is no array");
-    for (int64_t i = 0; i < len; i++) {
-        JSValue e = JS_GetPropertyInt64(ctx, doc, i);
-        JSValue api = JS_GetPropertyStr(ctx, e, "api"), call = JS_GetPropertyStr(ctx, e, "call");
-        JSValue value = JS_GetPropertyStr(ctx, e, "value");
-        const char *a = JS_IsString(api) ? JS_ToCString(ctx, api) : NULL;
-        const char *v = JS_IsString(value) ? JS_ToCString(ctx, value) : NULL;
-        uint32_t c = 0;
-        int read = JS_IsNumber(call) ? JS_ToUint32(ctx, &c, call) : -1;
+    while (fgets(line, sizeof line, f)) {
         const char *why;
+        int fields = sscanf(line, "%63s %u %63s", api, &call, value);
 
-        CHECK(a && v && read == 0, "an entry of the fixture's environment document is not {api, call, value}");
-        why = env_record_refusal(a, c, v);
-        CHECKF(why == NULL, "the fixture's environment document was refused: %s", why ? why : "");
-        env_record_adopt(a, c, v);
-        JS_FreeCString(ctx, a); JS_FreeCString(ctx, v);
-        JS_FreeValue(ctx, api); JS_FreeValue(ctx, call); JS_FreeValue(ctx, value); JS_FreeValue(ctx, e);
+        CHECK(fields == 3, "a line of the fixture's environment file is not `api call value`");
+        why = env_record_refusal(api, call, value);
+        CHECKF(why == NULL, "the fixture's environment file was refused: %s", why ? why : "");
+        env_record_adopt(api, call, value);
     }
-    JS_FreeValue(ctx, doc);
+    closed = fclose(f);
+    CHECK(closed == 0, "the fixture could not close `--environment`");
 }
 
 /* …AND BACK. The residue is handed to engine_sched_begin exactly as read: no join, no split, no re-encode —
@@ -52675,7 +52660,7 @@ int main(int argc, char **argv) {
     if (cold_resume_path) cold_residue = tf_park_load(cold_resume_path);
     if (cold_resume_path) tf_cold_late_load(cold_resume_path);
     if (cold_whole_ref) g_whole_ref = tf_whole_load(cold_whole_ref);
-    if (environment_path) tf_environment_adopt(ctx, environment_path);
+    if (environment_path) tf_environment_adopt(environment_path);
     if (refire_recipe_path) {
         FILE *rfp = fopen(refire_recipe_path, "rb");
         char hex[1 << 16], *text;

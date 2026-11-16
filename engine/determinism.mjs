@@ -105,8 +105,8 @@ const failed = (rs, tag, from = 1) => rs.some((r, i) => {
 const first = await run(o.bin, ['--doc', o.doc], join(out, 'explore-1.log'), o.timeout);
 if (failed([first], 'explore')) process.exit(2);
 const drawn = environmentOf(first.result, 'explore-1');
-const envFile = join(out, 'environment.json');
-writeFileSync(envFile, JSON.stringify(drawn) + '\n');
+const envFile = join(out, 'environment.txt');
+writeFileSync(envFile, drawn.map((e) => `${e.api} ${e.call} ${e.value}\n`).join(''));
 const second = await run(o.bin, ['--doc', o.doc, '--environment', envFile], join(out, 'explore-2.log'), o.timeout);
 if (failed([second], 'explore', 2)) process.exit(2);
 const explore = [first, second];
