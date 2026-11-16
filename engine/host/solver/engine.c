@@ -13742,17 +13742,14 @@ int engine_sale_census_json(JsonBuf *b) {
 
 /* The sale's own working storage. A sale runs because the allocator refused, so what it allocates (the census's
    roots and survey, the stand-in register) cannot be asked of the allocator as it stands: a block taken while
-   memory stood is given back for the sale and taken again once the ask the sale served is answered, so the
-   asker's retry meets what the sale freed before the block does (an allocator that keeps freed chunks, as the
-   shipped dlmalloc does, would carve a block taken at the sale's end out of them). The ask is answered when an
-   allocation the edge freed for is funded (quickjs.h's JSMemoryFundedFunc), when an ask at rest returns, and
-   when the next sale or shed gives the block. A sale finding none runs without its census.
-   No bound on a sale's need is known before it (the survey follows the member's graph), so the block is twice
-   the last funded sale's span (c_alloc.h), not the largest, and a refused block is asked again at half down to
-   that need. SALE_RESERVE_FIRST, standing until a sale is measured, is a placeholder no run chose. With nothing
-   left to sell, the block funds the asker (`pagedReserve`) and is asked again only by the next sale. A sale the
-   allocator refuses inside its block is withdrawn (`saleRefused`, engine_sale_release), and its span, which
-   counts the refused request, sizes the next.
+   memory stood is given back for the sale and taken again once the ask it served is answered (an allocation the
+   edge freed for is funded, an ask at rest returns, or the next sale gives the block), so the asker's retry meets
+   what the sale freed before the block, which dlmalloc would carve from those chunks, does. A sale finding none
+   runs without its census. The block is twice the last funded sale's span (c_alloc.h), no bound on a sale's need
+   being known before it, and a refused block is asked again at half down to that need. SALE_RESERVE_FIRST is a
+   placeholder no run chose. With nothing left to sell, the block funds the asker (`pagedReserve`) and is asked
+   again only by the next sale. A sale the allocator refuses inside its block is withdrawn (`saleRefused`,
+   engine_sale_release), and its span, which counts the refused request, sizes the next.
    Named residual. Not covered: a block refused even at the last need (what the sale freed lies in the free lists
    in pieces), after which the member's next sale runs unfunded. Next diff builds: the write's graph bytes
    streamed to the stub's storage, so the block funds only the walk's identity tables and the head bytes. Absence
