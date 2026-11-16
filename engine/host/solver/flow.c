@@ -3578,10 +3578,10 @@ static void flow_stub_release(JSContext *ctx, Flow *f) {
 static long g_snaps_shed;   /* written stubs whose snapshot flow_sold_shed gave back, lifetime */
 
 void flow_sold_shed(JSContext *ctx, Flow *f) {
-    DCHECK(f != NULL && f->cold && f->sold != NULL && f->sx_in[SX_SHED] && f != g_running && g_sale_of == NULL &&
-               f != g_restore_of && f->ix_in == !f->owed,
-           "a snapshot was shed that is not a written stub on the disk tier, inside a sale, the stub a restore is "
-           "reading, or one whose index state disagrees with its host-owed mark");
+    DCHECK(f != NULL && f->cold && f->sold != NULL && (f->sx_in[SX_SHED] || f->sx_in[SX_BYTES]) &&
+               f != g_running && g_sale_of == NULL && f != g_restore_of && f->ix_in == !f->owed,
+           "a snapshot was shed that is not a written stub in the pager's indexes, inside a sale, the stub a restore "
+           "is reading, or one whose index state disagrees with its host-owed mark");
     flow_sold_drop(ctx, f);
     /* Its rebuild re-asks what a wake would answer, as an unwritten sale's stub does (flow_sale_end). */
     if (f->owed) {

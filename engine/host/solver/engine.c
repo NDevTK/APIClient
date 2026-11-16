@@ -14607,7 +14607,7 @@ static void engine_shed_standby(JSContext *ctx, Flow *s);
 static void engine_ram_limit_read(void);
 
 static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
-    Flow *tail;
+    Flow *tail, *here;
 
     (void)opaque; (void)wanted;
     /* The ask is counted before it is judged: a refusal counted only where it is honoured would report the same 0
@@ -14649,13 +14649,13 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     }
     tail = flow_worst(g_reclaim_keep ? g_reclaim_keep : flow_running());
     /* The cold tail is relocated in the value order: a written stub standing below the resident tail has its bytes
-       moved to the disk tier before that member is sold. The bytes are the only copy of its state within this
-       build, so they are relocated, never given back; with the disk share full the tail is sold. */
+       moved to the disk tier before that member is sold; with the disk share full the tail is sold, and that stub
+       (`here`) stays a candidate for the shed below. */
     {
         const Flow *keep = g_reclaim_keep ? g_reclaim_keep : flow_running();
-        Flow *w = flow_sold_least_resident(keep);
 
-        if (w && (!tail || flow_ranks_below(w, tail)) && engine_sale_spill(w)) {
+        here = flow_sold_least_resident(keep);
+        if (here && (!tail || flow_ranks_below(here, tail)) && engine_sale_spill(here)) {
             g_sold_spilled++;
             return 1;
         }
@@ -14666,10 +14666,13 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
 
         /* Then a frozen segment only written stubs stand on, counted by cow.c (`chainSpilled`). */
         if (engine_chain_spill(keep)) return 1;
-        /* Then the snapshot of the written stub lowest in the order whose bytes are on the disk tier: its recipe
-           rebuilds it, so what it kept resident (its graph's holds and the objects its anchors alone kept, its
-           chains' segments and its pin blob) is given back, funded by the sale's block as a sale is. */
-        if ((w = flow_sold_shed_least(keep)) != NULL) {
+        /* Then the snapshot of the written stub lowest in the order, its bytes on the disk tier or here where the
+           tier refused them: its recipe rebuilds it, so what it kept resident (its graph and the objects only its
+           anchors kept, its chains' segments and its pin blob) is given back, funded by the sale's block as a sale
+           is. */
+        w = flow_sold_shed_least(keep);
+        if (here && (!w || flow_ranks_below(here, w))) w = here;
+        if (w != NULL) {
             const int funded = engine_sale_reserve_give();
             JSRuntime *srt = JS_GetRuntime(g_sess_ctx);
 

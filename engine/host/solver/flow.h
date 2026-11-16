@@ -2402,14 +2402,15 @@ int64_t flow_chain_pick_oracle_asks(void);
    they read, the families they read off the index, the most written stubs standing at one ask (lifetime, and a
    high-water mark), and in a dev build the asks compared with a walk of the written list (zero in release). */
 Flow *flow_sold_least_resident(const Flow *keep);
-/* The written stub lowest in the order, other than `keep`, whose bytes are on the disk tier: the one whose snapshot
-   the RAM floor sheds first (engine.c's engine_reclaim_tail), read off the pager's SX_SHED index; NULL when none
-   stands. Not inside a sale; a restore's stub is in no index. */
+/* The written stub lowest in the order, other than `keep`, whose bytes are on the disk tier, read off the pager's
+   SX_SHED index: with the one flow_sold_least_resident answers where the disk tier refused its bytes, the RAM
+   floor sheds the lower one's snapshot first (engine.c's engine_reclaim_tail). NULL when none stands. Not inside a
+   sale; a restore's stub is in no index. */
 Flow *flow_sold_shed_least(const Flow *keep);
-/* Sheds written stub `f`'s snapshot, which its recipe rebuilds: its bytes and graph, its frozen chains, DOM base
-   and pin blob go, and it stands on as an unwritten stub that its pick rebuilds from the baseline
-   (engine_sale_rebuild), in the order where it stood, owing nothing a wake answers. The caller holds the release
-   scope the frees run in. */
+/* Sheds written stub `f`'s snapshot, which its recipe rebuilds: its bytes wherever they are and its graph, its
+   frozen chains, DOM base and pin blob go, and it stands on as an unwritten stub that its pick rebuilds from the
+   baseline (engine_sale_rebuild), in the order where it stood, owing nothing a wake answers. The caller holds the
+   release scope the frees run in. */
 void  flow_sold_shed(JSContext *ctx, Flow *f);
 long  flow_snaps_shed(void);
 /* Whether member `a` stands below member `b` in the order (flow_order_cmp). */
