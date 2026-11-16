@@ -714,18 +714,21 @@ static const char HTML_SALECTL[] =
     TF_CANVAS_INK
     "</body></html>";
 
-/* `sale`'s shape where the owing member is a drive of a function the page never calls, so the act sells it with
-   the named reason "drive" (engine.c's sale_unwritable): it is not written, and its report is reached only if its
-   pick rebuilds it from its recipe within the session. */
+/* `sale`'s shape inside a function the page never calls, so both arms are drives and the act sells the owing one
+   with the named reason "drive" (engine.c's sale_unwritable): it is not written, and its report is reached only
+   if its pick rebuilds it from its recipe within the session. */
 static const char HTML_SALEDRIVE[] =
     "<!doctype html><html><body>"
     "<script>"
-    "function slDrive() {"
-    "  fetch('/api/sl-drive-owed').then(function (r) { return r.text(); })"
-    "    .then(function (t) { fetch('/api/sl-drive-done?b=' + t.length); });"
-    "}"
+    "function slDrive(role) {"
+    "  if (role === 'owe') {"
+    "    fetch('/api/sl-drive-owed').then(function (r) { return r.text(); })"
+    "      .then(function (t) { fetch('/api/sl-drive-done?b=' + t.length); });"
+    "  } else {"
     TF_SALE_BUSY
-    "fetch('/api/sl-drive-busy?n=' + slN);"
+    "    fetch('/api/sl-drive-busy?n=' + slN);"
+    "  }"
+    "}"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

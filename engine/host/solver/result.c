@@ -699,7 +699,7 @@ int result_wfq_json(JsonBuf *b) {
     METRIC_SET(act_work_life, w.act_work);
     METRIC_SET(site_work_life, w.site_work);
     METRIC_SET(prefix_work_life, flow_prefix_work_lifetime());
-    METRIC_SET(prefix_compile_work_life, flow_prefix_compile_work_lifetime());
+    METRIC_SET(prefix_compile_site_work_life, flow_prefix_compile_site_work_lifetime());
     METRIC_SET(br_depth_max, w.br_depth_max);
     METRIC_SET(br_fan_max, w.br_fan_max);
     METRIC_SET(br_fan_sum, w.br_fan_sum);

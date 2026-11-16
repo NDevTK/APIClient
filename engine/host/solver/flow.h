@@ -2263,9 +2263,9 @@ int   flow_path_victim_act(const Flow *f);
    the step was charged. */
 int   flow_age_running(int64_t us, int64_t compile, int64_t frameless);
 /* Lifetime: the work of re-execution steps below a rebuilt member's recorded coordinate, charged to nothing, and
-   their compile share. */
+   its share run standing at compile sites. */
 int64_t flow_prefix_work_lifetime(void);
-int64_t flow_prefix_compile_work_lifetime(void);
+int64_t flow_prefix_compile_site_work_lifetime(void);
 /* Lifetime: the work charged to code sites, which is all work charged, and its compile, frameless and act-banked
    shares (flow_age_running). */
 int64_t flow_site_work_lifetime(void);

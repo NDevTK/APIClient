@@ -465,12 +465,12 @@ int64_t flow_compile_work_lifetime(void) { return g_compile_work; }
 int64_t flow_frameless_work_lifetime(void) { return g_frameless_work; }
 int64_t flow_act_work_lifetime(void) { return g_act_work; }
 int64_t flow_charged_work_lifetime(void) { return g_charged_work; }
-/* The work of re-execution steps below a rebuilt member's recorded coordinate, outside every total above, and its
-   compile share (flow_age_running): lifetime. */
+/* The work of re-execution steps below a rebuilt member's recorded coordinate, outside every total above, and the
+   share of it run standing at compile sites (flow_prefix_charge): lifetime. */
 static int64_t g_prefix_work = 0;
-static int64_t g_prefix_compile_work = 0;
+static int64_t g_prefix_compile_site_work = 0;
 int64_t flow_prefix_work_lifetime(void) { return g_prefix_work; }
-int64_t flow_prefix_compile_work_lifetime(void) { return g_prefix_compile_work; }
+int64_t flow_prefix_compile_site_work_lifetime(void) { return g_prefix_compile_site_work; }
 static int64_t g_branch_retired_work = 0;
 
 /* The price of one priced decision (flow_priced: an assumption, or an arm against an environment unknown's
@@ -2115,19 +2115,27 @@ static int flow_in_prefix(const Flow *f) {
     return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
 }
 
+/* `us` units of re-execution run standing at code site `c` (NULL for an act site), counted and charged to nothing. */
+static void flow_prefix_charge(const FlowCodeSite *c, int64_t us) {
+    g_prefix_work += us;
+    if (c && c->kind == FLOW_SITE_COMPILE) g_prefix_compile_site_work += us;
+}
+
 void flow_site_bank_running(int64_t us) {
     DCHECK(g_running != NULL && g_running->at != NULL && us >= 0,
            "work was banked to a site with no flow running, at no site, or as a negative amount");
-    if (us == 0 || flow_in_prefix(g_running)) return;
+    if (us == 0) return;
     g_running->site_banked += us;
-    flow_code_charge(g_running->at->code, us);
+    if (flow_in_prefix(g_running)) flow_prefix_charge(g_running->at->code, us);
+    else flow_code_charge(g_running->at->code, us);
 }
 
 void flow_act_bank_running(uint64_t act, int64_t us) {
     DCHECK(g_running != NULL && g_running->family != NULL && act != 0 && us >= 0,
            "frameless work was banked to an act site with no flow running, for no act, or as a negative amount");
-    if (us == 0 || flow_in_prefix(g_running)) return;
+    if (us == 0) return;
     g_running->act_banked += us;
+    if (flow_in_prefix(g_running)) { flow_prefix_charge(NULL, us); return; }
     g_act_work += us;
     flow_code_charge(flow_code_of(g_running->family, FLOW_SITE_ACT, act), us);
 }
@@ -2767,12 +2775,15 @@ int flow_age_running(int64_t us, int64_t compile, int64_t frameless) {
        split at the coordinate. Absence shows as: a rebuilt member's charged work short of its departure's
        `path_work` less its recorded one by under one quantum. */
     if (flow_in_prefix(g_running)) {
-        DCHECK(g_running->site_banked == 0 && g_running->act_banked == 0,
-               "a re-execution step below its recorded coordinate banked work to a site — the banks skip it");
+        DCHECKF(g_running->site_banked >= 0 && g_running->act_banked >= 0 &&
+                    g_running->site_banked + g_running->act_banked <= us,
+                "a re-execution step banked %lld units to sites and %lld to act sites of the %lld it ran",
+                (long long)g_running->site_banked, (long long)g_running->act_banked, (long long)us);
         g_running->pc.path_work += ran;
         g_running->pc.framed_work += ran - frameless;
-        g_prefix_work += us;
-        g_prefix_compile_work += compile;
+        flow_prefix_charge(g_running->at->code, us - g_running->site_banked - g_running->act_banked);
+        g_running->site_banked = 0;
+        g_running->act_banked = 0;
         return 0;
     }
     /* The account both halves land on, asserted before either reads it: the own half is read over the account's

@@ -10715,10 +10715,10 @@ static void engine_stand_entry(Flow *f, const DynBody *pb) {
            "a program's entry was stood at by a member that was not standing at that row's compile — the start "
            "rung names the compile's site, and nothing runs between it and the compile");
     engine_stand_running(f, FLOW_SITE_CODE, dyn_body_digest(pb));
-    DCHECKF(flow_compile_site_work_lifetime() + flow_prefix_compile_work_lifetime() >= engine_row_compile_work(),
+    DCHECKF(flow_compile_site_work_lifetime() + flow_prefix_compile_site_work_lifetime() >= engine_row_compile_work(),
             "the compile sites were charged %lld units, re-execution below a recorded coordinate compiled %lld, and "
             "the row compiles ran %lld — a row's compile ran while its member stood away from the compile's site",
-            (long long)flow_compile_site_work_lifetime(), (long long)flow_prefix_compile_work_lifetime(),
+            (long long)flow_compile_site_work_lifetime(), (long long)flow_prefix_compile_site_work_lifetime(),
             (long long)engine_row_compile_work());
 }
 
@@ -14242,10 +14242,13 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
    recipe next session ('f' record): `started` on its recorded path from cursor 0 with an empty pin blob, seeded
    with the root document's programs, its drive chain, deliveries and commitments its own. Its account and world
    are kept, so it continues as the member it was. Runs with nothing switched in, before the switch-in attaches a
-   delta. The stand-ins go after the seed, whose parks name their pairs again first.
+   delta. The stand-ins go after the seed, whose parks name the root programs' pairs again first.
    Named residual. Not covered: a kept ancestor nearer than the baseline, a held standby on the stub's path. Next
    diff builds: the rebuild forked off that standby (engine_cut_arm's door). Absence shows as: `prefixWorkLife`
-   growing by each rebuilt member's whole path from the baseline. */
+   growing by each rebuilt member's whole path from the baseline.
+   Named residual. Not covered: a request the path made after its seed loses its last naming here and is asked
+   again when the replay reaches it. Next diff builds: the stand-ins held on the member until its replay meets
+   its recorded coordinate. Absence shows as: a rebuilt member's request withdrawn and then sent again. */
 static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     JSValue stand_ins = f->pending;
     void *path = f->dec_blob;
