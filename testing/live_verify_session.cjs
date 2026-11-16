@@ -33,6 +33,8 @@
 //   request-img, request-beacon, request-script, request-es
 //                  the same through an image load, a beacon, a script load and an EventSource: FIRED, each hit
 //                  of that webRequest type
+//   script         a script-class finding: the page loads a script from the address its fragment names, and the
+//                  attacker site's server answers the PoC's path with the program that posts the marker: FIRED
 // Exit status 0 is every expectation met.
 //
 //   node testing/live_verify_session.cjs [extension-dir] [case...]
@@ -73,7 +75,7 @@ const hit = (st) => st.hits.length > 0 && st.hits.every((h) => h.attributed === 
 const CLICK = { page: "/click.html" };
 const LOAD = { page: "/load.html", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) && st.acts === null };
 /* A request-class case: every hit is webRequest's record of the delivered document's request, of `type`. */
-const REQUEST = (page, type) => ({ page, perform: false, expect: (st, v) => FIRED.test(v) && hit(st) &&
+const REQUEST = (page, type) => ({ page, sink: "request", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) &&
                                      st.hits.every((h) => !!h.request && h.request.type === type) });
 const CASES = {
   click: Object.assign({ perform: true, expect: (st, v) => FIRED.test(v) && hit(st) }, CLICK),
@@ -96,6 +98,7 @@ const CASES = {
   "request-img": REQUEST("/request-img.html", "image"),
   "request-beacon": REQUEST("/request-beacon.html", "ping"),
   "request-script": REQUEST("/request-script.html", "script"),
+  script: { page: "/request-script.html", sink: "script", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
   /* Chrome 155 reports an EventSource's request as webRequest type `xmlhttprequest` (measured). */
   "request-es": REQUEST("/request-es.html", "xmlhttprequest"),
 };
@@ -120,8 +123,10 @@ async function performSteps(page, st) {
   return done;
 }
 
-/* The attacker site's server: every name under it answers one page over a certificate minted for the name the
-   client indicates, all over one run key. */
+/* The attacker site's server: every name under it answers over a certificate minted for the name the client
+   indicates, all over one run key. A script request is answered as the extension's zone answers an engine's
+   (lib/attacker-site.js's attackerSiteAnswer): its path, percent-decoded, as JavaScript; anything else gets one
+   page. */
 async function attackerSite(dir) {
   const key = path.join(dir, "key.pem");
   execSync(`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ${JSON.stringify(key)}`, { stdio: "ignore" });
@@ -133,8 +138,16 @@ async function attackerSite(dir) {
   const ctxFor = (n) => { if (!ctxs.has(n)) ctxs.set(n, tls.createSecureContext({ key: pem, cert: certFor(n) })); return ctxs.get(n); };
   const server = https.createServer({ key: pem, cert: certFor(SITE),
                                       SNICallback: (n, cb) => cb(null, ctxFor(n === SITE || n.endsWith("." + SITE) ? n : SITE)) },
-    (q, r) => { r.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-                r.end("<!doctype html><title>attacker</title><p>attacker page"); });
+    (q, r) => {
+      if (q.headers["sec-fetch-dest"] === "script") {
+        r.writeHead(200, { "content-type": "text/javascript", "cache-control": "no-store",
+                           "access-control-allow-origin": q.headers.origin || "*",
+                           "access-control-allow-credentials": "true" });
+        return r.end(decodeURIComponent(q.url.split(/[?#]/)[0].slice(1)));
+      }
+      r.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      r.end("<!doctype html><title>attacker</title><p>attacker page");
+    });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   return { server, spki };
 }
@@ -176,7 +189,8 @@ async function runCase(name) {
       await sleep(500);
       state = await send({ type: "GET_STATE" });
       ready = !!state && state.securityFindings.some((f) => typeof f.pageUrl === "string" && f.pageUrl.startsWith(base + c.page) &&
-        f.securitySinks.some((k) => typeof k.poc === "string" && typeof k.recipeDigest === "string"));
+        f.securitySinks.some((k) => typeof k.poc === "string" && typeof k.recipeDigest === "string" &&
+                                    (!c.sink || k.sink === c.sink)));
     }
     if (!ready) return [{ verdict: "the engine fired no finding with a recipe on " + c.page, st: null, done: [], hooked: null }];
     /* The analysed tab goes, so the only page at the victim's address is the one the attacker page opens. */
@@ -193,15 +207,17 @@ async function runCase(name) {
     for (let k = 0; k < (c.sessions || 1); k++) {
       /* The finding's card, rendered by the panel from the popup's own state; the invented control names a
          recipe digest no finding has. */
-      await popup.evaluate((state, page, invented) => {
+      await popup.evaluate((state, page, invented, sink) => {
         state.securityFindings = state.securityFindings.filter((f) => typeof f.pageUrl === "string" && f.pageUrl.startsWith(page));
+        /* A page with findings of two classes (a script load is a request and a script finding) keeps the case's. */
+        if (sink) for (const f of state.securityFindings) f.securitySinks = f.securitySinks.filter((k) => k.sink === sink);
         if (invented) for (const f of state.securityFindings) for (const s of f.securitySinks) if (s.recipeDigest) s.recipeDigest = invented;
         tabData = state; _lastSecFp = null; renderSecurityPanel();
         /* The panel's card itself, moved to the top of the page so the person can see and click it. */
         const card = document.querySelector("#security-findings .verify-btn").closest(".card");
         card.id = "lv-card";
         document.body.prepend(card);
-      }, state, base + c.page, c.recipeDigest || null);
+      }, state, base + c.page, c.recipeDigest || null, c.sink || null);
       await popup.bringToFront();
       await popup.click("#lv-card .verify-btn");
       await popup.waitForFunction(() => document.querySelector("#lv-card .verify-open-btn") !== null ||

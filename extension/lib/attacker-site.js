@@ -57,7 +57,7 @@ function attackerSiteReaches(url) {
 /* The attacker's server as this zone runs it for an engine instance's request to the site, which therefore reaches
    no other party: the URL's path, percent-decoded (URL §1.3 "Percent-encoded bytes") less its leading `/`, served
    200 as JavaScript, with the Access-Control-Allow-Origin and Access-Control-Allow-Credentials an attacker writes
-   for `origin` (the request's serialized origin) so a `cors` request passes Fetch §4.9's CORS check. A script
+   for `origin` (the request's serialized origin) so a `cors` request passes Fetch §4.10 "CORS check". A script
    breakout's path is the program it runs (engine/host/solver/solve_url.h). */
 function attackerSiteAnswer(url, origin) {
   CHECK(attackerSiteReaches(url) === "attacker-site", "the attacker's server was asked to answer " + url.href +

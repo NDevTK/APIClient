@@ -512,7 +512,9 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                     the twin), so absence here would be a third state rather than a fact.
      `firesOn`      what makes the PoC RUN, off the sink's own fire oracle: "sink-evaluates" (the sink executes
                     the string where it stands), "parse-insert" (an auto-firing handler in markup, at insertion,
-                    no interaction), "navigation" (a `javascript:` URL, when the navigation happens). ALWAYS
+                    no interaction), "navigation" (a `javascript:` URL, when the navigation happens), "request-observed"
+                    (the request leaving for the attacker's host), "program-runs" (the program the attacker's
+                    site serves, loaded by the page's own script fetch). ALWAYS
                     present — a PoC that does not say how it fires is not reproducible.
      `cspBlocks`    the page's serialized CSP, present only when it kills THIS vector. Absent = CSP §4.2.3
                     "Should element's inline type behavior be blocked by Content Security Policy?" returned

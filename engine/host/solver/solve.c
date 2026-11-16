@@ -905,9 +905,13 @@ static const SinkClass SINKS[] = {
     [SINK_REQUEST] = { "request", SINK_DERIVE_URL,  -1,                          -1,                  "request-observed" },
     /* A script fetch whose host an attacker source decides: the program the attacker's server answers runs in
        the page's origin. The breakout's path is the witness, which the attacker's virtual origin serves as
-       JavaScript, and the page's own script fetch loads it, so CSP's §6.7.1.1 pre-request check and SRI apply
-       on that load as for any script and a blocked one never fires. TT §3.5's expected type for a script URL
-       is TrustedScriptURL. No inline check governs it. */
+       JavaScript, and the page's own script fetch loads it, so CSP §6.7.1.1 "Script directives pre-request
+       check" applies on that load as for any script and a blocked one never fires. TT §3.5 "Get Trusted Type
+       compliant string"'s expected type for a script URL is TrustedScriptURL. No inline check governs it.
+       Named residual. Not covered: SRI §3.3.4 "Do bytes match metadataList?" over a script reply, so an
+       element's `integrity` does not refuse the attacker's body. Next diff builds: Fetch §4.1 "Main fetch"'s
+       integrity step over the reply at the program delivery, through sri_parse_metadata. Absence shows as: a
+       script finding fired at an element carrying an `integrity` attribute. */
     [SINK_SCRIPT] = { "script",   SINK_DERIVE_SCRIPT, -1,                        TRUSTED_TYPE_SCRIPT_URL, "program-runs" },
 };
 #define SINK_CLASS_N ((int)(sizeof SINKS / sizeof SINKS[0]))
