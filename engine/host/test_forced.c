@@ -2499,6 +2499,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gcchurn.h"
 #include "fixture/gccycle.h"
 #include "fixture/weakhold.h"
+#include "fixture/frcells.h"
 #include "fixture/gcpaid.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -3458,6 +3459,7 @@ TF_DOCS[] = {
     { "gcchurn", HTML_GCCHURN },
     { "gccycle", HTML_GCCYCLE },
     { "weakhold", HTML_WEAKHOLD },
+    { "frcells", HTML_FRCELLS },
     { "gcpaid", HTML_GCPAID },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -23797,6 +23799,23 @@ TF_UNIT void probes_weakhold(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `frcells` document (fixture/frcells.h): each arm's unregister answers its own [[Cells]]. */
+TF_UNIT void probes_frcells(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/frcell", "v", "reg-true"),
+             "NOT REACHED: the arm that registered a cell never removed it by its token");
+    fold_row(&tt, &why, param_value_is(js, "/api/frcell", "v", "none-false"),
+             "NOT REACHED: the arm that registered nothing never asked unregister, or found a cell");
+    fold_row(&tt, &why, !param_value_is(js, "/api/frcell", "v", "none-true"),
+             "the arm that registered nothing removed a cell: a sibling's register reached its [[Cells]]");
+    fold_row(&tt, &why, !param_value_is(js, "/api/frcell", "v", "reg-false"),
+             "the arm that registered a cell found none: a sibling's unregister removed it from its [[Cells]]");
+    const Probe rows[] = {
+        { "registry-cells-per-flow", tt, "/api/frcell", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `forkkey` document (fixture/forkkey.h). */
 TF_UNIT void probes_forkkey(const char *js, Probe *tab, int *n) {
     /* The arm that consumed 40 times is reached, and the result document stays small: an identity derived from
@@ -37703,6 +37722,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_gcchurn);
     PROBES_DOC(probes_gccycle);
     PROBES_DOC(probes_weakhold);
+    PROBES_DOC(probes_frcells);
     PROBES_DOC(probes_gcpaid);
     PROBES_DOC(probes_forkkey);
     PROBES_DOC(probes_qnamefork);
