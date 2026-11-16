@@ -11944,8 +11944,8 @@ static void tf_realm_install(JSContext *ctx, lxb_html_document_t *dom, const cha
        IT WAS INTRODUCED BECAUSE NO REAL SOURCE HAD BOTH HALVES, AND THAT SENTENCE WAS A BUG REPORT NOBODY
        READ AS ONE. What it observed — "`screen.width` carries a Number and displays unbraced" — was not a
        property of Screen members; it was navigator.c, screen.c, viewport.c, navigator_beacon.c and abort.c
-       spelling a source shape with no brace in it, which made concolic_hole_key answer NULL and dropped every
-       domain those sources' gates recorded. concolic_new asserts the brace now and all five are fixed, so
+       spelling a source shape with no brace in it, which left every domain those sources' gates recorded
+       unreadable. concolic_new asserts the brace now and all five are fixed, so
        `screen.width` HAS both halves and this synthetic source duplicates a real one. Collapsing the rows
        that use `num` onto `screen.width` is the follow-through, and it is left to whoever next runs this
        fixture rather than done blind. */
@@ -49459,10 +49459,14 @@ TF_UNIT void looseeq_selftest(void)
     const ConcolicLooseEq *rows;
     const char *const *ex;
     int n = -1;
+    /* Each row is keyed by a value's identity; these are the identities concolic_new composes for a read of a
+       source of that name (`s` over it). */
+    const char *const LEQ_N = "1:s5:leq.n", *const LEQ_U = "1:s5:leq.u", *const LEQ_ABSENT = "1:s10:leq.absent",
+                      *const LEQ_S = "1:s5:leq.s";
 
     /* (1) THE FACT IS RECORDED, AND ITS TWO HALVES COME BACK TOGETHER. */
-    concolic_looseeq("leq.n", CONCOLIC_LIT_NUMBER, "0");
-    rows = concolic_looseeq_read("leq.n", &n);
+    concolic_looseeq(LEQ_N, CONCOLIC_LIT_NUMBER, "0");
+    rows = concolic_looseeq_read(LEQ_N, &n);
     CHECK(rows && n == 1 && rows[0].kind == (signed char)CONCOLIC_LIT_NUMBER && !strcmp(rows[0].tok, "0"),
           "a loose equality that HELD was not readable back under its own hole — this is the whole of the "
           "defect: `concolic_pin` refuses the value for §7.2.13's arm and is right to, and if nothing files "
@@ -49472,8 +49476,8 @@ TF_UNIT void looseeq_selftest(void)
 
     /* AN EXACT REPEAT IS ONE FACT. A bundle tests the same flag over and over, and a set that grew per
        sighting would render one gate as several. */
-    concolic_looseeq("leq.n", CONCOLIC_LIT_NUMBER, "0");
-    rows = concolic_looseeq_read("leq.n", &n);
+    concolic_looseeq(LEQ_N, CONCOLIC_LIT_NUMBER, "0");
+    rows = concolic_looseeq_read(LEQ_N, &n);
     CHECK(rows && n == 1,
           "the same loose equality recorded twice became two rows — within one flow these CONJOIN, so a "
           "repeat of one gate is one fact and a report listing it twice states a narrowing the run made once");
@@ -49482,9 +49486,9 @@ TF_UNIT void looseeq_selftest(void)
        admits neither undefined nor null, because step 1 hands two Strings to §7.2.14 IsStrictlyEqual. Two
        gates, and §7.1.19 ToString gives them one spelling — so a store keyed on the spelling alone would
        report one and mean the other. */
-    concolic_looseeq("leq.u", CONCOLIC_LIT_UNDEFINED, "undefined");
-    concolic_looseeq("leq.u", CONCOLIC_LIT_STRING, "undefined");
-    rows = concolic_looseeq_read("leq.u", &n);
+    concolic_looseeq(LEQ_U, CONCOLIC_LIT_UNDEFINED, "undefined");
+    concolic_looseeq(LEQ_U, CONCOLIC_LIT_STRING, "undefined");
+    rows = concolic_looseeq_read(LEQ_U, &n);
     CHECK(rows && n == 2,
           "`x == undefined` and `x == \"undefined\"` deduped into one row — their §7.2.13 holding sets have "
           "nothing in common (steps 2 and 3 admit null for the first; step 1 sends two Strings straight to "
@@ -49496,13 +49500,13 @@ TF_UNIT void looseeq_selftest(void)
 
     /* (3) THE HOLE IS NOT THE EXCLUSION'S. These are the two ARMS of one gate, and a shared key would state
        that the value both is and is not the token — the one collision this recorder's own tag exists for. */
-    concolic_exclude("leq.n", "0");
-    rows = concolic_looseeq_read("leq.n", &n);
+    concolic_exclude(LEQ_N, "0");
+    rows = concolic_looseeq_read(LEQ_N, &n);
     CHECK(rows && n == 1,
           "an exclusion recorded over one hole appeared in that hole's LOOSE-EQUALITY set — `!= 0` and "
           "`== 0` are the same operand under the same operator on opposite arms, so one key for both would "
           "publish a domain saying the value both is and is not the token");
-    ex = concolic_excluded("leq.n", &n);
+    ex = concolic_excluded(LEQ_N, &n);
     CHECK(ex && n == 1 && !strcmp(ex[0], "0"),
           "a loose equality recorded over one hole displaced that hole's EXCLUSION set — the two arms of "
           "one gate are two facts, and a recorder that overwrote the other would delete the arm this tool "
@@ -49512,7 +49516,7 @@ TF_UNIT void looseeq_selftest(void)
        `concolic_excluded`'s zero has, asserted so a consumer's absence-is-the-statement rule stands on a
        producer that means it. */
     n = -1;
-    rows = concolic_looseeq_read("leq.absent", &n);
+    rows = concolic_looseeq_read(LEQ_ABSENT, &n);
     CHECK(rows == NULL && n == 0,
           "a hole no loose equality was ever recorded against answered with rows or with an unset count — "
           "the emission omits the key entirely on a zero and a consumer reads that omission as 'this run "
@@ -49524,7 +49528,7 @@ TF_UNIT void looseeq_selftest(void)
        one key over — the value itself is pin_kind_selftest's subject and is not re-asserted here. */
     concolic_pin_store("leq.s", "leq.s", CONCOLIC_LIT_STRING, "admin", JS_CONCOLIC_EQ_STRICT);
     n = -1;
-    rows = concolic_looseeq_read("leq.s", &n);
+    rows = concolic_looseeq_read(LEQ_S, &n);
     CHECK(rows == NULL && n == 0,
           "a STRICT equality's holding arm filed a loose-equality domain — §7.2.14 IsStrictlyEqual ( x, y ) "
           "step 1 makes that arm a DETERMINATION, so the value belongs in the pin and a domain row beside it "

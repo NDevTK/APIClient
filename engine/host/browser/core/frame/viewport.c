@@ -313,8 +313,7 @@ static int viewport_env_members(CssPx len, ViewportEnvMembers *m)
         viewport_src_key(len.realm, VIEWPORT_FACT[f].member, key[n], sizeof key[n]);
         /* EACH MEMBER'S SHAPE IS ITS OWN HOLE, exactly as it is at the scalar seam above — the joint's display
            form is these joined, so a member that named no hole would leave the composed shape naming one
-           fewer than the value depends on, and concolic_hole_key would answer for the set under a name
-           missing a member. */
+           fewer than the value depends on. */
         DCHECK(strlen(VIEWPORT_FACT[f].member) + 3 <= sizeof hole[n],
                "a CSSOM VIEW fact's member name is too long to brace");
         snprintf(hole[n], sizeof hole[n], "{%s}", VIEWPORT_FACT[f].member);
@@ -466,10 +465,8 @@ JSValue viewport_env_derived_long(CssPx len, JSValue computed)
 
 /* See viewport.h: the one seam, and the one speller of the key.
    THE SHAPE IS THE MEMBER IN BRACES AND THE SOURCE IDENTITY IS THE PER-REALM KEY — two different questions,
-   and the shape used to be the bare member, which names no hole. concolic_new asserts the brace now, and the
-   reason it matters here is `innerWidth` and `devicePixelRatio`: the breakpoint and the retina gate, branched
-   on by nearly every responsive bundle, whose every recorded bound went to concolic_hole_key and came back
-   NULL. visualViewport reaches this same seam with its member already qualified, so the two never collide. */
+   and concolic_new asserts the brace. visualViewport reaches this same seam with its member already qualified,
+   so the two never collide. */
 JSValue viewport_env_value(JSContext *ctx, const char *member, unsigned types, JSValue computed)
 {
     char src[VIEWPORT_SRC_MAX], hole[VIEWPORT_SRC_MAX];

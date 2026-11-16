@@ -314,8 +314,6 @@ bool selector_pred_same(const SelectorUndet *a, const SelectorUndet *b)
 
 void selector_pred_settle(const SelectorUndet *u, bool holds)
 {
-    char *hole;
-
     DCHECK(u != NULL && u->undetermined && u->forkable,
            "an answered §6 predicate was settled from a record no consumer could have forked");
     /* §6.1's `[att=val]` "Represents an element with the att attribute whose value is exactly "val"", so only a
@@ -334,11 +332,10 @@ void selector_pred_settle(const SelectorUndet *u, bool holds)
         if (concolic_pin_tostring(u->over, u->operand)) flow_mark_pinned_value();
         return;
     }
-    hole = concolic_hole_key(concolic_shape_c(u->over));
-    if (hole != NULL) {
-        concolic_exclude(hole, u->operand);
-        free(hole);
-    }
+    DCHECK(concolic_ident_c(u->over) != NULL,
+           "a forkable §6 predicate's value has no identity — selector_undet_fill makes a predicate forkable only "
+           "over a value with one, and the exclusion is filed under it");
+    concolic_exclude(concolic_ident_c(u->over), u->operand);
 }
 
 bool selector_undet_key(char *out, size_t cap, const SelectorUndet *u)

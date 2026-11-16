@@ -39,8 +39,8 @@ double screen_avail_height(void);
  * fact and one of its own, and solver/concolic.h's `concolic_source_wrap_joint` composes an identity out of
  * the MEMBERS' own identities. So the deriving component needs this member's identity, not merely its value,
  * and the two halves must be the same two strings this file's own mint used: a joint composed from a second
- * spelling names a hole nothing mints, and `concolic_hole_key` then answers for a set under a key no emission
- * can find — a constraint observed, stored, and unreadable.
+ * spelling has an identity no mint of the member shares, so a domain filed under one is read under the other
+ * by nothing — a constraint observed, stored, and unreadable.
  *
  * BOTH ARE BORROWED and live for the agent: they are string literals out of the one member X-list.
  * `vertical` picks the axis — false is `availWidth`, true is `availHeight` — and they are two members and not

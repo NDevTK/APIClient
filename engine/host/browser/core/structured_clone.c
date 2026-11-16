@@ -788,9 +788,8 @@ int structured_serialize_transfer(JSContext *ctx, JSValueConst v, JSValueConst t
            to refuse a shape that names no hole (`strchr(shape, '{')`), and that abort would fire in the SOLVER
            on a record this file wrote — an unrelated component failing on input it should never have been
            shown, which is a plausible and wrong diagnosis. A triple whose shape names no hole cannot be
-           rebuilt: concolic_hole_key is the only route from a shape to a domain and it reads the brace, so the
-           arriving value would carry provenance and NO domain, which §@H calls a wrong report rather than a
-           partial one. The write is where that is caused and so it is where it is checked. */
+           rebuilt: the address scan tells an unknown's bytes from the page's by the brace, so the arriving
+           value would read as a literal. The write is where that is caused and so it is where it is checked. */
         DCHECK(shape != NULL && strchr(shape, '{') != NULL,
                "a concolic reached the cross-turn serializer with a display shape that names no hole, so its "
                "triple cannot be rebuilt as a value carrying a domain. The shape is minted at the source — "

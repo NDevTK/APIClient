@@ -67,14 +67,15 @@
    same reason: a consumer must be able to tell a byte whose value the run computed from a byte nobody knows
    the value of, and those two are one default apart.
    `shape` IS NEVER NULL — a live concolic always has one (solver/concolic.c mints it with the value) — so the
-   pair states §@H's two facts together: PROVENANCE here, and the DOMAIN at whatever reads it, looked up by
-   `concolic_hole_key(shape)` rather than carried, so there is one speller of that key and not two. */
+   pair states §@H's two facts together: PROVENANCE here, and the DOMAIN at whatever reads it, looked up under
+   `ident`, the identity of the one unknown the row is (NULL for a row coalesced over several). */
 typedef struct {
     size_t off;        /* byte offset into the body's bytes */
     size_t len;        /* bytes covered — the element's width */
     char  *shape;      /* the unknown's display shape; never NULL */
     char  *example;    /* the unknown's own example as text, or NULL where it has none */
     char  *root;       /* the unknown's delivery root (solver/concolic.h's concolic_root_c), or NULL for none */
+    char  *ident;      /* the unknown's identity (concolic_ident_c), or NULL for none or a coalesced row */
 } BodySpan;
 
 /* `spancap` IS THE SPAN ARRAY'S STORAGE, BESIDE THE `nspan` THAT IS ITS CONTENT, and the pair exists because

@@ -948,7 +948,7 @@ static int address_class_of(JSContext *ctx, JSValueConst url) {
    when the param was read: the constraint is a growable head that a later narrowing reallocs, and
    concolic_excluded, concolic_bound_read, concolic_strpred_read and concolic_looseeq_read hand back borrowed rows
    from it, so copying keeps the lifetime safe across every future edit to the producers. `has_hole` is copied from
-   nothing: it is whether the caller had a hole key to ask with, known at the call and nowhere after. */
+   nothing: it is whether the value names an unknown, known at the call and nowhere after. */
 typedef struct { char *name; char *val; EpLoc loc; char **excl; int nexcl; ParamBound bnd;
                  ConcolicPred *pred; int npred;
                  ConcolicLooseEq *leq; int nleq; int has_hole; } KV;
@@ -1006,13 +1006,11 @@ static int param_pred_same(const ConcolicPred *a, const ConcolicPred *b) {
     return concolic_pred_same(a, b->method, (const char *const *)b->args, b->nargs, b->holds);
 }
 
-/* `hole` is the value's hole key (the name the flow's own equality gates recorded their domain under), or NULL when
-   the value is a concrete one the code computed. Passed explicitly by each producer, because they know it from
-   different places: a path param is its hole (the brace-stripped segment), while a query or body param carries its
-   hole inside the value text. Deriving it from one would answer NULL for the other, and a NULL hole is
-   indistinguishable from an unconstrained one. */
+/* `holed` is whether the value names an unknown; `ident` is the identity of the one unknown the value is
+   (concolic_hole_ident over the address's own hole references), which the flow's domain rows about it are filed
+   under, or NULL where the value is no single unknown or the producer holds no reference to it. */
 static void kv_add(KvBuf *b, const char *name, size_t nlen, const char *val, size_t vlen, EpLoc loc,
-                   const char *hole) {
+                   int holed, const char *ident) {
     DCHECK(nlen > 0, "an endpoint param was minted with no name — a nameless param cannot be substituted back into a "
                      "request, so every producer must refuse the unnamed case at its own site");
     /* Where it landed is asserted at the mint: a param whose location is not one of the three is a producer that
@@ -1021,14 +1019,13 @@ static void kv_add(KvBuf *b, const char *name, size_t nlen, const char *val, siz
     DCHECK(loc == EP_QUERY || loc == EP_PATH || loc == EP_BODY,
            "an endpoint param was minted with no location — a param that cannot be placed cannot be replayed, and "
            "every producer states query, path or body");
-    /* A path param always has a hole: `path_scan` mints a param only for a segment holding a brace and passes the
-       brace-stripped segment as the key, so this holds by construction, and asserting it makes a `location:"path"`
-       row a denominator a consumer can trust and holds the next producer of a path param to it. The query and body
-       producers have no such invariant (`concolic_hole_key` answers NULL for a brace-free value), which is what
-       `has_hole` is for. */
-    DCHECK(loc != EP_PATH || hole != NULL,
-           "a path param was minted with no hole key — path_scan mints one only for a braced segment and passes its "
-           "brace-stripped name as the key, so this is a producer that mints path params without naming the hole");
+    /* A path param always names an unknown: `path_scan` mints one only for a segment holding a hole, so this makes
+       a `location:"path"` row a denominator a consumer can trust. The query and body producers have no such
+       invariant, which is what `has_hole` is for; an identity is a value's own, so it implies a hole. */
+    DCHECK(loc != EP_PATH || holed,
+           "a path param was minted over a segment that names no unknown — path_scan mints one only for a holed "
+           "segment");
+    DCHECK(!ident || holed, "a param carries an unknown's identity while its value names no unknown");
     if (b->n >= b->cap) { b->cap = b->cap ? b->cap * 2 : 8; b->e = realloc(b->e, (size_t)b->cap * sizeof(KV)); CHECK(b->e, "endpoint: OOM params"); }
     b->e[b->n].name = reclaim_malloc(nlen + 1); CHECK(b->e[b->n].name, "endpoint: OOM param name");
     memcpy(b->e[b->n].name, name, nlen); b->e[b->n].name[nlen] = 0;
@@ -1036,19 +1033,17 @@ static void kv_add(KvBuf *b, const char *name, size_t nlen, const char *val, siz
     if (vlen) memcpy(b->e[b->n].val, val, vlen);
     b->e[b->n].val[vlen] = 0;
     b->e[b->n].loc = loc;
-    /* And whether there was anything to ask with, written before the four reads that depend on it. Each is gated
-       on `hole`, so a NULL one makes all four answer nothing, which the emission spells as "no gate of that kind
-       held on every observed path": true of a param whose hole was never narrowed (more gates wanted) and false of
-       a param that had no hole (nothing wanted). The flag lets a consumer tell them apart, and it is the same
-       `hole` the reads use, so they cannot disagree. */
-    b->e[b->n].has_hole = hole ? 1 : 0;
+    /* And whether the value names an unknown, written before the four reads. Each is gated on `ident`, so a NULL
+       one makes all four answer nothing, which the emission spells as "no gate of that kind held on every observed
+       path": true of an unknown never narrowed, and false of a literal. The flag lets a consumer tell them apart. */
+    b->e[b->n].has_hole = holed ? 1 : 0;
     /* The domain is read here because the flow still exists here: the path constraint is per flow, and the
        serializer runs at the end of the run with no flow under it. */
     b->e[b->n].excl = NULL;
     b->e[b->n].nexcl = 0;
-    if (hole) {
+    if (ident) {
         int nex = 0, k;
-        const char *const *ex = concolic_excluded(hole, &nex);
+        const char *const *ex = concolic_excluded(ident, &nex);
         if (nex > 0) {
             b->e[b->n].excl = reclaim_malloc((size_t)nex * sizeof(char *));
             CHECK(b->e[b->n].excl, "endpoint: OOM taking a param's observed domain off the flow");
@@ -1063,9 +1058,9 @@ static void kv_add(KvBuf *b, const char *name, size_t nlen, const char *val, siz
        ordered render the same bytes, read as "anything goes", a wrong report rather than a partial one, for the
        second-largest gate class in a real minified bundle. */
     memset(&b->e[b->n].bnd, 0, sizeof b->e[b->n].bnd);
-    if (hole) {
+    if (ident) {
         ConcolicBound cb;
-        if (concolic_bound_read(hole, &cb)) {
+        if (concolic_bound_read(ident, &cb)) {
             b->e[b->n].bnd.has_lo = cb.has_lo; b->e[b->n].bnd.has_hi = cb.has_hi;
             b->e[b->n].bnd.lo = cb.lo;         b->e[b->n].bnd.hi = cb.hi;
             b->e[b->n].bnd.lo_incl = cb.lo_incl; b->e[b->n].bnd.hi_incl = cb.hi_incl;
@@ -1084,9 +1079,9 @@ static void kv_add(KvBuf *b, const char *name, size_t nlen, const char *val, siz
        nothing tested. */
     b->e[b->n].pred = NULL;
     b->e[b->n].npred = 0;
-    if (hole) {
+    if (ident) {
         int npr = 0;
-        const ConcolicPred *pr = concolic_strpred_read(hole, &npr);
+        const ConcolicPred *pr = concolic_strpred_read(ident, &npr);
         if (npr > 0) {
             b->e[b->n].pred = param_pred_copy(pr, npr);
             b->e[b->n].npred = npr;
@@ -1097,9 +1092,9 @@ static void kv_add(KvBuf *b, const char *name, size_t nlen, const char *val, siz
        sibling flow carries an exclusion. */
     b->e[b->n].leq = NULL;
     b->e[b->n].nleq = 0;
-    if (hole) {
+    if (ident) {
         int nlq = 0;
-        const ConcolicLooseEq *lq = concolic_looseeq_read(hole, &nlq);
+        const ConcolicLooseEq *lq = concolic_looseeq_read(ident, &nlq);
         if (nlq > 0) {
             b->e[b->n].leq = param_leq_copy(lq, nlq);
             b->e[b->n].nleq = nlq;
@@ -1335,7 +1330,8 @@ static int *query_align(const char *shape, const unsigned char *shm, const char 
    the shape holds a hole is the example the interpreter computed: the real operation on real operands, which has
    no example where any operand has none (concolic.h), so a gate-contradicted arm arrives exampleless and falls
    back to the shape. path_scan performs the same read for a path segment. */
-static void kv_pairs(KvBuf *b, const char *text, const unsigned char *thm, const char *ex, EpLoc loc) {
+static void kv_pairs(KvBuf *b, const char *text, const unsigned char *thm, const char *ex, EpLoc loc,
+                     JSValueConst owner, size_t owner_off) {
     int npair = 0, i = 0;
     /* NULL for both ways there is nothing to align against (no example, or no unique reading), one answer to this
        walk: it has no bytes to attribute to a hole. `query_align`'s banner tells them apart. */
@@ -1345,7 +1341,8 @@ static void kv_pairs(KvBuf *b, const char *text, const unsigned char *thm, const
     for (;;) {
         const char *nm, *vl, *en = NULL, *ev = NULL, *na, *ne = NULL;
         size_t nn, vn, enn = 0, evn = 0;
-        char *shapeval, *hole;
+        const char *ident;
+        size_t at;
         int holed;
 
         na = kv_pair_next(text, thm, a, &nm, &nn, &vl, &vn);
@@ -1372,21 +1369,18 @@ static void kv_pairs(KvBuf *b, const char *text, const unsigned char *thm, const
             i++;
         }
         if (!nn) continue;   /* `&&` / a leading `=`: no name, so no param — see kv_add's assert */
-        shapeval = reclaim_malloc(vn + 1);
-        CHECK(shapeval, "endpoint: OOM copying a query value's display form");
-        if (vn) memcpy(shapeval, vl, vn);
-        shapeval[vn] = 0;
         holed = kv_has_hole(text, thm, vl, vn);
-        hole = holed ? concolic_hole_key(shapeval) : NULL;   /* the domain is a fact about the shape */
+        /* The domain is a fact about the value the run computed here, found by the reference the owning address
+           keeps to the unknown it spelled over these bytes. */
+        at = owner_off + (size_t)(vl - text);
+        ident = holed ? concolic_hole_ident(owner, at, at + vn) : NULL;
         /* The example where it holds bytes. An empty one (`location.hash` on an address with no fragment) is a
            value param_add_val records as no value at all, so the param would carry neither bytes nor the hole
            they came through; the shape is that provenance, and it is what the param then carries. */
         if (span && holed && evn > 0)
-            kv_add(b, nm, nn, ev, evn, loc, hole);
+            kv_add(b, nm, nn, ev, evn, loc, holed, ident);
         else
-            kv_add(b, nm, nn, vl, vn, loc, hole);
-        free(hole);
-        free(shapeval);
+            kv_add(b, nm, nn, vl, vn, loc, holed, ident);
     }
     DCHECK(!span || i == npair,
            "the shape walk visited a different number of pairs than the alignment was built over — the span array is "
@@ -1572,6 +1566,19 @@ static int *path_align(const char *shape, const unsigned char *shm, const char *
     return span;
 }
 
+/* A holed path segment's param name, the grammar the consumer substitutes by: the segment with every brace
+   stripped, malloc'd, or NULL for the unnameable `{}`. A display spelling only; no domain is looked up by it. */
+static char *path_param_name(const char *seg) {
+    size_t i, n = 0;
+    char *r = reclaim_malloc(strlen(seg) + 1);
+
+    CHECK(r, "endpoint: OOM naming a path param");
+    for (i = 0; seg[i]; i++) if (seg[i] != '{' && seg[i] != '}') r[n++] = seg[i];
+    r[n] = 0;
+    if (!n) { free(r); return NULL; }
+    return r;
+}
+
 /* An unknown path segment is one path parameter, atomic in the template. The segments are the page's: `shm` marks the
    bytes this engine spelled for an unknown, and a `/` among them (a division spells `{a}/2`) is no separator, so
    `/v1/users/{state}.id/posts` has one hole and `/p/{a}/2` has one too. Its value is the run of example bytes
@@ -1583,8 +1590,10 @@ static int *path_align(const char *shape, const unsigned char *shm, const char *
    literal prefix (`u{state}.id`) is folded in, since where it ends is invisible here. A brace the page wrote is
    path percent-encode set data (URL §1.3 "Percent-encoded bytes") and is spelled `%7B`/`%7D`, so a brace in the
    template is always a hole. An unnameable hole (`{}`) mints nothing and keeps its shape, as lib/learn.js's
-   reconcile refuses the same segment. Returns the re-spelled path, malloc'd. */
-static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, const char *ex) {
+   reconcile refuses the same segment. `owner` is the address whose shape `shape` begins, and a param's domain is
+   read under the identity of the unknown it holds the reference to over those bytes. Returns the re-spelled path,
+   malloc'd. */
+static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, const char *ex, JSValueConst owner) {
     int nseg = 0, i = 0;
     /* NULL for both ways there is nothing to align against (no example, or no unique reading), one answer to this
        walk: it has no bytes to attribute to a hole. `path_align`'s banner tells them apart. */
@@ -1620,10 +1629,8 @@ static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, 
         }
         seg = reclaim_malloc(an + 1); CHECK(seg, "endpoint: OOM copying a path segment");
         memcpy(seg, a, an); seg[an] = 0;
-        /* The name is the hole key on this path, so it is spelled by the one speller: the emission rests on this
-           string being byte-identical to the one solver/decide.c filed the domain under. It answers NULL for the
-           unnameable `{}`, whose strip is empty. */
-        if (holed) name = concolic_hole_key(seg);
+        /* The name is the segment with every brace stripped; NULL for the unnameable `{}`, whose strip is empty. */
+        if (holed) name = path_param_name(seg);
         if (!name) {
             /* A literal segment, whose braces are the page's data, or a `{}` this surface cannot name, which keeps
                its shape. */
@@ -1641,10 +1648,10 @@ static char *path_scan(KvBuf *out, const char *shape, const unsigned char *shm, 
                    "/\\{([^{}]+)\\}/ against the path, so a name outside that grammar names a hole no substitution "
                    "can find");
             json_buf_raw(&p, "{"); json_buf_raw(&p, name); json_buf_raw(&p, "}");
-            /* So a path param looks its domain up by the string the popup substitutes it by and decide.c filed it
-               under. The value is the concrete example aligned out of the URL, with no braces to read a hole out of;
-               it may carry a `/`, because a hole stands over the run of example segments its value occupied. */
-            kv_add(out, name, nlen, span ? b : "", span ? bn : 0, EP_PATH, name);
+            /* The value is the concrete example aligned out of the URL; it may carry a `/`, because a hole stands
+               over the run of example segments its value occupied. */
+            kv_add(out, name, nlen, span ? b : "", span ? bn : 0, EP_PATH, 1,
+                   concolic_hole_ident(owner, (size_t)(a - shape), (size_t)(a - shape) + an));
         }
         free(seg); free(name);
         i++;
@@ -1689,7 +1696,7 @@ static char *body_field_text(JSContext *ctx, JSValueConst v) {
    at its first line. The name is the byte range, because the range is what places the value back: a byte body is
    substituted by splicing, so `body[17:23]` is this param's address as `region` is a query param's (end exclusive).
    The value is the example where there is one and the provenance where there is not, kv_pairs' rule for a query
-   param, with the domain read beside both off the same flow under the same hole key by kv_add. A coalesced run
+   param, with the domain read beside both off the same flow by kv_add under the span's unknown's identity. A coalesced run
    carries no example (core/fetch/body.c drops it when a run grows past one element, since a range's example is
    bytes and a param value is a NUL-terminated UTF-8 string); its bytes ride the record's `body_example_b64`. */
 static int body_spans_params(KvBuf *out, const EndpointBody *body) {
@@ -1703,7 +1710,6 @@ static int body_spans_params(KvBuf *out, const EndpointBody *body) {
         const EndpointBodySpan *s = &body->span[i];
         char name[64];
         int nl;
-        char *hole;
         const char *val;
 
         DCHECK(s->shape != NULL,
@@ -1717,12 +1723,8 @@ static int body_spans_params(KvBuf *out, const EndpointBody *body) {
         DCHECK(nl > 0 && nl < (int)sizeof name,
                "a body span's name did not fit its buffer — the name is two decimal offsets into a body, so a "
                "truncation here would give two different ranges one param name");
-        /* The domain is looked up by the key every other param on this surface uses, composed here rather than
-           carried from the producer, so this file is the only caller of concolic_hole_key for a body. */
-        hole = concolic_hole_key(s->shape);
         val = s->example ? s->example : s->shape;
-        kv_add(out, name, (size_t)nl, val, strlen(val), EP_BODY, hole);
-        free(hole);
+        kv_add(out, name, (size_t)nl, val, strlen(val), EP_BODY, 1, s->ident);
     }
     return out->n - before;
 }
@@ -1759,6 +1761,11 @@ static int body_params(JSContext *ctx, KvBuf *out, const EndpointBody *body) {
        name -> value document or are not (a plain-text body fails to parse and records nothing). Not sniffing:
        nothing branches on a pattern in the bytes; the real codec runs. A type the page did declare is still the
        only thing consulted for it. */
+    /* Named residual. Not covered: a field read out of a body's text, JSON or form-encoded, holds no reference to
+       the unknown its bytes spell, so its domain rows are not read; a body span's are (body_spans_params). Next
+       diff builds: the surface handed the body's own value, its fields addressed by its hole references
+       (concolic_hole_ident) as the address's are. Absence shows as: a body field with valueClass unknown and no
+       domain keys on a path that filed one over the value it spells. */
     if (mime_type_is_json(&mt) || (mt.type && mt.subtype && !strcmp(mt.type, "text") && !strcmp(mt.subtype, "plain"))) {
         /* Named residual. Not covered: the page's request body is parsed to its end inside this call, which
            runs while the sending flow runs. Next diff: the @H body read as a resting stage of the request's
@@ -1783,9 +1790,10 @@ static int body_params(JSContext *ctx, KvBuf *out, const EndpointBody *body) {
                 char *val = body_field_text(ctx, pv);
                 CHECK(key, "endpoint: OOM naming a JSON request body's field");
                 if (key[0]) {
-                    char *hole = concolic_hole_key(val ? val : "");
-                    kv_add(out, key, strlen(key), val ? val : "", val ? strlen(val) : 0, EP_BODY, hole);
-                    free(hole);
+                    size_t vn = val ? strlen(val) : 0;
+
+                    kv_add(out, key, strlen(key), val ? val : "", vn, EP_BODY,
+                           val && kv_has_hole(val, NULL, val, vn), NULL);
                 }
                 free(val);
                 JS_FreeCString(ctx, key);
@@ -1797,7 +1805,7 @@ static int body_params(JSContext *ctx, KvBuf *out, const EndpointBody *body) {
     } else if (mt.type && mt.subtype && !strcmp(mt.type, "application") &&
                !strcmp(mt.subtype, "x-www-form-urlencoded")) {
         /* No example list for a body: see the residual below. */
-        kv_pairs(out, text, NULL, NULL, EP_BODY);
+        kv_pairs(out, text, NULL, NULL, EP_BODY, JS_UNDEFINED, 0);
     }
     /* Named residual. Not covered: the value of a body field the page composed out of an unknown. Both arms above
        read one byte sequence, the display form (a concatenation carries its operands' display forms into the
@@ -2136,10 +2144,11 @@ static char *address_scan(JSContext *ctx, JSValueConst url, KvBuf *kvb, char **d
        its absence shows: a path param whose example stops at a `?` its computed value carries on past. */
     char *expath = !ex ? NULL : *dq ? url_path_of(ex) : reclaim_strdup(ex);
     CHECK(dhm && shape_path && (!ex || expath), "endpoint: OOM copying an address's path half");
-    char *path = path_scan(kvb, shape_path, dhm, expath);
+    char *path = path_scan(kvb, shape_path, dhm, expath, url);
     { const char *eq = ex ? strchr(ex, '?') : NULL;
       if (*dq && dq[1])
-          kv_pairs(kvb, dq + 1, dhm ? dhm + (dq + 1 - disp) : NULL, (eq && eq[1]) ? eq + 1 : NULL, EP_QUERY); }
+          kv_pairs(kvb, dq + 1, dhm ? dhm + (dq + 1 - disp) : NULL, (eq && eq[1]) ? eq + 1 : NULL, EP_QUERY, url,
+                   (size_t)(dq + 1 - disp)); }
     if (disp_out) *disp_out = disp;
     else free(disp);
     free(dhm); free(ex); free(expath); free(shape_path);
@@ -3783,10 +3792,8 @@ int endpoint_json_array(JsonBuf *b) {
                presupposes a hole; with no hole, all four domain reads were skipped at the mint and the same absence
                means the param is a literal. Two words, not a boolean, for `mintedAt`'s reason: a consumer will meet
                params from a build older than this key, and lib/learn.js reads the absence as `unstated`
-               (extension/lib/safe-fetch.js's word for an act that comes off no line). The words are
-               `concolic_hole_key`'s own: it answers NULL where a shape "names no hole at all (a concrete value has
-               no domain to look up and must not borrow one)", so `concrete` names exactly the case that gates the
-               reads out, and `unknown` is the other. */
+               (extension/lib/safe-fetch.js's word for an act that comes off no line). `concrete` is a value that names
+               no unknown, which has no domain to look up, and `unknown` is the other. */
             json_buf_raw(b, ","); json_buf_key(b, "valueClass");
             json_buf_str(b, e->params[j].has_hole ? "unknown" : "concrete");
             json_buf_raw(b, ","); json_buf_key(b, "validValues"); json_buf_raw(b, "[");

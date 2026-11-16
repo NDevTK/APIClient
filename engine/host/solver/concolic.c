@@ -127,14 +127,13 @@ typedef struct {
        `cmp_op` at pred_new and carried with it through a negation, because decide.c reads both at one line.
        CMP_ALGO_NONE for a predicate that is not an equality. */
     signed char cmp_algo;
-    char *cmp_subj;     /* the hole key of the unknown side (concolic_cmp_subject). cmp_op, cmp_tok, cmp_kind,
+    char *cmp_subj;     /* the identity of the unknown side (concolic_cmp_subject). cmp_op, cmp_tok, cmp_kind,
                            cmp_algo and this are one observation: written and asserted together at pred_new,
                            read together by decide.c, which pins on one arm and excludes on the other. */
-    /* The unknown operand's own identity, beside the hole above. The hole is what a report prints and is
-       derived lossily from the display shape (`{}` has none, two shapes can strip to one string); this is the
-       exact key under which the per-flow record "this flow proved that example wrong" is filed. Written by
-       pred_set_subject_ident, which asserts the hole is present.
-       Absent when both sides are unknown: `x === y` over two examples proves on the contradicting arm that one
+    /* The unknown operand whose example the contradicting arm proves wrong, the key concolic_contradict_example
+       files under. Written by pred_set_subject_ident beside `cmp_subj`; a component's own member comparison
+       (concolic_new_cmp) has a domain subject and no minted operand, so it has none. Absent when both sides
+       are unknown: `x === y` over two examples proves on the contradicting arm that one
        of them is wrong but never which, so naming either would invent a fact. The pin and the exclusion refuse
        that case for the same reason. */
     char *cmp_subj_ident;
@@ -163,7 +162,7 @@ typedef struct {
     RelOp rel_op;       /* for an ordering result: the relation, subject-left (else REL_NONE)  */
     char *rel_tok;      /* the concrete side spelled: the page's own §6.1.6.1.20 Number::toString ( x, radix ) */
     double rel_num;     /* …and its value, which is what a merge orders two bounds by */
-    char *rel_subj;     /* …and the hole key of the unknown side. All four written together by pred_set_bound */
+    char *rel_subj;     /* …and the identity of the unknown side. All four written together by pred_set_bound */
     /* The property name this value was read under, written only by concolic_exotic_get, so it is present
        exactly on a member read of an unknown. The call handler names the invoked method from it; recovering
        the name from the display shape would parse a string composed for a human, and a `.` in a property name
@@ -179,7 +178,7 @@ typedef struct {
     char *sp_meth;      /* the method the page called on the unknown: c->member of the callee */
     char **sp_args;     /* every argument spelled, all of them or (when one is unspellable) none at all */
     int   sp_nargs;
-    char *sp_subj;      /* …and the hole key of the receiver, which the emission looks a domain up by */
+    char *sp_subj;      /* …and the identity of the receiver, which its domain row is filed under */
     /* The conjuncts this value's truth is the conjunction of: a set sorted by identity with each member once,
        so `p ∧ q` and `q ∧ p` compose one key. Recorded as a fact and never parsed back out of `ident`, which
        composes the same members under the conjunction tag; the one reader is the mint, which flattens a
@@ -211,6 +210,9 @@ typedef struct {
        other bytes are the page's own; NULL on every other value, whose whole shape spells one unknown. Owned. */
     int *hole_span;
     int  hole_n;
+    /* The unknown each hole spells, one owned reference per `hole_span` pair, written with it: the value whose
+       identity a domain row about that hole's bytes is read under (concolic_hole_ident). Owned. */
+    JSValue *hole_ref;
     /* The code units each hole may hold: one class per hole, `hole_n` where `hole_span` is written and one, the
        whole value's, where it is not. Stated by concolic_string_unit_map and carried by hole_classes_concat; a
        NULL entry, or a NULL array, states nothing. `tail_class`, written with it at a concatenation, is the
@@ -243,7 +245,7 @@ typedef struct {
     uint32_t *split_pos;
     uint32_t split_n;
     uint8_t split_rec;
-    /* The search an occurrence index answers (JS_FunctionSearchResult): `search_recv` is the receiver's hole,
+    /* The search an occurrence index answers (JS_FunctionSearchResult): `search_recv` is the receiver's identity,
        `search_tok` its String argument 0, `search_last` whether the last occurrence is asked. Written on the
        call result and copied onto a comparison of it with a Number (search_carry). Owned. */
     char *search_recv, *search_tok;
@@ -301,6 +303,11 @@ static uint32_t c_hole_classes(const void *r)
     const Concolic *c = r;
     return c->hole_span ? (uint32_t)c->hole_n : 1;
 }
+static uint32_t c_hole_refs(const void *r)
+{
+    const Concolic *c = r;
+    return c->hole_span ? (uint32_t)c->hole_n : 0;
+}
 static uint32_t c_piece_n(const void *r) { return (uint32_t)((const Concolic *)r)->piece_n; }
 static uint32_t c_split_rec(const void *r) { return ((const Concolic *)r)->split_rec; }
 static uint32_t c_split_bounds(const void *r) { return 2 * ((const Concolic *)r)->split_n; }
@@ -315,6 +322,7 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     { offsetof(Concolic, conj), JS_REC_CSTR_ARRAY, 0, c_conj_n, NULL },
     { offsetof(Concolic, aff), JS_REC_RECORD, 0, NULL, &AFF_LAYOUT },
     { offsetof(Concolic, hole_span), JS_REC_POD_ARRAY, sizeof(int), c_hole_spans, NULL },
+    { offsetof(Concolic, hole_ref), JS_REC_VALUE_ARRAY, 0, c_hole_refs, NULL },
     { offsetof(Concolic, hole_class), JS_REC_PTR_ARRAY, 0, c_hole_classes, &UNIT_CLASS_LAYOUT },
     { offsetof(Concolic, tail_class), JS_REC_RECORD, 0, NULL, &UNIT_CLASS_LAYOUT },
     { offsetof(Concolic, piece), JS_REC_INLINE_ARRAY, 0, c_piece_n, &PIECE_LAYOUT },
@@ -981,8 +989,8 @@ static JSValue concolic_alloc(JSContext *ctx, const char *shape, const char *src
    read. Concrete execution grounds all shared and interprocedural state, so only input variables are symbolic.
    Facts are keyed by what they are about: a pin by the source's `src` (what a later read of that source looks
    up), a decided truth by the predicate's key (decide.c composes it from the tested value's identity, the
-   operator and both operands), a domain row by the hole key (what the emission has; see concolic_hole_key),
-   and an example contradiction and a ToString determination by the value's identity. One entry holds
+   operator and both operands), and a domain row, an example contradiction and a ToString determination by the
+   value's identity. One entry holds
    whatever its key names; every field is per-flow and travels with the entry, so a fork, a suspend and a
    resume carry one map. */
 /* val, valkind: an EQ gate pinned the source to a concrete value on its true arm, so later reads compute the
@@ -1008,12 +1016,12 @@ static JSValue concolic_alloc(JSContext *ctx, const char *shape, const char *src
    ptok: the String operands this flow passed to methods it called over the principal at this key, the constants
    message_compose_origins builds the flow's candidate origins from. A path fact, so a fork inherits it and a
    sibling's tests never reach it. */
-/* The domain rows, each keyed by the hole and accumulated by conjunction within one flow:
-   excl: the tokens an equality gate proved the hole is not, on the arm `val` does not cover. Forced
+/* The domain rows, each keyed by its value's identity (domain_key) and accumulated by conjunction within one flow:
+   excl: the tokens an equality gate proved the value is not, on the arm `val` does not cover. Forced
    multi-path runs both arms of every `x === "admin"`, so this is the second flow's report of its parameter.
    pred: the call predicates branched on, each as the method name, the arguments and the arm taken. A call
    determines neither a value nor an interval, so it shares a record with neither.
-   bnd: the interval an ordering gate narrowed the hole to. A pointer, because most entries carry none. The two
+   bnd: the interval an ordering gate narrowed the value to. A pointer, because most entries carry none. The two
    sides conjoin: `x > 5 && x < 100` keeps both, each narrowed (max for lo, min for hi), and a tie between an
    inclusive and an exclusive bound keeps the exclusive one.
    leq: the loose equalities that held, each as the operand the page wrote and its kind. A strict equality's
@@ -1033,10 +1041,10 @@ static JSValue concolic_alloc(JSContext *ctx, const char *shape, const char *src
    reports a bound the source does not contain. */
 typedef struct { double num; char *txt; signed char present; signed char inclusive; } BoundSide;
 typedef struct { BoundSide lo, hi; } Bound;
-/* srange: the set an occurrence index (a search result) is narrowed to on this path, keyed by its hole: the
+/* srange: the set an occurrence index (a search result) is narrowed to on this path, keyed by its identity: the
    integers [lo, hi] less `ex`, inside the result's output domain {-1} ∪ [0, ∞). Each branch over the result
    narrows it by its own numeric fact (concolic_search_facet). sub: what those sets prove about the searched
-   receiver, keyed by the receiver's hole: `tok` occurs (holds 1) with its first, or `last`, occurrence at
+   receiver, keyed by the receiver's identity: `tok` occurs (holds 1) with its first, or `last`, occurrence at
    [lo, hi], or does not occur (holds 0). */
 typedef struct { double lo, hi; double *ex; int nex; } SearchRange;
 typedef struct { char *tok; signed char holds, last; double lo, hi; } SubFacet;
@@ -1468,7 +1476,7 @@ int concolic_pin_store(const char *src, const char *root, ConcolicLit kind, cons
        by step 9, and an Object reaches the page's own ToPrimitive by step 12), so writing one member here
        would be choosing a witness. @H never invents a value.
        The narrowing is not lost: a pin is keyed by `src`, what a later read concretizes through, while the loose
-       fact is a domain keyed by the hole (concolic_cmp_subject states the pair), which decide.c files through
+       fact is a domain keyed by the operand's identity (concolic_cmp_subject), which decide.c files through
        `concolic_looseeq` on the same arm. An unpinned source forks again at its next gate, which is sound. */
     /* A concolic carries a provenance and a root together (concolic_alloc asserts it), and the root says whose
        bytes were demanded, which the unforgeable-origin rule decides by. Asked above the split, because both
@@ -1512,48 +1520,69 @@ int concolic_pin_store(const char *src, const char *root, ConcolicLit kind, cons
     }
     return wrote;
 }
-/* The hole key (see concolic.h). One speller, because it is read at two ends that would otherwise normalise the
-   same hole differently and never meet. */
-char *concolic_hole_key(const char *shape) {
-    char *r;
-    size_t i, n = 0;
+/* Whether `s` is one identity concolic_ident_compose wrote: fields `<byte length>:<bytes>` that end exactly at
+   the string's end. A display shape or a brace-stripped spelling of one is not, so a domain filed under either
+   fails here. */
+static int ident_wellformed(const char *s)
+{
+    size_t at = 0, n = strlen(s);
+    int fields = 0;
 
-    if (!shape || !strchr(shape, '{')) return NULL;
-    r = reclaim_malloc(strlen(shape) + 1);
-    CHECK(r, "concolic: OOM naming the hole a domain is a fact about");
-    for (i = 0; shape[i]; i++) if (shape[i] != '{' && shape[i] != '}') r[n++] = shape[i];
-    r[n] = 0;
-    if (!n) { free(r); return NULL; }   /* `{}` — the value this engine cannot name; it gets no domain either */
+    while (at < n) {
+        size_t len = 0, d = at;
+
+        while (d < n && s[d] >= '0' && s[d] <= '9' && d - at < 20) len = len * 10 + (size_t)(s[d++] - '0');
+        if (d == at || d >= n || s[d] != ':' || len > n - d - 1) return 0;
+        at = d + 1 + len;
+        fields++;
+    }
+    return fields > 0;
+}
+
+/* The constraint key a domain row of class `tag` lives under for the value whose identity is `ident`. Each class
+   has its own tag because `!= "admin"`, `> 5`, `startsWith("/api")` and `== 0` are four claims about one value,
+   and the map also holds raw `src` keys and branch identities, which the tagged encoding keeps apart. Asserted
+   to be an identity at the store, so every filer and reader keys by the value and none by a spelling of it.
+   Caller frees. */
+static char *domain_key(const char *tag, const char *ident, const char *file, int line)
+{
+    const char *f[1] = { ident };
+    char *key;
+
+    DCHECKF(ident != NULL && ident_wellformed(ident),
+            "%s:%d: a domain row was keyed by `%s`, which is not a value identity — a domain is a fact about one "
+            "value and is filed and read under that value's composed identity (concolic_ident_c), never under "
+            "a display shape or a spelling derived from one", file, line, ident ? ident : "(null)");
+    key = concolic_ident_compose(tag, f, 1);
+    CHECK(key, "concolic: OOM composing a domain row's key");
+    return key;
+}
+#define DOMAIN_KEY(tag, ident) domain_key((tag), (ident), __FILE__, __LINE__)
+
+/* The identity a domain row about `v` is filed under, malloc'd, or NULL where this engine cannot spell `v`. */
+static char *domain_subject(JSValueConst v)
+{
+    const char *id = concolic_ident_c(v);
+    char *r;
+
+    if (!id) return NULL;
+    r = reclaim_strdup(id);
+    CHECK(r, "concolic: OOM naming the value a domain row is a fact about");
     return r;
 }
 
 /* The negative half of the equality observation (see concolic.h). The token is the concrete side of a predicate
    the page wrote, so nothing is chosen: this records that the flow took the arm where the value is not it. */
-/* The constraint key an exclusion set lives under. Composed under its own tag rather than the raw hole,
-   because the map also holds raw `src` keys and composed branch identities, and a member path could spell a
-   declared source. The tagged encoding keeps an `excl` key from equalling either. Caller frees. */
-static char *excl_key(const char *hole) {
-    const char *f[1];
-    f[0] = hole;
-    return concolic_ident_compose("excl", f, 1);
-}
-
-void concolic_exclude(const char *hole, const char *tok) {
+void concolic_exclude(const char *ident, const char *tok) {
     Cons *c;
     char **a;
     char *key;
     int i;
 
-    DCHECK(hole && *hole,
-           "an equality's false arm was recorded against no HOLE — the subject is what the emission looks the "
-           "domain up by, so a nameless one is a constraint stored where nothing can read it and a parameter "
-           "that renders as unconstrained while this flow has proved otherwise");
     DCHECK(tok != NULL,
            "an equality's false arm named no TOKEN to exclude — the token is the concrete side the page's own "
            "predicate wrote, and without it there is no fact, only the knowledge that some fact existed");
-    key = excl_key(hole);
-    CHECK(key, "concolic: the exclusion key could not be composed — a hole is a real string, so the only way "
-               "this fails is allocation, and a lost constraint reports an unconstrained parameter");
+    key = DOMAIN_KEY("excl", ident);
     c = cons_entry(key);
     free(key);
     for (i = 0; i < c->nexcl; i++) if (!strcmp(c->excl[i], tok)) return;   /* the same gate, tested again */
@@ -1565,14 +1594,13 @@ void concolic_exclude(const char *hole, const char *tok) {
     c->nexcl++;
 }
 
-const char *const *concolic_excluded(const char *hole, int *n) {
+const char *const *concolic_excluded(const char *ident, int *n) {
     const Cons *c = NULL;
 
     DCHECK(n != NULL, "the exclusion set was asked for with nowhere to put its SIZE — a borrowed array with no "
                       "count is an array the caller has to guess the end of");
-    if (hole) {
-        char *key = excl_key(hole);
-        CHECK(key, "concolic: the exclusion key could not be composed at the read");
+    if (ident) {
+        char *key = DOMAIN_KEY("excl", ident);
         c = cons_lookup(key);
         free(key);
     }
@@ -1581,29 +1609,15 @@ const char *const *concolic_excluded(const char *hole, int *n) {
     return (const char *const *)c->excl;
 }
 
-/* The constraint key a loose-equality set lives under, with its own tag for excl_key's reason: `!= "admin"`,
-   `> 5`, `startsWith("/api")` and `== 0` are four claims about one hole. Distinct from `excl` in particular
-   because those two are the same operand and operator on opposite arms, which a shared key would merge into
-   "the value both is and is not the token". Caller frees. */
-static char *leq_key(const char *hole) {
-    const char *f[1];
-    f[0] = hole;
-    return concolic_ident_compose("looseeq", f, 1);
-}
-
 /* The holding arm of a loose equality (see concolic.h). Nothing is chosen: the operand is the concrete side the
    page wrote and the arm is the one this run took, so this records that the page's `==` held of this value. No
    value is determined. */
-void concolic_looseeq(const char *hole, ConcolicLit kind, const char *tok) {
+void concolic_looseeq(const char *ident, ConcolicLit kind, const char *tok) {
     Cons *c;
     ConcolicLooseEq *a;
     char *key;
     int i;
 
-    DCHECK(hole && *hole,
-           "a loose equality's holding arm was recorded against no HOLE — the subject is what the emission "
-           "looks the domain up by, so a nameless one is a constraint stored where nothing can read it and a "
-           "parameter that renders as unconstrained while this flow has proved otherwise");
     DCHECK(tok != NULL,
            "a loose equality's holding arm named no OPERAND — the operand is the concrete side the page's own "
            "predicate wrote, and without it there is no fact, only the knowledge that some fact existed");
@@ -1616,9 +1630,7 @@ void concolic_looseeq(const char *hole, ConcolicLit kind, const char *tok) {
            "a loose equality's holding arm was recorded for an operand this engine cannot spell — literal_tok "
            "answers NULL for an Object and a Symbol and the hook mints no token for one, so a row arriving "
            "here with no kind is a token composed somewhere that does not go through that classification");
-    key = leq_key(hole);
-    CHECK(key, "concolic: the loose-equality key could not be composed — a hole is a real string, so the only "
-               "way this fails is allocation, and a lost constraint reports an unconstrained parameter");
+    key = DOMAIN_KEY("looseeq", ident);
     c = cons_entry(key);
     free(key);
     for (i = 0; i < c->nleq; i++)
@@ -1636,28 +1648,19 @@ void concolic_looseeq(const char *hole, ConcolicLit kind, const char *tok) {
     c->nleq++;
 }
 
-const ConcolicLooseEq *concolic_looseeq_read(const char *hole, int *n) {
+const ConcolicLooseEq *concolic_looseeq_read(const char *ident, int *n) {
     const Cons *c = NULL;
 
     DCHECK(n != NULL, "the loose-equality set was asked for with nowhere to put its SIZE — a borrowed array "
                       "with no count is an array the caller has to guess the end of");
-    if (hole) {
-        char *key = leq_key(hole);
-        CHECK(key, "concolic: the loose-equality key could not be composed at the read");
+    if (ident) {
+        char *key = DOMAIN_KEY("looseeq", ident);
         c = cons_lookup(key);
         free(key);
     }
     if (!c || !c->nleq) { *n = 0; return NULL; }
     *n = c->nleq;
     return c->leq;
-}
-
-/* The constraint key an interval lives under, with its own tag for excl_key's reason: `≠ "admin"` and `> 5`
-   are different claims about one hole. Caller frees. */
-static char *bnd_key(const char *hole) {
-    const char *f[1];
-    f[0] = hole;
-    return concolic_ident_compose("bound", f, 1);
 }
 
 /* One side narrowed. Within one flow the observations conjoin (`x > 5 && x < 100`), and each side keeps the
@@ -1679,14 +1682,10 @@ static void bound_side_narrow(BoundSide *s, int is_lower, double num, int inclus
     s->present = 1;
 }
 
-void concolic_bound(const char *hole, RelOp rel, double num, const char *txt) {
+void concolic_bound(const char *ident, RelOp rel, double num, const char *txt) {
     Cons *c;
     char *key;
 
-    DCHECK(hole && *hole,
-           "an ordering gate was recorded against no HOLE — the subject is what the emission looks a domain "
-           "up by, so a nameless one is a constraint stored where nothing can read it and a parameter that "
-           "renders as unbounded while this flow has proved otherwise");
     DCHECK(rel != REL_NONE,
            "an ordering gate was recorded with no RELATION — `x < 5` and `x > 5` are the two answers this "
            "field distinguishes, so a bound with neither is a number filed under a claim nobody made");
@@ -1694,9 +1693,7 @@ void concolic_bound(const char *hole, RelOp rel, double num, const char *txt) {
            "an ordering gate was recorded with no SPELLING for its bound — the text is the page's own literal "
            "and the only thing a report may print, because re-spelling the double here would state a number "
            "the source file does not contain");
-    key = bnd_key(hole);
-    CHECK(key, "concolic: the bound key could not be composed — a hole is a real string, so the only way this "
-               "fails is allocation, and a lost constraint reports an unbounded parameter");
+    key = DOMAIN_KEY("bound", ident);
     c = cons_entry(key);
     free(key);
     if (!c->bnd) {
@@ -1709,7 +1706,7 @@ void concolic_bound(const char *hole, RelOp rel, double num, const char *txt) {
         bound_side_narrow(&c->bnd->hi, 0, num, rel == REL_LE, txt);
 }
 
-int concolic_bound_read(const char *hole, ConcolicBound *out) {
+int concolic_bound_read(const char *ident, ConcolicBound *out) {
     const Cons *c = NULL;
 
     DCHECK(out != NULL, "the interval was asked for with nowhere to put it — a bound returned only as a "
@@ -1718,9 +1715,8 @@ int concolic_bound_read(const char *hole, ConcolicBound *out) {
     out->lo_incl = out->hi_incl = 0;
     out->lo = out->hi = 0;
     out->lo_txt = out->hi_txt = NULL;
-    if (hole) {
-        char *key = bnd_key(hole);
-        CHECK(key, "concolic: the bound key could not be composed at the read");
+    if (ident) {
+        char *key = DOMAIN_KEY("bound", ident);
         c = cons_lookup(key);
         free(key);
     }
@@ -1734,16 +1730,9 @@ int concolic_bound_read(const char *hole, ConcolicBound *out) {
         out->hi_incl = c->bnd->hi.inclusive; out->hi_txt = c->bnd->hi.txt;
     }
     DCHECK(out->has_lo || out->has_hi,
-           "a hole carries a bound record with neither side present — concolic_bound allocates the record "
+           "a value carries a bound record with neither side present — concolic_bound allocates the record "
            "only as it writes a side, so an empty one is a narrowing that was allocated and then not made");
     return 1;
-}
-
-/* The constraint key a call-predicate set lives under, with its own tag for excl_key's reason. Caller frees. */
-static char *strp_key(const char *hole) {
-    const char *f[1];
-    f[0] = hole;
-    return concolic_ident_compose("strpred", f, 1);
 }
 
 int concolic_pred_same(const ConcolicPred *p, const char *method, const char *const *args, int nargs,
@@ -1754,17 +1743,13 @@ int concolic_pred_same(const ConcolicPred *p, const char *method, const char *co
     return 1;
 }
 
-void concolic_strpred_file(const char *hole, const char *method, const char *const *args, int nargs,
+void concolic_strpred_file(const char *ident, const char *method, const char *const *args, int nargs,
                            int holds) {
     Cons *c;
     ConcolicPred *a;
     char *key;
     int i;
 
-    DCHECK(hole && *hole,
-           "a call predicate was recorded against no HOLE — the receiver is what the emission looks the "
-           "domain up by, so a nameless one is a constraint stored where nothing can read it and a parameter "
-           "that renders as untested while this flow has proved otherwise");
     DCHECK(method && *method,
            "a call predicate was recorded with no METHOD — the name is the whole of what the page's own test "
            "WAS, and a domain that cannot say which predicate held is a claim nobody made");
@@ -1776,9 +1761,7 @@ void concolic_strpred_file(const char *hole, const char *method, const char *con
            "a call predicate was recorded for an arm that is neither taken nor not-taken — the arm IS the "
            "fact here (a page's own test answered true, or it answered false), so a third value is a "
            "decision seam that answered something else");
-    key = strp_key(hole);
-    CHECK(key, "concolic: the call-predicate key could not be composed — a hole is a real string, so the only "
-               "way this fails is allocation, and a lost constraint reports an untested parameter");
+    key = DOMAIN_KEY("strpred", ident);
     c = cons_entry(key);
     free(key);
     for (i = 0; i < c->npred; i++)
@@ -1798,14 +1781,13 @@ void concolic_strpred_file(const char *hole, const char *method, const char *con
     c->npred++;
 }
 
-const ConcolicPred *concolic_strpred_read(const char *hole, int *n) {
+const ConcolicPred *concolic_strpred_read(const char *ident, int *n) {
     const Cons *c = NULL;
 
     DCHECK(n != NULL, "the call-predicate set was asked for with nowhere to put its SIZE — a borrowed array "
                       "with no count is an array the caller has to guess the end of");
-    if (hole) {
-        char *key = strp_key(hole);
-        CHECK(key, "concolic: the call-predicate key could not be composed at the read");
+    if (ident) {
+        char *key = DOMAIN_KEY("strpred", ident);
         c = cons_lookup(key);
         free(key);
     }
@@ -1814,15 +1796,13 @@ const ConcolicPred *concolic_strpred_read(const char *hole, int *n) {
     return c->pred;
 }
 
-/* The substring facets this flow filed on the receiver hole `recv` (concolic_search_facet), borrowed; `*n` 0
-   with NULL where none. */
+/* The substring facets this flow filed on the receiver whose identity is `recv` (concolic_search_facet),
+   borrowed; `*n` 0 with NULL where none. */
 static const SubFacet *sub_read(const char *recv, int *n)
 {
-    const char *f[1] = { recv };
-    char *key = concolic_ident_compose("substr", f, 1);
+    char *key = DOMAIN_KEY("substr", recv);
     const Cons *c;
 
-    CHECK(key, "concolic: OOM composing a substring facet key");
     c = cons_lookup(key);
     free(key);
     *n = c ? c->nsub : 0;
@@ -1833,13 +1813,11 @@ static const SubFacet *sub_read(const char *recv, int *n)
    narrows on one path, so the newer facet implies the older. */
 static void sub_file(const char *recv, const char *tok, int holds, int last, double lo, double hi)
 {
-    const char *f[1] = { recv };
-    char *key = concolic_ident_compose("substr", f, 1);
+    char *key = DOMAIN_KEY("substr", recv);
     Cons *c;
     SubFacet *a;
     int i;
 
-    CHECK(key, "concolic: OOM composing a substring facet key");
     c = cons_entry(key);
     free(key);
     for (i = 0; i < c->nsub; i++)
@@ -2538,7 +2516,7 @@ void concolic_records_census(JSRuntime *rt, size_t (*block)(const void *p), Conc
 void concolic_search_facet(JSValueConst cond, int arm)
 {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(cond, g_concolic_class) : NULL;
-    const char *hole, *f[1];
+    const char *subj;
     SearchRange *r;
     char *key;
     Cons *e;
@@ -2546,11 +2524,9 @@ void concolic_search_facet(JSValueConst cond, int arm)
 
     if (!c || !c->search_recv) return;
     DCHECK(arm == 0 || arm == 1, "a search's range was narrowed by an arm that is neither taken nor not-taken");
-    hole = c->rel_op != REL_NONE ? c->rel_subj : c->cmp_subj;
-    if (!hole) return;   /* a comparison whose concrete side this engine could not spell */
-    f[0] = hole;
-    key = concolic_ident_compose("srange", f, 1);
-    CHECK(key, "concolic: OOM composing a search range key");
+    subj = c->rel_op != REL_NONE ? c->rel_subj : c->cmp_subj;
+    if (!subj) return;   /* a comparison whose concrete side this engine could not spell */
+    key = DOMAIN_KEY("srange", subj);
     e = cons_entry(key);
     free(key);
     if (!e->srange) {
@@ -4285,19 +4261,18 @@ char *concolic_url_head(const char *root)
 {
     int row = root ? root_declared_row(root) : -1, n = 0, nt = 0, placed = 0;
     const SubFacet *fs, *ts;
-    char pre, *b, *hole, *out;
+    char pre, *b, *ident, *out;
+    const char *f[1];
     size_t len = 0, cap = 64;
 
     while (row >= 0 && g_srcs[row].parent) row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
     if (row < 0 || root_carrier(root) != CARRIER_URL) return NULL;
-    {
-        char *shape = shapef("{%s}", g_srcs[row].src);
-
-        hole = concolic_hole_key(shape);
-        free(shape);
-    }
-    fs = hole ? sub_read(hole, &n) : NULL;
-    free(hole);
+    /* The component's own read, by the identity its mint (concolic_new) composes. */
+    f[0] = g_srcs[row].src;
+    ident = concolic_ident_compose("s", f, 1);
+    CHECK(ident, "concolic: OOM naming a URL component's read");
+    fs = sub_read(ident, &n);
+    free(ident);
     ts = tuple_read(g_srcs[row].src, &nt);
     if (!n && !nt) return NULL;
     pre = g_srcs[row].prefix;
@@ -6128,10 +6103,9 @@ static JSValue pred_new(JSContext *ctx, const char *op, const char *src, const c
            "`x < 700` and `x > 700` compose to one identity, the flow's record of either DECIDES the other, "
            "and the arm it deletes is one nothing contradicts");
     /* The pin is three fields: the operator says an arm determines something, the token says what, and the
-       subject says which hole the report states it under; decide.c reads all three at one line, pinning on one
-       arm and excluding on the other. Only the subject may be absent: a value shaped `{}` has no hole the @H
-       surface prints (endpoint.c's path scan mints no param for one), so there is nothing to file a domain
-       under. The pin is unaffected; it is keyed by `src`. */
+       subject says which value's domain it files under; decide.c reads all three at one line, pinning on one
+       arm and excluding on the other. Only the subject may be absent: an operand with no identity has nothing to
+       file a domain under. The pin is unaffected; it is keyed by `src`. */
     DCHECK(eq_kind == OPCMP_NONE ? (tok == NULL && subj == NULL) : (tok != NULL),
            "a comparison result's operator and pin token disagree about whether its arms determine anything "
            "— the two are written together at this mint and read together by decide.c, which pins on one arm "
@@ -6168,7 +6142,7 @@ static JSValue pred_new(JSContext *ctx, const char *op, const char *src, const c
     c->cmp_kind = (signed char)tok_kind;
     c->cmp_algo = (signed char)algo;   /* what the arm may conclude; written with `cmp_op` */
     c->cmp_subj = subj ? reclaim_strdup(subj) : NULL;
-    CHECK(!subj || c->cmp_subj, "concolic: OOM recording the hole an equality is a fact about");
+    CHECK(!subj || c->cmp_subj, "concolic: OOM recording the value an equality is a fact about");
     concolic_type_state(r, CTY_BOOLEAN);   /* §7.2.13, §7.2.14 and §7.2.12 IsLessThan each answer a Boolean */
     return r;
 }
@@ -6176,16 +6150,14 @@ static JSValue pred_new(JSContext *ctx, const char *op, const char *src, const c
 /* The unknown operand's own identity, stamped on a predicate pred_new has just minted; a second call for
    pred_set_bound's reason. Only the equality hook has an operand value to name: concolic_new_cmp's operand is
    a component's own member (HTML §6.2 Page visibility's `hidden`), so no minted operand exists to file an
-   example against. Asserted as a pair with the hole: both name one operand, and decide.c would otherwise
-   exclude a value it cannot name in the report, or the reverse. */
+   example against. Asserted equal to the domain subject: both name one operand. */
 static void pred_set_subject_ident(JSValueConst pred, const char *ident) {
     Concolic *c = JS_GetOpaque(pred, g_concolic_class);
 
     DCHECK(c != NULL, "an operand identity was stamped on something that is not a comparison result");
-    DCHECK(c->cmp_subj != NULL,
-           "a predicate was given the identity of an unknown operand it records no HOLE for — the two are "
-           "written under one condition and read by one line of decide.c, so a result carrying only the "
-           "identity is a fact the report cannot name and a fact the domain cannot be filed under");
+    DCHECK(c->cmp_subj != NULL && !strcmp(c->cmp_subj, ident),
+           "a predicate's contradiction subject is not the value its domain rows are filed under — both name "
+           "the one unknown operand, so a pair that differs files the exclusion and the degrade on two values");
     DCHECK(c->cmp_subj_ident == NULL,
            "a comparison result was given a second subject identity — a predicate is about ONE unknown "
            "operand, so a second write is two values wearing one predicate");
@@ -6195,7 +6167,7 @@ static void pred_set_subject_ident(JSValueConst pred, const char *ident) {
 
 /* …and the same identity for an ordering whose other side is known: §7.2.12 IsLessThan's example was run on
    this operand's example and a constant, so an arm contradicting it contradicts the operand's example, as an
-   equality's does. An ordering files no exclusion, so it needs no hole. */
+   equality's does. */
 static void pred_set_order_subject(JSValueConst pred, const char *ident) {
     Concolic *c = JS_GetOpaque(pred, g_concolic_class);
 
@@ -6224,7 +6196,7 @@ static void pred_set_bound(JSValueConst pred, RelOp rel, const char *tok, double
     c->rel_tok = reclaim_strdup(tok);
     CHECK(c->rel_tok, "concolic: OOM recording the literal an ordering bounds a value by");
     c->rel_subj = reclaim_strdup(subj);
-    CHECK(c->rel_subj, "concolic: OOM recording the hole an ordering is a fact about");
+    CHECK(c->rel_subj, "concolic: OOM recording the value an ordering is a fact about");
 }
 
 /* The call predicate's observation, stamped on the result concolic_call_hook has just minted; a second call for
@@ -6249,7 +6221,7 @@ static void pred_set_strpred(JSValueConst v, const char *method, char **args, in
     c->sp_args = args;   /* consume */
     c->sp_nargs = nargs;
     c->sp_subj = reclaim_strdup(subj);
-    CHECK(c->sp_subj, "concolic: OOM recording the hole a call predicate is a fact about");
+    CHECK(c->sp_subj, "concolic: OOM recording the value a call predicate is a fact about");
 }
 
 /* Carry a predicate's observation onto its negation, unchanged.
@@ -6312,7 +6284,7 @@ static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
                                     algorithm. */
     if (s->cmp_subj) {
         d->cmp_subj = reclaim_strdup(s->cmp_subj);
-        CHECK(d->cmp_subj, "concolic: OOM carrying an equality's hole through a negation");
+        CHECK(d->cmp_subj, "concolic: OOM carrying an equality's subject through a negation");
     }
     if (s->cmp_subj_ident) {
         d->cmp_subj_ident = reclaim_strdup(s->cmp_subj_ident);
@@ -6337,7 +6309,7 @@ static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
     }
     if (s->rel_subj) {
         d->rel_subj = reclaim_strdup(s->rel_subj);
-        CHECK(d->rel_subj, "concolic: OOM carrying an ordering's hole through a negation");
+        CHECK(d->rel_subj, "concolic: OOM carrying an ordering's subject through a negation");
     }
     if (s->sp_meth) {
         d->sp_meth = reclaim_strdup(s->sp_meth);
@@ -6345,7 +6317,7 @@ static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
     }
     if (s->sp_subj) {
         d->sp_subj = reclaim_strdup(s->sp_subj);
-        CHECK(d->sp_subj, "concolic: OOM carrying a call predicate's hole through a negation");
+        CHECK(d->sp_subj, "concolic: OOM carrying a call predicate's subject through a negation");
     }
     d->sp_nargs = s->sp_nargs;
     if (s->sp_nargs) {
@@ -6368,7 +6340,7 @@ static void pred_carry_through_not(JSValueConst dst, JSValueConst src) {
 JSValue concolic_new_cmp(JSContext *ctx, const char *src, int op, ConcolicLit kind, const char *tok) {
     const char *sf[1], *kf[2];
     JSValue r;
-    char *shape, *ts;
+    char *shape, *ts, *subj;
 
     DCHECK(op == OPCMP_EQ,
            "a comparison result was declared with an operator that is not an equality — an inequality is the "
@@ -6389,15 +6361,18 @@ JSValue concolic_new_cmp(JSContext *ctx, const char *src, int op, ConcolicLit ki
        strict string equalities (HTML §6.2 Page visibility: "The `hidden` getter steps are to return true if
        this's visibility state is "hidden", otherwise false"), so a page writing the comparison out reaches
        concolic_cmp_hook with JS_CONCOLIC_EQ_STRICT. A loose IDL comparison would have to say so here.
-       The member is a source read, so it is its own root, as concolic_new's is. Its hole is `src`: a declared
-       source's shape is its provenance in braces (asserted by concolic_source_wrap).
+       The member is a source read, so it is its own root, as concolic_new's is, and its domain rows are filed
+       under the identity of that read, `s` over `src`, as concolic_new composes it.
        Whose unknown it is is stated here rather than asked of callers, because this entry's contract fixes it:
        a browser component's own declared member, which a person, a server or the environment drives. A door
        whose callers are not all one kind takes the word as a parameter; this one does not. */
+    subj = concolic_ident_compose("s", sf, 1);
+    CHECK(subj, "concolic: OOM naming the member a component's comparison is about");
     r = pred_new(ctx, cmp_op_ident(JS_CONCOLIC_EQ_STRICT), src, src,
                  src ? (1u << CONCOLIC_WHOSE_WORLD) : 0u,
                  concolic_ident_compose("s", sf, 1), concolic_ident_compose("k", kf, 2),
-                 op, JS_CONCOLIC_EQ_STRICT, kind, tok, src, shape);
+                 op, JS_CONCOLIC_EQ_STRICT, kind, tok, subj, shape);
+    free(subj);
     /* The member compares its own source, so its subject is the value `src` names, typed by its facet alone. */
     pred_set_src_own(r, 1);
     pred_set_subject_types(r, CONCOLIC_TYF_ALL);
@@ -6641,7 +6616,7 @@ int concolic_strpred(JSValueConst v, ConcolicCallPred *out) {
 const char *concolic_cmp_subject(JSValueConst v) {
     Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
     if (!c || c->cmp_op == OPCMP_NONE) return NULL;
-    return c->cmp_subj;   /* NULL = the operand's shape names no hole this surface prints — see pred_new */
+    return c->cmp_subj;   /* NULL = an operand this engine cannot name — see pred_new */
 }
 
 const char *concolic_cmp_subject_ident(JSValueConst v) {
@@ -6834,9 +6809,9 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
            "two come from one classification, so a token the identity speller cannot name is a pin filed under "
            "a key no branch over that source will ever look up");
     if (ca && cb && iu && io && strcmp(iu, io) > 0) { char *t = iu; iu = io; io = t; }
-    /* The hole the report prints for this operand, taken from the shape rather than `src`, which for a derived
-       value is the braced shape the emission never spells. Minted only with a token: they are one observation. */
-    subj = tok ? concolic_hole_key(concolic_shape_c(opq)) : NULL;
+    /* The operand's identity, which its domain rows are filed under. Minted only with a token: they are one
+       observation. */
+    subj = tok ? domain_subject(opq) : NULL;
     /* The algorithm in the identity is the one the page wrote: `x == '1'` and `x === '1'` are different
        predicates that §7.2.13 and §7.2.14 answer differently, and one key would let a flow that decided either
        decide the other. The algorithm also travels with the arm, because `cmp_op` only says which arm makes the
@@ -6855,10 +6830,9 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
                    tok ? (int)op : CMP_ALGO_NONE, kind, tok, subj, shape);
     if (tok) search_carry(res, opq, other);
     /* Which value the predicate is about, by its own identity: read off `opq` (not `iu`, which is swapped when
-       both operands are unknown), under the same condition as the hole. An operand this engine cannot spell
-       gets none; the predicate still forks, pins and excludes, and only the per-flow degrade has nowhere to be
-       filed, as decide.c answers for a condition with no identity. */
-    if (subj && concolic_ident_c(opq)) pred_set_subject_ident(res, concolic_ident_c(opq));
+       both operands are unknown), which is the domain subject. An operand this engine cannot spell gets
+       neither; the predicate still forks and pins. */
+    if (subj) pred_set_subject_ident(res, subj);
     /* …and whether the operand is the value its `src` names, or a derivation that carries its operand's: the
        pin is filed under `src` only in the first case (concolic_pin). */
     if (tok) pred_set_src_own(res, ((const Concolic *)JS_GetOpaque(opq, g_concolic_class))->src_own == 1);
@@ -7178,7 +7152,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
     if (concolic_is(r) && concolic_is(this_val) && argc >= 1 && JS_IsString(argv[0])) {
         JSValue fex = concolic_example(ctx, func_obj);
         int sr = JS_FunctionSearchResult(fex);
-        char *recv = sr ? concolic_hole_key(concolic_shape_c(this_val)) : NULL;
+        char *recv = sr ? domain_subject(this_val) : NULL;
 
         JS_FreeValue(ctx, fex);
         if (recv) {
@@ -7226,7 +7200,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
        gates `path` as `path === "/api"` does, but determines no value, so it pins nothing and carries no bound.
        (A `!`-spelled gate reaches no branch here; concolic.h's residual beside concolic_strpred names why.)
        Each absence below is a positive statement: no `member` means the page called the unknown itself
-       (`x("/api")`); a receiver that is not an unknown, or is shaped `{}`, has no hole to print; and an
+       (`x("/api")`); a receiver that is not an unknown, or has no identity, has no domain to file under; and an
        unspellable argument makes the whole predicate absent, since a claim missing an operand is a different
        claim. Nothing here interprets the method: what travels is the name, the arguments and the arm the run
        took, a predicate that was evaluated rather than a rule for computing a value.
@@ -7234,7 +7208,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
        payload, a real String with no record to stamp, and a verify run builds no @H domain (endpoint.c
        suppresses its requests for the same reason). */
     if (concolic_is(r) && c->member && concolic_is(this_val)) {
-        char *subj = concolic_hole_key(concolic_shape_c(this_val));
+        char *subj = domain_subject(this_val);
         if (subj) {
             char **spelled = NULL;
             int ok = 1;
@@ -7387,7 +7361,7 @@ int concolic_rel_hook(JSContext *ctx, JSValue *sp, int op) {
                               "JS_IsNumber has already answered for cannot fail, so this is the tag test and "
                               "the conversion disagreeing about what the operand is");
             if (gotn == 0 && isfinite(num)) {
-                char *subj = concolic_hole_key(concolic_shape_c(opq));
+                char *subj = domain_subject(opq);
                 char *txt = subj ? literal_tok(ctx, other, NULL) : NULL;
                 /* Normalised subject-left exactly once: `700 < x` is `x > 700`, so no consumer has to re-derive
                    which operand the page wrote first. */
@@ -10061,18 +10035,14 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
             "fixes: core/idl_lang_types.h answers a Web IDL member, and an ECMAScript algorithm names its own",
             src ? src : "(no src)");
 
-    /* A source's shape names a hole, in braces, asserted at the one mint every source goes through.
-       concolic_hole_key is the only route from a shape to a domain and reads a hole by its braces, so an
-       unbraced source would have every gate observed and dropped (no subject, no bound, nothing for endpoint.c
-       to look up), and its parameter would report provenance with no domain. endpoint.c cannot use a laxer
-       rule: kv_pairs hands concolic_hole_key arbitrary query-value substrings, so `lang=en-US` would mint a
-       hole. It also leaves the unnameable `{}` as the one meaning of a NULL subject. */
+    /* A source's shape names a hole, in braces, asserted at the one mint every source goes through: the
+       address scan tells an unknown's bytes from the page's by them (endpoint.c's kv_has_hole), so an unbraced
+       source would be read as the page's literal. */
     DCHECK(shape != NULL && strchr(shape, '{') != NULL,
            "a SOURCE was minted with a display shape that names no hole — a shape carries its provenance in "
-           "braces, because concolic_hole_key reads a hole by them and it is the only path from a shape to a "
-           "domain. Without one this value's every gate is observed and discarded, and its parameter reports "
-           "provenance with no constraint. Spell the shape as the src in braces (core/frame/location.h is the "
-           "pattern); a shape that is not simply `{src}` is fine as long as it names its hole");
+           "braces, which is how the address scan tells an unknown from the page's bytes. Spell the shape as "
+           "the src in braces (core/frame/location.h is the pattern); a shape that is not simply `{src}` is "
+           "fine as long as it names its hole");
     /* Concretize-on-pin, at the mint where `src` is the value's own identity, which is what makes it one of the
        two places a pin may be read: a later read of a pinned source returns the pinned bytes, so a later branch
        on it is decided by running the real predicate. concolic_derived must not ask, because an arithmetic or
@@ -10850,8 +10820,20 @@ static int hole_spans_of(JSValueConst v, size_t off, int *out)
     return c->hole_n;
 }
 
-/* `r` is the string concatenation of `a`'s shape (`alen` bytes) and `b`'s: its holes are theirs, in order. */
-static void hole_spans_concat(JSValueConst r, JSValueConst a, size_t alen, JSValueConst b)
+/* `v`'s hole references, duplicated into `out`, in the order hole_spans_of writes its spans. */
+static void hole_refs_of(JSContext *ctx, JSValueConst v, JSValue *out)
+{
+    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    int i;
+
+    if (!c) return;
+    if (!c->hole_span) { out[0] = JS_DupValue(ctx, v); return; }
+    for (i = 0; i < c->hole_n; i++) out[i] = JS_DupValue(ctx, c->hole_ref[i]);
+}
+
+/* `r` is the string concatenation of `a`'s shape (`alen` bytes) and `b`'s: its holes are theirs, in order, each
+   with the unknown it spells. */
+static void hole_spans_concat(JSContext *ctx, JSValueConst r, JSValueConst a, size_t alen, JSValueConst b)
 {
     Concolic *c = g_concolic_class ? JS_GetOpaque(r, g_concolic_class) : NULL;
     int na, nb;
@@ -10866,6 +10848,10 @@ static void hole_spans_concat(JSValueConst r, JSValueConst a, size_t alen, JSVal
     CHECK(c->hole_span, "concolic: OOM recording which bytes of a shape spell an unknown");
     hole_spans_of(a, 0, c->hole_span);
     hole_spans_of(b, alen, c->hole_span + 2 * na);
+    c->hole_ref = reclaim_malloc((size_t)(na + nb) * sizeof *c->hole_ref);
+    CHECK(c->hole_ref, "concolic: OOM recording which unknown each hole of a shape spells");
+    hole_refs_of(ctx, a, c->hole_ref);
+    hole_refs_of(ctx, b, c->hole_ref + na);
     c->hole_n = na + nb;
     DCHECK((size_t)c->hole_span[2 * c->hole_n - 1] <= strlen(c->shape),
            "a concatenation's last hole ends past its own shape — the operands' shapes are the result's bytes");
@@ -11106,6 +11092,21 @@ JSValue concolic_string_keep_prefix(JSContext *ctx, JSValue r, JSValueConst recv
     return out;
 }
 
+const char *concolic_hole_ident(JSValueConst v, size_t start, size_t end)
+{
+    const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    int i;
+
+    if (!c) return NULL;
+    DCHECK(start <= end && end <= strlen(c->shape),
+           "a hole's identity was asked of bytes outside the value's own display shape");
+    if (!c->hole_span) return start == 0 && end == strlen(c->shape) ? concolic_ident_c(v) : NULL;
+    for (i = 0; i < c->hole_n; i++)
+        if ((size_t)c->hole_span[2 * i] == start && (size_t)c->hole_span[2 * i + 1] == end)
+            return concolic_ident_c(c->hole_ref[i]);
+    return NULL;
+}
+
 unsigned char *concolic_shape_hole_mask(JSValueConst v)
 {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
@@ -11258,7 +11259,7 @@ int concolic_add_hook(JSContext *ctx, JSValue *sp, JSConcolicAddOp op) {
     if (concolic_is(result)) ((Concolic *)JS_GetOpaque(result, g_concolic_class))->src_own = 0;
     if (af) aff_attach(result, af);
     if (string_arm) {
-        hole_spans_concat(result, a, strlen(sha), b);
+        hole_spans_concat(ctx, result, a, strlen(sha), b);
         hole_classes_concat(result, a, b);
     }
     if (string_arm && hava && havb) pieces_concat(ctx, result, a, ua, b, ub);

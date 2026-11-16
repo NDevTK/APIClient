@@ -90,8 +90,7 @@ static const char *const SCR_NAME[] = { SCREEN_MEMBERS(SCREEN_NAME_ONE) };
    each of those is two spellings of one fact, and the one that would go wrong is silent — a joint naming
    `{screen.availWidth}` where the mint named something else composes a key no report can look up, which is
    the defaulted-field defect standing between an observed constraint and an emitted domain.
-   THE SHAPE IS THE SOURCE IN BRACES, which is what concolic_new asserts of a source and what makes
-   `concolic_hole_key` able to answer for it at all. */
+   THE SHAPE IS THE SOURCE IN BRACES, which is what concolic_new asserts of a source. */
 #define SCREEN_SRC_ONE(id, str)  "screen." str,
 #define SCREEN_HOLE_ONE(id, str) "{screen." str "}",
 static const char *const SCR_SRC[]  = { SCREEN_MEMBERS(SCREEN_SRC_ONE) };
@@ -127,8 +126,8 @@ static JSClassID g_screen_class;
  * otherwise re-derive it. It said answering out of the member's own realm "hands back a concolic belonging to
  * a different document, so a branch pinned in one realm leaves the other's value unpinned". The two realms'
  * values share one identity: `SCR_HOLE`/`SCR_SRC` are string literals off the one X-list, so every realm mints
- * `{screen.width}`, and solver/concolic.h's `concolic_hole_key` is the shape with the braces removed — one key,
- * looked up the same from either document. A pin in one realm therefore reaches the other and the sentence
+ * `{screen.width}` with the one identity concolic_new composes over `screen.width` — one key, looked up the
+ * same from either document. A pin in one realm therefore reaches the other and the sentence
  * describes a loss that cannot happen. core/layout/used_value.c states the same fact from the other side and
  * REQUIRES it ("that row's source key must be screen.c's own `screen.width` rather than a per-document one"),
  * so this file and that one disagreed about one mechanism and that one was right. The OBLIGATION the assert
@@ -252,10 +251,7 @@ static JSValue js_screen_get(JSContext *ctx, JSValueConst this_val, int magic)
    spelled from ONE token, and the source is the DISPLAY rather than the document, so it is not keyed per realm
    the way viewport.c's members are (a UA presents every document of a page on one screen; it presents each in
    its own viewport).
-   THE SHAPE IS THAT TOKEN IN BRACES AND THE SOURCE IDENTITY IS IT BARE — concolic_new asserts it, and this
-   file used to pass one string as both. `screen.width < 768` is the responsive gate every bundle writes, and
-   without a brace in the shape concolic_hole_key answered NULL, so the ordering hook filed no bound and the
-   arm's endpoint reported a parameter nothing had narrowed. */
+   THE SHAPE IS THAT TOKEN IN BRACES AND THE SOURCE IDENTITY IS IT BARE — concolic_new asserts it. */
 static void screen_env(JSContext *ctx, JSValueConst rec, int idx, JSValue example)
 {
     JSValue v;

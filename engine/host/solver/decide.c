@@ -2112,7 +2112,7 @@ static int decide_real_arm(JSContext *ctx, JSValueConst cond) {
  * so a contradicted result about operand O contradicts O's example, the inference `concolic_pin` and
  * `concolic_exclude` make. concolic_example asks the pin first under `src_self`, so the holding
  * arm concretizes the value wherever the page holds it and the failing arm degrades it. The subject is named by
- * its identity, while the exclusion uses the hole, because the emission has only printed text. */
+ * its identity, as the exclusion's is. */
 /* It is asked of an outcome fork's operand too: a machine's `real` (quickjs.h) is the completion reached when run
  * on the operand's example, so a flow on another completion (`JSON.parse` threw where the example parses, §8.7's
  * timeout negative where the example is 500) contradicts that observation in the same sense. An operand carries no
@@ -2244,8 +2244,8 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     /* The other arm, which is an observation, not an absence: forced execution runs both arms of every
        `x === "admin"`, and the sibling has proved the value is not the token. Without this it would emit its
        parameter with the same bytes as one never tested, which §Solver-half calls a wrong report. It invents
-       nothing: `tok` is the side the page wrote and `arm` the arm this run took. A NULL subject (the unnameable
-       `{}`) has no hole the @H surface prints. It is sound under both equalities: §7.2.14 IsStrictlyEqual
+       nothing: `tok` is the side the page wrote and `arm` the arm this run took. A NULL subject is an operand
+       this engine cannot name, so no row about it could be read back. It is sound under both equalities: §7.2.14 IsStrictlyEqual
        ( x, y ) step 1 makes `x === tok` imply SameType, and §7.2.13 IsLooselyEqual ( x, y ) step 1 then returns
        the same answer, so `x === tok` implies `x == tok`, and a failed loose equality proves the operand is not
        the token as strictly as a failed strict one. */
@@ -2256,8 +2256,8 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     /* The holding arm of a loose equality: concolic_pin refuses a value here (§7.2.13's holding arm leaves a set,
        and writing a member would pick a witness), but the observation is still recorded as a domain, so both arms
        of one `==` gate reach the report. It is a sibling of the branches above, not an `else`, because it branches
-       on the algorithm the page wrote rather than the arm. It is keyed by the hole, as a domain is, not by `src`
-       (concolic_cmp_subject states the pair). `concolic_cmp_algo` aborts on a non-equality, so `eq_holds`, false
+       on the algorithm the page wrote rather than the arm. It is keyed by the operand's identity, as a domain is,
+       not by `src` (concolic_cmp_subject). `concolic_cmp_algo` aborts on a non-equality, so `eq_holds`, false
        for every OPCMP_NONE, is evaluated first. No value is determined by a predicate answering true. */
     if (tok && eq_holds && concolic_cmp_algo(cond) == JS_CONCOLIC_EQ_LOOSE && !concolic_cmp_is_typeof(cond)) {
         const char *subj = concolic_cmp_subject(cond);
@@ -2281,7 +2281,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
             DCHECK(op == OPCMP_NONE,
                    "one comparison result answered as an equality AND as an ordering — the two are minted by "
                    "different hooks over different operands, so a value carrying both is one predicate whose "
-                   "two records would state two different domains for one hole");
+                   "two records would state two different domains for one value");
             DCHECK(arm == 0 || arm == 1,
                    "a bound was about to be recorded for an arm that is neither taken nor not-taken — the "
                    "relation a flow stands on is decided by WHICH arm it took, so an undecided one would "
@@ -2300,7 +2300,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
             DCHECK(op == OPCMP_NONE,
                    "one condition answered as an equality AND as a call predicate — an equality result is "
                    "minted by the comparison hook and a call result by the call handler, so a value carrying "
-                   "both is one predicate whose two records would state two different domains for one hole");
+                   "both is one predicate whose two records would state two different domains for one value");
             DCHECK(concolic_rel(cond, NULL, NULL, NULL) == REL_NONE,
                    "one condition answered as an ordering AND as a call predicate — the same two-records "
                    "defect the equality assert above names, reached from the other side");
@@ -2318,9 +2318,9 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
        concolic_rel and concolic_strpred all answer nothing, though §7.1.2 "ToBoolean ( arg )" narrows it. The
        observation is kept: decide_arm files it through concolic_constrain_branch under decide_key's `branch`
        identity, so N tests of one flag cost no forks; but `kv_add`'s four reads are keyed `excl`, `bound`,
-       `strpred` and `looseeq` over the hole, and none spells it.
-       Next diff builds: a fifth recorder keyed by `concolic_hole_key(concolic_shape_c(cond))`, filed on both arms
-       (ToBoolean determines no value on either), read at `kv_add` under the same hole, merged in
+       `strpred` and `looseeq` over the value's identity, and none spells it.
+       Next diff builds: a fifth recorder keyed by the tested value's identity (concolic_ident_c(cond)), filed on
+       both arms (ToBoolean determines no value on either), read at `kv_add` under the same identity, merged in
        extension/lib/learn.js by intersection as `intersectLooselyEquals` is, with its name added to
        `AST_PARAM_KEYS` in the same diff; it states the arm, never a member of the false arm's set.
        How its absence would show: a param with `valueClass` "unknown" and all four domain keys absent, on a path

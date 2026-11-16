@@ -114,8 +114,8 @@ static JSValue beacon_queue_result(JSContext *ctx, const char *url_text)
     snprintf(name, (size_t)n + 1, "navigator.sendBeacon(%s)", url_text);
     /* THE SHAPE IS THAT NAME IN BRACES — concolic_new's rule, and it is spelled here rather than folded into
        the format above because the two halves are different facts. `url_text` may itself be an unknown URL's
-       display shape, so the shape can nest (`{navigator.sendBeacon({location.hash})}`); concolic_hole_key
-       strips every brace, so the nesting composes to one stable name rather than to two. */
+       display shape, so the shape can nest (`{navigator.sendBeacon({location.hash})}`); a path param's name
+       strips every brace (solver/endpoint.c's path_param_name), so the nesting composes to one stable name. */
     n = snprintf(NULL, 0, "{%s}", name);
     CHECK(n > 0, "beacon: measuring the queue result's display shape failed");
     hole = lexbor_malloc((size_t)n + 1);
@@ -304,6 +304,7 @@ static JSValue js_nav_send_beacon(JSContext *ctx, JSValueConst this_val, int arg
                     espan[k].shape = bs[k].shape;
                     espan[k].example = bs[k].example;
                     espan[k].root = bs[k].root;
+                    espan[k].ident = bs[k].ident;
                 }
             }
             eb.span = espan;

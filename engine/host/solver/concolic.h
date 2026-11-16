@@ -158,6 +158,10 @@ const char *concolic_shape_c(JSValueConst v);         /* display shape (NULL if 
    and joint separators included. A consumer that parses a shape as page syntax (a URL's `?`, `&`, `=` and `/`)
    reads the 0 bytes only. NULL for a value that is not concolic. */
 unsigned char *concolic_shape_hole_mask(JSValueConst v);
+/* The identity of the unknown whose hole is exactly the bytes `[start, end)` of `v`'s display shape: a
+   concatenation's hole by the reference it keeps to the unknown spelled there, any other value's whole shape by
+   its own identity. NULL where those bytes are no one hole, or the unknown there has no identity. Borrowed. */
+const char *concolic_hole_ident(JSValueConst v, size_t start, size_t end);
 const char *concolic_src_c(JSValueConst v);           /* INJECTION IDENTITY: which source (NULL if not concolic) */
 
 /* THE DELIVERY ROOT — WHICH SOURCE'S COMPONENT PHYSICALLY CARRIED THESE BYTES IN, and the third fact this
@@ -1324,7 +1328,7 @@ const char *concolic_name_cstr(JSContext *ctx, JSValueConst v);
    forgets refuses the value and keeps the demand — forgetting is not a way to be exempted.
    THE NARROWING THE LOOSE ARM DID OBSERVE IS FILED ELSEWHERE, and this function is not where a reader should
    look for it. Refusing the VALUE is the whole of what this line does; the SET §7.2.13 leaves is a real fact
-   the flow observed and `concolic_looseeq` below records it, keyed by the HOLE the report prints rather than
+   the flow observed and `concolic_looseeq` below records it, keyed by the operand's identity rather than
    by the `src` a read concretizes through — which is the reason it is a separate recorder and not a third
    state here. So the two arms of one loose gate now state one thing each: the failing arm an exclusion, the
    holding arm the predicate that held.
@@ -1477,34 +1481,16 @@ void concolic_assumed_decisions_each(ConcolicDecisionVisit visit, void *ud);
    Borrowed for the visit; the visitor must not write the constraint. */
 typedef void (*ConcolicTruthVisit)(const char *key, int truth, int seen, void *ud);
 void concolic_truths_each(ConcolicTruthVisit visit, void *ud);
-/* THE HOLE A REPORT PRINTS, SPELLED ONCE — the joint between a constraint recorded at a BRANCH and a domain
-   emitted at a REQUEST, which are the two ends §Solver-half's two-facts rule has to connect.
-   A shape is what the @H surface renders where the code computed no value, and the BRACES DO NOT SIT IN THE
-   SAME PLACE in the two spellings that reach it: a source read displays `{location.hash}`, while a member read
-   composes `"%s.%s"` over its parent's, so `state.id` displays as `{state}.id` with the member path OUTSIDE
-   the braces, and endpoint.c's path scan re-spells that same segment again as `{state.id}`. Three spellings,
-   one hole. The key is the shape with EVERY brace removed, which makes all three one name — and it is the only
-   thing left of the value by the time the emission runs, because a request's address is a STRING and the
-   concolic that carried each hole is long gone.
-   Returns malloc'd, or NULL when `shape` names no hole at all (a concrete value has no domain to look up and
-   must not borrow one) and for the unnameable `{}` (endpoint.c mints no param for it either). */
-char       *concolic_hole_key(const char *shape);
-/* THE SUBJECT OF A COMPARISON RESULT — the hole key of the unknown operand the predicate is ABOUT, borrowed.
-   `src` is NOT it and substituting one for the other is the failure this exists to prevent: a member read's
-   `src` IS its braced shape, so a domain recorded under `src` at the branch would be looked up under the
-   brace-stripped name at the emission and never found — a constraint observed, stored, and unreadable.
-   Present exactly when the pin is (concolic_cmp answers something other than OPCMP_NONE): the operator, the
-   token and the subject are ONE observation, asserted together at the mint. */
+/* THE SUBJECT OF A COMPARISON RESULT — the identity (concolic_ident_c) of the unknown operand the predicate is
+   about, borrowed: the key every domain row about that operand is filed and read under, so a check reaches
+   every later read of the same value whichever variable, parameter or property holds it, and two values whose
+   display shapes coincide (`o["a.b"]` and `o.a.b`) never share a row. Present exactly when the pin is
+   (concolic_cmp answers something other than OPCMP_NONE) and the operand has an identity. */
 const char *concolic_cmp_subject(JSValueConst v);
-/* …AND THE SAME OPERAND BY ITS OWN IDENTITY, which is a different name for a different consumer and not a
-   spelling variant of the hole above. The HOLE is what a report prints and is derived from the display shape
-   by stripping braces, so it is lossy and not total — `{}` has none, and two shapes can strip to one string —
-   which is right for a name the emission has to RECONSTRUCT from printed text and wrong for a key an
-   execution fact is filed under. This is the operand VALUE's composed identity, and it is what
-   concolic_contradict_example is keyed by: on the arm that contradicts the predicate's own example, the
-   operand's example is contradicted with it, exactly as the pin and the exclusion are two arms of one
-   observation. NULL when both sides are unknown (the contradicting arm proves one example wrong and never
-   which), and NULL for an operand this engine cannot spell. Borrowed. */
+/* The same operand as the value whose example the contradicting arm proves wrong (concolic_contradict_example's
+   key): equal to concolic_cmp_subject on an equality hook's result, and NULL on a component's own member
+   comparison, which has no minted operand, and when both sides are unknown (the contradicting arm proves one
+   example wrong and never which). Borrowed. */
 const char *concolic_cmp_subject_ident(JSValueConst v);
 /* THE NEGATIVE HALF OF THE EQUALITY OBSERVATION — the arm concolic_pin does NOT cover, and it is an
    OBSERVATION rather than an absence.
@@ -1514,16 +1500,16 @@ const char *concolic_cmp_subject_ident(JSValueConst v);
    is not the value the code happened to test for — reported its parameter with the SAME BYTES as a parameter
    nothing constrained at all. §Solver-half calls that a wrong report and not a partial one, because the
    report's silence about the gate is read as the positive statement "anything goes".
-   It is keyed by the HOLE KEY of the value, not by its `src`, for the reason concolic_cmp_subject states.
+   It is keyed by the value's identity (concolic_cmp_subject), not by its `src`.
    `tok` is the concrete side of the equality — a value the code WROTE, never one this engine chose, so
    recording it invents nothing. Repeats are idempotent.
    IT DOES NOT TRAVEL THROUGH A DERIVATION, AND THAT IS THE ANSWER RATHER THAN THE GAP. A gate over `x` is a
-   fact about `x`; the request may carry `encodeURIComponent(x)`, which is a different hole with a different
-   shape and therefore a different key, so nothing is filed under it. Propagating the parent's exclusion onto
+   fact about `x`; the request may carry `encodeURIComponent(x)`, which is a different value with a different
+   identity and therefore a different key, so nothing is filed under it. Propagating the parent's exclusion onto
    the child would be a claim the run never made — `x.length !== 3` says nothing whatever about `x` — and it
    is exactly the recorded transform-expression §Re-execution forbids, arriving as a convenience. The
    constraint on the transformed value is observed the only way it can be: by the flow branching on IT. */
-void        concolic_exclude(const char *hole, const char *tok);
+void        concolic_exclude(const char *ident, const char *tok);
 /* THIS FLOW TOOK AN ARM THE VALUE'S OWN EXAMPLE CONTRADICTS, so the value answers with no example on this
    path — §Learning-from-replies' "the forced sibling drops the contradicted example, so only gate-DEPENDENT
    values degrade to a shape while gate-independent values stay concrete". `ident` is the VALUE's identity
@@ -1535,10 +1521,10 @@ void        concolic_exclude(const char *hole, const char *tok);
    and keeps it; only reads TAKEN AFTER the gate degrade, which is what makes the sentence above true of
    gate-dependent values and false of gate-independent ones. */
 void        concolic_contradict_example(const char *ident);
-/* What this flow has proven `hole` is NOT — borrowed, valid until the running flow's constraint next grows,
+/* What this flow has proven the value whose identity is `ident` is NOT — borrowed, valid until the running flow's constraint next grows,
    and `*n` is 0 with a NULL return when the flow proved nothing about it. That is a POSITIVE statement (no
    equality gate over this value took its false arm on the path that built this request), never a hole. */
-const char *const *concolic_excluded(const char *hole, int *n);
+const char *const *concolic_excluded(const char *ident, int *n);
 /* THE EQUALITY'S THIRD ARM — WHAT A **LOOSE** EQUALITY'S HOLDING ARM ESTABLISHES, which `concolic_pin` refuses
  * to record and `concolic_exclude` is the wrong polarity for.
  *
@@ -1596,7 +1582,7 @@ const char *const *concolic_excluded(const char *hole, int *n);
  * tension: the pin's read-back must MINT the value again (`pin_mint`, which quickjs.h exports no route to for
  * an arbitrary-precision literal), while this must only PRINT it. A row states a fact; a pin answers a read.
  *
- * Keyed by the HOLE KEY for `concolic_cmp_subject`'s reason. Within one flow the observations CONJOIN and
+ * Keyed by the operand's identity (`concolic_cmp_subject`). Within one flow the observations CONJOIN and
  * accumulate (`if (x == 0 && x == "")` is two facts about one parameter); an exact repeat — same kind, same
  * spelling — is idempotent. Across sightings of one endpoint the merge is the OPPOSITE and lives in
  * endpoint.c, for the reason stated there.
@@ -1604,11 +1590,11 @@ const char *const *concolic_excluded(const char *hole, int *n);
  * `x.length == 0` is a fact about the LENGTH, and carrying it onto `x` would be the recorded
  * transform-expression §Re-execution forbids. */
 typedef struct { char *tok; signed char kind; } ConcolicLooseEq;
-void        concolic_looseeq(const char *hole, ConcolicLit kind, const char *tok);
-/* WHAT THIS FLOW'S OWN LOOSE EQUALITIES HELD OF `hole` — borrowed, valid until the running flow's constraint
+void        concolic_looseeq(const char *ident, ConcolicLit kind, const char *tok);
+/* WHAT THIS FLOW'S OWN LOOSE EQUALITIES HELD OF the value `ident` names — borrowed, valid until the running flow's constraint
    next grows, `*n` 0 with a NULL return when the flow proved nothing. That zero is a POSITIVE statement (no
    loose equality over this value held on the path that built this request), never a hole a caller may fill. */
-const ConcolicLooseEq *concolic_looseeq_read(const char *hole, int *n);
+const ConcolicLooseEq *concolic_looseeq_read(const char *ident, int *n);
 /* IS `p` THE SAME OBSERVATION AS (kind, tok)? ONE SPELLER, for `concolic_pred_same`'s reason exactly: it is
    asked at both ends of the pipeline — this file dedups a repeat WITHIN a flow, endpoint.c intersects sets
    ACROSS sightings — and an intersection using a stricter rule than the dedup drops from the record a claim
@@ -1645,8 +1631,8 @@ const char *concolic_lit_report_name(ConcolicLit k);
    IT DOES NOT TRAVEL THROUGH A DERIVATION, for the reason concolic_exclude gives: `x.length < 3` is a fact
    about the LENGTH, and carrying it onto `x` would be the recorded transform-expression §Re-execution
    forbids. */
-void        concolic_bound(const char *hole, RelOp rel, double num, const char *txt);
-/* THE INTERVAL THIS FLOW NARROWED `hole` TO. Returns 1 and fills `*out` when some side was observed, 0 with
+void        concolic_bound(const char *ident, RelOp rel, double num, const char *txt);
+/* THE INTERVAL THIS FLOW NARROWED the value `ident` names TO. Returns 1 and fills `*out` when some side was observed, 0 with
    every field of `*out` cleared when none was — and that zero is a POSITIVE statement (no ordering gate over
    this value ran on the path that built this request), never a hole a caller may fill with a guess.
    `lo_txt`/`hi_txt` are BORROWED and valid until the running flow's constraint next grows. */
@@ -1656,9 +1642,9 @@ typedef struct {
     int lo_incl, hi_incl;       /* 1 = `>=` / `<=` (inclusive), 0 = `>` / `<` (exclusive) */
     const char *lo_txt, *hi_txt;/* …and the page's own spelling of each, which is what a report prints */
 } ConcolicBound;
-int         concolic_bound_read(const char *hole, ConcolicBound *out);
+int         concolic_bound_read(const char *ident, ConcolicBound *out);
 /* THE ORDERING A COMPARISON RESULT CARRIES — the relation subject-left, its concrete side both spelled and as
-   a double, and the hole key the bound is a fact ABOUT. REL_NONE when this result is not an ordering over a
+   a double, and the identity of the value the bound is a fact ABOUT. REL_NONE when this result is not an ordering over a
    concrete finite Number, which is a positive statement: the predicate still forks, and only the bound is
    absent (see concolic_rel_hook for the two ways that happens and why each is the honest answer).
    All four are ONE observation, written together at the mint and asserted together here. */
@@ -1741,7 +1727,7 @@ typedef struct {
     const char *method;         /* the property NAME the page read off the unknown — an atom, never a guess */
     const char *const *args;    /* every argument, each as the page's own §7.1.19 ToString of it */
     int nargs;                  /* …and how many; 0 is a real answer (`x.trim()` tested as a condition) */
-    const char *subject;        /* the HOLE KEY of the RECEIVER — what the emission looks a domain up by */
+    const char *subject;        /* the identity of the RECEIVER — what its domain row is filed under */
 } ConcolicCallPred;
 /* What a CALL RESULT records about the predicate it IS — the twin of concolic_rel, read at the branch.
    Returns 1 and fills `*out` when this value is a call over an unknown whose method, receiver-hole and EVERY
@@ -1770,17 +1756,17 @@ int         concolic_pred_same(const ConcolicPred *p, const char *method, const 
    whoever owns the array it sits in — which is what a mid-array `free()` would get wrong. */
 void        concolic_pred_copy(ConcolicPred *dst, const ConcolicPred *src);
 void        concolic_pred_release(ConcolicPred *p);
-/* FILE ONE — the twin of concolic_bound, keyed by the HOLE KEY for concolic_cmp_subject's reason. Within one
+/* FILE ONE — the twin of concolic_bound, keyed by the receiver's identity. Within one
    flow the observations CONJOIN and accumulate (`x.startsWith("/api") && !x.includes("..")` is two facts
    about one parameter, and a record holding one of them is a wrong report by this header's own rule); an
    exact repeat is idempotent. Across sightings of one endpoint the merge is the OPPOSITE and lives in
    endpoint.c, for the reason stated there. */
-void        concolic_strpred_file(const char *hole, const char *method, const char *const *args, int nargs,
+void        concolic_strpred_file(const char *ident, const char *method, const char *const *args, int nargs,
                                   int holds);
-/* WHAT THIS FLOW'S OWN CALLS PROVED ABOUT `hole` — borrowed, valid until the running flow's constraint next
+/* WHAT THIS FLOW'S OWN CALLS PROVED ABOUT the value `ident` names — borrowed, valid until the running flow's constraint next
    grows, `*n` 0 with a NULL return when the flow proved nothing. That zero is a POSITIVE statement (no call
    over this value was branched on along the path that built this request), never a hole a caller may fill. */
-const ConcolicPred *concolic_strpred_read(const char *hole, int *n);
+const ConcolicPred *concolic_strpred_read(const char *ident, int *n);
 /* THE OTHER HALF OF THE PATH CONSTRAINT. A predicate that pins nothing still narrows: taking the true arm of
    `if (cfg.admin)` says the value is truthy FOR THIS FLOW, and a bundle tests the same flag over and over. The
    branch records its outcome under `key` — which decide.c composes from the IDENTITY of the value the branch

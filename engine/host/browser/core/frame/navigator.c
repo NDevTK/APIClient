@@ -502,11 +502,7 @@ static void nav_put(JSContext *ctx, JSValueConst rec, int idx, JSValue v)
    later member cannot accidentally be added as bare-concrete — a Navigator member IS its own source, so the
    two halves are spelled from ONE token here.
    THE SHAPE IS THAT TOKEN IN BRACES AND THE SOURCE IDENTITY IS IT BARE, which is the rule concolic_new
-   asserts and which this file used to break by passing one string as both. The consequence was not a
-   cosmetic one: `navigator.userAgent`, `navigator.maxTouchPoints` and `navigator.hardwareConcurrency` are
-   three of the most-branched-on values a real bundle has, and with no brace in the shape concolic_hole_key
-   answered NULL for every one of them — so every gate over this interface was observed and then dropped, and
-   the endpoints behind those gates reported their parameters with no domain at all. */
+   asserts. */
 static void nav_env(JSContext *ctx, JSValueConst rec, int idx, JSValue example)
 {
     char path[64], hole[66];

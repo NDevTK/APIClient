@@ -75,8 +75,8 @@ static int g_body_iface_n;
     ARR(span, sizeof *b->span, b->nspan, b->spancap, body_span_elem_visit)
 
 /* …AND WHAT ONE SPAN OWNS, for the same reason: the element visit and the finalizer's loop walk this one list.
-   Both are `char *` and neither carries a length, which is why the visit reads one off the string. */
-#define BODY_SPAN_OWNED(STR) STR(shape) STR(example) STR(root)
+   Each is `char *` and none carries a length, which is why the visit reads one off the string. */
+#define BODY_SPAN_OWNED(STR) STR(shape) STR(example) STR(root) STR(ident)
 
 /* ONE SPAN'S OWN TWO STRINGS, declared to whichever consumer `v->array` is driving.
    THE LENGTH IS READ OFF THE STRING ITSELF, because `v->buf` copies a block of a STATED size and a span's
@@ -237,6 +237,8 @@ static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
             b->span[b->nspan - 1].len += len;
             js_free(ctx, b->span[b->nspan - 1].example);
             b->span[b->nspan - 1].example = NULL;
+            js_free(ctx, b->span[b->nspan - 1].ident);   /* a run of several values is no one value */
+            b->span[b->nspan - 1].ident = NULL;
         } else {
             BodySpan *s;
 
@@ -270,6 +272,12 @@ static void body_spans_capture(JSContext *ctx, BodyState *b, JSValueConst src)
 
                 s->root = root ? js_strdup(ctx, root) : NULL;
                 CHECK(!root || s->root, "body: OOM copying the root of an unknown byte of a request body");
+            }
+            {
+                const char *ident = concolic_ident_c(el);
+
+                s->ident = ident ? js_strdup(ctx, ident) : NULL;
+                CHECK(!ident || s->ident, "body: OOM copying the identity of an unknown byte of a request body");
             }
         }
         JS_FreeValue(ctx, el);
@@ -487,6 +495,9 @@ int body_state_copy(JSContext *ctx, BodyState *dst, const BodyState *src)
                   "body: OOM copying the example of an unknown byte of a body");
             s->root = src->span[i].root ? reclaim_strdup(src->span[i].root) : NULL;
             CHECK(!src->span[i].root || s->root != NULL, "body: OOM copying the root of an unknown byte of a body");
+            s->ident = src->span[i].ident ? reclaim_strdup(src->span[i].ident) : NULL;
+            CHECK(!src->span[i].ident || s->ident != NULL,
+                  "body: OOM copying the identity of an unknown byte of a body");
         }
         return 0;
     }

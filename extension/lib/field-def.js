@@ -105,9 +105,8 @@ function fdDocLocation(v) {
 }
 
 /* WHETHER A PARAMETER'S VALUE EVER NAMED A HOLE — ONE VOCABULARY, for `PARAM_LOCATIONS`' reason one function
-   up. The two words are engine/host/solver/endpoint.c's own (`concolic_hole_key` answers NULL where a shape
-   names no hole, so `concrete` is the name of exactly that case and `unknown` is §Solver-half's word for the
-   other) and they are EXHAUSTIVE over the ways a value reaches the @H surface — which is why the record's
+   up. The two words are engine/host/solver/endpoint.c's own (`concrete` is a value that names no unknown, and
+   `unknown` is §Solver-half's word for the other) and they are EXHAUSTIVE over the ways a value reaches the @H surface — which is why the record's
    third state is an ABSENT key and never a third word.
    IT IS DECLARED HERE AND NOT RESTATED AT EACH READER. lib/learn.js asserts the pair on arrival from the
    engine and this list is what it asserts against; lib/merge.js's cross-document fold is deliberately NOT

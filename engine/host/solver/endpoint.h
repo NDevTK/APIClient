@@ -64,8 +64,9 @@ typedef enum {
    unknown had none, which states that nobody knows those bytes and is never a hole for a default. Spans are
    sorted and disjoint (asserted), and each becomes a body param named `body[off:end]`. Borrowed for the
    call. */
-/* `root` is the span's unknown's delivery root, NULL for none. */
-typedef struct { size_t off, len; const char *shape, *example, *root; } EndpointBodySpan;
+/* `root` is the span's unknown's delivery root, NULL for none; `ident` its identity, which its domain rows are read
+   under, NULL for none. */
+typedef struct { size_t off, len; const char *shape, *example, *root, *ident; } EndpointBodySpan;
 
 /* `root` is the delivery root of an EPB_SHAPE body's unknown, NULL for every other kind. */
 typedef struct { const char *mime, *bytes; size_t len; EndpointBodyKind kind;
@@ -151,7 +152,7 @@ const char *endpoint_door_token(int door);
    spends it on the @S sink alone, then `form_record_request` records the `url_serialize`d bytes, while the
    link and image doors record the taint itself. Recording the bare taint would drop the entries the
    submission writes into the action's query, and unioning `valueClass` into the address would over-claim,
-   because `concolic_hole_key` is a bare brace test. Next diff: the recorded address composed as a concolic
+   because a brace in the serialized bytes is no unknown. Next diff: the recorded address composed as a concolic
    from the action's taint and the entries, which needs `url_parse`/`url_serialize` to carry concolics.
    Absence shows as: `form-submit` rows reading `concrete` beside their own `valueClass` `unknown` while the
    same document's `link-element` rows read `unknown`. */
@@ -329,8 +330,8 @@ void    endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
    observed path minted the param from a value the code did not compute, else `concrete` (the address's two
    older words; a param value has no pinned-and-held population for a third). It is always present and merges
    as a union, since a later concrete sighting cannot take back a hole one path saw. It is what makes the
-   domain keys' absence readable: they are read through the param's hole key, so on a `concrete` param their
-   absence means there was nothing to look up, not that no gate narrowed a hole. It cannot be re-derived from
+   domain keys' absence readable: they are read under the identity of the unknown the param holds, so on a
+   `concrete` param their absence means there was nothing to look up, not that no gate narrowed an unknown. It cannot be re-derived from
    `validValues`, which carries the aligned example where the shape held a hole. A `location:"path"` param is
    always `unknown` (asserted in `kv_add`); a body span's param is named `body[off:end]`. `validValues`
    carries only values the code computed: nothing here emits a member of a domain (no `6` for `x > 5`, no

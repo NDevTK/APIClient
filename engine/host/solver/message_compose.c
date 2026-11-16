@@ -64,21 +64,13 @@ static int is_child(const Node *parent, const Node *child)
     return 1;
 }
 
-static int excluded(const char *src, const char *tok)
-{
-    char *hole = concolic_hole_key(src);
-    int n = 0, hit = 0;
-    const char *const *ex = hole ? concolic_excluded(hole, &n) : NULL;
-
-    for (int i = 0; i < n && !hit; i++) hit = !strcmp(ex[i], tok);
-    free(hole);
-    return hit;
-}
-
-/* The domain rows filed on a node's hole: an ordering bound, the loose equalities that held, and the string call
-   predicates on either arm. Borrowed from the running flow's constraint. */
+/* The domain rows filed on a node's value, by its identity: the tokens an equality excluded, an ordering bound,
+   the loose equalities that held, and the string call predicates on either arm. Borrowed from the running
+   flow's constraint; a node with no identity has none. */
 typedef struct {
-    char *hole;
+    const char *ident;
+    const char *const *excl;
+    int nexcl;
     int has_bound;
     ConcolicBound bound;
     const ConcolicLooseEq *leq;
@@ -87,14 +79,21 @@ typedef struct {
     int npred;
 } Rows;
 
-static void rows_read(Rows *r, const char *src)
+static void rows_read(Rows *r, const Node *node)
 {
     memset(r, 0, sizeof *r);
-    r->hole = concolic_hole_key(src);
-    if (!r->hole) return;
-    r->has_bound = concolic_bound_read(r->hole, &r->bound);
-    r->leq = concolic_looseeq_read(r->hole, &r->nleq);
-    r->pred = concolic_strpred_read(r->hole, &r->npred);
+    r->ident = node->ident;
+    if (!r->ident) return;
+    r->excl = concolic_excluded(r->ident, &r->nexcl);
+    r->has_bound = concolic_bound_read(r->ident, &r->bound);
+    r->leq = concolic_looseeq_read(r->ident, &r->nleq);
+    r->pred = concolic_strpred_read(r->ident, &r->npred);
+}
+
+static int excluded(const Rows *r, const char *tok)
+{
+    for (int i = 0; i < r->nexcl; i++) if (!strcmp(r->excl[i], tok)) return 1;
+    return 0;
 }
 
 /* Does `s` satisfy one string call predicate on the arm the path took? -1 for a predicate this composition
@@ -135,7 +134,7 @@ static char *pred_string(const Rows *r, const char *src, int truth, const char *
         if (ok < 0) *why = "a call predicate this composition does not run";
         else if (!ok) *why = "call predicates no one string built from their arguments satisfies";
     }
-    if (!*why && excluded(src, s)) *why = "the string the call predicates build is a token an equality excluded";
+    if (!*why && excluded(r, s)) *why = "the string the call predicates build is a token an equality excluded";
     if (*why) { free(s); return NULL; }
     return s;
 }
@@ -160,7 +159,7 @@ static int bound_number(const Rows *r, const char *src, int truth, char *out, si
         if (r->bound.has_hi && (v > hi || (v == hi && !r->bound.hi_incl))) continue;
         if ((truth == 1 && v == 0) || (truth == 0 && v != 0)) continue;
         snprintf(out, cap, "%.17g", v);
-        if (excluded(src, out)) continue;
+        if (excluded(r, out)) continue;
         return 1;
     }
     return 0;
@@ -171,7 +170,7 @@ static int bound_number(const Rows *r, const char *src, int truth, char *out, si
 static int string_admitted(const Rows *r, const char *src, int truth, const char *s)
 {
     if ((truth == 1 && !*s) || (truth == 0 && *s)) return 0;
-    if (excluded(src, s) || !concolic_lang_admits(src, s)) return 0;
+    if (excluded(r, s) || !concolic_lang_admits(src, s)) return 0;
     for (int i = 0; i < r->npred; i++) if (pred_satisfied(&r->pred[i], s) != 1) return 0;
     return 1;
 }
@@ -199,7 +198,7 @@ static void emit_string(Compose *c, JsonBuf *b, const Rows *r, const char *src, 
     for (;; len++) {
         memset(tok, 'x', len);
         tok[len] = 0;
-        if (!excluded(src, tok)) break;
+        if (!excluded(r, tok)) break;
         CHECK(len < sizeof tok - 1, "message compose: every short string was excluded");
     }
     s = lang_choose(c, r, src, truth, tok);
@@ -293,7 +292,7 @@ static void emit_node(Compose *c, JsonBuf *b, const Node *node, int *omitted)
     Rows dr;
 
     *omitted = 0;
-    rows_read(&dr, node->src);
+    rows_read(&dr, node);
     if (!strcmp(node->src, c->inject)) {
         if (!(types & CONCOLIC_TYF_STRING) || (truth == 0 && *c->payload)) {
             refuse(c, "the injection member's facets admit no string the payload is", node->src);
@@ -395,7 +394,7 @@ static void emit_node(Compose *c, JsonBuf *b, const Node *node, int *omitted)
         goto done;
     }
     if (types & CONCOLIC_TYF_STRING) { emit_string(c, b, &dr, node->src, truth); goto done; }
-    if ((types & CONCOLIC_TYF_NUMBER) && !excluded(node->src, truth == 1 ? "1" : "0")) {
+    if ((types & CONCOLIC_TYF_NUMBER) && !excluded(&dr, truth == 1 ? "1" : "0")) {
         json_buf_raw(b, truth == 1 ? "1" : "0");
         goto done;
     }
@@ -405,7 +404,7 @@ static void emit_node(Compose *c, JsonBuf *b, const Node *node, int *omitted)
     if ((types & CONCOLIC_TYF_UNDEFINED) && truth != 1) { *omitted = 1; goto done; }
     refuse(c, "the facets admit only types a structured-clone message or JSON cannot carry", node->src);
 done:
-    free(dr.hole);
+    return;
 }
 
 char *message_compose(const char *root, const char *inject, const char *payload, char **why)
