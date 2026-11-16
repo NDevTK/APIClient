@@ -182,18 +182,26 @@ static HoleState text_state_of(const lxb_char_t *tag, size_t n) {
    fires on insertion alone. It is load-bearing twice: it says which element the DATA-state escape injects (the
    minimal one is the one needing no resource), and it says whether a `<`-free injection onto an element that is
    ALREADY there can fire at all — adding `onerror` to an <img> whose src still loads fires nothing, so the
-   vector exists only when the hole sits in that very attribute and the payload's own bytes break it. */
-static const struct { const char *tag; const char *event; const char *resource; } AUTOFIRE[] = {
-    { "svg",    "onload",  NULL   },   /* SVG2: the svg element fires `load` when inserted; no resource needed */
-    { "iframe", "onload",  NULL   },   /* HTML §4.8.5: a srcless iframe loads about:blank and fires `load` */
-    { "img",    "onerror", "src"  },
-    { "input",  "onerror", "src"  },
-    { "embed",  "onerror", "src"  },
-    { "source", "onerror", "src"  },
-    { "audio",  "onerror", "src"  },
-    { "video",  "onerror", "src"  },
-    { "link",   "onerror", "href" },
-    { "object", "onerror", "data" },
+   vector exists only when the hole sits in that very attribute and the payload's own bytes break it.
+   `fails` is the value an escape gives that resource so it fails: empty for `img`, whose HTML §4.8.4.3.5
+   "Updating the image data" null-source arm fires `error` with no fetch, so the escape writes the attribute
+   bare; `x`, a relative URL whose fetch must fail, for the others.
+   Each row's event fired after an innerHTML insertion made after the window's `load`, measured in Chrome for
+   Testing 155.0.8059.84 (img with an empty or a failing src; `input` as type=image and `link` as a stylesheet).
+   `<embed src=x onerror>` fired in no insertion mode there, so it is not a row; nor is `svg`, whose `load`
+   Chrome sends an outermost svg only at the document's load and a nested one only at the end of its parse.
+   Named residual. Not covered: a handler added to a page's own `svg` element, which fires in those two cases.
+   Next diff builds: the svg row with its firing condition read from the sink's parse context. Absence shows
+   as: an attribute hole on an `svg` element whose search derives no `<`-free candidate. */
+static const struct { const char *tag; const char *event; const char *resource; const char *fails; } AUTOFIRE[] = {
+    { "iframe", "onload",  NULL,   NULL },   /* HTML §4.8.5: a srcless iframe loads about:blank and fires `load` */
+    { "img",    "onerror", "src",  ""   },
+    { "input",  "onerror", "src",  "x"  },
+    { "source", "onerror", "src",  "x"  },
+    { "audio",  "onerror", "src",  "x"  },
+    { "video",  "onerror", "src",  "x"  },
+    { "link",   "onerror", "href", "x"  },
+    { "object", "onerror", "data", "x"  },
 };
 #define AUTOFIRE_N ((int)(sizeof AUTOFIRE / sizeof AUTOFIRE[0]))
 
@@ -203,7 +211,7 @@ static const struct { const char *tag; const char *event; const char *resource; 
    check whose two sides can actually disagree, which is what stood here and was not: a loop over a build
    constant, looking for a row that build constant contains, returned at row 0 for every input, so the abort
    behind it could not fire for ANY state of the program and asserted nothing about any run. */
-#define AUTOFIRE_INSERTION_N 2
+#define AUTOFIRE_INSERTION_N 1
 typedef char solve_html_autofire_has_an_insertion_row[
     (AUTOFIRE_INSERTION_N >= 1 && AUTOFIRE_INSERTION_N < AUTOFIRE_N) ? 1 : -1];
 
@@ -226,14 +234,26 @@ static int has_attribute(lxb_dom_element_t *el, const char *name) {
     return el && lxb_dom_element_has_attribute(el, (const lxb_char_t *)name, strlen(name));
 }
 
+/* Row `af`'s resource attribute spelled with its failing value into `b`, its value quoted with `vq`: the bare name
+   where that value is empty, which needs no quote whichever separator follows it. */
+static void failing_resource(char *b, size_t n, int af, const char *vq) {
+    int k;
+
+    DCHECK(af >= 0 && af < AUTOFIRE_N && AUTOFIRE[af].resource && AUTOFIRE[af].fails,
+           "a failing resource was spelled for an auto-fire row that names none");
+    k = *AUTOFIRE[af].fails ? snprintf(b, n, "%s=%s%s%s", AUTOFIRE[af].resource, vq, AUTOFIRE[af].fails, vq)
+                            : snprintf(b, n, "%s", AUTOFIRE[af].resource);
+    CHECK(k > 0 && (size_t)k < n, "solve_html: a failing resource did not fit its buffer");
+}
+
 /* THE MINIMAL AUTO-FIRING ELEMENT, chosen by a RULE rather than written down: the first row of the table above
-   that fires with no resource to break. An <img> is not minimal — it needs a src that fails — and that is the
+   that fires with no resource to break. An <img> is not minimal — it needs a src attribute — and that is the
    whole of why it is not what a data-state escape injects.
    ITS SEPARATOR IS CHOSEN THE SAME WAY THE ATTRIBUTE ESCAPES CHOOSE THEIRS, off the same §13.2.5 transition
    pair: §13.2.5.8 "Tag name state" leaves on whitespace to §13.2.5.32 "Before attribute name state" AND on
    U+002F SOLIDUS to §13.2.5.40 "Self-closing start tag state", whose "Anything else" is a parse error that
-   RECONSUMES in the before attribute name state — so `<svg/onload=W>` (W the witness, solve.h) is the spelling for a source that
-   cannot carry a space. Answers 0 when no spelling of it survives this source, which is a search that has not
+   RECONSUMES in the before attribute name state — so `<iframe/onload=W>` (W the witness, solve.h) is the
+   spelling for a source that cannot carry a space. Answers 0 when no spelling of it survives this source, which is a search that has not
    solved and not a capability that is missing. */
 static int firing_element(char *b, size_t n, const SolveDelivered *d) {
     const char *sep = solve_delivered_byte(d, ' ') ? " " : solve_delivered_byte(d, '/') ? "/" : NULL;
@@ -461,8 +481,10 @@ static int construct_name(HoleState st, const Locate *lo, const SolveDelivered *
         /* THE ELEMENT NEEDS A RESOURCE AND HAS NONE, so the escape supplies one that fails. Where it already
            carries one, §13.2.5.33's own duplicate-attribute rule removes ours from the token and the page's
            still loads, so there is nothing to emit and the search is honestly short one spelling. */
-        emit_one(emit, user, &n, d, "%s%s=%sx%s%s%s=%s%s%s%s",
-                 sep, res, vq, vq, sep, ev, vq, solve_witness(), vq, tail);
+        char rs[32];
+
+        failing_resource(rs, sizeof rs, af, vq);
+        emit_one(emit, user, &n, d, "%s%s%s%s=%s%s%s%s", sep, rs, sep, ev, vq, solve_witness(), vq, tail);
     }
     return n;
 }
@@ -569,10 +591,11 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
             /* Fires on insertion alone — the handler is the whole escape. */
             emit_one(emit, user, &n, d, "%s%s%s=%s%s%s%s", q, sep, ev, vq, solve_witness(), vq, tail);
         } else if (name_is(lo->attr, lo->attr_n, res)) {
-            /* THE HOLE IS THE RESOURCE, so the payload's own leading byte breaks it — §@S: `onerror` on an EMPTY
-               src never errors, so an escape that leaves the value empty fires nothing and would be recorded as a
-               search that failed for the wrong reason. */
-            emit_one(emit, user, &n, d, "x%s%s%s=%s%s%s%s", q, sep, ev, vq, solve_witness(), vq, tail);
+            /* THE HOLE IS THE RESOURCE, so the payload's own leading bytes are the row's failing value: nothing
+               for an `img`, whose empty src fails with no fetch, and `x` for the others. A page prefix before
+               the hole stays part of the address, which then has to fail by its fetch. */
+            emit_one(emit, user, &n, d, "%s%s%s%s=%s%s%s%s", AUTOFIRE[af].fails, q, sep, ev, vq, solve_witness(), vq,
+                     tail);
         } else if (!has_attribute(lo->el, res)) {
             /* THE ELEMENT NEEDS A RESOURCE AND HAS NONE, so the escape SUPPLIES one that fails. This is the case a
                rule reading "only where the hole sits in that very attribute" refused, and refusing it is what left
@@ -580,8 +603,10 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
                not load, and an element carrying no src yet is one this escape may give a src to. Where it already
                carries one, §13.2.5.33's duplicate-attribute rule discards ours and the page's still loads — which
                is why the question is asked of the element and not assumed either way. */
-            emit_one(emit, user, &n, d, "%s%s%s=%sx%s%s%s=%s%s%s%s",
-                     q, sep, res, vq, vq, sep, ev, vq, solve_witness(), vq, tail);
+            char rs[32];
+
+            failing_resource(rs, sizeof rs, af, vq);
+            emit_one(emit, user, &n, d, "%s%s%s%s%s=%s%s%s%s", q, sep, rs, sep, ev, vq, solve_witness(), vq, tail);
         }
     }
     return n;

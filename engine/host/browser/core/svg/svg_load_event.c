@@ -5,7 +5,13 @@
  * completely loaded". Measured in Chrome for Testing 155.0.8059.84, an outermost `svg` (one whose parent is not an
  * SVG element, or is a `foreignObject`) that is connected when the document finishes loading gets `load` after
  * readiness is "complete" and before the window's `load`, in tree order and in shadow trees too; one inserted after
- * the window's `load`, or removed before it, gets none. This file builds that half. */
+ * the window's `load`, or removed before it, gets none. This file builds that half.
+ * Named residual. Not covered: the other half Chrome sends, `load` at a nested `svg` (one whose parent is an SVG
+ * element other than `foreignObject`) when the HTML parser pops it, synchronously, in pop order, during a
+ * fragment parse too and before the fragment is placed; a document without a browsing context sends none. Next
+ * diff builds: the tree builder's pop of a nested svg recorded, and the fragment parser dispatching those loads
+ * at a stage before placement. Absence shows as: `<svg><svg onload>` written by innerHTML runs its handler in
+ * Chrome and not here. */
 #include <stddef.h>
 
 #include "check.h"

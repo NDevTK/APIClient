@@ -35217,7 +35217,7 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
        JSON-escaped because the escape IS a LineTerminator — §12.4 puts it outside the comment — so what the
        report carries is a backslash and an `n`, not a byte a payload table could have spelled. */
     int s_evalc = s_poc(ss, "eval", "{state}.note", "\\n" TF_WITNESS);
-    int s_html = s_poc(ss, "innerHTML", "{state}.html", "<svg onload=" TF_WITNESS ">");
+    int s_html = s_poc(ss, "innerHTML", "{state}.html", "<iframe onload=" TF_WITNESS ">");
     int s_url = s_poc(ss, "location", "{state}.next", "javascript:" TF_WITNESS);
     /* THE SOURCE'S BROWSER TRANSFORM, asserted end to end: a breakout through the REAL Location, whose value
        the browser percent-encodes per the fragment set and prefixes with `#`. The apostrophe is not in that set,
@@ -35266,15 +35266,16 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
     /* THE POSITIVE HALF OF THE SAME MECHANISM. The attribute-value write of the same root is a REAL raw-hash
        XSS, and the escape is built entirely out of bytes the fragment set does not hold: the apostrophe leaves
        §13.2.5.37, the solidus is §13.2.5.39's second exit into §13.2.5.40 "Self-closing start tag state" whose
-       "Anything else" reconsumes in §13.2.5.32 "Before attribute name state", the injected `src` is the
-       resource an `onerror` needs to FAIL (the img carries none, so §13.2.5.33's duplicate-attribute rule does
-       not discard ours), and the filler attribute absorbs the template's own closing quote. Every value is
+       "Anything else" reconsumes in §13.2.5.32 "Before attribute name state", the injected bare `src` is the
+       resource an `onerror` needs to FAIL (§4.8.4.3.5's null-source arm; the img carries none, so §13.2.5.33's
+       duplicate-attribute rule does not discard ours), and the filler attribute absorbs the template's own
+       closing quote. Every value is
        quoted because the solidus is not an exit from §13.2.5.38 "Attribute value (unquoted) state" — it is
        appended there — so an unquoted value would swallow the rest of the escape. A payload table could not
        have held this: it is a function of the source's measured byte set AND the element the hole is in. */
     /* The document's first statement evals `'` + location.hash + `'`, so the one delivered value must leave that
        eval parsing: each separator is §12.4's `//`, which the markup tokenizer also reads as one. */
-    int s_attr  = s_poc(ss, "innerHTML", ATTR_SRC, "'//src='x'//onerror='" TF_WITNESS "'//x9pad='");
+    int s_attr  = s_poc(ss, "innerHTML", ATTR_SRC, "'//src//onerror='" TF_WITNESS "'//x9pad='");
     int s_attrd = s_field(ss, "innerHTML", ATTR_SRC, "\"sourceDelivers\":\"\"");
     /* THE STAGES BEHIND EACH OF THOSE ROWS. The rows above assert the PAYLOAD TEXT, which only a real
        derivation followed by a real fire can produce, and nothing here relaxes them — these say WHERE a run
