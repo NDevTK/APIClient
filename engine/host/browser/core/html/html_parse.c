@@ -614,7 +614,7 @@ lxb_status_t html_parse_document_write(lxb_html_document_t *document, const lxb_
         thread_work_end(&tw, THREAD_WORK_HTML_PARSE, size);
         thread_work_charge(THREAD_WORK_HTML_PARSE, size);
     }
-    /* A `CHECK` AND NOT A `DCHECK`: §13.2 tokenization and tree
+    /* A `CHECK` and not a `DCHECK`: §13.2 tokenization and tree
        construction are error-RECOVERING and define no input they reject, so a non-OK status here is the
        allocation floor — and a markup sink that silently dropped its markup in release would be a document
        this engine reports on having never built. */

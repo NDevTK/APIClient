@@ -591,7 +591,7 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
             /* Fires on insertion alone — the handler is the whole escape. */
             emit_one(emit, user, &n, d, "%s%s%s=%s%s%s%s", q, sep, ev, vq, solve_witness(), vq, tail);
         } else if (name_is(lo->attr, lo->attr_n, res)) {
-            /* THE HOLE IS THE RESOURCE, so the payload's own leading bytes are the row's failing value: nothing
+            /* The hole is the resource, so the payload's own leading bytes are the row's failing value: nothing
                for an `img`, whose empty src fails with no fetch, and `x` for the others. A page prefix before
                the hole stays part of the address, which then has to fail by its fetch. */
             emit_one(emit, user, &n, d, "%s%s%s%s=%s%s%s%s", AUTOFIRE[af].fails, q, sep, ev, vq, solve_witness(), vq,
