@@ -1747,9 +1747,9 @@ static uint32_t dec_sig_bloom(uint32_t sig) {
 /* The slot that is a running candidate's question `asked_sig` spelled over its delivered source's unknown on the
  * recorded path, or -1. A question over a delivered source and another root is keyed from the delivered bytes in
  * the candidate (its read answers them as a String) and from the source's unknown on the path: one branch, two
- * keys. It is the first slot at the cursor past the arrivals, where nothing the delivery decided has turned the
- * replay, when that slot touches the delivery and every base of the asked question, which touches none of it,
- * is among the slot's. */
+ * keys. It is the first slot at the cursor past the arrivals and the slots over the delivery alone, which the
+ * candidate answered by the real predicate on its bytes without asking, when that slot touches the delivery and
+ * every base of the asked question, which touches none of it, is among the slot's. */
 static int dec_respelled_at(uint32_t asked_sig) {
     uint32_t recorded, roots;
     int at, total = dec_total();
@@ -1757,7 +1757,7 @@ static int dec_respelled_at(uint32_t asked_sig) {
     if (!asked_sig || concolic_root_sig_delivered(asked_sig) != CONCOLIC_ROOT_SIG_NONE) return -1;
     for (at = g_c; at < total; at++) {
         (void)dec_at(at, &recorded, &roots);
-        if (!dec_key_is_arrival(recorded)) break;
+        if (!dec_key_is_arrival(recorded) && concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_DELIVERED) break;
     }
     if (at == total || concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_TOUCHES) return -1;
     return (dec_sig_bloom(asked_sig) & ~dec_sig_bloom(roots)) == 0 ? at : -1;
