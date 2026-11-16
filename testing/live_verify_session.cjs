@@ -28,6 +28,8 @@
 //   message        the payload is a message's data, which the attack's post step states and Run posts: FIRED
 //   click-message  the message renders only after a trusted click; the test performs the click, then clicks the
 //                  attacker page's button for the post due after that step: FIRED
+//   request        a request-class finding: the page fetches the address its fragment names, and the hit is
+//                  webRequest's record of the delivered document's request to the attacker site: FIRED
 // Exit status 0 is every expectation met.
 //
 //   node testing/live_verify_session.cjs [extension-dir] [case...]
@@ -55,6 +57,7 @@ const PAGES = {
   "/click-message.html": `<button id=go style="position:absolute;left:40px;top:40px;width:120px;height:40px">go</button><div id=out></div>
 <script>var armed=false; go.addEventListener("click",(e)=>{ if(e.isTrusted) armed=true; });
 addEventListener("message",(e)=>{ if(armed) out.innerHTML=e.data; });</script>`,
+  "/request.html": `<div id=out></div><script>fetch(decodeURIComponent(location.hash.slice(1)));</script>`,
 };
 const FIRED = /^verify-result verify-hit \| FIRED IN THE DELIVERED DOCUMENT/;
 const WAITING = /^verify-result verify-wait \| WAITING ON THE PoC'S STEPS/;
@@ -78,6 +81,8 @@ const CASES = {
   "click-message": { page: "/click-message.html", perform: true, posts: true,
                      expect: (st, v, done) => FIRED.test(v) && hit(st) && st.acts.length === 1 &&
                                               done.includes("posted after step 1") },
+  request: { page: "/request.html", perform: false,
+             expect: (st, v) => FIRED.test(v) && hit(st) && st.hits.every((h) => !!h.request) },
 };
 
 /* The person's steps, performed by this test in the delivered page as the person's input, from the acts and

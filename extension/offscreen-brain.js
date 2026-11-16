@@ -1953,7 +1953,7 @@ async function _refireUnder(recipeDigest, session, witness) {
 async function startExploitProbe(msg) {
   _pruneProbeSessions();
   const { waitMs, findingId, sinkName, source, delivery, deliveryPrefix, precondition,
-          principalDemand, principalPins, pinnedSources, recipeDigest } = msg || {};
+          principalDemand, principalPins, pinnedSources, recipeDigest, firesOn } = msg || {};
   let { poc, acts, attack } = msg || {};
   if (!poc) throw new Error("need the engine's poc (the fire-verified breakout input from the @S finding)");
   DCHECK(acts === undefined || (Array.isArray(acts) && acts.length > 0 && acts.every(function (a) {
@@ -1995,6 +1995,9 @@ async function startExploitProbe(msg) {
     diverged,
     findingId: findingId || null, sourceUrl: (msg && msg.sourceUrl) || null,
     sinkName: sinkName || null, waitMs: wait,
+    /* Whether the fire is the delivered document's request to the attacker site (`request-observed`), whose
+       witness is webRequest's record of it (_probeRequestHits), rather than the marker's post. */
+    requestWitness: firesOn === "request-observed",
     /* NO `finishedAt` AND NO `error`. Both were written here, to null, and by nothing else ever — this
        session has no terminal transition: the delivery is performed by the sandboxed page and evidence
        arrives as PROBE_HIT appends to `hits`, so there is no moment at which a session finishes or fails.
@@ -2275,6 +2278,42 @@ function _recordProbeDelivery(commit) {
     ses.delivered = { documentId: commit.documentId, tabId: commit.tabId, frameId: commit.frameId,
                       url: commit.url, at: Date.now(), again: 0 };
   }
+  _probeRequestHits();
+}
+/* The requests to the attacker site webRequest reported leaving a tab's document (background.js's WEB_REQUEST
+   relay of fetch() and XMLHttpRequest traffic), each {documentId, url, method, at}, kept as long as a session
+   is, since a document's request and its commit reach this zone by two relays in either order. */
+const _probeRequests = [];
+/* A request-class finding's firing witness (solve.c's `request-observed`): the request the delivered document
+   sends to a host the attacker site holds, as the browser's webRequest record states it, so nothing runs in
+   the delivered document or the attacker page for it. A session whose delivery has latched takes each such
+   request of that document once, as an attributed hit.
+   Named residual. Not covered: a request of a type other than fetch() and XMLHttpRequest (a navigation, an
+   image or a script load), which the worker does not relay. Next diff builds: the worker relaying every type's
+   onBeforeRequest for the documents a live-verify attacker tab made. Absence shows as: a request-class finding
+   whose door is a subresource load delivered and never answering a hit. */
+function _probeRequestHits() {
+  const now = Date.now();
+  for (let i = _probeRequests.length - 1; i >= 0; i--)
+    if (now - _probeRequests[i].at > PROBE_SESSION_TTL_MS) _probeRequests.splice(i, 1);
+  for (const ses of _probeSessions.values()) {
+    if (!ses.requestWitness || !ses.delivered) continue;
+    for (const r of _probeRequests) {
+      if (r.documentId !== ses.delivered.documentId) continue;
+      if (ses.hits.some(function (h) { return h.request && h.request.requestId === r.requestId; })) continue;
+      ses.hits.push({ id: ses.marker, attributed: true, mismatch: null, postedOrigin: ses.expect.origin, at: r.at,
+                      request: { requestId: r.requestId, url: r.url, method: r.method },
+                      relayedBy: { documentId: r.documentId, origin: ses.expect.origin, tabId: ses.delivered.tabId,
+                                   frameId: ses.delivered.frameId } });
+    }
+  }
+}
+function _recordProbeRequest(ev) {
+  if (ev.ev !== "onBeforeRequest" || !URL.canParse(ev.url)) return;
+  if (attackerSiteReaches(new URL(ev.url)) !== "attacker-site") return;
+  _probeRequests.push({ requestId: ev.requestId, documentId: ev.documentId, url: ev.url, method: ev.method,
+                        at: Date.now() });
+  _probeRequestHits();
 }
 /* A posted marker, relayed by the attacker document's witness (background.js pocAttackerWitness). `facts` is
    the browser's statement of which document relayed it, which must be the attacker document this session armed
@@ -2574,7 +2613,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
            "the service worker sent the event " + JSON.stringify(msg) + " without its tab id or webRequest record");
     if (msg.__evt === "TAB_REMOVED") _onTabRemoved(msg.tabId);
     else if (msg.__evt === "DELIVERY_COMMITTED") _recordProbeDelivery(msg.ev);
-    else if (msg.__evt === "WEB_REQUEST") webRequestEvent(msg.ev);
+    else if (msg.__evt === "WEB_REQUEST") { _recordProbeRequest(msg.ev); webRequestEvent(msg.ev); }
     else if (msg.__evt === "WIRE") wireEvent(msg.ev);
     else DFAIL("the service worker sent the event `" + msg.__evt + "`, which this document does not take");
     return;

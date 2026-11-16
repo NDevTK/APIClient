@@ -215,7 +215,7 @@ void act_list_each_post(const Flow *f, ActPostFn fn, void *ud)
 {
     int called = act_list_called(f), k, s = 0, before = 0;
 
-    DCHECK(act_list_drivable(f), "posts were asked of a flow whose chain has a member no page user can call");
+    if (!act_list_drivable(f)) return;
     for (k = 0; k <= called; k++) {
         for (; s < f->user_acts_n && f->user_act_at[s] <= k; s++) before++;
         if (k == called) break;

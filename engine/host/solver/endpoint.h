@@ -325,7 +325,9 @@ void    endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
    its value delivered through the source's real transform reached this method and path assuming nothing of
    its own; `candidate` when such a run was minted and has not; `no-candidate` when firing cannot check it
    (endpoint.c's witness_payload names what that covers). Neither unverified word is a verdict that the
-   witness is infeasible. */
+   witness is infeasible. A `verified` element carries that run's proof as a fire-verified PoC does: its
+   `attack` (solver/attack.h), `recipeDigest` and `recipe` (solve_record_recipe, in hex), or `proofRefused`
+   naming why that run's acts are not a PoC's. */
 /* Each param: `name`; `location` (`path`|`query`|`body`, which is what the reviewer replays it with);
    `valueClass`; `validValues`; and the optional domain keys below. `valueClass` is `unknown` when some
    observed path minted the param from a value the code did not compute, else `concrete` (the address's two

@@ -55,6 +55,18 @@ void        solve_witness_received(JSContext *ctx, JSValueConst data);
    refusal: text this format refuses, a sink class this build lacks, no witness slot, a search of this instance
    for the finding with another root, the analysis marker, the finding's fired one, or one already asked. */
 int         solve_recipe_member(const char *text, size_t len, const char *marker, const char **why);
+/* The `F` entry's sink field of a recipe that verifies an API record's witness (solver/endpoint.c) rather than
+   fires a sink: no class of this file has the name, so solve_recipe_member refuses it as one it cannot fire. */
+#define SOLVE_RECIPE_RECORD "api-record"
+/* The recipe of the running candidate world when it verifies an API record's witness: the record's `F` entry over
+   the flow's source, the head its delivery sits behind (or NULL), the `ngate` further sources it set, and the
+   world's own entries as a fire's recipe states them. malloc'd, `*len` its length and `digest` its SHA-256.
+   Asserts a candidate flow is switched in.
+   Named residual. Not covered: a re-fire of such a recipe, which solve_recipe_member refuses. Next diff builds:
+   its member seeded as the witness's verification flow under the session's marker, fired at the record's
+   request. Absence shows as: a live verify of an API record answering that the recipe names no sink class. */
+char       *solve_record_recipe(JSContext *ctx, const char *head, char *const *gsrc, char *const *gval, int ngate,
+                                size_t *len, char digest[65]);
 /* solve_recipe_member over the recipe of this instance's finding of (`src`, sink class `sink_name`); 0 when it
    holds none. */
 int         solve_refire(const char *src, const char *sink_name, const char *marker);

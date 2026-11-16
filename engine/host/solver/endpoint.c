@@ -10,6 +10,7 @@
 #include "solver/novelty.h"   /* what a mint or a header gain is worth: its identity against the product */
 #include "solver/pending.h"   /* …and PROV_*, the vocabulary those words spell */
 #include "solver/act_list.h"   /* the acts a sighting's flow performed */
+#include "solver/attack.h"     /* a verification's attack, composed as a PoC's is */
 #include "solver/witness_verify.h"   /* the queue an eligible witness is verified through */
 #include "solver/solve.h"            /* the request class an attacker-chosen host is handed to */
 #include "core/dom/document.h"       /* the base an address prefix is parsed against */
@@ -325,10 +326,44 @@ static void witness_free(Witness *w) {
     w->vcanon = NULL;
 }
 
+/* The verification keys a run of this session has observed (endpoint_verify_observe). A witness filed after its
+   key was observed is verified at the filing. Beside each key is its proof, as a PoC states one: the attack the
+   observing run's world delivered (attack_json) and its recipe (solve_record_recipe) with the recipe's length and
+   SHA-256, all owned; or, where that run's acts are not a PoC's (a member no person calls, or a message whose
+   data the run did not deliver), both NULL and `refused` (static) saying which. */
+typedef struct { char *key; char *attack; char *recipe; size_t recipe_len; char digest[65]; const char *refused; }
+    Verified;
+static Verified *g_verified;
+static int g_verified_n, g_verified_cap;
+
+static const Verified *verified_of(const char *key) {
+    for (int i = 0; i < g_verified_n; i++) if (!strcmp(g_verified[i].key, key)) return &g_verified[i];
+    return NULL;
+}
+static int verified_key(const char *key) { return verified_of(key) != NULL; }
+
 static const char *const wit_verify_token[] = { "no-candidate", "candidate", "verified" };
 
+/* A verified witness's proof on `e`'s record: the `attack`, `recipeDigest` and `recipe` (hex, since its fields
+   hold any octet) of the run that observed its key, as a fire-verified PoC states them. */
+static void witness_proof_json(JsonBuf *b, const Endpoint *e, const Witness *w) {
+    char *key = witness_verify_key(e->method, e->path, w->vcanon);
+    const Verified *v = verified_of(key);
+
+    free(key);
+    DCHECK(v != NULL, "a verified witness has no observed key — endpoint_verify_observe and the filing raise a "
+                      "witness to verified only for a key it holds");
+    if (!v) return;
+    if (v->refused) { json_buf_raw(b, ","); json_buf_key(b, "proofRefused"); json_buf_str(b, v->refused); return; }
+    json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, v->attack);
+    json_buf_raw(b, ","); json_buf_key(b, "recipeDigest"); json_buf_str(b, v->digest);
+    json_buf_raw(b, ","); json_buf_key(b, "recipe"); json_buf_raw(b, "\"");
+    for (size_t k = 0; k < v->recipe_len; k++) json_buf_printf(b, "%02x", (unsigned char)v->recipe[k]);
+    json_buf_raw(b, "\"");
+}
+
 /* One record's `witness` value (endpoint.h): an array with one element per distinct sighting witness, `null`
-   for a sighting no flow stood at, else `{assumed, verification}`. */
+   for a sighting no flow stood at, else `{assumed, verification}`, and a verified one's proof. */
 static void witness_json(JsonBuf *b, const Endpoint *e) {
     DCHECK(e->nwit >= 1, "an @H record carries no sighting witness — every mint and merge files one");
     json_buf_raw(b, "[");
@@ -372,7 +407,9 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
             }
             json_buf_raw(b, "}");
         }
-        json_buf_raw(b, "]}");
+        json_buf_raw(b, "]");
+        if (w->verify == WIT_VERIFY_VERIFIED) witness_proof_json(b, e, w);
+        json_buf_raw(b, "}");
     }
     json_buf_raw(b, "]");
 }
@@ -405,15 +442,6 @@ static char *witness_canon(const Witness *w) {
     return out;
 }
 
-/* The verification keys a run of this session has observed (endpoint_verify_observe). A witness filed after its
-   key was observed is verified at the filing. */
-static char **g_verified;
-static int g_verified_n, g_verified_cap;
-
-static int verified_key(const char *key) {
-    for (int i = 0; i < g_verified_n; i++) if (!strcmp(g_verified[i], key)) return 1;
-    return 0;
-}
 
 /* WHETHER FIRING CAN CHECK THIS WITNESS, and with which value: every entry a String pin on one source, all to
    one value, the source a declared root delivered through the victim's own address, and the value one the
@@ -2239,15 +2267,29 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
         }
     }
     if (raised && !verified_key(key)) {
+        Verified *v;
+        char *const *gsrc, *const *gval, *const *ghead;
+        int ngate = witness_verify_gates(key, &gsrc, &gval, &ghead), no_act, unsolved;
+        char *refused, *dl, *acts = act_list_json(flow_running(), &no_act, &unsolved, &refused, &dl);
+
+        free(acts); free(refused); free(dl);
+
         if (g_verified_n >= g_verified_cap) {
             int nc = g_verified_cap ? g_verified_cap * 2 : 8;
-            char **nv = realloc(g_verified, (size_t)nc * sizeof *nv);
+            Verified *nv = realloc(g_verified, (size_t)nc * sizeof *nv);
             CHECK(nv, "endpoint: OOM recording a verified witness");
             g_verified = nv; g_verified_cap = nc;
         }
-        g_verified[g_verified_n] = reclaim_strdup(key);
-        CHECK(g_verified[g_verified_n], "endpoint: OOM recording a verified witness");
-        g_verified_n++;
+        v = &g_verified[g_verified_n++];
+        *v = (Verified){ .key = reclaim_strdup(key) };
+        v->refused = no_act ? "the run that verified it called a member no person's act calls"
+                   : unsolved ? "the run that verified it handed a message data it did not deliver" : NULL;
+        if (!v->refused) {
+            v->attack = attack_json(ctx, flow_running());
+            v->recipe = solve_record_recipe(ctx, witness_verify_head(key), gsrc, gval, ngate, &v->recipe_len,
+                                            v->digest);
+        }
+        CHECK(v->key && (v->refused || (v->attack && v->recipe)), "endpoint: OOM recording a verified witness");
     }
     witness_free(&own);
     free(path); free(vm); free(vp); free(vc);
@@ -3926,7 +3968,9 @@ void endpoint_free(void) {
         free(g_eps[i].wit);
     }
     free(g_eps); g_eps = NULL; g_eps_n = g_eps_cap = 0;
-    for (int i = 0; i < g_verified_n; i++) free(g_verified[i]);
+    for (int i = 0; i < g_verified_n; i++) {
+        free(g_verified[i].key); free(g_verified[i].attack); free(g_verified[i].recipe);
+    }
     free(g_verified); g_verified = NULL; g_verified_n = g_verified_cap = 0;
     /* And the ask counters beside the array they are a fact about. One process runs many sessions and this is the
        per-session teardown (solver/engine.c resets its own per-session rows on the line that calls this), so a

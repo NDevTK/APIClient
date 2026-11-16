@@ -879,6 +879,13 @@ the payload's code ran in a document of the delivered origin, not that the sink 
   browser's `MessageSender` names a document other than the attacker tab's top frame this session armed, or when
   the posted origin is not the origin of the address this zone built. The posted origin is read in the attacker
   tab's renderer, so it is that renderer's statement of a browser-stamped value.
+- A request-class finding (`firesOn` `request-observed`) is proven by its request leaving, so its firing witness
+  is the browser's: `_recordProbeRequest` reads the worker's relay of webRequest's `onBeforeRequest` for a
+  document's fetch() and XHR traffic (the same relay `lib/web-request.js` reads; webRequest only observes, and the
+  worker sends nothing), keeps each request to a host the configured attacker site holds, and
+  `_probeRequestHits` records an attributed hit for a session whose delivered document (its `documentId`, latched
+  from the commit) made it. No marker is involved, and nothing runs in the delivered document or the attacker
+  page for it.
 - `POC_RAN` is the attacker document's own account of its run; the offscreen records the browser-stated origin
   beside it and treats it as an explanation, never as evidence of a delivery.
 - The marker rides inside the payload, which is delivered in the page's own address, so any script of the

@@ -20,7 +20,7 @@ int act_list_drivable(const struct Flow *f);
    many of the other acts (the person's) stand before it, `route` the act's route (`opener`, `frame` or `none`),
    `origin` (a JSON String) and `data` (JSON) the values `f` delivered for it, and `owned` who holds that origin
    (`attacker-site` or `registered-domain`), all borrowed. A PoC's acts are solved, so both values are delivered,
-   which is asserted. */
+   which is asserted. A flow act_list_json states no acts for (`*no_act`) has no posts either. */
 typedef void (*ActPostFn)(void *ud, int after, const char *route, const char *origin, const char *owned,
                           const char *data);
 void act_list_each_post(const struct Flow *f, ActPostFn fn, void *ud);

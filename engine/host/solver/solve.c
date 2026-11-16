@@ -1536,6 +1536,45 @@ static void fired_answer(const char *key, int truth, int seen, void *ud)
     recipe_add_answer(ud, key, truth);
 }
 
+/* The entries of `r` the running candidate world `f` states of itself: its payload, its further deliveries, the
+   drives it called, the forced arms it took and the replies it consumed. */
+static void recipe_of_world(JSContext *ctx, const Flow *f, Recipe *r)
+{
+    uint64_t *chain;
+    int *doc, called;
+
+    recipe_pieced_of(&r->payload, f->cand_payload);
+    for (int i = 0; i < f->cand_dn; i++) recipe_add_delivery(r, f->cand_dsrc[i], f->cand_dval[i]);
+    called = chain_take(f, &chain, &doc);
+    for (int i = 0; i < called; i++) recipe_add_drive(r, chain[i], doc[i]);
+    free(chain); free(doc);
+    concolic_truths_each(fired_answer, r);
+    trail_replies(ctx, f, r);
+}
+
+char *solve_record_recipe(JSContext *ctx, const char *head, char *const *gsrc, char *const *gval, int ngate,
+                          size_t *len, char digest[65])
+{
+    const Flow *f = flow_running();
+    Recipe *r = recipe_new();
+    char *text;
+
+    CHECK(f != NULL && f->cand_src != NULL && f->cand_payload != NULL,
+          "a record's recipe was taken with no candidate flow switched in");
+    r->sink = reclaim_strdup(SOLVE_RECIPE_RECORD);
+    r->src = reclaim_strdup(f->cand_src);
+    r->root = reclaim_strdup(f->cand_src);
+    r->chain = concolic_source_chain(f->cand_src);
+    r->head = head ? reclaim_strdup(head) : NULL;
+    CHECK(r->sink && r->src && r->root && (!head || r->head), "solve: OOM composing a record's recipe");
+    for (int i = 0; i < ngate; i++) recipe_add_gate(r, gsrc[i], gval[i]);
+    recipe_of_world(ctx, f, r);
+    text = recipe_write(r, len);
+    recipe_digest_hex(text, *len, digest);
+    recipe_free(r);
+    return text;
+}
+
 /* The running flow's recipe (solver/recipe.h), which just fired search `e`'s finding `fd`: the inputs a re-fire
    executes, into `fd`'s recipe, its length, its digest and the marker its witness fired under, empty for the
    request class, whose fire is the request leaving for the attacker's host and whose breakout carries no witness.
@@ -1546,8 +1585,6 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
 {
     const Flow *f = flow_running();
     Recipe *r = recipe_new();
-    uint64_t *chain;
-    int *doc, called;
     CandWitness w;
 
     CHECK(f != NULL && f->cand_payload != NULL, "a fire's recipe was taken with no candidate flow switched in");
@@ -1566,16 +1603,10 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     r->head = e->url_head ? reclaim_strdup(e->url_head) : NULL;
     CHECK(r->sink && r->src && r->root && (!e->url_head || r->head), "solve: OOM composing a fired recipe");
     r->lead = e->lead;
-    recipe_pieced_of(&r->payload, f->cand_payload);
     for (int i = 0; i < e->nsite; i++) recipe_add_write(r, e->site[i].frames, e->site[i].path);
     for (int i = 0; i < e->ngate; i++) recipe_add_gate(r, e->gate_src[i], e->gate_val[i]);
     for (int i = 0; i < e->nco; i++) recipe_add_cosource(r, e->co_src[i]);
-    for (int i = 0; i < f->cand_dn; i++) recipe_add_delivery(r, f->cand_dsrc[i], f->cand_dval[i]);
-    called = chain_take(f, &chain, &doc);
-    for (int i = 0; i < called; i++) recipe_add_drive(r, chain[i], doc[i]);
-    free(chain); free(doc);
-    concolic_truths_each(fired_answer, r);
-    trail_replies(ctx, f, r);
+    recipe_of_world(ctx, f, r);
     fd->recipe = recipe_write(r, &fd->recipe_len);
     recipe_digest_hex(fd->recipe, fd->recipe_len, fd->digest);
     recipe_free(r);

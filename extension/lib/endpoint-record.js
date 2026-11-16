@@ -267,13 +267,28 @@ function isCallSiteProvenance(p) { return CALLSITE_PROVENANCE.indexOf(p) >= 0; }
    record as `_astWitnesses`: distinct `{provenance, acts, assumed, verification}`, where `assumed` is one
    sighting witness's entries (`null` where no flow stood, sorted by the engine), `acts` the act list its flow
    performed (null where unasked or where a called member has no act a person performs), `provenance` the grade
-   of the row it arrived on, and `verification` what firing it established. It is its own pool: no value pool
+   of the row it arrived on, `verification` what firing it established, and `proof` a verified member's proof
+   (witnessProof), null for any other. It is its own pool: no value pool
    reads it, and two witnesses are never joined, since their union would state a combination no flow assumed.
    One (provenance, acts, assumed) triple is one member whose verification only rises, in
    WITNESS_VERIFY_ORDER: a run that reached the request is not taken back by one that has not yet. A method no
    engine row with the key reached has none. Returns rather than mutates. */
 const WITNESS_VERIFY_ORDER = Object.freeze(["no-candidate", "candidate", "verified"]);
-function witnessPoolWith(prior, provenance, acts, assumed, verification, where) {
+/* A verified engine witness element's proof (solver/endpoint.h): {attack, recipe, recipeDigest} or {refused};
+   null for an element that is not verified. extension/bridge.js asserts the element's shape at the seam. */
+function witnessProof(el) {
+  if (el.verification !== "verified") return null;
+  return "proofRefused" in el ? { refused: el.proofRefused }
+    : { attack: el.attack, recipe: el.recipe, recipeDigest: el.recipeDigest };
+}
+function witnessProofIs(proof, verification) {
+  return verification === "verified"
+    ? !!proof && typeof proof === "object" &&
+      (typeof proof.refused === "string" ||
+       (Array.isArray(proof.attack) && typeof proof.recipe === "string" && typeof proof.recipeDigest === "string"))
+    : proof === null;
+}
+function witnessPoolWith(prior, provenance, acts, assumed, verification, proof, where) {
   DCHECK(isCallSiteProvenance(provenance),
          "a sighting witness arrived under the provenance " + JSON.stringify(provenance) + " (" + where + ")");
   DCHECK(assumed === null || Array.isArray(assumed),
@@ -284,16 +299,21 @@ function witnessPoolWith(prior, provenance, acts, assumed, verification, where) 
   DCHECK(assumed === null ? verification === null : WITNESS_VERIFY_ORDER.indexOf(verification) >= 0,
          "a sighting witness arrived with the verification " + JSON.stringify(verification) + " (" + where +
          ") — an asked witness states one of " + WITNESS_VERIFY_ORDER.join("/") + " and an unasked one none");
+  DCHECK(witnessProofIs(proof, verification),
+         "a sighting witness's proof " + JSON.stringify(proof) + " is not a verified member's proof, or a proof " +
+         "arrived on another (" + where + ")");
   const have = prior === undefined ? [] : checkWitnessPool(prior, where);
   const key = JSON.stringify([provenance, acts, assumed]);
   const at = have.findIndex((p) => JSON.stringify([p.provenance, p.acts, p.assumed]) === key);
   if (at < 0) {
-    return have.concat([{ provenance: provenance, acts: acts, assumed: assumed, verification: verification }]);
+    return have.concat([{ provenance: provenance, acts: acts, assumed: assumed, verification: verification,
+                          proof: proof }]);
   }
   if (assumed === null ||
       WITNESS_VERIFY_ORDER.indexOf(verification) <= WITNESS_VERIFY_ORDER.indexOf(have[at].verification)) return have;
   return have.map((p, i) => i === at
-    ? { provenance: p.provenance, acts: p.acts, assumed: p.assumed, verification: verification } : p);
+    ? { provenance: p.provenance, acts: p.acts, assumed: p.assumed, verification: verification, proof: proof }
+    : p);
 }
 
 // Asserts a stored pool's shape: a non-empty list of {provenance, acts, assumed, verification}, as
@@ -304,9 +324,10 @@ function checkWitnessPool(pool, where) {
                            (p.acts === null || Array.isArray(p.acts)) &&
                            (p.assumed === null ? p.verification === null && p.acts === null
                                                : Array.isArray(p.assumed) &&
-                                                 WITNESS_VERIFY_ORDER.indexOf(p.verification) >= 0)),
+                                                 WITNESS_VERIFY_ORDER.indexOf(p.verification) >= 0) &&
+                           witnessProofIs(p.proof, p.verification)),
          "a method's witness pool " + JSON.stringify(pool) + " is not a non-empty list of {provenance, acts, " +
-         "assumed, verification} (" + where + ") — witnessPoolWith is its one writer");
+         "assumed, verification, proof} (" + where + ") — witnessPoolWith is its one writer");
   return pool;
 }
 

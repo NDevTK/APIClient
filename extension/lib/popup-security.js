@@ -955,6 +955,8 @@ function renderSecurityPanel() {
       if (item.pinnedSources)   probeObj.pinnedSources = item.pinnedSources;
       // The finding's recipe, by its digest: the session fires it under a marker of its own before delivering.
       if (item.recipeDigest)    probeObj.recipeDigest = item.recipeDigest;
+      // What proves the fire (solve.c's `firesOn`): a request-class finding's proof is its request leaving.
+      probeObj.firesOn = item.firesOn;
       var probe = JSON.stringify(probeObj);
       var verifyBtn = domElement("button", { class: "verify-btn", "data-probe": probe, "data-key": key },
                                  ["Verify in real Chrome"]);
@@ -1633,10 +1635,15 @@ async function _handleVerify(btn) {
     resultEl.textContent = "verify error: " + (err && err.message || err); btn.disabled = false; btn.textContent = prev;
   }
 }
-/* Who posted the attributed marker, as the browser stamps a message's origin, and which document relayed it. */
+/* Who posted the attributed marker, as the browser stamps a message's origin, and which document relayed it; or,
+   for a request-class finding, the request webRequest observed leaving the delivered document. */
 function _hitOrigin(h) {
   DCHECK(typeof h.postedOrigin === "string" && !!h.relayedBy,
-         "a probe hit reached the panel without its posted origin or relaying document — _recordProbeHit writes both");
+         "a probe hit reached the panel without its posted origin or relaying document — _recordProbeHit and " +
+         "_recordProbeRequest write both");
+  if (h.request)
+    return " The browser's webRequest record shows the delivered document (" + h.postedOrigin + ") sending " +
+           h.request.method + " " + h.request.url + ", a host on the attacker site.";
   return " The marker was posted from " + h.postedOrigin + " (the origin the browser stamps on a message) to the "
     + "attacker page, whose witness relayed it.";
 }
@@ -1723,17 +1730,22 @@ async function _pollVerify(resultEl, marker, blockers) {
       // delivered document, which is what a fired sink produces and is not the same statement as "the sink
       // produced it" — see the section comment above for why no evidence the hook can carry closes that gap.
       resultEl.textContent =
-        "FIRED IN THE DELIVERED DOCUMENT — the payload posted this session's marker back from the delivered "
-        + "origin to the attacker page that opened it, so the payload’s code RAN in real Chrome under the page’s "
-        + "own CSP and Trusted-Types. "
+        (fired.request
+          ? "FIRED IN THE DELIVERED DOCUMENT — the delivered document sent a request to the attacker's host, "
+            + "observed by the browser as it left, so the page chose that host from the delivered bytes in real "
+            + "Chrome. "
+          : "FIRED IN THE DELIVERED DOCUMENT — the payload posted this session's marker back from the delivered "
+            + "origin to the attacker page that opened it, so the payload’s code RAN in real Chrome under the page’s "
+            + "own CSP and Trusted-Types. ")
         + (blockers.length
             ? "But the engine predicted this vector was dead (" + _blockerNames(blockers) + "), so its policy "
               + "read DIVERGES from Chrome here: the model that called it blocked is wrong (an engine-fidelity "
               + "bug to investigate). "
             : "That is what a fired sink produces, and the engine’s model agrees with Chrome. ")
-        + "NOT proof the SINK produced the post: any script of the delivered origin that holds the marker can "
-        + "post it. A post from another origin is refused; one from the delivered origin is irreducible by this "
-        + "mechanism."
+        + (fired.request ? ""
+           : "NOT proof the SINK produced the post: any script of the delivered origin that holds the marker can "
+             + "post it. A post from another origin is refused; one from the delivered origin is irreducible by "
+             + "this mechanism.")
         + (snap.acts ? " This panel does not see the PoC's steps performed: the fire is the PoC verified when it "
                        + "came after you performed them." : "")
         + _stepsSentence(snap)

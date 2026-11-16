@@ -575,7 +575,7 @@ function learnFromAstCallSite(docData, interfaceName, callSite, scriptUrl) {
     for (const el of callSite.witness) {
       m._astWitnesses = witnessPoolWith(m._astWitnesses, callSite.provenance, el === null ? null : el.acts,
                                         el === null ? null : el.assumed, el === null ? null : el.verification,
-                                        where);
+                                        el === null ? null : witnessProof(el), where);
     }
   }
   /* …and the facts it states beside its mark, folded field by field (lib/endpoint-record.js's recordFactsJoin).

@@ -54,7 +54,9 @@ const hasHole = (s) => astAddressHasHole(s || "");
    flow stood, else `{acts, assumed, verification}`: the acts the sighting's flow performed (a PoC's act list, or
    null where a called member has no act a person can perform), the sighting's entries — `{source, value, kind}`
    per pin, `{decision, taken}` per assumed branch, `{decision, completion}` per assumed native completion — and
-   one of WITNESS_VERIFICATIONS. A row from an engine build that predates the
+   one of WITNESS_VERIFICATIONS; a `verified` element adds its proof as a PoC states one (`attack`, `recipe`,
+   `recipeDigest`), or `proofRefused` saying why the run that verified it is not one. A row from an engine build
+   that predates the
    key carries none, and then no row does (one instance emits one document shape). Beside `witnessClass`:
    `unasked` is exactly the row whose every element is `null` (the class is a MAX over the same sightings), and
    a `may-rest-on` row has a sighting whose path pinned a value, so some element holds a pin. */
@@ -100,14 +102,22 @@ function docWitness(row, f) {
   for (let j = 0; j < w.length; j++) {
     const el = w[j], g = f + ".witness[" + j + "]";
     if (el === null) continue;
-    if (!docIsRecord(el) || Object.keys(el).sort().join(",") !== "acts,assumed,verification" ||
+    const keys = docIsRecord(el) ? Object.keys(el).sort().join(",") : null;
+    if (!(keys === "acts,assumed,verification" ||
+          (el.verification === "verified" && (keys === "acts,assumed,attack,recipe,recipeDigest,verification" ||
+                                              keys === "acts,assumed,proofRefused,verification"))) ||
         !(el.acts === null || Array.isArray(el.acts)) || !Array.isArray(el.assumed) ||
         WITNESS_VERIFICATIONS.indexOf(el.verification) < 0)
       return g + " is neither null nor {acts: [...]|null, assumed: [...], verification: " +
-             WITNESS_VERIFICATIONS.join("|") + "}";
+             WITNESS_VERIFICATIONS.join("|") + "} with a verified one's proof or its refusal";
     if (el.acts !== null) {
       const whyAct = docEach(el.acts, g + ".acts", docSinkAct);
       if (whyAct !== null) return whyAct;
+    }
+    if ("proofRefused" in el && !docIsName(el.proofRefused)) return g + ".proofRefused is not a non-empty reason";
+    if ("attack" in el) {
+      const whyProof = docRecipe(el.recipe, el.recipeDigest, g) || docSinkAttack(el.attack, g + ".attack", el.acts);
+      if (whyProof !== null) return whyProof;
     }
     if (el.verification !== "no-candidate" && el.assumed.length === 0)
       return g + " assumed nothing and still names a verification run";
