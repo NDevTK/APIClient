@@ -243,6 +243,11 @@ typedef struct {
        mints (the navigable the instance started in, which the host loaded) was not. A creation fact, so like
        `is_popup` the delta has nothing to capture. */
     uint8_t created_by_web_content;
+    /* HTML §7.3.2 "Browsing contexts"' is auxiliary as this navigable was created: set where a page's window open
+       steps created it with an opener, here (window_proxy_new) or in a peer, which the host states
+       (navigable_root_opener). An attack world's opener (solver/attacker_window.c) is the attacker's own
+       navigation and leaves it clear. A creation fact, like `is_popup`. */
+    uint8_t opened_by_page;
     /* §7.2.2.1's `closed` is two facts and the getter is their or: "true if this's navigable is null or its is
        closing is true". They happen at two times: `close()` sets is-closing at its own call and queues the
        destruction; §7.3.1.6 "Navigable destruction"'s destroy-a-child-navigable queues one without setting
@@ -1102,6 +1107,25 @@ bool window_proxy_created_by_web_content(JSValueConst proxy)
     return p->created_by_web_content != 0;
 }
 
+/* See the field; a creation fact, read off the opaque for created_by_web_content's reason. */
+bool window_proxy_opened_by_page(JSValueConst proxy)
+{
+    const ProxyData *p = JS_GetOpaque(proxy, g_proxy_class);
+
+    DCHECK(p != NULL, "something that is not a WindowProxy was asked whether a page opened it");
+    return p->opened_by_page != 0;
+}
+
+void window_proxy_set_opened_by_page(JSValueConst proxy)
+{
+    ProxyData *p = JS_GetOpaque(proxy, g_proxy_class);
+
+    DCHECK(p != NULL && !p->is_auxiliary && !p->opened_by_page && JS_IsUndefined(p->parent),
+           "a navigable was stated as opened by a page after it had an opener or a parent — the host states it once, "
+           "when it roots a top-level traversable a peer's window open steps created");
+    p->opened_by_page = 1;
+}
+
 /* The self proxy's realm is the one asking and is already built, so nothing is materialized. Its own step because
    it is the one case where the realm precedes the proxy. */
 static void proxy_adopt_realm(JSContext *ctx, JSValueConst proxy, JSContext *realm)
@@ -1236,6 +1260,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
     p->parent = JS_DupValue(ctx, parent);
     p->opener = JS_DupValue(ctx, opener);
     p->is_auxiliary = !JS_IsNull(opener);   /* §7.3.2.1: only the auxiliary create is given an opener */
+    p->opened_by_page = p->is_auxiliary;
     /* §7.3.1.3: a navigable is created with no container and then given one ("Let navigable be a new navigable …
        Set element's content navigable to navigable"), so this mint states the pre-operation value and §7.4's
        create writes the link (window_proxy_set_container). An auxiliary navigable keeps it: §7.3.1.7 step 8
@@ -1386,6 +1411,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
     p->parent = JS_DupValue(ctx, parent);
     p->opener = JS_DupValue(ctx, opener);
     p->is_auxiliary = !JS_IsNull(opener);   /* §7.3.2.1: only the auxiliary create is given an opener */
+    p->opened_by_page = p->is_auxiliary;
     p->container = JS_NULL;   /* §7.3.1.3's link is written by the create, exactly as it is for a local one */
     p->doc = doc;
     p->creator = flow_running_world();
@@ -4147,6 +4173,7 @@ static bool proxy_record_valid(const void *rec)
     const ProxyData *p = rec;
 
     return p->doc != 0 && p->origin != NULL && p->name_known <= 1 && p->is_popup <= 1 && p->is_auxiliary <= 1 &&
+           p->opened_by_page <= 1 &&
            p->ever_navigated <= 1 && p->created_by_web_content <= 1 && p->closing <= 1 && p->destroyed <= 1 &&
            p->bc_discarded <= 1 && (p->realm != NULL) == JS_IsObject(p->window);
 }

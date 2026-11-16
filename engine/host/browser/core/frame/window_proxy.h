@@ -937,5 +937,10 @@ void window_proxy_clear_initial_about_blank(JSValueConst proxy);
    history has grown past a single entry. True for every navigable §7.4 created (window_proxy_new), false for
    the one the instance started in (window_proxy_new_self), which the host loaded. */
 bool window_proxy_created_by_web_content(JSValueConst proxy);
+/* Whether a page's window open steps created this navigable with an opener (HTML §7.3.2's is auxiliary at its
+   creation), which an attack world's opener does not make true. The setter is the host's statement for a
+   top-level traversable a peer created, made once while rooting it (navigable_root_opener). */
+bool window_proxy_opened_by_page(JSValueConst proxy);
+void window_proxy_set_opened_by_page(JSValueConst proxy);
 
 #endif
