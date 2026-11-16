@@ -26,7 +26,7 @@ const server = createServer((req, res) => {
   conditions.set(path, (conditions.get(path) || []).concat([[inm, ims]]));
   const head = { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' };
   if (path === '/fresh' || path === '/inval' || path === '/part' || path === '/pf' ||
-      path === '/kept' || path === '/opq') head['Cache-Control'] = 'max-age=600';
+      path === '/kept' || path === '/opq' || path === '/pagepost') head['Cache-Control'] = 'max-age=600';
   if (req.method === 'OPTIONS') head['Access-Control-Allow-Headers'] = 'X-Probe';
   if (path === '/nostore') head['Cache-Control'] = 'no-store, max-age=600';
   if (path === '/vary') { head['Cache-Control'] = 'max-age=600'; head.Vary = 'X-Probe'; }
@@ -63,12 +63,14 @@ ZONE.senderIsExtensionDocument = (s) => s === PERSON;
    default each request is its own document of the page's partition, since the cache is the partition's and a
    byte-identical send of one document is answered by lib/send-coalesce.js, not by the cache. */
 let documents = 0;
-async function pageRead(page, url, headers, zone = ZONE, docKey = `engine:${new URL(page).origin}#${++documents}`) {
+async function pageRead(page, url, headers, zone = ZONE, docKey = `engine:${new URL(page).origin}#${++documents}`,
+                        method = 'GET') {
   const origin = new URL(page).origin;
   const space = origin === 'null' ? 'loopback' : zone.safeFetchDocumentAddressSpace(page, null);
   const r = await zone.safeFetch(url, {
     pageOrigin: origin, destination: '', mode: 'cors', provenance: 'observed', pinned: 'unpinned',
-    driven: 'undriven', address: 'concrete', method: 'GET', body: null, actor: 'page', credentialed: false, credentials: 'same-origin', useCorsPreflight: false,
+    driven: 'undriven', address: 'concrete', method, body: method === 'GET' ? null : 'x',
+    bodyClass: method === 'GET' ? 'none' : 'concrete', actor: 'page', credentialed: false, credentials: 'same-origin', useCorsPreflight: false,
     headers, doc: zone.docRecord('observed', 'undriven', 'unpinned', NAVIGABLE_NOTICE.sandbox.none, space),
     identity: await zone.pageRequestIdentity(origin, page, docKey, url, 'same-origin', 'cors',
                                              'strict-origin-when-cross-origin', page) });
@@ -119,6 +121,13 @@ const ROWS = [
       await pageGet(PAGE_A, `${A}/inval`);
       return [['GET /inval before the POST', before, 1], ['POST /inval', count('POST', '/inval'), 1],
               ['GET /inval', count('GET', '/inval'), 2]]; } },
+  /* RFC 9111 §4: a stored GET response does not answer a POST, which Fetch §4.6 asks the cache about too. */
+  { label: "a page's POST to a URL the cache holds is sent, and invalidates the entry", run: async () => {
+      await pageGet(PAGE_A, `${A}/pagepost`);
+      const post = await pageRead(PAGE_A, `${A}/pagepost`, [], ZONE, undefined, 'POST');
+      await pageGet(PAGE_A, `${A}/pagepost`);
+      return [['POST answered', post.refused, null], ['POST /pagepost', count('POST', '/pagepost'), 1],
+              ['GET /pagepost', count('GET', '/pagepost'), 2]]; } },
   { label: 'two opaque top-level documents are two partitions, and each hits its own entry', run: async () => {
       const page = 'data:text/html,<p>opaque';
       await pageGet(page, `${A}/opq`, undefined, ZONE, 'engine:opaque-1');

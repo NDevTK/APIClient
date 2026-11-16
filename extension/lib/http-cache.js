@@ -272,18 +272,20 @@ function _httpCacheCandidates(cache, url, fields) {
     return _httpCacheVaryMatches(e, fields);
   });
 }
-/* RFC 9111 §4 "Constructing Responses from Caches" for a GET to `url` with the header fields `fields` at
-   `nowMs`: the most recent candidate (by `Date`, §4). It answers the request, `fresh`, when it has no
+/* RFC 9111 §4 "Constructing Responses from Caches" for a `method` request to `url` with the header fields
+   `fields` at `nowMs`. Fetch §4.6 asks it for every method, and §4 reuses a stored response only where "the
+   request method associated with the stored response allows it to be used for the presented request": every
+   entry is a GET's (httpCacheStorable), so a request of another method has no candidate. Otherwise it is the
+   most recent candidate (by `Date`, §4). It answers the request, `fresh`, when it has no
    `no-cache`, is fresh (§4.2: freshness_lifetime > current_age) and is within the request's own `no-cache`,
    `max-age` and `min-fresh` (§5.2.1). Otherwise it is one Fetch §4.6 must validate ("If storedResponse is a
    stale response, then set the revalidatingFlag"), which needs a validator (§4.3.1), and one with none is no
    answer. Answers {entry, age, fresh} or null. */
 function httpCacheSelect(cache, url, method, fields, nowMs) {
-  DCHECK(method === "GET", "a " + method + " asked the cache for a stored response — RFC 9111 §4 makes a cache " +
-         "write through an unsafe method, and this cache stores GETs only");
   var best = null;
   _httpCacheCandidates(cache, url, fields).forEach(function (e) {
-    if (best === null || e.dateValue >= best.dateValue) best = e;
+    DCHECK(e.method === "GET", "the cache holds a " + e.method + " response — httpCacheStorable stores GETs only");
+    if (e.method === method && (best === null || e.dateValue >= best.dateValue)) best = e;
   });
   if (best === null) return null;
   var req = _httpCacheDirectives(fields.get("cache-control"));
