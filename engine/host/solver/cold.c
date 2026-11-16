@@ -198,8 +198,12 @@ bool cold_census(ColdCensus *out)
         out->head_entries += e;
         out->head_bytes += b;
 
-        out->dom_head_entries += f->dom_n;
-        out->dom_head_bytes += dom_cow_head_bytes(f->dom_cap);
+        /* The running flow's DOM head is dom_cow's, as its decisions are decide.c's. */
+        int dom_n = f->dom_n, dom_cap = f->dom_cap;
+
+        if (f == flow_running()) (void)dom_buf_current(&dom_n, &dom_cap);
+        out->dom_head_entries += dom_n;
+        out->dom_head_bytes += dom_cow_head_bytes(dom_cap);
 
         out->job_count += flow_jobs_held(f);
         /* THE REGISTER'S LENGTH AND ITS BYTES — a FOOTPRINT row of this memory walk, not a debt, which is what

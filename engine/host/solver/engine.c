@@ -12720,6 +12720,8 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
     cow_unapply(ctx, (CowDelta *)f->delta);
     cow_set_current(NULL);
     dom_unapply();                                  /* DOM twin of cow_unapply: restore the baseline document */
+    DCHECK(f->dom == NULL && f->dom_base == NULL,
+           "a switched-in flow still holds its DOM head or base chain — the switch-in hands both to dom_cow");
     f->dom = dom_buf_take(&f->dom_n, &f->dom_cap);  /* detach this flow's DOM head so the global is empty for the next flow */
     f->dom_base = dom_base_take();                  /* ...and its shared base chain (NULL until a DOM fork) */
     flow_set_running(NULL);
@@ -12746,6 +12748,10 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
     cow_apply(ctx, (CowDelta *)f->delta);
     dom_buf_load(f->dom, f->dom_n, f->dom_cap);   /* attach this flow's DOM head (NULL/0 for a fresh flow = empty) */
     dom_base_load(f->dom_base);                   /* ...and its base chain, BEFORE dom_apply walks it */
+    /* Both are dom_cow's until the switch-out takes them back: the run grows the head by realloc and a fork
+       replaces the base, so a copy left here would name freed memory. */
+    f->dom = NULL; f->dom_n = f->dom_cap = 0;
+    f->dom_base = NULL;
     dom_apply();                                  /* DOM twin of cow_apply: replay this flow's document writes */
     /* A fresh flow carries no recorded path, asserted at the line that would drop one. The branches below are told
        apart by `started` alone, so a flow whose installer set `dec_blob` and left the bit clear takes decide_enter
@@ -12840,6 +12846,8 @@ static void flow_finish(JSContext *ctx, Flow *f) {   /* f completed: tear down i
     decide_leave(ctx);
     cow_unapply(ctx, (CowDelta *)f->delta); cow_set_current(NULL);
     dom_unapply();
+    DCHECK(f->dom == NULL && f->dom_base == NULL,
+           "a finishing flow still holds its DOM head or base chain — the switch-in hands both to dom_cow");
     f->dom = dom_buf_take(&f->dom_n, &f->dom_cap);
     f->dom_base = dom_base_take();
     flow_set_running(NULL);
@@ -13709,10 +13717,12 @@ static void engine_owners_walk(EngineOwners *w) {
         long before = w->heads.entries + w->heads.pod + w->heads.rec, head, dec_n = 0, recipe;
         int64_t rework;
 
+        const void *dom = f == flow_running() ? dom_buf_current(NULL, NULL) : f->dom;
+
         flow_owned_add(f, &ob);
         if (f->delta) cow_delta_head_split(f->delta, &w->heads);
-        head = w->heads.entries + w->heads.pod + w->heads.rec - before + (long)c_alloc_block(f->dom);
-        w->own[FLOOR_OWN_DOM_HEADS] += (long)c_alloc_block(f->dom);
+        head = w->heads.entries + w->heads.pod + w->heads.rec - before + (long)c_alloc_block(dom);
+        w->own[FLOOR_OWN_DOM_HEADS] += (long)c_alloc_block(dom);
         if (f->pin_blob) {
             w->own[FLOOR_OWN_PINS] += (long)concolic_pins_blob_blocks(f->pin_blob);
             head += (long)concolic_pins_blob_blocks(f->pin_blob);

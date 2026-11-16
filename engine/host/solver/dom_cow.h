@@ -375,6 +375,10 @@ void dom_apply(void);       /* parked -> flow: restore the flow's values over th
 /* Park/resume the delta buffer as an opaque handle (the scheduler stores it on the Flow as void*). */
 void *dom_buf_take(int *n, int *cap);          /* detach the current buffer (returns it; delta now empty) */
 void dom_buf_load(void *buf, int n, int cap);  /* attach a parked buffer as the current delta */
+/* The current buffer, still attached (borrowed; NULL when empty), with its entry count and capacity: the running
+   flow's head, which a run may grow and move, so a reader of the running flow's head reads it here. Either out
+   pointer may be NULL. */
+const void *dom_buf_current(int *n, int *cap);
 /* Free a PARKED buffer — the head's entries and the nodes the flow CREATED, which die with it. It must be a
    parked one: the creations are destroyed deep, and a head still applied has them in the tree (asserted where
    they are released). Call it BEFORE dom_base_release: a head node inserted under a segment's node is that

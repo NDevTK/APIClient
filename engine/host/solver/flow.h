@@ -826,9 +826,11 @@ typedef struct Flow {
     void *delta;           /* this flow's isolated heap COW delta (CowDelta*), applied while running */
     void *dom; int dom_n, dom_cap;   /* this flow's isolated DOM COW delta head buffer (dom_cow), swapped with the
                                         heap delta at every context switch, so each flow sees its own document and a
-                                        rewind restores it exactly. Detached via dom_buf_take while parked. */
+                                        rewind restores it exactly. Held here only while parked: switched in, the
+                                        head is dom_cow's (dom_buf_current) and these are NULL and 0. */
     void *dom_base;        /* the shared immutable base-segment chain below the head (dom_cow_fork): a snapshot-
-                              forked sibling references the parent's O(N) DOM delta in O(1). NULL until a fork. */
+                              forked sibling references the parent's O(N) DOM delta in O(1). NULL until a fork,
+                              and NULL while switched in, when dom_cow holds it. */
     void *dec_blob;        /* suspended decision state while paused (decide_suspend) */
     void *pin_blob;        /* suspended pin state while paused (concolic_pins_suspend) */
     /* This flow's own live fetches and the synchronous requests it is blocked on, resolved when its scripts and

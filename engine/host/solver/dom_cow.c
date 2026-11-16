@@ -3108,3 +3108,9 @@ int dom_cow_head_values_put(void *buf, int n, const JSValue *vals, int n_vals) {
    O(1), and it carries the inserted-node (kind-1) entries the copy dropped as pointer-fragile. */
 void *dom_buf_take(int *n, int *cap) { void *b = g_dom_undo; *n = g_dom_undo_n; *cap = g_dom_undo_cap; g_dom_undo = NULL; g_dom_undo_n = 0; g_dom_undo_cap = 0; return b; }
 void dom_buf_load(void *buf, int n, int cap) { g_dom_undo = (DomUndo *)buf; g_dom_undo_n = n; g_dom_undo_cap = cap; }
+const void *dom_buf_current(int *n, int *cap)
+{
+    if (n) *n = g_dom_undo_n;
+    if (cap) *cap = g_dom_undo_cap;
+    return g_dom_undo;
+}
