@@ -1601,8 +1601,9 @@ static int tf_dk_pay(JSContext *ctx) {
 /* The sale documents' act (fixture/sale.h): `listed` once a bill has named an owed request, `gave` the members
    the reclaim edge then gave back, `relisted` whether the bill still named the request after them, `moved` the
    asks `salefloor`'s floor then answered by moving a stub's bytes or a frozen segment to the disk tier (asked
-   while either is here, so the floor's shed past them is not asked), `wide` that `salewide`'s act ran. */
-static struct { int listed; long gave; int relisted; int floor; long moved; int wide; } g_tf_sale;
+   while either is here), `shed` the asks past them it answered before the floor (a snapshot shed, a trim, the
+   sale's block), `wide` that `salewide`'s act ran. */
+static struct { int listed; long gave; int relisted; int floor; long moved, shed; int wide; } g_tf_sale;
 
 /* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
@@ -1779,8 +1780,8 @@ static void tf_keep_watch(void) {
    in through the allocator's refusal edge (engine_reclaim_at_rest), before anything is paid, and answers the
    bill as it stands after. It stops when no member but that one is resident; `sale` then asks the edge once more,
    whose exit at the floor moves a written stub's bytes to the disk tier, and `salefloor` asks it while a written
-   stub's bytes or a segment no pin reaches is here, each answer a move to the disk tier. A held member is never
-   sold. */
+   stub's bytes or a segment no pin reaches is here, each answer a move to the disk tier, then until it answers at
+   the floor. A held member is never sold. */
 /* The written stubs whose bytes are here rather than on the disk tier. */
 static int tf_bytes_resident(void) {
     int n = 0;
@@ -1979,6 +1980,7 @@ static const char *tf_sale_act(const char *urls) {
         while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_sale.gave++;
         while (at_floor && tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) g_tf_sale.moved++;
         while (at_floor && cow_chain_loose() > 0 && engine_reclaim_at_rest() > 0) g_tf_sale.moved++;
+        while (at_floor && engine_reclaim_at_rest() > 0) g_tf_sale.shed++;
         if (at_floor) tf_floor_lift();
         urls = engine_pending_fetches();
         g_tf_sale.relisted = strstr(urls, owed[i]) != NULL;
@@ -20800,7 +20802,7 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    the census's survey of its parked ring named the machine. sale-anchor-written: in `sale`, no sale waited on a
    keyed read's anchor. */
 /* sale-chain-spill-returns: in salefloor, asked on after the sales, the floor moved a frozen segment to the disk
-   tier, a restore read one back, and the owing member reported. sale-cell-*: as sale-forced-returns, for a member
+   tier, then shed the written stubs' snapshots before it answered, and the owing member reported. sale-cell-*: as sale-forced-returns, for a member
    whose head holds a closure cell made before its fork, its report reading the cell back. sale-asyncres-written:
    the census's survey of a sold member's parked reaction met no await continuation's resume frame or resolving
    function without a writer. sale-asyncres-returns: as sale-forced-returns, for the member sold in that parked
@@ -21653,8 +21655,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&cs, &cswhy, g_tf_sale.floor == 1 && g_tf_sale.moved > 0 && tf_census_row(js, "_cold", "chainSpilled") > 0,
              "NOT ARMED: with the floor placed, no ask after the sales moved a frozen segment to the disk tier "
              "(`chainSpilled`)");
-    fold_row(&cs, &cswhy, tf_census_row(js, "_cold", "chainFilled") > 0,
-             "no frozen segment on the disk tier was read back by a restore within the session (`chainFilled`)");
+    fold_row(&cs, &cswhy, g_tf_sale.shed > 0 && tf_census_row(js, "_cold", "snapsShed") > 0,
+             "past the moves, the floor shed no written stub's snapshot (`snapsShed`) before it answered");
     fold_row(&cs, &cswhy, param_value_is(js, "/api/sl-floor-done", "b", "22"),
              "NOT REACHED: the member owing /api/sl-floor-owed did not report within the session after frozen "
              "segments of its chain went to the disk tier");
