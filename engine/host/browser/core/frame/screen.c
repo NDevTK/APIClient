@@ -90,7 +90,7 @@ static const char *const SCR_NAME[] = { SCREEN_MEMBERS(SCREEN_NAME_ONE) };
    each of those is two spellings of one fact, and the one that would go wrong is silent — a joint naming
    `{screen.availWidth}` where the mint named something else composes a key no report can look up, which is
    the defaulted-field defect standing between an observed constraint and an emitted domain.
-   THE SHAPE IS THE SOURCE IN BRACES, which is what concolic_new asserts of a source. */
+   The shape is the source in braces, which is what concolic_new asserts of a source. */
 #define SCREEN_SRC_ONE(id, str)  "screen." str,
 #define SCREEN_HOLE_ONE(id, str) "{screen." str "}",
 static const char *const SCR_SRC[]  = { SCREEN_MEMBERS(SCREEN_SRC_ONE) };
@@ -251,7 +251,7 @@ static JSValue js_screen_get(JSContext *ctx, JSValueConst this_val, int magic)
    spelled from ONE token, and the source is the DISPLAY rather than the document, so it is not keyed per realm
    the way viewport.c's members are (a UA presents every document of a page on one screen; it presents each in
    its own viewport).
-   THE SHAPE IS THAT TOKEN IN BRACES AND THE SOURCE IDENTITY IS IT BARE — concolic_new asserts it. */
+   The shape is that token in braces and the source identity is it bare; concolic_new asserts it. */
 static void screen_env(JSContext *ctx, JSValueConst rec, int idx, JSValue example)
 {
     JSValue v;

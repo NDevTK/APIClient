@@ -1481,7 +1481,7 @@ void concolic_assumed_decisions_each(ConcolicDecisionVisit visit, void *ud);
    Borrowed for the visit; the visitor must not write the constraint. */
 typedef void (*ConcolicTruthVisit)(const char *key, int truth, int seen, void *ud);
 void concolic_truths_each(ConcolicTruthVisit visit, void *ud);
-/* THE SUBJECT OF A COMPARISON RESULT — the identity (concolic_ident_c) of the unknown operand the predicate is
+/* The subject of a comparison result: the identity (concolic_ident_c) of the unknown operand the predicate is
    about, borrowed: the key every domain row about that operand is filed and read under, so a check reaches
    every later read of the same value whichever variable, parameter or property holds it, and two values whose
    display shapes coincide (`o["a.b"]` and `o.a.b`) never share a row. Present exactly when the pin is
@@ -1521,9 +1521,9 @@ void        concolic_exclude(const char *ident, const char *tok);
    and keeps it; only reads TAKEN AFTER the gate degrade, which is what makes the sentence above true of
    gate-dependent values and false of gate-independent ones. */
 void        concolic_contradict_example(const char *ident);
-/* What this flow has proven the value whose identity is `ident` is NOT — borrowed, valid until the running flow's constraint next grows,
-   and `*n` is 0 with a NULL return when the flow proved nothing about it. That is a POSITIVE statement (no
-   equality gate over this value took its false arm on the path that built this request), never a hole. */
+/* What this flow has proven the value whose identity is `ident` is not — borrowed, valid until the running flow's
+   constraint next grows, and `*n` is 0 with a NULL return when the flow proved nothing about it. That is a
+   positive statement (no equality gate over this value took its false arm on the path that built this request). */
 const char *const *concolic_excluded(const char *ident, int *n);
 /* THE EQUALITY'S THIRD ARM — WHAT A **LOOSE** EQUALITY'S HOLDING ARM ESTABLISHES, which `concolic_pin` refuses
  * to record and `concolic_exclude` is the wrong polarity for.
@@ -1591,9 +1591,9 @@ const char *const *concolic_excluded(const char *ident, int *n);
  * transform-expression §Re-execution forbids. */
 typedef struct { char *tok; signed char kind; } ConcolicLooseEq;
 void        concolic_looseeq(const char *ident, ConcolicLit kind, const char *tok);
-/* WHAT THIS FLOW'S OWN LOOSE EQUALITIES HELD OF the value `ident` names — borrowed, valid until the running flow's constraint
-   next grows, `*n` 0 with a NULL return when the flow proved nothing. That zero is a POSITIVE statement (no
-   loose equality over this value held on the path that built this request), never a hole a caller may fill. */
+/* What this flow's own loose equalities held of the value `ident` names — borrowed, valid until the running
+   flow's constraint next grows, `*n` 0 with a NULL return when the flow proved nothing. That zero is a positive
+   statement (no loose equality over this value held on the path that built this request). */
 const ConcolicLooseEq *concolic_looseeq_read(const char *ident, int *n);
 /* IS `p` THE SAME OBSERVATION AS (kind, tok)? ONE SPELLER, for `concolic_pred_same`'s reason exactly: it is
    asked at both ends of the pipeline — this file dedups a repeat WITHIN a flow, endpoint.c intersects sets
@@ -1632,9 +1632,9 @@ const char *concolic_lit_report_name(ConcolicLit k);
    about the LENGTH, and carrying it onto `x` would be the recorded transform-expression §Re-execution
    forbids. */
 void        concolic_bound(const char *ident, RelOp rel, double num, const char *txt);
-/* THE INTERVAL THIS FLOW NARROWED the value `ident` names TO. Returns 1 and fills `*out` when some side was observed, 0 with
-   every field of `*out` cleared when none was — and that zero is a POSITIVE statement (no ordering gate over
-   this value ran on the path that built this request), never a hole a caller may fill with a guess.
+/* The interval this flow narrowed the value `ident` names to. Returns 1 and fills `*out` when some side was
+   observed, 0 with every field of `*out` cleared when none was — and that zero is a positive statement (no
+   ordering gate over this value ran on the path that built this request), never a gap to fill with a guess.
    `lo_txt`/`hi_txt` are BORROWED and valid until the running flow's constraint next grows. */
 typedef struct {
     int has_lo, has_hi;         /* whether each side was observed at all */
@@ -1763,9 +1763,9 @@ void        concolic_pred_release(ConcolicPred *p);
    endpoint.c, for the reason stated there. */
 void        concolic_strpred_file(const char *ident, const char *method, const char *const *args, int nargs,
                                   int holds);
-/* WHAT THIS FLOW'S OWN CALLS PROVED ABOUT the value `ident` names — borrowed, valid until the running flow's constraint next
-   grows, `*n` 0 with a NULL return when the flow proved nothing. That zero is a POSITIVE statement (no call
-   over this value was branched on along the path that built this request), never a hole a caller may fill. */
+/* What this flow's own calls proved about the value `ident` names — borrowed, valid until the running flow's
+   constraint next grows, `*n` 0 with a NULL return when the flow proved nothing. That zero is a positive
+   statement (no call over this value was branched on along the path that built this request). */
 const ConcolicPred *concolic_strpred_read(const char *ident, int *n);
 /* THE OTHER HALF OF THE PATH CONSTRAINT. A predicate that pins nothing still narrows: taking the true arm of
    `if (cfg.admin)` says the value is truthy FOR THIS FLOW, and a bundle tests the same flag over and over. The
