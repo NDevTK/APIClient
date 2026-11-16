@@ -1215,7 +1215,8 @@ JSValue     concolic_new_derived_kept(JSContext *ctx, const char *op, const JSVa
 int         concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out);
 /* concolic_new_derived rooted at `root`, one member of the operands' joined roots: for a component whose algorithm
    reads its result from that member's bytes alone in every world, as URL §4.4's query is parsed from the one
-   address component that carries it. */
+   address component that carries it. Its identity is `op` over that member's read alone, so every record whose
+   other bytes differ asks one question of the result. */
 JSValue     concolic_new_derived_rooted(JSContext *ctx, const char *op, const JSValueConst *operands, int n,
                                         JSValue example, const char *root);
 /* The address components whose whole reads make up `v`'s units after the page's own bytes at its start, back to

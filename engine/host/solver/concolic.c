@@ -7846,9 +7846,22 @@ static JSValue derived_mint(JSContext *ctx, const char *op, const JSValueConst *
     /* fields[i] is owned; NULL is an unspellable operand. */
     for (i = 0; i < n; i++) derived_operand_name(ctx, operands[i], (char **)&fields[i], &parts[i]);
     /* The operation is the last field and the operands come first, so concolic_builtin_hook's n == 1 call
-       composes `(ident, op)` and the two entries share one namespace. */
-    fields[n] = op;
-    ident = concolic_ident_compose("b", fields, n + 1);
+       composes `(ident, op)` and the two entries share one namespace. A rooted result is a function of its root
+       member's bytes alone, so it is that member's read under `op`, the identity concolic_new composes for the
+       read: operands that differ only elsewhere (another component, or bytes a candidate delivered there) ask
+       one question of it. */
+    if (root_at) {
+        const char *rf[2] = { NULL, op };
+
+        rf[0] = root_at;
+        rf[0] = concolic_ident_compose("s", rf, 1);
+        CHECK(rf[0] != NULL, "concolic: OOM naming a rooted derivation's member");
+        ident = concolic_ident_compose("b", rf, 2);
+        free((char *)rf[0]);
+    } else {
+        fields[n] = op;
+        ident = concolic_ident_compose("b", fields, n + 1);
+    }
     /* The shape: one operand renders as a method on it; two or more render as the operation applied to them,
        since no one operand is the subject. */
     if (n == 1) {
