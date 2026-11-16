@@ -96,7 +96,8 @@ const CASES = {
   "request-img": REQUEST("/request-img.html", "image"),
   "request-beacon": REQUEST("/request-beacon.html", "ping"),
   "request-script": REQUEST("/request-script.html", "script"),
-  "request-es": REQUEST("/request-es.html", "other"),
+  /* Chrome 155 reports an EventSource's request as webRequest type `xmlhttprequest` (measured). */
+  "request-es": REQUEST("/request-es.html", "xmlhttprequest"),
 };
 
 /* The person's steps, performed by this test in the delivered page as the person's input, from the acts and
