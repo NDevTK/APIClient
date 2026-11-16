@@ -171,8 +171,10 @@ int source_cut_ask(const char *const *srcs, int n) {
     /* Only a member that can open a search wants a snapshot of its own history: a candidate delivers its source, a
        drive's searches stand on a chain of drives the cut cannot seat (solve.c's residual), and a standby never
        runs. A peer's operation or message held by this flow would be held by the standby too, which never answers
-       or delivers it, so such a flow reads without a cut. */
-    if (!f || f->cand_src || f->orphan || f->standby_of) return 0;
+       or delivers it, so such a flow reads without a cut. A drive the cold tier rebuilt is no drive until its
+       replay builds its first call (flow.h's `orphan_want`, `orphan_claim_at`): the prefix it replays is the
+       page's own run, which read here with a cut, so it reads with one too. */
+    if (!f || f->cand_src || f->standby_of || (f->orphan && !(f->orphan_want && f->orphan_claim_at == 0))) return 0;
     /* A flow running another agent too resumes whichever agent the scheduler selects first, so a park for the
        window agent's read is not the next thing it does: it reads without a cut. */
     if (f->n_agents > 1) return 0;
