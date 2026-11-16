@@ -223,7 +223,10 @@ async function runCase(name) {
       let st = null;
       for (let i = 0; i < 40 && !(st && st.delivered); i++) { await sleep(250); st = await send({ type: "EXPLOIT_PROBE_STATUS", sessionId: sid }); }
       const done = c.perform ? await performSteps(victim, st) : [];
-      /* The posts due after the person's steps, from the attacker page's buttons, clicked by the test as the person. */
+      /* The posts due after the person's steps, from the attacker page's buttons, clicked by the test as the person,
+         who switches to that page first: the delivered window is in front after the steps, and an element handle
+         of the hidden attacker page is never evaluated (a protocol timeout, measured in Chrome 155). */
+      if (c.posts) await attacker.bringToFront();
       if (c.posts)
         for (const b of await attacker.$$("#__apiclient_poc_overlay button[data-act=post]")) {
           const after = await b.evaluate((e) => e.dataset.after);
