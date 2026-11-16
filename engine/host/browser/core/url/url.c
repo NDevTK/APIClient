@@ -2111,22 +2111,24 @@ JSValue url_serialize_unknown(JSContext *ctx, JSValueConst unknown, bool exclude
 
 /* The address component the query of the unknown record `rec` is parsed from in every world, or NULL: a record
    the URL constructor built from an input whose page bytes end in a path state (no pathname decided, the host
-   decided) and whose other units are a whole read of the query component, then at most a whole read of the
-   fragment component, with no page byte between or after them. §4.4's path states end at `?` and the query
-   state at `#`, a query component's value is empty or `?` and bytes holding no `#`, and a fragment's is empty or
-   begins with `#`, so the query is that component's bytes after its `?` whatever either holds. */
+   decided) and whose other units are a whole read of the query component, then a whole read of the fragment
+   component or known bytes beginning with `#` (a candidate's delivered fragment) or nothing. §4.4's path states
+   end at `?` and the query state at `#`, a query component's value is empty or `?` and bytes holding no `#`, and
+   a fragment's is empty or begins with `#`, so the query is that component's bytes after its `?` whatever
+   follows. */
 static const char *url_query_root(JSContext *ctx, JSValueConst rec)
 {
     const JSValue *ops;
     const char *srcs[2];
-    char prefixes[2];
+    char prefixes[2], tail = 0;
     UrlRecord page;
     unsigned decided;
     int n;
 
     if (concolic_kept_operands(rec, "URL", &ops) < 1 || !concolic_is(ops[0])) return NULL;
-    n = concolic_component_reads(ctx, ops[0], srcs, prefixes, 2);
+    n = concolic_component_reads(ctx, ops[0], srcs, prefixes, 2, &tail);
     if (n < 1 || prefixes[0] != '?' || (n == 2 && prefixes[1] != '#')) return NULL;
+    if (n == 2 ? tail != 0 : tail != 0 && tail != '#') return NULL;
     decided = url_record_page_decided(ctx, rec, &page);
     url_record_free(&page);
     return (decided & 1u << URL_HOST) && !(decided & 1u << URL_PATHNAME) ? srcs[0] : NULL;

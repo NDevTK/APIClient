@@ -7936,10 +7936,10 @@ static const char *component_read(JSValueConst v, char *prefix)
     return g_srcs[row].src;
 }
 
-int concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, char *prefixes, int cap)
+int concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, char *prefixes, int cap, char *tail)
 {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
-    uint32_t end;
+    uint32_t end, total;
     JSValue ex;
 
     DCHECK(srcs != NULL && prefixes != NULL && cap > 0, "a value's component reads were asked with nowhere to put them");
@@ -7959,7 +7959,26 @@ int concolic_component_reads(JSContext *ctx, JSValueConst v, const char **srcs, 
         end += pc->length;
     }
     ex = concolic_example(ctx, v);
-    if (!JS_IsString(ex) || example_units(ctx, ex) != end) { JS_FreeValue(ctx, ex); return -1; }
+    total = JS_IsString(ex) ? example_units(ctx, ex) : 0;
+    if (!JS_IsString(ex) || total < end) { JS_FreeValue(ctx, ex); return -1; }
+    *tail = 0;
+    if (total > end) {
+        /* The first code unit after the reads, found by walking the UTF-8 the String spells in units. */
+        size_t n = 0, b = 0;
+        uint32_t u = 0;
+        const char *e = JS_ToCStringLen(ctx, &n, ex);
+
+        CHECK(e != NULL, "concolic: OOM reading a value's example past its component reads");
+        while (b < n && u < end) {
+            unsigned char lead = (unsigned char)e[b];
+            size_t w = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+
+            u += w == 4 ? 2 : 1;
+            b += w;
+        }
+        *tail = u == end && b < n ? e[b] : 0x7f;
+        JS_FreeCString(ctx, e);
+    }
     JS_FreeValue(ctx, ex);
     return c->piece_n;
 }
