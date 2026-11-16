@@ -275,7 +275,7 @@ async function runCase(name) {
     for (const { verdict, st, done } of runs) {
       console.log(`${ok ? "ok  " : "FAIL"} ${name}: ${ok ? verdict.slice(0, 110) : verdict}`);
       console.log(`     marker ${st && st.witnessMarker}; the test as the person: ${JSON.stringify(done)}; hits ` +
-                  `${JSON.stringify(st && st.hits ? st.hits.map((h) => [h.attributed, h.postedOrigin, h.mismatch]) : st)}` +
+                  `${JSON.stringify(st && st.hits ? st.hits.map((h) => [h.attributed, h.postedOrigin, h.mismatch].concat(h.request ? [h.request.type] : [])) : st)}` +
                   (ok || !st ? "" : `; pocJs ${st.pocJs}`));
     }
   }
