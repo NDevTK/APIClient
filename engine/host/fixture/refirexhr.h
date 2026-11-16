@@ -1,5 +1,5 @@
-/* THE RE-FIRE-PAST-AN-XHR DOCUMENT: the decoded fragment reaches its markup write only in an XMLHttpRequest's load
-   handler, so the fired path consumed the send's reply, which the engine records (solver/engine.h's
+/* THE RE-FIRE-PAST-AN-XHR DOCUMENT: the decoded fragment reaches its markup write only past a synchronous
+   XMLHttpRequest's 200, so the fired path consumed the send's reply, which the engine records (solver/engine.h's
    engine_host_reply) and the finding's recipe names as an `R` entry. A re-fire of it under a session marker
    (solver/solve.h's solve_refire) meets that entry. A chain of timers keeps the frontier from draining in the step
    that fires, since the host asks between steps. One of test_forced.c's exploring documents (its TF_DOCS table).
@@ -16,9 +16,9 @@ static const char HTML_REFIREXHR[] =
     "<script>"
     "var rxFrag = decodeURIComponent(location.hash.slice(1));"
     "var rxX = new XMLHttpRequest();"
-    "rxX.open('GET', 'https://x.test/data/jsonrest-x.json');"
-    "rxX.onload = function rxLoad() { document.getElementById('rxOut').innerHTML = rxFrag; };"
+    "rxX.open('GET', 'https://x.test/data/jsonrest-x.json', false);"
     "rxX.send();"
+    "if (rxX.status === 200) document.getElementById('rxOut').innerHTML = rxFrag;"
     "var rxTicks = 0;"
     "(function rxTick() { if (++rxTicks < 2000) setTimeout(rxTick, 0); })();"
     "</script>"

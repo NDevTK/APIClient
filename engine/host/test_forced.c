@@ -28142,8 +28142,8 @@ static void fixture_ask_refiredrive(const char *js) {
    how many `R` entries of the finding's recipe name the send's address, -1 before it is read. */
 static int g_rx_a = -1, g_rx_replies = -1;
 
-/* The rows of the `refirexhr` document (fixture/refirexhr.h): the finding fires in an XMLHttpRequest's load
-   handler, its recipe names the send's reply as an `R` entry, and a re-fire of it under a session marker meets
+/* The rows of the `refirexhr` document (fixture/refirexhr.h): the finding fires past a synchronous
+   XMLHttpRequest, its recipe names the send's reply as an `R` entry, and a re-fire of it under a session marker meets
    that entry. */
 TF_UNIT void probes_refirexhr(const char *js, Probe *tab, int *n) {
     char hs[1024] = "";
@@ -28152,7 +28152,7 @@ TF_UNIT void probes_refirexhr(const char *js, Probe *tab, int *n) {
     int f_tt = 1, q_tt = 1, r_tt = 1;
 
     fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
-             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the load handler's write never fired");
+             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the write past the send never fired");
     fold_row(&q_tt, &q_why, g_rx_replies == 1,
              "the finding's recipe names no `R` entry for the XMLHttpRequest its fired path consumed");
     fold_row(&r_tt, &r_why, g_rx_a == 1, "a re-fire of the finding under a session marker was not queued");
