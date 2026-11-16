@@ -116,8 +116,8 @@ void engine_queue_docscript_url(uint32_t doc, const char *url, ScriptType stype,
 /* Queue an @S candidate, in `doc` (the document whose sink fired), as the program it would be if it fired. Unlike a page
    script it may fail to compile: most breakouts do not fit most sink contexts, and one that does not parse
    never fires.
-   `pos` is the sink's own semantics: an eval sink is ECMAScript §19.2.1.1 PerformEval (DYN_POS_IMMEDIATE); a
-   markup sink's auto-firing handler and a URL sink's `javascript:` navigation are tasks (DYN_POS_APPEND).
+   `pos` is the sink's own semantics: an eval sink is ECMAScript §19.2.1.1 PerformEval (DYN_POS_IMMEDIATE); a URL
+   sink's `javascript:` navigation is a task (DYN_POS_APPEND).
    `body_n` is the length: a candidate is built from attacker-shaped bytes that may hold a NUL, and truncating
    it would fire a program the search did not choose.
    The task source is TASK_SOURCE_SOLVER_CANDIDATE, which is not an HTML §8.1.7.1 source, so the candidate is

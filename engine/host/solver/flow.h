@@ -242,6 +242,10 @@ typedef struct FlowSold {
     size_t g_n;           /* the graph's byte length while they are there */
 } FlowSold;
 
+/* Which of a candidate's admitted sink writes holds its marker: none, an eval's argument, or a markup sink's
+   string. */
+typedef enum { CAND_WRITE_NONE = 0, CAND_WRITE_EVAL, CAND_WRITE_MARKUP } CandWrite;
+
 typedef struct Flow {
     /* This flow's slot in the frontier's array, so locating a member is a load rather than a walk. It names a
        slot, never a rank: the array is in arrival order and the order is by weight, so no term of flow_weight
@@ -360,10 +364,11 @@ typedef struct Flow {
     /* Per-flow because a candidate is preempted and resumed among other flows, so a global would record another
        flow's marker or leave the substitution live for the next one. They swap with the flow. */
     /* Neither crosses the cold tier. solve_flow_begin re-derives `cand_verifying` from `cand_src` at every
-       switch-in, and a rebuilt candidate re-runs the write that sets `cand_eval_owned`. */
-    /* Whether the last write this flow handed its marker to was an eval write candidate_write admitted, whose
-       code the engine runs in place: js_x9's verdict for code no oracle queued (solve.c). Carried by a fork. */
-    int cand_eval_owned;
+       switch-in, and a rebuilt candidate re-runs the write that sets `cand_write_owned`. */
+    /* Which admitted write (candidate_write's) the last write this flow handed its marker to was, whose code the
+       browser itself runs: an eval runs it in place, and a markup write's parse builds the event handlers whose
+       dispatch runs it. Read by solve_witness_received for code no oracle queued. Carried by a fork. */
+    CandWrite cand_write_owned;
     /* The precondition token of state a sink string of this run rested on at a write its search owns (solve.c's
        cand_sink_cstr), NULL for none: a fire of this run is labelled with it. Static text. Carried by a fork;
        a rebuilt candidate re-runs the write. */

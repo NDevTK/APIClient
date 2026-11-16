@@ -89886,6 +89886,34 @@ int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out)
     return n;
 }
 
+/* The source text of the function the nearest page frame runs (js_page_frame's), when that function was compiled
+   under the script name `script_name`: JSFunctionBytecode.source, which the parser keeps for every function.
+   Answers NULL at host time and for a body of any other script. Borrowed; valid while that frame stands. */
+const char *JS_RunningPageSource(JSContext *ctx, const char *script_name, size_t *len)
+{
+    JSStackFrame *sf;
+    JSFunctionBytecode *b;
+    const char *name;
+    bool same;
+
+    DCHECK(script_name != NULL && len != NULL, "a page frame's source was asked for no script name or with "
+                                               "nowhere to put its length");
+    sf = js_page_frame(ctx->rt);
+    if (sf == NULL)
+        return NULL;
+    b = JS_GetFunctionBytecode(sf->cur_func);
+    if (b->source == NULL || b->filename == JS_ATOM_NULL)
+        return NULL;
+    name = JS_AtomToCString(ctx, b->filename);
+    CHECK(name != NULL, "the script name of the running page frame could not be read");
+    same = strcmp(name, script_name) == 0;
+    JS_FreeCString(ctx, name);
+    if (!same)
+        return NULL;
+    *len = (size_t)b->source_len;
+    return b->source;
+}
+
 /* A suspended activation's site, JS_RunningSiteHash's walk over the chain the preempt stashed: innermost first
    (`tramp_top`, then each caller), each frame read where it lives (tramp_live_sf), and the base frame last. */
 static int flow_chain_site_hash(JSRuntime *rt, JSAsyncFunctionState *s, uint64_t *out)

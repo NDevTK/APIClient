@@ -15536,9 +15536,9 @@ static int s_arraylen(const char *js, const char *sink, const char *src, const c
  * The last two are what the derivation constructs BEFORE the delivery probe has measured anything, and both
  * carry the witness W into an attribute VALUE — so both raise `reached` and neither can ever fire. `reached:1` on this
  * search is therefore satisfied by a candidate that is known-doomed, and `escaped` is the field that says
- * otherwise: html_fire_walk sets it only where the marker is inside an AUTO-FIRING handler of the real parse,
- * which is HTML §8.1.1 Introduction's "event handler content attributes" and is the definition of an executable
- * position for this class. So the two states a `reached:N, poc absent` record has been saying at once are
+ * otherwise: solve.c's html_escape_rung sets it only where the marker is inside an event handler content
+ * attribute of the real parse, which is HTML §8.1.1 Introduction's "event handler content attributes" and is the
+ * definition of an executable position for this class. So the two states a `reached:N, poc absent` record has been saying at once are
  *   escaped:0  only the doomed spellings have arrived — the measured-table escape has not run yet, and
  *   escaped:N  the marker IS in a handler and W did not post — §@S's "only firing proves it", unproved,
  * and they take opposite work. */

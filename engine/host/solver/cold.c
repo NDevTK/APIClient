@@ -626,7 +626,7 @@ static char *park_unhex(const char *p, const char *end)
      - `cand_verifying` is not state at all. solve_flow_begin sets it from `cand_src` on EVERY switch-in, so it
        is a restatement of "this flow has a candidate" that the scheduler re-derives before the flow runs an
        opcode. Carrying it would be carrying a duplicate of a field already here.
-     - `cand_eval_owned` is a verdict on a write of this run, and a rebuilt candidate replays from the baseline
+     - `cand_write_owned` is a verdict on a write of this run, and a rebuilt candidate replays from the baseline
        and re-runs that write, so the replay states it again. A fire is never carried either: it is recorded
        where the marker runs, so a rebuilt flow records one only by observing it. */
 static void park_rec_cand(const Flow *f, long id)
@@ -5371,7 +5371,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                carrier contradicts the payload — solve.h says why those are one call and not four, and the
                third is why `tried` moves for a record this call accepts rather than for every record it reads.
                `cand_verifying` is not set here: solve_flow_begin sets it from `cand_src` on the
-               switch-in, before this flow runs an opcode. Nor is `cand_eval_owned`: the replay re-runs the write
+               switch-in, before this flow runs an opcode. Nor is `cand_write_owned`: the replay re-runs the write
                that states it.
                THE ROOT DOES NOT LAND ON THE FLOW, it lands on the SEARCH, which is the same asymmetry
                park_rec_cand reads it back out of: one sink's N resumed candidates hand the same root to the

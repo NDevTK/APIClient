@@ -5932,8 +5932,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        heap where the payload was already read, into the other arm. Without `cand_src` solve_flow_begin (which
        installs the running flow's substitution unconditionally) would re-read the source as an ordinary concolic
        value, solve_flow_end would never record the arm's PoC, and endpoint_suppress (keyed on the same field)
-       would let it record @H endpoints built from a breakout string. `cand_eval_owned` travels (the eval the
-       arm is inside is the parent's write); `cand_verifying` does not, since solve_flow_begin re-derives it from
+       would let it record @H endpoints built from a breakout string. `cand_write_owned` travels (the write the
+       arm's marker came from is the parent's); `cand_verifying` does not, since solve_flow_begin re-derives it from
        `cand_src` at every switch-in. */
     if (parent->cand_src) {
         DCHECK(parent->cand_payload && parent->fire.kind != FIRE_NONE,
@@ -5945,7 +5945,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
         CHECK(sib->cand_src && sib->cand_payload, "engine: OOM forking an @S candidate session's substitution");
         fire_target_copy(&sib->fire, &parent->fire);
         flow_deliveries_copy(sib, parent);
-        sib->cand_eval_owned = parent->cand_eval_owned;
+        sib->cand_write_owned = parent->cand_write_owned;
         sib->cand_sink_pre = parent->cand_sink_pre;
         /* Where the payload came from is a fact about the bytes, so both arms have it; an arm without it would
            claim to be seeded from this session's search list with no row there, which solve.c's arrival assert
@@ -8991,8 +8991,7 @@ void engine_queue_docscript_url(uint32_t doc, const char *url, ScriptType stype,
    candidate that does not parse simply never fires. `doc` is the document whose sink fired: the session's, or the
    page a fresh open of it loaded in this timeline (a breakout in a cross-origin child navigable is a candidate
    session of that document's instance). `pos` is the sink's semantics (engine.h): an eval sink's code runs inside the call
-   expression (ECMAScript §19.2.1.1 PerformEval); a markup sink's auto-firing handler and a URL sink's `javascript:`
-   navigation are tasks. `(body, body_n)`, because a candidate is built from attacker-shaped bytes (a decoded `%00`,
+   expression (ECMAScript §19.2.1.1 PerformEval); a URL sink's `javascript:` navigation is a task. `(body, body_n)`, because a candidate is built from attacker-shaped bytes (a decoded `%00`,
    a `\0` from a reply), and read to the first NUL it would fire a different program from the one the search chose. */
 void engine_queue_candidate(uint32_t doc, const char *body, size_t body_n, DynPos pos) {
     engine_queue(doc, body, body_n, DYN_CANDIDATE, SCRIPT_TYPE_CLASSIC, NULL,

@@ -3732,6 +3732,9 @@ JS_EXTERN int JS_RunningSiteHash(JSContext *ctx, uint64_t *out);
    where JS_RunningSiteHash gives it one. Answers how many frames it folded, 0 at host time, and writes `*out`
    only when that is nonzero. Allocation-free, and reproducible within a build for JS_RunningSiteHash's reason. */
 JS_EXTERN int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out);
+/* The source text of the function the nearest page frame runs, when it was compiled under `script_name`, with its
+   length in `*len`; NULL at host time or for a body of another script. Borrowed while that frame stands. */
+JS_EXTERN const char *JS_RunningPageSource(JSContext *ctx, const char *script_name, size_t *len);
 /* The request-site census, a measurement of reach and never an order or a result. A site is an OP_get_var in
    final bytecode whose spelling `JSConcolicHooks.global_named` or `.global_member_named` claimed as a door's
    entry (`fetch`, `window.fetch`), so dead code holds none. It cannot see a member door (`navigator.sendBeacon`,

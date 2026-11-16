@@ -13,6 +13,7 @@
 #include "core/html/trusted_types.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"             /* node_next_in, the pre-order successor bounded to a subtree */
+#include "core/events/event_target.h"  /* the handler script name and which attributes are event handlers */
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include "solver/endpoint.h"
@@ -117,8 +118,7 @@ typedef struct {
        fire, and a derived breakout exists only because the probe returned one, so `tried >= 2` already states
        the probe's arrival. `reached:0` beside `tried:N` says no breakout has re-executed as far as the sink.
        `turns` counts switch-ins of this search's candidate flows (solve_flow_begin), which tells a search never
-       scheduled from one whose flows ran short of the sink. `fires` counts programs a fire oracle queued,
-       including the page's own handlers in the parsed markup (html_fire_walk). */
+       scheduled from one whose flows ran short of the sink. `fires` counts programs a fire oracle queued. */
     char *src; char *root; int sink; int tried; int reached; int turns; int fires;
     /* How many times this search's bytes entered the page's program, counted where the substitution is
        performed (solve_observe_substitution, from concolic.c). It is the bottom rung of the report, so
@@ -734,11 +734,29 @@ static int holds_own_witness(const char *s)
    8.1's origin check), read the instant the post is made: a flow owes nobody completion, and flow_remove frees a
    sold flow's substitution without passing solve_flow_end. A message outside a candidate flow is the page's own
    and proves nothing. Inside one, the fire is the running search's only when the posting code came from one of
-   its own writes: a program its markup or URL oracle queued (fire_js, reached only past candidate_write), or the
-   evaluation an admitted eval write handed over in place (`cand_eval_owned`).
+   its own writes: a program its URL oracle queued (fire_js, reached only past candidate_write), the evaluation an
+   admitted eval write handed over in place, or an event handler the browser dispatched whose source is the
+   witness an admitted markup write carried (`cand_write_owned`).
    Named residual. Not covered: an eval write's function called after a later witness write (`new Function` kept
    and called) answers that later write's verdict. Next diff builds: the verdict on the function the write made.
    Absence shows as: an eval search parked with `escaped` above zero and no fire. */
+/* Whether the code posting now is an event handler the browser compiled from the witness `own` that flow `f`'s
+   admitted markup write carried: the nearest page frame runs a function compiled under HTML §8.1.8.1's handler
+   script name whose source holds the witness. The page's own handler, or its own code posting a number it read,
+   holds no witness in its source. */
+static int markup_handler_posting(JSContext *ctx, const Flow *f, const char *own)
+{
+    size_t n = 0, wl = strlen(own);
+    const char *src;
+
+    if (f->cand_write_owned != CAND_WRITE_MARKUP) return 0;
+    src = JS_RunningPageSource(ctx, EVENT_HANDLER_SCRIPT_NAME, &n);
+    if (!src) return 0;
+    for (size_t i = 0; i + wl <= n; i++)
+        if (!memcmp(src + i, own, wl)) return 1;
+    return 0;
+}
+
 void solve_witness_received(JSContext *ctx, JSValueConst data)
 {
     Flow *f = flow_running();
@@ -747,17 +765,19 @@ void solve_witness_received(JSContext *ctx, JSValueConst data)
     double v;
 
     if (!f || !f->cand_src) return;   /* the page's own post: no substitution, nothing proved */
-    if (!engine_running_queued_candidate() && !f->cand_eval_owned) return;
     if (!JS_IsNumber(data)) return;
     if (!(own = cand_witness(f, w))) return;   /* a probe carries no witness, so its post is the page's own */
+    if (!engine_running_queued_candidate() && f->cand_write_owned != CAND_WRITE_EVAL &&
+        !markup_handler_posting(ctx, f, own))
+        return;
     if (JS_ToFloat64(ctx, &v, data) < 0 || v != strtod(own + sizeof WITNESS_HEAD - 1, NULL)) return;
     fire_observed(ctx, f);
 }
 
 /* Run a fired breakout as more code of the running flow. The sunk code is the page's and may loop, await or
    recurse, so it is queued as a program of this flow (engine_queue_candidate) and the one BFS runs it,
-   preemptible and parkable. The position is part of the sink's firing semantics; both callers append, because
-   an event handler and a javascript: URL evaluation each run from a task. It runs in the document of the realm
+   preemptible and parkable. The position is part of the sink's firing semantics; the caller appends, because a
+   javascript: URL evaluation runs from a task. It runs in the document of the realm
    the sink was written in (`ctx`), which a fresh open of the page makes another document than the session's.
    The payload crosses as (src, len), so a U+0000 in it is fired whole; the queue copies it into the body it
    makes (solver/dyn_body.h). */
@@ -772,8 +792,8 @@ enum { SINK_DERIVE_HTML = 1, SINK_DERIVE_JS, SINK_DERIVE_URL, SINK_DERIVE_NAV };
    rather than about a run, which together are the sink's fire oracle. `fires_on` is read off that oracle:
      - eval evaluates its own argument. 19.2.1 and 20.2.1.1.1 announce the source to this file and then compile
        and run it on the flow's own tramp chain, in the scope and strictness the spec gives it;
-     - html_fire_walk runs only the auto-firing `onload`/`onerror` handlers of markup it has just parsed, and
-       the derived escapes end in an auto-firing element, so a markup PoC runs at insertion;
+     - a markup sink's own fragment parse builds the breakout, and its handler runs when the browser component
+       that owns the event dispatches it; the derived escapes end in an element that fires on insertion;
      - url_fire runs a URL's code only for the `javascript:` scheme, when the navigation happens. Where the host
        performs that navigation too (§7.4.2.2 "Beginning navigation" step 16), the marker is reached twice;
        record_sink is keyed on (class, source), so the finding is written once.
@@ -788,15 +808,15 @@ struct SinkClass {
        check but by §4.4.1's string-compilation question, which has no element, no type and no §6.8.2 mapping. */
     int               policy;
     int               tt;        /* the TrustedTypeKind gating this sink, or -1 — the spec makes it no TT sink */
-    /* Whether a fired breakout becomes a queued program of the flow (markup: an auto-firing handler in the real
-       parse; URL: an address that is still a javascript: URL) rather than being run by the sink itself (eval,
-       §19.2.1 / §20.2.1.1.1). It decides whether `fires` is a number this class can have. */
+    /* Whether a fired breakout becomes a queued program of the flow (URL: an address that is still a
+       javascript: URL) rather than being run by the browser itself (eval, §19.2.1 / §20.2.1.1.1; markup, the
+       dispatch of the handler its parse built). It decides whether `fires` is a number this class can have. */
     int               queues_fire;
     const char       *fires_on;  /* what makes the fired breakout RUN, from the oracle above */
 };
 static const SinkClass SINKS[] = {
     [SINK_EVAL] = { "eval",      SINK_DERIVE_JS,   -1,                          TRUSTED_TYPE_SCRIPT, 0, "sink-evaluates" },
-    [SINK_HTML] = { "innerHTML", SINK_DERIVE_HTML, CSP_INLINE_SCRIPT_ATTRIBUTE, TRUSTED_TYPE_HTML,   1, "parse-insert"   },
+    [SINK_HTML] = { "innerHTML", SINK_DERIVE_HTML, CSP_INLINE_SCRIPT_ATTRIBUTE, TRUSTED_TYPE_HTML,   0, "parse-insert"   },
     /* §6.8.2 maps the inline type "navigation" to `script-src-elem`, not to `script-src-attr`, so
        `script-src 'unsafe-inline'; script-src-attr 'none'` must not block a javascript: URL. */
     [SINK_URL]  = { "location",  SINK_DERIVE_NAV,  CSP_INLINE_NAVIGATION,       -1,                  1, "navigation"     },
@@ -958,11 +978,10 @@ void solve_init(JSContext *ctx) {
        also spray its list, and one with neither is seeded nothing and parks forever. `tt` may be -1, since the
        standard makes the URL sink no Trusted Types sink. */
     for (int i = 0; i < SINK_CLASS_N; i++) {
-        DCHECK(!SINKS[i].queues_fire == (SINKS[i].derive == SINK_DERIVE_JS || SINK_DERIVE_URL == SINKS[i].derive),
-               "a sink class disagrees with itself about who runs a fired breakout — the JS-context class's "
-               "sink evaluates its own argument and the request class's proof is the request leaving, so "
-               "exactly those two queue no program, and any other pairing means one of the two was changed "
-               "without the other");
+        DCHECK(!!SINKS[i].queues_fire == (SINKS[i].derive == SINK_DERIVE_NONE),
+               "a sink class disagrees with itself about who runs a fired breakout — eval and markup breakouts "
+               "are run by the browser and the request class's proof is the request leaving, so only the "
+               "written-down URL class queues a program");
         DCHECK(SINKS[i].name && SINKS[i].fires_on,
                "a sink class was declared without its display name or the fire semantics its oracle gives it — "
                "a PoC cannot state how it reproduces without that row being whole");
@@ -2359,10 +2378,11 @@ static const char *cand_sink_cstr(JSContext *ctx, JSValueConst arg, int strings_
     return JS_ToCString(ctx, arg);
 }
 
-/* A string carrying the marker was handed to a sink: whether the in-place executor that may now run it is
-   this flow's own (an eval write candidate_write admitted). js_x9 reads it for code no oracle queued. */
-static void marker_handed(Flow *f, int eval_owned) {
-    f->cand_eval_owned = eval_owned;
+/* A string carrying the marker was handed to a sink: which of this flow's admitted writes it was, so the browser
+   code that may now run it (an eval in place, a markup parse's event handlers) is this search's.
+   solve_witness_received reads it for code no oracle queued. */
+static void marker_handed(Flow *f, CandWrite owned) {
+    f->cand_write_owned = owned;
 }
 
 
@@ -2385,7 +2405,7 @@ void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
         if (!(code = cand_sink_cstr(ctx, arg, 1, &rests))) return;   /* the injection did not reach this read */
         e = candidate_write(ctx, SINK_EVAL);
         /* Before the decline: the engine evaluates this string on return whoever owns the write. */
-        if (holds_own_witness(code)) marker_handed(flow_running(), e != NULL);
+        if (holds_own_witness(code)) marker_handed(flow_running(), e ? CAND_WRITE_EVAL : CAND_WRITE_NONE);
         if (!e) { JS_FreeCString(ctx, code); return; }   /* another class's or another write's search */
         if (rests) flow_running()->cand_sink_pre = rests;
         /* The survival rung is a distance to this search's own sink, so it is measured only at a write
@@ -2468,63 +2488,47 @@ JSValue solve_eval_sink_source(JSContext *ctx, JSValueConst handler) {
     return text;
 }
 
-/* The markup fire oracle's walk. Over the real parse of the sink's output, queue every auto-firing handler
-   (`onload`, `onerror`; `onmouseover` needs interaction) as a program of the flow, so the witness posts only if a
-   breakout put code in an auto-firing position; innerHTML does not run <script>. It also answers the
-   context-escaped rung: a handler attribute whose value carries the marker is an executable position (HTML
-   §8.1.1), and the walk returns whether any did. That differs from `fires`, which counts every auto-firing
-   handler in the parse, the page's own template included. The walk is `node`'s own subtree through
-   node_next_in, which needs no stack, because the tree's depth is the candidate's data. */
-static int html_fire_walk(Cand *e, JSContext *ctx, lxb_dom_node_t *node) {
-    lxb_dom_node_t *n;
+/* The markup class's context-escaped rung: whether a real parse of the sink's string puts the running candidate's
+   witness in an event handler content attribute (HTML §8.1.8.1 "Event handlers", asked of the engine's own table
+   of which names are content attributes on which elements), which is an executable position. It runs nothing:
+   the fire is the browser's own dispatch of the handler the sink's parse built. The walk is the subtree through
+   node_next_in, which needs no stack, because the tree's depth is the candidate's data. The document allocation
+   and the parse status are CHECKs: HTML §13.2 tree construction rejects no input, so a non-OK status is memory. */
+static void html_escape_rung(Cand *e, const char *html) {
+    CandWitness w;
+    const char *own = cand_witness(flow_running(), w);
+    size_t wl;
+    lxb_html_document_t *doc = dom_document_create();
+    lxb_status_t st;
+    lxb_dom_node_t *root;
     int at_exec = 0;
 
-    for (n = node; n; n = node_next_in(n, node)) {
-        if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
-            lxb_dom_element_t *el = lxb_dom_interface_element(n);
-            static const char *H[] = { "onload", "onerror", NULL };   /* auto-firing; onmouseover needs interaction */
-            for (int h = 0; H[h]; h++) {
-                size_t vl = 0;
-                const lxb_char_t *v = lxb_dom_element_get_attribute(el, (const lxb_char_t *)H[h], strlen(H[h]), &vl);
-                /* Appended: an event handler fires from a task, so it takes the tail like every other task. */
-                if (v && vl) {
-                    /* The value is a (pointer, length) out of the DOM and is not NUL-terminated, so the marker is
-                       searched within its bounds. */
-                    for (size_t k = 0; k + 2 <= vl; k++)
-                        if (v[k] == 'X' && v[k + 1] == '9') { at_exec = 1; break; }
-                    e->fires++;
-                    fire_js(ctx, (const char *)v, vl, DYN_POS_APPEND);
-                }
-            }
+    DCHECK(own != NULL, "the markup rung was asked of a string the caller found no witness in");
+    wl = strlen(own);
+    CHECK(doc != NULL, "solve: OOM creating the document an @S markup rung is read in");
+    st = html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)html,
+                             strlen(html));
+    CHECK(st == LXB_STATUS_OK, "the parse of an @S markup breakout did not complete, which only memory causes");
+    root = lxb_dom_interface_node(doc);
+    for (lxb_dom_node_t *n = root; n && !at_exec; n = node_next_in(n, root)) {
+        bool body_or_frameset;
+
+        if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
+        body_or_frameset = n->ns == LXB_NS_HTML &&
+                           (n->local_name == LXB_TAG_BODY || n->local_name == LXB_TAG_FRAMESET);
+        for (lxb_dom_attr_t *a = lxb_dom_element_first_attribute(lxb_dom_interface_element(n)); a && !at_exec;
+             a = lxb_dom_element_next_attribute(a)) {
+            size_t ll = 0, vl = 0;
+            const lxb_char_t *l = lxb_dom_attr_local_name(a, &ll), *v = lxb_dom_attr_value(a, &vl);
+            int index = l ? event_target_handler_attribute_index((const char *)l, ll) : -1;
+
+            if (index < 0 || !event_target_handler_attribute_on_element(index, body_or_frameset) || !v) continue;
+            for (size_t k = 0; k + wl <= vl; k++)
+                if (!memcmp(v + k, own, wl)) { at_exec = 1; break; }
         }
     }
-    return at_exec;
-}
-/* The markup fire oracle: parse the breakout and run the walk. An oracle may not answer "did not fire" because
-   it could not ask, which would be a false negative in the half that must never produce one. The document
-   allocation and the parse status are CHECKs: HTML §13.2 tree construction is error-recovering and rejects no
-   input, so a non-OK status is memory. A missing document element is a DCHECK, because §13.2.6 inserts html,
-   head and body for every input. */
-static void html_fire(Cand *e, JSContext *ctx, const char *html) {
-    lxb_html_document_t *doc = dom_document_create();
-    lxb_dom_element_t *root;
-    lxb_status_t st;
-
-    CHECK(doc != NULL, "solve: OOM creating the document an @S markup breakout is fired in — without it the "
-                       "oracle reports that the breakout did not fire, which is a false negative in the "
-                       "security half rather than a missing measurement");
-    /* The parse runs on its own line, outside the assert, so converting the CHECK to a DCHECK cannot delete it. */
-    st = html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)html, strlen(html));
-    CHECK(st == LXB_STATUS_OK,
-          "the parse of an @S markup breakout did not complete — HTML §13.2 tree construction is "
-          "error-recovering and rejects no input, so this is the allocation floor, and answering `did not "
-          "fire` past it downgrades a real exploit to no finding");
-    root = lxb_dom_document_element(&doc->dom_document);
-    DCHECK(root != NULL, "a completed HTML parse produced no document element — §13.2.6 inserts html, head and "
-                         "body for every input including the empty one, so the tree this oracle is about to "
-                         "walk was built by something that is not the parser");
-    if (html_fire_walk(e, ctx, lxb_dom_interface_node(root))) escape_reached(e);
     dom_document_destroy(doc);
+    if (at_exec) escape_reached(e);
 }
 
 /* The URL fire oracle: navigating to a `javascript:` URL executes its code, so if the delivered URL, parsed against
@@ -2566,7 +2570,7 @@ void solve_url_sink(JSContext *ctx, JSValueConst arg) {
         /* What the argument's bytes cannot say (see solve_eval_sink). */
         if (!concolic_candidate_delivered()) return;
         if (!(url = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
-        if (holds_own_witness(url)) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
+        if (holds_own_witness(url)) marker_handed(flow_running(), CAND_WRITE_NONE);   /* the host's own navigation may run it */
         if (!(e = candidate_write(ctx, SINK_URL))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(url);   /* at this search's own write; see solve_eval_sink */
@@ -2606,18 +2610,19 @@ void solve_html_sink(JSContext *ctx, JSValueConst arg) {
            the page writes. */
         if (!concolic_candidate_delivered()) return;
         if (!(html = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
-        if (holds_own_witness(html)) marker_handed(flow_running(), 0);
-        if (!(e = candidate_write(ctx, SINK_HTML))) { JS_FreeCString(ctx, html); return; }   /* another class's or write's */
+        e = candidate_write(ctx, SINK_HTML);
+        if (holds_own_witness(html)) marker_handed(flow_running(), e ? CAND_WRITE_MARKUP : CAND_WRITE_NONE);
+        if (!e) { JS_FreeCString(ctx, html); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(html);   /* at this search's own write; see solve_eval_sink */
         {
             /* Two candidate kinds reach this write, each told apart by bytes the other cannot contain: the context
-               probe carries the inert locator and no witness, a derived breakout carries the witness and no locator. Only
-               the witness can fire, since html_fire reports only through an auto-firing handler whose code posts it,
-               so a string without it is not parsed at all; otherwise every innerHTML the page writes would be
-               parsed once per candidate. */
+               probe carries the inert locator and no witness, a derived breakout carries the witness and no
+               locator. Nothing is fired here: the sink's own fragment parse builds the markup, and the browser
+               component that owns each handler's event dispatches it, so the witness posts only where a browser
+               would run it. A string without the witness is not parsed for the rung. */
             if (strstr(html, SOLVE_HTML_LOCATOR)) { learn_witness(e, html); derive_from_witness(e); }
-            else if (holds_own_witness(html)) { breakout_arrived(e); html_fire(e, ctx, html); }
+            else if (holds_own_witness(html)) { breakout_arrived(e); html_escape_rung(e, html); }
             JS_FreeCString(ctx, html);
         }
         return;
@@ -3927,11 +3932,10 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         }
         json_buf_raw(b, ","); json_buf_key(b, "escaped");
         snprintf(t, sizeof t, "%d", g_pending[i].escaped); json_buf_raw(b, t);
-        /* `fires`, for the classes that queue one. Arriving is not reaching an executable position: html_fire
-           queues a program only if the parse put the marker in an auto-firing handler, and url_fire only for a
-           surviving javascript: URL. So `reached:1,fires:0` says the source's transform defeated this breakout,
-           and `reached:1,fires:1` that a program exists and has not run yet, which belongs to the flow's
-           sequence. Absent for an eval sink, which evaluates its own argument and queues nothing. */
+        /* `fires`, for the classes that queue one. Arriving is not reaching an executable position: url_fire
+           queues a program only for a surviving javascript: URL. So `reached:1,fires:0` says the source's
+           transform defeated this breakout, and `reached:1,fires:1` that a program exists and has not run yet,
+           which belongs to the flow's sequence. Absent for the classes whose breakout the browser runs. */
         if (sink_class(g_pending[i].sink)->queues_fire) {
             json_buf_raw(b, ","); json_buf_key(b, "fires");
             snprintf(t, sizeof t, "%d", g_pending[i].fires); json_buf_raw(b, t);
