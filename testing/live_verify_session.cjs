@@ -25,6 +25,9 @@
 //   query-keyed    the payload is the query's `q` tuple, which its serializer percent-encodes: FIRED
 //   name           the payload is the window's name, which the attack's open step states: FIRED
 //   referrer       the payload is the referrer, the attacker page's own address the open step states: FIRED
+//   message        the payload is a message's data, which the attack's post step states and Run posts: FIRED
+//   click-message  the message renders only after a trusted click; the test performs the click, then clicks the
+//                  attacker page's button for the post due after that step: FIRED
 // Exit status 0 is every expectation met.
 //
 //   node testing/live_verify_session.cjs [extension-dir] [case...]
@@ -48,6 +51,10 @@ const PAGES = {
   "/keyed.html": `<div id=out></div><script>out.innerHTML=new URLSearchParams(location.search).get("q");</script>`,
   "/name.html": `<div id=out></div><script>out.innerHTML=window.name;</script>`,
   "/referrer.html": `<div id=out></div><script>var r=document.referrer;out.innerHTML=decodeURIComponent(r.slice(r.indexOf("/",8)+1));</script>`,
+  "/message.html": `<div id=out></div><script>addEventListener("message",(e)=>{ out.innerHTML=e.data; });</script>`,
+  "/click-message.html": `<button id=go style="position:absolute;left:40px;top:40px;width:120px;height:40px">go</button><div id=out></div>
+<script>var armed=false; go.addEventListener("click",(e)=>{ if(e.isTrusted) armed=true; });
+addEventListener("message",(e)=>{ if(armed) out.innerHTML=e.data; });</script>`,
 };
 const FIRED = /^verify-result verify-hit \| FIRED IN THE DELIVERED DOCUMENT/;
 const WAITING = /^verify-result verify-wait \| WAITING ON THE PoC'S STEPS/;
@@ -67,6 +74,10 @@ const CASES = {
   "query-keyed": { page: "/keyed.html", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
   name: { page: "/name.html", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
   referrer: { page: "/referrer.html", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) },
+  message: { page: "/message.html", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) && st.acts === null },
+  "click-message": { page: "/click-message.html", perform: true, posts: true,
+                     expect: (st, v, done) => FIRED.test(v) && hit(st) && st.acts.length === 1 &&
+                                              done.includes("posted after step 1") },
 };
 
 /* The person's steps, performed by this test in the delivered page as the person's input, from the acts and
@@ -192,6 +203,13 @@ async function runCase(name) {
       let st = null;
       for (let i = 0; i < 40 && !(st && st.delivered); i++) { await sleep(250); st = await send({ type: "EXPLOIT_PROBE_STATUS", sessionId: sid }); }
       const done = c.perform ? await performSteps(victim, st) : [];
+      /* The posts due after the person's steps, from the attacker page's buttons, clicked by the test as the person. */
+      if (c.posts)
+        for (const b of await attacker.$$("#__apiclient_poc_overlay button[data-act=post]")) {
+          const after = await b.evaluate((e) => e.dataset.after);
+          await b.click();
+          done.push("posted after step " + after);
+        }
       /* A page that kept an earlier session's marker posts it to this session's attacker page: the test stands in
          for that page, in the delivered document, and the post must be no hit. */
       if (k > 0) {

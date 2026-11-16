@@ -283,16 +283,31 @@ function docSinkPinned(g, f) {
     ? null : f + " is not {source, equals, delivery: address|navigable-name[, deliveryPrefix: #|?[, deliveryKey]]} "
            + "with a prefix exactly on an address and a key only beside the query";
 }
-/* A fire-verified entry's `attack` (solver/attack.c): the attacker's ordered steps, today exactly one, the open of
-   an http(s) address, under an optional window name, from an optional referrer address, each address one the URL
-   parser reads back as itself, which is the bytes the engine's reads answered. */
+/* A fire-verified entry's `attack` (solver/attack.c): the attacker's ordered steps. The first is the open of an
+   http(s) address, under an optional window name, from an optional referrer address, each address one the URL
+   parser reads back as itself, which is the bytes the engine's reads answered. Each message act of `acts` follows
+   as a post on that act's route, from its origin (with who holds it), carrying its data, after the number of the
+   person's acts (every act that is not a message) that stand before it in `acts`. */
 function docSinkUrl(v) {
   let u = null;
   try { u = new URL(v); } catch (_) { u = null; }   // engine text: a non-URL is a refusal, not a throw
   return u !== null && (u.protocol === "https:" || u.protocol === "http:") && u.href === v;
 }
-function docSinkAttack(a, f) {
-  if (!(Array.isArray(a) && a.length === 1)) return f + " is not a one-step array";
+function docSinkPost(s, f, act, after) {
+  const keys = docIsRecord(s) ? Object.keys(s).join(",") : null;
+  if (!(keys === "step,route,origin,originOwned,data,after" && s.step === "post" &&
+        SINK_MESSAGE_ROUTES.indexOf(s.route) >= 0 && typeof s.origin === "string" &&
+        /^https?:\/\/[^/]+$/.test(s.origin) && SINK_ORIGIN_OWNERS.indexOf(s.originOwned) >= 0 &&
+        Number.isInteger(s.after) && s.after >= 0))
+    return f + " is not {step: post, route, origin, originOwned, data, after}";
+  if (act === undefined) return f + " is a post with no message act of `acts` beside it";
+  return act.route === s.route && act.origin === s.origin && act.originOwned === s.originOwned &&
+         JSON.stringify(act.data) === JSON.stringify(s.data) && s.after === after
+    ? null : f + " is not the post of its message act: its route, origin, data or count of the person's acts " +
+             "before it (" + after + ") differ";
+}
+function docSinkAttack(a, f, acts) {
+  if (!(Array.isArray(a) && a.length >= 1)) return f + " is not a non-empty array";
   const s = a[0];
   const keys = docIsRecord(s) ? Object.keys(s).join(",") : null;
   if (!(/^step,address(,name)?(,referrer)?$/.test(keys) && (!("name" in s) || typeof s.name === "string") &&
@@ -300,8 +315,22 @@ function docSinkAttack(a, f) {
     return f + "[0] is not {step: open, address} with an optional string name and referrer";
   if (!docSinkUrl(s.address))
     return f + "[0].address " + JSON.stringify(s.address) + " is not an http(s) URL the URL parser reads back as itself";
-  return !("referrer" in s) || (typeof s.referrer === "string" && docSinkUrl(s.referrer))
-    ? null : f + "[0].referrer " + JSON.stringify(s.referrer) + " is not an http(s) URL the URL parser reads back as itself";
+  if ("referrer" in s && !(typeof s.referrer === "string" && docSinkUrl(s.referrer)))
+    return f + "[0].referrer " + JSON.stringify(s.referrer) + " is not an http(s) URL the URL parser reads back as itself";
+  const messages = [], afters = [];
+  let person = 0;
+  for (const act of acts || []) {
+    if (act.kind !== "message") { person += 1; continue; }
+    messages.push(act);
+    afters.push(person);
+  }
+  if (a.length - 1 !== messages.length)
+    return f + " states " + (a.length - 1) + " posts beside " + messages.length + " message acts";
+  for (let i = 1; i < a.length; i++) {
+    const why = docSinkPost(a[i], f + "[" + i + "]", messages[i - 1], afters[i - 1]);
+    if (why !== null) return why;
+  }
+  return null;
 }
 /* A fired world's recipe as solver/solve.c states it: the text of solver/recipe.h's format in lower-case hex
    beside its SHA-256. The zone carries the text and reads none of it here. */
@@ -321,7 +350,7 @@ function docRefire(e, f) {
   const acts = !("acts" in e) ? null
     : Array.isArray(e.acts) && e.acts.length > 0 ? docEach(e.acts, f + ".acts", docSinkAct)
     : f + ".acts is not a non-empty array";
-  return acts || docSinkAttack(e.attack, f + ".attack");
+  return acts || docSinkAttack(e.attack, f + ".attack", e.acts);
 }
 function docSink(e, f) {
   if (!docIsRecord(e)) return f + " is not an object";
@@ -355,7 +384,6 @@ function docSink(e, f) {
   if (why === null && "poc" in e && !docIsName(e.poc)) why = f + ".poc is not a non-empty string";
   if (why === null && ("attack" in e) !== ("poc" in e))
     why = f + " states an attack exactly where it is not a fire-verified entry";
-  if (why === null && "attack" in e) why = docSinkAttack(e.attack, f + ".attack");
   if (why === null && (("recipe" in e) !== ("poc" in e) || ("recipeDigest" in e) !== ("poc" in e)))
     why = f + " states a recipe exactly where it is not a fire-verified entry";
   if (why === null && "recipe" in e) why = docRecipe(e.recipe, e.recipeDigest, f);
@@ -363,6 +391,7 @@ function docSink(e, f) {
     why = ("poc" in e ? null : f + " states acts on a parked search, which only a fire-verified entry carries") ||
           (Array.isArray(e.acts) && e.acts.length > 0 ? null : f + ".acts is not a non-empty array") ||
           docEach(e.acts, f + ".acts", docSinkAct);
+  if (why === null && "attack" in e) why = docSinkAttack(e.attack, f + ".attack", e.acts);
   if (why === null && "firedUnderUnsolvedAct" in e)
     why = "poc" in e ? f + " states firedUnderUnsolvedAct on a fire-verified entry, which only a parked search carries"
           : (Number.isInteger(e.firedUnderUnsolvedAct) && e.firedUnderUnsolvedAct > 0 ? null

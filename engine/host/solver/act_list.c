@@ -197,6 +197,43 @@ char *act_list_json(const Flow *f, int *no_act, int *unsolved, char **refused, c
 }
 
 
+/* The route a message act of this file's chain states (listener_act.c's window_act writes exactly one). */
+static const char *act_route(const char *act)
+{
+    static const char *const routes[] = { "opener", "frame", "none" };
+    char key[32];
+
+    for (size_t i = 0; i < sizeof routes / sizeof *routes; i++) {
+        snprintf(key, sizeof key, "\"route\":\"%s\"", routes[i]);
+        if (strstr(act, key)) return routes[i];
+    }
+    DFAIL("a message act states none of the routes listener_act.c's window_act writes");
+    return "none";
+}
+
+void act_list_each_post(const Flow *f, ActPostFn fn, void *ud)
+{
+    int called = act_list_called(f), k, s = 0, before = 0;
+
+    DCHECK(act_list_drivable(f), "posts were asked of a flow whose chain has a member no page user can call");
+    for (k = 0; k <= called; k++) {
+        for (; s < f->user_acts_n && f->user_act_at[s] <= k; s++) before++;
+        if (k == called) break;
+        if (!strstr(f->orphan_acts[k], "\"kind\":\"message\"")) { before++; continue; }
+        {
+            char root[96], osrc[96];
+            const char *data, *origin;
+
+            engine_orphan_message_sources(f, k, root, osrc, sizeof root);
+            data = flow_delivery_of(f, root);
+            origin = flow_delivery_of(f, osrc);
+            DCHECK(data && origin, "a post was asked of a message act the world did not deliver — fire_observed "
+                                   "records a PoC only where act_list_json solved every message act");
+            fn(ud, before, act_route(f->orphan_acts[k]), origin, origin ? origin_owned(origin) : NULL, data);
+        }
+    }
+}
+
 char *act_list_message_deliveries(const Flow *f, const char *inject, const char *payload)
 {
     int called = act_list_called(f);

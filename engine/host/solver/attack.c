@@ -2,14 +2,11 @@
  *
  * The record is what a reproduction performs, and both reproductions read it: the bytes of each step are the
  * bytes the engine's own reads of that source answered when the candidate fired, so live verify opens the address
- * the engine proved and composes nothing of its own.
+ * the engine proved, posts the messages it delivered, and composes nothing of its own.
  *
- * Named residual. Not covered: every act but the opening of the victim's address under its window name from its
- * referring address (each post with its route, sender and data, the person's steps with their typed text and
- * file bytes, and the chain links that make the app write its own state). The next diff states the posts as
- * steps here, in the order the world delivered them. Absence shows as: a fired PoC whose `attack` holds only its
- * open step while its `pinnedSources` or `acts` state a delivery other than the address, the window name or the
- * referrer. */
+ * Named residual. Not covered: the person's steps with their typed text and file bytes, and the chain links that
+ * make the app write its own state. The next diff states each typing act's text beside the source it delivers.
+ * Absence shows as: a fired PoC whose `acts` type into a field while its `attack` names no text for it. */
 #include <stdlib.h>
 #include <string.h>
 
@@ -17,8 +14,10 @@
 #include "core/dom/document.h"
 #include "core/frame/location.h"
 #include "core/json_buf.h"
+#include "solver/act_list.h"
 #include "solver/attack.h"
 #include "solver/concolic.h"
+#include "solver/flow.h"
 #include "solver/reclaim.h"
 
 /* The open step's fields the delivered sources compose: the address; for a window-name delivery, the name
@@ -51,7 +50,26 @@ static void attack_place(void *ud, const char *src, const char *kind, const char
     o->address = next;
 }
 
-char *attack_json(JSContext *ctx)
+/* One post step: HTML §9.3.3 "Posting messages" from the attacker window on `route`, after `after` of the
+   person's acts. */
+static void attack_post(void *ud, int after, const char *route, const char *origin, const char *owned,
+                        const char *data)
+{
+    JsonBuf *b = ud;
+
+    json_buf_raw(b, ",{");
+    json_buf_key(b, "step"); json_buf_str(b, "post");
+    json_buf_raw(b, ","); json_buf_key(b, "route"); json_buf_str(b, route);
+    if (origin) {
+        json_buf_raw(b, ","); json_buf_key(b, "origin"); json_buf_raw(b, origin);
+        json_buf_raw(b, ","); json_buf_key(b, "originOwned"); json_buf_str(b, owned);
+    }
+    if (data) { json_buf_raw(b, ","); json_buf_key(b, "data"); json_buf_raw(b, data); }
+    json_buf_raw(b, ","); json_buf_key(b, "after"); json_buf_printf(b, "%d", after);
+    json_buf_raw(b, "}");
+}
+
+char *attack_json(JSContext *ctx, const Flow *f)
 {
     JsonBuf b = { 0 };
     /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
@@ -61,13 +79,16 @@ char *attack_json(JSContext *ctx)
 
     CHECK(o.address != NULL, "attack: OOM composing a PoC's address");
     DCHECK(concolic_candidate_delivered(), "an attack was composed for a world whose candidate has not delivered");
+    DCHECK(f == flow_running(), "an attack was composed from a flow that is not the world switched in");
     concolic_delivered_each(attack_place, &o);
     json_buf_raw(&b, "[{");
     json_buf_key(&b, "step"); json_buf_str(&b, "open");
     json_buf_raw(&b, ","); json_buf_key(&b, "address"); json_buf_str(&b, o.address);
     if (o.name) { json_buf_raw(&b, ","); json_buf_key(&b, "name"); json_buf_str(&b, o.name); }
     if (o.referrer) { json_buf_raw(&b, ","); json_buf_key(&b, "referrer"); json_buf_str(&b, o.referrer); }
-    json_buf_raw(&b, "}]");
+    json_buf_raw(&b, "}");
+    act_list_each_post(f, attack_post, &b);
+    json_buf_raw(&b, "]");
     free(o.address);
     free(o.name);
     free(o.referrer);

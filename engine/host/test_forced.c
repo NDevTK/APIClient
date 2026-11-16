@@ -27914,13 +27914,13 @@ static int rf_recipe_canonical(const char *js) {
 
 /* Whether the re-fire record for `marker` in `js` carries `needle` in its `poc` (in_attack 0) or its `attack`
    (in_attack 1); -1 for no such record. The record is `{"marker":M,"poc":…[,"acts":…],"attack":[…]}`, and its
-   attack ends at the first `"}]}` after the key. */
+   attack ends at the first `}]}` after the key. */
 static int rf_record_has(const char *js, const char *marker, int in_attack, const char *needle) {
     char key[64];
     const char *at, *attack, *end, *from, *to;
 
     snprintf(key, sizeof key, "{\"marker\":\"%s\"", marker);
-    if (!(at = strstr(js, key)) || !(attack = strstr(at, "\"attack\":[")) || !(end = strstr(attack, "\"}]}")))
+    if (!(at = strstr(js, key)) || !(attack = strstr(at, "\"attack\":[")) || !(end = strstr(attack, "}]}")))
         return -1;
     from = in_attack ? attack : at;
     to = in_attack ? end : attack;
@@ -30649,12 +30649,21 @@ TF_UNIT void probes_framemsg(const char *js, Probe *tab, int *n) {
     fold_row(&fc_tt, &fc_why, !(rec && memmem(rec, span, "opener", 6) != NULL),
              "the PoC routes its message through an opener, but the page's opener policy is same-origin, so a "
              "cross-origin opener's handle to it is severed");
+    /* The attack posts that message itself: a post step on the frame route, before any act of the person's,
+       carrying the data the act states. */
+    const char *fa_why = NULL; int fa_tt = 1;
+    fold_row(&fa_tt, &fa_why, has && s_stage(js, "innerHTML", src) == S_FIRED,
+             "NOT REACHED: the innerHTML <- message.data search fired no PoC to read an attack from");
+    fold_row(&fa_tt, &fa_why, rec && memmem(rec, span, "{\"step\":\"post\",\"route\":\"frame\",\"origin\":", 40) &&
+                              memmem(rec, span, "\"after\":0}", 10) != NULL,
+             "the PoC's attack holds no post step on the frame route before the person's acts");
     const Probe rows[] = {
         { "fm-render", fr_tt, "/api/fm-render", SESS_EXPLORE, fr_why },
         { "fm-sink", fs_tt, "'fmOut'", SESS_EXPLORE, fs_why },
         { "fm-poc", fp_tt, "e.data.html", SESS_EXPLORE, fp_why },
         { "fm-poc-message", fd_tt, "e.data.kind === 'render'", SESS_EXPLORE, fd_why, .gate = "fm-poc" },
         { "fm-coop-route", fc_tt, "function fmOnMessage", SESS_EXPLORE, fc_why },
+        { "fm-attack-post", fa_tt, "function fmOnMessage", SESS_EXPLORE, fa_why, .gate = "fm-poc" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

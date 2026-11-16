@@ -1650,72 +1650,48 @@ function _pruneProbeSessions() {
 // payload is the engine's `poc`; neither is re-derived here, so a disagreement with Chrome is an engine bug.
 // buildLiveDelivery answers {pocJs, payload, context, source, delivery}, or pocJs null with `why` naming a
 // mechanism this layer cannot perform; the finding stands either way.
-// The message acts a PoC's fire was verified under, as a `why`: no live run here posts a message, so a PoC
-// carrying one is engine-fired and live-unverified, and the sentence says from which origin a reproduction must
-// post (solve.h's act `origin`) and who holds it (`originOwned`). Null for a PoC with no message act.
-function _messageActsWhy(acts) {
-  var msgs = acts ? acts.filter(function (a) { return a.kind === "message"; }) : [];
-  if (msgs.length === 0) return null;
-  return "The engine fired this PoC under " + msgs.map(function (a) {
-    DCHECK(("origin" in a) === ("originOwned" in a) && (!("originOwned" in a) || a.originOwned === "attacker-site"
-             || a.originOwned === "registered-domain"),
-           "a message act's origin and its holder disagree — bridge.js docSinkAct admits them only together");
-    if (!("origin" in a)) return "a message posted to the window with no sender origin stated";
-    return "a message posted to the window from " + a.origin + (a.originOwned === "registered-domain"
-      ? " (a registered domain ending in the constant the page compared the origin with)"
-      : " (a document on the attacker's own site)");
-  }).join(", then ") + ". It is engine-fired, live-unverified: "
-    + (msgs.some(function (a) { return a.originOwned === "registered-domain"; })
-      ? "a live run needs a registered domain ending in that constant, which no attacker site you configured holds."
-      : "this layer posts messages only for a cross-document-message delivery.");
-}
 
-/* The posts a cross-document-message PoC makes, from its message acts: {route, origin, data: [...]}, each act's
-   data as the engine fired it, its witness included; or {why} for acts no one attacker window reproduces. Every act is a message with data, all on one route (HTML §9.3.3 "Posting messages" from
-   the window that opened the victim, or from the document embedding it), and all from one origin: the
-   attacker site's own (an `attacker-site` act origin, or none stated). A registered domain's origin needs a
-   domain the person holds, so it is stated (_messageActsWhy).
-   Named residual. Not covered: a PoC whose acts mix a message with a click, typing or another act, which the
-   person and the attacker window would have to perform in the engine's order. Next diff builds: the posts
-   interleaved with the person's numbered steps, each post armed behind the step before it. Absence shows as: a
-   message PoC with a non-message act answering this function's mixed-acts reason. */
-function _messagePosts(acts) {
-  var msgs = acts ? acts.filter(function (a) { return a.kind === "message"; }) : [];
-  if (msgs.length === 0)
-    return { why: "the engine stated no message act, so there is no data to post" };
-  if (msgs.length !== acts.length)
-    return { why: "its acts mix a message with other acts, which this layer does not perform together yet" };
-  if (msgs.some(function (a) { return a.originOwned === "registered-domain"; })) return { why: _messageActsWhy(acts) };
-  if (msgs.some(function (a) { return !("data" in a); }))
-    return { why: "a message act states no data, so there is nothing of the attacker's to post" };
-  var route = msgs[0].route;
-  if (msgs.some(function (a) { return a.route !== route; }))
-    return { why: "its messages need two routes (" + msgs.map(function (a) { return a.route; }).join(", ") +
+/* The posts of the engine's attack (solver/attack.c's post steps, after its open): each message act's route,
+   origin and data, and how many of the person's acts stand before it. One attacker window makes them all, so
+   they share one route that reaches the victim (HTML §9.3.3 "Posting messages" from the window that opened the
+   victim, or from the document embedding it) and one origin; an origin the engine states as a registered domain
+   needs a domain the person holds, so it is stated. Answers {route, origin, posts: [{data, after}]}, route and
+   origin null for an attack with no post, or {why}. */
+function _attackPosts(steps) {
+  if (steps.length === 0) return { route: null, origin: null, posts: [] };
+  var route = steps[0].route;
+  if (steps.some(function (s) { return s.route !== route; }))
+    return { why: "its messages need two routes (" + steps.map(function (s) { return s.route; }).join(", ") +
                   "), which no one attacker window holds" };
   if (route === "none")
     return { why: "the victim refuses both routes a message arrives by (it is neither openable with an opener nor " +
                   "framable), so no attacker window can post to it" };
-  var origins = msgs.filter(function (a) { return "origin" in a; }).map(function (a) { return a.origin; })
+  var origins = steps.map(function (s) { return s.origin; })
     .filter(function (o, i, all) { return all.indexOf(o) === i; });
   if (origins.length > 1)
     return { why: "its messages need two sender origins (" + origins.join(", ") + "), which no one attacker " +
                   "window has" };
-  return { route: route, origin: origins.length === 1 ? origins[0] : null,
-           data: msgs.map(function (a) { return a.data; }) };
+  if (steps[0].originOwned === "registered-domain")
+    return { why: "the engine fired this PoC under a message posted from " + origins[0] + ", a registered domain " +
+                  "ending in the constant the page compared the origin with. It is engine-fired, live-unverified: " +
+                  "a live run needs a domain ending in that constant, which no attacker site you configured holds." };
+  return { route: route, origin: origins[0],
+           posts: steps.map(function (s) { return { data: s.data, after: s.after }; }) };
 }
 
 /* The open step of the engine's attack (solver/attack.c): the victim's address with every address source the
    fired world delivered already placed, the window name it is opened under and the address of the attacker
    document it is opened from where a source delivers one, the bytes its reads answered, so this layer composes
-   none of it. A pin on another mechanism is not yet a step of the attack, so it is answered as a reason.
-   Answers {url, name, referrer} (each of the last two null for none) or {why}. */
+   none of it; and the post steps after it. A pin on another mechanism is not yet a step of the attack, so it is
+   answered as a reason. Answers {url, name, referrer, posts} (name and referrer null for none) or {why}. */
 function _attackAddress(attack, pinnedSources) {
   if (!Array.isArray(attack))
     return { why: "the engine build that recorded this finding states no attack, so there is no address to open." };
-  DCHECK(attack.length === 1 && attack[0].step === "open" && typeof attack[0].address === "string" &&
+  DCHECK(attack.length >= 1 && attack[0].step === "open" && typeof attack[0].address === "string" &&
          (!("name" in attack[0]) || typeof attack[0].name === "string") &&
-         (!("referrer" in attack[0]) || typeof attack[0].referrer === "string"),
-         "an attack arrived that is not the one open step the engine states — bridge.js docSinkAttack admits no other");
+         (!("referrer" in attack[0]) || typeof attack[0].referrer === "string") &&
+         attack.slice(1).every(function (s) { return s.step === "post" && "data" in s && Number.isInteger(s.after); }),
+         "an attack arrived that is not an open step and posts — bridge.js docSinkAttack admits no other");
   var name = "name" in attack[0] ? attack[0].name : null;
   var referrer = "referrer" in attack[0] ? attack[0].referrer : null;
   for (var i = 0; i < (pinnedSources || []).length; i++) {
@@ -1725,7 +1701,48 @@ function _attackAddress(attack, pinnedSources) {
                     + ", which the attacker sets by the `" + g.delivery + "` delivery the engine's attack does not "
                     + "state as a step yet." };
   }
-  return { url: attack[0].address, name: name, referrer: referrer };
+  return { url: attack[0].address, name: name, referrer: referrer, posts: attack.slice(1) };
+}
+
+/* The Run button's delivery for an arm that performs one: the attacker window makes the victim's document and
+   posts the attack's posts to it, and `out` takes the pocJs, the route and the later posts. On the opener route
+   it opens the victim (under its name, from a document whose referrer policy is unsafe-url where the arm needs
+   the whole attacker address as the referrer) and posts every post due before the person's first act, again
+   every 250 ms over `waitMs`: an opener cannot observe a cross-origin openee's load, and a post before it reaches
+   the initial about:blank, which the target origin argument drops. On the frame route it embeds the victim and
+   posts those after the frame's load. Each post names the victim's origin as its target origin. A post due after
+   the person's k-th act is armed as its own button (background.js pocAttackerPost), which posts to the window the
+   attacker page made last, kept as `__apiclientVictim`. The completion value is the victim's WindowProxy, which the
+   Run button reads by identity only. */
+function _armRun(out, victim, posts, waitMs) {
+  if ("why" in posts) { out.why = posts.why; return out; }
+  if (posts.origin !== null && out.attackerAddress && new URL(out.attackerAddress).origin !== posts.origin) {
+    out.why = "the attacker page must be at " + out.attackerAddress + " for the referrer and post from " +
+              posts.origin + ", which is another origin";
+    return out;
+  }
+  var route = posts.route === null ? "opener" : posts.route;
+  var first = posts.posts.filter(function (p) { return p.after === 0; }).map(function (p) { return p.data; });
+  var U = JSON.stringify(victim.url), T = JSON.stringify(new URL(victim.url).origin), D = JSON.stringify(first);
+  var meta = victim.unsafeUrl ? " var m = document.createElement(\"meta\"); m.name = \"referrer\";"
+                                + " m.content = \"unsafe-url\"; document.head.appendChild(m);" : "";
+  out.route = route;
+  out.attackerOrigin = posts.origin;
+  out.laterPosts = posts.posts.filter(function (p) { return p.after > 0; });
+  out.pocJs = route === "opener"
+    ? "(function () {" + meta + " var w = window.open(" + U + ", " + JSON.stringify(victim.name === null ? "_blank"
+                                                                                                   : victim.name)
+      + "), d = " + D + ", n = 0; self.__apiclientVictim = w;"
+      + " if (d.length) { var t = setInterval(function () { n += 1;"
+      + " for (var i = 0; i < d.length; i++) { try { w.postMessage(d[i], " + T + "); } catch (e) {} }"
+      + " if (n * 250 >= " + waitMs + ") clearInterval(t); }, 250); } return w; })()"
+    : "(function () {" + meta + " var f = document.createElement(\"iframe\"), d = " + D + ";"
+      + (victim.name === null ? "" : " f.name = " + JSON.stringify(victim.name) + ";")
+      + " f.addEventListener(\"load\", function () {"
+      + " for (var i = 0; i < d.length; i++) f.contentWindow.postMessage(d[i], " + T + "); }, { once: true });"
+      + " f.src = " + U + "; document.body.appendChild(f); self.__apiclientVictim = f.contentWindow;"
+      + " return f.contentWindow; })()";
+  return out;
 }
 
 function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, attack,
@@ -1761,13 +1778,10 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
     return out;
   }
   var pageUrl = opened.url;
-  // A message act is a post from another document, which the person's steps in the delivered document cannot
-  // make, so a PoC carrying one beside another delivery is stated rather than armed.
-  var msgWhy = _messageActsWhy(acts);
-  if (msgWhy && delivery !== "cross-document-message") {
-    out.why = msgWhy;
-    return out;
-  }
+  var posts = _attackPosts(opened.posts);
+  /* The person's acts: every act but a message, which the attacker window posts. Their numbering is the posts'
+     `after`. */
+  out.personActs = (acts || []).filter(function (a) { return a.kind !== "message"; });
   if (delivery === "navigable-name") {
     /* HTML §7.2.2.1 "Opening and closing windows": the attacker page opens the victim under the name the
        engine's attack states, the bytes its read of window.name answered. */
@@ -1776,9 +1790,8 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
     out.targetUrl = pageUrl;
     out.targetOrigin = new URL(pageUrl).origin;
     out.deliveryComponent = "name";
-    out.pocJs = "window.open(" + JSON.stringify(pageUrl) + ", " + JSON.stringify(opened.name) + ");";
     out.delivery = "the attacker page opens the victim's address under the payload as the window's name";
-    return out;
+    return _armRun(out, { url: pageUrl, name: opened.name, unsafeUrl: false }, posts, waitMs);
   }
   if (delivery === "address") {
     /* The payload rides the victim's own address, already placed by the engine at the component its prefix
@@ -1792,9 +1805,8 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
     // Which component holds the payload: the near-miss reading compares the address apart from it.
     out.deliveryComponent = frag ? "fragment" : "query";
     // window.open's completion value decides nothing: _recordProbeDelivery latches the browser's commit.
-    out.pocJs = "window.open(" + JSON.stringify(out.targetUrl) + ', "_blank");';
     out.delivery = "navigate the victim to a URL whose " + (frag ? "fragment" : "query string") + " is the payload";
-    return out;
+    return _armRun(out, { url: pageUrl, name: null, unsafeUrl: false }, posts, waitMs);
   }
   if (delivery === "referring-address") {
     /* The payload rides the attacker document's own address, the open step's `referrer`: the attacker page is
@@ -1807,12 +1819,9 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
     out.targetOrigin = new URL(pageUrl).origin;
     out.deliveryComponent = "referrer";
     out.attackerAddress = opened.referrer;
-    out.pocJs = "(function () { var m = document.createElement(\"meta\"); m.name = \"referrer\";"
-              + " m.content = \"unsafe-url\"; document.head.appendChild(m);"
-              + " return window.open(" + JSON.stringify(pageUrl) + ", \"_blank\"); })()";
     out.delivery = "the attacker page, at an address holding the payload, opens the victim under the unsafe-url "
                  + "referrer policy";
-    return out;
+    return _armRun(out, { url: pageUrl, name: null, unsafeUrl: true }, posts, waitMs);
   }
   if (delivery === "user-file") {
     out.delivery = "the user hands the document an attacker-supplied file";
@@ -1827,8 +1836,8 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
        its text is. Next diff builds: the engine stating each typing act's `user-input` source on the act.
        Absence shows as: a `user-input` PoC whose acts type into two fields answering this arm's reason. */
     out.delivery = "the victim types attacker-chosen text into a field of the page";
-    var typing = (acts || []).map(function (a, i) { return a.kind === "input" ? i : -1; })
-                             .filter(function (i) { return i >= 0; });
+    var typing = out.personActs.map(function (a, i) { return a.kind === "input" ? i : -1; })
+                               .filter(function (i) { return i >= 0; });
     if (typing.length !== 1) {
       out.why = "this source is TEXT the victim types into the field the PoC's typing act names, and the PoC "
               + "carries " + typing.length + " typing acts, which do not say which one types the payload.";
@@ -1838,8 +1847,7 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
     out.targetOrigin = new URL(pageUrl).origin;
     out.deliveryComponent = "typing";
     out.typedText = { act: typing[0], text: payload };
-    out.pocJs = "window.open(" + JSON.stringify(out.targetUrl) + ', "_blank");';
-    return out;
+    return _armRun(out, { url: pageUrl, name: null, unsafeUrl: false }, posts, waitMs);
   }
   if (delivery === "cross-document-message") {
     // HTML §9.3.3 "Posting messages". The attacker document this layer opens (background.js's attacker page)
@@ -1870,40 +1878,15 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
               + "the check. The sink and its breakout are fire-verified under that sender.";
       return out;
     }
-    if (msgWhy) {
-      var posts = _messagePosts(acts);
-      if ("why" in posts) {
-        out.why = _pgWhy + posts.why;
-        return out;
-      }
-      var victim;
-      try { victim = new URL(pageUrl); }
-      catch (_) {
-        out.why = _pgWhy + "The page this sink was observed on has no parseable address (" + JSON.stringify(pageUrl) +
-                  "), so there is no document to open or embed.";
-        return out;
-      }
-      out.targetUrl = victim.href;
-      out.targetOrigin = victim.origin;
-      out.deliveryComponent = "message";
-      out.route = posts.route;
-      out.attackerOrigin = posts.origin;
-      /* The opener route opens the victim and posts every act in order, again every 250 ms over `waitMs`: an
-         opener cannot observe a cross-origin openee's load, and a post before it reaches the initial
-         about:blank, which the target origin argument drops. The frame route embeds the victim and posts after
-         the frame's load. Each post names the victim's origin as its target origin. The completion value is the
-         victim's WindowProxy, which the attacker button reads by identity only. */
-      var D = JSON.stringify(posts.data), T = JSON.stringify(out.targetOrigin), U = JSON.stringify(out.targetUrl);
-      out.pocJs = posts.route === "opener"
-        ? "(function () { var w = window.open(" + U + ", \"_blank\"), d = " + D + ", n = 0;"
-          + " var t = setInterval(function () { n += 1;"
-          + " for (var i = 0; i < d.length; i++) { try { w.postMessage(d[i], " + T + "); } catch (e) {} }"
-          + " if (n * 250 >= " + waitMs + ") clearInterval(t); }, 250); return w; })()"
-        : "(function () { var f = document.createElement(\"iframe\"), d = " + D + ";"
-          + " f.addEventListener(\"load\", function () {"
-          + " for (var i = 0; i < d.length; i++) f.contentWindow.postMessage(d[i], " + T + "); }, { once: true });"
-          + " f.src = " + U + "; document.body.appendChild(f); return f.contentWindow; })()";
+    if ("why" in posts) {
+      out.why = _pgWhy + posts.why;
       return out;
+    }
+    if (posts.posts.length > 0) {
+      out.targetUrl = pageUrl;
+      out.targetOrigin = new URL(pageUrl).origin;
+      out.deliveryComponent = "message";
+      return _armRun(out, { url: pageUrl, name: null, unsafeUrl: false }, posts, waitMs);
     }
     if (principalDemand === "none") {
       // Named residual. Not covered: the post. The handler accepts any sender, so the attacker page could
@@ -2051,11 +2034,14 @@ async function startExploitProbe(msg) {
        another address. */
     delivered: null,
     deliveredNearMiss: null,
-    /* The acts the engine verified the fire under, null for none. Nothing performs them: they are the person's,
-       stated as the PoC's numbered steps (lib/popup-security.js _actSteps), and the session waits for the fire.
-       `typed` is the text a `user-input` delivery's typing step types, the payload: {act, text}, else null. */
-    acts: acts || null,
+    /* The person's acts the engine verified the fire under (every act but a message, which the attacker window
+       posts), null for none. Nothing performs them: they are stated as the PoC's numbered steps
+       (lib/popup-security.js _actSteps), and the session waits for the fire. `typed` is the text a `user-input`
+       delivery's typing step types, the payload: {act, text}, else null. `laterPosts` are the attack's posts due
+       after a person's act, each {data, after}, armed as buttons on the attacker page. */
+    acts: null,
     typed: null,
+    laterPosts: [],
     /* The attacker tab armAttackerPage opened, whose commits and witness this session reads. */
     attackerTabId: null,
     /* The origin the attacker page must have, for a message PoC whose acts name one; null opens the site's root. */
@@ -2077,6 +2063,7 @@ async function startExploitProbe(msg) {
          + "that returns nothing and this session would carry neither a PoC nor a reason");
   session.pocJs = _poc.pocJs;
   session.pocWhy = _poc.pocJs ? null : _poc.why;   // which declared mechanism this layer cannot perform
+  session.acts = Array.isArray(_poc.personActs) && _poc.personActs.length > 0 ? _poc.personActs : null;
   if (_poc.pocJs) {
     DCHECK(typeof _poc.targetUrl === "string" && typeof _poc.targetOrigin === "string",
            "a delivery arm produced a pocJs without naming the address it navigates to — the target URL and "
@@ -2090,20 +2077,22 @@ async function startExploitProbe(msg) {
            _poc.deliveryComponent === "name" ||
            (_poc.deliveryComponent === "referrer" && typeof _poc.attackerAddress === "string") ||
            (_poc.deliveryComponent === "typing" && typeof _poc.typedText === "object") ||
-           (_poc.deliveryComponent === "message" && (_poc.route === "opener" || _poc.route === "frame")),
+           _poc.deliveryComponent === "message",
            "a delivery arm produced a pocJs without naming which component of the address it placed the "
            + "payload in, or a message delivery without its route (got " + JSON.stringify(_poc.deliveryComponent)
-           + ") — the near-miss reading is computed from the component, and the latch from the route");
+           + ") — the near-miss reading is computed from the component");
+    DCHECK((_poc.route === "opener" || _poc.route === "frame") && Array.isArray(_poc.laterPosts) &&
+           Array.isArray(_poc.personActs),
+           "a delivery arm produced a pocJs without _armRun's route, later posts and the person's acts");
     /* `route` says which document the attacker window makes: a top-level one it opened (frameId 0, the browser's
        name for the top-level traversable, with the attacker tab as its opener), or a frame it embeds. */
     session.expect = { url: _poc.targetUrl, origin: _poc.targetOrigin,
                        component: _poc.deliveryComponent,
-                       route: _poc.deliveryComponent === "message" ? _poc.route : "opener" };
-    /* The attacker page's origin, where a message must come from one; null opens the site's root. The posts are
-       the attacker window's, so a message PoC leaves no act for the delivered document to perform. */
-    session.attackerOrigin = _poc.deliveryComponent === "message" ? _poc.attackerOrigin : null;
+                       route: _poc.route };
+    /* The attacker page's origin, where its posts come from one; null opens the site's root. */
+    session.attackerOrigin = _poc.attackerOrigin;
     session.attackerAddress = _poc.deliveryComponent === "referrer" ? _poc.attackerAddress : null;
-    if (_poc.deliveryComponent === "message") session.acts = null;
+    session.laterPosts = _poc.laterPosts;
     if (_poc.deliveryComponent === "typing") session.typed = _poc.typedText;
   }
   /* THE REASON IS AS REQUIRED AS THE PoC, because one of the two is always the answer: a delivery this layer
@@ -2204,8 +2193,9 @@ async function armAttackerPage(ses, act) {
              attackerTabId: tabId };
   }
   ses.attackerTabId = tabId;
-  /* The witness first, so a fire at the delivered document's load finds it listening; then the Run button, and
-     for a PoC with an `open` act the button that opens the address again, the person's step on this page. */
+  /* The witness first, so a fire at the delivered document's load finds it listening; then the Run button, for
+     a PoC with an `open` act the button that opens the address again, the person's step on this page, and one
+     button for each post due after a step of the person's. */
   const watched = await swRpc("scripting.exec", { op: "pocAttackerWitness", tabId: tabId,
                                                   args: [ses.marker, ses.witnessMarker] });
   const listening = (watched || []).find(function (r) { return r && r.frameId === 0; });
@@ -2216,6 +2206,9 @@ async function armAttackerPage(ses, act) {
   const top = (results || []).find(function (r) { return r && r.frameId === 0; }) || (results || [])[0];
   if (ses.acts && ses.acts.some(function (a) { return a.kind === "open"; }))
     await swRpc("scripting.exec", { op: "pocAttackerOpen", tabId: tabId, args: [ses.expect.url] });
+  for (var i = 0; i < ses.laterPosts.length; i++)
+    await swRpc("scripting.exec", { op: "pocAttackerPost", tabId: tabId,
+                                    args: [ses.laterPosts[i].data, ses.expect.origin, ses.laterPosts[i].after] });
   return { success: true, attackerTabId: tabId, attackerPageUrl: tab.url,
            injected: !!(top && top.result && top.result.armed),
            pageClaimedOrigin: (top && top.result && top.result.attackerOrigin) || null };

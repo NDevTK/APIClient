@@ -831,14 +831,16 @@ the payload's code ran in a document of the delivered origin, not that the sink 
   inserts `<meta name=referrer content=unsafe-url>` (HTML §4.2.5.1 "Standard metadata names" sets its document's
   referrer policy at the insertion) and opens the victim, which then reads that whole address (measured in Chrome
   155: without the insertion the victim reads the attacker origin only and the PoC does not fire). A
-  `cross-document-message` delivery whose acts are
-  messages on one route, with data, from one origin under the attacker site (or none stated) produces one too
-  (`_messagePosts`): the attacker page opens the victim and posts the acts' data in order every 250 ms over the
-  wait, or embeds it and posts after its load, each post targeting the victim's origin, and the attacker page
-  is opened at the acts' origin. A `user-input` delivery whose acts type into one field produces one: the
-  attacker page opens the page itself, and that typing step names the payload as the text the person types.
-  Every other mechanism (`plant`, `user-file`, a `user-input` PoC typing into several
-  fields, and a message PoC outside that shape) answers a stated reason (`pocWhy`) instead of a PoC.
+  `cross-document-message` delivery produces one from the attack's post steps, and a `user-input` delivery whose
+  acts type into one field produces one: the attacker page opens the page itself, and that typing step names
+  the payload as the text the person types. Under any of these the attack's `post` steps (`solver/attack.c`:
+  each message act's route, origin and data as the fired world delivered them, and how many of the person's
+  acts stand before it) are performed when they share one route and one origin under the attacker site
+  (`_attackPosts`): the attacker page, opened at that origin, opens the victim and posts those due before the
+  person's first act every 250 ms over the wait, or embeds it and posts them after its load, each post
+  targeting the victim's origin (`_armRun`); each later post is a button of its own on the attacker page.
+  Every other mechanism (`plant`, `user-file`, a `user-input` PoC typing into several fields, and posts outside
+  that shape) answers a stated reason (`pocWhy`) instead of a PoC.
 - `EXPLOIT_PROBE_START` answers the attacker page's address and the victim address with the PoC, and the popup
   shows both, with the PoC's steps, before the person's second click, which sends `EXPLOIT_PROBE_ARM` with that
   click's user activation. `armAttackerPage` runs only with the act `personVerifyAct` mints from it, names the
@@ -847,15 +849,17 @@ the payload's code ran in a document of the delivered origin, not that the sink 
   tab opens); the
   service worker's `attackerPage.open` opens it and records the tab in `_attackerTabs`; after a wait for the tab
   to complete, `scripting.exec` runs the named injectors in that tab: `pocAttackerWitness` in its `ISOLATED`
-  world, `pocAttackerButton` (a Run button) in its `MAIN` world, and for a PoC with an `open` act
-  `pocAttackerOpen`, the button that opens the address again. `scripting.exec` `CHECK`s that the tab is one
+  world, `pocAttackerButton` (a Run button) in its `MAIN` world, for a PoC with an `open` act
+  `pocAttackerOpen`, the button that opens the address again, and for each post due after a step of the
+  person's `pocAttackerPost`, a button posting that step's engine bytes to the window the attacker page made
+  last. `scripting.exec` `CHECK`s that the tab is one
   `attackerPage.open` opened and is still open, and injects its top frame only, in the world
   `_PROBE_INJECTOR_WORLD` names. The offscreen selects an injector by name and passes only serializable
   arguments, so it cannot inject code of its own composing, nor name the address or the tab it runs in. The
   record is the worker's memory, so after an eviction an injection is refused rather than allowed. The person's
   click is the user activation `window.open` needs.
-- The acts a PoC was verified under (`acts`, solve.h: a click, typing, a drop, a scroll, a close request) are
-  the person's. The popup states them as numbered steps described as a person sees them
+- The acts a PoC was verified under (`acts`, solve.h: a click, typing, a drop, a scroll, a close request), apart
+  from its messages, which the attacker page posts, are the person's. The popup states them as numbered steps described as a person sees them
   (`lib/popup-security.js` `_actSteps`), before the open and beside every verdict, and nothing performs them. A
   delivered PoC with steps and no fire reads as waiting on those steps; the panel cannot see them performed, so
   a fire is the PoC verified when it came after the person performed them, and the fired verdict says so.

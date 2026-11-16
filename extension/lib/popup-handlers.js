@@ -774,7 +774,10 @@ async function handlePopupMessage(msg, sender, sendResponse) {
                        pocWhy: session.pocWhy,
                        attackerPageUrl: page !== null && "url" in page ? page.url : null,
                        attackerPageWhy: page !== null && "why" in page ? page.why : null,
-                       targetUrl: session.expect === null ? null : session.expect.url });
+                       targetUrl: session.expect === null ? null : session.expect.url,
+                       /* The person's steps and the steps after which the attacker page posts again. */
+                       acts: session.acts,
+                       postsAfter: session.laterPosts.map(function (p) { return p.after; }) });
       } catch (e) {
         RETHROW_FATAL(e);   // an invariant abort is never reported as a probe that failed to build
         sendResponse({ error: (e && e.message) || String(e) });

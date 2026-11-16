@@ -713,7 +713,7 @@ static int refire_fired(JSContext *ctx, const Flow *f, char *acts)
     free(rf->poc); free(rf->attack); free(rf->acts);
     rf->diverged = why;
     rf->poc = concolic_candidate_poc(rf->r->root, f->cand_payload, rf->r->head, rf->r->lead);
-    rf->attack = attack_json(ctx);
+    rf->attack = attack_json(ctx, f);
     rf->acts = acts;
     CHECK(rf->poc && rf->attack, "solve: OOM recording a re-fire's bytes");
     return 1;
@@ -1640,7 +1640,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         .under_act = under_act,
         .pre = fired_precondition(twin->root),
         .gates = gates_json(),
-        .attack = attack_json(ctx),
+        .attack = attack_json(ctx, flow_running()),
     };
     fired_recipe(ctx, twin, f);
     /* A half-stored finding is a corrupt one, not a lost one: `solved` strcmps the source, and solve_json_array

@@ -16,6 +16,14 @@ char *act_list_json(const struct Flow *f, int *no_act, int *unsolved, char **ref
    what `f` reached through acts a person performs; 1 for a flow that called no drive. act_list_json's `*no_act` is
    its negation. */
 int act_list_drivable(const struct Flow *f);
+/* Each message act of `f`'s chain, in act_list_json's order, as the post a PoC's attack states: `after` is how
+   many of the other acts (the person's) stand before it, `route` the act's route (`opener`, `frame` or `none`),
+   `origin` (a JSON String) and `data` (JSON) the values `f` delivered for it, and `owned` who holds that origin
+   (`attacker-site` or `registered-domain`), all borrowed. A PoC's acts are solved, so both values are delivered,
+   which is asserted. */
+typedef void (*ActPostFn)(void *ud, int after, const char *route, const char *origin, const char *owned,
+                          const char *data);
+void act_list_each_post(const struct Flow *f, ActPostFn fn, void *ud);
 /* The origin and data of every message act `f`'s chain performed, each composed from its domain
    (message_compose_origin, message_compose), with `payload` at `inject` in the message whose data `inject` is or
    is a member of: the deliveries (in flow_deliveries_text's format, malloc'd) a candidate runs under, each origin

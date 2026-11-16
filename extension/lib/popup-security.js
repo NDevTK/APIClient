@@ -1620,8 +1620,10 @@ async function _handleVerify(btn) {
     var openBtn = domElement("button", { class: "verify-open-btn" }, ["Open the attacker page"]);
     domReplaceChildren(resultEl, ["Opens " + start.attackerPageUrl + " in a new tab; its Run PoC button delivers "
       + "the engine’s PoC to " + start.targetUrl + "."
-      + (probe.acts ? " Then perform the PoC's steps in the page it opens; nothing performs them for you: "
-                      + _actSteps(probe.acts, null).join(" ") : "") + " ", openBtn]);
+      + (start.acts ? " Then perform the PoC's steps in the page it opens; nothing performs them for you: "
+                      + _actSteps(start.acts, null).join(" ") : "")
+      + start.postsAfter.map(function (k) { return " After step " + k + ", click the attacker page's button that "
+                                                   + "posts the message due then."; }).join("") + " ", openBtn]);
     openBtn.addEventListener("click", function () {
       _armVerify(openBtn, resultEl, start.sessionId, probe, navigator.userActivation.isActive);
     }, { once: true });

@@ -231,7 +231,8 @@ const _PROBE_INJECTORS = {
      which is the transient activation HTML §7.3.1.7 "Navigable target names"' rules for choosing a navigable
      need past a popup blocker, and consume) opens the exact delivered address again in a new window, as the
      first delivery's `window.open(address, "_blank")` did. The browser's commit of the document it makes is
-     the delivery's evidence (offscreen _recordProbeDelivery); the handle is not read. */
+     the delivery's evidence (offscreen _recordProbeDelivery); the handle is kept as the window later posts go
+     to, and is not read. */
   pocAttackerOpen: (address) => {
     const box = document.getElementById("__apiclient_poc_overlay");
     if (!box) return { armed: false };
@@ -243,13 +244,33 @@ const _PROBE_INJECTORS = {
     box.appendChild(btn);
     btn.addEventListener("click", () => {
       btn.disabled = true;
-      window.open(address, "_blank");
+      self.__apiclientVictim = window.open(address, "_blank");
+    }, { once: true });
+    return { armed: true };
+  },
+  /* One post of the engine's attack due after the person's `after`-th step (offscreen _armRun): a button whose
+     click posts `data`, the engine's bytes, to the victim window the attacker page made last, naming the victim's
+     origin `target` as the target origin (HTML §9.3.3 "Posting messages"). */
+  pocAttackerPost: (data, target, after) => {
+    const box = document.getElementById("__apiclient_poc_overlay");
+    if (!box) return { armed: false };
+    const btn = document.createElement("button");
+    btn.dataset.act = "post";
+    btn.dataset.after = String(after);
+    btn.setAttribute("style", "margin-top:6px;margin-left:6px;background:#8957e5;color:#fff;border:0;"
+      + "border-radius:4px;padding:5px 12px;font-size:12px;cursor:pointer");
+    btn.textContent = "\u25B6 Post the message due after step " + after;
+    box.appendChild(btn);
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      self.__apiclientVictim.postMessage(data, target);
     }, { once: true });
     return { armed: true };
   },
 };
 /* The world each injector runs in: every one runs in an attacker tab, and none in a document it delivers to. */
-const _PROBE_INJECTOR_WORLD = { pocAttackerButton: "MAIN", pocAttackerWitness: "ISOLATED", pocAttackerOpen: "MAIN" };
+const _PROBE_INJECTOR_WORLD = { pocAttackerButton: "MAIN", pocAttackerWitness: "ISOLATED", pocAttackerOpen: "MAIN",
+                                pocAttackerPost: "MAIN" };
 
 /* One cookie RFC 6265bis §5.7 kept, written to the person's default jar: {refused: null} once written (or, for
    an expiry already past, once the cookie it replaces is evicted), or {refused: the browser's reason}. */
