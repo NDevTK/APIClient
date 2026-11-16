@@ -27606,6 +27606,97 @@ static int branch_arm_fork(JSContext *ctx, JSValueConst op1, uint8_t *if_pc,
     return harm;
 }
 
+/* §10.1.8.1 OrdinaryGet at an unknown key `sp[-1]` over the Object `sp[-2]` whose whole chain is ordinary: the
+   key is one of the String keys the chain holds, or none of them, so the read is the fork over that partition.
+   Each key, own before inherited and a shadowed one once, is asked as the comparison seam asks the page's own
+   `key === "k"`, so a later spelling of the same test is the same gate; a fork snapshots at the read's opcode
+   `op_pc` with both operands on the stack, and the sibling re-asks and reads its arm from its decision vector.
+   A key outside the key's stated String domain, and a name the solver minted for an unknown key, is no member.
+   Answers 1 with `sp[-1]` replaced by the key whose equality holds, for the ordinary [[Get]] to read; 2 where
+   every equality failed, so the read misses the chain; 0 where a link's keys are not its storage (a Proxy, a
+   class with exotic methods), which keeps the read's derived unknown; -1 on an exception.
+   Named residual. Not covered: a chain with a Proxy or an exotic link, whose keys are page code or a walk.
+   Next diff builds: the partition as a step machine over the keyed entry's GP_OWNKEYS. Absence shows as: a
+   computed-key read on a DOM collection or a Proxy answering one unknown rather than an arm per key. */
+static int js_key_partition_read(JSContext *ctx, JSValue *sp, uint8_t *op_pc, JSStackFrame *sf, void *tf_top,
+                                 JSAsyncFunctionState *gen_state)
+{
+    JSAtom *keys = NULL;
+    uint32_t n = 0, cap = 0;
+    bool domain = g_concolic.key_domain_stated(ctx, sp[-1]);
+    int ret = 2;
+
+    DCHECK(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT && js_value_is_concolic(sp[-1]),
+           "the key partition was asked of a read that is not an unknown key over an Object");
+    for (JSObject *p = JS_VALUE_GET_OBJ(sp[-2]); p; p = p->shape->proto) {
+        JSPropertyEnum *tab;
+        uint32_t len;
+
+        if (p->class_id == JS_CLASS_PROXY || ctx->rt->class_array[p->class_id].exotic) { ret = 0; goto done; }
+        if (JS_GetOwnPropertyNamesInternal(ctx, &tab, &len, p, JS_GPN_STRING_MASK)) { ret = -1; goto done; }
+        for (uint32_t i = 0; i < len; i++) {
+            JSAtom a = tab[i].atom;
+            bool seen = false, member = true;
+
+            for (uint32_t k = 0; k < n && !seen; k++) seen = keys[k] == a;
+            if (!seen) {
+                JSValue name = JS_AtomToString(ctx, a), minted;
+
+                if (JS_IsException(name)) { js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
+                minted = g_concolic.key_value(ctx, name);
+                member = JS_IsUninitialized(minted);
+                JS_FreeValue(ctx, minted);
+                if (member && domain) {
+                    size_t blen;
+                    const char *b = JS_ToCStringLen(ctx, &blen, name);
+
+                    if (!b) { JS_FreeValue(ctx, name); js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
+                    member = g_concolic.key_domain_holds(ctx, sp[-1], b, blen);
+                    JS_FreeCString(ctx, b);
+                }
+                JS_FreeValue(ctx, name);
+            }
+            if (seen || !member) continue;
+            if (n == cap) {
+                uint32_t nc = cap ? cap * 2 : 16;
+                JSAtom *g = js_realloc(ctx, keys, sizeof *keys * nc);
+
+                if (!g) { js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
+                keys = g;
+                cap = nc;
+            }
+            keys[n++] = JS_DupAtom(ctx, a);
+        }
+        js_free_prop_enum(ctx, tab, len);
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        JSValue pair[2];
+        int harm, holds;
+
+        pair[0] = js_dup(sp[-1]);
+        pair[1] = JS_AtomToString(ctx, keys[k]);
+        if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); ret = -1; goto done; }
+        if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT))
+            DFAIL("the concolic comparison hook declined an unknown key's equality with a key its base holds");
+        harm = branch_arm_fork(ctx, pair[0], op_pc, sf, sp, tf_top, gen_state);
+        holds = harm >= 0 ? harm : JS_ToBool(ctx, pair[0]);
+        JS_FreeValue(ctx, pair[0]);
+        if (holds) {
+            JSValue key = JS_AtomToString(ctx, keys[k]);
+
+            if (JS_IsException(key)) { ret = -1; goto done; }
+            JS_FreeValue(ctx, sp[-1]);
+            sp[-1] = key;
+            ret = 1;
+            goto done;
+        }
+    }
+done:
+    for (uint32_t k = 0; k < n; k++) JS_FreeAtom(ctx, keys[k]);
+    js_free(ctx, keys);
+    return ret;
+}
+
 /* Preemption (JSFlowControlHooks.preempt): when the yield poll asks it at an opcode boundary and it says park,
    the interpreter unwinds the whole heap-frame chain into the generator base and returns FUNC_RET_PREEMPT, so
    the flow parks mid-execution at ANY depth. Resume rebuilds the chain. */
@@ -42562,11 +42653,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     goto exception;
                 }
-                /* AN UNKNOWN KEY READS AN UNKNOWN PROPERTY. `obj[x]` where x is unknown external input names no
-                   particular slot: ToPropertyKey would have to stringify it, and that boundary owes C a real
-                   atom. The operator answers instead — the value is a concolic derived from the base and the
-                   key's source, so a gate on it still forks and a sink still solves for the key. Example-free
-                   on purpose: which property was meant is exactly what is not known, and @H never invents. */
+                /* AN UNKNOWN KEY. `obj[x]` where x is unknown external input names no particular slot:
+                   ToPropertyKey would have to stringify it, and that boundary owes C a real atom. Over an
+                   ordinary chain the read forks over the chain's keys (js_key_partition_read); elsewhere the
+                   operator answers a concolic derived from the base and the key's source, so a gate on it still
+                   forks and a sink still solves for the key, example-free because which property was meant is
+                   exactly what is not known, and @H never invents. */
                 if (g_concolic.is(sp[-1])) {
                     /* A WRITE THROUGH THIS SAME SOURCE WINS. ToPropertyKey maps an unknown key to its shape's
                        slot, so `o[x] = 1; o[x]` must read back 1 rather than "unknown" — the read is the only
@@ -42610,6 +42702,14 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                 }
                             }
                         }
+                    }
+                    /* An Object base over an ordinary chain: the read is the fork over the chain's keys. */
+                    if (JS_IsUninitialized(kv) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
+                        int kp = js_key_partition_read(ctx, sp, pc - 1, sf, tf_top, gen_state);
+
+                        if (kp < 0) goto exception;
+                        if (kp == 1) goto do_get_array_el_after_key;
+                        if (kp == 2) kv = JS_UNDEFINED;
                     }
                     /* An Object base and a key stating a String domain: OrdinaryGet over the chain asked of the
                        domain, on the keyed entry, since a link's answer may be a walk that rests. */
