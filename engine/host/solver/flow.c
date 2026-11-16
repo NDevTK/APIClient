@@ -3659,6 +3659,7 @@ void flow_rebuild_begin(Flow *f) {
     f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
     f->visits = 0; f->park_slots = 0; f->unit_seq = 0; f->step_unit = STEP_UNIT_NONE;
     reply_trail_release(f->trail); f->trail = NULL; f->trail_seen = 0;
+    f->op_done = 0;   /* the replay re-performs every operation its path took */
     f->in_compile = 0; f->reporting = 0; f->close_req = 0; f->close_req_asked = 0; f->persist_wrote = 0;
     f->delivery_contradicted = 0; f->path_forced = 0; f->forced_by = 0; f->path_pinned = 0;
     f->path_peer_driven = 0; f->path_peer_pinned = 0;
@@ -3937,6 +3938,9 @@ void flow_release(JSContext *ctx, Flow *f) {
        asserted by the caller (flow_finish, the pager), since a dropped record is a peer suspended for ever; this is
        the release, not the check. */
     JS_FreeValue(ctx, f->perform_q); f->perform_q = JS_UNDEFINED;
+    /* The operations its path took, which are its recipe's and owe nobody. */
+    for (int i = 0; i < f->op_log_n; i++) free(f->op_log[i]);
+    free(f->op_log); f->op_log = NULL; f->op_log_n = f->op_done = 0;
     /* And the routed deliveries, one release for the array and every [record, senderOrigin] pair; that they are gone
        is asserted above and by the caller. */
     JS_FreeValue(ctx, f->deliver_q); f->deliver_q = JS_UNDEFINED;

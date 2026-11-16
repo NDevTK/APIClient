@@ -3041,8 +3041,11 @@ static StepUnit g_step_unit;
 
 /* Returns which mechanism minted the other side, because this is the one line that knows: the caller writes it
    on the commitment row and deliver_admits reads the row rather than re-deriving it from the vector. "Did this
-   fork run" and "does this vector name a branch" agree for this producer but are different questions. */
-static FlowCommitArm deliver_fork_arm(JSContext *ctx, Flow *f, const char *vec, EngineArrival m, const char *why)
+   fork run" and "does this vector name a branch" agree for this producer but are different questions. With
+   `mint` 0 (a replay re-taking what its path took) the arm is the one the recording run minted, which is a member
+   of its own, so none is minted again. */
+static FlowCommitArm deliver_fork_arm(JSContext *ctx, Flow *f, const char *vec, EngineArrival m, const char *why,
+                                      int mint)
 {
     char *fork_point = world_vec_fork_point(vec);
     FlowCommitArm covering;
@@ -3068,6 +3071,7 @@ static FlowCommitArm deliver_fork_arm(JSContext *ctx, Flow *f, const char *vec, 
     DCHECK(!JS_HasActivation(JS_GetRuntime(ctx)),
            "a delivery-time fork was taken with page code on the stack — the arm re-enters its scheduler step, which "
            "is sound only between tasks");
+    if (!mint) return FLOW_COMMIT_ARM_DELIVERY_FORK;
     sib = engine_sibling_assemble(ctx, f, NULL, decide_fork_same_path(why), concolic_pins_suspend(),
                                   flow_path_marks(f));
     /* The one thing that makes the arm a different timeline, written after assembly so the arm's inherited
@@ -3372,7 +3376,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
         JS_FreeValue(ctx, entry);
         arm = deliver_fork_arm(ctx, f, vec, marks,
                                "(a cross-document message arrived from one arm of a sender's branch — no "
-                               "predicate was asked)");
+                               "predicate was asked)", 1);
         deliver_commit_taken(ctx, f, vec, arm);
         deliver_take_marks(f, marks);
     }
@@ -3555,6 +3559,89 @@ static JSValue perform_q_fork(JSContext *ctx, const Flow *parent) {
                              JS_GetPropertyUint32(ctx, parent->perform_q, (uint32_t)i));
     cow_engine_write_end();
     return out;
+}
+
+/* The arrival slot an operation's take lands in (decide_arrival_landed), keyed by its record's text: the member
+   named by what it asks, never by a token, a position or its ordinal among the takes. */
+#define PERFORM_TAKEN "cross-agent operation taken"
+static uint64_t perform_what(const char *record)
+{
+    uint64_t h = 14695981039346656037ULL;
+
+    for (const unsigned char *p = (const unsigned char *)record; *p; p++) h = (h ^ *p) * 1099511628211ULL;
+    return h;
+}
+
+/* `f`'s path took `record` (flow.h's `op_log`). */
+static void perform_log_push(Flow *f, const char *record)
+{
+    char **grown = reclaim_realloc(f->op_log, (size_t)(f->op_log_n + 1) * sizeof *grown);
+
+    CHECK(grown != NULL, "engine: OOM logging a cross-agent operation the path took");
+    f->op_log = grown;
+    f->op_log[f->op_log_n] = reclaim_strdup(record);
+    CHECK(f->op_log[f->op_log_n] != NULL, "engine: OOM logging a cross-agent operation the path took");
+    f->op_log_n++;
+}
+
+/* The flow taking an operation and the log entry it takes (-1 for a peer's, logged at its take), across the
+   delivery-time fork that mints the timeline never asked: that arm's path does not hold the operation. */
+static const Flow *g_perform_taker;
+static int g_perform_at;
+
+static void perform_log_fork(Flow *sib, const Flow *parent)
+{
+    DCHECK(sib->op_log == NULL && sib->op_log_n == 0, "a fork's arm already held a log of operations taken");
+    for (int i = 0; i < parent->op_log_n; i++)
+        if (parent != g_perform_taker || i != g_perform_at) perform_log_push(sib, parent->op_log[i]);
+    sib->op_done = parent->op_done;
+}
+
+/* The running flow `f` takes `record` here: its log holds it as performed, and the take lands its arrival slot
+   (decide_arrival_landed), which flow_perform_due held it for. After the fork that mints the arm never asked. */
+static void perform_taken(Flow *f, const char *record)
+{
+    DCHECK(g_perform_taker == f, "an operation's take was recorded on a flow that is not taking one");
+    DCHECK(g_perform_at < 0 ? f->op_done == f->op_log_n : g_perform_at == f->op_done,
+           "an operation was taken out of its path's order — a peer's question is taken only once the replay has "
+           "re-performed every operation its record owes");
+    if (g_perform_at < 0) perform_log_push(f, record);
+    f->op_done++;
+    g_perform_taker = NULL;
+    decide_arrival_landed(PERFORM_TAKEN, perform_what(record));
+}
+
+/* See engine.h. The performed entries are a prefix of the log, since a run re-performs its owed ones in order. */
+void engine_perform_rebuilt(Flow *f, const char *record, bool performed)
+{
+    DCHECK(f != NULL && record != NULL && *record, "an operation the cold tier read names no flow or no record");
+    DCHECK(!performed || f->op_done == f->op_log_n,
+           "a rebuilt member's log holds a performed operation after an owed one — a run re-performs its owed "
+           "operations in take order");
+    perform_log_push(f, record);
+    if (performed) f->op_done = f->op_log_n;
+}
+
+/* Whether `f` (switched in) takes an operation at this boundary: the oldest its replay owes, or else the oldest
+   queued, once its recorded slot is not ahead of the cursor (decide_arrival_ahead). A fresh one waits for a replay
+   to pass the record, which holds no slot for it. */
+static int flow_perform_due(JSContext *ctx, const Flow *f)
+{
+    JSValue e, rv;
+    const char *record;
+    int due;
+
+    if (f->op_done < f->op_log_n) return !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
+    if (flow_perform_pending(f) == 0) return 0;
+    e = JS_GetPropertyUint32(ctx, f->perform_q, 0);
+    rv = JS_GetPropertyUint32(ctx, e, 0);
+    record = JS_ToCString(ctx, rv);
+    CHECK(record != NULL, "engine: OOM reading a queued cross-agent operation to ask whether it is due");
+    due = !decide_arrival_ahead(PERFORM_TAKEN, perform_what(record));
+    JS_FreeCString(ctx, record);
+    JS_FreeValue(ctx, rv);
+    JS_FreeValue(ctx, e);
+    return due;
 }
 
 
@@ -3744,6 +3831,12 @@ void engine_perform(JSContext *ctx, const char *token, const char *record)
            is not a refusal either (two forests, or a generation a park ended): uncertainty keeps the arm, so a
            wrong-agent addressee narrows nothing. */
         if (addressee != NULL && world_vec_relate_held(addressee, f->world) == WORLD_REL_CONTRADICT) continue;
+        for (int k = f->op_done; k < f->op_log_n; k++)
+            if (!strcmp(f->op_log[k], record))
+                DFAIL("a peer asked again an operation this replay owes from its record (a question handed back at "
+                      "a park) — the replay's re-performance answers nobody and the re-ask calls again, so the call "
+                      "is made twice. Build the re-ask taken by the owed entry, performed once at its slot under the "
+                      "new token");
         /* A held snapshot never runs a program, so the question waits on its queue for the arms forked off it
            later, each answering its own copy; arms already forked are live and take it below. Its shed spends the
            token (engine_shed_standby), so a question no arm took still reaches its last holder's edge. */
@@ -6187,6 +6280,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        was asked of the arm too, and the arm answers under its own delta (§7.2.1's multiplicity when a document's
        state is its flows). Each arm starts its own copy; the [record, token] entries are shared. */
     sib->perform_q = perform_q_fork(ctx, parent);
+    /* And the operations the path took, which the arm's path took too; the arm owes what its parent owes. */
+    perform_log_fork(sib, parent);
     /* The arm now holds every question its parent held, queued or started, without engine_perform attaching it
        there; counted, so the park's holder count is bounded by attaches plus inheritances. Asked after both
        copies (the row tokens above, the queue on the line before). */
@@ -8508,7 +8603,7 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
             task_source_name(src));
     /* A cross-agent operation's row answers a peer's synchronous read, which no algorithm of the standard
        queued, so a source would order it against the page's tasks. */
-    DCHECKF(kind != DYN_CROSS_AGENT_OP || src == TASK_SOURCE_NOT_A_TASK,
+    DCHECKF((kind != DYN_CROSS_AGENT_OP && kind != DYN_CROSS_AGENT_REPLAY) || src == TASK_SOURCE_NOT_A_TASK,
             "a cross-agent operation's program named the %s task source — it is the continuation of a peer's "
             "synchronous read, which no task queue holds",
             task_source_name(src));
@@ -9261,8 +9356,8 @@ static void perform_answer_notify(JSContext *ctx, JSContext *ectx, Flow *f, cons
    not, on the row's `dyn_doc`. */
 static void flow_perform(JSContext *ctx, Flow *f)
 {
-    JSValue e, rv, tv;
-    const char *record, *token;
+    JSValue e = JS_UNDEFINED, rv = JS_UNDEFINED, tv = JS_UNDEFINED;
+    const char *record, *token = NULL;
     RemoteOp *op;
     WorldId w;
     const WorldId *anc;
@@ -9274,18 +9369,27 @@ static void flow_perform(JSContext *ctx, Flow *f)
 
     DCHECK(flow_running() == f, "a cross-agent operation was performed while another flow was switched in — its "
                                 "operands and program would use that flow's delta and document");
-    e  = perform_q_take(ctx, f);
-    rv = JS_GetPropertyUint32(ctx, e, 0);
-    tv = JS_GetPropertyUint32(ctx, e, 1);
-    DCHECK(JS_IsString(rv) && JS_IsString(tv),
-           "a queued cross-agent operation is missing its record or its rendezvous token — the pair is written "
-           "in one bracket at arrival and never edited, so half of one is a queue something outside this file "
-           "has written to");
-    record = JS_ToCString(ctx, rv);
-    token  = JS_ToCString(ctx, tv);
-    CHECK(record != NULL && token != NULL,
-          "engine: OOM reading a queued cross-agent operation — a record this instance cannot read is a peer's "
-          "flow suspended at the read that asked, with nothing left that knows what it asked");
+    /* A replay's owed operation is performed from the path's record and answers nobody: the peer that asked it was
+       answered by the run that recorded it. A queued one is a peer's question, taken after every owed one. */
+    g_perform_taker = f;
+    if (f->op_done < f->op_log_n) {
+        g_perform_at = f->op_done;
+        record = f->op_log[f->op_done];
+    } else {
+        g_perform_at = -1;
+        e  = perform_q_take(ctx, f);
+        rv = JS_GetPropertyUint32(ctx, e, 0);
+        tv = JS_GetPropertyUint32(ctx, e, 1);
+        DCHECK(JS_IsString(rv) && JS_IsString(tv),
+               "a queued cross-agent operation is missing its record or its rendezvous token — the pair is written "
+               "in one bracket at arrival and never edited, so half of one is a queue something outside this file "
+               "has written to");
+        record = JS_ToCString(ctx, rv);
+        token  = JS_ToCString(ctx, tv);
+        CHECK(record != NULL && token != NULL,
+              "engine: OOM reading a queued cross-agent operation — a record this instance cannot read is a peer's "
+              "flow suspended at the read that asked, with nothing left that knows what it asked");
+    }
     op = remote_op_parse(record);
     doc = world_doc_intern(remote_op_doc(op));
     n_anc = world_parse(remote_op_worlds(op), &w, &anc);
@@ -9319,15 +9423,19 @@ static void flow_perform(JSContext *ctx, Flow *f)
                "a §7.2.1 member answered from the §7.2.3 record is neither a number nor a boolean — this route "
                "converts in this instance's root realm, which is sound only for values that read no realm; route an "
                "object-valued member through the program route below");
-        perform_answer_notify(ctx, ctx, f, token, ENGINE_COMPLETION_NORMAL, answer);
+        perform_taken(f, record);
+        if (token) {
+            perform_answer_notify(ctx, ctx, f, token, ENGINE_COMPLETION_NORMAL, answer);
+            perform_token_spent(ctx, token);
+        }
         JS_FreeValue(ctx, answer);
-        perform_token_spent(ctx, token);
     } else if (deliver_admits(ctx, f, remote_op_worlds(op)) != STEP_UNIT_ROUTED_DELIVERY) {
         /* The program route receives the asking world as a delivery does, so a timeline committed against it
            neither runs the program nor answers; the timeline on the other side of that commitment holds its own
            copy of the entry (perform_q_fork) and answers. */
         g_step_unit = STEP_UNIT_CROSS_AGENT_OP_NOT_MINE;
-        perform_token_spent(ctx, token);
+        perform_taken(f, record);
+        if (token) perform_token_spent(ctx, token);
     } else {
         /* The entry is spent and the token survives it: the record has become a program, and the token is copied
            onto the program's row, because the answer is the program's completion. Copied, not moved: a forked arm
@@ -9342,26 +9450,31 @@ static void flow_perform(JSContext *ctx, Flow *f)
            holds no program row and so answers nothing under the asker's rendezvous. */
         arm = deliver_fork_arm(ctx, f, remote_op_worlds(op), marks,
                                "(a cross-agent operation arrived from a marked or branched asker — no predicate "
-                               "was asked)");
+                               "was asked)", token != NULL);
+        perform_taken(f, record);
         deliver_commit_taken(ctx, f, remote_op_worlds(op), arm);
         deliver_take_marks(f, marks);
-        own = reclaim_strdup(token);
+        own = token ? reclaim_strdup(token) : NULL;
         /* The program is read before the row is made, because reading it sets the operation's operands on the
            answering realm's global (remote_op.c). Its length is its `strlen`: remote_op_program answers one of this
            engine's fixed programs, not page text. */
         const char *prog_src = remote_op_program(rctx, op);
         DynBody *prog = dyn_body_new(prog_src, strlen(prog_src));
-        CHECK(own != NULL, "engine: OOM moving a cross-agent operation's rendezvous token onto its program");
+        CHECK(own != NULL || token == NULL,
+              "engine: OOM moving a cross-agent operation's rendezvous token onto its program");
         CHECK(prog != NULL, "engine: OOM making the body of a cross-agent operation's program");
         /* No element: this is the engine's own text, so the peer document's §3.1.7 `currentScript` stays null. */
-        engine_queue_into(f, doc, prog, DYN_CROSS_AGENT_OP, SCRIPT_TYPE_CLASSIC,
+        engine_queue_into(f, doc, prog, own ? DYN_CROSS_AGENT_OP : DYN_CROSS_AGENT_REPLAY, SCRIPT_TYPE_CLASSIC,
                           NULL, own, TASK_SOURCE_NOT_A_TASK, DYN_POS_APPEND, NULL,
                           /*parser_inserted*/0);   /* a peer's operation, and no element */
         dyn_body_unref(prog);
     }
+    DCHECK(g_perform_taker == NULL, "a cross-agent operation left its take unrecorded on one of its routes");
     remote_op_free(op);
-    JS_FreeCString(ctx, record);
-    JS_FreeCString(ctx, token);
+    if (token) {
+        JS_FreeCString(ctx, record);
+        JS_FreeCString(ctx, token);
+    }
     JS_FreeValue(ctx, rv);
     JS_FreeValue(ctx, tv);
     JS_FreeValue(ctx, e);
@@ -10867,7 +10980,7 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
         nu.arm = NEXT_ROUTED_DELIVERY;
         return nu;
     }
-    if (!task_done && flow_perform_pending(f)) { nu.arm = NEXT_CROSS_AGENT_OP; return nu; }
+    if (!task_done && flow_perform_due(ctx, f)) { nu.arm = NEXT_CROSS_AGENT_OP; return nu; }
     if (flow_checkpoint_due(f)) {
         nu.arm = NEXT_MICROTASK;
         if (flow_job_next_site(f, &nu.site)) nu.site_kind = FLOW_SITE_CODE;
@@ -12185,12 +12298,12 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    is wrong; skipping it would leave the driver an empty register. The asserts carry the
                    SyntaxError: `exc` holds the message and, through the error's stack slot, the position. */
 #if APICLIENT_DEV
-                if (kind == DYN_CROSS_AGENT_OP || kind == DYN_VALUE_DUMP) {
+                if (kind == DYN_CROSS_AGENT_OP || kind == DYN_CROSS_AGENT_REPLAY || kind == DYN_VALUE_DUMP) {
                     char et[320];
 
                     result_error_text(ctx, exc, et, sizeof et);
                     DFAILF("%s — the compile reported: %s",
-                           kind == DYN_CROSS_AGENT_OP
+                           kind == DYN_CROSS_AGENT_OP || kind == DYN_CROSS_AGENT_REPLAY
                                ? "the program that performs a cross-agent operation did not compile — it is "
                                  "this engine's own text, and skipping it parks the asking flow on an answer "
                                  "nothing will send"
@@ -12326,6 +12439,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
                than the row at the cursor (see that arm for why the order is not a preference). */
             else if (r == 0 && flow_dyn_kind(f) == DYN_CROSS_AGENT_OP)
                 flow_answer_perform(ctx, f, cv);
+            /* A replay's re-performance: its completion, a throw included, was the peer's when it was recorded, and
+               this document never saw it as its own. */
+            else if (r == 0 && flow_dyn_kind(f) == DYN_CROSS_AGENT_REPLAY) {
+                if (JS_IsException(cv)) JS_FreeValue(ctx, JS_GetException(ctx));
+            }
             /* A host instrument's completion is its answer, taken before every throw arm for the same reason: each
                would report it as this document's page error and hand the driver an empty register. Its throw is
                not handled here: an instrument's program is the host's own text over the page's platform, so a

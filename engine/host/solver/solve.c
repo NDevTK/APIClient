@@ -1440,6 +1440,10 @@ static void cand_learn_path(Cand *e) {
         DCHECK(e->deliv_log == NULL, "a search's delivery log was taken twice for one route");
         e->deliv_log = f ? source_cut_log_freeze(f) : NULL;
     }
+    /* Named residual. Not covered: the cross-agent operations the route took (flow.h's `op_log`), which a candidate
+       replaying its path passes as owed arrival slots. Next diff builds: the log frozen here and handed to each
+       candidate as owed. Absence shows as: a candidate whose route performed a peer's operation leaving the
+       route's stand series at the operation's program. */
     /* And the path's length, taken here where the path exists: it is what `runwayArms` reports, and record_sink
        gives the blob back at the fire, so a length read later would be 0 for the searches that succeeded.
        decide_freeze_path CHECKs its allocation and never returns NULL, so the accessor's own CHECK adds no

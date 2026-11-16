@@ -38,27 +38,23 @@ struct Flow;
  * rest of an unbounded sequence, so a kill, park or eviction would lose it. */
 typedef enum { DYN_POS_APPEND, DYN_POS_IMMEDIATE } DynPos;
 
-/* What kind of program a queued body is. One queue, because all of them are code the page caused to run (or, for
-   the last, the host asked to run); the kind decides whether the program may fail to compile and whether
-   anything reads its completion value.
+/* What kind of program a queued body is: one queue, since all are code the page caused to run (or the host asked
+   to run). The kind decides whether the program may fail to compile and whether anything reads its completion.
    - DYN_PAGE_SCRIPT, DYN_JAVASCRIPT_URL: page programs.
-   - DYN_CROSS_AGENT_OP: the engine's own text, so a compile failure is this engine's bug, and its completion is
-     the answer a peer's flow is parked on.
-   - DYN_SCRIPT_SRC: an external script's address, holding the position its program will run at (HTML
-     §4.12.1.1's order for every document of this agent; §13.2.6.4.8 The "text" insertion mode blocks on a
-     parser-blocking script). The flow waits at it (flow_step), and the reply replaces the address with source
-     text and the kind with DYN_PAGE_SCRIPT (flow_deliver_one_reply).
-   - DYN_SCRIPT_FAILED: an element whose §4.12.1.1 result is "null (representing an error)"; it runs nothing,
-     and "execute the script element" step 4 fires `error` at it when the cursor reaches its position, so
-     `onerror` is ordered by where the element stands, not when the reply landed. Its body is its address, the
-     account of which load failed.
-   - DYN_VALUE_DUMP: a host instrument's program (testing/render_diff.js's collector, across the ABI). A compile
-     failure is the instrument's bug; the completion is dumped as JSON with unknowns on their examples
-     (solver/value_dump.h) for the host to drain. A row, not a C evaluation between steps (preempt_hook asserts
-     that no slice-less evaluation consults the policy), attached to every live timeline, since each flow's DOM
-     answers differently and each record carries its world. */
+   - DYN_CROSS_AGENT_OP: the engine's own text (a compile failure is this engine's bug); its completion is the answer
+     a peer's flow is parked on. DYN_CROSS_AGENT_REPLAY: that program re-performed by a replay from its path's record
+     (flow.h's `op_log`); its completion answers nobody, since the recording run answered the peer.
+   - DYN_SCRIPT_SRC: an external script's address, holding its program's position (HTML §4.12.1.1's order; §13.2.6.4.8
+     The "text" insertion mode blocks on a parser-blocking script); the flow waits at it, and the reply replaces the
+     address with source text and the kind with DYN_PAGE_SCRIPT (flow_deliver_one_reply).
+   - DYN_SCRIPT_FAILED: an element whose §4.12.1.1 result is "null (representing an error)": it runs nothing, and
+     "execute the script element" step 4 fires `error` at its position. Its body is the address whose load failed.
+   - DYN_VALUE_DUMP: a host instrument's program (testing/render_diff.js's collector); a compile failure is the
+     instrument's bug and the completion is dumped as JSON with unknowns on their examples (solver/value_dump.h). A
+     row, not a C evaluation between steps (preempt_hook asserts no slice-less evaluation consults the policy),
+     attached to every live timeline, since each flow's DOM answers differently and each record carries its world. */
 typedef enum { DYN_PAGE_SCRIPT = 0, DYN_JAVASCRIPT_URL, DYN_CROSS_AGENT_OP,
-               DYN_SCRIPT_SRC, DYN_SCRIPT_FAILED, DYN_VALUE_DUMP, DYN_KIND_N } DynKind;
+               DYN_SCRIPT_SRC, DYN_SCRIPT_FAILED, DYN_VALUE_DUMP, DYN_CROSS_AGENT_REPLAY, DYN_KIND_N } DynKind;
 
 /* Queue a program whose bytes came from a response (a lazy chunk's reply) to run in the running flow after the
    current program, sharing its globals and COW delta. Lazy loading is not a separate system: a load sits
@@ -812,6 +808,9 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin)
    record is a new arrival: the ledger is process-lifetime and a park crosses a process, so a residue resumed
    and never delivered is a loss this census states. */
 void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin);
+/* Append an operation the cold tier read off `f`'s path to its log (flow.h's `op_log`): `performed` when the member
+   is restored and its parked run had performed it, so its delta holds what the program did; owed otherwise. */
+void engine_perform_rebuilt(struct Flow *f, const char *record, bool performed);
 /* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
    it left and the deepest program it started are this document's, raised into the row census (the deepest row
    left, the deepest program started) as ENGINE_LEAVE_ROW and the compile raise them for a cursor moved here. */

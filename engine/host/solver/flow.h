@@ -913,6 +913,13 @@ typedef struct Flow {
        the document is the row's `dyn_doc`. A JS Array of immutable [record, token] pairs, per flow because each
        arm answers its own copy. JS_UNDEFINED on a flow with nothing outstanding. */
     JSValue perform_q;
+    /* The cross-agent operations this path has taken, in take order, by record and never by token: an input of the
+       path, which its take lands in the decision record as an arrival slot keyed by the record (engine.c's
+       flow_perform) and the park writes as 'M' records. Entries below `op_done` this run has performed; a rebuild
+       by re-execution sets it to 0 and re-performs each where its slot stands, answering no peer. Owned, copied at
+       a fork. */
+    char **op_log;
+    int op_log_n, op_done;
 
     /* Dev-only stamps for the assertion sub-linear ordering rests on: a member not holding the thread cannot
        change its own half of the order while the frontier generation stands still. flow_weight is the family's
