@@ -23,6 +23,7 @@
 #include "core/fullscreen/fullscreen.h"
 #include "core/html/html_element.h"
 #include "core/svg/svg_element.h"   /* svg_element_install: SVGElement and SVGAnimatedString */
+#include "core/svg/svg_load_event.h"   /* the outermost svg elements' load before the window's */
 #include "core/html/html_form.h"
 #include "core/html/custom_elements.h"
 #include "core/html/element_internals.h"
@@ -2692,6 +2693,9 @@ static int document_done_stage(JSContext *ctx, int stage)
         if (window_proxy_is(proxy) && window_proxy_destroyed(proxy))
             return 1;
     }
+    /* SVG 2 §15.2's `load` at the outermost `svg` elements, which Chrome sends here: after the readiness is
+       complete and before the window's `load` (core/svg/svg_load_event.c). */
+    svg_load_document_loaded(ctx, node_of(doc_here(ctx)->doc_obj));
     /* Step 9.5: `load` at the window. It does not bubble, and it is fired with the legacy target override flag set,
        so a listener's `e.target` is the document. */
     event_target_fire(ctx, doc_here(ctx)->win_obj,
