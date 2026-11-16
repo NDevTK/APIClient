@@ -26,6 +26,10 @@ typedef void (*SolveUrlEmit)(void *user, const char *breakout);
 /* Derive the breakouts for one witness and hand each one `d` delivers to `emit`. Returns how many were
    emitted. A witness without the locator emits nothing (the probe did not reach this request). */
 int solve_url_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEmit emit, void *user);
+/* The script class's breakouts: the same addresses with the witness as their path, the program the attacker's
+   server serves at that path (its virtual origin's rule: a path that is a witness is answered with that witness
+   as JavaScript). The fire is that program, loaded by the page's own script fetch, posting the marker. */
+int solve_url_script_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEmit emit, void *user);
 
 /* The navigation class's context probe, distinct from the request class's so each probe is routed to its own
    derivation. ASCII alphanumeric for SOLVE_URL_LOCATOR's reason. */

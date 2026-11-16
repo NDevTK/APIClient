@@ -1,0 +1,32 @@
+/* THE SCRIPT-SOURCE DOCUMENT: script elements whose address an attacker source supplies. One takes its whole
+   address from the fragment, so the attacker points it at its own server and the program that server answers
+   runs in the page's origin: a script-class finding. One appends a query value to a fixed host's path, which the
+   attacker cannot move off that host: no script-class finding, the invented negative control. The second document
+   loads the first's fragment script under `script-src 'self' 'unsafe-inline'`, whose §6.7.1.1 pre-request check
+   refuses the attacker's host, so its search is found and never fires.
+   Exploring documents of test_forced.c (its TF_DOCS table); each ends with TF_CANVAS_INK. */
+#ifndef ENGINE_HOST_FIXTURE_SCRIPTSRC_H
+#define ENGINE_HOST_FIXTURE_SCRIPTSRC_H
+#ifndef TF_CANVAS_INK
+#error "a fixture document is included before TF_CANVAS_INK, the page ink every document ends with"
+#endif
+
+#define SCRIPTSRC_PROGRAM                                                                                         \
+    "<script>"                                                                                                    \
+    "var ssTo = location.hash.slice(1);"                                                                          \
+    "if (ssTo !== '') { var ssEl = document.createElement('script'); ssEl.src = ssTo;"                          \
+    "                   document.body.appendChild(ssEl); }"                                                      \
+    "var ssP = new URLSearchParams(location.search).get('p');"                                                    \
+    "if (ssP !== null) { var ssFx = document.createElement('script'); ssFx.src = 'https://cdn.ss-fixed.test/lib/' + ssP;" \
+    "                    document.body.appendChild(ssFx); }"                                                     \
+    "</script>"
+
+static const char HTML_SCRIPTSRC[] =
+    "<!doctype html><html><body>" SCRIPTSRC_PROGRAM TF_CANVAS_INK "</body></html>";
+
+static const char HTML_SCRIPTSRCCSP[] =
+    "<!doctype html><html><head>"
+    "<meta http-equiv='Content-Security-Policy' content=\"script-src 'self' 'unsafe-inline'\">"
+    "</head><body>" SCRIPTSRC_PROGRAM TF_CANVAS_INK "</body></html>";
+
+#endif

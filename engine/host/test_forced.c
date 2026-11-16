@@ -1220,6 +1220,39 @@ static size_t tf_served_len(const TfServed *sv) {
     return sv->len ? sv->len : strlen(sv->body);
 }
 
+/* The attacker's virtual origin, this host standing in for extension/lib/safe-fetch.js, which answers it without a
+   send: a request to the attacker's site whose path is a witness (WITNESS_HEAD, a marker of its class,
+   WITNESS_TAIL) is answered 200 with that witness as JavaScript, the response type Fetch §4.1 "Main fetch"'s
+   tainting gives the request's mode (`cors` carrying the Access-Control-Allow-Origin the attacker's server
+   writes). JS_UNINITIALIZED for any other request, which the host answers as before. */
+static JSValue tf_attacker_script(JSContext *ctx, const char *abs, const char *mode) {
+    const char *site = concolic_attacker_site(), *path, *m;
+    size_t sn = strlen(site), hn;
+    HeaderList eh = { 0 };
+    JSValue reply;
+    int cors = !strcmp(mode, "cors");
+
+    if (strncmp(abs, "https://", 8)) return JS_UNINITIALIZED;
+    path = strchr(abs + 8, '/');
+    if (!path) return JS_UNINITIALIZED;
+    hn = (size_t)(path - abs - 8);
+    if (!(hn == sn || (hn > sn && abs[8 + hn - sn - 1] == '.')) || strncmp(abs + 8 + hn - sn, site, sn))
+        return JS_UNINITIALIZED;
+    if (strncmp(path + 1, WITNESS_HEAD, sizeof WITNESS_HEAD - 1)) return JS_UNINITIALIZED;
+    m = path + sizeof WITNESS_HEAD;
+    if (strspn(m, "0123456789") != SOLVE_WITNESS_MARKER_DIGITS || m[0] == '0' ||
+        strcmp(m + SOLVE_WITNESS_MARKER_DIGITS, WITNESS_TAIL))
+        return JS_UNINITIALIZED;
+    CHECK(cors || !strcmp(mode, "no-cors"), "a script fetch reached the attacker's virtual origin in a mode other "
+                                            "than `cors` and `no-cors`");
+    header_list_append(&eh, "content-type", "text/javascript");
+    if (cors) header_list_append(&eh, "access-control-allow-origin", "*");
+    reply = fetch_reply_new(ctx, 200, "OK", &eh, path + 1, strlen(path + 1), (const char *const *)&abs, 1,
+                            "text/javascript", cors ? "cors" : "opaque");
+    header_list_free(&eh);
+    return reply;
+}
+
 static const TfServed *tf_served_at(const char *abs) {
     unsigned i;
 
@@ -2112,7 +2145,10 @@ static int fixture_provide(JSContext *ctx) {
         if (!strcmp(abs, "https://x.test/api/xdmready")) g_xdm_ready = 1;
         if (!strcmp(abs, "https://x.test/api/chready")) g_ch_ready = 1;
         if (!strncmp(abs, "https://x.test/api/osdue", strlen("https://x.test/api/osdue"))) g_tf_held_due = 1;
-        if (tf_replytwice_hold(abs, (const char *const[7]){ method, mode, referrer_policy, referrer, headers_key,
+        if (!JS_IsUninitialized(reply = tf_attacker_script(ctx, abs, mode))) {
+            filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
+            JS_FreeValue(ctx, reply);
+        } else if (tf_replytwice_hold(abs, (const char *const[7]){ method, mode, referrer_policy, referrer, headers_key,
                                                              body_key, url })) {
             /* Owed, and written by tf_replytwice_pay below once its lag has passed. */
         } else if (tf_rp_hold(abs, (const char *const[7]){ method, mode, referrer_policy, referrer, headers_key,
@@ -2515,6 +2551,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/windowname.h"
 #include "fixture/twinread.h"
 #include "fixture/requestsink.h"
+#include "fixture/scriptsrc.h"
 #include "fixture/storedreq.h"
 #include "fixture/recordrank.h"
 #include "fixture/requestpieces.h"
@@ -3650,6 +3687,8 @@ TF_DOCS[] = {
     { "twinread", HTML_TWINREAD },
     { "onceread", HTML_ONCEREAD },
     { "requestsink", HTML_REQUESTSINK },
+    { "scriptsrc", HTML_SCRIPTSRC },
+    { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "storedreq", HTML_STOREDREQ },
     { "recordrank", HTML_RECORDRANK },
     { "recordrankframe", HTML_RECORDRANKFRAME, OPENER_POLICY_SAME_ORIGIN, .xfo = "DENY" },
@@ -27454,6 +27493,52 @@ TF_UNIT void probes_requestsink(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `scriptsrc` document (fixture/scriptsrc.h). A script element whose whole address the fragment
+   supplies is a script-class finding that fires when the program the attacker's site answers runs, the armed
+   positive control; one whose query value only extends a fixed host's path has no script-class record, the
+   invented negative control. */
+TF_UNIT void probes_scriptsrc(const char *js, Probe *tab, int *n) {
+    const char *fd_why = NULL, *fr_why = NULL, *fx_why = NULL;
+    int fd_tt = 1, fr_tt = 1, fx_tt = 1;
+    char to_src[1024] = "", fx_src[1024] = "";
+    int has_to = s_rooted_source(js, "script", LOCATION_HASH_SRC, to_src, sizeof to_src);
+
+    fold_row(&fd_tt, &fd_why, has_to,
+             "NOT REACHED: no script-class record is rooted in the fragment, so a script address the attacker "
+             "points at its own server was not read as code execution");
+    fold_row(&fr_tt, &fr_why, has_to && s_stage(js, "script", to_src) == S_FIRED,
+             "the fragment's script address did not fire: the program the attacker's site answers never posted "
+             "the marker");
+    fold_row(&fx_tt, &fx_why, !s_rooted_source(js, "script", "[p]", fx_src, sizeof fx_src),
+             "a script-class record is rooted in the query value a fixed host's path carries, so an address the "
+             "attacker cannot move off that host was read as one it points at its own server");
+    const Probe rows[] = {
+        { "ss-to-found", fd_tt, "ssTo", SESS_EXPLORE, fd_why },
+        { "ss-to-fired", fr_tt, "ssTo", SESS_EXPLORE, fr_why, .reach = "ss-to-found" },
+        { "ss-fixed-no-finding", fx_tt, "ssFx", SESS_EXPLORE, fx_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The rows of the `scriptsrccsp` document: the fragment's script search under `script-src 'self'` is found and
+   never fires, since CSP §6.7.1.1 refuses the attacker's host before the request leaves. */
+TF_UNIT void probes_scriptsrccsp(const char *js, Probe *tab, int *n) {
+    const char *fd_why = NULL, *pk_why = NULL;
+    int fd_tt = 1, pk_tt = 1;
+    char to_src[1024] = "";
+    int has_to = s_rooted_source(js, "script", LOCATION_HASH_SRC, to_src, sizeof to_src);
+
+    fold_row(&fd_tt, &fd_why, has_to, "NOT REACHED: no script-class record is rooted in the fragment");
+    fold_row(&pk_tt, &pk_why, has_to && s_stage(js, "script", to_src) != S_FIRED,
+             "the fragment's script address fired under `script-src 'self'`, whose pre-request check refuses "
+             "the attacker's host");
+    const Probe rows[] = {
+        { "ssc-to-found", fd_tt, "ssTo", SESS_EXPLORE, fd_why },
+        { "ssc-to-blocked", pk_tt, "ssTo", SESS_EXPLORE, pk_why, .reach = "ssc-to-found" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* Whether some record of the address beginning `prefix` holds a witness whose own object carries `with` and,
    where `also` is not NULL, `also`: one sighting's statement, so two sightings' facts never combine. */
 static int sq_witness_has(const char *js, const char *prefix, const char *with, const char *also) {
@@ -37915,6 +38000,8 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_joincompose);
     PROBES_DOC(probes_twinread);
     PROBES_DOC(probes_requestsink);
+    PROBES_DOC(probes_scriptsrc);
+    PROBES_DOC(probes_scriptsrccsp);
     PROBES_DOC(probes_storedreq);
     PROBES_DOC(probes_recordrank);
     PROBES_DOC(probes_recordrankframe);

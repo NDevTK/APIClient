@@ -3784,6 +3784,9 @@ JS_EXTERN int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out);
 /* The source text of the function the nearest page frame runs, when it was compiled under `script_name`, with its
    length in `*len`; NULL at host time or for a body of another script. Borrowed while that frame stands. */
 JS_EXTERN const char *JS_RunningPageSource(JSContext *ctx, const char *script_name, size_t *len);
+/* The script name the function the nearest page frame runs was compiled under (JS_FreeCString's), or NULL at host
+   time or for a body compiled under none. */
+JS_EXTERN const char *JS_RunningPageScriptName(JSContext *ctx);
 /* The request-site census, a measurement of reach and never an order or a result. A site is an OP_get_var in
    final bytecode whose spelling `JSConcolicHooks.global_named` or `.global_member_named` claimed as a door's
    entry (`fetch`, `window.fetch`), so dead code holds none. It cannot see a member door (`navigator.sendBeacon`,
