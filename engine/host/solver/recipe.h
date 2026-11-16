@@ -75,10 +75,14 @@ typedef enum {
    asked and answered with the recorded reply, and every `O` drive was seated. A recorded answer the replay never
    asks is a premise that failed, so the run is new exploration and is never stated as resumed; a question the
    recipe does not answer forks as any question does; an anchor that never occurs is stated by name.
-   Named residual. Not covered: environment values (the clock, Math.random, crypto) by API and call, and the
-   person's acts by a spec-level anchor rather than by the name of the listener their act reaches. Next diff
-   builds: an `E api call bytes` kind the environment's mint answers from, and an `A` kind naming the act by its
-   event and target. Absence shows as: a re-fire whose fire depends on a random or clock value diverging. */
+   Math.random's and crypto's examples are functions of the flow's path (concolic.c's and crypto.c's SplitMix64
+   over an ordinal), so a replay re-derives them and they are no input.
+   Named residual. Not covered: the instance's start time, which every `Date.now()` example adds its elapsed time
+   to (core/timing/hr_time.c reads the wall clock once per instance), and the modelled acts (a scroll, a close
+   request, the attacker's reopen) and the person's by a spec-level anchor rather than by the listener they
+   reach. Next diff builds: an `E` kind holding the start time a re-fire adopts before Begin
+   (hr_time_session_start_adopt), written for a world whose path read the clock, and an `A` kind naming each act
+   by its event and target. Absence shows as: a re-fire whose fire depends on a clock value diverging. */
 
 /* How cold.c's park document maps onto this format, for the diff that moves the cold tier onto it: an `s` slot
    whose question is a predicate is a `Q` entry once the park writes the key itself rather than its 32-bit hash; a

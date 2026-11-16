@@ -4192,9 +4192,11 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   eng.lines = lines; eng.fkey = fkey; eng.prior = prior; eng.persist = persist;
   eng.fetched = fetched; eng.fetchedDocument = fetchedDocument; eng.fetchedXhr = fetchedXhr;
   /* A re-fire instance sends nothing (refireAnswer).
-     Named residual. Not covered: a document load or an XMLHttpRequest the recipe records, since the recipe's
-     replies are answered on the pending seam only. Next diff builds: both answered from the `R` entry of their
-     identity. Absence shows as: a re-fire diverging on a frame or an XMLHttpRequest the fired path loaded. */
+     Named residual. Not covered: a document load or an XMLHttpRequest the fired path consumed, which no `R` entry
+     names: the engine records a reply only where a pending fill answers it (engine.c's engine_provide), and
+     these are host answers (engine_host_answer). Next diff builds: a host answer recorded on the asking flow's
+     reply trail, then answered here from its `R` entry as a fetch is. Absence shows as: a re-fire diverging on
+     a frame or an XMLHttpRequest the fired path loaded. */
   if (eng.refire !== null) {
     eng.fetchedDocument = async (u) => ({ url: u, headers: {}, bytes: null, declined: "refire-unrecorded",
                                           setCookies: [] });
@@ -5096,12 +5098,14 @@ async function engineKeepBody(eng, a) {
 }
 /* What a verify session re-fires a finding from, by the finding's recipe digest: the recipe, the principal of the
    instance that fired it, the replies its `R` entries name with their bodies, and that instance's root document
-   as this zone provisioned it. Taken when the finding's analysis is built, while the instance holds the bodies.
-   Named residual. Not covered: a record outlives neither the offscreen document nor a body the instance was
-   handed on a path this zone did not keep (a cross-agent answer, an XMLHttpRequest). Next diff builds: the
-   record and its bodies in IndexedDB beside the finding, and every reply path through engineKeepBody. Absence
-   shows as: a verify session answering that this zone holds no record of the finding's recipe. */
+   as this zone provisioned it. Taken when the finding's analysis is built, while the instance holds the bodies,
+   and written to IndexedDB under `refire:<digest>` (lib/persistence.js), so a record outlives the offscreen
+   document as the finding does; a session reads it back from there when this document's map has none.
+   Named residual. Not covered: a body the instance was handed on a path this zone did not keep (a cross-agent
+   answer, an XMLHttpRequest). Next diff builds: every reply path through engineKeepBody. Absence shows as: a
+   re-fire declining `refire-body-unkept` for a reply its recipe records. */
 const _refireRecords = new Map();
+const REFIRE_RECORD_KEY = (digest) => "refire:" + digest;
 function refireKeep(eng, sinks) {
   for (const s of sinks) {
     if (!("recipe" in s) || _refireRecords.has(s.recipeDigest)) continue;
@@ -5113,12 +5117,31 @@ function refireKeep(eng, sinks) {
     const bodies = new Map();
     for (const r of replies) if (r.digest !== "" && eng._bodies.has(r.digest)) bodies.set(r.digest, eng._bodies.get(r.digest));
     const m = eng.msg;
-    _refireRecords.set(s.recipeDigest, {
+    const rec = {
       recipe: s.recipe, principal: eng.origin, replies, bodies,
       root: { code: eng.code, html: eng.html, sourceUrl: m.sourceUrl, responseHeaders: m.responseHeaders,
               topLevelUrl: m.topLevelUrl, credentialed: m.credentialed, provenance: m.provenance,
-              arrival: m.arrival, sandbox: m.sandbox, addressSpace: m.addressSpace } });
+              arrival: m.arrival, sandbox: m.sandbox, addressSpace: m.addressSpace } };
+    _refireRecords.set(s.recipeDigest, rec);
+    /* An IndexedDB write fails for reasons that are not this zone's logic (quota, a closing document); the
+       record stays in this document's map either way. */
+    _idbSet(REFIRE_RECORD_KEY(s.recipeDigest), rec).catch((e) => {
+      RETHROW_FATAL(e);
+      console.warn("[bridge] a finding's re-fire record was not written to IndexedDB:", e);
+    });
   }
+}
+/* The re-fire record of `recipeDigest`: this document's, else the one IndexedDB holds (refireKeep's write), else
+   undefined. A stored record is this zone's own write read back, so its shape is asserted. */
+async function refireRecordOf(recipeDigest) {
+  if (_refireRecords.has(recipeDigest)) return _refireRecords.get(recipeDigest);
+  const rec = await _idbGet(REFIRE_RECORD_KEY(recipeDigest));
+  if (rec === undefined) return undefined;
+  DCHECK(!!rec && typeof rec.recipe === "string" && typeof rec.principal === "string" &&
+         Array.isArray(rec.replies) && rec.bodies instanceof Map && !!rec.root && typeof rec.root === "object",
+         "IndexedDB's re-fire record of " + recipeDigest + " is not the shape refireKeep writes");
+  _refireRecords.set(recipeDigest, rec);
+  return rec;
 }
 /* A verify session's instance: the finding's root document provisioned again under its own browsing-context
    group, `refire:<session>`, with the recipe handed before Begin under the session's `marker`. The group is
@@ -5127,7 +5150,7 @@ function refireKeep(eng, sinks) {
    registerRenderer's one-instance-per-cluster refusal holds as it does for a `cold:` rehydration. Answers the
    instance's analysis, or {refused} naming why there is none. */
 async function refireProvision(recipeDigest, session, marker) {
-  const rec = _refireRecords.get(recipeDigest);
+  const rec = await refireRecordOf(recipeDigest);
   if (rec === undefined)
     return { refused: "this zone holds no record of the finding's recipe, so its document cannot be provisioned again" };
   const oct = new Uint8Array(rec.recipe.length / 2);
