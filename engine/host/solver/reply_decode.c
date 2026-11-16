@@ -452,7 +452,7 @@ void reply_decode_learn(JSContext *ctx, const char *method, const char *url, JSV
        `netProgFetchAsksLife`/`netProgFetchQueuedLife` beside `netProgXhrAsksLife`/`netProgXhrQueuedLife`, so
        the door's work is WATCHED rather than re-derived from this file's silence, and the reachability
        witness it lacked exists: a run that pays `replyAsked` in full and queues no program reads `N/0` where
-       one whose chunks all executed reads `N/N`, which used to be one number. `progStartsOther` still sums a
+       one whose chunks all executed reads `N/N`, which used to be one number. `progStarts` still sums a
        network chunk with the document's own seeded rows and that is not a defect — the row it counts IS a
        DYN_PAGE_SCRIPT either way — so the partition was built beside it rather than inside it.
        WHAT DOES NOT RETIRE IS THE ENUMERATION LESSON, because it is what produced the clause: the delivery

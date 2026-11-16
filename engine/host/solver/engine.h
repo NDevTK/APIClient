@@ -41,7 +41,7 @@ typedef enum { DYN_POS_APPEND, DYN_POS_IMMEDIATE } DynPos;
 /* What kind of program a queued body is. One queue, because all of them are code the page caused to run (or, for
    the last, the host asked to run); the kind decides whether the program may fail to compile and whether
    anything reads its completion value.
-   - DYN_PAGE_SCRIPT, DYN_CANDIDATE, DYN_JAVASCRIPT_URL: page programs.
+   - DYN_PAGE_SCRIPT, DYN_JAVASCRIPT_URL: page programs.
    - DYN_CROSS_AGENT_OP: the engine's own text, so a compile failure is this engine's bug, and its completion is
      the answer a peer's flow is parked on.
    - DYN_SCRIPT_SRC: an external script's address, holding the position its program will run at (HTML
@@ -57,7 +57,7 @@ typedef enum { DYN_POS_APPEND, DYN_POS_IMMEDIATE } DynPos;
      (solver/value_dump.h) for the host to drain. A row, not a C evaluation between steps (preempt_hook asserts
      that no slice-less evaluation consults the policy), attached to every live timeline, since each flow's DOM
      answers differently and each record carries its world. */
-typedef enum { DYN_PAGE_SCRIPT = 0, DYN_CANDIDATE, DYN_JAVASCRIPT_URL, DYN_CROSS_AGENT_OP,
+typedef enum { DYN_PAGE_SCRIPT = 0, DYN_JAVASCRIPT_URL, DYN_CROSS_AGENT_OP,
                DYN_SCRIPT_SRC, DYN_SCRIPT_FAILED, DYN_VALUE_DUMP, DYN_KIND_N } DynKind;
 
 /* Queue a program whose bytes came from a response (a lazy chunk's reply) to run in the running flow after the
@@ -113,18 +113,9 @@ void engine_queue_script_immediate(uint32_t doc, const char *body, size_t body_n
    is TASK_SOURCE_NOT_A_TASK: the row is a position, and the reply's networking task is delivered separately. */
 void engine_queue_docscript_url(uint32_t doc, const char *url, ScriptType stype, lxb_dom_element_t *el,
                                 int parser_inserted);
-/* Queue an @S candidate, in `doc` (the document whose sink fired), as the program it would be if it fired. Unlike a page
-   script it may fail to compile: most breakouts do not fit most sink contexts, and one that does not parse
-   never fires.
-   `pos` is the sink's own semantics: an eval sink is ECMAScript §19.2.1.1 PerformEval (DYN_POS_IMMEDIATE); a URL
-   sink's `javascript:` navigation is a task (DYN_POS_APPEND).
-   `body_n` is the length: a candidate is built from attacker-shaped bytes that may hold a NUL, and truncating
-   it would fire a program the search did not choose.
-   The task source is TASK_SOURCE_SOLVER_CANDIDATE, which is not an HTML §8.1.7.1 source, so the candidate is
-   never ordered against the page's real tasks by a fact nobody observed. */
-void engine_queue_candidate(uint32_t doc, const char *body, size_t body_n, DynPos pos);
-/* Whether the running flow's current program is one engine_queue_candidate queued. */
-int engine_running_queued_candidate(void);
+/* Whether the running flow's current program is a javascript: URL's evaluation (engine_queue_javascript_url)
+   whose source holds the `n` bytes at `s`. */
+int engine_running_javascript_url_holding(const char *s, size_t n);
 /* The attacker sources naming the `data` and `origin` of the message chain member `k` of drive `f` delivers (a
    member whose act is a `message` act), as engine_orphan_call minted them: `message.data:<id>` and
    `message.origin:<id>`, each written into a room of `cap` bytes. Every member's origin is the attacker
@@ -1416,20 +1407,13 @@ typedef struct {
                                    that park their flow, the bundle's own share of `replyAsked` */
     int  root_programs_refused_at_seed; /* …and whose `src` did not encoding-parse: DYN_SCRIPT_FAILED rows
                                    that fire §4.12.1.1's `error` and owe the reply door nothing */
-    /* Counts the two maxima cannot carry. `prog_starts` is partitioned into candidate and other starts
-     * (asserted), and `prog_queued_cand` is the solver's ask, raised where the row is created, upstream of the
-     * pick, the compile and the destroyed-document walk, each of which may legitimately decline. `0/0` says no
-     * breakout reached an executable position (solve_html.c's derivation); `0/N` says N were queued and never
-     * handed the thread (the WFQ). `prog_starts_cand` may exceed `prog_queued_cand`, because a fork copies the
-     * queue, so no assert relates them. Only firing proves a PoC, so an unstarted candidate is not a verdict.
+    /* Counts the two maxima cannot carry. `prog_starts` counts program starts, a fork's copy of an unstarted
+     * row starting once in each timeline.
      *   The host rows count rendezvous: minted, settled once (`answered <= asked`, asserted), extra answers on an
      * already-settled request (one per extra peer timeline; each forks an arm and unblocks nothing), refused
      * after the session closed, and withdrawn (engine_host_terminate), so `asked - answered - terminated` is
      * what is outstanding. */
-    long prog_starts;       /* programs started: `prog_starts_cand + prog_starts_other`, asserted */
-    long prog_starts_cand;  /* …the @S candidate programs among them: a constructed PoC that got its chance */
-    long prog_starts_other; /* …and every other kind: the document's own coverage */
-    long prog_queued_cand;  /* candidate programs the search asked to have run: the denominator of the above */
+    long prog_starts;       /* programs started */
     long claims_met;        /* an inherited orphan drive whose body a take handed over */
     long claims_unmet;      /* …and one that finished never having been handed one: the round trip's verdict */
     long host_asked;         /* rendezvous ids this instance minted: every one the host is shown and must pay */
@@ -1495,7 +1479,7 @@ typedef struct {
     long floor_chain_resident_kib, floor_chain_stub_kib, floor_chain_stub_pod_kib, floor_chain_stub_rec_kib;
     /* Whether a reply ever became a program, per door. The `fetch()` reply (FLOW_PENDING_RESOLVE delivery) and
      * core/xhr/xml_http_request.c's `xhr_take_reply` both end in engine_queue_fetched_script, so without these
-     * a network chunk is indistinguishable from the page's own bundle in `progStartsOther`. Each `…_asks` is
+     * a network chunk is indistinguishable from the page's own bundle in `progStarts`. Each `…_asks` is
      * raised where the door holds a reply record, before the type gate (a network error, which has no body, is
      * in neither door's count); each `…_queued` beside the queue call. `0/0` is a door never reached, `0/N` a
      * door that queued nothing from N replies. `net_prog_queued` is raised inside engine_queue_fetched_script

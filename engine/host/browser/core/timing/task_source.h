@@ -70,14 +70,6 @@ typedef enum {
        rather than as a task apiece. A work item declaring this is outside the one-source-one-queue rule
        because it has no source to be in two queues with. */
     TASK_SOURCE_NOT_A_TASK,
-    /* …AND THE WORK ITEM NO SPEC ALGORITHM QUEUED AT ALL. An @S candidate is the solver re-firing a sink with
-       one attacker value substituted; it is the page's own code, but nothing in HTML asked for it, so it has
-       no §8.1.7.1 source and must not be given one — a source is what orders a task against the page's other
-       tasks, and inventing one here would order a program the page never queued against programs it did.
-       What the candidate DOES carry about its position is the sink's own semantics, which is already its
-       DynPos (solver/engine.h): an eval sink is PerformEval and runs inside the call expression, a markup
-       sink's auto-firing handler and a URL sink's `javascript:` navigation take the tail. */
-    TASK_SOURCE_SOLVER_CANDIDATE,
     /* …AND THE TASK WHOSE OWN STANDARD QUEUES IT AND NAMES NO SOURCE. This is a POSITIVE statement about the
        ALGORITHM and is not the sentinel one member up: the producer read its standard, found the words "queue a
        task" with nothing after them, and says so. CSP §5.5 "Report a violation" is the shape — "Queue a task to
@@ -173,7 +165,6 @@ static inline int task_source_is_task(TaskSource s)
     switch (s) {
     case TASK_SOURCE_UNSTATED:
     case TASK_SOURCE_NOT_A_TASK:
-    case TASK_SOURCE_SOLVER_CANDIDATE:
     case TASK_SOURCE_UNNAMED_BY_ITS_STANDARD:
         return 0;
     default:
@@ -203,7 +194,6 @@ static inline const char *task_source_name(TaskSource s)
     switch (s) {
     case TASK_SOURCE_UNSTATED:                 return "unstated";
     case TASK_SOURCE_NOT_A_TASK:               return "not-a-task";
-    case TASK_SOURCE_SOLVER_CANDIDATE:         return "solver-candidate";
     case TASK_SOURCE_NETWORKING:               return "networking";
     case TASK_SOURCE_NAVIGATION_AND_TRAVERSAL: return "navigation-and-traversal";
     case TASK_SOURCE_UNNAMED_BY_ITS_STANDARD:  return "unnamed-by-its-standard";

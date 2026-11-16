@@ -8292,15 +8292,6 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
     return engine_orphan_resume(ctx, f, 1);
 }
 
-/* The @S search's ask, counted at the one site a candidate row is born: the denominator of `progStartsCand`
-   (g_prog_starts). Without it a zero there is either no breakout reaching an executable position (a question for
-   solve_html.c's derivation) or rows never handed the thread (a question for the WFQ). Counted at the ask, upstream
-   of every step that may correctly decline to run it: the pick, the compile (a breakout that does not fit its
-   sink's context correctly never parses, as engine_queue_candidate says), and solver/flow.c's destroyed-document
-   walk. Keyed on the row's kind, not the calling entry, so a second door to queuing one is counted by being that
-   kind. A report only. */
-static long g_prog_queued_cand;
-
 /* HTML §4.12.1.1 Processing model step 33: an external script's fetch begins when the element is prepared, not when
    its position is reached. Step 33 ("If el has a src content attribute:") fetches inside prepare the script element;
    step 35 decides only where the result executes (the as-soon-as-possible set, the in-order list, the list for
@@ -8431,7 +8422,7 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
      * producer. §8.1.7.1 requires "every task source must be associated with a specific task queue", and a flow's
      * work is split across carriers by what it is (this sequence, `jobs`, the pending register), so the row states
      * its source. The answers are: NOT_A_TASK for a document's seeded scripts, an element's inline program, a held
-     * external-script slot and a cross-agent operation's answer; SOLVER_CANDIDATE for an @S re-fire; NETWORKING for
+     * external-script slot and a cross-agent operation's answer; NETWORKING for
      * a program a response produced; NAVIGATION_AND_TRAVERSAL for §7.4.2.3.2's `javascript:` URL, which
      * core/frame/navigable.c also queues on `jobs` for that section's document load (solver/engine.h states that
      * split's residual). The NETWORKING rows are queued by the pending register's delivery arm, which is itself
@@ -8447,15 +8438,8 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
             "a queued program named the %s task source and asked to run immediately — a task takes the tail of its "
             "source's queue, and only a program run in place by its causing algorithm takes another position",
             task_source_name(src));
-    /* The two kinds the solver queues are the two that may not name a page source, asserted both ways: an @S
-       candidate is a program the solver fired, and a cross-agent operation's row answers a peer's synchronous
-       read; neither was queued by any algorithm of the standard, so a source would order it against the page's
-       tasks. */
-    DCHECKF((kind == DYN_CANDIDATE) == (src == TASK_SOURCE_SOLVER_CANDIDATE),
-            "a queued program of kind %d says %s about who queued it — only an @S candidate is the solver "
-            "re-firing a sink, and only it may say so, because a source is what orders a work item against "
-            "the page's own tasks and an invented one orders it against tasks nobody observed",
-            (int)kind, task_source_name(src));
+    /* A cross-agent operation's row answers a peer's synchronous read, which no algorithm of the standard
+       queued, so a source would order it against the page's tasks. */
     DCHECKF(kind != DYN_CROSS_AGENT_OP || src == TASK_SOURCE_NOT_A_TASK,
             "a cross-agent operation's program named the %s task source — it is the continuation of a peer's "
             "synchronous read, which no task queue holds",
@@ -8575,14 +8559,12 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
        inside the causing program and §8.1.4.4's checkpoint is owed only once that program's stack empties. */
     f->dyn_pos[at] = (unsigned char)pos;
     f->dyn_n++;
-    /* The ask is raised where the row exists (see g_prog_queued_cand). The parser-inserted flag is carried for
-       the fetch a row owes, and only an address row owes one, so `0` at every other entry is a statement about
+    /* The parser-inserted flag is carried for the fetch a row owes, and only an address row owes one, so `0` at every other entry is a statement about
        the row; a kind that grows a fetch later crashes here instead of being graded on a flag nobody set. */
     DCHECKF(!parser_inserted || kind == DYN_SCRIPT_SRC,
             "a row of kind %d states that a parser inserted its element while owing no fetch — only the address park "
             "reads HTML §4.12.1.1's `parser document` (solver/pending.h's pending_prov_compose)",
             (int)kind);
-    if (kind == DYN_CANDIDATE) g_prog_queued_cand++;
     /* §4.12.1.1 Processing model step 33 is owed here, once per element: an address row is an element whose
        `src` branch fetches (see engine_pending_docscript). After the row is complete, because the park reads its
        document, element, body and name. The kind decides; a kind that grows an address later reaches this line
@@ -9031,8 +9013,7 @@ void engine_queue_fetched_script(uint32_t doc, const char *body, size_t body_n, 
            "a program whose bytes came from a response was queued with no address — §8.1.4.2 creates the script with "
            "the response's URL and §8.1.4.1 keeps it as the base URL");
     /* The total, raised at the one entry where a program from a response is born. Its row is a DYN_PAGE_SCRIPT like
-       the document's own, so the kind cannot carry this as DYN_CANDIDATE carries `g_prog_queued_cand`; a caller is
-       counted by calling, and engine_frontier_census compares the door arms against it. */
+       the document's own, so the kind cannot carry this; a caller is counted by calling, and engine_frontier_census compares the door arms against it. */
     g_net_prog_queued++;
     engine_queue(doc, body, body_n, DYN_PAGE_SCRIPT, SCRIPT_TYPE_CLASSIC, url, TASK_SOURCE_NETWORKING,
                  DYN_POS_APPEND);
@@ -9091,22 +9072,13 @@ void engine_queue_docscript_url(uint32_t doc, const char *url, ScriptType stype,
                     DYN_POS_APPEND, el, parser_inserted);
 }
 
-/* An @S candidate, queued as the program it would be if it fired: the same queue (it is code the page caused to
-   run) with one difference, that it may fail to compile. Most breakouts do not fit most sink contexts, and a
-   candidate that does not parse simply never fires. `doc` is the document whose sink fired: the session's, or the
-   page a fresh open of it loaded in this timeline (a breakout in a cross-origin child navigable is a candidate
-   session of that document's instance). `pos` is the sink's semantics (engine.h): an eval sink's code runs inside the call
-   expression (ECMAScript §19.2.1.1 PerformEval); a URL sink's `javascript:` navigation is a task. `(body, body_n)`, because a candidate is built from attacker-shaped bytes (a decoded `%00`,
-   a `\0` from a reply), and read to the first NUL it would fire a different program from the one the search chose. */
-void engine_queue_candidate(uint32_t doc, const char *body, size_t body_n, DynPos pos) {
-    engine_queue(doc, body, body_n, DYN_CANDIDATE, SCRIPT_TYPE_CLASSIC, NULL,
-                 TASK_SOURCE_SOLVER_CANDIDATE, pos);
-}
-
-int engine_running_queued_candidate(void) {
+int engine_running_javascript_url_holding(const char *s, size_t n) {
     const Flow *f = flow_running();
+    const DynBody *b;
 
-    return f && flow_dyn_kind(f) == DYN_CANDIDATE;
+    if (!f || flow_dyn_kind(f) != DYN_JAVASCRIPT_URL) return 0;
+    b = f->dyn[f->script_i];
+    return memmem(dyn_body_text(b), dyn_body_len(b), s, n) != NULL;
 }
 
 /* HTML §7.4.2.3.2 evaluate a javascript: URL, steps 6-7: "let script be the result of creating a classic script
@@ -10534,15 +10506,9 @@ void engine_rows_restored(const Flow *f)
     if (f->last_compiled > g_deepest) g_deepest = f->last_compiled;
 }
 
-/* The counts those two maxima cannot carry (one member or every member at program 5 reads the same), written at the
-   same line: program starts, partitioned by the started row's kind into the @S search's candidate re-fires and
-   everything else. The two take opposite work (a page script starting is coverage; a candidate starting is a PoC's
-   one chance to fire), and `progStarts` makes a zero candidate count readable (a run that started nothing said
-   nothing about candidates). Three rows rather than two, for `g_finished`'s reason: the total and each arm are
-   written at one line, and the identity, checked in engine_frontier_census, catches a second start path added
-   later. `progStartsCand` may exceed `progQueuedCand`: a fork copies the whole queue, so one ask can be started once
-   in each of N timelines, and no inequality between queue and start sides is asserted. A report only. */
-static long g_prog_starts, g_prog_starts_cand, g_prog_starts_other;
+/* The count those two maxima cannot carry (one member or every member at program 5 reads the same): program
+   starts, a fork's copy of an unstarted row starting once in each timeline. A report only. */
+static long g_prog_starts;
 
 /* See engine.h. It reads the total, not either arm: a candidate re-fire and a host's synthesized row are programs,
    and an address minted while one ran was minted after this instance began executing. No assert: the counter is
@@ -11483,7 +11449,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                  * Definitions partitions by source ("For each event loop, every task source must be associated with
                  * a specific task queue"; "the user agent would never process events from any one task source out of
                  * order"). Each row producer states its source, and engine_queue_into asserts it, so which sources
-                 * reach `dyn` is a grep for the enumerator: NOT_A_TASK, SOLVER_CANDIDATE, NETWORKING and
+                 * reach `dyn` is a grep for the enumerator: NOT_A_TASK, NETWORKING and
                  * NAVIGATION_AND_TRAVERSAL (§7.4.2.3.2's `javascript:` URL; §7.4.2.2 step 21 queues that navigation
                  * on the navigation and traversal source while the same section's document load reaches `jobs`, so
                  * one source has two carriers, as `iframe.src =` and `location.href = "javascript:…"` show). The
@@ -12078,17 +12044,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
                answers from `mr > 0`, the classic from `flow_frame(f) != NULL`, and this is the first line with either
                answer in hand. A failed compile is not a start (a SyntaxError or the OOM floor leaves `started`
                false), as §4.12.1.1's "if el's result is null, then fire an event named error at el, and return"
-               says. The three counters are one partition, asserted in engine_frontier_census. The arm is read from
-               the row at the cursor, never the flow: a candidate session (`Flow.cand_src`) re-runs the document
-               from the baseline and compiles the page's own programs too, and `progQueuedCand` is the ask these
-               starts are read against. */
+               says. */
             DCHECK(!f->in_compile,
                    "a program's start is counted while the flow still stands inside its row's compile — both "
                    "compile arms lower the mark and both park arms return, so a park arm fell through to the count");
-            if (started) {
-                g_prog_starts++;
-                if (flow_dyn_kind(f) == DYN_CANDIDATE) g_prog_starts_cand++; else g_prog_starts_other++;
-            }
+            if (started) g_prog_starts++;
             if (!started) {
                 /* What failed, read before anything is decided from it. A SyntaxError is the program's; out of
                    memory is the physical floor. Reporting the second as the first sends a reader looking for a
@@ -15361,8 +15321,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     /* Not reset, because they are the instance's totals rather than a session's, and a rate that restarted would
        be a level again (see g_host_asked): g_host_asked/g_host_answered/g_host_answers_extra/g_host_answers_late/
        g_host_answers_refused/g_host_terminated; g_reclaim_asks and its exits, whose sale exit stands against g_flows_sold
-       (carried by the assert above); g_prog_starts/g_prog_starts_cand/g_prog_starts_other, which partition
-       against each other, and g_prog_queued_cand, the ask the candidate arm is read against; and the five
+       (carried by the assert above); g_prog_starts; and the five
        g_net_prog_* counters, three of which stand in two relations asserted at engine_frontier_census and whose
        doors are the host's. Resetting some terms of an identity and not others would break it at the next census
        rather than at the line that did it. Since all of them carry together, a total carried into a second
@@ -16781,9 +16740,6 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->root_programs_awaited_at_seed = g_root_n_awaited;
     out->root_programs_refused_at_seed = g_root_n_refused;
     out->prog_starts       = g_prog_starts;
-    out->prog_starts_cand  = g_prog_starts_cand;
-    out->prog_starts_other = g_prog_starts_other;
-    out->prog_queued_cand  = g_prog_queued_cand;
     out->net_prog_queued       = g_net_prog_queued;
     out->net_prog_fetch_asks   = g_net_prog_fetch_asks;
     out->net_prog_fetch_queued = g_net_prog_fetch_queued;
@@ -16928,13 +16884,6 @@ void engine_frontier_census(EngineFrontierCensus *out)
             "against a bundle share that is not the bundle's",
             out->root_programs_held_at_seed, out->root_programs_awaited_at_seed,
             out->root_programs_refused_at_seed, out->root_programs);
-    /* And the program-start partition, the only identity these four rows have. `prog_queued_cand` is an ask and
-       `prog_starts_cand` counts starts across timelines, and a fork copies an unstarted row into its arm, so
-       starts above asks is that copy; an inequality between them would fire on a healthy branch. */
-    DCHECKF(out->prog_starts_cand + out->prog_starts_other == out->prog_starts,
-            "the census's program-start rows do not partition its start total (%ld candidate + %ld other against %ld "
-            "starts) — each start is one row's, classified beside the total",
-            out->prog_starts_cand, out->prog_starts_other, out->prog_starts);
     /* And the two reply doors' own pairs, asserted where all five rows are read together: each door's queue is a
        subset of the replies it examined (both raises happen in one straight-line block for one reply, with no fork
        between), so a queued count above its ask count is a door that raised its queued arm and not its ask. */

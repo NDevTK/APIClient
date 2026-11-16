@@ -51,21 +51,12 @@ METRIC(root_programs_refused_at_seed, "rootProgramsRefusedAtSeed", CONSTANT, "pr
    and no inequality against the seed's arm holds; its relation to `pend` is asserted at the head
    of result_cold_json. */
 METRIC(rows_awaiting_bytes, "rowsAwaitingBytes", GAUGE, "row", AGENT, "solver/engine.c", INT)
-/* The @S search's own numerator and denominator (solver/engine.h has the full reading).
-   `progStartsCand` 0 is either no breakout queued or N queued and none started;
-   `progQueuedCand` tells them apart, and `progStarts` 0 says nothing either way. The parts are
-   rows rather than a subtraction so the identity engine.c asserts in dev is checkable off a
-   release log. A fork copies unstarted rows, so `progStartsCand` may exceed `progQueuedCand`.
-   `cand*` on the @WFQ line counts members carrying a payload substitution, a different
-   population from these programs. */
+/* Programs started, a fork's copy of an unstarted row starting once in each timeline. */
 METRIC(prog_starts, "progStarts", LIFETIME, "program", PROCESS, "solver/engine.c", INT)
-METRIC(prog_starts_cand, "progStartsCand", LIFETIME, "program", PROCESS, "solver/engine.c", INT)
-METRIC(prog_starts_other, "progStartsOther", LIFETIME, "program", PROCESS, "solver/engine.c", INT)
-METRIC(prog_queued_cand, "progQueuedCand", LIFETIME, "program", PROCESS, "solver/engine.c", INT)
 /* …and whether a reply became a program — the "fetched JS is always executed" surface. Two doors
    build it, solver/engine.c's FLOW_PENDING_RESOLVE delivery and core/xhr/xml_http_request.c's
    `xhr_take_reply`; both end in `engine_queue_fetched_script`, which queues a DYN_PAGE_SCRIPT,
-   so `progStartsOther` cannot separate them from the page's own bundle.
+   so `progStarts` cannot separate them from the page's own bundle.
    Each door is an ask/queued pair: `…Asks` is raised where the door holds a reply record,
    upstream of the type gate, so `0/0` is a door never reached and `0/N` one reached that
    queued nothing (correctly, for a non-JavaScript type). Both asks count reply records.

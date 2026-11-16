@@ -364,7 +364,7 @@ void navigable_open_again_load(JSContext *ctx, const char *addr);
 void navigable_evaluate_javascript_url(JSContext *ctx, const char *url);
 /* Its steps 1-3 over the serialized javascript: URL `url`: the script source, the UTF-8 decoding of the
    percent-decoding of `url` without its leading `javascript:`, a scalar value string of `*out_n` bytes. Owned. The
-   @S navigation oracle runs the bytes this evaluation would (solver/solve.c's url_fire). */
+   @S navigation derivation reads the script source a candidate's address would run (solver/solve_url.c). */
 char *navigable_javascript_url_source(const char *url, size_t *out_n);
 
 /* HTML §7.3.1.7 "Navigable target names" — THE RULES FOR CHOOSING A NAVIGABLE'S **SECOND** RETURN VALUE.

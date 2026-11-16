@@ -120,8 +120,8 @@ typedef struct {
        fire, and a derived breakout exists only because the probe returned one, so `tried >= 2` already states
        the probe's arrival. `reached:0` beside `tried:N` says no breakout has re-executed as far as the sink.
        `turns` counts switch-ins of this search's candidate flows (solve_flow_begin), which tells a search never
-       scheduled from one whose flows ran short of the sink. `fires` counts programs a fire oracle queued. */
-    char *src; char *root; int sink; int tried; int reached; int turns; int fires;
+       scheduled from one whose flows ran short of the sink. */
+    char *src; char *root; int sink; int tried; int reached; int turns;
     /* How many times this search's bytes entered the page's program, counted where the substitution is
        performed (solve_observe_substitution, from concolic.c). It is the bottom rung of the report, so
        `substituted:0` beside `turns:N` says no run reached its own source read: a question about the path in
@@ -751,9 +751,9 @@ static int holds_own_witness(const char *s)
    8.1's origin check), read the instant the post is made: a flow owes nobody completion, and flow_remove frees a
    sold flow's substitution without passing solve_flow_end. A message outside a candidate flow is the page's own
    and proves nothing. Inside one, the fire is the running search's only when the posting code came from one of
-   its own writes: a program its URL oracle queued (fire_js, reached only past candidate_write), the evaluation an
-   admitted eval write handed over in place (`cand_eval_owned`), or, for a markup search, an event handler the
-   browser dispatched whose source holds the search's witness.
+   its own writes: the evaluation an admitted eval write handed over in place (`cand_eval_owned`), for a markup
+   search an event handler the browser dispatched whose source holds the search's witness, or for a navigation
+   search the javascript: URL evaluation the browser's own navigation runs whose source holds it.
    Named residual. Not covered: an eval write's function called after a later witness write (`new Function` kept
    and called) answers that later write's verdict. Next diff builds: the verdict on the function the write made.
    Absence shows as: an eval search parked with `escaped` above zero and no fire. */
@@ -775,6 +775,15 @@ static int markup_handler_posting(JSContext *ctx, const Flow *f, const char *own
     return 0;
 }
 
+/* Whether flow `f` runs a navigation search and the code posting now is HTML §7.4.2.3.2's evaluation of a
+   javascript: URL whose script source holds its witness `own`: the program the browser's own navigation queued
+   (navigable_evaluate_javascript_url), which a page's own javascript: URL holds no witness in. */
+static int navigation_posting(const Flow *f, const char *own)
+{
+    if (f->fire.kind != FIRE_SINK || sink_class_of_name(fire_target_sink(&f->fire)) != SINK_URL) return 0;
+    return engine_running_javascript_url_holding(own, strlen(own));
+}
+
 void solve_witness_received(JSContext *ctx, JSValueConst data)
 {
     Flow *f = flow_running();
@@ -785,21 +794,10 @@ void solve_witness_received(JSContext *ctx, JSValueConst data)
     if (!f || !f->cand_src) return;   /* the page's own post: no substitution, nothing proved */
     if (!JS_IsNumber(data)) return;
     if (!(own = cand_witness(f, w))) return;   /* a probe carries no witness, so its post is the page's own */
-    if (!engine_running_queued_candidate() && !f->cand_eval_owned && !markup_handler_posting(ctx, f, own))
+    if (!f->cand_eval_owned && !markup_handler_posting(ctx, f, own) && !navigation_posting(f, own))
         return;
     if (JS_ToFloat64(ctx, &v, data) < 0 || v != strtod(own + sizeof WITNESS_HEAD - 1, NULL)) return;
     fire_observed(ctx, f);
-}
-
-/* Run a fired breakout as more code of the running flow. The sunk code is the page's and may loop, await or
-   recurse, so it is queued as a program of this flow (engine_queue_candidate) and the one BFS runs it,
-   preemptible and parkable. The position is part of the sink's firing semantics; the caller appends, because a
-   javascript: URL evaluation runs from a task. It runs in the document of the realm
-   the sink was written in (`ctx`), which a fresh open of the page makes another document than the session's.
-   The payload crosses as (src, len), so a U+0000 in it is fired whole; the queue copies it into the body it
-   makes (solver/dyn_body.h). */
-static void fire_js(JSContext *ctx, const char *src, size_t len, DynPos pos) {
-    engine_queue_candidate(document_environment_doc(ctx), src, len, pos);
 }
 
 /* Which parser reads a sink class's own output for the context its breakouts leave: §13.2.5 for markup,
@@ -811,9 +809,9 @@ enum { SINK_DERIVE_HTML = 1, SINK_DERIVE_JS, SINK_DERIVE_URL, SINK_DERIVE_NAV };
        and run it on the flow's own tramp chain, in the scope and strictness the spec gives it;
      - a markup sink's own fragment parse builds the breakout, and its handler runs when the browser component
        that owns the event dispatches it; the derived escapes end in an element that fires on insertion;
-     - url_fire runs a URL's code only for the `javascript:` scheme, when the navigation happens. Where the host
-       performs that navigation too (§7.4.2.2 "Beginning navigation" step 16), the marker is reached twice;
-       record_sink is keyed on (class, source), so the finding is written once.
+     - a navigation sink's `javascript:` URL is run by the browser's own navigation, HTML §7.4.2.3.2 "Evaluate a
+       javascript: URL", which §7.4.2.2 "Beginning navigation" queues as a task; url_escape_rung only reads
+       whether the address survived as one.
    The Trusted Types column is the spec's: each sink hands TT §3.5 "Get Trusted Type compliant string" its
    expected type, TrustedHTML from the markup sinks and TrustedScript from eval, and a javascript: navigation is
    no TT sink, hence -1. A parked candidate's sink rebinds by name in solve_resume_candidate, which hands back
@@ -825,23 +823,19 @@ struct SinkClass {
        check but by §4.4.1's string-compilation question, which has no element, no type and no §6.8.2 mapping. */
     int               policy;
     int               tt;        /* the TrustedTypeKind gating this sink, or -1 — the spec makes it no TT sink */
-    /* Whether a fired breakout becomes a queued program of the flow (URL: an address that is still a
-       javascript: URL) rather than being run by the browser itself (eval, §19.2.1 / §20.2.1.1.1; markup, the
-       dispatch of the handler its parse built). It decides whether `fires` is a number this class can have. */
-    int               queues_fire;
     const char       *fires_on;  /* what makes the fired breakout RUN, from the oracle above */
 };
 static const SinkClass SINKS[] = {
-    [SINK_EVAL] = { "eval",      SINK_DERIVE_JS,   -1,                          TRUSTED_TYPE_SCRIPT, 0, "sink-evaluates" },
-    [SINK_HTML] = { "innerHTML", SINK_DERIVE_HTML, CSP_INLINE_SCRIPT_ATTRIBUTE, TRUSTED_TYPE_HTML,   0, "parse-insert"   },
+    [SINK_EVAL] = { "eval",      SINK_DERIVE_JS,   -1,                          TRUSTED_TYPE_SCRIPT, "sink-evaluates" },
+    [SINK_HTML] = { "innerHTML", SINK_DERIVE_HTML, CSP_INLINE_SCRIPT_ATTRIBUTE, TRUSTED_TYPE_HTML,   "parse-insert"   },
     /* §6.8.2 maps the inline type "navigation" to `script-src-elem`, not to `script-src-attr`, so
        `script-src 'unsafe-inline'; script-src-attr 'none'` must not block a javascript: URL. */
-    [SINK_URL]  = { "location",  SINK_DERIVE_NAV,  CSP_INLINE_NAVIGATION,       -1,                  1, "navigation"     },
+    [SINK_URL]  = { "location",  SINK_DERIVE_NAV,  CSP_INLINE_NAVIGATION,       -1,                  "navigation"     },
     /* A request whose scheme and host an attacker source decides names no endpoint of the app, so it is a
        finding and never an API record; the proof is the request leaving the engine for the attacker's host.
        A request the attacker only shapes inside the app's own endpoint is a marked API record
        (solver/endpoint.c), not this row. No inline check governs it and no Trusted Types sink is involved. */
-    [SINK_REQUEST] = { "request", SINK_DERIVE_URL,  -1,                          -1,                  0, "request-observed" },
+    [SINK_REQUEST] = { "request", SINK_DERIVE_URL,  -1,                          -1,                  "request-observed" },
 };
 #define SINK_CLASS_N ((int)(sizeof SINKS / sizeof SINKS[0]))
 
@@ -995,10 +989,6 @@ void solve_init(JSContext *ctx) {
        also spray its list, and one with neither is seeded nothing and parks forever. `tt` may be -1, since the
        standard makes the URL sink no Trusted Types sink. */
     for (int i = 0; i < SINK_CLASS_N; i++) {
-        DCHECK(!!SINKS[i].queues_fire == (SINKS[i].derive == SINK_DERIVE_NAV),
-               "a sink class disagrees with itself about who runs a fired breakout — eval and markup breakouts "
-               "are run by the browser and the request class's proof is the request leaving, so only the "
-               "navigation class queues a program");
         DCHECK(SINKS[i].name && SINKS[i].fires_on,
                "a sink class was declared without its display name or the fire semantics its oracle gives it — "
                "a PoC cannot state how it reproduces without that row being whole");
@@ -2554,14 +2544,12 @@ static void html_escape_rung(Cand *e, const char *html) {
     if (at_exec) escape_reached(e);
 }
 
-/* The URL fire oracle: navigating to a `javascript:` URL executes its code, so if the delivered URL, parsed against
-   the document base as the navigation parses it, is a javascript: one, the script source §7.4.2.3.2 steps 1-3 make
-   of it is queued as a program of the flow, and the witness posts only if the breakout made it one. */
-static void url_fire(Cand *e, JSContext *ctx, const char *url) {
+/* The navigation class's context-escaped rung: whether the delivered URL, parsed against the document base as the
+   navigation parses it, is a javascript: one. It runs nothing: the browser's own navigation evaluates it (HTML
+   §7.4.2.3.2 "Evaluate a javascript: URL"), and the witness posts only if the breakout made it a program. */
+static void url_escape_rung(Cand *e, JSContext *ctx, const char *url) {
     const char *base_s = document_base_url(ctx);
     UrlRecord base, u;
-    char *ser, *js;
-    size_t n = 0;
     bool parsed;
 
     url_record_init(&base);
@@ -2569,20 +2557,8 @@ static void url_fire(Cand *e, JSContext *ctx, const char *url) {
     parsed = (!base_s || url_parse(&base, base_s, strlen(base_s), NULL)) &&
              url_parse(&u, url, strlen(url), base_s ? &base : NULL);
     url_record_free(&base);
-    if (!parsed || strcmp(u.scheme, "javascript")) { url_record_free(&u); return; }
-    ser = url_serialize(&u, /*exclude_fragment*/ false);
+    if (parsed && !strcmp(u.scheme, "javascript")) escape_reached(e);
     url_record_free(&u);
-    CHECK(ser, "solve: OOM serializing a javascript: URL a candidate navigates to");
-    js = navigable_javascript_url_source(ser, &n);
-    free(ser);
-    /* The context-escaped rung: the address the page built from the attacker's bytes survived as a javascript:
-       URL. That is still not the fire, which needs the marker to call inside the queued evaluation. Appended:
-       HTML §7.4.2.2 "Beginning navigation" queues a global task to navigate to a javascript: URL, so §7.4.2.3.2's
-       evaluation is a task, the position engine_queue_javascript_url gives the real one. */
-    escape_reached(e);
-    e->fires++;
-    fire_js(ctx, js, n, DYN_POS_APPEND);
-    free(js);
 }
 /* location = arg (or el.href = arg): a URL-context sink. A candidate run's navigation carrying the context probe
    is the witness, read with the document base beside it, which the navigation's parse resolves against. */
@@ -2615,7 +2591,7 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
             }
         } else if (holds_own_witness(url)) {
             breakout_arrived(e);
-            url_fire(e, ctx, url);
+            url_escape_rung(e, ctx, url);
         }
         JS_FreeCString(ctx, url);
         return;
@@ -3997,14 +3973,6 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         }
         json_buf_raw(b, ","); json_buf_key(b, "escaped");
         snprintf(t, sizeof t, "%d", g_pending[i].escaped); json_buf_raw(b, t);
-        /* `fires`, for the classes that queue one. Arriving is not reaching an executable position: url_fire
-           queues a program only for a surviving javascript: URL. So `reached:1,fires:0` says the source's
-           transform defeated this breakout, and `reached:1,fires:1` that a program exists and has not run yet,
-           which belongs to the flow's sequence. Absent for the classes whose breakout the browser runs. */
-        if (sink_class(g_pending[i].sink)->queues_fire) {
-            json_buf_raw(b, ","); json_buf_key(b, "fires");
-            snprintf(t, sizeof t, "%d", g_pending[i].fires); json_buf_raw(b, t);
-        }
         /* `witnessed`: how many distinct sink writes the context probe reached. A derived class builds nothing
            until its probe arrives, so `probes == payloads` is either a probe that has not reached the sink (a
            distance question) or one that did, in a state no escape could be constructed from, which for a

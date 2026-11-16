@@ -1623,9 +1623,6 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(root_programs_refused_at_seed, e.root_programs_refused_at_seed);
     METRIC_SET(rows_awaiting_bytes, awaiting_rows);
     METRIC_SET(prog_starts, e.prog_starts);
-    METRIC_SET(prog_starts_cand, e.prog_starts_cand);
-    METRIC_SET(prog_starts_other, e.prog_starts_other);
-    METRIC_SET(prog_queued_cand, e.prog_queued_cand);
     METRIC_SET(net_prog_queued_life, e.net_prog_queued);
     METRIC_SET(net_prog_fetch_asks_life, e.net_prog_fetch_asks);
     METRIC_SET(net_prog_fetch_queued_life, e.net_prog_fetch_queued);

@@ -242,18 +242,9 @@ function _senderPinSentence(rows) {
 //     inside the literal, comment or text they were written into. Also a question about the BYTES.
 //   * `reached:M, escaped:E>0` — a program EXISTS and has not been run yet. That belongs to the flow's
 //     sequence, and this card becomes a fired PoC when it runs.
-// THE THIRD STATE USED TO BE READ OFF `fires` AND THAT WAS THE WRONG FIELD. `fires` counts every auto-firing
-// handler in the parse INCLUDING the page's own template markup, so an innerHTML template that already carries
-// an `<img onerror=…>` raised it for a candidate that escaped nothing — and this card stated "NONE reached an
-// executable position" as a fact about the payload on evidence that was partly about the markup around it.
-// `escaped` is the observation itself (solve.h: the eval sink asks ECMAScript §12's own scan whether the marker
+// The third state is read off `escaped`, the observation itself (solve.h: the eval sink asks ECMAScript §12's own scan whether the marker
 // BEGINS an input element, the markup sink reads it out of an auto-firing handler, the URL sink asks whether
-// the address survived as a `javascript:` one), so that is what the sentence is now computed from.
-// `fires` ABSENT is a statement and not a missing field: solve.c emits it only for a class whose `queues_fire`
-// is set, and the eval class evaluates its own argument (ECMAScript §19.2.1 eval ( source ), and §20.2.1.1.1
-// CreateDynamicFunction ( ctor, newTarget, kind, paramArgs, bodyArg ) for the Function form), so there is no
-// queue to count. A `0` written there would read as "nothing executable" when it means "nothing to queue" —
-// which is why this reads the absence positively rather than defaulting it.
+// the address survived as a `javascript:` one); which sentence follows it is the sink class's.
 function _parkedProgress(item) {
   // THE ONLY FACT ON THIS RECORD ABOUT A CANDIDATE'S OWN TERMINATION, AND IT HAD NO READER ANYWHERE — solve.c
   // emitted it, `git grep -l -F candEnds` answered that one file tree-wide, and §@S: an observation with a
@@ -263,7 +254,7 @@ function _parkedProgress(item) {
   // ASSERTED AND NEVER DEFAULTED, WHICH THE PRODUCER'S OWN CONTRACT LICENSES: solve.c writes this row
   // UNCONDITIONALLY and says so in as many words — "0 IS THE LOAD-BEARING VALUE: it is the state this engine is
   // in, so an omission here would be the defect rather than a statement". So absence is not a positive fact the
-  // way `fires` and `survivedAt` are, and a `|| 0` here would turn a stale artifact into a plausible datum in
+  // way `survivedAt` is, and a `|| 0` here would turn a stale artifact into a plausible datum in
   // the one arm below that is read as a conclusion. The TYPE is asserted and never the content: a search whose
   // every flow is still live legitimately reads 0, and that arm is the load-bearing one.
   // AND THE CURRENTLY INSTALLED ARTIFACT DOES NOT CARRY IT, WHICH IS A STALE ARTIFACT AND NOT AN UNLANDED
@@ -641,18 +632,18 @@ function _parkedProgress(item) {
     return item.reached + ' breakout' + (item.reached === 1 ? "" : "s") + ' arrived at the sink and NONE '
          + 'reached an executable position — the bytes are still inside the literal, comment or text they were '
          + 'written into, so the parse never runs them (' + got + ' survived). A question about the payload';
-  if (item.fires === undefined && item.sink === "innerHTML")
+  if (item.sink === "innerHTML")
     return item.escaped + ' arrival' + (item.escaped === 1 ? "" : "s") + ' put the marker in an event handler of '
          + 'the parsed markup and the browser never dispatched it — the element\'s event does not fire in this '
          + 'context (an svg written after the document loaded, an img whose src loads), so a question about the '
          + 'element the escape ends in';
-  if (item.fires === undefined)
-    return item.escaped + ' arrival' + (item.escaped === 1 ? "" : "s") + ' reached an executable position and '
-         + 'the marker did not call — this sink EVALUATES its own argument, so the escape is out of its §12 '
-         + 'state and the Script the page built around it either does not parse or threw before the call';
-  return item.fires + ' executable program' + (item.fires === 1 ? "" : "s") + ' queued from ' + item.escaped
-       + ' escaped arrival' + (item.escaped === 1 ? "" : "s") + ' and not yet run — the breakout EXISTS; this '
-       + 'card becomes a fired PoC when the flow that holds it is scheduled';
+  if (item.sink === "location")
+    return item.escaped + ' arrival' + (item.escaped === 1 ? "" : "s") + ' survived as a javascript: URL and '
+         + 'the marker did not call — the browser runs that URL only when the navigation happens, so either the '
+         + 'flow has not reached it yet or the program it runs does not parse or threw before the call';
+  return item.escaped + ' arrival' + (item.escaped === 1 ? "" : "s") + ' reached an executable position and '
+       + 'the marker did not call — this sink EVALUATES its own argument, so the escape is out of its §12 '
+       + 'state and the Script the page built around it either does not parse or threw before the call';
 }
 
 // WHAT THE SEARCH ACTUALLY RAN, which is the field of the four that is not a count — and the state a parked
@@ -734,7 +725,7 @@ function renderSecurityPanel() {
        - `tried` alone is NOT the parked card's whole content, and while this key said it was, the four fields
          that carry the card's actual verdict could each move on their own with the fingerprint unchanged:
          `turns` rising from 0 is the moment "the WFQ has never scheduled this" becomes "it runs and does not
-         get there", `reached` rising is "arrived", `fires` rising is "an executable program now exists", and a
+         get there", `reached` rising is "arrived", and a
          new entry in `payloads` is the one thing a reader can act on. A streamed partial that moves only those
          — which is exactly what a search making progress without seeding a new candidate looks like — landed
          on the early return below and never re-rendered. Same defect as the `cspBlocks` one above: the cache
@@ -772,9 +763,7 @@ function renderSecurityPanel() {
       // to give about `poc` and `payloads`: those are attacker payloads and may hold any byte this file would
       // use as a separator, so a hand-rolled key is one the PAGE picks collisions in.
       // ABSENCE SURVIVES THE KEY, which the list could not manage without a per-field `=== undefined ? null`
-      // and got wrong wherever it forgot one. `fires` absent (the eval class queues nothing) and `fires:0`
-      // (arrived, nothing executable) are two statements the parked card renders differently, and so are
-      // `witnessed` absent (a single-context class) and `witnessed:0`; JSON.stringify keeps an absent key
+      // and got wrong wherever it forgot one. `witnessed` absent (a single-context class) and `witnessed:0`; JSON.stringify keeps an absent key
       // absent and a 0 as 0 with nothing to remember.
       // THE SOURCE URL IS NOT PART OF THE RECORD, so it is carried beside it: the same sink on two pages is
       // two cards, and the engine's record does not name the page it was observed on.
@@ -1021,9 +1010,7 @@ function renderSecurityPanel() {
       // FIVE. solve_json_array writes `reached`, `turns` and `payloads` UNCONDITIONALLY on the parked shape, so
       // an absent one is that serializer or the relay broken — and a default there would print a confident
       // "the scheduler has never given this search a turn" about a search that has run 900 of them, which is
-      // the opposite instruction to the reader. `fires` is the one that is legitimately absent and is read as
-      // the positive statement it is (see _parkedProgress); asserted only for its TYPE, so a name that arrives
-      // as something other than a count still crashes here rather than rendering as one.
+      // the opposite instruction to the reader.
       DCHECK(pit.sink && pit.source && typeof pit.tried === "number",
         "a parked @S record reached the popup without sink/source/tried — solve_json_array emits all three, "
         + "and without `tried` the card would say '0 breakouts run' about a search that has run (sink="
@@ -1248,11 +1235,6 @@ function renderSecurityPanel() {
         "a parked @S record claims a breakout reached an executable position at a sink its bytes never "
         + "arrived at — arrival and escape are read off the SAME string, so this pair was measured on two "
         + "(sink=" + pit.sink + " reached=" + pit.reached + " escaped=" + pit.escaped + ")");
-      DCHECK(pit.escaped === 0 || pit.fires === undefined || pit.fires > 0,
-        "a parked @S record claims an escape for a sink class that queues its fire, while nothing was ever "
-        + "queued — for those classes the escape is observed in the same block that queues the program, so "
-        + "one without the other means solve.c's fire oracle and its escape rung came apart (sink=" + pit.sink
-        + " escaped=" + pit.escaped + " fires=" + JSON.stringify(pit.fires) + ")");
       // `survivedBy` IS ASSERTED AGAINST `payloads`, BECAUSE THE TWO ARE ONE FACT READ BY INDEX. A card that
       // lines up a run with the wrong payload states that the page ate a candidate it never ran, which is a
       // confident wrong instruction rather than a missing one — so the LENGTHS are the assertion, not the
@@ -1342,11 +1324,6 @@ function renderSecurityPanel() {
         + "asserts `nwit > 0`), so these bytes were built by something that is not this search (sink="
         + pit.sink + " witnessed=" + pit.witnessed + " probes=" + pit.probes + " payloads="
         + pit.payloads.length + ")");
-      DCHECK(pit.fires === undefined || typeof pit.fires === "number",
-        "a parked @S record carries a `fires` that is not a count — the field is emitted only for a sink class "
-        + "whose breakout becomes a QUEUED program, and its absence is the statement that this class evaluates "
-        + "its own argument; anything else is a third meaning this card has no sentence for (sink=" + pit.sink
-        + " fires=" + JSON.stringify(pit.fires) + ")");
       var pEnc = _encodeSentence(pit);
       cards.push(domElement("div", { class: "card" }, [
         domElement("div", { class: "card-label" }, [
