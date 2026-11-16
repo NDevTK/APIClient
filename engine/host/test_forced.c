@@ -1600,7 +1600,8 @@ static int tf_dk_pay(JSContext *ctx) {
 
 /* The sale documents' act (fixture/sale.h): `listed` once a bill has named an owed request, `gave` the members
    the reclaim edge then gave back, `relisted` whether the bill still named the request after them, `moved` the
-   asks `salefloor`'s floor then answered by moving memory to the disk tier, `wide` that `salewide`'s act ran. */
+   asks `salefloor`'s floor then answered by moving a stub's bytes or a frozen segment to the disk tier (asked
+   while either is here, so the floor's shed past them is not asked), `wide` that `salewide`'s act ran. */
 static struct { int listed; long gave; int relisted; int floor; long moved; int wide; } g_tf_sale;
 
 /* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
@@ -1777,8 +1778,9 @@ static void tf_keep_watch(void) {
 /* At the payment whose bill first lists a sale document's owed request, sells every member but the one switched
    in through the allocator's refusal edge (engine_reclaim_at_rest), before anything is paid, and answers the
    bill as it stands after. It stops when no member but that one is resident; `sale` then asks the edge once more,
-   whose exit at the floor moves a written stub's bytes to the disk tier, and `salefloor` asks it until it answers
-   at the floor, each answer a move to the disk tier. A held member is never sold. */
+   whose exit at the floor moves a written stub's bytes to the disk tier, and `salefloor` asks it while a written
+   stub's bytes or a segment no pin reaches is here, each answer a move to the disk tier. A held member is never
+   sold. */
 /* The written stubs whose bytes are here rather than on the disk tier. */
 static int tf_bytes_resident(void) {
     int n = 0;
@@ -1789,15 +1791,17 @@ static int tf_bytes_resident(void) {
 /* `salemany`'s act (fixture/sale.h): at every payment whose bill lists /api/sl-many-owed, sells every member but
    the one switched in, as tf_sale_act does once, then asks the edge while a written stub's bytes are here, each
    answer at the floor a move of one stub's bytes to the disk tier, then while a segment no pin reaches has its
-   entries here, each answer a move of one to the disk tier; `payments` such bills, `gave` the members given back,
-   `moved` and `chained` the answers after them. */
-static struct { long payments, gave, moved, chained; } g_tf_many;
+   entries here, each answer a move of one to the disk tier, then asks once more, which sheds the lowest written
+   stub's snapshot; `payments` such bills, `gave` the members given back, `moved` and `chained` the answers after
+   them, `shed` the last ask's. */
+static struct { long payments, gave, moved, chained, shed; } g_tf_many;
 static const char *tf_sale_many_act(const char *urls) {
     if (g_tf_pressure_none || !strstr(urls, "/api/sl-many-owed")) return urls;
     g_tf_many.payments++;
     while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_many.gave++;
     while (tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) g_tf_many.moved++;
     while (cow_chain_loose() > 0 && engine_reclaim_at_rest() > 0) g_tf_many.chained++;
+    g_tf_many.shed += engine_reclaim_at_rest() > 0;
     return engine_pending_fetches();
 }
 
@@ -1973,7 +1977,8 @@ static const char *tf_sale_act(const char *urls) {
         if (at_floor) g_tf_sale.floor = tf_floor_place();
         if (i == 4) tf_keep_take();
         while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_sale.gave++;
-        if (at_floor) while (engine_reclaim_at_rest() > 0) g_tf_sale.moved++;
+        while (at_floor && tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) g_tf_sale.moved++;
+        while (at_floor && cow_chain_loose() > 0 && engine_reclaim_at_rest() > 0) g_tf_sale.moved++;
         if (at_floor) tf_floor_lift();
         urls = engine_pending_fetches();
         g_tf_sale.relisted = strstr(urls, owed[i]) != NULL;
@@ -20830,7 +20835,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    walk of the written list. The two oracle rows are unaskable in a release build, which compiles neither oracle
    (solver/flow.c's flow_pick_oracle and flow_sx_oracle) and states their census rows as 0.
    sale-many-pin-spill: a frozen path-constraint segment only written stubs stood on moved to the disk tier with a
-   stub's bytes (`pinSegSpilled`), and a restore read one back (`pinSegFilled`). */
+   stub's bytes (`pinSegSpilled`), and a restore read one back (`pinSegFilled`). sale-many-shed: past the moves,
+   the floor's next ask shed a written stub's snapshot (`snapsShed`). */
 /* The salehead rows. sale-head-pages: the act read a delta holding at least half the arm's entries in its head or one
    segment, and no block a member's delta held was over a page. sale-head-returns: a member was sold, a segment moved
    to the disk tier and a restore read one back, and a member reported every property its arm wrote. */
@@ -20944,8 +20950,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     const char *wpwwhy = NULL, *wprwhy = NULL;
     const char *rswhy = NULL, *anwhy = NULL, *apwhy = NULL, *rwwhy = NULL, *rrwhy = NULL, *fwwhy = NULL;
     const char *frwhy = NULL, *cwwhy = NULL, *crwhy = NULL, *swwhy = NULL, *srwhy = NULL, *dwwhy = NULL, *drwhy = NULL;
-    const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL, *mpwhy = NULL, *mowhy = NULL;
-    int mp = 1, mo = 1;
+    const char *miwhy = NULL, *mswhy = NULL, *mcwhy = NULL, *mpwhy = NULL, *mowhy = NULL, *mshwhy = NULL;
+    int mp = 1, mo = 1, msh = 1;
     const char *gk_end = gk ? strchr(gk, '}') : NULL;
 
     fold_row(&lt, &lwhy, g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0,
@@ -21480,6 +21486,10 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
              "them (`pinSegSpilled`): the constraint chain only stubs stand on stays resident at the floor");
     fold_row(&mp, &mpwhy, tf_census_row(js, "_cold", "pinSegFilled") > 0,
              "no restore read a moved path-constraint segment back (`pinSegFilled`)");
+    fold_row(&msh, &mshwhy, g_tf_many.chained > 0 && g_tf_many.shed > 0,
+             "NOT ARMED: the act moved no frozen segment, or its ask past the moves sold or moved nothing");
+    fold_row(&msh, &mshwhy, tf_census_row(js, "_cold", "snapsShed") > 0,
+             "the floor's ask past the moves shed no written stub's snapshot (`snapsShed`)");
 
     /* salebig: a string every member shares is no member's to give back, so a sale neither copies it into the
        stub it writes nor grows the heap by it, and the members still read it back whole. */
@@ -21756,6 +21766,7 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-many-chain-index", mc, "slManyB", SESS_EXPLORE, mcwhy },
         { "sale-many-chain-oracle", mo, "slManyB", SESS_EXPLORE, mowhy, .unaskable = !APICLIENT_DEV },
         { "sale-many-pin-spill", mp, "slManyB", SESS_EXPLORE, mpwhy },
+        { "sale-many-shed", msh, "slManyB", SESS_EXPLORE, mshwhy },
         { "sale-big-shared", bgw, "slBgB", SESS_EXPLORE, bgwwhy },
         { "sale-big-returns", bgr, "slBgB", SESS_EXPLORE, bgrwhy },
         { "sale-rest-refusal-read", rrd, "slRestB", SESS_EXPLORE, rrwhy2 },
