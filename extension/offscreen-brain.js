@@ -1954,12 +1954,12 @@ function verifyMarkerMint() {
 async function _refireUnder(recipeDigest, session, witness) {
   const out = await self.refireProvision(recipeDigest, session, witness);
   if ("refused" in out) return { why: out.refused };
-  if (out._run !== "complete") {
+  if (out._run === "crashed") {
     const last = out.resolverErrors.at(-1);
     return { why: "the re-fire's instance ended without an answer" + (last ? ": " + last.message : "") };
   }
   DCHECK(Array.isArray(out.securityRefires),
-         "a complete re-fire analysis carries no securityRefires — linesToAnalysis copies the engine's list, which " +
+         "a re-fire analysis carries no securityRefires — linesToAnalysis copies the engine's list, which " +
          "resultDocumentRefusal requires");
   const f = out.securityRefires.find(function (r) { return r.marker === witness; });
   if (f === undefined) return { why: "the re-fire ran to its end and the sink did not fire under this session's marker" };

@@ -5100,14 +5100,20 @@ async function refireProvision(recipeDigest, session, marker) {
                 responseHeaders: root.responseHeaders, topLevelUrl: root.topLevelUrl, credentialed: root.credentialed,
                 provenance: root.provenance, arrival: root.arrival, sandbox: root.sandbox,
                 addressSpace: root.addressSpace, persist: false,
-                refire: { recipe: rec.recipe, marker, replies: rec.replies, bodies: rec.bodies } };
+                refire: { recipe: rec.recipe, marker, replies: rec.replies, bodies: rec.bodies,
+                          answered: false, answer: null } };
   DCHECK(hostClusterOf(clusterKeyOf(msg)) === null,
          "a verify session's group already has an instance — the group is minted from the session's own id, so " +
          "two sessions were given one id");
   /* `null` creator, `u`/`N`/`null`/`none`/`-,-`: a top-level document nothing embeds or opened. Not referenced. */
   const eng = engineCreate(root.code, root.html, msg, false, null, root.topLevelUrl, null, "u", "N", "null",
                            "none", "-,-", root.sandbox, 0);
-  const done = new Promise((resolve, reject) => eng._resolvers.push({ msg, resolve, reject }));
+  /* Answered by the first snapshot holding the marker's record on the recipe's path (streamPartial), else by
+     the instance's finalize. */
+  const done = new Promise((resolve, reject) => {
+    eng.refire.answer = resolve;
+    eng._resolvers.push({ msg, resolve, reject });
+  });
   _hostKick();
   return await done;
 }
@@ -7264,9 +7270,20 @@ const _hostOps = {
        still qualifies everything a later snapshot adds. */
     const hasWork = partial.fetchCallSites.length || partial.securitySinks.length ||
                     partial.resolverErrors.length || partial._instanceGaps.length;
-    /* A re-fire instance's run is the verify session's (refireProvision), whose finalize answers it: its replies
-       are the recipe's, so what it learns again is no new fact for the store. */
-    if (!hasWork || eng.refire !== null) return;
+    /* A re-fire instance's run is the verify session's (refireProvision), and its replies are the recipe's, so
+       what it learns again is no new fact for the store. Its question is answered by its marker's record on the
+       recipe's path: the session takes the snapshot, and the instance parks, which ends its run with nothing kept
+       (it persists nothing). */
+    if (eng.refire !== null) {
+      if (!eng.refire.answered &&
+          partial.securityRefires.some((r) => r.marker === eng.refire.marker && !("diverged" in r))) {
+        eng.refire.answered = true;
+        eng.refire.answer(partial);
+        await eng.r.renderer.requestPark();
+      }
+      return;
+    }
+    if (!hasWork) return;
     /* The merge callback is the other half of this edge: offscreen-brain.js installs it before this file
        loads, so its absence is a broken load order. */
     DCHECK(typeof self.onFrontierAdvance === "function",

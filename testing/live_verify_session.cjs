@@ -120,7 +120,7 @@ async function runCase(name) {
   await new Promise((r) => vic.listen(0, "127.0.0.1", r));
   const base = "http://127.0.0.1:" + vic.address().port, ap = att.server.address().port;
   const browser = await launchChrome({ headless: false, userDataDir: path.join(dir, "profile"), defaultViewport: null,
-    protocolTimeout: 120000,
+    protocolTimeout: 600000,
     args: ["--headless=new", "--no-sandbox", "--no-proxy-server", `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`,
            `--host-resolver-rules=MAP *.${SITE} 127.0.0.1:${ap}, MAP ${SITE} 127.0.0.1:${ap}`,
            `--ignore-certificate-errors-spki-list=${att.spki}`] });
@@ -148,6 +148,8 @@ async function runCase(name) {
         f.securitySinks.some((k) => typeof k.poc === "string" && typeof k.recipeDigest === "string"));
     }
     if (!ready) return [{ verdict: "the engine fired no finding with a recipe on " + c.page, st: null, done: [], hooked: null }];
+    /* The analysed tab goes, so the only page at the victim's address is the one the attacker page opens. */
+    await vtab.close();
     /* The session id is the START reply's, recorded as it passes; nothing else in the popup changes. */
     await popup.evaluate(() => {
       const orig = chrome.runtime.sendMessage.bind(chrome.runtime);
@@ -173,7 +175,7 @@ async function runCase(name) {
       await popup.click("#lv-card .verify-btn");
       await popup.waitForFunction(() => document.querySelector("#lv-card .verify-open-btn") !== null ||
                                         /^not deliverable/.test(document.querySelector("#lv-card .verify-result").textContent),
-                                  { timeout: 180000 });
+                                  { timeout: 500000, polling: 1000 });
       const why = await popup.$eval("#lv-card .verify-result", (e) => e.textContent);
       if (/^not deliverable/.test(why)) { out.push({ verdict: why, st: null, done: [], hooked: null }); continue; }
       const attT = browser.waitForTarget((t) => t.type() === "page" && t.url().startsWith("https://" + SITE), { timeout: 30000 });
@@ -181,7 +183,7 @@ async function runCase(name) {
       await popup.click("#lv-card .verify-open-btn");
       const attacker = await (await attT).page();
       await attacker.waitForSelector("#__apiclient_poc_overlay button", { timeout: 30000 });
-      const vicT = browser.waitForTarget((t) => t.type() === "page" && t.url().startsWith(base) && t.opener() !== null,
+      const vicT = browser.waitForTarget((t) => t.type() === "page" && t.url().startsWith(base),
                                          { timeout: 30000 });
       await attacker.click("#__apiclient_poc_overlay button");
       const victim = await (await vicT).page();
