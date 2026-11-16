@@ -193,6 +193,9 @@ static bool rl_cgroup_headroom(uint64_t *out)
     return any;
 }
 
+/* The bytes of one page-table entry, which maps a page: the leaf entry of x86-64's and AArch64's tables. */
+#define RL_PTE_BYTES 8u
+
 /* /proc/self/statm's fields this file reads, in bytes: the mapped size, the resident size, its file-backed part,
    and the private writable mappings plus stack (fields 0, 1, 2 and 5). */
 typedef struct { uint64_t mapped, resident, shared, data; } RlStatm;
@@ -290,9 +293,12 @@ void ram_limit_read(RamLimit *out, uint64_t heap_footprint)
             /* The kernel refuses a mapping past the address-space ceiling, which the refusal edge sees, and kills
                past the cgroup's limit, which nothing sees. So the ceiling is lowered to what the cgroup leaves:
                the address space mapped now plus the headroom, less the anonymous mappings not yet resident, which
-               are charged when first touched. A page newly charged to this process is then one newly mapped. */
+               are charged when first touched. A page newly charged to this process is then one newly mapped. A
+               touched page is charged with its page-table entry too (the page-table pages are the cgroup's kernel
+               memory), so the headroom pays for RL_PTE_BYTES more per page than the page. */
             uint64_t anon = sm.resident - sm.shared, untouched = sm.data > anon ? sm.data - anon : 0;
-            uint64_t ceiling = sm.mapped + (room > untouched ? room - untouched : 0);
+            uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE), paid = room / (page + RL_PTE_BYTES) * page;
+            uint64_t ceiling = sm.mapped + (paid > untouched ? paid - untouched : 0);
 
             if (out->ceiling == 0 || ceiling < out->ceiling) {
                 rl.rlim_cur = (rlim_t)ceiling;
