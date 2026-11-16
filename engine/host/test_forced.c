@@ -28293,6 +28293,8 @@ TF_UNIT void probes_requestdoors(const char *js, Probe *tab, int *n) {
         fold_row(&tt[i], &why[i], has && s_field(js, "request", src[i], "\"recipeDigest\":\""),
                  "the fired request finding states no recipe, so no re-fire can run it");
     }
+    fold_row(&x_tt, &x_why, tt[0], "NOT REACHED: the image door's finding is not stated, so the absence of a record "
+                                   "rooted in a value the page never reads says nothing");
     fold_row(&x_tt, &x_why, !s_rooted_source(js, "request", "[qdNever]", none, sizeof none),
              "a request-class record is rooted in a query value the page never reads");
     const Probe rows[] = {
