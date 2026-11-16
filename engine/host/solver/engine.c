@@ -13930,7 +13930,9 @@ static void engine_owners_walk(EngineOwners *w) {
         }
         if (flow_cold(f)) head = s && !s->spill_key ? (long)(JS_FlowGraphBytes(s->g, &b) + s->head_n + (size_t)s->track_n)
                                  : s ? (long)(s->g_n + s->head_n + (size_t)s->track_n) : 0;
-        rework = f->pc.path_work - f->born_work;
+        /* A rebuilt member replaying below its recorded coordinate has reached that coordinate already: its path
+           counters restart at the rebuild, its birth does not. */
+        rework = (flow_in_prefix(f) ? f->resume_pc.path_work : f->pc.path_work) - f->born_work;
         DCHECKF(head >= 0 && f->born < FLOW_BORN_N && rework >= 0 && dec_n >= f->born_dec &&
                 f->replies_taken >= f->born_replies, "a member's snapshot measured %ld bytes, its birth is %d, or "
                 "its path ran backwards since birth (work %lld, decisions %ld from %ld, replies %u from %u)", head,
