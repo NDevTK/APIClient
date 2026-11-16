@@ -5418,6 +5418,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    nothing on the flow to re-derive it FROM: a resumed candidate and a seeded one are
                    byte-for-byte the same assembly apart from where the payload was read. */
                 fl->cand_resumed = 1;
+                fl->cand_unserved = 1;   /* solve_resume_candidate raised `tried` for this birth */
                 c->cands++;
             }
             /* AND IT IS REBUILT EXACTLY AS AN 'f' IS, including a `-` segment. The temptation here is to say

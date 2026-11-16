@@ -138,6 +138,11 @@ typedef struct {
        solve_json_array emits as `candLive` and asserts against a walk of the frontier. */
     long forked;
     int contradicted, retired;
+    /* How many of the `tried` births a switch-in has served (solve_flow_begin, off Flow.cand_unserved). A birth
+       leaves only through `ends`, `contradicted` or `retired`, each of which follows a switch-in, so every
+       unserved birth is a member still standing: `tried - served` is the drain record's unserved count, and a
+       drained frontier holds none. */
+    int served;
     /* The furthest any candidate of this search has replayed its own recorded decision path, in thousandths of
        Flow.cand_replay (flow_observe_replay writes it per consumed arm; flow_observe_rung pins it to 1.0 at the
        delivery). Integer thousandths so json_buf never prints a locale-dependent float; the unit is in the key,
@@ -2939,6 +2944,7 @@ static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *a
     f = flow_add_on_route(ctx, acct);
     f->cand_src     = reclaim_strdup(e->src);
     f->cand_payload = reclaim_strdup(payload);
+    f->cand_unserved = 1;
     fire_target_sink_set(&f->fire, sink_name(e->sink));
     CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
     flow_observed_class_moved(f);
@@ -2990,6 +2996,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         f = engine_cut_arm(ctx, source_cut_standby(e->cut), e->reinject, e->deliv_log);
         f->cand_src     = reclaim_strdup(e->src);
         f->cand_payload = reclaim_strdup(payload);
+        f->cand_unserved = 1;
         fire_target_sink_set(&f->fire, sink_name(e->sink));
         CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
         flow_observed_class_moved(f);
@@ -3225,6 +3232,7 @@ void solve_flow_begin(Flow *f) {
                "standing over `tried:0` is a candidate assembled outside them and the parked card is about "
                "to report turns with nothing behind them");
         if (e) e->turns++;
+        if (e && f->cand_unserved) { e->served++; f->cand_unserved = 0; }
         /* A candidate of a fired search stands at no fitness (flow_retire_fitness), whatever door made it. */
         if (e && search_solved(e)) flow_retire_fitness(f);
         /* And the runway this candidate had walked when it last held the thread, taken with `turns` because the two
@@ -3273,6 +3281,7 @@ void solve_flow_end(Flow *f) {
                 e->tried, e->ends, e->resumed, e->resumed_withdrawn, e->seeded, e->npl, e->turns,
                 f->cand_verifying,
                 f->fire.kind == FIRE_SINK ? f->fire.sink : "(null)", e->src ? e->src : "(null)");
+        DCHECK(!f->cand_unserved, "a candidate finished that no switch-in served");
         e->ends++;
     }
     f->cand_verifying = 0;
@@ -3301,6 +3310,8 @@ void solve_flow_retired(const Flow *f) {
     Cand *e = flow_search(f);
 
     if (!e) return;
+    DCHECK(!f->cand_unserved, "a candidate retired that no switch-in served — a retirement is a step's outcome, "
+                              "so this birth left by an exit the drain record does not count");
     if (f->delivery_contradicted) e->contradicted++;
     else                          e->retired++;
 }
@@ -3608,6 +3619,20 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         json_buf_raw(b, "\"");
         json_buf_raw(b, "}");
     }
+    /* The drain record's reasons: each search's unserved births, all standing (Cand's `served`), split by
+       whether the member is a stub the pager sold, which no pick serves until its restore. */
+    long *unserved_of = g_pending_n ? reclaim_calloc(2 * (size_t)g_pending_n, sizeof *unserved_of) : NULL;
+    long *unserved_cold_of = unserved_of ? unserved_of + g_pending_n : NULL;
+
+    if (g_pending_n && !unserved_of) { json_buf_lose(b); return n; }   /* absent: the allocator refused the rows */
+    for (int k = 0; k < flow_count(); k++) {
+        const Flow *uf = flow_at(k);
+        Cand *e = uf->cand_unserved ? flow_search(uf) : NULL;
+
+        if (!e) continue;
+        unserved_of[e - g_pending]++;
+        if (flow_cold(uf)) unserved_cold_of[e - g_pending]++;
+    }
     /* The live flows of each search, walked once for the population assert below; dev-only, as the assert is. */
     long *live_of = NULL;
 #if APICLIENT_DEV
@@ -3680,6 +3705,18 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             json_buf_raw(b, ","); json_buf_key(b, "candLive");
             snprintf(t, sizeof t, "%ld", live); json_buf_raw(b, t);
         }
+        /* The drain record: every birth is served, or stands unserved on the frontier for the reason given (a
+           sold stub, or not yet picked). A drained frontier holds no member, so there `unserved` is 0. */
+        DCHECKF(g_pending[i].tried - g_pending[i].served == unserved_of[i],
+                "a search counts %d births and %d served, while %ld unserved births stand on the frontier — a "
+                "birth that left unserved, or a member marked unserved whose birth raised no `tried`",
+                g_pending[i].tried, g_pending[i].served, unserved_of[i]);
+        json_buf_raw(b, ","); json_buf_key(b, "served");
+        snprintf(t, sizeof t, "%d", g_pending[i].served); json_buf_raw(b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "unserved");
+        snprintf(t, sizeof t, "%ld", unserved_of[i]); json_buf_raw(b, t);
+        json_buf_raw(b, ","); json_buf_key(b, "unservedCold");
+        snprintf(t, sizeof t, "%ld", unserved_cold_of[i]); json_buf_raw(b, t);
         /* `substituted` and `sinkStrings` split `turns:N,reached:0,survived:0` into the states it was saying at
            once:
              `substituted:0`                — no run reached its own source read; `candEnds` says whether they
@@ -3846,6 +3883,7 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
     }
     json_buf_raw(b, "]");
     free(live_of);
+    free(unserved_of);
     return !b->lost;
 }
 

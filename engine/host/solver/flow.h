@@ -373,6 +373,9 @@ typedef struct Flow {
        row in this session's list, from one assembled outside both doors. Set only by the cold tier's rebuild
        arm, never parked (a re-park writes a 'c' record and comes back through the same arm); carried by a fork. */
     int cand_resumed;      /* this candidate was rebuilt from a park record, so its payload has no row here */
+    /* This member's birth raised its search's `tried` (a seed or a resume, never a fork) and no switch-in has
+       served it yet: solve.c's drain record counts it unserved until solve_flow_begin clears it. */
+    int cand_unserved;
     /* How far this candidate's own bytes have got: the @S fitness read as a comparator, a different quantity from
        the reward. A reward is a ledger, paid at most once per observation; a fitness states where an item stands
        now and must be readable off every item, including ones standing where an earlier item stood. So the
