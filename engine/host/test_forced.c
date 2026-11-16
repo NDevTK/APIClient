@@ -2701,6 +2701,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/refire.h"
 #include "fixture/refiredrive.h"
 #include "fixture/refirereq.h"
+#include "fixture/requestdoors.h"
 #include "fixture/refirexhr.h"
 #include "fixture/determinism.h"
 #include "fixture/keyfork.h"
@@ -3672,6 +3673,7 @@ TF_DOCS[] = {
     { "refire", HTML_REFIRE },
     { "refiredrive", HTML_REFIREDRIVE },
     { "refirereq", HTML_REFIREREQ },
+    { "requestdoors", HTML_REQUESTDOORS },
     { "refirexhr", HTML_REFIREXHR },
     { "determinism", HTML_DETERMINISM },
     { "keyfork", HTML_KEYFORK },
@@ -28268,6 +28270,39 @@ static void fixture_ask_refirexhr(const char *js) {
     g_rx_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
 }
 
+/* The rows of the `requestdoors` document (fixture/requestdoors.h): a request whose whole address a query value
+   supplies is the request class's finding through every door that sends one, fired by the request leaving the
+   engine for the attacker's host and stating the recipe a re-fire runs. The invented control is a query value the
+   page never reads, which no request record may be rooted in. */
+TF_UNIT void probes_requestdoors(const char *js, Probe *tab, int *n) {
+    static const char *const key[4] = { "[img]", "[beacon]", "[script]", "[es]" };
+    static const char *const row[4] = { "rd-img", "rd-beacon", "rd-script", "rd-es" };
+    const char *why[4] = { NULL, NULL, NULL, NULL }, *x_why = NULL;
+    int tt[4] = { 1, 1, 1, 1 }, x_tt = 1, i;
+    char src[4][1024], none[1024] = "";
+
+    for (i = 0; i < 4; i++) {
+        int has = s_rooted_source(js, "request", key[i], src[i], sizeof src[i]);
+
+        fold_row(&tt[i], &why[i], has, "NOT REACHED: no request-class record is rooted in this door's query value");
+        fold_row(&tt[i], &why[i], has && s_stage(js, "request", src[i]) == S_FIRED,
+                 "the request whose host this door's query value decides was not seen leaving the engine for the "
+                 "attacker's host");
+        fold_row(&tt[i], &why[i], has && s_field(js, "request", src[i], "\"recipeDigest\":\""),
+                 "the fired request finding states no recipe, so no re-fire can run it");
+    }
+    fold_row(&x_tt, &x_why, !s_rooted_source(js, "request", "[rdNever]", none, sizeof none),
+             "a request-class record is rooted in a query value the page never reads");
+    const Probe rows[] = {
+        { row[0], tt[0], "rdOut", SESS_EXPLORE, why[0] },
+        { row[1], tt[1], "rdOut", SESS_EXPLORE, why[1] },
+        { row[2], tt[2], "rdOut", SESS_EXPLORE, why[2] },
+        { row[3], tt[3], "rdOut", SESS_EXPLORE, why[3] },
+        { "rd-invented", x_tt, "rdOut", SESS_EXPLORE, x_why, .gate = "rd-img" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The re-fire-of-a-request document's ask (fixture_ask_refirereq): solve_refire's answer, -1 before the ask. */
 static int g_rr_a = -1;
 
@@ -37813,6 +37848,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_refire);
     PROBES_DOC(probes_refiredrive);
     PROBES_DOC(probes_refirereq);
+    PROBES_DOC(probes_requestdoors);
     PROBES_DOC(probes_refirexhr);
     PROBES_DOC(probes_determinism);
     PROBES_DOC(probes_keyfork);
