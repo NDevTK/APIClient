@@ -95350,17 +95350,20 @@ static void js_finrec_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_fu
     mark_func(rt, &frd->realm->header);
 }
 
-/* [[Cells]]'s slots as this flow's world holds them: a dense array this file alone writes, so every index below
-   its length is an own data slot. Borrowed. */
-static JSValue *js_finrec_cells(JSFinalizationRegistryData *frd, uint32_t *len)
+/* [[Cells]]'s length as this flow's world holds it, read as a property so a COW swap's representation of the
+   Array does not matter; with no prototype, no read here reaches page code. -1 on an exception. */
+static int64_t js_finrec_cells_length(JSContext *ctx, JSFinalizationRegistryData *frd)
 {
-    JSObject *p = JS_VALUE_GET_OBJ(frd->cells);
+    JSValue v = JS_GetProperty(ctx, frd->cells, JS_ATOM_length);
+    uint32_t len;
 
-    DCHECK(p->class_id == JS_CLASS_ARRAY && p->fast_array && p->u.array.count % FINREC_CELL_WIDTH == 0,
-           "a FinalizationRegistry's [[Cells]] is not a dense array of whole cells: only register and unregister "
-           "write it, each a whole cell at a time, and a COW swap restores the dense slots it captured");
-    *len = p->u.array.count;
-    return p->u.array.u.values;
+    if (JS_IsException(v))
+        return -1;
+    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_INT, "a FinalizationRegistry's [[Cells]] length is not an integer");
+    len = (uint32_t)JS_VALUE_GET_INT(v);
+    DCHECK(len % FINREC_CELL_WIDTH == 0,
+           "a FinalizationRegistry's [[Cells]] holds a partial cell: register and unregister write whole cells");
+    return len;
 }
 
 /* 26.2.1.1 steps 1-2: NewTarget and IsCallable(cleanupCallback), both before the `prototype` read. */
@@ -95408,7 +95411,7 @@ static JSValue js_finrec_register(JSContext *ctx, JSValueConst this_val,
     JSValueConst held_val = argv[1];
     /* The function's length is 2, so a third argument the caller left out is not in argv. */
     JSValueConst token = argc > 2 ? argv[2] : JS_UNDEFINED;
-    uint32_t len;
+    int64_t len;
 
     if (!frd)
         return JS_EXCEPTION;
@@ -95419,12 +95422,13 @@ static JSValue js_finrec_register(JSContext *ctx, JSValueConst this_val,
     if (!JS_IsUndefined(token) && !is_valid_weakref_target(token))
         return JS_ThrowTypeError(ctx, "invalid unregister token");
     /* Steps 6-7: append the cell, one slot write per field. */
-    js_finrec_cells(frd, &len);
-    if (JS_DefinePropertyValueUint32(ctx, frd->cells, len + FINREC_CELL_TARGET, js_dup(target),
+    if ((len = js_finrec_cells_length(ctx, frd)) < 0)
+        return JS_EXCEPTION;
+    if (JS_DefinePropertyValueUint32(ctx, frd->cells, (uint32_t)(len + FINREC_CELL_TARGET), js_dup(target),
                                      JS_PROP_C_W_E | JS_PROP_THROW) < 0
-        || JS_DefinePropertyValueUint32(ctx, frd->cells, len + FINREC_CELL_HELD, js_dup(held_val),
+        || JS_DefinePropertyValueUint32(ctx, frd->cells, (uint32_t)(len + FINREC_CELL_HELD), js_dup(held_val),
                                         JS_PROP_C_W_E | JS_PROP_THROW) < 0
-        || JS_DefinePropertyValueUint32(ctx, frd->cells, len + FINREC_CELL_TOKEN, js_dup(token),
+        || JS_DefinePropertyValueUint32(ctx, frd->cells, (uint32_t)(len + FINREC_CELL_TOKEN), js_dup(token),
                                         JS_PROP_C_W_E | JS_PROP_THROW) < 0)
         return JS_EXCEPTION;
     return JS_UNDEFINED;
@@ -95434,25 +95438,30 @@ static JSValue js_finrec_register(JSContext *ctx, JSValueConst this_val,
    down over the removed slots and the length drops, each a slot write. Answers whether any was removed, or -1. */
 static int js_finrec_remove(JSContext *ctx, JSFinalizationRegistryData *frd, int field, JSValueConst v)
 {
-    uint32_t len, i, j = 0;
-    JSValue *slot = js_finrec_cells(frd, &len);
-    int k;
+    int64_t len = js_finrec_cells_length(ctx, frd), i, j = 0;
+    JSValue f;
+    int k, same;
 
+    if (len < 0)
+        return -1;
     for (i = 0; i < len; i += FINREC_CELL_WIDTH) {
-        if (js_same_value(ctx, slot[i + field], v))
+        f = JS_GetPropertyUint32(ctx, frd->cells, (uint32_t)(i + field));
+        if (JS_IsException(f))
+            return -1;
+        same = js_same_value(ctx, f, v);
+        JS_FreeValue(ctx, f);
+        if (same)
             continue;
-        if (j != i) {
-            for (k = 0; k < FINREC_CELL_WIDTH; k++) {
-                if (JS_SetPropertyUint32(ctx, frd->cells, j + k, js_dup(slot[i + k])) < 0)
-                    return -1;
-                slot = js_finrec_cells(frd, &len);
-            }
+        for (k = 0; j != i && k < FINREC_CELL_WIDTH; k++) {
+            f = JS_GetPropertyUint32(ctx, frd->cells, (uint32_t)(i + k));
+            if (JS_IsException(f) || JS_SetPropertyUint32(ctx, frd->cells, (uint32_t)(j + k), f) < 0)
+                return -1;
         }
         j += FINREC_CELL_WIDTH;
     }
     if (j == len)
         return 0;
-    if (JS_SetProperty(ctx, frd->cells, JS_ATOM_length, js_uint32(j)) < 0)
+    if (JS_SetProperty(ctx, frd->cells, JS_ATOM_length, js_uint32((uint32_t)j)) < 0)
         return -1;
     return 1;
 }
