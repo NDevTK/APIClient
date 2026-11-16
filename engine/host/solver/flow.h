@@ -2163,6 +2163,8 @@ void  flow_deliveries_parse(Flow *f, const char *text);
 void  flow_act_asked_push(Flow *f, char *key);
 bool  flow_act_asked(const Flow *f, const char *key);
 void  flow_acts_asked_release(Flow *f);
+/* Whether `f` re-executes below the coordinate its rebuild recorded (`resume_pc`): a replay of its own path. */
+int   flow_in_prefix(const Flow *f);
 /* A new @H/@S from the running flow: raise reward, reset aging. Answers 1 when an account was paid and 0 on the
    dropped arm (no flow holds the thread). */
 int   flow_credit_emit(double v);

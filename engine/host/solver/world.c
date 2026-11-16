@@ -238,11 +238,13 @@ uint32_t world_mint_doc(uint32_t parent)
     snprintf(buf, cap, "%s.%d-%016llx", self, ordinal, (unsigned long long)history);
     doc = world_doc_intern(buf);   /* interning COPIES; this buffer is ours to release */
     free(buf);
-    /* A name minted again is the same creation in another timeline (a replay, or siblings over one history).
-       It may never be one the creating timeline already sees: the baseline's, or its own ancestry's. */
+    /* A name minted again is the same creation in another timeline (siblings over one history), or in this one
+       re-executed: a rebuilt member keeps its world and replays its path below its recorded coordinate, and its
+       sale gave back the document the first execution created. Any other re-mint is one the creating timeline
+       already sees: the baseline's, or its own ancestry's. */
     if (g_docs[doc - 1].minted)
-        DCHECK(!world_is_none(g_docs[doc - 1].minter) && (f == NULL || !world_descends_from(f->world,
-                                                                                    g_docs[doc - 1].minter)),
+        DCHECK(!world_is_none(g_docs[doc - 1].minter) &&
+                   (f == NULL || flow_in_prefix(f) || !world_descends_from(f->world, g_docs[doc - 1].minter)),
                "a creation minted the name of a document its own timeline already sees — the baseline's, or one "
                "its ancestry made — so two documents of one timeline share one identity");
     else {

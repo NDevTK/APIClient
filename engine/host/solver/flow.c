@@ -2116,7 +2116,7 @@ static void flow_code_charge(FlowCodeSite *c, int64_t us) {
 
 /* Whether `f` re-executes below the coordinate its rebuild recorded: its work there is the recipe's, charged once
    when the path first ran it. Read off the coordinate at the step's open, which only the step's close moves. */
-static int flow_in_prefix(const Flow *f) {
+int flow_in_prefix(const Flow *f) {
     return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
 }
 
