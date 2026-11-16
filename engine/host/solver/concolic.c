@@ -8587,22 +8587,24 @@ JSValue concolic_builtin_hook(JSContext *ctx, JSValueConst v, const char *op, JS
    arguments, its predicate stamped as concolic_call_hook stamps a method's, over the subject's domain identity.
    A subject with no identity has no row to file under, so the result carries no predicate. */
 static JSValue concolic_predicate_hook(JSContext *ctx, JSValueConst subject, const char *op, const char *const *args,
-                                      int n)
+                                      int n, JSValueConst at)
 {
     JSValue r, *ops;
     char *subj, **spelled = NULL;
+    int nops = n + 1 + !JS_IsUninitialized(at);
 
     DCHECK(concolic_is(subject) && op != NULL && n >= 0 && (n == 0 || args != NULL),
            "a builtin's predicate was asked over a subject that is not an unknown, or with no operation or args");
-    ops = reclaim_malloc(((size_t)n + 1) * sizeof *ops);
+    ops = reclaim_malloc((size_t)nops * sizeof *ops);
     CHECK(ops, "concolic: OOM listing a builtin predicate's operands");
     ops[0] = JS_DupValue(ctx, subject);
     for (int i = 0; i < n; i++) {
         ops[i + 1] = JS_NewString(ctx, args[i]);
         CHECK(!JS_IsException(ops[i + 1]), "concolic: OOM spelling a builtin predicate's argument");
     }
-    r = concolic_new_derived(ctx, op, (const JSValueConst *)ops, n + 1, JS_UNDEFINED);
-    for (int i = 0; i <= n; i++) JS_FreeValue(ctx, ops[i]);
+    if (nops > n + 1) ops[n + 1] = JS_DupValue(ctx, at);
+    r = concolic_new_derived(ctx, op, (const JSValueConst *)ops, nops, JS_UNDEFINED);
+    for (int i = 0; i < nops; i++) JS_FreeValue(ctx, ops[i]);
     free(ops);
     if (!concolic_is(r)) return r;
     subj = domain_subject(subject);

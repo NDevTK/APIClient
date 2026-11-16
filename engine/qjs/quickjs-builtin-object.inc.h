@@ -2348,6 +2348,10 @@ typedef struct JSRegExpExec {
     int rc;               /* the match's answer, held across the lastIndex write */
     int32_t set_val;      /* the value stage 5 writes, when it writes one */
     uint8_t set_pending;  /* 1 = steps 12.a/15/18 owe a Set(R,"lastIndex") before the result is built */
+    /* 1 = the subject is unknown and the regexp global or sticky: the lastIndex read joins the derived answer
+       (REX_DERIVE_AT), and the lastIndex written is derived from that answer (`set_dv`, owned). */
+    uint8_t derive_at;
+    JSValue set_dv;
 } JSRegExpExec;
 
 typedef struct JSRegExpToString {
