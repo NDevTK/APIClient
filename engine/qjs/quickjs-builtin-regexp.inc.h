@@ -2616,18 +2616,21 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         s->hdr.stage = RES_STR;
     }
     if (s->hdr.stage == RES_STR && g_concolic.is(step_arg(&s->hdr, 0))) {
-        /* test's and @@search's step 3 over an unknown that is a String in every world (its domain says so):
-           §7.1.17 ToString returns a String argument itself, so RegExpExec runs over the unknown, whose
-           RegExpBuiltinExec decides from the subject's domain (REX_DOMAIN). */
+        /* test's and @@search's step 3 over an unknown that is a String in every world (its domain or its type
+           set says so): §7.1.17 ToString returns a String argument itself, so RegExpExec runs over the unknown,
+           whose RegExpBuiltinExec decides from the subject's domain (REX_DOMAIN) where it states one. */
         JSValue pre = JS_UNDEFINED;
         uint64_t ascii[2];
         int wide = 0;
+        bool string = g_concolic.string_domain(ctx, step_arg(&s->hdr, 0), &pre, ascii, &wide);
 
-        if (g_concolic.string_domain(ctx, step_arg(&s->hdr, 0), &pre, ascii, &wide)) {
-            JS_FreeValue(ctx, pre);
+        JS_FreeValue(ctx, pre);
+        if (!string && g_concolic.lang_types)
+            string = g_concolic.lang_types(step_arg(&s->hdr, 0)) == JS_LANG_TYPE_STRING;
+        if (string) {
             JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
             s->str = js_dup(step_arg(&s->hdr, 0));
-            s->hdr.stage = RES_EXEC;
+            s->hdr.stage = search ? RES_PREV : RES_EXEC;   /* @@search's steps 4-5 precede its exec */
         }
     }
     if (s->hdr.stage == RES_STR) {
