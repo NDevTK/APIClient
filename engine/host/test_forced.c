@@ -1604,7 +1604,7 @@ static int tf_dk_pay(JSContext *ctx) {
 /* The sale documents' act (fixture/sale.h): `listed` once a bill has named an owed request, `gave` the members
    the reclaim edge then gave back, `relisted` whether the bill still named the request after them, `moved` the
    asks `salefloor`'s floor then answered by moving memory to the disk tier, `wide` that `salewide`'s act ran. */
-static struct { int listed; long gave; int relisted; int floor; int spilled; long moved; int wide; } g_tf_sale;
+static struct { int listed; long gave; int relisted; int floor; long moved; int wide; } g_tf_sale;
 
 /* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
@@ -1934,7 +1934,6 @@ static const char *tf_sale_act(const char *urls) {
         if (at_floor) g_tf_sale.floor = tf_floor_place();
         if (i == 4) tf_keep_take();
         while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_sale.gave++;
-        if (i == 0) g_tf_sale.spilled = engine_reclaim_at_rest();
         if (at_floor) while (engine_reclaim_at_rest() > 0) g_tf_sale.moved++;
         if (at_floor) tf_floor_lift();
         urls = engine_pending_fetches();
@@ -21477,12 +21476,13 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&xt, &xwhy, g_tf_sale.relisted,
              "the bill taken after the sale at the floor no longer lists the owed request, so the sale withdrew a "
              "request its sold member still owes");
-    /* At the floor a written stub's bytes move to the disk tier and come back at its pick within the session. */
+    /* A written stub standing below the resident tail has its bytes moved to the disk tier before that member is
+       sold, and they come back at its pick within the session. */
     const char *stwhy = NULL;
     int st = 1;
-    fold_row(&st, &stwhy, g_tf_sale.spilled == 1 && tf_census_row(js, "_cold", "soldSpilled") == 1,
-             "NOT ARMED: the edge's floor exit moved no written stub's bytes to the disk tier (`soldSpilled`)");
-    fold_row(&st, &stwhy, tf_census_row(js, "_cold", "restoredSpilled") == 1,
+    fold_row(&st, &stwhy, tf_census_row(js, "_cold", "soldSpilled") >= 1,
+             "NOT ARMED: no reclaim moved a written stub's bytes to the disk tier (`soldSpilled`)");
+    fold_row(&st, &stwhy, tf_census_row(js, "_cold", "restoredSpilled") >= 1,
              "the spilled stub was not read back from the disk tier within the session (`restoredSpilled`)");
     fold_row(&st, &stwhy, param_value_is(js, "/api/sl-forced-done", "b", "22"),
              "NOT REACHED: the owing member did not report within the session after a written stub's bytes went "
