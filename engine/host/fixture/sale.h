@@ -352,7 +352,7 @@ static const char HTML_SALEBIG[] =
 
 /* `salemany`'s shape over six forks, each arm owing /api/sl-rest-owed. Its act (test_forced.c's tf_sale_rest_act)
    sells every resident member but the one switched in at the first payment that bills the owed request, then
-   composes the result document between steps with the allocator at its floor, as the host's partial emission
+   composes the result document between steps with the allocator at its floor, as a host's first partial emission
    composes it at the RAM floor, and once more with the floor lifted. */
 static const char HTML_SALEREST[] =
     "<!doctype html><html><body>"

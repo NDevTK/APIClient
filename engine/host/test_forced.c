@@ -1847,25 +1847,35 @@ static char *tf_take(int (*compose)(JsonBuf *)) {
 }
 
 /* `salerest`'s act (fixture/sale.h): at the first payment whose bill lists /api/sl-rest-owed, sells every member
-   but the one switched in, places the allocator at its floor, composes the result document between steps as the
-   host's partial emission does, lifts the floor and composes it again. `floor` is tf_floor_place's answer,
-   `composed` whether the composition at the floor answered a document, and `before`, `at_floor` and `lifted` the
-   frontier census before it, after it and after the second. */
+   but the one switched in, places the allocator at its floor, composes the result document between steps as a
+   first composition does, lifts the floor and composes it again with the span the first one measured. A first
+   composition's record of its last fitted span is zero, so its first attempt is funded with nothing, and at a floor
+   that leaves no free chunk (tf_floor_place) it is refused by construction; the funding the rows read follows from
+   there. `floor` is tf_floor_place's answer, `composed` whether the composition at the floor answered a document,
+   and `before`, `at_floor` and `lifted` the frontier census before it, after it and after the second. */
 static struct { int done, floor, composed; long gave; EngineFrontierCensus before, at_floor, lifted; } g_tf_rest;
+typedef struct { JSContext *ctx; JsonBuf *doc; } TfRestCompose;
+static int tf_rest_compose(void *arg) {
+    TfRestCompose *r = arg;
+
+    *r->doc = (JsonBuf)JSON_BUF_AT_REST;
+    return result_json_census(r->doc, r->ctx, NULL);
+}
 static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
     JsonBuf js = { 0 };
+    TfRestCompose r = { ctx, &js };
+    size_t need = 0;
 
     if (g_tf_pressure_none || g_tf_rest.done || !strstr(urls, "/api/sl-rest-owed")) return;
     g_tf_rest.done = 1;
     while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_rest.gave++;
     engine_frontier_census(&g_tf_rest.before);
     g_tf_rest.floor = tf_floor_place();
-    g_tf_rest.composed = result_json_at_rest(&js, ctx, NULL);
+    g_tf_rest.composed = engine_compose_at_rest(tf_rest_compose, &r, &need);
     json_buf_free(&js);
-    js = (JsonBuf){ 0 };
     tf_floor_lift();
     engine_frontier_census(&g_tf_rest.at_floor);
-    result_json_at_rest(&js, ctx, NULL);
+    engine_compose_at_rest(tf_rest_compose, &r, &need);
     json_buf_free(&js);
     engine_frontier_census(&g_tf_rest.lifted);
 }
