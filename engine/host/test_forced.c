@@ -75,6 +75,7 @@
 #include "solver/quantum.h"   /* quantum_set_host_turn_us: `--host-turn-us` */
 #include "solver/rest_unit.h" /* the collector step's budget, which the `gccycle` row is stated against */
 #include "solver/cow.h"
+#include "solver/paged.h"   /* BUCKET_PAGE_BYTES: the block `salehead`'s row holds a delta to */
 #include "solver/realm_holders.h"   /* the heap census's realm holders, which `censusblock`'s act watches */
 #include "core/loader/cookie_jar.h"   /* the root document's own Set-Cookie, received at the baseline */
 #include "core/loader/document_scripts.h"
@@ -1869,6 +1870,37 @@ static void tf_sale_rest_act(JSContext *ctx, const char *urls) {
     engine_frontier_census(&g_tf_rest.lifted);
 }
 
+/* `salehead`'s act (fixture/sale.h): at the first payment whose bill lists /api/sl-head-owed, reads the most entries
+   any member's delta holds in its head or one segment of its chain (`entries`) and the largest block any of them
+   holds (`block`), then sells every member but the one switched in and moves their bytes and the segments only they
+   stand on to the disk tier, as tf_sale_many_act does; `gave` the members given back and `chained` the segment moves.
+   `before` and `after` are the frontier census around the moves. */
+static struct { int done; long entries, gave, chained; size_t block; EngineFrontierCensus before, after; } g_tf_head;
+static void tf_sale_head_act(void) {
+    const char *urls = engine_pending_fetches();
+
+    if (g_tf_pressure_none || g_tf_head.done || !strstr(urls, "/api/sl-head-owed")) return;
+    g_tf_head.done = 1;
+    for (int m = 0; m < flow_count(); m++) {
+        const CowDelta *d = flow_at(m)->delta;
+        long entries = 0;
+        size_t block;
+
+        if (!d) continue;
+        cow_delta_head_stats(d, &entries, NULL);
+        if (entries > g_tf_head.entries) g_tf_head.entries = entries;
+        entries = cow_delta_seg_entries_max(d);
+        if (entries > g_tf_head.entries) g_tf_head.entries = entries;
+        block = cow_delta_block_max(d);
+        if (block > g_tf_head.block) g_tf_head.block = block;
+    }
+    engine_frontier_census(&g_tf_head.before);
+    while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_head.gave++;
+    while (tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) { }
+    while (cow_chain_loose() > 0 && engine_reclaim_at_rest() > 0) g_tf_head.chained++;
+    engine_frontier_census(&g_tf_head.after);
+}
+
 /* `censusblock`'s act (fixture/sale.h): at each payment whose bill lists /api/cb-owed, takes the order's census and
    the realm-holder census each inside a block watch (solver/c_alloc.h). `members` is the largest frontier the order's
    census was taken over and `block` the largest single request it asked; `segs` the most frozen segments the
@@ -1948,6 +1980,7 @@ static int fixture_provide(JSContext *ctx) {
 
     tf_sale_rest_act(ctx, engine_pending_fetches());
     tf_census_block_act(ctx, engine_pending_fetches());
+    tf_sale_head_act();
     urls = tf_sale_act(engine_pending_fetches());
 
     tf_keep_watch();
@@ -3263,6 +3296,7 @@ TF_DOCS[] = {
     { "salebig", HTML_SALEBIG },
     { "salerest", HTML_SALEREST },
     { "censusblock", HTML_CENSUSBLOCK },
+    { "salehead", HTML_SALEHEAD },
     { "saleusp", HTML_SALEUSP },
     { "salespread", HTML_SALESPREAD },
     { "salecdp", HTML_SALECDP },
@@ -20736,6 +20770,9 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    aside and had cow.c wake some, and the dev oracle compared its answers with a walk of the written list.
    sale-many-pin-spill: a frozen path-constraint segment only written stubs stood on moved to the disk tier with a
    stub's bytes (`pinSegSpilled`), and a restore read one back (`pinSegFilled`). */
+/* The salehead rows. sale-head-pages: the act read a delta holding at least half the arm's entries in its head or one
+   segment, and no block a member's delta held was over a page. sale-head-returns: a member was sold, a segment moved
+   to the disk tier and a restore read one back, and a member reported every property its arm wrote. */
 /* The salerest rows. sale-rest-refusal-read: the result document composed between steps at the floor met a refused
    attempt, counted with the sizes it was refused at, and its twin with the floor lifted met none. sale-rest-funded:
    the composition at the floor answered a document, or was refused only once the refusal edge had moved every
@@ -21406,6 +21443,24 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
     fold_row(&row1, &rowhy, refused_at_floor <= 2 + ask_bits,
              "the composition at the floor was refused more times than the bit length of its ask allows: a refused "
              "attempt was retried after moving one unit rather than after funding a doubled target");
+    /* salehead: a delta whose head and segment hold more entries than a page holds keeps them in pages, and a
+       member sold standing on that segment, with the segment moved to the disk tier, reads every entry back. */
+    const char *hpwhy = NULL, *hrwhy = NULL;
+    int hpg = 1, hrt = 1;
+
+    fold_row(&hpg, &hpwhy, g_tf_head.done && g_tf_head.entries >= TF_SALE_HEAD_SLOTS / 2,
+             "NOT ARMED: no act read a member's delta holding half the entries the arm writes in its head or in one "
+             "segment of its chain");
+    fold_row(&hpg, &hpwhy, g_tf_head.block <= BUCKET_PAGE_BYTES,
+             "a member's delta held one block over a page: its entries or their index are one array sized by what "
+             "the flow wrote, which at the RAM floor only new address space can answer");
+    fold_row(&hrt, &hrwhy, g_tf_head.done && g_tf_head.gave > 0 && g_tf_head.chained > 0 &&
+                               tf_census_row(js, "_cold", "chainFilled") > 0,
+             "NOT ARMED: the act sold nothing, moved no segment to the disk tier, or no restore read one back "
+             "(`chainFilled`)");
+    fold_row(&hrt, &hrwhy, param_value_is(js, "/api/sl-head-done", "n", TF_SALE_BIG_DIGITS(TF_SALE_HEAD_SLOTS)),
+             "NOT REACHED: no /api/sl-head-done?n=" TF_SALE_BIG_DIGITS(TF_SALE_HEAD_SLOTS) " record, so no member "
+             "standing on the moved segment read back every property its arm wrote");
     /* censusblock: the order's census over a frontier past a page of member pointers asks no block over a page,
        so the free chunks a sale gives back can answer everything it asks. */
     const char *cbwhy = NULL;
@@ -21611,6 +21666,8 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         { "sale-rest-refusal-read", rrd, "slRestB", SESS_EXPLORE, rrwhy2 },
         { "sale-rest-funded", rcm, "slRestB", SESS_EXPLORE, rcwhy },
         { "sale-rest-one-round", row1, "slRestB", SESS_EXPLORE, rowhy },
+        { "sale-head-pages", hpg, "slHdO", SESS_EXPLORE, hpwhy },
+        { "sale-head-returns", hrt, "slHdO", SESS_EXPLORE, hrwhy },
         { "census-block-page", cbk, "cbB", SESS_EXPLORE, cbwhy },
         { "census-block-realms", cbr, "cbB", SESS_EXPLORE, cbrwhy },
         { "census-block-document", cbd, "cbB", SESS_EXPLORE, cbdwhy },

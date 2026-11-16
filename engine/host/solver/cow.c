@@ -531,6 +531,22 @@ static void cow_seg_each(const CowSeg *s, void (*fn)(CowEntry *e, int n, void *a
     }
 }
 
+long cow_delta_seg_entries_max(const CowDelta *d) {
+    long most = 0;
+
+    for (const CowSeg *s = d->base; s != NULL; s = s->base)
+        if (s->n > most) most = s->n;
+    return most;
+}
+
+size_t cow_delta_block_max(const CowDelta *d) {
+    size_t most = c_alloc_block(d->e) > c_alloc_block(d->hash) ? c_alloc_block(d->e) : c_alloc_block(d->hash);
+
+    for (const CowSeg *s = d->base; s != NULL; s = s->base)
+        if (!s->out && c_alloc_block(s->e) > most) most = c_alloc_block(s->e);
+    return most;
+}
+
 void cow_delta_head_stats(const CowDelta *d, long *entries, long *bytes) {
     if (entries) *entries = d ? d->n : 0;
     if (bytes) *bytes = d ? (long)sizeof *d + (long)d->cap * (long)sizeof(CowEntry)

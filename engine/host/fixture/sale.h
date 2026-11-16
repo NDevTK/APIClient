@@ -365,6 +365,30 @@ static const char HTML_SALEREST[] =
     TF_CANVAS_INK
     "</body></html>";
 
+/* One fork on `location.hash`, after which the arm taking it writes TF_SALE_HEAD_SLOTS distinct properties of an
+   object made before the fork, so its delta's head holds an entry per property, far more than a page of them; a
+   second fork then freezes that head into a segment both arms stand on. Each arm owes /api/sl-head-owed and, with
+   the reply, reports how many of the properties it reads back. Its act (test_forced.c's tf_sale_head_act) reads the
+   largest block any member's delta holds, then sells every member but the one switched in and moves their bytes
+   and the segments only they stand on to the disk tier. */
+#define TF_SALE_HEAD_SLOTS 20000
+static const char HTML_SALEHEAD[] =
+    "<!doctype html><html><body>"
+    "<script>"
+    "var slHdO = {};"
+    "if (location.hash.charCodeAt(1) === 97) {"
+    "  for (var slHdI = 0; slHdI < " TF_SALE_BIG_DIGITS(TF_SALE_HEAD_SLOTS) "; slHdI++) slHdO['k' + slHdI] = slHdI;"
+    "  var slHdB = location.hash.charCodeAt(2) === 97 ? 1 : 0;"
+    "  fetch('/api/sl-head-owed?b=' + slHdB).then(function (r) { return r.text(); }).then(function (t) {"
+    "    var n = 0;"
+    "    for (var k in slHdO) n++;"
+    "    fetch('/api/sl-head-done?b=' + slHdB + '&n=' + n);"
+    "  });"
+    "}"
+    "</script>"
+    TF_CANVAS_INK
+    "</body></html>";
+
 /* `salerest`'s shape over ten forks, so the frontier holds members past a page of pointers while every arm owes
    /api/cb-owed, beside a srcdoc iframe, the child realm the realm-holder census counts holders of. Its act
    (test_forced.c's tf_census_block_act) takes the order's census and the realm-holder census at each payment that
