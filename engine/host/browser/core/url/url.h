@@ -79,6 +79,9 @@ typedef enum {
     URL_PREFIX_FRAGMENT,
 } UrlPrefixState;
 UrlPrefixState url_prefix_state(const char *prefix, size_t len, const UrlRecord *base);
+/* url_prefix_state with the record the prefix's bytes built left in `out` (initialised here; the caller frees), whose
+   scheme a state past the scheme state is under. */
+UrlPrefixState url_prefix_record(const char *prefix, size_t len, const UrlRecord *base, UrlRecord *out);
 /* Has a prefix ending in `s` decided the scheme and host? Past the authority (port, path start, path, opaque
    path, query, fragment) no later byte returns the machine to the scheme or host states; a failed prefix
    decides that no request is made. */

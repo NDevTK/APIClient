@@ -27,4 +27,19 @@ typedef void (*SolveUrlEmit)(void *user, const char *breakout);
    emitted. A witness without the locator emits nothing (the probe did not reach this request). */
 int solve_url_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEmit emit, void *user);
 
+/* The navigation class's context probe, distinct from the request class's so each probe is routed to its own
+   derivation. ASCII alphanumeric for SOLVE_URL_LOCATOR's reason. */
+#define SOLVE_NAV_LOCATOR "apiclientnavigate"
+
+/* Derive the breakouts of a navigation (a `location` or `href` write) from one witness in solve_url_witness's
+   form, holding SOLVE_NAV_LOCATOR where the attacker's bytes landed. A navigation runs script only for a
+   `javascript:` URL (HTML §7.4.2.3.2), so the context is the §4.4 state at the locator: at scheme start the
+   attacker's bytes are the scheme, in the scheme state they complete one the buffer begins, and past it under the
+   `javascript` scheme they are in the script source, whose ECMAScript §12 state solve_js derives. Any other state
+   has decided another scheme, so it has no breakout and the search parks. Hands each one `d` delivers to `emit`
+   and returns how many. `*why` is set to the context that has none (a static token: `scheme-decided`,
+   `scheme-not-javascript`, `script-no-escape`), or NULL where the context has one. */
+int solve_url_nav_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEmit emit, void *user,
+                            const char **why);
+
 #endif

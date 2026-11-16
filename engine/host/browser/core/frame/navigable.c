@@ -3576,8 +3576,8 @@ int navigable_reload_run(JSContext *ctx, NavigableReloadWork *w, JSValue in, JSV
     return 0;
 }
 
-/* §7.4.2.3.2's EVALUATE A JAVASCRIPT: URL — see navigable.h for why it is not a load and not a fetch. */
-void navigable_evaluate_javascript_url(JSContext *ctx, const char *url)
+/* §7.4.2.3.2's evaluate a javascript: URL, steps 1-3: the script source of the serialized `url`. */
+char *navigable_javascript_url_source(const char *url, size_t *out_n)
 {
     static const char SCHEME[] = "javascript:";
     const char *encoded;
@@ -3634,6 +3634,16 @@ void navigable_evaluate_javascript_url(JSContext *ctx, const char *url)
        percent-decode is URL §1.3 "Percent-encoded bytes", whose output is a BYTE SEQUENCE that `%XX` reaches
        every value of, and ECMAScript §11.1 "Source Text" says every code point from U+0000 up may occur in
        source text. `javascript:x='%00'` is a program, not a malformed URL. */
+    *out_n = n;
+    return source;
+}
+
+/* §7.4.2.3.2's EVALUATE A JAVASCRIPT: URL — see navigable.h for why it is not a load and not a fetch. */
+void navigable_evaluate_javascript_url(JSContext *ctx, const char *url)
+{
+    size_t n = 0;
+    char *source = navigable_javascript_url_source(url, &n);
+
     /* Steps 4-7: the classic script is created with the target navigable's active document's settings and API
        base URL — this document's, which is what makes this the same-navigable case the header names — and RUN.
        Its completion value decides step 9, and the scheduler is the only place that value exists (engine.h). */

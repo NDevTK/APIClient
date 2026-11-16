@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "solver/reclaim.h"
+#include "solver/solve.h"      /* the witness a fired breakout runs */
+#include "solver/solve_js.h"   /* a javascript: URL's script source is ECMAScript */
+#include "core/frame/navigable.h"   /* §7.4.2.3.2's script source of a javascript: URL */
 
 char *solve_url_witness(const char *base, const char *input)
 {
@@ -144,6 +147,158 @@ int solve_url_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEm
     case URL_PREFIX_FRAGMENT:
         break;   /* the prefix decided the host (url_prefix_decides_host) */
     }
+    url_record_free(&base);
+    free(base_s);
+    return built;
+}
+
+/* emit_one over `head`, the witness, then `tail`. */
+static int emit_nav(const char *head, const char *tail, const SolveDelivered *d, SolveUrlEmit emit, void *user)
+{
+    char out[512];
+    int w = snprintf(out, sizeof out, "%s%s%s", head, solve_witness(), tail);
+
+    CHECK(w > 0 && (size_t)w < sizeof out, "solve_url: a navigation breakout did not fit its room");
+    return emit_one(out, d, emit, user);
+}
+
+/* The breakouts of the attacker's bytes beginning or completing the scheme: `javascript` less the `n` bytes of it
+   the buffer holds, then `:` and the witness, alone and with SOLVE_JS_INERT_RESUME, since the page's bytes after
+   them join the script source (§7.4.2.3.2 step 2 removes only the scheme). */
+static int nav_scheme_breakouts(size_t n, const SolveDelivered *d, SolveUrlEmit emit, void *user)
+{
+    static const char JS[] = "javascript:";
+    return emit_nav(JS + n, "", d, emit, user) + emit_nav(JS + n, SOLVE_JS_INERT_RESUME, d, emit, user);
+}
+
+/* A javascript: URL's script breakout, carried into the URL: a byte §4.4 strips (tab, newline) never reaches the
+   script source, and a `%` would be percent-decoded with what follows it, so it travels as `%25` (§7.4.2.3.2 step
+   3). Every other byte the parser percent-encodes in these states is decoded back to itself. */
+typedef struct { const SolveDelivered *d; SolveUrlEmit emit; void *user; int built; } NavScript;
+static void nav_script_emit(void *u, const char *breakout)
+{
+    NavScript *ns = u;
+    char *out;
+    size_t n = 0;
+
+    if (strpbrk(breakout, "\t\n\r")) return;
+    out = reclaim_malloc(strlen(breakout) * 3 + 1);
+    CHECK(out, "solve_url: OOM carrying a script breakout into a URL");
+    for (const char *c = breakout; *c; c++) {
+        if (*c == '%') { memcpy(out + n, "%25", 3); n += 3; }
+        else out[n++] = *c;
+    }
+    out[n] = 0;
+    ns->built += emit_one(out, ns->d, ns->emit, ns->user);
+    free(out);
+}
+
+/* The ECMAScript §12 breakouts of the locator in `input`'s script source, `input` a javascript: URL. */
+static int nav_script_breakouts(const char *input, const UrlRecord *base, const SolveDelivered *d, SolveUrlEmit emit,
+                                void *user)
+{
+    UrlRecord u;
+    char *ser, *src, *js, *at;
+    size_t n = 0, ln = sizeof SOLVE_NAV_LOCATOR - 1, lj = sizeof SOLVE_JS_LOCATOR - 1;
+    NavScript ns = { d, emit, user, 0 };
+
+    url_record_init(&u);
+    if (!url_parse(&u, input, strlen(input), base)) { url_record_free(&u); return 0; }
+    ser = url_serialize(&u, /*exclude_fragment*/ false);
+    url_record_free(&u);
+    CHECK(ser, "solve_url: OOM serializing a navigation witness");
+    src = navigable_javascript_url_source(ser, &n);
+    free(ser);
+    /* The locator is ASCII alphanumeric, so the parse and the decode leave it whole; each occurrence is renamed
+       to solve_js's own locator, which is what that scan finds a hole by. */
+    js = reclaim_malloc(n + 1 + (lj > ln ? (n / ln + 1) * (lj - ln) : 0));
+    CHECK(js, "solve_url: OOM composing a javascript: URL's script witness");
+    {
+        const char *p = src;
+        char *o = js;
+
+        while ((at = strstr(p, SOLVE_NAV_LOCATOR)) != NULL) {
+            memcpy(o, p, (size_t)(at - p)); o += at - p;
+            memcpy(o, SOLVE_JS_LOCATOR, lj); o += lj;
+            p = at + ln;
+        }
+        strcpy(o, p);
+    }
+    free(src);
+    (void)solve_js_breakouts(js, d, nav_script_emit, &ns);
+    free(js);
+    return ns.built;
+}
+
+int solve_url_nav_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEmit emit, void *user,
+                            const char **why)
+{
+    char *base_s;
+    const char *input, *at;
+    UrlRecord base, pre;
+    UrlPrefixState st;
+    int built = 0;
+
+    *why = NULL;
+    witness_split(witness, &base_s, &input);
+    at = strstr(input, SOLVE_NAV_LOCATOR);
+    if (!at) { free(base_s); return 0; }
+    url_record_init(&base);
+    CHECKF(url_parse(&base, base_s, strlen(base_s), NULL),
+           "solve_url: the document base `%s` a navigation witness carries does not parse — the engine composed "
+           "it from a document's base URL, which HTML §2.4.1 makes a URL record", base_s);
+    st = url_prefix_record(input, (size_t)(at - input), &base, &pre);
+    switch (st) {
+    case URL_PREFIX_SCHEME_START:
+        built += nav_scheme_breakouts(0, d, emit, user);
+        break;
+    case URL_PREFIX_SCHEME: {
+        /* The scheme buffer, as scheme_breakouts reads it. */
+        char buf[16];
+        size_t b = 0, n = 0, len = (size_t)(at - input);
+        int fits = 1;
+
+        while (b < len && (unsigned char)input[b] <= 0x20) b++;
+        for (; b < len && fits; b++) {
+            char c = input[b];
+            if (c == 0x09 || c == 0x0a || c == 0x0d) continue;
+            if (n + 1 >= sizeof buf) fits = 0;
+            else buf[n++] = (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
+        }
+        if (fits && n <= 10 && !strncmp("javascript", buf, n)) built += nav_scheme_breakouts(n, d, emit, user);
+        else *why = "scheme-not-javascript";
+        break;
+    }
+    case URL_PREFIX_OPAQUE_PATH:
+    case URL_PREFIX_QUERY:
+    case URL_PREFIX_FRAGMENT:
+        if (pre.scheme && !strcmp(pre.scheme, "javascript")) {
+            built += nav_script_breakouts(input, &base, d, emit, user);
+            if (!built) *why = "script-no-escape";
+        } else {
+            *why = "scheme-decided";
+        }
+        break;
+    case URL_PREFIX_FAILED:
+    case URL_PREFIX_NO_SCHEME:
+    case URL_PREFIX_SPECIAL_RELATIVE_OR_AUTHORITY:
+    case URL_PREFIX_PATH_OR_AUTHORITY:
+    case URL_PREFIX_RELATIVE:
+    case URL_PREFIX_RELATIVE_SLASH:
+    case URL_PREFIX_SPECIAL_AUTHORITY_SLASHES:
+    case URL_PREFIX_SPECIAL_AUTHORITY_IGNORE_SLASHES:
+    case URL_PREFIX_AUTHORITY:
+    case URL_PREFIX_HOST:
+    case URL_PREFIX_PORT:
+    case URL_PREFIX_FILE:
+    case URL_PREFIX_FILE_SLASH:
+    case URL_PREFIX_FILE_HOST:
+    case URL_PREFIX_PATH_START:
+    case URL_PREFIX_PATH:
+        *why = "scheme-decided";   /* the URL's scheme is the base's or the page's, and not `javascript` */
+        break;
+    }
+    url_record_free(&pre);
     url_record_free(&base);
     free(base_s);
     return built;

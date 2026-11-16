@@ -1404,6 +1404,11 @@ UrlPrefixState url_prefix_state(const char *prefix, size_t len, const UrlRecord 
     return s;
 }
 
+UrlPrefixState url_prefix_record(const char *prefix, size_t len, const UrlRecord *base, UrlRecord *out)
+{
+    return url_prefix_parse(prefix, len, base, out);
+}
+
 bool url_prefix_decides_host(UrlPrefixState s)
 {
     return s == URL_PREFIX_FAILED || s == URL_PREFIX_PORT || s == URL_PREFIX_PATH_START || s == URL_PREFIX_PATH ||

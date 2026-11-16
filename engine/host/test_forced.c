@@ -35201,22 +35201,10 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
        unreadable in either direction, because nothing downstream of the click ran. */
     int aclick_ran = strstr(ss, "\"url\":\"/api/aclick\"") != NULL;
     int st_aclick  = s_stage(ss, "location", ATTR_SRC);
-    /* AND THE TWO PRODUCER FACTS THAT SPLIT `-ran=1, -atsink=0` INTO THE THINGS IT HAS BEEN SAYING AT ONCE —
-       FOR EVERY DERIVED SEARCH, WHICH IS THE HALF THAT WAS MISSING. s_witnessed/s_derived state why the pair is
-       the right two facts; what belongs here is why it is read six times and not once. Five of this fixture's
-       seven @S searches DERIVE their breakouts (both eval sinks, all three markup ones) and exactly ONE of them
-       had these rows, so for the other four a 0 on `-atsink` went on naming four states — and it was read as
-       one, out loud, in a hand-off that classified `-ran=1, -atsink=0` as "the candidate reached the sink with
-       the wrong bytes" for searches whose context probe may never have got there at all. The producer emitted
-       both numbers for every one of them the whole time.
-       THE SIXTH IS `location` <- `{state}.next` AND IT IS DELIBERATELY ABSENT. SINK_URL declares
-       SINK_DERIVE_NONE and opens with its two written-down vectors, so it runs no context probe, stores no
-       witness, and solve.c emits no `witnessed` for it — a row there would be a claim about a mechanism that
-       class has not got, and s_num aborts by name rather than reading the absent key as a zero. That asymmetry
-       is also the ANSWER to why the URL search is the one that arrives: its FIRST seeded candidate is already a
-       breakout, so it needs ONE traversal of the document to raise `reached`, where a derived search needs the
-       probe to arrive, the witness to be read, the escape to be built and THEN a second traversal to deliver it.
-       Four scheduling round trips against one, through the same document, at the same statement offset. */
+    /* The two producer facts that split `-ran=1, -atsink=0`, read for every derived search (s_witnessed and
+       s_derived state why the pair is the right two facts): every @S search of this fixture derives its
+       breakouts, the `location` ones from the URL parser's state at the probe, so for each a 0 on `-atsink`
+       names several states until the pair separates them. */
     int s_eval_wit    = s_witnessed(ss, "eval",      "{state}.code",      st_eval);
     int s_eval_built  = s_derived  (ss, "eval",      "{state}.code",      st_eval);
     int s_evalc_wit   = s_witnessed(ss, "eval",      "{state}.note",      st_evalc);
@@ -35225,6 +35213,8 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
     int s_html_built  = s_derived  (ss, "innerHTML", "{state}.html",      st_html);
     int s_loc_wit     = s_witnessed(ss, "eval",      LOCATION_HASH_SRC,   st_loc);
     int s_loc_built   = s_derived  (ss, "eval",      LOCATION_HASH_SRC,   st_loc);
+    int s_url_wit     = s_witnessed(ss, "location",  "{state}.next",      st_url);
+    int s_url_built   = s_derived  (ss, "location",  "{state}.next",      st_url);
     int s_park_wit    = s_witnessed(ss, "innerHTML", LOCATION_HASH_SRC,   st_lpark);
     int s_park_built  = s_derived  (ss, "innerHTML", LOCATION_HASH_SRC,   st_lpark);
     /* Which writes the two fragment searches learned: `location.hash`'s detection stood at `lhHost` and
@@ -35323,6 +35313,7 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
     S_LADDER_MONOTONE(ss, "eval",      "{state}.note",    st_evalc, s_evalc_str, s_evalc_wit, s_evalc_built);
     S_LADDER_MONOTONE(ss, "innerHTML", "{state}.html",    st_html,  s_html_str,  s_html_wit,  s_html_built);
     S_LADDER_MONOTONE(ss, "eval",      LOCATION_HASH_SRC, st_loc,   s_loc_str,   s_loc_wit,   s_loc_built);
+    S_LADDER_MONOTONE(ss, "location",  "{state}.next",    st_url,   s_url_str,   s_url_wit,   s_url_built);
     S_LADDER_MONOTONE(ss, "innerHTML", LOCATION_HASH_SRC, st_lpark, s_park_str,  s_park_wit,  s_park_built);
     S_LADDER_MONOTONE(ss, "innerHTML", ATTR_SRC,          st_attr,  s_attr_str,  s_attr_wit,  s_attr_built);
     /* AND THE RUNWAY HALF, HELD FOR ALL SEVEN — the URL search is in this set and absent from the one above
@@ -35447,6 +35438,8 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
         { "s-loc-sinkstrings", s_loc_str, "eval(\"'\" + location.hash + \"'\")", SESS_EXPLORE },
         { "s-loc-witnessed", s_loc_wit, "eval(\"'\" + location.hash + \"'\")", SESS_EXPLORE },
         { "s-loc-derived", s_loc_built, "eval(\"'\" + location.hash + \"'\")", SESS_EXPLORE },
+        { "s-url-witnessed", s_url_wit, "state.next", SESS_EXPLORE },
+        { "s-url-derived", s_url_built, "state.next", SESS_EXPLORE },
         { "s-loc-atsink", st_loc >= S_ARRIVED, "eval(\"'\" + location.hash + \"'\")", SESS_EXPLORE },
         /* AND THE NEGATIVE HALF'S MISSING PREMISE. `s-park` asserts the markup sink fed from `location.hash`
            produces NO PoC and is still REPORTED — but "the sink was reached and the search genuinely failed"

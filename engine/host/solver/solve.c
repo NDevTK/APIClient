@@ -28,6 +28,8 @@
 #include "solver/reply_record.h"     /* the replies a fired path consumed, which its recipe states */
 #include "core/crypto/secure_hash.h"
 #include "core/fetch/headers.h"
+#include "core/frame/navigable.h"   /* the script source a javascript: navigation runs */
+#include "core/url/url.h"
 
 /* Where a composed message's payload goes until a candidate takes it (Cand.dl_tmpl): a String the injection
    member's facets admit, alphanumeric so its JSON spelling is itself between quotes. */
@@ -65,7 +67,7 @@ static int  is_verifying(void)   { Flow *f = flow_running(); return f && f->cand
    must not withdraw a probe, the arrival assert must know whether an escape was received, and the report splits
    probes from attacks. One array of one record keeps the members from coming apart at a push, free or clone. */
 #define CAND_PROBE  1   /* an instrument — inert by construction, never an attack, never withdrawn */
-#define CAND_ESCAPE 2   /* an attack — derived from a witness, or a single-context class's written-down vector */
+#define CAND_ESCAPE 2   /* an attack, derived from a witness */
 typedef struct {
     char *bytes;   /* owned */
     int   kind;    /* CAND_PROBE | CAND_ESCAPE — see above */
@@ -295,6 +297,9 @@ typedef struct {
     struct SourceCutLog *deliv_log;
     int cut_seeded;
     const char *cut_why;
+    /* The §4.4 context of a navigation's witness that holds no breakout (solve_url_nav_breakouts' token, static),
+       from the last witness derived; NULL while every witness read held one or none was read (`noBreakout`). */
+    const char *nav_why;
     /* The drives the flow standing at this sink had called (its chain's called members: each body's locator and
        the document ordinal it was called in), frozen with `reinject` because the decisions replayed are those of
        a run that called these bodies in this order. Each candidate is seated on them (engine_orphan_wait_seat).
@@ -759,19 +764,9 @@ static void fire_js(JSContext *ctx, const char *src, size_t len, DynPos pos) {
     engine_queue_candidate(document_environment_doc(ctx), src, len, pos);
 }
 
-/* The written-down breakouts of a single-context sink. Only the URL sink qualifies: navigating executes the
-   `javascript:` scheme and nothing else does, so there is no context to derive. Markup and eval sinks derive
-   theirs instead, from the real parse of the sink's own output (solve_html.c, §13.2.5) and from the eval
-   argument's lexical state (solve_js.c, ECMAScript §12), and each crashes on a state it cannot name. */
-static const char *const CANDS_URL[][2] = {
-    { "javascript:", "" },     /* the vector is the javascript: scheme itself, the class's one fixed context */
-    { "javascript:", "//" },
-    { NULL, NULL }
-};
-
-/* Where a sink class gets its breakouts. These are two different algorithms, not a fallback: a class declares
-   exactly one, written-down vectors or a derivation, and solve_init asserts it. */
-enum { SINK_DERIVE_NONE = 0, SINK_DERIVE_HTML, SINK_DERIVE_JS, SINK_DERIVE_URL };
+/* Which parser reads a sink class's own output for the context its breakouts leave: §13.2.5 for markup,
+   ECMAScript §12 for eval, URL §4.4 for a request's address and for a navigation's (solve_url.h). */
+enum { SINK_DERIVE_HTML = 1, SINK_DERIVE_JS, SINK_DERIVE_URL, SINK_DERIVE_NAV };
 /* The sink classes: one row per lexical context the solver breaks out of, holding every fact about the sink
    rather than about a run, which together are the sink's fire oracle. `fires_on` is read off that oracle:
      - eval evaluates its own argument. 19.2.1 and 20.2.1.1.1 announce the source to this file and then compile
@@ -787,9 +782,6 @@ enum { SINK_DERIVE_NONE = 0, SINK_DERIVE_HTML, SINK_DERIVE_JS, SINK_DERIVE_URL }
    this table's own name pointer. */
 struct SinkClass {
     const char       *name;      /* the display name a report and a parked entry carry */
-    /* The fixed breakouts of a single-context sink, each the bytes before and after the witness; NULL where
-       `derive` builds them. */
-    const char *const (*vectors)[2];
     int               derive;    /* SINK_DERIVE_*: which parser reads this sink's own output for its context */
     /* The CspInlineType (CSP §4.2.3's `type`) a fired breakout turns on, or -1: eval is governed by no inline
        check but by §4.4.1's string-compilation question, which has no element, no type and no §6.8.2 mapping. */
@@ -802,16 +794,16 @@ struct SinkClass {
     const char       *fires_on;  /* what makes the fired breakout RUN, from the oracle above */
 };
 static const SinkClass SINKS[] = {
-    [SINK_EVAL] = { "eval",      NULL,      SINK_DERIVE_JS,   -1,                          TRUSTED_TYPE_SCRIPT, 0, "sink-evaluates" },
-    [SINK_HTML] = { "innerHTML", NULL,      SINK_DERIVE_HTML, CSP_INLINE_SCRIPT_ATTRIBUTE, TRUSTED_TYPE_HTML,   1, "parse-insert"   },
+    [SINK_EVAL] = { "eval",      SINK_DERIVE_JS,   -1,                          TRUSTED_TYPE_SCRIPT, 0, "sink-evaluates" },
+    [SINK_HTML] = { "innerHTML", SINK_DERIVE_HTML, CSP_INLINE_SCRIPT_ATTRIBUTE, TRUSTED_TYPE_HTML,   1, "parse-insert"   },
     /* §6.8.2 maps the inline type "navigation" to `script-src-elem`, not to `script-src-attr`, so
        `script-src 'unsafe-inline'; script-src-attr 'none'` must not block a javascript: URL. */
-    [SINK_URL]  = { "location",  CANDS_URL, SINK_DERIVE_NONE, CSP_INLINE_NAVIGATION,       -1,                  1, "navigation"     },
+    [SINK_URL]  = { "location",  SINK_DERIVE_NAV,  CSP_INLINE_NAVIGATION,       -1,                  1, "navigation"     },
     /* A request whose scheme and host an attacker source decides names no endpoint of the app, so it is a
        finding and never an API record; the proof is the request leaving the engine for the attacker's host.
        A request the attacker only shapes inside the app's own endpoint is a marked API record
        (solver/endpoint.c), not this row. No inline check governs it and no Trusted Types sink is involved. */
-    [SINK_REQUEST] = { "request", NULL,   SINK_DERIVE_URL,  -1,                          -1,                  0, "request-observed" },
+    [SINK_REQUEST] = { "request", SINK_DERIVE_URL,  -1,                          -1,                  0, "request-observed" },
 };
 #define SINK_CLASS_N ((int)(sizeof SINKS / sizeof SINKS[0]))
 
@@ -895,6 +887,7 @@ static const char *derive_probe(int derive) {
     case SINK_DERIVE_HTML: return SOLVE_HTML_LOCATOR;
     case SINK_DERIVE_JS:   return SOLVE_JS_LOCATOR;
     case SINK_DERIVE_URL:  return SOLVE_URL_LOCATOR;
+    case SINK_DERIVE_NAV:  return SOLVE_NAV_LOCATOR;
     default: break;
     }
     DFAIL("a sink class declared a context derivation this file has no probe for - the probe is the run the "
@@ -972,9 +965,9 @@ void solve_init(JSContext *ctx) {
         DCHECK(SINKS[i].name && SINKS[i].fires_on,
                "a sink class was declared without its display name or the fire semantics its oracle gives it — "
                "a PoC cannot state how it reproduces without that row being whole");
-        DCHECK(!!(SINKS[i].vectors && SINKS[i].vectors[0][0]) != (SINKS[i].derive != SINK_DERIVE_NONE),
-               "a sink class declared both a fixed vector set and a context derivation, or neither — a "
-               "breakout comes from exactly one of the two, and a class with neither is seeded no candidates");
+        DCHECK(SINKS[i].derive >= SINK_DERIVE_HTML && SINKS[i].derive <= SINK_DERIVE_NAV,
+               "a sink class declared no context derivation — its breakouts come from the parser that reads its "
+               "own output, and a class with none is seeded no candidates");
     }
     /* The two context locators partition their probes, so neither may contain the other: a page that writes one
        source into both an eval sink and a markup sink runs each probe past the other class's sink, and
@@ -1067,8 +1060,8 @@ static void push_breakout(Cand *e, const char *payload, int kind) {
            "a candidate was queued as neither an instrument nor an attack — a probe is inert and is never "
            "withdrawn and never counted as an arrival, an escape is the opposite on all three, and there is no "
            "third thing for this list to hold");
-    /* An entry keeps the kind it was first pushed with. The producers that can collide (a written-down vector,
-       a derivation, a re-derivation under a narrowed table) all push escapes, while a probe is built from this
+    /* An entry keeps the kind it was first pushed with. The producers that can collide (a derivation, a
+       re-derivation under a narrowed table) all push escapes, while a probe is built from this
        file's own locators, which no derivation emits. Asserted, because that argument rests on the locator
        vocabulary and a class added later owns its own. */
     for (int i = 0; i < e->npl; i++)
@@ -1102,8 +1095,8 @@ static int cand_probes(const Cand *e) {
 
 /* Does this search hold the delivery probe? Read off its entries by the probe's own locator, the partition
    observe_delivery routes on, rather than by restating add_pending's rule for pushing one. It makes
-   `deliveryProbed` absent rather than 0 for a search that has no such probe: a single-context class, or a
-   source that declares no percent-encode set. */
+   `deliveryProbed` absent rather than 0 for a search that has no such probe: a source that declares no
+   percent-encode set. */
 static int cand_has_delivery_probe(const Cand *e) {
     DCHECK(e != NULL, "the delivery-probe question was asked of no search");
     for (int i = 0; i < e->npl; i++)
@@ -1401,8 +1394,7 @@ static void cand_learn_path(Cand *e) {
     if (e->root) concolic_path_gates(e->root, gate_learn, e);
 }
 
-/* A detected sink opens its search: a single-context class states its breakouts, any other class the probes
-   whose runs its derivation reads. */
+/* A detected sink opens its search with the probes whose runs its class's derivation reads. */
 static void add_pending(const char *src, const char *root, int sink) {
     int created = 0;
     Cand *e = sink_search(src, sink, &created);
@@ -1452,37 +1444,23 @@ static void add_pending(const char *src, const char *root, int sink) {
                        novelty_note(NOVELTY_SINK, sink_identity(NOVELTY_SINK, sink, src)));
     cand_learn_path(e);
     sc = sink_class(sink);
-    /* A single-context class's written-down vectors are attacks: the seeder may withdraw a contradicted one, and
-       the report marks it. */
-    if (sc->vectors) {
-        for (int c = 0; sc->vectors[c][0]; c++) {
-            char v[256];
-            int k = snprintf(v, sizeof v, "%s%s%s", sc->vectors[c][0], solve_witness(), sc->vectors[c][1]);
-
-            CHECK(k > 0 && (size_t)k < sizeof v, "solve: a written-down breakout did not fit its buffer");
-            push_breakout(e, v, CAND_ESCAPE);
-        }
-    }
-    else {
-        /* The probes, labelled as probes, so the label rather than the push order carries the fact. */
-        push_breakout(e, derive_probe(sc->derive), CAND_PROBE);
-        /* And the delivery probe, only for a deriving class: its table is read by a derivation choosing between
-           spellings of one exit, which a class with written-down vectors does not have. Skipped where the source
-           declares no percent-encode set, such as server-injected page state (`window.__FLAGS`), since no byte's
-           arrival is then in question. */
-        {
-            const char *enc = concolic_source_encodes(root);
-            if (enc && *enc) {
-                char *bp = bytes_probe(enc);
-                push_breakout(e, bp, CAND_PROBE);
-                free(bp);
-            }
+    /* The probes, labelled as probes, so the label rather than the push order carries the fact. */
+    push_breakout(e, derive_probe(sc->derive), CAND_PROBE);
+    /* And the delivery probe, whose table the derivation reads to choose between spellings of one exit. Skipped
+       where the source declares no percent-encode set, such as server-injected page state (`window.__FLAGS`),
+       since no byte's arrival is then in question. */
+    {
+        const char *enc = concolic_source_encodes(root);
+        if (enc && *enc) {
+            char *bp = bytes_probe(enc);
+            push_breakout(e, bp, CAND_PROBE);
+            free(bp);
         }
     }
     /* Asked through search_seeds, this file's one spelling of the question. */
     DCHECK(e->npl > 0 && search_seeds(e),
-           "a search was opened with no candidate to run or with no path to run it on — the class states one of "
-           "the two breakout sources (solve_init asserts the exclusive or) and this call is the one moment a "
+           "a search was opened with no candidate to run or with no path to run it on — the class's probes "
+           "are pushed above and this call is the one moment a "
            "flow stands at the sink, so either missing means the search would re-search the document's whole "
            "gate tree for an arm the detection already took. A search record_sink has CLOSED is not a "
            "counterexample and never reaches this line: it is refused at the solved return above, which is "
@@ -1982,7 +1960,8 @@ static void derive_breakouts(Cand *e) {
     /* The routed classes are named rather than reached by an `else`, so in a release build a class with no
        routed parser constructs nothing instead of handing HTML-tokenizer bytes to the JS derivation. The DFAIL
        is dev-only because SINKS is a static of this build whose columns solve_init asserts at startup. */
-    if (derive != SINK_DERIVE_HTML && derive != SINK_DERIVE_JS && derive != SINK_DERIVE_URL)
+    if (derive != SINK_DERIVE_HTML && derive != SINK_DERIVE_JS && derive != SINK_DERIVE_URL &&
+        derive != SINK_DERIVE_NAV)
         DFAIL("a sink class stored a context witness and declares no derivation to read it with — a class "
               "whose breakouts are written down never stores one, so this is a class whose derivation column "
               "was set without a parser being routed for it");
@@ -1997,6 +1976,8 @@ static void derive_breakouts(Cand *e) {
         if      (derive == SINK_DERIVE_HTML) built += solve_html_breakouts(e->wit[i], &e->deliv, &joint, queue_derived, e);
         else if (derive == SINK_DERIVE_JS)   built += solve_js_breakouts(e->wit[i], &e->deliv, queue_derived, e);
         else if (derive == SINK_DERIVE_URL)  built += solve_url_breakouts(e->wit[i], &e->deliv, queue_derived, e);
+        else if (derive == SINK_DERIVE_NAV)
+            built += solve_url_nav_breakouts(e->wit[i], &e->deliv, queue_derived, e, &e->nav_why);
     }
     free(js);
     DCHECK(built == 0 || cand_has_escape(e) || search_solved(e),
@@ -2506,41 +2487,69 @@ static void html_fire(Cand *e, JSContext *ctx, const char *html) {
     dom_document_destroy(doc);
 }
 
-/* The URL fire oracle: navigating to a `javascript:` URL executes its code, so if the delivered URL's scheme is
-   javascript:, the part after the colon is queued as a program of the flow, and the witness posts only if the breakout
-   made the URL a javascript: one. */
+/* The URL fire oracle: navigating to a `javascript:` URL executes its code, so if the delivered URL, parsed against
+   the document base as the navigation parses it, is a javascript: one, the script source §7.4.2.3.2 steps 1-3 make
+   of it is queued as a program of the flow, and the witness posts only if the breakout made it one. */
 static void url_fire(Cand *e, JSContext *ctx, const char *url) {
-    while (*url == ' ' || *url == '\t' || *url == '\n') url++;   /* leading whitespace is ignored by the URL parser */
-    if (!strncasecmp(url, "javascript:", 11)) {
-        const char *js = url + 11;
-        /* Appended: HTML §7.4.2.2 "Beginning navigation" queues a global task on the navigation and traversal
-           task source to navigate to a javascript: URL, so §7.4.2.3.2's evaluation is a task, the position
-           engine_queue_javascript_url gives the real one. */
-        /* The context-escaped rung for the single-context class: the address the page built from the attacker's
-           bytes survived as a javascript: URL. That is still not the fire, which needs the marker to call inside
-           the queued evaluation (§7.4.2.3.2 "The javascript: URL special case"). */
-        escape_reached(e);
-        e->fires++;
-        fire_js(ctx, js, strlen(js), DYN_POS_APPEND);
-    }
+    const char *base_s = document_base_url(ctx);
+    UrlRecord base, u;
+    char *ser, *js;
+    size_t n = 0;
+    bool parsed;
+
+    url_record_init(&base);
+    url_record_init(&u);
+    parsed = (!base_s || url_parse(&base, base_s, strlen(base_s), NULL)) &&
+             url_parse(&u, url, strlen(url), base_s ? &base : NULL);
+    url_record_free(&base);
+    if (!parsed || strcmp(u.scheme, "javascript")) { url_record_free(&u); return; }
+    ser = url_serialize(&u, /*exclude_fragment*/ false);
+    url_record_free(&u);
+    CHECK(ser, "solve: OOM serializing a javascript: URL a candidate navigates to");
+    js = navigable_javascript_url_source(ser, &n);
+    free(ser);
+    /* The context-escaped rung: the address the page built from the attacker's bytes survived as a javascript:
+       URL. That is still not the fire, which needs the marker to call inside the queued evaluation. Appended:
+       HTML §7.4.2.2 "Beginning navigation" queues a global task to navigate to a javascript: URL, so §7.4.2.3.2's
+       evaluation is a task, the position engine_queue_javascript_url gives the real one. */
+    escape_reached(e);
+    e->fires++;
+    fire_js(ctx, js, n, DYN_POS_APPEND);
+    free(js);
 }
-/* location = arg (or el.href = arg): a URL-context sink. */
+/* location = arg (or el.href = arg): a URL-context sink. A candidate run's navigation carrying the context probe
+   is the witness, read with the document base beside it, which the navigation's parse resolves against. */
 void solve_url_sink(JSContext *ctx, JSValueConst arg) {
     if (is_verifying()) {
         Cand *e;
         const char *url, *rests;
-        /* What the argument's bytes cannot say (see solve_eval_sink). It matters most here: this class has no context
-           probe, so the witness alone identifies its bytes, and a page that builds a URL containing the witness
-           would otherwise raise the arrival rung and fire its own address. */
+        /* What the argument's bytes cannot say (see solve_eval_sink). */
         if (!concolic_candidate_delivered()) return;
         if (!(url = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
         if (holds_own_witness(url)) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
         if (!(e = candidate_write(ctx, SINK_URL))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(url);   /* at this search's own write; see solve_eval_sink */
-        /* The partition the other two classes make. This class has no probe, so the marker identifies its bytes
-           (both CANDS_URL vectors carry the witness), and the page's own javascript: hrefs are not queued per candidate. */
-        if (holds_own_witness(url)) { breakout_arrived(e); url_fire(e, ctx, url); }
+        /* The partition the other classes make: the context probe carries the inert locator and no witness, a
+           derived breakout the witness and no locator, so the page's own javascript: hrefs are not queued per
+           candidate. */
+        if (strstr(url, SOLVE_NAV_LOCATOR)) {
+            const char *base = document_base_url(ctx);
+
+            if (!base) {
+                DFAIL("a navigation was written in a realm with no document base URL, which HTML §2.4.1 gives "
+                      "every Document; its parse has nothing to resolve against");
+            } else {
+                char *w = solve_url_witness(base, url);
+
+                learn_witness(e, w);
+                free(w);
+                derive_from_witness(e);
+            }
+        } else if (holds_own_witness(url)) {
+            breakout_arrived(e);
+            url_fire(e, ctx, url);
+        }
         JS_FreeCString(ctx, url);
         return;
     }
@@ -3668,8 +3677,8 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
            and every other is a single load, so no separate `stored` field states the same fact twice.
            And what the solve cost, because a fired search stops emitting the parked shape and its counts vanish
            the moment they describe a real exploit. `searched` is `tried`, the whole search's cost in document
-           re-runs, which tells a PoC from the first written-down vector from one that took forty runs and a
-           derivation. A twin always exists, because record_sink CHECKs it at the store. */
+           re-runs, which tells a PoC from the first derived breakout from one that took forty
+           runs. A twin always exists, because record_sink CHECKs it at the store. */
         {
             const Cand *tw = search_of(g_sinks[i].source, g_sinks[i].cls);
             char t[32], dv[64];
@@ -3889,14 +3898,15 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
            distance question) or one that did, in a state no escape could be constructed from, which for a
            percent-encoded source is the correct final answer. It counts distinct writes (learn_witness dedups
            by text), so `witnessed:2` is two contexts read. Absent where the search holds no probe, decided by
-           reading its entries: a single-context class runs none, and a search no detection has opened (one
-           waiting on a sender, or rebuilt by the cold tier) has pushed none yet. */
+           reading its entries: a search no detection has opened (one waiting on a sender, or rebuilt by the cold
+           tier) has pushed none yet. */
         if (cand_probes(&g_pending[i]) > 0) {
-            DCHECK(sink_class(g_pending[i].sink)->derive != SINK_DERIVE_NONE,
-                   "a single-context sink class holds a context probe — add_pending pushes one only for a "
-                   "class that derives its breakouts");
             json_buf_raw(b, ","); json_buf_key(b, "witnessed");
             snprintf(t, sizeof t, "%d", g_pending[i].nwit); json_buf_raw(b, t);
+        }
+        if (g_pending[i].nav_why) {
+            json_buf_raw(b, ","); json_buf_key(b, "noBreakout");
+            json_buf_str(b, g_pending[i].nav_why);
         }
         emit_delivery_probed(b, &g_pending[i]);
         /* `probes`: how many of `payloads`' entries are probes, from their labels. `payloads.length > probes` is
