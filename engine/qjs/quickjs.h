@@ -2236,7 +2236,13 @@ JS_EXTERN void JS_SetInterruptHandler(JSRuntime *rt, JSInterruptHandler *cb, voi
  * run JS. A nested refusal is answered 0 without consulting it, and a refusal raised while the collector owns the
  * object graph (rt->gc_phase) is never offered to it; both are enforced here, as properties of the runtime. */
 typedef int JSMemoryReclaimFunc(JSRuntime *rt, void *opaque, size_t wanted);
-JS_EXTERN void JS_SetMemoryReclaimHook(JSRuntime *rt, JSMemoryReclaimFunc *cb, void *opaque);
+/* The other half of the edge: an allocation the hook answered positively for is told back once its retry
+ * succeeds, so an embedder that set memory aside for what it freed (the working storage of its next release)
+ * takes it back after the asker is funded rather than out of the memory freed for the asker. Called outside the
+ * edge's latch, so it may allocate through the system allocator; it may not run JS. */
+typedef void JSMemoryFundedFunc(JSRuntime *rt, void *opaque);
+JS_EXTERN void JS_SetMemoryReclaimHook(JSRuntime *rt, JSMemoryReclaimFunc *cb, JSMemoryFundedFunc *funded,
+                                       void *opaque);
 
 /* ASK THE EDGE DIRECTLY — for the OTHER allocators an embedder has. The runtime's own is not the only one that
    can hit the floor: a host that parses HTML with lexbor, or links any library whose allocator it can replace,
@@ -2246,6 +2252,9 @@ JS_EXTERN void JS_SetMemoryReclaimHook(JSRuntime *rt, JSMemoryReclaimFunc *cb, v
    same refusal while the collector owns the graph, and the same installed hook. Answers non-zero if the
    callback freed something, i.e. whether the caller should retry its own allocation. */
 JS_EXTERN int JS_ReclaimMemory(JSRuntime *rt, size_t wanted);
+/* Such an allocator's retry succeeded after JS_ReclaimMemory answered non-zero for it: the funded half of the
+   edge (JSMemoryFundedFunc), told once per funded allocation. */
+JS_EXTERN void JS_ReclaimFunded(JSRuntime *rt);
 
 /* APIClient forced-execution FLOW-CONTROL hooks — the scheduler's control over interpreter execution: the
    points at which the forced-exec engine steers a running flow, plus the one OBSERVATION of it whose lifetime

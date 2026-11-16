@@ -108,11 +108,13 @@ void *reclaim_calloc(size_t num, size_t size);
 char *reclaim_strdup(const char *s);
 char *reclaim_strndup(const char *s, size_t n);
 
-/* Route this instance's OTHER allocators into `cb`, and install `cb` as the runtime's own reclaim hook. One
-   call, because "which allocators refuse through the edge" is one fact and a second install site is a list to
-   forget. Asserts it is not being pointed at a second runtime: lexbor's allocator is process-global, so two
-   live runtimes in one process would have one of them selling the other's frontier. */
-void reclaim_install(JSRuntime *rt, JSMemoryReclaimFunc *cb, void *opaque);
+/* Route this instance's OTHER allocators into `cb`, and install `cb` as the runtime's own reclaim hook with
+   `funded` as its funded half (quickjs.h's JSMemoryFundedFunc), which each wrapper above tells once its retry
+   succeeds after a freeing ask. One call, because "which allocators refuse through the edge" is one fact and a
+   second install site is a list to forget. Asserts it is not being pointed at a second runtime: lexbor's
+   allocator is process-global, so two live runtimes in one process would have one of them selling the other's
+   frontier. */
+void reclaim_install(JSRuntime *rt, JSMemoryReclaimFunc *cb, JSMemoryFundedFunc *funded, void *opaque);
 
 /* …and the frontier is no longer for sale. The wrappers stay installed (they are transparent with no runtime
    recorded); what ends is the claim that there is a frontier behind them. */

@@ -27,10 +27,11 @@ static JSRuntime *g_rt;
    the copy that drifted would be the one whose retry loop someone "simplified". */
 void *reclaim_malloc(size_t size)
 {
-    for (;;) {
+    for (int freed = 0;; freed = 1) {
         void *p = malloc(size);
         /* A ZERO-SIZE REQUEST'S NULL IS AN ANSWER, NOT A REFUSAL. Selling a flow to satisfy a request for no
            bytes would page the frontier out one member at a time and end with the same NULL. */
+        if (p && freed) JS_ReclaimFunded(g_rt);
         if (p || size == 0 || !g_rt || !JS_ReclaimMemory(g_rt, size))
             return p;
     }
@@ -56,13 +57,14 @@ char *reclaim_strndup(const char *s, size_t n)
 
 void *reclaim_realloc(void *dst, size_t size)
 {
-    for (;;) {
+    for (int freed = 0;; freed = 1) {
         void *p = realloc(dst, size);
         /* `dst` SURVIVES A REFUSAL, which is what makes the retry sound rather than a second read of a freed
            block: C requires realloc to leave the original allocation untouched when it returns NULL. THE ONE
            CASE WHERE IT DOES NOT is size 0, which IS a free and whose NULL is the successful answer — retrying
            that one would hand realloc a pointer it has already released, so it is excluded by the value that
            makes it a free rather than by a flag. */
+        if (p && freed) JS_ReclaimFunded(g_rt);
         if (p || size == 0 || !g_rt || !JS_ReclaimMemory(g_rt, size))
             return p;
     }
@@ -70,9 +72,10 @@ void *reclaim_realloc(void *dst, size_t size)
 
 void *reclaim_calloc(size_t num, size_t size)
 {
-    for (;;) {
+    for (int freed = 0;; freed = 1) {
         void *p = calloc(num, size);
         /* A product past SIZE_MAX is refused by calloc whatever the frontier holds, so no sale can fund it. */
+        if (p && freed) JS_ReclaimFunded(g_rt);
         if (p || num == 0 || size == 0 || num > SIZE_MAX / size || !g_rt || !JS_ReclaimMemory(g_rt, num * size))
             return p;
     }
@@ -88,9 +91,9 @@ static void lx_free(void *dst)
     free(dst);
 }
 
-void reclaim_install(JSRuntime *rt, JSMemoryReclaimFunc *cb, void *opaque)
+void reclaim_install(JSRuntime *rt, JSMemoryReclaimFunc *cb, JSMemoryFundedFunc *funded, void *opaque)
 {
-    DCHECK(rt != NULL && cb != NULL,
+    DCHECK(rt != NULL && cb != NULL && funded != NULL,
            "the reclaim edge was installed with no runtime or no callback — the wrappers would then be plain "
            "malloc for the whole session and the frontier would climb to the floor with nothing to sell");
     /* ONE RUNTIME, ASSERTED, because the allocator this points lexbor at is PROCESS-GLOBAL. Two live runtimes
@@ -102,7 +105,7 @@ void reclaim_install(JSRuntime *rt, JSMemoryReclaimFunc *cb, void *opaque)
            "a second runtime claimed the browser half's allocator — lexbor's is four process-global function "
            "pointers, so the two would share one edge and one instance's allocation would be answered by "
            "selling the other instance's flows");
-    JS_SetMemoryReclaimHook(rt, cb, opaque);
+    JS_SetMemoryReclaimHook(rt, cb, funded, opaque);
     g_rt = rt;
     /* IT IS THE HTML PARSER'S MEMORY THAT THIS IS ABOUT. Installed here rather than at engine start-up because
        this call is the one that also names the runtime: a wrapper installed with no runtime recorded is a
@@ -117,7 +120,7 @@ void reclaim_uninstall(JSRuntime *rt)
 {
     DCHECK(g_rt == NULL || g_rt == rt,
            "a session closed the reclaim edge that a different runtime had opened");
-    JS_SetMemoryReclaimHook(rt, NULL, NULL);
+    JS_SetMemoryReclaimHook(rt, NULL, NULL, NULL);
     /* THE WRAPPERS STAY. They are transparent with no runtime recorded, and lexbor's allocator is global:
        putting malloc/realloc/calloc/free back would mean a document parsed between two sessions used a
        different allocator from the one that will free it, which is only safe because they are the same

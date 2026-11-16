@@ -697,6 +697,7 @@ struct JSRuntime {
        the callback again from inside itself, and the recursion is unbounded on a C stack that cannot be
        parked. One deep is the whole rule: the nested refusal is simply a refusal. */
     JSMemoryReclaimFunc *mem_reclaim;
+    JSMemoryFundedFunc *mem_funded;
     void *mem_reclaim_opaque;
     bool in_mem_reclaim;
     /* The last refusal's reading (JS_ReclaimMemory): the embedder answered that it is not the floor, so the failure is
@@ -3760,10 +3761,21 @@ int JS_ReclaimMemory(JSRuntime *rt, size_t wanted)
     return freed;
 }
 
-void JS_SetMemoryReclaimHook(JSRuntime *rt, JSMemoryReclaimFunc *cb, void *opaque)
+void JS_SetMemoryReclaimHook(JSRuntime *rt, JSMemoryReclaimFunc *cb, JSMemoryFundedFunc *funded, void *opaque)
 {
+    DCHECK((cb == NULL) == (funded == NULL),
+           "the refusal edge was installed with one half: a hook that frees for an asker is told when it is funded");
     rt->mem_reclaim = cb;
+    rt->mem_funded = funded;
     rt->mem_reclaim_opaque = opaque;
+}
+
+void JS_ReclaimFunded(JSRuntime *rt)
+{
+    DCHECK(!rt->in_mem_reclaim, "an allocation inside the reclaim hook was told it was funded — a nested refusal is "
+                                "never offered to the hook, so nothing freed for it");
+    if (rt->mem_funded)
+        rt->mem_funded(rt, rt->mem_reclaim_opaque);
 }
 
 void *js_calloc_rt(JSRuntime *rt, size_t count, size_t size)
@@ -3783,13 +3795,17 @@ void *js_calloc_rt(JSRuntime *rt, size_t count, size_t size)
     /* THE REFUSAL IS A LOOP, NOT A RETURN. Both ways this allocation can be refused — the runtime's own budget
        and the backing allocator saying no — go through the same edge, and the loop ends when the embedder
        answers that it has nothing left to give. It is not a retry COUNT: each pass frees something real (the
-       embedder said so) and the pass that frees nothing is the last one. */
-    for (;;) {
+       embedder said so) and the pass that frees nothing is the last one. A retry that succeeds after a freeing
+       pass tells the embedder its asker was funded (JS_ReclaimFunded). */
+    for (bool freed = false;; freed = true) {
         /* When malloc_limit is 0 (unlimited), malloc_limit - 1 will be SIZE_MAX. */
         if (likely(s->malloc_size + (count * size) <= s->malloc_limit - 1)) {
             ptr = js_arena_calloc(rt, count, size);
-            if (likely(ptr != NULL))
+            if (likely(ptr != NULL)) {
+                if (unlikely(freed))
+                    JS_ReclaimFunded(rt);
                 break;
+            }
         }
         if (!JS_ReclaimMemory(rt, count * size)) {
             rt->mem_refused_at_floor = rt->mem_reclaim != NULL && !rt->mem_reclaim_not_floor;
@@ -3813,12 +3829,15 @@ void *js_malloc_rt(JSRuntime *rt, size_t size)
 
     rt->mem_refused_at_floor = false;
     s = &rt->malloc_state;
-    for (;;) {   /* the refusal edge — see js_calloc_rt */
+    for (bool freed = false;; freed = true) {   /* the refusal edge — see js_calloc_rt */
         /* When malloc_limit is 0 (unlimited), malloc_limit - 1 will be SIZE_MAX. */
         if (likely(s->malloc_size + size <= s->malloc_limit - 1)) {
             ptr = js_arena_malloc(rt, size);
-            if (likely(ptr != NULL))
+            if (likely(ptr != NULL)) {
+                if (unlikely(freed))
+                    JS_ReclaimFunded(rt);
                 break;
+            }
         }
         if (!JS_ReclaimMemory(rt, size)) {
             rt->mem_refused_at_floor = rt->mem_reclaim != NULL && !rt->mem_reclaim_not_floor;
@@ -3866,13 +3885,19 @@ void *js_realloc_rt(JSRuntime *rt, void *ptr, size_t size)
     rt->mem_refused_at_floor = false;
     old_size = js_arena_usable_size(rt, ptr);
     s = &rt->malloc_state;
-    for (;;) {   /* the refusal edge — see js_calloc_rt. js_arena_realloc leaves `ptr` intact when it refuses,
-                    which is what makes retrying it sound rather than a second read of a moved block. */
+    for (bool freed = false;; freed = true) {   /* the refusal edge — see js_calloc_rt. js_arena_realloc leaves
+                                                   `ptr` intact when it refuses, which is what makes retrying it
+                                                   sound rather than a second read of a moved block. */
         void *np = NULL;
         /* When malloc_limit is 0 (unlimited), malloc_limit - 1 will be SIZE_MAX. */
         if (likely(s->malloc_size + size - old_size <= s->malloc_limit - 1)) {
             np = js_arena_realloc(rt, ptr, size);
-            if (likely(np != NULL)) { ptr = np; break; }
+            if (likely(np != NULL)) {
+                if (unlikely(freed))
+                    JS_ReclaimFunded(rt);
+                ptr = np;
+                break;
+            }
         }
         if (!JS_ReclaimMemory(rt, size)) {
             rt->mem_refused_at_floor = rt->mem_reclaim != NULL && !rt->mem_reclaim_not_floor;

@@ -13742,17 +13742,22 @@ int engine_sale_census_json(JsonBuf *b) {
 
 /* The sale's own working storage. A sale runs because the allocator refused, so what it allocates (the census's
    roots and survey, the stand-in register) cannot be asked of the allocator as it stands: a block taken while
-   memory stood is given back for the sale and taken again after it; a sale finding none runs without its census.
+   memory stood is given back for the sale and taken again once the ask the sale served is answered, so the
+   asker's retry meets what the sale freed before the block does. Under an allocator that keeps freed chunks for
+   reuse (the shipped dlmalloc, and native glibc configured as it), a block taken at the sale's end is carved
+   from those chunks and the asker meets the floor however many members are sold. The ask is answered when an
+   allocation the edge freed for is funded (quickjs.h's JSMemoryFundedFunc, engine_reclaim_funded), when an ask
+   at rest returns, and before the next sale or shed gives the block, so consecutive sales for one asker stay
+   funded by what the previous one freed. A sale finding none runs without its census.
    No bound on a sale's need is known before it (the survey follows the member's graph), so the block is twice
    the last funded sale's span (c_alloc.h), not the largest, and a refused block is asked again at half down to
    that need. SALE_RESERVE_FIRST, standing until a sale is measured, is a placeholder no run chose. With nothing
    left to sell, the block funds the asker (`pagedReserve`). A sale the allocator refuses inside its block is
    withdrawn (`saleRefused`, engine_sale_release), and its span, which counts the refused request, sizes the next.
    Named residual. Not covered: a block refused even at the last need (what the sale freed lies in the free lists
-   in pieces), after which the member's next sale runs unfunded; a block given at the floor is asked again only
-   after the next sale. Next diff builds: the write's graph bytes streamed to the stub's storage, so the block
-   funds only the walk's identity tables and the head bytes. Absence shows as: `saleRefused` above zero and
-   `saleUnfunded` climbing with `sold`. */
+   in pieces), after which the member's next sale runs unfunded. Next diff builds: the write's graph bytes
+   streamed to the stub's storage, so the block funds only the walk's identity tables and the head bytes. Absence
+   shows as: `saleRefused` above zero and `saleUnfunded` climbing with `sold`. */
 #define SALE_RESERVE_FIRST ((size_t)4 << 20)
 static void *g_sale_reserve;
 static size_t g_sale_reserve_bytes = SALE_RESERVE_FIRST, g_sale_need_max, g_sale_need_last;
@@ -13770,8 +13775,10 @@ static void engine_sale_reserve_hold(void) {
     }
 }
 
-/* Gives the block back for a sale and opens the sale's span; 0 when none is held. */
+/* Gives the block back for a sale and opens the sale's span; 0 when none is held. A block an earlier sale gave and
+   no answered ask took back yet is asked for first, out of what that sale freed. */
 static int engine_sale_reserve_give(void) {
+    engine_sale_reserve_hold();
     if (g_sale_reserve == NULL) return 0;
     free(g_sale_reserve);
     g_sale_reserve = NULL;
@@ -13781,8 +13788,9 @@ static int engine_sale_reserve_give(void) {
     return 1;
 }
 
-/* Closes a funded sale's span, sizes the block by it and takes the block again. */
-static void engine_sale_reserve_retake(int funded) {
+/* Closes a funded sale's span and sizes the block by it; the block is taken again once the ask the sale served is
+   answered (engine_reclaim_funded). */
+static void engine_sale_reserve_size(int funded) {
     if (funded && c_alloc_span_measured()) {
         size_t need = c_alloc_span_take(NULL);
 
@@ -13791,7 +13799,6 @@ static void engine_sale_reserve_retake(int funded) {
         g_sale_need_last = need;
         g_sale_reserve_bytes = need * 2;
     }
-    engine_sale_reserve_hold();
 }
 
 /* Each sale's outcome, one of four, so the four sum to `sold` (asserted at the sale): the member was written
@@ -14622,7 +14629,7 @@ static int engine_sale_release(Flow *tail) {
         sale_vals_free(&vals);
         free(head);
         g_sale_refused++;
-        engine_sale_reserve_retake(funded);
+        engine_sale_reserve_size(funded);
         engine_sale_charge(items + census.items);
         JS_GCResidencyEnd(JS_GetRuntime(g_sess_ctx));
         return 0;
@@ -14674,7 +14681,7 @@ static int engine_sale_release(Flow *tail) {
     flow_sale_end(tail, stand_ins);
     g_flows_sold++;
     if (was_cand) g_flows_sold_cands++; else g_flows_sold_flows++;
-    engine_sale_reserve_retake(funded);
+    engine_sale_reserve_size(funded);
     engine_sale_charge(items);
     DCHECKF(g_sale_census.n + g_sale_unfunded == g_flows_sold,
             "%ld sales took their census and %ld ran unfunded, against %ld sold — a sale does one or the other",
@@ -14765,7 +14772,7 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
             flow_sold_shed(g_sess_ctx, w);
             JS_GCReleaseScopeEnd(srt);
             JS_GCResidencyEnd(srt);
-            engine_sale_reserve_retake(funded);
+            engine_sale_reserve_size(funded);
             return 1;
         }
         /* Then the sale's block: with nothing left to sell it funds no sale, so it funds the asker. */
@@ -14931,7 +14938,19 @@ int engine_reclaim_at_rest(void) {
     prev = engine_reclaim_set(1);
     sold = JS_ReclaimMemory(JS_GetRuntime(g_sess_ctx), 0);
     engine_reclaim_set(prev);
+    /* No allocation waits on this ask, so it is answered here. */
+    engine_sale_reserve_hold();
     return sold;
+}
+
+/* The edge's funded half (quickjs.h's JSMemoryFundedFunc): an allocation the edge freed for was funded, so the
+   ask its sales served is answered and their block is taken again out of what is left. */
+static void engine_reclaim_funded(JSRuntime *rt, void *opaque) {
+    (void)opaque;
+    DCHECK(g_sess_live && rt == JS_GetRuntime(g_sess_ctx),
+           "an allocation was told it was funded by a runtime with no live session — the edge is installed with "
+           "the session and removed with it");
+    engine_sale_reserve_hold();
 }
 
 /* See engine.h. The edge engine_reclaim_at_rest arms for one ask, armed for the act's allocations. */
@@ -15502,7 +15521,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        there is a frontier to page, so a refusal asks engine_reclaim_tail, which sells the lowest-weight member to
        the cold tier and answers "retry". Every allocator, not only the runtime's (solver/reclaim.h): most of this
        engine's memory is the HTML parser's, so most refusals are Lexbor's. */
-    reclaim_install(JS_GetRuntime(ctx), engine_reclaim_tail, NULL);
+    reclaim_install(JS_GetRuntime(ctx), engine_reclaim_tail, engine_reclaim_funded, NULL);
     engine_ram_limit_read();
     /* The cycle collector's steps are this scheduler's from here: the allocation threshold owes a collection and
        engine_sched_step pays it (engine_collect_slice). */
