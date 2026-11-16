@@ -1143,11 +1143,12 @@ function _signalVector(facts) {
    These are permissions only, so nothing here narrows the table. A condition holds when the signal's value is
    one of `values`; `decides` marks the rule a refusal is read against (`_firingDecision`). */
 var _DEFAULT_ARMS = [
-  /* A request to the person's own attacker site, which they configured as a server they run: it reaches no
-     other party's state, so it fires at every other row's value, a live verify's attacker page among them. */
+  /* A request to the attacker site the person configured, which this zone answers itself as the attacker's
+     server (lib/attacker-site.js's attackerSiteAnswer): it reaches no other party's state, so it is admitted
+     at every other row's value. */
   { when: [{ signal: "reaches", values: ["attacker-site"] }],
-    why: "the request reaches the attacker site the person configured as their own server, and no other " +
-         "party's state" },
+    why: "the request reaches the attacker site, which this zone answers itself as the attacker's server, and " +
+         "no other party's state" },
   /* The load a person asked for: the seed, and this zone's repeat of a request the person's browser was
      observed making, each `actor=tool` by a literal at its caller, in a document reached the same way. It
      roots a session: without it nothing is loaded. A drive's request reads `drive` and a page's `page`, so
@@ -2455,6 +2456,13 @@ async function _safeFetchJudged(url, opts, egress) {
         _entry.refusal = "blocked-transport:websocket";
         return _refused("decline", "blocked-transport:websocket", _exposedUrlList(_urlList), {});
       }
+      /* The attacker's site is this zone's own server for an engine's request (lib/attacker-site.js's
+         attackerSiteAnswer): nothing is sent, so the request reaches no other party and carries no session.
+         The answer is read below as a wire reply is, Fetch's CORS check and the script's own checks included. */
+      if (_decision.vector.reaches === "attacker-site") {
+        _reached(false);
+        _sent = { resp: attackerSiteAnswer(_current, _serializedOrigin), setCookies: [] };
+      } else {
       var init = { method: _method, credentials: "omit", redirect: "manual" };
       if (_body !== null) init.body = _body;
       /* The caller's header list. On the XHR path it is the analysed bundle's own list, which is within the
@@ -2522,6 +2530,7 @@ async function _safeFetchJudged(url, opts, egress) {
                                             httpCacheRequestFields(init.headers, _sent.requestHeaders), _sent.resp,
                                             _sent.requestTime, _sent.responseTime, _stored);
         if (_validated !== null) _sent.resp = _validated;
+      }
       }
     }
     resp = _sent.resp;

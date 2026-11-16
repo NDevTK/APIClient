@@ -178,6 +178,7 @@
 #include "solver/route_seed.h"    /* the `document.seed` record — an address this bundle declared is its page */
 #include <lexbor/html/html.h>
 #include <lexbor/dom/dom.h>
+#include <ctype.h>    /* the attacker site stand-in percent-decodes its path */
 #include <math.h>     /* css-values-4 §10.9.2's signed zero and infinity, which only `signbit`/`isinf` can see */
 #include <limits.h>   /* UINT_MAX — the `--abi` arm's document length is narrowed to the ABI's own parameter */
 #include <stdarg.h>   /* the `--abi` arm speaks one record per line and composes each with one call */
@@ -1220,36 +1221,41 @@ static size_t tf_served_len(const TfServed *sv) {
     return sv->len ? sv->len : strlen(sv->body);
 }
 
-/* The attacker's virtual origin, this host standing in for extension/lib/safe-fetch.js, which answers it without a
-   send: a request to the attacker's site whose path is a witness (WITNESS_HEAD, a marker of its class,
-   WITNESS_TAIL) is answered 200 with that witness as JavaScript, the response type Fetch §4.1 "Main fetch"'s
-   tainting gives the request's mode (`cors` carrying the Access-Control-Allow-Origin the attacker's server
-   writes). JS_UNINITIALIZED for any other request, which the host answers as before. */
-static JSValue tf_attacker_script(JSContext *ctx, const char *abs, const char *mode) {
-    const char *site = concolic_attacker_site(), *path, *m;
-    size_t sn = strlen(site), hn;
+/* The attacker's site, this host standing in for extension/lib/safe-fetch.js, which answers it as the attacker's
+   server without a send (lib/attacker-site.js's attackerSiteAnswer): a request whose host is the attacker's site
+   or a name under it is answered 200 with its path, percent-decoded less its leading `/`, as JavaScript, the
+   response type Fetch §4.1 "Main fetch"'s tainting gives the request's mode. JS_UNINITIALIZED for any other
+   request, which the host answers as before. */
+static JSValue tf_attacker_site(JSContext *ctx, const char *abs, const char *mode) {
+    const char *site = concolic_attacker_site(), *path, *t;
+    size_t sn = strlen(site), hn, n = 0;
     HeaderList eh = { 0 };
     JSValue reply;
+    char *body;
     int cors = !strcmp(mode, "cors");
 
     if (strncmp(abs, "https://", 8)) return JS_UNINITIALIZED;
-    path = strchr(abs + 8, '/');
-    if (!path) return JS_UNINITIALIZED;
+    path = abs + 8 + strcspn(abs + 8, "/?#");
     hn = (size_t)(path - abs - 8);
     if (!(hn == sn || (hn > sn && abs[8 + hn - sn - 1] == '.')) || strncmp(abs + 8 + hn - sn, site, sn))
         return JS_UNINITIALIZED;
-    if (strncmp(path + 1, WITNESS_HEAD, sizeof WITNESS_HEAD - 1)) return JS_UNINITIALIZED;
-    m = path + sizeof WITNESS_HEAD;
-    if (strspn(m, "0123456789") != SOLVE_WITNESS_MARKER_DIGITS || m[0] == '0' ||
-        strcmp(m + SOLVE_WITNESS_MARKER_DIGITS, WITNESS_TAIL))
-        return JS_UNINITIALIZED;
-    CHECK(cors || !strcmp(mode, "no-cors"), "a script fetch reached the attacker's virtual origin in a mode other "
-                                            "than `cors` and `no-cors`");
+    body = malloc(strlen(path) + 1);
+    CHECK(body != NULL, "test_forced: OOM answering as the attacker's site");
+    for (t = *path == '/' ? path + 1 : path; *t && *t != '?' && *t != '#'; t++) {
+        if (t[0] == '%' && isxdigit((unsigned char)t[1]) && isxdigit((unsigned char)t[2])) {
+            char hex[3] = { t[1], t[2], 0 };
+            body[n++] = (char)strtol(hex, NULL, 16);
+            t += 2;
+        } else {
+            body[n++] = *t;
+        }
+    }
     header_list_append(&eh, "content-type", "text/javascript");
     if (cors) header_list_append(&eh, "access-control-allow-origin", "*");
-    reply = fetch_reply_new(ctx, 200, "OK", &eh, path + 1, strlen(path + 1), (const char *const *)&abs, 1,
-                            "text/javascript", cors ? "cors" : "opaque");
+    reply = fetch_reply_new(ctx, 200, "OK", &eh, body, n, (const char *const *)&abs, 1, "text/javascript",
+                            cors ? "cors" : !strcmp(mode, "no-cors") ? "opaque" : "basic");
     header_list_free(&eh);
+    free(body);
     return reply;
 }
 
@@ -2145,7 +2151,7 @@ static int fixture_provide(JSContext *ctx) {
         if (!strcmp(abs, "https://x.test/api/xdmready")) g_xdm_ready = 1;
         if (!strcmp(abs, "https://x.test/api/chready")) g_ch_ready = 1;
         if (!strncmp(abs, "https://x.test/api/osdue", strlen("https://x.test/api/osdue"))) g_tf_held_due = 1;
-        if (!JS_IsUninitialized(reply = tf_attacker_script(ctx, abs, mode))) {
+        if (!JS_IsUninitialized(reply = tf_attacker_site(ctx, abs, mode))) {
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
         } else if (tf_replytwice_hold(abs, (const char *const[7]){ method, mode, referrer_policy, referrer, headers_key,

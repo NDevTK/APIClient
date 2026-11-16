@@ -592,7 +592,7 @@ attacker-site arm included, and no grant can name it.
 | `bytes` | `concrete`, `example`, `unknown`, `unstated` | stated (engine): the weakest class over the address, each header value and the body; `example` is the bytes the page computes from an unknown's example; a method grounded on an unknown's example is not yet one of the parts (the engine states its class on the pending record, and no line carries it here); `unknown` is never permitted; `unstated` is a part whose record carries no class, which every engine-named navigation's address is today |
 | `url-authority` | `present`, `unknown` | partial: a miss is `unknown`, never "none" |
 | `lineage` | `unknown` | undetermined |
-| `reaches` | `attacker-site`, `another-party` | certain: the URL parser's host against the attacker site the person configured (`lib/attacker-site.js`); `attacker-site` fires by default, since it is the person's own server |
+| `reaches` | `attacker-site`, `another-party` | certain: the URL parser's host against the attacker site the person configured (`lib/attacker-site.js`); `attacker-site` is admitted by default and answered by this zone itself as the attacker's server (`attackerSiteAnswer`: the path, percent-decoded, served as JavaScript with the CORS headers an attacker writes), so it is never sent and reaches no other party |
 | `method` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `other` | stated (the caller): every value but `GET` is default-only, admitted by a default arm and named by no grant |
 | `invalidity` (does not gate) | `unstated` | intent |
 
@@ -654,7 +654,7 @@ with more than one value, and a default arm naming a value the registry does not
 
 The default arms (`_DEFAULT_ARMS`, shown to the person by `safeFetchDefaultArms`) are the engine loading the
 seed address as a spec-compliant browser would, and nothing else. Three arms: a request to the attacker site
-the person configured as their own server; the seed load itself (`actor=tool`, `provenance` and `doc-reach`
+the person configured, which this zone answers itself as the attacker's server; the seed load itself (`actor=tool`, `provenance` and `doc-reach`
 both `observed`); and the page's own unforced run — `provenance` `observed` or `derived`, `doc-reach`
 `observed` or `derived`, `actor=page`, `witness=unpinned`. That last arm is one rule for every kind of act:
 a program load, a subresource load, a `fetch()`, a navigation, a WebSocket handshake and a post to another

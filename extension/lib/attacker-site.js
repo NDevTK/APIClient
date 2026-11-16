@@ -54,6 +54,26 @@ function attackerSiteReaches(url) {
   return h === site || h.endsWith("." + site) ? "attacker-site" : "another-party";
 }
 
+/* The attacker's server as this zone runs it for an engine instance's request to the site, which therefore reaches
+   no other party: the URL's path, percent-decoded (URL §1.3 "Percent-encoded bytes") less its leading `/`, served
+   200 as JavaScript, with the Access-Control-Allow-Origin and Access-Control-Allow-Credentials an attacker writes
+   for `origin` (the request's serialized origin) so a `cors` request passes Fetch §4.9's CORS check. A script
+   breakout's path is the program it runs (engine/host/solver/solve_url.h). */
+function attackerSiteAnswer(url, origin) {
+  CHECK(attackerSiteReaches(url) === "attacker-site", "the attacker's server was asked to answer " + url.href +
+        ", which is not under the attacker site");
+  CHECK(typeof origin === "string", "the attacker's server was asked to answer for no serialized origin");
+  var enc = new TextEncoder().encode(url.pathname.slice(1)), out = [];
+  for (var i = 0; i < enc.length; i++) {
+    var hex = enc[i] === 0x25 && i + 2 < enc.length ? String.fromCharCode(enc[i + 1], enc[i + 2]) : "";
+    if (/^[0-9A-Fa-f]{2}$/.test(hex)) { out.push(parseInt(hex, 16)); i += 2; } else out.push(enc[i]);
+  }
+  return new Response(new Uint8Array(out), { status: 200, headers: {
+    "content-type": "text/javascript",
+    "access-control-allow-origin": origin,
+    "access-control-allow-credentials": "true" } });
+}
+
 /* The address the check sends to: a fresh name two labels under the site, so a resolution and a certificate for
    a name the person never configured shows what a composed origin needs: it joins every constant's labels under
    the site, at any depth, which wildcard DNS resolves and only a certificate issued per name covers (a
