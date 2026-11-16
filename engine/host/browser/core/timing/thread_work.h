@@ -24,9 +24,9 @@
 #define THREAD_WORK_UNITS_PER_KIB_HTML 78
 #define THREAD_WORK_UNITS_PER_KIB_CSS 490
 #define THREAD_WORK_UNITS_PER_KIB_XML 364  /* HTML's rate times XML's CPU per byte over HTML's, one sample */
-/* A constraint-store probe hashes its whole key (solver/concolic.c's cons_hash): 1.25 ns per byte at -O1 on the
-   calibration box, so 6 units per KiB. A key is the predicate's spelling and grows with the path that built
-   it, which is why a probe is priced by its bytes and not per call. */
+/* A constraint-store ask hashes its whole key (solver/concolic.c's cons_ask_charge): 1.25 ns per byte at -O1 on
+   the calibration box, so 6 units per KiB. A key is the predicate's spelling and grows with the path that built
+   it, which is why an ask is priced by its bytes and not per call. */
 #define THREAD_WORK_UNITS_PER_KIB_CONSTRAINT 6
 /* The orphan take walks the running timeline's lists of function objects (quickjs.c's JS_OrphanWalkStep), so it is
    priced per 1024 entries and lists read. The `orphanrest` fixture (2211ec3e, dev, load ~5.5) read 3,000,234 in
@@ -100,7 +100,7 @@ typedef enum {
     THREAD_WORK_HTML_PARSE,     /* bytes fed to an HTML parser (core/html/html_parse.c, fragment_parser.c) */
     THREAD_WORK_CSS_PARSE,      /* bytes a style sheet parse tokenized (core/css/css_style_declaration.c) */
     THREAD_WORK_XML_PARSE,      /* bytes an XML parse step consumed (core/xml/xml_parse.c's xml_parse_step) */
-    THREAD_WORK_CONSTRAINT,     /* a path-constraint key hashed for a probe (solver/concolic.c's cons_hash) */
+    THREAD_WORK_CONSTRAINT,     /* a path-constraint key asked (solver/concolic.c's cons_ask_charge) */
     THREAD_WORK_ORPHAN_WALK,    /* entries and lists an orphan take read (solver/engine.c's engine_orphan_seed) */
     THREAD_WORK_INTL,           /* an Intl host question's bytes (core/intl/intl_host.h) */
     THREAD_WORK_LAYOUT_BOX,     /* a §9.4.1 question body run, charged per question answered (layout_job.c) */

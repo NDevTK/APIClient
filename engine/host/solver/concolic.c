@@ -1181,8 +1181,8 @@ static int     *g_pins_hash = NULL; static int g_pins_hash_cap = 0;        /* �
 static ConsSeg *g_pins_base = NULL;                                        /* the frozen chain under it */
 /* Whether the running flow's path has contradicted an example: a one-way latch over the path, inherited at a fork
    and carried by the blob like `mint_ord` (cold.c's empty blob clears it and the replay raises it again). It
-   spares every example read (two per `+` over an unknown) a cons_lookup, which probes the head and every frozen
-   segment under it and is charged as work, so it answers for this path only: an agent-wide latch would charge a
+   spares every example read (two per `+` over an unknown) a cons_lookup, which is charged as work, so it answers
+   for this path only: an agent-wide latch would charge a
    flow for what another flow did, at whatever point the schedule interleaved the two. */
 static int g_ex_contra_any;
 /* Whether the running flow's path has pinned a value: the sibling latch, for the same cost and carried the same
@@ -1193,22 +1193,25 @@ static int g_pin_any;
 /* …and the type facet latch (tyf_out_of). */
 static int g_type_facet_any;
 
-/* FNV-1a over a constraint key, priced by its bytes: a lookup hashes its key once, and that cost is the key's
-   length, which grows with the path that spelled it. */
+/* FNV-1a over a constraint key. */
 static uint32_t cons_hash(const char *k) {
-    const char *p = k;
     uint32_t h = 2166136261u;
-    while (*p) { h ^= (unsigned char)*p++; h *= 16777619u; }
-    thread_work_charge(THREAD_WORK_CONSTRAINT, (uint64_t)(p - k));
+    while (*k) { h ^= (unsigned char)*k++; h *= 16777619u; }
     return h;
 }
+/* A constraint ask the running flow's execution makes (cons_lookup, cons_entry), charged by its key's bytes,
+   which grow with the path that spelled the key. Only the ask is charged: the store's layout (how many frozen
+   segments a lookup probes, a copy-up, a re-index, a shadowed copy an enumeration skips) follows where the path
+   forked, and a member replaying the path consumes those slots without forking, so work charged by layout would
+   reach each move at another coordinate. */
+static void cons_ask_charge(const char *key) {
+    thread_work_charge(THREAD_WORK_CONSTRAINT, (uint64_t)strlen(key));
+}
 /* The one probe, over the head's index or a segment's (a segment's index is the head's, handed over unchanged
-   at the freeze), with `kh` the key's cons_hash: a lookup hashes its key once for every index it probes, so a
-   lookup costs the key's length plus one unit per index read. Returns the entry index or -1. */
+   at the freeze), with `kh` the key's cons_hash. Returns the entry index or -1. */
 static int cons_index_find(const Cons *e, const int *hash, int cap, const char *key, uint32_t kh) {
     uint32_t m, h;
     if (!hash) return -1;
-    thread_work_charge(THREAD_WORK_CONSTRAINT, 1);
     m = (uint32_t)cap - 1; h = kh & m;
     while (hash[h]) {
         if (!strcmp(e[hash[h] - 1].key, key)) return hash[h] - 1;
@@ -1247,19 +1250,29 @@ static const Cons *cons_chain_find(const char *key, uint32_t kh) {
     }
     return NULL;
 }
-static const Cons *cons_lookup(const char *key) {
+/* The visible entry for `key`, uncharged: the store's own reads. */
+static const Cons *cons_find(const char *key) {
     uint32_t kh = cons_hash(key);
     int i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
     if (i >= 0) return &g_pins[i];
     return cons_chain_find(key, kh);
+}
+/* …and the running flow's ask for it, charged (cons_ask_charge). */
+static const Cons *cons_lookup(const char *key) {
+    cons_ask_charge(key);
+    return cons_find(key);
 }
 /* The writable entry for `key`: the head's, copying the chain's fact up into the head the first time this flow
    narrows one it inherited. Every field copies up: a fact dropped here would vanish whenever a context switch
    fell between the gate that proved it and the request that carries the value. */
 static Cons *cons_entry(const char *key) {
     const Cons *below;
-    uint32_t kh = cons_hash(key);
-    int i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
+    uint32_t kh;
+    int i;
+
+    cons_ask_charge(key);
+    kh = cons_hash(key);
+    i = cons_index_find(g_pins, g_pins_hash, g_pins_hash_cap, key, kh);
     if (i >= 0) return &g_pins[i];
     below = cons_chain_find(key, kh);   /* the head misses, so this is the chain's entry or nothing */
     if (g_pins_n >= g_pins_cap) {
@@ -3005,7 +3018,7 @@ static void cons_each_entry(const Cons *seg, int i, const int *hash, int cap, Co
     DCHECKF(e->adec_what != (signed char)CONCOLIC_DECISION_OUTCOME || (e->adec_arm >= 0 && e->truth == 1),
             "the assumed outcome under `%s` names a completion its key's settled truth denies — outcome_settle "
             "records truth 1 under the completion's key before the note", e->key);
-    seen = cons_lookup(e->key);
+    seen = cons_find(e->key);
     if (seen != e) {
         DCHECKF(!e->val || (seen && seen->val),
                 "a nearer copy of `%s` dropped the pin the entry under it holds — cons_entry's copy-up carries "
