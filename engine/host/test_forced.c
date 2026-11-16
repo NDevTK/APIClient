@@ -27550,7 +27550,7 @@ TF_UNIT void probes_replysrc(const char *js, Probe *tab, int *n) {
     const Probe rows[] = {
         { "rs-to-found", fd_tt, "rsTo", SESS_EXPLORE, fd_why },
         { "rs-to-fired", fr_tt, "rsTo", SESS_EXPLORE, fr_why, .gate = "rs-to-found" },
-        { "rs-fixed-no-fire", fx_tt, "rsQ", SESS_EXPLORE, fx_why },
+        { "rs-fixed-no-fire", fx_tt, "rs-fixed", SESS_EXPLORE, fx_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
