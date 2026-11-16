@@ -2366,6 +2366,15 @@ static Cand *candidate_write(JSContext *ctx, int sink) {
     return e && search_wrote_at(e, write_site_here(ctx)) ? e : NULL;
 }
 
+/* The running candidate's code stands at a sink of class `sink`: noted on the flow where it is a write its own
+   search's detection stood at, before anything asks whether its bytes reached the argument, because the route
+   ends at the write and not at the bytes. A verification is no search's and notes nothing. */
+static void cand_note_write(JSContext *ctx, int sink) {
+    Flow *f = flow_running();
+
+    if (f->fire.kind == FIRE_SINK && candidate_write(ctx, sink)) f->cand_at_write = 1;
+}
+
 /* The bytes a candidate run's sink measures (JS_FreeCString's), or NULL where the injection did not reach the
    write. A String is itself. An unknown argument is its String example where it is unknown only through state no
    attacker writes (concolic_value_unattacked): the delivered bytes stand beside precondition state or an
@@ -2410,6 +2419,7 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg) {
            two sibling sinks carry the same line. It is not a bound: the same flow reaching the sink after its
            source read is measured in full. The delivery rung is written where the substitution is performed
            (concolic.c), not here, because this line stands at a sink. */
+        cand_note_write(ctx, SINK_EVAL);
         if (!concolic_candidate_delivered()) return;
         /* A non-string is no sink: §19.2.1.1 PerformEval step 2, "If source is not a String, return source",
            compiles nothing, so there is no context to escape and no bytes to measure. The sibling sinks must not
@@ -2566,6 +2576,7 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
     if (is_verifying()) {
         Cand *e;
         const char *url, *rests;
+        cand_note_write(ctx, SINK_URL);
         /* What the argument's bytes cannot say (see solve_eval_sink). */
         if (!concolic_candidate_delivered()) return;
         if (!(url = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
@@ -2607,6 +2618,7 @@ static void html_sink_at(JSContext *ctx, JSValueConst arg) {
         const char *html, *rests;
         /* What the argument's bytes cannot say (see solve_eval_sink): a concrete string is also every literal
            the page writes. */
+        cand_note_write(ctx, SINK_HTML);
         if (!concolic_candidate_delivered()) return;
         if (!(html = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
         if (holds_own_witness(html)) marker_handed(flow_running(), 0);
@@ -2635,6 +2647,7 @@ static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base) 
     if (is_verifying()) {
         Cand *e;
         const char *s;
+        cand_note_write(ctx, SINK_REQUEST);
         if (concolic_is(url)) return;
         if (!concolic_candidate_delivered()) return;
         /* The class is asked first: a request is no other class's sink, so another class's candidate making one
@@ -3488,6 +3501,12 @@ static Cand *flow_search(const Flow *f) {
     DCHECK(e != NULL, "a sink candidate flow names a search this session has no entry for — the search was "
                       "dropped under a live flow, or the flow carries a substitution neither door made");
     return e;
+}
+
+int solve_candidate_short_of_write(const Flow *f) {
+    Cand *e = flow_search(f);
+
+    return e && e->nsite > 0 && !f->cand_at_write;
 }
 
 void solve_flow_forked(const Flow *sib) {

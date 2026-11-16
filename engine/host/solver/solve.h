@@ -199,6 +199,11 @@ void solve_flow_end(struct Flow *f);
    sink search's, as solve_flow_end does. */
 void solve_flow_forked(const struct Flow *sib);
 void solve_flow_retired(const struct Flow *f);
+/* Whether candidate `f` has not yet stood at a write a detection of its search stood at, while that search holds
+   one: its recorded route, which ends at such a write, has not been met to its end. 0 for a flow that is no sink
+   search's, and for a search that holds no write yet (one resumed from a park record), whose route end is
+   unknown. */
+int solve_candidate_short_of_write(const struct Flow *f);
 
 /* THE DELIVERY ROOT OF THE SEARCH A LIVE CANDIDATE BELONGS TO — the PARK's half of what the call below is the
    RESUME's half of, asked at the moment cold.c writes that candidate's recipe.

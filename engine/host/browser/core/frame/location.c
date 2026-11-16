@@ -327,33 +327,16 @@ static char *loc_concat(const char *a, const char *b)
     return r;
 }
 
-/* A MEMBER'S ANSWER, DERIVED FROM THE ADDRESS IT WAS COMPUTED OUT OF — the solver half of §7.2.4, and the
- * reason `location.pathname` on a route the bundle BUILT still forks.
- *
- * WHAT REACHES IT. A client-side router calls §7.2.5's `pushState` with `"/routes/" + cfg.region + "/admin"`
- * over a config the run fetched, and §7.4.4 "Non-fragment synchronous \"navigations\"" step 8 makes that this
- * Document's address. core/dom/document.h's document_url_value keeps the address as the VALUE it was computed
- * out of, so it carries a concrete EXAMPLE and an unconstrained DOMAIN — and a member of it is then a
- * derivation of that value and not a fresh string. `location.pathname.startsWith("/admin")` runs BOTH arms,
- * which is exactly the gated code this engine exists to reach; writing the bare example in would DECIDE that
- * branch and lose the arm with nothing to say so.
- *
- * THE EXAMPLE IS THE REAL PARSE. `owned` is what url_parse and URL §4.5 "URL serializing"'s own serializers
- * computed from the address's example — this engine never predicts an example, it runs the operation — and
- * `op` names WHICH member's serialization it is, so `pathname` and `href` over one address are two
- * derivations with two identities rather than one predicate deciding the other.
- *
- * ONLY THE MEMBERS A §7.4.4 UPDATE CAN MOVE COME THROUGH HERE. §7.2.5's can-have-its-URL-rewritten step 2
- * requires the target's scheme, username, password, host and port to EQUAL the document's, so `origin`,
- * `protocol`, `host`, `hostname` and `port` are invariant under every address change a router can make — the
- * PRINCIPAL, which CLAUDE.md keeps concrete because a bundle builds its request URLs out of it and a concolic
- * origin would turn every endpoint into a shape. `search` and `hash` come through here only for an address no
- * attacker navigation produces (loc_attacker_addressed): on the attacker's address they are its declared
- * SOURCES, minted per read with their own percent-encode sets, and a second derivation over them would be a
- * second identity for one datum.
- *
- * CONSUMES `owned` (through loc_string). §7.2.4's about:blank arm is a CONSTANT OF THE STANDARD — "and
- * about:blank otherwise" — so it is nothing's derivation and returns concrete. */
+/* A member's answer derived from the address value it was computed out of (core/dom/document.h's
+   document_url_value), so `location.pathname.startsWith("/admin")` on a route the page pushed (§7.2.5
+   `pushState`, §7.4.4 step 8) forks both arms rather than deciding on the example. `owned` is the real
+   serialization of the address's example (URL §4.5 "URL serializing") and `op` names which member it is, so two
+   members over one address are two derivations. `origin`, `protocol`, `host`, `hostname` and `port` never come
+   here: §7.2.5's can-have-its-URL-rewritten step 2 keeps them equal across every rewrite, and the principal stays
+   concrete. `search` and `hash` come here only for an address no attacker navigation produces
+   (loc_attacker_addressed); on the attacker's address they are its sources, and a derivation over them would be a
+   second identity for one datum. Consumes `owned`. §7.2.4's about:blank arm for a null relevant Document is a
+   constant of the standard and returns concrete. */
 static JSValue loc_of_address(JSContext *ctx, char *owned, const char *op)
 {
     JSValue computed = loc_string(ctx, owned);

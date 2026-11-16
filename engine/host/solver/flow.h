@@ -369,6 +369,11 @@ typedef struct Flow {
        cand_sink_cstr), NULL for none: a fire of this run is labelled with it. Static text. Carried by a fork;
        a rebuilt candidate re-runs the write. */
     const char *cand_sink_pre;
+    /* This candidate's code has stood at a write a detection of its own search stood at (solve.c's
+       cand_note_write), whatever its bytes there: past that point its recorded route has ended at its sink, so
+       decide.c's route-end test (solve_candidate_short_of_write) no longer applies. Carried by a fork; a
+       rebuilt candidate re-runs the write. */
+    int cand_at_write;
     int cand_verifying;    /* this flow is a candidate run: the sink takes the concrete arg */
     /* Where this candidate's payload came from: a park record it was rebuilt from (1), or this session's search
        list (0). solve.c's arrival check reads it to tell a resumed candidate, whose payload legitimately has no

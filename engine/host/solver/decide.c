@@ -3,6 +3,7 @@
 #include "solver/concolic.h"
 #include "solver/flow.h"
 #include "solver/engine.h"
+#include "solver/solve.h"     /* solve_candidate_short_of_write: where a candidate's recorded route ends */
 #include "solver/reclaim.h"   /* the engine's own allocations ask for a flow back before they fail */
 #include "check.h"
 #include "core/json_buf.h"   /* json_buf_block: the fork census's block is counted in the census's footprint */
@@ -1773,7 +1774,8 @@ static int dec_respelled_at(uint32_t asked_sig) {
  * Any other slot there is a program question this run did not ask. With a delivered slot passed before it, no
  * touching one, over no delivered source, and a program question asked (an arrival lands when it lands), the
  * delivered bytes took an arm the recorded path did not: DEC_REPLAY_CONTRADICTED, and the caller prunes the
- * candidate. A touching slot that dec_respelled_at finds is the asked question under its old key, and answers it.
+ * candidate, as it is past the record's end (solve_candidate_short_of_write). A touching slot that
+ * dec_respelled_at finds is the asked question under its old key, and answers it.
  * Otherwise the delivery's slots at the cursor, over or touching it, are consumed as far as the first arrival or
  * program question, and what stands there diverges. */
 static int dec_replay(uint32_t asked, uint32_t asked_sig) {
@@ -1784,13 +1786,13 @@ static int dec_replay(uint32_t asked, uint32_t asked_sig) {
                               "slot there to answer with");
     arm = dec_at(g_c, &recorded, &roots) ? 1 : 0;
     if (recorded != asked) {
-        int total = dec_total(), at, own = 0, touched = 0, blocked = CONCOLIC_ROOT_SIG_NONE;
+        int total = dec_total(), at, own = 0, touched = 0, arrivals = 0, blocked = CONCOLIC_ROOT_SIG_NONE;
         Flow *f = flow_running();
 
         for (at = g_c; at < total; at++) {
             (void)dec_at(at, &recorded, &roots);
             if (recorded == asked) break;
-            if (dec_key_is_arrival(recorded)) continue;
+            if (dec_key_is_arrival(recorded)) { arrivals++; continue; }
             blocked = concolic_root_sig_delivered(roots);
             if (blocked == CONCOLIC_ROOT_SIG_TOUCHES) { touched++; continue; }
             if (blocked != CONCOLIC_ROOT_SIG_DELIVERED) break;
@@ -1809,6 +1811,14 @@ static int dec_replay(uint32_t asked, uint32_t asked_sig) {
                question: a touching slot the asked question is no respelling of was answered by the real
                predicate on the delivered bytes, and the rest diverges. */
             if (at < total && own && !touched && blocked == CONCOLIC_ROOT_SIG_NONE && !dec_key_is_arrival(asked))
+                return DEC_REPLAY_CONTRADICTED;
+            /* The record holds nothing past the delivery's slots, and it ends at the search's own write, which the
+               recording flow reached asking no question and awaiting no arrival after them. A candidate asking a
+               program question there, before it stands at that write, took on its delivered bytes an arm the
+               record did not. A consumed slot touching the delivery may be the asked question under another key,
+               so a tail holding one is not read as the contradiction. */
+            if (at == total && own && !touched && !arrivals && !dec_key_is_arrival(asked) &&
+                solve_candidate_short_of_write(f))
                 return DEC_REPLAY_CONTRADICTED;
             while (g_c < total) {
                 (void)dec_at(g_c, &recorded, &roots);
