@@ -490,7 +490,8 @@ int concolic_own_key_mint(JSContext *ctx, JSValueConst record, int n);
 JSValue concolic_source_wrap(JSContext *ctx, const char *shape, const char *src, unsigned types, JSValue computed);
 /* The seam's other half, asked by a component's reading machine before a read of declared sources `srcs`: 1 when
    the read must first rest so the solver can take a snapshot standing before it (solver/source_cut.h); the
-   machine then returns JS_STEP_YIELD and asks again when re-entered. 0 where no source overlay explores. */
+   machine then returns JS_STEP_YIELD and asks again when re-entered, an entry that continues the step it rested
+   in (JS_FlowStepReask, declared here) so the rest retires no work. 0 where no source overlay explores. */
 int concolic_source_cut_due(const char *const *srcs, int n);
 
 /* A VALUE THAT IS A JOINT FUNCTION OF SEVERAL SOURCES — ONE concolic, ONE identity, a domain over the SET.

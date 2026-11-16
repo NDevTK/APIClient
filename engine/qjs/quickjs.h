@@ -2434,6 +2434,11 @@ JS_EXTERN uint64_t JS_FlowPeekRetiredWork(void);
    dispatch and branch hook, a machine's step dispatch, its body and its fork question, an inline outcome chain's
    question. The arm's coordinate is the parent's less these. */
 JS_EXTERN uint64_t JS_FlowForkRedispatchWork(void);
+/* Asked by a running step machine that is about to return JS_STEP_YIELD with no progress, only to ask the same
+   question again at its next entry (a source read waiting for the snapshot the scheduler takes before it). The
+   rest is the scheduler's, so the next entry continues this step: its dispatch is not counted again, and the
+   yielding step asserts it retired nothing past its own dispatch. */
+JS_EXTERN void JS_FlowStepReask(void);
 /* Takes the retired-work count, leaving it zero: the scheduler banks it on the running flow's clock where a
    step ends with that flow still running, so work retired after the step's last poll is not lost. */
 JS_EXTERN uint64_t JS_FlowTakeRetiredWork(void);

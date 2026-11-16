@@ -27153,6 +27153,13 @@ void JS_FlowBirthShareLoad(uint32_t share)
 }
 uint64_t JS_FlowPeekRetiredWork(void) { return g_flow_work_retired; }
 uint64_t JS_FlowForkRedispatchWork(void) { return g_flow_fork_redispatch; }
+void JS_FlowStepReask(void)
+{
+    DCHECK(g_step_running != NULL && !g_step_running->reask,
+           "a re-ask was declared with no step machine running, or twice in one step — only a running step "
+           "yields to ask its question again");
+    g_step_running->reask = 1;
+}
 /* A host charge inside an unpriced span (quickjs-unpriced.h) retires nothing: the probe an assert's condition
    shares with priced code is work only where a release build makes it too. */
 /* The non-opcode shares of the retired work, lifetime over the thread (JS_FlowWorkLedgerRead). */
@@ -31740,6 +31747,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* The retired count at this step's dispatch: a fork's clone re-enters the machine at its ask, so
                    it retires the step's dispatch, its body and the fork question again. */
                 uint64_t step_at;
+                /* Whether this entry continues a step that yielded to re-ask (JS_FlowStepReask), whose dispatch
+                   was counted at that step's own entry. */
+                int reentered;
                 int st;
                 g_step_chain = tf_top; g_step_running = h;
                 /* THE STAGE IS A SPEC STEP, ASSERTED WHERE EVERY MACHINE PASSES. A converted machine declares
@@ -31753,16 +31763,27 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        consumes ret_val. */
                     bool abrupt_in = JS_IsException(ret_val);
                     /* A machine step is a dispatch of a built-in and retires one unit, as an opcode does, past
-                       the offer above so a step that parks in front of it is counted once, when it runs. */
+                       the offer above so a step that parks in front of it is counted once, when it runs. An entry
+                       after a re-ask (JS_FlowStepReask) continues the step that yielded, whose dispatch was
+                       counted there. */
+                    reentered = h->reask;
+                    h->reask = 0;
                     step_at = g_flow_work_retired;
-                    FLOW_WORK_COUNT();
-                    g_work_machine_steps++;
-                    js_flow_frameless_charge(rt, 1);
+                    if (!reentered) {
+                        FLOW_WORK_COUNT();
+                        g_work_machine_steps++;
+                        js_flow_frameless_charge(rt, 1);
+                    }
                     DCHECK(!g_compile_stint,
                            "a built-in's step machine was invoked inside a compile stint — a compile runs no code "
                            "of any world; the parse production that reached it must do the work in the parser");
                     st = h->def->step(step_realm(ctx, h), stt, ret_val, &cb, &cbn);
                     step_stage_check(h, "after");
+                    DCHECKF(!h->reask || (st == JS_STEP_YIELD && g_flow_work_retired == step_at + !reentered),
+                            "a step machine declared a re-ask and returned %d having retired %llu units past its "
+                            "dispatch — a re-ask yields with no progress and its next entry is not counted, so "
+                            "the step before the ask must retire nothing", st,
+                            (unsigned long long)(g_flow_work_retired - step_at - !reentered));
                     step_request_check(ctx, h, st, abrupt_in);
                 }
                 g_step_chain = prev_chain; g_step_running = prev_running;
@@ -32403,7 +32424,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                         h->park_exc = rt->current_exception;
                         rt->current_exception = JS_UNINITIALIZED;
                         gen_state->tramp_top = ftf;
+                        /* A clone of an entry that continued a re-ask re-enters as that entry did, without
+                           counting the dispatch it does not retire again. */
+                        h->reask = (uint8_t)reentered;
                         cl = JS_FlowClone(ctx, (JSValue *)gen_state);
+                        h->reask = 0;
                         CHECK(cl != NULL, "the fork could not snapshot the flow — the other arm would be "
                                           "dropped, and the frontier never drops a work item");
                         js_flow_fork_hook(ctx, cl, g_flow_work_retired - step_at);

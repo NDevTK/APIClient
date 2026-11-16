@@ -628,6 +628,10 @@ typedef struct JSStepHdr {
        also what let every machine drop its private copy of the receiver and the argument vector: those were the
        same three lines of duplication in twelve inits, and each one was a separate chance to forget a dup. */
     uint16_t stage;      /* 0 = the prologue has not run; the machine numbers the rest however it likes */
+    /* Raised by JS_FlowStepReask while the step runs: the step yields to ask its question again at its next entry,
+       which continues this one and is not counted again. A clone copies it, so an arm's entry is not counted
+       either. */
+    uint8_t reask;
     int argc;
     int arg;             /* def->arg — the mode that used to be an init parameter */
     JSValue this_val;    /* the receiver; new_target for a constructor step */
