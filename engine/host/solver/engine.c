@@ -6970,9 +6970,10 @@ static long g_orphan_waits_seated, g_orphan_waits_met;
    handed a body. A rebuilt member's hand-overs are counted here whatever population first seated its wait. */
 static long g_orphan_waits_rebuilt, g_orphan_rebuilt_met;
 /* Whether any claim is still open: a latch set by a walk that found none, rather than a counter that flow_remove,
-   flow_release and the park would all have to decrement. cold_resume opens claims before any flow is picked,
-   engine_orphan_wait_seat reopens the latch for a candidate it seats, and engine_sale_rebuild for an unwritten
-   drive its pick makes resident again with its wait (flow_release_bulk). engine_orphan_born reads it at every
+   flow_release and the park would all have to decrement. cold_resume opens claims before any flow is picked, and
+   engine_orphan_wait_seat reopens the latch for a candidate it seats. An unwritten drive its pick rebuilt waits
+   with the latch as it stands: its replay's take at its own seed hands it its body (engine_orphan_seed_taken).
+   engine_orphan_born reads it at every
    function object the runtime builds, so the latch is what makes that hook cheap; it is set at seeding
    (engine_orphan_claim_open). */
 static int g_orphan_claims_closed;
@@ -7035,9 +7036,32 @@ static int engine_orphan_born(JSContext *ctx, JSValueConst fn, int argc, void *o
     return engine_orphan_route(ctx, fn, argc, hash);
 }
 
+/* Hands the claimant `fl` the body `fn` it waits for, counted in its population: a member a sale's rebuild made a
+   claimant again, a wait this session seated, or an inherited claim; each bounded by what opened it. */
+static void engine_orphan_claim_met(JSContext *ctx, Flow *fl, JSValueConst fn, int argc) {
+    ColdResumed cr;
+
+    DCHECK(fl->orphan && fl->orphan_want && JS_IsUndefined(fl->orphan_claim_fn),
+           "a body was handed to a member that is not a drive waiting for one");
+    /* Only the function crosses here; the claimant builds its call later in its own timeline, because the
+       receiver and arguments are concolic objects that, minted under this flow's stamp, would be this flow's
+       private state, outside every delta. */
+    fl->orphan_claim_fn = JS_DupValue(ctx, fn);
+    fl->orphan_argc = argc;
+    if (fl->rebuilt) g_orphan_rebuilt_met++;
+    else if (orphan_wait_seated(fl)) g_orphan_waits_met++;
+    else g_orphan_claims_met++;
+    cold_resumed(&cr);
+    DCHECK(g_orphan_claims_met <= cr.orphans && g_orphan_waits_met <= g_orphan_waits_seated &&
+               g_orphan_rebuilt_met <= g_orphan_waits_rebuilt,
+           "more orphan claims were satisfied than the cold tier rebuilt, this session seated or its sales' "
+           "rebuilds reopened — a claim belongs to the one flow its 'o' record, its seat or its rebuild named, "
+           "so a second holder is a fork that copied the wait (engine_sibling_assemble)");
+}
+
 static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64_t hash) {
     Flow *fl;
-    int i, open = 0, n = 0, seated = 0, rebuilt = 0;
+    int i, open = 0, n = 0;
 
     for (i = 0; (fl = flow_at(i)) != NULL; i++) {
         if (flow_cold(fl) || !fl->orphan_want || !JS_IsUndefined(fl->orphan_claim_fn)) continue;
@@ -7059,31 +7083,12 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
         DCHECK(fl->orphan,
                "a flow waits for an orphan's body without being marked as a drive — the mark, the locator and the "
                "wait are written together by the cold tier's rebuild and by engine_orphan_wait_seat");
-        /* Only the function crosses here; the claimant builds its call later in its own timeline, because the
-           receiver and arguments are concolic objects that, minted under this flow's stamp, would be this flow's
-           private state, outside every delta. */
-        fl->orphan_claim_fn = JS_DupValue(ctx, fn);
-        fl->orphan_argc = argc;
+        engine_orphan_claim_met(ctx, fl, fn, argc);
         n++;
-        if (fl->rebuilt) rebuilt++;
-        else seated += orphan_wait_seated(fl);
     }
     /* The latch, set by the walk itself. `open` is counted before this pass satisfies anything, so a pass that
        satisfies the last claim latches on the next one. */
     if (!open) g_orphan_claims_closed = 1;
-    g_orphan_claims_met += n - seated - rebuilt;
-    g_orphan_waits_met += seated;
-    g_orphan_rebuilt_met += rebuilt;
-    {
-        ColdResumed cr;
-
-        cold_resumed(&cr);
-        DCHECK(g_orphan_claims_met <= cr.orphans && g_orphan_waits_met <= g_orphan_waits_seated &&
-                   g_orphan_rebuilt_met <= g_orphan_waits_rebuilt,
-               "more orphan claims were satisfied than the cold tier rebuilt, this session seated or its sales' "
-               "rebuilds reopened — a claim belongs to the one flow its 'o' record, its seat or its rebuild named, "
-               "so a second holder is a fork that copied the wait (engine_sibling_assemble)");
-    }
     return n;
 }
 
@@ -7768,9 +7773,9 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
     claimant = f->orphan_want && JS_IsUndefined(f->orphan_claim_fn) && f->orphan_chain[f->orphan_claim_at] == hash;
     if (recorded == 1 && !claimant) decide_leave_path();
     if (recorded >= 0) {
-        DCHECK(!(recorded == 1 && claimant && g_orphan_claims_closed),
-               "a replay met the seed of the drive it is, waiting for this body, with the claims latch closed — the "
-               "door that made this member a resident claimant did not reopen it, so no walk hands it its body");
+        /* The drive this replay is takes its own body here, with no walk: the one population whose wait no latch
+           opened (an unwritten drive a sale's pick rebuilt), and any claimant no walk has reached yet. */
+        if (recorded == 1 && claimant) engine_orphan_claim_met(ctx, f, t.fn, t.argc);
         if (recorded == 0) {
             (void)decide_fork_arrival(ORPHAN_SEED_WHY, hash, &dblob);
             DCHECK(dblob == NULL, "a recorded seed minted a sibling on its replay");
@@ -14358,11 +14363,8 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     flow_seed(f);
     pending_free(ctx, &stand_ins);
     flow_rebuild_end(f);
-    /* A drive's stub waits for its body (flow_release_bulk), and its replay is handed it by the routing walks. */
-    if (f->orphan_want) {
-        g_orphan_claims_closed = 0;
-        g_orphan_waits_rebuilt += f->orphan_chain_n;
-    }
+    /* A drive's stub waits for its body (flow_release_bulk), which its replay's take hands it. */
+    if (f->orphan_want) g_orphan_waits_rebuilt += f->orphan_chain_n;
 }
 
 /* A sale: the member stays in the registry as a cold-resident stub (flow.h's `cold`) and gives back what its
