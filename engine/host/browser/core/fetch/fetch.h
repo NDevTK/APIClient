@@ -572,6 +572,11 @@ JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char
    `cors` (the attacker writes the CORS headers that pass), and an opaque one for `no-cors`, whose body a
    classic script still runs. Marked `unobserved`: no host sent it. */
 JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char *mode, const char *src);
+/* Whether `reply` is fetch_reply_attacker_served's: the attacker's server answered it from a serve act. */
+bool    fetch_reply_attacker_served_is(JSContext *ctx, JSValueConst reply);
+/* The body the attacker's server writes: a read of the attacker-server source `src` (owned), the world's bytes,
+   which a candidate delivered at that source answers instead. */
+JSValue fetch_reply_attacker_body(JSContext *ctx, const char *src);
 /* The same rows for a request whose unknown address leaves its host to the page's bytes (url_unknown_host_open
    answers 0): the server at another origin is the page's choice, so a `cors` reply's body is the world's, an
    unknown sourced at the reply name of `name`, the request's display shape, as fetch_reply_unknown's is. */

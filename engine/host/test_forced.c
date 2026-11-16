@@ -178,7 +178,6 @@
 #include "solver/route_seed.h"    /* the `document.seed` record — an address this bundle declared is its page */
 #include <lexbor/html/html.h>
 #include <lexbor/dom/dom.h>
-#include <ctype.h>    /* the attacker site stand-in percent-decodes its path */
 #include <math.h>     /* css-values-4 §10.9.2's signed zero and infinity, which only `signbit`/`isinf` can see */
 #include <limits.h>   /* UINT_MAX — the `--abi` arm's document length is narrowed to the ABI's own parameter */
 #include <stdarg.h>   /* the `--abi` arm speaks one record per line and composes each with one call */
@@ -1223,15 +1222,15 @@ static size_t tf_served_len(const TfServed *sv) {
 
 /* The attacker's site, this host standing in for extension/lib/safe-fetch.js, which answers it as the attacker's
    server without a send (lib/attacker-site.js's attackerSiteAnswer): a request whose host is the attacker's site
-   or a name under it is answered 200 with its path, percent-decoded less its leading `/`, as JavaScript, the
-   response type Fetch §4.1 "Main fetch"'s tainting gives the request's mode. JS_UNINITIALIZED for any other
-   request, which the host answers as before. */
+   or a name under it is answered 404, the response type Fetch §4.1 "Main fetch"'s tainting gives the request's
+   mode, since every answer the attacker's server writes is a serve act of a PoC record, which the engine answers
+   itself before the request leaves (solver/engine.c's pending_park_request), so a request reaching this host is
+   one no act names. JS_UNINITIALIZED for any other request, which the host answers as before. */
 static JSValue tf_attacker_site(JSContext *ctx, const char *abs, const char *mode) {
-    const char *site = concolic_attacker_site(), *path, *t;
-    size_t sn = strlen(site), hn, n = 0;
+    const char *site = concolic_attacker_site(), *path;
+    size_t sn = strlen(site), hn;
     HeaderList eh = { 0 };
     JSValue reply;
-    char *body;
     int cors = !strcmp(mode, "cors");
 
     if (strncmp(abs, "https://", 8)) return JS_UNINITIALIZED;
@@ -1239,23 +1238,10 @@ static JSValue tf_attacker_site(JSContext *ctx, const char *abs, const char *mod
     hn = (size_t)(path - abs - 8);
     if (!(hn == sn || (hn > sn && abs[8 + hn - sn - 1] == '.')) || strncmp(abs + 8 + hn - sn, site, sn))
         return JS_UNINITIALIZED;
-    body = malloc(strlen(path) + 1);
-    CHECK(body != NULL, "test_forced: OOM answering as the attacker's site");
-    for (t = *path == '/' ? path + 1 : path; *t && *t != '?' && *t != '#'; t++) {
-        if (t[0] == '%' && isxdigit((unsigned char)t[1]) && isxdigit((unsigned char)t[2])) {
-            char hex[3] = { t[1], t[2], 0 };
-            body[n++] = (char)strtol(hex, NULL, 16);
-            t += 2;
-        } else {
-            body[n++] = *t;
-        }
-    }
-    header_list_append(&eh, "content-type", "text/javascript");
     if (cors) header_list_append(&eh, "access-control-allow-origin", "*");
-    reply = fetch_reply_new(ctx, 200, "OK", &eh, body, n, (const char *const *)&abs, 1, "text/javascript",
+    reply = fetch_reply_new(ctx, 404, "Not Found", &eh, "", 0, (const char *const *)&abs, 1, "",
                             cors ? "cors" : !strcmp(mode, "no-cors") ? "opaque" : "basic");
     header_list_free(&eh);
-    free(body);
     return reply;
 }
 
@@ -27501,25 +27487,26 @@ TF_UNIT void probes_requestsink(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `scriptsrc` document (fixture/scriptsrc.h). A script element whose whole address the fragment
-   supplies is a script-class finding that fires when the program the attacker's site answers runs, the armed
-   positive control; one whose query value only extends a fixed host's path has no script-class record, the
-   invented negative control. */
+/* The rows of the `scriptsrc` document (fixture/scriptsrc.h). A script whose whole address the fragment supplies
+   loads the program the attacker's server writes for it, an eval finding rooted in the attacker's answer to that
+   script request (its compile is the JS-context sink), which fires when that program runs the breakout, the
+   armed positive control; a script on a fixed host's path is no answer the attacker writes, the invented
+   negative control. */
 TF_UNIT void probes_scriptsrc(const char *js, Probe *tab, int *n) {
     const char *fd_why = NULL, *fr_why = NULL, *fx_why = NULL;
     int fd_tt = 1, fr_tt = 1, fx_tt = 1;
     char to_src[1024] = "", fx_src[1024] = "";
-    int has_to = s_rooted_source(js, "script", LOCATION_HASH_SRC, to_src, sizeof to_src);
+    int has_to = s_rooted_source(js, "eval", "attacker-server:", to_src, sizeof to_src);
 
     fold_row(&fd_tt, &fd_why, has_to,
-             "NOT REACHED: no script-class record is rooted in the fragment, so a script address the attacker "
-             "points at its own server was not read as code execution");
-    fold_row(&fr_tt, &fr_why, has_to && s_stage(js, "script", to_src) == S_FIRED,
-             "the fragment's script address did not fire: the program the attacker's site answers never posted "
-             "the marker");
-    fold_row(&fx_tt, &fx_why, !s_rooted_source(js, "script", "[p]", fx_src, sizeof fx_src),
-             "a script-class record is rooted in the query value a fixed host's path carries, so an address the "
-             "attacker cannot move off that host was read as one it points at its own server");
+             "NOT REACHED: no eval record is rooted in the attacker's answer to the fragment's script request, so "
+             "a program the attacker's server writes was not read as code execution");
+    fold_row(&fr_tt, &fr_why, has_to && s_stage(js, "eval", to_src) == S_FIRED,
+             "the attacker's answer to the fragment's script request did not fire: the program never posted the "
+             "marker");
+    fold_row(&fx_tt, &fx_why, !s_rooted_source(js, "eval", "ss-fixed", fx_src, sizeof fx_src),
+             "an eval record is rooted in an answer to the fixed host's script request, so a server the attacker "
+             "cannot make answer was read as one it writes");
     const Probe rows[] = {
         { "ss-to-found", fd_tt, "ssTo", SESS_EXPLORE, fd_why },
         { "ss-to-fired", fr_tt, "ssTo", SESS_EXPLORE, fr_why, .gate = "ss-to-found" },
@@ -27555,16 +27542,18 @@ TF_UNIT void probes_replysrc(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of the `scriptsrccsp` document: the fragment's script search under `script-src 'self'` is found and
-   never fires, since CSP §6.7.1.1 refuses the attacker's host before the request leaves. */
+/* The rows of the `scriptsrccsp` document: the search at the attacker's answer to the fragment's script request,
+   under `script-src 'self'`, is found and never fires, since CSP §6.7.1.1 refuses the attacker's host before the
+   request leaves, so no request class fire links it to the attacker's server. */
 TF_UNIT void probes_scriptsrccsp(const char *js, Probe *tab, int *n) {
     const char *fd_why = NULL, *pk_why = NULL;
     int fd_tt = 1, pk_tt = 1;
     char to_src[1024] = "";
-    int has_to = s_rooted_source(js, "script", LOCATION_HASH_SRC, to_src, sizeof to_src);
+    int has_to = s_rooted_source(js, "eval", "attacker-server:", to_src, sizeof to_src);
 
-    fold_row(&fd_tt, &fd_why, has_to, "NOT REACHED: no script-class record is rooted in the fragment");
-    fold_row(&pk_tt, &pk_why, has_to && s_stage(js, "script", to_src) != S_FIRED,
+    fold_row(&fd_tt, &fd_why, has_to,
+             "NOT REACHED: no eval record is rooted in the attacker's answer to the fragment's script request");
+    fold_row(&pk_tt, &pk_why, has_to && s_stage(js, "eval", to_src) != S_FIRED,
              "the fragment's script address fired under `script-src 'self'`, whose pre-request check refuses "
              "the attacker's host");
     const Probe rows[] = {

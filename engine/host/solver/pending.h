@@ -464,6 +464,10 @@ int pending_driven_compose(int kind, int path_driven);
        (solver/reply_record.h); 0 names neither */                                     \
     X(SLOT,       "slot",      PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))                \
     X(REPLY_ID,   "replyId",   PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))                \
+    /* the page write a program park was made at (solver/solve.h's SolveWriteSite: its frame count and its   \
+       path hash), where its program's text is announced; 0 frames for a park no page frame made          */ \
+    X(WRITE_FRAMES, "writeFrames", PEND_SHARE, JS_NewInt32(pend_ctx(), 0))             \
+    X(WRITE_PATH, "writePath", PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))                \
     /* a network answer's due point on its flow's reply clock (engine.h's engine_reply_due); 0 once it has \
        landed on the path, or for an answer made inside the park                         */ \
     X(DUE,        "due",       PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))

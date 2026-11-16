@@ -113,6 +113,12 @@ void solve_url_sink(JSContext *ctx, JSValueConst arg);
 typedef struct { int frames; uint64_t path; } SolveWriteSite;
 /* The write the page's code stands at now. */
 SolveWriteSite solve_write_site_here(JSContext *ctx);
+/* The JS-context sink at a program's compile: the text of a classic script the attacker's server writes
+   (HTML §8.1.4.3 Creating scripts' create a classic script compiles it whole, so its context is a Script's
+   start), announced at `at`, the page write that parked the program's request, since the compile runs at host
+   time where no page frame names it. Detected over the unknown answer where the request is declined; read for
+   the probe and the breakout where a candidate's serve act answered it. */
+void solve_program_sink(JSContext *ctx, JSValueConst text, SolveWriteSite at);
 /* A request whose scheme and host an attacker source decides (solver/endpoint.c's mint), with `url` the address
    the page handed it, `base` the document base URL it resolves against and `at` the page write that composed
    it, which a door whose request is made in a later task or microtask carries from where it was started:
@@ -132,10 +138,6 @@ const char *solve_attacker_serve(const char *method, const char *url);
 /* The request the running world's serve act for the attacker-server base `src` answers: its URL, and its method
    in `*method`; NULL where it holds none. Borrowed. */
 const char *solve_attacker_serve_url(const char *src, const char **method);
-/* A script fetch whose host an attacker source decides (solver/endpoint.c's mint, at a door whose reply becomes a
-   program), with `url` and `base` as solve_request_sink takes them: detected on an exploring flow, and read for
-   the context probe and the breakout's arrival on a candidate run of the script class. */
-void solve_script_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at);
 
 /* …AND THE SAME PAIR OF DECISIONS FOR A HOST ALGORITHM THAT TURNS A STRING INTO CODE ITSELF. Announces `handler`
    at the JS-context sink UNCONDITIONALLY and returns the program TEXT (owned) that algorithm should compile, or

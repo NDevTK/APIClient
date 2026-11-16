@@ -2313,24 +2313,6 @@ static int door_sends_request(int door) {
     return 0;
 }
 
-/* Does this door's reply become a program run in the asking document's realm? HTML §4.12.1.1 "Processing model"
-   runs a `<script src>`'s reply, whoever inserted the element, and a dynamic `import()` evaluates its module in
-   the importing realm. A worker's script runs in a realm of its own and has no door here. */
-static int door_loads_program(int door) {
-    switch ((EndpointDoor)door) {
-    case EPD_DOCUMENT_SCRIPT: case EPD_INJECTED_SCRIPT: case EPD_MODULE_IMPORT: case EPD_SCRIPT_ELEMENT:
-        return 1;
-    case EPD_LINK_ELEMENT: case EPD_IMAGE_ELEMENT: case EPD_IMAGE_INPUT: case EPD_FORM_SUBMIT: case EPD_NAVIGATION:
-    case EPD_FETCH: case EPD_XHR: case EPD_BEACON: case EPD_WEBSOCKET: case EPD_EVENT_SOURCE: case EPD_BATCH_PART:
-    case EPD_REPLY_CHUNK:
-        return 0;
-    case EPD_UNSTATED: case EPD_COUNT:
-        break;
-    }
-    DFAIL("a door outside ENDPOINT_DOORS was asked whether its reply becomes a program");
-    return 0;
-}
-
 /* Can the attacker's bytes in `url` (a concolic address) pick its host? Two facts, both computed: URL §4.4 URL
    parsing of the page's own bytes leaves the host open (url_unknown_host_open, against the document base), and
    Fetch's same-origin test over the request's current URL parsed from it (fetch_main_same_origin_unknown, the
@@ -2618,9 +2600,6 @@ void endpoint_candidate_request(JSContext *ctx, JSValueConst url, int door, Solv
 
     if (g_suppress && f && f->fire.kind == FIRE_SINK && door_sends_request(door))
         solve_request_sink(ctx, url, document_base_url(ctx), at);
-    /* And where the script class reads its probe and its breakout's arrival. */
-    if (g_suppress && f && f->fire.kind == FIRE_SINK && door_loads_program(door))
-        solve_script_sink(ctx, url, document_base_url(ctx), at);
 }
 
 void endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
@@ -2843,9 +2822,6 @@ void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
         if (reached) {
             g_ask_origin_finding++;
             solve_request_sink(ctx, url, document_base_url(ctx), at);
-            /* A program load the attacker points at its own server also runs the attacker's code: the script
-               class's search over the same address. */
-            if (door_loads_program(door)) solve_script_sink(ctx, url, document_base_url(ctx), at);
         } else {
             g_ask_origin_driven++;
         }

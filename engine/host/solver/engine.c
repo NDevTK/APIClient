@@ -423,6 +423,14 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
            stated, already asserted present at this function's entry. */
         endpoint_record(ctx, req->method, uv, NULL, 0, NULL, prov, driven, door, req->credentials);
         JS_FreeValue(ctx, uv);
+        /* The page write this program's request was parked at, where its text is announced as a compile
+           (flow_attacker_program_declined, flow_attacker_program_served): the compile runs at host time. */
+        {
+            SolveWriteSite at = solve_write_site_here(ctx);
+
+            pending_set_int(e, PEND_WRITE_FRAMES, at.frames);
+            pending_set_int(e, PEND_WRITE_PATH, (int64_t)at.path);
+        }
     }
     /* Fetch §4.1 Main fetch step 6, run before the key is composed. The reply seam is keyed on (method, mode,
        url) and step 6 rewrites the url, so a PEND_URL composed from the pre-upgrade address would park the
@@ -5027,6 +5035,31 @@ static int flow_reply_held(const Flow *f) {
     return f->replies_landed == f->replies_taken && decide_arrival_ahead(REPLY_ARRIVES, f->replies_taken + 1);
 }
 
+/* The page write program park `e` was made at (pending_park_request). */
+static SolveWriteSite program_park_write(JSValueConst e) {
+    SolveWriteSite at;
+
+    at.frames = (int)pending_get_int(e, PEND_WRITE_FRAMES);
+    at.path = (uint64_t)pending_get_int(e, PEND_WRITE_PATH);
+    return at;
+}
+
+/* A classic script the attacker's server answered from a serve act: its body's bytes are the text §8.1.4.3
+   compiles, announced at the page write that parked the request, where a candidate's probe and breakout are
+   read. The row compiles the same bytes after its decode, which leaves the ASCII a probe and a breakout are
+   spelled in as it is. */
+static void flow_attacker_program_served(JSContext *ctx, JSValueConst e, JSValueConst reply) {
+    JSValue bv = fetch_reply_body(ctx, reply), text;
+    size_t n = 0;
+    const uint8_t *b = fetch_body_bytes(ctx, bv, &n);
+
+    text = JS_NewStringLen(ctx, (const char *)b, n);
+    CHECK(!JS_IsException(text), "engine: OOM reading the attacker's program");
+    solve_program_sink(ctx, text, program_park_write(e));
+    JS_FreeValue(ctx, text);
+    JS_FreeValue(ctx, bv);
+}
+
 /* HTML §8.1.4.2's processResponseConsumeBody step that makes source text from a fetched byte sequence. Undecoded
    bytes would turn one invalid UTF-8 byte into a SyntaxError for a whole bundle, where Encoding's decoder
    answers U+FFFD. Which algorithm runs is §8.1.4.2's split: a classic script decodes with the response's
@@ -5338,6 +5371,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                    "slot holds a program already, so this reply is a second answer to one request and the "
                    "program it overwrites would never run");
             ENGINE_DCHECK_PARSER_SCRIPT_BEFORE_DCL(p, f->dyn_doc[di]);
+            if (fetch_reply_attacker_served_is(ctx, pv)) flow_attacker_program_served(ctx, p, pv);
             /* Which of §8.1.4.2 Fetching scripts' two decodes runs is the row's own type: a module's bytes are
                UTF-8 whatever the response says, a classic script's go through the response's charset label. The
                encoding realm is the entry's document's. */
@@ -5403,6 +5437,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                    "program below would be created with its document's base URL as its own");
             u = JS_ToCString(ctx, uv);
             CHECK(u != NULL, "engine: OOM reading an injected script's address off its park");
+            if (fetch_reply_attacker_served_is(ctx, pv)) flow_attacker_program_served(ctx, p, pv);
             b = reply_source_body(ctx, pv, st, doc_realm(doc));
             CHECK(b, "engine: OOM storing an injected script");
             /* §8.1.4.2's created script is based on the response's URL, so the program carries the address its
@@ -6763,6 +6798,37 @@ static int flow_decline_fork_at(JSContext *ctx, const Flow *f) {
     return i >= 0 && flow_decline_held(ctx, f, i) ? -1 : i;
 }
 
+/* A classic script whose request went to another origin over an unknown address: where the address's own bytes
+   leave the host open, its program is the attacker's answer (the attacker-server source flow_success_arm names
+   for a fetch()), which HTML §8.1.4.3 Creating scripts compiles whole, so the JS-context sink is announced over
+   that source at the page write that parked the request (solve_program_sink).
+   Named residual. Not covered: a module script, whose fetch settles the module map (HTML §8.1.4.2 fetch a
+   single module script), and a success arm for the program, which would run that unknown and so compiles nothing
+   an example does not name. Next diff builds: the module map's settle over the attacker's answer. Absence shows
+   as: an `import()` whose specifier an attacker source supplies reaching no finding where the same address in
+   a `<script src>` does. */
+static void flow_attacker_program_declined(JSContext *ctx, JSValueConst e) {
+    JSValue av = pending_get(e, PEND_ADDRESS_VALUE), uv, body;
+    const char *u, *as;
+    char *rs;
+
+    if (url_unknown_host_open(ctx, av, document_base_url(ctx))) {
+        uv = pending_get(e, PEND_URL);
+        u = JS_ToCString(ctx, uv);
+        CHECK(u != NULL, "engine: OOM reading a declined program's request name");
+        rs = reply_source_attacker(u);
+        as = concolic_src_c(av);
+        solve_attacker_reply_named(rs, as ? as : concolic_shape_c(av));
+        body = fetch_reply_attacker_body(ctx, rs);
+        solve_program_sink(ctx, body, program_park_write(e));
+        JS_FreeValue(ctx, body);
+        free(rs);
+        JS_FreeCString(ctx, u);
+        JS_FreeValue(ctx, uv);
+    }
+    JS_FreeValue(ctx, av);
+}
+
 static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
     {
         JSValue e = pending_entry(f->pending, i), se, pe, reason;
@@ -6821,6 +6887,8 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
         /* An unknown address's origin first: it decides whether the success arm below exists. */
         cross = pending_get_int(e, PEND_ADDRESS) != FETCH_ADDRESS_UNKNOWN ? -1
               : !flow_unaddressed_same_origin(ctx, f, e, in_program, in_job);
+        if (cross == 1 && (kind == FLOW_PENDING_SCRIPT || kind == FLOW_PENDING_DOCSCRIPT))
+            flow_attacker_program_declined(ctx, e);
         /* The waiting arm is completion 1 of a recorded choice, asked first; a flow whose recorded path chose
            it is that arm, and only a new choice mints it as a sibling. */
         if (decide_completion_held(DECLINE_WAITS, &dblob) == 1) {

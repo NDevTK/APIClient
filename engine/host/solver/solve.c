@@ -50,7 +50,7 @@
 #include "core/html/html_parse.h"      /* html_parse_document, which owns the tokens it produces */
 #include "solver/reclaim.h"
 
-enum { SINK_EVAL = 0, SINK_HTML = 1, SINK_URL = 2, SINK_REQUEST = 3, SINK_SCRIPT = 4 };   /* sink classes, each with its own breakouts and fire oracle */
+enum { SINK_EVAL = 0, SINK_HTML = 1, SINK_URL = 2, SINK_REQUEST = 3 };   /* sink classes, each with its own breakouts and fire oracle */
 
 /* Candidate flows seeded this session, fresh or resumed. Each re-runs the page, so this count times the page's
    cost is most of what @S spends; it is reported beside the switch count so a run that slowed can be read as
@@ -839,37 +839,6 @@ static int navigation_posting(const Flow *f, const char *own)
     return engine_running_javascript_url_holding(own, strlen(own));
 }
 
-/* Whether URL record `u`'s host is the attacker's site or a name under it, compared on the parsed host. */
-static int host_is_attacker_site(const UrlRecord *u)
-{
-    const char *site = concolic_attacker_site();
-    size_t dn, sn = strlen(site);
-
-    if (u->host.kind != URL_HOST_DOMAIN) return 0;
-    dn = strlen(u->host.domain);
-    return !strcmp(u->host.domain, site) ||
-           (dn > sn && u->host.domain[dn - sn - 1] == '.' && !strcmp(u->host.domain + dn - sn, site));
-}
-
-/* Whether flow `f` runs a script search and the code posting now is a program the browser fetched from the
-   attacker's site: the nearest page frame's script name, which a fetched script is compiled under (its response
-   URL), parses to a host that is the attacker's site or a name under it. Only the attacker's server answers
-   there, so the page's own code holds no such frame. */
-static int program_posting(JSContext *ctx, const Flow *f)
-{
-    const char *name;
-    UrlRecord u;
-    int hit = 0;
-
-    if (f->fire.kind != FIRE_SINK || sink_class_of_name(fire_target_sink(&f->fire)) != SINK_SCRIPT) return 0;
-    if (!(name = JS_RunningPageScriptName(ctx))) return 0;
-    url_record_init(&u);
-    hit = url_parse(&u, name, strlen(name), NULL) && host_is_attacker_site(&u);
-    url_record_free(&u);
-    JS_FreeCString(ctx, name);
-    return hit;
-}
-
 void solve_witness_received(JSContext *ctx, JSValueConst data)
 {
     Flow *f = flow_running();
@@ -880,16 +849,15 @@ void solve_witness_received(JSContext *ctx, JSValueConst data)
     if (!f || !f->cand_src) return;   /* the page's own post: no substitution, nothing proved */
     if (!JS_IsNumber(data)) return;
     if (!(own = cand_witness(f, w))) return;   /* a probe carries no witness, so its post is the page's own */
-    if (!f->cand_eval_owned && !markup_handler_posting(ctx, f, own) && !navigation_posting(f, own) &&
-        !program_posting(ctx, f))
+    if (!f->cand_eval_owned && !markup_handler_posting(ctx, f, own) && !navigation_posting(f, own))
         return;
     if (JS_ToFloat64(ctx, &v, data) < 0 || v != strtod(own + sizeof WITNESS_HEAD - 1, NULL)) return;
     fire_observed(ctx, f);
 }
 
 /* Which parser reads a sink class's own output for the context its breakouts leave: §13.2.5 for markup,
-   ECMAScript §12 for eval, URL §4.4 for a request's address, a navigation's and a script's (solve_url.h). */
-enum { SINK_DERIVE_HTML = 1, SINK_DERIVE_JS, SINK_DERIVE_URL, SINK_DERIVE_NAV, SINK_DERIVE_SCRIPT };
+   ECMAScript §12 for eval, URL §4.4 for a request's address and for a navigation's (solve_url.h). */
+enum { SINK_DERIVE_HTML = 1, SINK_DERIVE_JS, SINK_DERIVE_URL, SINK_DERIVE_NAV };
 /* The sink classes: one row per lexical context the solver breaks out of, holding every fact about the sink
    rather than about a run, which together are the sink's fire oracle. `fires_on` is read off that oracle:
      - eval evaluates its own argument. 19.2.1 and 20.2.1.1.1 announce the source to this file and then compile
@@ -923,16 +891,6 @@ static const SinkClass SINKS[] = {
        A request the attacker only shapes inside the app's own endpoint is a marked API record
        (solver/endpoint.c), not this row. No inline check governs it and no Trusted Types sink is involved. */
     [SINK_REQUEST] = { "request", SINK_DERIVE_URL,  -1,                          -1,                  "request-observed" },
-    /* A script fetch whose host an attacker source decides: the program the attacker's server answers runs in
-       the page's origin. The breakout's path is the witness, which the attacker's virtual origin serves as
-       JavaScript, and the page's own script fetch loads it, so CSP §6.7.1.1 "Script directives pre-request
-       check" applies on that load as for any script and a blocked one never fires. TT §3.5 "Get Trusted Type
-       compliant string"'s expected type for a script URL is TrustedScriptURL. No inline check governs it.
-       Named residual. Not covered: SRI §3.3.4 "Do bytes match metadataList?" over a script reply, so an
-       element's `integrity` does not refuse the attacker's body. Next diff builds: Fetch §4.1 "Main fetch"'s
-       integrity step over the reply at the program delivery, through sri_parse_metadata. Absence shows as: a
-       script finding fired at an element carrying an `integrity` attribute. */
-    [SINK_SCRIPT] = { "script",   SINK_DERIVE_SCRIPT, -1,                        TRUSTED_TYPE_SCRIPT_URL, "program-runs" },
 };
 #define SINK_CLASS_N ((int)(sizeof SINKS / sizeof SINKS[0]))
 
@@ -1017,7 +975,6 @@ static const char *derive_probe(int derive) {
     case SINK_DERIVE_JS:   return SOLVE_JS_LOCATOR;
     case SINK_DERIVE_URL:  return SOLVE_URL_LOCATOR;
     case SINK_DERIVE_NAV:  return SOLVE_NAV_LOCATOR;
-    case SINK_DERIVE_SCRIPT: return SOLVE_URL_LOCATOR;
     default: break;
     }
     DFAIL("a sink class declared a context derivation this file has no probe for - the probe is the run the "
@@ -1090,7 +1047,7 @@ void solve_init(JSContext *ctx) {
         DCHECK(SINKS[i].name && SINKS[i].fires_on,
                "a sink class was declared without its display name or the fire semantics its oracle gives it — "
                "a PoC cannot state how it reproduces without that row being whole");
-        DCHECK(SINKS[i].derive >= SINK_DERIVE_HTML && SINKS[i].derive <= SINK_DERIVE_SCRIPT,
+        DCHECK(SINKS[i].derive >= SINK_DERIVE_HTML && SINKS[i].derive <= SINK_DERIVE_NAV,
                "a sink class declared no context derivation — its breakouts come from the parser that reads its "
                "own output, and a class with none is seeded no candidates");
     }
@@ -2139,7 +2096,7 @@ static void derive_breakouts(Cand *e) {
        routed parser constructs nothing instead of handing HTML-tokenizer bytes to the JS derivation. The DFAIL
        is dev-only because SINKS is a static of this build whose columns solve_init asserts at startup. */
     if (derive != SINK_DERIVE_HTML && derive != SINK_DERIVE_JS && derive != SINK_DERIVE_URL &&
-        derive != SINK_DERIVE_NAV && derive != SINK_DERIVE_SCRIPT)
+        derive != SINK_DERIVE_NAV)
         DFAIL("a sink class stored a context witness and declares no derivation to read it with — a class "
               "whose breakouts are written down never stores one, so this is a class whose derivation column "
               "was set without a parser being routed for it");
@@ -2154,8 +2111,6 @@ static void derive_breakouts(Cand *e) {
         if      (derive == SINK_DERIVE_HTML) built += solve_html_breakouts(e->wit[i], &e->deliv, &joint, queue_derived, e);
         else if (derive == SINK_DERIVE_JS)   built += solve_js_breakouts(e->wit[i], &e->deliv, queue_derived, e);
         else if (derive == SINK_DERIVE_URL)  built += solve_url_breakouts(e->wit[i], &e->deliv, queue_derived, e);
-        else if (derive == SINK_DERIVE_SCRIPT)
-            built += solve_url_script_breakouts(e->wit[i], &e->deliv, queue_derived, e);
         else if (derive == SINK_DERIVE_NAV)
             built += solve_url_nav_breakouts(e->wit[i], &e->deliv, queue_derived, e, &e->nav_why);
     }
@@ -2515,7 +2470,7 @@ static void marker_handed(Flow *f, int eval_owned) {
 }
 
 
-static void eval_sink_at(JSContext *ctx, JSValueConst arg) {
+static void eval_sink_at(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     if (is_verifying()) {                          /* candidate run: the arg is the injected, concrete code */
         Cand *e;
         const char *code, *rests;
@@ -2526,14 +2481,14 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg) {
            two sibling sinks carry the same line. It is not a bound: the same flow reaching the sink after its
            source read is measured in full. The delivery rung is written where the substitution is performed
            (concolic.c), not here, because this line stands at a sink. */
-        cand_note_write(SINK_EVAL, solve_write_site_here(ctx));
+        cand_note_write(SINK_EVAL, at);
         if (!concolic_candidate_delivered()) return;
         /* A non-string is no sink: §19.2.1.1 PerformEval step 2, "If source is not a String, return source",
            compiles nothing, so there is no context to escape and no bytes to measure. The sibling sinks must not
            copy this, since a URL or markup sink runs ToString and `location = { toString(){ return
            "javascript:…" } }` is a real vector. */
         if (!(code = cand_sink_cstr(ctx, arg, 1, &rests))) return;   /* the injection did not reach this read */
-        e = candidate_write(SINK_EVAL, solve_write_site_here(ctx));
+        e = candidate_write(SINK_EVAL, at);
         /* Before the decline: the engine evaluates this string on return whoever owns the write. */
         if (holds_own_witness(code)) marker_handed(flow_running(), e != NULL);
         if (!e) { JS_FreeCString(ctx, code); return; }   /* another class's or another write's search */
@@ -2573,7 +2528,7 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg) {
        (solve.h), and js_eval_program_source compiles its example when it has one. The sibling sinks must not
        copy this line; detect_sink asserts the rule where all three converge. */
     if (!JS_IsString(arg) && !concolic_is(arg)) return;
-    detect_sink(ctx, arg, SINK_EVAL, solve_write_site_here(ctx));   /* record the source; the breakout is searched at verify */
+    detect_sink(ctx, arg, SINK_EVAL, at);   /* record the source; the breakout is searched at verify */
 }
 
 /* Whether the program the host caller holds right now came out of solve_eval_sink_source: a claim about
@@ -2777,46 +2732,6 @@ static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base, 
     detect_sink(ctx, url, SINK_REQUEST, at);
 }
 
-/* A script fetch whose host an attacker source decides: the script class. Detection records the source; a
-   candidate run's script address carrying the context probe is the witness, read with the document base as the
-   request class reads it, and one carrying the witness is the breakout arriving at the fetch, which escapes
-   where the address's host is the attacker's site. The fire is the fetched program posting the marker
-   (program_posting). */
-static void script_sink_at(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at) {
-    if (is_verifying()) {
-        Cand *e;
-        const char *s;
-
-        cand_note_write(SINK_SCRIPT, at);
-        if (concolic_is(url)) return;
-        if (!concolic_candidate_delivered()) return;
-        if (!(e = candidate_write(SINK_SCRIPT, at))) return;
-        if (!(s = JS_ToCString(ctx, url))) return;
-        filter_survived(s);
-        if (strstr(s, SOLVE_URL_LOCATOR)) {
-            char *w = solve_url_witness(base, s);
-            learn_witness(e, w);
-            free(w);
-            derive_from_witness(e);
-        } else if (holds_own_witness(s)) {
-            UrlRecord b, u;
-
-            breakout_arrived(e);
-            url_record_init(&b);
-            url_record_init(&u);
-            CHECKF(base && url_parse(&b, base, strlen(base), NULL),
-                   "solve: the document base URL `%s` does not parse — HTML §2.4.1 makes it a URL record",
-                   base ? base : "");
-            if (url_parse(&u, s, strlen(s), &b) && host_is_attacker_site(&u)) escape_reached(e);
-            url_record_free(&u);
-            url_record_free(&b);
-        }
-        JS_FreeCString(ctx, s);
-        return;
-    }
-    detect_sink(ctx, url, SINK_SCRIPT, at);
-}
-
 /* The request class's fire oracle: a candidate run's request leaving the engine (solver/request_observe.h) for
    the attacker's host. Arrival and escape are one observation here, since the host is the context the breakout
    leaves, and the request leaving is the fire. */
@@ -2964,7 +2879,16 @@ void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
     ThreadWorkAnalysis a;
 
     thread_work_analysis_begin(&a);
-    eval_sink_at(ctx, arg);
+    eval_sink_at(ctx, arg, solve_write_site_here(ctx));
+    thread_work_analysis_end(&a);
+}
+void solve_program_sink(JSContext *ctx, JSValueConst text, SolveWriteSite at) {
+    ThreadWorkAnalysis a;
+
+    DCHECK(at.frames > 0, "a program's text was announced at no page write — the program's request was parked from "
+                          "the page code that inserted its element, whose call path names it");
+    thread_work_analysis_begin(&a);
+    eval_sink_at(ctx, text, at);
     thread_work_analysis_end(&a);
 }
 void solve_url_sink(JSContext *ctx, JSValueConst arg) {
@@ -2986,13 +2910,6 @@ void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, Solv
 
     thread_work_analysis_begin(&a);
     request_sink_at(ctx, url, base, at);
-    thread_work_analysis_end(&a);
-}
-void solve_script_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at) {
-    ThreadWorkAnalysis a;
-
-    thread_work_analysis_begin(&a);
-    script_sink_at(ctx, url, base, at);
     thread_work_analysis_end(&a);
 }
 void solve_request_parked(JSContext *ctx, const FetchRequest *req) {

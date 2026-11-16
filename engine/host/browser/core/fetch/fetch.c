@@ -1538,9 +1538,7 @@ static JSValue fetch_reply_unaddressed_list(JSContext *ctx, JSValueConst current
     return list;
 }
 
-/* The body the attacker's server writes: a read of the attacker-server source `src`, the world's bytes, which a
-   candidate delivered at that source answers instead. */
-static JSValue fetch_attacker_body(JSContext *ctx, const char *src)
+JSValue fetch_reply_attacker_body(JSContext *ctx, const char *src)
 {
     size_t n = strlen(src) + 3;
     char *shape = lexbor_malloc(n);
@@ -1564,13 +1562,14 @@ JSValue fetch_reply_unaddressed(JSContext *ctx, JSValueConst current, const char
         return JS_UNINITIALIZED;
     if (m == FETCH_MODE_NO_CORS)
         return fetch_reply_forced(ctx, list, "opaque", JS_UNDEFINED);
-    return fetch_reply_forced(ctx, list, "cors", fetch_attacker_body(ctx, src));
+    return fetch_reply_forced(ctx, list, "cors", fetch_reply_attacker_body(ctx, src));
 }
 
 JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char *mode, const char *src)
 {
     FetchMode m = fetch_mode_of_token(mode);
     const char *list[1] = { url };
+    JSValue o;
 
     DCHECK(src != NULL && *src && url != NULL && *url, "the attacker's server answered with no source or no URL");
     /* §4.1 Main fetch step 12: a `same-origin` request to another origin is a network error. */
@@ -1578,8 +1577,11 @@ JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char 
         return JS_NULL;
     DCHECK(m == FETCH_MODE_NO_CORS || m == FETCH_MODE_CORS,
            "a request reached the attacker's server in a mode §4.1 step 12 does not answer over HTTP(S)");
-    return fetch_reply_forced(ctx, response_url_list(ctx, list, 1), m == FETCH_MODE_CORS ? "cors" : "opaque",
-                              fetch_attacker_body(ctx, src));
+    o = fetch_reply_forced(ctx, response_url_list(ctx, list, 1), m == FETCH_MODE_CORS ? "cors" : "opaque",
+                           fetch_reply_attacker_body(ctx, src));
+    CHECK(JS_DefinePropertyValueStr(ctx, o, "attackerServed", JS_TRUE, JS_PROP_C_W_E) >= 0,
+          "fetch: a reply record refused its attacker-served mark");
+    return o;
 }
 
 JSValue fetch_reply_unaddressed_world(JSContext *ctx, JSValueConst current, const char *mode, const char *name)
@@ -1621,6 +1623,15 @@ static JSValue fetch_reply_own_field(JSContext *ctx, JSValueConst reply, const c
     JS_FreeAtom(ctx, a);
     CHECK(r >= 0, "fetch: reading a reply record's own field threw");
     return r ? v : JS_UNDEFINED;
+}
+
+bool fetch_reply_attacker_served_is(JSContext *ctx, JSValueConst reply)
+{
+    JSValue v = fetch_reply_own_field(ctx, reply, "attackerServed");
+    bool served = JS_IsBool(v) && JS_ToBool(ctx, v);
+
+    JS_FreeValue(ctx, v);
+    return served;
 }
 
 bool fetch_reply_unobserved(JSContext *ctx, JSValueConst reply)

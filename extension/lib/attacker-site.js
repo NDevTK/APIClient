@@ -55,21 +55,16 @@ function attackerSiteReaches(url) {
 }
 
 /* The attacker's server as this zone runs it for an engine instance's request to the site, which therefore reaches
-   no other party: the URL's path, percent-decoded (URL §1.3 "Percent-encoded bytes") less its leading `/`, served
-   200 as JavaScript, with the Access-Control-Allow-Origin and Access-Control-Allow-Credentials an attacker writes
-   for `origin` (the request's serialized origin) so a `cors` request passes Fetch §4.10 "CORS check". A script
-   breakout's path is the program it runs (engine/host/solver/solve_url.h). */
+   no other party: 404 with the Access-Control-Allow-Origin and Access-Control-Allow-Credentials an attacker writes
+   for `origin` (the request's serialized origin), so a `cors` request reads the answer (Fetch §4.10 "CORS
+   check"). Every body the attacker's server writes is a serve act of a PoC record, which the engine answers
+   itself before its request leaves (engine/host/solver/engine.c's pending_park_request), so a request reaching
+   this zone is one no act names. */
 function attackerSiteAnswer(url, origin) {
   CHECK(attackerSiteReaches(url) === "attacker-site", "the attacker's server was asked to answer " + url.href +
         ", which is not under the attacker site");
   CHECK(typeof origin === "string", "the attacker's server was asked to answer for no serialized origin");
-  var enc = new TextEncoder().encode(url.pathname.slice(1)), out = [];
-  for (var i = 0; i < enc.length; i++) {
-    var hex = enc[i] === 0x25 && i + 2 < enc.length ? String.fromCharCode(enc[i + 1], enc[i + 2]) : "";
-    if (/^[0-9A-Fa-f]{2}$/.test(hex)) { out.push(parseInt(hex, 16)); i += 2; } else out.push(enc[i]);
-  }
-  return new Response(new Uint8Array(out), { status: 200, headers: {
-    "content-type": "text/javascript",
+  return new Response(null, { status: 404, headers: {
     "access-control-allow-origin": origin,
     "access-control-allow-credentials": "true" } });
 }

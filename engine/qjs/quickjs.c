@@ -90303,22 +90303,6 @@ const char *JS_RunningPageSource(JSContext *ctx, const char *script_name, size_t
     return b->source;
 }
 
-const char *JS_RunningPageScriptName(JSContext *ctx)
-{
-    JSStackFrame *sf = js_page_frame(ctx->rt);
-    JSFunctionBytecode *b;
-    const char *name;
-
-    if (sf == NULL)
-        return NULL;
-    b = JS_GetFunctionBytecode(sf->cur_func);
-    if (b == NULL || b->filename == JS_ATOM_NULL)
-        return NULL;
-    name = JS_AtomToCString(ctx, b->filename);
-    CHECK(name != NULL, "the script name of the running page frame could not be read");
-    return name;
-}
-
 /* A suspended activation's site, JS_RunningSiteHash's walk over the chain the preempt stashed: innermost first
    (`tramp_top`, then each caller), each frame read where it lives (tramp_live_sf), and the base frame last. */
 static int flow_chain_site_hash(JSRuntime *rt, JSAsyncFunctionState *s, uint64_t *out)

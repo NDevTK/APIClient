@@ -52,11 +52,11 @@ static int emit_one(const char *s, const SolveDelivered *d, SolveUrlEmit emit, v
 /* §4.4 scheme state holds the scheme buffer: the prefix less the leading C0 control or space bytes step 1
    strips and the tab and newline bytes step 3 removes, ASCII-lowercased as the state appends each byte. The
    attacker reaches an http(s) origin from it only by completing a special scheme the buffer begins. */
-static int scheme_breakouts(const char *prefix, size_t len, const char *path, const SolveDelivered *d,
-                            SolveUrlEmit emit, void *user)
+static int scheme_breakouts(const char *prefix, size_t len, const SolveDelivered *d, SolveUrlEmit emit,
+                            void *user)
 {
     static const char *const special[2] = { "https", "http" };
-    char buf[16], out[300];
+    char buf[16], out[96];
     size_t b = 0, n = 0;
     int built = 0;
 
@@ -70,29 +70,23 @@ static int scheme_breakouts(const char *prefix, size_t len, const char *path, co
     buf[n] = 0;
     for (int i = 0; i < 2; i++) {
         if (strncmp(special[i], buf, n) != 0) continue;
-        int w = snprintf(out, sizeof out, "%s://%s/%s", special[i] + n, concolic_attacker_site(), path);
-
-        CHECK(w > 0 && (size_t)w < sizeof out, "solve_url: a scheme breakout over the attacker's site did not fit");
+        snprintf(out, sizeof out, "%s://%s/", special[i] + n, concolic_attacker_site());
         built += emit_one(out, d, emit, user);
     }
     return built;
 }
 
-/* emit_one over `fmt` with the attacker's site in its one `%s`, then `path`. */
-static int emit_at(const char *fmt, const char *path, const SolveDelivered *d, SolveUrlEmit emit, void *user)
+/* emit_one over `fmt` with the attacker's site in its one `%s`. */
+static int emit_at(const char *fmt, const SolveDelivered *d, SolveUrlEmit emit, void *user)
 {
     char out[300];
     int w = snprintf(out, sizeof out, fmt, concolic_attacker_site());
-    int p = w > 0 ? snprintf(out + w, sizeof out - (size_t)w, "%s", path) : -1;
 
-    CHECK(w > 0 && p >= 0 && (size_t)(w + p) < sizeof out,
-          "solve_url: a breakout over the attacker's site did not fit its room");
+    CHECK(w > 0 && (size_t)w < sizeof out, "solve_url: a breakout over the attacker's site did not fit its room");
     return emit_one(out, d, emit, user);
 }
 
-/* The breakouts of one witness, each the shortest input reaching the attacker's site followed by `path`. */
-static int url_breakouts(const char *witness, const char *path, const SolveDelivered *d, SolveUrlEmit emit,
-                         void *user)
+int solve_url_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEmit emit, void *user)
 {
     char *base_s;
     const char *input, *at;
@@ -110,33 +104,33 @@ static int url_breakouts(const char *witness, const char *path, const SolveDeliv
     st = url_prefix_state(input, (size_t)(at - input), &base);
     switch (st) {
     case URL_PREFIX_SCHEME_START:
-        built += emit_at("https://%s/", path, d, emit, user);
-        built += emit_at("//%s/", path, d, emit, user);
+        built += emit_at("https://%s/", d, emit, user);
+        built += emit_at("//%s/", d, emit, user);
         break;
     case URL_PREFIX_SCHEME:
-        built += scheme_breakouts(input, (size_t)(at - input), path, d, emit, user);
+        built += scheme_breakouts(input, (size_t)(at - input), d, emit, user);
         break;
     case URL_PREFIX_NO_SCHEME:
     case URL_PREFIX_RELATIVE:
     case URL_PREFIX_SPECIAL_RELATIVE_OR_AUTHORITY:
     case URL_PREFIX_SPECIAL_AUTHORITY_SLASHES:
-        built += emit_at("//%s/", path, d, emit, user);
+        built += emit_at("//%s/", d, emit, user);
         break;
     case URL_PREFIX_RELATIVE_SLASH:
-        built += emit_at("/%s/", path, d, emit, user);
+        built += emit_at("/%s/", d, emit, user);
         break;
     case URL_PREFIX_SPECIAL_AUTHORITY_IGNORE_SLASHES:
-        built += emit_at("%s/", path, d, emit, user);
+        built += emit_at("%s/", d, emit, user);
         break;
     case URL_PREFIX_AUTHORITY:
         /* §4.4 authority state buffers until `@`, which makes everything before it credentials. */
-        built += emit_at("@%s/", path, d, emit, user);
+        built += emit_at("@%s/", d, emit, user);
         break;
     case URL_PREFIX_HOST:
         /* The host buffer may be empty (after `@`) or hold the page's own label, which a name under the
            attacker's host extends. */
-        built += emit_at("%s/", path, d, emit, user);
-        built += emit_at(".%s/", path, d, emit, user);
+        built += emit_at("%s/", d, emit, user);
+        built += emit_at(".%s/", d, emit, user);
         break;
     case URL_PREFIX_PATH_OR_AUTHORITY:
     case URL_PREFIX_FILE:
@@ -156,16 +150,6 @@ static int url_breakouts(const char *witness, const char *path, const SolveDeliv
     url_record_free(&base);
     free(base_s);
     return built;
-}
-
-int solve_url_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEmit emit, void *user)
-{
-    return url_breakouts(witness, "", d, emit, user);
-}
-
-int solve_url_script_breakouts(const char *witness, const SolveDelivered *d, SolveUrlEmit emit, void *user)
-{
-    return url_breakouts(witness, solve_witness(), d, emit, user);
 }
 
 /* emit_one over `head`, the witness, then `tail`. */

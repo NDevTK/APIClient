@@ -17,7 +17,6 @@ var _FIRES_ON = {
   "parse-insert":   "auto-fires at insertion: the browser dispatches the injected markup's onload/onerror handler when the page inserts it — no click needed",
   "navigation":     "fires on navigation: the payload is a javascript: URL, so it runs when the navigation this sink starts is performed (for a form action, on submission)",
   "request-observed": "proven by the request: the page sends it to a host the attacker's bytes chose, and it is seen leaving the browser with that host",
-  "program-runs":   "auto-fires when the page loads the script: the address points the page's own script fetch at the attacker's site, whose server answers with the program that runs in the page",
 };
 var _DELIVERY = {
   // A URL HAS EXACTLY TWO PLACES an attacker-controlled component lives, and `concolic_declare_source` refuses
