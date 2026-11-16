@@ -103,10 +103,16 @@ void solve_free(void);
 void solve_eval_sink(JSContext *ctx, JSValueConst arg);
 void solve_html_sink(JSContext *ctx, JSValueConst arg);
 void solve_url_sink(JSContext *ctx, JSValueConst arg);
+/* A sink write, named by the call path the page's code stood on when it handed the sink its value
+   (JS_RunningCallPathHash). `frames` 0 is host time, which no page frame names. */
+typedef struct { int frames; uint64_t path; } SolveWriteSite;
+/* The write the page's code stands at now. */
+SolveWriteSite solve_write_site_here(JSContext *ctx);
 /* A request whose scheme and host an attacker source decides (solver/endpoint.c's mint), with `url` the address
-   the page handed it and `base` the document base URL it resolves against: detected on an exploring flow, and
-   read for the context probe on a candidate run of the request class. */
-void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base);
+   the page handed it, `base` the document base URL it resolves against and `at` the page write that composed
+   it, which a door whose request is made in a later task or microtask carries from where it was started:
+   detected on an exploring flow, and read for the context probe on a candidate run of the request class. */
+void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at);
 /* …and its fire: a candidate run's request leaving the engine (solver/request_observe.h). */
 void solve_request_parked(JSContext *ctx, const FetchRequest *req);
 

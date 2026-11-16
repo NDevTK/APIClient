@@ -2598,6 +2598,12 @@ static void endpoint_sight_merge(Endpoint *e, EpSight *sg) {
 void endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
                      const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
                      int door, int creds) {
+    endpoint_record_at(ctx, method, url, hdrs, nhdrs, body, prov, driven, door, creds, solve_write_site_here(ctx));
+}
+
+void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
+                        const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
+                        int door, int creds, SolveWriteSite at) {
     /* What this sighting is evidence of, asserted at the mint for `kv_add`'s reason: every site that records an
        endpoint passes through here. A value outside the vocabulary is the dangerous one: `0` is `observed`, so an
        uninitialised grade reads as the strongest claim this surface makes. */
@@ -2689,7 +2695,7 @@ void endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
         if (f && f->fire.kind == FIRE_REQUEST)
             endpoint_verify_observe(ctx, fire_target_key(&f->fire), method, url, hdrs, nhdrs, body);
         /* A sink candidate's request is where the request class reads its context probe. */
-        if (f && f->fire.kind == FIRE_SINK && door_sends_request(door)) solve_request_sink(ctx, url, document_base_url(ctx));
+        if (f && f->fire.kind == FIRE_SINK && door_sends_request(door)) solve_request_sink(ctx, url, document_base_url(ctx), at);
         return;
     }
     /* Whether this sighting's address was one the run had determined, read once here from the value the display
@@ -2809,7 +2815,7 @@ void endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
                                        "running — an attacker source is read inside a flow");
         if (reached) {
             g_ask_origin_finding++;
-            solve_request_sink(ctx, url, document_base_url(ctx));
+            solve_request_sink(ctx, url, document_base_url(ctx), at);
         } else {
             g_ask_origin_driven++;
         }

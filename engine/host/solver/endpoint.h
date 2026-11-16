@@ -16,6 +16,7 @@
 #include "core/json_buf.h"   /* JsonBuf: the composers below write into the caller's */
 #include "quickjs.h"
 #include "core/fetch/fetch.h"   /* FetchCredentialsMode, the `creds` a producer states */
+#include "solver/solve.h"        /* SolveWriteSite, the page write a door's request carries */
 
 void    endpoint_init(void);
 void    endpoint_free(void);
@@ -268,6 +269,12 @@ char   *endpoint_door_hist_json(void);
 void    endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
                         const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
                         int door, int creds);
+/* endpoint_record for a request a door makes after the page's write that started it has returned (HTML
+   §4.8.4.3.5's microtask), with `at` that write (solve_write_site_here where it was started): the request
+   class's search names the write by it. endpoint_record is this at the running write. */
+void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
+                           const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
+                           int door, int creds, SolveWriteSite at);
 
 /* The @H surface as a malloc'd JSON array (caller frees), one object per record not marked an asset; it is an
    array and not a document because result.h composes the document. Record keys:

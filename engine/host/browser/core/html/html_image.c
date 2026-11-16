@@ -835,7 +835,8 @@ static JSValue img_deliver(JSContext *ctx, JSValueConst this_val, int argc, JSVa
  * It runs none of the page's code, but selecting the source can read layout, so the microtask is a step machine
  * (below) and this is its tail: everything after the selection, given the generation the instance was started
  * at and the selected set, which it releases. */
-static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t started, ImageSourceSet ss)
+static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t started, ImageSourceSet ss,
+                                     SolveWriteSite at)
 {
     lxb_dom_element_t *el = element_of_value(elv);
     JSValue st;
@@ -876,7 +877,8 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
            the attacker's bytes off that input (solver/solve_url.c). */
         uv = JS_NewString(ctx, ss.items[i].url);
         CHECK(!JS_IsException(uv), "§4.8.4.3.7: OOM naming an image candidate for the endpoint surface");
-        endpoint_record(ctx, "GET", uv, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_IMAGE_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
+        endpoint_record_at(ctx, "GET", uv, NULL, 0, NULL, engine_prov_of_running_path(),
+                           engine_driven_of_running_path(), EPD_IMAGE_ELEMENT, FETCH_CREDENTIALS_UNPLACED, at);
         JS_FreeValue(ctx, uv);
         free(cand);
     }
@@ -888,7 +890,8 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
        nothing may claim to have been, and no event is fired for a decision that was never taken. */
     if (ss.undecided) {
         if (!JS_IsUndefined(ss.undecided_url))
-            endpoint_record(ctx, "GET", ss.undecided_url, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_IMAGE_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
+            endpoint_record_at(ctx, "GET", ss.undecided_url, NULL, 0, NULL, engine_prov_of_running_path(),
+                               engine_driven_of_running_path(), EPD_IMAGE_ELEMENT, FETCH_CREDENTIALS_UNPLACED, at);
         image_source_set_release(ctx, &ss);
         JS_FreeValue(ctx, st);
         return;
@@ -987,7 +990,8 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
     {
         JSValue uv = JS_NewString(ctx, abs);
         CHECK(!JS_IsException(uv), "§4.8.4.3.5: OOM naming an image request for the endpoint surface");
-        endpoint_record(ctx, "GET", uv, NULL, 0, NULL, engine_prov_of_running_path(), engine_driven_of_running_path(), EPD_IMAGE_ELEMENT, FETCH_CREDENTIALS_UNPLACED);
+        endpoint_record_at(ctx, "GET", uv, NULL, 0, NULL, engine_prov_of_running_path(),
+                           engine_driven_of_running_path(), EPD_IMAGE_ELEMENT, FETCH_CREDENTIALS_UNPLACED, at);
         JS_FreeValue(ctx, uv);
     }
 
@@ -1163,7 +1167,7 @@ static void img_update_rest_selected(JSContext *ctx, JSValueConst elv, int32_t s
    being rendered) is asked ahead of it under a resting drive on the job the state owns, CSSOM VIEW §6
    `clientWidth`'s shape, so a wide box rests with its questions suspended; the selection then runs inside the
    job over the answered memo, and the tail runs after it leaves. argv = [the element's wrapper, the
-   generation]. */
+   generation, the page write that started the instance as its frame count and its path as a BigInt]. */
 #define IMG_UPDATE_STAGES(X) \
     X(IMGU_SELECT, "HTML §4.8.4.3.5 Updating the image data — the microtask's selection of an image source " \
                    "(§4.8.4.3.7), its layout asked under one resting drive per activation")
@@ -1189,6 +1193,7 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
     lxb_dom_element_t *el = element_of_value(elv);
     lxb_dom_node_t *node = lxb_dom_interface_node(el);
     int32_t started = 0;
+    SolveWriteSite at = { 0, 0 };
     ImageSourceSet ss;
     LayoutJobDrive d;
     CssPx px;
@@ -1272,7 +1277,11 @@ static int img_update_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue
         layout_job_rested(s->job);
         return JS_STEP_YIELD;
     }
-    img_update_rest_selected(ctx, elv, started, ss);
+    JS_ToInt32(ctx, &at.frames, step_arg(&s->hdr, 2));
+    rc = JS_ToBigUint64(ctx, &at.path, step_arg(&s->hdr, 3));
+    DCHECK(rc == 0 && at.frames >= 0, "§4.8.4.3.5's microtask carries no write site — html_image_update queues "
+                                      "the element, the generation and the write, in that order");
+    img_update_rest_selected(ctx, elv, started, ss, at);
     return JS_STEP_DONE;
 }
 
@@ -1285,8 +1294,9 @@ static const JSTrampStepDef img_update_def = {
 
 void html_image_update(JSContext *ctx, lxb_dom_element_t *el)
 {
-    JSValue wrap, st, fn, gv;
-    JSValueConst data[2];
+    JSValue wrap, st, fn, gv, fv, pv;
+    JSValueConst data[4];
+    SolveWriteSite at;
     int32_t gen;
     const char *selected;
     size_t selected_n = 0;
@@ -1343,17 +1353,27 @@ void html_image_update(JSContext *ctx, lxb_dom_element_t *el)
 
     /* "QUEUE A MICROTASK to perform the rest of this algorithm, allowing the task that invoked this algorithm
        to continue." The generation is bumped HERE, at the start of the instance, because what the continuation
-       asks is whether another instance was started AFTER it. */
+       asks is whether another instance was started AFTER it. The page write that started this instance (the
+       `src` assignment, an insertion) goes with it: the request the rest makes is that write's, and the
+       microtask runs under no page frame. */
     gen = st_int(ctx, st, "gen") + 1;
     st_set_int(ctx, st, "gen", gen);
+    at = solve_write_site_here(ctx);
     gv = JS_NewInt32(ctx, gen);
+    fv = JS_NewInt32(ctx, at.frames);
+    pv = JS_NewBigUint64(ctx, at.path);
+    CHECK(!JS_IsException(pv), "§4.8.4.3.5: OOM carrying the write that started the algorithm");
     data[0] = wrap;
     data[1] = gv;
-    fn = JS_NewCFunction2(ctx, NULL, "imageUpdateTheRest", 2, JS_CFUNC_step, g_update_stepid);
+    data[2] = fv;
+    data[3] = pv;
+    fn = JS_NewCFunction2(ctx, NULL, "imageUpdateTheRest", 4, JS_CFUNC_step, g_update_stepid);
     CHECK(!JS_IsException(fn), "§4.8.4.3.5: OOM allocating the microtask the rest of the algorithm runs in");
-    JS_EnqueueCallJob(ctx, fn, 2, data);   /* a MICROTASK, which is what the standard queues */
+    JS_EnqueueCallJob(ctx, fn, 4, data);   /* a MICROTASK, which is what the standard queues */
     JS_FreeValue(ctx, fn);
     JS_FreeValue(ctx, gv);
+    JS_FreeValue(ctx, fv);
+    JS_FreeValue(ctx, pv);
     JS_FreeValue(ctx, st);
     JS_FreeValue(ctx, wrap);
 }

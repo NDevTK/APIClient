@@ -100,10 +100,6 @@ typedef enum {
     PG_UNFORGEABLE       /* examined: it pinned one, so the sender is a document at that origin — `pp` says which */
 } PrincipalDemand;
 
-/* A sink write, named by the call path the page's code stood on when it handed the sink its value
-   (JS_RunningCallPathHash). `frames` 0 is a write at host time, which no page frame names. */
-typedef struct { int frames; uint64_t path; } WriteSite;
-
 /* One sink's search, keyed by (injection identity, sink class). Report counters (`reached`, `escaped`,
    `substituted`, `sink_strings`, `ends`, the runway fields and the `surv_run` ratchet) move no WFQ ordering. A
    rung is no ledger entry: it names no identity the product can hold, so "value is novelty against the product"
@@ -327,7 +323,7 @@ typedef struct {
        one of them (candidate_write): every search over one root is delivered at that root, so its bytes reach
        every write the page derives from it, and each such write is the search of the identity that reached it
        there. Grown at every detection, deduped; owned. */
-    WriteSite *site; int nsite, sitecap;
+    SolveWriteSite *site; int nsite, sitecap;
 } Cand;
 static Cand *g_pending = NULL; static int g_pending_n = 0, g_pending_cap = 0;
 
@@ -1771,7 +1767,7 @@ static void park_on_sender(const char *src, const char *root, int sink) {
    injected there lands nowhere. When the identity belongs to no member of the root that declares a source and
    some member does, each declaring member is searched at its own identity with itself as the root, so each
    search states its own envelope. `pinned`: the path pinned a principal, so the detection parks on a sender. */
-typedef struct { const char *src, *root; int owns, cls, pinned; char *owner; WriteSite at; } DetectIds;
+typedef struct { const char *src, *root; int owns, cls, pinned; char *owner; SolveWriteSite at; } DetectIds;
 
 static void detect_id_owned(void *ud, const char *p, size_t n) {
     DetectIds *d = ud;
@@ -1781,22 +1777,21 @@ static void detect_id_owned(void *ud, const char *p, size_t n) {
     }
 }
 
-/* The write the page's code stands at now. */
-static WriteSite write_site_here(JSContext *ctx) {
-    WriteSite w = { 0, 0 };
+SolveWriteSite solve_write_site_here(JSContext *ctx) {
+    SolveWriteSite w = { 0, 0 };
 
     w.frames = JS_RunningCallPathHash(ctx, &w.path);
     return w;
 }
 
-static int search_wrote_at(const Cand *e, WriteSite w) {
+static int search_wrote_at(const Cand *e, SolveWriteSite w) {
     for (int i = 0; i < e->nsite; i++)
         if (e->site[i].frames == w.frames && e->site[i].path == w.path) return 1;
     return 0;
 }
 
 /* `at` is the write a detection of this search stood at. */
-static void search_learn_site(Cand *e, WriteSite at) {
+static void search_learn_site(Cand *e, SolveWriteSite at) {
     if (search_wrote_at(e, at)) return;
     if (e->nsite >= e->sitecap) {
         e->sitecap = e->sitecap ? e->sitecap * 2 : 4;
@@ -1822,7 +1817,7 @@ static void cosource_learn(void *ud, const char *src) {
 }
 
 /* `joint` is the root of the value that reached the sink; `root` the member this search is delivered through. */
-static void detect_open(const char *src, const char *root, const char *joint, int cls, int pinned, WriteSite at) {
+static void detect_open(const char *src, const char *root, const char *joint, int cls, int pinned, SolveWriteSite at) {
     Cand *e;
 
     if (pinned) park_on_sender(src, root, cls);
@@ -1846,7 +1841,7 @@ static void detect_open_member(void *ud, const char *p, size_t n) {
    base joins the query and fragment sources), is searched at its own identity with that member as its root:
    its candidate is delivered through that member alone and the other member's bytes stay the observed ones,
    so a member that cannot reach the sink's context (the base's fragment, which §4.4 drops) opens nothing. */
-static void detect_open_searches(const char *src, const char *root, int cls, int pinned, WriteSite at) {
+static void detect_open_searches(const char *src, const char *root, int cls, int pinned, SolveWriteSite at) {
     DetectIds d = { src, root, 0, cls, pinned, NULL, at };
     int declared = concolic_root_declared_each(root, detect_id_owned, &d);
 
@@ -1862,7 +1857,7 @@ static void detect_open_searches(const char *src, const char *root, int cls, int
    attacker's bytes exists. The search is keyed by the value's injection identity, derived ones included,
    because that is where a substitution has to land; how the bytes arrived is asked with the value's root,
    which every concolic carries (concolic_alloc asserts provenance and root together). */
-static void detect_sink(JSContext *ctx, JSValueConst arg, int cls) {
+static void detect_sink(JSContext *ctx, JSValueConst arg, int cls, SolveWriteSite at) {
     const char *shape, *src, *root;
 
     /* The arrival census is counted here, where the three classes converge, and the concolic test with it, so a
@@ -1912,10 +1907,10 @@ static void detect_sink(JSContext *ctx, JSValueConst arg, int cls) {
        must be able to be that path. Counted, because it is a decision rather than an absence. */
     if (concolic_principal_pins(NULL, NULL)) {
         METRIC_ADD(sink_needs_sender, 1);
-        detect_open_searches(src ? src : (shape ? shape : "?"), root, cls, 1, write_site_here(ctx));
+        detect_open_searches(src ? src : (shape ? shape : "?"), root, cls, 1, at);
         return;
     }
-    detect_open_searches(src ? src : (shape ? shape : "?"), root, cls, 0, write_site_here(ctx));
+    detect_open_searches(src ? src : (shape ? shape : "?"), root, cls, 0, at);
 }
 
 /* Does this search still seed? The re-injection path is the answer: a search holds one from the moment a flow
@@ -2360,10 +2355,10 @@ static Cand *candidate_search(int sink) {
    record does not carry them. Next diff builds: the write's iteration in the name, and the sites on the 'c'
    record. Absence shows as: a resumed search parked with `substituted` above zero and `sinkStrings` 0 on a
    document whose exploration reaches its write, or a loop's record whose PoC fires another parameter's write. */
-static Cand *candidate_write(JSContext *ctx, int sink) {
+static Cand *candidate_write(int sink, SolveWriteSite at) {
     Cand *e = candidate_search(sink);
 
-    return e && search_wrote_at(e, write_site_here(ctx)) ? e : NULL;
+    return e && search_wrote_at(e, at) ? e : NULL;
 }
 
 /* The running candidate's code stands at a sink of class `sink`: noted on the flow where it is a write its own
@@ -2426,7 +2421,7 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg) {
            copy this, since a URL or markup sink runs ToString and `location = { toString(){ return
            "javascript:…" } }` is a real vector. */
         if (!(code = cand_sink_cstr(ctx, arg, 1, &rests))) return;   /* the injection did not reach this read */
-        e = candidate_write(ctx, SINK_EVAL);
+        e = candidate_write(SINK_EVAL, solve_write_site_here(ctx));
         /* Before the decline: the engine evaluates this string on return whoever owns the write. */
         if (holds_own_witness(code)) marker_handed(flow_running(), e != NULL);
         if (!e) { JS_FreeCString(ctx, code); return; }   /* another class's or another write's search */
@@ -2466,7 +2461,7 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg) {
        (solve.h), and js_eval_program_source compiles its example when it has one. The sibling sinks must not
        copy this line; detect_sink asserts the rule where all three converge. */
     if (!JS_IsString(arg) && !concolic_is(arg)) return;
-    detect_sink(ctx, arg, SINK_EVAL);   /* record the source; the breakout is searched at verify */
+    detect_sink(ctx, arg, SINK_EVAL, solve_write_site_here(ctx));   /* record the source; the breakout is searched at verify */
 }
 
 /* Whether the program the host caller holds right now came out of solve_eval_sink_source: a claim about
@@ -2581,7 +2576,7 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
         if (!concolic_candidate_delivered()) return;
         if (!(url = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
         if (holds_own_witness(url)) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
-        if (!(e = candidate_write(ctx, SINK_URL))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
+        if (!(e = candidate_write(SINK_URL, solve_write_site_here(ctx)))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(url);   /* at this search's own write; see solve_eval_sink */
         /* The partition the other classes make: the context probe carries the inert locator and no witness, a
@@ -2607,7 +2602,7 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
         JS_FreeCString(ctx, url);
         return;
     }
-    detect_sink(ctx, arg, SINK_URL);
+    detect_sink(ctx, arg, SINK_URL, solve_write_site_here(ctx));
 }
 
 /* innerHTML = arg: an HTML-context sink. Detection records the source; the candidate run re-parses the injected
@@ -2622,7 +2617,7 @@ static void html_sink_at(JSContext *ctx, JSValueConst arg) {
         if (!concolic_candidate_delivered()) return;
         if (!(html = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
         if (holds_own_witness(html)) marker_handed(flow_running(), 0);
-        if (!(e = candidate_write(ctx, SINK_HTML))) { JS_FreeCString(ctx, html); return; }   /* another class's or write's */
+        if (!(e = candidate_write(SINK_HTML, solve_write_site_here(ctx)))) { JS_FreeCString(ctx, html); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         filter_survived(html);   /* at this search's own write; see solve_eval_sink */
         {
@@ -2637,13 +2632,13 @@ static void html_sink_at(JSContext *ctx, JSValueConst arg) {
         }
         return;
     }
-    detect_sink(ctx, arg, SINK_HTML);
+    detect_sink(ctx, arg, SINK_HTML, solve_write_site_here(ctx));
 }
 
 /* A request whose scheme and host an attacker source decides: the request class. Detection records the source;
    a candidate run's request carrying the context probe is the witness, read with the document base beside it
    because a relative address's parse depends on it. */
-static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base) {
+static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at) {
     if (is_verifying()) {
         Cand *e;
         const char *s;
@@ -2652,7 +2647,7 @@ static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base) 
         if (!concolic_candidate_delivered()) return;
         /* The class is asked first: a request is no other class's sink, so another class's candidate making one
            is not an observation of that search's filter. */
-        if (!(e = candidate_write(ctx, SINK_REQUEST))) return;
+        if (!(e = candidate_write(SINK_REQUEST, at))) return;
         if (!(s = JS_ToCString(ctx, url))) return;
         filter_survived(s);
         if (strstr(s, SOLVE_URL_LOCATOR)) {
@@ -2664,7 +2659,7 @@ static void request_sink_at(JSContext *ctx, JSValueConst url, const char *base) 
         JS_FreeCString(ctx, s);
         return;
     }
-    detect_sink(ctx, url, SINK_REQUEST);
+    detect_sink(ctx, url, SINK_REQUEST, at);
 }
 
 /* The request class's fire oracle: a candidate run's request leaving the engine (solver/request_observe.h) for
@@ -2709,11 +2704,11 @@ void solve_html_sink(JSContext *ctx, JSValueConst arg) {
     html_sink_at(ctx, arg);
     thread_work_analysis_end(&a);
 }
-void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base) {
+void solve_request_sink(JSContext *ctx, JSValueConst url, const char *base, SolveWriteSite at) {
     ThreadWorkAnalysis a;
 
     thread_work_analysis_begin(&a);
-    request_sink_at(ctx, url, base);
+    request_sink_at(ctx, url, base, at);
     thread_work_analysis_end(&a);
 }
 void solve_request_parked(JSContext *ctx, const FetchRequest *req) {
@@ -2899,7 +2894,7 @@ static void refire_seed(JSContext *ctx, Refire *rf)
 
     if (created) e->by_recipe = 1;
     cand_learn_root(e, r->root);
-    for (int i = 0; i < r->nwrite; i++) search_learn_site(e, (WriteSite){ r->write[i].frames, r->write[i].path });
+    for (int i = 0; i < r->nwrite; i++) search_learn_site(e, (SolveWriteSite){ r->write[i].frames, r->write[i].path });
     e->tried++;
     e->resumed++;
     g_cands_seeded++;
