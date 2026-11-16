@@ -184,6 +184,12 @@ METRIC(floor_owners_kib, "floorOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine
 /* …and the same partition at this census, of the live bytes it sums to (engine_live_owners_json). */
 METRIC(live_kib, "liveKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(live_owners_kib, "liveOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
+/* …and the `js` row of each partition by what holds it inside the runtime, `unwalked` the remainder
+   (engine_floor_js_owners_json, engine_live_js_owners_json), with the KiB of this census's object rows a flow
+   created rather than the baseline. */
+METRIC(floor_js_owners_kib, "floorJsOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
+METRIC(js_owners_kib, "jsOwnersKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", OBJECT)
+METRIC(js_flow_born_kib, "jsFlowBornKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 /* …and from the same walk every member's snapshot bytes against its recipe bytes, `[members, snapshot KiB,
    recipe KiB]` per bit length of the snapshot bytes, per Flow::born and per bit length of the re-execution work
    since birth, each partitioning `membersCounted`, with that work summed in `memberReworkWork`

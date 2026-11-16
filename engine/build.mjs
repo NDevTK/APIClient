@@ -145,7 +145,7 @@ const coldFields = sourceFact(() => censusDefRowSet(["cold"],
    "outOfProgramsAtTheLadderUnits", "programCursors",
    "programsAhead", "epDoors", "epAddressClass", "epWitnessClass",
    "ramLimitSource", "saleCensus", "parkCrossGaps", "floorChainStubRecByClass", "recFrozenByClass", "chainRecByClass",
-   "restRefusedBits", "floorOwnersKiB", "liveOwnersKiB", "memberSnapBits", "memberBorn", "memberReworkBits", "concolicKiB"],
+   "restRefusedBits", "floorOwnersKiB", "liveOwnersKiB", "floorJsOwnersKiB", "jsOwnersKiB", "memberSnapBits", "memberBorn", "memberReworkBits", "concolicKiB"],
   "the @COLD reader states which rows it requires of the frontier census, and it takes that set from the " +
   "composer's declaration rather than from a list beside it"));
 /* Checks that `parts` sum to `total` within one census, before any reading quotes them. The engine asserts
@@ -3534,6 +3534,17 @@ function censusReading(out) {
           throw new Error(`[build] the @COLD census's ${obj} ${JSON.stringify(x[obj])} does not partition ` +
                           `${total} ${x[total]}: each owner is a KiB count of at least 0 and \`unnamed\` is the ` +
                           `remainder`);
+      }
+    /* Each partition's `js` row is partitioned again by what holds it inside the runtime, `unwalked` the
+       remainder (solver/engine.c's engine_js_owners_json). */
+    for (const x of [c.a, c.b])
+      for (const [obj, owners] of [["floorJsOwnersKiB", "floorOwnersKiB"], ["jsOwnersKiB", "liveOwnersKiB"]]) {
+        const rows = Object.entries(x[obj]);
+        if (!rows.length || rows.some(([, v]) => !Number.isInteger(v) || v < 0) ||
+            rows.reduce((t, [, v]) => t + v, 0) !== x[owners].js)
+          throw new Error(`[build] the @COLD census's ${obj} ${JSON.stringify(x[obj])} does not partition ` +
+                          `${owners}.js ${x[owners].js}: each row is a KiB count of at least 0 and \`unwalked\` ` +
+                          `is the remainder`);
       }
     /* The members by snapshot bytes, by birth and by re-execution work partition `membersCounted`, each row
        `[members, snapshot KiB, recipe KiB]` (solver/engine.c's engine_members_json); the values' records lie within

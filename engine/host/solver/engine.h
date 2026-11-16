@@ -1299,6 +1299,11 @@ void engine_floor_owners_json(char *buf, size_t cap);
 /* The same partition taken now, into `buf`; returns the live KiB its rows sum to. One walk of the registry, the
    chains and the runtime's objects. */
 long engine_live_owners_json(char *buf, size_t cap);
+/* The `js` row of the floor's last partition, and of the one engine_live_owners_json took last, by what holds it
+   inside the runtime (quickjs.h's JS_HeapCensus), as KiB rows summing to that row. The live form returns the KiB
+   of its object rows whose objects a flow created. */
+void engine_floor_js_owners_json(char *buf, size_t cap);
+long engine_live_js_owners_json(char *buf, size_t cap);
 /* From that walk, every member's snapshot bytes (a resident member's own head, a written stub's serialized bytes)
    against its recipe bytes (decisions and replies by digest since birth), each row
    `[members, snapshotKiB, recipeKiB]`: by the bit length of the snapshot bytes into `snap`, by Flow::born into

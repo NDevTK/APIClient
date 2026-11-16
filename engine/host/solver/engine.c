@@ -13836,6 +13836,7 @@ typedef struct {
     long tables, table_holders, paid_lists, paid_holders;
     int64_t rework;
     ConcolicRecordBytes conc;
+    JSHeapCensus heap;   /* the `js` owner's bytes by what holds them inside the runtime */
 } EngineOwners;
 
 static int engine_bit_length(int64_t v) {
@@ -13928,6 +13929,7 @@ static void engine_owners_walk(EngineOwners *w) {
         cow_chain_split_stub(f->delta, &w->stub);
     }
     w->own[FLOOR_OWN_JS] = (long)lc.backing_size;
+    JS_HeapCensus(rt, &w->heap);
     w->own[FLOOR_OWN_JS_RECORDS] = (long)JS_RecordHeldBlocks(rt, c_alloc_block);
     concolic_records_census(rt, c_alloc_block, &w->conc);
     DCHECKF((long)(w->conc.rec + w->conc.shape + w->conc.src + w->conc.root + w->conc.ident + w->conc.other) <=
@@ -13990,12 +13992,39 @@ static void engine_owners_json(const EngineOwners *w, char *buf, size_t cap) {
 
 void engine_floor_owners_json(char *buf, size_t cap) { engine_owners_json(&g_floor, buf, cap); }
 
+/* `w`'s `js` owner by what holds it inside the runtime (quickjs.h's JSHeapOwner), as KiB rows with `unwalked` the
+   remainder, so the rows sum to the `js` row exactly. */
+static void engine_js_owners_json(const EngineOwners *w, char *buf, size_t cap) {
+    size_t hi = 0;
+    long kib = 0;
+
+    DCHECK(buf != NULL && cap > 2, "a heap census was composed into nothing");
+    buf[hi++] = '{';
+    for (int k = 0; k < JS_HEAP_OWNER_N; k++) {
+        long v = k < JS_HEAP_UNWALKED ? (long)(w->heap.own[k] / 1024) : w->own[FLOOR_OWN_JS] / 1024 - kib;
+        int n = snprintf(buf + hi, cap - hi, "%s\"%s\":%ld", k ? "," : "", JS_HeapOwnerName((JSHeapOwner)k), v);
+
+        DCHECKF(n > 0 && (size_t)n < cap - hi, "a heap census overran its %zu bytes at row %d", cap, k);
+        hi += (size_t)n;
+        kib += v;
+    }
+    buf[hi++] = '}';
+    buf[hi] = 0;
+}
+
+void engine_floor_js_owners_json(char *buf, size_t cap) { engine_js_owners_json(&g_floor, buf, cap); }
+
 static EngineOwners g_live_owners;
 
 long engine_live_owners_json(char *buf, size_t cap) {
     engine_owners_walk(&g_live_owners);
     engine_owners_json(&g_live_owners, buf, cap);
     return g_live_owners.live / 1024;
+}
+
+long engine_live_js_owners_json(char *buf, size_t cap) {
+    engine_js_owners_json(&g_live_owners, buf, cap);
+    return (long)(g_live_owners.heap.flow_born / 1024);
 }
 
 /* Rows `"name":[members,snapshotKiB,recipeKiB]` from `rows[i]`, KiB rounded down. */

@@ -1000,6 +1000,40 @@ JS_EXTERN size_t JS_RecordHeldBlocks(JSRuntime *rt, size_t (*block)(const void *
 JS_EXTERN void JS_RecordsOfClassEach(JSRuntime *rt, JSClassID id, size_t (*block)(const void *p),
                                      void (*visit)(const void *rec, size_t owned, void *ud), void *ud);
 JS_EXTERN void JS_DumpMemoryUsage(FILE *fp, const JSMemoryUsage *s, JSRuntime *rt);
+/* The runtime's backing bytes (JSLiveCounts' `backing_size`) by what holds them, one walk of the arenas, the GC
+   object lists, the string list and the job queues, allocating nothing. Each block is counted at what its backing
+   request costs (a small block at its size class, a large one with its prefix), so the rows sum to `backing_size`;
+   `unwalked` is what no row reaches (ropes, class-private blocks outside records, compile-time buffers), stated
+   rather than assumed zero. The object rows hold each object's block, its property array, a fast array's elements,
+   a function's closure-cell array and a record's runtime-memory blocks; `flow_born` is the part of those rows whose
+   objects a flow created (generation above zero) rather than the baseline. */
+typedef enum JSHeapOwner {
+    JS_HEAP_ARENA_FREE,   /* small-block arenas' free blocks and headers */
+    JS_HEAP_PLAIN,        /* ordinary objects */
+    JS_HEAP_ARRAYS,       /* arrays and arguments objects */
+    JS_HEAP_FUNCTIONS,    /* function objects of every kind */
+    JS_HEAP_PROMISES,     /* promises and their resolving functions */
+    JS_HEAP_COROUTINES,   /* generator and async objects */
+    JS_HEAP_HOST,         /* the embedder's classes */
+    JS_HEAP_BUILTIN,      /* every other built-in class */
+    JS_HEAP_BYTECODE,     /* function bytecode with its line table, source and network sites */
+    JS_HEAP_SHAPES,
+    JS_HEAP_VAR_REFS,     /* closure cells */
+    JS_HEAP_ACTIVATIONS,  /* async activations with their frames: parked continuations */
+    JS_HEAP_CONTEXTS,     /* realms with their prototype and constructor tables */
+    JS_HEAP_STRINGS,
+    JS_HEAP_ATOMS,        /* atom strings, the atom table and its hash */
+    JS_HEAP_JOBS,         /* queued jobs and tasks */
+    JS_HEAP_RUNTIME,      /* the runtime, its class table and its shape hash */
+    JS_HEAP_UNWALKED,
+    JS_HEAP_OWNER_N
+} JSHeapOwner;
+typedef struct JSHeapCensus {
+    size_t own[JS_HEAP_OWNER_N];
+    size_t flow_born;
+} JSHeapCensus;
+JS_EXTERN void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out);
+JS_EXTERN const char *JS_HeapOwnerName(JSHeapOwner k);
 
 /* atom support */
 #define JS_ATOM_NULL 0

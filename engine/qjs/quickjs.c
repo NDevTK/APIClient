@@ -12094,6 +12094,154 @@ void JS_RecordsOfClassEach(JSRuntime *rt, JSClassID id, size_t (*block)(const vo
         }
 }
 
+/* The backing bytes the block at `ptr` (one js_malloc handed out, or NULL) holds: its size class for a small
+   block, its prefix, header and usable bytes for a large one, nothing for the zero-size block. JS_HeapCensus's
+   unit, in which backing_size is kept. */
+static _Thread_local JSRuntime *g_heap_census_rt;
+static size_t js_block_backing(const void *ptr)
+{
+    const JSMallocBlockHeader *b;
+
+    if (!ptr)
+        return 0;
+    b = container_of(ptr, JSMallocBlockHeader, user_data);
+    if (b->u.block_idx != JS_ARENA_FREE_NIL)
+        return arena_block_sizes[b->block_size_idx];
+    if (b == arena_zero_block(g_heap_census_rt))
+        return 0;
+    return large_block_backing(((const JSLargeBlockPrefix *)b - 1)->size);
+}
+
+static JSHeapOwner js_heap_object_owner(JSClassID id)
+{
+    if (id >= JS_CLASS_INIT_COUNT)
+        return JS_HEAP_HOST;
+    switch (id) {
+    case JS_CLASS_OBJECT:
+        return JS_HEAP_PLAIN;
+    case JS_CLASS_ARRAY: case JS_CLASS_ARGUMENTS: case JS_CLASS_MAPPED_ARGUMENTS:
+        return JS_HEAP_ARRAYS;
+    case JS_CLASS_C_FUNCTION: case JS_CLASS_BYTECODE_FUNCTION: case JS_CLASS_BOUND_FUNCTION:
+    case JS_CLASS_C_FUNCTION_DATA: case JS_CLASS_C_CLOSURE: case JS_CLASS_GENERATOR_FUNCTION:
+    case JS_CLASS_ASYNC_GENERATOR_FUNCTION: case JS_CLASS_WRAPPED_FUNCTION:
+        return JS_HEAP_FUNCTIONS;
+    case JS_CLASS_PROMISE: case JS_CLASS_PROMISE_RESOLVE_FUNCTION: case JS_CLASS_PROMISE_REJECT_FUNCTION:
+    case JS_CLASS_ASYNC_FUNCTION_RESOLVE: case JS_CLASS_ASYNC_FUNCTION_REJECT:
+        return JS_HEAP_PROMISES;
+    case JS_CLASS_GENERATOR: case JS_CLASS_ASYNC_FUNCTION: case JS_CLASS_ASYNC_GENERATOR:
+    case JS_CLASS_ASYNC_FROM_SYNC_ITERATOR:
+        return JS_HEAP_COROUTINES;
+    default:
+        return JS_HEAP_BUILTIN;
+    }
+}
+
+const char *JS_HeapOwnerName(JSHeapOwner k)
+{
+    static const char *const names[JS_HEAP_OWNER_N] = {
+        "arenaFree", "plain", "arrays", "functions", "promises", "coroutines", "host", "builtin", "bytecode",
+        "shapes", "varRefs", "activations", "contexts", "strings", "atoms", "jobs", "runtime", "unwalked",
+    };
+    DCHECK((unsigned)k < JS_HEAP_OWNER_N, "a heap owner outside JSHeapOwner was asked for its name");
+    return names[k];
+}
+
+void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out)
+{
+    struct list_head *gc_heads[8] = { &rt->gc_obj_list, &rt->gc_zero_ref_count_list, &rt->gc_cycle.pending,
+                                      &rt->gc_cycle.decref_done, &rt->gc_cycle.scan_done, &rt->tmp_obj_list,
+                                      &rt->gc_cycle.zombies, &rt->gc_ctx_sweep_list };
+    struct list_head *job_heads[3] = { &rt->job_list, &rt->task_list, &rt->baseline_call_list };
+    struct list_head *el;
+    size_t named = 0;
+
+    memset(out, 0, sizeof *out);
+    g_heap_census_rt = rt;
+    for (int i = 0; i < JS_ARENA_BLOCK_SIZE_COUNT; i++)
+        list_for_each(el, &rt->arena_state.arena_list[i]) {
+            const JSArena *ar = list_entry(el, JSArena, link);
+            out->own[JS_HEAP_ARENA_FREE] += arena_backing(ar) - (size_t)ar->n_used_blocks * arena_block_sizes[i];
+        }
+    for (int h = 0; h < 8; h++)
+        list_for_each(el, gc_heads[h]) {
+            JSGCObjectHeader *gp = list_entry(el, JSGCObjectHeader, link);
+
+            switch (JS_GC_TYPE(gp)) {
+            case JS_GC_OBJ_TYPE_JS_OBJECT: {
+                JSObject *p = (JSObject *)gp;
+                const JSRecordLayout *l = rt->class_array[p->class_id].record;
+                size_t n = js_block_backing(p) + js_block_backing(p->prop);
+
+                if ((p->class_id == JS_CLASS_ARRAY || p->class_id == JS_CLASS_ARGUMENTS) && p->fast_array)
+                    n += js_block_backing(p->u.array.u.values);
+                if (p->class_id == JS_CLASS_BYTECODE_FUNCTION)
+                    n += js_block_backing(p->u.func.var_refs);
+                if (l && p->u.opaque) {
+                    l = js_record_concrete(l, p->u.opaque);
+                    if (l->runtime_memory)
+                        n += js_block_backing(p->u.opaque) + js_record_blocks(p->u.opaque, l, js_block_backing);
+                }
+                out->own[js_heap_object_owner(p->class_id)] += n;
+                if (p->flow_gen)
+                    out->flow_born += n;
+                break;
+            }
+            case JS_GC_OBJ_TYPE_FUNCTION_BYTECODE: {
+                const JSFunctionBytecode *b = (const JSFunctionBytecode *)gp;
+
+                out->own[JS_HEAP_BYTECODE] += js_block_backing(b) + js_block_backing(b->pc2line_buf) +
+                                              js_block_backing(b->source) +
+                                              (b->net_site_count ? js_block_backing(b->net_sites) : 0);
+#if APICLIENT_DEV
+                out->own[JS_HEAP_BYTECODE] += js_block_backing(b->stack_level_tab);
+#endif
+                break;
+            }
+            case JS_GC_OBJ_TYPE_SHAPE:
+                out->own[JS_HEAP_SHAPES] += js_block_backing(gp);
+                break;
+            case JS_GC_OBJ_TYPE_VAR_REF:
+                out->own[JS_HEAP_VAR_REFS] += js_block_backing(gp);
+                break;
+            case JS_GC_OBJ_TYPE_ASYNC_FUNCTION: {
+                const JSAsyncFunctionData *a = (const JSAsyncFunctionData *)gp;
+
+                out->own[JS_HEAP_ACTIVATIONS] += js_block_backing(a) +
+                                                 (a->is_active ? js_block_backing(a->func_state.frame.arg_buf) : 0);
+                break;
+            }
+            case JS_GC_OBJ_TYPE_JS_CONTEXT: {
+                const JSContext *c = (const JSContext *)gp;
+
+                out->own[JS_HEAP_CONTEXTS] += js_block_backing(c) + js_block_backing(c->class_proto) +
+                                              js_block_backing(c->class_ctor);
+                break;
+            }
+            default:
+                DFAIL("a GC list holds an object of a type JSGCObjectTypeEnum does not name");
+                break;
+            }
+        }
+    list_for_each(el, &rt->string_list) {
+        const JSString *str = list_entry(el, JSString, link);
+
+        out->own[str->atom_type ? JS_HEAP_ATOMS : JS_HEAP_STRINGS] += js_block_backing(str);
+    }
+    out->own[JS_HEAP_ATOMS] += js_block_backing(rt->atom_array) + js_block_backing(rt->atom_hash);
+    for (int q = 0; q < 3; q++)
+        list_for_each(el, job_heads[q])
+            out->own[JS_HEAP_JOBS] += js_block_backing(list_entry(el, JSJobEntry, link));
+    out->own[JS_HEAP_RUNTIME] = sizeof(JSRuntime) + js_block_backing(rt->class_array) +
+                                js_block_backing(rt->shape_hash);
+    for (int k = 0; k < JS_HEAP_UNWALKED; k++)
+        named += out->own[k];
+    DCHECKF(named <= rt->malloc_state.backing_size, "the heap census names %zu backing bytes of the %zu the runtime "
+            "holds — a block was counted under two owners, or a list holds a block the runtime freed",
+            named, rt->malloc_state.backing_size);
+    out->own[JS_HEAP_UNWALKED] = rt->malloc_state.backing_size - named;
+    g_heap_census_rt = NULL;
+}
+
 int JS_LiveCountsAgree(JSRuntime *rt, const JSMemoryUsage *walk)
 {
     struct list_head *heads[5] = { &rt->gc_zero_ref_count_list, &rt->gc_cycle.pending, &rt->gc_cycle.decref_done,
