@@ -27951,42 +27951,25 @@ TF_UNIT void probes_keyfork(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* Whether some value of `pname` on a record of `url` satisfies `holds`. */
-static int rx_param_holds(const char *js, const char *url, const char *pname, int (*holds)(const char *b, size_t n)) {
-    EmittedRec r[EMITTED_REC_MAX];
-    const char *v, *b;
-    size_t m;
-    int cnt = emitted_records(js, url, r, EMITTED_REC_MAX);
-
-    for (int i = 0; i < cnt; i++)
-        for (v = param_values_in(&r[i], pname); v && (v = param_value_next(v, &b, &m)) != NULL; )
-            if (holds(b, m)) return 1;
-    return 0;
-}
-static int rx_digits3(const char *b, size_t n) {
-    for (size_t i = 0; i < n; i++) if (b[i] < '0' || b[i] > '9') return 0;
-    return n >= 3;
-}
-static int rx_user_prefix(const char *b, size_t n) { return n >= 5 && !memcmp(b, "user-", 5); }
-static int rx_admin(const char *b, size_t n) { return memmem(b, n, "admin", 5) != NULL; }
-
-/* The rows of the `regexfacet` document (fixture/regexfacet.h): each test's true arm sends an example its
-   pattern matches. */
+/* The rows of the `regexfacet` document (fixture/regexfacet.h): each test's true arm sends a request whose `u`
+   record states the test it passed. @H picks no string a pattern matches, so the arm's claim is the predicate,
+   the method and pattern beside the arm it took, as a String method's test is filed (concolic_strpred_file). */
 TF_UNIT void probes_regexfacet(const char *js, Probe *tab, int *n) {
-    static const char *const url[] = { "/api/rx-digits", "/api/rx-prefix", "/api/rx-contains" };
-    static const char *const name[] = { "rx-digits", "rx-prefix", "rx-contains" };
-    static int (*const holds[])(const char *, size_t) = { rx_digits3, rx_user_prefix, rx_admin };
-    Probe rows[3];
+    static const char *const url[] = { "/api/rx-digits", "/api/rx-prefix", "/api/rx-contains", "/api/rx-startswith" };
+    static const char *const name[] = { "rx-digits", "rx-prefix", "rx-contains", "rx-startswith-control" };
+    static const char *const pattern[] = { "^[0-9]{3,}$", "^user-", "admin", "user-" };
+    Probe rows[4];
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         const char *why = NULL;
         int tt = 1;
 
         fold_row(&tt, &why, emitted_record_has(js, url[i], "\"driven\":false"),
                  "NOT REACHED: the test's true arm never sent its request");
-        fold_row(&tt, &why, rx_param_holds(js, url[i], "u", holds[i]),
-                 "the test's true arm sent no `u` its pattern matches: the arm's domain does not state what the "
-                 "test answered");
+        fold_row(&tt, &why, emitted_record_has_both(js, url[i], "\"predicates\":[", pattern[i]),
+                 "the test's true arm sent a `u` whose record states no predicate naming the pattern: a RegExp "
+                 "test over an unknown subject files nothing on the subject, so the arm's domain says nothing of "
+                 "what the test answered");
         rows[i] = (Probe){ name[i], tt, url[i], SESS_EXPLORE, why };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));

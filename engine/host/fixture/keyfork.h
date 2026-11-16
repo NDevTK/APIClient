@@ -1,6 +1,7 @@
-/* THE COMPUTED-KEY DOCUMENT: a routing table read at an attacker-chosen key. ECMAScript §13.3.2.1's `routes[k]`
-   is §10.1.8.1 OrdinaryGet at the key the fragment names, so the read partitions into one arm per key the table
-   holds and one where it holds none, and each handler's request is the page's own act on its arm, never a drive.
+/* THE COMPUTED-KEY DOCUMENT: a routing table read at an attacker-chosen key. ECMAScript §13.3.2.1 Runtime
+   Semantics: Evaluation of `routes[k]` reaches §10.1.8.1 OrdinaryGet at the key the fragment names, so the read
+   partitions into one arm per key the table holds and one where it holds none, and each handler's request is the
+   page's own act on its arm, never a drive.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_KEYFORK_H
