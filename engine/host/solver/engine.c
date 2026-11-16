@@ -14064,34 +14064,41 @@ static void sale_tally_json(JsonBuf *b, const char *key, const SaleTally *t, int
 /* The values a written member's bytes hold, each a reference the list owns: its function, its register, its
    drive's claim, its agent's jobs (SALE_WRITE_FIXED), then its delta head's values in the order
    cow_delta_head_write hands them, then its DOM head's (`n_dom` of them, dom_cow_head_values); and the head's
-   closure cells, likewise; and its activations, borrowed, which the graph writes as roots beside the values. */
+   closure cells, likewise; and its activations, borrowed, which the graph writes as roots beside the values.
+   Gathered inside the sale's funded block, so a refused growth is the sale's refusal (`refused`, answered by
+   sale_write_gaps): the reference handed over is given back and nothing more is kept. */
 enum { SALE_WRITE_FIXED = 4 };
-typedef struct { JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; int n_dom; } SaleVals;
+typedef struct {
+    JSValue *v; int n, cap; void **c; int nc, capc; void **a; int na, capa; int n_dom; int refused;
+} SaleVals;
+/* Grows one of the list's arrays to hold one more of `size` bytes each; 0, marking the list refused, if refused. */
+static int sale_vals_grow(SaleVals *l, void **arr, int n, int *cap, int first, size_t size) {
+    void *g;
+
+    if (l->refused) return 0;
+    if (n < *cap) return 1;
+    g = realloc(*arr, size * (size_t)(*cap ? *cap * 2 : first));
+    if (g == NULL) { l->refused = 1; return 0; }
+    *arr = g;
+    *cap = *cap ? *cap * 2 : first;
+    return 1;
+}
 static void sale_val_take(JSValue v, void *arg) {
     SaleVals *l = arg;
-    if (l->n == l->cap) {
-        JSValue *g = realloc(l->v, sizeof *g * (size_t)(l->cap = l->cap ? l->cap * 2 : 64));
-        CHECK(g != NULL, "engine: OOM gathering a sold member's values for its write");
-        l->v = g;
-    }
+    if (!sale_vals_grow(l, (void **)&l->v, l->n, &l->cap, 64, sizeof *l->v)) { JS_FreeValue(g_sess_ctx, v); return; }
     l->v[l->n++] = v;
 }
 static void sale_cell_take(void *cell, void *arg) {
     SaleVals *l = arg;
-    if (l->nc == l->capc) {
-        void **g = realloc(l->c, sizeof *g * (size_t)(l->capc = l->capc ? l->capc * 2 : 16));
-        CHECK(g != NULL, "engine: OOM gathering a sold member's cells for its write");
-        l->c = g;
+    if (!sale_vals_grow(l, (void **)&l->c, l->nc, &l->capc, 16, sizeof *l->c)) {
+        JS_VarRefUnref(g_sess_ctx, cell);
+        return;
     }
     l->c[l->nc++] = cell;
 }
 static void sale_act_take(void *act, void *arg) {
     SaleVals *l = arg;
-    if (l->na == l->capa) {
-        void **g = realloc(l->a, sizeof *g * (size_t)(l->capa = l->capa ? l->capa * 2 : 4));
-        CHECK(g != NULL, "engine: OOM gathering a sold member's activations for its write");
-        l->a = g;
-    }
+    if (!sale_vals_grow(l, (void **)&l->a, l->na, &l->capa, 4, sizeof *l->a)) return;
     l->a[l->na++] = act;
 }
 static void sale_vals_free(SaleVals *l) {
@@ -14168,6 +14175,7 @@ static int sale_write_gaps(Flow *f, SaleVals *vals, uint8_t **head, size_t *head
         *head_n = cow_delta_head_write(g_sess_ctx, (const CowDelta *)f->delta, sale_val_take, sale_cell_take,
                                        sale_act_take, vals, head);
     vals->n_dom = dom_cow_head_values(f->dom, f->dom_n, sale_val_take, vals);
+    if (vals->refused || (hg.n == 0 && f->delta && *head == NULL)) return -1;
     gr = (JSFlowGraphRoots){ .vals = vals->v, .frames = frames, .parked = parked, .acts = vals->a,
                              .n_vals = vals->n, .n_frames = frames[0] != NULL, .n_parked = parked[0] != NULL,
                              .n_acts = vals->na, .refusable = true };
@@ -14326,7 +14334,8 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
    bytes or its recipe hold. A member whose every part has a writer is written (sale_write) and its pick
    restores it; any other keeps its recipe and its pick rebuilds it from the baseline (engine_sale_rebuild), both
    within the session. No request is cancelled. A funded sale whose census or survey the allocator refuses inside
-   the block it gave back is withdrawn before anything leaves the member, answering 0: it stays resident and the
+   the block it gave back (its gather of the write's roots and head bytes among them) is withdrawn before anything
+   leaves the member, answering 0: it stays resident and the
    refused need sizes the next block; one whose write is refused after the hand-backs waits as an unfunded one.
    Named residual. Not covered: whether a member is written is decided by its writers, not by whether storing its
    bytes costs less than re-executing its recipe. Next diff builds: the writers the outcome's gap tally names, most

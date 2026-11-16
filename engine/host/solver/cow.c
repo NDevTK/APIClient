@@ -2987,19 +2987,20 @@ void cow_chain_fill(CowDelta *d) {
     }
 }
 
-/* A written head's bytes, grown by doubling.
+/* A written head's bytes, grown by doubling; a refused growth marks the write refused and puts nothing more.
    Named residual. Not covered: a head past a page is written into one block its size, which the stub keeps as one
    (flow.h's FlowSold `head`) and the disk tier takes as one part. Next diff builds: the written head in pages,
    taken by the stub's record and its disk-tier write as parts. Absence shows as: `saleRefused` above zero while a
    sold member's head (`memberSnapBits`) spans more bytes than a page. */
-typedef struct { uint8_t *b; size_t n, cap; } CowBytes;
+typedef struct { uint8_t *b; size_t n, cap; int refused; } CowBytes;
 static void cow_bytes_put(CowBytes *o, const void *p, size_t n) {
+    if (o->refused) return;
     if (o->n + n > o->cap) {
         size_t c = o->cap ? o->cap : 256;
         uint8_t *g;
         while (c < o->n + n) c *= 2;
         g = realloc(o->b, c);
-        CHECK(g != NULL, "cow: OOM writing a sold member's head");
+        if (g == NULL) { o->refused = 1; return; }
         o->b = g; o->cap = c;
     }
     memcpy(o->b + o->n, p, n);
@@ -3118,6 +3119,11 @@ size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSVa
                 cow_rec_vals(ctx, e->rec, e->a_cur, take, arg);
             }
         }
+    }
+    if (o.refused) {
+        free(o.b);
+        *bytes = NULL;
+        return 0;
     }
     *bytes = o.b;
     return o.n;

@@ -682,7 +682,8 @@ void cow_delta_head_census(const CowDelta *d, void (*val)(JSValueConst v, void *
    read only in the process that wrote them. Every kind but a property slot, a closure cell, a component's bytes
    or record, a shared async object's settlement and an await continuation's activation swap is unwritten:
    `gaps` names each such entry of a parked head ("delta map", "delta coroutine", "delta " and a state kind),
-   and the write asserts there is none. */
+   and the write asserts there is none. Answers 0 with `*bytes` NULL when the allocator refused the bytes'
+   storage; every value, cell and activation already handed over is the callee's either way. */
 void   cow_delta_head_gaps(const CowDelta *d, void (*gap)(const char *kind, void *arg), void *arg);
 size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSValue v, void *arg),
                             void (*take_cell)(void *cell, void *arg), void (*take_act)(void *act, void *arg),
