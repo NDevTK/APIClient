@@ -314,6 +314,7 @@ static const char      *sink_name(int sink);
 static int              sink_class_of_name(const char *name);
 /* Declared here for the fire marker, which solve_init installs above the store's definition. */
 static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act);
+static int  refire_fired(JSContext *ctx, const Flow *f, char *acts);
 static Cand *search_of(const char *src, int sink);
 
 /* A fire-verified PoC. The sink is held as its class, because every fact the reproduction envelope states (CSP,
@@ -323,8 +324,21 @@ static Cand *search_of(const char *src, int sink);
 /* `pre` is the precondition the fired run proved its bytes rest on (record_sink), owned; NULL where none. */
 /* `gates` is the JSON array of the attacker sources beside the root the fired run delivered (emit_gates), NULL for
    none. `attack` is the attacker's ordered steps the fired world delivered (attack_json), owned. */
+/* `fired` is the fired flow's own recipe (fired_recipe_take), which a re-fire (solve_refire) replays from the
+   baseline with another marker in the witness's slot; `rf` the re-fires asked of this finding, `rf_seeded` the
+   cursor of those seeded. */
+typedef struct {
+    void *path;       /* decide_freeze_path at the fire: a reference on the frozen segment */
+    FlowAcct *acct;   /* the fired flow's family account (flow_route_hold), the one its re-fire joins */
+    uint64_t *chain; int *chain_doc; int chain_n;   /* the drives that flow had called, as cand_learn_path takes */
+    char *payload;    /* the substitution it carried, before concolic_candidate_poc shaped the record's `poc` */
+    char *dl;         /* its deliveries (flow_deliveries_text), NULL for none */
+} FiredRecipe;
+/* One re-fire: the session marker it carries, and once its flow fired, the record's bytes for that session (`poc`,
+   `attack`, and `acts` where the finding states acts), all owned; `poc` NULL until the fire. */
+typedef struct { char *marker; char *poc; char *attack; char *acts; } Refire;
 typedef struct { int cls; char *source; char *root; char *poc; char *acts; int under_act; char *pre; char *gates;
-                 char *attack; }
+                 char *attack; FiredRecipe fired; Refire *rf; int nrf, rf_seeded; }
         Finding;
 static Finding *g_sinks = NULL; static int g_sinks_n = 0, g_sinks_cap = 0;
 
@@ -439,6 +453,7 @@ static void fire_observed(JSContext *ctx, Flow *f) {
             return;
         }
     }
+    if (refire_fired(ctx, f, acts)) return;
     record_sink(ctx, sink_class_of_name(fire_target_sink(&f->fire)), f->cand_src, f->cand_payload, acts,
                 acts != NULL);
 }
@@ -461,18 +476,17 @@ const char *solve_witness(void)
     return g_witness;
 }
 
-/* The witness a candidate's own payload carries, into `w` (WITNESS_HEAD, its marker, WITNESS_TAIL), or NULL for a
-   payload that carries none, which is a probe. The marker is a slot of the candidate's bytes rather than of the
-   instance, so every partition and the fire oracle ask the running flow's own witness: a candidate built with
-   another marker than the instance's fires under that marker. */
+/* The witness `payload` carries, into `w` (WITNESS_HEAD, its marker, WITNESS_TAIL), or NULL for a payload that
+   carries none, which is a probe. The marker is a slot of the candidate's bytes rather than of the instance, so
+   every partition and the fire oracle ask the running flow's own witness: a candidate built with another marker
+   than the instance's (a re-fire, solve_refire) fires under that marker. */
 typedef char CandWitness[sizeof g_witness];
-static const char *cand_witness(const Flow *f, CandWitness w)
+static const char *payload_witness(const char *payload, CandWitness w)
 {
     const char *h, *m;
     size_t n;
 
-    DCHECK(f != NULL && f->cand_payload != NULL, "a candidate's witness was asked of no flow, or of one with no payload");
-    if (!(h = strstr(f->cand_payload, WITNESS_HEAD))) return NULL;
+    if (!(h = strstr(payload, WITNESS_HEAD))) return NULL;
     m = h + sizeof WITNESS_HEAD - 1;
     n = strspn(m, "0123456789");
     DCHECK(n == SOLVE_WITNESS_MARKER_DIGITS && m[0] != '0' && !strncmp(m + n, WITNESS_TAIL, sizeof WITNESS_TAIL - 1),
@@ -481,6 +495,52 @@ static const char *cand_witness(const Flow *f, CandWitness w)
            "outside the derivations");
     snprintf(w, sizeof(CandWitness), "%s%.*s%s", WITNESS_HEAD, (int)n, m, WITNESS_TAIL);
     return w;
+}
+
+static const char *cand_witness(const Flow *f, CandWitness w)
+{
+    DCHECK(f != NULL && f->cand_payload != NULL, "a candidate's witness was asked of no flow, or of one with no payload");
+    return payload_witness(f->cand_payload, w);
+}
+
+/* The marker digits of witness `w` (payload_witness's), borrowed from it. */
+static const char *witness_marker_of(const char *w) { return w + sizeof WITNESS_HEAD - 1; }
+
+/* Whether `marker` is of the witness marker's class: SOLVE_WITNESS_MARKER_DIGITS decimal digits, the first not
+   zero. */
+static int witness_marker_is(const char *marker)
+{
+    size_t n = strlen(marker);
+
+    return n == SOLVE_WITNESS_MARKER_DIGITS && strspn(marker, "0123456789") == n && marker[0] != '0';
+}
+
+/* A fire of flow `f` that is a re-fire (solve_refire) of a finding: its record's bytes for the re-fire's session,
+   composed from this world as record_sink composes the finding's, taking `acts`. Answers 0, taking nothing, for a
+   fire whose marker no re-fire of its finding carries. A re-fire pays nothing: the finding is the identity. */
+static int refire_fired(JSContext *ctx, const Flow *f, char *acts)
+{
+    int cls = sink_class_of_name(fire_target_sink(&f->fire));
+    CandWitness w;
+    const Cand *e;
+    Refire *rf = NULL;
+
+    if (!cand_witness(f, w)) return 0;
+    for (int i = 0; i < g_sinks_n && !rf; i++) {
+        if (g_sinks[i].cls != cls || strcmp(g_sinks[i].source, f->cand_src)) continue;
+        for (int k = 0; k < g_sinks[i].nrf && !rf; k++)
+            if (!strncmp(g_sinks[i].rf[k].marker, witness_marker_of(w), SOLVE_WITNESS_MARKER_DIGITS))
+                rf = &g_sinks[i].rf[k];
+    }
+    if (!rf) return 0;
+    if (rf->poc) { free(acts); return 1; }   /* the re-fire's own fire was reached again, by another arm */
+    e = search_of(f->cand_src, cls);
+    CHECK(e != NULL && e->root != NULL, "a re-fire fired for a search this session has no root for");
+    rf->poc = concolic_candidate_poc(e->root, f->cand_payload, e->url_head, e->lead);
+    rf->attack = attack_json(ctx);
+    rf->acts = acts;
+    CHECK(rf->poc && rf->attack, "solve: OOM recording a re-fire's bytes");
+    return 1;
 }
 
 /* Whether `s` holds the running candidate's own witness: the partition every sink's candidate arm makes between a
@@ -593,11 +653,9 @@ static const SinkClass SINKS[] = {
 
 void solve_set_witness_marker(const char *marker)
 {
-    size_t n = strlen(marker);
-
-    CHECK(n == SOLVE_WITNESS_MARKER_DIGITS && strspn(marker, "0123456789") == n && marker[0] != '0',
-          "a witness marker was stated outside its class: fifteen decimal digits, the first not zero");
-    memcpy(g_witness_marker, marker, n + 1);
+    CHECK(witness_marker_is(marker), "a witness marker was stated outside its class: fifteen decimal digits, the "
+                                     "first not zero");
+    memcpy(g_witness_marker, marker, SOLVE_WITNESS_MARKER_DIGITS + 1);
     snprintf(g_witness, sizeof g_witness, "%s%s%s", WITNESS_HEAD, marker, WITNESS_TAIL);
     /* A probe is inert by construction: one carrying the witness would be recorded as a breakout arriving. */
     DCHECK(!strstr(SOLVE_BYTES_LOCATOR, g_witness_marker) && !strstr(SOLVE_HTML_LOCATOR, g_witness_marker) &&
@@ -871,9 +929,27 @@ static int cand_has_escape(const Cand *e) {
    one legitimate producer of 0: a resumed candidate's payload rides the flow rather than this record (solve.h,
    on `payloads` being empty beside a non-zero `tried`), unless this session derived the same bytes, which is
    then the same row. Callers read 0 against Flow.cand_resumed, never as "not found". */
+/* Whether `a` and `b` are one candidate's bytes: equal but for the markers in their witnesses' slots, since the
+   marker is a slot of the witness's class (a re-fire carries the session's, solve_refire). */
+static int bytes_same_but_marker(const char *a, const char *b) {
+    const size_t h = sizeof WITNESS_HEAD - 1;
+
+    while (*a && *b) {
+        if (!strncmp(a, WITNESS_HEAD, h) && !strncmp(b, WITNESS_HEAD, h) &&
+            strspn(a + h, "0123456789") == SOLVE_WITNESS_MARKER_DIGITS &&
+            strspn(b + h, "0123456789") == SOLVE_WITNESS_MARKER_DIGITS) {
+            a += h + SOLVE_WITNESS_MARKER_DIGITS;
+            b += h + SOLVE_WITNESS_MARKER_DIGITS;
+            continue;
+        }
+        if (*a++ != *b++) return 0;
+    }
+    return *a == *b;
+}
+
 static int cand_kind_of(const Cand *e, const char *bytes) {
     DCHECK(e != NULL && bytes != NULL, "a candidate's kind was asked of no search, or about no bytes");
-    for (int i = 0; i < e->npl; i++) if (!strcmp(e->pl[i].bytes, bytes)) return e->pl[i].kind;
+    for (int i = 0; i < e->npl; i++) if (bytes_same_but_marker(e->pl[i].bytes, bytes)) return e->pl[i].kind;
     return 0;
 }
 
@@ -1033,6 +1109,21 @@ static void cand_route_release(Cand *e) {
     e->seeded = 0; e->vf_seeded = 0;
 }
 
+/* The drives `f` has called (its chain's called members: each body's locator and the document ordinal it was
+   called in) into owned copies at `*chain` and `*doc`, answering their count; both NULL for 0. */
+static int chain_take(const Flow *f, uint64_t **chain, int **doc) {
+    int called = f && f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+
+    *chain = NULL; *doc = NULL;
+    if (called <= 0) return 0;
+    *chain = reclaim_malloc((size_t)called * sizeof **chain);
+    *doc = reclaim_malloc((size_t)called * sizeof **doc);
+    CHECK(*chain && *doc, "solve: OOM freezing a chain of drives");
+    memcpy(*chain, f->orphan_chain, (size_t)called * sizeof **chain);
+    memcpy(*doc, f->orphan_chain_doc, (size_t)called * sizeof **doc);
+    return called;
+}
+
 /* Take the re-injection path of the flow standing at this search's sink, reached from two doors. One is detection
    (add_pending). The other is this search's own context probe coming back (derive_from_witness), the only door a
    cold-resumed session reaches, since a verifying flow does not detect; without it a resumed search never held a
@@ -1094,23 +1185,10 @@ static void cand_learn_path(Cand *e) {
                "the reading the whole pair turns on");
         e->reinject_len = (int)arms;
     }
-    {
-        int called = f && f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
-
-        e->route_on_drive = f && f->orphan;
-
-        DCHECK(e->chain == NULL && e->chain_doc == NULL && e->chain_n == 0,
-               "a search's chain of drives was frozen twice for one route — it is taken with the path capture "
-               "above");
-        if (called > 0) {
-            e->chain = reclaim_malloc((size_t)called * sizeof *e->chain);
-            e->chain_doc = reclaim_malloc((size_t)called * sizeof *e->chain_doc);
-            CHECK(e->chain && e->chain_doc, "solve: OOM freezing a search's chain of drives");
-            memcpy(e->chain, f->orphan_chain, (size_t)called * sizeof *e->chain);
-            memcpy(e->chain_doc, f->orphan_chain_doc, (size_t)called * sizeof *e->chain_doc);
-            e->chain_n = called;
-        }
-    }
+    e->route_on_drive = f && f->orphan;
+    DCHECK(e->chain == NULL && e->chain_doc == NULL && e->chain_n == 0,
+           "a search's chain of drives was frozen twice for one route — it is taken with the path capture above");
+    e->chain_n = chain_take(f, &e->chain, &e->chain_doc);
     /* And what that path demanded of an attacker's principal, taken now because the registry name and the
        constraint rows are borrowed from this flow. It runs past the capture's two returns, so a search that
        already holds a path already holds that path's demands. */
@@ -1271,6 +1349,29 @@ static char *gates_json(void) {
     return out;
 }
 
+/* The recipe of the running flow, which just fired: its path frozen here, its account, its called drives, its
+   payload and its deliveries, so a re-fire replays exactly the decisions the proof took. */
+static FiredRecipe fired_recipe_take(void) {
+    const Flow *f = flow_running();
+    FiredRecipe r = { 0 };
+
+    CHECK(f != NULL && f->cand_payload != NULL, "a fire's recipe was taken with no candidate flow switched in");
+    r.path = decide_freeze_path();
+    r.acct = flow_route_hold(f);
+    r.chain_n = chain_take(f, &r.chain, &r.chain_doc);
+    r.payload = reclaim_strdup(f->cand_payload);
+    CHECK(r.payload != NULL, "solve: OOM keeping a fired PoC's recipe");
+    r.dl = flow_deliveries_text(f);
+    return r;
+}
+
+static void fired_recipe_free(FiredRecipe *r) {
+    decide_blob_free(r->path);
+    flow_route_drop(r->acct);
+    free(r->chain); free(r->chain_doc); free(r->payload); free(r->dl);
+    *r = (FiredRecipe){ 0 };
+}
+
 static void record_sink(JSContext *ctx, int cls, const char *source, const char *poc, char *acts, int under_act) {
     /* A finding is a pending search that solved, so the two lists are one list in two states: the parked emit
        subtracts findings by (class, source), and a finding with no pending twin would report as both fired and
@@ -1331,6 +1432,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
         .pre = fired_precondition(twin->root),
         .gates = gates_json(),
         .attack = attack_json(ctx),
+        .fired = fired_recipe_take(),
     };
     /* A half-stored finding is a corrupt one, not a lost one: `solved` strcmps the source, and solve_json_array
        writes the PoC and the root straight into the report. */
@@ -1888,7 +1990,8 @@ static void filter_survived(const char *out) {
        it. Bytes this session also holds are one row for both, keyed by payload, as push_breakout dedups. */
     {
         int idx = -1;
-        for (int i = 0; i < e->npl; i++) if (!strcmp(e->pl[i].bytes, f->cand_payload)) { idx = i; break; }
+        for (int i = 0; i < e->npl && idx < 0; i++)
+            if (bytes_same_but_marker(e->pl[i].bytes, f->cand_payload)) idx = i;
         if (idx >= 0) {
             DCHECK(o.len == (int)strlen(e->pl[idx].bytes),
                    "a candidate's payload matched its search's record by text and disagrees with it by length — "
@@ -2385,7 +2488,54 @@ int solve_seeds_owed(void) {
     for (int i = 0; i < g_pending_n; i++)
         if (search_seeds(&g_pending[i]) &&
             (g_pending[i].seeded < g_pending[i].npl || g_pending[i].vf_seeded < g_pending[i].nvf)) return 1;
+    for (int i = 0; i < g_sinks_n; i++)
+        if (g_sinks[i].rf_seeded < g_sinks[i].nrf) return 1;
     return 0;
+}
+
+/* `s` (owned copy, malloc'd) with every witness it holds carrying `marker` in its slot. The marker's class has
+   one length, so a length-prefixed text (flow_deliveries_text) stays well formed. */
+static char *witness_remarked(const char *s, const char *marker)
+{
+    char *out = reclaim_strdup(s), *h;
+
+    CHECK(out != NULL, "solve: OOM placing a re-fire's marker");
+    for (h = strstr(out, WITNESS_HEAD); h; h = strstr(h + 1, WITNESS_HEAD)) {
+        char *m = h + sizeof WITNESS_HEAD - 1;
+
+        if (strspn(m, "0123456789") == SOLVE_WITNESS_MARKER_DIGITS &&
+            !strncmp(m + SOLVE_WITNESS_MARKER_DIGITS, WITNESS_TAIL, sizeof WITNESS_TAIL - 1))
+            memcpy(m, marker, SOLVE_WITNESS_MARKER_DIGITS);
+    }
+    return out;
+}
+
+int solve_refire(const char *src, const char *sink_name, const char *marker)
+{
+    CandWitness w;
+    Finding *fd = NULL;
+    void *grown;
+    int cls = -1;
+
+    for (int i = 0; i < SINK_CLASS_N; i++)
+        if (!strcmp(SINKS[i].name, sink_name)) cls = i;
+    CHECK(witness_marker_is(marker), "a re-fire's marker is outside the witness marker's class: fifteen decimal "
+                                     "digits, the first not zero");
+    for (int i = 0; i < g_sinks_n && !fd; i++)
+        if (g_sinks[i].cls == cls && !strcmp(g_sinks[i].source, src)) fd = &g_sinks[i];
+    if (!fd || !payload_witness(fd->fired.payload, w)) return 0;
+    /* A re-fire under the analysis marker or the fired one would be the finding's own fire again. */
+    if (!strcmp(marker, g_witness_marker) || !strncmp(witness_marker_of(w), marker, SOLVE_WITNESS_MARKER_DIGITS))
+        return 0;
+    for (int k = 0; k < fd->nrf; k++)
+        if (!strcmp(fd->rf[k].marker, marker)) return 0;
+    grown = realloc(fd->rf, (size_t)(fd->nrf + 1) * sizeof *fd->rf);
+    CHECK(grown, "solve: OOM queueing a re-fire");
+    fd->rf = grown;
+    fd->rf[fd->nrf] = (Refire){ reclaim_strdup(marker), NULL, NULL, NULL };
+    CHECK(fd->rf[fd->nrf].marker != NULL, "solve: OOM queueing a re-fire");
+    fd->nrf++;
+    return 1;
 }
 
 /* One `<n>:<bytes>` field of a deliveries text at `*p`, as a borrowed span; advances past it. The text is this
@@ -2556,6 +2706,50 @@ static const char *cut_refusal(const Cand *e, const char *dl) {
     return NULL;
 }
 
+/* A candidate flow of search `e` carrying `payload`, rebuilt from the baseline and standing on the frozen `path`
+   (a decide_freeze_path blob, borrowed) in the account `acct` held for it, seated on the drives `chain` that
+   path called. */
+static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *acct, const uint64_t *chain,
+                                const int *chain_doc, int chain_n, const char *payload) {
+    Flow *f;
+
+    /* A from-baseline candidate is this tool's act from its first park, so it is named before its seed grades the
+       document's program loads. It joins the account of the flow that froze the path, as a cut arm joins the
+       snapshot's. */
+    f = flow_add_on_route(ctx, acct);
+    f->cand_src     = reclaim_strdup(e->src);
+    f->cand_payload = reclaim_strdup(payload);
+    fire_target_sink_set(&f->fire, sink_name(e->sink));
+    CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
+    flow_observed_class_moved(f);
+    flow_seed(f);
+    /* And the flow stands on the recorded path. It still re-runs the document from the baseline (the payload
+       enters at the source read), but it consumes the recorded arms at each branch it re-reaches instead of
+       forking over them. decide_blob_new takes its own reference on the frozen segment and replays at cursor 0,
+       forking normally once the cursor runs past what the recording flow knew, which is where this candidate's
+       own exploration begins. */
+    {
+        DCHECK(f->dec_blob == NULL && f->pin_blob == NULL && !f->started,
+               "a freshly added flow already carries decision state — the re-injection install below "
+               "would overwrite it and drop that segment's reference, and the flow would replay a path "
+               "that is not the one it was given");
+        /* The triple is one install. A flow on a recorded path must be `started`, because flow_switch_in
+           routes on that bit and a never-run flow takes decide_enter, which replays from nothing and never
+           reads `dec_blob`; the blob alone would be ignored, then leaked with its segment reference when
+           engine.c overwrites `dec_blob` at the first suspend. The empty pin blob is the third member
+           because flow_switch_in's resume branch calls concolic_pins_resume beside decide_resume, and a
+           replaying flow re-derives every pin from the gates it replays. cold.c's 'f' and 'c' arms install
+           the same triple for a cold-resumed candidate. */
+        f->started  = 1;
+        f->dec_blob = decide_blob_new((void *)decide_blob_seg(path));
+        f->pin_blob = concolic_pins_blob_empty();
+    }
+    /* …and on the drives that path called, which a candidate re-taking bodies on its own would call in whatever
+       order its takes found them, so its fire would state another path's acts. */
+    if (chain_n) engine_orphan_wait_seat(f, chain, chain_doc, chain_n);
+    return f;
+}
+
 /* A candidate flow of search `e` carrying `payload`, standing on the path its detection froze, under the
    deliveries `dl` (flow_deliveries_text's format) or, for NULL, variant `v` of the search's composed messages
    with the payload in its slot. Where the search's cut serves it, the candidate is an arm of the snapshot
@@ -2583,40 +2777,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         return f;
     }
     e->cut_why = why;
-    /* A from-baseline candidate is this tool's act from its first park, so it is named before its seed grades the
-       document's program loads. It joins the account of the flow that froze the path, as a cut arm joins the
-       snapshot's. */
-    f = flow_add_on_route(ctx, e->route_acct);
-    f->cand_src     = reclaim_strdup(e->src);
-    f->cand_payload = reclaim_strdup(payload);
-    fire_target_sink_set(&f->fire, sink_name(e->sink));
-    CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
-    flow_observed_class_moved(f);
-    flow_seed(f);
-    /* And the flow stands on the path the detection proved reaches this sink. It still re-runs the
-       document from the baseline (the payload enters at the source read), but it consumes the recorded
-       arms at each branch it re-reaches instead of forking over them. decide_blob_new takes its own
-       reference on the frozen segment and replays at cursor 0, forking normally once the cursor runs past
-       what the detecting flow knew, which is where this candidate's own exploration begins. */
-    {
-        DCHECK(f->dec_blob == NULL && f->pin_blob == NULL && !f->started,
-               "a freshly added flow already carries decision state — the re-injection install below "
-               "would overwrite it and drop that segment's reference, and the flow would replay a path "
-               "that is not the one it was given");
-        /* The triple is one install. A flow on a recorded path must be `started`, because flow_switch_in
-           routes on that bit and a never-run flow takes decide_enter, which replays from nothing and never
-           reads `dec_blob`; the blob alone would be ignored, then leaked with its segment reference when
-           engine.c overwrites `dec_blob` at the first suspend. The empty pin blob is the third member
-           because flow_switch_in's resume branch calls concolic_pins_resume beside decide_resume, and a
-           replaying flow re-derives every pin from the gates it replays. cold.c's 'f' and 'c' arms install
-           the same triple for a cold-resumed candidate. */
-        f->started  = 1;
-        f->dec_blob = decide_blob_new((void *)decide_blob_seg(e->reinject));
-        f->pin_blob = concolic_pins_blob_empty();
-    }
-    /* …and on the drives that path called, which a candidate re-taking bodies on its own would call in whatever
-       order its takes found them, so its fire would state another path's acts. */
-    if (e->chain_n) engine_orphan_wait_seat(f, e->chain, e->chain_doc, e->chain_n);
+    f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_n, payload);
     if (dl) flow_deliveries_parse(f, dl);
     else if (e->dl_tmpl) {
         char *chosen;
@@ -2690,6 +2851,27 @@ int solve_seed_candidates(JSContext *ctx) {
         DCHECK(e->npl > 0 || e->tried > 0,
                "a detected sink has neither a candidate to run nor a run behind it — its class opened no "
                "search for it, so it would be reported as parked forever with nothing ever tried");
+    }
+    /* A re-fire: the finding's own recipe from the baseline, the session's marker in its witness's slot. */
+    for (int i = 0; i < g_sinks_n; i++) {
+        Finding *fd = &g_sinks[i];
+        Cand *e = search_of(fd->source, fd->cls);
+
+        CHECK(e != NULL, "a finding is being re-fired with no search behind it — record_sink CHECKs the twin");
+        for (; fd->rf_seeded < fd->nrf; fd->rf_seeded++) {
+            const char *m = fd->rf[fd->rf_seeded].marker;
+            char *payload = witness_remarked(fd->fired.payload, m);
+            char *dl = fd->fired.dl ? witness_remarked(fd->fired.dl, m) : NULL;
+            Flow *f = seed_from_baseline(ctx, e, fd->fired.path, fd->fired.acct, fd->fired.chain,
+                                         fd->fired.chain_doc, fd->fired.chain_n, payload);
+
+            if (dl) flow_deliveries_parse(f, dl);
+            free(payload);
+            free(dl);
+            added++;
+            g_cands_seeded++;
+            e->tried++;
+        }
     }
     return added;
 }
@@ -3192,6 +3374,23 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, g_sinks[i].acts);
         }
         json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, g_sinks[i].attack);
+        /* The re-fires that fired, each a session's bytes beside the finding's (solve_refire). */
+        {
+            int m = 0;
+
+            for (int k = 0; k < g_sinks[i].nrf; k++) {
+                const Refire *rf = &g_sinks[i].rf[k];
+
+                if (!rf->poc) continue;
+                json_buf_raw(b, m++ ? ",{" : ",\"refires\":[{");
+                json_buf_key(b, "marker"); json_buf_str(b, rf->marker);
+                json_buf_raw(b, ","); json_buf_key(b, "poc"); json_buf_str(b, rf->poc);
+                if (rf->acts) { json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, rf->acts); }
+                json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, rf->attack);
+                json_buf_raw(b, "}");
+            }
+            if (m) json_buf_raw(b, "]");
+        }
         json_buf_raw(b, "}");
     }
     /* The live flows of each search, walked once for the population assert below; dev-only, as the assert is. */
@@ -3481,6 +3680,12 @@ void solve_free(void) {
     for (int i = 0; i < g_sinks_n; i++) {
         free(g_sinks[i].source); free(g_sinks[i].root); free(g_sinks[i].poc); free(g_sinks[i].acts);
         free(g_sinks[i].pre); free(g_sinks[i].gates); free(g_sinks[i].attack);
+        fired_recipe_free(&g_sinks[i].fired);
+        for (int k = 0; k < g_sinks[i].nrf; k++) {
+            free(g_sinks[i].rf[k].marker); free(g_sinks[i].rf[k].poc); free(g_sinks[i].rf[k].attack);
+            free(g_sinks[i].rf[k].acts);
+        }
+        free(g_sinks[i].rf);
     }
     free(g_sinks); g_sinks = NULL; g_sinks_n = g_sinks_cap = 0;
 }

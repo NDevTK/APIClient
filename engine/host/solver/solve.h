@@ -30,6 +30,12 @@ const char *solve_witness(void);
 /* The fire oracle: `data` is a message the attacker page's window received (solver/attacker_window.h), and a
    candidate flow's own code posting the marker its own payload carries fires its search. */
 void        solve_witness_received(JSContext *ctx, JSValueConst data);
+/* Re-fire the finding of (`src`, sink class `sink_name`) under `marker`, a session's marker of the witness's class
+   (CHECKed): its fired recipe is seeded as an ordinary candidate flow at the next pick, `marker` in its witness's
+   slot, and its fire states that session's `poc`, `attack` and `acts` as the finding's `refires` member, never a
+   new finding. Answers 1 when queued, 0 when this instance holds no such finding with a witness, or the marker is
+   the analysis marker, the fired one or one already asked. */
+int         solve_refire(const char *src, const char *sink_name, const char *marker);
 /* Registers the eval sink's seam and checks the @S tables. Call once at engine init. */
 void solve_init(JSContext *ctx);
 void solve_free(void);
