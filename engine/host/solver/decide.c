@@ -12,7 +12,7 @@
 #include <stdint.h>
 
 static void *decide_fork_blob(int cursor, int arm, uint32_t asked, uint32_t roots);   /* the sibling's (below) */
-static int dec_replay(uint32_t asked);       /* the recorded arm at the cursor (below) */
+static int dec_replay(uint32_t asked, uint32_t asked_sig);   /* the recorded arm at the cursor (below) */
 static int dec_owed_take(uint32_t asked);   /* an owed arrival consumed where it lands (below) */
 /* dec_replay's answer when a candidate passed slots over its own delivery and the next recorded program question
    still disagrees: the delivered bytes took an arm the recorded path did not. Below -1, the plain divergence. */
@@ -1545,7 +1545,7 @@ static int dec_arrival_fork(const char *why, uint32_t asked, int held, void **si
     *sib_blob = NULL;
     if ((arm = dec_owed_take(asked)) >= 0) return arm;
     if (g_c < dec_total()) {
-        arm = dec_replay(asked);
+        arm = dec_replay(asked, 0);
         if (arm >= 0) return arm;
         /* A replaying flow takes a host arrival only where its record took it. The caller holds the arrival
            while that point is ahead of the cursor, so a recorded slot still standing here is one the hold let
@@ -1590,7 +1590,7 @@ void decide_arrival_landed(const char *why, uint64_t what) {
     DCHECK(g_running, "an arrival landed while no flow's decision state was loaded");
     if (dec_owed_take(asked) >= 0) return;
     if (g_c < dec_total()) {
-        if (dec_replay(asked) >= 0) return;
+        if (dec_replay(asked, 0) >= 0) return;
         DCHECKF(g_c == dec_total(),
                 "the held arrival %s landed at slot %d of a record of %d slot(s) that does not take it there — "
                 "its caller holds it while decide_arrival_ahead answers 1, or leaves the path itself "
@@ -1651,7 +1651,7 @@ void decide_arrival_taken(const char *why, uint64_t what) {
     DCHECK(g_running, "an arrival's sibling arm was taken while no flow's decision state was loaded");
     if (dec_owed_take(asked) == 1) return;
     if (g_c < dec_total()) {
-        int arm = dec_replay(asked);
+        int arm = dec_replay(asked, 0);
 
         DCHECK(arm != 0, "a flow took an arrival's sibling arm where its record holds the forking parent's arm");
         if (arm == 1) return;
@@ -1738,8 +1738,33 @@ static int dec_owed_take(uint32_t asked) {
     return -1;
 }
 
-/* The recorded arm for `asked`, or -1 when the record does not answer it at the cursor (a divergence, which
- * dec_leave_path ends the vector at unless the cursor reached the end).
+/* A root signature as its Bloom set of base names: a whole signature's one hash is its one bit. */
+static uint32_t dec_sig_bloom(uint32_t sig) {
+    return (sig & CONCOLIC_ROOT_SIG_WHOLE) ? 1u << ((sig & ~CONCOLIC_ROOT_SIG_WHOLE) % 31u) : sig;
+}
+
+/* The slot that is a running candidate's question `asked_sig` spelled over its delivered source's unknown on the
+ * recorded path, or -1. A question over a delivered source and another root is keyed from the delivered bytes in
+ * the candidate (its read answers them as a String) and from the source's unknown on the path: one branch, two
+ * keys. It is the first slot at the cursor past the arrivals, where nothing the delivery decided has turned the
+ * replay, when that slot touches the delivery and every base of the asked question, which touches none of it,
+ * is among the slot's. */
+static int dec_respelled_at(uint32_t asked_sig) {
+    uint32_t recorded, roots;
+    int at, total = dec_total();
+
+    if (!asked_sig || concolic_root_sig_delivered(asked_sig) != CONCOLIC_ROOT_SIG_NONE) return -1;
+    for (at = g_c; at < total; at++) {
+        (void)dec_at(at, &recorded, &roots);
+        if (!dec_key_is_arrival(recorded)) break;
+    }
+    if (at == total || concolic_root_sig_delivered(roots) != CONCOLIC_ROOT_SIG_TOUCHES) return -1;
+    return (dec_sig_bloom(asked_sig) & ~dec_sig_bloom(roots)) == 0 ? at : -1;
+}
+
+/* The recorded arm for `asked`, whose subject's root signature is `asked_sig` (0 for an arrival or completion),
+ * or -1 when the record does not answer it at the cursor (a divergence, which dec_leave_path ends the vector at
+ * unless the cursor reached the end).
  *
  * The scan passes, in recorded order, an arrival that has not landed (owed in place, dec_owe_arrival) and a slot
  * over or touching a source the running candidate delivers: its question is spelled from delivered bytes, so the
@@ -1748,11 +1773,12 @@ static int dec_owed_take(uint32_t asked) {
  * Any other slot there is a program question this run did not ask. With a delivered slot passed before it, no
  * touching one, over no delivered source, and a program question asked (an arrival lands when it lands), the
  * delivered bytes took an arm the recorded path did not: DEC_REPLAY_CONTRADICTED, and the caller prunes the
- * candidate. With a touching slot passed it is a divergence, since that slot may be the asked question under its
- * old key. On a divergence the delivery's slots at the cursor are consumed as far as the first arrival. */
-static int dec_replay(uint32_t asked) {
+ * candidate. A touching slot that dec_respelled_at finds is the asked question under its old key, and answers it;
+ * with another touching slot passed it is a divergence. On a divergence the delivery's slots at the cursor are
+ * consumed as far as the first arrival. */
+static int dec_replay(uint32_t asked, uint32_t asked_sig) {
     uint32_t recorded, roots;
-    int arm;
+    int arm, respelled = -1;
 
     DCHECK(g_c < dec_total(), "the recorded arm was asked for from past the end of the vector — there is no "
                               "slot there to answer with");
@@ -1773,7 +1799,10 @@ static int dec_replay(uint32_t asked) {
         DCHECK(!(own || touched) || (f && f->cand_payload),
                "a flow with no candidate payload delivers a source — concolic_set_candidate installs the delivery "
                "from the running flow's payload, so the two name different flows");
-        if (at == total || recorded != asked) {
+        if ((at == total || recorded != asked) && f && f->cand_payload &&
+            (respelled = dec_respelled_at(asked_sig)) >= 0)
+            at = respelled;
+        else if (at == total || recorded != asked) {
             /* The asked question is not recorded past the run. A program question standing there with a
                delivery consumed before it, none touching, and over no delivered source, is the contradiction.
                Otherwise the delivery's slots at the cursor are consumed as far as the first arrival, and the
@@ -1798,7 +1827,8 @@ static int dec_replay(uint32_t asked) {
             else { g_replay_delivered++; flow_observe_replay(f, g_c + 1, total); }
         }
         arm = dec_at(g_c, &recorded, &roots) ? 1 : 0;
-        DCHECK(recorded == asked, "a pass put the cursor at a slot that does not answer the question asked");
+        DCHECK(recorded == asked || respelled == g_c,
+               "a pass put the cursor at a slot that does not answer the question asked");
     }
     g_c++;
     /* Counted here, past the key comparison, because an arm consumed is exactly an arm whose recorded question the
@@ -2011,7 +2041,7 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, con
            it with the same facets filed and consumes no slot either. */
         arm = refined;
         if (key) g_branch_refined++;
-    } else if (g_c < dec_total() && (arm = dec_replay(asked)) >= 0) {   /* REPLAY: a recorded decision */
+    } else if (g_c < dec_total() && (arm = dec_replay(asked, concolic_root_sig(subject))) >= 0) {   /* REPLAY */
         /* the cursor moved inside dec_replay, and only because the slot answered this question */
     } else if (arm != DEC_REPLAY_CONTRADICTED && key && dec_answer_of(key, asked) >= 0) {
         /* A recipe's forced arm: an input of the run this member re-executes, recorded as a slot as an answered
