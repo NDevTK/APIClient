@@ -1792,9 +1792,9 @@ static int tf_bytes_resident(void) {
 /* `salemany`'s act (fixture/sale.h): at every payment whose bill lists /api/sl-many-owed, sells every member but
    the one switched in, as tf_sale_act does once, then asks the edge while a written stub's bytes are here, each
    answer at the floor a move of one stub's bytes to the disk tier, then while a segment no pin reaches has its
-   entries here, each answer a move of one to the disk tier, then asks once more, which sheds the lowest written
-   stub's snapshot; `payments` such bills, `gave` the members given back, `moved` and `chained` the answers after
-   them, `shed` the last ask's. */
+   entries here, each answer a move of one to the disk tier, then, until one has answered, asks once more, which
+   sheds the lowest written stub's snapshot; `payments` such bills, `gave` the members given back, `moved` and
+   `chained` the answers after them, `shed` that last ask's. */
 static struct { long payments, gave, moved, chained, shed; } g_tf_many;
 static const char *tf_sale_many_act(const char *urls) {
     if (g_tf_pressure_none || !strstr(urls, "/api/sl-many-owed")) return urls;
@@ -1802,7 +1802,7 @@ static const char *tf_sale_many_act(const char *urls) {
     while (tf_sellable() > (flow_running() != NULL) && engine_reclaim_at_rest() > 0) g_tf_many.gave++;
     while (tf_bytes_resident() > 0 && engine_reclaim_at_rest() > 0) g_tf_many.moved++;
     while (cow_chain_loose() > 0 && engine_reclaim_at_rest() > 0) g_tf_many.chained++;
-    g_tf_many.shed += engine_reclaim_at_rest() > 0;
+    if (g_tf_many.shed == 0) g_tf_many.shed += engine_reclaim_at_rest() > 0;
     return engine_pending_fetches();
 }
 
