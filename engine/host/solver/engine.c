@@ -3622,6 +3622,17 @@ void engine_perform_rebuilt(Flow *f, const char *record, bool performed)
     if (performed) f->op_done = f->op_log_n;
 }
 
+/* See engine.h. */
+void engine_perform_route_owed(Flow *f, char *const *log, int n)
+{
+    DCHECK(f != NULL && f->op_done == f->op_log_n && f->op_log_n <= n,
+           "a candidate owes operations before its route's are handed it, or holds more than its route took");
+    for (int i = 0; i < f->op_log_n; i++)
+        DCHECK(!strcmp(f->op_log[i], log[i]), "a cut arm's operations taken are not a prefix of its route's — the "
+                                              "route's path extends the snapshot's history");
+    for (int i = f->op_log_n; i < n; i++) perform_log_push(f, log[i]);
+}
+
 /* Whether `f` (switched in) takes an operation at this boundary: the oldest its replay owes, or else the oldest
    queued, once its recorded slot is not ahead of the cursor (decide_arrival_ahead). A fresh one waits for a replay
    to pass the record, which holds no slot for it. */

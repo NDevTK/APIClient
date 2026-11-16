@@ -296,6 +296,10 @@ typedef struct {
     /* The routed records the detecting flow's history delivered, with the cursor of each (source_cut_log_freeze),
        taken and released with `reinject`: an arm of `cut` waits for each until its replay reaches that cursor. */
     struct SourceCutLog *deliv_log;
+    /* The cross-agent operations the detecting flow's path took (flow.h's `op_log`), taken and released with
+       `reinject`, which each candidate replaying the path owes (engine_perform_route_owed). */
+    char **op_log;
+    int op_n;
     int cut_seeded;
     const char *cut_why;
     /* The §4.4 context of a navigation's witness that holds no breakout (solve_url_nav_breakouts' token, static),
@@ -1357,6 +1361,13 @@ static void cand_learn_principal_gates(Cand *e) {
    drives and everything the capture composed off the flow that froze them. The cursors return to 0, so every
    candidate and verification the search holds is seeded once on the next route; those already seeded keep
    replaying this one, and their fires stay counts. */
+static void cand_op_log_free(Cand *e) {
+    for (int i = 0; i < e->op_n; i++) free(e->op_log[i]);
+    free(e->op_log);
+    e->op_log = NULL;
+    e->op_n = 0;
+}
+
 static void cand_route_release(Cand *e) {
     DCHECK(e != NULL && e->reinject != NULL, "a route was released from a search that stands on none");
     decide_blob_free(e->reinject);
@@ -1366,6 +1377,7 @@ static void cand_route_release(Cand *e) {
     flow_priced_route_free(e->route_priced); e->route_priced = NULL;
     if (e->cut) { source_cut_drop(e->cut); e->cut = NULL; }
     source_cut_log_free(e->deliv_log); e->deliv_log = NULL;
+    cand_op_log_free(e);
     free(e->chain); free(e->chain_doc);
     e->chain = NULL; e->chain_doc = NULL; e->chain_n = 0;
     e->route_on_drive = 0;
@@ -1439,11 +1451,16 @@ static void cand_learn_path(Cand *e) {
         if (e->cut) source_cut_hold_search(e->cut);
         DCHECK(e->deliv_log == NULL, "a search's delivery log was taken twice for one route");
         e->deliv_log = f ? source_cut_log_freeze(f) : NULL;
+        DCHECK(e->op_log == NULL && e->op_n == 0, "a search's operation log was taken twice for one route");
+        if (f && f->op_log_n) {
+            e->op_log = reclaim_calloc((size_t)f->op_log_n, sizeof *e->op_log);
+            CHECK(e->op_log != NULL, "solve: OOM freezing a route's operation log");
+            for (e->op_n = 0; e->op_n < f->op_log_n; e->op_n++) {
+                e->op_log[e->op_n] = reclaim_strdup(f->op_log[e->op_n]);
+                CHECK(e->op_log[e->op_n] != NULL, "solve: OOM freezing a route's operation log");
+            }
+        }
     }
-    /* Named residual. Not covered: the cross-agent operations the route took (flow.h's `op_log`), which a candidate
-       replaying its path passes as owed arrival slots. Next diff builds: the log frozen here and handed to each
-       candidate as owed. Absence shows as: a candidate whose route performed a peer's operation leaving the
-       route's stand series at the operation's program. */
     /* And the path's length, taken here where the path exists: it is what `runwayArms` reports, and record_sink
        gives the blob back at the fire, so a length read later would be 0 for the searches that succeeded.
        decide_freeze_path CHECKs its allocation and never returns NULL, so the accessor's own CHECK adds no
@@ -1798,6 +1815,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     }
     if (twin->cut) { source_cut_drop(twin->cut); twin->cut = NULL; }
     source_cut_log_free(twin->deliv_log); twin->deliv_log = NULL;
+    cand_op_log_free(twin);
     free(twin->chain); free(twin->chain_doc);
     twin->chain = NULL; twin->chain_doc = NULL; twin->chain_n = 0;
     twin->route_on_drive = 0;
@@ -3413,6 +3431,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     why = cut_refusal(e, dl);
     if (!why) {
         f = engine_cut_arm(ctx, source_cut_standby(e->cut), e->reinject, e->deliv_log);
+        engine_perform_route_owed(f, e->op_log, e->op_n);
         f->cand_src     = reclaim_strdup(e->src);
         f->cand_payload = reclaim_strdup(payload);
         f->cand_unserved = 1;
@@ -3426,6 +3445,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     }
     e->cut_why = why;
     f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_n, payload);
+    engine_perform_route_owed(f, e->op_log, e->op_n);
     flow_priced_take_route(f, e->route_priced);
     DCHECK_BORN_AS_FORK(e, f);
     if (dl) flow_deliveries_parse(f, dl);
@@ -4340,6 +4360,7 @@ void solve_free(void) {
         }
         if (g_pending[i].cut) source_cut_drop(g_pending[i].cut);
         source_cut_log_free(g_pending[i].deliv_log);
+        cand_op_log_free(&g_pending[i]);
         free(g_pending[i].chain);
         free(g_pending[i].chain_doc);
         free(g_pending[i].refused_acts);
