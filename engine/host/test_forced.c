@@ -7,7 +7,6 @@
 #include "qjs_abi.h"   /* the production `qjs_*` entries — this file's `--abi` arm is a host of them */
 #include "solver/c_alloc.h"   /* the C heap's live bytes, which `salebig`'s act reads across its sales */
 #include "solver/ram_limit.h"   /* the host ceiling tf_floor_place states and tf_floor_lift gives back */
-#include "solver/reclaim.h"   /* abi_bytes decodes a reply record through the refusal edge */
 #include "solver/concolic.h"
 #include "solver/decide.h"
 #include "solver/flow.h"
@@ -50017,13 +50016,14 @@ static char *abi_take(char **p, const char *what)
 static char *abi_bytes(const char *b64, size_t *plen, const char *what)
 {
     size_t n = strlen(b64), cap = JS_Base64DecodedMax(n) + 1;
-    /* Through the refusal edge: a reply record decoded at the RAM floor is paid for by a sale, as the engine's own
-       allocations are (solver/reclaim.h). */
-    char *bytes = reclaim_malloc(cap);
+    char *bytes;
     int err = 0;
 
-    CHECK(bytes != NULL, "OOM decoding a field of the document record with nothing left to sell — the record is "
-                         "this process's input, so there is nothing left to run");
+    /* Between steps, where the refusal edge is not armed: a refusal sells at rest and asks again, as abi_line_grow
+       does, so a record decoded at the RAM floor is paid for by a sale. */
+    while ((bytes = malloc(cap)) == NULL)
+        CHECK(engine_reclaim_at_rest(), "OOM decoding a field of the document record with nothing left to sell — "
+                                        "the record is this process's input, so there is nothing left to run");
     *plen = JS_Base64Decode((uint8_t *)bytes, cap, b64, n, &err);
     DCHECKF(!err, "the %s field of the document record is not base64 — this channel is line-oriented, so a "
                   "byte sequence crosses it encoded, and a raw field is a writer that does not share this "
