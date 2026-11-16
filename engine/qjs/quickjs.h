@@ -2417,7 +2417,8 @@ JS_EXTERN void JS_FlowBudgetArm(void);
    between two flows, and the residue of a flow that FINISHED without parking (one that parks banks at the poll
    first, so its residue is zero). A finished flow's clock is never read again and host time is no flow's time,
    so both are discarded rather than banked — which is what makes "the count `work` receives is the running
-   flow's own" a property of the mechanism instead of a hope about call order. */
+   flow's own" a property of the mechanism instead of a hope about call order. It also marks the point no
+   resume point of the incoming flow lies before, which bounds what a fork's clone retires again. */
 JS_EXTERN uint64_t JS_FlowDiscardRetiredWork(void);   /* returns what it discarded */
 /* Retires `units` of work the host did on the running flow's behalf, into the count `work` receives next. */
 JS_EXTERN void JS_FlowRetireWork(uint64_t units);
