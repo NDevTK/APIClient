@@ -6393,6 +6393,13 @@ static int flow_success_arm(JSContext *ctx, Flow *f, int i, int in_program, int 
            lists the request's current URL. */
         JSValue av = pending_get(e, PEND_ADDRESS_VALUE), cv = pending_get(e, PEND_ADDRESS_URL);
 
+        /* This arm's reply is the server whoever chose the address chose, which is where an @S search can meet
+           the attacker's bytes in a reply. Fetch §4.1 Main fetch step 12's test left another origin open only if
+           the address's own bytes leave its host open: an origin the page's bytes fix the host of is the app's
+           server under another scheme or port, never the address author's. */
+        DCHECK(url_unknown_host_open(ctx, av, document_base_url(ctx)),
+               "a request's same-origin test was left open over an address whose host the page's bytes decide, "
+               "so this arm hands the address's author a reply from the app's own host");
         reply = fetch_reply_unaddressed(ctx, cv, m, av);
         JS_FreeValue(ctx, cv);
         JS_FreeValue(ctx, av);
