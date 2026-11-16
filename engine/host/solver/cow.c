@@ -165,6 +165,18 @@ typedef struct { JSValue obj; JSAtom atom; int existed; JSPropertyDescriptor bas
                  int is_state; int state_kind; void *state_key;
                  void *target; size_t a_len; void *a_base; void *a_cur;
                  const CowRecord *rec; } CowEntry;
+/* A delta's or a segment's entries, in page-sized leaves (solver/paged.h), so a head that touches any number of
+   shared slots asks the allocator for no block over a page; an entry's index is its capture order. The open-addressing
+   index over a head is paged the same way (slot -> entry index + 1, 0 empty), and a segment on the disk tier names
+   its entries by one store key per leaf. Growth goes through cow_delta_calloc, which asserts a capture scope. */
+static void *cow_delta_calloc(size_t k, size_t n);
+PAGED_DEFINE(CowEntries, CowEntry)
+PAGED_DEFINE(CowSlots, int)
+PAGED_DEFINE(CowKeys, uint64_t)
+#define COW_ENTRIES_INIT ((CowEntries){ PAGED_INIT(CowEntry, cow_delta_calloc) })
+#define COW_SLOTS_INIT ((CowSlots){ PAGED_INIT(int, cow_delta_calloc) })
+#define COW_KEYS_INIT ((CowKeys){ PAGED_INIT(uint64_t, reclaim_calloc) })
+#define COW_E(d, i) CowEntries_at(&(d)->e, (size_t)(i))
 
 /* EVERY FIELD OF A NEW ENTRY, IN ONE PLACE. Eleven producers each spelled the whole struct out, which is a list
    that drifts exactly as §Architecture's hand-copied `_install` lines do: a field added to the struct is a field
@@ -318,13 +330,13 @@ static void cow_swap_end(void) {
    ask. The scope is asserted HERE and not at the producers, because this is the line every producer already
    goes through: a seventh capture written tomorrow does not get to choose whether it opens the scope, it
    aborts at its first entry. */
-static void *cow_delta_alloc(void *p, size_t n) {
+static void *cow_delta_calloc(size_t k, size_t n) {
     DCHECK(g_capturing > 0,
            "a COW delta grew its own storage outside a capture scope — this allocation can SELL A FLOW, and a "
            "sale runs the scheduler's release path with the page's write hooks ARMED, so a capture raised "
            "inside it appends an entry to the very array this call is growing and the caller's publish then "
            "overwrites it with a pointer into the array realloc just freed");
-    return reclaim_realloc(p, n);
+    return reclaim_calloc(k, n);
 }
 
 /* forked = has this flow snapshot-forked a sibling yet? Until it has, every object it CREATED (flow_local) is
@@ -345,14 +357,17 @@ static void *cow_delta_alloc(void *p, size_t n) {
    the whole history and every switch between them replayed all of it. A frozen segment is never written again,
    so two flows that reach the same segment agree about everything from there down and neither the fork nor the
    swap has to look at it. */
-/* `out` names the segment's entries on the disk tier while `e` is NULL (cow_chain_spill), 0 while they are here.
+/* `out` is 1 while the segment's entries are on the disk tier and `e` is empty (cow_chain_spill), 0 while they are
+   here. The store key of each leaf there is `key0` for a segment of one leaf and `keys` (made with the segment, so a
+   move at the floor allocates nothing) for a longer one.
    `out_split` is their component bytes and records, taken at the move, so a census reads a moved segment without
    reading the tier: its entries are frozen and the blocks they own stay here. `pin` counts the pinned deltas based
    on it and the segments based on it that a pin reaches (cow_delta_pin), so a pin reaches it exactly while `pin`
    is non-zero, and reaches every segment below one it reaches. `kid` and `sib_*` link the segments based on it;
    `waiters` are the CowWaits filed at a delta based on it, and `wsub` counts those filed at it and above it. */
 typedef struct { long pod, rec, rec_n; } CowSegSplit;
-typedef struct CowSeg { CowEntry *e; int n; struct CowSeg *base; int refcount; uint32_t split; uint64_t out;
+typedef struct CowSeg { CowEntries e; int n; struct CowSeg *base; int refcount; uint32_t split; int out;
+                        uint64_t key0; CowKeys keys;
                         CowSegSplit out_split; int pin; struct CowSeg *kid, *sib_prev, *sib_next;
                         CowWait *waiters; long wsub; } CowSeg;
 /* head_applied: IS THIS DELTA'S HEAD ON THE LIVE HEAP RIGHT NOW. `g_cow_installed` states that for the frozen
@@ -369,7 +384,7 @@ typedef struct CowSeg { CowEntry *e; int n; struct CowSeg *base; int refcount; u
    from under it. A release that answers NO frees an applied head, which is the state cow.h calls catastrophic
    in its own words. So the delta states it, both ends assert it, and the proxy is gone rather than kept
    beside it. */
-struct CowDelta { CowEntry *e; int n, cap; uint32_t fork_gen; int *hash; int hash_cap; CowSeg *base;
+struct CowDelta { CowEntries e; int n; uint32_t fork_gen; CowSlots hash; int hash_cap; CowSeg *base;
                   int head_applied; int pins; };
 
 /* THE CHAIN CURRENTLY APPLIED TO THE HEAP — a property of the heap, not of any flow, exactly as the DOM's is of
@@ -502,8 +517,8 @@ void cow_chain_stats(long *segs, long *entries) {
     if (segs) *segs = g_seg_live;
     if (entries) *entries = g_seg_entries_live;
 }
-/* The same two numbers in the unit the cold tier pages in — see cow.h. A frozen segment's entry array is
-   at its entry count (the freeze shrinks the head's array to it), so the entries are the array. */
+/* The same two numbers in the unit the cold tier pages in — see cow.h. A frozen segment's last leaf ends at its
+   entry count (the freeze seals it there), so the entries are the leaves, less their partial pages. */
 long cow_chain_bytes(void) {
     return g_seg_live * (long)sizeof(CowSeg) + (g_seg_entries_live - g_seg_out_entries) * (long)sizeof(CowEntry);
 }
@@ -518,15 +533,46 @@ void cow_chain_out_stats(long *segs, long *bytes, long *spills, long *fills) {
 /* A segment's entries handed to `fn` as they stand, or for a segment on the disk tier, read back a chunk at a time
    into this frame: a walk that reads or releases them allocates nothing. The chunk is a copy, so `fn` writes
    nothing into it that must outlive the call. */
-enum { COW_OUT_CHUNK = 16 };
+/* Each leaf's run of the first `n` entries of `e`, in capture order. */
+static void cow_entries_each(const CowEntries *e, int n, void (*fn)(CowEntry *e, int n, void *arg), void *arg) {
+    const int leaf = (int)paged_leaf_slots(sizeof(CowEntry));
+
+    for (int i = 0; i < n; i += leaf) fn(CowEntries_at(e, (size_t)i), n - i < leaf ? n - i : leaf, arg);
+}
+
+/* The leaves of a segment of `n` entries, and the store key of its leaf `j` on the disk tier. */
+static int cow_seg_leaves(int n) {
+    const int leaf = (int)paged_leaf_slots(sizeof(CowEntry));
+
+    return (n + leaf - 1) / leaf;
+}
+static uint64_t *cow_seg_key(const CowSeg *s, int j) {
+    DCHECKF(j >= 0 && j < cow_seg_leaves(s->n) && (j == 0 || s->keys.p.n > 0),
+            "leaf %d of a segment of %d entries was asked its store key", j, s->n);
+    return s->keys.p.n ? CowKeys_at(&s->keys, (size_t)j) : (uint64_t *)&s->key0;
+}
+/* A segment's keys, made at its birth, before any move can need them: none past `key0` for one leaf. */
+static void cow_seg_keys_make(CowSeg *s) {
+    const int leaves = cow_seg_leaves(s->n);
+
+    s->key0 = 0;
+    s->keys = COW_KEYS_INIT;
+    if (leaves <= 1) return;
+    CHECK(CowKeys_grow(&s->keys, (size_t)leaves), "cow: OOM naming a frozen segment's leaves for the disk tier");
+    paged_seal(&s->keys.p, (size_t)leaves);
+}
+
+enum { COW_OUT_CHUNK = BUCKET_PAGE_BYTES / sizeof(CowEntry) };
 static void cow_seg_each(const CowSeg *s, void (*fn)(CowEntry *e, int n, void *arg), void *arg) {
     CowEntry chunk[COW_OUT_CHUNK];
+    const int leaf = (int)paged_leaf_slots(sizeof(CowEntry));
 
-    if (!s->out) { fn(s->e, s->n, arg); return; }
-    for (int i = 0; i < s->n; i += COW_OUT_CHUNK) {
-        int k = s->n - i < COW_OUT_CHUNK ? s->n - i : COW_OUT_CHUNK;
+    if (!s->out) { cow_entries_each(&s->e, s->n, fn, arg); return; }
+    DCHECK(leaf <= COW_OUT_CHUNK, "a leaf of entries is longer than the chunk a moved segment is read back into");
+    for (int i = 0; i < s->n; i += leaf) {
+        int k = s->n - i < leaf ? s->n - i : leaf;
 
-        engine_spill_read(s->out, (size_t)i * sizeof(CowEntry), (uint8_t *)chunk, (size_t)k * sizeof(CowEntry));
+        engine_spill_read(*cow_seg_key(s, i / leaf), 0, (uint8_t *)chunk, (size_t)k * sizeof(CowEntry));
         fn(chunk, k, arg);
     }
 }
@@ -540,18 +586,17 @@ long cow_delta_seg_entries_max(const CowDelta *d) {
 }
 
 size_t cow_delta_block_max(const CowDelta *d) {
-    size_t most = c_alloc_block(d->e) > c_alloc_block(d->hash) ? c_alloc_block(d->e) : c_alloc_block(d->hash);
+    size_t most = paged_block_max(&d->e.p) > paged_block_max(&d->hash.p) ? paged_block_max(&d->e.p)
+                                                                          : paged_block_max(&d->hash.p);
 
     for (const CowSeg *s = d->base; s != NULL; s = s->base)
-        if (!s->out && c_alloc_block(s->e) > most) most = c_alloc_block(s->e);
+        if (paged_block_max(&s->e.p) > most) most = paged_block_max(&s->e.p);
     return most;
 }
 
 void cow_delta_head_stats(const CowDelta *d, long *entries, long *bytes) {
     if (entries) *entries = d ? d->n : 0;
-    if (bytes) *bytes = d ? (long)sizeof *d + (long)d->cap * (long)sizeof(CowEntry)
-                                           + (long)d->hash_cap * (long)sizeof(int)
-                          : 0;
+    if (bytes) *bytes = d ? (long)(sizeof *d + paged_blocks(&d->e.p) + paged_blocks(&d->hash.p)) : 0;
 }
 static void cow_install_chain(JSContext *ctx, CowSeg *want);   /* defined with the rest of the chain walk */
 
@@ -604,21 +649,20 @@ static bool cow_key_eq(CowKey a, CowKey b) {
     return a.space == b.space && a.ptr == b.ptr && a.tag == b.tag;
 }
 static void cow_hash_put(CowDelta *d, int idx) {   /* insert entry idx; caller guarantees room */
-    uint32_t m = (uint32_t)d->hash_cap - 1, h = cow_key_hash(cow_key(&d->e[idx])) & m;
-    while (d->hash[h]) h = (h + 1) & m;
-    d->hash[h] = idx + 1;
+    uint32_t m = (uint32_t)d->hash_cap - 1, h = cow_key_hash(cow_key(COW_E(d, idx))) & m;
+    while (*CowSlots_at(&d->hash, h)) h = (h + 1) & m;
+    *CowSlots_at(&d->hash, h) = idx + 1;
 }
 static void cow_hash_rebuild(CowDelta *d) {   /* size to >= 2*n (power of two), re-insert every entry */
     /* SIZED IN A LOCAL AND PUBLISHED AFTER — same rule as cow_room_for_one below, and here it is the INDEX
        rather than the entries: a `hash_cap` advertising the new size over the old, smaller table makes every
        cow_hash_find that ran during the sale read past its end. */
     int nc = 16;
-    int *nh;
+    CowSlots nh = COW_SLOTS_INIT;
     while (nc < d->n * 2) nc *= 2;
-    nh = cow_delta_alloc(d->hash, (size_t)nc * sizeof(int));
-    CHECK(nh, "cow: OOM hash index");
+    CHECK(CowSlots_grow(&nh, (size_t)nc), "cow: OOM hash index");
+    CowSlots_free(&d->hash);
     d->hash = nh; d->hash_cap = nc;
-    memset(d->hash, 0, (size_t)d->hash_cap * sizeof(int));
     /* EVERY KEYED ENTRY, and the filter is cow_entry_keyed rather than a list spelled here, because a list
        spelled here is what went wrong twice. The map arm was missing once, so a rebuild put every map entry
        into the index under (collection, JS_ATOM_NULL) — a key no capture ever looks up; it never returned a
@@ -628,23 +672,21 @@ static void cow_hash_rebuild(CowDelta *d) {   /* size to >= 2*n (power of two), 
        the three already-indexed captures next to it were O(1). State entries have a key now; the predicate is
        one sentence in one place, and cow_key crashes on an entry that reaches it without one. */
     for (int i = 0; i < d->n; i++)
-        if (cow_entry_keyed(&d->e[i])) cow_hash_put(d, i);
+        if (cow_entry_keyed(COW_E(d, i))) cow_hash_put(d, i);
 }
 /* Record entry (d->n-1) in the hash, growing/rebuilding the table when it would exceed half-full. */
 static void cow_hash_add_last(CowDelta *d) {
-    if (!d->hash || d->hash_cap < d->n * 2) cow_hash_rebuild(d);
+    if (d->hash_cap == 0 || d->hash_cap < d->n * 2) cow_hash_rebuild(d);
     else cow_hash_put(d, d->n - 1);
 }
 /* Find the entry holding this key: its index, or -1. The match is cow_key_eq over the CANDIDATE'S OWN key —
    see cow_key for why that, and not a hand-written field comparison, is what makes a skipped capture
    inexpressible rather than merely unlikely. */
 static int cow_hash_find(CowDelta *d, CowKey k) {
-    if (!d->hash) return -1;
+    if (d->hash_cap == 0) return -1;
     uint32_t m = (uint32_t)d->hash_cap - 1, h = cow_key_hash(k) & m;
-    while (d->hash[h]) {
-        if (cow_key_eq(cow_key(&d->e[d->hash[h] - 1]), k)) return d->hash[h] - 1;
-        h = (h + 1) & m;
-    }
+    for (int at; (at = *CowSlots_at(&d->hash, h)) != 0; h = (h + 1) & m)
+        if (cow_key_eq(cow_key(COW_E(d, at - 1)), k)) return at - 1;
     return -1;
 }
 /* The three key constructors. A capture names its space by CALLING ONE, so "which space is this lookup in" is
@@ -657,32 +699,14 @@ static CowKey cow_key_state(int kind, void *target) {
     CowKey k = { COW_KEY_STATE, target, (uint32_t)kind }; return k;
 }
 
-/* ROOM FOR ONE MORE ENTRY, in ONE place, and the reason it is one place is the refusal edge underneath it.
-   `reclaim_realloc` can SELL A FLOW from inside the ask (solver/reclaim.h), and selling one runs this file's
-   own release code, so for the whole of that call `d` must describe the buffer that ACTUALLY EXISTS: the new
-   capacity is PUBLISHED ONLY AFTER the allocation returns. Doubling `d->cap` first — which is what eleven
-   copies of this block did — leaves `d->e` pointing at the old, smaller array while `d->cap` advertises the
-   new size, and anything that reaches `d` during the sale writes past its end. That was safe only because
-   every capture entry point happens to be closed by `g_capturing`, which was an argument rather than a
-   construction, and an argument the twelfth copy would not have carried — and it was not even true, because a
-   sale's own cow_delta_release cleared the flag on its way out. Both halves are construction now: the capture
-   scope is a depth, and cow_delta_alloc refuses to hand a delta memory outside one.
-   Answers whether the array actually GREW, because the five callers that keep a sized hash index rebuild it
-   exactly then — rebuilding on every capture instead is quadratic. */
-static int cow_room_for_one(CowDelta *d, const char *why) {
-    int nc;
-    CowEntry *ne;
-
-    if (d->n < d->cap)
-        return 0;
-    nc = d->cap ? d->cap * 2 : 32;
-    ne = cow_delta_alloc(d->e, (size_t)nc * sizeof(CowEntry));
-    /* THE EDGE MAKES THE FAILURE RECOVERABLE; THIS IS STILL THE ANSWER WHEN THERE IS NOTHING LEFT TO SELL.
-       The caller's own sentence is carried through rather than replaced by one generic line, because which
-       capture was lost is the whole of what a reader needs here. */
-    CHECK(ne, why);
-    d->e = ne; d->cap = nc;
-    return 1;
+/* Room for one more entry, in one place, because the growth can sell a flow (solver/reclaim.h) and a sale runs this
+   file's own release code: paged_grow publishes a leaf only after its allocation returns, so for the whole of the
+   ask `d` describes the storage that exists. The capture scope is a depth, and cow_delta_calloc refuses to hand a
+   delta memory outside one. An entry's index never moves, so the hash index is not rebuilt for a growth. */
+static void cow_room_for_one(CowDelta *d, const char *why) {
+    /* At the floor, with nothing left to sell, the refusal is the answer; the caller's sentence names which capture
+       was lost. */
+    CHECK(CowEntries_grow(&d->e, (size_t)d->n + 1), why);
 }
 
 static CowDelta *g_current = NULL;   /* the flow whose writes are captured right now (scheduler-owned) */
@@ -691,6 +715,8 @@ static int g_heads_applied;          /* deltas whose head is on the heap (head_a
 CowDelta *cow_delta_new(void) {
     CowDelta *d = reclaim_calloc(1, sizeof *d);
     CHECK(d, "cow: OOM new delta");
+    d->e = COW_ENTRIES_INIT;
+    d->hash = COW_SLOTS_INIT;
     return d;
 }
 
@@ -740,7 +766,7 @@ int cow_entries_naming(JSValueConst v, int *out_base)
     if (out_base) *out_base = 0;
     if (!d) return 0;
     for (i = 0; i < d->n; i++)
-        if (JS_VALUE_GET_PTR(d->e[i].obj) == p) own++;
+        if (JS_VALUE_GET_PTR(COW_E(d, i)->obj) == p) own++;
     for (s = d->base; s; s = s->base) {
         CowNaming nm = { p, 0 };
 
@@ -790,7 +816,7 @@ int cow_entries_naming_over(JSValueConst v, const CowDelta *(*delta_at)(int i, v
 
         if (!d || cow_seen(&nodes, &seen, &t, d)) continue;   /* none, or the same delta named twice */
         for (k = 0; k < d->n; k++)
-            if (JS_VALUE_GET_PTR(d->e[k].obj) == p) count++;
+            if (JS_VALUE_GET_PTR(COW_E(d, k)->obj) == p) count++;
         for (s = d->base; s; s = s->base) {
             CowNaming nm = { p, 0 };
 
@@ -848,7 +874,7 @@ static CowDelta *cow_state_ask(int kind) {
 static bool cow_state_undeduped(const CowDelta *d, int kind, const void *key) {
     int i;
     for (i = 0; i < d->n - 1; i++)   /* d->n - 1: the entry being constructed is the last and is not itself */
-        if (d->e[i].is_state && d->e[i].state_kind == kind && d->e[i].state_key == key) return false;
+        if (COW_E(d, i)->is_state && COW_E(d, i)->state_kind == kind && COW_E(d, i)->state_key == key) return false;
     return true;
 }
 
@@ -876,8 +902,8 @@ static bool cow_state_undeduped(const CowDelta *d, int kind, const void *key) {
 static void cow_state_entry_set(CowDelta *d, CowEntry *e, int kind, void *key) {
     DCHECK(g_capturing > 0,
            "a COW state entry was constructed outside a capture scope — filing it can grow the index, and "
-           "cow_delta_alloc refuses to hand a delta memory where a sale could raise a capture into it");
-    DCHECK(e == &d->e[d->n - 1],
+           "cow_delta_calloc refuses to hand a delta memory where a sale could raise a capture into it");
+    DCHECK(e == COW_E(d, d->n - 1),
            "a COW state entry was constructed somewhere other than the delta's LAST entry — the hash index "
            "files the last entry, so this one's key would name a different entry and the next capture of that "
            "key would be told its state is already recorded when it is not");
@@ -1179,7 +1205,7 @@ void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     int existed = has > 0;
 
     cow_room_for_one(d, "cow: OOM growing delta — a lost baseline write leaks state across flows");
-    CowEntry *e = &d->e[d->n++];
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     e->atom = JS_DupAtom(ctx, atom);
@@ -1212,7 +1238,7 @@ void cow_capture_arr_append(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     if (cow_hash_find(d, cow_key_slot(obj, atom)) >= 0) return;   /* capture each slot ONCE (O(1)) */
     cow_capture_begin();
     cow_room_for_one(d, "cow: OOM growing delta (arr_append)");
-    CowEntry *e = &d->e[d->n++];
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     e->atom = JS_DupAtom(ctx, atom);   /* a tagged-int index atom: dup is a no-op, kept for uniform free */
@@ -1232,7 +1258,7 @@ void cow_capture_map_add(JSContext *ctx, JSValueConst obj, JSValueConst key, JSV
     if (JS_ObjFlowGen(obj) > d->fork_gen) return;   /* flow-private skip — the O(shared-state) invariant */
     cow_capture_begin();
     cow_room_for_one(d, "cow: OOM growing delta (map_add) — a lost Set/Map record leaks across flows");
-    CowEntry *e = &d->e[d->n++];
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     e->is_map = 1;                     /* not slot-keyed — kept out of the hash index, like gendata */
@@ -1263,7 +1289,7 @@ void cow_capture_map_mutate(JSContext *ctx, JSValueConst obj, JSValueConst key, 
     if (JS_ObjFlowGen(obj) > d->fork_gen) return;   /* flow-private skip */
     cow_capture_begin();
     cow_room_for_one(d, "cow: OOM growing delta (map_mutate) — a lost Set/Map mutation leaks across flows");
-    CowEntry *e = &d->e[d->n++];
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     e->is_map = 1;
@@ -1311,9 +1337,8 @@ void cow_capture_async_state(JSContext *ctx, JSValueConst obj) {
         cow_capture_end();
         return;
     }
-    if (cow_room_for_one(d, "cow: OOM growing delta (async_state) — a lost settlement leaks a flow's timeline"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (async_state) — a lost settlement leaks a flow's timeline");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     cow_state_entry_set(d, e, COW_STATE_ASYNC, JS_VALUE_GET_PTR(obj)); e->a_base = blob;
@@ -1516,9 +1541,8 @@ void cow_capture_async_fork(JSContext *ctx, JSValueConst closure, void *base_dat
        together with cow_delta_add_gendata. It reached cow_room_for_one, which can sell a flow, with the page's
        write hook still pointed at this very delta. */
     cow_capture_begin();
-    if (cow_room_for_one(d, "cow: OOM growing delta (async_fork) — a lost activation swap corrupts a flow's timeline"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (async_fork) — a lost activation swap corrupts a flow's timeline");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, closure);
     /* THE POINTER IS SWAPPED AND SO IS ONE REFERENCE. The closure's own mint reference stays on the ORIGINAL,
@@ -1590,9 +1614,8 @@ void cow_capture_module_eval(JSContext *ctx, void *mod) {
     void *blob = JS_ModuleEvalStateSave(ctx, mod);
     CHECK(blob, "cow: a module's evaluation state could not be captured — a sibling flow would inherit this "
                 "flow's evaluation and read exports it never wrote");
-    if (cow_room_for_one(d, "cow: OOM growing delta (module_eval)"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (module_eval)");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     cow_state_entry_set(d, e, COW_STATE_MODULE, mod); e->target = mod; e->a_base = blob;
     cow_capture_end();
@@ -1630,9 +1653,8 @@ void cow_capture_host_state_at(JSContext *ctx, JSValueConst owner, void *p, size
     /* one entry per record: the FIRST baseline is the baseline */
     if (cow_hash_find(d, cow_key_state(COW_STATE_HOST, p)) >= 0) return;
     cow_capture_begin();
-    if (cow_room_for_one(d, "cow: OOM growing delta (host_state)"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (host_state)");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, owner);
     cow_state_entry_set(d, e, COW_STATE_HOST, p); e->target = p; e->a_len = n;
@@ -1658,9 +1680,8 @@ void cow_capture_body_mark(JSContext *ctx, JSValueConst body, uint8_t *mark) {
            "alive under the byte, or record the set value as this timeline's baseline");
     if (cow_hash_find(d, cow_key_state(COW_STATE_BODY, mark)) >= 0) return;
     cow_capture_begin();
-    if (cow_room_for_one(d, "cow: OOM growing delta (body mark)"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (body mark)");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, body);
     cow_state_entry_set(d, e, COW_STATE_BODY, mark); e->target = mark; e->a_len = 1;
@@ -1687,9 +1708,8 @@ void cow_capture_buffer(JSContext *ctx, JSValueConst abuf) {
     /* one entry per buffer: the FIRST state is the baseline */
     if (cow_hash_find(d, cow_key_state(COW_STATE_BUFFER, JS_VALUE_GET_PTR(abuf))) >= 0) return;
     cow_capture_begin();
-    if (cow_room_for_one(d, "cow: OOM growing delta (buffer state)"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (buffer state)");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, abuf);
     cow_state_entry_set(d, e, COW_STATE_BUFFER, JS_VALUE_GET_PTR(abuf));
@@ -1709,10 +1729,9 @@ void cow_capture_obj_state(JSContext *ctx, JSValueConst obj) {
     /* one entry per object: the FIRST state is the baseline */
     if (cow_hash_find(d, cow_key_state(COW_STATE_OBJECT, JS_VALUE_GET_PTR(obj))) >= 0) return;
     cow_capture_begin();
-    if (cow_room_for_one(d, "cow: OOM growing delta (obj_state) — a lost freeze/prototype/internal slot leaks "
-                            "one flow's write into every sibling"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (obj_state) — a lost freeze/prototype/internal slot leaks "
+                            "one flow's write into every sibling");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     cow_state_entry_set(d, e, COW_STATE_OBJECT, JS_VALUE_GET_PTR(obj));
@@ -1743,10 +1762,9 @@ void cow_capture_iter_state(JSContext *ctx, JSValueConst obj) {
     /* one entry per iterator: the FIRST state is the baseline */
     if (cow_hash_find(d, cow_key_state(COW_STATE_ITER, JS_VALUE_GET_PTR(obj))) >= 0) return;
     cow_capture_begin();
-    if (cow_room_for_one(d, "cow: OOM growing delta (iter_state) — a lost cursor leaves two arms of a fork "
-                            "splitting one enumeration, each walking a proper subset of it"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (iter_state) — a lost cursor leaves two arms of a fork "
+                            "splitting one enumeration, each walking a proper subset of it");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     cow_state_entry_set(d, e, COW_STATE_ITER, JS_VALUE_GET_PTR(obj));
@@ -1898,9 +1916,8 @@ void cow_capture_host_record_at(JSValueConst owner, void *p, const CowRecord *re
     /* one entry per record: the FIRST state is the baseline */
     if (cow_hash_find(d, cow_key_state(COW_STATE_HOST_REC, p)) >= 0) return;
     cow_capture_begin();
-    if (cow_room_for_one(d, "cow: OOM growing delta (host_record)"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (host_record)");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, owner);
     cow_state_entry_set(d, e, COW_STATE_HOST_REC, p); e->target = p; e->rec = rec;
@@ -1970,7 +1987,7 @@ void cow_capture_varref(JSContext *ctx, void *vref) {
     if (cow_hash_find(d, cow_key_cell(vref)) >= 0) return;   /* capture each cell ONCE (O(1)) */
     cow_capture_begin();
     cow_room_for_one(d, "cow: OOM growing delta (var_ref)");
-    CowEntry *e = &d->e[d->n++];
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->base.value = JS_VarRefGetValue(vref);   /* owned dup of the cell's current (baseline) value; a cell has
                                                   no attributes and no accessor half, so the rest stays zero */
@@ -2000,7 +2017,7 @@ static void cow_delta_add_coro(JSContext *ctx, CowDelta *d, int kind, JSValueCon
     cow_coro_counts(kind, &calls, &made);
     ++*calls;
     for (int i = 0; i < d->n; i++) {
-        CowEntry *e = &d->e[i];
+        CowEntry *e = COW_E(d, i);
         if (e->is_gendata == kind && JS_VALUE_GET_PTR(e->obj) == gp) {
             cow_gd_unref(ctx, e, e->g1);   /* drop the previous clone; the new clone's creation ref transfers here */
             e->g1 = cur;
@@ -2013,9 +2030,8 @@ static void cow_delta_add_coro(JSContext *ctx, CowDelta *d, int kind, JSValueCon
        only for as long as its one caller keeps the reclaim disarmed across the assembly, which is a fact about
        engine.c and not about this line. */
     cow_capture_begin();
-    if (cow_room_for_one(d, "cow: OOM growing delta (gendata) — a lost generator swap corrupts per-flow state"))
-        cow_hash_rebuild(d);
-    CowEntry *e = &d->e[d->n++];
+    cow_room_for_one(d, "cow: OOM growing delta (gendata) — a lost generator swap corrupts per-flow state");
+    CowEntry *e = COW_E(d, d->n++);
     cow_entry_init(e);
     e->obj = JS_DupValue(ctx, obj);
     cow_gd_entry_set(e, kind, base, cur);   /* adopts cur's creation ref (freed on delta free) */
@@ -2129,9 +2145,9 @@ static void cow_restore_base(JSContext *ctx, CowEntry *e) {
    before the one below it, because the lower segment's flow-side state is precisely what the upper one's
    restore puts back. The invariant is within ONE frozen unit, whose entries are one flow's writes at one
    instant and are deduped, so no slot appears twice. */
-static void cow_unapply_entries(JSContext *ctx, CowEntry *ents, int n) {
-    for (int i = 0; i < n; i++) cow_save_cur(ctx, &ents[i]);
-    for (int i = n - 1; i >= 0; i--) cow_restore_base(ctx, &ents[i]);
+static void cow_unapply_entries(JSContext *ctx, const CowEntries *ents, int n) {
+    for (int i = 0; i < n; i++) cow_save_cur(ctx, CowEntries_at(ents, (size_t)i));
+    for (int i = n - 1; i >= 0; i--) cow_restore_base(ctx, CowEntries_at(ents, (size_t)i));
 }
 
 /* UNAPPLY (flow -> parked): ONLY THE HEAD. The base chain stays applied and g_cow_installed says so — the
@@ -2147,7 +2163,7 @@ void cow_unapply(JSContext *ctx, CowDelta *d) {
            "BASELINE as this flow's state, so the next apply replays the baseline and the flow resumes having "
            "lost every write this delta holds");
     cow_swap_begin();
-    cow_unapply_entries(ctx, d->e, d->n);
+    cow_unapply_entries(ctx, &d->e, d->n);
     d->head_applied = 0;
     g_heads_applied--;
     cow_swap_end();
@@ -2160,9 +2176,9 @@ void cow_unapply(JSContext *ctx, CowDelta *d) {
    flow's head, a segment of the installed chain, and the segment a fork has just frozen), so a DCHECK written
    here stamps ONE file:line for all of them and its remedy — "find who applied a head that was never
    unapplied" — would name an action with no object. The operand is what addresses it. */
-static void cow_apply_entries(JSContext *ctx, CowEntry *ents, int n, const char *who) {
+static void cow_apply_entries(JSContext *ctx, const CowEntries *ents, int n, const char *who) {
     for (int i = 0; i < n; i++) {   /* forward: replay the writes over the chain below */
-        CowEntry *e = &ents[i];
+        CowEntry *e = CowEntries_at(ents, (size_t)i);
         if (e->is_gendata) { cow_gd_install(e, e->g1); continue; }   /* install this flow's own clone */
         if (e->is_state) {
             /* THE BANNER BELOW SAYS THIS SENTENCE IS "SAID ONCE FOR THE WHOLE UNIT" AND IT WAS NOT: its
@@ -2261,7 +2277,7 @@ void cow_apply(JSContext *ctx, CowDelta *d) {
            "inside the flow that wrote it");
     cow_swap_begin();
     cow_install_chain(ctx, d->base);
-    cow_apply_entries(ctx, d->e, d->n, "cow_apply: this flow's own head");
+    cow_apply_entries(ctx, &d->e, d->n, "cow_apply: this flow's own head");
     d->head_applied = 1;
     g_heads_applied++;
     cow_swap_end();
@@ -2275,7 +2291,7 @@ void cow_apply(JSContext *ctx, CowDelta *d) {
    of it on every switch. Freezing gives the same semantics for nothing: the head is unapplied first, which is
    what stashes each entry's branch-point value into `cur`, and THAT is the sibling's restore point — the same
    state the copy went and fetched, already sitting in the entries being handed over. */
-static void cow_entries_count_records(const CowEntry *e, int n);
+static void cow_entries_count_records(CowEntry *e, int n, void *arg);
 CowDelta *cow_delta_fork(JSContext *ctx, CowDelta *src) {
     CowDelta *d = cow_delta_new();
     CowSeg *seg;
@@ -2347,25 +2363,23 @@ CowDelta *cow_delta_fork(JSContext *ctx, CowDelta *src) {
                             "deltas while this file's own heap operation is half done");
     seg = reclaim_malloc(sizeof *seg);
     CHECK(seg, "cow: OOM fork segment — a shared delta would be corrupted");
+    seg->n = src->n;
+    cow_seg_keys_make(seg);
     cow_swap_begin();
     /* THE FETCH, for an applied delta only: unapply is what puts each entry's branch-point value into `cur`. A
        parked delta's entries hold it already, and running this on one would read the heap of whatever flow IS
        applied and record another timeline's values as this delta's. */
-    if (applied) cow_unapply_entries(ctx, src->e, src->n);
-    cow_entries_count_records(src->e, src->n);
-    /* At its entry count, so the array is its entries: the head grew by doubling. A shrink the allocator
-       refuses leaves the array as it was. */
-    if (src->n < src->cap) {
-        CowEntry *fit = realloc(src->e, (size_t)src->n * sizeof(CowEntry));
-        if (fit) { src->e = fit; src->cap = src->n; }
-    }
+    if (applied) cow_unapply_entries(ctx, &src->e, src->n);
+    cow_entries_each(&src->e, src->n, cow_entries_count_records, NULL);
+    /* Sealed at its entry count, so a segment of fewer entries than a leaf is one block of exactly those. */
+    paged_seal(&src->e.p, (size_t)src->n);
     seg->e = src->e; seg->n = src->n; seg->base = src->base; seg->refcount = 2;   /* running flow + sibling */
     seg->split = 0;
     seg->out = 0;
     seg->pin = 0;
     cow_seg_born(seg);
-    src->e = NULL; src->n = 0; src->cap = 0;   /* fresh empty head for the running flow */
-    free(src->hash); src->hash = NULL; src->hash_cap = 0;
+    src->e = COW_ENTRIES_INIT; src->n = 0;   /* fresh empty head for the running flow */
+    CowSlots_free(&src->hash); src->hash_cap = 0;
     /* A pinned source's reach moves onto the new segment, which reaches everything its old base did. */
     if (src->pins > 0) {
         cow_seg_reach_add(seg);
@@ -2374,7 +2388,7 @@ CowDelta *cow_delta_fork(JSContext *ctx, CowDelta *src) {
     src->base = d->base = seg;
     if (applied) {
         cow_installed_set(seg);                /* the frozen head is part of the applied chain now */
-        cow_apply_entries(ctx, seg->e, seg->n, /* re-apply -> the running flow continues byte-identically */
+        cow_apply_entries(ctx, &seg->e, seg->n, /* re-apply -> the running flow continues byte-identically */
                           "cow_delta_fork: the head this fork has just frozen");
     }
     /* A PARKED FORK LEAVES g_cow_installed WHERE IT WAS, and that is coherent rather than a loose end: it names
@@ -2390,13 +2404,16 @@ CowDelta *cow_delta_fork(JSContext *ctx, CowDelta *src) {
 bool cow_delta_empty(const CowDelta *d) { return d == NULL || (d->n == 0 && d->base == NULL); }
 
 static void cow_entries_free(JSContext *ctx, CowEntry *e, int n);
+/* The references the first `n` entries of `e` own, then its leaves. */
+static void cow_entries_release(JSContext *ctx, CowEntries *e, int n);
 
 /* The census of the component record entries a freeze hands its segment, by owner class, with those whose flow side
    equals their baseline byte for byte (owned values compared by identity). Asked once every entry's flow side is
    read back. */
 static CowChainBytes g_rec_frozen;   /* lifetime: `rec` and each class's counts */
 static CowRecClass *cow_split_rec_class(CowChainBytes *acc, uint32_t cls);
-static void cow_entries_count_records(const CowEntry *e, int n) {
+static void cow_entries_count_records(CowEntry *e, int n, void *arg) {
+    (void)arg;
     for (int i = 0; i < n; i++) {
         CowRecClass *c;
         long b;
@@ -2419,6 +2436,8 @@ static void cow_entries_count_records(const CowEntry *e, int n) {
 }
 const CowChainBytes *cow_rec_frozen(void) { return &g_rec_frozen; }
 
+/* Forgets every leaf a segment on the disk tier holds there. */
+static void cow_seg_out_drop(CowSeg *s);
 /* What a segment on the disk tier gives back at its last unref: its entries' references, read a chunk at a time. */
 typedef struct { JSContext *ctx; } CowRelease;
 static void cow_release_chunk(CowEntry *e, int n, void *arg) { cow_entries_free(((CowRelease *)arg)->ctx, e, n); }
@@ -2450,13 +2469,14 @@ static void cow_seg_unref(JSContext *ctx, CowSeg *s) {
             CowRelease r = { ctx };
 
             cow_seg_each(s, cow_release_chunk, &r);
-            engine_spill_drop(s->out, (size_t)s->n * sizeof(CowEntry));
+            cow_seg_out_drop(s);
             g_seg_out--; g_seg_out_entries -= s->n;
         } else {
-            cow_entries_free(ctx, s->e, s->n);
+            cow_entries_release(ctx, &s->e, s->n);
         }
         g_seg_live--; g_seg_entries_live -= s->n;
-        free(s->e); free(s);
+        CowKeys_free(&s->keys);
+        free(s);
         s = base;
     }
 }
@@ -2481,7 +2501,7 @@ static void cow_apply_seg_until(JSContext *ctx, CowSeg *s, CowSeg *stop) {
     while (cur != stop) {
         DCHECK(!cur->out, "a frozen segment on the disk tier was applied — only written stubs stand on one, and a "
                           "stub's restore reads its chain back (cow_chain_fill) before its switch-in");
-        cow_apply_entries(ctx, cur->e, cur->n, "cow_install_chain: a frozen segment of the incoming chain");
+        cow_apply_entries(ctx, &cur->e, cur->n, "cow_install_chain: a frozen segment of the incoming chain");
         next = cur->base; cur->base = prev; prev = cur; cur = next;
     }
 }
@@ -2508,7 +2528,7 @@ static void cow_install_chain(JSContext *ctx, CowSeg *want) {
 
     /* THE HEAP MAY NOT MOVE UNDER A CAPTURE'S READ, AND THIS IS THE ONE PLACE IT COULD.
        A capture reads a state off the live heap and writes it into an entry, and the ONE thing that can run
-       between those two is a SALE: cow_delta_alloc asks reclaim_realloc, which pages the frontier's tail out,
+       between those two is a SALE: cow_delta_calloc asks reclaim_calloc, which pages the frontier's tail out,
        and a release walks the chain down to the deepest segment that survives it. Reaching here from inside
        one is impossible — the segment the heap is SHOWING is the running flow's own base, every delta holds a
        counted reference on its base, and a release's dying prefix stops at the first segment whose refcount is
@@ -2525,7 +2545,7 @@ static void cow_install_chain(JSContext *ctx, CowSeg *want) {
         DCHECK(!s->out, "the installed chain holds a frozen segment on the disk tier — the segment a resident "
                         "chain reaches is never moved");
         touched += s->n;
-        cow_unapply_entries(ctx, s->e, s->n);
+        cow_unapply_entries(ctx, &s->e, s->n);
     }
     for (s = want; s != common; s = s->base)
         touched += s->n;
@@ -2583,7 +2603,7 @@ void cow_delta_release(JSContext *ctx, CowDelta *d) {
         if (s == g_cow_installed) { cow_install_chain(ctx, surv); break; }
     cow_swap_end();
     cow_seg_unref(ctx, d->base); d->base = NULL;
-    cow_entries_free(ctx, d->e, d->n);
+    cow_entries_release(ctx, &d->e, d->n);
     /* AND THE DELTA'S OWN ALLOCATIONS, which this function did not free — it released what the entries POINTED
        AT and left the entry array, the hash index and the struct itself behind, on every flow that ever
        finished. Nothing else frees them: `cow_delta_new` is the only allocator and this is its only pair, so a
@@ -2591,10 +2611,8 @@ void cow_delta_release(JSContext *ctx, CowDelta *d) {
        counter named (the frontier stayed at ~30 live flows while the process grew by a delta per flow). At the
        fixture's ~14000 flows that is hundreds of megabytes, which is the difference between a run that fits in
        the address space and one that does not.
-       AFTER the two calls above and not before: `cow_entries_free` reads `d->e`, and the segment unref may walk
-       the chain this delta's head sits over. */
-    free(d->e);
-    free(d->hash);
+       AFTER the two calls above and not before: the segment unref may walk the chain this delta's head sits over. */
+    CowSlots_free(&d->hash);
     free(d);
 }
 
@@ -2638,6 +2656,15 @@ static void cow_entries_free(JSContext *ctx, CowEntry *e, int n) {
         if (e[i].vref) JS_VarRefUnref(ctx, e[i].vref);   /* the delta's own reference on the cell */
         if (e[i].cur_state != COW_CUR_UNRECORDED) cow_desc_free(ctx, &e[i].cur);   /* ABSENT holds nothing */
     }
+}
+
+typedef struct { JSContext *ctx; } CowFreeWalk;
+static void cow_free_chunk(CowEntry *e, int n, void *arg) { cow_entries_free(((CowFreeWalk *)arg)->ctx, e, n); }
+static void cow_entries_release(JSContext *ctx, CowEntries *e, int n) {
+    CowFreeWalk w = { ctx };
+
+    cow_entries_each(e, n, cow_free_chunk, &w);
+    CowEntries_free(e);
 }
 
 /* One entry's owned object values, as cow_entries_free above releases them: the two must name the same
@@ -2743,7 +2770,7 @@ void cow_delta_serial_census(const CowDelta *d, void (*val)(JSValueConst v, void
                                           "flow-side values are the live heap's, not the entries'");
     memset(out, 0, sizeof *out);
     out->head = d->n;
-    for (int i = 0; i < d->n; i++) cow_entry_serial(&d->e[i], val, arg, out);
+    for (int i = 0; i < d->n; i++) cow_entry_serial(COW_E(d, i), val, arg, out);
     out->host_bytes_head = out->host_bytes;
     for (const CowSeg *s = d->base; s != NULL; s = s->base) {
         CowSerialWalk w = { val, arg, out };
@@ -2760,7 +2787,7 @@ void cow_delta_head_census(const CowDelta *d, void (*val)(JSValueConst v, void *
                                           "flow-side values are the live heap's, not the entries'");
     memset(out, 0, sizeof *out);
     out->head = d->n;
-    for (int i = 0; i < d->n; i++) cow_entry_serial(&d->e[i], val, arg, out);
+    for (int i = 0; i < d->n; i++) cow_entry_serial(COW_E(d, i), val, arg, out);
     out->host_bytes_head = out->host_bytes;
     for (const CowSeg *s = d->base; s != NULL; s = s->base) {
         out->segs++;
@@ -2787,7 +2814,7 @@ static const char *cow_entry_unwritten(const CowEntry *e) {
 void cow_delta_head_gaps(const CowDelta *d, void (*gap)(const char *kind, void *arg), void *arg) {
     DCHECK(d != NULL && !d->head_applied, "a head's gaps were asked of a delta whose head is on the heap");
     for (int i = 0; i < d->n; i++) {
-        const char *k = cow_entry_unwritten(&d->e[i]);
+        const char *k = cow_entry_unwritten(COW_E(d, i));
         if (k) gap(k, arg);
     }
 }
@@ -2835,7 +2862,7 @@ static void cow_split_chunk(CowEntry *e, int n, void *arg) {
 /* A moved segment's records count under `rec_other`: their owners' classes were read off entries now on the tier. */
 static void cow_seg_split_bytes(const CowSeg *s, CowChainBytes *acc) {
     acc->entries += (long)sizeof *s + (s->out ? 0 : (long)s->n * (long)sizeof(CowEntry));
-    if (!s->out) { cow_split_chunk(s->e, s->n, acc); return; }
+    if (!s->out) { cow_entries_each(&s->e, s->n, cow_split_chunk, acc); return; }
     acc->pod += s->out_split.pod;
     acc->rec += s->out_split.rec;
     acc->rec_other.n += s->out_split.rec_n;
@@ -2843,8 +2870,8 @@ static void cow_seg_split_bytes(const CowSeg *s, CowChainBytes *acc) {
 }
 
 void cow_delta_head_split(const CowDelta *d, CowChainBytes *acc) {
-    acc->entries += (long)(c_alloc_block(d) + c_alloc_block(d->e) + c_alloc_block(d->hash));
-    cow_split_chunk(d->e, d->n, acc);
+    acc->entries += (long)(c_alloc_block(d) + paged_blocks(&d->e.p) + paged_blocks(&d->hash.p));
+    cow_entries_each(&d->e, d->n, cow_split_chunk, acc);
 }
 
 void cow_chain_split_resident(const CowDelta *d, CowChainBytes *acc) {
@@ -2887,13 +2914,23 @@ bool cow_chain_spillable(const CowDelta *d) {
     return false;
 }
 
-/* The entries are written as the bytes they are: each keeps the references it owns, counted, and what they point
-   at stays resident, so the move frees the entry array and changes no object's life. */
-bool cow_chain_spill(const CowDelta *d) {
-    for (CowSeg *s = d->base; s != NULL && s->pin == 0; s = s->base) {
-        EngineSpillPart part;
+/* The entries are written as the bytes they are, one store entry per leaf: each keeps the references it owns,
+   counted, and what they point at stays resident, so the move frees the leaves and changes no object's life. */
+static void cow_seg_out_drop(CowSeg *s) {
+    const int leaf = (int)paged_leaf_slots(sizeof(CowEntry));
 
+    for (int i = 0; i < s->n; i += leaf) {
+        engine_spill_drop(*cow_seg_key(s, i / leaf), (size_t)(s->n - i < leaf ? s->n - i : leaf) * sizeof(CowEntry));
+        *cow_seg_key(s, i / leaf) = 0;
+    }
+}
+
+bool cow_chain_spill(const CowDelta *d) {
+    const int leaf = (int)paged_leaf_slots(sizeof(CowEntry));
+
+    for (CowSeg *s = d->base; s != NULL && s->pin == 0; s = s->base) {
         CowChainBytes sum;
+        int i;
 
         if (s->out) continue;
 #if APICLIENT_DEV
@@ -2901,20 +2938,31 @@ bool cow_chain_spill(const CowDelta *d) {
             DCHECK(h != s, "a segment of the chain the heap shows is reached by no pin — cow_installed_set pins it "
                            "while it is installed, and an unapply reads its entries");
 #endif
-        memset(&sum, 0, sizeof sum);
-        cow_split_chunk(s->e, s->n, &sum);
-        part = (EngineSpillPart){ (const uint8_t *)s->e, (size_t)s->n * sizeof(CowEntry) };
-        if (engine_spill_write(&part, 1, &s->out) != 0) {
-            s->out = 0;
+        for (i = 0; i < s->n; i += leaf) {
+            EngineSpillPart part = { (const uint8_t *)CowEntries_at(&s->e, (size_t)i),
+                                     (size_t)(s->n - i < leaf ? s->n - i : leaf) * sizeof(CowEntry) };
+
+            if (engine_spill_write(&part, 1, cow_seg_key(s, i / leaf)) != 0) break;
+            DCHECK(*cow_seg_key(s, i / leaf) != 0, "the disk tier stored a leaf and named it 0");
+        }
+        if (i < s->n) {
+            /* A refusal part way: the leaves already written, each a full one, are forgotten and the segment stays
+               here. */
+            for (int j = 0; j < i; j += leaf) {
+                engine_spill_drop(*cow_seg_key(s, j / leaf), (size_t)leaf * sizeof(CowEntry));
+                *cow_seg_key(s, j / leaf) = 0;
+            }
             return false;
         }
+        memset(&sum, 0, sizeof sum);
+        cow_entries_each(&s->e, s->n, cow_split_chunk, &sum);
         g_seg_loose--;
+        s->out = 1;
         s->out_split.pod = sum.pod;
         s->out_split.rec = sum.rec;
         s->out_split.rec_n = sum.rec_other.n;
         for (int k = 0; k < sum.n_cls; k++) s->out_split.rec_n += sum.cls[k].n;
-        free(s->e);
-        s->e = NULL;
+        CowEntries_free(&s->e);
         g_seg_out++; g_seg_out_entries += s->n; g_seg_spills++;
         return true;
     }
@@ -2922,22 +2970,28 @@ bool cow_chain_spill(const CowDelta *d) {
 }
 
 void cow_chain_fill(CowDelta *d) {
-    for (CowSeg *s = d->base; s != NULL; s = s->base) {
-        size_t len = (size_t)s->n * sizeof(CowEntry);
-        CowEntry *e;
+    const int leaf = (int)paged_leaf_slots(sizeof(CowEntry));
 
+    for (CowSeg *s = d->base; s != NULL; s = s->base) {
         if (!s->out) continue;
-        e = reclaim_malloc(len);
-        CHECK(e != NULL, "cow: OOM reading a frozen segment back from the disk tier");
-        engine_spill_read(s->out, 0, (uint8_t *)e, len);
-        engine_spill_drop(s->out, len);
+        s->e = (CowEntries){ PAGED_INIT(CowEntry, reclaim_calloc) };
+        CHECK(CowEntries_grow(&s->e, (size_t)s->n), "cow: OOM reading a frozen segment back from the disk tier");
+        for (int i = 0; i < s->n; i += leaf)
+            engine_spill_read(*cow_seg_key(s, i / leaf), 0, (uint8_t *)CowEntries_at(&s->e, (size_t)i),
+                              (size_t)(s->n - i < leaf ? s->n - i : leaf) * sizeof(CowEntry));
+        paged_seal(&s->e.p, (size_t)s->n);
+        cow_seg_out_drop(s);
         s->out = 0;
-        s->e = e;
         if (s->pin == 0) cow_seg_loosed(s);
         g_seg_out--; g_seg_out_entries -= s->n; g_seg_fills++;
     }
 }
 
+/* A written head's bytes, grown by doubling.
+   Named residual. Not covered: a head past a page is written into one block its size, which the stub keeps as one
+   (flow.h's FlowSold `head`) and the disk tier takes as one part. Next diff builds: the written head in pages,
+   taken by the stub's record and its disk-tier write as parts. Absence shows as: `saleRefused` above zero while a
+   sold member's head (`memberSnapBits`) spans more bytes than a page. */
 typedef struct { uint8_t *b; size_t n, cap; } CowBytes;
 static void cow_bytes_put(CowBytes *o, const void *p, size_t n) {
     if (o->n + n > o->cap) {
@@ -2992,7 +3046,7 @@ size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSVa
     n = d->n;
     cow_bytes_put(&o, &n, sizeof n);
     for (int i = 0; i < d->n; i++) {
-        const CowEntry *e = &d->e[i];
+        const CowEntry *e = COW_E(d, i);
         uint8_t kind = e->is_gendata ? 'G' : e->vref ? 'C' : !e->is_state ? 'P'
                      : e->state_kind == COW_STATE_HOST_REC ? 'R' : e->state_kind == COW_STATE_ASYNC ? 'A' : 'H';
 
@@ -3072,10 +3126,9 @@ size_t cow_delta_head_write(JSContext *ctx, const CowDelta *d, void (*take)(JSVa
 void cow_delta_head_drop(JSContext *ctx, CowDelta *d) {
     DCHECK(d != NULL && !d->head_applied && d != g_current,
            "a head was dropped while it is on the heap or captures are routed to it");
-    cow_entries_free(ctx, d->e, d->n);
-    free(d->e); d->e = NULL;
-    free(d->hash); d->hash = NULL;
-    d->n = d->cap = d->hash_cap = 0;
+    cow_entries_release(ctx, &d->e, d->n);
+    CowSlots_free(&d->hash);
+    d->n = d->hash_cap = 0;
 }
 
 typedef struct { const uint8_t *p, *end; } CowRead;
@@ -3101,19 +3154,15 @@ int cow_delta_head_read(JSContext *ctx, CowDelta *d, const uint8_t *bytes, size_
     int32_t count;
     int v = 0, c = 0, a = 0;
 
-    DCHECK(d != NULL && d->n == 0 && d->e == NULL && !d->head_applied,
+    DCHECK(d != NULL && d->n == 0 && d->e.p.n == 0 && !d->head_applied,
            "a head was read into a delta that already holds one, or whose head is on the heap");
     cow_read_take(&r, &count, sizeof count);
     CHECK(count >= 0, "cow: a sold member's head names a negative entry count");
     /* The read allocates, so it can sell a flow; inside a capture scope that sale's release raises no capture. */
     cow_capture_begin();
-    if (count) {
-        d->e = cow_delta_alloc(NULL, (size_t)count * sizeof *d->e);
-        CHECK(d->e != NULL, "cow: OOM reading a sold member's head");
-        d->cap = count;
-    }
+    if (count) CHECK(CowEntries_grow(&d->e, (size_t)count), "cow: OOM reading a sold member's head");
     for (int i = 0; i < count; i++) {
-        CowEntry *e = &d->e[i];
+        CowEntry *e = COW_E(d, i);
         uint8_t kind;
 
         cow_entry_init(e);
@@ -3207,7 +3256,7 @@ static void cow_objects_chunk(CowEntry *e, int n, void *arg) {
 void cow_delta_objects(const CowDelta *d, CowSegEnter enter, CowObjectVisit visit, void *arg) {
     DCHECK(d != NULL && enter != NULL && visit != NULL,
            "a delta's object walk was asked without a delta, a segment test or a visitor — each is read below");
-    for (int i = 0; i < d->n; i++) cow_entry_objects(NULL, &d->e[i], d->head_applied, visit, arg);
+    for (int i = 0; i < d->n; i++) cow_entry_objects(NULL, COW_E(d, i), d->head_applied, visit, arg);
     for (const CowSeg *s = d->base; s != NULL; s = s->base) {
         CowObjectsWalk w = { s, visit, arg };
 
@@ -3281,7 +3330,7 @@ void cow_slot_each(const CowDelta *d, const void *seg, void (*visit)(const CowSl
     DCHECK(seg != NULL || (d != NULL && !d->head_applied),
            "a head's slots were read while it is on the heap — its current values are the live heap's");
     if (seg) cow_seg_each(seg, cow_slot_chunk, &w);
-    else cow_slot_chunk(d->e, d->n, &w);
+    else cow_entries_each(&d->e, d->n, cow_slot_chunk, &w);
 }
 
 /* The cross-session form of a state entry (cow.h's cow_state_cross_each). A body's entered mark is its body and
@@ -3430,7 +3479,7 @@ void cow_state_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, vo
     DCHECK(seg != NULL || (d != NULL && !d->head_applied),
            "a head's state entries were read while it is on the heap — its current halves are the live heap's");
     if (seg) cow_seg_each(seg, cow_state_chunk, &w);
-    else cow_state_chunk(d->e, d->n, &w);
+    else cow_entries_each(&d->e, d->n, cow_state_chunk, &w);
 }
 
 /* The cross-session form of a Set/Map record entry (cow.h's cow_map_cross_each). Its operands are read through
@@ -3469,7 +3518,7 @@ void cow_map_cross_each(JSContext *ctx, const CowDelta *d, const void *seg, void
 
     DCHECK(seg != NULL || d != NULL, "a map entry walk was asked of neither a delta's head nor a segment");
     if (seg) cow_seg_each(seg, cow_map_chunk, &w);
-    else cow_map_chunk(d->e, d->n, &w);
+    else cow_entries_each(&d->e, d->n, cow_map_chunk, &w);
 }
 
 /* The cross-session read (cow.h's cow_seg_cross_read): one record's values, read in the order the three walks above
@@ -3661,62 +3710,59 @@ static bool cow_cross_entry(CowCrossIn *in, CowEntry *e, int *index, const char 
     return true;
 }
 
-typedef struct { int index, k; } CowCrossAt;
-static int cow_cross_at_cmp(const void *a, const void *b) {
-    const CowCrossAt *x = a, *y = b;
-    return x->index < y->index ? -1 : x->index > y->index;
-}
-/* A record's `count` entries, placed at their indices. NULL with `*gap` when one has no reader, or when fewer than
-   `count` were written: the walks write no closure cell, coroutine or other state entry, and leave its index
-   unused. An index outside [0, count), or one named twice, is a record no walk wrote. */
-static CowEntry *cow_cross_entries(JSContext *ctx, const JSValue *vals, int n, int count, const char **gap) {
+/* A record's `count` entries, placed at their indices in `out`, which holds none. False with `*gap`, and `out` empty,
+   when one has no reader or fewer than `count` were written: the walks write no closure cell, coroutine or other
+   state entry, and leave its index unused. An index outside [0, count), or one named twice, is a record no walk
+   wrote. */
+PAGED_DEFINE(CowPlaced, unsigned char)
+static bool cow_cross_entries(JSContext *ctx, const JSValue *vals, int n, int count, CowEntries *out,
+                              const char **gap) {
     CowCrossIn in = { ctx, vals, n, 0 };
-    CowEntry *read = NULL, *e = NULL;
-    CowCrossAt *at = NULL;
-    int k = 0, cap = 0;
+    CowPlaced placed = { PAGED_INIT(unsigned char, calloc) };
+    int k = 0;
     bool ok = true;
 
     *gap = NULL;
+    DCHECK(out->p.n == 0, "a cross-session record's entries were placed into an array that holds some");
+    if (count) {
+        CHECK(CowEntries_grow(out, (size_t)count), "cow: OOM placing a cross-session record's entries");
+        CHECK(CowPlaced_grow(&placed, (size_t)count), "cow: OOM placing a cross-session record's entries");
+    }
     while (ok && in.at < in.n) {
-        if (k == cap) {
-            cap = cap ? cap * 2 : 32;
-            read = realloc(read, sizeof *read * (size_t)cap);
-            at = realloc(at, sizeof *at * (size_t)cap);
-            CHECK(read && at, "cow: OOM reading a cross-session record's entries");
-        }
-        at[k].k = k;
-        ok = cow_cross_entry(&in, &read[k], &at[k].index, gap);
+        CowEntry e;
+        int index;
+
+        ok = cow_cross_entry(&in, &e, &index, gap);
+        CHECK(index >= 0 && index < count && !*CowPlaced_at(&placed, (size_t)index),
+              "cow: a cross-session record names an entry index outside its count, or one index twice");
+        /* 1 for an entry placed, 2 for the index the entry with no reader named, which holds none. */
+        *CowPlaced_at(&placed, (size_t)index) = ok ? 1 : 2;
+        if (!ok) { cow_entries_free(ctx, &e, 1); break; }
+        *CowEntries_at(out, (size_t)index) = e;
         k++;
     }
-    qsort(at, (size_t)k, sizeof *at, cow_cross_at_cmp);
-    for (int i = 0; i < k; i++)
-        CHECK(at[i].index >= 0 && at[i].index < count && (i == 0 || at[i].index != at[i - 1].index),
-              "cow: a cross-session record names an entry index outside its count, or one index twice");
     if (ok && k < count) { *gap = "entry unwritten"; ok = false; }
-    if (ok && k) {
-        e = reclaim_malloc(sizeof *e * (size_t)k);
-        CHECK(e != NULL, "cow: OOM placing a cross-session record's entries");
-        for (int i = 0; i < k; i++) e[i] = read[at[i].k];
-    } else {
-        cow_entries_free(ctx, read, k);
-    }
-    free(read);
-    free(at);
-    return e;
+    if (!ok)
+        for (int i = 0; i < count; i++)
+            if (*CowPlaced_at(&placed, (size_t)i) == 1) cow_entries_free(ctx, CowEntries_at(out, (size_t)i), 1);
+    CowPlaced_free(&placed);
+    if (!ok) CowEntries_free(out);
+    return ok;
 }
 
 const void *cow_seg_cross_read(JSContext *ctx, const void *below, const JSValue *vals, int n, int count,
                                const char **gap) {
     CowSeg *seg = NULL;
-    CowEntry *e;
+    CowEntries e = COW_ENTRIES_INIT;
 
     CHECK(count > 0, "cow: a cross-session heap segment states no entry — a fork freezes only a head that has one");
     cow_capture_begin();
-    e = cow_cross_entries(ctx, vals, n, count, gap);
-    if (e) {
+    if (cow_cross_entries(ctx, vals, n, count, &e, gap)) {
+        paged_seal(&e.p, (size_t)count);
         seg = reclaim_malloc(sizeof *seg);
         CHECK(seg != NULL, "cow: OOM rebuilding a cross-session heap segment");
         *seg = (CowSeg){ .e = e, .n = count, .base = (CowSeg *)below, .refcount = 1 };
+        cow_seg_keys_make(seg);
         if (seg->base) seg->base->refcount++;
         cow_seg_born(seg);
     }
@@ -3727,14 +3773,13 @@ const void *cow_seg_cross_read(JSContext *ctx, const void *below, const JSValue 
 CowDelta *cow_delta_cross_read(JSContext *ctx, const void *chain, const JSValue *vals, int n, int count,
                                uint32_t fork_gen, const char **gap) {
     CowDelta *d = NULL;
-    CowEntry *e;
+    CowEntries e = COW_ENTRIES_INIT;
 
     CHECK(count >= 0, "cow: a cross-session head states a negative entry count");
     cow_capture_begin();
-    e = cow_cross_entries(ctx, vals, n, count, gap);
-    if (!*gap) {
+    if (cow_cross_entries(ctx, vals, n, count, &e, gap)) {
         d = cow_delta_new();
-        d->e = e; d->n = d->cap = count;
+        d->e = e; d->n = count;
         d->fork_gen = fork_gen;
         d->base = (CowSeg *)chain;
         if (d->base) d->base->refcount++;

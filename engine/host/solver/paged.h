@@ -20,6 +20,7 @@ typedef struct {
     size_t elem;         /* bytes per element */
     int    leaf_shift;   /* log2 of the elements a leaf holds */
     int    height;       /* interior levels above the leaves */
+    int    sealed;       /* set by paged_seal: the array grows no more */
     void *(*calloc)(size_t, size_t);   /* reclaim_calloc, or calloc where a sale must not run inside the growth */
 } Paged;
 
@@ -28,10 +29,17 @@ typedef struct {
 /* Makes slots [0, n): 1, or 0 when a block was refused, with the slots made before the refusal still addressable
    (a->n holds how many). Slots already made keep their contents. */
 int paged_grow(Paged *a, size_t n);
+/* The array grows no more: slots [0, n) stay addressable, and the leaf holding slot n - 1 is shrunk to end there, so
+   an array of fewer elements than a leaf holds is one block of exactly those. The shrunk leaf's elements may move.
+   0 < n <= a->n. */
+void paged_seal(Paged *a, size_t n);
 /* Frees every block; the array is empty and may grow again. */
 void paged_free(Paged *a);
-/* Its blocks' bytes in c_alloc_block's unit, for an owner census. */
+/* Its blocks' bytes in c_alloc_block's unit, for an owner census, and the largest of them. */
 size_t paged_blocks(const Paged *a);
+size_t paged_block_max(const Paged *a);
+/* The elements of `elem` bytes a full leaf holds: a power of two, as many as fit a page. */
+size_t paged_leaf_slots(size_t elem);
 
 static inline void *paged_at(const Paged *a, size_t i)
 {
