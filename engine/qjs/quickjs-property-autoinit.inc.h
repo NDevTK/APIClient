@@ -24,6 +24,10 @@ static JSAutoInitFunc *const js_autoinit_func_table[] = {
     JS_InstantiateFunctionListItem2, /* JS_AUTOINIT_ID_PROP */
 };
 
+/* Set across a realization (JS_AutoInitProperty): what it allocates is as old as its holder, so its births retire
+   no running flow's work (js_flow_birth_retire). */
+static _Thread_local int g_flow_realize_depth;
+
 /* warning: 'prs' is reallocated after it */
 static int JS_AutoInitProperty(JSContext *ctx, JSObject *p, JSAtom prop,
                                JSProperty *pr, JSShapeProperty *prs)
@@ -40,13 +44,17 @@ static int JS_AutoInitProperty(JSContext *ctx, JSObject *p, JSAtom prop,
     /* The value is as old as its slot: ECMAScript 10.2.5 MakeConstructor defines a function's "prototype" when the
        function is made, and a lazy intrinsic exists with its holder, so what the realization allocates takes the
        holder's fork generation. Under the running flow's it would be private to that flow (no write to it
-       captured) while the holder's slot, shared with every sibling, hands the same object to them all. */
+       captured) while the holder's slot, shared with every sibling, hands the same object to them all. So the
+       realization is no flow's work either: the first flow reading a shared slot realizes it for every member, and
+       charging that flow would make its path's coordinate depend on which member read first. */
     {
         uint32_t running_gen = g_flow_gen;
 
         g_flow_gen = p->flow_gen;
+        g_flow_realize_depth++;
         /* 'func' shall not modify the object properties 'pr' */
         val = func(realm, p, prop, pr->u.init.opaque);
+        g_flow_realize_depth--;
         DCHECK(g_flow_gen == p->flow_gen,
                "an autoinit realization forked — the realizers run none of the page's code, so nothing inside one "
                "can take a branch");
