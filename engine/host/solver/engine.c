@@ -15957,6 +15957,9 @@ static int engine_sched_slice(void) {
            every slice (run_scheduler below, main.c's qjs_step at the ABI), so a flow suspended inside a read is
            answered at the next slice. */
         Flow *incumbent = cur;
+        /* What a drive's first dispatch retired on the switch-in below, the one work a step's opening may find
+           standing. */
+        int64_t drive_retired = 0;
         /* The snapshots no lineage member or search refers to any more, released where no walk holds a position in
            the frontier and before the seeding, which forks off the ones still held. A standby is never the incumbent. */
         engine_shed_cuts(ctx, 0);
@@ -16010,7 +16013,10 @@ static int engine_sched_slice(void) {
             }
             /* A minted drive's first dispatch, after its own substitution is installed: until solve_flow_begin
                the installed candidate is the previous flow's, whose payload a source read would answer. */
-            if (best->dispatch_due) engine_drive_dispatch(ctx, best);
+            if (best->dispatch_due) {
+                engine_drive_dispatch(ctx, best);
+                drive_retired = (int64_t)JS_FlowPeekRetiredWork();
+            }
             /* The member's own record that it was chosen. The switch count below is a fact about the scheduler;
                this is a fact about the member, and tells a flow the ordering never reached from one it reached
                that made no progress, which take opposite work (flow.h's `picks`); every other candidate row is a
@@ -16083,6 +16089,12 @@ static int engine_sched_slice(void) {
             const int64_t step_compile0 = g_zeroed_compile;
             const int64_t step_frameless0 = g_zeroed_frameless;
             const int64_t standing = (int64_t)JS_FlowPeekRetiredWork();
+            /* Anything else standing was retired where the schedule placed it (the host's time, the pick, a read
+               between steps) and would be charged to whichever member the pick kept: no function of its path. */
+            DCHECKF(standing == drive_retired,
+                    "a step's opening finds %lld retired units standing where its switch-in's drive dispatch retired "
+                    "%lld — work done between steps was left on the running member's clock; take it as the host's "
+                    "or bank it where its own algorithm runs", (long long)standing, (long long)drive_retired);
             const int64_t standing_framed = standing - ((int64_t)JS_FlowCompileWorkLife() - step_compile0)
                                             - ((int64_t)JS_FlowFramelessWorkLife() - step_frameless0);
             DCHECKF(standing_framed >= 0,
@@ -16130,8 +16142,6 @@ static int engine_sched_slice(void) {
                 engine_retired_zeroed();
                 if (left != 0) engine_work_bank(ctx, left);
             }
-            /* What this step retired, the aging charge and the overrun test's operand. */
-            const int64_t step_work = g_service_work - step_work0;
             /* Where the step's answer goes onto the flow: the one point every arm of flow_step converges on, so a
                new arm cannot forget to be recorded. The arm declares its name; it is kept here, read by the `@COLD`
                histogram and the seamless-stretch aborts below, and decides nothing. flow_step resets to NONE at
@@ -16256,6 +16266,15 @@ static int engine_sched_slice(void) {
                into this flow's delta and queues its task on this flow, so its allocations may sell the tail like
                the step's. Nothing since flow_step holds a position in the frontier, and the sale never takes the
                running flow. */
+            /* So its work is banked with the step's, on this flow's clock whichever member the next pick takes. */
+            if (flow_running() == cur) {
+                uint64_t tail = JS_FlowTakeRetiredWork();
+
+                engine_retired_zeroed();
+                if (tail != 0) engine_work_bank(ctx, tail);
+            }
+            /* What this step retired, its tail included: the aging charge and the overrun test's operand. */
+            const int64_t step_work = g_service_work - step_work0;
             g_in_step--;
             engine_reclaim_set(prev_reclaim);
             /* The charge, billed to the flow that ran: `flow_age_running` bills whoever the registry says is
@@ -16411,7 +16430,15 @@ static int engine_sched_slice(void) {
             /* The rung the member's next step takes, an observation: the member keeps its stand, since whether a
                step ended here is the slice's decision, and the unit it begins next stands it at its entry when it
                begins (engine_stand_unit). */
-            if (r == FLOW_STEP_MORE || r == FLOW_STEP_OWED) cur->next_arm1 = (int)flow_next_unit(ctx, cur).arm + 1;
+            /* The scheduler's read, asked where a step ended, which the slice decides: an analysis span, so what its
+               reads charge (a rendering opportunity's constraint asks) is on no flow's clock. */
+            if (r == FLOW_STEP_MORE || r == FLOW_STEP_OWED) {
+                ThreadWorkAnalysis a;
+
+                thread_work_analysis_begin(&a);
+                cur->next_arm1 = (int)flow_next_unit(ctx, cur).arm + 1;
+                thread_work_analysis_end(&a);
+            }
 #if APICLIENT_DEV
             /* The WFQ's monopolizer half, asserted where the charge meets the pick. Its twin, the UCB bonus that
                keeps a never-served site from starving, is a floor on the weight flow_pick returns; flow_pick_walk's
@@ -16928,6 +16955,10 @@ int engine_sched_step(void) {
        that decides where the budget is asked, both of which a session resumed from the cold tier also starts
        from. */
     g_slice_work0 = g_service_work;
+    /* What the host's own time retired between slices (a provide's address parse, a routed record's) is the
+       host's and no flow's path: a step's opening finds only what its own switch-in retired. */
+    thread_work_note_discarded(JS_FlowTakeRetiredWork());
+    engine_retired_zeroed();
     JS_FlowBudgetArm();
     /* The flow stamp, the DOM capture and the capture route belong to the slice, not the session:
      * engine_sched_slice returns YIELD without switching the running flow out, so "the session is live" and "a
