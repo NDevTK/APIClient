@@ -281,9 +281,10 @@ typedef struct {
        a candidate rebuilt from the baseline on that path is that flow's arm at the source's read, so it joins this
        account (flow_add_on_route), as an arm forked off `cut` joins the snapshot's. */
     FlowAcct *route_acct;
-    /* The priced decisions the flow that froze `reinject` rested on at the freeze (flow_assumed and
-       flow_against_env), which a fork of it carries and a candidate on its path is born with (DCHECK_BORN_AS_FORK). */
-    int route_assumed, route_env;
+    /* The priced decisions the flow that froze `reinject` rested on at the freeze (flow_priced_freeze), taken and
+       released with it: a fork of that flow carries them, so a candidate on its path is born holding them
+       (flow_priced_take_route, DCHECK_BORN_AS_FORK). */
+    FlowPricedRoute *route_priced;
     /* The snapshot standing before the first read of the delivery's base source on the frozen path
        (solver/source_cut.h), one reference taken and released with `reinject`; NULL where the detecting flow's
        history holds none. `cut_seeded` counts candidates forked off it (`seededAtCut`); `cut_why` names why the
@@ -1286,6 +1287,7 @@ static void cand_route_release(Cand *e) {
     e->reinject = NULL;
     e->reinject_len = 0;
     flow_route_drop(e->route_acct); e->route_acct = NULL;
+    flow_priced_route_free(e->route_priced); e->route_priced = NULL;
     if (e->cut) { source_cut_drop(e->cut); e->cut = NULL; }
     source_cut_log_free(e->deliv_log); e->deliv_log = NULL;
     free(e->chain); free(e->chain_doc);
@@ -1347,8 +1349,8 @@ static void cand_learn_path(Cand *e) {
     DCHECK(e->route_acct == NULL,
            "a search's route account was taken twice for one route — it is taken with the path");
     e->route_acct = flow_route_hold(f);
-    e->route_assumed = flow_assumed(f);
-    e->route_env = flow_against_env(f);
+    DCHECK(e->route_priced == NULL, "a search's route priced decisions were taken twice for one route");
+    e->route_priced = flow_priced_freeze(f);
     /* And the snapshot on this path that precedes every read of the source the payload is delivered at: a
        candidate forked off it answers each of those reads with the delivery, and replays the path from there. */
     DCHECK(e->cut == NULL, "a search's cut was taken twice for one route — it is taken with the path");
@@ -1673,6 +1675,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     if (twin->reinject) {
         decide_blob_free(twin->reinject); twin->reinject = NULL;
         flow_route_drop(twin->route_acct); twin->route_acct = NULL;
+        flow_priced_route_free(twin->route_priced); twin->route_priced = NULL;
     }
     if (twin->cut) { source_cut_drop(twin->cut); twin->cut = NULL; }
     source_cut_log_free(twin->deliv_log); twin->deliv_log = NULL;
@@ -3011,13 +3014,13 @@ static const char *cut_refusal(const Cand *e, const char *dl) {
    flow's flow_assumed and flow_against_env, asked here. Absence shows as: a re-fire ranking above its search's
    other candidates on a page whose fired path rested on an assumption. */
 #define DCHECK_BORN_AS_FORK(e, f)                                                                                \
-    DCHECKF((f)->family == (e)->route_acct && flow_assumed(f) == (e)->route_assumed &&                           \
-                flow_against_env(f) == (e)->route_env,                                                           \
+    DCHECKF((f)->family == (e)->route_acct && flow_assumed(f) == flow_priced_route_assumed((e)->route_priced) && \
+                flow_against_env(f) == flow_priced_route_env((e)->route_priced),                                 \
             "a candidate was born with account %s, %d assumptions and %d arms against an environment example, "  \
             "where a fork of the flow that froze its path carries that flow's account, %d and %d — a candidate "   \
             "ranked unlike that fork outranks or trails the world it replays",                                   \
             (f)->family == (e)->route_acct ? "the route's" : "another", flow_assumed(f), flow_against_env(f),     \
-            (e)->route_assumed, (e)->route_env)
+            flow_priced_route_assumed((e)->route_priced), flow_priced_route_env((e)->route_priced))
 
 static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *acct, const uint64_t *chain,
                                 const int *chain_doc, int chain_n, const char *payload) {
@@ -3086,11 +3089,13 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
         flow_observed_class_moved(f);
         e->cut_seeded++;
+        flow_priced_take_route(f, e->route_priced);
         DCHECK_BORN_AS_FORK(e, f);
         return f;
     }
     e->cut_why = why;
     f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_n, payload);
+    flow_priced_take_route(f, e->route_priced);
     DCHECK_BORN_AS_FORK(e, f);
     if (dl) flow_deliveries_parse(f, dl);
     else if (e->dl_tmpl) {
@@ -3991,6 +3996,7 @@ void solve_free(void) {
         if (g_pending[i].reinject) {
             decide_blob_free(g_pending[i].reinject);
             flow_route_drop(g_pending[i].route_acct);
+            flow_priced_route_free(g_pending[i].route_priced);
         }
         if (g_pending[i].cut) source_cut_drop(g_pending[i].cut);
         source_cut_log_free(g_pending[i].deliv_log);

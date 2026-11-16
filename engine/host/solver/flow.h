@@ -202,7 +202,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) X(int, path_pinned, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) X(uint32_t, replies_taken, 0, UINT32_MAX) \
     X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
-    X(uint64_t, agents[0].work, 0, INT64_MAX)
+    X(uint64_t, agents[0].work, 0, INT64_MAX) X(int, route_reads_lo, 0, INT32_MAX) \
+    X(int, route_reads_hi, 0, INT32_MAX) X(int, route_slots_end, 0, INT32_MAX)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads
@@ -696,6 +697,12 @@ typedef struct Flow {
     int  *env_slots;
     const char **env_slot_names;
     int   env_slots_n;
+    /* A candidate born on a route (flow_priced_take_route) holds the route's priced decisions before its replay
+       re-meets them. `route_reads_lo` up to `route_reads_hi` index the route's reads not yet re-met, which
+       flow_note_assumed_read consumes in order rather than counting again; `route_slots_end` is one past the
+       highest slot the route held, 0 for none, below which a replayed slot may arrive under the flow's last held
+       slot. Fork-carried, and cold-tier scalars (FLOW_RECORD_SCALARS). */
+    int   route_reads_lo, route_reads_hi, route_slots_end;
     /* The document's load stage is not here: a flow reaches several Documents in its agent cluster and each has
        its own readiness, so it lives on each Document (document.c's readiness slot), isolated per flow by the
        COW delta. */
@@ -2237,6 +2244,18 @@ void  flow_note_env_slot(int slot, const char *name);
 /* The running flow's decision vector now ends at slot `c` (decide.c's dec_leave_path): its assumed and env slots
    at or above go. */
 void  flow_priced_truncate(int c);
+/* An owned copy of a flow's priced decisions at one instant: its reads' names in order and its slot lists, names
+   interned (flow_priced_name). A search freezes its route's with the path (solve.c's cand_learn_path). */
+typedef struct FlowPricedRoute FlowPricedRoute;
+FlowPricedRoute *flow_priced_freeze(const Flow *f);
+void  flow_priced_route_free(FlowPricedRoute *r);
+/* The counts flow_assumed and flow_against_env answer of the flow `r` was frozen off, at the freeze. */
+int   flow_priced_route_assumed(const FlowPricedRoute *r);
+int   flow_priced_route_env(const FlowPricedRoute *r);
+/* `f`, a candidate just born on route `r` (borrowed) from the baseline or as an arm of a snapshot on the route's
+   history, takes the route's priced decisions it does not hold, so it ranks as a fork of the route's flow would.
+   Its replay re-meets them without counting them again (flow_note_assumed_read, flow_note_assumed_slot). */
+void  flow_priced_take_route(Flow *f, const FlowPricedRoute *r);
 /* The running flow just determined a source's value on an arm no example confirmed: `path_pinned`'s one writer,
    idempotent and monotone. Called where decide.c's pin determined a value on an arm decide_note_forced_arm
    marked or decide_real_arm answered REAL_ARM_UNOBSERVED for, and where a witness verification delivers a
