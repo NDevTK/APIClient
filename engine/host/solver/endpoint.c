@@ -2595,6 +2595,13 @@ static void endpoint_sight_merge(Endpoint *e, EpSight *sg) {
     sg->as.e = NULL; sg->as.n = 0;
 }
 
+void endpoint_candidate_request(JSContext *ctx, JSValueConst url, int door, SolveWriteSite at) {
+    const Flow *f = flow_running();
+
+    if (g_suppress && f && f->fire.kind == FIRE_SINK && door_sends_request(door))
+        solve_request_sink(ctx, url, document_base_url(ctx), at);
+}
+
 void endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
                      const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
                      int door, int creds) {
@@ -2694,8 +2701,7 @@ void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
         g_ask_suppressed++;
         if (f && f->fire.kind == FIRE_REQUEST)
             endpoint_verify_observe(ctx, fire_target_key(&f->fire), method, url, hdrs, nhdrs, body);
-        /* A sink candidate's request is where the request class reads its context probe. */
-        if (f && f->fire.kind == FIRE_SINK && door_sends_request(door)) solve_request_sink(ctx, url, document_base_url(ctx), at);
+        endpoint_candidate_request(ctx, url, door, at);
         return;
     }
     /* Whether this sighting's address was one the run had determined, read once here from the value the display

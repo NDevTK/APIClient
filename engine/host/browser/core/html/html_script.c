@@ -918,6 +918,16 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
            told, which is the half that used to be a paragraph instead of a task. */
         u = script_src_absolute(ctx, (const char *)src, n_len);
         if (!u) { html_script_queue_error(ctx, el); return; }
+        /* The request is this door's, made at the page's write standing here, so a sink candidate's request
+           class reads its context probe off `src` as written, as at every other door; the park records the
+           sighting. */
+        {
+            JSValue sv = JS_NewStringLen(ctx, (const char *)src, n_len);
+
+            CHECK(!JS_IsException(sv), "§4.12.1.1: OOM naming a script's src for the request class");
+            endpoint_candidate_request(ctx, sv, EPD_SCRIPT_ELEMENT, solve_write_site_here(ctx));
+            JS_FreeValue(ctx, sv);
+        }
         /* FETCH §4.3 SCHEME FETCH IS ASKED BY WHICHEVER PARK THIS URL REACHES, AND NEITHER DESTINATION BELOW
            NEEDS A LINE HERE. §8.1.4.2 "Fetching scripts"' fetch is the same algorithm `fetch()` runs, so §4.3's
            switch decides who answers `<script src="data:text/javascript,…">` — a 200 built out of bytes already

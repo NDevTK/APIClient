@@ -269,6 +269,11 @@ char   *endpoint_door_hist_json(void);
 void    endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
                         const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
                         int door, int creds);
+/* A sink candidate's request at `door`, the address `url` as the page handed it at the write `at`: where the
+   request class reads its context probe. endpoint_record's candidate arm, and the whole of what a door whose
+   sighting is recorded off its park (a concrete script `src`, recorded at the program park) states at its own
+   write. */
+void    endpoint_candidate_request(JSContext *ctx, JSValueConst url, int door, SolveWriteSite at);
 /* endpoint_record for a request a door makes after the page's write that started it has returned (HTML
    §4.8.4.3.5's microtask), with `at` that write (solve_write_site_here where it was started): the request
    class's search names the write by it. endpoint_record is this at the running write. */
