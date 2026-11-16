@@ -1480,6 +1480,7 @@ typedef struct {
        resident member stands on, and those written stubs alone stand on: its entries, and the component bytes
        and records they own (cow.h's CowChainBytes). */
     long floor_live_kib, floor_footprint_kib, floor_js_kib, floor_reserve_kib;
+    long floor_wanted_bytes;  /* the request that answer refused, as its allocator asked */
     long floor_stubs, floor_stubs_spilled, floor_sold_kib, floor_stub_held_kib;
     long floor_chain_resident_kib, floor_chain_stub_kib, floor_chain_stub_pod_kib, floor_chain_stub_rec_kib;
     /* Whether a reply ever became a program, per door. The `fetch()` reply (FLOW_PENDING_RESOLVE delivery) and

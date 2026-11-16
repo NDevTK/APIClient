@@ -165,6 +165,8 @@ METRIC(sale_need_max_kib, "saleNeedMaxKiB", GAUGE, "KiB", PROCESS, "solver/engin
    chain written stubs alone stand on: its entries, and the component bytes and records they own. */
 METRIC(floor_live_kib, "floorLiveKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(floor_footprint_kib, "floorFootprintKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
+/* …and the request that answer refused, in bytes. */
+METRIC(floor_wanted_bytes, "floorWantedBytes", GAUGE, "byte", PROCESS, "solver/engine.c", INT)
 METRIC(floor_js_kib, "floorJsKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(floor_reserve_kib, "floorReserveKiB", GAUGE, "KiB", PROCESS, "solver/engine.c", INT)
 METRIC(floor_stubs, "floorStubs", GAUGE, "member", PROCESS, "solver/engine.c", INT)

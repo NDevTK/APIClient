@@ -13852,6 +13852,8 @@ static void engine_member_bucket(long (*row)[3], long snap, long recipe) {
     (*row)[2] += recipe;
 }
 static EngineOwners g_floor;
+/* The request the RAM floor's last answer refused, in bytes as its allocator asked (0 before the first floor). */
+static size_t g_floor_wanted;
 
 /* A walk of the registry, the chains and the runtime's objects into `w` that allocates nothing, since the floor
    runs it where the allocator has refused. */
@@ -14610,7 +14612,7 @@ static long engine_freeing_exits(void) {
 static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
     Flow *tail, *here;
 
-    (void)opaque; (void)wanted;
+    (void)opaque;
     /* The ask is counted before it is judged: a refusal counted only where it is honoured would report the same 0
        as no pressure. */
     g_reclaim_asks++;
@@ -14722,6 +14724,7 @@ static int engine_reclaim_tail(JSRuntime *rt, void *opaque, size_t wanted) {
            two take opposite work: here the pager was consulted and had nothing, there it was consulted where it
            may not act. */
         g_reclaim_floor++;
+        g_floor_wanted = wanted;
         engine_floor_census();
         return 0;
     }
@@ -16823,6 +16826,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->sale_reserve_kib = (long)(g_sale_held / 1024);
     out->floor_live_kib = g_floor.live / 1024;
     out->floor_footprint_kib = g_floor.footprint / 1024;
+    out->floor_wanted_bytes = (long)g_floor_wanted;
     out->floor_js_kib = g_floor.js / 1024;
     out->floor_reserve_kib = g_floor.reserve / 1024;
     out->floor_stubs = g_floor.stubs;
