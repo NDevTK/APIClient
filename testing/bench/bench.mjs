@@ -10,8 +10,8 @@
  * read at the first sample past it, as the union of every instance's latest @RESULT, and a run that ends first has
  * no reading there, never a zero. Kept per run in logs/: <page>.<run>.<budget|final>.results.json, every @COLD
  * and @WFQ line in <page>.<run>.census.tsv.gz, and the pick ledger (solver/pick_ledger.h, unless `--ledger off`)
- * in <page>.<run>.picks.tsv.gz. Each run is held to `--mem-cap` by a memory cgroup the engine reads its RAM limit
- * from (runMemcg). Replies are recorded, since live input would be a second moving subject in an A/B: what the
+ * in <page>.<run>.picks.tsv.gz. Each engine instance of a run is held to `--mem-cap` by a memory cgroup of its own,
+ * which the engine reads its RAM limit from (runMemcg). Replies are recorded, since live input would be a second moving subject in an A/B: what the
  * page's own sends received at a stated instant, keyed by URL, kept outside the repository, named by manifest.json. */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -195,33 +195,57 @@ function ownMemcg() {
                   'run could not be held to --mem-cap, and the engine would read a limit the harness does not enforce');
 }
 
-/* A fresh child memory cgroup holding `capMiB`, for one run. The engine arms its RAM limit from the cgroups it
-   stands in (solver/ram_limit.c), so every instance of the page sells to its cold tier at the cap the kernel
-   enforces; a run OOM-killed there ends `memcg-oom`. `release` kills what still stands in it, waits for it to
-   leave and removes it, answering the seconds it waited. A killed task leaves cgroup.procs only when its exit
+/* A fresh child memory cgroup for one run, under which each engine instance the zone spawns enters a cgroup of its
+   own holding `capMiB` before it executes (`engineBin`, a wrapper written beside the run's logs). The engine arms its
+   RAM limit from the cgroups it stands in (solver/ram_limit.c) as its own resident bytes plus the cgroup's headroom,
+   read at every slice, so a process in its cgroup that grows between two reads (the zone parsing a census line, a
+   second instance) takes headroom the engine's ceiling has already handed out, and the kernel kills before the
+   engine's floor. So the zone runs outside the cap, as the trusted zone is outside every renderer instance's memory,
+   and each instance is held alone, as a renderer instance's linear memory has its own maximum. A run whose
+   instance is OOM-killed ends `memcg-oom`. `release` kills what still stands in the run's cgroups, waits for each to
+   empty and removes them, answering the seconds it waited. A killed task leaves cgroup.procs only when its exit
    has finished, and an engine's exit includes the kernel's eviction of its disk tier's unlinked file
    (test_forced.c's TF_SPILL), whose cost is the kernel's and grows with the file, so the wait has no count. */
-function runMemcg(tag, capMiB) {
+function runMemcg(tag, capMiB, logDir, bin) {
   const m = ownMemcg();
   const dir = join(m.dir, `bench-${process.pid}-${tag.replace(/[^a-z0-9.-]/g, '_')}`);
   mkdirSync(dir);
-  writeFileSync(join(dir, m.limit), String(capMiB * 1024 * 1024));
-  const read = (f) => readFileSync(join(dir, f), 'utf8');
+  /* cgroup v2 hands a child its memory controller through the parent, which holds no process of its own. */
+  if (m.limit === 'memory.max') writeFileSync(join(dir, 'cgroup.subtree_control'), '+memory');
+  const engineBin = join(logDir, `${tag}.engine.sh`);
+  writeFileSync(engineBin, '#!/bin/sh\n' +
+    `d=${JSON.stringify(dir)}/instance-$$\n` +
+    `mkdir "$d" && echo ${capMiB * 1024 * 1024} > "$d/${m.limit}" && echo $$ > "$d/cgroup.procs" && ` +
+    `exec ${JSON.stringify(bin)} "$@"\n`, { mode: 0o755 });
+  const read = (d, f) => readFileSync(join(d, f), 'utf8');
+  const instances = () => readdirSync(dir).filter((n) => n.startsWith('instance-')).map((n) => join(dir, n));
   return {
-    procs: join(dir, 'cgroup.procs'),
-    peakMiB: () => Math.round(Number(read(m.peak).trim()) / 1048576),
-    oomKills: () => { const x = m.oom[1].exec(read(m.oom[0])); return x === null ? 0 : Number(x[1]); },
+    engineBin,
+    /* The run's peak: its instances together, the hierarchy's usage. */
+    peakMiB: () => Math.round(Number(read(dir, m.peak).trim()) / 1048576),
+    oomKills: () => instances().reduce((k, d) => {
+      const x = m.oom[1].exec(read(d, m.oom[0]));
+      return k + (x === null ? 0 : Number(x[1]));
+    }, 0),
     release: () => {
       const t0 = Date.now(), killed = new Set();
       for (;;) {
-        const pids = read('cgroup.procs').split('\n').filter(Boolean);
-        if (pids.length === 0) {
-          try { rmdirSync(dir); return (Date.now() - t0) / 1000; } catch (e) { if (e.code !== 'EBUSY') throw e; }
+        let standing = 0;
+        for (const d of [...instances(), dir]) {
+          const pids = read(d, 'cgroup.procs').split('\n').filter(Boolean);
+          standing += pids.length;
+          for (const pid of pids) {
+            if (killed.has(pid)) continue;
+            try { process.kill(Number(pid), 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+            killed.add(pid);
+          }
         }
-        for (const pid of pids) {
-          if (killed.has(pid)) continue;
-          try { process.kill(Number(pid), 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
-          killed.add(pid);
+        if (standing === 0) {
+          try {
+            for (const d of instances()) rmdirSync(d);
+            rmdirSync(dir);
+            return (Date.now() - t0) / 1000;
+          } catch (e) { if (e.code !== 'EBUSY') throw e; }
         }
         spawnSync('sleep', ['0.1']);
       }
@@ -243,10 +267,9 @@ function runOne({ page, store, snap, budgets, backstopS, memCapMiB, logDir, runI
     writeFileSync(wireLog, '');
     const load0 = loadavg()[0];
     const t0 = Date.now();
-    const memcg = runMemcg(tag, memCapMiB);
-    /* The zone enters the cgroup before it runs, so every engine it spawns is born there. */
-    const child = spawn('/bin/sh', ['-c', 'echo $$ > "$0" && exec "$@"', memcg.procs,
-                                    process.execPath, '--import', WIRE, snap.zone, page.url, snap.bin], {
+    const memcg = runMemcg(tag, memCapMiB, logDir, snap.bin);
+    /* Every engine the zone spawns enters its own capped cgroup before it executes (runMemcg). */
+    const child = spawn(process.execPath, ['--import', WIRE, snap.zone, page.url, memcg.engineBin], {
       cwd: dirname(dirname(snap.zone)), detached: true, stdio: ['ignore', 'ignore', 'pipe'],
       env: { ...process.env, ...(wire === 'record' ? { NODE_USE_ENV_PROXY: '1' } : {}), BENCH_WIRE: wire,
              BENCH_STORE: store, BENCH_PAGE: page.id, BENCH_WIRE_LOG: wireLog,
