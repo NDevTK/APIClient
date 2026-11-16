@@ -324,12 +324,19 @@ static bool fragment_place_start(JSContext *ctx, JSStepHdr *hdr, FragmentParse *
     }
 }
 
+/* The node the parsed nodes are placed around, or for FRAG_INTO_RETURN, which places nothing, the context
+   element, whose node document HTML §8.5.7 step 6 creates the fragment in. */
+static lxb_dom_node_t *fragment_target(const FragmentParse *s)
+{
+    return s->anchor ? s->anchor : lxb_dom_interface_node(s->context);
+}
+
 /* Whether the parse's node document has a browsing context, as Chrome decides it for the nested svg elements'
    `load`: it parses a template's contents, and markup whose target is inside them, in the inert template
    contents owner document. */
 static bool fragment_svg_load_live(const FragmentParse *s)
 {
-    lxb_dom_node_t *t = s->anchor ? s->anchor : lxb_dom_interface_node(s->context);
+    lxb_dom_node_t *t = fragment_target(s);
     lxb_dom_node_t *root = shadow_root_shadow_including_root(t);
 
     if (node_is_document_fragment(root) && !shadow_root_is(root)) {
@@ -528,7 +535,7 @@ int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s, JSValu
            "first set to the Image Button state (possibly when the element is first created)", and creation is
            here, not at insertion. The target's node document decides whether its image is fetched, so a
            template's contents fetch nothing. */
-        image_input_parsed(ctx, s->frag, s->anchor);
+        image_input_parsed(ctx, s->frag, fragment_target(s));
         /* NO §4.8.4.3.2 WALK OVER THIS FRAGMENT, and that is a statement rather than an omission. An `img`'s
            mutation list already contains "the img HTML element insertion steps", and every node of this
            fragment that reaches a document goes through §4.2.3 insert step 7's shadow-including inclusive
