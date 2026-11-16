@@ -2295,6 +2295,12 @@ static void park_rec_rows(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
         if (f->dyn_realm[i] && !realm) { park_cross_kind(k, "record program rows realm gone"); gaps++; }
         else if (realm && !w->realm) { park_cross_kind(k, "record program rows realm unnamed"); gaps++; }
         if (f->dyn_el[i] && !w->el) { park_cross_kind(k, "record program rows element unnamed"); gaps++; }
+        /* A cross-agent operation not yet answered was handed back before the park (engine_retract_span), and its
+           program's partial writes are this member's delta, so a restore would answer a question no peer holds. */
+        if (f->dyn_cand[i] == DYN_CROSS_AGENT_OP && i >= f->script_i) {
+            park_cross_kind(k, "record program rows operation handed back");
+            gaps++;
+        }
     }
     if (!gaps) park_rows_render(park_put_buf, out, &r);
     free(r.row);
