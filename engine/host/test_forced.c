@@ -2485,6 +2485,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/weakchain.h"
 #include "fixture/gcchurn.h"
 #include "fixture/gccycle.h"
+#include "fixture/weakhold.h"
 #include "fixture/gcpaid.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -3439,6 +3440,7 @@ TF_DOCS[] = {
     { "weakchain", HTML_WEAKCHAIN },
     { "gcchurn", HTML_GCCHURN },
     { "gccycle", HTML_GCCYCLE },
+    { "weakhold", HTML_WEAKHOLD },
     { "gcpaid", HTML_GCPAID },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -23746,12 +23748,35 @@ TF_UNIT void probes_gcchurn(const char *js, Probe *tab, int *n) {
     /* A collection finishes and frees the WeakRef's cycle while the page allocates cycles at every task. */
     const char *gc_why = NULL; int gc_tt = 1;
     fold_row(&gc_tt, &gc_why, !!strstr(js, "\"/api/gcchurn\""),
-             "NOT REACHED: there is no /api/gcchurn record, so no collection freed the WeakRef's cycle while the page "
-             "kept allocating");
+             "NOT REACHED: there is no /api/gcchurn record, so the page did not finish its 100 tasks of churn");
     fold_row(&gc_tt, &gc_why, param_value_is(js, "/api/gcchurn", "kept", "400000"),
-             "the live set was not the document's 400000 objects when the cycle was found collected");
+             "the live set was not the document's 400000 objects when the churn ended");
+    fold_row(&gc_tt, &gc_why, tf_census_row(js, "_heap", "gcFreed") >= 40000,
+             "`_heap.gcFreed` is under one task's 40000 churn objects, so no collection finished freeing churn "
+             "while the page kept allocating");
     const Probe rows[] = {
         { "cycle-collected-under-churn", gc_tt, "/api/gcchurn", SESS_EXPLORE, gc_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The rows of the `weakhold` document (fixture/weakhold.h). */
+TF_UNIT void probes_weakhold(const char *js, Probe *tab, int *n) {
+    /* deref() answers the target and the cleanup callback never runs, after collections were owed. */
+    const char *wh_why = NULL; int wh_tt = 1;
+    fold_row(&wh_tt, &wh_why, !!strstr(js, "\"/api/whref\""),
+             "NOT REACHED: there is no /api/whref record, so the page did not finish its 20 tasks");
+    fold_row(&wh_tt, &wh_why, tf_census_row(js, "_heap", "gcCollections") >= 1,
+             "NOT REACHED: `_heap.gcCollections` is 0, so no collection ran that could have emptied the WeakRef");
+    fold_row(&wh_tt, &wh_why, param_value_is(js, "/api/whref", "v", "held1"),
+             "deref() did not answer its target after collections ran");
+    fold_row(&wh_tt, &wh_why, !param_value_is(js, "/api/whref", "v", "gone"),
+             "deref() answered undefined: the shared collector emptied a WeakRef, so its answer is not a function "
+             "of one flow's path");
+    fold_row(&wh_tt, &wh_why, !strstr(js, "\"/api/whclean\""),
+             "the FinalizationRegistry's cleanup callback ran: the shared collector freed a registered target");
+    const Probe rows[] = {
+        { "weak-targets-held", wh_tt, "/api/whref", SESS_EXPLORE, wh_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
@@ -32961,8 +32986,8 @@ TF_UNIT void probes_gccycle(const char *js, Probe *tab, int *n) {
     const int freed = tf_census_row(js, "_heap", "gcFreed") >= 300000 && obj_max >= 1;
     const char *gt_why = NULL, *gf_why = NULL; int gt_tt = 1, gf_tt = 1;
     fold_row(&gt_tt, &gt_why, reached,
-             "NOT REACHED: there is no /api/gccycle record with the document's 300000 kept objects, so no "
-             "collection freed the ring while the page kept running");
+             "NOT REACHED: there is no /api/gccycle record with the document's 300000 kept objects, so the page "
+             "did not finish its 100 tasks");
     fold_row(&gt_tt, &gt_why, freed,
              "NOT REACHED: `_heap.gcFreed` is under the ring's 300000 nodes, so the census this row reads was "
              "composed before the ring's collection finished");
@@ -37513,6 +37538,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_weakchain);
     PROBES_DOC(probes_gcchurn);
     PROBES_DOC(probes_gccycle);
+    PROBES_DOC(probes_weakhold);
     PROBES_DOC(probes_gcpaid);
     PROBES_DOC(probes_forkkey);
     PROBES_DOC(probes_qnamefork);

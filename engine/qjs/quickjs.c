@@ -220,8 +220,8 @@ typedef enum {
    The verdict spans the freeing's steps too. From the scan's end until the collection is idle, tmp_obj_list and
    `zombies` hold what the verdict frees, and no counted reference outside them names a member, so a mutator
    reaches one only through a holder that names a GC object without counting it. Each such holder asks
-   gc_cycle_frees before it reads the object (WeakRef deref, the shape hash, the realm walk, and an embedder's
-   own tables through JS_GCCondemned). */
+   gc_cycle_frees before it reads the object (the shape hash, the realm walk, and an embedder's own tables
+   through JS_GCCondemned). */
 /* Named residual. Not covered: a cycle wholly at or below the floor of the last scope that released it (state
    every sharer of which was sold) waits for a whole-heap trial, which only the allocation threshold owes. Next
    diff builds: a pressure-side owe of that trial, once a sweep shows the residue. Absence shows as: a
@@ -759,14 +759,6 @@ struct JSRuntime {
        unique across both queues, the baseline list AND whatever the enqueue hook's owner is holding; that
        uniqueness is exactly what JS_RemoveQueuedTask asserts when it refuses to find one handle twice. */
     uint64_t next_task_handle;
-    /* FINALIZATION-REGISTRY ENTRIES WHOSE TARGET HAS DIED, waiting to become cleanup jobs. §9.9.4.1's
-       HostEnqueueFinalizationRegistryCleanupJob is the HOST's, "at some future time" — V8 posts it from the GC
-       epilogue — and this list is that seam. Enqueueing it where the target is freed instead put allocation
-       inside object teardown: js_malloc fails, JS_ThrowOutOfMemory throws, the throw frees the previous
-       exception, that free runs a finalizer, the finalizer enqueues, and enqueueing allocates. The entries are
-       MOVED here rather than copied, so recording one allocates nothing and the references they already hold
-       keep the callback and the held value alive exactly as a queued job would. */
-    struct list_head finrec_pending; /* list of JSFinRecEntry.link */
 
     bool module_normalize_has_attr;
     union {
@@ -1263,8 +1255,6 @@ typedef union JSFloat64Union {
 
 typedef enum {
     JS_WEAK_REF_KIND_MAP,
-    JS_WEAK_REF_KIND_WEAK_REF,
-    JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_ENTRY,
     /* A HOLDER OUTSIDE THE COLLECTION THAT MUST NOT KEEP THE KEY ALIVE — see JSCowWeakRef. */
     JS_WEAK_REF_KIND_COW,
 } JSWeakRefKindEnum;
@@ -1313,8 +1303,6 @@ typedef struct JSWeakRefRecord {
     struct JSWeakRefRecord *next_weak_ref;
     union {
         struct JSMapRecord *map_record;
-        struct JSWeakRefData *weak_ref_data;
-        struct JSFinRecEntry *fin_rec_entry;
         struct JSCowWeakRef *cow_ref;
     } u;
 } JSWeakRefRecord;
@@ -3055,8 +3043,6 @@ static int JS_CreateProperty(JSContext *ctx, JSObject *p,
                              int flags);
 static int js_string_memcmp(JSString *p1, JSString *p2, int len);
 static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref);
-/* `enqueue`: turn each parked entry into a cleanup job (the pump's use); false just releases them (teardown) */
-static void js_finrec_drain(JSRuntime *rt, bool enqueue);
 static bool is_valid_weakref_target(JSValueConst val);
 static void insert_weakref_record(JSValueConst target,
                                   struct JSWeakRefRecord *wr);
@@ -4207,7 +4193,6 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     init_list_head(&rt->baseline_call_list);
     init_list_head(&rt->baseline_adopted_list);
     init_list_head(&rt->parked_flows);
-    init_list_head(&rt->finrec_pending);
 
     if (JS_InitAtoms(rt))
         goto fail;
@@ -4655,11 +4640,8 @@ static int js_enqueue(JSContext *ctx, JSJobFunc *job_func, int argc, JSValueCons
  * different question. A scheduler that is installed owns every queue, so it must be offered the callback
  * (js_enqueue offers it, and takes the default when it declines); the baseline list is only what an OWNERLESS
  * callback does when there is no scheduler to offer it to yet. What distinguishes a callback that will be
- * adopted from one that will not is the ALGORITHM QUEUEING IT, which only the caller knows, so the caller
- * states it: this entry is for the user agent's own edges (JS_EnqueueCallJob/JS_EnqueueCallTask), and
- * §9.9.4.1 "HostEnqueueFinalizationRegistryCleanupJob"'s cleanup job — whose only driver in this engine is
- * an embedder's JS_IsJobPending / JS_ExecutePendingJob, which is the owner by construction — goes to
- * js_enqueue directly instead.
+ * adopted from one that will not is the ALGORITHM QUEUEING IT: this entry is for the user agent's own edges
+ * (JS_EnqueueCallJob/JS_EnqueueCallTask).
  *
  * Returns 0 when the callback is queued somewhere it will run, -1 on allocation failure. */
 static int js_enqueue_platform_call(JSContext *ctx, JSJobFunc *job_func, int argc, JSValueConst *argv,
@@ -4884,7 +4866,6 @@ int JS_RemoveQueuedTask(JSRuntime *rt, JSTaskHandle handle)
    JS_FreeRuntime. */
 bool JS_IsJobPending(JSRuntime *rt)
 {
-    js_finrec_drain(rt, true);
     return !list_empty(&rt->job_list) || !list_empty(&rt->task_list);
 }
 
@@ -4935,7 +4916,6 @@ int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx)
     DCHECK(!JS_HasParkedFlow(rt),
            "a job was drained while a flow was PARKED — the host pump must resume parked flows first "
            "(while (JS_ResumeParkedFlow(rt));) or the park reorders observable microtasks");
-    js_finrec_drain(rt, true);
     {
         /* HTML 8.1.7: a MICROTASK CHECKPOINT runs between one task and the next, so a task is only picked when
            the microtask queue is empty. js_next_job is that rule; this is the only place it is consulted. */
@@ -5207,10 +5187,6 @@ void JS_FreeRuntime(JSRuntime *rt)
     /* The adopted copies are a host's record, released at its session's end; a host that ran flows owning no
        queues never adopted any. */
     JS_ReleaseBaselineCalls(rt);
-
-    /* A parked cleanup entry that never became a job still owns its callback, held value and context, so it is
-       released here rather than reported as a leak by the walk below. */
-    js_finrec_drain(rt, false);
 
     JS_RunGC(rt);
     /* No realm is waiting for the second half of its teardown: a collection ends with the worklist empty, and
@@ -90608,20 +90584,11 @@ static JSValue host_call_job(JSContext *ctx, int argc, JSValueConst *argv)
     return reaction_flow_step(ctx, rf);
 }
 
-/* `is_platform` SAYS WHICH ALGORITHM IS QUEUEING, and it is the caller's to state because nothing here can
-   derive it. TRUE is the user agent's own edges — the two public entries below — whose callback belongs to a
-   flow's timeline and which the user agent may reach while it is still CREATING the Document, so an ownerless
-   one is BASELINE work (js_enqueue_platform_call). FALSE is §9.9.4.1's FinalizationRegistry cleanup job, whose
-   only driver in this engine is an embedder's JS_IsJobPending / JS_ExecutePendingJob: that pump asked for the
-   work and is standing there to run it, so the runtime's own queue is where it belongs and parking it for a
-   flow that may never exist would strand it — JS_IsJobPending does not report the baseline list, by design.
-   The argv shape is the same either way and lives only here: argv[0] is the callee, the rest is the callback's
-   own argument list, which is the contract host_call_job reads back. */
 /* Answers the queued callback's HANDLE, which is the caller's only way to speak about it afterwards — see
    JSTaskHandle. It is allocated here, before the routing below, so that the name does not depend on which of the
    three destinations the callback lands in. */
 static JSTaskHandle js_enqueue_call(JSContext *ctx, JSValueConst func, int argc, JSValueConst *argv, bool is_task,
-                                    JSTaskSource source, bool is_platform)
+                                    JSTaskSource source)
 {
     JSValueConst stack[9], *args = stack;
     JSTaskHandle handle = js_task_handle_new(ctx->rt);
@@ -90633,37 +90600,29 @@ static JSTaskHandle js_enqueue_call(JSContext *ctx, JSValueConst func, int argc,
         /* CHECK, not a throw: this function is void, so an OOM it "reported" went to a context nobody was
            going to read — the callback was simply never queued, and a dropped flow is the one allocation
            failure CLAUDE.md names as always-fatal. It is not hypothetical plumbing either: queueMicrotask,
-           a FinalizationRegistry cleanup, a timer expiry and an event listener all queue through here, and
+           a timer expiry and an event listener all queue through here, and
            each of them vanishing silently is a run that reports green having lost work. */
         CHECK(args != NULL, "a page callback could not be queued: out of memory building its argument list");
     }
     args[0] = func;
     for (i = 0; i < argc; i++)
         args[i + 1] = argv[i];
-    r = is_platform ? js_enqueue_platform_call(ctx, host_call_job, argc + 1, args, is_task, source, handle)
-                    : js_enqueue(ctx, host_call_job, argc + 1, args, is_task, source, handle);
+    r = js_enqueue_platform_call(ctx, host_call_job, argc + 1, args, is_task, source, handle);
     CHECK(r == 0, "a page callback could not be queued: out of memory building its job entry");
     if (args != stack)
         js_free(ctx, (void *)args);
     return handle;
 }
 
-/* §9.12 "CleanupFinalizationRegistry"'s CLEANUP CALLBACK AS A CALL-ROOT FLOW — the same job shape the two
-   platform entries below queue, and deliberately NOT through the platform route. See js_enqueue_call's `is_platform`. */
-static void js_enqueue_cleanup_call(JSContext *ctx, JSValueConst func, JSValueConst held)
-{
-    js_enqueue_call(ctx, func, 1, &held, false, JS_TASK_SOURCE_UNSTATED, false);
-}
-
 JSTaskHandle JS_EnqueueCallJob(JSContext *ctx, JSValueConst func, int argc, JSValueConst *argv)
 {
-    return js_enqueue_call(ctx, func, argc, argv, false, JS_TASK_SOURCE_UNSTATED, true);
+    return js_enqueue_call(ctx, func, argc, argv, false, JS_TASK_SOURCE_UNSTATED);
 }
 
 JSTaskHandle JS_EnqueueCallTask(JSContext *ctx, JSValueConst func, int argc, JSValueConst *argv,
                                 JSTaskSource source)
 {
-    return js_enqueue_call(ctx, func, argc, argv, true, source, true);
+    return js_enqueue_call(ctx, func, argc, argv, true, source);
 }
 
 void JS_SetPromiseHook(JSRuntime *rt, JSPromiseHook promise_hook, void *opaque)
@@ -94937,33 +94896,34 @@ bool JS_IsSameValueZero(JSContext *ctx, JSValueConst op1, JSValueConst op2)
 
 /* WeakRef */
 
+/* ECMA-262 §26.1 WeakRef Objects. [[WeakRefTarget]] is held, counted and marked, so the runtime's collector, which
+   one heap's flows share, never empties it: when it may be emptied is not a function of one flow's path. §9.9.1
+   Objectives guarantees no collection, so a held target is a conforming answer.
+   Named residual. Not covered: §9.9.3 Execution's emptying of a target that is not live, and with it §9.11
+   AddToKeptObjects, §9.10 ClearKeptObjects and §9.9.4.1 HostEnqueueFinalizationRegistryCleanupJob. Next diff
+   builds: a fork at deref() and at each task boundary over a target this flow no longer reaches (live, or emptied
+   in this flow's world with every WeakRef and cell of it, its cleanup due), recorded by the target's creation
+   name. Absence shows as: a page's `deref() === undefined` arm, or its cleanup callback, never running. */
 typedef struct JSWeakRefData {
-    JSValueConst target;
-    JSValue obj;
+    JSValue target;   /* OWNED */
 } JSWeakRefData;
-
-static JSWeakRefData js_weakref_sentinel;
 
 static void js_weakref_finalizer(JSRuntime *rt, JSValueConst val)
 {
     JSWeakRefData *wrd = JS_GetOpaque(val, JS_CLASS_WEAK_REF);
-    if (!wrd || wrd == &js_weakref_sentinel)
+
+    if (!wrd)
         return;
-
-    /* Delete weak ref */
-    JSWeakRefRecord **pwr, *wr;
-
-    pwr = get_first_weak_ref(wrd->target);
-    for(;;) {
-        wr = *pwr;
-        DCHECK(wr != NULL, "wr != NULL");
-        if (wr->kind == JS_WEAK_REF_KIND_WEAK_REF && wr->u.weak_ref_data == wrd)
-            break;
-        pwr = &wr->next_weak_ref;
-    }
-    *pwr = wr->next_weak_ref;
+    JS_FreeValueRT(rt, wrd->target);
     js_free_rt(rt, wrd);
-    js_free_rt(rt, wr);
+}
+
+static void js_weakref_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
+{
+    JSWeakRefData *wrd = JS_GetOpaque(val, JS_CLASS_WEAK_REF);
+
+    if (wrd)
+        JS_MarkValue(rt, wrd->target, mark_func);
 }
 
 /* 26.1.1.1 steps 1-2: NewTarget and CanBeHeldWeakly, both BEFORE OrdinaryCreateFromConstructor's `prototype`
@@ -94985,51 +94945,27 @@ static int js_weakref_ctor_precheck(JSContext *ctx, const JSStepHdr *h)
 static JSValue js_weakref_ctor_body(JSContext *ctx, JSValueConst obj_,
                                     int argc, JSValueConst *argv)
 {
-    JSValueConst arg = argv[0];
-    // TODO(saghul): short-circuit if the refcount is 1?
     JSValue obj = (JSValue)obj_;
     JSWeakRefData *wrd = js_malloc(ctx, sizeof(*wrd));
+
     if (!wrd) {
         JS_FreeValue(ctx, obj);
         return JS_EXCEPTION;
     }
-    JSWeakRefRecord *wr = js_malloc(ctx, sizeof(*wr));
-    if (!wr) {
-        JS_FreeValue(ctx, obj);
-        js_free(ctx, wrd);
-        return JS_EXCEPTION;
-    }
-    wrd->target = arg;
-    wrd->obj = obj;
-    wr->kind = JS_WEAK_REF_KIND_WEAK_REF;
-    wr->u.weak_ref_data = wrd;
-    insert_weakref_record(arg, wr);
-
+    /* Step 5: "Set weakRef.[[WeakRefTarget]] to target." */
+    wrd->target = js_dup(argv[0]);
     JS_SetOpaqueInternal(obj, wrd);
     return obj;
 }
 
-/* ECMA-262 §26.1.3.2 WeakRef.prototype.deref ( ), returning §26.1.4.1 WeakRefDeref ( weakRef ).
-   Named residual. Not covered: WeakRefDeref step 2's §9.11 AddToKeptObjects ( value ), the constructor's step 4
-   one, and §9.10 ClearKeptObjects ( ) when the job's synchronous sequence completes, so a target answered here
-   is not kept alive for the rest of the job. Next diff builds: [[KeptAlive]] on the JSAgentRecord, appended in
-   both places and emptied when the job's flow completes. Absence shows as: a target dereferenced earlier in a
-   job can be collected before it ends, so a second deref in the same job answers undefined. */
+/* ECMA-262 §26.1.3.2 WeakRef.prototype.deref ( ), returning §26.1.4.1 WeakRefDeref ( weakRef ): the target, which
+   is never empty (see JSWeakRefData). */
 static JSValue js_weakref_deref(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     JSWeakRefData *wrd = JS_GetOpaque2(ctx, this_val, JS_CLASS_WEAK_REF);
+
     if (!wrd)
         return JS_EXCEPTION;
-    if (wrd == &js_weakref_sentinel)
-        return JS_UNDEFINED;
-    /* ECMA-262 §9.9.3 Execution: a set that is not live is emptied atomically, and a collection's verdict is
-       that instant for its members, so a target the verdict frees is already gone to every WeakRef. */
-    if (JS_VALUE_GET_TAG(wrd->target) == JS_TAG_OBJECT &&
-        gc_cycle_frees(ctx->rt, &JS_VALUE_GET_OBJ(wrd->target)->header))
-        return JS_UNDEFINED;
-    /* The one way a reference to an unreachable object is taken: a standing trial may already count the target
-       as garbage. */
-    ctx->rt->gc_mut_epoch++;
     return js_dup(wrd->target);
 }
 
@@ -95039,12 +94975,14 @@ static const JSCFunctionListEntry js_weakref_proto_funcs[] = {
 };
 
 static const JSClassShortDef js_weakref_class_def[] = {
-    { JS_ATOM_WeakRef, js_weakref_finalizer, NULL }, /* JS_CLASS_WEAK_REF */
+    { JS_ATOM_WeakRef, js_weakref_finalizer, js_weakref_mark }, /* JS_CLASS_WEAK_REF */
 };
 
+/* ECMA-262 §26.2 FinalizationRegistry Objects: a cell of [[Cells]], whose [[WeakRefTarget]] is held as a WeakRef's
+   is (see JSWeakRefData), so its cleanup is never due. */
 typedef struct JSFinRecEntry {
     struct list_head link;
-    JSValueConst target;
+    JSValue target;   /* OWNED */
     JSValue held_val;
     JSValue token;
     JSValue cb;
@@ -95057,24 +94995,9 @@ typedef struct JSFinalizationRegistryData {
     JSValue cb;
 } JSFinalizationRegistryData;
 
-static void delete_finrec_weakref(JSRuntime *rt, JSFinRecEntry *fre)
-{
-    JSWeakRefRecord **pwr, *wr;
-
-    pwr = get_first_weak_ref(fre->target);
-    for(;;) {
-        wr = *pwr;
-        DCHECK(wr != NULL, "wr != NULL");
-        if (wr->kind == JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_ENTRY && wr->u.fin_rec_entry == fre)
-            break;
-        pwr = &wr->next_weak_ref;
-    }
-    *pwr = wr->next_weak_ref;
-    js_free_rt(rt, wr);
-}
-
 static void js_finrec_free(JSRuntime *rt, JSFinRecEntry *fre)
 {
+    JS_FreeValueRT(rt, fre->target);
     JS_FreeValueRT(rt, fre->held_val);
     JS_FreeValueRT(rt, fre->token);
     JS_FreeValueRT(rt, fre->cb);
@@ -95082,49 +95005,12 @@ static void js_finrec_free(JSRuntime *rt, JSFinRecEntry *fre)
     js_free_rt(rt, fre);
 }
 
-/* Empty the runtime's parked-cleanup list — see JSRuntime::finrec_pending. With `enqueue`, this is where
-   §9.9.4.1 "HostEnqueueFinalizationRegistryCleanupJob" happens: outside any teardown, where allocating is
-   ordinary, driven
-   by the two functions that ask what work is pending, so a target that died since the last question is answered
-   by the next one. Without it, the entries are simply released, which is all a runtime teardown can do. */
-static void js_finrec_drain(JSRuntime *rt, bool enqueue)
-{
-    struct list_head *el, *el1;
-
-    list_for_each_safe(el, el1, &rt->finrec_pending) {
-        JSFinRecEntry *fre = list_entry(el, JSFinRecEntry, link);
-        list_del(&fre->link);
-        if (enqueue) {
-            /* §9.12's cleanup callback is PAGE CODE — `new FinalizationRegistry(h => { while (h) {} })` — and it
-               ran inside js_finrec_job's JS_Call, a C activation with no flow base under it. It queues as a
-               CALL-ROOT FLOW like every other page callback, so it is preemptible and parkable; the C job body
-               is deleted with the conversion. Same list, same FIFO position, so the cleanup job's place among
-               the microtasks queued before it is exactly what it was.
-               NOT THE PLATFORM ROUTE, and that is the one thing about this line that is not incidental. This
-               drain is reached from JS_IsJobPending and JS_ExecutePendingJob and from nowhere else — an
-               embedder's pump, asking what work there is and standing ready to run it. That pump is the
-               owner, so the callback belongs on the runtime's own queue where the pump will find it; the
-               baseline list is for a callback waiting on a FLOW that does not exist yet, and JS_IsJobPending
-               deliberately does not report that list, so a cleanup job parked there in a host with no
-               scheduler would never run at all. */
-            js_enqueue_cleanup_call(fre->ctx, fre->cb, fre->held_val);
-        }
-        js_finrec_free(rt, fre);
-    }
-}
-
 static void js_finrec_finalizer(JSRuntime *rt, JSValueConst val)
 {
     JSFinalizationRegistryData *frd = JS_GetOpaque(val, JS_CLASS_FINALIZATION_REGISTRY);
     if (frd) {
         struct list_head *el, *el1;
-        /* first pass to remove the weak ref entries and avoid having them modified
-           by freeing a token / held value. */
-        list_for_each_safe(el, el1, &frd->entries) {
-            JSFinRecEntry *fre = list_entry(el, JSFinRecEntry, link);
-            delete_finrec_weakref(rt, fre);
-        }
-        /* second pass to actually free all objects. */
+
         list_for_each_safe(el, el1, &frd->entries) {
             JSFinRecEntry *fre = list_entry(el, JSFinRecEntry, link);
             list_del(&fre->link);
@@ -95144,6 +95030,7 @@ static void js_finrec_mark(JSRuntime *rt, JSValueConst val,
         struct list_head *el;
         list_for_each(el, &frd->entries) {
             JSFinRecEntry *fre = list_entry(el, JSFinRecEntry, link);
+            JS_MarkValue(rt, fre->target, mark_func);
             JS_MarkValue(rt, fre->held_val, mark_func);
             JS_MarkValue(rt, fre->token, mark_func);
             JS_MarkValue(rt, fre->cb, mark_func);
@@ -95204,20 +95091,12 @@ static JSValue js_finrec_register(JSContext *ctx, JSValueConst this_val,
     JSFinRecEntry *fre = js_malloc(ctx, sizeof(*fre));
     if (!fre)
         return JS_EXCEPTION;
-    JSWeakRefRecord *wr = js_malloc(ctx, sizeof(*wr));
-    if (!wr) {
-        js_free(ctx, fre);
-        return JS_EXCEPTION;
-    }
     fre->cb = js_dup(frd->cb);
     fre->ctx = JS_DupContext(frd->ctx);
-    fre->target = target;
+    fre->target = js_dup(target);
     fre->held_val = js_dup(held_val);
     fre->token = js_dup(token);
     list_add_tail(&fre->link, &frd->entries);
-    wr->kind = JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_ENTRY;
-    wr->u.fin_rec_entry = fre;
-    insert_weakref_record(target, wr);
 
     return JS_UNDEFINED;
 }
@@ -95238,7 +95117,6 @@ static JSValue js_finrec_unregister(JSContext *ctx, JSValueConst this_val, int a
         JSFinRecEntry *fre = list_entry(el, JSFinRecEntry, link);
         if (js_same_value(ctx, fre->token, token)) {
             list_del(&fre->link);
-            delete_finrec_weakref(ctx->rt, fre);
             js_finrec_free(ctx->rt, fre);
             removed = true;
         }
@@ -95299,10 +95177,8 @@ int JS_AddIntrinsicWeakRef(JSContext *ctx)
 static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
 {
     JSWeakRefRecord *wr, *wr_next;
-    JSWeakRefData *wrd;
     JSMapRecord *mr;
     JSMapState *s;
-    JSFinRecEntry *fre;
 
     /* first pass to remove the records from the WeakMap/WeakSet
        lists */
@@ -95316,14 +95192,6 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
             list_del(&mr->hash_link);
             list_del(&mr->link);
             s->record_count--;
-            break;
-        case JS_WEAK_REF_KIND_WEAK_REF:
-            wrd = wr->u.weak_ref_data;
-            wrd->target = JS_UNDEFINED;
-            break;
-        case JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_ENTRY:
-            fre = wr->u.fin_rec_entry;
-            list_del(&fre->link);
             break;
         case JS_WEAK_REF_KIND_COW:
             /* NEUTRALISE, NEVER FREE — the cell belongs to the delta that made it and outlives this key. What
@@ -95348,11 +95216,6 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
             JS_FreeValueRT(rt, mr->value);
             js_free_rt(rt, mr);
             break;
-        case JS_WEAK_REF_KIND_WEAK_REF:
-            wrd = wr->u.weak_ref_data;
-            JS_SetOpaqueInternal(wrd->obj, &js_weakref_sentinel);
-            js_free_rt(rt, wrd);
-            break;
         case JS_WEAK_REF_KIND_COW:
             /* The ephemeron half, released with the record's — see the pass-1 arm. THE CELL IS NOT FREED HERE
                and neither is `wr`: the cell belongs to the delta (JS_FreeCowWeakRef is its one disposer, and it
@@ -95363,35 +95226,6 @@ static void reset_weak_ref(JSRuntime *rt, JSWeakRefRecord **first_weak_ref)
             JS_FreeValueRT(rt, wr->u.cow_ref->v_cur);
             wr->u.cow_ref->v_base = wr->u.cow_ref->v_cur = JS_UNDEFINED;
             break;
-        case JS_WEAK_REF_KIND_FINALIZATION_REGISTRY_ENTRY: {
-            fre = wr->u.fin_rec_entry;
-            /**
-             * During the GC sweep phase the held object might be
-             * collected first (free_mark set). Also skip if the
-             * callback or held value are part of a cycle being
-             * collected (gc_cycle_frees).
-             */
-            bool enqueue = !rt->in_free;
-            if (enqueue && JS_IsObject(fre->held_val)) {
-                JSObject *p = JS_VALUE_GET_OBJ(fre->held_val);
-                if (p->free_mark || gc_cycle_frees(rt, &p->header))
-                    enqueue = false;
-            }
-            if (enqueue && JS_IsObject(fre->cb)) {
-                JSObject *p = JS_VALUE_GET_OBJ(fre->cb);
-                if (p->free_mark || gc_cycle_frees(rt, &p->header))
-                    enqueue = false;
-            }
-            if (enqueue) {
-                /* PARKED, not enqueued — see JSRuntime::finrec_pending. The entry moves onto the runtime's
-                   list with the references it already holds, so a dying target allocates nothing; the pump
-                   turns it into a cleanup job where allocating is ordinary. */
-                list_add_tail(&fre->link, &rt->finrec_pending);
-            } else {
-                js_finrec_free(rt, fre);
-            }
-            break;
-        }
         default:
             abort();
         }
