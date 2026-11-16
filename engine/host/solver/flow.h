@@ -928,7 +928,8 @@ typedef struct Flow {
        observation for the census (flow_credit_restored); no weight term reads it. Never inherited. */
     unsigned char restored;
     /* Whether an unwritten stub's pick rebuilt this member within the session at least once (flow_rebuild_begin):
-       an observation for the census (flow_credit_rebuilt); no weight term reads it. Never inherited. */
+       an observation for the census (flow_credit_rebuilt) and for the orphan claims' round trip (engine.c's
+       engine_orphan_route); no weight term reads it. Never inherited. */
     unsigned char rebuilt;
     /* Its links in two populations the index re-keys or re-admits as a whole: its family's away list (members
        whose own silence is non-zero in the current window, the ones an emission re-keys) and the host-owed list

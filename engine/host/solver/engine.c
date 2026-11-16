@@ -6966,6 +6966,9 @@ static long g_orphan_resumes_built, g_orphan_resumes_off_record;
 /* The same round trip for waits this session seated on its own @S candidates (engine_orphan_wait_seat): members
    seated and members handed a body. Kept apart from the inherited pair, which states a residue's round trip. */
 static long g_orphan_waits_seated, g_orphan_waits_met;
+/* And for the waits an unwritten drive's rebuild reopened (engine_sale_rebuild): chain members waiting and members
+   handed a body. A rebuilt member's hand-overs are counted here whatever population first seated its wait. */
+static long g_orphan_waits_rebuilt, g_orphan_rebuilt_met;
 /* Whether any claim is still open: a latch set by a walk that found none, rather than a counter that flow_remove,
    flow_release and the park would all have to decrement. cold_resume opens claims before any flow is picked,
    engine_orphan_wait_seat reopens the latch for a candidate it seats, and engine_sale_rebuild for an unwritten
@@ -7034,7 +7037,7 @@ static int engine_orphan_born(JSContext *ctx, JSValueConst fn, int argc, void *o
 
 static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64_t hash) {
     Flow *fl;
-    int i, open = 0, n = 0, seated = 0;
+    int i, open = 0, n = 0, seated = 0, rebuilt = 0;
 
     for (i = 0; (fl = flow_at(i)) != NULL; i++) {
         if (flow_cold(fl) || !fl->orphan_want || !JS_IsUndefined(fl->orphan_claim_fn)) continue;
@@ -7062,21 +7065,24 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
         fl->orphan_claim_fn = JS_DupValue(ctx, fn);
         fl->orphan_argc = argc;
         n++;
-        seated += orphan_wait_seated(fl);
+        if (fl->rebuilt) rebuilt++;
+        else seated += orphan_wait_seated(fl);
     }
     /* The latch, set by the walk itself. `open` is counted before this pass satisfies anything, so a pass that
        satisfies the last claim latches on the next one. */
     if (!open) g_orphan_claims_closed = 1;
-    g_orphan_claims_met += n - seated;
+    g_orphan_claims_met += n - seated - rebuilt;
     g_orphan_waits_met += seated;
+    g_orphan_rebuilt_met += rebuilt;
     {
         ColdResumed cr;
 
         cold_resumed(&cr);
-        DCHECK(g_orphan_claims_met <= cr.orphans && g_orphan_waits_met <= g_orphan_waits_seated,
-               "more orphan claims were satisfied than the cold tier rebuilt or this session seated — a claim "
-               "belongs to the one flow its 'o' record or its seat named, so a second holder is a fork that "
-               "copied the wait (engine_sibling_assemble)");
+        DCHECK(g_orphan_claims_met <= cr.orphans && g_orphan_waits_met <= g_orphan_waits_seated &&
+                   g_orphan_rebuilt_met <= g_orphan_waits_rebuilt,
+               "more orphan claims were satisfied than the cold tier rebuilt, this session seated or its sales' "
+               "rebuilds reopened — a claim belongs to the one flow its 'o' record, its seat or its rebuild named, "
+               "so a second holder is a fork that copied the wait (engine_sibling_assemble)");
     }
     return n;
 }
@@ -14353,7 +14359,10 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     pending_free(ctx, &stand_ins);
     flow_rebuild_end(f);
     /* A drive's stub waits for its body (flow_release_bulk), and its replay is handed it by the routing walks. */
-    if (f->orphan_want) g_orphan_claims_closed = 0;
+    if (f->orphan_want) {
+        g_orphan_claims_closed = 0;
+        g_orphan_waits_rebuilt += f->orphan_chain_n;
+    }
 }
 
 /* A sale: the member stays in the registry as a cold-resident stub (flow.h's `cold`) and gives back what its
@@ -17203,6 +17212,7 @@ void solver_agent_free(JSContext *ctx)
     g_orphan_claims_met = 0; g_orphan_claims_unmet = 0; g_orphan_claims_closed = 0;
     g_orphan_resumes_built = 0; g_orphan_resumes_off_record = 0;
     g_orphan_waits_seated = 0; g_orphan_waits_met = 0;
+    g_orphan_waits_rebuilt = 0; g_orphan_rebuilt_met = 0;
     g_park_refused = 0;
     attr_shadow_free(ctx);
     endpoint_free();
