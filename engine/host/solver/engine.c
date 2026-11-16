@@ -5797,6 +5797,15 @@ static int64_t g_step_open_work;
 static int64_t g_step_open_compile;   /* …and on quickjs's compile-work counter */
 static int64_t g_step_open_frameless; /* …and on its frameless-work counter */
 static int g_in_step;
+/* The compile and frameless counters where the interpreter's retired count was last zeroed between steps (a
+   switch-in's discard, a step's closing take). What a switch-in retires before the step opens (a drive's first
+   dispatch) is banked by that step, so the step opens its compile and frameless brackets here and that work is
+   classified by its kind, not read as framed. */
+static int64_t g_zeroed_compile, g_zeroed_frameless;
+static void engine_retired_zeroed(void) {
+    g_zeroed_compile = (int64_t)JS_FlowCompileWorkLife();
+    g_zeroed_frameless = (int64_t)JS_FlowFramelessWorkLife();
+}
 
 /* See engine.h. The open step's part is the fork's coordinate at a branch (engine_sibling_assemble). */
 int64_t engine_reply_clock(const Flow *f) {
@@ -12897,6 +12906,7 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
        residue of a flow that finished without parking, never `f`'s. Banked, it would put another timeline's
        duration into this flow's first `performance.now()`. */
     thread_work_note_discarded(JS_FlowDiscardRetiredWork());
+    engine_retired_zeroed();
     /* And its stand's next rest, counted from its coordinate (engine_stand_rest), and its births' share. */
     JS_FlowStandArm(f->pc.stand_next - f->pc.framed_work);
     JS_FlowBirthShareLoad((uint32_t)f->pc.birth_share);
@@ -15810,16 +15820,25 @@ static int engine_sched_slice(void) {
             int64_t t_slice0 = quantum_thread_us();
             g_sched_us += t_slice0 - now;
             /* The step's opening on the work counter: the switch-in discarded what stood in the interpreter, so
-               everything banked from here to the step's close is this flow's. */
+               everything banked from here to the step's close is this flow's, what the switch-in retired since
+               included, its compile and frameless shares bracketed from where the count was zeroed. */
             const int64_t step_work0 = g_service_work;
-            const int64_t step_compile0 = (int64_t)JS_FlowCompileWorkLife();
-            const int64_t step_frameless0 = (int64_t)JS_FlowFramelessWorkLife();
+            const int64_t step_compile0 = g_zeroed_compile;
+            const int64_t step_frameless0 = g_zeroed_frameless;
+            const int64_t standing = (int64_t)JS_FlowPeekRetiredWork();
+            const int64_t standing_framed = standing - ((int64_t)JS_FlowCompileWorkLife() - step_compile0)
+                                            - ((int64_t)JS_FlowFramelessWorkLife() - step_frameless0);
+            DCHECKF(standing_framed >= 0,
+                    "the interpreter holds %lld retired units at a step's opening, fewer than the compile and "
+                    "frameless work retired since its count was zeroed (%lld framed) — a count was taken between "
+                    "steps where engine_retired_zeroed did not read the brackets", (long long)standing,
+                    (long long)standing_framed);
             g_step_open_work = step_work0;
             g_step_open_compile = step_compile0;
             g_step_open_frameless = step_frameless0;
             /* The stand's count from the same opening: the step's charge reads everything banked from here, and
-               what already stands in the interpreter is in it as framed work. */
-            JS_FlowStandArm(cur->pc.stand_next - cur->pc.framed_work - (int64_t)JS_FlowPeekRetiredWork());
+               the framed part of what already stands in the interpreter has not counted the rest down. */
+            JS_FlowStandArm(cur->pc.stand_next - cur->pc.framed_work - standing_framed);
             /* The same bracket in the other currency, opened on the clock's line so the two readings are of one
                span: the overrun test below compares `now - t_slice0`, and this counts the suspend points offered
                across that interval. From here rather than the turn's `t0`, because the pick, switch and delta swap
@@ -15851,6 +15870,7 @@ static int engine_sched_slice(void) {
             if (flow_running() == cur) {
                 uint64_t left = JS_FlowTakeRetiredWork();
 
+                engine_retired_zeroed();
                 if (left != 0) engine_work_bank(ctx, left);
             }
             /* What this step retired, the aging charge and the overrun test's operand. */
