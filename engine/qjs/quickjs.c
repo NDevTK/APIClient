@@ -42569,8 +42569,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        operator that could disagree with the others, and it does not. */
                     JSValue kv = JS_UNINITIALIZED;
                     /* Only an Object stores: a write through a primitive base reaches its ToObject wrapper,
-                       which nothing keeps, so a primitive leaves no slot to read back. */
-                    if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
+                       which nothing keeps, so a primitive leaves no slot to read back. Nor does a Proxy: each of
+                       its internal methods is a trap (§10.5 Proxy Object Internal Methods and Internal Slots), so
+                       a write through this source reached its `set` trap and left no slot of the Proxy's own, and
+                       the key-domain walk below answers its read. */
+                    if (JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT &&
+                        JS_VALUE_GET_OBJ(sp[-2])->class_id != JS_CLASS_PROXY) {
                         JSValue nm = g_concolic.key_name(ctx, sp[-1]);
                         if (!JS_IsUninitialized(nm)) {
                             JSAtom na = JS_ValueToAtom(ctx, nm);

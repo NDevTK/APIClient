@@ -486,7 +486,9 @@ int JS_GetOwnSlotDesc(JSContext *ctx, JSPropertyDescriptor *pd, JSValueConst obj
         }
     }
     DCHECK(p->class_id != JS_CLASS_PROXY,
-           "a COW delta holds a Proxy: capturing or swapping it would run the page's traps mid-context-switch");
+           "a slot read was asked of a Proxy, which holds no slots: its every own-property query is a trap, so a "
+           "COW capture or swap would run the page's traps mid-context-switch, and any other caller asks the trap "
+           "or answers that nothing is stored");
     /* The read twin refuses what the write twin refuses, and this one fires at the CAPTURE rather than at the
        swap — cow_capture_hook reads through here before it appends the entry, so a typed-array index routed to
        cow_capture instead of cow_capture_bytes aborts where it was written down. See JS_SetOwnSlotDesc. */
