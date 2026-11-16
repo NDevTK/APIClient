@@ -280,8 +280,8 @@ JSValue aes_gcm_generate_key(JSContext *ctx, uint32_t length_bits, bool extracta
     /* STEP 3: "Generate an AES key of length equal to the length member of normalizedAlgorithm." The source is
        §10.1's stream, reached through crypto.h's entry so that the draw counts this realm's Crypto carries
        name it — that header states what a second stream would cost a forked search.
-       STEP 4 — "If the key generation step fails, then throw an OperationError" — HAS NO ARM HERE AND THAT IS
-       A STATEMENT RATHER THAN AN OMISSION: the draw is a counter mixer over a name that cannot fail, so
+       Step 4 — "If the key generation step fails, then throw an OperationError" — has no arm here, and that is
+       a statement rather than an omission: the draw is a counter mixer over a name that cannot fail, so
        the step's condition is false by construction. A device-backed source would put its failure here. */
     DCHECK(length_bits / 8u <= sizeof material,
            "§29.4.3 step 3 was asked for more key material than step 2 admits — the three lengths step 2 "

@@ -57,16 +57,11 @@
  * for a device, and it is NOT §Bind before build's banned hand-rolled crypto for that reason: it is not
  * cryptography, and it is not offered as any.
  *
- * A DRAW IS NAMED BY ITS API AND ITS CALL (CryptoDraw, and the count of that API's earlier draws), and its
- * bytes are a function of the name. One position shared by every API would name a draw by the words every
- * earlier draw took, which a build that draws differently at a realm's install, or takes another length of key
- * material, would shift for every later draw; a count over one API's calls moves only with the page's calls.
- *
- * THE COUNTS ARE PER REALM AND THEY TIME-TRAVEL. They are a C record behind a class opaque, which is precisely
- * where solver/cow.h says a write is invisible to every property hook and every engine hook, so each is captured
- * at its mutation point: two arms of a fork each draw from the counts the FORK was taken at — which is what
- * a rewound-and-replayed execution must observe — and a context switch restores them. Held in a module static
- * they would be the §per-realm-fact defect as well, one counter answering every document's question.
+ * A draw is named by its API (CryptoDraw) and that API's count of earlier draws, and its bytes are a function of
+ * the name, so a build that draws differently elsewhere (at a realm's install, or another key length) names
+ * every page draw alike. The counts are per realm, behind a class opaque, and each is captured at its mutation
+ * (solver/cow.h): two arms of a fork draw from the counts the fork was taken at, and a context switch restores
+ * them. Held in a module static they would answer every document's question with one counter.
  *
  * EVERY REALM'S STREAM STARTS AT THE SAME PLACE, AND THAT IS A CHOSEN TRADE RATHER THAN AN OVERSIGHT. Seeding
  * realms apart needs something realm-distinct, and the only such thing available is a creation ORDINAL — but
@@ -116,10 +111,9 @@ void crypto_free(void);
  * why it has to be stated here rather than discovered — it shows as two arms nothing downstream of the key can
  * tell apart, never as a wrong ciphertext.
  *
- * `out` RECEIVES `n` BYTES, THE NEXT DRAW OF `draw`, AND THAT API'S COUNT ADVANCES BY ONE. The stream is a
- * counter mixer standing in for a device and everything the paragraphs above say about what must never rest on
- * it holds here unchanged: this is reproducible by construction, so a key drawn from it is a key a replay
- * reproduces. */
+ * `out` receives `n` bytes, the next draw of `draw`, whose count advances by one. The stream is a counter mixer
+ * standing in for a device and everything the paragraphs above say about what must never rest on it holds here
+ * unchanged: this is reproducible by construction, so a key drawn from it is a key a replay reproduces. */
 void crypto_random_bytes(JSContext *ctx, CryptoDraw draw, uint8_t *out, size_t n);
 
 #endif

@@ -21,7 +21,7 @@ static int       g_id_random_uuid = -1;
 
 /* ---- §10.1's randomness --------------------------------------------------------------------------------- */
 
-/* THIS REALM'S DRAW COUNTS, one per API that draws (CryptoDraw): a draw is named by its API and its call, the
+/* This realm's draw counts, one per API that draws (CryptoDraw): a draw is named by its API and its call, the
    count of that API's earlier draws in this realm. crypto.h argues why §10.1 is answered from a reproducible
    stream rather than from entropy, why a draw is named this way, and why this lives on the object. */
 typedef struct { uint64_t calls[CRYPTO_DRAW_N]; } CryptoStream;
@@ -48,7 +48,7 @@ static uint64_t crypto_stream_word(CryptoDraw draw, uint64_t call, uint64_t inde
 }
 
 /* Fill `n` bytes with this realm's next draw of `draw` and count it.
-   THE COUNT IS CAPTURED BEFORE IT MOVES. It is a write to a C record behind a class opaque, which solver/cow.h
+   The count is captured before it moves. It is a write to a C record behind a class opaque, which solver/cow.h
    gives as its own worked example of a write that does not time-travel on its own: without this, the first arm
    of a fork to draw would move the count for every sibling, and a context switch would not put it back.
    Captured, each arm draws from the count the FORK was taken at — the same bytes a rewound and replayed
@@ -194,7 +194,7 @@ static JSValue js_crypto_get_random_values(JSContext *ctx, JSValueConst this_val
 
     /* STEPS 4-6: "Let bytes be a byte sequence of length byteLength. Fill bytes with cryptographically secure
        random bytes. Write bytes into array."
-       THE ZERO-LENGTH VIEW IS NO DRAW, and that is §10.1.1 read literally rather than an optimisation: step 4's
+       A zero-length view is no draw, and that is §10.1.1 read literally rather than an optimisation: step 4's
        byte sequence is empty, so there is nothing to fill and nothing to write, and the next draw is named as
        it would have been without this call. Guarded rather
        than left to the loop because `base` is legitimately NULL for a zero-length buffer that a component
@@ -309,7 +309,7 @@ static void crypto_install_realm(JSContext *ctx)
     obj = JS_NewObjectProtoClass(ctx, proto, g_crypto_class);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "this realm's Crypto could not be allocated");
-    /* THE DRAW COUNTS ARE BUILT WITH THE REALM, never on the first read: a lazily-built record would be
+    /* The draw counts are built with the realm, never on the first read: a lazily-built record would be
        created inside whichever FLOW happened to draw first, so it would be that flow's private object and
        every sibling would get a stream of its own — the same reason core/realm.h builds this whole object
        eagerly. They start at zero in every realm, which crypto.h argues for as a schedule-independence trade
