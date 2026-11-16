@@ -1822,7 +1822,6 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(paged_reserve, e.paged_reserve);
     METRIC_SET(paged_withdrawn, e.paged_withdrawn);
     METRIC_SET(paged_raised, e.paged_raised);
-    METRIC_SET(paged_trimmed, e.paged_trimmed);
     METRIC_SET(pressure_sold, e.pressure_sold);
     METRIC_SET(pressure_collects, e.pressure_collects);
     DCHECK(e.rest_compose_attempts >= e.rest_compositions,

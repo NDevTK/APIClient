@@ -53,7 +53,6 @@ void c_alloc_census(CAllocCensus *out)
 
 void c_alloc_span_open(void) { }
 int c_alloc_span_measured(void) { return 0; }
-int c_alloc_trim(void) { return 0; }
 size_t c_alloc_block_watch_open(void) { return 0; }
 size_t c_alloc_block_watch_take(size_t outer) { (void)outer; return 0; }
 
@@ -108,12 +107,12 @@ extern void *__libc_memalign(size_t align, size_t n);
 #define C_ALLOC_MEMALIGN(a, n) __libc_memalign((a), (n))
 #endif
 
-/* The running totals in the allocator's own unit, the chunk, relaxed atomics so a thread the runtime may start
-   keeps them whole. An in-use heap chunk is its usable size plus one word on both allocators (glibc's musable,
-   dlmalloc's CHUNK_OVERHEAD without FOOTERS), an mmapped one its usable size plus two; emscripten's dlmalloc has no
-   mmap, so its mmapped total stays 0. Their sum is what c_alloc_live answers: the bytes the allocator holds for live
-   blocks, headers included, since a heap of small blocks spends a word on each. */
-static size_t g_heap_chunks, g_mmap_chunks;
+/* The running total in the allocator's own unit, the chunk, a relaxed atomic so a thread the runtime may start
+   keeps it whole. An in-use chunk is its usable size plus one word on both allocators (glibc's musable, dlmalloc's
+   CHUNK_OVERHEAD without FOOTERS), and neither maps a chunk on its own (c_alloc.h). It is what c_alloc_live answers:
+   the bytes the allocator holds for live blocks, headers included, since a heap of small blocks spends a word on
+   each. */
+static size_t g_heap_chunks;
 
 /* The open span (c_alloc.h): the footprint and the live bytes at its open, the most each has reached since, and
    the largest refused request. Both, because a block freed inside the span can leave a hole the next, larger
@@ -141,21 +140,17 @@ static void c_alloc_block_seen(size_t n)
 }
 
 #if !defined(__EMSCRIPTEN__)
-/* glibc's mmap threshold, fixed before the first allocation. glibc otherwise raises it to the size of each mmapped
-   chunk freed (up to 32 MiB), after which large blocks live in the main arena, whose freed space is not returned to
-   the address space. Under an address-space limit the pager sells flows to fund a later large block, so a freed
-   large block must give its address space back: at the fixed threshold it is unmapped on free. Fixing it also fixes
-   the trim threshold at its default, so the arena's freed top is returned too. */
-#define C_ALLOC_MMAP_THRESHOLD (128 * 1024)
+/* glibc configured as the shipped build's dlmalloc (c_alloc.h), before the first allocation: no block is mmapped on
+   its own, so a large block is carved from the main arena and its freed chunk serves the next request it fits, and
+   the arena's freed top is never trimmed, so the footprint only grows. */
 __attribute__((constructor)) static void c_alloc_configure(void)
 {
-    CHECK(mallopt(M_MMAP_THRESHOLD, C_ALLOC_MMAP_THRESHOLD) == 1,
-          "the allocator refused a fixed mmap threshold — freed large blocks would stay in the arena and no sale "
-          "could return address space under a limit");
+    CHECK(mallopt(M_MMAP_MAX, 0) == 1 && mallopt(M_TRIM_THRESHOLD, -1) == 1,
+          "the allocator refused the shipped build's configuration (no mmapped chunks, no trim), so the native "
+          "build's footprint and refusals would not measure what ships");
 }
 
-/* glibc's chunk header: the size word before the block, whose bit 1 marks a chunk mmapped on its own. A heap chunk
-   is its usable size plus one word, an mmapped one its usable size plus two (malloc/malloc.c's musable). */
+/* glibc's chunk header: the size word before the block, whose bit 1 marks a chunk mmapped on its own. */
 static int c_alloc_mmapped(const void *p) { return (((const size_t *)p)[-1] & 2) != 0; }
 
 /* glibc's tcache control block, which the allocator takes for itself inside a thread's first allocation and holds in
@@ -173,30 +168,29 @@ static uintptr_t g_brk0;
 #define C_ALLOC_ENTER() do { } while (0)
 #endif
 
-/* The chunk `p` occupies, and which total holds it. */
-static size_t c_alloc_chunk(void *p, size_t **total)
+/* The chunk `p` occupies. */
+static size_t c_alloc_chunk(const void *p)
 {
-    size_t u = malloc_usable_size(p);
 #if !defined(__EMSCRIPTEN__)
-    if (c_alloc_mmapped(p)) { *total = &g_mmap_chunks; return u + 2 * sizeof(size_t); }
+    DCHECK(!c_alloc_mmapped(p), "glibc handed out a chunk mapped on its own although c_alloc_configure turned "
+                                "mmapped chunks off, so the native heap no longer measures the shipped build's");
 #endif
-    *total = &g_heap_chunks;
-    return u + sizeof(size_t);
+    return malloc_usable_size((void *)p) + sizeof(size_t);
 }
 
 static void c_alloc_add(void *p)
 {
-    size_t *total, c;
+    size_t c;
 #if !defined(__EMSCRIPTEN__)
     if (g_first == 1) {
-        size_t own = p && !c_alloc_mmapped(p) ? malloc_usable_size(p) + sizeof(size_t) : 0;
+        size_t own = p ? c_alloc_chunk(p) : 0;
         g_first = 2;
         g_tcache_block = mallinfo2().uordblks - g_first_before - own;
     }
 #endif
     if (!p) return;
-    c = c_alloc_chunk(p, &total);
-    __atomic_add_fetch(total, c, __ATOMIC_RELAXED);
+    c = c_alloc_chunk(p);
+    __atomic_add_fetch(&g_heap_chunks, c, __ATOMIC_RELAXED);
     if (g_span_open) {
         size_t fp = c_alloc_footprint(), live = c_alloc_live();
         if (fp > g_span_peak) g_span_peak = fp;
@@ -206,13 +200,13 @@ static void c_alloc_add(void *p)
 
 static void c_alloc_sub(void *p)
 {
-    size_t *total, c;
+    size_t c;
     if (!p) return;
-    c = c_alloc_chunk(p, &total);
-    CHECK(__atomic_load_n(total, __ATOMIC_RELAXED) >= c,
+    c = c_alloc_chunk(p);
+    CHECK(__atomic_load_n(&g_heap_chunks, __ATOMIC_RELAXED) >= c,
           "the C heap's running total would fall below zero — a block freed here was handed out by an entry this "
           "file does not replace, so the total no longer describes the heap and RAM pressure reads it");
-    __atomic_sub_fetch(total, c, __ATOMIC_RELAXED);
+    __atomic_sub_fetch(&g_heap_chunks, c, __ATOMIC_RELAXED);
 }
 
 void *malloc(size_t n)
@@ -298,14 +292,12 @@ void *realloc_in_place(void *p, size_t n) { (void)p; (void)n; return NULL; }
 
 size_t c_alloc_live(void)
 {
-    return __atomic_load_n(&g_heap_chunks, __ATOMIC_RELAXED) + __atomic_load_n(&g_mmap_chunks, __ATOMIC_RELAXED);
+    return __atomic_load_n(&g_heap_chunks, __ATOMIC_RELAXED);
 }
 
 size_t c_alloc_block(const void *p)
 {
-    size_t *total;
-
-    return p ? c_alloc_chunk((void *)p, &total) : 0;
+    return p ? c_alloc_chunk(p) : 0;
 }
 
 int c_alloc_span_measured(void) { return 1; }
@@ -375,14 +367,11 @@ size_t c_alloc_span_take(size_t *refused)
 #if defined(__EMSCRIPTEN__)
 size_t malloc_footprint(void);   /* emscripten's dlmalloc exports it as a weak alias of dlmalloc_footprint */
 size_t c_alloc_footprint(void) { return malloc_footprint(); }
-int c_alloc_trim(void) { return 0; }
 #else
-int c_alloc_trim(void) { return malloc_trim(0); }
-
 size_t c_alloc_footprint(void)
 {
     DCHECK(g_first == 2, "the allocator's footprint was asked for before anything was allocated through it");
-    return (size_t)((uintptr_t)sbrk(0) - g_brk0) + __atomic_load_n(&g_mmap_chunks, __ATOMIC_RELAXED);
+    return (size_t)((uintptr_t)sbrk(0) - g_brk0);
 }
 #endif
 
@@ -398,15 +387,13 @@ void c_alloc_census(CAllocCensus *out)
     out->residue = -1;
 #else
     struct mallinfo2 m = mallinfo2();
-    size_t mmapped = __atomic_load_n(&g_mmap_chunks, __ATOMIC_RELAXED);
     const char *tun = getenv("GLIBC_TUNABLES");
     int exact = tun && strstr(tun, "glibc.malloc.tcache_count=0") != NULL;
 
     DCHECK(out != NULL, "the allocator census was asked to fill nothing");
     DCHECK(g_first == 2, "the allocator was asked for its census before anything was allocated through it");
-    DCHECKF(mmapped == m.hblkhd,
-            "the C heap's running total of mmapped chunks (%zu) is not glibc's own (%zu) — an mmapped block was "
-            "handed out or taken back through an entry solver/c_alloc.c does not replace", mmapped, m.hblkhd);
+    DCHECKF(m.hblkhd == 0, "glibc holds %zu bytes in chunks mapped on their own although c_alloc_configure turned "
+            "them off", m.hblkhd);
     DCHECKF(heap + g_tcache_block <= m.uordblks,
             "the C heap's running total of heap chunks (%zu) and glibc's tcache control block (%zu) exceed what "
             "glibc holds in use (%zu) — a block was counted twice, or freed without being taken off the total",
@@ -416,11 +403,11 @@ void c_alloc_census(CAllocCensus *out)
             "block (%zu) are not what glibc holds in use (%zu) — a block was handed out by an entry "
             "solver/c_alloc.c does not replace, or a second thread took a control block of its own",
             heap, g_tcache_block, m.uordblks);
-    DCHECKF(c_alloc_footprint() == m.arena + m.hblkhd,
-            "the allocator's footprint read from the program break and the mmapped total (%zu) is not glibc's own "
-            "arena plus mmapped chunks (%zu) — a second arena (a thread's) or a main arena extended by mmap when the "
-            "break could not move, neither of which the break measures", c_alloc_footprint(), m.arena + m.hblkhd);
-    out->arena = m.arena + m.hblkhd;
+    DCHECKF(c_alloc_footprint() == m.arena,
+            "the allocator's footprint read from the program break (%zu) is not glibc's own arena (%zu) — a second "
+            "arena (a thread's) or a main arena extended by mmap when the break could not move, neither of which the "
+            "break measures", c_alloc_footprint(), m.arena);
+    out->arena = m.arena;
     out->residue = (long long)(m.uordblks - heap - g_tcache_block);
 #endif
 }
