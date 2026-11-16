@@ -113,8 +113,16 @@ bool window_proxy_is_popup(JSValueConst proxy);
 bool window_proxy_is_auxiliary(JSValueConst proxy);
 /* HTML §7.3.2.1 "Creating browsing contexts"' create a new auxiliary browsing context, for a top-level navigable
    that already exists: set is auxiliary and make `opener` (borrowed) its opener browsing context. Captured into
-   the running flow's delta. Asserts the navigable is top-level, not auxiliary and has no opener. */
+   the running flow's delta, with HTML §7.3.1.2's legacy-clone of the opener's traversable's storage shed.
+   Asserts the navigable is top-level, not auxiliary and has no opener. */
 void window_proxy_become_auxiliary(JSContext *ctx, JSValueConst proxy, JSValueConst opener);
+/* Storage §4.3's storage shed a traversable navigable holds, in the running flow: the map
+   core/storage/storage_shed.c keeps there, or JS_UNDEFINED while it is still the initial empty shed. Owned.
+   Asserts `traversable` is a top-level navigable. */
+JSValue window_proxy_session_shed(JSContext *ctx, JSValueConst traversable);
+/* Gives the top-level traversable `traversable` the storage shed `shed` (consumed), captured into the running
+   flow's delta. */
+void window_proxy_set_session_shed(JSContext *ctx, JSValueConst traversable, JSValue shed);
 
 /* §7.2.3's proxy for the realm that is ASKING — `window`, `self`, and the `source` of every message it
    posts. Its realm is this one and is already built, so nothing about it is deferred.

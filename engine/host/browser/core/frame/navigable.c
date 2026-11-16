@@ -32,6 +32,7 @@
 #include "core/loader/document_load_type.h"  /* §7.4.5: a response's COMPUTED TYPE, and which document it loads as */
 #include "core/loader/document_load.h"       /* §7.4.5's load-a-document: the §7.5 subsection that arm runs */
 #include "core/loader/cookie_jar.h"          /* the agent's jar, which a navigation response's Set-Cookie writes */
+#include "core/storage/storage_shed.h"   /* §7.3.1.2's legacy-clone of an opener's traversable's storage shed */
 #include "quickjs-step.h"            /* §7.4 step 14's load is a step machine on the one frontier */
 #include "core/url/url.h"
 #include "core/encoding/encoding.h"   /* §6's UTF-8 decode, which §7.4.2.3.2 step 3 runs on a percent-decoding */
@@ -4284,6 +4285,10 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         /* §7.1's search reaches a CHILD down its parent's document tree; a top-level traversable is reachable
            from nothing, so the group holds it — see navigable_choose_name. */
         if (!is_child) navigable_group_add(ctx, proxy);
+        /* HTML §7.3.1.2 create-a-new-top-level-traversable: "If opener is non-null, then legacy-clone a
+           traversable storage shed given opener's top-level traversable and traversable." This arm creates a
+           top-level traversable only with this document as its opener. */
+        if (!is_child) storage_shed_legacy_clone(ctx, document_window_proxy(ctx), proxy);
         /* An auxiliary navigable this agent holds is announced, so the zone records who created it and can
            bound the opener a later navigation of it into a peer claims (navigable_notice.h). */
         if (!is_child) navigable_announce_open(ctx, child, proxy, creation_flags, provenance, driven, pinned);

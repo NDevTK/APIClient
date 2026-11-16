@@ -55,6 +55,12 @@ JSValue storage_shed_backing_map(JSContext *ctx, JSValueConst proxy_map);
 int storage_shed_backing_set(JSContext *ctx, StorageType type, JSValueConst backing, JSAtom key, JSValue value);
 int storage_shed_backing_delete(JSContext *ctx, StorageType type, JSValueConst backing, JSAtom key);
 
+/* Storage §4.3's legacy-clone a traversable storage shed, given `opener`'s top-level traversable and the new
+   top-level traversable `traversable`, as HTML §7.3.1.2's create-a-new-top-level-traversable runs it when it is
+   given an opener: every shelf of the opener's traversable's shed is copied into `traversable`'s, its
+   sessionStorage map cloned. Both borrowed; captured into the running flow's delta. */
+void storage_shed_legacy_clone(JSContext *ctx, JSValueConst opener, JSValueConst traversable);
+
 /* Empties every bottle of this realm's session shelf on the running flow's delta: the session shed a new
    top-level traversable starts with (§4.3: "A traversable navigable holds a storage shed"), for a document this
    instance hosts as a fresh open of the page (core/frame/open_again.h). Not a page write, so not noted. */

@@ -328,8 +328,8 @@ static void st_reorder(JSContext *ctx, JSValueConst self) { (void)ctx; (void)sel
  * this Storage's type — asserted below, because a set holding two types would silently deliver a localStorage
  * write into a sessionStorage listener. SAME ORIGIN: an instance is an ORIGIN-KEYED AGENT CLUSTER
  * (CLAUDE.md §Security), so every environment reaching this shed keys the one storage key
- * obtain_storage_key asserts. THE TRAVERSABLE, for "session": storage_shed.c builds the agent's ROOT
- * traversable's session shed and crashes at the obtain for any other, so a session bottle's set spans one
+ * obtain_storage_key asserts. THE TRAVERSABLE, for "session": each top-level traversable holds its own session
+ * shed (storage_shed.c), and legacy-clone gives a new one new bottles, so a session bottle's set spans one
  * traversable by the same construction. "EXCLUDING STORAGE" is this object's own proxy map, which is the one
  * thing that IS tested — by identity, in the shed, where the set lives.
  *

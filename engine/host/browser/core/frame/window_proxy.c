@@ -27,6 +27,7 @@
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/frame/window_proxy.h"
+#include "core/storage/storage_shed.h"
 #include "solver/cow.h"
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
@@ -159,6 +160,11 @@ typedef struct {
        world's victim was opened by the attacker page (window_proxy_become_auxiliary), and the same navigable in
        every other world is the one the host loaded. */
     uint8_t is_auxiliary;
+    /* Storage §4.3 "Storage sheds": "A traversable navigable holds a storage shed ... holds all session storage
+       data." Set only on a top-level traversable, by core/storage/storage_shed.c, which owns what it holds; it
+       is JS_UNDEFINED until a document of this heap obtains session storage in the traversable or legacy-clone
+       fills it, which is the shed's initial empty state. Per flow through proxy_for_write. */
+    JSValue session_shed;
     /* HTML §7.1.7's policy container the creator handed this navigable, taken at creation and kept in the form it
        crosses a seam in, which is what §7.1.7's "clone a policy container" is here (policy_container_clone
        re-parses these bytes). Here rather than read off whichever realm materializes the document, because a
@@ -327,7 +333,7 @@ static int g_wp_location_setter_id = -1;
 
 #define WP_OFF(f) (uint16_t)offsetof(ProxyData, f)
 static const uint16_t PROXY_VALS[] = { WP_OFF(window), WP_OFF(parent), WP_OFF(opener), WP_OFF(container),
-                                       WP_OFF(name_val), WP_OFF(created) };
+                                       WP_OFF(name_val), WP_OFF(created), WP_OFF(session_shed) };
 
 /* The record's cross-session form (solver/cow.h's CowRecordCross): every pointer and id field by the name its
    target has in another process of the same build. A proxy is its owner's one record. */
@@ -579,7 +585,7 @@ static void *proxy_at(JSValueConst owner, uint32_t place)
 }
 static const CowRecordCross PROXY_CROSS = { "window proxy", proxy_place, PROXY_NAMES,
                                             (int)(sizeof PROXY_NAMES / sizeof PROXY_NAMES[0]), proxy_at };
-static const CowRecord PROXY_REC = { sizeof(ProxyData), PROXY_VALS, 6, .host = &PROXY_CROSS };
+static const CowRecord PROXY_REC = { sizeof(ProxyData), PROXY_VALS, 7, .host = &PROXY_CROSS };
 
 /* The read accessor answers the flow's view as a const record and captures nothing; proxy_for_write captures before
    it answers a mutable one, and every write holds that pointer. `origin` is a POD pointer and `doc` a POD id inside
@@ -843,6 +849,7 @@ static void proxy_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, p->parent);
     JS_FreeValueRT(rt, p->opener);
     JS_FreeValueRT(rt, p->container);
+    JS_FreeValueRT(rt, p->session_shed);
     free(p);   /* the strings are the component's, released at teardown — see proxy_of */
 }
 
@@ -866,6 +873,7 @@ static void proxy_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_fun
        this record holds the wrapper back, so an unmarked container would leak every `<iframe>` a page inserted
        together with the navigable it presents. */
     JS_MarkValue(rt, p->container, mark_func);
+    JS_MarkValue(rt, p->session_shed, mark_func);
 }
 
 /* Materialize the active document: the one place a realm is built. Every member that reads through to the active
@@ -1179,6 +1187,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
     p->created_by_web_content = 1;
     p->window = JS_UNDEFINED;   /* materialized by proxy_realm, at creation or on the first read */
     p->name_val = JS_UNDEFINED;
+    p->session_shed = JS_UNDEFINED;
     p->realm  = NULL;
     p->url    = url ? proxy_strdup(url) : NULL;   /* NULL only for the self proxy, whose realm is already built */
     p->created = created;
@@ -1400,6 +1409,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
     CHECK(p != NULL, "window proxy: OOM building a remote WindowProxy");
     p->window = JS_UNDEFINED;   /* it lives in another instance; there is nothing local to hold */
     p->name_val = JS_UNDEFINED;
+    p->session_shed = JS_UNDEFINED;
     p->created = JS_UNDEFINED;   /* its environment is the peer's, which stated its own time origin */
     DCHECK(origin != NULL, "a remote navigable was minted with no origin — the peer's principal is what every "
                            "cross-origin filter over this proxy compares, and it is stated by the trusted zone");
@@ -1906,6 +1916,30 @@ void window_proxy_become_auxiliary(JSContext *ctx, JSValueConst proxy, JSValueCo
     DCHECK(window_proxy_is(opener), "an auxiliary browsing context was given an opener that is not a navigable");
     p->is_auxiliary = 1;
     wp_set(ctx, proxy, p, &p->opener, JS_DupValue(ctx, opener));
+    /* HTML §7.3.1.2 create-a-new-top-level-traversable: "If opener is non-null, then legacy-clone a traversable
+       storage shed given opener's top-level traversable and traversable." */
+    storage_shed_legacy_clone(ctx, opener, proxy);
+}
+
+JSValue window_proxy_session_shed(JSContext *ctx, JSValueConst traversable)
+{
+    const ProxyData *p = proxy_of(traversable);
+
+    DCHECK(p != NULL && JS_IsUndefined(p->parent),
+           "a storage shed was read off something that is not a top-level traversable — Storage §4.3 gives one "
+           "to a traversable navigable, and every traversable is top-level (HTML §7.3.1.2)");
+    return JS_DupValue(ctx, p->session_shed);
+}
+
+void window_proxy_set_session_shed(JSContext *ctx, JSValueConst traversable, JSValue shed)
+{
+    ProxyData *p = proxy_for_write(traversable);
+
+    DCHECK(p != NULL && JS_IsUndefined(p->parent),
+           "a storage shed was given to something that is not a top-level traversable — Storage §4.3 gives one "
+           "to a traversable navigable, and every traversable is top-level (HTML §7.3.1.2)");
+    DCHECK(JS_IsObject(shed), "a traversable navigable was given a storage shed that is not a map");
+    wp_set(ctx, traversable, p, &p->session_shed, shed);
 }
 
 bool window_proxy_materialized(JSValueConst proxy)

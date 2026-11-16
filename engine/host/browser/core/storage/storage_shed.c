@@ -12,7 +12,7 @@
  * component whose state is a C record behind a class opaque; this state is not one, and choosing it here would
  * be choosing the harder half of §State-isolation for no reason.
  *
- * THE GRAPH IS BUILT AT THE PRE-BOOT COW BASELINE, and that is load-bearing rather than tidy. §4.4 says "if
+ * The local graph is built at the pre-boot COW baseline, and that is load-bearing rather than tidy. §4.4 says "if
  * shed[key] does not exist, then set shed[key] to the result of running create a storage shelf" — built lazily,
  * that shelf would be created INSIDE whichever flow read localStorage first, so it would be flow-local, every
  * sibling would build its own, and each arm of a fork would get a private localStorage that shares nothing
@@ -25,11 +25,11 @@
  * assumed, it is ASSERTED at every obtain: an environment whose origin is not the agent's reached this heap
  * through a boundary that must have been an instance boundary.
  *
- * WHAT IS DELIBERATELY NOT HERE: §4.3's LEGACY-CLONE A TRAVERSABLE STORAGE SHED. A traversable navigable holds
- * the session shed, and an AUXILIARY browsing context is its own top-level traversable whose shed is a CLONE of
- * its opener's ("After creating a new auxiliary browsing context and document, the session storage is copied
- * over" — HTML §12.2.2). This build creates the shed of the agent's ROOT traversable and crashes at the obtain
- * for any other, naming that algorithm. */
+ * §4.3's session sheds are the traversables'. Each top-level traversable's record holds its own
+ * (window_proxy_session_shed), created empty at the first obtain from a document in it, or filled by §4.3's
+ * legacy-clone when HTML §7.3.1.2's create-a-new-top-level-traversable is given an opener. A shed created in a
+ * flow is flow-local, which is right: the slot holding it is captured per flow, so a fork's arms inherit what
+ * their parent wrote, and a traversable another arm created is not theirs. */
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -47,9 +47,6 @@
 
 /* §4.3: "A user agent holds a storage shed ... A user agent's storage shed holds all local storage data." */
 static JSValue g_local_shed = JS_UNDEFINED;
-/* §4.3: "A traversable navigable holds a storage shed ... holds all session storage data." THE AGENT'S ROOT
-   traversable's, and only that one — see the header note on legacy-clone. */
-static JSValue g_session_shed = JS_UNDEFINED;
 static int     g_ready;
 
 /* §4.1's REGISTERED STORAGE ENDPOINTS, as the table states them. `quota` is in bytes; -1 is the table's null,
@@ -190,25 +187,92 @@ static const char *obtain_storage_key(JSContext *ctx)
     return origin_serialized(o);
 }
 
-/* §4.3's SESSION SHED, which a TRAVERSABLE NAVIGABLE holds. This build creates the agent's ROOT traversable's;
-   an auxiliary browsing context is its own top-level traversable and §4.3's legacy-clone is what fills its
-   shed, which is the algorithm the crash names. */
+/* §4.6's obtain-a-storage-bottle-map step 3.1: "environment's global object's associated Document's node
+   navigable's traversable navigable's storage shed". A traversable whose shed is still the initial empty map is
+   given one here. OWNED. */
 static JSValue session_shed(JSContext *ctx)
 {
-    JSValueConst self = document_window_proxy(ctx);
-    JSValue top = window_proxy_top_navigable(ctx, self);
-    JSValue opener = window_proxy_opener_navigable(ctx, top);
-    bool auxiliary = !JS_IsNull(opener) && !JS_IsUndefined(opener);
+    JSValue top = window_proxy_top_navigable(ctx, document_window_proxy(ctx));
+    JSValue shed = window_proxy_session_shed(ctx, top);
 
-    JS_FreeValue(ctx, opener);
-    JS_FreeValue(ctx, top);
-    if (auxiliary) {
-        DFAIL("sessionStorage was reached from an AUXILIARY browsing context, whose top-level traversable is "
-              "its own and therefore holds its own §4.3 storage shed — build Storage §4.3's `legacy-clone a "
-              "traversable storage shed` (HTML §12.2.2: \"After creating a new auxiliary browsing context and "
-              "document, the session storage is copied over\") and key the sheds by traversable here");
+    if (JS_IsUndefined(shed)) {
+        shed = idl_slots_new(ctx);
+        CHECK(!JS_IsException(shed), "storage: a §4.3 traversable's storage shed could not be allocated");
+        window_proxy_set_session_shed(ctx, top, JS_DupValue(ctx, shed));
     }
-    return JS_DupValue(ctx, g_session_shed);
+    JS_FreeValue(ctx, top);
+    return shed;
+}
+
+/* Storage §4.3's legacy-clone a traversable storage shed, given A (`opener`'s top-level traversable, as HTML
+   §7.3.1.2's create-a-new-top-level-traversable passes it) and B (`traversable`).
+   Named residual. Not covered: a shelf of A's shed that another instance holds; an opener in another agent
+   cluster (an attacker page, a cross-origin opener) has a traversable whose shelf for this instance's key exists
+   only if a document of this key ran in it, and no instance reports one. Next diff builds: the opener's instance
+   stating that shelf beside the opener in the navigable's creation record. Absence shows as: a document that a
+   cross-origin opener's frame of this origin wrote sessionStorage in reads it empty after the open. */
+void storage_shed_legacy_clone(JSContext *ctx, JSValueConst opener, JSValueConst traversable)
+{
+    JSValue a_top = window_proxy_top_navigable(ctx, opener);
+    JSValue a = window_proxy_session_shed(ctx, a_top), b;
+    JSPropertyEnum *tab = NULL;
+    uint32_t n = 0;
+
+    JS_FreeValue(ctx, a_top);
+    if (JS_IsUndefined(a)) return;   /* step 1 over an empty shed */
+    b = window_proxy_session_shed(ctx, traversable);
+    if (JS_IsUndefined(b)) {
+        b = idl_slots_new(ctx);
+        CHECK(!JS_IsException(b), "storage: a §4.3 traversable's storage shed could not be allocated");
+        window_proxy_set_session_shed(ctx, traversable, JS_DupValue(ctx, b));
+    }
+    CHECK(JS_GetOwnPropertyNames(ctx, &tab, &n, a, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) >= 0,
+          "storage: OOM listing an opener's storage shed");
+    for (uint32_t i = 0; i < n; i++) {   /* step 1: "For each key → shelf of A's storage shed" */
+        JSValue shelf = JS_GetProperty(ctx, a, tab[i].atom), prior = JS_UNDEFINED;
+        int held = JS_GetOwnSlot(ctx, &prior, b, tab[i].atom);
+        JSValue from = rec_get(ctx, shelf, "bucketMap"), fb = rec_get(ctx, from, "default");
+        JSValue fbm = rec_get(ctx, fb, "bottleMap"), fbot = rec_get(ctx, fbm, "sessionStorage");
+        JSValue fmap = rec_get(ctx, fbot, "map");
+        JSValue nshelf = shelf_new(ctx, STORAGE_TYPE_SESSION);   /* step 1.1 */
+        JSValue nb = rec_get(ctx, nshelf, "bucketMap"), nbk = rec_get(ctx, nb, "default");
+        JSValue nbm = rec_get(ctx, nbk, "bottleMap"), nbot = rec_get(ctx, nbm, "sessionStorage");
+        JSValue nmap = idl_slots_new(ctx);
+        JSPropertyEnum *keys = NULL;
+        uint32_t m = 0;
+
+        DCHECK(JS_IsObject(fmap) && JS_IsObject(nbot),
+               "a §4.4 session storage shelf has no sessionStorage bottle — create-a-storage-bucket makes one for "
+               "every registered session endpoint, and §4.1's table registers sessionStorage");
+        /* B is a traversable this create has just made, so its shed holds no shelf yet. A traversable that
+           became auxiliary after it ran (window_proxy_become_auxiliary) may hold its own, and then A's shed is
+           one nothing in this heap wrote. */
+        (void)held;   /* the witness is the assert's, and an assert is compiled out of a release build */
+        DCHECK(held <= 0,
+               "legacy-clone reached a traversable whose shed already holds a shelf for a key its opener's shed "
+               "holds — the clone runs at the traversable's creation, before any document in it ran");
+        JS_FreeValue(ctx, prior);
+        CHECK(!JS_IsException(nmap), "storage: a cloned session bottle map could not be allocated");
+        /* step 1.2: the new shelf's sessionStorage map is a clone of A's shelf's */
+        CHECK(JS_GetOwnPropertyNames(ctx, &keys, &m, fmap, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) >= 0,
+              "storage: OOM listing a session bottle's entries");
+        for (uint32_t k = 0; k < m; k++) {
+            CHECK(JS_SetProperty(ctx, nmap, keys[k].atom, JS_GetProperty(ctx, fmap, keys[k].atom)) >= 0,
+                  "storage: a session entry could not be cloned into the new traversable's bottle");
+            JS_FreeAtom(ctx, keys[k].atom);
+        }
+        js_free(ctx, keys);
+        rec_set(ctx, nbot, "map", nmap);
+        CHECK(JS_SetProperty(ctx, b, tab[i].atom, nshelf) >= 0,   /* step 1.3 */
+              "storage: a cloned session shelf could not be set on the new traversable's shed");
+        JS_FreeValue(ctx, nbot); JS_FreeValue(ctx, nbm); JS_FreeValue(ctx, nbk); JS_FreeValue(ctx, nb);
+        JS_FreeValue(ctx, fmap); JS_FreeValue(ctx, fbot); JS_FreeValue(ctx, fbm); JS_FreeValue(ctx, fb);
+        JS_FreeValue(ctx, from); JS_FreeValue(ctx, shelf);
+        JS_FreeAtom(ctx, tab[i].atom);
+    }
+    js_free(ctx, tab);
+    JS_FreeValue(ctx, b);
+    JS_FreeValue(ctx, a);
 }
 
 /* §4.6 Storage bottles' obtain-a-storage-bottle-map STEPS 8-9: "Let proxyMap be a new storage proxy map whose
@@ -266,15 +330,18 @@ static JSValue obtain_shelf(JSContext *ctx, StorageType type)
 
     shed = (type == STORAGE_TYPE_LOCAL) ? JS_DupValue(ctx, g_local_shed) : session_shed(ctx);
     shelf = rec_get(ctx, shed, key);
+    /* The local shelf for the one storage key this instance can have is built at the baseline so that every
+       flow shares it, and obtain_storage_key asserts no second key reaches here: a miss means the key changed
+       under a shelf that was built for another. */
+    DCHECK(type != STORAGE_TYPE_LOCAL || JS_IsObject(shelf),
+           "the local storage shelf for this instance's storage key does not exist — it is created at the "
+           "pre-boot baseline for the agent's origin, so an absent one means the environment's key is not the "
+           "agent's");
+    if (!JS_IsObject(shelf)) {                   /* obtain-a-storage-shelf step 3 */
+        shelf = shelf_new(ctx, type);
+        rec_set(ctx, shed, key, JS_DupValue(ctx, shelf));
+    }
     JS_FreeValue(ctx, shed);
-    /* OBTAIN-A-STORAGE-SHELF STEP 3 creates a missing shelf. §4.4 holds THREE algorithms and each numbers its
-       own steps from 1, so every citation of this section names which one it is counting. It CANNOT be
-       missing: the one storage key this instance can have is the agent's, the shelf for it is built at the
-       baseline, and obtain_storage_key above asserts no second key reaches here — so a miss means the key
-       changed under a shelf that was built for another. */
-    DCHECK(JS_IsObject(shelf),
-           "the storage shelf for this instance's storage key does not exist — it is created at the pre-boot "
-           "baseline for the agent's origin, so an absent one means the environment's key is not the agent's");
     return shelf;                                /* obtain-a-storage-shelf step 4 */
 }
 
@@ -655,29 +722,25 @@ void storage_shed_init(JSContext *ctx)
     key = origin_serialized(origin_agent());
 
     g_local_shed = idl_slots_new(ctx);
-    g_session_shed = idl_slots_new(ctx);
-    CHECK(!JS_IsException(g_local_shed) && !JS_IsException(g_session_shed),
-          "storage: a §4.3 storage shed could not be allocated");
-    /* §4.4's shelf for THIS instance's one storage key, in each shed. An OPAQUE principal has no storage key at
+    CHECK(!JS_IsException(g_local_shed), "storage: a §4.3 storage shed could not be allocated");
+    /* §4.4's shelf for THIS instance's one storage key, in the user agent's shed. An OPAQUE principal has no storage key at
        all (§4.2 step 2), so it gets no shelf and every obtain answers failure — which is the "SecurityError"
        HTML §12.2.2 and §12.2.3 throw, reached by the spec's own route rather than by a special case. */
-    if (!origin_is_opaque(origin_agent())) {
+    if (!origin_is_opaque(origin_agent()))
         rec_set(ctx, g_local_shed, key, shelf_new(ctx, STORAGE_TYPE_LOCAL));
-        rec_set(ctx, g_session_shed, key, shelf_new(ctx, STORAGE_TYPE_SESSION));
-    }
-    /* THE WHOLE GRAPH MUST BE BASELINE. A record created inside a flow is flow-local, so a sibling would never
+    /* The local graph must be baseline. A record created inside a flow is flow-local, so a sibling would never
        see it and each arm of a fork would get a private storage area — see this file's own header.
        IT IS THE COMPONENT'S HALF OF A PRECONDITION core/platform.c NOW STATES FOR THE WHOLE DECLARATION PASS,
        and both are kept: that one says the browser's baseline is built at the baseline stamp and names the host
-       that broke it, this one says the same of the two objects whose being shared is the point. This assert is
+       that broke it, this one says the same of the object whose being shared is the point. This assert is
        what found it — solver/cow.c's fork raised the global stamp in HOST TIME, so every object the platform
        declared was stamped above 0 and capturable by no delta, silently, for every component. */
-    DCHECK(JS_ObjFlowGen(g_local_shed) == 0 && JS_ObjFlowGen(g_session_shed) == 0,
-           "the storage sheds were created inside a FLOW — every flow would then build its own and localStorage "
-           "would share nothing across a fork; the declaration pass must run at the pre-boot COW baseline");
+    DCHECK(JS_ObjFlowGen(g_local_shed) == 0,
+           "the user agent's storage shed was created inside a FLOW — every flow would then build its own and "
+           "localStorage would share nothing across a fork; the declaration pass must run at the pre-boot COW "
+           "baseline");
     g_ready = 1;
     agent_state_value("storage_shed", &g_local_shed, "Storage §4.3's user agent storage shed");
-    agent_state_value("storage_shed", &g_session_shed, "Storage §4.3's root traversable's storage shed");
     agent_state_flag("storage_shed", &g_ready, "the declaration latch");
 }
 
@@ -685,8 +748,6 @@ void storage_shed_free(JSRuntime *rt)
 {
     if (!g_ready) return;
     JS_FreeValueRT(rt, g_local_shed);
-    JS_FreeValueRT(rt, g_session_shed);
     g_local_shed = JS_UNDEFINED;
-    g_session_shed = JS_UNDEFINED;
     g_ready = 0;
 }
