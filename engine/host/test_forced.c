@@ -2529,6 +2529,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gccycle.h"
 #include "fixture/weakhold.h"
 #include "fixture/frcells.h"
+#include "fixture/cowwrap.h"
+#include "fixture/cowport.h"
+#include "fixture/cownav.h"
+#include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -3488,6 +3492,10 @@ TF_DOCS[] = {
     { "gccycle", HTML_GCCYCLE },
     { "weakhold", HTML_WEAKHOLD },
     { "frcells", HTML_FRCELLS },
+    { "cowwrap", HTML_COWWRAP },
+    { "cowport", HTML_COWPORT },
+    { "cownav", HTML_COWNAV },
+    { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -24069,6 +24077,69 @@ TF_UNIT void probes_frcells(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `cowwrap` document (fixture/cowwrap.h): a wrapper one arm minted is not another arm's. */
+TF_UNIT void probes_cowwrap(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/cowwrap", "v", "a-true-true-true") &&
+                            param_value_is(js, "/api/cowwrap", "v", "b-true-true-true"),
+             "NOT REACHED, or a wrapper crossed: each arm states `<arm>-true-true-true` (its own moved span wrapped "
+             "in the frame's realm, the other arm's span in the top realm, an unregistered id null), and one did not");
+    fold_row(&tt, &why, !param_value_is(js, "/api/cowwrap", "v", "a-true-false-true") &&
+                            !param_value_is(js, "/api/cowwrap", "v", "b-true-false-true"),
+             "an arm got the frame-realm wrapper the other arm minted for a span that never left its top document");
+    const Probe rows[] = {
+        { "wrapper-realm-per-flow", tt, "/api/cowwrap", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The rows of the `cowport` document (fixture/cowport.h): a sibling's port is not this timeline's. */
+TF_UNIT void probes_cowport(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/cowport", "v", "a-true"),
+             "NOT REACHED: arm `a` did not construct a MessagePort in the frame's realm");
+    fold_row(&tt, &why, param_value_is(js, "/api/cowport", "v", "b-true"),
+             "NOT REACHED: arm `b` did not destroy the frame's Document, so its port count was never asked");
+    const Probe rows[] = {
+        { "port-registry-per-flow", tt, "/api/cowport", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The rows of the `cownav` document (fixture/cownav.h): a navigable is looked up in the asking timeline. */
+TF_UNIT void probes_cownav(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/cownav", "v", "a-cna-true") &&
+                            param_value_is(js, "/api/cownav", "v", "b-cnb-true"),
+             "NOT REACHED, or a navigable crossed: each arm states `<arm>-cn<arm>-true` (its own frame's body, no "
+             "second frame), and one did not");
+    fold_row(&tt, &why, !param_value_is(js, "/api/cownav", "v", "a-cnb-true") &&
+                            !param_value_is(js, "/api/cownav", "v", "b-cna-true"),
+             "an arm's frames[0] answered the frame the other arm created under the same document name");
+    const Probe rows[] = {
+        { "navigable-registry-per-flow", tt, "/api/cownav", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The rows of the `cowattrgen` document (fixture/cowattrgen.h): a live collection answers its own flow's tree. */
+TF_UNIT void probes_cowattrgen(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/cowattrgen", "v", "a-011-gka") &&
+                            param_value_is(js, "/api/cowattrgen", "v", "b-011-gkb"),
+             "NOT REACHED, or a member crossed: each arm states `<arm>-011-gk<arm>` (no member before the fork, its "
+             "own after), and one did not");
+    fold_row(&tt, &why, !param_value_is(js, "/api/cowattrgen", "v", "a-012-gka") &&
+                            !param_value_is(js, "/api/cowattrgen", "v", "b-012-gka") &&
+                            !param_value_is(js, "/api/cowattrgen", "v", "a-011-gkb") &&
+                            !param_value_is(js, "/api/cowattrgen", "v", "b-011-gka"),
+             "an arm's collection counted or answered the element the other arm gave the class");
+    const Probe rows[] = {
+        { "collection-cache-per-flow", tt, "/api/cowattrgen", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `forkkey` document (fixture/forkkey.h). */
 TF_UNIT void probes_forkkey(const char *js, Probe *tab, int *n) {
     /* The arm that consumed 40 times is reached, and the result document stays small: an identity derived from
@@ -38196,6 +38267,10 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_gccycle);
     PROBES_DOC(probes_weakhold);
     PROBES_DOC(probes_frcells);
+    PROBES_DOC(probes_cowwrap);
+    PROBES_DOC(probes_cowport);
+    PROBES_DOC(probes_cownav);
+    PROBES_DOC(probes_cowattrgen);
     PROBES_DOC(probes_gcpaid);
     PROBES_DOC(probes_forkkey);
     PROBES_DOC(probes_qnamefork);
