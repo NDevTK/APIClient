@@ -2484,7 +2484,9 @@ static const lxb_html_tree_dom_cb_t g_cow_tc_ops = {
 
 void dom_cow_install_tree_construction(void)
 {
-    lxb_html_tree_dom_set(&g_cow_tc_ops);
+    /* Set at the first parser, which a host makes before any flow; every later parser (a flow's DOMParser, a
+       frame's document) finds it set, so no flow writes lexbor's process-wide table. */
+    if (lxb_html_tree_dom() != &g_cow_tc_ops) lxb_html_tree_dom_set(&g_cow_tc_ops);
 }
 
 bool dom_cow_owns_tree_construction(void)
