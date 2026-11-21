@@ -10931,17 +10931,50 @@ TF_UNIT void nested_entry_selftest(JSContext *ctx)
    which must end it on the guard's DFAIL naming the probe (or, under census, exit having printed the probe's
    `@COWSTATIC` line). The negative controls run here and must retire: the probe written with no route, the
    probe written with a route and no step (the scheduler's own time beside a switched-in flow), and a static of
-   this file written inside a step. An unarmed binary (a link without the guard's script)
+   this file written inside a step. The idle assert's pair: a child that opens a step with the guard's
+   STATIC_ACTIVATION probe set must end on the DFAIL naming it, and the probe set and cleared between two
+   boundaries here must not. An unarmed binary (a link without the guard's script)
    states so and asks nothing. */
 #if APICLIENT_DEV && !defined(__EMSCRIPTEN__)
 static int g_tf_sg_unguarded;
-TF_UNIT void static_guard_selftest(JSContext *ctx)
+/* One child of the witness: it opens a step with a capture route current and either writes the guard's probe
+   (`activation` 0) or opens it with the activation probe set; `out` receives its stderr. Answers its status. */
+static int tf_static_guard_child(int activation, char *out, size_t cap)
 {
-    char out[8192];
-    int fds[2], status = 0, census;
+    int fds[2], status = 0;
     size_t n = 0;
     ssize_t got;
     pid_t pid;
+
+    CHECK(pipe(fds) == 0, "the static-guard witness could not open its pipe");
+    fflush(stdout);
+    fflush(stderr);
+    pid = fork();
+    CHECK(pid >= 0, "the static-guard witness could not fork");
+    if (pid == 0) {
+        struct rlimit no_core = { 0, 0 };
+        setrlimit(RLIMIT_CORE, &no_core);
+        dup2(fds[1], 2);
+        close(fds[0]);
+        cow_set_current(cow_delta_new());
+        if (activation) static_guard_activation_probe_set(1);
+        static_guard_step(1);
+        if (!activation) static_guard_probe_write();
+        _exit(0);
+    }
+    close(fds[1]);
+    while (n + 1 < cap && (got = read(fds[0], out + n, cap - 1 - n)) > 0)
+        n += (size_t)got;
+    out[n] = '\0';
+    close(fds[0]);
+    CHECK(waitpid(pid, &status, 0) == pid, "the static-guard witness lost its child");
+    return status;
+}
+
+TF_UNIT void static_guard_selftest(JSContext *ctx)
+{
+    char out[8192], out_act[8192];
+    int status, census;
     CowDelta *d;
     StaticGuardMode was;
 
@@ -10958,32 +10991,22 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
     static_guard_step(0);
     cow_set_current(NULL);
     cow_delta_release(ctx, d);
-    CHECK(pipe(fds) == 0, "the static-guard witness could not open its pipe");
-    fflush(stdout);
-    fflush(stderr);
-    pid = fork();
-    CHECK(pid >= 0, "the static-guard witness could not fork");
-    if (pid == 0) {
-        struct rlimit no_core = { 0, 0 };
-        setrlimit(RLIMIT_CORE, &no_core);
-        dup2(fds[1], 2);
-        close(fds[0]);
-        cow_set_current(cow_delta_new());
-        static_guard_step(1);
-        static_guard_probe_write();
-        _exit(0);
-    }
-    close(fds[1]);
-    while (n + 1 < sizeof out && (got = read(fds[0], out + n, sizeof out - 1 - n)) > 0)
-        n += (size_t)got;
-    out[n] = '\0';
-    close(fds[0]);
-    CHECK(waitpid(pid, &status, 0) == pid, "the static-guard witness lost its child");
+    static_guard_activation_probe_set(1);   /* set and cleared between two step boundaries: idle at both */
+    static_guard_activation_probe_set(0);
+    static_guard_step(1);
+    static_guard_step(0);
+    status = tf_static_guard_child(0, out, sizeof out);
+    int act = tf_static_guard_child(1, out_act, sizeof out_act);
     static_guard_set_mode(was);
     int aborted = WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
     int named = strstr(out, "g_static_guard_probe") != NULL;
-    printf("@STATICGUARD {\"armed\":1,\"census\":%d,\"childAborted\":%d,\"childExit\":%d,\"named\":%d}\n",
-           census, aborted, WIFEXITED(status) ? WEXITSTATUS(status) : -1, named);
+    int act_aborted = WIFSIGNALED(act) && WTERMSIG(act) == SIGABRT;
+    int act_named = strstr(out_act, "g_static_guard_activation_probe") != NULL;
+    printf("@STATICGUARD {\"armed\":1,\"census\":%d,\"childAborted\":%d,\"childExit\":%d,\"named\":%d,"
+           "\"idleAborted\":%d,\"idleNamed\":%d}\n", census, aborted, WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+           named, act_aborted, act_named);
+    CHECK(act_aborted && act_named, "an activation-scoped static left set across a step boundary was not refused "
+                                    "by the guard's idle assert naming it");
     CHECK(named && (census ? WIFEXITED(status) && WEXITSTATUS(status) == 0 && strstr(out, "@COWSTATIC static=")
                            : aborted && strstr(out, "@WHY") != NULL),
           "a flow's write to the guard's probe was not trapped and named — the guarded range is not read-only "

@@ -23,10 +23,17 @@ extern char __cowguard_data_start[] __attribute__((weak));
 extern char __cowguard_data_stop[] __attribute__((weak));
 extern char __cowguard_bss_start[] __attribute__((weak));
 extern char __cowguard_bss_stop[] __attribute__((weak));
+/* The STATIC_ACTIVATION statics (static_guard.h), gathered by the same script; the linker's own bounds for an
+   orphan section named like an identifier. */
+extern char __start_cowguard_activation[] __attribute__((weak));
+extern char __stop_cowguard_activation[] __attribute__((weak));
 
 /* A static of no browser TU that the linker script places in the guarded data, so a fixture can write a
    guarded page from inside a flow: the guard's positive control (static_guard_probe_write). */
 static volatile int g_static_guard_probe __attribute__((section(".cowguard_probe"), used)) = 1;
+
+/* And an activation-scoped one, for the idle assert's control (static_guard_activation_probe_set). */
+static volatile int g_static_guard_activation_probe STATIC_ACTIVATION;
 
 typedef struct { uintptr_t lo, hi; } SgRange;
 typedef struct { uintptr_t addr; size_t size; const char *name, *file; } SgSym;
@@ -39,6 +46,9 @@ static StaticGuardMode g_sg_mode;
 static SgRange g_sg_range[2];
 static uintptr_t g_sg_bias;
 static SgSyms g_sg_objs, g_sg_funcs;   /* sorted by address; names point into the mapped image */
+static SgRange g_sg_act;               /* the activation-scoped statics, and their idle image */
+static SgSyms g_sg_act_objs;
+static uint8_t *g_sg_act_idle;
 static long g_sg_page;
 /* The pages a census step unprotected for the one instruction it lets retire (two when a store straddles). */
 static uintptr_t g_sg_step_pages[2];
@@ -139,6 +149,11 @@ static void sg_load_symbols(uintptr_t relro_lo, uintptr_t relro_hi) {
         if (type != STT_OBJECT) continue;
         const Elf64_Shdr *in = &sh[sym[i].st_shndx];
         if (!(in->sh_flags & SHF_WRITE) || (in->sh_flags & SHF_TLS) || (a >= relro_lo && a < relro_hi)) continue;
+        if (a >= g_sg_act.lo && a < g_sg_act.hi) {
+            sg_push(&g_sg_act_objs, (SgSym){ a, sym[i].st_size, str + sym[i].st_name, file });
+            continue;
+        }
+        if (!strcmp((const char *)img + sh[eh->e_shstrndx].sh_offset + in->sh_name, "cowguard_instrument")) continue;
         int guarded = sg_in_range(a);
         if (a == (uintptr_t)&g_static_guard_probe) { probe_seen = 1; CHECK(guarded, "static guard: the probe "
             "static is outside the guarded range, so the positive control would write an unguarded page"); }
@@ -148,6 +163,7 @@ static void sg_load_symbols(uintptr_t relro_lo, uintptr_t relro_hi) {
     CHECK(probe_seen, "static guard: the probe static is not in the program's .symtab");
     qsort(g_sg_objs.v, g_sg_objs.n, sizeof *g_sg_objs.v, sg_cmp);
     qsort(g_sg_funcs.v, g_sg_funcs.n, sizeof *g_sg_funcs.v, sg_cmp);
+    qsort(g_sg_act_objs.v, g_sg_act_objs.n, sizeof *g_sg_act_objs.v, sg_cmp);
 }
 
 static void sg_protect(int prot) {
@@ -262,6 +278,8 @@ static void sg_init(void) {
               !(g_sg_range[i].hi % g_sg_page),
               "static guard: a guarded section is not page-aligned at both ends, so protecting it would also "
               "protect (or miss) a neighbour's statics");
+    if (__start_cowguard_activation)
+        g_sg_act = (SgRange){ (uintptr_t)__start_cowguard_activation, (uintptr_t)__stop_cowguard_activation };
     dl_iterate_phdr(sg_phdr_cb, &ph);
     g_sg_bias = ph.bias;
     sg_load_symbols(ph.relro_lo, ph.relro_hi);
@@ -278,6 +296,11 @@ static void sg_init(void) {
     CHECK(sigaction(SIGSEGV, &sa, NULL) == 0, "static guard: sigaction SIGSEGV");
     sa.sa_sigaction = sg_trap;
     CHECK(sigaction(SIGTRAP, &sa, NULL) == 0, "static guard: sigaction SIGTRAP");
+    if (g_sg_act.hi > g_sg_act.lo) {
+        g_sg_act_idle = malloc(g_sg_act.hi - g_sg_act.lo);
+        CHECK(g_sg_act_idle, "static guard: OOM keeping the activation statics' idle image");
+        memcpy(g_sg_act_idle, (const void *)g_sg_act.lo, g_sg_act.hi - g_sg_act.lo);
+    }
     g_sg_state = SG_READY;
     if (g_sg_mode == STATIC_GUARD_CENSUS) {
         char line[160];
@@ -288,6 +311,24 @@ static void sg_init(void) {
 }
 
 static int g_sg_route, g_sg_step;
+/* An activation-scoped static holds its idle value whenever no activation runs, which a step boundary is: its
+   activation set it and cleared it inside one C call that cannot park. */
+static void sg_check_idle(const char *edge) {
+    const uint8_t *now = (const uint8_t *)g_sg_act.lo;
+    size_t n = g_sg_act.hi - g_sg_act.lo;
+    if (!n || !memcmp(now, g_sg_act_idle, n)) return;
+    for (size_t i = 0; i < n; i++)
+        if (now[i] != g_sg_act_idle[i]) {
+            char obj[256];
+            const SgSym *y = sg_find(&g_sg_act_objs, g_sg_act.lo + i);
+            if (y) snprintf(obj, sizeof obj, "%s:%s", y->file ? y->file : "(global)", y->name);
+            else snprintf(obj, sizeof obj, "(unnamed activation byte %zu)", i);
+            DFAILF("the activation-scoped static %s is not idle at a step's %s: the activation that set it parked "
+                   "or returned without clearing it, so its value is a flow's state and belongs in that flow's "
+                   "record", obj, edge);
+            return;
+        }
+}
 static void sg_rearm(void) {
     if (g_sg_state == SG_UNINIT) sg_init();
     if (g_sg_state != SG_READY) return;
@@ -297,7 +338,11 @@ static void sg_rearm(void) {
     sg_protect(g_sg_armed ? PROT_READ : PROT_READ | PROT_WRITE);
 }
 void static_guard_route(int current) { g_sg_route = !!current; sg_rearm(); }
-void static_guard_step(int open) { g_sg_step = !!open; sg_rearm(); }
+void static_guard_step(int open) {
+    if (g_sg_state == SG_READY) sg_check_idle(open ? "opening" : "close");
+    g_sg_step = !!open;
+    sg_rearm();
+}
 
 int static_guard_armed(void) { return g_sg_state == SG_READY; }
 
@@ -311,6 +356,7 @@ StaticGuardMode static_guard_set_mode(StaticGuardMode mode) {
 StaticGuardMode static_guard_mode(void) { return g_sg_mode; }
 
 void static_guard_probe_write(void) { g_static_guard_probe++; }
+void static_guard_activation_probe_set(int v) { g_static_guard_activation_probe = v; }
 
 #else
 
@@ -318,6 +364,7 @@ void static_guard_route(int current) { (void)current; }
 void static_guard_step(int open) { (void)open; }
 int static_guard_armed(void) { return 0; }
 void static_guard_probe_write(void) {}
+void static_guard_activation_probe_set(int v) { (void)v; }
 StaticGuardMode static_guard_set_mode(StaticGuardMode mode) { (void)mode; return STATIC_GUARD_OFF; }
 StaticGuardMode static_guard_mode(void) { return STATIC_GUARD_OFF; }
 

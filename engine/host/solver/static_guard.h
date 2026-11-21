@@ -20,6 +20,21 @@
 #ifndef ENGINE_HOST_SOLVER_STATIC_GUARD_H
 #define ENGINE_HOST_SOLVER_STATIC_GUARD_H
 
+#include "check.h"   /* APICLIENT_DEV */
+
+/* Two kinds of browser static a flow may write, declared at the definition and outside the guarded range.
+ * STATIC_INSTRUMENT: a process-lifetime census count, read by census rows and by no flow.
+ * STATIC_ACTIVATION: a value one C activation sets and clears before it returns, an activation that cannot park;
+ * the guard asserts it holds its initial value at every step boundary.
+ * Anything else a flow writes is per-flow or per-realm state and belongs in a record. */
+#if APICLIENT_DEV && !defined(__EMSCRIPTEN__) && defined(__linux__) && defined(__x86_64__)
+#define STATIC_INSTRUMENT __attribute__((section("cowguard_instrument")))
+#define STATIC_ACTIVATION __attribute__((section("cowguard_activation")))
+#else
+#define STATIC_INSTRUMENT
+#define STATIC_ACTIVATION
+#endif
+
 /* The two halves of "a flow's write": whether a capture route is current (cow.c, at every change of it) and
    whether a step is open (engine.c, at each change of its step depth). The statics are read-only while both
    hold; each call is idempotent for an unchanged answer. */
@@ -38,5 +53,7 @@ StaticGuardMode static_guard_set_mode(StaticGuardMode mode);
 /* Write the guard's probe, a static the linker script places in the guarded data: the positive control a fixture
    calls from inside a flow, which must fault (or, under census, print its `@COWSTATIC` line). */
 void static_guard_probe_write(void);
+/* Set the guard's STATIC_ACTIVATION probe: nonzero across a step boundary must fault the idle assert. */
+void static_guard_activation_probe_set(int v);
 
 #endif

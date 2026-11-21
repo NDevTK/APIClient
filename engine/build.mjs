@@ -8218,12 +8218,13 @@ const OBJS_SHARED = SHARED_SOURCES.map((s) => mustObj(OBJ_OF, s));
    are reported, and a program that did not link makes its OWN drive a SKIP with that reason. */
 /* The native dev link's static-guard script (see nativeProgram): `objs` are the browser objects, and
    `.cowguard_probe` is the guard's own positive control. Every writable, non-TLS input section of a browser
-   object is either one the script gathers or one the loader makes read-only (RELRO), and that is read from the
-   objects here rather than assumed; solver/static_guard.c asserts at arming that no TU is split across the
+   object is one the script gathers, one the loader makes read-only (RELRO), or one of static_guard.h's two
+   declared kinds, which stay outside the range; that is read from the objects here rather than assumed; solver/static_guard.c asserts at arming that no TU is split across the
    boundary. */
 function staticGuardScript(target, objs) {
   const GUARD_SECTIONS = [".data", ".data.rel", ".data.rel.local", ".bss"];   /* local: nativeProgram runs above */
   const RELRO_SECTIONS = [".data.rel.ro", ".data.rel.ro.local", ".init_array", ".fini_array"];
+  const DECLARED_SECTIONS = ["cowguard_instrument", "cowguard_activation"];   /* static_guard.h's two kinds */
   const r = spawnSync("readelf", ["-SW", ...objs], { encoding: "utf8", maxBuffer: 1 << 28 });
   if (r.status !== 0) throw new Error("[build] readelf could not list the browser objects' sections: " +
                                       (r.error ? r.error.message : r.stderr));
@@ -8233,7 +8234,7 @@ function staticGuardScript(target, objs) {
     if (f) { file = f[1]; continue; }
     const m = /^\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+([A-Z]+)\s/.exec(line);
     if (!m || !m[2].includes("W") || m[2].includes("T")) continue;
-    if (!GUARD_SECTIONS.includes(m[1]) && !RELRO_SECTIONS.includes(m[1]))
+    if (!GUARD_SECTIONS.includes(m[1]) && !RELRO_SECTIONS.includes(m[1]) && !DECLARED_SECTIONS.includes(m[1]))
       throw new Error("[build] the browser object " + file + " has the writable section " + m[1] + ", which " +
                       "the static guard's script neither gathers nor leaves to RELRO; name it in GUARD_SECTIONS " +
                       "(or RELRO_SECTIONS, if the loader maps it read-only)");
