@@ -3,7 +3,7 @@
 #define ENGINE_HOST_BROWSER_CORE_HTML_CUSTOM_ELEMENTS_H
 #include <lexbor/dom/dom.h>
 #include <stdbool.h>
-#include <stdint.h>   /* custom_elements_reactions_enqueued's monotone count */
+#include <stdint.h>
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/events/report_exception.h"
@@ -389,11 +389,6 @@ void custom_elements_element_connected(JSContext *ctx, lxb_dom_element_t *el);
    condition belongs to the CALLER — it is one fact for the whole removed subtree, read off the parent because
    the node itself is detached by then. */
 void custom_elements_disconnected(JSContext *ctx, lxb_dom_element_t *el);
-/* HOW MANY REACTIONS §4.13.6's "enqueue an element on the appropriate element queue" has run for, ever.
-   Monotone and agent-wide. It exists so a span of steps can assert it enqueued NOTHING — the ordering
-   invariant that lets the insertion/removing steps be deferred while the enqueues above are not. A caller may
-   only bracket a span NO OTHER FLOW CAN RUN INSIDE: one counter cannot tell two forked arms apart. */
-uint64_t custom_elements_reactions_enqueued(void);
 /* DOM §4.2.3 MOVE STEP 24.3 — "if inclusiveDescendant is custom and newParent is connected, then enqueue a
    custom element callback reaction with inclusiveDescendant, callback name "connectedMoveCallback", and « »".
    THE THIRD SIDE OF A TREE CHANGE, and it is neither of the other two: a move runs no insertion steps and no
