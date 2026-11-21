@@ -39299,6 +39299,18 @@ static int fixture_op_due(void) {
     return would.deepcands > 0 && would.commits > 0;
 }
 
+/* Whether some member holds the peer's question on a program row, the token engine_retract_span's strip hands
+   back: the question is taken by a member's own pick, and a frontier of many members can stand a slice past the
+   ask with every one of them still holding it as an arrival. */
+static int fixture_op_on_row(void) {
+    const Flow *f;
+
+    for (int i = 0; (f = flow_at(i)) != NULL; i++)
+        for (int k = 0; k < f->dyn_n; k++)
+            if (f->dyn_token[k]) return 1;
+    return 0;
+}
+
 static int fixture_cold_moment(void) {
     ColdPreview would;
 
@@ -39338,7 +39350,8 @@ static int fixture_cold_moment(void) {
            so no fourth conjunct is owed. `commits > 0` stays: a commitment row is never removed and every fork
            inherits its parent's (flow_world_commit_fork), so it is monotone over the descendants of whatever was
            live when the post was routed. */
-        g_cold_moment = g_op_asked && would.deepcands > 0 && would.orphans > 0 && would.commits > 0;
+        g_cold_moment = g_op_asked && would.deepcands > 0 && would.orphans > 0 && would.commits > 0 &&
+                        fixture_op_on_row();
         /* And a member the resume restores without replay, which is what session TWO's restore rows read; asked
            only once the rest hold, since the count runs the park's writers at the baseline. */
         if (g_cold_moment) {
