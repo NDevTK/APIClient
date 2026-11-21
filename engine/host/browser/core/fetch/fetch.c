@@ -588,6 +588,9 @@ struct JSFetchState {
        §5.4 step 6's `url` read — and a parked stage is re-entered at its first line, so the capture below is
        gated on a flag rather than on what a slot happens to hold. */
     uint8_t   captured;
+    /* Whether §5.4 step 5 parses the unknown input's example (FETCH_GROUND's arm): 1 for the example's world, 0
+       for the world where the input is another value; 1 where nothing was asked. */
+    uint8_t   ground;
     /* WHETHER THIS STATE REACHED §5.6 STEP 12 AND OFFERED THE @H SURFACE AN ADDRESS, and WHERE IT WAS STANDING
        — the two facts the teardown census below needs and cannot ask anyone for. `release` is handed the body
        state alone, so `hdr->stage` is not in its hand at all and the stage has to be MIRRORED here; the mirror
@@ -2265,6 +2268,8 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
       "USVString input itself)") \
     X(FETCH_URL_STR,  "Web IDL §3.2.12 USVString (converting a non-Request `input` to its USVString — the " \
                       "union's other member, which runs the page's own toString)") \
+    X(FETCH_GROUND,   "Fetch §5.4 new Request(input, init) step 5 over an unknown input whose bytes open its " \
+                      "host (the URL parsed from its example, or another value the attacker's server answers)") \
     X(FETCH_RECORD,   "Fetch §5.4 new Request(input, init) steps 10-27 (every member of the converted " \
                       "RequestInit applied to the request record, with the TypeErrors those steps state)") \
     X(FETCH_HEADERS,  "Fetch §5.4 new Request(input, init) steps 32.2-33 (the header fill under the guard step " \
@@ -2276,6 +2281,7 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
     X(FETCH_GUARD,    "Fetch §5.4 new Request(input, init) step 32.1 (under a \"no-cors\" mode, a method that is " \
                       "not a CORS-safelisted method is a TypeError; an unknown method forks)")
 enum { FETCH_STAGES(JS_STEP_STAGE_ENUM) };
+#define FETCH_GROUND_OP "Fetch §5.4 step 5 (the unknown input is its example, or another value)"
 static const char *const js_fetch_steps[] = { FETCH_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 /* The realm fetch() runs in, which is its receiver's: Web IDL §3.7.7 "Operations" takes "the this value, if it
@@ -2378,6 +2384,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
         s->url = request_is(input) ? request_url(ctx, input) : JS_DupValue(ctx, input);
+        s->ground = 1;
         hdr->stage = FETCH_URL_STR;
     }
     if (hdr->stage == FETCH_URL_STR) {
@@ -2403,6 +2410,36 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
             JS_FreeValue(ctx, cb_result);
         }
         cb_result = JS_UNDEFINED;
+        hdr->stage = FETCH_GROUND;
+    }
+    if (hdr->stage == FETCH_GROUND) {
+        /* The address of an unknown input is grounded on its example below, which is the world this session
+           observed. Where the input's own bytes leave its host open, the world where it is another value is a
+           second completion of step 5: its request is the attacker's to point, and its reply the attacker's
+           server's (engine.c's declined arm names that source), so it runs too. Outcome 0, the example's, is
+           the completion run on the operand's example.
+           Named residual. Not covered: the same two worlds for a Request input (request.c's
+           request_url_unknown_parse) and for XMLHttpRequest's open(), which ground on the example alone. Next
+           diff builds: their grounding asked as this question. Absence shows as: a reply source read from an
+           XMLHttpRequest whose host the fragment decides, parked with no attacker-server search. */
+        JSContext *rctx = fetch_receiver_realm(ctx, hdr->this_val);
+        int arm;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        if (!rctx) return -1;
+        if (!request_is(s->input) && concolic_is(s->url) &&
+            url_unknown_host_open(ctx, s->url, document_base_url(rctx))) {
+            JSValue ex = concolic_example(ctx, s->url);
+            bool has_example = JS_IsString(ex);
+
+            JS_FreeValue(ctx, ex);
+            if (has_example) {
+                r = step_fork_run(ctx, hdr, s->url, FETCH_GROUND_OP, 2, 0, &arm);
+                if (r) return r;
+                s->ground = arm == 0;
+            }
+        }
         hdr->stage = FETCH_RECORD;
     }
     if (hdr->stage == FETCH_RECORD) {
@@ -2432,7 +2469,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
            session. An example that does not parse grounds nothing and the address stays unknown, rather than
            throwing step 5's TypeError for every world the unknown admits. fetch_park reads the outcome off
            `req_url`: a string beside a concolic `url` is a grounded address. */
-        if (!request_is(s->input) && concolic_is(s->url)) {
+        if (!request_is(s->input) && concolic_is(s->url) && s->ground) {
             JSValue ex = concolic_example(ctx, s->url);
 
             if (JS_IsString(ex)) {

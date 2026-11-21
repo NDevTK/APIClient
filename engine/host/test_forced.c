@@ -3691,6 +3691,7 @@ TF_DOCS[] = {
     { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },
     { "tuplegate", HTML_TUPLEGATE },
     { "replysrc", HTML_REPLYSRC },
+    { "replysrcbare", HTML_REPLYSRCBARE },
     { "storedreq", HTML_STOREDREQ },
     { "recordrank", HTML_RECORDRANK },
     { "recordrankframe", HTML_RECORDRANKFRAME, OPENER_POLICY_SAME_ORIGIN, .xfo = "DENY" },
@@ -27888,6 +27889,27 @@ TF_UNIT void probes_scriptsrcmodule(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `replysrcbare` document (fixture/replysrc.h): the ungated fetch of the fragment's decoded
+   address, whose observed example is the document's own, still reaches innerHTML from the attacker's answer
+   and fires. */
+TF_UNIT void probes_replysrcbare(const char *js, Probe *tab, int *n) {
+    const char *fd_why = NULL, *fr_why = NULL;
+    int fd_tt = 1, fr_tt = 1;
+    char to_src[1024] = "";
+    int has_to = s_rooted_source(js, "innerHTML", "attacker-server:", to_src, sizeof to_src);
+
+    fold_row(&fd_tt, &fd_why, has_to,
+             "NOT REACHED: no innerHTML record is rooted in the attacker's answer to the ungated fetch, so the "
+             "world where the fragment names another address was not run");
+    fold_row(&fr_tt, &fr_why, has_to && s_stage(js, "innerHTML", to_src) == S_FIRED,
+             "the attacker's answer to the ungated fetch did not fire at innerHTML");
+    const Probe rows[] = {
+        { "rb-to-found", fd_tt, "rbOut", SESS_EXPLORE, fd_why },
+        { "rb-to-fired", fr_tt, "rbOut", SESS_EXPLORE, fr_why, .gate = "rb-to-found" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `scriptsrcimport` document: the import() of the fragment's address is a request-class finding
    that fires when the request leaves for the attacker's host, and an eval record rooted in the attacker's answer
    to it fires when the module the attacker's server writes runs the breakout. */
@@ -38506,6 +38528,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_scriptsrcimport);
     PROBES_DOC(probes_tuplegate);
     PROBES_DOC(probes_replysrc);
+    PROBES_DOC(probes_replysrcbare);
     PROBES_DOC(probes_storedreq);
     PROBES_DOC(probes_recordrank);
     PROBES_DOC(probes_recordrankframe);

@@ -354,7 +354,7 @@ async function runCase(name, logs) {
                   `${JSON.stringify(st && st.hits ? st.hits.map((h) => [h.attributed, h.postedOrigin, h.mismatch].concat(h.request ? [h.request.type] : [])) : st)}` +
                   (ok || !st ? "" : `; pocJs ${st.pocJs}`));
     }
-    if (!ok) for (const l of logs.slice(-60)) console.log("     " + l.slice(0, 600));
+    if (!ok) for (const l of logs.slice(-60)) console.log("     " + l.slice(0, 4000));
   }
   console.log(`live_verify_session: ${bad === 0 ? "ok" : bad + " case(s) failed"}`);
   process.exit(bad === 0 ? 0 : 1);
