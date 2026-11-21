@@ -1070,40 +1070,35 @@ static char *time_zone_identifier(const IntlHostRequest *req)
     return a;
 }
 
-/* The calendar a zone's offsets are read from, kept for the last zone asked. */
-static UCalendar *g_zone_cal;
-static char g_zone_name[128];
-
-static UCalendar *zone_calendar(const IntlHostValue *zone)
+/* The calendar a zone's offsets are read from, opened for one request and closed by its caller. No calendar is
+   kept between requests: a request is answered inside a flow's step, and a kept calendar is a static every flow
+   writes. */
+static UCalendar *zone_calendar_open(const IntlHostValue *zone)
 {
     UChar *uzone;
     int32_t n = 0;
     UErrorCode st = U_ZERO_ERROR;
+    UCalendar *cal;
 
-    CHECKF(zone->len < sizeof g_zone_name, "a time zone identifier of %zu bytes reached the host", zone->len);
-    if (g_zone_cal && strlen(g_zone_name) == zone->len && memcmp(g_zone_name, zone->str, zone->len) == 0)
-        return g_zone_cal;
     uzone = to_u16(zone->str, zone->len, &n);
-    if (g_zone_cal) ucal_close(g_zone_cal);
-    g_zone_cal = ucal_open(uzone, n, "en", UCAL_GREGORIAN, &st);
+    cal = ucal_open(uzone, n, "en", UCAL_GREGORIAN, &st);
     free(uzone);
     CHECKF(U_SUCCESS(st), "ICU could not open a calendar in the time zone %.*s: %s", (int)zone->len, zone->str,
            u_errorName(st));
-    memcpy(g_zone_name, zone->str, zone->len);
-    g_zone_name[zone->len] = '\0';
-    return g_zone_cal;
+    return cal;
 }
 
 /* The zone's offset from UTC at an instant, standard and daylight parts together, in ms. */
 static char *time_zone_offset(const IntlHostRequest *req)
 {
-    UCalendar *cal = zone_calendar(arg(req, 0, INTL_VALUE_STRING));
+    UCalendar *cal = zone_calendar_open(arg(req, 0, INTL_VALUE_STRING));
     UErrorCode st = U_ZERO_ERROR;
     int32_t zone, dst;
 
     ucal_setMillis(cal, arg(req, 1, INTL_VALUE_NUMBER)->num, &st);
     zone = ucal_get(cal, UCAL_ZONE_OFFSET, &st);
     dst = ucal_get(cal, UCAL_DST_OFFSET, &st);
+    ucal_close(cal);
     CHECKF(U_SUCCESS(st), "ICU could not read a zone offset at %.17g ms: %s", req->args[1].num, u_errorName(st));
     return answer_number((double)zone + (double)dst);
 }
