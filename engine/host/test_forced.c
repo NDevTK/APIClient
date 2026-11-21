@@ -2922,26 +2922,16 @@ static const char *HTML_COLD =
     " else { fetch('/api/cold/public?a=' + acc); }"
     "eval(\"'\" + state.code + \"'\");"                                            /* the @S sink: candidate sessions, hence 'c' records */
     "eval(\"'\" + new URLSearchParams(location.search).get('ck') + \"'\");"       /* a keyed root: its 'c' records re-declare the row */
-    /* AND CODE THE PAGE SHIPPED AND NEVER CALLED, which is the one member of this frontier whose work a
-       decision vector cannot reproduce — a resume re-runs the document, and re-running the document is exactly
-       the run that never calls this. So it is what makes the park write an 'o' record and the resume rebuild a
-       drive out of one, and without it every arm of that round trip was unreachable from any process in this
-       tree: the three documents above had uncalled functions only in the EXPLORING one, which never parks.
-       THREE THINGS IN ONE BODY, each of them a different half of the round trip.
-         - A LOOP, so the drive is PREEMPTED on its back-edges and the parked drive is one with a live frame,
-           rather than a flow that happened to be sitting at its entry.
-         - A BRANCH ON ITS OWN ARGUMENT, which is unknown external input because nothing ever supplied one: the
-           arms fork, so several flows carry the SAME locator and the resume has to hand one body back to all
-           of them. Handing it to the first would starve the rest, and one arm is what a residue of one drive
-           cannot catch.
-         - A NESTED FUNCTION NOTHING CALLS EITHER, which is not an orphan yet — it has no closure until this
-           body runs, which is what quickjs's take describes and what driving the enclosing one produces. It
-           keeps the orphan set non-empty across the park moment below rather than leaving it a single body
-           that is taken once and gone.
-         - AN @S SINK IN THAT NESTED BODY, over a member no other sink reads. A candidate is done at its own
-           write, so the document's own sinks above are measured and gone before the drives exist; this search
-           opens only once a drive of the nested body stands, late in the run, so its candidates stand deep on
-           that route while the park moment's other conjuncts hold. */
+    /* Code the page shipped and never called: a resume re-runs the document, which never calls it, so it is what
+       makes the park write an 'o' record and the resume rebuild a drive from one. Its body holds four parts:
+         - a loop, so a parked drive is preempted on a back-edge and has a live frame;
+         - a branch on its own unknown argument, so several flows carry one locator and the resume hands one
+           body back to all of them, not to the first;
+         - a nested function nothing calls, which is no orphan until this body runs (quickjs's take), and keeps
+           the orphan set non-empty across the park moment;
+         - an @S sink in that nested body over a member no other sink reads: a candidate is done at its own
+           write, so the sinks above are gone before any drive exists, and this search opens only once a drive
+           of the nested body stands, so its candidates stand deep while the moment's other conjuncts hold. */
     "function coldOrphan(q) {"
       "var s = 0; for (var j = 0; j < 4; j++) { s += j; }"
       "function coldOrphanInner(r) { fetch('/api/cold/orphan2?r=' + r + '&s=' + s); eval(\"'\" + state.note + \"'\"); }"
