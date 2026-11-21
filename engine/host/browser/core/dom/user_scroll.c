@@ -12,6 +12,7 @@
 #include <stdbool.h>
 
 #include "check.h"
+#include "core/agent_state.h"   /* agent_state_id: the step ids the agent's release gives back */
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/dom/document.h"
@@ -101,9 +102,10 @@ void user_scroll_init(JSContext *ctx)
     DCHECK(g_user_scroll_stepid < 0, "user_scroll_init ran twice in one agent");
     g_user_scroll_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &user_scroll_def);
     CHECK(g_user_scroll_stepid >= 0, "the person's scroll machine could not be registered with this runtime");
+    agent_state_id("user_scroll", &g_user_scroll_stepid, "the person's scroll task machine");
 }
 
-void user_scroll_free(void) { g_user_scroll_stepid = -1; }   /* an index into the runtime's step table */
+void user_scroll_free(void) { agent_state_undo("user_scroll"); }   /* an index into the runtime's step table */
 
 JSValue *user_scroll_flow(JSContext *ctx, lxb_dom_element_t *target)
 {

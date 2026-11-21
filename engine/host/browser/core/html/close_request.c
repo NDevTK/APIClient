@@ -21,6 +21,7 @@
 #include <stdint.h>
 
 #include "check.h"
+#include "core/agent_state.h"   /* agent_state_id: the step ids the agent's release gives back */
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/dom/document.h"
@@ -277,9 +278,10 @@ void close_request_init(JSContext *ctx)
     g_close_request_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_close_request_flow_def);
     CHECK(g_close_request_stepid >= 0,
           "HTML §6.10.1 Close requests' task machine could not be registered with this runtime");
+    agent_state_id("close_request", &g_close_request_stepid, "HTML §6.10.1's close request task machine");
 }
 
-void close_request_free(void) { g_close_request_stepid = -1; }   /* an index into the runtime's step table */
+void close_request_free(void) { agent_state_undo("close_request"); }   /* an index into the runtime's step table */
 
 JSValue *close_request_flow(JSContext *ctx, lxb_dom_node_t *document)
 {

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "check.h"
+#include "core/agent_state.h"   /* agent_state_id: the step ids the agent's release gives back */
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/dom/document.h"
@@ -887,16 +888,18 @@ void document_lifecycle_init(JSContext *ctx)
         g_self_stepid[op] = JS_RegisterStepDef(rt, LC_SELF_DEF[op]);
         CHECK(g_descend_stepid[op] >= 0 && g_self_stepid[op] >= 0,
               "a document-lifecycle machine could not be registered with this runtime");
+        agent_state_id("document_lifecycle", &g_descend_stepid[op], LC_DESCEND_NAME[op]);
+        agent_state_id("document_lifecycle", &g_self_stepid[op], LC_SELF_NAME[op]);
     }
     g_close_stepid = JS_RegisterStepDef(rt, &js_close_def);
     CHECK(g_close_stepid >= 0, "§7.3's definitely-close machine could not be registered with this runtime");
+    agent_state_id("document_lifecycle", &g_close_stepid, "§7.3's definitely-close machine");
 }
 
 /* The ids index the runtime's step table, which goes with the agent. */
 void document_lifecycle_free(void)
 {
-    for (int op = 0; op < LC_OP_N; op++) g_descend_stepid[op] = g_self_stepid[op] = -1;
-    g_close_stepid = -1;
+    agent_state_undo("document_lifecycle");
 }
 
 /* THEY ARE QUEUED ON THE TASK QUEUE, NOT THE MICROTASK QUEUE, because every one of these algorithms queues a

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "check.h"
+#include "core/agent_state.h"   /* agent_state_id: the step ids the agent's release gives back */
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/dom/document.h"
@@ -94,9 +95,10 @@ void open_again_init(JSContext *ctx)
     DCHECK(g_open_again_stepid < 0, "open_again_init ran twice in one agent");
     g_open_again_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &open_again_def);
     CHECK(g_open_again_stepid >= 0, "the open-again machine could not be registered with this runtime");
+    agent_state_id("open_again", &g_open_again_stepid, "the attacker's second open's step machine");
 }
 
-void open_again_free(void) { g_open_again_stepid = -1; }   /* an index into the runtime's step table */
+void open_again_free(void) { agent_state_undo("open_again"); }   /* an index into the runtime's step table */
 
 JSValue *open_again_flow(JSContext *ctx)
 {
