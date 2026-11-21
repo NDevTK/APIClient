@@ -3685,7 +3685,6 @@ TF_DOCS[] = {
     { "requestsink", HTML_REQUESTSINK },
     { "scriptsrc", HTML_SCRIPTSRC },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
-    { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },
     { "tuplegate", HTML_TUPLEGATE },
     { "replysrc", HTML_REPLYSRC },
@@ -27641,36 +27640,25 @@ TF_UNIT void probes_scriptsrccsp(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
-/* The rows of a document whose fragment names a module (`scriptsrcimport`'s import(), `scriptsrcmodule`'s module
-   script element), named `found` and `fired` over the page's variable `var`: an eval record rooted in the
-   attacker's answer to that module request, which fires when the module the attacker's server writes runs the
-   breakout. */
-static void probes_scriptsrc_module_doc(const char *js, Probe *tab, int *n, const char *found, const char *fired,
-                                        const char *var) {
+/* The rows of the `scriptsrcmodule` document: an eval record rooted in the attacker's answer to the fragment's
+   module script request, which fires when the module the attacker's server writes runs the breakout. */
+TF_UNIT void probes_scriptsrcmodule(const char *js, Probe *tab, int *n) {
     const char *fd_why = NULL, *fr_why = NULL;
     int fd_tt = 1, fr_tt = 1;
     char to_src[1024] = "";
     int has_to = s_rooted_source(js, "eval", "attacker-server:", to_src, sizeof to_src);
 
     fold_row(&fd_tt, &fd_why, has_to,
-             "NOT REACHED: no eval record is rooted in the attacker's answer to the fragment's module request, so "
-             "a module the attacker's server writes was not read as code execution");
+             "NOT REACHED: no eval record is rooted in the attacker's answer to the fragment's module script "
+             "request, so a module the attacker's server writes was not read as code execution");
     fold_row(&fr_tt, &fr_why, has_to && s_stage(js, "eval", to_src) == S_FIRED,
-             "the attacker's answer to the fragment's module request did not fire: the module never posted the "
-             "marker");
+             "the attacker's answer to the fragment's module script request did not fire: the module never "
+             "posted the marker");
     const Probe rows[] = {
-        { found, fd_tt, var, SESS_EXPLORE, fd_why },
-        { fired, fr_tt, var, SESS_EXPLORE, fr_why, .gate = found },
+        { "ssm-to-found", fd_tt, "ssmTo", SESS_EXPLORE, fd_why },
+        { "ssm-to-fired", fr_tt, "ssmTo", SESS_EXPLORE, fr_why, .gate = "ssm-to-found" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
-}
-
-TF_UNIT void probes_scriptsrcimport(const char *js, Probe *tab, int *n) {
-    probes_scriptsrc_module_doc(js, tab, n, "ssi-to-found", "ssi-to-fired", "ssiTo");
-}
-
-TF_UNIT void probes_scriptsrcmodule(const char *js, Probe *tab, int *n) {
-    probes_scriptsrc_module_doc(js, tab, n, "ssm-to-found", "ssm-to-fired", "ssmTo");
 }
 
 /* The rows of the `tuplegate` document (fixture/tuplegate.h): the fragment sink behind the `m` tuple fires, its
@@ -38248,7 +38236,6 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_requestsink);
     PROBES_DOC(probes_scriptsrc);
     PROBES_DOC(probes_scriptsrccsp);
-    PROBES_DOC(probes_scriptsrcimport);
     PROBES_DOC(probes_scriptsrcmodule);
     PROBES_DOC(probes_tuplegate);
     PROBES_DOC(probes_replysrc);

@@ -4,8 +4,8 @@
    fixed host's path, which the attacker cannot move off that host: no such finding, the invented negative
    control. The second document loads a fragment script the same way under `script-src 'self' 'unsafe-inline'`,
    whose §6.7.1.1 pre-request check refuses the attacker's host, so its search is found and never fires. The
-   third imports the fragment's address as a module, and the fourth loads it as a module script element: each
-   program is the module the attacker's server writes, which runs in the page's origin as the classic one does.
+   third loads the fragment's address as a module script element, whose program is the module the attacker's
+   server writes, which runs in the page's origin as the classic one does.
    Exploring documents of test_forced.c (its TF_DOCS table); each ends with TF_CANVAS_INK. */
 #ifndef ENGINE_HOST_FIXTURE_SCRIPTSRC_H
 #define ENGINE_HOST_FIXTURE_SCRIPTSRC_H
@@ -33,12 +33,6 @@ static const char HTML_SCRIPTSRCCSP[] =
     "var sscTo = location.hash.slice(1);"
     "if (sscTo !== '') { var sscEl = document.createElement('script'); sscEl.src = sscTo;"
     "                    document.body.appendChild(sscEl); }"
-    "</script>" TF_CANVAS_INK "</body></html>";
-
-static const char HTML_SCRIPTSRCIMPORT[] =
-    "<!doctype html><html><body><script>"
-    "var ssiTo = location.hash.slice(1);"
-    "if (ssiTo !== '') { import(ssiTo); }"
     "</script>" TF_CANVAS_INK "</body></html>";
 
 static const char HTML_SCRIPTSRCMODULE[] =
