@@ -4115,12 +4115,12 @@ static int idl_setter_enum_ignored(JSContext *ctx, JSIdlArgsState *s, JSValue **
    Dev-only: two clock reads per member step is not a cost a release build should carry to answer a question
    only a development assertion asks. */
 #if APICLIENT_DEV
-static int64_t     g_slow_ms;
-static const char *g_slow_name;
+STATIC_INSTRUMENT static int64_t     g_slow_ms;
+STATIC_INSTRUMENT static const char *g_slow_name;
 /* The MAX alone cannot tell one five-second call apart from a hundred thousand short ones, and those are
    different bugs with different fixes. The count and the total say which. */
-static int64_t     g_step_total;
-static long        g_step_count;
+STATIC_INSTRUMENT static int64_t     g_step_total;
+STATIC_INSTRUMENT static long        g_step_count;
 static int64_t idl_now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -7694,6 +7694,7 @@ int idl_getter_id_step(JSContext *ctx, const IdlStepDecl *decl, int magic)
 
 #if APICLIENT_DEV
 #include "idl_inheritance.h"   /* GENERATED from @webref/idl — §3.7.3's proto step, per interface */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 static int idl_inherits_cmp(const void *iface, const void *row)
 {

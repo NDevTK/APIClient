@@ -22,6 +22,7 @@
 #include "solver/dom_cow.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 #include "solver/flow.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 /* THE HOST LANGUAGE'S ANSWERS, for the pseudo-classes whose truth is not a shape of the tree. Selectors Level
    5 §7 "Exposing custom state: the :state() pseudo-class" states the rule in general — "The exact matching
@@ -188,7 +189,7 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
 static SelectorUndet g_undet;
 
 /* Whether the agent's arena is inside a match (see the arena note below). */
-static bool g_in_match;
+STATIC_ACTIVATION static bool g_in_match;
 
 /* BOUNDED, ALWAYS NUL-TERMINATED, and the length is the DESTINATION's because the source is a lexbor string
    with no terminator of its own. IT REPORTS TRUNCATION, and that is a correctness answer rather than a

@@ -143,6 +143,7 @@
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 #include "solver/rest_unit.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 /* TWO PRIVATE KEYS, BOTH SYMBOLS, AND THEY ARE TWO BECAUSE A SLOT IS A BRAND. `g_decl_key` hangs a block's own
    §6.6 record off the block; `g_inline_key` hangs CSSOM §7.1's [SameObject] block off the ELEMENT's wrapper. One key
@@ -1669,7 +1670,7 @@ static const CssdSheetParse *cssd_sheet_parsed(uint32_t si, const char *text, si
    `writing-mode` in the middle of resolving another property, which is a second resolution and so possibly a
    second build. The bracket asserting the two do not nest is at the call, in `cssom_cascaded_value`, where the
    ordering that keeps them apart is written. */
-static bool g_collecting_sheets = false;
+STATIC_ACTIVATION static bool g_collecting_sheets = false;
 
 /* Builds `m`, an open author match result (core/css/css_match_result.h), from its position on: every longhand
    declaration of every style rule whose selector matches its element, with the rule's position in the set's
@@ -2129,7 +2130,7 @@ CssomRulesRun *cssom_rules_run_begin(const char *text, size_t len)
     return run;
 }
 
-static uint64_t g_cssom_parse_units;
+STATIC_INSTRUMENT static uint64_t g_cssom_parse_units;
 uint64_t cssom_rules_parse_units_life(void) { return g_cssom_parse_units; }
 
 bool cssom_rules_run_parse_step(CssomRulesRun *run)

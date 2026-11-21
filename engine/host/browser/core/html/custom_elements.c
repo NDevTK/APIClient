@@ -81,6 +81,7 @@
 #include "core/html/custom_elements.h"
 #include "core/html/element_internals.h"
 #include "solver/concolic.h"      /* DOM §4.9's is value can be a string this engine does not know the bytes of */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 /* ---- §4.13.4 "The CustomElementRegistry interface" — A REGISTRY IS AN OBJECT, AND `customElements` IS ONE --
  *
@@ -831,7 +832,7 @@ static void ce_set_state(JSContext *ctx, JSValueConst wrap, int state)
    that call lasts, and the nesting is one frame deep by construction. A shared stack Array would be BASELINE
    state written twice per member call, which is a delta entry per DOM API call for bookkeeping no flow needs
    to time-travel: measured at 2927 entries per context switch against 219 without it. */
-static CustomElementQueue *g_current;   /* the innermost declared member's queue, while its own steps run */
+STATIC_ACTIVATION static CustomElementQueue *g_current;   /* the innermost declared member's queue, while its own steps run */
 static JSValue g_ce_backup = JS_UNDEFINED;   /* §4.13.6's backup element queue */
 static JSValue g_rq_key = JS_UNDEFINED;      /* the element's reaction-queue slot key (a Symbol) */
 static JSAtom  g_atom_rq = JS_ATOM_NULL;

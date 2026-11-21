@@ -18,6 +18,7 @@
 #include <stddef.h>
 
 #include "quickjs.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT: a capture site's census record */
 
 typedef struct CowDelta CowDelta;
 
@@ -359,7 +360,7 @@ void      cow_capture_host_record_at(JSValueConst owner, void *p, const CowRecor
    braced arm), which is what makes that legal here and is worth re-checking before anyone writes the first
    one that is not. */
 #define cow_capture_host_record(owner_, p_, rec_) do {                                  \
-    static CowHostRecSite cow_hr_site_;                                                 \
+    STATIC_INSTRUMENT static CowHostRecSite cow_hr_site_;                               \
     cow_capture_host_record_at((owner_), (p_), (rec_), __FILE__, __LINE__,              \
                                &cow_hr_site_);                                          \
 } while (0)

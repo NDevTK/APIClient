@@ -11,6 +11,7 @@
 #include "core/css/css_computed_style.h"
 #include "core/css/css_property_id.h"
 #include "core/layout/layout_job.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* The values are packed in id order, one per id whose bit `held` sets: layout asks an element for the few dozen
@@ -27,9 +28,9 @@ struct CssComputedStyle {
     unsigned           n, cap;
 };
 
-static long long g_asks;
-static long long g_served;
-static long long g_derived;
+STATIC_INSTRUMENT static long long g_asks;
+STATIC_INSTRUMENT static long long g_served;
+STATIC_INSTRUMENT static long long g_derived;
 
 static bool ccs_bit(const uint64_t *w, unsigned id)
 {

@@ -19,6 +19,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/timing/task_source.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 static JSRuntime *g_rt;
 static JSClassID g_class;
@@ -437,7 +438,7 @@ static JSValue js_finish_notify(JSContext *ctx, JSValueConst this_val, int argc,
 /* The record whose §4.4 step 1 is running, or JS_UNDEFINED: while it is set, a finish notification microtask is
    step 3's checkpoint work and is held on the record for animation_run_held_finish_notifications. It is scoped to
    one synchronous call that holds the thread. */
-static JSValue g_step1_record = JS_UNDEFINED;
+STATIC_ACTIVATION static JSValue g_step1_record = JS_UNDEFINED;
 
 void animation_hold_finish_notifications(JSValueConst record)
 {

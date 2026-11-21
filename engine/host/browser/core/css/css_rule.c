@@ -49,6 +49,7 @@
 #include "core/rendering/visual_update.h"   /* a rule write is a visible effect HTML §8.1.7.3 asks about */
 #include "solver/cow.h"
 #include "solver/reclaim.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 /* CSSOM §6.4's TYPE state item, which IS which interface this rule is. For every interface CSSOM §6.4.2's `type` table
    NAMES, the discriminator and that table's number are ONE number rather than a stored type beside an interface tag
@@ -4523,7 +4524,7 @@ static void cascade_emit_font_face(JSContext *ctx, CascadeEmit *e, const CssRule
 
 /* The memo of `@media` answers the walk's current run reads (core/css/media_query.h): set for the run's length
    and cleared at every return, so it is never kept across a rest. */
-static MediaQueryMemo *g_emit_memo;
+STATIC_ACTIVATION static MediaQueryMemo *g_emit_memo;
 
 /* Record which cascade layer the rule just written into `e->out` belongs to, and which `@container` query `cq`
    it is nested in. NULL layer is CSSOM §6.4's non-style rules — see the header for why the caller reads that as

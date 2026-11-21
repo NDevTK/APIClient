@@ -25,6 +25,7 @@
 #include "solver/dom_cow.h"
 #include "core/timing/thread_work.h"   /* the bytes an HTML parser is fed, for the thread-work census */
 #include "solver/rest_unit.h"   /* how many bytes one fill is: the scheduler's number */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* LEXBOR'S TOKEN-DONE CALLBACK IS STATIC, SO IT IS CAPTURED RATHER THAN NAMED — `lxb_html_tree_token_callback`
@@ -48,7 +49,7 @@ static lxb_html_tokenizer_token_f g_lxb_token_done;
    script during tree construction) is exact rather than a case that silently claims the wrong token's bytes.
    The callback cannot be handed a context: `lxb_dom_element_attr_change_f` takes the attribute's element, its
    name and its bytes, and nothing else. */
-static lxb_html_token_t *g_token_in_construction;
+STATIC_ACTIVATION static lxb_html_token_t *g_token_in_construction;
 
 /* THE ADOPTION, WATCHED. `lxb_dom_element_attr_append` calls this AFTER `lxb_dom_attr_set_value_wo_copy` has
    already stored the token's own allocation in `attr->value->data`, and hands that exact pointer over as

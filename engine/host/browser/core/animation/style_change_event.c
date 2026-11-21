@@ -10,6 +10,7 @@
 #include "core/layout/layout_job.h"
 #include "core/timing/thread_work.h"
 #include "solver/rest_unit.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 struct StyleChangeWalk {
     LayoutJob      *job;      /* owned */
@@ -19,7 +20,7 @@ struct StyleChangeWalk {
 };
 
 /* Lifetime counts over the process, read by the result document's census and by nothing that decides. */
-static unsigned long long g_elements, g_rests;
+STATIC_INSTRUMENT static unsigned long long g_elements, g_rests;
 
 unsigned long long style_change_walk_elements_life(void) { return g_elements; }
 unsigned long long style_change_walk_rests_life(void) { return g_rests; }

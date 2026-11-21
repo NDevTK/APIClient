@@ -19,6 +19,7 @@
 #include "solver/flow.h"     /* the flow whose step enters a job, which a shed is ordered by */
 #include "solver/metrics.h"
 #include "solver/rest_unit.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 typedef enum { LJ_COMPUTING = 1, LJ_SUSPENDED } LjState;
@@ -114,7 +115,7 @@ struct LayoutJob {
 /* The job whose activation holds the thread, entered by its driver. A fact about the current C activation, never
    about a flow: `layout_job_leave` asserts the entered job is empty before the thread is given back, so it carries
    no state from one flow's activation into another's. */
-static LayoutJob *g_entered;
+STATIC_ACTIVATION static LayoutJob *g_entered;
 static size_t     g_alive;
 static LayoutJob *g_alive_head;
 static long       g_sheds;

@@ -7,25 +7,27 @@
 #include "core/timing/thread_work.h"
 #include "solver/quantum.h"
 #include "solver/rest_unit.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* Lifetime counts over the process, never reset, like the clock asks they are read beside. */
-static long     g_spans[THREAD_WORK_N];
-static uint64_t g_bytes[THREAD_WORK_N];
-static int64_t  g_cpu_us[THREAD_WORK_N];
-static uint64_t g_discarded;
-static uint64_t g_charged;
-static uint64_t g_charged_input[THREAD_WORK_N];
-static uint64_t g_charged_units[THREAD_WORK_N];
+STATIC_INSTRUMENT static long     g_spans[THREAD_WORK_N];
+STATIC_INSTRUMENT static uint64_t g_bytes[THREAD_WORK_N];
+STATIC_INSTRUMENT static int64_t  g_cpu_us[THREAD_WORK_N];
+STATIC_INSTRUMENT static uint64_t g_discarded;
+STATIC_INSTRUMENT static uint64_t g_charged;
+STATIC_INSTRUMENT static uint64_t g_charged_input[THREAD_WORK_N];
+STATIC_INSTRUMENT static uint64_t g_charged_units[THREAD_WORK_N];
 /* The units charged inside residency spans (thread_work_residency_begin), whose depth quickjs keeps, since a
    compile's charges are made there (JS_FlowResidencyBegin). */
-static uint64_t g_residency_units;
+STATIC_INSTRUMENT static uint64_t g_residency_units;
 /* The open analysis spans (thread_work_analysis_begin). */
-static int g_analysis_depth;
+STATIC_ACTIVATION static int g_analysis_depth;
 /* The open spans' inner time: `g_inner[d]` is the thread CPU the spans nested directly inside the open span at
    depth `d` took, which that span subtracts from its own. */
 static int64_t *g_inner;
-static int      g_depth, g_inner_cap;
+static int      g_inner_cap;
+STATIC_ACTIVATION static int g_depth;
 #if APICLIENT_DEV
 /* `g_inner_input[d]`: the input-byte kinds (thread_work_kind_is_input) whose spans ended inside the open span at
    depth `d`, at any nesting. A span of one of those kinds that ends over one of its own kind counts the same

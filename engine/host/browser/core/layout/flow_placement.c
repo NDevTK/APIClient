@@ -15,6 +15,7 @@
 #include "core/layout/flow_position.h"   /* FlowPoint — the second fact a pass holds about a box */
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
 #include "core/timing/thread_work.h"   /* a closed stack's boxes are appended again only in a residency span */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* ONE ENTRY PER BOX AND TWO FACTS IN IT, WHICH IS ONE TABLE AND NOT TWO. The two questions a whole-tree
@@ -89,19 +90,19 @@ typedef struct FpSlot {
 } FpSlot;
 
 
-static long long g_asks;
-static long long g_served;
-static long long g_walks;
-static long long g_placements;
-static long long g_origin_asks;
-static long long g_origin_served;
-static long long g_origin_derived;
-static long long g_cb_width_asks;
-static long long g_cb_width_served;
-static long long g_cb_width_derived;
-static long long g_anon_asks;
-static long long g_anon_served;
-static long long g_anon_derived;
+STATIC_INSTRUMENT static long long g_asks;
+STATIC_INSTRUMENT static long long g_served;
+STATIC_INSTRUMENT static long long g_walks;
+STATIC_INSTRUMENT static long long g_placements;
+STATIC_INSTRUMENT static long long g_origin_asks;
+STATIC_INSTRUMENT static long long g_origin_served;
+STATIC_INSTRUMENT static long long g_origin_derived;
+STATIC_INSTRUMENT static long long g_cb_width_asks;
+STATIC_INSTRUMENT static long long g_cb_width_served;
+STATIC_INSTRUMENT static long long g_cb_width_derived;
+STATIC_INSTRUMENT static long long g_anon_asks;
+STATIC_INSTRUMENT static long long g_anon_served;
+STATIC_INSTRUMENT static long long g_anon_derived;
 
 /* THE ONE INITIAL CAPACITY, AND IT IS NOT A BOUND ON ANYTHING. §NO BOUNDS forbids deciding that work will not
    happen; this decides only how many placements fit before the table is rebuilt at twice the size, which is a

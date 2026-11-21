@@ -18,6 +18,7 @@
 #include "core/dom/document_name_index.h"
 #include "core/timing/thread_work.h"
 #include "solver/dom_cow.h"   /* whether a write is a context switch's restore */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 typedef struct {
     char    *key;      /* owned; NULL for an empty slot */
@@ -52,7 +53,7 @@ static bool g_installed;
 static DniMap *g_maps;
 /* Nodes the current observer call stepped over (its subtree's and its tree-order comparisons'), charged as
    DOM-walk work when the call returns: one charge per call, so a call's rounding does not grow with its steps. */
-static uint64_t g_steps;
+STATIC_ACTIVATION static uint64_t g_steps;
 
 static uint64_t dni_hash(const char *k, size_t n)
 {

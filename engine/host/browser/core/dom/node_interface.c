@@ -22,6 +22,7 @@
 #include "core/dom/node_interface.h"
 #include "solver/attr_shadow.h"     /* …and the taint slots keyed on the dying element go with it */
 #include "solver/dom_seal.h"        /* …and the seal's name for the dying node */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 /* THE TWO ARMS ARE THE TWO WAYS lexbor's KEY IS NOT AN IDENTITY — see node_interface.h for the measurement of
  * each. The doctype is answered by TYPE, which covers one whatever built it: this engine's createDocumentType,
@@ -154,8 +155,9 @@ static lxb_dom_interface_t *dom_node_interface_free(lxb_dom_interface_t *intrfc)
  * which clears it as it reads so one root cannot be queued twice. A flow's shadow root answers NULL there and
  * is freed by that flow's delta (solver/dom_cow.c kind 4) — one owner each, never both. */
 static lxb_dom_node_t **g_second_tree_queue;
-static size_t g_second_tree_n, g_second_tree_cap;
-static int g_second_tree_draining;
+static size_t g_second_tree_cap;
+STATIC_ACTIVATION static size_t g_second_tree_n;
+STATIC_ACTIVATION static int g_second_tree_draining;
 
 static void second_tree_queue_push(lxb_dom_node_t *n)
 {

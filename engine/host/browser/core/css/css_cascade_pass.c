@@ -16,6 +16,7 @@
 #include "core/rendering/visual_update.h"   /* an element state's write is a visible effect */
 #include "core/timing/thread_work.h"   /* a served ask is host work, charged in the engine's unit */
 #include "solver/flow.h"               /* the running flow's cascade input generation */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* One element's answers; each is NULL until its first ask, and owned. */
@@ -28,13 +29,13 @@ typedef struct CpElement {
 } CpElement;
 
 /* The census: lifetime counters of this agent, raised at the question and at its one outcome. */
-static long long g_asks;
-static long long g_served;
-static long long g_resolved;
-static long long g_match_asks;
-static long long g_match_served;
-static long long g_match_built;
-static long long g_match_parked;
+STATIC_INSTRUMENT static long long g_asks;
+STATIC_INSTRUMENT static long long g_served;
+STATIC_INSTRUMENT static long long g_resolved;
+STATIC_INSTRUMENT static long long g_match_asks;
+STATIC_INSTRUMENT static long long g_match_served;
+STATIC_INSTRUMENT static long long g_match_built;
+STATIC_INSTRUMENT static long long g_match_parked;
 
 /* The initial capacity, which decides only when the table is rebuilt at twice the size and never which
    questions are answered; a document that asks for more gets a bigger table, without limit. */

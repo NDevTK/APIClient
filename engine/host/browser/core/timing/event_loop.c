@@ -11,6 +11,7 @@
 #include "solver/decide.h"     /* …asked as a restartable branch, and read back by this file's invariants */
 #include "solver/engine.h"     /* the delivery arm's deadline race is asked by the scheduler through its hooks */
 #include "solver/flow.h"       /* the clock's second mover writes into the RUNNING flow's delta, and asserts it */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 /* THE RECORD, held by each AGENT in its host slot `g_slot`: HTML §8.1.7.1 Definitions, "Each agent has an
    associated event loop, which is unique to that agent", so every realm of one agent answers from one record
@@ -270,7 +271,7 @@ JSValue event_loop_now(JSContext *ctx)
    time passes while step 2.6 performs the task's steps. See event_loop.h for the whole of why the quantity is
    the flow's own retired opcodes, why it is accumulated exactly, and why this is not event_loop_advance_to. */
 /* Every unit any flow banked, over the process: a lifetime count for core/timing/thread_work.c's census. */
-static uint64_t g_work_banked;
+STATIC_INSTRUMENT static uint64_t g_work_banked;
 
 void event_loop_work_advance(JSContext *ctx, uint64_t units)
 {
@@ -477,7 +478,7 @@ JSValue event_loop_moment_plus(JSContext *ctx, JSValueConst moment, JSValueConst
    containment false from the first session close onward, which is the mismatch that file names as the wrong
    precedent to copy.
    A REPORT AND NEVER A BOUND (§NO BOUNDS): nothing branches on either, and the licence's answer is unchanged. */
-static long g_advance_asked, g_advance_declined, g_deadline_race_asked, g_deadline_arrival_asked;
+STATIC_INSTRUMENT static long g_advance_asked, g_advance_declined, g_deadline_race_asked, g_deadline_arrival_asked;
 
 void event_loop_deadline_race_census(long *idle_asked, long *arrival_asked)
 {

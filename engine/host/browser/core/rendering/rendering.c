@@ -47,6 +47,7 @@
 #include "solver/rest_unit.h"   /* how many §E.2 offers step 22 paints per rest */
 #include "solver/metrics.h"     /* `_layoutPaintRests` */
 #include "solver/dom_cow.h"   /* the site-set census this half is asked from — see dom_cow_rendering_asked */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 
 /* THE UA'S REFRESH RATE. See rendering.h: the spec hands this to the user agent, so answering it is modelling
    rather than approximating. */
@@ -69,7 +70,7 @@ static int       g_stepid = -1;
 static JSClassID g_driver_slot = JS_INVALID_CLASS_ID;
 static int    g_ready;
 /* The decline census (rendering.h's RenderingCensus): process lifetime counts, reset by nothing. */
-static RenderingCensus g_census;
+STATIC_INSTRUMENT static RenderingCensus g_census;
 
 /* What step 1's walk set aside, by clause; filled only for the in-parallel step 1's ask. */
 typedef struct { long none, hidden, blocked, idle; } RenderingExclusions;

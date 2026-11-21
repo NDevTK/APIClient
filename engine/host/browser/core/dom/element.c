@@ -106,6 +106,7 @@ static const IdlArgType ADJ_HTML[2] = { IDL_DOMSTRING, IDL_STRING_UNLESS_IFACE }
 #include "core/dom/slot.h"
 #include "core/dom/document.h"
 #include "core/dom/render_blocking.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* IDENTITY AND THE TREE BASE LIVE IN node.c — one wrapper table for every node kind, because a tree whose only
@@ -2237,7 +2238,8 @@ typedef struct {
 } TreeStepBuf;
 
 static TreeStepEntry *g_ts;
-static int g_ts_n, g_ts_cap;
+static int g_ts_cap;
+STATIC_ACTIVATION static int g_ts_n;
 
 /* HTML §2.1.4 DOM trees — "THE MOVING STEPS FOR THE HTML STANDARD, given movedNode, isSubtreeRoot, and
  * oldAncestor", registered on DOM §4.2.3's moving-steps list (core/dom/node.h). TWO STEPS.
