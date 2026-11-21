@@ -791,6 +791,31 @@ void node_adopt_start(JSContext *ctx, NodeAdoptState *s, lxb_dom_node_t *node, l
            "fact kept on a node's WRAPPER, and there is no realm to build one in");
 }
 
+/* A node's wrapper takes the realm of the node's document when it is first wrapped (node_wrap), and the identity
+   table hands it to every flow. Before a node moves into a document of another realm it is wrapped, with its
+   attributes, so its first wrap is always in the realm of the document it was created in: a fact no flow's moves
+   change, which is what lets one table serve every world. Without it, the first flow to wrap a moved baseline
+   node would choose the realm, and a sibling arm in which it never moved would be handed that realm's wrapper.
+   A document with no realm (one no record was made for) has nodes no flow can wrap, so they have nothing to keep. */
+static void node_adopt_wrap_before_realm_change(JSContext *ctx, lxb_dom_node_t *d, lxb_dom_document_t *old,
+                                                lxb_dom_document_t *doc)
+{
+    JSContext *from = document_realm_of(lxb_dom_interface_node(old));
+    JSValue w;
+
+    if (from == NULL || from == document_realm_of(lxb_dom_interface_node(doc))) return;
+    w = node_wrap(ctx, d);
+    CHECK(JS_IsObject(w), "a node moving to another realm's document could not be wrapped in its own realm");
+    JS_FreeValue(ctx, w);   /* the identity table's reference keeps it */
+    if (d->type != LXB_DOM_NODE_TYPE_ELEMENT) return;
+    for (lxb_dom_attr_t *a = lxb_dom_element_first_attribute(lxb_dom_interface_element(d)); a;
+         a = lxb_dom_element_next_attribute(a)) {
+        w = node_wrap(ctx, &a->node);
+        CHECK(JS_IsObject(w), "an attribute moving to another realm's document could not be wrapped in its realm");
+        JS_FreeValue(ctx, w);
+    }
+}
+
 bool node_adopt_step(JSContext *ctx, NodeAdoptState *s)
 {
     while (s->sp > 0) {
@@ -804,6 +829,7 @@ bool node_adopt_step(JSContext *ctx, NodeAdoptState *s)
            push below without the cursor being lost. */
         f->cur = shadow_root_next_in_shadow_including(ctx, d, f->root);
 
+        node_adopt_wrap_before_realm_change(ctx, d, old, doc);
         node_set_node_document(d, doc);                                              /* STEP 3.1 */
         if (d->type == LXB_DOM_NODE_TYPE_ELEMENT) {                                  /* STEP 3.3.1 */
             lxb_dom_attr_t *a;

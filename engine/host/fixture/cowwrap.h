@@ -1,9 +1,10 @@
 /* THE WRAPPER-REALM DOCUMENT: a srcless <iframe> whose realm is materialized before a fork on an attacker-chosen
    fragment, and two parsed <div>s each holding a <span> no script has wrapped. Each arm moves its own <div> into
-   the frame's document, wraps its <span> there (whose wrapper takes the frame's realm), and two tasks later wraps
-   the other arm's <span>, which in this arm never left the top document. Each arm wraps before it asks, so in any
-   order of the two arms one asks after the other wrapped, and a node-wrapper table that hands one flow's wrapper to
-   another answers the frame's realm there.
+   the frame's document and wraps its <span> there, and two tasks later wraps the other arm's <span>, which in this
+   arm never left the top document. A node's wrapper takes the realm of the document it was created in, so both
+   spans answer the top realm in both arms, while the frame's own body answers the frame's realm (the control that
+   the two realms are told apart). Each arm wraps before it asks, so in any order of the two arms one asks after
+   the other wrapped, and a wrapper table whose realm one flow's move decided answers the frame's realm there.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_COWWRAP_H
@@ -20,12 +21,12 @@ static const char HTML_COWWRAP[] =
     "var cwFrame = document.getElementById('cwf'), cwDoc = cwFrame.contentDocument, cwWin = cwFrame.contentWindow;"
     "var cwArm = location.hash === '#a' ? 'a' : 'b', cwOther = cwArm === 'a' ? 'b' : 'a';"
     "cwDoc.body.appendChild(document.getElementById('cwp' + cwArm));"
-    "var cwMineFrame = cwDoc.body.lastChild.firstChild instanceof cwWin.HTMLElement;"
+    "var cwMineTop = cwDoc.body.lastChild.firstChild instanceof HTMLElement;"
     "setTimeout(function () {"
     "  setTimeout(function () {"
     "    var theirs = document.getElementById('cwc' + cwOther);"
-    "    fetch('/api/cowwrap?v=' + cwArm + '-' + cwMineFrame + '-' + (theirs instanceof HTMLElement) + '-' +"
-    "          (document.getElementById('cwcz') === null));"
+    "    fetch('/api/cowwrap?v=' + cwArm + '-' + cwMineTop + '-' + (theirs instanceof HTMLElement) + '-' +"
+    "          (cwDoc.body instanceof cwWin.HTMLElement) + '-' + (document.getElementById('cwcz') === null));"
     "  }, 0);"
     "}, 0);"
     "</script>"
