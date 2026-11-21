@@ -50,7 +50,9 @@ typedef struct DniMap {
 } DniMap;
 
 static bool g_installed;
-static DniMap *g_maps;
+/* A registry read only by document_name_index_verify_all, a dev recount of each map against its own document's
+   tree under the applied delta; a lookup reaches a map from its document, never through this list. */
+STATIC_REGISTRY static DniMap *g_maps;
 /* Nodes the current observer call stepped over (its subtree's and its tree-order comparisons'), charged as
    DOM-walk work when the call returns: one charge per call, so a call's rounding does not grow with its steps. */
 STATIC_ACTIVATION static uint64_t g_steps;

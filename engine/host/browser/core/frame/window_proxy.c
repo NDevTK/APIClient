@@ -706,8 +706,10 @@ static const char *proxy_intern(const char *s)
    proxies and names keep nothing alive. A scan of either table passes over a row a standing collection's
    verdict frees (nav_row_gone): its release is about to take it out, and handing the proxy back would take
    a reference on an object being freed. */
-static JSValueConst *g_live_navs;
-static int           g_live_navs_n, g_live_navs_cap;
+/* A registry whose every lookup filters by the asking timeline (proxy_of_this_timeline); the `cownav` document
+   fails on a lookup that answers another arm's navigable for one document name. */
+STATIC_REGISTRY static JSValueConst *g_live_navs;
+STATIC_REGISTRY static int           g_live_navs_n, g_live_navs_cap;
 
 /* Both mints record, which is why this is a function: a proxy not in the table is a navigable
    live_nav_of_document cannot see, and its two readers would report a document this agent holds as

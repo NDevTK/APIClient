@@ -164,7 +164,9 @@ static void sg_load_symbols(uintptr_t relro_lo, uintptr_t relro_hi) {
             sg_push(&g_sg_act_objs, (SgSym){ a, sym[i].st_size, str + sym[i].st_name, file });
             continue;
         }
-        if (!strcmp((const char *)img + sh[eh->e_shstrndx].sh_offset + in->sh_name, "cowguard_instrument")) continue;
+        const char *secname = (const char *)img + sh[eh->e_shstrndx].sh_offset + in->sh_name;
+        if (!strcmp(secname, "cowguard_instrument") || !strcmp(secname, "cowguard_registry") ||
+            !strcmp(secname, "cowguard_token")) continue;
         int guarded = sg_in_range(a);
         if (a == (uintptr_t)&g_static_guard_probe) { probe_seen = 1; CHECK(guarded, "static guard: the probe "
             "static is outside the guarded range, so the positive control would write an unguarded page"); }

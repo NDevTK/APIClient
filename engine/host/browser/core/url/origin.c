@@ -10,6 +10,7 @@
    owns the API, the solver owns the time travel. */
 #include "solver/cow.h"
 #include "solver/reclaim.h"
+#include "solver/static_guard.h"   /* STATIC_REGISTRY */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* §7.1.1's TWO SHAPES IN ONE RECORD, and `nonce` is which: NON-ZERO is the OPAQUE origin — "an internal value,
@@ -58,10 +59,13 @@ static OriginDomain *g_domains;
 
 /* EVERY ORIGIN THIS AGENT HAS MINTED. They are immutable and live for the agent: a parked flow's COW delta
    holds a POD pointer to one (window_proxy.c captures its record by bytes), so freeing one before the agent
-   ends resumes that flow onto freed memory. Released together at origin_release. */
-static Origin  *g_origins;
-static uint32_t g_next_id = 1;      /* 0 is "no origin", so a handle is never a valid zero */
-static uint64_t g_next_nonce = 1;   /* 0 is "this is a tuple origin", so a nonce is never zero */
+   ends resumes that flow onto freed memory. Released together at origin_release.
+   A registry of interned records: a record is immutable but for `domain`, which origin_set_domain captures in the
+   writing flow's delta, and a handle or a nonce is a name compared only for identity, read back (origin_by_id)
+   only from a record of the flow that minted it, so no reader can ask for a record another flow minted. */
+STATIC_REGISTRY static Origin  *g_origins;
+STATIC_REGISTRY static uint32_t g_next_id = 1;      /* 0 is "no origin", so a handle is never a valid zero */
+STATIC_REGISTRY static uint64_t g_next_nonce = 1;   /* 0 is "this is a tuple origin", so a nonce is never zero */
 static const Origin *g_agent;
 
 static Origin *origin_alloc(void)

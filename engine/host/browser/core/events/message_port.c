@@ -38,6 +38,7 @@
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include "solver/flow.h"   /* flow_running_world, flow_running_continues: whose timeline a port is */
+#include "solver/static_guard.h"   /* STATIC_REGISTRY */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 typedef struct {
@@ -214,9 +215,11 @@ bool message_port_is(JSValueConst v)
  * it would put agent-global list pointers inside a record the COW delta captures BY BYTES (cow.c's
  * COW_STATE_HOST_REC memcpys the whole struct): a context switch would restore this port's prev/next to what
  * they were when the flow first reached it, splicing freed ports back into the live list. A row OUTSIDE the
- * record is what keeps the two lifetimes apart. */
-static const PortData **g_ports;
-static int        g_ports_n, g_ports_cap;
+ * record is what keeps the two lifetimes apart.
+ * A registry whose one reader filters by the asking timeline (PortData's `creator`); the `cowport` document fails
+ * on a count that answers a sibling arm's port. */
+STATIC_REGISTRY static const PortData **g_ports;
+STATIC_REGISTRY static int              g_ports_n, g_ports_cap;
 
 static void port_track(const PortData *d)
 {

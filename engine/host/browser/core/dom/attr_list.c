@@ -21,6 +21,7 @@
 #include <lexbor/ns/ns.h>
 
 #include "check.h"
+#include "solver/static_guard.h"   /* STATIC_TOKEN */
 #include "quickjs.h"
 #include "core/dom/attr_list.h"
 #include "core/dom/document.h"   /* §4.5's TYPE — which parser built the tree this correction is stated over */
@@ -91,8 +92,11 @@ lxb_dom_attr_t *dom_attr_get_ns(lxb_dom_element_t *el, const char *ns, const cha
  * The destroy arm is gone rather than reproduced: the only caller is dom_attr_write, which appends only when
  * `dom_attr_get_ns` found no attribute with that identity, so a second (null, "id") is unreachable — and
  * (namespace, local name) is §4.9's UNIQUENESS key on the list, which is what makes that a DCHECK. */
-/* The attribute generation (attr_list.h). */
-static uint64_t g_attr_generation = 1;
+/* The attribute generation (attr_list.h). A token: its one reader, collections.c's index cache, compares it for
+   equality against the value it stored with the cache, and the cache also keys on dom_cow_version, which every
+   context switch advances, so a value another flow advanced it to only ever meets a cache that is already stale.
+   The `cowattrgen` document fails on a collection that answers the other arm's member. */
+STATIC_TOKEN static uint64_t g_attr_generation = 1;
 
 uint64_t dom_attr_generation(void) { return g_attr_generation; }
 

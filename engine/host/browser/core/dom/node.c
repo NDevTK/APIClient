@@ -67,6 +67,7 @@
 #include "core/idl_name_chain.h"   /* §4.4's namespace lookups, over an unknown the page must name */
 #include "core/realm.h"
 #include "core/dom/document.h"
+#include "solver/static_guard.h"   /* STATIC_REGISTRY */
 #include "core/dom/element.h"   /* element_create_ns / element_free — §4.4 "clone a node"'s element half */
 #include "core/dom/document_type.h"   /* document_type_is — DocumentType includes ChildNode */
 #include "core/dom/node_ns.h"   /* §4.4's two namespace WALKS, which its three lookup members each call once */
@@ -129,8 +130,12 @@ static int     g_protos_ready;
    in that realm's RealmWraps list. `slots` is the node's internal-slot record (node_internal_slots), or
    JS_UNDEFINED; the entry owns it and the wrapper's realm reports it as an edge, as it does `obj`. */
 typedef struct { lxb_dom_node_t *n; JSValue obj; JSContext *realm; int at; JSValue slots; } NodeEntry;
-static NodeEntry *g_wraps;        /* g_wrap_cap slots, a power of two; a NULL `n` is empty */
-static int        g_wrap_n, g_wrap_cap;
+/* A registry whose members are the same in every world: a node's wrapper is born in the realm of the document the
+   node was created in (node_adopt_step wraps before a move changes it) and at that realm's generation, so what a
+   flow writes onto it is captured in that flow's delta. The `cowwrap` document fails on a wrapper one arm's move
+   chose. */
+STATIC_REGISTRY static NodeEntry *g_wraps;        /* g_wrap_cap slots, a power of two; a NULL `n` is empty */
+STATIC_REGISTRY static int        g_wrap_n, g_wrap_cap;
 
 /* THE MAP'S REFERENCE IS THE WRAPPER'S REALM'S. A C table is invisible to the collector, so a reference it holds
    reads as rooted from outside the graph, and a child realm whose Document was ever wrapped could never be
@@ -146,8 +151,9 @@ static int        g_wrap_n, g_wrap_cap;
    builds: the edge reported from the node's current tree owner, once a per-world owner can be one edge. Absence
    shows as: an expando set on a node adopted out of a realm since collected reads undefined. */
 typedef struct { JSContext *realm; lxb_dom_node_t **nodes; int n, cap; } RealmWraps;
-static RealmWraps *g_rwraps;      /* g_rwrap_cap slots, a power of two; a NULL `realm` is empty */
-static int         g_rwrap_n, g_rwrap_cap;
+/* The identity table's index by realm, read only by the collector's mark and the realm's teardown. */
+STATIC_REGISTRY static RealmWraps *g_rwraps;      /* g_rwrap_cap slots, a power of two; a NULL `realm` is empty */
+STATIC_REGISTRY static int         g_rwrap_n, g_rwrap_cap;
 
 /* THE AGENT'S RUNTIME, and it is here because the map is. Every entry holds a strong reference (see
    node_wrap_forget), and the site that has to release one is a node's DESTROY — which reaches this file with a

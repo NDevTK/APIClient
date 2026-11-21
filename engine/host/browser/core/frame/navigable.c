@@ -97,8 +97,11 @@ static RealmBuilder g_realm_builder;
    §scheduler's cold tier is a further sentence again, and its own mechanism: a realm is not a snapshot, so
    paging one is not a rewording of paging a flow. */
 PAGED_DEFINE(RealmList, JSContext *)
-static RealmList   g_realms = { PAGED_INIT(JSContext *, reclaim_calloc) };   /* [0, g_realms_n) */
-static int         g_realms_n;
+/* A registry read only by the session and the collector (solver/realm_holders.c, solver/result.c's census, and
+   test_forced.c's childRealmCount): no page-reachable member enumerates it, and each realm is its builder's
+   (realm_building_world). */
+STATIC_REGISTRY static RealmList g_realms = { PAGED_INIT(JSContext *, reclaim_calloc) };   /* [0, g_realms_n) */
+STATIC_REGISTRY static int       g_realms_n;
 /* AND THE TWO NUMBERS A LIVE COUNT CANNOT STATE, WITHOUT WHICH THE ONE ABOVE ANSWERS TWO QUESTIONS WITH ONE
    BIT. `g_realms_n` is how many child realms are live RIGHT NOW, and a small one is the answer for "this run
    built none" and for "this run built a hundred thousand and reclaimed every one of them" alike — which are

@@ -14,6 +14,7 @@
 
 #include "check.h"
 #include "core/dom/node_heap.h"
+#include "solver/static_guard.h"   /* STATIC_REGISTRY */
 
 /* THE AGENT IS THE INSTANCE, WHICH IS WHY THIS IS A MODULE STATIC AND NOT A LOOKUP. CLAUDE.md's rule against a
    module static answering one fact for many agents is exactly what decides this one: a WASM instance holds ONE
@@ -25,7 +26,9 @@
    identical so that swapping the arenas changes WHERE the bytes come from and not how they are shaped. */
 static lexbor_mraw_t *g_nodes;
 static lexbor_mraw_t *g_text;
-static size_t         g_documents;
+/* A registry read only by this file's attach and detach, which free the two arenas with the last document: a count
+   of the documents allocating out of the agent's heap, which no page-reachable member reads. */
+STATIC_REGISTRY static size_t g_documents;
 
 #define NODE_HEAP_NODE_CHUNK  (4096 * 8)
 #define NODE_HEAP_TEXT_CHUNK  (4096 * 12)

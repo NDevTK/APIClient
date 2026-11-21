@@ -9776,8 +9776,10 @@ typedef struct IdlReplaceableTarget {
     IdlThisIs   is;      /* §3.7.6 step 1.1.2.3's "jsValue does not implement target" */
     const char *iface;   /* the identifier that TypeError names; a static, per the caller */
 } IdlReplaceableTarget;
-static IdlReplaceableTarget *g_rtarget;
-static int                   g_rtarget_n, g_rtarget_cap;
+/* A registry of interned members, the same in every world: a pair is immutable once appended and a member's
+   `magic` names it by its index, which every realm's install of that member finds again. */
+STATIC_REGISTRY static IdlReplaceableTarget *g_rtarget;
+STATIC_REGISTRY static int                   g_rtarget_n, g_rtarget_cap;
 
 static int idl_replaceable_target_declare(IdlThisIs is, const char *iface)
 {

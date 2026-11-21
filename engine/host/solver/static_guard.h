@@ -21,17 +21,26 @@
 
 #include "check.h"   /* APICLIENT_DEV */
 
-/* Two kinds of browser static a flow may write, declared at the definition and outside the guarded range.
+/* Four kinds of browser static a flow may write, declared at the definition and outside the guarded range.
  * STATIC_INSTRUMENT: a process-lifetime census count, read by census rows and by no flow.
  * STATIC_ACTIVATION: a value one C activation sets and clears before it returns, an activation that cannot park;
  * the guard asserts it holds its initial value at every step boundary.
+ * STATIC_REGISTRY: a table of live or interned records whose members are immutable and the same in every world,
+ * or each record its creating timeline and are read only through a filter on the asking one, or are read only by
+ * the session and the collector. The definition states which, and names the two-arm fixture that fails on a leak.
+ * STATIC_TOKEN: a monotone counter every reader compares for equality against a value it stored itself, so another
+ * flow's advance can only turn a hit into a miss; the definition states why that miss is one the reader has anyway.
  * Anything else a flow writes is per-flow or per-realm state and belongs in a record. */
 #if APICLIENT_DEV && !defined(__EMSCRIPTEN__) && defined(__linux__) && defined(__x86_64__)
 #define STATIC_INSTRUMENT __attribute__((section("cowguard_instrument")))
 #define STATIC_ACTIVATION __attribute__((section("cowguard_activation")))
+#define STATIC_REGISTRY __attribute__((section("cowguard_registry")))
+#define STATIC_TOKEN __attribute__((section("cowguard_token")))
 #else
 #define STATIC_INSTRUMENT
 #define STATIC_ACTIVATION
+#define STATIC_REGISTRY
+#define STATIC_TOKEN
 #endif
 
 /* The two halves of "a flow's write": whether a capture route is current (cow.c, at every change of it) and

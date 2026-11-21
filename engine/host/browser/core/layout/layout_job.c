@@ -116,8 +116,10 @@ struct LayoutJob {
    about a flow: `layout_job_leave` asserts the entered job is empty before the thread is given back, so it carries
    no state from one flow's activation into another's. */
 STATIC_ACTIVATION static LayoutJob *g_entered;
-static size_t     g_alive;
-static LayoutJob *g_alive_head;
+/* A registry read only by the session (layout_job_held's RAM census, layout_job_resting's shed list); each job
+   records the flow whose step entered it, and a layout read reaches a job from that flow's step, never from here. */
+STATIC_REGISTRY static size_t     g_alive;
+STATIC_REGISTRY static LayoutJob *g_alive_head;
 static long       g_sheds;
 static int64_t    g_shed_bytes;
 static int64_t    g_shed_placement_bytes;   /* what the kept placement records asked for, summed over the sheds */

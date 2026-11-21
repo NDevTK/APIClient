@@ -8224,13 +8224,14 @@ const OBJS_SHARED = SHARED_SOURCES.map((s) => mustObj(OBJ_OF, s));
    and the link inputs it is compiled into (an archive's members match as `archive:*`); each gets a data and a bss
    output section bounded by `__cowguard_<name>_{data,bss}_{start,stop}`, and `.cowguard_probe`, the guard's
    positive control, gets one of its own, armed whatever parts are. Every writable, non-TLS input section of a guarded object is one the
-   script gathers, one the loader makes read-only (RELRO), or one of static_guard.h's two declared kinds, which
+   script gathers, one the loader makes read-only (RELRO), or one of static_guard.h's four declared kinds, which
    stay outside; that is read from the objects here, and solver/static_guard.c asserts at arming that no TU
    straddles a boundary. */
 function staticGuardScript(target, parts) {
   const GUARD_SECTIONS = [".data", ".data.rel", ".data.rel.local", ".bss"];   /* local: nativeProgram runs above */
   const RELRO_SECTIONS = [".data.rel.ro", ".data.rel.ro.local", ".init_array", ".fini_array"];
-  const DECLARED_SECTIONS = ["cowguard_instrument", "cowguard_activation"];   /* static_guard.h's two kinds */
+  const DECLARED_SECTIONS = ["cowguard_instrument", "cowguard_activation", "cowguard_registry",
+                             "cowguard_token"];   /* static_guard.h's four kinds */
   const inputs = parts.flatMap((p) => p.inputs);
   const r = spawnSync("readelf", ["-SW", ...inputs], { encoding: "utf8", maxBuffer: 1 << 28 });
   if (r.status !== 0) throw new Error("[build] readelf could not list the guarded objects' sections: " +
