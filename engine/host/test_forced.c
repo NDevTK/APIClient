@@ -50503,14 +50503,16 @@ TF_UNIT void looseeq_selftest(void)
 
 /* Grow the record buffer through the reclaim edge: a refusal sells the frontier's tail at rest
    (engine_reclaim_at_rest) and asks again, so a record arriving at the RAM floor is a sale and not a broken
-   channel. NULL `buf` allocates. The old buffer survives a refusal, so the retry hands back a live pointer. */
-static char *abi_line_grow(char *buf, size_t cap)
+   channel. NULL `buf` allocates; `held` is the bytes it holds. The old buffer survives a refusal, so the retry
+   hands back a live pointer. */
+static char *abi_line_grow(char *buf, size_t held, size_t cap)
 {
     for (;;) {
         char *grown = realloc(buf, cap);
         if (grown) return grown;
-        CHECK(engine_reclaim_at_rest(), "this host could not grow the buffer for a record on its channel, with "
-                                        "nothing left to sell — the record is a reply the frontier is waiting on");
+        CHECKF(engine_reclaim_at_rest(), "this host could not grow the buffer for a record on its channel from %zu "
+                                         "to %zu bytes, with nothing left to sell — the record is a reply the "
+                                         "frontier is waiting on", held, cap);
     }
 }
 
@@ -50523,11 +50525,11 @@ static char *abi_line_grow(char *buf, size_t cap)
 static char *abi_line(void)
 {
     size_t cap = 4096, n = 0;
-    char *buf = abi_line_grow(NULL, cap);
+    char *buf = abi_line_grow(NULL, 0, cap);
     int c;
 
     while ((c = getc_unlocked(stdin)) != EOF && c != '\n') {
-        if (n + 1 == cap) buf = abi_line_grow(buf, cap *= 2);
+        if (n + 1 == cap) { buf = abi_line_grow(buf, cap, cap * 2); cap *= 2; }
         buf[n++] = (char)c;
     }
     if (c == EOF && (n == 0 || ferror(stdin))) {
