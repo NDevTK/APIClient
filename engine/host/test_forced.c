@@ -9820,6 +9820,139 @@ TF_UNIT void flow_graph_cross_body_selftest(void)
     JS_FreeRuntime(rt);
 }
 
+/* @GRAPHRT over a shared cell across two runtimes of one build: two closures born after the seal over one cell are
+   written in two defining records, the first building the cell by content and naming it, the second anchoring it
+   by that name. The second runtime reads both into closures over one cell, so a write through one is read by the
+   other, and the second record written again gives the same bytes. A read with no born cells refuses the second
+   record, whose cell is an anchor only that name resolves. */
+typedef struct { TfXBody body; JSValue objs[8]; void *cells[8]; uint32_t n, n_cells; } TfXCell;   /* body first */
+static uint32_t tf_xcell_born_name(JSValueConst v, void *opaque)
+{
+    const TfXCell *t = opaque;
+    for (uint32_t i = 0; i < t->n; i++) if (JS_VALUE_GET_PTR(t->objs[i]) == JS_VALUE_GET_PTR(v)) return i + 1;
+    return 0;
+}
+static JSValue tf_xcell_born_value(uint32_t name, void *opaque)
+{
+    const TfXCell *t = opaque;
+    return name >= 1 && name <= t->n ? JS_DupValue(t->body.ctx, t->objs[name - 1]) : JS_UNDEFINED;
+}
+static void tf_xcell_built(JSValueConst obj, void *opaque)
+{
+    TfXCell *t = opaque;
+    CHECK(t->n < 8, "the shared cell witness built more objects than its table holds");
+    t->objs[t->n++] = JS_DupValue(t->body.ctx, obj);
+}
+static uint32_t tf_xcell_cell_name(const void *cell, void *opaque)
+{
+    const TfXCell *t = opaque;
+    for (uint32_t i = 0; i < t->n_cells; i++) if (t->cells[i] == cell) return i + 1;
+    return 0;
+}
+static void *tf_xcell_cell(uint32_t name, void *opaque)
+{
+    TfXCell *t = opaque;
+    if (name < 1 || name > t->n_cells) return NULL;
+    JS_VarRefRef(t->cells[name - 1]);
+    return t->cells[name - 1];
+}
+static void tf_xcell_cell_built(void *cell, void *opaque)
+{
+    TfXCell *t = opaque;
+    CHECK(t->n_cells < 8, "the shared cell witness built more cells than its table holds");
+    JS_VarRefRef(cell);
+    t->cells[t->n_cells++] = cell;
+}
+static void tf_xcell_free(TfXCell *t)
+{
+    for (uint32_t i = 0; i < t->n; i++) JS_FreeValue(t->body.ctx, t->objs[i]);
+    for (uint32_t i = 0; i < t->n_cells; i++) JS_VarRefUnref(t->body.ctx, t->cells[i]);
+    t->n = t->n_cells = 0;
+}
+static JSFlowGraphCross tf_xcell_cross(TfXCell *t, bool defines, bool read, bool cells)
+{
+    return (JSFlowGraphCross){ .born_name = tf_xcell_born_name, .born_value = read ? tf_xcell_born_value : NULL,
+                               .built = defines ? tf_xcell_built : NULL, .opaque = t, .defines_shared = defines,
+                               .script_name = tf_xbody_script_name, .body_value = read ? tf_xbody_value : NULL,
+                               .born_cell_name = cells ? tf_xcell_cell_name : NULL,
+                               .born_cell = read && cells ? tf_xcell_cell : NULL,
+                               .cell_built = defines && cells ? tf_xcell_cell_built : NULL };
+}
+TF_UNIT void flow_graph_cross_cell_selftest(void)
+{
+    static const char src[] = "(function () { var c = 41; return [() => ++c, () => c]; })()";
+    JSContext *ctx = tf_xbody_runtime(), *ctx2;
+    JSRuntime *rt = JS_GetRuntime(ctx), *rt2;
+    TfXCell t = { .body = { ctx, JS_UNDEFINED } }, t2;
+    JSCompiledScriptView sv;
+    JSFlowGraphCross wd, rd, ru, rn;
+    JSValue arr, f[2], back[2] = { JS_UNDEFINED, JS_UNDEFINED }, g, v;
+    JSFlowGraph *s;
+    uint8_t *rec[2], *again = NULL;
+    size_t len[2], again_len = 0;
+    int32_t ran = 0;
+    int rc0, rc1, rcn, same;
+
+    JS_SetFlowGen(5);
+    arr = tf_graph_program(ctx, src);
+    f[0] = JS_GetPropertyUint32(ctx, arr, 0);
+    f[1] = JS_GetPropertyUint32(ctx, arr, 1);
+    JS_CompiledScriptGet(rt, 0, &sv);
+    wd = tf_xcell_cross(&t, true, false, true);
+    for (int i = 0; i < 2; i++) {
+        s = JS_FlowGraphCrossSurvey(ctx, &f[i], 1, 0, &wd);
+        CHECKF(JS_FlowGraphGap(ctx, s, UINT32_MAX, NULL, 0, &(uint32_t){ 0 }) == 0,
+               "defining record %d over a closure on a shared cell has a part no name reaches", i);
+        JS_FlowGraphFree(ctx, s);
+        rec[i] = JS_FlowGraphCrossWrite(ctx, &f[i], 1, 0, &wd, &len[i]);
+    }
+    CHECKF(t.n_cells == 1, "two defining records over one shared cell named %u cells, not one", t.n_cells);
+
+    ctx2 = tf_xbody_runtime();
+    rt2 = JS_GetRuntime(ctx2);
+    t2 = (TfXCell){ .body = { ctx2, JS_UNDEFINED } };
+    CHECK(JS_FlowCompileStep(ctx2, src, strlen(src), sv.name, sv.flags, &t2.body.prog, NULL) == 1,
+          "the shared cell witness's second runtime could not parse the recorded program");
+    rd = tf_xcell_cross(&t2, true, true, true);
+    ru = tf_xcell_cross(&t2, false, true, true);
+    rn = tf_xcell_cross(&t2, false, true, false);
+    JS_SetFlowGen(9);
+    rcn = JS_FlowGraphCrossRead(ctx2, rec[1], len[1], &rn, &back[1], 1);
+    rc0 = JS_FlowGraphCrossRead(ctx2, rec[0], len[0], &rd, &back[0], 1);
+    rc1 = rc0 == 0 ? JS_FlowGraphCrossRead(ctx2, rec[1], len[1], &rd, &back[1], 1) : -1;
+    if (rc1 == 0) {
+        again = JS_FlowGraphCrossWrite(ctx2, &back[1], 1, 0, &ru, &again_len);
+        g = JS_GetGlobalObject(ctx2);
+        CHECK(JS_SetPropertyStr(ctx2, g, "bump", JS_DupValue(ctx2, back[0])) >= 0 &&
+              JS_SetPropertyStr(ctx2, g, "peek", JS_DupValue(ctx2, back[1])) >= 0,
+              "the shared cell witness could not name its closures");
+        JS_FreeValue(ctx2, g);
+        v = tf_graph_program(ctx2, "bump(); peek()");
+        JS_ToInt32(ctx2, &ran, v);
+        JS_FreeValue(ctx2, v);
+    }
+    same = again && again_len == len[1] && !memcmp(again, rec[1], len[1]);
+    printf("@GRAPHRT {\"crossCellBytes\":%zu,\"identical\":%d,\"ran\":%d,\"cells\":%u,\"unnamedRefused\":%d}\n",
+           len[0] + len[1], same, (int)ran, t2.n_cells, rcn < 0);
+    CHECK(rcn < 0, "a read with no born cells rebuilt a record whose shared cell only a born name resolves");
+    CHECK(rc0 == 0 && rc1 == 0, "a record over a shared cell written in the cross-session form was refused");
+    CHECKF(t2.n_cells == 1, "the read named %u cells for one shared cell", t2.n_cells);
+    CHECK(same, "a record anchoring a born cell did not write the same bytes again after its read");
+    CHECKF(ran == 42, "the rebuilt closures answered %d, not 42: the second does not read the cell the first wrote",
+           (int)ran);
+    free(rec[0]); free(rec[1]); free(again);
+    for (int i = 0; i < 2; i++) { JS_FreeValue(ctx2, back[i]); JS_FreeValue(ctx, f[i]); }
+    tf_xcell_free(&t2);
+    JS_FreeValue(ctx2, t2.body.prog);
+    tf_xcell_free(&t);
+    JS_FreeValue(ctx, arr);
+    JS_SetFlowGen(0);
+    JS_FreeContext(ctx2);
+    JS_FreeRuntime(rt2);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
 /* @GRAPHRT over a sealed symbol across two runtimes of one build: each makes the same symbol before its seal, which
    names it (JS_BaselineSeal), so an object born after the seal holding it as a key and as a value is written in the
    cross-session form in the first and read in the second as holding the second's own symbol, and written again
@@ -52775,6 +52908,7 @@ int main(int argc, char **argv) {
     flow_graph_closure_selftest();
     flow_graph_buffer_selftest();
     flow_graph_cross_body_selftest();
+    flow_graph_cross_cell_selftest();
     flow_graph_cross_symbol_selftest();
     flow_graph_host_selftest();
     flow_graph_callsite_selftest();
