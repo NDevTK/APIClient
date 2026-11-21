@@ -11840,8 +11840,11 @@ static int flow_step(JSContext *ctx, Flow *f) {
             /* The seed, behind the gate's answer: the act rungs between answered none having only read. */
             else if (gate == GATE_NONE && (orphan_step = engine_orphan_seed(ctx, f)) != 0) {
                 g_step_unit = engine_orphan_unit(orphan_step);
-                /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. */
-                engine_stand_running(f, FLOW_SITE_ACT, g_step_unit);
+                /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. The
+                   seeder stands at the seed rung's act whatever the take answered: whether it seeds, routes or
+                   retires reads the record and the product other runs wrote, so a replay meeting its recorded seed
+                   (routed) stands where the seed did. */
+                engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
                 return 0; }
             /* An answer this pass's own work made due: the act and orphan rungs above retire work on the open step,
                so the reply clock can pass a due point after the landing at the pass's start. The answer arrives at
