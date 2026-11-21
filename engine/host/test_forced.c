@@ -28429,9 +28429,9 @@ TF_UNIT void probes_refireframe(const char *js, Probe *tab, int *n) {
     fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a recipe with a document load's `R` "
                                                           "entry diverged");
     const Probe rows[] = {
-        { "rff-fired", f_tt, "rfOut", SESS_EXPLORE, f_why },
-        { "rff-recipe-reply", q_tt, "rfOut", SESS_EXPLORE, q_why, .gate = "rff-fired" },
-        { "rff-refired", r_tt, "rfOut", SESS_EXPLORE, r_why, .gate = "rff-recipe-reply" },
+        { "rff-fired", f_tt, "rffOut", SESS_EXPLORE, f_why },
+        { "rff-recipe-reply", q_tt, "rffOut", SESS_EXPLORE, q_why, .gate = "rff-fired" },
+        { "rff-refired", r_tt, "rffOut", SESS_EXPLORE, r_why, .gate = "rff-recipe-reply" },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
