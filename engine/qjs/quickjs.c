@@ -27381,6 +27381,12 @@ void JS_FlowResidencyEnd(void)
     g_flow_residency--;
 }
 int JS_FlowResidencyOpen(void) { return g_flow_residency != 0; }
+void JS_FlowRealizeBegin(void) { g_flow_realize_depth++; }
+void JS_FlowRealizeEnd(void)
+{
+    DCHECK(g_flow_realize_depth > 0, "a realization ended with none open");
+    g_flow_realize_depth--;
+}
 void JS_FlowAnalysisBegin(void) { g_flow_analysis_depth++; }
 void JS_FlowAnalysisEnd(void)
 {

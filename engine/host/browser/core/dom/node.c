@@ -5639,7 +5639,11 @@ JSValue node_wrap(JSContext *ctx, lxb_dom_node_t *n)
         gen = JS_FlowGen();
         DCHECK(born <= gen, "a realm's global is younger than the live flow generation — the counter only rises");
         JS_SetFlowGen(born);
+        /* …and its birth is no flow's work: the first timeline to ask makes the one wrapper every timeline
+           shares, so charging it would make a path's coordinate depend on which member read the node first. */
+        JS_FlowRealizeBegin();
         obj = JS_NewObjectProtoClass(ctx, proto, node_wrap_class(n));
+        JS_FlowRealizeEnd();
         DCHECK(JS_FlowGen() == born,
                "the flow generation moved inside node_wrap's bracket — restoring the saved number would put back a "
                "value below the live one, and every delta's fork_gen is compared against that counter");
