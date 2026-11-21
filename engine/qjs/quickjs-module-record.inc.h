@@ -360,9 +360,9 @@ void JS_SetModuleImportMetaFunc(JSRuntime *rt, JSModuleImportMetaFunc *func)
     rt->module_import_meta_func = func;
 }
 
-void JS_SetModuleUnknownImportFunc(JSRuntime *rt, JSModuleUnknownImportFunc *func)
+void JS_SetModuleImportCallFunc(JSRuntime *rt, JSModuleImportCallFunc *func)
 {
-    rt->module_unknown_import_func = func;
+    rt->module_import_call_func = func;
 }
 
 void JS_SetModuleNormalizeFunc2(JSRuntime *rt,

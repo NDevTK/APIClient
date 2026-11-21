@@ -1407,6 +1407,21 @@ static int js_import_opts_enqueue(JSContext *ctx, JSImportOpts *s)
     return 0;
 }
 
+/* Tells the host's JSModuleImportCallFunc of this import()'s specifier, at the call's frame. 0, or -1 on OOM. */
+static int js_import_call_announce(JSContext *ctx, JSImportOpts *s, JSValueConst specifier)
+{
+    JSModuleImportCallFunc *announce = ctx->rt->module_import_call_func;
+    const char *referrer = NULL;
+
+    if (!announce)
+        return 0;
+    if (JS_IsString(s->basename_val) && !(referrer = JS_ToCString(ctx, s->basename_val)))
+        return -1;
+    announce(ctx, referrer, specifier);
+    JS_FreeCString(ctx, referrer);
+    return 0;
+}
+
 /* ONE list expanded twice, so a renumber carries its label with it (JSTrampStepDef.steps). This machine's
    prose numbered the operation 16.2.1.8, which is Synthetic Module Records; dynamic import is 13.3.10.2
    EvaluateImportCall, and its step letters here were an edition behind as well. */
@@ -1465,17 +1480,9 @@ static int js_import_opts_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             JSValue ns = js_concolic_derive(ctx, step_arg(&s->hdr, 0), "import", JS_UNDEFINED), out;
 
             if (!JS_IsUninitialized(ns)) {
-                JSModuleUnknownImportFunc *announce = ctx->rt->module_unknown_import_func;
-
-                if (announce) {
-                    const char *referrer = NULL;
-
-                    if (JS_IsString(s->basename_val) && !(referrer = JS_ToCString(ctx, s->basename_val))) {
-                        JS_FreeValue(ctx, ns);
-                        return -1;
-                    }
-                    announce(ctx, referrer, step_arg(&s->hdr, 0));
-                    JS_FreeCString(ctx, referrer);
+                if (js_import_call_announce(ctx, s, step_arg(&s->hdr, 0)) < 0) {
+                    JS_FreeValue(ctx, ns);
+                    return -1;
                 }
                 s->hdr.stage = IMPOPTS_RESOLVE;
                 r = step_call_run(ctx, &s->call_phase, STEP_CB(s->call_cb), s->funcs[0],
@@ -1490,6 +1497,8 @@ static int js_import_opts_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             s->spec_str = JS_UNDEFINED;
             return js_import_opts_reject(ctx, s, JS_GetException(ctx));
         }
+        if (js_import_call_announce(ctx, s, s->spec_str) < 0)
+            return -1;
         if (JS_IsUndefined(options))
             return js_import_opts_enqueue(ctx, s);          /* steps 10-11: no options, no attributes */
         if (!JS_IsObject(options)) {

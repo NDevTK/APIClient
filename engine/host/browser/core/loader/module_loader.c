@@ -301,8 +301,10 @@ static JSModuleDef *module_load(JSContext *ctx, const char *module_name, void *o
     return NULL;
 }
 
-/* ECMAScript §13.3.10.2 EvaluateImportCall over an unknown specifier (JS_SetModuleUnknownImportFunc). HTML
-   §8.1.6.7.3 HostLoadImportedModule fetches the module the specifier resolves to (§8.1.5.1 against the
+/* ECMAScript §13.3.10.2 EvaluateImportCall's specifier at the import() call (JS_SetModuleImportCallFunc). A
+   concrete specifier is the address the page hands the request, so a request-class candidate reads its context
+   probe off it as written, as html_script.c does a `src`, whether or not §8.1.5.1 resolves it. Over an unknown
+   one, HTML §8.1.6.7.3 HostLoadImportedModule fetches the module the specifier resolves to (§8.1.5.1 against the
    referrer's base URL, a null referrer's being the API base URL), so it is a request the page makes, recorded at
    the module-import door, and where the specifier's own bytes leave its host open the module is the attacker's
    answer (solve_attacker_program_unknown), at the page write that called import().
@@ -312,12 +314,16 @@ static JSModuleDef *module_load(JSContext *ctx, const char *module_name, void *o
    referrer's. Next diff builds: endpoint_record_at taking the base the request resolves against. Absence shows
    as: a relative unknown `import()` in an external script of another directory recorded at the document's
    directory. */
-static void module_unknown_import(JSContext *ctx, const char *referrer, JSValueConst specifier)
+static void module_import_call(JSContext *ctx, const char *referrer, JSValueConst specifier)
 {
     UrlRecord base;
     char *b;
 
-    DCHECK(concolic_is(specifier), "an import was announced as unknown over a specifier that is not");
+    if (!concolic_is(specifier)) {
+        DCHECK(JS_IsString(specifier), "an import() announced a concrete specifier that is not step 8's String");
+        endpoint_candidate_request(ctx, specifier, EPD_MODULE_IMPORT, solve_write_site_here(ctx));
+        return;
+    }
     url_record_init(&base);
     if (!ml_referrer_base_url(ctx, referrer ? referrer : EVENT_HANDLER_SCRIPT_NAME, &base)) {
         url_record_free(&base);
@@ -359,7 +365,7 @@ void module_loader_install(JSContext *ctx)
                                 "ECMAScript §16.2.1.10 HostLoadImportedModule pointing at the agent that went");
     JS_SetModuleLoaderFunc2(rt, module_normalize, module_load, NULL, NULL);
     JS_SetModuleImportMetaFunc(rt, module_import_meta);
-    JS_SetModuleUnknownImportFunc(rt, module_unknown_import);
+    JS_SetModuleImportCallFunc(rt, module_import_call);
     g_module_rt = rt;
     /* §8.1.6.7.1's resolveFunction is CreateBuiltinFunction(steps, 1, "resolve", « »): one argument, which
        step 1 converts with ToString. */
@@ -390,7 +396,7 @@ void module_loader_free(JSRuntime *rt)
                               "into — the hook it claimed is on a different one and would survive this agent");
     JS_SetModuleLoaderFunc(rt, NULL, NULL, NULL);
     JS_SetModuleImportMetaFunc(rt, NULL);
-    JS_SetModuleUnknownImportFunc(rt, NULL);
+    JS_SetModuleImportCallFunc(rt, NULL);
     g_module_rt = NULL;
     JS_FreeAtomRT(rt, g_ml_base_atom);
     g_ml_base_atom = JS_ATOM_NULL;
