@@ -7716,8 +7716,17 @@ async function nativeProgram(kind, dev) {
     return { bin: null, stage: { label: "native compile (" + target + ")", verdict: "FAILED — " + why,
                                  code: 1, kind: STAGE_KIND.DEFECT } };
   }
+  /* The browser statics' write guard (solver/static_guard.c), on the dev host with no sanitizer: a script that
+     gathers every engine/host/browser object's writable input sections into two page-aligned output sections the
+     guard maps read-only while a flow runs. The sanitizers keep their own SIGSEGV handler and release compiles
+     the guard out, so neither takes it. INSERT keeps the default script, and a -T script's input assignments
+     are made before the default's, so these objects' sections land here rather than in .data and .bss. */
+  const guard = kind === "none" && dev === "dev"
+    ? staticGuardScript(target, TO_COMPILE.filter((src) => src.startsWith(join(HOST, "browser") + sep))
+                                          .map((src) => mustObj(compile.objs, src)))
+    : [];
   const cc = spawnSync("clang", [
-    ...SAN_INSTRUMENT, ...san.flags,
+    ...SAN_INSTRUMENT, ...san.flags, ...guard,
     /* BOTH ENTRIES. `main.c` owns the `qjs_*` ABI and has no `main()`, so it contributes no entry point and
        cannot collide with the fixture's — every other symbol in either file is `static`. What it contributes
        is the ABI ITSELF, which `test_forced.c`'s `--abi` arm is now a host of, so the two are one program:
@@ -8207,6 +8216,22 @@ const OBJS_SHARED = SHARED_SOURCES.map((s) => mustObj(OBJ_OF, s));
    AND NEITHER LINK IS A DOOR IN FRONT OF THE OTHER: a failing smoke link used to take the production ABI link
    — and with it the only two-instance drive in the tree — out of the run entirely. Both are attempted, both
    are reported, and a program that did not link makes its OWN drive a SKIP with that reason. */
+/* The native dev link's static-guard script (see nativeProgram): `objs` are the browser objects, and
+   `.cowguard_probe` is the guard's own positive control. The writable input sections a clang -O1 PIE object
+   carries are named here; solver/static_guard.c asserts at arming that every writable browser static landed
+   inside the range and every other one outside it, so a section this list misses is caught at its first run. */
+function staticGuardScript(target, objs) {
+  const path = join(OUT, "static-guard-" + target + ".ld");
+  const each = (secs) => objs.map((o) => '    "' + o + '"(' + secs + ")\n").join("");
+  writeFileSync(path,
+    "SECTIONS {\n  .cowguard_data : ALIGN(CONSTANT(MAXPAGESIZE)) {\n    __cowguard_data_start = .;\n" +
+    "    *(.cowguard_probe)\n" + each(".data .data.rel .data.rel.local") +
+    "    . = ALIGN(CONSTANT(MAXPAGESIZE));\n    __cowguard_data_stop = .;\n  }\n} INSERT AFTER .data;\n" +
+    "SECTIONS {\n  .cowguard_bss (NOLOAD) : ALIGN(CONSTANT(MAXPAGESIZE)) {\n    __cowguard_bss_start = .;\n" +
+    each(".bss COMMON") +
+    "    . = ALIGN(CONSTANT(MAXPAGESIZE));\n    __cowguard_bss_stop = .;\n  }\n} INSERT AFTER .bss;\n");
+  return ["-Wl,-T," + path];
+}
 /* `entryObjs` is a LIST because one of the two programs takes two of them — see the note above LDFLAGS: the
    smoke program is a host of the `qjs_*` bodies now, and a parameter that could only ever name one would have
    to be worked around at the one call site that needs both. */

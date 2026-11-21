@@ -6,6 +6,7 @@
 #include "check.h"
 #include "solver/paged.h"
 #include "solver/buckets.h"
+#include "solver/static_guard.h"   /* the browser statics are read-only while a capture route is current */
 #include <malloc.h>   /* malloc_usable_size: the split census's component-block bytes */
 #include <stdlib.h>
 #include <string.h>
@@ -729,6 +730,7 @@ void cow_set_current(CowDelta *d) {
            "the running flow's delta was swapped inside an engine-bookkeeping write — the bracket would put "
            "the OUTGOING flow's delta back and the incoming flow would run with captures pointed at it");
     g_current = d; JS_SetFlowForkGen(d ? d->fork_gen : 0);
+    static_guard_route(d != NULL);
 }
 
 /* WHERE CAPTURES ARE ROUTED RIGHT NOW, so the one boundary that has to take them OFF can put back exactly what
@@ -966,13 +968,16 @@ void cow_state_kind_stats(int kind, long *asks, long *made) {
    statement every hook here already understands (`!g_current` is how baseline setup drops its captures), so
    nothing else has to learn about it and no hook can be added that forgets to ask. */
 void cow_engine_write_begin(void) {
-    if (g_engine_write_depth++ == 0) { g_engine_write_saved = g_current; g_current = NULL; }
+    if (g_engine_write_depth++ == 0) { g_engine_write_saved = g_current; g_current = NULL; static_guard_route(0); }
 }
 void cow_engine_write_end(void) {
     DCHECK(g_engine_write_depth > 0,
            "cow_engine_write_end with no matching begin — an unbalanced bracket leaves the PAGE's writes "
            "uncaptured from here on, which is cross-flow leakage with nothing to report it");
-    if (--g_engine_write_depth == 0) { g_current = g_engine_write_saved; g_engine_write_saved = NULL; }
+    if (--g_engine_write_depth == 0) {
+        g_current = g_engine_write_saved; g_engine_write_saved = NULL;
+        static_guard_route(g_current != NULL);
+    }
 }
 
 /* The is_state entry's four operations, dispatched by TARGET KIND. One mechanism, three things it captures —

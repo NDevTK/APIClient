@@ -75,6 +75,7 @@
 #include "solver/quantum.h"   /* quantum_set_host_turn_us: `--host-turn-us` */
 #include "solver/rest_unit.h" /* the collector step's budget, which the `gccycle` row is stated against */
 #include "solver/cow.h"
+#include "solver/static_guard.h"   /* the browser statics' write guard and its probe, static_guard_selftest's */
 #include "solver/paged.h"   /* BUCKET_PAGE_BYTES: the block `salehead`'s row holds a delta to */
 #include "solver/realm_holders.h"   /* the heap census's realm holders, which `censusblock`'s act watches */
 #include "core/loader/cookie_jar.h"   /* the root document's own Set-Cookie, received at the baseline */
@@ -10922,6 +10923,63 @@ TF_UNIT void nested_entry_selftest(JSContext *ctx)
                             "by the nested-entry DCHECK naming its own address");
     CHECK(WIFEXITED(leaf) && WEXITSTATUS(leaf) == 0 && !leaf_why,
           "the interpreter's own call of a C function did not complete untouched by the nested-entry DCHECK");
+}
+#endif
+
+/* @STATICGUARD: the browser statics' write guard (solver/static_guard.c) traps a flow's write and only that. The
+   positive control is a child that makes a capture route current and writes the guard's probe, which must end
+   it on the guard's DFAIL naming the probe (or, under census, exit having printed the probe's `@COWSTATIC`
+   line). The negative controls run here: the probe written with no route current, and a static of this file
+   written with one current, both of which must retire. An unarmed binary (a link without the guard's script)
+   states so and asks nothing. */
+#if APICLIENT_DEV && !defined(__EMSCRIPTEN__)
+static int g_tf_sg_unguarded;
+TF_UNIT void static_guard_selftest(JSContext *ctx)
+{
+    char out[8192];
+    int fds[2], status = 0, census = getenv("APICLIENT_STATIC_GUARD") &&
+                                     !strcmp(getenv("APICLIENT_STATIC_GUARD"), "census");
+    size_t n = 0;
+    ssize_t got;
+    pid_t pid;
+    CowDelta *d;
+
+    static_guard_route(0);   /* arms the guard's first use outside every flow */
+    if (!static_guard_armed()) { printf("@STATICGUARD {\"armed\":0}\n"); return; }
+    static_guard_probe_write();   /* no route: not a flow write */
+    d = cow_delta_new();
+    cow_set_current(d);
+    g_tf_sg_unguarded++;          /* a route, but not a browser static */
+    cow_set_current(NULL);
+    cow_delta_release(ctx, d);
+    CHECK(pipe(fds) == 0, "the static-guard witness could not open its pipe");
+    fflush(stdout);
+    fflush(stderr);
+    pid = fork();
+    CHECK(pid >= 0, "the static-guard witness could not fork");
+    if (pid == 0) {
+        struct rlimit no_core = { 0, 0 };
+        setrlimit(RLIMIT_CORE, &no_core);
+        dup2(fds[1], 2);
+        close(fds[0]);
+        cow_set_current(cow_delta_new());
+        static_guard_probe_write();
+        _exit(0);
+    }
+    close(fds[1]);
+    while (n + 1 < sizeof out && (got = read(fds[0], out + n, sizeof out - 1 - n)) > 0)
+        n += (size_t)got;
+    out[n] = '\0';
+    close(fds[0]);
+    CHECK(waitpid(pid, &status, 0) == pid, "the static-guard witness lost its child");
+    int aborted = WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+    int named = strstr(out, "g_static_guard_probe") != NULL;
+    printf("@STATICGUARD {\"armed\":1,\"census\":%d,\"childAborted\":%d,\"childExit\":%d,\"named\":%d}\n",
+           census, aborted, WIFEXITED(status) ? WEXITSTATUS(status) : -1, named);
+    CHECK(named && (census ? WIFEXITED(status) && WEXITSTATUS(status) == 0 && strstr(out, "@COWSTATIC static=")
+                           : aborted && strstr(out, "@WHY") != NULL),
+          "a flow's write to the guard's probe was not trapped and named — the guarded range is not read-only "
+          "while a capture route is current");
 }
 #endif
 
@@ -52724,6 +52782,7 @@ int main(int argc, char **argv) {
     concat_keyed_selftest(ctx);     /* §23.1.3.2's keyed walk rests per request, declaring no yield of its own */
 #if APICLIENT_DEV && !defined(__EMSCRIPTEN__)
     nested_entry_selftest(ctx);     /* a C activation entering the engine is named; the leaf dispatch is not */
+    static_guard_selftest(ctx);     /* a flow's write to a browser static faults; a write outside one does not */
 #endif
     endpoint_init();
     novelty_set_scope("https://x.test");   /* the origin of the address tf_realm_install below gives the document */
