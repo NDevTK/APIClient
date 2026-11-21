@@ -1,22 +1,16 @@
-/* The browser component's module statics are read-only while a flow runs, so a flow's write to one faults at
- * its site (native dev build only).
+/* A flow's write to a browser module static faults at its site (native dev build only). A static is no part of
+ * a flow's COW delta, so what one flow writes there every flow reads, and a per-realm fact there answers every
+ * realm alike. The native dev link (engine/build.mjs) gathers every browser object's .data and .bss into two
+ * page-aligned sections, `__cowguard_{data,bss}_{start,stop}`, mapped read-only while a step is open
+ * (engine.c, flow_step through its end-of-checkpoint hook) with a capture route current (cow.c). A link without
+ * them (release, WASM, a sanitizer) leaves the guard unarmed.
  *
- * A flow owns only what its COW delta captures: heap slots, DOM nodes and component records reached through
- * cow_capture_host_record. A module static is none of these, so a value one flow writes there is read by every
- * other flow, and a per-realm fact kept there answers every realm with one value. The native dev link
- * (engine/build.mjs's nativeProgram) gathers every engine/host/browser object's .data and .bss into two
- * page-aligned output sections bounded by `__cowguard_{data,bss}_{start,stop}`, and this component maps them
- * read-only exactly while a flow steps (engine.c's step, from flow_step through its end-of-checkpoint hook)
- * with its capture route current (cow.c): the writes the flow's delta captures. The scheduler's own work
- * around a step, and an engine-bookkeeping or compile bracket inside one, are not a flow's writes. A link without the sections (release, WASM, a sanitizer) leaves the guard unarmed and costs nothing.
- *
- * `APICLIENT_STATIC_GUARD` in the environment picks the mode. `abort`: a fault in the range is a DFAIL naming the
- * static and its writer. `census`: the write is single-stepped through and recorded once per (static, writing
- * instruction) as one `@COWSTATIC` line on stderr, so one run states every gap it reaches. Unset: the guard is
- * linked and its coverage asserted, and nothing is protected.
+ * `APICLIENT_STATIC_GUARD` picks the mode: `abort` DFAILs naming the static and its writer; `census` steps the
+ * write through and prints one `@COWSTATIC` line per (static, writing instruction); unset protects nothing and
+ * still asserts the link's coverage.
  * Named residual. Not covered: a dev run without the variable traps nothing. Next diff builds: `abort` as the
- * default, once the census over the native fixture set has no rows. Absence shows as: `@COWSTATIC` rows in a
- * census run of a fixture document. */
+ * default once a census of the native fixture set has no rows. Absence shows as: `@COWSTATIC` rows in a census
+ * run of a fixture document. */
 #ifndef ENGINE_HOST_SOLVER_STATIC_GUARD_H
 #define ENGINE_HOST_SOLVER_STATIC_GUARD_H
 
