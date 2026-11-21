@@ -7716,14 +7716,18 @@ async function nativeProgram(kind, dev) {
     return { bin: null, stage: { label: "native compile (" + target + ")", verdict: "FAILED — " + why,
                                  code: 1, kind: STAGE_KIND.DEFECT } };
   }
-  /* The browser statics' write guard (solver/static_guard.c), on the dev host with no sanitizer: a script that
-     gathers every engine/host/browser object's writable input sections into two page-aligned output sections the
-     guard maps read-only while a flow runs. The sanitizers keep their own SIGSEGV handler and release compiles
-     the guard out, so neither takes it. INSERT keeps the default script, and a -T script's input assignments
-     are made before the default's, so these objects' sections land here rather than in .data and .bss. */
+  /* The statics' write guard (solver/static_guard.c), on the dev host with no sanitizer: a script that gathers
+     the writable input sections of engine/host/browser, engine/qjs and the lexbor archive into page-aligned
+     output sections the guard maps read-only while a flow steps. engine/host/solver and the entries stay out:
+     their statics are the scheduler's own session state (frontier, deltas, ledgers), which every flow shares by
+     design and which the scheduler writes inside a step on the flows' behalf. The sanitizers keep their own
+     SIGSEGV handler and release compiles the guard out. INSERT keeps the default script, and a -T script's input
+     assignments are made before the default's, so these objects' sections land here. */
+  const objsUnder = (dir) => TO_COMPILE.filter((src) => src.startsWith(dir + sep)).map((src) => mustObj(compile.objs, src));
   const guard = kind === "none" && dev === "dev"
-    ? staticGuardScript(target, TO_COMPILE.filter((src) => src.startsWith(join(HOST, "browser") + sep))
-                                          .map((src) => mustObj(compile.objs, src)))
+    ? staticGuardScript(target, [{ name: "browser", inputs: objsUnder(join(HOST, "browser")) },
+                                 { name: "qjs", inputs: objsUnder(QJS) },
+                                 { name: "lexbor", inputs: [LEXBOR_NATIVE] }])
     : [];
   const cc = spawnSync("clang", [
     ...SAN_INSTRUMENT, ...san.flags, ...guard,
@@ -8216,17 +8220,20 @@ const OBJS_SHARED = SHARED_SOURCES.map((s) => mustObj(OBJ_OF, s));
    AND NEITHER LINK IS A DOOR IN FRONT OF THE OTHER: a failing smoke link used to take the production ABI link
    — and with it the only two-instance drive in the tree — out of the run entirely. Both are attempted, both
    are reported, and a program that did not link makes its OWN drive a SKIP with that reason. */
-/* The native dev link's static-guard script (see nativeProgram): `objs` are the browser objects, and
-   `.cowguard_probe` is the guard's own positive control. Every writable, non-TLS input section of a browser
-   object is one the script gathers, one the loader makes read-only (RELRO), or one of static_guard.h's two
-   declared kinds, which stay outside the range; that is read from the objects here rather than assumed; solver/static_guard.c asserts at arming that no TU is split across the
-   boundary. */
-function staticGuardScript(target, objs) {
+/* The native dev link's static-guard script (see nativeProgram). `parts` are the guarded components, each a name
+   and the link inputs it is compiled into (an archive's members match as `archive:*`); each gets a data and a bss
+   output section bounded by `__cowguard_<name>_{data,bss}_{start,stop}`, and `.cowguard_probe`, the guard's
+   positive control, opens the browser's. Every writable, non-TLS input section of a guarded object is one the
+   script gathers, one the loader makes read-only (RELRO), or one of static_guard.h's two declared kinds, which
+   stay outside; that is read from the objects here, and solver/static_guard.c asserts at arming that no TU
+   straddles a boundary. */
+function staticGuardScript(target, parts) {
   const GUARD_SECTIONS = [".data", ".data.rel", ".data.rel.local", ".bss"];   /* local: nativeProgram runs above */
   const RELRO_SECTIONS = [".data.rel.ro", ".data.rel.ro.local", ".init_array", ".fini_array"];
   const DECLARED_SECTIONS = ["cowguard_instrument", "cowguard_activation"];   /* static_guard.h's two kinds */
-  const r = spawnSync("readelf", ["-SW", ...objs], { encoding: "utf8", maxBuffer: 1 << 28 });
-  if (r.status !== 0) throw new Error("[build] readelf could not list the browser objects' sections: " +
+  const inputs = parts.flatMap((p) => p.inputs);
+  const r = spawnSync("readelf", ["-SW", ...inputs], { encoding: "utf8", maxBuffer: 1 << 28 });
+  if (r.status !== 0) throw new Error("[build] readelf could not list the guarded objects' sections: " +
                                       (r.error ? r.error.message : r.stderr));
   let file = null;
   for (const line of r.stdout.split("\n")) {
@@ -8235,19 +8242,22 @@ function staticGuardScript(target, objs) {
     const m = /^\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+([A-Z]+)\s/.exec(line);
     if (!m || !m[2].includes("W") || m[2].includes("T")) continue;
     if (!GUARD_SECTIONS.includes(m[1]) && !RELRO_SECTIONS.includes(m[1]) && !DECLARED_SECTIONS.includes(m[1]))
-      throw new Error("[build] the browser object " + file + " has the writable section " + m[1] + ", which " +
+      throw new Error("[build] the guarded object " + file + " has the writable section " + m[1] + ", which " +
                       "the static guard's script neither gathers nor leaves to RELRO; name it in GUARD_SECTIONS " +
                       "(or RELRO_SECTIONS, if the loader maps it read-only)");
   }
   const path = join(OUT, "static-guard-" + target + ".ld");
-  const each = (secs) => objs.map((o) => '    "' + o + '"(' + secs + ")\n").join("");
-  writeFileSync(path,
-    "SECTIONS {\n  .cowguard_data : ALIGN(CONSTANT(MAXPAGESIZE)) {\n    __cowguard_data_start = .;\n" +
-    "    *(.cowguard_probe)\n" + each(GUARD_SECTIONS.filter((x) => x !== ".bss").join(" ")) +
-    "    . = ALIGN(CONSTANT(MAXPAGESIZE));\n    __cowguard_data_stop = .;\n  }\n} INSERT AFTER .data;\n" +
-    "SECTIONS {\n  .cowguard_bss (NOLOAD) : ALIGN(CONSTANT(MAXPAGESIZE)) {\n    __cowguard_bss_start = .;\n" +
-    each(".bss COMMON") +
-    "    . = ALIGN(CONSTANT(MAXPAGESIZE));\n    __cowguard_bss_stop = .;\n  }\n} INSERT AFTER .bss;\n");
+  const spec = (i) => (i.endsWith(".a") ? '"' + i + ':*"' : '"' + i + '"');
+  const each = (p, secs) => p.inputs.map((i) => "    " + spec(i) + "(" + secs + ")\n").join("");
+  const section = (p, kind, secs, after, probe) =>
+    "SECTIONS {\n  .cowguard_" + p.name + "_" + kind + (kind === "bss" ? " (NOLOAD)" : "") +
+    " : ALIGN(CONSTANT(MAXPAGESIZE)) {\n    __cowguard_" + p.name + "_" + kind + "_start = .;\n" + probe +
+    each(p, secs) + "    . = ALIGN(CONSTANT(MAXPAGESIZE));\n    __cowguard_" + p.name + "_" + kind +
+    "_stop = .;\n  }\n} INSERT AFTER " + after + ";\n";
+  writeFileSync(path, parts.map((p) =>
+    section(p, "data", GUARD_SECTIONS.filter((x) => x !== ".bss").join(" "), ".data",
+            p.name === "browser" ? "    *(.cowguard_probe)\n" : "") +
+    section(p, "bss", ".bss COMMON", ".bss", "")).join(""));
   return ["-Wl,-T," + path];
 }
 /* `entryObjs` is a LIST because one of the two programs takes two of them — see the note above LDFLAGS: the

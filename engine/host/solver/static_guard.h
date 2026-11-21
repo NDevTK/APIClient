@@ -1,16 +1,21 @@
-/* A flow's write to a browser module static faults at its site (native dev build only). A static is no part of
- * a flow's COW delta, so what one flow writes there every flow reads, and a per-realm fact there answers every
- * realm alike. The native dev link (engine/build.mjs) gathers every browser object's .data and .bss into two
- * page-aligned sections, `__cowguard_{data,bss}_{start,stop}`, mapped read-only while a step is open
- * (engine.c, flow_step through its end-of-checkpoint hook) with a capture route current (cow.c). A link without
- * them (release, WASM, a sanitizer) leaves the guard unarmed.
+/* A flow's write to a module static of engine/host/browser, engine/qjs or lexbor faults at its site (native dev
+ * build only). A static is no part of a flow's COW delta, so what one flow writes there every flow reads, and a
+ * per-realm fact there answers every realm alike. The native dev link (engine/build.mjs) gathers each component's
+ * .data and .bss into page-aligned sections, `__cowguard_<part>_{data,bss}_{start,stop}`, mapped read-only while
+ * a step is open (engine.c, flow_step through its end-of-checkpoint hook) with a capture route current (cow.c).
+ * engine/host/solver is outside: its statics are the scheduler's session state, shared by design.
  *
- * `APICLIENT_STATIC_GUARD` picks the mode: `abort` DFAILs naming the static and its writer; `census` steps the
- * write through and prints one `@COWSTATIC` line per (static, writing instruction); unset protects nothing and
- * still asserts the link's coverage.
+ * `APICLIENT_STATIC_GUARD` picks the mode, `abort` (a DFAIL naming the static and its writer) or `census` (the
+ * write stepped through, one `@COWSTATIC` line per static and writing instruction), optionally followed by
+ * `:browser,qjs,lexbor` to arm only those; unset protects nothing and still asserts the link's coverage.
  * Named residual. Not covered: a dev run without the variable traps nothing. Next diff builds: `abort` as the
  * default once a census of the native fixture set has no rows. Absence shows as: `@COWSTATIC` rows in a census
  * run of a fixture document. */
+/* Named residual. Not covered: a write through a static's pointer into the C heap (a component's table, a
+ * lexbor hash) is a write to malloc'd memory, which no section holds. Next diff builds: a component-record arena
+ * in c_alloc's malloc family, mapped read-only inside a step like these sections, with cow_capture_host_record
+ * the one door that opens a record to its flow. Absence shows as: a sibling arm reading a component table entry
+ * a census run of its document names no static for. */
 #ifndef ENGINE_HOST_SOLVER_STATIC_GUARD_H
 #define ENGINE_HOST_SOLVER_STATIC_GUARD_H
 

@@ -19,10 +19,13 @@
 
 /* The link's bounds (engine/build.mjs's native dev linker script). Weak, so a link without the script leaves
    them null and the guard unarmed. */
-extern char __cowguard_data_start[] __attribute__((weak));
-extern char __cowguard_data_stop[] __attribute__((weak));
-extern char __cowguard_bss_start[] __attribute__((weak));
-extern char __cowguard_bss_stop[] __attribute__((weak));
+#define SG_BOUNDS(c) \
+    extern char __cowguard_##c##_data_start[] __attribute__((weak)), __cowguard_##c##_data_stop[] __attribute__((weak)); \
+    extern char __cowguard_##c##_bss_start[] __attribute__((weak)), __cowguard_##c##_bss_stop[] __attribute__((weak));
+SG_BOUNDS(browser)
+SG_BOUNDS(qjs)
+SG_BOUNDS(lexbor)
+#undef SG_BOUNDS
 /* The STATIC_ACTIVATION statics (static_guard.h), gathered by the same script; the linker's own bounds for an
    orphan section named like an identifier. */
 extern char __start_cowguard_activation[] __attribute__((weak));
@@ -43,7 +46,11 @@ enum { SG_UNINIT, SG_UNLINKED, SG_READY };
 static int g_sg_state = SG_UNINIT;
 static int g_sg_armed;
 static StaticGuardMode g_sg_mode;
-static SgRange g_sg_range[2];
+/* The guarded components, each a data and a bss range; `on` is whether the mode arms it. */
+enum { SG_PARTS = 3, SG_RANGES = 2 * SG_PARTS };
+static const char *const SG_PART_NAME[SG_PARTS] = { "browser", "qjs", "lexbor" };
+static SgRange g_sg_range[SG_RANGES];   /* [2 * part] data, [2 * part + 1] bss */
+static int g_sg_on[SG_PARTS];
 static uintptr_t g_sg_bias;
 static SgSyms g_sg_objs, g_sg_funcs;   /* sorted by address; names point into the mapped image */
 static SgRange g_sg_act;               /* the activation-scoped statics, and their idle image */
@@ -58,11 +65,13 @@ static int g_sg_step_n;
 static struct { uintptr_t pc; size_t obj; } g_sg_seen[SG_SEEN_CAP];
 static size_t g_sg_seen_n;
 
-static int sg_in_range(uintptr_t a) {
-    for (int i = 0; i < 2; i++)
-        if (a >= g_sg_range[i].lo && a < g_sg_range[i].hi) return 1;
-    return 0;
+/* The component whose range holds `a`, or -1. */
+static int sg_part_of(uintptr_t a) {
+    for (int i = 0; i < SG_RANGES; i++)
+        if (a >= g_sg_range[i].lo && a < g_sg_range[i].hi) return i / 2;
+    return -1;
 }
+static int sg_in_range(uintptr_t a) { return sg_part_of(a) >= 0; }
 
 static void sg_push(SgSyms *s, SgSym y) {
     if (s->n == s->cap) {
@@ -167,8 +176,8 @@ static void sg_load_symbols(uintptr_t relro_lo, uintptr_t relro_hi) {
 }
 
 static void sg_protect(int prot) {
-    for (int i = 0; i < 2; i++)
-        if (g_sg_range[i].hi > g_sg_range[i].lo)
+    for (int i = 0; i < SG_RANGES; i++)
+        if (g_sg_on[i / 2] && g_sg_range[i].hi > g_sg_range[i].lo)
             CHECK(mprotect((void *)g_sg_range[i].lo, g_sg_range[i].hi - g_sg_range[i].lo, prot) == 0,
                   "static guard: mprotect over the guarded statics failed");
 }
@@ -239,8 +248,8 @@ static void sg_segv(int sig, siginfo_t *si, void *uc_) {
         CHECK(g_sg_seen_n + 1 < SG_SEEN_CAP, "static guard: the census table is full");
         g_sg_seen[h].pc = w; g_sg_seen[h].obj = oi; g_sg_seen_n++;
         char line[1200];
-        int m = snprintf(line, sizeof line, "@COWSTATIC static=%s writer=%s pc=0x%lx callers=%s\n", obj, fn,
-                         (unsigned long)(w - g_sg_bias), stack);
+        int m = snprintf(line, sizeof line, "@COWSTATIC part=%s static=%s writer=%s pc=0x%lx callers=%s\n",
+                         SG_PART_NAME[sg_part_of(a)], obj, fn, (unsigned long)(w - g_sg_bias), stack);
         if (m > 0) (void)!write(2, line, (size_t)m < sizeof line ? (size_t)m : sizeof line - 1);
     }
     /* Let the one instruction retire: unprotect its page (and the next, for a straddling store) and trap after it. */
@@ -269,11 +278,16 @@ static void sg_init(void) {
     static char altstack[1 << 16];
     stack_t ss = { .ss_sp = altstack, .ss_size = sizeof altstack };
 
-    if (!__cowguard_data_start || !__cowguard_bss_start) { g_sg_state = SG_UNLINKED; return; }
+    if (!__cowguard_browser_data_start) { g_sg_state = SG_UNLINKED; return; }
     g_sg_page = sysconf(_SC_PAGESIZE);
-    g_sg_range[0] = (SgRange){ (uintptr_t)__cowguard_data_start, (uintptr_t)__cowguard_data_stop };
-    g_sg_range[1] = (SgRange){ (uintptr_t)__cowguard_bss_start, (uintptr_t)__cowguard_bss_stop };
-    for (int i = 0; i < 2; i++)
+#define SG_RANGE(k, c) \
+    g_sg_range[2 * k] = (SgRange){ (uintptr_t)__cowguard_##c##_data_start, (uintptr_t)__cowguard_##c##_data_stop }; \
+    g_sg_range[2 * k + 1] = (SgRange){ (uintptr_t)__cowguard_##c##_bss_start, (uintptr_t)__cowguard_##c##_bss_stop };
+    SG_RANGE(0, browser)
+    SG_RANGE(1, qjs)
+    SG_RANGE(2, lexbor)
+#undef SG_RANGE
+    for (int i = 0; i < SG_RANGES; i++)
         CHECK(g_sg_range[i].lo <= g_sg_range[i].hi && !(g_sg_range[i].lo % g_sg_page) &&
               !(g_sg_range[i].hi % g_sg_page),
               "static guard: a guarded section is not page-aligned at both ends, so protecting it would also "
@@ -283,10 +297,23 @@ static void sg_init(void) {
     dl_iterate_phdr(sg_phdr_cb, &ph);
     g_sg_bias = ph.bias;
     sg_load_symbols(ph.relro_lo, ph.relro_hi);
+    /* `abort` or `census`, optionally `:` and a comma list of the components to arm (all of them by default). */
     const char *mode = getenv("APICLIENT_STATIC_GUARD");
-    CHECK(!mode || !strcmp(mode, "census") || !strcmp(mode, "abort"),
-          "APICLIENT_STATIC_GUARD takes `census` or `abort`");
-    g_sg_mode = !mode ? STATIC_GUARD_OFF : !strcmp(mode, "census") ? STATIC_GUARD_CENSUS : STATIC_GUARD_ABORT;
+    const char *parts = mode ? strchr(mode, ':') : NULL;
+    size_t mlen = mode ? (parts ? (size_t)(parts - mode) : strlen(mode)) : 0;
+    CHECK(!mode || (mlen == 6 && !strncmp(mode, "census", 6)) || (mlen == 5 && !strncmp(mode, "abort", 5)),
+          "APICLIENT_STATIC_GUARD takes `census` or `abort`, then optionally `:browser,qjs,lexbor`");
+    g_sg_mode = !mode ? STATIC_GUARD_OFF : mlen == 6 ? STATIC_GUARD_CENSUS : STATIC_GUARD_ABORT;
+    for (int k = 0; k < SG_PARTS; k++) {
+        size_t n = strlen(SG_PART_NAME[k]);
+        const char *at = parts;
+        g_sg_on[k] = parts == NULL;
+        while (at && !g_sg_on[k]) {
+            at++;
+            g_sg_on[k] = !strncmp(at, SG_PART_NAME[k], n) && (at[n] == ',' || at[n] == '\0');
+            at = strchr(at, ',');
+        }
+    }
     { void *warm[1]; (void)backtrace(warm, 1); }   /* backtrace's first call loads the unwinder; not in a handler */
     CHECK(sigaltstack(&ss, NULL) == 0, "static guard: sigaltstack");
     memset(&sa, 0, sizeof sa);
@@ -304,8 +331,11 @@ static void sg_init(void) {
     g_sg_state = SG_READY;
     if (g_sg_mode == STATIC_GUARD_CENSUS) {
         char line[160];
-        int m = snprintf(line, sizeof line, "@COWSTATIC-ARMED objects=%zu bytes=%lu\n", g_sg_objs.n,
-                         (unsigned long)((g_sg_range[0].hi - g_sg_range[0].lo) + (g_sg_range[1].hi - g_sg_range[1].lo)));
+        unsigned long bytes[SG_PARTS] = { 0 };
+        for (int i = 0; i < SG_RANGES; i++) bytes[i / 2] += (unsigned long)(g_sg_range[i].hi - g_sg_range[i].lo);
+        int m = snprintf(line, sizeof line, "@COWSTATIC-ARMED objects=%zu browser=%lu%s qjs=%lu%s lexbor=%lu%s\n",
+                         g_sg_objs.n, bytes[0], g_sg_on[0] ? "" : "(off)", bytes[1], g_sg_on[1] ? "" : "(off)",
+                         bytes[2], g_sg_on[2] ? "" : "(off)");
         if (m > 0) (void)!write(2, line, (size_t)m);
     }
 }
