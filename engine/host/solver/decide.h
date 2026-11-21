@@ -308,6 +308,10 @@ int  decide_cursor(void);
    escaping belongs here and for why it rides solver/result.c's document as `_forkAt` rather than a host's
    printf. The indexed accessor this replaces had exactly ONE caller, in `run_scheduler`, which the production
    ABI never enters. */
+/* A predicate fork taken in a driven orphan's flow (flow.h's `orphan`, which a fork inherits) is filed under its
+   constraint key with this one length-prefixed field appended, so a row says which population forked it and a
+   reader can tell the page's own arms from orphan drives over the same predicate. */
+#define DECIDE_FORK_ORPHAN_FIELD "13:driven orphan"
 int decide_fork_json(JsonBuf *b);
 long  decide_fork_total(void);
 

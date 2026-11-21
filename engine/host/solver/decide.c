@@ -1955,8 +1955,20 @@ static int dec_fork_here(JSContext *ctx, const char *key, JSValueConst subject, 
     if (real_arm == REAL_ARM_UNOBSERVED) g_fork_unobserved++;
     else                                 g_fork_observed++;
     dblob = decide_fork_blob(g_c, !take, asked, concolic_root_sig(subject));
-    if (key) fork_key_count(key, FORK_ROW_PREDICATE);
-    else     fork_key_count(fork_site_name(subject), FORK_ROW_SITE);
+    if (key && flow_running() && flow_running()->orphan) {
+        size_t kn = strlen(key);
+        char *ok = reclaim_malloc(kn + sizeof DECIDE_FORK_ORPHAN_FIELD);
+
+        CHECK(ok != NULL, "decide: OOM naming a driven orphan's fork in the census");
+        memcpy(ok, key, kn);
+        memcpy(ok + kn, DECIDE_FORK_ORPHAN_FIELD, sizeof DECIDE_FORK_ORPHAN_FIELD);
+        fork_key_count(ok, FORK_ROW_PREDICATE);
+        free(ok);
+    } else if (key) {
+        fork_key_count(key, FORK_ROW_PREDICATE);
+    } else {
+        fork_key_count(fork_site_name(subject), FORK_ROW_SITE);
+    }
     pblob = concolic_pins_suspend();
     *forked = engine_prepare_fork(ctx, dblob, pblob, key, restartable, site, assumed_slot, env_slot,
                                   assumed_slot >= 0 || env_slot >= 0 ? concolic_root_c(subject) : NULL);

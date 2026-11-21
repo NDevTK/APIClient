@@ -23093,7 +23093,9 @@ TF_UNIT void probes_framerace(const char *js, Probe *tab, int *n) {
 /* The rows of the `waitclock` document (fixture/waitclock.h). The waiting arm of a refused request has taken
    two replies when its timer and its frame stand ahead of the clock, so a race there would be keyed on arrival
    number 3; the request in flight beside the refusal is issued after a third reply, so its race is keyed on
-   number 4. */
+   number 4. A driven orphan of this document can reach arrival 3 in a world of its own, so the waiting arm's row
+   reads the page's own forks: the rows over that key less the ones the census files as an orphan drive's
+   (DECIDE_FORK_ORPHAN_FIELD). */
 TF_UNIT void probes_waitclock(const char *js, Probe *tab, int *n) {
     static const char WAITING_ARRIVAL[] = "the arrival of the replies in flight, number 3";
     static const char MIXED_ARRIVAL[] = "the arrival of the replies in flight, number 4";
@@ -23117,7 +23119,8 @@ TF_UNIT void probes_waitclock(const char *js, Probe *tab, int *n) {
              "/api/wclkwaiting recorded a value from an arm whose POST had settled, or an order of other parts");
     fold_row(&fork_tt, &fork_why, tf_fork_rows(js, WAITING_ARRIVAL, NULL) >= 0,
              "the result document carries no `_forkAt` census");
-    fold_row(&fork_tt, &fork_why, tf_fork_rows(js, WAITING_ARRIVAL, NULL) == 0,
+    fold_row(&fork_tt, &fork_why,
+             tf_fork_rows(js, WAITING_ARRIVAL, NULL) - tf_fork_rows(js, WAITING_ARRIVAL, DECIDE_FORK_ORPHAN_FIELD) == 0,
              "a deadline in the waiting arm of a refused request forked against the arrival of a reply while "
              "nothing was in flight: the refused record is not a reply in flight, so the arm where the arrival "
              "comes first parks for good on an event that cannot happen");
