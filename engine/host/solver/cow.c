@@ -1080,6 +1080,7 @@ static void cow_state_restore(JSContext *ctx, const CowEntry *e, void *blob) {
     case COW_STATE_HOST_REC: {
         int i;
         DCHECK(blob != NULL, "a component's record was re-applied before any unapply had recorded one");
+        static_guard_record_open(e->target, e->rec->size);   /* the time travel's own write is the record's door */
         /* WHAT THE RECORD HOLDS NOW GOES FIRST — it is about to be overwritten, and nothing else names it. Then
            the blob's bytes land, and each owned value is dup'd so the blob keeps the reference it saved: a
            re-apply reads the same blob again, and a blob that had handed its only reference away would be

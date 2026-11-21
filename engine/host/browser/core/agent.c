@@ -35,7 +35,9 @@ void agent_install(JSContext *ctx, JSAgentRecord *agent)
     int i;
 
     DCHECK(ctx != NULL && agent != NULL, "a per-agent install ran with no realm to allocate in or no agent");
-    g_agent_installed = true;
+    /* Raised by the first agent, which a host builds before any flow; a later agent (a Worker's, built inside a
+       flow) finds it raised and writes nothing. */
+    if (!g_agent_installed) g_agent_installed = true;
     for (i = 0; i < g_n; i++)
         g_list[i](ctx, agent);
 }
