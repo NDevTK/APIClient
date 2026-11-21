@@ -7,6 +7,7 @@
 #define APICLIENT_SOLVER_C_ALLOC_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* The chunk bytes (usable size plus header) of every live block the malloc family handed out, quickjs's js_malloc
    and Lexbor's arenas included, since both route to malloc. A gauge. */
@@ -57,6 +58,17 @@ int c_alloc_probe_pages(size_t n);
    allocated and freed at once, through the allocator underneath. At the RAM floor it is how far the free chunks
    are from serving a refused request, which their total cannot say. */
 size_t c_alloc_largest(size_t below);
+
+/* A component record's block (a record solver/cow.h's cow_capture_host_record captures before a flow writes it):
+   zeroed, at most a page, and freed with c_free_record. In the native dev build the blocks are carved from one
+   mapped arena that solver/static_guard.c maps read-only inside a step, so a flow's write to a record it did not
+   open through the capture faults; elsewhere they are calloc's. Counted in c_alloc_live either way. */
+void *c_alloc_record(size_t n);
+void  c_free_record(void *p);
+/* The arena's reserved extent [*lo, *hi), answering 1, or 0 for a build without one. */
+int   c_alloc_record_arena(uintptr_t *lo, uintptr_t *hi);
+/* The block size of the arena record holding `p`, 0 when no handed-out arena page holds it. */
+size_t c_alloc_record_size(const void *p);
 
 typedef struct CAllocCensus {
     size_t    arena;

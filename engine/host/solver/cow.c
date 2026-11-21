@@ -1857,6 +1857,9 @@ void cow_capture_host_record_at(JSValueConst owner, void *p, const CowRecord *re
     JSContext *ctx = g_cow_ctx;
     CowDelta *d;
 
+    /* The one door a flow writes a record through: inside a step the record arena is read-only (static_guard.h),
+       and this opens the record for the rest of the step, whether or not the capture below has anything to keep. */
+    if (p != NULL && rec != NULL) static_guard_record_open(p, rec->size);
     /* A record a mark function walks is part of the heap's graph, so a write to it falsifies a standing cycle
        collection trial whether or not a delta records it. Before cow_set_ctx names the session's context no
        collection is driven by steps (engine_sched_begin drives it after), so there is no trial to falsify. */

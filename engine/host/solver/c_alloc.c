@@ -15,6 +15,7 @@
 #include "check.h"
 #include "solver/c_alloc.h"
 #include "solver/paged.h"   /* BUCKET_PAGE_BYTES: the block a composition at rest asks for */
+#include "solver/static_guard.h"   /* static_guard_record_open: a fresh record is its creator's */
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #define C_ALLOC_SANITIZED 1
@@ -438,5 +439,118 @@ void c_alloc_census(CAllocCensus *out)
     out->residue = (long long)(m.uordblks - heap - g_tcache_block);
 #endif
 }
+
+#endif
+
+/* The component-record arena (c_alloc.h). Blocks are grains of 16 bytes in size classes, each class carving its
+   own pages, so a block's class is its page's and needs no header inside the arena; every piece of the allocator's
+   own state lives outside it, because the arena is read-only while a step is open and a free inside one must
+   write nothing there. A freed block goes on its class's list and is the next one handed out. */
+#if APICLIENT_DEV && !defined(__EMSCRIPTEN__) && defined(__linux__) && defined(__x86_64__) && \
+    !defined(C_ALLOC_SANITIZED)
+#include <sys/mman.h>
+
+#define C_REC_PAGE    ((size_t)4096)
+#define C_REC_GRAIN   ((size_t)16)
+#define C_REC_CLASSES (C_REC_PAGE / C_REC_GRAIN)
+#define C_REC_RESERVE ((size_t)1 << 32)   /* address space only (MAP_NORESERVE); a page is backed when touched */
+
+static uint8_t  *g_rec_base;
+static size_t    g_rec_pages;                    /* pages handed to a class, from the base up */
+static uint16_t *g_rec_page_class;               /* per page handed out: its class */
+static size_t    g_rec_page_class_cap;
+static uint8_t  *g_rec_cur[C_REC_CLASSES], *g_rec_end[C_REC_CLASSES];   /* each class's carving page */
+static void    **g_rec_free[C_REC_CLASSES];      /* each class's freed blocks */
+static size_t    g_rec_free_n[C_REC_CLASSES], g_rec_free_cap[C_REC_CLASSES];
+
+static void c_rec_reserve(void)
+{
+    void *m = mmap(NULL, C_REC_RESERVE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    CHECK(m != MAP_FAILED, "the component-record arena's address space could not be reserved");
+    CHECK(((uintptr_t)m % C_REC_PAGE) == 0, "the component-record arena is not page-aligned");
+    g_rec_base = m;
+}
+
+void *c_alloc_record(size_t n)
+{
+    size_t k = (n ? n - 1 : 0) / C_REC_GRAIN, sz = (k + 1) * C_REC_GRAIN;
+    uint8_t *b;
+
+    CHECKF(n <= C_REC_PAGE, "a component record of %zu bytes is larger than the record arena's page", n);
+    if (!g_rec_base) c_rec_reserve();
+    if (g_rec_free_n[k]) b = g_rec_free[k][--g_rec_free_n[k]];
+    else {
+        if (g_rec_cur[k] + sz > g_rec_end[k]) {
+            CHECK((g_rec_pages + 1) * C_REC_PAGE <= C_REC_RESERVE, "the component-record arena is exhausted");
+            if (g_rec_pages == g_rec_page_class_cap) {
+                size_t cap = g_rec_page_class_cap ? g_rec_page_class_cap * 2 : 256;
+                uint16_t *t = realloc(g_rec_page_class, cap * sizeof *t);
+                CHECK(t != NULL, "the component-record arena's page table could not grow");
+                g_rec_page_class = t;
+                g_rec_page_class_cap = cap;
+            }
+            g_rec_page_class[g_rec_pages] = (uint16_t)k;
+            g_rec_cur[k] = g_rec_base + g_rec_pages * C_REC_PAGE;
+            g_rec_end[k] = g_rec_cur[k] + C_REC_PAGE;
+            g_rec_pages++;
+        }
+        b = g_rec_cur[k];
+        g_rec_cur[k] += sz;
+    }
+    static_guard_record_open(b, sz);   /* a record made inside a step is the running flow's own */
+    memset(b, 0, sz);
+    __atomic_add_fetch(&g_heap_chunks, sz, __ATOMIC_RELAXED);
+    return b;
+}
+
+void c_free_record(void *p)
+{
+    size_t pg, k;
+
+    if (!p) return;
+    DCHECK((uint8_t *)p >= g_rec_base && (uint8_t *)p < g_rec_base + g_rec_pages * C_REC_PAGE,
+           "a block that is not the record arena's was freed as a component record");
+    pg = (size_t)((uint8_t *)p - g_rec_base) / C_REC_PAGE;
+    k = g_rec_page_class[pg];
+    DCHECK(((size_t)((uint8_t *)p - g_rec_base) % C_REC_PAGE) % ((k + 1) * C_REC_GRAIN) == 0,
+           "a component record was freed at an address inside a block rather than at its start");
+    if (g_rec_free_n[k] == g_rec_free_cap[k]) {
+        size_t cap = g_rec_free_cap[k] ? g_rec_free_cap[k] * 2 : 64;
+        void **t = realloc(g_rec_free[k], cap * sizeof *t);
+        CHECK(t != NULL, "the component-record arena's free list could not grow");
+        g_rec_free[k] = t;
+        g_rec_free_cap[k] = cap;
+    }
+    g_rec_free[k][g_rec_free_n[k]++] = p;
+    __atomic_sub_fetch(&g_heap_chunks, (k + 1) * C_REC_GRAIN, __ATOMIC_RELAXED);
+}
+
+int c_alloc_record_arena(uintptr_t *lo, uintptr_t *hi)
+{
+    if (!g_rec_base) c_rec_reserve();
+    *lo = (uintptr_t)g_rec_base;
+    *hi = (uintptr_t)g_rec_base + C_REC_RESERVE;
+    return 1;
+}
+
+size_t c_alloc_record_size(const void *p)
+{
+    uintptr_t a = (uintptr_t)p;
+
+    if (!g_rec_base || a < (uintptr_t)g_rec_base || a >= (uintptr_t)g_rec_base + g_rec_pages * C_REC_PAGE) return 0;
+    return ((size_t)g_rec_page_class[(a - (uintptr_t)g_rec_base) / C_REC_PAGE] + 1) * C_REC_GRAIN;
+}
+
+#else
+
+void *c_alloc_record(size_t n)
+{
+    void *p = calloc(1, n ? n : 1);
+    CHECK(p != NULL, "a component record could not be allocated");
+    return p;
+}
+void c_free_record(void *p) { free(p); }
+int c_alloc_record_arena(uintptr_t *lo, uintptr_t *hi) { *lo = *hi = 0; return 0; }
+size_t c_alloc_record_size(const void *p) { (void)p; return 0; }
 
 #endif

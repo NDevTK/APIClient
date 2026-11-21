@@ -7,18 +7,22 @@
  *
  * `APICLIENT_STATIC_GUARD` picks the mode, `abort` (a DFAIL naming the static and its writer) or `census` (the
  * write stepped through, one `@COWSTATIC` line per static and writing instruction), optionally followed by
- * `:browser,qjs,lexbor` to arm only those; unset protects nothing and still asserts the link's coverage.
+ * `:browser,qjs,lexbor,record` to arm only those; unset protects nothing and still asserts the link's coverage.
  * Named residual. Not covered: a dev run without the variable traps nothing. Next diff builds: `abort` as the
  * default once a census of the native fixture set has no rows. Absence shows as: `@COWSTATIC` rows in a census
  * run of a fixture document. */
-/* Named residual. Not covered: a write through a static's pointer into the C heap (a component's table, a
- * lexbor hash) is a write to malloc'd memory, which no section holds. Next diff builds: a component-record arena
- * in c_alloc's malloc family, mapped read-only inside a step like these sections, with cow_capture_host_record
- * the one door that opens a record to its flow. Absence shows as: a sibling arm reading a component table entry
- * a census run of its document names no static for. */
+/* Component records allocated by c_alloc_record (solver/c_alloc.h) are guarded beside the statics, as the part
+ * `record`: the arena is read-only while a step is open, and cow_capture_host_record (or the record's creation in
+ * that step) opens a record's pages to the running flow until the step closes.
+ * Named residual. Not covered: a record its component still allocates with calloc (every capture site but
+ * message_port.c's), a write to a record sharing a page another record opened in the same step, and a write into
+ * malloc'd tables reached through a static (a lexbor hash). Next diff builds: each capture site's record through
+ * c_alloc_record, one component per diff. Absence shows as: a sibling arm reading a component record field its
+ * own timeline never wrote, in a document whose census names no `part=record` row. */
 #ifndef ENGINE_HOST_SOLVER_STATIC_GUARD_H
 #define ENGINE_HOST_SOLVER_STATIC_GUARD_H
 
+#include <stddef.h>
 #include "check.h"   /* APICLIENT_DEV */
 
 /* Four kinds of browser static a flow may write, declared at the definition and outside the guarded range.
@@ -48,6 +52,11 @@
    hold; each call is idempotent for an unchanged answer. */
 void static_guard_route(int current);
 void static_guard_step(int open);
+
+/* Open a component record to the running flow's writes until the step closes: cow_capture_host_record calls it
+   before a flow writes the record, and c_alloc_record for a record a step creates. While a step is open the
+   record arena (solver/c_alloc.h) is read-only and any other write to a record faults like a static's. */
+void static_guard_record_open(const void *p, size_t n);
 
 /* Whether the running binary carries the guarded sections and the guard is installed. */
 int static_guard_armed(void);

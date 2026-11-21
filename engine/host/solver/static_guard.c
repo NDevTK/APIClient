@@ -1,5 +1,6 @@
 /* The browser statics' write guard — see static_guard.h. */
 #include "solver/static_guard.h"
+#include "solver/c_alloc.h"   /* the component-record arena, guarded beside the statics */
 #include "check.h"
 
 #if APICLIENT_DEV && !defined(__EMSCRIPTEN__) && defined(__linux__) && defined(__x86_64__)
@@ -53,6 +54,9 @@ enum { SG_PARTS = 3, SG_PROBE = SG_PARTS, SG_RANGES = 2 * SG_PARTS + 1 };
 static const char *const SG_PART_NAME[SG_PARTS + 1] = { "browser", "qjs", "lexbor", "probe" };
 static SgRange g_sg_range[SG_RANGES];   /* [2 * part] data, [2 * part + 1] bss, [2 * SG_PROBE] the probe */
 static int g_sg_on[SG_PARTS + 1] = { [SG_PROBE] = 1 };
+/* The component-record arena's reserved extent (solver/c_alloc.h), and whether the mode arms it (`record`). */
+static SgRange g_sg_rec;
+static int g_sg_rec_on;
 static uintptr_t g_sg_bias;
 static SgSyms g_sg_objs, g_sg_funcs;   /* sorted by address; names point into the mapped image */
 static SgRange g_sg_act;               /* the activation-scoped statics, and their idle image */
@@ -184,7 +188,11 @@ static void sg_protect(int prot) {
         if (g_sg_on[i / 2] && g_sg_range[i].hi > g_sg_range[i].lo)
             CHECK(mprotect((void *)g_sg_range[i].lo, g_sg_range[i].hi - g_sg_range[i].lo, prot) == 0,
                   "static guard: mprotect over the guarded statics failed");
+    if (g_sg_rec_on)
+        CHECK(mprotect((void *)g_sg_rec.lo, g_sg_rec.hi - g_sg_rec.lo, prot) == 0,
+              "static guard: mprotect over the component-record arena failed");
 }
+static int sg_in_records(uintptr_t a) { return g_sg_rec_on && a >= g_sg_rec.lo && a < g_sg_rec.hi; }
 
 /* "file:name+off" for a guarded address, and "func+0xoff" for an instruction, into `b`. */
 static void sg_name_obj(char *b, size_t cap, uintptr_t a) {
@@ -231,20 +239,32 @@ static void sg_segv(int sig, siginfo_t *si, void *uc_) {
     uintptr_t pc = (uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
     char obj[256], fn[160], stack[512];
 
-    if (!g_sg_armed || si->si_code != SEGV_ACCERR || !sg_in_range(a)) {
+    int rec = sg_in_records(a);
+    if (!g_sg_armed || si->si_code != SEGV_ACCERR || (!rec && !sg_in_range(a))) {
         signal(sig, SIG_DFL);   /* not a guarded write: the instruction re-faults into the default action */
         return;
     }
     uintptr_t w = sg_writer(pc, stack, sizeof stack);
-    sg_name_obj(obj, sizeof obj, a);
+    size_t rec_size = rec ? c_alloc_record_size((const void *)a) : 0;
+    if (rec) {
+        uintptr_t off = (a - g_sg_rec.lo) % 4096, start = a - (rec_size ? off % rec_size : 0);
+        snprintf(obj, sizeof obj, "record%zu+%zu(block 0x%lx)", rec_size, (size_t)(a - start), (unsigned long)start);
+    } else
+        sg_name_obj(obj, sizeof obj, a);
     sg_name_pc(fn, sizeof fn, w);
+    if (rec && g_sg_mode == STATIC_GUARD_ABORT)
+        DFAILF("a flow wrote the component record %s from %s (pc 0x%lx; callers %s) without opening it: a record "
+               "is shared baseline state until cow_capture_host_record captures it into the writing flow's delta, "
+               "so the write reaches every sibling world. Take the record through its component's for-write "
+               "accessor", obj, fn, (unsigned long)(w - g_sg_bias), stack);
     if (g_sg_mode == STATIC_GUARD_ABORT)
         DFAILF("a flow wrote the browser module static %s from %s (pc 0x%lx; callers %s). A static is one value "
                "for every flow and realm: per-flow state belongs in a component record captured by "
                "cow_capture_host_record, a per-realm fact in the realm's record, a cache in the job that reads it",
                obj, fn, (unsigned long)(w - g_sg_bias), stack);
-    const SgSym *y = sg_find(&g_sg_objs, a);
-    size_t oi = y ? (size_t)(y - g_sg_objs.v) : (size_t)-1, h = ((w * 0x9E3779B97F4A7C15ull) ^ oi) % SG_SEEN_CAP;
+    const SgSym *y = rec ? NULL : sg_find(&g_sg_objs, a);
+    size_t oi = rec ? (size_t)-2 - rec_size : y ? (size_t)(y - g_sg_objs.v) : (size_t)-1;
+    size_t h = ((w * 0x9E3779B97F4A7C15ull) ^ oi) % SG_SEEN_CAP;
     int fresh = 1;
     for (size_t probes = 0; probes < SG_SEEN_CAP && g_sg_seen[h].pc; probes++, h = (h + 1) % SG_SEEN_CAP)
         if (g_sg_seen[h].pc == w && g_sg_seen[h].obj == oi) { fresh = 0; break; }
@@ -253,7 +273,8 @@ static void sg_segv(int sig, siginfo_t *si, void *uc_) {
         g_sg_seen[h].pc = w; g_sg_seen[h].obj = oi; g_sg_seen_n++;
         char line[1200];
         int m = snprintf(line, sizeof line, "@COWSTATIC part=%s static=%s writer=%s pc=0x%lx callers=%s\n",
-                         SG_PART_NAME[sg_part_of(a)], obj, fn, (unsigned long)(w - g_sg_bias), stack);
+                         rec ? "record" : SG_PART_NAME[sg_part_of(a)], obj, fn, (unsigned long)(w - g_sg_bias),
+                         stack);
         if (m > 0) (void)!write(2, line, (size_t)m < sizeof line ? (size_t)m : sizeof line - 1);
     }
     /* Let the one instruction retire: unprotect its page (and the next, for a straddling store) and trap after it. */
@@ -308,7 +329,7 @@ static void sg_init(void) {
     const char *parts = mode ? strchr(mode, ':') : NULL;
     size_t mlen = mode ? (parts ? (size_t)(parts - mode) : strlen(mode)) : 0;
     CHECK(!mode || (mlen == 6 && !strncmp(mode, "census", 6)) || (mlen == 5 && !strncmp(mode, "abort", 5)),
-          "APICLIENT_STATIC_GUARD takes `census` or `abort`, then optionally `:browser,qjs,lexbor`");
+          "APICLIENT_STATIC_GUARD takes `census` or `abort`, then optionally `:browser,qjs,lexbor,record`");
     g_sg_mode = !mode ? STATIC_GUARD_OFF : mlen == 6 ? STATIC_GUARD_CENSUS : STATIC_GUARD_ABORT;
     for (int k = 0; k < SG_PARTS; k++) {
         size_t n = strlen(SG_PART_NAME[k]);
@@ -319,6 +340,16 @@ static void sg_init(void) {
             g_sg_on[k] = !strncmp(at, SG_PART_NAME[k], n) && (at[n] == ',' || at[n] == '\0');
             at = strchr(at, ',');
         }
+    }
+    {
+        const char *at = parts;
+        g_sg_rec_on = parts == NULL;
+        while (at && !g_sg_rec_on) {
+            at++;
+            g_sg_rec_on = !strncmp(at, "record", 6) && (at[6] == ',' || at[6] == '\0');
+            at = strchr(at, ',');
+        }
+        if (!c_alloc_record_arena(&g_sg_rec.lo, &g_sg_rec.hi)) g_sg_rec_on = 0;
     }
     { void *warm[1]; (void)backtrace(warm, 1); }   /* backtrace's first call loads the unwinder; not in a handler */
     CHECK(sigaltstack(&ss, NULL) == 0, "static guard: sigaltstack");
@@ -391,6 +422,16 @@ StaticGuardMode static_guard_set_mode(StaticGuardMode mode) {
 }
 StaticGuardMode static_guard_mode(void) { return g_sg_mode; }
 
+void static_guard_record_open(const void *p, size_t n) {
+    uintptr_t lo, hi;
+
+    /* A record a component still allocates outside the arena is not guarded, so there is nothing to open. */
+    if (g_sg_state != SG_READY || !g_sg_armed || !n || !sg_in_records((uintptr_t)p)) return;
+    lo = (uintptr_t)p & ~(uintptr_t)(g_sg_page - 1);
+    hi = ((uintptr_t)p + n + (uintptr_t)g_sg_page - 1) & ~(uintptr_t)(g_sg_page - 1);
+    CHECK(mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE) == 0, "static guard: opening a record failed");
+}
+
 void static_guard_probe_write(void) { g_static_guard_probe++; }
 void static_guard_activation_probe_set(int v) { g_static_guard_activation_probe = v; }
 
@@ -400,6 +441,7 @@ void static_guard_route(int current) { (void)current; }
 void static_guard_step(int open) { (void)open; }
 int static_guard_armed(void) { return 0; }
 void static_guard_probe_write(void) {}
+void static_guard_record_open(const void *p, size_t n) { (void)p; (void)n; }
 void static_guard_activation_probe_set(int v) { (void)v; }
 StaticGuardMode static_guard_set_mode(StaticGuardMode mode) { (void)mode; return STATIC_GUARD_OFF; }
 StaticGuardMode static_guard_mode(void) { return STATIC_GUARD_OFF; }

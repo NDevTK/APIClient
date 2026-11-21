@@ -35,6 +35,7 @@
 #include "core/events/event_target.h"
 #include "core/events/message_event.h"
 #include "core/events/message_port.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include "solver/flow.h"   /* flow_running_world, flow_running_continues: whose timeline a port is */
@@ -289,7 +290,7 @@ static void port_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, d->entangled);
     JS_FreeValueRT(rt, d->queue);
     JS_FreeValueRT(rt, d->target);
-    free(d);
+    c_free_record(d);
 }
 
 /* §9.4.2's two slots are OWNED by the channel, so they are released with it and marked while it lives — the
@@ -927,8 +928,7 @@ static JSValue port_new(JSContext *ctx)
     obj = JS_NewObjectProtoClass(ctx, proto, g_port_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) return obj;
-    d = lexbor_calloc(1, sizeof *d);
-    CHECK(d != NULL, "message port: OOM building a MessagePort");
+    d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     d->entangled = d->queue = d->target = JS_UNDEFINED;
     d->realm = ctx;   /* §9.4.4's relevant realm, taken where the port is created */
     d->creator = flow_running_world();
