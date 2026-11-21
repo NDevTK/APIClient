@@ -13,17 +13,17 @@
 
 static const char HTML_REFIREFRAME[] =
     "<!doctype html><html><body>"
-    "<div id='rffOut'></div>"
+    "<div id='zqFrameSink'></div>"
     "<script>"
-    "var rffFrag = decodeURIComponent(location.hash.slice(1));"
-    "var rffF = document.createElement('iframe');"
-    "rffF.onload = function rffLoad() {"
-    " if (rffF.contentDocument.URL === 'https://x.test/rfframe.html')"
-    "  document.getElementById('rffOut').innerHTML = rffFrag; };"
-    "rffF.src = 'https://x.test/rfframe.html';"
-    "document.body.appendChild(rffF);"
-    "var rffTicks = 0;"
-    "(function rffTick() { if (++rffTicks < 2000) setTimeout(rffTick, 0); })();"
+    "var zqFrag = decodeURIComponent(location.hash.slice(1));"
+    "var zqF = document.createElement('iframe');"
+    "zqF.onload = function zqLoad() {"
+    " if (zqF.contentDocument.URL === 'https://x.test/rfframe.html')"
+    "  document.getElementById('zqFrameSink').innerHTML = zqFrag; };"
+    "zqF.src = 'https://x.test/rfframe.html';"
+    "document.body.appendChild(zqF);"
+    "var zqTicks = 0;"
+    "(function zqTick() { if (++zqTicks < 2000) setTimeout(zqTick, 0); })();"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
