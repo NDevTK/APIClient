@@ -68,6 +68,22 @@ function _astPathParamDomains(method) {
   return out.length ? out : null;
 }
 
+/* The address of the document `analysis` was built for, as the view `tab` states it: the view's own address
+   when the view is that document (URL equality with exclude fragments, so the fragment the browser shows is
+   kept), and `analysis.sourceUrl` when the view is a document joined into the instance that analysed its
+   embedder (a same-origin sub-frame realm, bridge.js's admit), whose address is not where the records were
+   observed. `null` while the view has no address (getDoc's empty string until CONTENT_SEED fills it).
+   Named residual. Not covered: a joined document's own records (its own scripts' requests and sinks) are
+   filed under the instance root's address, because the analysis states no document per record. Next diff
+   builds: the engine's record naming the document whose realm made it, filed under that document's view.
+   Absence shows as a sub-frame's sink rooted in the sub-frame's own location carrying its embedder's
+   address. */
+function _analysedPageUrl(tab, analysis) {
+  if (tab.url === undefined || tab.url === "") return null;
+  var own = new URL(tab.url), analysed = new URL(analysis.sourceUrl);
+  own.hash = ""; analysed.hash = "";
+  return own.href === analysed.href ? tab.url : analysis.sourceUrl;
+}
 /* Merges each analysis in `results` into the document view `tab`: registers the @H call sites as methods and
    flat endpoint records, and files the @S findings. */
 function mergeASTResultsIntoVDD(tab, results) {
@@ -78,6 +94,7 @@ function mergeASTResultsIntoVDD(tab, results) {
        observed nothing: bridge.js writes `fetchCallSites`, `securitySinks` and `_park` only where an @RESULT
        document arrived. There is nothing to merge. */
     if (!analysisHasDocument(analysis)) continue;
+    var _pageUrl = _analysedPageUrl(tab, analysis);
 
     /* `tab.probeResults` is written by the systems that probe (lib/req2proto.js through
        lib/discovery-probe.js, and lib/response-decode.js). The engine issues no request, so its result
@@ -133,7 +150,7 @@ function mergeASTResultsIntoVDD(tab, results) {
          document's url, and the analysis sourceUrl only when the view has none. An address whose origin is a
          shape is registered like any other, filed under that shape and never under the script's host: a
          domain-annotated shape is a first-class output. */
-      var _addr = astCallSiteAddress(callSite.url, (tab && tab.url) ? tab.url : analysis.sourceUrl);
+      var _addr = astCallSiteAddress(callSite.url, _pageUrl !== null ? _pageUrl : analysis.sourceUrl);
       var interfaceName = _addr.originKnown ? extractInterfaceName(_addr.url) : _addr.host;
 
       var _learned = learnFromAstCallSite(tab, interfaceName, callSite, analysis.sourceUrl);
@@ -218,7 +235,7 @@ function mergeASTResultsIntoVDD(tab, results) {
             source: _addr.originKnown ? "ast_analysis" : "ast_shape_origin",
             /* `null` is this record's one spelling of "no document address was known". An `undefined` would be
                dropped by chrome.runtime.sendMessage and reach the popup as a missing key. */
-            pageUrl: tab.url === undefined ? null : tab.url,
+            pageUrl: _pageUrl,
             /* The headers the bundle attached, each a literal or opaque. endpoint.c writes the `headers` key only
                where one was learned, so a missing key is "nothing was observed" and becomes null, and a
                present one is asserted to be the non-empty record it can only be. */
@@ -298,7 +315,7 @@ function mergeASTResultsIntoVDD(tab, results) {
          document to re-visit. */
       tab._securityFindings.push({
         sourceUrl: analysis.sourceUrl,
-        pageUrl: tab.url ? tab.url : null,
+        pageUrl: _pageUrl,
         securitySinks: secSinks,
       });
       console.debug("[AST:merge] Security findings for %s: %d sinks", analysis.sourceUrl, secSinks.length);
