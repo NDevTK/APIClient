@@ -6,8 +6,9 @@
  * other flow, and a per-realm fact kept there answers every realm with one value. The native dev link
  * (engine/build.mjs's nativeProgram) gathers every engine/host/browser object's .data and .bss into two
  * page-aligned output sections bounded by `__cowguard_{data,bss}_{start,stop}`, and this component maps them
- * read-only exactly while a delta is current (cow.c's capture route), which is when a flow's writes are
- * captured. A link without the sections (release, WASM, a sanitizer) leaves the guard unarmed and costs nothing.
+ * read-only exactly while a flow steps (engine.c's step, from flow_step through its end-of-checkpoint hook)
+ * with its capture route current (cow.c): the writes the flow's delta captures. The scheduler's own work
+ * around a step, and an engine-bookkeeping or compile bracket inside one, are not a flow's writes. A link without the sections (release, WASM, a sanitizer) leaves the guard unarmed and costs nothing.
  *
  * A fault in the range names the static and its writer. By default it is a DFAIL. With
  * `APICLIENT_STATIC_GUARD=census` in the environment the write is single-stepped through and recorded once per
@@ -15,9 +16,11 @@
 #ifndef ENGINE_HOST_SOLVER_STATIC_GUARD_H
 #define ENGINE_HOST_SOLVER_STATIC_GUARD_H
 
-/* Map the guarded statics read-only when `flow_running` is nonzero and writable otherwise. Called by cow.c at
-   every change of the capture route; idempotent for an unchanged answer. */
-void static_guard_route(int flow_running);
+/* The two halves of "a flow's write": whether a capture route is current (cow.c, at every change of it) and
+   whether a step is open (engine.c, at each change of its step depth). The statics are read-only while both
+   hold; each call is idempotent for an unchanged answer. */
+void static_guard_route(int current);
+void static_guard_step(int open);
 
 /* Whether the running binary carries the guarded sections and the guard is installed. */
 int static_guard_armed(void);

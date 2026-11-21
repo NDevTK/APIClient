@@ -10927,10 +10927,11 @@ TF_UNIT void nested_entry_selftest(JSContext *ctx)
 #endif
 
 /* @STATICGUARD: the browser statics' write guard (solver/static_guard.c) traps a flow's write and only that. The
-   positive control is a child that makes a capture route current and writes the guard's probe, which must end
-   it on the guard's DFAIL naming the probe (or, under census, exit having printed the probe's `@COWSTATIC`
-   line). The negative controls run here: the probe written with no route current, and a static of this file
-   written with one current, both of which must retire. An unarmed binary (a link without the guard's script)
+   positive control is a child that opens a step with a capture route current and writes the guard's probe,
+   which must end it on the guard's DFAIL naming the probe (or, under census, exit having printed the probe's
+   `@COWSTATIC` line). The negative controls run here and must retire: the probe written with no route, the
+   probe written with a route and no step (the scheduler's own time beside a switched-in flow), and a static of
+   this file written inside a step. An unarmed binary (a link without the guard's script)
    states so and asks nothing. */
 #if APICLIENT_DEV && !defined(__EMSCRIPTEN__)
 static int g_tf_sg_unguarded;
@@ -10949,7 +10950,10 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
     static_guard_probe_write();   /* no route: not a flow write */
     d = cow_delta_new();
     cow_set_current(d);
-    g_tf_sg_unguarded++;          /* a route, but not a browser static */
+    static_guard_probe_write();   /* a route and no step: the scheduler's write */
+    static_guard_step(1);
+    g_tf_sg_unguarded++;          /* a step, but not a browser static */
+    static_guard_step(0);
     cow_set_current(NULL);
     cow_delta_release(ctx, d);
     CHECK(pipe(fds) == 0, "the static-guard witness could not open its pipe");
@@ -10963,6 +10967,7 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
         dup2(fds[1], 2);
         close(fds[0]);
         cow_set_current(cow_delta_new());
+        static_guard_step(1);
         static_guard_probe_write();
         _exit(0);
     }

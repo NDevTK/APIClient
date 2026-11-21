@@ -86,6 +86,7 @@
 #include "solver/pick_ledger.h"   /* the observer of every dispatch and its tenure */
 #include "solver/lineage.h"      /* the requests a tagged member's lineage parks */
 #include "solver/stretch_census.h"  /* the work between two suspend-point offers, by the pass that retired it */
+#include "solver/static_guard.h"    /* the browser statics are read-only while a step is open */
 #include <math.h>
 #include <time.h>
 #include <stdlib.h>
@@ -16184,6 +16185,7 @@ static int engine_sched_slice(void) {
                nested driver. */
             int prev_reclaim = engine_reclaim_set(1);
             g_in_step++;
+            static_guard_step(1);
             /* The scheduler's pick is behind this line (solve_seed_candidates, flow_next_to_run, the context switch,
                solve_flow_begin), and the flow is switched in but has executed nothing. `detail` is the switch count:
                a stray completion with it unchanged is the seeding or the pick, one with it just incremented is the
@@ -16389,6 +16391,7 @@ static int engine_sched_slice(void) {
             /* What this step retired, its tail included: the aging charge and the overrun test's operand. */
             const int64_t step_work = g_service_work - step_work0;
             g_in_step--;
+            static_guard_step(g_in_step > 0);
             engine_reclaim_set(prev_reclaim);
             /* The charge, billed to the flow that ran: `flow_age_running` bills whoever the registry says is
                running, which is the flow this step advanced only while nothing since the switch-in changed it

@@ -287,12 +287,15 @@ static void sg_init(void) {
     }
 }
 
-void static_guard_route(int flow_running) {
+static int g_sg_route, g_sg_step;
+static void sg_rearm(void) {
     if (g_sg_state == SG_UNINIT) sg_init();
-    if (g_sg_state != SG_READY || !!flow_running == g_sg_armed) return;
-    g_sg_armed = !!flow_running;
+    if (g_sg_state != SG_READY || (g_sg_route && g_sg_step) == g_sg_armed) return;
+    g_sg_armed = g_sg_route && g_sg_step;
     sg_protect(g_sg_armed ? PROT_READ : PROT_READ | PROT_WRITE);
 }
+void static_guard_route(int current) { g_sg_route = !!current; sg_rearm(); }
+void static_guard_step(int open) { g_sg_step = !!open; sg_rearm(); }
 
 int static_guard_armed(void) { return g_sg_state == SG_READY; }
 
@@ -300,7 +303,8 @@ void static_guard_probe_write(void) { g_static_guard_probe++; }
 
 #else
 
-void static_guard_route(int flow_running) { (void)flow_running; }
+void static_guard_route(int current) { (void)current; }
+void static_guard_step(int open) { (void)open; }
 int static_guard_armed(void) { return 0; }
 void static_guard_probe_write(void) {}
 
