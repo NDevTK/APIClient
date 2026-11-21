@@ -375,14 +375,31 @@ static char *loc_component(const UrlRecord *rec, bool want_query)
    is installed as bytes and so carries no provenance. Next diff builds: the child's address installed as the
    value its navigation computed (document_set_url's form). Absence shows as: a frame's location.search read as
    a concrete string on a path whose navigation URL derived from location.hash. */
-static bool loc_attacker_addressed(JSContext *ctx, const UrlRecord *rec)
+static bool loc_attacker_addressed(JSContext *ctx, const char *scheme)
 {
     JSValueConst proxy;
 
     if (loc_document_is_null(ctx)) return false;
     proxy = document_window_proxy(ctx);
-    return window_proxy_is_top_level(proxy) && !window_proxy_opened_by_page(proxy) &&
-           url_scheme_is_http_s(rec->scheme);
+    return window_proxy_is_top_level(proxy) && !window_proxy_opened_by_page(proxy) && url_scheme_is_http_s(scheme);
+}
+
+/* The scheme of this realm's document address, read off its serialization rather than parsed: URL §4.5 "URL
+   serializing" begins with the scheme and U+003A (:), and a scheme holds no colon. A getter asks its cut question
+   with it because a parse charges host work, and a step that rests to ask again retires none before the rest.
+   Owned. */
+static char *loc_address_scheme(JSContext *ctx)
+{
+    const char *addr = loc_document_is_null(ctx) ? "about:blank" : document_url(ctx);
+    const char *colon = strchr(addr, ':');
+    char *out;
+
+    CHECK(colon != NULL, "this realm's document address is no serialized URL — the document asserts it has one");
+    out = malloc((size_t)(colon - addr) + 1);
+    CHECK(out != NULL, "location: OOM reading the address's scheme");
+    memcpy(out, addr, (size_t)(colon - addr));
+    out[colon - addr] = 0;
+    return out;
 }
 
 char *location_attack_address(const char *address, const char *src, const char *read)
@@ -424,7 +441,7 @@ char *location_attack_address(const char *address, const char *src, const char *
    String in every world. */
 static JSValue loc_source(JSContext *ctx, const UrlRecord *rec, bool want_query)
 {
-    DCHECK(loc_attacker_addressed(ctx, rec),
+    DCHECK(loc_attacker_addressed(ctx, rec->scheme),
            "an attacker URL source was minted for a Location whose address no attacker navigation produces");
     return want_query
         ? concolic_source_wrap(ctx, LOCATION_SEARCH_SHAPE, LOCATION_SEARCH_SRC,
@@ -437,7 +454,7 @@ static JSValue loc_source(JSContext *ctx, const UrlRecord *rec, bool want_query)
    component of the address the page or the standard computed, derived where that address is a value. */
 static JSValue loc_search_or_hash(JSContext *ctx, const UrlRecord *rec, bool want_query)
 {
-    if (loc_attacker_addressed(ctx, rec)) return loc_source(ctx, rec, want_query);
+    if (loc_attacker_addressed(ctx, rec->scheme)) return loc_source(ctx, rec, want_query);
     return loc_of_address(ctx, loc_component(rec, want_query), want_query ? "search" : "hash");
 }
 
@@ -456,7 +473,7 @@ static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
     JSValue addr, q, h, v;
     int observed;
 
-    if (!loc_attacker_addressed(ctx, rec))
+    if (!loc_attacker_addressed(ctx, rec->scheme))
         return loc_of_address(ctx, url_serialize(rec, /*exclude_fragment*/ false), "href");
     addr = document_url_value(ctx);
     if (concolic_is(addr)) {
@@ -545,13 +562,12 @@ static JSValue js_loc_get(JSContext *ctx, JSValueConst this_val, int magic)
     return v;
 }
 
-/* The members' getter steps as one step machine, magic the member index. Its first stage rests before a member
+/* The members' getter steps as one step machine, magic the member index. Its one stage rests before a member
    that reads the attacker sources (search, hash, and href, which serializes both): the solver may ask for a
-   snapshot standing before the read (concolic_source_cut_due), which the read waits for by yielding into the
-   second stage, so the re-entry reads without parsing the address again. Every other member reads at once. */
+   snapshot standing before the read (concolic_source_cut_due), which the read waits for by yielding and asking
+   again. Every other member reads at once. */
 #define LOC_GET_STAGES(X) \
-    X(LOC_GET_READ, "HTML §7.2.4 The Location interface: the attribute's getter steps") \
-    X(LOC_GET_CUT, "HTML §7.2.4 The Location interface: the attribute's getter steps, past the source cut")
+    X(LOC_GET_READ, "HTML §7.2.4 The Location interface: the attribute's getter steps")
 enum { IDL_STEP_STAGE_BASE(LOC_GET_STAGES) LOC_GET_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const LOC_GET_STEPS[] = { LOC_GET_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -568,23 +584,17 @@ static int loc_get_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
 
     (void)st; (void)argc; (void)argv; (void)out_cb; (void)out_argc;
     JS_FreeValue(ctx, cb_result);
-    DCHECK(hdr->stage == LOC_GET_READ || (hdr->stage == LOC_GET_CUT && (magic == LOC_HREF || magic == LOC_SEARCH ||
-                                                                       magic == LOC_HASH)),
-           "a Location getter resumed into a stage §7.2.4 does not have");
-    if (hdr->stage == LOC_GET_READ && !loc_brand(ctx, hdr->this_val)) return -1;
-    if (hdr->stage == LOC_GET_READ && (magic == LOC_HREF || magic == LOC_SEARCH || magic == LOC_HASH)) {
-        UrlRecord rec;
-        bool attacker;
+    DCHECK(hdr->stage == LOC_GET_READ, "a Location getter resumed into a stage §7.2.4 does not have");
+    if (!loc_brand(ctx, hdr->this_val)) return -1;
+    if (magic == LOC_HREF || magic == LOC_SEARCH || magic == LOC_HASH) {
+        char *scheme = loc_address_scheme(ctx);
+        bool attacker = loc_attacker_addressed(ctx, scheme);
 
-        loc_url(ctx, &rec);
-        attacker = loc_attacker_addressed(ctx, &rec);
-        url_record_free(&rec);
+        free(scheme);
         if (attacker && ((magic == LOC_HREF && concolic_source_cut_due(SRCS, 2)) ||
                          (magic == LOC_SEARCH && concolic_source_cut_due(SRCS, 1)) ||
-                         (magic == LOC_HASH && concolic_source_cut_due(SRCS + 1, 1)))) {
-            hdr->stage = LOC_GET_CUT;
+                         (magic == LOC_HASH && concolic_source_cut_due(SRCS + 1, 1))))
             return JS_STEP_YIELD;
-        }
     }
     *presult = js_loc_get(ctx, hdr->this_val, magic);
     return JS_IsException(*presult) ? -1 : JS_STEP_DONE;

@@ -31797,8 +31797,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 /* Whether this entry continues a step that yielded to re-ask (JS_FlowStepReask), whose dispatch
                    was counted at that step's own entry. */
                 int reentered;
-                /* The stage it was entered at: a re-ask that yields into a later stage continues past its work. */
-                uint16_t stage_at;
                 int st;
                 g_step_chain = tf_top; g_step_running = h;
                 /* THE STAGE IS A SPEC STEP, ASSERTED WHERE EVERY MACHINE PASSES. A converted machine declares
@@ -31817,7 +31815,6 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        counted there. */
                     reentered = h->reask;
                     h->reask = 0;
-                    stage_at = h->stage;
                     step_at = js_flow_work_pos();
                     if (!reentered) {
                         FLOW_WORK_COUNT();
@@ -31829,12 +31826,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                            "of any world; the parse production that reached it must do the work in the parser");
                     st = h->def->step(step_realm(ctx, h), stt, ret_val, &cb, &cbn);
                     step_stage_check(h, "after");
-                    DCHECKF(!h->reask || (st == JS_STEP_YIELD && (h->stage != stage_at ||
-                                                                  js_flow_work_pos() == step_at + !reentered)),
+                    DCHECKF(!h->reask || (st == JS_STEP_YIELD && js_flow_work_pos() == step_at + !reentered),
                             "a step machine declared a re-ask and returned %d having retired %llu units past its "
-                            "dispatch at the stage it re-enters — the re-entry is not counted and repeats that "
-                            "stage, so its work before the ask would be retired twice; ask before the work, or "
-                            "yield into a stage past it", st,
+                            "dispatch — a re-ask yields with no progress and its next entry is not counted, so "
+                            "the step before the ask must retire nothing", st,
                             (unsigned long long)(js_flow_work_pos() - step_at - !reentered));
                     step_request_check(ctx, h, st, abrupt_in);
                 }
