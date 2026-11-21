@@ -17,6 +17,8 @@
 //   close          the sink runs under a close request; the test presses Escape: FIRED
 //   type           a user-input delivery, the sink is the typed value; the test types the stated text: FIRED
 //   no-acts        the sink fires at load and the PoC lists no step: FIRED unaided
+//   frame          the sink fires in a same-origin iframe's load handler once the frame stands at its address, so
+//                  the re-fire answers the frame's document load from its recipe: FIRED unaided
 //   two-sessions   the no-acts finding verified twice: both FIRED, under two markers, and a post of the first
 //                  session's marker from the delivered page (the test standing in for a page that kept it) is
 //                  no hit of the second
@@ -58,6 +60,9 @@ const PAGES = {
   "/type.html": `<input id=q style="position:absolute;left:40px;top:40px"><div id=out style="position:absolute;top:100px"></div>
 <script>q.addEventListener("input",(e)=>{ if(!e.isTrusted) return; out.innerHTML=q.value; });</script>`,
   "/load.html": `<button id=go>go</button><div id=out></div><script>out.innerHTML=decodeURIComponent(location.hash.slice(1));</script>`,
+  "/frame.html": `<div id=out></div><iframe id=f src="/frame-inner.html"></iframe>
+<script>f.onload=()=>{ if(f.contentDocument.URL.endsWith("/frame-inner.html")) out.innerHTML=decodeURIComponent(location.hash.slice(1)); };</script>`,
+  "/frame-inner.html": `<p>inner</p>`,
   "/query.html": `<div id=out></div><script>out.innerHTML=decodeURIComponent(location.search.slice(1));</script>`,
   "/keyed.html": `<div id=out></div><script>out.innerHTML=new URLSearchParams(location.search).get("q");</script>`,
   "/name.html": `<div id=out></div><script>out.innerHTML=window.name;</script>`,
@@ -89,6 +94,7 @@ const CASES = {
   close: { page: "/close.html", perform: true, expect: (st, v) => FIRED.test(v) && hit(st) },
   type: { page: "/type.html", perform: true, expect: (st, v) => FIRED.test(v) && hit(st) && st.typed.text.includes(".postMessage(") },
   "no-acts": LOAD,
+  frame: { page: "/frame.html", perform: false, expect: (st, v) => FIRED.test(v) && hit(st) && st.acts === null },
   "two-sessions": Object.assign({}, LOAD, { sessions: 2 }),
   invented: { page: "/load.html", perform: false, recipeDigest: "0".repeat(64), undeliverable: true,
               expect: (st, v) => /^not deliverable/.test(v) && /no record of the finding's recipe/.test(v) },
