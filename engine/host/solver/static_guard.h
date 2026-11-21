@@ -10,9 +10,13 @@
  * with its capture route current (cow.c): the writes the flow's delta captures. The scheduler's own work
  * around a step, and an engine-bookkeeping or compile bracket inside one, are not a flow's writes. A link without the sections (release, WASM, a sanitizer) leaves the guard unarmed and costs nothing.
  *
- * A fault in the range names the static and its writer. By default it is a DFAIL. With
- * `APICLIENT_STATIC_GUARD=census` in the environment the write is single-stepped through and recorded once per
- * (static, writing instruction) as one `@COWSTATIC` line on stderr, so one run states every gap it reaches. */
+ * `APICLIENT_STATIC_GUARD` in the environment picks the mode. `abort`: a fault in the range is a DFAIL naming the
+ * static and its writer. `census`: the write is single-stepped through and recorded once per (static, writing
+ * instruction) as one `@COWSTATIC` line on stderr, so one run states every gap it reaches. Unset: the guard is
+ * linked and its coverage asserted, and nothing is protected.
+ * Named residual. Not covered: a dev run without the variable traps nothing. Next diff builds: `abort` as the
+ * default, once the census over the native fixture set has no rows. Absence shows as: `@COWSTATIC` rows in a
+ * census run of a fixture document. */
 #ifndef ENGINE_HOST_SOLVER_STATIC_GUARD_H
 #define ENGINE_HOST_SOLVER_STATIC_GUARD_H
 
@@ -24,6 +28,12 @@ void static_guard_step(int open);
 
 /* Whether the running binary carries the guarded sections and the guard is installed. */
 int static_guard_armed(void);
+
+typedef enum { STATIC_GUARD_OFF, STATIC_GUARD_ABORT, STATIC_GUARD_CENSUS } StaticGuardMode;
+/* The mode the environment chose, and a change of it outside every step (static_guard_selftest arms its own
+   controls); answers the previous mode. */
+StaticGuardMode static_guard_mode(void);
+StaticGuardMode static_guard_set_mode(StaticGuardMode mode);
 
 /* Write the guard's probe, a static the linker script places in the guarded data: the positive control a fixture
    calls from inside a flow, which must fault (or, under census, print its `@COWSTATIC` line). */

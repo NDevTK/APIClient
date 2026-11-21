@@ -35,7 +35,7 @@ typedef struct { SgSym *v; size_t n, cap; } SgSyms;
 enum { SG_UNINIT, SG_UNLINKED, SG_READY };
 static int g_sg_state = SG_UNINIT;
 static int g_sg_armed;
-static int g_sg_census;
+static StaticGuardMode g_sg_mode;
 static SgRange g_sg_range[2];
 static uintptr_t g_sg_bias;
 static SgSyms g_sg_objs, g_sg_funcs;   /* sorted by address; names point into the mapped image */
@@ -209,7 +209,7 @@ static void sg_segv(int sig, siginfo_t *si, void *uc_) {
     uintptr_t w = sg_writer(pc, stack, sizeof stack);
     sg_name_obj(obj, sizeof obj, a);
     sg_name_pc(fn, sizeof fn, w);
-    if (!g_sg_census)
+    if (g_sg_mode == STATIC_GUARD_ABORT)
         DFAILF("a flow wrote the browser module static %s from %s (pc 0x%lx; callers %s). A static is one value "
                "for every flow and realm: per-flow state belongs in a component record captured by "
                "cow_capture_host_record, a per-realm fact in the realm's record, a cache in the job that reads it",
@@ -268,7 +268,7 @@ static void sg_init(void) {
     const char *mode = getenv("APICLIENT_STATIC_GUARD");
     CHECK(!mode || !strcmp(mode, "census") || !strcmp(mode, "abort"),
           "APICLIENT_STATIC_GUARD takes `census` or `abort`");
-    g_sg_census = mode && !strcmp(mode, "census");
+    g_sg_mode = !mode ? STATIC_GUARD_OFF : !strcmp(mode, "census") ? STATIC_GUARD_CENSUS : STATIC_GUARD_ABORT;
     { void *warm[1]; (void)backtrace(warm, 1); }   /* backtrace's first call loads the unwinder; not in a handler */
     CHECK(sigaltstack(&ss, NULL) == 0, "static guard: sigaltstack");
     memset(&sa, 0, sizeof sa);
@@ -279,7 +279,7 @@ static void sg_init(void) {
     sa.sa_sigaction = sg_trap;
     CHECK(sigaction(SIGTRAP, &sa, NULL) == 0, "static guard: sigaction SIGTRAP");
     g_sg_state = SG_READY;
-    if (g_sg_census) {
+    if (g_sg_mode == STATIC_GUARD_CENSUS) {
         char line[160];
         int m = snprintf(line, sizeof line, "@COWSTATIC-ARMED objects=%zu bytes=%lu\n", g_sg_objs.n,
                          (unsigned long)((g_sg_range[0].hi - g_sg_range[0].lo) + (g_sg_range[1].hi - g_sg_range[1].lo)));
@@ -290,14 +290,25 @@ static void sg_init(void) {
 static int g_sg_route, g_sg_step;
 static void sg_rearm(void) {
     if (g_sg_state == SG_UNINIT) sg_init();
-    if (g_sg_state != SG_READY || (g_sg_route && g_sg_step) == g_sg_armed) return;
-    g_sg_armed = g_sg_route && g_sg_step;
+    if (g_sg_state != SG_READY) return;
+    int want = g_sg_mode != STATIC_GUARD_OFF && g_sg_route && g_sg_step;
+    if (want == g_sg_armed) return;
+    g_sg_armed = want;
     sg_protect(g_sg_armed ? PROT_READ : PROT_READ | PROT_WRITE);
 }
 void static_guard_route(int current) { g_sg_route = !!current; sg_rearm(); }
 void static_guard_step(int open) { g_sg_step = !!open; sg_rearm(); }
 
 int static_guard_armed(void) { return g_sg_state == SG_READY; }
+
+StaticGuardMode static_guard_set_mode(StaticGuardMode mode) {
+    StaticGuardMode was = g_sg_mode;
+    DCHECK(g_sg_state == SG_READY && !g_sg_armed,
+           "the static guard's mode changed while it is not installed or while a step is open");
+    g_sg_mode = mode;
+    return was;
+}
+StaticGuardMode static_guard_mode(void) { return g_sg_mode; }
 
 void static_guard_probe_write(void) { g_static_guard_probe++; }
 
@@ -307,5 +318,7 @@ void static_guard_route(int current) { (void)current; }
 void static_guard_step(int open) { (void)open; }
 int static_guard_armed(void) { return 0; }
 void static_guard_probe_write(void) {}
+StaticGuardMode static_guard_set_mode(StaticGuardMode mode) { (void)mode; return STATIC_GUARD_OFF; }
+StaticGuardMode static_guard_mode(void) { return STATIC_GUARD_OFF; }
 
 #endif

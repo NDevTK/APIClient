@@ -10938,15 +10938,17 @@ static int g_tf_sg_unguarded;
 TF_UNIT void static_guard_selftest(JSContext *ctx)
 {
     char out[8192];
-    int fds[2], status = 0, census = getenv("APICLIENT_STATIC_GUARD") &&
-                                     !strcmp(getenv("APICLIENT_STATIC_GUARD"), "census");
+    int fds[2], status = 0, census;
     size_t n = 0;
     ssize_t got;
     pid_t pid;
     CowDelta *d;
+    StaticGuardMode was;
 
     static_guard_route(0);   /* arms the guard's first use outside every flow */
     if (!static_guard_armed()) { printf("@STATICGUARD {\"armed\":0}\n"); return; }
+    census = static_guard_mode() == STATIC_GUARD_CENSUS;
+    was = static_guard_set_mode(census ? STATIC_GUARD_CENSUS : STATIC_GUARD_ABORT);
     static_guard_probe_write();   /* no route: not a flow write */
     d = cow_delta_new();
     cow_set_current(d);
@@ -10977,6 +10979,7 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
     out[n] = '\0';
     close(fds[0]);
     CHECK(waitpid(pid, &status, 0) == pid, "the static-guard witness lost its child");
+    static_guard_set_mode(was);
     int aborted = WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
     int named = strstr(out, "g_static_guard_probe") != NULL;
     printf("@STATICGUARD {\"armed\":1,\"census\":%d,\"childAborted\":%d,\"childExit\":%d,\"named\":%d}\n",
