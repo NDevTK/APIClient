@@ -1679,9 +1679,17 @@ static void park_map_free(ParkPtrMap *m) { free(m->k); free(m->v); memset(m, 0, 
 #define PARK_SERIAL_KEY(serial) ((const void *)(uintptr_t)(serial))
 
 /* The born table of one end of the round trip: the objects by ordinal (one counted reference each) and, at the
-   writer, by pointer. `limit` hides ordinals above it from born_name, so a record's own objects are not names
-   while its bytes are written again. */
-typedef struct { JSValue *objs; uint32_t n, cap, limit; ParkPtrMap map; } ParkBorn;
+   writer, by pointer, and the closed cells the same way in their own ordinals. `limit` and `cell_limit` hide
+   ordinals above them from the names, so a record's own objects and cells are not names while its bytes are
+   written again. */
+typedef struct {
+    JSValue *objs;
+    uint32_t n, cap, limit;
+    ParkPtrMap map;
+    void **cells;
+    uint32_t n_cells, cap_cells, cell_limit;
+    ParkPtrMap cell_map;
+} ParkBorn;
 static ParkBorn g_park_born;
 static uint32_t park_born_name(JSValueConst v, void *opaque)
 {
@@ -1707,11 +1715,42 @@ static void park_born_built(JSValueConst obj, void *opaque)
     park_map_put(&b->map, JS_VALUE_GET_PTR(obj), b->n);
     b->limit = b->n;
 }
+static uint32_t park_born_cell_name(const void *cell, void *opaque)
+{
+    ParkBorn *b = opaque;
+    uint32_t n = park_map_get(&b->cell_map, cell);
+    return n <= b->cell_limit ? n : 0;
+}
+static void *park_born_cell(uint32_t name, void *opaque)
+{
+    ParkBorn *b = opaque;
+
+    if (name < 1 || name > b->cell_limit) return NULL;
+    JS_VarRefRef(b->cells[name - 1]);
+    return b->cells[name - 1];
+}
+static void park_born_cell_built(void *cell, void *opaque)
+{
+    ParkBorn *b = opaque;
+
+    if (b->n_cells == b->cap_cells) {
+        b->cap_cells = b->cap_cells ? b->cap_cells * 2 : 16;
+        b->cells = realloc(b->cells, sizeof *b->cells * b->cap_cells);
+        CHECK(b->cells != NULL, "the cold tier could not grow its born-cell table");
+    }
+    JS_VarRefRef(cell);
+    b->cells[b->n_cells++] = cell;
+    park_map_put(&b->cell_map, cell, b->n_cells);
+    b->cell_limit = b->n_cells;
+}
 static void park_born_free(ParkBorn *b)
 {
     for (uint32_t i = 0; i < b->n; i++) JS_FreeValue(pending_ctx(), b->objs[i]);
+    for (uint32_t i = 0; i < b->n_cells; i++) JS_VarRefUnref(pending_ctx(), b->cells[i]);
     free(b->objs);
+    free(b->cells);
     park_map_free(&b->map);
+    park_map_free(&b->cell_map);
     memset(b, 0, sizeof *b);
 }
 
@@ -1915,7 +1954,8 @@ static bool park_born_name_all(const ParkVals *pv, uint32_t floor, ParkCrossKind
     uint32_t n = JS_FlowGraphAnchors(g, &anchors);
     ParkVals fresh = { 0 };
     const JSFlowGraphCross x = { park_born_name, NULL, park_born_built, &g_park_born, true, park_script_name,
-                                 NULL, park_host_name, NULL, park_timeline_name, NULL };
+                                 NULL, park_host_name, NULL, park_timeline_name, NULL, park_born_cell_name, NULL,
+                                 park_born_cell_built };
     bool ok = true;
 
     for (uint32_t i = 0; i < n; i++)
@@ -1954,7 +1994,7 @@ static uint8_t *park_slot_bytes(const ParkVals *pv, uint32_t floor, const char *
 {
     JSContext *ctx = pending_ctx();
     const JSFlowGraphCross x = { park_born_name, NULL, NULL, &g_park_born, false, park_script_name, NULL,
-                                 park_host_name, NULL, park_timeline_name, NULL };
+                                 park_host_name, NULL, park_timeline_name, NULL, park_born_cell_name };
     JSFlowGraph *s;
     bool ok;
 
@@ -2789,6 +2829,13 @@ static void park_names_aside(ParkNames *s)
     CHECK(!s->born.cap || g_park_born.objs, "cold: OOM copying a park document's born objects");
     for (uint32_t i = 0; i < s->born.n; i++) g_park_born.objs[i] = JS_DupValue(ctx, s->born.objs[i]);
     g_park_born.map = park_map_copy(&s->born.map);
+    g_park_born.cells = s->born.cap_cells ? malloc(sizeof *g_park_born.cells * s->born.cap_cells) : NULL;
+    CHECK(!s->born.cap_cells || g_park_born.cells, "cold: OOM copying a park document's born cells");
+    for (uint32_t i = 0; i < s->born.n_cells; i++) {
+        JS_VarRefRef(s->born.cells[i]);
+        g_park_born.cells[i] = s->born.cells[i];
+    }
+    g_park_born.cell_map = park_map_copy(&s->born.cell_map);
     g_park_heap_segs = park_map_copy(&s->heap_segs);
     g_park_chain_fail = park_map_copy(&s->chain_fail);
     g_park_replies = park_map_copy(&s->replies);
@@ -3817,7 +3864,7 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     const char *hex = q;
     uint8_t *bytes, *again;
     size_t len, again_len;
-    uint32_t n_roots, before = born->n, gen = JS_FlowGen();
+    uint32_t n_roots, before = born->n, cells_before = born->n_cells, gen = JS_FlowGen();
     JSValue *roots;
     long below = -1;
     int count = 0, standing_n = 0;
@@ -3857,12 +3904,14 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
                "a member's head or register was read before its flow record named the member");
         const JSFlowGraphCross rx = { park_born_name, park_born_value, kind == 'b' ? park_born_built : NULL, born,
                                       false, park_script_name, park_body_value, park_host_name, park_host_object,
-                                      NULL, park_timeline_handle };
+                                      NULL, park_timeline_handle, NULL, park_born_cell,
+                                      kind == 'b' ? park_born_cell_built : NULL };
 
         JS_SetFlowGen(JS_FLOW_GEN_COMPILE + 1);
         read = JS_FlowGraphCrossRead(ctx, bytes, len, &rx, roots, (int)n_roots) >= 0;
         JS_SetFlowGen(gen);
-        DCHECK(read || born->n == before, "a refused cross-session read named objects it did not finish building");
+        DCHECK(read || (born->n == before && born->n_cells == cells_before),
+               "a refused cross-session read named objects or cells it did not finish building");
     }
     if (!read) {
         c->cross_refused++;
@@ -3874,18 +3923,21 @@ static void park_slot_check(JSContext *ctx, char kind, const char *q, const char
     {
         /* A 'b' record's own objects are not names while it is written again, as they were not at the park. */
         const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, kind == 'b', park_script_name, NULL,
-                                      park_host_name, NULL, park_resumed_timeline_name, NULL };
+                                      park_host_name, NULL, park_resumed_timeline_name, NULL, park_born_cell_name,
+                                      NULL, NULL };
         uint32_t floor = kind == 'h' ? UINT32_MAX : 0;
         JSFlowGraph *s;
         bool gaps;
 
         born->limit = before;
-        if (kind != 'b') born->limit = born->n;
+        born->cell_limit = cells_before;
+        if (kind != 'b') { born->limit = born->n; born->cell_limit = born->n_cells; }
         s = JS_FlowGraphCrossSurvey(ctx, roots, (int)n_roots, floor, &wx);
         gaps = JS_FlowGraphGap(ctx, s, UINT32_MAX, NULL, 0, &(uint32_t){ 0 }) > 0;
         JS_FlowGraphFree(ctx, s);
         again = gaps ? NULL : JS_FlowGraphCrossWrite(ctx, roots, (int)n_roots, floor, &wx, &again_len);
         born->limit = born->n;
+        born->cell_limit = born->n_cells;
         bool same = again && again_len == len && !memcmp(again, bytes, len);
 
         if (same) c->cross_identical++;
@@ -4519,9 +4571,10 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
         uint32_t n_roots, gen = JS_FlowGen();
         JSValue reply = JS_UNDEFINED;
         const JSFlowGraphCross rx = { park_born_name, park_born_value, NULL, born, false, park_script_name,
-                                      park_body_value, park_host_name, park_host_object, NULL, park_timeline_handle };
+                                      park_body_value, park_host_name, park_host_object, NULL, park_timeline_handle,
+                                      NULL, park_born_cell };
         const JSFlowGraphCross wx = { park_born_name, NULL, NULL, born, false, park_script_name, NULL,
-                                      park_host_name, NULL, park_resumed_timeline_name, NULL };
+                                      park_host_name, NULL, park_resumed_timeline_name, NULL, park_born_cell_name };
         ParkBuf w = { 0 };
 
         memcpy(&n_roots, bytes, 4);
@@ -4542,6 +4595,7 @@ static void park_reply_read(JSContext *ctx, const char *p, const char *end, Park
         pr->from[pr->n] = id;
         pr->to[pr->n++] = reply_record_add(ctx, &k, askers, reach, prov, driven, (ReplyHow)how, reply);
         born->limit = born->n;
+        born->cell_limit = born->n_cells;
         again = JS_FlowGraphCrossWrite(ctx, &reply, 1, 0, &wx, &again_len);
         park_reply_render(park_put_buf, &w, id, &k, askers, reach, prov, driven, how);
         park_put_hexn(park_put_buf, &w, (const char *)again, again_len);

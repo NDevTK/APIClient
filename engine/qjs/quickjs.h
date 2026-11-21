@@ -4223,7 +4223,10 @@ JS_EXTERN void JS_FlowGraphFrameCensus(const JSFlowGraph *g, JSFlowGraphFrames *
    the floor. Every object a
    write builds by content is handed to `built` in written order, and the read hands the rebuilt ones to it in the
    same order, so a caller can name them. `defines_shared` marks a write of objects siblings share: a closed cell
-   it would build by content is shared too and is a gap (cells have no born names). A body born after the seal is
+   the seal does not hold is shared too: such a write builds it by content and hands it to `cell_built` in written
+   order, as the read does its rebuilt ones. `born_cell_name` names one so built (0 for none); any write meeting a
+   named one anchors it, which the read resolves by `born_cell` (a new reference, NULL for none), and any other
+   write meeting an unnamed shared cell records a gap. A body born after the seal is
    named by its program and its locator (JS_OrphanHash's): `script_name` answers the caller's name for compiled
    program `script` (JS_CompiledScriptGet's index), 0 for none, which leaves the body a gap; the read asks
    `body_value` for the body at a locator of the program so named (a new reference, JS_UNDEFINED for none). */
@@ -4247,6 +4250,10 @@ typedef struct JSFlowGraphCross {
        a name rebuilds as (a handle of this session, or JS_TIMELINE_UNPLACED). */
     uint32_t (*timeline_name)(uint32_t handle, void *opaque);
     uint32_t (*timeline_handle)(uint32_t name, void *opaque);
+    /* A closed cell, opaque here as JS_VarRefRef's: the born names of the shared cells a write builds. */
+    uint32_t (*born_cell_name)(const void *cell, void *opaque);
+    void *(*born_cell)(uint32_t name, void *opaque);
+    void (*cell_built)(void *cell, void *opaque);
 } JSFlowGraphCross;
 /* The programs JS_FlowCompileStep compiled in a realm the baseline seal names, each (realm, flags, name, source)
    once, in compile order: what another process of this build parses again, evaluating nothing, to hold the same

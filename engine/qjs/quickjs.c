@@ -49419,17 +49419,40 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
     }
 }
 
-/* A closure cell: `c` and its index for one written before, `B` and an anchor for a baseline cell, `C` for a
-   private closed cell with its two flags and its value. An open cell aliases a live frame's slot, which no graph
-   writes yet; one aliasing a frame the write walked is that flow's own whatever generation it was born at, so
-   it is asked before the baseline test.
+/* A cell's index among the graph's anchored cells, taking the graph's counted reference the first time. */
+static uint32_t fg_cell_anchor(FGWriter *w, JSVarRef *vr)
+{
+    JSFlowGraph *g = w->g;
+    uint32_t i;
+
+    if (fg_map_get(&w->cell_anch, vr, &i)) return i;
+    i = g->n_cells;
+    g->cells = fg_room(g->cells, i, &g->cap_cells, sizeof *g->cells);
+    g->cells[i] = vr;
+    g->n_cells++;
+    JS_REF_COUNT(vr)++;
+    fg_map_put(&w->cell_anch, vr, i);
+    return i;
+}
+
+/* The caller's name for a cell the seal does not hold, written by an earlier cross-session record
+   (JSFlowGraphCross.born_cell_name), 0 for none. */
+static uint32_t fg_born_cell_name(FGWriter *w, JSVarRef *vr)
+{
+    return w->x && w->x->born_cell_name ? w->x->born_cell_name(vr, w->x->opaque) : 0;
+}
+
+/* A closure cell: `c` and its index for one written before, `B` and an anchor for a baseline cell or one the caller
+   names (fg_born_cell_name), `C` for a cell built by content with its two flags and its value: a private closed
+   cell, or a shared one the seal does not hold in a write that defines what siblings share. An open cell aliases a live frame's slot, which no graph writes yet; one
+   aliasing a frame the write walked is that flow's own whatever generation it was born at, so it is asked before
+   the baseline test.
    Named residual. Not covered: an open cell, a closure over a local of a frame still running or parked. Next
    diff builds: the parked frame's slots written beside the graph, the cell naming its slot. Absence shows as:
    `openCell` gaps in the sale census's graph survey, `ownFrame` where the survey walked the frame the cell
    aliases and `otherFrame` where an object's own record holds it (a generator's, an awaiting async call's). */
 static void fg_cell(FGWriter *w, FGBuf *out, JSVarRef *vr)
 {
-    JSFlowGraph *g = w->g;
     uint32_t i;
 
     if (!vr) { fg_u8(out, 'N'); return; }
@@ -49440,20 +49463,13 @@ static void fg_cell(FGWriter *w, FGBuf *out, JSVarRef *vr)
                "cell as its frame's slot so the closure names it");
         FG_NO_WRITER();
     }
-    if (w->cross && !fg_sealed(w, vr) && (vr->flow_gen <= w->floor || (w->x && w->x->defines_shared))) {
-        fg_cross_gap(w, out, FG_PL_CELL);
-        return;
-    }
-    if (vr->flow_gen <= w->floor) {
-        if (!fg_map_get(&w->cell_anch, vr, &i)) {
-            i = g->n_cells;
-            g->cells = fg_room(g->cells, i, &g->cap_cells, sizeof *g->cells);
-            g->cells[i] = vr;
-            g->n_cells++;
-            JS_REF_COUNT(vr)++;
-            fg_map_put(&w->cell_anch, vr, i);
-        }
-        fg_u8(out, 'B'); fg_u32(out, i);
+    if (w->cross && !fg_sealed(w, vr)) {
+        const bool defines = w->x && w->x->defines_shared;
+
+        if (fg_born_cell_name(w, vr)) { fg_u8(out, 'B'); fg_u32(out, fg_cell_anchor(w, vr)); return; }
+        if (vr->flow_gen <= w->floor && !defines) { fg_cross_gap(w, out, FG_PL_CELL); return; }
+    } else if (vr->flow_gen <= w->floor) {
+        fg_u8(out, 'B'); fg_u32(out, fg_cell_anchor(w, vr));
         return;
     }
     if (!vr->is_detached && w->survey) { fg_gap(w, out, FG_GAP_OPEN_CELL, 1); return; }
@@ -49866,6 +49882,14 @@ static JSFlowGraph *fg_write(JSContext *ctx, const JSFlowGraphRoots *r, uint32_t
     if (w->bbuf.len) fg_put(&g->bytes, w->bbuf.b, w->bbuf.len);
     if (x && x->built && !survey)
         for (uint32_t i = 0; i < w->n_order; i++) x->built(JS_MKPTR(JS_TAG_OBJECT, w->order[i]), x->opaque);
+    if (x && x->defines_shared && x->cell_built && !survey && w->n_priv_cells) {
+        JSVarRef **by = fg_grow(NULL, sizeof *by * w->n_priv_cells);
+
+        for (size_t j = 0; j < w->cells.cap; j++)
+            if (w->cells.s[j].k) by[w->cells.s[j].v] = (JSVarRef *)w->cells.s[j].k;
+        for (uint32_t i = 0; i < w->n_priv_cells; i++) x->cell_built(by[i], x->opaque);
+        (free)(by);
+    }
     if (hold) {   /* the write's own references, given back or kept by JS_FlowGraphSettle */
         DCHECK(!survey, "flow graph: a survey held what it wrote — a survey's graph is never read");
         g->held_objs = fg_grow(NULL, sizeof *g->held_objs * (w->n_order + 1));
@@ -50014,7 +50038,14 @@ uint8_t *JS_FlowGraphCrossWrite(JSContext *ctx, const JSValueConst *roots, int n
     fg_u32(&o, g->n_cells);
     for (uint32_t i = 0; i < g->n_cells; i++) {
         uint32_t v = bl_name(rt->baseline, g->cells[i]);
-        DCHECK(v != 0, "flow graph: a cross-session write holds a closed cell the seal did not name");
+
+        if (v) {
+            fg_u8(&o, 'g');
+        } else {
+            v = x && x->born_cell_name ? x->born_cell_name(g->cells[i], x->opaque) : 0;
+            DCHECK(v != 0, "flow graph: a cross-session write anchors a closed cell neither sealed nor born-named");
+            fg_u8(&o, 'b');
+        }
         fg_u32(&o, v);
     }
     fg_u32(&o, g->n_realms);
@@ -50102,11 +50133,19 @@ int JS_FlowGraphCrossRead(JSContext *ctx, const uint8_t *bytes, size_t len, cons
     g->cells = fg_grow(NULL, sizeof *g->cells * (k + 1));
     for (; g->n_cells < k; g->n_cells++) {
         uint32_t v;
+        uint8_t t;
         JSGCObjectHeader *gp;
+
+        if (p == end) goto done;
+        t = *p++;
         FGX_U32(v);
-        if ((gp = bl_thing_at(rt, v, JS_GC_OBJ_TYPE_VAR_REF)) == NULL) goto done;
+        if (t == 'b' && x && x->born_cell) {
+            if ((gp = x->born_cell(v, x->opaque)) == NULL) goto done;   /* the caller's new reference */
+        } else {
+            if (t != 'g' || (gp = bl_thing_at(rt, v, JS_GC_OBJ_TYPE_VAR_REF)) == NULL) goto done;
+            JS_REF_COUNT(gp)++;
+        }
         g->cells[g->n_cells] = (JSVarRef *)gp;
-        JS_REF_COUNT(gp)++;
     }
     FGX_U32(k);
     if (k > len) goto done;
@@ -51810,6 +51849,8 @@ static int fg_read(JSContext *ctx, const JSFlowGraph *g, JSValue *roots, JSValue
     (free)(bases);
     if (g->cross && g->cross->built)
         for (uint32_t i = 0; i < r.n_objs; i++) g->cross->built(r.objs[i], g->cross->opaque);
+    if (g->cross && g->cross->cell_built)
+        for (uint32_t i = 0; i < r.n_cells; i++) g->cross->cell_built(r.cells[i], g->cross->opaque);
     /* A named object is itself and indexed already; its scratch body is released unindexed. */
     for (uint32_t i = 0; i < r.n_objs; i++) {
         const JSClassID cid = JS_VALUE_GET_OBJ(r.objs[i])->class_id;
