@@ -428,9 +428,15 @@ static void import_map_install(JSContext *ctx)
     realm_value_set(ctx, g_slot, r);
 }
 
+static const JSTrampStepDef imr_def;   /* §4.12.1.1's register machine, defined below */
+static int g_imr_stepid = -1;
+
 void import_map_init(JSContext *ctx)
 {
     g_slot = realm_value_declare(ctx, "HTML §8.1.5.3's import map and resolved module set of the global");
+    /* Registered with the agent, not at the first import map a flow registers, so no flow writes it. */
+    g_imr_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &imr_def);
+    CHECK(g_imr_stepid >= 0, "an import map's registration machine could not be registered with this runtime");
     g_ready = 1;
     realm_declare_intrinsic(import_map_install);
     agent_state_flag("import_map", &g_ready, "the declaration latch");
@@ -442,6 +448,7 @@ void import_map_free(JSRuntime *rt)
     (void)rt;
     DCHECK(g_ready, "HTML §8.1.5.3 was released in an agent that never declared it");
     agent_state_undo("import_map");
+    g_imr_stepid = -1;   /* an index into the runtime's step table, which goes with it */
 }
 
 /* "For now, only Window global objects have their import map modified" — a global that is neither a worker's
@@ -819,8 +826,6 @@ static const JSTrampStepDef imr_def = {
     .steps = IMR_STEPS
 };
 
-/* Registered on first use, as core/events/report_exception.c's frame is; the definition outlives the runtime. */
-static int g_imr_stepid = -1;
 
 JSValue *import_map_register_flow(JSContext *ctx, const char *input, size_t input_len, const char *base_url)
 {
@@ -828,10 +833,7 @@ JSValue *import_map_register_flow(JSContext *ctx, const char *input, size_t inpu
     JSValue *base;
 
     DCHECK(input != NULL && base_url != NULL, "an import map was registered with no text or no base URL");
-    if (g_imr_stepid < 0) {
-        g_imr_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &imr_def);
-        CHECK(g_imr_stepid >= 0, "an import map's registration machine could not be registered with this runtime");
-    }
+    DCHECK(g_imr_stepid >= 0, "an import map was registered before import_map_init registered its machine");
     fn = JS_NewCFunction2(ctx, NULL, "registerAnImportMap", 2, JS_CFUNC_step, g_imr_stepid);
     CHECK(!JS_IsException(fn), "an import map's registration callee could not be allocated");
     args[0] = JS_NewStringLen(ctx, input, input_len);
