@@ -24097,12 +24097,12 @@ TF_UNIT void probes_cowwrap(const char *js, Probe *tab, int *n) {
     const char *why = NULL; int tt = 1;
     fold_row(&tt, &why, param_value_is(js, "/api/cowwrap", "v", "a-true-true-true-true") &&
                             param_value_is(js, "/api/cowwrap", "v", "b-true-true-true-true"),
-             "NOT REACHED, or a wrapper crossed: each arm states `<arm>-true-true-true-true` (its own moved span and "
-             "the other arm's span in the top realm, the frame's body in the frame's realm, an unregistered id "
+             "NOT REACHED, or a wrapper crossed: each arm states `<arm>-true-true-true-true` (its own moved Text and "
+             "the other arm's Text in the top realm, the frame's body in the frame's realm, an unregistered id "
              "null), and one did not");
     fold_row(&tt, &why, !param_value_is(js, "/api/cowwrap", "v", "a-true-false-true-true") &&
                             !param_value_is(js, "/api/cowwrap", "v", "b-true-false-true-true"),
-             "an arm got a frame-realm wrapper for a span that never left its top document: the other arm's move "
+             "an arm got a frame-realm wrapper for a Text that never left its top document: the other arm's move "
              "chose the realm of the wrapper the identity table hands every flow");
     const Probe rows[] = {
         { "wrapper-realm-per-flow", tt, "/api/cowwrap", SESS_EXPLORE, why },
