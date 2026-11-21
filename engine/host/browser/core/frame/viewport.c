@@ -1181,6 +1181,7 @@ static void viewport_install(JSContext *ctx)
        is where the first record is standing. */
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "viewport: OOM building a realm's CSSOM VIEW §13.1 resize-steps record");
+    JS_MarkEnginePrivate(rec);   /* held in the realm's slot, reached by no page code */
     JS_SetPropertyStr(ctx, rec, VP_RESIZE_RAN, JS_FALSE);
     JS_SetPropertyStr(ctx, rec, VP_RESIZE_W, JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, rec, VP_RESIZE_H, JS_NewFloat64(ctx, 0.0));
@@ -1193,6 +1194,7 @@ static void viewport_install(JSContext *ctx)
        core/realm.h states the rule at the mechanism. */
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "viewport: OOM building a realm's CSSOM VIEW §3.1 scroll-position record");
+    JS_MarkEnginePrivate(rec);   /* held in the realm's slot, reached by no page code */
     JS_SetPropertyStr(ctx, rec, VP_POS_X, JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, rec, VP_POS_Y, JS_NewFloat64(ctx, 0.0));
     realm_value_set(ctx, g_scroll_slot, rec);

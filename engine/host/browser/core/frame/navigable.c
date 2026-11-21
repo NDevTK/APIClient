@@ -3682,6 +3682,9 @@ static JSValue nav_preorder(JSContext *ctx, JSValueConst root)
 
     CHECK(!JS_IsException(out) && !JS_IsException(stack),
           "navigable: OOM walking the navigable tree");
+    /* The walk's own lists, which its callers iterate and hand no page code. */
+    JS_MarkEnginePrivate(out);
+    JS_MarkEnginePrivate(stack);
     JS_SetPropertyUint32(ctx, stack, ntop++, JS_DupValue(ctx, root));
     while (ntop > 0) {
         JSValue proxy = JS_GetPropertyUint32(ctx, stack, --ntop);
@@ -3788,6 +3791,7 @@ JSValue navigable_tree_order(JSContext *ctx)
     uint32_t i, n = 0, nout = 0;
 
     CHECK(!JS_IsException(out), "navigable: OOM walking this agent's navigables");
+    JS_MarkEnginePrivate(out);   /* the walk's own list (nav_preorder's) */
     nav_append_tree(ctx, out, &nout, top);
     DCHECK(JS_IsArray(g_group), "the browsing context group's list was read before navigable_init built it");
     len = JS_GetPropertyStr(ctx, g_group, "length");

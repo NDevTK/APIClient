@@ -13,6 +13,18 @@
 #include "core/realm.h"
 #include "solver/flow.h"
 
+
+/* A list the Document's animation record holds: the record's own, reached by no page code, so a write to it is
+   none a page observes (JS_MarkEnginePrivate). */
+static JSValue da_private_list(JSContext *ctx)
+{
+    JSValue a = JS_NewArray(ctx);
+
+    CHECK(!JS_IsException(a), "a Document animation record's list could not be allocated");
+    JS_MarkEnginePrivate(a);
+    return a;
+}
+
 static JSClassID g_slot = JS_INVALID_CLASS_ID;
 static int g_ready;
 
@@ -259,7 +271,7 @@ uint32_t document_animations_update(JSContext *docctx, JSValueConst now)
         JS_SetPropertyUint32(docctx, copy, j, e);
     }
     JS_FreeValue(docctx, q);
-    JS_SetPropertyStr(docctx, record, "events", JS_NewArray(docctx));
+    JS_SetPropertyStr(docctx, record, "events", da_private_list(docctx));
     JS_SetPropertyStr(docctx, record, "dispatching", copy);
     JS_FreeValue(docctx, record);
     return n;
@@ -282,7 +294,7 @@ void document_animations_dispatch_end(JSContext *docctx)
 {
     JSValue record = document_animations_record(docctx);
 
-    JS_SetPropertyStr(docctx, record, "dispatching", JS_NewArray(docctx));
+    JS_SetPropertyStr(docctx, record, "dispatching", da_private_list(docctx));
     JS_FreeValue(docctx, record);
 }
 
@@ -294,13 +306,14 @@ static void da_install_record(JSContext *ctx)
 
     DCHECK(g_ready, "a realm asked for its Document animation record before Web Animations was declared");
     CHECK(!JS_IsException(r), "a Document's animation record could not be allocated");
+    JS_MarkEnginePrivate(r);   /* held in the realm's slot, reached by no page code */
     JS_SetPropertyStr(ctx, r, "now", JS_NULL);
-    JS_SetPropertyStr(ctx, r, "timelines", JS_NewArray(ctx));
-    JS_SetPropertyStr(ctx, r, "events", JS_NewArray(ctx));
-    JS_SetPropertyStr(ctx, r, "dispatching", JS_NewArray(ctx));
+    JS_SetPropertyStr(ctx, r, "timelines", da_private_list(ctx));
+    JS_SetPropertyStr(ctx, r, "events", da_private_list(ctx));
+    JS_SetPropertyStr(ctx, r, "dispatching", da_private_list(ctx));
     JS_SetPropertyStr(ctx, r, "listed", JS_NewUint32(ctx, 0));
     JS_SetPropertyStr(ctx, r, "styledGen", JS_NULL);
-    JS_SetPropertyStr(ctx, r, "heldNotify", JS_NewArray(ctx));
+    JS_SetPropertyStr(ctx, r, "heldNotify", da_private_list(ctx));
     realm_value_set(ctx, g_slot, r);
 }
 

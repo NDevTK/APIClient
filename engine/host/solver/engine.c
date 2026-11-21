@@ -10279,10 +10279,18 @@ static void flow_run_one_job(JSContext *ctx, Flow *f) {
            "§8.1.4.3 Creating scripts), and flow_stack_empty, which every job arm is guarded on, answers no in it");
     JSValue job = flow_job_take(ctx, f);   /* the pick IS the checkpoint rule — see flow.h */
     f->unit_seq = flow_work_seq_next();    /* a job is its own unit: an await's continuation is the next job */
-    f->close_req_asked = 0;                /* page code runs: the close request is due again */
-    flow_acts_asked_release(f);            /* …and every act another party performs */
+    const int64_t framed0 = engine_step_framed();
+    const uint64_t writes0 = cow_page_writes();
     g_jobs_run++;
     JSValue r = flow_job_run(ctx, job);    /* the reaction runs in this flow's timeline */
+    /* What an act another party performs reaches (a listener's page code, a close request's watchers) is a
+       function of the state page code can observe, so its question is asked again only after a job in which page
+       code stood or which wrote such state; a step of a built-in's machine that settles an engine-private record
+       changes neither. */
+    if (engine_step_framed() != framed0 || cow_page_writes() != writes0) {
+        f->close_req_asked = 0;
+        flow_acts_asked_release(f);
+    }
     /* A job that threw is a page error, as a script that threw is: a promise reaction, a queueMicrotask callback
        or a delivered message reports through §8.1.4.6 Runtime script errors' "report an exception", the same hook a
        script uses (core/events/report_exception.h). */

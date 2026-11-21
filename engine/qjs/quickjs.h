@@ -1756,6 +1756,11 @@ JS_EXTERN bool JS_IsAsyncFunction(JSValueConst val);
 JS_EXTERN bool JS_IsConstructor(JSContext* ctx, JSValueConst val);
 JS_EXTERN bool JS_SetConstructorBit(JSContext *ctx, JSValueConst func_obj, bool val);
 
+/* An engine-private platform record: an object the host creates for its own bookkeeping and hands no page code,
+   marked at its creation, so a write to it is no write page code can observe (the act questions a job releases,
+   solver/engine.c's flow_run_one_job). */
+JS_EXTERN void JS_MarkEnginePrivate(JSValueConst obj);
+JS_EXTERN bool JS_IsEnginePrivate(JSValueConst val);
 JS_EXTERN bool JS_IsRegExp(JSValueConst val);
 JS_EXTERN bool JS_IsMap(JSValueConst val);
 JS_EXTERN bool JS_IsSet(JSValueConst val);

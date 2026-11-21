@@ -95,6 +95,7 @@ void painted_frame_install(JSContext *ctx)
        flow's COW delta. Null is "no rendering opportunity has painted this document". */
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "a document's painted-frame record could not be allocated");
+    JS_MarkEnginePrivate(rec);   /* held in the realm's slot, reached by no page code */
     JS_SetProperty(ctx, rec, g_atom_frame, JS_NULL);
     realm_value_set(ctx, g_slot, rec);
 }

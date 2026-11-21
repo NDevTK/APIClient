@@ -51,6 +51,17 @@ bool JS_SetConstructorBit(JSContext *ctx, JSValueConst func_obj, bool val)
     return true;
 }
 
+void JS_MarkEnginePrivate(JSValueConst obj)
+{
+    DCHECK(JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT, "an engine-private mark was asked of a value that is no object");
+    JS_VALUE_GET_OBJ(obj)->engine_private = 1;
+}
+
+bool JS_IsEnginePrivate(JSValueConst val)
+{
+    return JS_VALUE_GET_TAG(val) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(val)->engine_private;
+}
+
 bool JS_IsRegExp(JSValueConst val)
 {
     return JS_CLASS_REGEXP == JS_GetClassID(val);

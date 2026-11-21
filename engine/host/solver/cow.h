@@ -75,6 +75,12 @@ void      cow_set_current(CowDelta *d);
    engine_sched_step, around the return to the host. Not a question anybody else may ask: "which flow is
    running" is flow_running()'s to answer, and a second reader of this would be that question re-spelled. */
 CowDelta *cow_current(void);
+/* How many writes a running flow has made that page code can reach (cow.c's cow_note_write), over the process:
+   a difference between two readings is what the code between them wrote. */
+uint64_t cow_page_writes(void);
+/* Declares the Symbol in `slot`, a component's agent slot it keeps its own record under on page objects, as a key no
+   page code can read: writes under it are none cow_page_writes counts. Once per agent, at the declaration. */
+void cow_declare_private_key(JSContext *ctx, const JSValue *slot);
 /* THE PARTITION OF A REFCOUNT SURPRISE: how many entries of the RUNNING delta name `v`, with the BASE CHAIN's
    share through `out_base`. It is for an assert's own message -- a bare count over an unsplit population is
    not a localisation -- and its scope is the running flow's delta and its ancestry only, never every flow's.

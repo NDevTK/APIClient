@@ -2392,6 +2392,10 @@ struct JSObject {
        and an arm that publishes a shared record states a fact the other arm's document is equally entitled to.
        See JSConcolicHooks.publish for the channel these are the two ends of. */
     uint8_t doc_namespace : 1;
+    /* APIClient forced-exec: a platform record the engine keeps for itself (JS_MarkEnginePrivate): no page code
+       holds a reference to it, so a write to it changes nothing a page's code can observe. Granted at the record's
+       creation and never cleared. */
+    uint8_t engine_private : 1;
     uint16_t class_id; /* see JS_CLASS_x */
     /* APIClient forced-exec: the FORK GENERATION at which this object was created (0 = baseline, pre-flow). An
        object is SHARED with a snapshot-forked sibling iff it existed at that flow's fork (flow_gen <= the flow's
@@ -9400,6 +9404,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
        the fact and the allocator could not see it. */
     p->doc_built = 0;
     p->doc_namespace = 0;
+    p->engine_private = 0;
     p->flow_gen = g_flow_gen;   /* forced-exec: 0 during setup (baseline), else the current fork generation */
     p->first_weak_ref = NULL;
     p->u.opaque = NULL;

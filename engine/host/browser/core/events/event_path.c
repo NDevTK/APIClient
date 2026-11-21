@@ -25,6 +25,9 @@ JSValue event_path_new(JSContext *ctx)
 
     CHECK(!JS_IsException(path), "§2.9's event path could not be allocated — a dropped path is a dispatch with "
                                  "no propagation and a `composedPath()` that answers about another walk");
+    /* The dispatch's own list: page code reads it only through `composedPath()`, which copies it out, and what a
+       dispatch leaves observable it writes on the event's own record. */
+    JS_MarkEnginePrivate(path);
     return path;
 }
 
@@ -46,6 +49,8 @@ void event_path_append(JSContext *ctx, JSValueConst path, JSValueConst invocatio
                        bool slot_in_closed_tree)
 {
     JSValue item = idl_slots_new(ctx);
+
+    JS_MarkEnginePrivate(item);   /* an item of the dispatch's own list (event_path_new) */
 
     DCHECK(JS_IsArray(path), "§2.9's append to an event path was given something that is not a path");
     DCHECK(JS_IsObject(invocation_target),

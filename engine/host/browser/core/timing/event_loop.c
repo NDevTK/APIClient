@@ -140,6 +140,7 @@ static void event_loop_agent_install(JSContext *ctx, JSAgentRecord *agent)
     JSValue rec = JS_NewObjectProto(ctx, JS_NULL);
 
     CHECK(!JS_IsException(rec), "event loop: the loop's own state could not be allocated");
+    JS_MarkEnginePrivate(rec);
     JS_SetProperty(ctx, rec, g_atom_now, JS_NewFloat64(ctx, 0));
     JS_SetProperty(ctx, rec, g_atom_render, JS_NewFloat64(ctx, 0));
     JS_SetProperty(ctx, rec, g_atom_seq, JS_NewFloat64(ctx, 0));
