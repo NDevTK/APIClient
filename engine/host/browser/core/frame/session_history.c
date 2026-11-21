@@ -2536,7 +2536,7 @@ void session_history_init(JSContext *ctx)
     DCHECK(g_slot == JS_INVALID_CLASS_ID, "session_history_init ran twice — §7.4.1's record is declared once per AGENT");
     g_slot = realm_value_declare(ctx, "HTML §7.4.1 the session history entries, the current session history "
                                       "step, and the History object's state, length and index");
-    /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. The traversal machine is
+    /* What this component holds for the agent, declared (core/agent_state.h). The traversal machine is
        registered here, with the agent, so no flow writes its id. */
     agent_state_realm_slot("session_history", &g_slot,
                            "HTML §7.4.1 Session history's realm-value slot for the session history entries, the "
