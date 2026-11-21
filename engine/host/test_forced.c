@@ -11007,7 +11007,7 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
            named, act_aborted, act_named);
     CHECK(act_aborted && act_named, "an activation-scoped static left set across a step boundary was not refused "
                                     "by the guard's idle assert naming it");
-    CHECK(named && (census ? WIFEXITED(status) && WEXITSTATUS(status) == 0 && strstr(out, "@COWSTATIC static=")
+    CHECK(named && (census ? WIFEXITED(status) && WEXITSTATUS(status) == 0 && strstr(out, "@COWSTATIC part=probe static=")
                            : aborted && strstr(out, "@WHY") != NULL),
           "a flow's write to the guard's probe was not trapped and named — the guarded range is not read-only "
           "while a capture route is current");

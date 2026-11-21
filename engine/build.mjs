@@ -8223,7 +8223,7 @@ const OBJS_SHARED = SHARED_SOURCES.map((s) => mustObj(OBJ_OF, s));
 /* The native dev link's static-guard script (see nativeProgram). `parts` are the guarded components, each a name
    and the link inputs it is compiled into (an archive's members match as `archive:*`); each gets a data and a bss
    output section bounded by `__cowguard_<name>_{data,bss}_{start,stop}`, and `.cowguard_probe`, the guard's
-   positive control, opens the browser's. Every writable, non-TLS input section of a guarded object is one the
+   positive control, gets one of its own, armed whatever parts are. Every writable, non-TLS input section of a guarded object is one the
    script gathers, one the loader makes read-only (RELRO), or one of static_guard.h's two declared kinds, which
    stay outside; that is read from the objects here, and solver/static_guard.c asserts at arming that no TU
    straddles a boundary. */
@@ -8255,9 +8255,9 @@ function staticGuardScript(target, parts) {
     each(p, secs) + "    . = ALIGN(CONSTANT(MAXPAGESIZE));\n    __cowguard_" + p.name + "_" + kind +
     "_stop = .;\n  }\n} INSERT AFTER " + after + ";\n";
   writeFileSync(path, parts.map((p) =>
-    section(p, "data", GUARD_SECTIONS.filter((x) => x !== ".bss").join(" "), ".data",
-            p.name === "browser" ? "    *(.cowguard_probe)\n" : "") +
-    section(p, "bss", ".bss COMMON", ".bss", "")).join(""));
+    section(p, "data", GUARD_SECTIONS.filter((x) => x !== ".bss").join(" "), ".data", "") +
+    section(p, "bss", ".bss COMMON", ".bss", "")).join("") +
+    section({ name: "probe", inputs: [] }, "data", "", ".data", "    *(.cowguard_probe)\n"));
   return ["-Wl,-T," + path];
 }
 /* `entryObjs` is a LIST because one of the two programs takes two of them — see the note above LDFLAGS: the

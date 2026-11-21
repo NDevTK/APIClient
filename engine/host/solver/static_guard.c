@@ -26,6 +26,7 @@ SG_BOUNDS(browser)
 SG_BOUNDS(qjs)
 SG_BOUNDS(lexbor)
 #undef SG_BOUNDS
+extern char __cowguard_probe_data_start[] __attribute__((weak)), __cowguard_probe_data_stop[] __attribute__((weak));
 /* The STATIC_ACTIVATION statics (static_guard.h), gathered by the same script; the linker's own bounds for an
    orphan section named like an identifier. */
 extern char __start_cowguard_activation[] __attribute__((weak));
@@ -46,11 +47,12 @@ enum { SG_UNINIT, SG_UNLINKED, SG_READY };
 static int g_sg_state = SG_UNINIT;
 static int g_sg_armed;
 static StaticGuardMode g_sg_mode;
-/* The guarded components, each a data and a bss range; `on` is whether the mode arms it. */
-enum { SG_PARTS = 3, SG_RANGES = 2 * SG_PARTS };
-static const char *const SG_PART_NAME[SG_PARTS] = { "browser", "qjs", "lexbor" };
-static SgRange g_sg_range[SG_RANGES];   /* [2 * part] data, [2 * part + 1] bss */
-static int g_sg_on[SG_PARTS];
+/* The guarded components, each a data and a bss range, and the probe's own page, which every armed mode
+   protects; `on` is whether the mode arms a part. */
+enum { SG_PARTS = 3, SG_PROBE = SG_PARTS, SG_RANGES = 2 * SG_PARTS + 1 };
+static const char *const SG_PART_NAME[SG_PARTS + 1] = { "browser", "qjs", "lexbor", "probe" };
+static SgRange g_sg_range[SG_RANGES];   /* [2 * part] data, [2 * part + 1] bss, [2 * SG_PROBE] the probe */
+static int g_sg_on[SG_PARTS + 1] = { [SG_PROBE] = 1 };
 static uintptr_t g_sg_bias;
 static SgSyms g_sg_objs, g_sg_funcs;   /* sorted by address; names point into the mapped image */
 static SgRange g_sg_act;               /* the activation-scoped statics, and their idle image */
@@ -287,6 +289,8 @@ static void sg_init(void) {
     SG_RANGE(1, qjs)
     SG_RANGE(2, lexbor)
 #undef SG_RANGE
+    g_sg_range[2 * SG_PROBE] = (SgRange){ (uintptr_t)__cowguard_probe_data_start,
+                                          (uintptr_t)__cowguard_probe_data_stop };
     for (int i = 0; i < SG_RANGES; i++)
         CHECK(g_sg_range[i].lo <= g_sg_range[i].hi && !(g_sg_range[i].lo % g_sg_page) &&
               !(g_sg_range[i].hi % g_sg_page),
@@ -331,7 +335,7 @@ static void sg_init(void) {
     g_sg_state = SG_READY;
     if (g_sg_mode == STATIC_GUARD_CENSUS) {
         char line[160];
-        unsigned long bytes[SG_PARTS] = { 0 };
+        unsigned long bytes[SG_PARTS + 1] = { 0 };
         for (int i = 0; i < SG_RANGES; i++) bytes[i / 2] += (unsigned long)(g_sg_range[i].hi - g_sg_range[i].lo);
         int m = snprintf(line, sizeof line, "@COWSTATIC-ARMED objects=%zu browser=%lu%s qjs=%lu%s lexbor=%lu%s\n",
                          g_sg_objs.n, bytes[0], g_sg_on[0] ? "" : "(off)", bytes[1], g_sg_on[1] ? "" : "(off)",
