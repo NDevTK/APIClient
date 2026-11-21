@@ -52,6 +52,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/dom/node_replace.h"
+#include "core/html/html_script.h"   /* ScriptImmediate: the script a paused write hands back */
 
 /* Declared ONCE PER AGENT, from document_write_init — the Symbol the script-created-parser record lives under.
    There is no per-realm install: §8.4.1 states the initial value ("Document objects have an active parser was
@@ -102,8 +103,10 @@ bool document_open_stream_is_ours(JSContext *ctx, JSValueConst doc_obj, lxb_dom_
 
 /* §8.4.3 steps 10-11 into the script-created parser this flow opened: the bytes are inserted and processed, and
    this flow's record advances to the parser's new write count. When a sibling arm of a fork has written since,
-   the parser state this flow's last write left is put back first (core/html/html_parser_snapshot.h). */
-void document_open_stream_write(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom,
-                                const lxb_char_t *text, size_t size);
+   the parser state this flow's last write left is put back first (core/html/html_parser_snapshot.h). The parse
+   pauses at a script it must execute (core/html/html_parse.h's html_parse_document_write_to_script): the answer
+   is the bytes consumed and `script` holds that script's report, for the caller to run before writing the rest. */
+size_t document_open_stream_write(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom,
+                                  const lxb_char_t *text, size_t size, ScriptImmediate *script);
 
 #endif

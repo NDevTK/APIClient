@@ -85,6 +85,7 @@
 #include <lexbor/dom/dom.h>
 #include <lexbor/html/html.h>
 
+#include "core/html/html_script.h"   /* ScriptImmediate: the report a paused parse hands its caller */
 #include "solver/dom_cow.h"   /* DomParseRootKind — whose tree a parse builds, declared by whoever opens it */
 
 /* THE ONE PLACE AN HTML PARSER IS MADE — `lxb_html_parser_create` + `lxb_html_parser_init` with this
@@ -226,6 +227,21 @@ bool html_parse_insertion_point_defined(const lxb_dom_document_t *doc);
  * §7.5.4 load never enters that state — nothing runs between its open and its close, exactly as nothing runs
  * inside `html_parse_document`. */
 lxb_status_t html_parse_document_write(lxb_html_document_t *document, const lxb_char_t *text, size_t size);
+
+/* The same write for a caller that runs the scripts the parser prepares (§8.4.3's document write steps). HTML
+   §13.2.6.4.8 'The "text" insertion mode' prepares a `script` at its end tag with the insertion point "just
+   before the next input character", and an inline classic script (or import map) executes there, before the
+   tokenizer reads on. So when a preparation owes that execution the tokenizer stops after the end tag: the
+   answer is the number of bytes of `text` consumed, and `script` (empty on entry) holds the report the caller
+   runs before writing the remainder. A write that reaches no such script consumes all of `text` and leaves
+   `script` empty. */
+size_t html_parse_document_write_to_script(lxb_html_document_t *document, const lxb_char_t *text, size_t size,
+                                           ScriptImmediate *script);
+
+/* The door's half: `script`'s preparation owes the immediate execution `imm` reports, so the parse building it
+   pauses after this token and the report moves to that parse's caller. A parse with no such caller is a missing
+   capability and crashes by name; its release arm runs nothing. */
+void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm);
 
 /* §13.2.7 "The end" — the EOF token, and the insertion point becomes undefined. Crashes on a document whose
    stream is not open, because closing twice would hand lexbor a parser in the wrong stage and the second call

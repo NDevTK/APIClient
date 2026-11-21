@@ -76,7 +76,8 @@ void engine_queue_fetched_script(uint32_t doc, const char *body, size_t body_n, 
    other than the session's gets inline programs: a child navigable (core/frame/navigable.c), a joined
    document (engine_join_document) and an element page code inserted (core/html/html_script.c).
    The tail is §4.12.1.1's position for parsed scripts and for every module or external destination; only an
-   inline classic script a page inserted runs in place (engine_queue_script_immediate). The task source is
+   inline classic script a page inserted or wrote runs in place, nested in the operation that prepared it
+   (core/dom/element.c's tree-steps machine, core/html/document_write.c's paused write). The task source is
    TASK_SOURCE_NOT_A_TASK: the parse that reached the element runs it.
    `el` is the element. The classic arm sets the document's §3.1.7 `currentScript` to it for the whole run, and
    the run spans scheduler steps, so the row carries it (solver/flow.h's `dyn_el`).
@@ -84,16 +85,6 @@ void engine_queue_fetched_script(uint32_t doc, const char *body, size_t body_n, 
    "Script data state", so it may hold a NUL; DOM §4.11 "Interface Text"'s child text content supplies it. */
 void engine_queue_element_script(uint32_t doc, const char *body, size_t body_n, ScriptType stype,
                                  lxb_dom_element_t *el);
-/* Queue an inline classic script a page inserted to run immediately: HTML §4.12.1.1 "Processing model" ends
-   "prepare the script element" with "Otherwise, immediately execute the script element el, even if other
-   scripts are already executing". It takes the slot after the inserting program (DYN_POS_IMMEDIATE) and
-   nothing already in the sequence runs in between. It is a separate entry so callers of the tail entry cannot
-   pick it by accident. `stype` is classic or an inline import map: every module has gone to one of
-   §4.12.1.1's lists before this step. `el` and `body_n` are as for engine_queue_element_script. The task source
-   is TASK_SOURCE_NOT_A_TASK because no task runs it, and engine_queue_into asserts that a task never takes
-   DYN_POS_IMMEDIATE. */
-void engine_queue_script_immediate(uint32_t doc, const char *body, size_t body_n, ScriptType stype,
-                                   lxb_dom_element_t *el);
 /* Hold an external `<script src>`'s position in the running flow's sequence. HTML §4.12.1.1 fixes its order
    against its neighbours (a pending parsing-blocking script, §13.2.6.4.8; the list of scripts that execute
    when parsing finishes, run in order by §13.2.7), so the row holds only the URL, the flow waits at it, and

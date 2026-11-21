@@ -151,7 +151,11 @@ static JSValue dw_append(JSContext *ctx, JSValue acc, JSValueConst v)
                      "insertion point and the two counters)") \
     DOCUMENT_OPEN_ALGO_STAGES(X, DW_OPEN, "HTML §8.4.3 document write steps step 9.2") \
     X(DW_ST_INSERT,  "HTML §8.4.3 document write steps 10-11 (insert string into the input stream; process " \
-                     "the tokens)")
+                     "the tokens)") \
+    X(DW_ST_FEED,    "HTML §8.4.3 document write step 11 (process the tokens up to a script the parser must " \
+                     "execute)") \
+    X(DW_ST_RUN,     "HTML §13.2.6.4.8 'The \"text\" insertion mode' (prepare the script element script, " \
+                     "which executes it)")
 enum { IDL_STEP_STAGE_BASE(DW_STAGES) DW_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const DW_STEPS[] = { DW_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -159,6 +163,8 @@ typedef struct {
     JSValue string;   /* §8.4.3's `string` — owned across the stage boundary */
     DocumentOpenState open;   /* step 9.2 */
     uint8_t via_open;         /* step 9.2 ran, so step 10 stands on its postcondition */
+    size_t off;               /* bytes of `string`'s UTF-8 the parser has consumed: the insertion point */
+    ScriptExec exec;          /* the script the parser paused at, executing */
 } DwState;
 
 static void dw_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -167,6 +173,12 @@ static void dw_visit(JSContext *ctx, void *st, JSStepVisit *v)
 
     v->val(ctx, &s->string);
     document_open_visit(ctx, &s->open, v);
+    html_script_exec_visit(ctx, &s->exec, v);
+}
+
+static void dw_release(JSContext *ctx, void *st)
+{
+    html_script_exec_release(ctx, &((DwState *)st)->exec);
 }
 
 static const char *dw_script_forbidden(int stage, const void *st)
@@ -182,8 +194,11 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
     const int line_feed = idl_step_magic(hdr) == DW_WRITELN;
     lxb_dom_document_t *dom;
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
+    /* Only the nested script's run asks for anything, so every other stage is entered with no completion. */
+    if (hdr->stage != DW_ST_RUN) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
     *presult = JS_UNDEFINED;
     STEP_DISPATCH(DW_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
 
@@ -196,6 +211,8 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
            because the failure path tears the state down through the declaration's discharge, which frees
            exactly what `dw_visit` names and nothing else. There is one field and it is set here first. */
         s->string = JS_UNDEFINED;
+        s->off = 0;
+        html_script_exec_init(&s->exec);
         s->string = JS_NewString(ctx, "");                                        /* STEP 1 */
         if (JS_IsException(s->string)) { s->string = JS_UNDEFINED; return JS_STEP_ABRUPT; }
         /* STEP 2: "Let isTrusted be false if text contains a string; otherwise true." The union leaves each
@@ -341,24 +358,64 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
             if (!stream_open) return JS_STEP_DONE;
         }
     }
+    hdr->stage = DW_ST_FEED;
+    STEP_JUMP(DW_ST_FEED);
+
+    STEP_ARM(DW_ST_FEED);
     {
-        /* STEPS 10 AND 11 — one call, because in lexbor the input stream is the tokenizer's own cursor rather
-           than a buffer this engine holds (core/html/html_parse.h states it at the entry). */
+        /* STEPS 10 AND 11 — one call per run of tokens, because in lexbor the input stream is the tokenizer's own
+           cursor rather than a buffer this engine holds (core/html/html_parse.h states it at the entry). The
+           parser stops after a `script` end tag whose preparation executes the script; the rest of `string` is
+           written once that script has run, which is §13.2.6.4.8's insertion point "just before the next input
+           character", so a nested write lands ahead of it. */
         const char *text = JS_ToCString(ctx, s->string);
+        ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
         size_t n;
 
         CHECK(text != NULL,
               "the document write steps could not read the String they had already converted — a markup sink "
               "that dropped its bytes would report on a document the page's own write was supposed to build");
         n = strlen(text);
-        document_open_stream_write(ctx, hdr->this_val, dom, (const lxb_char_t *)text, n);
+        DCHECK(s->off <= n, "the document write steps resumed past the end of their own string");
+        if (!(dom = dw_receiver(ctx, hdr->this_val))) {
+            JS_FreeCString(ctx, text);
+            return JS_STEP_ABRUPT;
+        }
+        s->off += document_open_stream_write(ctx, hdr->this_val, dom, (const lxb_char_t *)text + s->off,
+                                             n - s->off, &imm);
         JS_FreeCString(ctx, text);
+        if (!imm.text) return JS_STEP_DONE;
+        html_script_exec_begin(&s->exec, &imm);
+        hdr->stage = DW_ST_RUN;
+        STEP_JUMP(DW_ST_RUN);   /* entered with no completion: this stage freed the one it was handed */
     }
-    return JS_STEP_DONE;
+
+    STEP_ARM(DW_ST_RUN);
+    {
+        JSContext *dctx = document_realm_of(lxb_dom_interface_node(s->exec.el));
+        int r;
+
+        DCHECK(dctx != NULL, "the written script's document has no realm — the door that paused the parse "
+                             "prepared the script in that realm, and its program closes over it");
+        r = html_script_exec_run(dctx, &s->exec, cb_result, out_cb, out_argc);
+        if (r) return r;
+        if (!(dom = dw_receiver(ctx, hdr->this_val))) return JS_STEP_ABRUPT;
+        /* The script may have closed the stream it was written into. §8.4.2 places its explicit "EOF" character
+           at the end of the input stream, after the bytes this write has yet to tokenize, so those bytes are
+           still parsed; this engine's close runs the tokenizer to its EOF at once. */
+        if (!document_open_stream_is_ours(ctx, hdr->this_val, dom)) {
+            DFAIL("HTML §8.4.2 \"Closing the input stream\": a script written by document.write closed the "
+                  "stream before the rest of the write was tokenized. Build the explicit EOF character as a "
+                  "position in the input stream, after the bytes a paused write still holds");
+            return JS_STEP_DONE;
+        }
+        hdr->stage = DW_ST_FEED;
+        return JS_STEP_YIELD;
+    }
 }
 
 static const IdlStepDecl DW_DECL = {
-    dw_step, sizeof(DwState), dw_visit, NULL,
+    dw_step, sizeof(DwState), dw_visit, dw_release,
     "HTML §8.4.3 the document write steps", DW_STEPS,
     .script_forbidden = dw_script_forbidden
 };

@@ -59,12 +59,11 @@
  * `document.write`'d `<script>`)" — because a written script is CONDITIONALLY-LOADED JS in its purest form:
  * code that exists only if a branch reached the write, which is the surface this whole product exists to reach.
  * The route is §13.2.6.4.8 'The "text" insertion mode' at the written `</script>`, performed in
- * core/html/html_parse.c's token-done wrapper and prepared by core/html/html_script.c; the program becomes a
- * row of the writing flow's own script sequence, so it runs under that flow's delta and its pins and a sibling
- * that never took the branch never sees it. What is still deviating is ORDER WITHIN ONE WRITE: §13.2.6.4.8
- * blocks the tokenizer on a parser-blocking script, and this engine tokenizes the whole chunk first, so the
- * markup written after a `<script src>` builds its DOM before that script runs. The scripts themselves keep
- * their order; closing the rest is the same parser-suspension capability the paragraph above is waiting on.
+ * core/html/html_parse.c's token-done wrapper and prepared by core/html/html_script.c. An inline classic script
+ * pauses the parse there and runs nested in the write (document_write.c's run stage), under the writing flow's
+ * delta and pins, before the rest of the string is tokenized. What is still deviating is a parser-blocking
+ * `<script src>`: §13.2.6.4.8 blocks the tokenizer on it, and this engine queues it and tokenizes on, so the
+ * markup written after it builds its DOM before that script runs.
  *
  * WHAT IT DOES HAVE IS THE WHOLE SINK. §8.4.3 steps 1-9 run, and the value that reaches step 9 is announced to
  * the @S detector on the way — so `document.write(location.hash)` opens a search, and a candidate re-run

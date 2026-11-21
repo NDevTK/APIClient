@@ -23,6 +23,19 @@ static const char HTML_DWFORK[] =
     "fetch('/api/dwfork?v=' + (dwh === '<div id=\"r\"><b>A</b></div>' ? 'DWA'"
     " : dwh === '<div id=\"r\"><i>B</i></div>' ? 'DWB' : 'DWBAD:' + encodeURIComponent(dwh)));"
     "</script>"
+    "<script>"
+    /* HTML §13.2.6.4.8 'The "text" insertion mode': a written inline script executes at its end tag, inside the
+       write, with the insertion point just before the next input character. So it sees the `p` written before
+       it and not the one after, and it runs before the writing program's next statement: Chrome's order is
+       `seen-nolater-after`. */
+    "var dwo = []; window.dwmark = function (x) { dwo.push(x); };"
+    "var dnf = document.createElement('iframe'); document.body.appendChild(dnf);"
+    "var dnd = dnf.contentDocument; dnd.open();"
+    "dnd.write('<p id=x></p><script>parent.dwmark(document.getElementById(\"x\") ? \"seen\" : \"unseen\");"
+    " parent.dwmark(document.getElementById(\"y\") ? \"later\" : \"nolater\")<\\/script><p id=y></p>');"
+    "dwo.push('after'); dnd.close();"
+    "fetch('/api/dwnest?v=' + dwo.join('-'));"
+    "</script>"
     TF_CANVAS_INK
     "</body></html>";
 

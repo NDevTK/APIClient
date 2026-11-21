@@ -312,9 +312,11 @@ HtmlScriptParserMetadata html_script_parser_metadata(const lxb_dom_element_t *el
  * document's markup `<script>` elements therefore still leave the parse with `already started` FALSE, and
  * core/loader/document_scripts.c's inventory is what runs them. WHAT THE NEXT DIFF BUILDS: HTML §7.5.1
  * "Shared document creation infrastructure" step 9's Document, and step 7.5's realm and Window, existing
- * BEFORE §7.5.2 "Loading HTML documents" step 3 creates the parser and associates it — after which this door
- * has a realm, step 15 fires for the markup's own scripts, step 18 answers ENABLED, and the destinations
- * below become the load's script runner, at which point that inventory has no caller left. HOW ITS ABSENCE
+ * BEFORE §7.5.2 "Loading HTML documents" step 3 creates the parser, AND the load's fills running inside a
+ * flow whose driver runs what the door pauses at (html_parse_pause_at_script), as §8.4.3's write already does.
+ * A realm alone is not enough: the root's fills are host time with no flow (main.c's qjs_load_fill asserts
+ * it), and the frontier key's bundle half (qjs_bundle_id) is read off the parsed tree before qjs_begin seeds a
+ * flow, so that key needs a source that exists before the parse. HOW ITS ABSENCE
  * SHOWS: any second reach at a loaded document's own markup `<script>` re-prepares and re-runs it, because
  * step 1 has nothing to read — a connected insertion before a reference child re-runs every script after it,
  * and a `<script>` a page moves within its own document runs twice. */

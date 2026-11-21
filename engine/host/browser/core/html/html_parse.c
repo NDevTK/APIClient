@@ -1,5 +1,6 @@
 /* See html_parse.h. */
 #include <stdlib.h>
+#include <string.h>
 
 #include <lexbor/core/mraw.h>
 #include <lexbor/dom/dom.h>
@@ -624,6 +625,66 @@ lxb_status_t html_parse_document_write(lxb_html_document_t *document, const lxb_
           "§13.2 rejects no input, so this is memory, and continuing would analyse a document the page's own "
           "`document.write` was supposed to have built");
     return st;
+}
+
+/* The one parse whose caller runs a paused script (html_parse_document_write_to_script's span), and the script
+   it paused at. A parse is not re-entered while this is set: the door that pauses runs no page code. */
+static lxb_dom_document_t *g_pausable;
+static ScriptImmediate g_paused_script;
+
+void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm)
+{
+    lxb_dom_document_t *doc;
+
+    DCHECK(script != NULL && imm != NULL && imm->text != NULL && imm->el == lxb_dom_interface_element(script),
+           "the parser was asked to pause for a script with no report, or for a report about another element");
+    doc = script->owner_document;
+    if (g_pausable != doc) {
+        DFAIL("HTML §13.2.6.4.8 'The \"text\" insertion mode': a parse with no caller to run the script reached "
+              "a script end tag whose preparation owes an immediate execution. Give that parse's driver the "
+              "pausable write (html_parse_document_write_to_script) and a stage that runs the script");
+        html_script_immediate_free(imm);
+        return;
+    }
+    DCHECK(g_paused_script.text == NULL,
+           "a second script paused one parse — the tokenizer stops after the state that emitted the first");
+    g_paused_script = *imm;
+    imm->text = NULL;
+    imm->text_n = 0;
+    imm->el = NULL;
+    imm->type = SCRIPT_TYPE_NONE;
+    ((lxb_html_parser_t *)doc->parser)->tkz->pause = true;
+}
+
+size_t html_parse_document_write_to_script(lxb_html_document_t *document, const lxb_char_t *text, size_t size,
+                                           ScriptImmediate *script)
+{
+    lxb_dom_document_t *doc = lxb_dom_interface_document(document);
+    lxb_html_tokenizer_t *tkz;
+    size_t consumed;
+
+    DCHECK(script != NULL && script->text == NULL, "a pausable write was handed a report that is already full");
+    DCHECK(g_pausable == NULL && g_paused_script.text == NULL,
+           "a pausable write began inside another — a paused script runs after its write returns, never inside it");
+    g_pausable = doc;
+    html_parse_document_write(document, text, size);
+    g_pausable = NULL;
+    tkz = ((lxb_html_parser_t *)doc->parser)->tkz;
+    if (!tkz->pause) {
+        DCHECK(g_paused_script.text == NULL, "a script paused the parse and the tokenizer did not stop");
+        return size;
+    }
+    DCHECK(g_paused_script.text != NULL && tkz->paused_at >= text && tkz->paused_at <= text + size,
+           "the tokenizer stopped with no paused script, or outside the bytes it was handed");
+    /* §13.2.6.4.8's "just before the next input character" is a token boundary: the script end tag was the last
+       token emitted, so the remainder resumes as a new chunk. */
+    DCHECK(tkz->token->attr_first == NULL && tkz->pos == tkz->start,
+           "the tokenizer paused inside a token — the pause is raised by the script end tag's own emission");
+    consumed = (size_t)(tkz->paused_at - text);
+    *script = g_paused_script;
+    memset(&g_paused_script, 0, sizeof g_paused_script);   /* SCRIPT_TYPE_NONE is 0: the empty report */
+    tkz->pause = false;
+    return consumed;
 }
 
 lxb_status_t html_parse_document_close(lxb_html_document_t *document)

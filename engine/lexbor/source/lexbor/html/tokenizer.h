@@ -93,6 +93,11 @@ struct lxb_html_tokenizer {
     lxb_html_tokenizer_opt_t         opt;
     lxb_status_t                     status;
     bool                             is_eof;
+    /* The parser pause flag (HTML §13.2.6.4.8 'The "text" insertion mode'): raised by a token-done callback,
+       it stops lxb_html_tokenizer_chunk after the state that emitted the token, with `paused_at` naming the
+       first byte of the chunk left unconsumed. Lowered at the next chunk's entry. */
+    bool                             pause;
+    const lxb_char_t                 *paused_at;
 
     /* Input stream validation (for cross-chunk UTF-8). */
     lxb_char_t                       utf8_buf[4];

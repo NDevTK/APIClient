@@ -9288,7 +9288,8 @@ void engine_queue_fetched_script(uint32_t doc, const char *body, size_t body_n, 
    (core/html/html_script.c). The tail is §4.12.1.1's answer for every destination a module or `src` element
    reaches: the list for after parsing and the in-order as-soon-as-possible list hold their elements in order, and
    the as-soon-as-possible set has no position (§13.2.7 waits for it only before the load event). The one
-   destination that is not the tail, immediate execution, has its own entry below. It carries the element, whose
+   destination that is not the tail, immediate execution, is no row: the operation that prepared the element runs
+   it nested (core/dom/element.c, core/html/document_write.c). It carries the element, whose
    classic arm brackets the run with §3.1.7 `currentScript`. */
 void engine_queue_element_script(uint32_t doc, const char *body, size_t body_n, ScriptType stype,
                                  lxb_dom_element_t *el) {
@@ -9297,24 +9298,6 @@ void engine_queue_element_script(uint32_t doc, const char *body, size_t body_n, 
     /* No fetch is owed, so no parser-inserted flag (engine_queue_into asserts only an address row carries one). */
     engine_queue_el(doc, body, body_n, DYN_PAGE_SCRIPT, stype, NULL, TASK_SOURCE_NOT_A_TASK,
                     DYN_POS_APPEND, el, /*parser_inserted*/0);
-}
-
-/* The one script source that is not a task: §4.12.1.1's prepare the script element ends "Otherwise, immediately
-   execute the script element el, even if other scripts are already executing", so an inserted inline classic
-   script runs at the slot after the inserting program, ahead of everything the sequence holds (html_script.c
-   computes SCRIPT_SCHED_IMMEDIATE). The type is classic, not a parameter: "If el's type is `classic` and el has a
-   src attribute, or el's type is `module`" sends every module to one of the lists above, and an inline module has a
-   graph to load before its result exists. */
-void engine_queue_script_immediate(uint32_t doc, const char *body, size_t body_n, ScriptType stype,
-                                   lxb_dom_element_t *el) {
-    DCHECK(el != NULL, "an inline classic script was queued to run immediately with no element — §4.12.1.1's prepare "
-                       "the script element is about el");
-    DCHECK(stype == SCRIPT_TYPE_CLASSIC || stype == SCRIPT_TYPE_IMPORTMAP,
-           "a script was queued to run immediately as a module — §4.12.1.1 sends every module to one of its lists "
-           "before \"immediately execute the script element\"");
-    /* No fetch is owed (see engine_queue_element_script). */
-    engine_queue_el(doc, body, body_n, DYN_PAGE_SCRIPT, stype, NULL, TASK_SOURCE_NOT_A_TASK,
-                    DYN_POS_IMMEDIATE, el, /*parser_inserted*/0);
 }
 
 /* The external sibling, at the same kind of position with only an address (DYN_SCRIPT_SRC). The caller resolved

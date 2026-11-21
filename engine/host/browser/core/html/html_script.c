@@ -28,6 +28,7 @@
 #include "core/url/url.h"        /* HTML §4.12.1.1's "encoding-parsing a URL given src, relative to el's node document" */
 #include "core/loader/document_scripts.h"   /* HTML §4.12.1.1's type-string steps, asked ONCE for both halves */
 #include "core/html/html_script.h"
+#include "core/html/html_parse.h"   /* §13.2.6.4.8: the parse pauses at a script it must execute */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* HTML §4.12.1.1's `already started`, on the element's wrapper under a Symbol this file minted and never published —
@@ -961,12 +962,13 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
                the position this element holds against the other programs the flow has yet to run. That is what
                engine_queue_docscript_url is (solver/engine.h: the element takes the slot and the flow stops
                there until the reply fills it).
-               WHAT IS NOT EXPRESSED, AND IS NAMED RATHER THAN APPROXIMATED AWAY: §13.2.6.4.8's pending
-               parsing-blocking script BLOCKS THE TOKENIZER, so in a browser the markup written after a
-               `<script src>` in one `document.write` is tokenized only once that script has run. This engine
-               tokenizes the whole chunk first (core/html/html_parse.h states the parser-suspension capability
-               that is owed), so the DOM those later bytes build exists before the script does. The script
-               ORDER is right either way, which is what this destination is chosen for. */
+               Named residual. Not covered: §13.2.6.4.8's pending parsing-blocking script pauses the tokenizer,
+               so in a browser what a `document.write` puts after a `<script src>` is tokenized only once that
+               script has run; here the write tokenizes on, and an inline script written after it runs nested
+               in the write, ahead of it. Next diff builds: this destination pausing the parse as the inline
+               arm does (html_parse_pause_at_script), with the write's run stage waiting on the reply. Absence
+               shows as: a written inline script that calls what an earlier written `<script src>` defines
+               throws a ReferenceError. */
             DCHECK(sched == SCRIPT_SCHED_IN_ORDER_ASAP || sched == SCRIPT_SCHED_PARSER_BLOCKING ||
                    sched == SCRIPT_SCHED_WHEN_PARSED,
                    "an external script was scheduled somewhere other than the four destinations §4.12.1.1 has "
@@ -1128,27 +1130,13 @@ void html_script_parser_inserted(lxb_dom_node_t *script)
        breath as the end tag — "it must have its parser document set and its force async set to false" — so the
        XML caller passes true here for the standard's own reason and not by analogy with this one. */
     html_script_prepare(ctx, lxb_dom_interface_element(script), /*parser_inserted*/true, &imm);
-    /* …AND STEP 36, WHICH THIS DOOR CANNOT YET PERFORM AND WHICH IS THEREFORE THE ONE PLACE LEFT WHERE A ROW
-       STANDS IN FOR A NESTED RUN.
-       WHAT IS NOT COVERED, EXACTLY: a `document.write`n inline classic script takes the slot AFTER the program
-       that wrote it instead of running INSIDE the `document.write` call, so a write of a `script` element whose
-       body calls `a()`, followed by a call to `b()`, runs `b()` before `a()` where a browser runs it after. The two DOM doors no longer do this — insert
-       step 12 and §4.12.1.1's children changed steps both reach core/dom/element.c's tree-steps machine, which
-       makes the request — and this one cannot join them because §13.2.6.4.8 'The "text" insertion mode' runs
-       inside lexbor's tokenizer: a C loop with no step machine and no flow base under it, so there is nothing
-       here to park.
-       WHAT THE NEXT DIFF BUILDS: the parser-suspension capability core/html/html_parse.h already owes by name —
-       §13.2.3.5's insertion point held across the run, the tokenizer stopped at the end tag and resumed at the
-       program's completion. With it this call site becomes the same html_script_exec_run request the drain
-       makes, and this row and engine_queue_script_immediate go together.
-       HOW ITS ABSENCE SHOWS: a document that writes a `<script>` and then reads back what that script defined,
-       in the SAME written chunk or in the writing program's next statement, sees it undefined — and §8.4.3's
-       own permission ("user agents are explicitly allowed to avoid executing script elements inserted via this
-       method") is why nothing else in this tree reports it. */
-    if (imm.text) {
-        engine_queue_script_immediate(document_doc(ctx), imm.text, imm.text_n, imm.type, imm.el);
-        html_script_immediate_free(&imm);
-    }
+    /* …and its last step, "immediately execute the script element el, even if other scripts are already
+       executing", which for a parser-inserted inline classic script happens inside §13.2.6.4.8 'The "text"
+       insertion mode' with the insertion point just before the next input character. The tokenizer is a C loop
+       with no flow base, so the parse pauses after this end tag and its caller runs the report before writing
+       the rest (html_parse_document_write_to_script); the run is the request element.c's tree-steps machine
+       makes for an inserted script. */
+    if (imm.text) html_parse_pause_at_script(script, &imm);
     }
 }
 

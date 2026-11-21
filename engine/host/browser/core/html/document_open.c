@@ -125,12 +125,16 @@ static void open_stream_make_current(JSContext *ctx, JSValueConst doc_obj, lxb_d
     JS_FreeValue(ctx, snap);
 }
 
-void document_open_stream_write(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom,
-                                const lxb_char_t *text, size_t size)
+size_t document_open_stream_write(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom,
+                                  const lxb_char_t *text, size_t size, ScriptImmediate *script)
 {
+    size_t consumed;
+
     open_stream_make_current(ctx, doc_obj, dom);
-    html_parse_document_write(lxb_html_interface_document(dom), text, size);
+    consumed = html_parse_document_write_to_script(lxb_html_interface_document(dom), text, size, script);
+    /* Taken at the pause too: the paused script may fork, and each arm resumes from this state. */
     open_stream_record_write(ctx, doc_obj, (lxb_html_parser_t *)dom->parser);
+    return consumed;
 }
 
 bool document_open_stream_is_ours(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom)

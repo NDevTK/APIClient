@@ -514,9 +514,16 @@ lxb_html_tokenizer_chunk(lxb_html_tokenizer_t *tkz, const lxb_char_t *data,
     tkz->is_eof = false;
     tkz->status = LXB_STATUS_OK;
     tkz->last = end;
+    tkz->pause = false;
+    tkz->paused_at = NULL;
 
     while (data < end) {
         data = tkz->state(tkz, data, end);
+
+        if (tkz->pause) {
+            tkz->paused_at = data;
+            break;
+        }
     }
 
     return tkz->status;
