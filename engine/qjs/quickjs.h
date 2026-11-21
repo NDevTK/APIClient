@@ -2689,6 +2689,10 @@ typedef struct JSTimeTravelHooks {
 /* The `entered` mark of the bytecode `body` names (a JS_TAG_FUNCTION_BYTECODE value), the byte `body_mark` above
    is handed: a cross-session read names a mark by its body. */
 JS_EXTERN uint8_t *JS_BodyEnteredMark(JSValueConst body);
+/* The fork generation `body` was compiled at, JS_ObjFlowGen's answer for a bytecode: JS_FLOW_GEN_COMPILE for a
+   compile stint's (JS_FlowCompileStep, JS_FlowCompileModule), the running world's for an eval's or a Function
+   constructor's. */
+JS_EXTERN uint32_t JS_BodyFlowGen(JSValueConst body);
 /* A BUFFER'S WHOLE STORAGE STATE, as an opaque owned blob — the buffer twin of JS_ObjStateSave, and engine-owned
    for the same reason: two of the things it holds are engine-internal and one of them is a REFERENCE.
  *

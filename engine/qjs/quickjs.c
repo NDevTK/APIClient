@@ -9255,15 +9255,22 @@ int JS_IsFlowLocal(JSValueConst obj) {
 static _Thread_local uint32_t g_flow_fork_gen = 0;
 
 /* Sets `b`'s `entered` mark in the running timeline. The hooks capture the byte first, so the set is undone for
-   every timeline that did not make it. Every body is captured, whatever its age: a compiled program is held for
-   every later timeline that reaches its bytes (solver/dyn_body.h), so no body is private to the flow that
-   compiled it, as an object created after a fork is. */
+   every timeline that did not make it. A compile stint's body is stamped JS_FLOW_GEN_COMPILE, below every fork,
+   since a compiled program is held for every later timeline that reaches its bytes (solver/dyn_body.h); an eval's
+   body is stamped with the running world's generation, which is above JS_FLOW_GEN_COMPILE, as an object it creates
+   is, and the hook skips it as flow-private exactly when it is (JS_BodyFlowGen). */
 static void js_body_mark_entered(JSContext *ctx, JSFunctionBytecode *b)
 {
     if (b->entered) return;
     if (g_time_travel.body_mark)
         g_time_travel.body_mark(ctx, JS_MKPTR(JS_TAG_FUNCTION_BYTECODE, b), &b->entered);
     b->entered = 1;
+}
+uint32_t JS_BodyFlowGen(JSValueConst body)
+{
+    DCHECK(JS_VALUE_GET_TAG(body) == JS_TAG_FUNCTION_BYTECODE, "a body's generation was asked of a value that "
+                                                               "names no bytecode");
+    return ((const JSFunctionBytecode *)JS_VALUE_GET_PTR(body))->flow_gen;
 }
 uint8_t *JS_BodyEnteredMark(JSValueConst body)
 {
