@@ -870,10 +870,10 @@ static const JSClassDef WINDOW_CLASS = { "Window", NULL, NULL, NULL, &WINDOW_EXO
  * compares against the wrong prototype.
  *
  * THE ORDER IN §7.2.2.3 IS THE WHOLE ALGORITHM, and each branch is a different kind of answer:
- *   a document-tree child NAVIGABLE with that name wins outright, and answers with its WindowProxy;
- *   a single named ELEMENT that is itself a container with a navigable answers with THAT navigable's proxy —
- *     `window.myIframeName` is the frame's window, not the <iframe> element;
- *   a single named element answers with the element;
+ *   a document-tree child NAVIGABLE whose target name is that name wins outright, and answers with its
+ *     WindowProxy, so `window.myIframeName` is the frame's window;
+ *   a single named element answers with the element, an `<iframe>` named by its ID included (Document's
+ *     §3.1.7 named access answers an iframe's WindowProxy, and Window's has no such step);
  *   more than one answers with a live HTMLCollection, because a page reads `.length` off it.
  * A "named element" is two rules, not one: any HTML element whose `id` matches, plus embed/form/img/object/
  * iframe whose `name` attribute matches — see collections.c, which owns the filter.
@@ -896,12 +896,12 @@ static JSValue win_named_navigable(JSContext *ctx, const char *name)
 }
 
 /* HTML §7.2.2.3 Named access on the Window object's value over the named elements of the document tree, `count`
-   of them counted to two, the first in tree order `first`: several answer the live HTMLCollection, and one
-   answers itself, or its content navigable's WindowProxy where it has one. That is asked of the iframe component
-   owning the slot, never through `contentWindow`, an IDL accessor no C activation may run. Owned. */
+   of them counted to two, the first in tree order `first`: "Otherwise, if objects has only one element, return
+   that element. Otherwise, return an HTMLCollection". A navigable is answered before this, by target name
+   (win_named_navigable). Owned. */
 static JSValue win_named_value_of(JSContext *ctx, const char *name, lxb_dom_node_t *first, int count)
 {
-    JSValue v, nav;
+    JSValue v;
 
     DCHECK(count > 0 && first != NULL, "§7.2.2.3's value was asked of a name no element carries");
     if (count > 1) {
@@ -912,11 +912,7 @@ static JSValue win_named_value_of(JSContext *ctx, const char *name, lxb_dom_node
         CHECK(!JS_IsException(v), "window: the named elements could not be collected");
         return v;
     }
-    v = node_wrap(ctx, first);
-    nav = iframe_navigable(ctx, v);
-    if (JS_IsObject(nav)) { JS_FreeValue(ctx, v); return nav; }
-    JS_FreeValue(ctx, nav);
-    return v;
+    return node_wrap(ctx, first);
 }
 
 /* The node of this realm's associated Document, whose name index lists §7.2.2.3's candidates: a named element
