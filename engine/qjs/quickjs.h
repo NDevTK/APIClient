@@ -2497,6 +2497,11 @@ JS_EXTERN int JS_FlowCompileOffer(void);
 JS_EXTERN void JS_FlowResidencyBegin(void);
 JS_EXTERN void JS_FlowResidencyEnd(void);
 JS_EXTERN int JS_FlowResidencyOpen(void);
+/* An analysis span (core/timing/thread_work.h's): while one is open a JS object's birth retires no share of the
+   collection work on the running flow's clock, since the host's bookkeeping, not the flow's path, made it. The
+   birth still counts toward the heap's growth. Spans nest. */
+JS_EXTERN void JS_FlowAnalysisBegin(void);
+JS_EXTERN void JS_FlowAnalysisEnd(void);
 JS_EXTERN uint64_t JS_FlowResidencyWorkLife(void);
 /* The share of the retired work that ran with no page frame standing (JS_RunningSiteHash would answer 0), compiles
    left out, over the thread: host work the host entered on its own, such as a rendering task's paint. */

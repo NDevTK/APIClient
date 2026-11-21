@@ -27337,14 +27337,15 @@ void JS_FlowRetireWork(uint64_t units)
    (js_trigger_gc), at the host's rate (JSFlowControlHooks.birth_units_per_ki), while a flow's activation is on the
    C stack: a birth the host makes outside one (a reply's record, a delivery, a step's tail after its last bank) is
    on no flow's path, and its retired count would miss the step's work after its frameless count had taken it; nor
-   is one a fork's assembly makes or a lazy intrinsic's realization (JS_AutoInitProperty). Its caller has left
-   unpriced and residency births out. */
+   is one a fork's assembly makes, a lazy intrinsic's realization (JS_AutoInitProperty) or the host's bookkeeping
+   inside an analysis span (JS_FlowAnalysisBegin). Its caller has left unpriced and residency births out. */
+static _Thread_local int g_flow_analysis_depth;
 static void js_flow_birth_retire(void)
 {
     uint64_t units;
 
     if (g_flow_base_gen == NULL || g_flow_base_rt->current_stack_frame == NULL || g_flow_fork_depth != 0 ||
-        g_flow_realize_depth != 0)
+        g_flow_realize_depth != 0 || g_flow_analysis_depth != 0)
         return;
     g_flow_birth_frac += g_flow_control.birth_units_per_ki;
     if (g_flow_birth_frac < 1024)
@@ -27380,6 +27381,12 @@ void JS_FlowResidencyEnd(void)
     g_flow_residency--;
 }
 int JS_FlowResidencyOpen(void) { return g_flow_residency != 0; }
+void JS_FlowAnalysisBegin(void) { g_flow_analysis_depth++; }
+void JS_FlowAnalysisEnd(void)
+{
+    DCHECK(g_flow_analysis_depth > 0, "an analysis span ended with none open");
+    g_flow_analysis_depth--;
+}
 uint64_t JS_FlowResidencyWorkLife(void) { return g_flow_residency_work; }
 
 /* `units` of a compile's own work: retired on the running flow's clock as compile work, and counted in `share`,

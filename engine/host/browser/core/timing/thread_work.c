@@ -120,6 +120,7 @@ void thread_work_analysis_begin(ThreadWorkAnalysis *a)
     DCHECK(a != NULL, "an analysis span was begun with no record to hold it");
     a->depth = g_analysis_depth++;
     a->retired = a->depth == 0 ? thread_work_retired_life() : 0;
+    JS_FlowAnalysisBegin();
 }
 
 void thread_work_analysis_end(ThreadWorkAnalysis *a)
@@ -127,10 +128,11 @@ void thread_work_analysis_end(ThreadWorkAnalysis *a)
     DCHECKF(a != NULL && g_analysis_depth == a->depth + 1, "an analysis span begun at depth %d ended at depth %d",
             a ? a->depth : -1, g_analysis_depth - 1);
     g_analysis_depth--;
+    JS_FlowAnalysisEnd();
     DCHECKF(g_analysis_depth > 0 || thread_work_retired_life() == a->retired,
             "an analysis span retired %llu units on the flow's clock (%llu at its begin) — the span runs the "
-            "solver's bookkeeping and no page code, and a charge inside it retires nothing, so a unit here is an "
-            "opcode, a birth or a compile that reads other flows' solver state",
+            "solver's bookkeeping and no page code, and a charge or a birth inside it retires nothing, so a unit "
+            "here is an opcode or a compile that reads other flows' solver state",
             (unsigned long long)(thread_work_retired_life() - a->retired), (unsigned long long)a->retired);
 }
 

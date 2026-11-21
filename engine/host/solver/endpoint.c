@@ -17,6 +17,7 @@
 #include "core/url/url.h"
 #include "core/url/origin.h"          /* the origin a destination is compared by */
 #include "core/fetch/fetch.h"         /* Fetch's same-origin test over an unknown address */
+#include "core/timing/thread_work.h"  /* the analysis span a sighting runs in */
 #include "check.h"
 #include <stdlib.h>
 #include <string.h>
@@ -2610,9 +2611,9 @@ void endpoint_record(JSContext *ctx, const char *method, JSValueConst url,
     endpoint_record_at(ctx, method, url, hdrs, nhdrs, body, prov, driven, door, creds, solve_write_site_here(ctx));
 }
 
-void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
-                        const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
-                        int door, int creds, SolveWriteSite at) {
+static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueConst url,
+                                 const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov,
+                                 int driven, int door, int creds, SolveWriteSite at) {
     /* What this sighting is evidence of, asserted at the mint for `kv_add`'s reason: every site that records an
        endpoint passes through here. A value outside the vocabulary is the dangerous one: `0` is `observed`, so an
        uninitialised grade reads as the strongest claim this surface makes. */
@@ -2989,6 +2990,19 @@ done:
     witness_free(&wit);   /* empty: endpoint_witness_add took or freed it on every arm that reaches here */
     DCHECK(!sight.delivery && !sight.as.e, "a sighting's facts reached the end of its act unmerged");
     kv_free(&kvb);
+}
+
+/* A sighting runs inside an analysis span (core/timing/thread_work.h): whether it mints, merges or is suppressed
+   for a candidate, and what parsing its destination costs, read the surface and the search table other flows
+   wrote, so none of it is the running flow's work and a candidate's path is charged as the world it replays. */
+void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
+                        const EndpointHeader *hdrs, int nhdrs, const EndpointBody *body, int prov, int driven,
+                        int door, int creds, SolveWriteSite at) {
+    ThreadWorkAnalysis a;
+
+    thread_work_analysis_begin(&a);
+    endpoint_record_mint(ctx, method, url, hdrs, nhdrs, body, prov, driven, door, creds, at);
+    thread_work_analysis_end(&a);
 }
 
 /* The asset decision's reader: solver/reply_decode.c asks what a reply is (of `computedType`, the one type decision,
