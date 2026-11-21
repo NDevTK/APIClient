@@ -789,7 +789,7 @@ void realm_install_intrinsics(JSContext *ctx, JSAgentRecord *agent, const char *
     }
     /* THE LIST IS CLOSED FROM HERE. Set before the walk rather than after it, because an install that reached
        realm_declare_intrinsic would be declaring into the very vector this loop is indexing. */
-    g_realm_built = true;
+    if (!g_realm_built) g_realm_built = true;   /* the first realm's write; a frame's realm, built in a flow, reads */
     for (i = 0; i < g_n; i++)
         g_list[i](ctx);
 #if APICLIENT_DEV

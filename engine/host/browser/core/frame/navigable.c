@@ -2809,8 +2809,7 @@ static void navigable_load_enqueue(JSContext *ctx, JSValueConst proxy, const cha
     JSValue fn, url, org, csp, self, about, prov, drv, pin, res;
     JSValue coep, coep_endpoint, coep_ro, coep_ro_endpoint, integ, refpol, reqpol, initdoc, cspro;
 
-    if (g_nav_load_stepid < 0)
-        g_nav_load_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_nav_load_def);
+    DCHECK(g_nav_load_stepid >= 0, "a document load was enqueued before navigable_init registered its job");
     fn = JS_NewCFunction2(ctx, NULL, "load", 11, JS_CFUNC_step, g_nav_load_stepid);
     CHECK(!JS_IsException(fn), "the document-load job's callee could not be allocated");
     url = JS_NewString(ctx, addr);
@@ -5403,6 +5402,9 @@ void navigable_init(JSContext *ctx)
 
     g_id_open = idl_method_id_step(ctx, OPEN_ARGS, 3, NULL, 0, &OPEN_DECL, 0);
     idl_optional_from(0);
+    /* The document-load job, registered with the agent rather than at the first load a flow enqueues. */
+    g_nav_load_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_nav_load_def);
+    CHECK(g_nav_load_stepid >= 0, "the document-load job could not be registered with this runtime");
     /* THE BROWSING CONTEXT GROUP'S LIST, built at INIT so it belongs to the pre-boot BASELINE: a flow that
        opens a window writes into it, and the COW delta captures that write for that flow alone. An array
        allocated lazily inside a flow would be that flow's own object and no sibling would ever see it. */
@@ -5461,4 +5463,5 @@ void navigable_free(JSContext *ctx)
        call — test_forced.c's probes run above it for exactly that reason. */
     g_realms_made = g_realms_peak = 0;
     g_realm_builder = NULL;
+    g_nav_load_stepid = -1;   /* an index into this runtime's step table, which goes with it */
 }

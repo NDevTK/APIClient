@@ -910,7 +910,7 @@ static IdlAsyncIface *async_iter_proto(JSContext *ctx, int handle)
     DCHECK(handle >= 0 && handle < g_async_n,
            "an async_iterable<> was installed with a handle nothing declared");
     f = &g_async[handle];
-    g_async_sealed = true;
+    if (!g_async_sealed) g_async_sealed = true;   /* the first realm's write; a frame's realm, built in a flow, reads */
 
     prev = JS_GetClassProto(ctx, f->class_id);
     DCHECK(JS_IsNull(prev),

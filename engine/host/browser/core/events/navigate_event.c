@@ -438,11 +438,18 @@ void navigate_event_install_protos(JSContext *ctx)
        for a Document as readily as for an Element, while HTML §7.2.6.10.1 The NavigateEvent interface writes
        `Element? sourceElement = null`. The other three classes name their interfaces exactly and state NULL,
        which is a positive statement and not an omission. */
-    NE_INIT[4].iface = navigation_destination_class();     /* `destination` */
-    NE_INIT[6].iface = form_data_class_id();               /* `formData` */
-    NE_INIT[11].iface = abort_signal_class();              /* `signal` */
-    NE_INIT[12].iface = node_class_id();                   /* `sourceElement` */
-    NE_INIT[12].iface_narrow = element_is;                 /* …and the half the class cannot carry */
+    /* Written by the agent's first realm, built before any flow; a later realm asserts the same classes. */
+    DCHECK(NE_INIT[4].iface == 0 ||
+           (NE_INIT[4].iface == navigation_destination_class() && NE_INIT[6].iface == form_data_class_id() &&
+            NE_INIT[11].iface == abort_signal_class() && NE_INIT[12].iface == node_class_id()),
+           "a second realm resolved NavigateEventInit's interface members to different classes");
+    if (NE_INIT[4].iface == 0) {
+        NE_INIT[4].iface = navigation_destination_class();     /* `destination` */
+        NE_INIT[6].iface = form_data_class_id();               /* `formData` */
+        NE_INIT[11].iface = abort_signal_class();              /* `signal` */
+        NE_INIT[12].iface = node_class_id();                   /* `sourceElement` */
+        NE_INIT[12].iface_narrow = element_is;                 /* …and the half the class cannot carry */
+    }
     DCHECK(!strcmp(NE_INIT[4].name, "destination") && !strcmp(NE_INIT[6].name, "formData") &&
            !strcmp(NE_INIT[11].name, "signal") && !strcmp(NE_INIT[12].name, "sourceElement"),
            "NavigateEventInit's member list moved under the four indices that carry its interface classes — the "

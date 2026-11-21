@@ -4834,7 +4834,11 @@ static void event_target_install(JSContext *ctx)
            "list is in Web IDL §3.2.17 Dictionary types' read order, so inserting a member renumbers it and the "
            "brand would then be attached to a member whose type never asks for one. Asked BEFORE the write, "
            "because after it the wrong member is already branded");
-    ADD_OPTS[ADD_OPTS_SIGNAL].iface = abort_signal_class();
+    /* Written by the agent's first realm, which is built before any flow; a later realm (a frame's, built inside
+       one) asserts the value instead of writing agent state from a timeline. */
+    DCHECK(ADD_OPTS[ADD_OPTS_SIGNAL].iface == 0 || ADD_OPTS[ADD_OPTS_SIGNAL].iface == abort_signal_class(),
+           "a second realm resolved AddEventListenerOptions' `signal` to a different class");
+    if (ADD_OPTS[ADD_OPTS_SIGNAL].iface == 0) ADD_OPTS[ADD_OPTS_SIGNAL].iface = abort_signal_class();
 
     proto = JS_NewObject(ctx);
     CHECK(!JS_IsException(proto), "EventTarget.prototype could not be allocated");

@@ -1290,8 +1290,10 @@ void pipe_install(JSContext *ctx, JSValueConst stream_proto)
            (PIPE_PAIR[TR_WRITABLE].iface == 0 || PIPE_PAIR[TR_WRITABLE].iface == ws),
            "a second realm resolved §4.2.1's ReadableWritablePair to different interface classes — the "
            "declaration is one per RUNTIME and every realm of it brands against the same two");
-    PIPE_PAIR[TR_READABLE].iface = rs;
-    PIPE_PAIR[TR_WRITABLE].iface = ws;
+    if (PIPE_PAIR[TR_READABLE].iface == 0) {   /* the agent's first realm, before any flow; later ones assert */
+        PIPE_PAIR[TR_READABLE].iface = rs;
+        PIPE_PAIR[TR_WRITABLE].iface = ws;
+    }
     /* §4.2's IDL lengths: `pipeThrough(transform, options)` is 1 required, `pipeTo(destination, options)` is
        also 1 — the options argument is optional in both. */
     idl_install_step_method(ctx, stream_proto, "pipeThrough", 1, g_pipe_through_stepid);
