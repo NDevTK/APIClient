@@ -727,4 +727,8 @@ int fetch_status_is_null_body(int status);
    answered and named nothing" are two facts that the spec's own value cannot separate and this reader can. */
 char *fetch_reply_status_text(JSContext *ctx, JSValueConst reply);
 
+/* Fetch §2.2.6 "Responses"' URL, "a pointer to the last URL in response’s URL list", as a string the caller
+   frees. The list is asserted present with at least one URL; a network error (the JSON `null`) answers NULL. */
+char *fetch_reply_url(JSContext *ctx, JSValueConst reply);
+
 #endif

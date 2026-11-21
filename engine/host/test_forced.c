@@ -2735,6 +2735,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/refireclickmsg.h"
 #include "fixture/requestdoors.h"
 #include "fixture/refirexhr.h"
+#include "fixture/refireframe.h"
 #include "fixture/determinism.h"
 #include "fixture/keyfork.h"
 #include "fixture/regexfacet.h"
@@ -3713,6 +3714,7 @@ TF_DOCS[] = {
     { "refireclickmsg", HTML_REFIRECLICKMSG },
     { "requestdoors", HTML_REQUESTDOORS },
     { "refirexhr", HTML_REFIREXHR },
+    { "refireframe", HTML_REFIREFRAME },
     { "determinism", HTML_DETERMINISM, OPENER_POLICY_UNSAFE_NONE, 0, NULL, NULL, 0, "dtexp=1; Path=/; Max-Age=86400" },
     { "keyfork", HTML_KEYFORK },
     { "regexfacet", HTML_REGEXFACET },
@@ -11503,13 +11505,6 @@ static int hostreq_answer_all(JSContext *ctx)
                 const char *init_end = rp_end ? memchr(rp_end + 1, '\t', (size_t)(end - (rp_end + 1))) : NULL;
                 const char *asked = init_end ? init_end + 1 : end;
 
-                v = JS_NewObject(ctx);
-                /* FETCH §2.2.6 "Responses"' RESPONSE URL, WHICH THIS FIXTURE SERVES OUT OF A LITERAL AND
-                   THEREFORE FOLLOWS NO REDIRECT FOR — so the response's URL is the address that was asked for,
-                   and saying so is a statement about this fixture's own network rather than a field copied to
-                   satisfy a reader. HTML §7.4.5 determines the loaded Document's ORIGIN over this string, so a
-                   host that DID redirect would put a different one here and the Document would belong to
-                   another agent cluster. */
                 DCHECK(init_end != NULL && asked < end,
                        "a document.fetch request carried no address after its provenance, two marks, destination, "
                        "referrer policy and initiator — the load job writes `document.fetch<TAB><provenance><TAB><driven>"
@@ -11526,34 +11521,21 @@ static int hostreq_answer_all(JSContext *ctx)
                     cookie_doc = !memcmp(asked + ak, "/cookieload", 11);
                 for (ak = 0; ak + 8 <= ask_len && !reject_doc; ak++)
                     reject_doc = !memcmp(asked + ak, "/rejload", 8);
-                JS_DefinePropertyValueStr(ctx, v, "url",
-                                          JS_NewStringLen(ctx, asked, (size_t)(end - asked)), JS_PROP_C_W_E);
-                /* AS BYTES: §2.2.5's body is a byte sequence, and a Document is parsed from one.
-                   AND AS OWN DEFINES, for the reason core/fetch/fetch.c's fetch_reply_new states in full at
-                   its own writes: this record is built by the zone standing in for the trusted host, IN THE
-                   HOST'S OWN TIME between two scheduler slices, on an object whose prototype is the PAGE'S
-                   `Object.prototype`. `JS_SetPropertyStr` is [[Set]] — ECMA-262 §10.1.9 "[[Set]] ( propertyKey,
-                   value, receiver )", which delegates to §10.1.9.2 "OrdinarySetWithOwnDescriptor ( obj,
-                   propertyKey, value, receiver, ownDesc )", whose first step is "If ownDesc is undefined, then
-                   Let parent be ? obj.[[GetPrototypeOf]]()" — so an accessor the page put on that chain would
-                   be CALLED here, where no flow is running and a park may be outstanding, and a frozen
-                   prototype would make the write refuse by throwing into a region that has no owner for it. */
-                JS_DefinePropertyValueStr(ctx, v, "body",
-                                          own_doc
-                                            ? JS_NewArrayBufferCopy(ctx, (const uint8_t *)g_doc, strlen(g_doc))
-                                          : cookie_doc
-                                            ? JS_NewArrayBufferCopy(ctx, (const uint8_t *)DOC_COOKIE,
-                                                                    sizeof DOC_COOKIE - 1)
-                                          : reject_doc
-                                            ? JS_NewArrayBufferCopy(ctx, (const uint8_t *)DOC_REJECT,
-                                                                    sizeof DOC_REJECT - 1)
-                                            : JS_NewArrayBufferCopy(ctx, (const uint8_t *)DOC, sizeof DOC - 1),
-                                          JS_PROP_C_W_E);
-                /* THE RESPONSE'S HEADER LIST, as the field lines §7.4 step 14's answer carries — EMPTY here,
-                   which is a response that carried no headers and is the statement this fixture can honestly
-                   make: it serves these bytes out of a string literal. It was `csp: null`, one narrowed
-                   field, which is the shape that kept §7.1.3's opener policy out of a navigated Document. */
-                JS_DefinePropertyValueStr(ctx, v, "headers", JS_NewString(ctx, ""), JS_PROP_C_W_E);
+                /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
+                   status 200, no headers (the bytes come out of a string literal), the document's bytes, and a URL
+                   list of the address asked, since this fixture follows no redirect. */
+                {
+                    const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT : DOC;
+                    size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
+                                : reject_doc ? sizeof DOC_REJECT - 1 : sizeof DOC - 1;
+                    char *url = strndup(asked, (size_t)(end - asked));
+                    HeaderList none = { 0 };
+
+                    CHECK(url != NULL, "the fixture could not copy a document load's address");
+                    v = fetch_reply_new(ctx, 200, "OK", &none, docb, docn, (const char *const *)&url, 1, "text/html",
+                                        "basic");
+                    free(url);
+                }
                 /* This fixture holds no response for a later provision record (`-`). */
                 JS_DefinePropertyValueStr(ctx, v, "held", JS_NewString(ctx, "-"), JS_PROP_C_W_E);
                 /* The response's Set-Cookie fields, each beside the URL it answered: none, except the `flow-jar`
@@ -11621,7 +11603,7 @@ static int hostreq_answer_all(JSContext *ctx)
                it gives is a NORMAL completion — there is no peer program here to have thrown in one. */
             /* A send's answer goes through the reply seam, which records it, under the words this host's provides
                state. */
-            if (!strncmp(tab + 1, "xhr.send\t", 9))
+            if (!strncmp(tab + 1, "xhr.send\t", 9) || !strncmp(tab + 1, "document.fetch\t", 15))
                 n += engine_host_reply(ctx, id, TF_REPLY_HOW, TF_REPLY_REACH, v);
             else
                 n += engine_host_answer(ctx, id, NULL, NULL, v, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST);
@@ -28424,6 +28406,59 @@ static void fixture_ask_refirexhr(const char *js) {
     g_rx_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
 }
 
+/* The re-fire-past-a-frame document's ask (fixture_ask_refireframe): solve_refire's answer, -1 before the ask, and
+   how many `R` entries of the finding's recipe name the frame's document load, -1 before it is read. */
+static int g_rff_a = -1, g_rff_replies = -1;
+
+/* The rows of the `refireframe` document (fixture/refireframe.h): the finding fires in a same-origin iframe's load
+   handler, its recipe names the frame's document load as an `R` entry, and a re-fire of it under a session marker
+   meets that entry. */
+TF_UNIT void probes_refireframe(const char *js, Probe *tab, int *n) {
+    char hs[1024] = "";
+    int hh = s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs);
+    const char *f_why = NULL, *q_why = NULL, *r_why = NULL, *wa = "postMessage(" TF_REFIRE_A ",";
+    int f_tt = 1, q_tt = 1, r_tt = 1;
+
+    fold_row(&f_tt, &f_why, hh && s_stage(js, "innerHTML", hs) == S_FIRED,
+             "NOT REACHED: no fired innerHTML PoC is rooted in location.hash, so the frame's load handler never wrote");
+    fold_row(&q_tt, &q_why, g_rff_replies == 1,
+             "the finding's recipe names no `R` entry for the document load its fired path consumed");
+    fold_row(&r_tt, &r_why, g_rff_a == 1, "a re-fire of the finding under a session marker was not queued");
+    fold_row(&r_tt, &r_why, rf_record_has(js, TF_REFIRE_A, 0, wa) == 1,
+             "the re-fire of a recipe with a document load's `R` entry states no poc carrying its marker's witness");
+    fold_row(&r_tt, &r_why, !strstr(js, "\"diverged\":"), "the re-fire of a recipe with a document load's `R` "
+                                                          "entry diverged");
+    const Probe rows[] = {
+        { "rff-fired", f_tt, "rfOut", SESS_EXPLORE, f_why },
+        { "rff-recipe-reply", q_tt, "rfOut", SESS_EXPLORE, q_why, .gate = "rff-fired" },
+        { "rff-refired", r_tt, "rfOut", SESS_EXPLORE, r_why, .gate = "rff-recipe-reply" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The re-fire-past-a-frame document's host act, asked at rest once its search fired in `js`: the recipe's `R`
+   entries for the frame's `navigate` request counted, and one re-fire under a session marker. */
+static void fixture_ask_refireframe(const char *js) {
+    char hs[1024] = "";
+    size_t len;
+    char *text;
+    const char *why = NULL;
+    Recipe *r;
+
+    if (g_rff_a >= 0 || !s_rooted_source(js, "innerHTML", LOCATION_HASH_SRC, hs, sizeof hs) ||
+        s_stage(js, "innerHTML", hs) != S_FIRED)
+        return;
+    text = rf_recipe_of(js, &len);
+    r = text ? recipe_read(text, len, &why) : NULL;
+    g_rff_replies = 0;
+    for (int i = 0; r && i < r->nreply; i++)
+        g_rff_replies += !strcmp(r->reply[i].url, "https://x.test/rfframe.html") &&
+                         !strcmp(r->reply[i].mode, "navigate") && r->reply[i].status == 200;
+    recipe_free(r);
+    free(text);
+    g_rff_a = solve_refire(hs, "innerHTML", TF_REFIRE_A);
+}
+
 /* The rows of the `requestdoors` document (fixture/requestdoors.h): a request whose whole address a query value
    supplies is the request class's finding through every door that sends one, fired by the request leaving the
    engine for the attacker's host and stating the recipe a re-fire runs. The invented control is a query value the
@@ -38063,6 +38098,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_refireclickmsg);
     PROBES_DOC(probes_requestdoors);
     PROBES_DOC(probes_refirexhr);
+    PROBES_DOC(probes_refireframe);
     PROBES_DOC(probes_determinism);
     PROBES_DOC(probes_keyfork);
     PROBES_DOC(probes_regexfacet);
@@ -38704,6 +38740,13 @@ static int fixture_have_answers(void) {
 
         CHECK(rj, "the fixture could not render the result document the re-fire act reads");
         fixture_ask_refirexhr(rj);
+        free(rj);
+    }
+    if (g_doc == HTML_REFIREFRAME && g_sess == SESS_EXPLORE && g_rff_a < 0) {
+        char *rj = tf_result_text(g_probe_ctx);
+
+        CHECK(rj, "the fixture could not render the result document the re-fire act reads");
+        fixture_ask_refireframe(rj);
         free(rj);
     }
     if (g_doc == HTML_REFIRECLICKMSG && g_sess == SESS_EXPLORE && g_rc_a < 0) {

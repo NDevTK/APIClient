@@ -3148,6 +3148,13 @@ const DOCUMENT_REQUEST_UNSTATED = Object.freeze({ destination: "document", refer
 /* Fetch §2.2.5 Requests' navigation request destinations, the values a document load's request may state. */
 const NAVIGATION_DESTINATIONS = Object.freeze(["document", "embed", "frame", "iframe", "object"]);
 
+/* Fetch §2.2.6 Responses' record of a safeFetch reply `r` that has a body, the shape core/fetch/fetch.h's
+   fetch_reply_new builds: what a `document.fetch` answer carries and the engine records under the request. */
+function navigationReplyRecord(r) {
+  return { status: r.status, statusText: r.statusText, headers: Object.entries(r.headers), urlList: r.urlList,
+           computedType: r.computedType, type: r.type };
+}
+
 /* ─── The one document-load path ────────────────────────────────────────────────────────────────────
    HTML §7.4 Navigation and session history's load, as this host performs it: an address goes in and a §7.4.5
    Populating a session history entry response comes out (the bytes a Document is parsed from, the header list
@@ -3161,7 +3168,9 @@ const NAVIGATION_DESTINATIONS = Object.freeze(["document", "embed", "frame", "if
    below, and every caller has an arm for it. The chokepoint's refusals arrive as `kind: "network"` with the rule in `statusText`
    (`blocked-signal:`, `blocked-scheme:`, `blocked-local-network:`).
    Emptiness is not judged here: an OK zero-length body is an ordinary empty Document; refusing one is a seed's
-   rule, stated at the seed. */
+   rule, stated at the seed. Every arm also states `reply`, the response record beside `bytes`
+   (navigationReplyRecord) or null where `bytes` is null, and `how`, the reply seam's word for how this zone
+   produced it (`sent`, `answered-locally`, `unknown`). */
 /* `fromDoc` is this zone's record of the document issuing this navigation (lib/document-record.js), distinct
    from `provenance` (the engine's word about this navigation act); safe-fetch.js reads both, the record as a
    floor. An omitted one is refused by `_docOf`. The produced document's record is the join of the two
@@ -3245,9 +3254,10 @@ async function navigationLoad(u, base, principalOrigin, provenance, fromDoc,
     const d = await self.safeFetchSchemeData(abs);
     if (d.refusal)
       return { url: abs, headers: {}, bytes: null, declined: null, setCookies: [], credentialed: false,
-               egress: [], unavailable: { kind: "network", detail: d.statusText } };
+               egress: [], unavailable: { kind: "network", detail: d.statusText }, reply: null,
+               how: "answered-locally" };
     return { url: abs, headers: d.headers, bytes: d.body, unavailable: null, declined: null, setCookies: [],
-             egress: [], credentialed: false };
+             egress: [], credentialed: false, reply: navigationReplyRecord(d), how: "answered-locally" };
   }
   const speaker = navigationCredentialed(abs, principalOrigin, readerOpaque) ? await speakerOf() : null;
   const credentialed = speaker !== null;
@@ -3333,12 +3343,13 @@ async function navigationLoad(u, base, principalOrigin, provenance, fromDoc,
            field telling "nothing committed" (creator-origin `about:blank`) from "a load failed" (opaque error
            page). */
         return { url: finalUrl, headers: {}, bytes: null, unavailable: null, declined: r.refusal.reason,
-                 setCookies: [], credentialed, egress: r.egress };
+                 setCookies: [], credentialed, egress: r.egress, reply: null, how: "unknown" };
       }
     }
     if (r.status === 0)
       return { url: finalUrl, headers: {}, bytes: null, declined: null, setCookies: [], credentialed,
-               egress: r.egress, unavailable: { kind: "network", detail: r.statusText } };
+               egress: r.egress, unavailable: { kind: "network", detail: r.statusText }, reply: null,
+               how: "unknown" };
     /* The response's credentialed Set-Cookie fields, each with the URL it answered, for the asking flow's own
        jar: stored during the fetch (Fetch §4.7), so an error response's count too. */
     DCHECK(Array.isArray(r.setCookies), "safeFetch answered a document load with no Set-Cookie list");
@@ -3346,18 +3357,18 @@ async function navigationLoad(u, base, principalOrigin, provenance, fromDoc,
        An error response's body is never used as the document. */
     if (!r.ok)
       return { url: finalUrl, headers: {}, bytes: null, declined: null, setCookies: r.setCookies, credentialed,
-               egress: r.egress, unavailable: { kind: "status", status: r.status } };
+               egress: r.egress, unavailable: { kind: "status", status: r.status }, reply: null, how: "sent" };
     /* The bytes, because a Document is parsed from a byte sequence: HTML §13.2.3.2 Determining the character
        encoding is the engine's algorithm. And the whole header list: which names matter (opener policy,
        embedder policy, `Origin-Agent-Cluster`) is the engine's question. */
     return { url: finalUrl, headers: r.headers, bytes: r.body, unavailable: null, declined: null,
-             setCookies: r.setCookies, credentialed, egress: r.egress };
+             setCookies: r.setCookies, credentialed, egress: r.egress, reply: navigationReplyRecord(r), how: "sent" };
   } catch (e) {
     /* A thrown fetch is a network error (Fetch §5.6 Fetch methods) and a real outcome; an invariant abort
        thrown through this catch is not, so it is rethrown. */
     RETHROW_FATAL(e);
     return { url: abs, headers: {}, bytes: null, declined: null, setCookies: [], credentialed, egress: null,
-             unavailable: { kind: "network", detail: String((e && e.message) || e) } };
+             unavailable: { kind: "network", detail: String((e && e.message) || e) }, reply: null, how: "unknown" };
   }
 }
 
@@ -4218,7 +4229,8 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
     DCHECK(r.egress === null || Array.isArray(r.egress),
            "a §7.4 navigation's result states no fired-send list — navigationLoad writes one on every arm");
     if (r.egress !== null) egressTake(eng._egress, "GET", r);
-    return { url: r.url, headers: r.headers, bytes: r.bytes, declined: r.declined, setCookies: r.setCookies };
+    return { url: r.url, headers: r.headers, bytes: r.bytes, declined: r.declined, setCookies: r.setCookies,
+             reply: r.reply, how: r.how };
   };
   /* The routing table is the pool. `docId` (which document this instance holds) and `origin` (the value
      stamped on everything it sends) are read only by the notice router below: SECURITY.md makes this zone
@@ -4242,15 +4254,11 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
      removed at finalize, so nothing in this realm is freed by hand or can read the instance's memory. */
   eng.lines = lines; eng.fkey = fkey; eng.prior = prior; eng.persist = persist;
   eng.fetched = fetched; eng.fetchedDocument = fetchedDocument; eng.fetchedXhr = fetchedXhr;
-  /* A re-fire instance sends nothing: a fetch and an XMLHttpRequest are answered from the recipe's `R` entries
-     (refireAnswer), which the engine records for both (engine_provide, engine_host_reply).
-     Named residual. Not covered: a document load the fired path consumed, which no `R` entry names: its answer is a
-     host answer (engine_host_answer) the engine does not record. Next diff builds: the load's answer recorded as a
-     reply under its request, then answered here from its `R` entry. Absence shows as: a re-fire diverging on a
-     frame the fired path loaded. */
+  /* A re-fire instance sends nothing: a fetch, an XMLHttpRequest and a document load are answered from the
+     recipe's `R` entries (refireAnswer), which the engine records for all three (engine_provide,
+     engine_host_reply). */
   if (eng.refire !== null) {
-    eng.fetchedDocument = async (u) => ({ url: u, headers: {}, bytes: null, declined: "refire-unrecorded",
-                                          setCookies: [] });
+    eng.fetchedDocument = (u, _provenance, _driven, _pinned, request) => refireDocumentAnswer(eng, u, request);
     eng.fetchedXhr = (rec) => refireXhrAnswer(eng, rec);
   }
   eng.code = code; eng.html = html; eng._forceparkSteps = _forceparkSteps;
@@ -5275,6 +5283,24 @@ async function refireXhrAnswer(eng, rec) {
   if (a !== null && "refusal" in a) return { declined: a.refusal.reason };
   if (a === null) return { meta: { status: 0, statusText: "", headers: [] }, bytes: null, how: "answered-locally" };
   return { meta: a.meta, bytes: a.bytes, how: "answered-locally" };
+}
+/* A re-fire instance's document load of `u` under the request facts `request` (fetchedDocument's), answered from
+   the recipe as refireAnswer answers a fetch, by the identity engine.c's host_reply_record names a
+   `document.fetch` with: GET, `navigate`, the request's referrer policy, `client`, the address, `include`, no
+   body. A recorded network error is the record with no body at the requested address; an unrecorded load is
+   declined, and a provision record's load (no referrer policy stated) is one no rendezvous recorded.
+   Named residual. Not covered: the Set-Cookie fields the recorded load handed the flow's jar, and the URL a failed
+   load's Document was created at after a redirect, neither of which an `R` entry states. Next diff builds: the
+   load's own-jar Set-Cookie pairs and its URL list on the `R` entry. Absence shows as: a re-fire whose framed
+   document reads `document.cookie` or its own address diverging. */
+async function refireDocumentAnswer(eng, u, request) {
+  const a = request.referrerPolicy === null ? { refusal: { kind: "decline", reason: "refire-unrecorded" } }
+    : await refireAnswer(eng, "GET", "navigate", request.referrerPolicy, "client", u, "include", { body: null });
+  const none = { url: u, headers: {}, bytes: null, setCookies: [], reply: null, how: "answered-locally" };
+  if (a !== null && "refusal" in a) return { ...none, declined: a.refusal.reason };
+  if (a === null) return { ...none, declined: null };
+  return { url: a.meta.urlList[a.meta.urlList.length - 1], headers: Object.fromEntries(a.meta.headers),
+           bytes: a.bytes, declined: null, setCookies: [], reply: a.meta, how: "answered-locally" };
 }
 /* The header list and body of one pending line, by the line's identity (content.mojom.Renderer.GetRequest):
    `{headers: [[name, value, class], …], body: Uint8Array | null, bodyClass}`, each header value with the
@@ -6409,7 +6435,7 @@ async function engineServiceHostRequests(eng) {
          does in the `navigable.create` arm. */
       (r) => {
         childRequestAlias(df.initiator, df.url, r.url);
-        return engineDeliverDocument(eng, id, r, df.url);
+        return engineDeliverDocument(eng, id, r, df.url, askerDoc.reach);
       },
       null);
     continue;
@@ -6460,14 +6486,12 @@ function documentFetchOf(args) {
 }
 /* The document load's delivery, named so the answer is handed over against the id it was fetched under. */
 let _nextHeld = 0;
-async function engineDeliverDocument(eng, id, r, address) {
-  // JSON, so the answer carries its type (a null body is a load that did not load, "null" is a document); the
-  // body crosses as bytes beside it (HostAnswer's `array<uint8>?`), since a Document is parsed from bytes.
-  /* The answer of HTML §7.4.5 Populating a session history entry: the response's URL, its header list as HTTP
-     field lines (the form qjs_init takes, so a navigated and a rooted Document are built from one shape), and
-     the document as bytes. The URL is the response's (Fetch §2.2.6 Responses), not the requested address:
-     §7.4.5 determines the Document's origin, and so its agent cluster, over it, and only this zone saw the
-     redirect chain. */
+async function engineDeliverDocument(eng, id, r, address, reach) {
+  /* The answer of HTML §7.4.5 Populating a session history entry is the response record (Fetch §2.2.6
+     Responses, navigationReplyRecord) with the document's bytes beside it, through the reply seam (engineReply),
+     which the engine records under the request's identity and `reach`, the asking document's. The response's
+     URL is its URL list's last: §7.4.5 determines the Document's origin, and so its agent cluster, over it, and
+     only this zone saw the redirect chain. A load that did not load is a record with no body, at `r.url`. */
   DCHECK(typeof r.url === "string" && r.url !== "",
          "the document load answered no RESPONSE URL — fetchedDocument states one on every arm, including " +
          "the ones where the load did not load, because §7.4.5 determines a Document's origin over it and a " +
@@ -6495,13 +6519,16 @@ async function engineDeliverDocument(eng, id, r, address) {
     eng.held.set(held, { address, loaded: { ...r, setCookies: [] } });
     return engineAnswer(eng, id, { peer: stampOrigin(originOf(r.url)), held }, null);
   }
+  DCHECK((r.reply === null) === (r.bytes === null) && typeof r.how === "string",
+         "a document load answered bytes without their response record, or the reverse, or no `how` — " +
+         "navigationLoad states all three on every arm");
   const _ownCookies = await zoneAnswerSetCookies(eng, r.setCookies);
   /* Held until the engine builds the Document here (`navigable.committed`) or names the token on a swap or
      peer record; the held copy keeps its Set-Cookie pairs for a swap's new group. */
   const held = "h" + (++_nextHeld);
   eng.held.set(held, { address, loaded: r });
-  await engineAnswer(eng, id, { url: r.url, headers: responseFieldLines(r.headers), setCookies: _ownCookies, held },
-                     r.bytes);
+  const record = r.reply !== null ? r.reply : { status: 0, statusText: "", headers: [], urlList: [r.url] };
+  await engineReply(eng, id, r.how, reach, { ...record, setCookies: _ownCookies, held }, r.bytes);
 }
 /* The response a provision record (`navigable.swap`, `navigable.navigate`) loads its document from: the one
    this zone holds for the record's token, taken once and only by the instance it was fetched for and at an end

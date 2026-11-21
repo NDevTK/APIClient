@@ -216,6 +216,14 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
                   [...id.map(cs), cs('answered-locally'), cs('observed'), cs(JSON.stringify(reply)), p, n]); }
     finally { M._free(p); }
   };
+  /* A network send's answer (qjs_host_reply): the reply record and its bytes, which the engine records under the
+     request's identity. This host serves out of memory, so its word is `answered-locally`. */
+  const reply = (id, meta, body) => {
+    const [p, n] = bs(body);
+    try { M.ccall('qjs_host_reply', 'void', ['number','number','number','number','number','number'],
+                  [id, cs('answered-locally'), cs('observed'), cs(JSON.stringify(meta)), p, n]); }
+    finally { M._free(p); }
+  };
   const answer = (id, meta, body) => {
     const [p, n] = bs(body);
     try { M.ccall('qjs_host_answer', 'void', ['number','number','number','number','number'],
@@ -264,7 +272,7 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
     fail(`an instance for ${url} was made with the arrival \`${arrival}\`, which is not engine.h's arrival word`);
   M.ccall('qjs_set_arrival', null, ['number'], [cs(arrival)]);
   M.ccall('qjs_begin', 'void', ['number'], [cs(recipes || '')]);
-  return { M, cs, str, provide, answer, docId, tag: `${docId}/s${++instanceSerial}`,
+  return { M, cs, str, provide, answer, reply, docId, tag: `${docId}/s${++instanceSerial}`,
            docUrl: url, origin: new URL(url).origin, done: false };
 }
 
@@ -528,24 +536,11 @@ async function service(e) {
     }
     console.log(`  [${e.docId}] request: ${op.slice(0, 90)}`);
     if (!op.startsWith('document.fetch\t')) continue;
-    /* THE TRAILING 0 IS THE NORMAL COMPLETION — an answer is a completion record, and this zone fetched bytes
-       rather than relaying another instance's program, so it has nothing to have thrown in. */
-    /* §7.4 step 14's answer: the RESPONSE'S HEADER LIST as JSON, the document as BYTES. A Document is parsed
-       from a byte sequence, and this zone hands one over rather than a string it decoded first. The header
-       list crosses as the HTTP FIELD LINES the response delivered — the empty string is a response that
-       carried none, which is what this driver serves these bytes out of a literal with. It used to carry one
-       extracted policy (`{csp: null}`), which is the shape that kept §7.1.3's opener policy out of every
-       navigated Document. */
-    /* AND FETCH §2.2.6 "Responses"' RESPONSE URL, which HTML §7.4.5 "Populating a session history entry"
-       determines the loaded Document's ORIGIN over — "set responseOrigin to the result of determining the
-       origin given RESPONSE'S URL". This driver serves one literal document to every address and follows no
-       redirect, so the response's URL is the ADDRESS THAT WAS ASKED FOR; stating it is a fact about this
-       driver's own network rather than a field copied to satisfy a reader, and a host that DOES follow a
-       redirect reports a different string in the same slot.
-       `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB>
-       <initiator><TAB><url>` — ADDRESS LAST, past the seventh tab after the verb. This driver reads the fields before it nowhere:
-       it serves one literal document out of memory and spends no network. What it must not do is take the
-       line's tail for a URL. */
+    /* §7.4 step 14's answer is Fetch §2.2.6's response record with the document as BYTES beside it. This driver
+       serves one literal document to every address and follows no redirect, so the URL list is the address
+       asked for. `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer
+       policy><TAB><initiator><TAB><url>` — address last, past the seventh tab after the verb; this driver reads
+       the fields before it nowhere, and must not take the line's tail for a URL. */
     const fetchArgs = op.slice('document.fetch\t'.length);
     const fetchTab = fetchArgs.indexOf('\t');
     const drivenTab = fetchTab > 0 ? fetchArgs.indexOf('\t', fetchTab + 1) : -1;
@@ -567,7 +562,9 @@ async function service(e) {
       e.answer(id, { peer: fetchUrl.origin, held: '-' }, new Uint8Array(0));
       continue;
     }
-    e.answer(id, { url: fetchArgs.slice(initTab + 1), headers: "", setCookies: [], held: '-' }, HTML_B);
+    /* Fetch §2.2.6's response record, through the reply seam that records it: status 200, no headers, one URL. */
+    e.reply(id, { status: 200, statusText: 'OK', headers: [], urlList: [fetchArgs.slice(initTab + 1)],
+                  computedType: 'text/html', type: 'basic', setCookies: [], held: '-' }, HTML_B);
   }
   return { step: r };
 }

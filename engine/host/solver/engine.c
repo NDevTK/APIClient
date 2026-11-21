@@ -1251,8 +1251,11 @@ static long long g_gc_sale_batches, g_gc_sale_objects;
 static uint64_t g_pressure_batch_live;
 static uint64_t g_pressure_yield;
 
-/* Whether the rendezvous op `op` is a network send the zone answers with a reply record (an `xhr.send`). */
-static int host_op_is_send(const char *op) { return !strncmp(op, "xhr.send\t", 9); }
+/* Whether the rendezvous op `op` is a network send the zone answers with a reply record: an `xhr.send`, or a
+   `document.fetch` (core/frame/navigable.c's HTML §7.4.5 load), whose same-origin answer is the response. */
+static int host_op_is_send(const char *op) {
+    return !strncmp(op, "xhr.send\t", 9) || !strncmp(op, "document.fetch\t", 15);
+}
 
 uint32_t engine_host_request(JSContext *ctx, const char *op) {
     Flow *f = flow_running();
@@ -1746,21 +1749,45 @@ static const char *engine_asker_name(JSValueConst p);
    "The send() method" leaves the response one) and is recorded as JS_NULL, as engine_provide records one. */
 static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, const char *how,
                               const char *reach, JSValueConst value) {
-    const char *rec = op + 9;
-    JSValue q = JS_ParseJSON(ctx, rec, strlen(rec), "<xhr.send>"), bv, rb;
+    JSValue q = JS_NULL, bv = JS_NULL, rb;
     char *method, *mode, *policy, *referrer, *url, *cred;
     ReplyRecordKey k = { 0 };
     uint64_t id;
 
-    DCHECK(!JS_IsException(q) && JS_IsObject(q), "an xhr.send op's record is not the JSON object xhr_request_op wrote");
     DCHECK(pending_get_int(p, PEND_SLOT) > 0 && pending_get_int(p, PEND_REPLY_ID) == 0,
            "a send's answer is recorded on an entry with no park slot, or one already recorded — engine_host_request "
            "counts the slot and a send is answered once");
-    method = send_record_str(ctx, q, "method"); mode = send_record_str(ctx, q, "mode");
-    policy = send_record_str(ctx, q, "referrerPolicy"); referrer = send_record_str(ctx, q, "referrer");
-    url = send_record_str(ctx, q, "url"); cred = send_record_str(ctx, q, "credentials");
+    if (!strncmp(op, "document.fetch\t", 15)) {
+        /* HTML §7.4.5's request, named by the fields the load job's op states: a GET in `navigate` mode with
+           credentials `include` and no body, its referrer `client`, the op's referrer policy (the fifth field)
+           and its address (the remainder past the seventh tab, navigable.c's grammar). */
+        const char *f = op + 15, *pol = NULL, *pol_end = NULL;
+
+        for (int t = 0; t < 7; t++) {
+            if (t == 4) pol = f;
+            f = strchr(f, '\t');
+            DCHECKF(f != NULL, "a document.fetch op carries fewer than eight fields: `%.80s`", op);
+            if (t == 4) pol_end = f;
+            f++;
+        }
+        DCHECK(*f != '\0', "a document.fetch op names no address");
+        method = reclaim_strdup("GET"); mode = reclaim_strdup("navigate"); referrer = reclaim_strdup("client");
+        cred = reclaim_strdup("include"); url = reclaim_strdup(f);
+        policy = reclaim_malloc((size_t)(pol_end - pol) + 1);
+        CHECK(method && mode && referrer && cred && url && policy, "engine: OOM naming a document load's request");
+        memcpy(policy, pol, (size_t)(pol_end - pol));
+        policy[pol_end - pol] = '\0';
+    } else {
+        const char *rec = op + 9;
+
+        q = JS_ParseJSON(ctx, rec, strlen(rec), "<xhr.send>");
+        DCHECK(!JS_IsException(q) && JS_IsObject(q), "an xhr.send op's record is not the JSON object xhr_request_op wrote");
+        method = send_record_str(ctx, q, "method"); mode = send_record_str(ctx, q, "mode");
+        policy = send_record_str(ctx, q, "referrerPolicy"); referrer = send_record_str(ctx, q, "referrer");
+        url = send_record_str(ctx, q, "url"); cred = send_record_str(ctx, q, "credentials");
+        bv = JS_GetPropertyStr(ctx, q, "body");
+    }
     k = (ReplyRecordKey){ method, mode, policy, referrer, url, cred, 0, { 0 } };
-    bv = JS_GetPropertyStr(ctx, q, "body");
     if (!JS_IsNull(bv)) {
         const char *b64 = JS_ToCString(ctx, bv);
         size_t bl = b64 ? strlen(b64) : 0, n;
@@ -1792,6 +1819,29 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
     JS_FreeValue(ctx, q);
     free(method); free(mode); free(policy); free(referrer); free(url); free(cred);
 }
+
+/* Whether `value`, answering rendezvous `op`, is a document load's `peer` decision. It hands the asker no response:
+   the zone holds the response for the destination's instance (navigable.c's nav_load_to_peer), so what the asker
+   reads is an origin and a token, never a reply, and nothing is recorded under the request. That is the signal
+   the split changes, so a `peer` decision arrives through engine_host_answer and every other send's answer
+   through engine_host_reply. */
+#if APICLIENT_DEV
+static int host_answer_is_peer(JSContext *ctx, const char *op, JSValueConst value) {
+    JSAtom a;
+    JSValue pv = JS_UNDEFINED;
+    int own, peer;
+
+    if (strncmp(op, "document.fetch\t", 15) || !JS_IsObject(value)) return 0;
+    /* The record's own slot: a [[Get]] would walk to the page's Object.prototype and could run a getter. */
+    a = JS_NewAtom(ctx, "peer");
+    CHECK(a != JS_ATOM_NULL, "engine: OOM naming a document load's `peer` decision");
+    own = JS_GetOwnSlot(ctx, &pv, value, a);
+    JS_FreeAtom(ctx, a);
+    peer = own > 0 && !JS_IsUndefined(pv);
+    JS_FreeValue(ctx, pv);
+    return peer;
+}
+#endif
 
 static int host_answer(JSContext *ctx, uint32_t req, const char *world, const char *marks, JSValueConst value,
                        int completion, int source, const char *how, const char *reach);
@@ -1888,10 +1938,12 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
                     const char *op = JS_ToCString(ctx, ov);
 
                     CHECK(op != NULL, "engine: OOM reading an answered rendezvous's op");
-                    DCHECKF((how != NULL) == host_op_is_send(op),
+#if APICLIENT_DEV
+                    DCHECKF((how != NULL) == (host_op_is_send(op) && !host_answer_is_peer(ctx, op, value)),
                             "a rendezvous was answered through the wrong seam — a network send's answer arrives "
                             "through engine_host_reply, which states how it was produced, and no other answer "
                             "does (op `%.40s`)", op);
+#endif
                     if (how) host_reply_record(ctx, p, op, how, reach, value);
                     JS_FreeCString(ctx, op);
                     JS_FreeValue(ctx, ov);

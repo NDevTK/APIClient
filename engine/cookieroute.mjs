@@ -5,7 +5,7 @@
  * only in bridge.js, so no engine fixture can see it; this driver loads bridge.js verbatim into a vm realm, as
  * engine/level1.mjs does, and drives the shipped functions over instances it composes. An instance here is the
  * record those functions read (`cluster`, `groupId`, `cookiesOpen`, and a renderer whose `receiveCookies` and
- * `hostAnswer` record what crossed).
+ * `hostReply` record what crossed).
  *
  * Every check is a relation over what crossed, never a stored expected output. Each relation is also run once
  * over an invented misroute (the negative control, which it must reject) and over the armed reading (which must
@@ -54,7 +54,7 @@ function inst(groupId, origin, open) {
               msg: { groupId, origin }, held: new Map(), got: [], answers: [] };
   e.r = { renderer: {
     receiveCookies: async ({ setCookies }) => { e.got.push(...JSON.parse(setCookies)); return {}; },
-    hostAnswer: async ({ answer }) => { e.answers.push(JSON.parse(answer)); return {}; },
+    hostReply: async ({ answer }) => { e.answers.push(JSON.parse(answer)); return {}; },
   } };
   POOL.push(e);
   return e;
@@ -80,7 +80,7 @@ console.log('[cookieroute] ── a redirect hop on another origin ──');
   const Q = inst(8, 'https://p.test', true);   // the same origin in another group
   const fed = [['https://p.test/hop', 'h=1'], ['https://a.test/x', 'a=1'], ['https://z.test/hop', 'z=1']];
   await B.engineDeliverDocument(A, 41, { url: 'https://a.test/x', headers: {}, bytes: null, declined: null,
-                                         setCookies: fed });
+                                         setCookies: fed, reply: null, how: 'sent' }, 'https://a.test/x', 'observed');
   must(A.answers.length === 1, 'the asking instance is answered once', A.answers);
   const answered = A.answers[0].setCookies;
   const crossed = [[A, answered], [P, P.got], [Q, Q.got]];

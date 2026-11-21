@@ -1169,29 +1169,28 @@ static int wpt_request_finish(JSContext *ctx, WptRequest *r)
            "Message Body Length decides where a body ends and this one is a prefix, which parses as a short "
            "document rather than reporting anything");
     if (r->deliver == WPT_DELIVER_DOCUMENT) {
-        /* The answer is `{url, body, headers}`: a navigated Document is created from this response, so everything
-           §7.5.1 reads off a header list belongs in it. The block is the field-line form qjs_init takes, serialized
-           by the component that parses it so the two cannot disagree. §2.2.5's body is a byte sequence and crosses
-           as one; `JS_NewStringLen` would run quickjs's UTF-8 decode on bytes HTML's encoding sniffing has not
-           seen. `url` is Fetch §2.2.6 "Responses"' response URL, the last of its URL list, which is the address
-           requested because this runner follows no redirect (as wpt_reply_value says). HTML §7.4.5 determines a
-           navigation's origin over it, so a host that follows redirects reports a different string. It is stated
-           even when the fetch failed and `body` is null: §7.4.5 still creates a Document for a load that did not
-           load. */
-        JSValue v = JS_NewObject(ctx);
-        char *field_lines = header_list_field_lines(&r->hdrs);
+        /* The answer is the reply record (Fetch §2.2.6, fetch_reply_new's shape), as for every request this runner
+           makes; its URL list is the address requested, because this runner follows no redirect (wpt_reply_value).
+           A failed fetch is a record with no body: §7.4.5 still creates a Document for a load that did not load,
+           at that address. `held` is `-`: a swapped-to or peer document is a child instance that loads its address
+           itself. */
+        JSValue v;
         DCHECK(r->url != NULL && *r->url,
                "a corpus document load completed with no request URL on its record — this runner writes the "
                "address onto the request when it begins one, and §7.4.5 determines the loaded Document's origin "
                "over the URL the response came from, which for a host that follows no redirect is that address");
-        JS_SetPropertyStr(ctx, v, "url", JS_NewString(ctx, r->url));
-        JS_SetPropertyStr(ctx, v, "body",
-                          body ? JS_NewArrayBufferCopy(ctx, (const uint8_t *)body, len) : JS_NULL);
-        JS_SetPropertyStr(ctx, v, "headers", JS_NewString(ctx, field_lines));
-        /* This runner holds no response for a later provision record: a swapped-to or peer document is a child
-           instance that loads its address itself. */
-        JS_SetPropertyStr(ctx, v, "held", JS_NewString(ctx, "-"));
-        free(field_lines);
+        v = wpt_reply_value(ctx, r, status, &r->hdrs, body, len);
+        if (JS_IsNull(v)) {
+            JSValue ul = JS_NewArray(ctx);
+
+            v = JS_NewObject(ctx);
+            JS_DefinePropertyValueUint32(ctx, ul, 0, JS_NewString(ctx, r->url), JS_PROP_C_W_E);
+            JS_DefinePropertyValueStr(ctx, v, "status", JS_NewInt32(ctx, 0), JS_PROP_C_W_E);
+            JS_DefinePropertyValueStr(ctx, v, "statusText", JS_NewString(ctx, ""), JS_PROP_C_W_E);
+            JS_DefinePropertyValueStr(ctx, v, "headers", JS_NewArray(ctx), JS_PROP_C_W_E);
+            JS_DefinePropertyValueStr(ctx, v, "urlList", ul, JS_PROP_C_W_E);
+        }
+        JS_DefinePropertyValueStr(ctx, v, "held", JS_NewString(ctx, "-"), JS_PROP_C_W_E);
         /* Each Set-Cookie field beside the URL it answered (Fetch §4.7 "HTTP-network fetch"); this runner follows
            no redirect, so every field answered `r->url`. Only this agent's jar is handed its own origin's pairs:
            a response of another origin is a document a child instance hosts, and that child loads it itself. */
@@ -1214,11 +1213,11 @@ static int wpt_request_finish(JSContext *ctx, WptRequest *r)
                 JS_SetPropertyUint32(ctx, pair, 1, JS_NewString(ctx, r->hdrs.e[hi].value));
                 JS_SetPropertyUint32(ctx, cookies, nc++, pair);
             }
-            JS_SetPropertyStr(ctx, v, "setCookies", cookies);
+            JS_DefinePropertyValueStr(ctx, v, "setCookies", cookies, JS_PROP_C_W_E);
         }
-        /* The host's own answer, so a normal completion: this zone fetched bytes rather than running a peer's
-           program, and a load that did not load is `{body: null}` rather than a throw. */
-        engine_host_answer(ctx, r->id, NULL, NULL, v, ENGINE_COMPLETION_NORMAL, ENGINE_ANSWER_HOST);
+        /* Through the reply seam, which records it, as this runner's XMLHttpRequest answers are. */
+        engine_host_reply(ctx, r->id, body ? REPLY_HOW_TOKEN_SENT : REPLY_HOW_TOKEN_UNKNOWN,
+                          PENDING_PROVENANCE_OBSERVED, v);
         JS_FreeValue(ctx, v);
         filled = 1;
     } else {

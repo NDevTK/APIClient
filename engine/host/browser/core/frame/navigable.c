@@ -1676,7 +1676,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     /* Fetch §2.2.6 "Responses"' RESPONSE URL, OWNED — the string the answer above carries, released with
        `addr` at the one exit this frame has past the fetch. NULL for a destination that made no request, which
        is the same fact `fetches` states one line down and is why the borrowed pointer below is separate. */
-    const char *resp_url = NULL;
+    char *resp_url = NULL;
     /* §7.4.2.2's `documentResource`, OWNED — the bytes §7.4.5's srcdoc constructor makes its response's body
        out of. It is released beside `about_base` at the one exit past the creation, because `body` points INTO
        it and §13.2.3.2's decode does not run until nav_create_begin. NULL for every other destination. */
@@ -1703,7 +1703,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        for every response that sends no `sandbox` directive, and that is exactly the coincidence this frame
        used to rest on. */
     char *response_self = NULL;
-    JSValue bodyv = JS_UNDEFINED, headersv = JS_UNDEFINED, urlv = JS_UNDEFINED, cookiesv = JS_UNDEFINED;
+    JSValue bodyv = JS_UNDEFINED, cookiesv = JS_UNDEFINED;
     /* The zone's token for the response it holds for this load, or `-` (a host that holds none, or a load that
        fetched nothing): every exit that builds the Document elsewhere names it, and the in-agent one releases
        it (navigable.committed). */
@@ -1742,10 +1742,9 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        allocate a pair on every resume. */
     EmbedderPolicy response_ep;
     const char *about_base = NULL;
-    const char *field_lines = NULL;
     /* THE RESPONSE'S WHOLE HEADER LIST, because several standards read different names out of ONE list and
        Fetch's own `get` is what decides what a repeated header means — the same sentence main.c's qjs_init
-       makes about the root document's response, and the reason this seam carries field lines rather than one
+       makes about the root document's response, and the reason this seam carries the whole list rather than one
        extracted policy. It carried `{body, csp}`, one policy pulled out by the trusted zone, so §7.1.3's
        opener policy and §7.1.4's embedder policy could not be obtained for a navigated Document at all. */
     HeaderList response_headers;
@@ -1997,45 +1996,13 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                                  "determine the origin inherits that record for a destination with no response");
     initiator = origin_by_id(oid);
     if (fetches) {
-        /* Fetch §2.2.6 "Responses"' RESPONSE URL, WHICH IS THE FIRST THING TAKEN OFF THIS ANSWER BECAUSE EVERY
-           ALGORITHM BELOW IS WRITTEN OVER IT. See this function's own header for the redirect that separates
-           it from the address requested, and for why reading the request's URL here was a Document created in
-           this heap under a principal its response had moved off.
-           DCHECKed rather than defaulted: a host that fetched knows the URL of the response it received, and
-           a host that could not fetch at all still knows the URL it was asked for — "the request URL is a fact
-           even when the reply is not" is the trusted zone's own sentence about the list this field is the last
-           item of (extension/lib/safe-fetch.js). So there is no response for which this field is legitimately
-           absent, and an `|| addr` here would put the two apart exactly where they differ. */
-        urlv = JS_GetPropertyStr(ctx, answer, "url");
-        DCHECK(JS_IsString(urlv),
-               "§7.4 step 14's response answer carries no `url` field — Fetch §2.2.6 \"Responses\" gives every "
-               "response a URL (the last of its URL list) and the trusted zone is the only party that saw the "
-               "redirect chain, so a missing one is a producer that stopped writing it. Without it §7.4.5's "
-               "determine-the-origin, §7.1.7's determine-navigation-params-policy-container and CSP §2.2.2's "
-               "self-origin all run over the address this job REQUESTED, and a response that moved off this "
-               "origin becomes a Document created in this heap under a principal it does not have");
-        resp_url = JS_ToCString(ctx, urlv);
-        CHECK(resp_url != NULL, "navigable: OOM taking §7.4 step 14's response URL");
-        DCHECK(*resp_url != '\0',
-               "§7.4 step 14's response answer carries an EMPTY response URL — Fetch §2.2.6's URL list is empty "
-               "only for a response no request was ever made for, and this job made one; an empty string here "
-               "would parse as no URL at all and §7.3.2.1's determine the origin would mint an opaque origin "
-               "for a document the server answered normally");
-        bodyv = JS_GetPropertyStr(ctx, answer, "body");
-        /* THE HEADER LIST, AS THE HTTP FIELD LINES THE RESPONSE DELIVERED — `name: value`, one per line, the
-           one form a header list crosses an ABI in (core/fetch/headers.h) and exactly what qjs_init takes for
-           the root document's response. DCHECKed rather than defaulted: the trusted zone always states one
-           (the empty string IS a response that carried no headers), so a missing field is a producer that
-           stopped writing it, and a `|| ""` here would silently give every navigated Document the policy
-           container, opener policy and sandboxing flags of a response with no headers at all. */
-        headersv = JS_GetPropertyStr(ctx, answer, "headers");
-        DCHECK(JS_IsString(headersv),
-               "§7.4 step 14's response answer carries no `headers` field — the trusted zone states the "
-               "response's HTTP field lines (the empty string is a response that carried none), and §7.5.1 "
-               "creates a Document out of them: without the list this navigation gets no policy container, no "
-               "opener policy and no CSP-derived sandboxing flags, with nothing to say so");
-        field_lines = JS_ToCString(ctx, headersv);
-        header_list_parse_field_lines(&response_headers, field_lines);
+        /* The answer is Fetch §2.2.6's response record (core/fetch/fetch.h's fetch_reply_new shape), read through
+           its accessors; a load that did not load is a record with no body. The response URL comes first: every
+           algorithm below runs over it, and a redirect separates it from the address requested. */
+        resp_url = fetch_reply_url(ctx, answer);
+        bodyv = fetch_reply_body(ctx, answer);
+        /* The whole header list, which §7.5.1 creates a Document out of. */
+        fetch_reply_header_list(ctx, answer, &response_headers);
         /* The response's credentialed Set-Cookie fields, each beside the URL it answered (a redirect hop's
            included), which the trusted zone states on every answer — `[]` for a load that carried no cookies. */
         cookiesv = JS_GetPropertyStr(ctx, answer, "setCookies");
@@ -2557,21 +2524,18 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        url_record_init'd before the parse, so it is freeable whether or not the parse filled it. */
     url_record_free(&dest);
     mime_type_free(&computed);
-    JS_FreeCString(ctx, field_lines);
     /* NO `JS_FreeCString(ctx, body)`: `body` points INTO `bodyv`'s own buffer and owns nothing, so its whole
        lifetime is that value's — which is why the release below must stay AFTER nav_create_begin, which is
        where §13.2.3.2's decode copies the bytes into a buffer the creation record owns. */
-    JS_FreeValue(ctx, headersv);
     JS_FreeValue(ctx, cookiesv);
     if (!JS_IsUndefined(heldv)) JS_FreeCString(ctx, held);
     JS_FreeValue(ctx, heldv);
     JS_FreeValue(ctx, bodyv);
-    JS_FreeValue(ctx, urlv);
     /* THE TWO ADDRESSES THIS FRAME OWNS — the one the navigation asked for and the one the response came from.
        `resp_url` is NULL for a destination that made no request, which is the same fact `fetches` states and
        the reason `dest_url` borrows rather than owns: one of these two is what it points at, and a free of the
        borrow would be a double free of whichever it was. */
-    JS_FreeCString(ctx, resp_url);
+    free(resp_url);
     JS_FreeCString(ctx, addr);
     /* AND THE STAGE ENDS WITH EVERYTHING THIS FRAME OWNED ALREADY RELEASED, which is what makes the rest point
        below a rest point at all: the creation record is the only thing left alive, the host register has been

@@ -1742,6 +1742,35 @@ char *fetch_reply_status_text(JSContext *ctx, JSValueConst reply)
     return out;
 }
 
+/* Fetch §2.2.6 "Responses"' URL, the last item of the record's URL list; see fetch.h. */
+char *fetch_reply_url(JSContext *ctx, JSValueConst reply)
+{
+    JSValue ul, last;
+    int64_t n = 0;
+    const char *s;
+    char *out;
+
+    DCHECK(JS_IsObject(reply) || JS_IsNull(reply),
+           "a response URL was asked of something that is not the host's reply record — a network error is the "
+           "JSON `null`");
+    if (!JS_IsObject(reply)) return NULL;
+    ul = JS_GetPropertyStr(ctx, reply, "urlList");
+    CHECK(!JS_IsException(ul) && JS_GetLength(ctx, ul, &n) == 0, "fetch: OOM reading a reply's URL list");
+    DCHECKF(JS_IsArray(ul) && n >= 1, "the host's reply record carries no URL list of at least one URL (%lld) — "
+                                      "every producer states the URLs it fetched", (long long)n);
+    last = JS_GetPropertyInt64(ctx, ul, n - 1);
+    DCHECK(JS_IsString(last), "the last item of a reply record's URL list is not a serialized URL");
+    s = JS_ToCString(ctx, last);
+    CHECK(s != NULL, "fetch: OOM reading a reply's URL");
+    DCHECK(*s != '\0', "the last item of a reply record's URL list is empty — it is the URL a request was made to");
+    out = reclaim_strdup(s);
+    CHECK(out != NULL, "fetch: OOM copying a reply's URL");
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, last);
+    JS_FreeValue(ctx, ul);
+    return out;
+}
+
 /* §2.2.6 "Responses"' STATUS, READ BACK — see fetch.h for why it is one reader and not a literal per caller. */
 /* Fetch §2.2.3 "Statuses"' null body status, as the one spelling of that list in this tree — see fetch.h for
    why it is not a `static` in the consumer that happened to need it first. It is the SAME five statuses

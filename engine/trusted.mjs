@@ -1203,8 +1203,8 @@ async function main() {
        and the load reaches no other party, so neither the egress question below nor safeFetch is asked. */
     if (new URL(abs).protocol === 'data:') {
       const data = replyRecord(await ZONE.safeFetchSchemeData(abs), `${what} ${abs}`);
-      if (!data) return { url: abs, headers: [], bytes: Buffer.alloc(0) };
-      return { url: abs, headers: data.meta.headers, bytes: data.bytes };
+      if (!data) return { url: abs, headers: [], bytes: Buffer.alloc(0), reply: null, how: 'answered-locally' };
+      return { url: abs, headers: data.meta.headers, bytes: data.bytes, reply: data.meta, how: 'answered-locally' };
     }
 
     /* THE PROVENANCE IS THE WHOLE DECISION AND IT IS STATED BY THE CALLER, never derived here, and one whose
@@ -1285,9 +1285,11 @@ async function main() {
        item of the URL list. Only this zone followed the redirect chain, so only this zone can say where the
        bytes came from, and the principal every cross-origin check in that document is written against is
        taken from it and never from the address the creating engine asked for. */
-    if (!rec) return { url: abs, headers: [], bytes: Buffer.alloc(0) };
+    /* `reply` is the record a `document.fetch` answer carries (null for a network error) and `how` the word the
+       engine records it under. */
+    if (!rec) return { url: abs, headers: [], bytes: Buffer.alloc(0), reply: null, how: 'unknown' };
     return { url: String(rec.meta.urlList[rec.meta.urlList.length - 1]), headers: rec.meta.headers,
-             bytes: rec.bytes };
+             bytes: rec.bytes, reply: rec.meta, how: 'sent' };
   }
 
   /* XHR §3.5.6 "The send() method"'s fetch, answered by request id as extension/bridge.js's `fetchedXhr` does.
@@ -2527,21 +2529,19 @@ async function main() {
                                '0', b64(new Uint8Array(0))].join('\t'));
             return;
           }
-          /* THE ANSWER IS §7.4.5's `{url, headers}` PLUS THE DOCUMENT AS BYTES: a Document is parsed from a
-             byte sequence, so the bytes travel BESIDE the record rather than through a decode this zone would
-             have had to run first — which is what left HTML §8.1.4.2's classic-script decode nothing to
-             honour. The header list crosses as the response's HTTP FIELD LINES, which is where §7.1.3's opener
-             policy and that document's own CSP are read from. The trailing `0` is ECMA-262 6.2.4's NORMAL
-             completion: this zone fetched bytes rather than relaying another instance's program, so it has
-             nothing to have thrown with. The response is also held under `held` until the engine builds the
-             Document here (`navigable.committed`) or names the token on a swap or peer record. */
+          /* The answer is the response record (Fetch §2.2.6, core/fetch/fetch.h's fetch_reply_new shape) with
+             the document as bytes beside it, plus `setCookies` and `held`, through the reply seam, which records
+             it under the request's identity. A network error is a record with no body: the navigable gets the
+             empty Document of a load that did not load. `setCookies` is empty: this host's loads carry no
+             cookie jar (see the header). The response is held under `held` until the engine builds the Document
+             here (`navigable.committed`) or names the token on a swap or peer record. */
           const held = `h${++heldSerial}`;
           e.held.set(held, { address: args.slice(i + 1), loaded });
-          answerOwed(entry, ['answer', String(id),
-                             /* `setCookies` is empty: this host's loads carry no cookie jar (see the header). */
-                             b64(JSON.stringify({ url: loaded.url, headers: fieldLines(loaded.headers),
-                                                  setCookies: [], held })),
-                             '0', b64(loaded.bytes)].join('\t'));
+          const meta = loaded.reply !== null ? loaded.reply
+            : { status: 0, statusText: '', headers: [], urlList: [loaded.url] };
+          answerOwed(entry, ['reply', String(id), loaded.how, doc.reach,
+                             b64(JSON.stringify({ ...meta, setCookies: [], held })),
+                             loaded.reply !== null ? b64(loaded.bytes) : ABSENT].join('\t'));
         })());
       } else if (op.startsWith('xhr.send\t')) {
         const send = { controller: new AbortController(), cancelled: false, entry: owe(e, key) };
