@@ -557,7 +557,7 @@ surface that shows them the bytes, and what it owes is a destination this zone c
 | Renderer program assembly (`renderer-host.js`) | a constant list off the extension origin | none | no bundle influences it; a bundle-influenced name would make it analyzer HTTP |
 | The page's own traffic through `intercept.js`'s `fetch`, `XMLHttpRequest`, `WebSocket` and `EventSource` wrappers | the page | the page's | none needed: the wrapper calls the original and confers nothing. A fetch() or XHR record's request line, header lists, request body and status are the browser's webRequest record of it (`lib/web-request.js`); the wrapper supplies only the response body, the call site and the key it is joined on. The browser's record is the observed request and the wrapper only adds to it: a record no capture joins (a fetch made from a realm the wrapper does not run in) is filed from the record alone, its response body absent, and a capture the record contradicts is refused |
 | Operator writes into a channel the page opened (`WS_SEND_MSG`, `PM_SEND_MSG`, `MC_SEND_MSG`) | the page opened the socket, port or window | the page's | the router's document→document rule; `documentId` routing; a postMessage target must be one real origin (`_isRealTargetOrigin` in `lib/popup-console.js`, DCHECKed in `lib/popup-handlers.js`) |
-| Live-verify attacker tab (`attackerPage.open`: the service worker's `tabs.create` of the address the offscreen named) | the person, by their click on the Verify surface, which shows the attacker page and the victim address before it; the zone names one of exactly four destinations (`_attackerPageAddress`): a referrer PoC's attack `referrer` or a message PoC's act origin, each only where its `reaches` row is `attacker-site`, else the configured attacker site's root, else the constant launcher `https://example.com/` | the person's profile | the operator's explicit act, so no firing decision: `personVerifyAct` `CHECK`s the popup's own message (extension-origin sender pinned to `popup.html`, the user-initiated grade) and refuses one without the click's user activation, and `armAttackerPage` `CHECK`s that act, so no engine-initiated or scheduled path opens one; any other destination is refused; the worker `CHECK`s an https address with no userinfo, port or fragment as defence in depth |
+| Live-verify attacker tab (`attackerPage.open`: the service worker's `tabs.create` of the address the offscreen named) | the person, by their click on the Verify surface, which shows the attacker page and the victim address before it; the zone names one of exactly five destinations (`_attackerPageAddress`): an attacker-server PoC's configured site root, only where every serve step's `reaches` row is `attacker-site`, a referrer PoC's attack `referrer` or a message PoC's act origin, each only where its `reaches` row is `attacker-site`, else the configured attacker site's root, else the constant launcher `https://example.com/` | the person's profile | the operator's explicit act, so no firing decision: `personVerifyAct` `CHECK`s the popup's own message (extension-origin sender pinned to `popup.html`, the user-initiated grade) and refuses one without the click's user activation, and `armAttackerPage` `CHECK`s that act, so no engine-initiated or scheduled path opens one; any other destination is refused; the worker `CHECK`s an https address with no userinfo, port or fragment as defence in depth |
 | Live-verify navigation (`window.open` of the delivery address) | the page the sink was observed on, plus a fragment or query the engine declared | the person's profile | the address (see Live verify); the person's click |
 
 The operator's channel writes are the one send outside `safeFetch`, and the reason is the reply's path: a
@@ -835,7 +835,11 @@ the payload's code ran in a document of the delivered origin, not that the sink 
   155: without the insertion the victim reads the attacker origin only and the PoC does not fire). A
   `cross-document-message` delivery produces one from the attack's post steps, and a `user-input` delivery whose
   acts type into one field produces one: the attacker page opens the page itself, and that typing step names
-  the payload as the text the person types. Under any of these the attack's `post` steps (`solver/attack.c`:
+  the payload as the text the person types. An `attacker-server` delivery produces one from the attack's
+  `serve` steps: the attacker page, at the configured site's root, POSTs each to its own server
+  (`ATTACKER_SITE_SERVE_PATH`, synchronously) and then opens the victim, whose request the server answers with
+  that step's bytes; a serve step whose address is not under the configured site, or no site, is a stated reason.
+  Under any of these the attack's `post` steps (`solver/attack.c`:
   each message act's route, origin and data as the fired world delivered them, and how many of the person's
   acts stand before it) are performed when they share one route and one origin under the attacker site
   (`_attackPosts`): the attacker page, opened at that origin, opens the victim and posts those due before the
@@ -847,8 +851,8 @@ the payload's code ran in a document of the delivered origin, not that the sink 
   shows both, with the PoC's steps, before the person's second click, which sends `EXPLOIT_PROBE_ARM` with that
   click's user activation. `armAttackerPage` runs only with the act `personVerifyAct` mints from it, names the
   address (`_attackerPageAddress`: an `attacker-site` referrer or act origin, the configured site's root, or the
-  constant launcher; a referrer or message PoC whose address no configured site holds is a stated reason, and no
-  tab opens); the
+  constant launcher; a referrer, message or attacker-server PoC whose address no configured site holds is a
+  stated reason, and no tab opens); the
   service worker's `attackerPage.open` opens it and records the tab in `_attackerTabs`; after a wait for the tab
   to complete, `scripting.exec` runs the named injectors in that tab: `pocAttackerWitness` in its `ISOLATED`
   world, `pocAttackerButton` (a Run button) in its `MAIN` world, for a PoC with an `open` act

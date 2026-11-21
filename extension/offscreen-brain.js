@@ -1711,6 +1711,21 @@ function _attackAddress(attack, pinnedSources) {
   return { url: attack[0].address, name: name, referrer: referrer, serves: serves, posts: attack.slice(1) };
 }
 
+/* Whether a performing arm's record states the part of the victim's arrival that holds the payload, with the
+   fact that part needs: the address's fragment or query, the window's name, the referrer (with the attacker
+   document's address), the typed text (with its act), a message, or the attacker's server's answer (with the
+   serve acts it holds). _armRun asserts it of every arm that builds a pocJs, and startExploitProbe of the record
+   it receives, so the arms and the session read one list. */
+function _deliveryComponentStated(out) {
+  switch (out.deliveryComponent) {
+    case "fragment": case "query": case "name": case "message": return true;
+    case "referrer": return typeof out.attackerAddress === "string";
+    case "typing": return out.typedText !== null && typeof out.typedText === "object";
+    case "serve": return Array.isArray(out.serves) && out.serves.length > 0;
+  }
+  return false;
+}
+
 /* The Run button's delivery for an arm that performs one: the attacker window makes the victim's document and
    posts the attack's posts to it, and `out` takes the pocJs, the route and the later posts. On the opener route
    it opens the victim (under its name, from a document whose referrer policy is unsafe-url where the arm needs
@@ -1724,6 +1739,8 @@ function _attackAddress(attack, pinnedSources) {
    holds every answer the victim's requests are due. The completion value is the victim's WindowProxy, which the
    Run button reads by identity only. */
 function _armRun(out, victim, posts, waitMs) {
+  DCHECK(_deliveryComponentStated(out), "a delivery arm reached _armRun without stating which part of the "
+         + "victim's arrival holds the payload (got " + JSON.stringify(out.deliveryComponent) + ")");
   if ("why" in posts) { out.why = posts.why; return out; }
   if (posts.origin !== null && out.attackerAddress && new URL(out.attackerAddress).origin !== posts.origin) {
     out.why = "the attacker page must be at " + out.attackerAddress + " for the referrer and post from " +
@@ -1845,6 +1862,7 @@ function buildLiveDelivery(sinkName, poc, source, delivery, deliveryPrefix, atta
     out.targetUrl = pageUrl;
     out.targetOrigin = new URL(pageUrl).origin;
     out.deliveryComponent = "serve";
+    out.serves = opened.serves;
     out.delivery = "the attacker's server answers the victim's request, which the address points at it, with the "
                  + "payload";
     return _armRun(out, { url: pageUrl, name: null, unsafeUrl: false, serves: opened.serves }, posts, waitMs);
@@ -2078,6 +2096,8 @@ async function startExploitProbe(msg) {
     attackerOrigin: null,
     /* The whole address the attacker page must have, for a referrer PoC; null for every other. */
     attackerAddress: null,
+    /* The serve acts the attacker page hands its server, for an attacker-server PoC; null for every other. */
+    serves: null,
   };
   // ENGINE AGREEMENT: perform the delivery the ENGINE declared, carrying its EXACT poc, the witness included.
   // The user runs it by clicking Run on the ATTACKER PAGE, a real registrable origin the trusted zone opens as
@@ -2103,14 +2123,9 @@ async function startExploitProbe(msg) {
        missing one would make that reading answer the `#` arm for a `?` delivery. THIS codebase computes it —
        `buildLiveDelivery` states it on the arm that placed the payload — so it is ASSERTED rather than
        defaulted; a `||` here would be this zone choosing a component on a producer's behalf. */
-    DCHECK(_poc.deliveryComponent === "fragment" || _poc.deliveryComponent === "query" ||
-           _poc.deliveryComponent === "name" ||
-           (_poc.deliveryComponent === "referrer" && typeof _poc.attackerAddress === "string") ||
-           (_poc.deliveryComponent === "typing" && typeof _poc.typedText === "object") ||
-           _poc.deliveryComponent === "message",
-           "a delivery arm produced a pocJs without naming which component of the address it placed the "
-           + "payload in, or a message delivery without its route (got " + JSON.stringify(_poc.deliveryComponent)
-           + ") — the near-miss reading is computed from the component");
+    DCHECK(_deliveryComponentStated(_poc),
+           "a delivery arm produced a pocJs without naming which part of the victim's arrival holds the payload "
+           + "(got " + JSON.stringify(_poc.deliveryComponent) + ") — the near-miss reading is computed from it");
     DCHECK((_poc.route === "opener" || _poc.route === "frame") && Array.isArray(_poc.laterPosts) &&
            Array.isArray(_poc.personActs),
            "a delivery arm produced a pocJs without _armRun's route, later posts and the person's acts");
@@ -2122,6 +2137,7 @@ async function startExploitProbe(msg) {
     /* The attacker page's origin, where its posts come from one; null opens the site's root. */
     session.attackerOrigin = _poc.attackerOrigin;
     session.attackerAddress = _poc.deliveryComponent === "referrer" ? _poc.attackerAddress : null;
+    session.serves = _poc.deliveryComponent === "serve" ? _poc.serves : null;
     session.laterPosts = _poc.laterPosts;
     if (_poc.deliveryComponent === "typing") session.typed = _poc.typedText;
   }
@@ -2143,7 +2159,9 @@ const ATTACKER_LAUNCHER_URL = "https://example.com/";
 
 /* The attacker document's address, or the reason there is none. Opening it is the person's explicit act on the
    Verify surface (personVerifyAct), so it owes no firing decision; it owes a destination this zone names
-   exactly, and there are four:
+   exactly, and there are five:
+   - an attacker-server PoC: the configured site's root, whose server takes the serve acts
+     (ATTACKER_SITE_SERVE_PATH), only where every serve act's address is under that site;
    - a referrer PoC: its attack's referrer, only where its `reaches` row is `attacker-site`;
    - a message PoC whose acts post from an origin: that origin, only where its `reaches` row is `attacker-site`
      (lib/attacker-site.js), so the person's configured site holds it;
@@ -2152,6 +2170,16 @@ const ATTACKER_LAUNCHER_URL = "https://example.com/";
    Anything else is refused with its reason. */
 function _attackerPageAddress(ses) {
   const rec = attackerSiteNow();
+  if (ses.serves !== null) {
+    if (rec === null)
+      return { why: "this PoC's payload is the attacker's server's answer to " + ses.serves[0].url + ", and no " +
+                    "attacker site is configured to hold it (the popup's Attacker site setting)" };
+    const off = ses.serves.find(function (s) { return attackerSiteReaches(new URL(s.url)) !== "attacker-site"; });
+    if (off !== undefined)
+      return { why: "this PoC's payload is the attacker's server's answer to " + off.url + ", which is not under " +
+                    "the configured attacker site " + rec.site + " (the engine composed it before the site was set)" };
+    return { url: "https://" + rec.site + "/" };
+  }
   if (ses.attackerAddress !== null) {
     if (rec === null)
       return { why: "this PoC's payload rides the address " + ses.attackerAddress + " the victim arrives from, and " +

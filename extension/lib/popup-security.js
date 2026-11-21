@@ -1570,14 +1570,24 @@ async function _handleVerify(btn) {
   if (!resultEl) return;
   btn.disabled = true; var prev = btn.textContent; btn.textContent = "Building…"; resultEl.textContent = "Building the delivery from the engine’s poc…";
   try {
-    var start = await new Promise(function (res) { chrome.runtime.sendMessage(Object.assign({ type: "EXPLOIT_PROBE_START", waitMs: 6000 }, probe), function (r) { res(r); }); });
-    // NO pocJs IS AN ANSWER, AND `pocWhy` IS THAT ANSWER. The delivery layer states which engine-declared
-    // mechanism it cannot perform (a planted cookie, an attacker-served referrer, a user-supplied file); the
-    // finding itself stands — the engine fire-verified the breakout. Reporting only "no pocJs" read as a
-    // broken build, which is a different claim from "this vector is not deliverable from a sandbox".
-    if (!start || start.error || !start.pocJs) {
-      resultEl.textContent = "not deliverable by this harness: "
-        + ((start && (start.error || start.pocWhy)) || "the offscreen returned no PoC and no reason — an engine↔host contract gap");
+    var asked = await new Promise(function (res) {
+      chrome.runtime.sendMessage(Object.assign({ type: "EXPLOIT_PROBE_START", waitMs: 6000 }, probe), function (r) {
+        res({ reply: r, lastError: chrome.runtime.lastError ? chrome.runtime.lastError.message : null });
+      });
+    });
+    var start = asked.reply;
+    /* The offscreen answers the session's PoC, the reason it has none (`pocWhy`, a mechanism this zone cannot
+       perform; the finding stands), or the error that stopped a session being built. No answer at all is its
+       handler aborting on an invariant, which the offscreen console names. */
+    DCHECK(!!start && typeof start === "object" &&
+           (typeof start.error === "string" ? !("pocJs" in start)
+                                            : typeof start.pocJs === "string" ? start.pocWhy === null
+                                                                              : typeof start.pocWhy === "string"),
+           "EXPLOIT_PROBE_START answered " + JSON.stringify(start) + " (" + asked.lastError + ") — the offscreen " +
+           "answers a PoC, the reason there is none, or the error that stopped the session");
+    if (typeof start.error === "string" || start.pocJs === null) {
+      resultEl.textContent = "not deliverable by this harness: " +
+        (typeof start.error === "string" ? start.error : start.pocWhy);
       btn.disabled = false; btn.textContent = prev; return;
     }
     // THE MARKER IS THE WHOLE CORRELATION, so it is asserted and never allowed to arrive as `undefined`. It

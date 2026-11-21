@@ -41,7 +41,8 @@
 //   reply          an innerHTML finding at the attacker's answer to a fetch: the page fetches the address its
 //                  fragment names and writes a field of the JSON reply into markup, which the server's answer
 //                  from the PoC's serve act breaks out of: FIRED
-// Exit status 0 is every expectation met.
+// A failing case prints the offscreen document's and the popup's console errors beside its verdict. Exit status 0
+// is every expectation met.
 //
 //   node testing/live_verify_session.cjs [extension-dir] [case...]
 "use strict";
@@ -181,7 +182,7 @@ async function attackerSite(dir) {
   return { server, spki };
 }
 
-async function runCase(name) {
+async function runCase(name, logs) {
   const c = CASES[name];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "live-verify-session-"));
   const att = await attackerSite(dir);
@@ -200,8 +201,22 @@ async function runCase(name) {
   try {
     const sw = await browser.waitForTarget((t) => t.type() === "service_worker" && t.url().endsWith("/background.js"),
                                            { timeout: 20000 });
+    /* The offscreen document's console and the popup's errors, printed beside a failing case's verdict: they
+       name the invariant an abort in either realm stopped at, which the popup's result line cannot. */
+    const extHost = new URL(sw.url()).host;
+    let offT = null;
+    for (let i = 0; i < 40 && !offT; i++) {
+      offT = browser.targets().find((t) => t.url() === `chrome-extension://${extHost}/ast-worker.html`) || null;
+      if (!offT) await sleep(250);
+    }
+    if (!offT) throw new Error("the offscreen document (ast-worker.html) never came up");
+    const offscreen = await offT.asPage();
+    offscreen.on("console", (m) => { if (m.type() === "error") logs.push("offscreen error: " + m.text()); });
+    offscreen.on("pageerror", (e) => logs.push("offscreen pageerror: " + e.message));
     const popup = await browser.newPage();
-    await popup.goto(`chrome-extension://${new URL(sw.url()).host}/popup.html`);
+    popup.on("pageerror", (e) => logs.push("popup pageerror: " + e.message));
+    popup.on("console", (m) => { if (m.type() === "error") logs.push("popup error: " + m.text()); });
+    await popup.goto(`chrome-extension://${extHost}/popup.html`);
     await popup.waitForFunction(() => typeof _handleVerify === "function", { timeout: 20000 });
     const send = (m) => popup.evaluate((m) => new Promise((r) => chrome.runtime.sendMessage(m, r)), m);
     let site = null;
@@ -249,9 +264,20 @@ async function runCase(name) {
       }, state, base + c.page, c.recipeDigest || null, c.sink || null);
       await popup.bringToFront();
       await popup.click("#lv-card .verify-btn");
-      await popup.waitForFunction(() => document.querySelector("#lv-card .verify-open-btn") !== null ||
-                                        /^not deliverable/.test(document.querySelector("#lv-card .verify-result").textContent),
-                                  { timeout: 500000, polling: 1000 });
+      /* A popup abort leaves the card building, so a popup error ends the wait too. */
+      const before = logs.filter((l) => l.startsWith("popup ")).length;
+      let built = false, aborted = false;
+      for (let i = 0; i < 500 && !built && !aborted; i++) {
+        await sleep(1000);
+        built = await popup.evaluate(() => document.querySelector("#lv-card .verify-open-btn") !== null ||
+                                           /^not deliverable/.test(document.querySelector("#lv-card .verify-result").textContent));
+        aborted = logs.filter((l) => l.startsWith("popup ")).length > before;
+      }
+      if (!built) {
+        out.push({ verdict: aborted ? "the popup aborted building the delivery" : "the delivery was never built",
+                   st: null, done: [], hooked: null });
+        continue;
+      }
       const why = await popup.$eval("#lv-card .verify-result", (e) => e.textContent);
       if (/^not deliverable/.test(why)) { out.push({ verdict: why, st: null, done: [], hooked: null }); continue; }
       const attT = browser.waitForTarget((t) => t.type() === "page" && t.url().startsWith("https://" + SITE), { timeout: 30000 });
@@ -311,7 +337,8 @@ async function runCase(name) {
   let bad = 0;
   for (const name of names) {
     if (!CASES[name]) throw new Error("no case " + name + "; the cases are " + Object.keys(CASES).join(", "));
-    const runs = await runCase(name), c = CASES[name];
+    const logs = [];
+    const runs = await runCase(name, logs), c = CASES[name];
     let ok = runs.length === (c.sessions || 1) && runs.every(({ verdict, st, done, hooked }) => c.undeliverable
       ? c.expect(st, verdict, done)
       : !!st && !st.error && st.delivered !== null && hooked === "undefined" && c.expect(st, verdict, done));
@@ -327,6 +354,7 @@ async function runCase(name) {
                   `${JSON.stringify(st && st.hits ? st.hits.map((h) => [h.attributed, h.postedOrigin, h.mismatch].concat(h.request ? [h.request.type] : [])) : st)}` +
                   (ok || !st ? "" : `; pocJs ${st.pocJs}`));
     }
+    if (!ok) for (const l of logs.slice(-60)) console.log("     " + l.slice(0, 600));
   }
   console.log(`live_verify_session: ${bad === 0 ? "ok" : bad + " case(s) failed"}`);
   process.exit(bad === 0 ? 0 : 1);
