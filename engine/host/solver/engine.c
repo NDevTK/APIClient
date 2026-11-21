@@ -569,6 +569,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             if (served) {
                 pending_set(e, PEND_VALUE, fetch_reply_attacker_served(ctx, sf.url, fetch_mode_token(sf.mode),
                                                                        served));
+                if (pending_kind_is_program(pkind)) solve_program_parked(solve_write_site_here(ctx));
                 break;
             }
         }

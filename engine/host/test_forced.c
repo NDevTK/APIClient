@@ -2545,6 +2545,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/twinread.h"
 #include "fixture/requestsink.h"
 #include "fixture/scriptsrc.h"
+#include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
 #include "fixture/recordrank.h"
@@ -3686,6 +3687,7 @@ TF_DOCS[] = {
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },
+    { "tuplegate", HTML_TUPLEGATE },
     { "replysrc", HTML_REPLYSRC },
     { "storedreq", HTML_STOREDREQ },
     { "recordrank", HTML_RECORDRANK },
@@ -27671,6 +27673,36 @@ TF_UNIT void probes_scriptsrcmodule(const char *js, Probe *tab, int *n) {
     probes_scriptsrc_module_doc(js, tab, n, "ssm-to-found", "ssm-to-fired", "ssmTo");
 }
 
+/* The rows of the `tuplegate` document (fixture/tuplegate.h): the fragment sink behind the `m` tuple fires, its
+   PoC stating the query its path's facets compose (the tuple present, its value beginning `on`), and the sink
+   behind an `n` value no string spells never fires. */
+TF_UNIT void probes_tuplegate(const char *js, Probe *tab, int *n) {
+    const char *fd_why = NULL, *fr_why = NULL, *ng_why = NULL;
+    int fd_tt = 1, fr_tt = 1, ng_tt = 1;
+    char on_src[1024] = "", ng_src[1024] = "";
+    int has_on = s_rooted_source(js, "innerHTML", "slice(1)", on_src, sizeof on_src);
+    int has_ng = s_rooted_source(js, "innerHTML", "slice(2)", ng_src, sizeof ng_src);
+
+    fold_row(&fd_tt, &fd_why, has_on,
+             "NOT REACHED: no innerHTML record is rooted in the fragment behind the `m` tuple, so the arm where "
+             "the query carries it never ran");
+    fold_row(&fr_tt, &fr_why, has_on && s_stage(js, "innerHTML", on_src) == S_FIRED,
+             "the fragment sink behind the `m` tuple did not fire: its delivery did not compose the query its "
+             "path's facets need");
+    fold_row(&fr_tt, &fr_why,
+             has_on && s_field(js, "innerHTML", on_src, "{\"source\":\"location.search\",\"equals\":\"?m=on&\""),
+             "the PoC does not state the query `?m=on&` its path's tuple facet and value facet compose");
+    fold_row(&ng_tt, &ng_why, !(has_ng && s_stage(js, "innerHTML", ng_src) == S_FIRED),
+             "the fragment sink behind an `n` value beginning with both `a` and `b` fired, which no query "
+             "delivers");
+    const Probe rows[] = {
+        { "tg-found", fd_tt, "tgOut", SESS_EXPLORE, fd_why },
+        { "tg-fired", fr_tt, "tgOut", SESS_EXPLORE, fr_why, .gate = "tg-found" },
+        { "tg-impossible-unfired", ng_tt, "tgNo", SESS_EXPLORE, ng_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* Whether some record of the address beginning `prefix` holds a witness whose own object carries `with` and,
    where `also` is not NULL, `also`: one sighting's statement, so two sightings' facts never combine. */
 static int sq_witness_has(const char *js, const char *prefix, const char *with, const char *also) {
@@ -38218,6 +38250,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_scriptsrccsp);
     PROBES_DOC(probes_scriptsrcimport);
     PROBES_DOC(probes_scriptsrcmodule);
+    PROBES_DOC(probes_tuplegate);
     PROBES_DOC(probes_replysrc);
     PROBES_DOC(probes_storedreq);
     PROBES_DOC(probes_recordrank);

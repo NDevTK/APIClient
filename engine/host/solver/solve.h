@@ -119,6 +119,11 @@ SolveWriteSite solve_write_site_here(JSContext *ctx);
    time where no page frame names it. Detected over the unknown answer where the request is declined; read for
    the probe and the breakout where a candidate's serve act answered it. */
 void solve_program_sink(JSContext *ctx, JSValueConst text, SolveWriteSite at);
+/* A candidate's program request its serve act answers, parked at the page write `at`: the candidate stands at
+   that write, where its search's detection announced the program's compile over the unknown answer
+   (solve_attacker_program_unknown), so a question it asks after the park and before the compile is past its
+   recorded path, not short of its write. */
+void solve_program_parked(SolveWriteSite at);
 /* A script whose address is an unknown `address`, resolved against `base`, which this engine cannot fetch: a
    `<script src>` (HTML §4.12.1.1 prepare the script element) or an `import()` specifier (§8.1.6.7.3
    HostLoadImportedModule). Where the address's own bytes leave its host open, the program is the attacker's

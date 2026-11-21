@@ -3009,6 +3009,9 @@ void solve_program_sink(JSContext *ctx, JSValueConst text, SolveWriteSite at) {
     eval_sink_at(ctx, text, at);
     thread_work_analysis_end(&a);
 }
+void solve_program_parked(SolveWriteSite at) {
+    if (is_verifying()) cand_note_write(SINK_EVAL, at);
+}
 void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const char *base, SolveWriteSite at) {
     const char *shape = concolic_shape_c(address), *as = concolic_src_c(address);
     char *rs;
