@@ -37,6 +37,7 @@
 #include "core/events/message_port.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
+#include "solver/flow.h"   /* flow_running_world, flow_running_continues: whose timeline a port is */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 typedef struct {
@@ -68,6 +69,10 @@ typedef struct {
        delivered every message as an event belonging to the parent.
        BORROWED: the agent owns its realms and releases them with itself, exactly as a WindowProxy's is. */
     JSContext *realm;
+    /* The timeline that created this port: the creating flow's world, or WORLD_NONE outside every flow. The live
+       ports are one agent-wide table, so a count of them answers only the rows the asking timeline descends from
+       (message_port_count_in_realm). A creation fact, never written again. */
+    WorldId creator;
     /* §9.4.4's message event target: where the delivery fires `message`, JS_UNDEFINED for the port itself. A
        Worker's outside port fires at the Worker and its inside port at the worker global scope (HTML §10.2.4
        Processing model, run a worker). Owned. */
@@ -192,9 +197,9 @@ bool message_port_is(JSValueConst v)
  * guard goes with them. A port's realm is on the port — but there was no way to reach the ports
  * at all, so the step could not even be attempted. This is the
  * enumeration half of it; the disentangle half is not built here, because a disentangle is a WRITE and a write
- * belongs to the flow that made it. A list of borrowed pointers is agent-global and cannot tell whose port it
- * is looking at, so destroying a document while any port of its realm is live STOPS at the DCHECK in
- * document_lifecycle.c rather than reaching into a sibling flow's timeline.
+ * belongs to the flow that made it. The list is agent-global and each port records the timeline that created
+ * it, so a reader counts only the asking timeline's ports, and destroying a document while one of its realm's
+ * ports is live in that timeline STOPS at the DCHECK in document_lifecycle.c rather than writing a port.
  *
  * ITS LIFETIME IS THE PORTS', NOT THE AGENT'S, AND THAT IS WHY IT IS NOT ON core/platform.h's RELEASE COLUMN.
  * message_port_free used to free this table and assert it was empty, and both were wrong at that instant for
@@ -252,7 +257,7 @@ int message_port_count_in_realm(JSContext *realm)
     int i, n = 0;
 
     for (i = 0; i < g_ports_n; i++)
-        if (g_ports[i]->realm == realm) n++;
+        if (g_ports[i]->realm == realm && flow_running_continues(g_ports[i]->creator)) n++;
     return n;
 }
 
@@ -923,6 +928,7 @@ static JSValue port_new(JSContext *ctx)
     CHECK(d != NULL, "message port: OOM building a MessagePort");
     d->entangled = d->queue = d->target = JS_UNDEFINED;
     d->realm = ctx;   /* §9.4.4's relevant realm, taken where the port is created */
+    d->creator = flow_running_world();
     port_track(d);
     JS_SetOpaque(obj, d);
     return obj;

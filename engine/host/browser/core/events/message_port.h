@@ -36,7 +36,8 @@ bool message_port_is(JSValueConst v);
    core/frame/document_lifecycle.c's destroy_a_document, and that assert carries the NAMED RESIDUAL deciding
    it: either the guard goes with the deleted steps, or it is incidentally protecting THIS ENGINE's own realm
    ownership, and retiring it would leave this producer with no reader. Read that residual before touching
-   either site. */
+   either site. It counts the ports of `realm` that exist in the running timeline: a sibling arm's port is
+   live in the same table and is no port of this one. */
 int message_port_count_in_realm(JSContext *realm);
 
 /* §9.4.3's two entangled ports, for a caller that is not the MessageChannel constructor — a transferred port
