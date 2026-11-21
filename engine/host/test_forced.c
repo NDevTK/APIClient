@@ -2937,10 +2937,14 @@ static const char *HTML_COLD =
          - A NESTED FUNCTION NOTHING CALLS EITHER, which is not an orphan yet — it has no closure until this
            body runs, which is what quickjs's take describes and what driving the enclosing one produces. It
            keeps the orphan set non-empty across the park moment below rather than leaving it a single body
-           that is taken once and gone. */
+           that is taken once and gone.
+         - AN @S SINK IN THAT NESTED BODY, over a member no other sink reads. A candidate is done at its own
+           write, so the document's own sinks above are measured and gone before the drives exist; this search
+           opens only once a drive of the nested body stands, late in the run, so its candidates stand deep on
+           that route while the park moment's other conjuncts hold. */
     "function coldOrphan(q) {"
       "var s = 0; for (var j = 0; j < 4; j++) { s += j; }"
-      "function coldOrphanInner(r) { fetch('/api/cold/orphan2?r=' + r + '&s=' + s); }"
+      "function coldOrphanInner(r) { fetch('/api/cold/orphan2?r=' + r + '&s=' + s); eval(\"'\" + state.note + \"'\"); }"
       "if (q) { fetch('/api/cold/orphanA?s=' + s); } else { fetch('/api/cold/orphanB?s=' + s); }"
     "}"
     "</script>"
