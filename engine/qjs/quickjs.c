@@ -407,6 +407,14 @@ typedef struct JSValueLink {
 } JSValueLink;
 
 typedef struct JSTrampStepDef JSTrampStepDef;   /* quickjs-step.h, included below with the rest of the surface */
+/* engine/host/solver/static_guard.h's STATIC_INSTRUMENT, spelled here because this file includes no host header:
+   a process-lifetime count the session reads and no flow does, placed outside the native dev link's guarded
+   range (the section name is the contract the two spellings share). */
+#if APICLIENT_DEV && !defined(__EMSCRIPTEN__) && defined(__linux__) && defined(__x86_64__)
+#define JS_STATIC_INSTRUMENT __attribute__((section("cowguard_instrument")))
+#else
+#define JS_STATIC_INSTRUMENT
+#endif
 /* The spec algorithm a step def names, for the two abort paths that must report one. js_call_c_function_data's
    backstop belongs beside the closure constructor, which is thousands of lines ABOVE that include, so the struct
    is still incomplete there and the field is reached through this rather than by widening the forward
@@ -27337,12 +27345,12 @@ static void js_flow_birth_retire(void)
 /* Source bytes the tokenizers have consumed, over the process: a report for the host's thread-work census.
    Each byte is counted once however often a lookahead rescans it, because only forward progress past
    `counted_ptr` is added. */
-static uint64_t g_flow_parse_bytes;
+JS_STATIC_INSTRUMENT static uint64_t g_flow_parse_bytes;
 uint64_t JS_FlowParseBytesLife(void) { return g_flow_parse_bytes; }
 /* The retired work that is a compile's, over the process: what the script tokenizer charges for its bytes and
    the codegen passes for their input (js_codegen_charge). A report the host reads to bank a compile apart from
    the service of running code; JSON text and regexp patterns are not in it. */
-static uint64_t g_flow_compile_work;
+JS_STATIC_INSTRUMENT static uint64_t g_flow_compile_work;
 uint64_t JS_FlowCompileWorkLife(void) { return g_flow_compile_work; }
 /* The compile work run, charged or re-derived in a residency span, over the thread: what a compile's progress and
    its marks are measured in (JSParseState's `pd_progress`). The residency spans open (JS_FlowResidencyBegin) and
@@ -27809,14 +27817,14 @@ bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres) {
     return true;
 }
 
-static uint64_t g_flow_preempt_requested = 0;
-static uint64_t g_flow_preempt_fired = 0;
+JS_STATIC_INSTRUMENT static uint64_t g_flow_preempt_requested = 0;
+JS_STATIC_INSTRUMENT static uint64_t g_flow_preempt_fired = 0;
 /* DRIVE-TO-COMPLETION DETECTOR: bumped at every site where a coroutine body WOULD run to completion instead of
    suspending/resuming on the tramp chain (a generator/async body driven off-tramp). A test262 run over the whole
    corpus reports this count; ANY non-zero value means some test ran to completion instead of suspend/resume — a
    drive-to-completion the tramp routing has not yet subsumed. The goal is 0 across the corpus (pure suspend/resume
    at any depth). Unlike a per-test crash it aggregates ALL sites in one bulk run rather than aborting at the first. */
-static uint64_t g_drive_to_completion = 0;
+JS_STATIC_INSTRUMENT static uint64_t g_drive_to_completion = 0;
 /* THE SAME DETECTOR ONE LEVEL WIDER. The count above sees only a COROUTINE body driven off-tramp; an ORDINARY
    bytecode body entered by C recursion is the same defect and nothing counted it, because the existing forcing
    function — the back-edge preempt DFAIL — only fires when that body happens to contain a LOOP. A getter, a
@@ -27830,7 +27838,7 @@ static uint64_t g_drive_to_completion = 0;
    g_flow_base_gen == NULL is exempt, and that is baseline setup before any flow exists, exactly as for the
    coroutine count. Bulk-counted first rather than asserted, so ONE corpus run reports the whole queue instead of
    aborting at the first caller. */
-static uint64_t g_sync_drive_to_completion = 0;
+JS_STATIC_INSTRUMENT static uint64_t g_sync_drive_to_completion = 0;
 #define FLOW_PREEMPT_COUNT(c) __atomic_fetch_add(&(c), 1, __ATOMIC_RELAXED)
 void JS_FlowPreemptStats(uint64_t *requested, uint64_t *fired) {
     if (requested) *requested = __atomic_load_n(&g_flow_preempt_requested, __ATOMIC_RELAXED);
@@ -68727,7 +68735,7 @@ typedef struct JSCodegen {
 
 #define CG_RESTED 1
 
-static uint64_t g_codegen_input, g_codegen_rests;
+JS_STATIC_INSTRUMENT static uint64_t g_codegen_input, g_codegen_rests;
 uint64_t JS_FlowCodegenInputLife(void) { return g_codegen_input; }
 uint64_t JS_FlowCodegenRestsLife(void) { return g_codegen_rests; }
 void JS_FlowWorkLedgerRead(JSFlowWorkLedger *out)
