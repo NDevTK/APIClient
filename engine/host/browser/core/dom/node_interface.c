@@ -154,8 +154,8 @@ static lxb_dom_interface_t *dom_node_interface_free(lxb_dom_interface_t *intrfc)
  * core/dom/shadow_root.c only where the attach is BASELINE, and read here through `shadow_root_take_owned_by`,
  * which clears it as it reads so one root cannot be queued twice. A flow's shadow root answers NULL there and
  * is freed by that flow's delta (solver/dom_cow.c kind 4) — one owner each, never both. */
-static lxb_dom_node_t **g_second_tree_queue;
-static size_t g_second_tree_cap;
+STATIC_ACTIVATION static lxb_dom_node_t **g_second_tree_queue;
+STATIC_ACTIVATION static size_t g_second_tree_cap;
 STATIC_ACTIVATION static size_t g_second_tree_n;
 STATIC_ACTIVATION static int g_second_tree_draining;
 

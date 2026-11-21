@@ -185,8 +185,9 @@ static bool host_element_state(const lxb_dom_node_t *node, lxb_css_selector_pseu
  */
 /* THE RECORD IS THE HEADER'S, so the crash's fields and the fork's key fields are ONE list. `seen` is that
    type's `undetermined`: the record is written at the DECLINE and the conclusion is read from the arena, and
-   the assert at `selector_match_node` is what holds the two together. */
-static SelectorUndet g_undet;
+   the assert at `selector_match_node` is what holds the two together. Scratch of one match: cleared at its
+   entry and given back its idle zero bytes before selector_match_node returns. */
+STATIC_ACTIVATION static SelectorUndet g_undet;
 
 /* Whether the agent's arena is inside a match (see the arena note below). */
 STATIC_ACTIVATION static bool g_in_match;
@@ -760,6 +761,7 @@ bool selector_match_node(lxb_dom_node_t *node, const lxb_dom_node_t *scope, cons
     }
 #endif
 
+    memset(&g_undet, 0, sizeof g_undet);
     if (out_spec) *out_spec = h.spec;
     /* THE RELEASE ANSWER IS `h.matched`, which for an undetermined selector is FALSE — the same defined
        wrong answer every build gave before this seam existed, with no sibling to compose badly with, which
