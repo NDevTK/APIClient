@@ -1052,9 +1052,11 @@ typedef struct { BoundSide lo, hi; } Bound;
    integers [lo, hi] less `ex`, inside the result's output domain {-1} ∪ [0, ∞). Each branch over the result
    narrows it by its own numeric fact (concolic_search_facet). sub: what those sets prove about the searched
    receiver, keyed by the receiver's identity: `tok` occurs (holds 1) with its first, or `last`, occurrence at
-   [lo, hi], or does not occur (holds 0). */
+   [lo, hi], or does not occur (holds 0). A tuple facet (concolic_tuple_facet) is one too: `tok` the tuple's
+   name, `holds` its presence, and `vid` the identity of the value get(name) answered on the present arm, whose
+   own facets are the value's domain; NULL for a substring facet and for a tuple no get read. */
 typedef struct { double lo, hi; double *ex; int nex; } SearchRange;
-typedef struct { char *tok; signed char holds, last; double lo, hi; } SubFacet;
+typedef struct { char *tok; signed char holds, last; double lo, hi; char *vid; } SubFacet;
 typedef struct { char *key; char *val; signed char valkind; signed char val_assumed; char **excl; int nexcl;
                  Bound *bnd;
                  ConcolicPred *pred; int npred; ConcolicLooseEq *leq; int nleq;
@@ -1099,7 +1101,7 @@ static void cons_entry_free(Cons *e) {
     free(e->adec);
     free(e->tostr);
     if (e->srange) { free(e->srange->ex); free(e->srange); }
-    for (i = 0; i < e->nsub; i++) free(e->sub[i].tok);
+    for (i = 0; i < e->nsub; i++) { free(e->sub[i].tok); free(e->sub[i].vid); }
     free(e->sub);
 }
 /* …and one measurement: the freeze's byte census reads exactly the fields the free above disposes of. */
@@ -1131,7 +1133,8 @@ static long cons_entry_bytes(const Cons *e) {
     if (e->tostr) n += (long)strlen(e->tostr) + 1;
     if (e->srange) n += (long)sizeof(SearchRange) + (long)e->srange->nex * (long)sizeof(double);
     n += (long)e->nsub * (long)sizeof(SubFacet);
-    for (i = 0; i < e->nsub; i++) n += (long)strlen(e->sub[i].tok) + 1;
+    for (i = 0; i < e->nsub; i++)
+        n += (long)strlen(e->sub[i].tok) + 1 + (e->sub[i].vid ? (long)strlen(e->sub[i].vid) + 1 : 0);
     return n;
 }
 
@@ -1396,7 +1399,9 @@ static Cons *cons_entry(const char *key) {
         for (k = 0; k < below->nsub; k++) {
             g_pins[g_pins_n].sub[k] = below->sub[k];
             g_pins[g_pins_n].sub[k].tok = reclaim_strdup(below->sub[k].tok);
-            CHECK(g_pins[g_pins_n].sub[k].tok, "concolic: OOM copying an inherited substring facet");
+            g_pins[g_pins_n].sub[k].vid = below->sub[k].vid ? reclaim_strdup(below->sub[k].vid) : NULL;
+            CHECK(g_pins[g_pins_n].sub[k].tok && (!below->sub[k].vid || g_pins[g_pins_n].sub[k].vid),
+                  "concolic: OOM copying an inherited substring facet");
         }
         g_pins[g_pins_n].nsub = below->nsub;
     }
@@ -1847,6 +1852,7 @@ static void sub_file(const char *recv, const char *tok, int holds, int last, dou
         CHECK(a, "concolic: OOM recording a substring facet");
         c->sub = a;
         c->sub[i].tok = reclaim_strdup(tok);
+        c->sub[i].vid = NULL;
         CHECK(c->sub[i].tok, "concolic: OOM recording a substring facet's token");
         c->nsub++;
     } else {
@@ -2172,7 +2178,7 @@ static void pin_cons(PinBytes *o, const Cons *e) {
     PIN_PUT(o, e->nsub);
     for (int i = 0; i < e->nsub; i++) {
         pin_str(o, e->sub[i].tok); PIN_PUT(o, e->sub[i].holds); PIN_PUT(o, e->sub[i].last);
-        PIN_PUT(o, e->sub[i].lo); PIN_PUT(o, e->sub[i].hi);
+        PIN_PUT(o, e->sub[i].lo); PIN_PUT(o, e->sub[i].hi); pin_str(o, e->sub[i].vid);
     }
 }
 static void pin_entries(PinBytes *o, const Cons *e, int n, const int *hash, int hash_cap) {
@@ -2267,11 +2273,11 @@ static void pin_gcons(PinIn *in, Cons *e) {
         e->srange->ex = pin_zalloc(in, (size_t)e->srange->nex * sizeof(double));
         if (e->srange->nex && !in->bad) pin_get(in, e->srange->ex, (size_t)e->srange->nex * sizeof(double));
     }
-    e->nsub = pin_count(in, 6); e->sub = pin_zalloc(in, (size_t)e->nsub * sizeof *e->sub);
+    e->nsub = pin_count(in, 10); e->sub = pin_zalloc(in, (size_t)e->nsub * sizeof *e->sub);
     for (int i = 0; i < e->nsub && !in->bad; i++) {
         if (!(e->sub[i].tok = pin_gstr(in))) in->bad = 1;
         PIN_GET(in, e->sub[i].holds); PIN_GET(in, e->sub[i].last);
-        PIN_GET(in, e->sub[i].lo); PIN_GET(in, e->sub[i].hi);
+        PIN_GET(in, e->sub[i].lo); PIN_GET(in, e->sub[i].hi); e->sub[i].vid = pin_gstr(in);
     }
 }
 /* Entries and their index, as pin_entries wrote them. The index must be a power of two with a free slot and name
@@ -4333,83 +4339,166 @@ static int tuple_delivered(const char *root, int base, const char *name)
     }
     return 0;
 }
-char *concolic_url_head(const char *root)
-{
-    int row = root ? root_declared_row(root) : -1, n = 0, nt = 0, placed = 0;
-    const SubFacet *fs, *ts;
-    char pre, *b, *ident, *out;
-    const char *f[1];
-    size_t len = 0, cap = 64;
 
-    while (row >= 0 && g_srcs[row].parent) row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
-    if (row < 0 || root_carrier(root) != CARRIER_URL) return NULL;
+/* A composed value: `len` units of `cap` in `b`, NUL-terminated. */
+typedef struct { char *b; size_t len, cap; } HeadBuf;
+
+static void head_reserve(HeadBuf *h, size_t n)
+{
+    while (h->cap < h->len + n + 1) h->cap *= 2;
+    h->b = reclaim_realloc(h->b, h->cap);
+    CHECK(h->b, "concolic: OOM composing a URL component");
+}
+
+/* Each occurring token of `fs` at the lowest index its set admits, in order of that index, after what `h`
+   holds; a token that must begin the value shares its first byte with `pre`, the prefix `h` begins with (0 for
+   none). Answers 0 where a token's set admits no index past what is placed. */
+static int head_tokens(HeadBuf *h, char pre, const SubFacet *fs, int n)
+{
+    for (int placed = 0; placed < n; placed++) {
+        const SubFacet *next = NULL;
+        size_t tn, at;
+
+        for (int i = 0; i < n; i++)
+            if (fs[i].holds && occurrence(h->b, fs[i].tok, 0) < 0 && (!next || fs[i].lo < next->lo))
+                next = &fs[i];
+        if (!next) break;
+        tn = strlen(next->tok);
+        if (next->lo == 0 && pre && h->len == 1 && next->tok[0] == pre) {
+            at = 0;
+        } else {
+            at = h->len > (size_t)next->lo ? h->len : (size_t)next->lo;
+            if ((double)at > next->hi) return 0;
+        }
+        head_reserve(h, at + tn - h->len);
+        while (h->len < at) h->b[h->len++] = 'x';   /* filler: any byte that spells none of the tokens */
+        memcpy(h->b + at, next->tok, tn);
+        h->len = at + tn;
+        h->b[h->len] = 0;
+    }
+    return 1;
+}
+
+/* Whether `b` meets every facet of `fs` on its own, which re-execution then decides with what follows it. */
+static int head_holds(const char *b, const SubFacet *fs, int n)
+{
+    for (int i = 0; i < n; i++) {
+        long at = occurrence(b, fs[i].tok, fs[i].last);
+
+        if (fs[i].holds ? (at < 0 || at < fs[i].lo || at > fs[i].hi) : at >= 0) return 0;
+    }
+    return 1;
+}
+
+static char *(*g_tuple_serialize)(const char *s, size_t n);   /* concolic_set_tuple_serializer's, below */
+/* The value the tuple facet `t` of base row `base` carries, URL §5.2 application/x-www-form-urlencoded
+   serialized (the urlencoded percent-encode set over the value), owned: the String a keyed row of that name
+   is pinned to, else a value meeting the facets the path filed on the value get(name) answered (`t->vid`),
+   else a filler. NULL where those facets admit no value. */
+static char *tuple_value(int base, const SubFacet *t)
+{
+    HeadBuf v = { reclaim_malloc(16), 0, 16 };
+    const SubFacet *fs = NULL;
+    const Cons *c = NULL;
+    int n = 0;
+    char *out;
+
+    CHECK(v.b, "concolic: OOM composing a tuple's value");
+    v.b[0] = 0;
+    DCHECK(g_tuple_serialize != NULL, "a tuple was composed with no URL §5.2 serializer registered");
+    for (int i = 0; i < g_srcs_n && !c; i++)
+        if (g_srcs[i].key && g_srcs[i].parent && !strcmp(g_srcs[i].parent, g_srcs[base].src) &&
+            !strcmp(g_srcs[i].key, t->tok))
+            c = cons_lookup(g_srcs[i].src);
+    if (c && c->val && c->valkind == (signed char)CONCOLIC_LIT_STRING) {
+        head_reserve(&v, strlen(c->val));
+        strcpy(v.b, c->val);
+        v.len = strlen(c->val);
+    } else {
+        if (t->vid) fs = sub_read(t->vid, &n);
+        if (!head_tokens(&v, 0, fs, n) || !head_holds(v.b, fs, n)) { free(v.b); return NULL; }
+        if (!v.len) { head_reserve(&v, 1); v.b[v.len++] = 'x'; v.b[v.len] = 0; }
+    }
+    out = g_tuple_serialize(v.b, v.len);
+    CHECK(out, "concolic: OOM serializing a tuple's value");
+    free(v.b);
+    return out;
+}
+
+/* The value base row `row` begins with so that every facet the running flow filed on it holds, without the
+   component's prefix, owned: each occurring token (head_tokens), then each tuple the path holds its list to
+   carry as `name=value&` (tuple_value). With a `root` the payload rides this base, so a tuple the delivery
+   itself carries is left out (tuple_delivered); with none, nothing else rides it and every held tuple is
+   composed here. NULL where the facets admit no such value; "" where they admit the empty one. */
+static char *base_head(int row, const char *root)
+{
+    int n = 0, nt = 0;
+    const SubFacet *fs, *ts;
+    char pre = g_srcs[row].prefix, *ident, *out;
+    const char *f[1] = { g_srcs[row].src };
+    HeadBuf h = { reclaim_malloc(64), 0, 64 };
+
+    CHECK(h.b, "concolic: OOM composing a URL component");
     /* The component's own read, by the identity its mint (concolic_new) composes. */
-    f[0] = g_srcs[row].src;
     ident = concolic_ident_compose("s", f, 1);
     CHECK(ident, "concolic: OOM naming a URL component's read");
     fs = sub_read(ident, &n);
     free(ident);
     ts = tuple_read(g_srcs[row].src, &nt);
-    if (!n && !nt) return NULL;
-    pre = g_srcs[row].prefix;
-    b = reclaim_malloc(cap);
-    CHECK(b, "concolic: OOM composing a URL component");
-    if (pre) b[len++] = pre;
-    b[len] = 0;
-    /* Each occurring token at the lowest index its set admits, in order of that index, after what is placed;
-       a token that must begin the value shares its first byte with the component's prefix. */
-    while (placed < n) {
-        const SubFacet *next = NULL;
-        size_t tn, at;
-
-        for (int i = 0; i < n; i++)
-            if (fs[i].holds && occurrence(b, fs[i].tok, 0) < 0 && (!next || fs[i].lo < next->lo))
-                next = &fs[i];
-        if (!next) break;
-        placed++;
-        tn = strlen(next->tok);
-        if (next->lo == 0 && pre && len == 1 && next->tok[0] == pre) {
-            at = 0;
-        } else {
-            at = len > (size_t)next->lo ? len : (size_t)next->lo;
-            if ((double)at > next->hi) { free(b); return NULL; }
-        }
-        while (cap < at + tn + 1) cap *= 2;
-        b = reclaim_realloc(b, cap);
-        CHECK(b, "concolic: OOM composing a URL component");
-        while (len < at) b[len++] = 'x';   /* filler: any byte that spells none of the tokens */
-        memcpy(b + at, next->tok, tn);
-        len = at + tn;
-        b[len] = 0;
-    }
-    /* Each tuple the path holds the list to carry, after what is placed, with a filler value: URL §5.1's parse
-       yields one tuple per `&`-separated sequence, so a `&` follows the last one and the payload is the next. A
-       tuple the delivery itself carries is not composed here: the candidate's own keyed row, or a keyed row of
-       this base the path pinned, which a gate delivers (concolic_path_gates). §6.2's get answers the first tuple
-       of a name, so a filler ahead of it would shadow the delivered value. */
+    if (pre) h.b[h.len++] = pre;
+    h.b[h.len] = 0;
+    if (!head_tokens(&h, pre, fs, n)) { free(h.b); return NULL; }
+    /* URL §5.1's parse yields one tuple per `&`-separated sequence, so a `&` follows the last one and the
+       payload is the next. §6.2's get answers the first tuple of a name, so a filler ahead of a delivered tuple
+       would shadow the delivered value. */
     for (int i = 0; i < nt; i++) {
-        size_t tn = strlen(ts[i].tok);
+        char *v;
+        size_t tn = strlen(ts[i].tok), vn;
 
-        if (!ts[i].holds || tuple_delivered(root, row, ts[i].tok)) continue;
-        while (cap < len + tn + 4) cap *= 2;
-        b = reclaim_realloc(b, cap);
-        CHECK(b, "concolic: OOM composing a URL component");
-        if (len > (pre ? 1u : 0u) && b[len - 1] != '&') b[len++] = '&';
-        memcpy(b + len, ts[i].tok, tn);
-        len += tn;
-        memcpy(b + len, "=x&", 4);
-        len += 3;
+        if (!ts[i].holds || (root && tuple_delivered(root, row, ts[i].tok))) continue;
+        if (!(v = tuple_value(row, &ts[i]))) { free(h.b); return NULL; }
+        vn = strlen(v);
+        head_reserve(&h, tn + vn + 3);
+        if (h.len > (pre ? 1u : 0u) && h.b[h.len - 1] != '&') h.b[h.len++] = '&';
+        memcpy(h.b + h.len, ts[i].tok, tn);
+        h.len += tn;
+        h.b[h.len++] = '=';
+        memcpy(h.b + h.len, v, vn);
+        h.len += vn;
+        h.b[h.len++] = '&';
+        h.b[h.len] = 0;
+        free(v);
     }
-    /* What the head proves on its own, which re-execution then decides with the payload behind it. */
-    for (int i = 0; i < n; i++) {
-        long at = occurrence(b, fs[i].tok, fs[i].last);
-
-        if (fs[i].holds ? (at < 0 || at < fs[i].lo || at > fs[i].hi) : at >= 0) { free(b); return NULL; }
-    }
-    if (len <= (pre ? 1u : 0u)) { free(b); return NULL; }
-    out = reclaim_strdup(b + (pre ? 1 : 0));
+    if (!head_holds(h.b, fs, n)) { free(h.b); return NULL; }
+    out = reclaim_strdup(h.b + (pre ? 1 : 0));
     CHECK(out, "concolic: OOM composing a URL component");
-    free(b);
+    free(h.b);
+    return out;
+}
+
+/* Whether the running flow filed any facet on base row `row`'s own read or on its list's tuples. */
+static int base_faceted(int row)
+{
+    const char *f[1] = { g_srcs[row].src };
+    char *ident = concolic_ident_compose("s", f, 1);
+    int n = 0, nt = 0;
+
+    CHECK(ident, "concolic: OOM naming a URL component's read");
+    (void)sub_read(ident, &n);
+    free(ident);
+    (void)tuple_read(g_srcs[row].src, &nt);
+    return n || nt;
+}
+
+char *concolic_url_head(const char *root)
+{
+    int row = root ? root_declared_row(root) : -1;
+    char *out;
+
+    while (row >= 0 && g_srcs[row].parent) row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
+    if (row < 0 || root_carrier(root) != CARRIER_URL || !base_faceted(row)) return NULL;
+    out = base_head(row, root);
+    if (out && !*out) { free(out); return NULL; }
     return out;
 }
 
@@ -4549,6 +4638,38 @@ int concolic_path_gates(const char *root,
     return found;
 }
 
+/* Whether `row` is a base row a co-source may name: one whose whole value a gate can carry (concolic_set_gates'
+   own precondition), so the pin its read makes becomes a delivery the PoC states. */
+static int cobase_row(int row)
+{
+    return row >= 0 && !g_srcs[row].parent && !g_srcs[row].path && !g_srcs[row].json && !g_srcs[row].principal &&
+           (g_srcs[row].deliver == SRC_DELIVER_ADDRESS || g_srcs[row].deliver == SRC_DELIVER_NAVIGABLE_NAME);
+}
+
+int concolic_path_heads(const char *root,
+                        void (*cb)(void *ud, const char *src, const char *equals, int composable), void *ud)
+{
+    int own = row_base(root ? root_declared_row(root) : -1), found = 0;
+
+    for (int i = 0; i < g_srcs_n; i++) {
+        const Cons *c;
+        char *head, *val = NULL;
+
+        if (i == own || !cobase_row(i) || !base_faceted(i)) continue;
+        c = cons_lookup(g_srcs[i].src);
+        if (c && c->val) continue;   /* a whole pin, a gate concolic_path_gates hands out */
+        if ((head = base_head(i, NULL)) != NULL) {
+            val = g_srcs[i].prefix ? shapef("%c%s", g_srcs[i].prefix, head) : reclaim_strdup(head);
+            CHECK(val != NULL, "concolic: OOM composing a base's head as a gate");
+            free(head);
+        }
+        found++;
+        if (cb) cb(ud, g_srcs[i].src, val, val != NULL);
+        free(val);
+    }
+    return found;
+}
+
 char *concolic_gate_beside(const char *own, const char *src, const char *payload)
 {
     int own_row = root_declared_row(own), row = src_row(src, strlen(src));
@@ -4673,14 +4794,6 @@ static void cosources_clear(void)
     free(g_co_src);
     g_co_src = NULL;
     g_co_n = 0;
-}
-
-/* Whether `row` is a base row a co-source may name: one whose whole value a gate can carry (concolic_set_gates'
-   own precondition), so the pin its read makes becomes a delivery the PoC states. */
-static int cobase_row(int row)
-{
-    return row >= 0 && !g_srcs[row].parent && !g_srcs[row].path && !g_srcs[row].json && !g_srcs[row].principal &&
-           (g_srcs[row].deliver == SRC_DELIVER_ADDRESS || g_srcs[row].deliver == SRC_DELIVER_NAVIGABLE_NAME);
 }
 
 int concolic_root_cobases(const char *root, const char *own, void (*cb)(void *ud, const char *src), void *ud)
@@ -8426,7 +8539,7 @@ static const SubFacet *tuple_read(const char *base, int *n)
     return *n ? c->sub : NULL;
 }
 
-void concolic_tuple_facet(JSValueConst list, const char *name, int holds)
+void concolic_tuple_facet(JSValueConst list, const char *name, int holds, JSValueConst value)
 {
     int row = tuple_base_row(list), i;
     const char *f[1];
@@ -8435,6 +8548,7 @@ void concolic_tuple_facet(JSValueConst list, const char *name, int holds)
     SubFacet *a;
 
     DCHECK(name != NULL && (holds == 0 || holds == 1), "a tuple facet was filed with no name or no outcome");
+    DCHECK(holds || JS_IsUndefined(value), "a tuple facet's absent arm names a value get() answered");
     if (row < 0) return;
     f[0] = g_srcs[row].src;
     key = concolic_ident_compose("tuple", f, 1);
@@ -8446,14 +8560,16 @@ void concolic_tuple_facet(JSValueConst list, const char *name, int holds)
     if (i < c->nsub) {
         DCHECK(c->sub[i].holds == holds, "one path held a list to carry a tuple and not to carry it — the name "
                                          "chain asks each name once per list and a path takes one arm");
-        return;
+    } else {
+        a = realloc(c->sub, (size_t)(c->nsub + 1) * sizeof *a);
+        CHECK(a, "concolic: OOM recording a tuple facet");
+        c->sub = a;
+        c->sub[i] = (SubFacet){ reclaim_strdup(name), (signed char)holds, 0, 0, 0, NULL };
+        CHECK(c->sub[i].tok, "concolic: OOM recording a tuple facet's name");
+        c->nsub++;
     }
-    a = realloc(c->sub, (size_t)(c->nsub + 1) * sizeof *a);
-    CHECK(a, "concolic: OOM recording a tuple facet");
-    c->sub = a;
-    c->sub[i] = (SubFacet){ reclaim_strdup(name), (signed char)holds, 0, 0, 0 };
-    CHECK(c->sub[i].tok, "concolic: OOM recording a tuple facet's name");
-    c->nsub++;
+    /* The first value get() answered names the value's domain; a has() files the presence alone. */
+    if (!c->sub[i].vid && concolic_is(value)) c->sub[i].vid = domain_subject(value);
 }
 
 JSValue concolic_new_urlencoded_value(JSContext *ctx, const char *op, JSValueConst list, JSValueConst name,
@@ -10252,12 +10368,12 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
         /* A co-source of the candidate's search answers the bytes it holds in this world: the value an
            attacker's reproduction leaves it at. Pinned, so every later read and branch agrees with them, and so
            the fire states them as a gate and verifies under it (solve.c's fire_observed). A co-source the path
-           pinned is a gate already and never reaches here.
-           Named residual. Not covered: a co-source whose path filed a domain short of a pin (a substring or
-           range facet), which is read here as its example rather than composed from that domain. Next diff
-           builds: the detecting flow's composition of each co-source (concolic_url_head over its row) learned as
-           its gate at the capture. Absence shows as: a parked search with co-sources whose candidates' runway
-           stops at a branch over a co-source. */
+           pinned, or filed substring or tuple facets on, is a gate already (concolic_path_gates,
+           concolic_path_heads) and never reaches here.
+           Named residual. Not covered: a co-source whose path filed only a bound (a relational comparison of
+           the String), which is read here as its example. Next diff builds: base_head composing a value inside
+           the bound. Absence shows as: a parked search with co-sources whose candidates' runway stops at a
+           relational branch over a co-source. */
         if (co_find(src) >= 0) {
             size_t len;
             const char *b;

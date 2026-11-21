@@ -568,8 +568,8 @@ void        concolic_set_candidate(const char *src, const char *root, const char
                                    int lead);
 /* The value a URL-carried base source of `root` begins with, so that every substring facet the running flow
    filed on it holds (concolic_search_facet, concolic_match_facet): each occurring token at the lowest index its
-   set admits, then each tuple the path holds its list to carry (concolic_tuple_facet) as `name=x&`, the payload
-   to follow. Without the component's prefix; owned. NULL where the base is not URL-carried, nothing is filed,
+   set admits, then each tuple the path holds its list to carry (concolic_tuple_facet) as `name=value&`, its
+   value meeting the facets filed on what get(name) answered, the payload to follow. Without the component's prefix; owned. NULL where the base is not URL-carried, nothing is filed,
    or the facets admit no such head. A candidate, decided by re-execution and the fire.
    Named residual: not covered — facets on a derivation of the base (`location.search.slice(1).indexOf(t)`)
    and a token or a tuple the payload must also keep out; next diff — map a derivation's facets back through its slice
@@ -579,8 +579,10 @@ char       *concolic_url_head(const char *root);
 /* The running flow's path holds the list `list` (an unknown URLSearchParams list, as §6.2's get(name) and
    has(name) ask it through the name chain) to carry a tuple named `name` (URL §5.2-serialized) or not to:
    filed on the base address row its bytes come from, where a keyed row would be (concolic_new_urlencoded_value),
-   for concolic_url_head to compose the tuple ahead of a candidate's payload. Nothing where no row is named. */
-void        concolic_tuple_facet(JSValueConst list, const char *name, int holds);
+   with `value`, the unknown get(name) answered on the present arm (JS_UNDEFINED for has() and the absent arm),
+   whose facets are the tuple value's domain. concolic_url_head and concolic_path_heads compose from it.
+   Nothing where no row is named. */
+void        concolic_tuple_facet(JSValueConst list, const char *name, int holds, JSValueConst value);
 /* The branch over a comparison of a search result (an occurrence index, JS_FunctionSearchResult) with a Number,
    on its arm `arm`: narrows the result's set on this path and files what the set proves about the receiver. */
 void        concolic_search_facet(JSValueConst cond, int arm);
@@ -605,6 +607,15 @@ void        concolic_set_deliveries(char *const *srcs, char *const *vals, int n)
    derivation's inverse where its operation has one. Absence shows as: a fired PoC whose path gated on a
    derivation of a second source's read stating no value for that source. */
 int         concolic_path_gates(const char *root,
+                                void (*cb)(void *ud, const char *src, const char *equals, int composable), void *ud);
+/* The attacker sources other than `root`'s base whose whole value a gate can carry (an address component or
+   the navigable's name) that the running flow filed facets on (a substring facet on the read, a tuple facet on
+   its list) and pinned no whole value of, each handed to `cb` with the value composed to meet those facets as
+   concolic_url_head composes one, prefix included, every tuple the path holds carried with its value (a pinned
+   tuple's String among them); `composable` 0 and `equals` NULL where the facets admit no value. Answers how
+   many. A delivery is composed from every constraint the path holds over the attacker's input, so these are
+   gates as a pin is. */
+int         concolic_path_heads(const char *root,
                                 void (*cb)(void *ud, const char *src, const char *equals, int composable), void *ud);
 /* The precondition token of the first declared precondition source (concolic_declare_source_precondition, an
    observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or

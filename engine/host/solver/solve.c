@@ -200,7 +200,8 @@ typedef struct {
        measured. `lead_tried` says the one measurement was taken, so a lead is learned once. */
     int lead, lead_tried;
     /* The gates: each attacker source other than the root's own that the frozen path pinned, with the String
-       it was pinned to (concolic_path_gates), which every candidate of this search delivers (concolic_set_gates).
+       it was pinned to (concolic_path_gates), and each other base it filed facets on, with the value composed
+       from them (concolic_path_heads), which every candidate of this search delivers (concolic_set_gates).
        Taken at the capture and grown by a fire whose run pinned one more; owned. */
     char **gate_src, **gate_val;
     int ngate;
@@ -431,6 +432,32 @@ static void gate_learn(void *ud, const char *src, const char *equals, int compos
     e->ngate++;
 }
 
+/* Drops search `e`'s gates on the base `src` is delivered through: the fire's address bytes there, which sent
+   the request to the attacker's host, decide that base, as a head composed from the frozen path's facets on it
+   cannot. */
+static void gate_drop_base(Cand *e, const char *src) {
+    const char *base = concolic_delivery_base(src);
+    int k = 0;
+
+    CHECK(base != NULL, "solve: a linked address names no declared base");
+    for (int i = 0; i < e->ngate; i++) {
+        const char *b = concolic_delivery_base(e->gate_src[i]);
+
+        if (b && !strcmp(b, base)) { free(e->gate_src[i]); free(e->gate_val[i]); continue; }
+        e->gate_src[k] = e->gate_src[i];
+        e->gate_val[k++] = e->gate_val[i];
+    }
+    e->ngate = k;
+}
+
+/* The running flow's gates beside `root`: each attacker source its path pinned (concolic_path_gates), then each
+   other base its facets compose (concolic_path_heads), handed to `cb`. */
+static void path_gates_each(const char *root, void (*cb)(void *ud, const char *src, const char *equals, int composable),
+                            void *ud) {
+    concolic_path_gates(root, cb, ud);
+    concolic_path_heads(root, cb, ud);
+}
+
 /* What a fired run's own pins say about its arms: how many attacker sources it pinned and did not deliver, and
    how many of those this file cannot deliver at all. */
 typedef struct { int n, refused; } GateTally;
@@ -485,11 +512,11 @@ static void fire_observed(JSContext *ctx, Flow *f) {
         GateTally t = { 0, 0 };
 
         CHECK(e != NULL && e->root != NULL, "an @S candidate fired for a search this session has no root for");
-        concolic_path_gates(e->root, gate_tally, &t);
+        path_gates_each(e->root, gate_tally, &t);
         if (t.n) {
             e->fired_ungated++;
             if (!t.refused) {
-                concolic_path_gates(e->root, gate_learn, e);
+                path_gates_each(e->root, gate_learn, e);
                 queue_verification(e, f->cand_payload, flow_deliveries_text(f));
             }
             free(acts);
@@ -1513,8 +1540,8 @@ static void cand_learn_path(Cand *e) {
         e->dl_tmpl = act_list_message_deliveries(f, e->src, MSG_PAYLOAD_SLOT);
     /* And the URL component the path's search facets shape, composed while they are this flow's. */
     if (e->root) e->url_head = concolic_url_head(e->root);
-    /* And the other attacker sources the path pinned, which every candidate delivers. */
-    if (e->root) concolic_path_gates(e->root, gate_learn, e);
+    /* And the other attacker sources the path pinned or filed facets on, which every candidate delivers. */
+    if (e->root) path_gates_each(e->root, gate_learn, e);
 }
 
 /* A detected sink opens its search with the probes whose runs its class's derivation reads. */
@@ -2899,6 +2926,7 @@ static int search_link(Cand *e) {
         DCHECKF(val != NULL, "a request finding's address bytes at `%s` compose no gate beside `%s` — the "
                 "request class delivers at an address component, which a gate always carries", fd->root, e->root);
         if (!val) return 0;
+        gate_drop_base(e, fd->root);
         gate_learn(e, fd->root, val, 1);
         free(val);
         e->serve_method = reclaim_strdup(fd->left_method);

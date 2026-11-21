@@ -664,9 +664,9 @@ static int usp_lookup_answer(JSContext *ctx, JSStepHdr *hdr, UspLookupState *s, 
     CHECK(member != NULL, "URLSearchParams: OOM spelling a name for its constraint key");
     rc = idl_name_chain_ask_supplied(ctx, hdr, &s->key, u->unknown, USP_TUPLE_PREDICATE, member, real,
                                      USP_LOOKUP_ALGORITHM, &yes);
-    /* The arm is a fact about the unknown string's own tuples while the page has not written the list. */
-    if (!rc && !u->mutated) concolic_tuple_facet(u->unknown, member, yes);
     if (rc || magic == USP_HAS || !yes) {
+        /* The arm is a fact about the unknown string's own tuples while the page has not written the list. */
+        if (!rc && !u->mutated) concolic_tuple_facet(u->unknown, member, yes, JS_UNDEFINED);
         free(member);
         if (rc) return rc;
         *presult = magic == USP_HAS ? JS_NewBool(ctx, yes) : JS_NULL;
@@ -680,6 +680,7 @@ static int usp_lookup_answer(JSContext *ctx, JSStepHdr *hdr, UspLookupState *s, 
         *presult = concolic_new_derived(ctx, "URLSearchParams.get", ops, 2, ex);
     } else {
         *presult = concolic_new_urlencoded_value(ctx, "URLSearchParams.get", u->unknown, argv[0], member, ex);
+        concolic_tuple_facet(u->unknown, member, 1, *presult);
     }
     free(member);
     concolic_state_string(*presult);   /* §6.2: the found arm's value is a USVString */
