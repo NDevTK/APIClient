@@ -49,6 +49,7 @@
 #include "core/dom/node_interface.h"   /* the ONE place a Document is made — see that header */
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 
 static RealmBuilder g_realm_builder;
 
@@ -125,7 +126,7 @@ static int         g_realms_n;
    it is a fact about this codebase's own components, which is the only kind an assert may stand on.
    NEITHER IS A BOUND. Nothing reads them to decide whether a realm may be built, and no code path branches on
    either — they are counted and published, which is what §NO BOUNDS distinguishes from a cap. */
-static int         g_realms_made, g_realms_peak;
+STATIC_INSTRUMENT static int g_realms_made, g_realms_peak;
 
 void navigable_set_realm_builder(RealmBuilder b) { g_realm_builder = b; }
 

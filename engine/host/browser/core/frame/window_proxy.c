@@ -51,6 +51,7 @@
 #include <stdio.h>
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 
 /* §7.2.3's [[Window]] and the origin its same-origin check reads. Both are per flow (see the file comment), which
    is why this is a record behind a class rather than a property on an object. */
@@ -1609,7 +1610,7 @@ bool window_proxy_closed(JSContext *ctx, JSValueConst proxy)
 /* The ask §7.5.10 step 7 is, counted where it is performed (see window_proxy.h for why the outcome cannot be
    asserted and this can). A lifetime count per agent, not on the record: it counts asks across arms, so a rewound
    arm that destroys again is a second ask. */
-static long long g_step9_releases;
+STATIC_INSTRUMENT static long long g_step9_releases;
 
 long long window_proxy_destroy_releases(void) { return g_step9_releases; }
 

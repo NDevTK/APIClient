@@ -128,6 +128,7 @@
 #include "solver/solve.h"      /* …and an unknown handler string is the @S JS-context sink */
 #include "solver/decide.h"     /* …and an unknown expiry makes §8.7's ORDER a fork, not a guess (step 4's is the
                                   MACHINE's own, through quickjs-step.h's step_fork_run) */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 
 /* ONE ENTRY OF §8.7 Timers's MAP, as an Array — the shape §8.12 Animation frames's map of animation frame callbacks uses, for the
    reason CLAUDE.md gives: platform data a flow queues is a JS value, so the collector owns it, the COW delta
@@ -590,7 +591,7 @@ uint64_t timer_due_stamp(JSContext *ctx)
 }
 
 /* See timer.h. Counted where the algorithm reaches its step 14 write, by this process and never reset. */
-static long g_init_steps_run, g_init_steps_rearm;
+STATIC_INSTRUMENT static long g_init_steps_run, g_init_steps_rearm;
 
 void timer_init_steps_census(long *run, long *rearm)
 {

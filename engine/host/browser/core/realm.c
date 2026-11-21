@@ -16,6 +16,7 @@
    hand-kept list here would be a third copy of a fact whose second copy is what this check exists to catch.
    Under APICLIENT_DEV because the walk below is, and an unused static table at DEV=0 is a diagnostic. */
 #include "idl_exposure.h"
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT */
 #endif
 
 static RealmIntrinsic *g_list;
@@ -381,8 +382,8 @@ typedef struct RealmCensus {
 } RealmCensus;
 
 /* The live realms' records; a realm's goes at its teardown (realm_census_release) or with the agent. */
-static RealmCensus *g_census;
-static int g_census_n, g_census_cap;
+STATIC_INSTRUMENT static RealmCensus *g_census;
+STATIC_INSTRUMENT static int g_census_n, g_census_cap;
 
 static uint32_t census_hash(const char *k)
 {
