@@ -4359,6 +4359,12 @@ JS_EXTERN void JS_SetModuleNormalizeFunc2(JSRuntime *rt,
    allocation failure; the spec's CreateDataPropertyOrThrow is `!`). NULL leaves the object empty. */
 typedef int JSModuleImportMetaFunc(JSContext *ctx, JSModuleDef *m, JSValueConst meta);
 JS_EXTERN void JS_SetModuleImportMetaFunc(JSRuntime *rt, JSModuleImportMetaFunc *func);
+/* ECMAScript §13.3.10.2 EvaluateImportCall over a specifier that is unknown external input, before the operator
+   answers an unknown namespace: the host is told the import asked HostLoadImportedModule for the module that
+   specifier names, `referrer` the importing script's name (step 1's referrer, NULL for none), both borrowed for
+   the call. NULL is no host listening. */
+typedef void JSModuleUnknownImportFunc(JSContext *ctx, const char *referrer, JSValueConst specifier);
+JS_EXTERN void JS_SetModuleUnknownImportFunc(JSRuntime *rt, JSModuleUnknownImportFunc *func);
 
 /* return the import.meta object of a module */
 JS_EXTERN JSValue JS_GetImportMeta(JSContext *ctx, JSModuleDef *m);

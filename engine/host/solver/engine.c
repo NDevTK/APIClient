@@ -425,7 +425,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
         endpoint_record(ctx, req->method, uv, NULL, 0, NULL, prov, driven, door, req->credentials);
         JS_FreeValue(ctx, uv);
         /* The page write this program's request was parked at, where its text is announced as a compile
-           (flow_attacker_program_declined, flow_attacker_program_served): the compile runs at host time. */
+           (flow_attacker_program_served): the compile runs at host time. */
         {
             SolveWriteSite at = solve_write_site_here(ctx);
 
@@ -5233,8 +5233,8 @@ static SolveWriteSite program_park_write(JSValueConst e) {
     return at;
 }
 
-/* A classic script the attacker's server answered from a serve act: its body's bytes are the text §8.1.4.3
-   compiles, announced at the page write that parked the request, where a candidate's probe and breakout are
+/* A script the attacker's server answered from a serve act, classic or module: its body's bytes are the text
+   §8.1.4.3 compiles, announced at the page write that parked the request, where a candidate's probe and breakout are
    read. The row compiles the same bytes after its decode, which leaves the ASCII a probe and a breakout are
    spelled in as it is. */
 static void flow_attacker_program_served(JSContext *ctx, JSValueConst e, JSValueConst reply) {
@@ -5661,6 +5661,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
             DCHECK(JS_IsObject(pv) || JS_IsNull(pv),
                    "an import's module fetch was answered with something other than the host's reply record or a "
                    "network error's null");
+            if (JS_IsObject(pv) && fetch_reply_attacker_served_is(ctx, pv)) flow_attacker_program_served(ctx, p, pv);
             CHECK(JS_CallAsFlow(ctx, settle, pv) == 0,
                   "a module map entry's processResponseConsumeBody threw — it runs no page code and settles its "
                   "promise with a string or a TypeError, so nothing in it can throw");

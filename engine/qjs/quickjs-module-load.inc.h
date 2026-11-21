@@ -1439,6 +1439,18 @@ static int js_import_opts_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
             JSValue ns = js_concolic_derive(ctx, step_arg(&s->hdr, 0), "import", JS_UNDEFINED), out;
 
             if (!JS_IsUninitialized(ns)) {
+                JSModuleUnknownImportFunc *announce = ctx->rt->module_unknown_import_func;
+
+                if (announce) {
+                    const char *referrer = NULL;
+
+                    if (JS_IsString(s->basename_val) && !(referrer = JS_ToCString(ctx, s->basename_val))) {
+                        JS_FreeValue(ctx, ns);
+                        return -1;
+                    }
+                    announce(ctx, referrer, step_arg(&s->hdr, 0));
+                    JS_FreeCString(ctx, referrer);
+                }
                 s->hdr.stage = IMPOPTS_RESOLVE;
                 r = step_call_run(ctx, &s->call_phase, STEP_CB(s->call_cb), s->funcs[0],
                                   JS_UNDEFINED, 1, vc(&ns), JS_UNDEFINED, &out, out_cb, out_argc);

@@ -773,6 +773,7 @@ struct JSRuntime {
     } u;
     JSModuleCheckSupportedImportAttributes *module_check_attrs;
     JSModuleImportMetaFunc *module_import_meta_func;   /* JS_SetModuleImportMetaFunc's; NULL = none */
+    JSModuleUnknownImportFunc *module_unknown_import_func;   /* JS_SetModuleUnknownImportFunc's; NULL = none */
     void *module_loader_opaque;
     /* ECMA-262 §9.6's [[ModuleAsyncEvaluationCount]], held per runtime though every agent of the runtime has its
        own: the values only order modules of one agent's graphs, and one shared counter still gives each agent

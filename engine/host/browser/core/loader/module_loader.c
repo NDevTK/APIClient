@@ -37,6 +37,7 @@
 #include "core/loader/module_map.h"
 #include "core/idl_args.h"
 #include "solver/concolic.h"
+#include "solver/endpoint.h"         /* the module-import door's record, and the attacker's program (solve.h) */
 #include "solver/reclaim.h"
 
 /* HTML §8.1.5.1 "The resolution algorithm"'s resolve a URL-like module specifier. Fills `out` and returns
@@ -300,6 +301,35 @@ static JSModuleDef *module_load(JSContext *ctx, const char *module_name, void *o
     return NULL;
 }
 
+/* ECMAScript §13.3.10.2 EvaluateImportCall over an unknown specifier (JS_SetModuleUnknownImportFunc). HTML
+   §8.1.6.7.3 HostLoadImportedModule fetches the module the specifier resolves to (§8.1.5.1 against the
+   referrer's base URL, a null referrer's being the API base URL), so it is a request the page makes, recorded at
+   the module-import door, and where the specifier's own bytes leave its host open the module is the attacker's
+   answer (solve_attacker_program_unknown), at the page write that called import().
+   Named residual. Not covered: the record's address resolves against the document's base URL (endpoint_record
+   takes none), not the referrer's. Next diff builds: endpoint_record_at taking the base the request resolves
+   against. Absence shows as: a relative unknown `import()` in an external script of another directory recorded
+   at the document's directory. */
+static void module_unknown_import(JSContext *ctx, const char *referrer, JSValueConst specifier)
+{
+    UrlRecord base;
+    char *b;
+
+    DCHECK(concolic_is(specifier), "an import was announced as unknown over a specifier that is not");
+    url_record_init(&base);
+    if (!ml_referrer_base_url(ctx, referrer ? referrer : EVENT_HANDLER_SCRIPT_NAME, &base)) {
+        url_record_free(&base);
+        return;
+    }
+    b = url_serialize(&base, false);
+    CHECK(b != NULL, "OOM serializing an import's referrer base URL");
+    endpoint_record(ctx, "GET", specifier, NULL, 0, NULL, engine_prov_of_running_path(),
+                    engine_driven_of_running_path(), EPD_MODULE_IMPORT, FETCH_CREDENTIALS_UNPLACED);
+    solve_attacker_program_unknown(ctx, specifier, b, solve_write_site_here(ctx));
+    free(b);
+    url_record_free(&base);
+}
+
 /* THE RUNTIME THIS AGENT'S HOOK WENT INTO. Deleting the specifier register took this component's only
    core/agent_state.h declaration with it, and the comment that replaced it said "there is no address for
    core/agent_state.h to name" — which core/platform.c refuted at the next build, because a row with a release
@@ -327,6 +357,7 @@ void module_loader_install(JSContext *ctx)
                                 "ECMAScript §16.2.1.10 HostLoadImportedModule pointing at the agent that went");
     JS_SetModuleLoaderFunc2(rt, module_normalize, module_load, NULL, NULL);
     JS_SetModuleImportMetaFunc(rt, module_import_meta);
+    JS_SetModuleUnknownImportFunc(rt, module_unknown_import);
     g_module_rt = rt;
     /* §8.1.6.7.1's resolveFunction is CreateBuiltinFunction(steps, 1, "resolve", « »): one argument, which
        step 1 converts with ToString. */
@@ -357,6 +388,7 @@ void module_loader_free(JSRuntime *rt)
                               "into — the hook it claimed is on a different one and would survive this agent");
     JS_SetModuleLoaderFunc(rt, NULL, NULL, NULL);
     JS_SetModuleImportMetaFunc(rt, NULL);
+    JS_SetModuleUnknownImportFunc(rt, NULL);
     g_module_rt = NULL;
     JS_FreeAtomRT(rt, g_ml_base_atom);
     g_ml_base_atom = JS_ATOM_NULL;

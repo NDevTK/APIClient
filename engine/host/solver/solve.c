@@ -3009,13 +3009,14 @@ void solve_program_sink(JSContext *ctx, JSValueConst text, SolveWriteSite at) {
     eval_sink_at(ctx, text, at);
     thread_work_analysis_end(&a);
 }
-void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, SolveWriteSite at) {
+void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const char *base, SolveWriteSite at) {
     const char *shape = concolic_shape_c(address), *as = concolic_src_c(address);
     char *rs;
     JSValue body;
 
-    DCHECK(concolic_is(address) && shape != NULL, "a script's unknown address was announced with no display shape");
-    if (!url_unknown_host_open(ctx, address, document_base_url(ctx))) return;
+    DCHECK(concolic_is(address) && shape != NULL && base != NULL,
+           "a script's unknown address was announced with no display shape or no base URL");
+    if (!url_unknown_host_open(ctx, address, base)) return;
     rs = reply_source_attacker(shape);
     /* The identity the request class searches the same address under (detect_sink), so the search
        at this answer finds the fire that points the script at the attacker's host. */
