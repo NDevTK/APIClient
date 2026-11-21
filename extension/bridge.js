@@ -3237,9 +3237,10 @@ async function navigationLoad(u, base, principalOrigin, provenance, fromDoc,
      A top-level navigation is a GET, in RFC 9110 §9.2.1 Safe Methods' safe set, so what remains is provenance.
      The firing decision is not made here: safe-fetch.js reads the word this call passes (`_provenanceOf` is a
      CHECK, fatal in release) and `_firingRefusal` is the per-origin widening, so the one decision serves both
-     hosts at the line that opens the socket. At an unconfigured origin a derived navigation is refused like a
-     forced one (the default fires program loads only), and the person widens the origin to permit it. A
-     refusal comes back as the chokepoint's `blocked-signal:` reply record. */
+     hosts at the line that opens the socket. At an unconfigured origin the page's own `derived` navigation on
+     its unforced run is sent by the default arm that sends its `fetch()`, and a forced, driven or pinned one
+     waits for the person to widen the origin. A refusal comes back as the chokepoint's `blocked-signal:` reply
+     record. */
   /* A load whose reader is an opaque document carries no session: the session decision is about who reads the
      bytes, and an opaque origin is same-origin with nothing, as for a cross-origin child (SECURITY.md). */
   DCHECK(typeof readerOpaque === "boolean",
