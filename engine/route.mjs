@@ -271,6 +271,7 @@ async function makeEngine(html, url, docId, headers, topLevelUrl, recipes, arriv
   if (!/^(observed|derived|forced),(driven|undriven),(pinned|unpinned)$/.test(arrival))
     fail(`an instance for ${url} was made with the arrival \`${arrival}\`, which is not engine.h's arrival word`);
   M.ccall('qjs_set_arrival', null, ['number'], [cs(arrival)]);
+  M.ccall('qjs_set_attacker_site', null, ['number'], [cs('attacker.test')]);   /* RFC 2606's, as the zone states it unconfigured */
   M.ccall('qjs_begin', 'void', ['number'], [cs(recipes || '')]);
   return { M, cs, str, provide, answer, reply, docId, tag: `${docId}/s${++instanceSerial}`,
            docUrl: url, origin: new URL(url).origin, done: false };

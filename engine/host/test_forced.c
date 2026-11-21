@@ -53007,11 +53007,11 @@ int main(int argc, char **argv) {
     JSRuntime *rt;
     native_ceiling_arm();
     /* The attacker's site (solver/concolic.h's concolic_set_attacker_site): the host the person verifying
-       controls, stated by the party that spawned this process, for the ABI arm and a `--doc` run alike;
-       without it the engine's `.test` default stands. */
+       controls, stated by the party that spawned this process, for the ABI arm and a `--doc` run alike; a
+       spawn that names none is stated RFC 2606's `attacker.test`, as the trusted zone states it unconfigured. */
     {
         const char *site = arg_val(argc, argv, "--attacker-site");
-        if (site) concolic_set_attacker_site(site);
+        concolic_set_attacker_site(site ? site : "attacker.test");
     }
     /* A host turn every N wall microseconds (solver/quantum.h), as a renderer frame states one: this process needs
        no turn, so it is asked for only to show that taking one moves nothing. The in-step entry returns at once. */

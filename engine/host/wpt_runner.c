@@ -3245,6 +3245,9 @@ static int wpt_child_main(int argc, char **argv)
 int main(int argc, char **argv)
 {
     concolic_install_required();
+    /* The attacker's site (solver/concolic.h), stated before any document runs: no person verifies here, so it
+       is RFC 2606's `attacker.test`, as the trusted zone states it unconfigured. */
+    concolic_set_attacker_site("attacker.test");
     /* Line-buffered, so an abort cannot discard what the file already reported: a DCHECK ends the process with
        abort(), which does not flush stdio, and stdout is a pipe here, so it would otherwise be fully buffered and
        the driver would read a file that reported results as one that produced nothing. */

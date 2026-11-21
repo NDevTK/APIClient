@@ -3913,9 +3913,10 @@ int concolic_value_unattacked(JSValueConst v, const char **pre)
     return i > 0;
 }
 
-/* The attacker's site and page (concolic.h), per process: the trusted zone states it before any document runs. */
-static char g_attacker_site[254] = "attacker.test";
-static char g_attacker_page[sizeof g_attacker_site + 10] = "https://attacker.test/";
+/* The attacker's site and page (concolic.h), per process: the host states it before any document runs, and the
+   empty string is a site no host has stated. */
+static char g_attacker_site[254];
+static char g_attacker_page[sizeof g_attacker_site + 10];
 
 int concolic_host_ldh(const char *h, size_t n)
 {
@@ -3965,8 +3966,17 @@ void concolic_set_attacker_site(const char *host)
     snprintf(g_attacker_page, sizeof g_attacker_page, "https://%s/", host);
 }
 
-const char *concolic_attacker_site(void) { return g_attacker_site; }
-const char *concolic_attacker_page(void) { return g_attacker_page; }
+const char *concolic_attacker_site(void)
+{
+    CHECK(g_attacker_site[0] != '\0', "concolic: the attacker site was read before the host stated it "
+                                       "(concolic_set_attacker_site, before the first document runs)");
+    return g_attacker_site;
+}
+const char *concolic_attacker_page(void)
+{
+    CHECK(g_attacker_page[0] != '\0', "concolic: the attacker page was read before the host stated its site");
+    return g_attacker_page;
+}
 
 const char *concolic_source_attacker_page(const char *root)
 {

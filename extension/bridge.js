@@ -3884,11 +3884,10 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   eng.records.set(eng.docId, rootDoc);
   eng.openers.set(eng.docId, { opener: docRecordNavigableIdentity(openerNavigable), refused: false });
   await rend.renderer.setArrival({ arrival: msg.arrival });
-  /* And the attacker's site the person configured, in the same window: every origin the instance's message
-     searches compose is under it. Unconfigured, the engine's `attacker.test` stands, a name no victim lists. */
+  /* And the attacker's site, in the same window, configured or not (lib/attacker-site.js attackerSiteForEngine):
+     every origin the instance's searches compose is under it. */
   await _attackerSiteReady;
-  if (self.attackerSiteNow() !== null)
-    await rend.renderer.setAttackerSite({ site: self.attackerSiteNow().site });
+  await rend.renderer.setAttackerSite({ site: self.attackerSiteForEngine() });
   /* And a verify session's recipe, in the same window: the engine seeds it in place of a boot flow. */
   if (eng.refire !== null) {
     const _refusal = (await rend.renderer.refire({ recipe: eng.refire.recipe, marker: eng.refire.marker })).refusal;

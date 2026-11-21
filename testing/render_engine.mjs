@@ -115,6 +115,7 @@ async function drive(gluePath, html, steps) {
   while (M.ccall('qjs_load', 'number', [], []) === 1) {}   /* the load qjs_init began, a work quantum per call */
   /* A document this driver names, as a person names a seed (solver/engine.h's engine_set_arrival). */
   M.ccall('qjs_set_arrival', null, ['number'], [cs('observed,undriven,unpinned')]);
+  M.ccall('qjs_set_attacker_site', null, ['number'], [cs('attacker.test')]);   /* RFC 2606's, as the zone states it unconfigured */
   M.ccall('qjs_begin', 'void', ['number'], [cs('')]);
   M.ccall('qjs_request_dump', 'void', ['number'], [cs(RD.collectorSource())]);
 

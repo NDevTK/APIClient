@@ -297,6 +297,7 @@ M.ccall("qjs_init", "number", operands.map(() => "number"), operands);
 while (M.ccall("qjs_load", "number", [], []) === 1) {}   /* the load qjs_init began, a work quantum per call */
 /* The page is the one a person named on this command line (solver/engine.h's engine_set_arrival). */
 M.ccall("qjs_set_arrival", null, ["number"], [cs("observed,undriven,unpinned")]);
+M.ccall("qjs_set_attacker_site", null, ["number"], [cs("attacker.test")]);   /* RFC 2606's, as the zone states it unconfigured */
 M.ccall("qjs_begin", "void", ["number"], [cs("")]);
 
 emit({ at: "start", url: finalUrl, docBytes: docBytes.length, sampleMs: SAMPLE_MS, artifact: WASM });

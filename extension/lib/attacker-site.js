@@ -53,6 +53,11 @@ function attackerSiteStated(record) {
   _attackerSite = record;
 }
 function attackerSiteNow() { return _attackerSite; }
+/* The site every engine instance is stated at boot (main.c's qjs_set_attacker_site): the configured one, or, where
+   the person configured none, RFC 2606's `attacker.test`, a name no victim lists and no server answers, so a PoC
+   composed under it needs a configured site to be performed. */
+const ATTACKER_SITE_UNCONFIGURED = "attacker.test";
+function attackerSiteForEngine() { return _attackerSite === null ? ATTACKER_SITE_UNCONFIGURED : _attackerSite.site; }
 
 /* Whose server `url` (a parsed URL) reaches: "attacker-site" when its host is the configured site or a name
    under it, compared on the URL parser's host and never on a spelling, and "another-party" otherwise, including
@@ -177,6 +182,7 @@ if (typeof self !== "undefined") {
   self.attackerSiteRefusal = attackerSiteRefusal;
   self.attackerSiteStated = attackerSiteStated;
   self.attackerSiteNow = attackerSiteNow;
+  self.attackerSiteForEngine = attackerSiteForEngine;
   self.attackerSiteRecordIs = attackerSiteRecordIs;
   self.ATTACKER_SITE_SERVE_PATH = ATTACKER_SITE_SERVE_PATH;
 }

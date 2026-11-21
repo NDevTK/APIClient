@@ -869,9 +869,9 @@ void        concolic_source_precondition_absent(const char *component, const cha
 /* Does the member slice `p`/`n` name a precondition row so marked? The member property concolic_root_every asks
    to learn whether an arm against a value's example rests on assumed application state (decide.c). */
 int         concolic_member_absent_state(const char *p, size_t n);
-/* The attacker's own site and page: the host the person verifying controls, set by the trusted zone that
-   provisions this instance (concolic_set_attacker_site), and unset a name no victim lists (RFC 2606's `.test`,
-   `attacker.test`). A referring-address delivery serves the page as concolic_attacker_page() + payload under
+/* The attacker's own site and page: the host the person verifying controls, stated by the host that provisions
+   this instance (concolic_set_attacker_site) before any document runs, which states a name no victim lists
+   (RFC 2606's `.test`, `attacker.test`) where the person configured none; read before that, it CHECKs. A referring-address delivery serves the page as concolic_attacker_page() + payload under
    `unsafe-url`, and its URL less its fragment (Referrer Policy §8.3 "Determine request's Referrer", §8.4 "Strip
    url for use as a referrer") is what the victim reads; a cross-document-message delivery frames or opens the
    victim from it; a request breakout and a composed message origin reach a host under the site. */
