@@ -93,8 +93,17 @@ static const JSTrampStepDef user_scroll_def = {
     .steps = USF_STEPS
 };
 
-/* Registered on first use, as core/html/close_request.c's task machine is; the definition outlives the runtime. */
+/* Registered with the agent (core/platform.c's `user_scroll` row), so no flow writes it. */
 static int g_user_scroll_stepid = -1;
+
+void user_scroll_init(JSContext *ctx)
+{
+    DCHECK(g_user_scroll_stepid < 0, "user_scroll_init ran twice in one agent");
+    g_user_scroll_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &user_scroll_def);
+    CHECK(g_user_scroll_stepid >= 0, "the person's scroll machine could not be registered with this runtime");
+}
+
+void user_scroll_free(void) { g_user_scroll_stepid = -1; }   /* an index into the runtime's step table */
 
 JSValue *user_scroll_flow(JSContext *ctx, lxb_dom_element_t *target)
 {
@@ -105,10 +114,7 @@ JSValue *user_scroll_flow(JSContext *ctx, lxb_dom_element_t *target)
 
     DCHECK(dctx != NULL, "the person scrolled an element whose document has no realm");
     /* That the target has a box is asserted where the machine begins its walk, on its job's records. */
-    if (g_user_scroll_stepid < 0) {
-        g_user_scroll_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &user_scroll_def);
-        CHECK(g_user_scroll_stepid >= 0, "the person's scroll machine could not be registered with this runtime");
-    }
+    DCHECK(g_user_scroll_stepid >= 0, "the person scrolled before user_scroll_init registered the machine");
     fn = JS_NewCFunction2(dctx, NULL, "userScroll", 1, JS_CFUNC_step, g_user_scroll_stepid);
     CHECK(!JS_IsException(fn), "the person's scroll task callee could not be allocated");
     arg = node_wrap(dctx, n);

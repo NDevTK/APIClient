@@ -11,5 +11,8 @@
    (which has an associated box, asserted), with block and inline "nearest" and behavior "auto", run one
    ancestor-walk unit per step. Minted in the target document's realm. Owned by the caller's flow_install_base. */
 JSValue *user_scroll_flow(JSContext *ctx, lxb_dom_element_t *target);
+/* The agent's half: registers the scroll task's step machine with the runtime, and gives the id back. */
+void user_scroll_init(JSContext *ctx);
+void user_scroll_free(void);
 
 #endif

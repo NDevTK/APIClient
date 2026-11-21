@@ -70,6 +70,10 @@
 #include "core/frame/navigation_history_entry.h"
 #include "core/frame/location.h"
 #include "core/frame/navigable.h"
+#include "core/frame/document_lifecycle.h"
+#include "core/frame/open_again.h"
+#include "core/html/close_request.h"
+#include "core/dom/user_scroll.h"
 #include "core/frame/navigator.h"
 #include "core/frame/remote_object.h"
 #include "core/frame/remote_op.h"
@@ -277,6 +281,10 @@ static void d_nav_history_entry(JSContext *c, const PlatformAgent *a) { (void)a;
 static void d_nav_destination(JSContext *c, const PlatformAgent *a) { (void)a; navigation_destination_init(c); }
 static void d_screen(JSContext *c, const PlatformAgent *a) { (void)a; screen_init(c); }
 static void d_navigable(JSContext *c, const PlatformAgent *a) { (void)a; navigable_init(c); }
+static void d_document_lifecycle(JSContext *c, const PlatformAgent *a) { (void)a; document_lifecycle_init(c); }
+static void d_open_again(JSContext *c, const PlatformAgent *a) { (void)a; open_again_init(c); }
+static void d_close_request(JSContext *c, const PlatformAgent *a) { (void)a; close_request_init(c); }
+static void d_user_scroll(JSContext *c, const PlatformAgent *a) { (void)a; user_scroll_init(c); }
 static void d_event_loop(JSContext *c, const PlatformAgent *a) { (void)a; event_loop_init(c); }
 static void d_timer(JSContext *c, const PlatformAgent *a) { (void)a; timer_init(c); }
 static void d_window_proxy(JSContext *c, const PlatformAgent *a) { (void)a; window_proxy_init(c); }
@@ -611,6 +619,10 @@ static void r_module_loader(JSRuntime *rt) { module_loader_free(rt); }
    class ids, and window_proxy its five §7.2.3 pool entries, so a second agent cannot install members out of
    another pool's indices; their finalizers and gc_mark functions reach the record through JS_GetAnyOpaque. */
 static void r_window_proxy(JSRuntime *rt) { window_proxy_free(rt); }
+static void r_document_lifecycle(JSRuntime *rt) { (void)rt; document_lifecycle_free(); }
+static void r_open_again(JSRuntime *rt) { (void)rt; open_again_free(); }
+static void r_close_request(JSRuntime *rt) { (void)rt; close_request_free(); }
+static void r_user_scroll(JSRuntime *rt) { (void)rt; user_scroll_free(); }
 /* HTML §7.2.1.3.4 CrossOriginGetOwnPropertyHelper's getters for this document's Window, captured before any of its
    script runs: the document half of the row whose declare half is above. A per-document install, not a per-realm
    intrinsic, because the nine accessors it captures do not exist at intrinsic time: `location` does (location.c
@@ -923,6 +935,12 @@ static const PlatformComponent PLATFORM[] = {
     { "navigate_event_fire", d_navigate_event_fire, NULL,        r_navigate_event_fire },
     { "screen",              d_screen,              NULL,        r_screen },
     { "navigable",           d_navigable,           i_navigable },
+    /* §7.5.9, §7.5.10 and §7.3's step machines, and the attacker's second open, registered with the agent. */
+    { "document_lifecycle",  d_document_lifecycle,  NULL,        r_document_lifecycle },
+    { "open_again",          d_open_again,          NULL,        r_open_again },
+    /* HTML §6.10.1's close request task and the person's scroll, the two victim acts with a machine of their own. */
+    { "close_request",       d_close_request,       NULL,        r_close_request },
+    { "user_scroll",         d_user_scroll,         NULL,        r_user_scroll },
     /* HTML §8.1.7's event loop, before the task sources it orders: the virtual clock, §8.1.7.1's last render
        opportunity time and the insertion order a source breaks ties by are the loop's per-flow heap state, so the
        record exists before any flow can write one. */

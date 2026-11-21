@@ -937,8 +937,7 @@ static void dialog_queue_toggle_task(JSContext *ctx, JSValueConst element, const
         ov = JS_NewString(ctx, old_state);
         CHECK(!JS_IsException(ov), "the dialog toggle task's old state could not be allocated");
     }
-    if (g_toggle_stepid < 0)
-        g_toggle_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dialog_toggle_def);
+    DCHECK(g_toggle_stepid >= 0, "a dialog toggle task was queued before html_dialog_declare registered it");
     /* THE CALLEE IS MINTED IN THE ENQUEUING REALM: a C function runs in the realm that DEFINED it, and this
        one fires an event at an element of THIS document. */
     fn = JS_NewCFunction2(ctx, NULL, "dialogToggle", 4, JS_CFUNC_step, g_toggle_stepid);
@@ -1949,6 +1948,8 @@ void html_dialog_declare(JSContext *ctx)
     int i;
 
     DCHECK(g_id_return_value < 0, "html_dialog_declare ran twice — one instance is one agent");
+    g_toggle_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dialog_toggle_def);   /* with the agent */
+    CHECK(g_toggle_stepid >= 0, "§4.11.4's toggle task machine could not be registered with this runtime");
     for (i = 0; i < DS_SLOT_N; i++) {
         g_slot_key[i] = JS_NewSymbol(ctx, DS_SLOT_NAME[i], false);
         CHECK(!JS_IsException(g_slot_key[i]), "a §4.11.4 dialog state slot key allocation failed");

@@ -24,4 +24,8 @@ bool open_again_available(JSContext *ctx);
    this navigable, with the session shed emptied and the name forgotten first. Owned by the caller's flow. */
 JSValue *open_again_flow(JSContext *ctx);
 
+/* The agent's half: registers the open's step machine with the runtime, and gives the id back. */
+void open_again_init(JSContext *ctx);
+void open_again_free(void);
+
 #endif

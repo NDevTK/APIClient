@@ -2256,8 +2256,7 @@ void session_history_traverse_by_delta(JSContext *ctx, int32_t delta)
        reaches another instance's History and is the case sh_entries asserts against — so there is no second
        party for the check to be about, and §7.4.6.1 step 3 is skipped for a null initiatorToCheck. Step 2's
        user navigation involvement is "none" for the same reason: a script initiated this, not the browser UI. */
-    if (g_traverse_stepid < 0)
-        g_traverse_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_sh_traverse_def);
+    DCHECK(g_traverse_stepid >= 0, "§7.4.3's traversal ran before session_history_init registered its machine");
     /* THE CALLEE IS MINTED IN THIS REALM. A C function runs in the realm that DEFINED it, and every step of the
        algorithm below reads THIS document's session history off `ctx`; one held in a static would traverse
        whichever document's history happened to enqueue the first traversal. */
@@ -2537,15 +2536,14 @@ void session_history_init(JSContext *ctx)
     DCHECK(g_slot == JS_INVALID_CLASS_ID, "session_history_init ran twice — §7.4.1's record is declared once per AGENT");
     g_slot = realm_value_declare(ctx, "HTML §7.4.1 the session history entries, the current session history "
                                       "step, and the History object's state, length and index");
-    /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. The traversal machine's id is
-       declared HERE although it is registered LAZILY, at the first §7.4.3 traverse-the-history-by-a-delta: the
-       registry's question is what this component's release owes, and a slot that is sometimes set is one the
-       release owes on exactly the runs where it was. A declaration that only existed on those runs would be a
-       release column nothing checks on the others. */
+    /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. The traversal machine is
+       registered here, with the agent, so no flow writes its id. */
     agent_state_realm_slot("session_history", &g_slot,
                            "HTML §7.4.1 Session history's realm-value slot for the session history entries, the "
                            "current session history step and the History object's state, length and index — and this "
                            "component's declaration latch");
+    g_traverse_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_sh_traverse_def);
+    CHECK(g_traverse_stepid >= 0, "§7.4.3's traversal machine could not be registered with this runtime");
     agent_state_id("session_history", &g_traverse_stepid,
                    "HTML §7.4.3 Reloading and traversing's traverse-the-history-by-a-delta step definition, "
                    "registered with the runtime");

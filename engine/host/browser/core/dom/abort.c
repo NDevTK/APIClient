@@ -1395,17 +1395,7 @@ static int js_timeout_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
        never ran f, a fetch's abort algorithm never shut the request down, and `AbortSignal.any([c.signal,
        timeout])` had one arm that could not fire.
        THE SIGNAL TRAVELS AS CLOSURE DATA because §8.7 Timers performs the completion steps with no arguments. */
-    if (g_timeout_fire_stepid < 0) {
-        g_timeout_fire_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_timeout_fire_def);
-        /* DECLARED HERE AND NOT IN abort_build_agent, BECAUSE HERE IS WHERE IT IS SET. It is the one slot of
-           this component's that is minted LAZILY — an agent whose pages never call `AbortSignal.timeout()`
-           leaves it at -1 and owes the undo nothing — so a declaration written beside the eager three would
-           be a claim about a registration that may never happen. The guard is what makes this run once:
-           core/agent_state.h aborts on one address declared twice. */
-        agent_state_id("abort", &g_timeout_fire_stepid,
-                       "§3.2 step 3's completion steps — the machine `run steps after a timeout` parks on, "
-                       "registered at the first timeout signal rather than at declaration");
-    }
+    DCHECK(g_timeout_fire_stepid >= 0, "a timeout signal was scheduled before abort_init registered its completion");
     {
         JSValueConst data = s->result;
         JSValue steps = JS_NewStepClosure(ctx, g_timeout_fire_stepid, 0, 1, &data);
@@ -1629,6 +1619,9 @@ static void abort_build_agent(JSContext *ctx)
                        "ToNumber on whatever the page passed, so the coercion is the page's own code");
         g_abort_stepid = JS_RegisterStepDef(g_abort_rt, &js_abort_def);
         agent_state_id("abort", &g_abort_stepid, "§3.2's `AbortSignal.abort()` machine");
+        g_timeout_fire_stepid = JS_RegisterStepDef(g_abort_rt, &js_timeout_fire_def);
+        agent_state_id("abort", &g_timeout_fire_stepid,
+                       "§3.2 step 3's completion steps — the machine `run steps after a timeout` parks on");
         g_any_stepid = JS_RegisterStepDef(g_abort_rt, &js_any_def);
         agent_state_id("abort", &g_any_stepid,
                        "§3.2's `AbortSignal.any()` machine — `sequence<AbortSignal>` is Web IDL "

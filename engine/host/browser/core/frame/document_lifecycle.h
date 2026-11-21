@@ -153,4 +153,8 @@ void document_lifecycle_close_traversable(JSContext *ctx);
  * operation. */
 void document_lifecycle_unload_replaced(JSContext *ctx);
 
+/* The agent's half: registers the lifecycle's step machines with the runtime, and gives the ids back. */
+void document_lifecycle_init(JSContext *ctx);
+void document_lifecycle_free(void);
+
 #endif

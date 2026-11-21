@@ -86,18 +86,24 @@ static const JSTrampStepDef open_again_def = {
     .steps = OAG_STEPS
 };
 
-/* Registered on first use, as core/dom/user_scroll.c's machine is; the definition outlives the runtime. */
+/* Registered with the agent (core/platform.c's `open_again` row), so no flow writes it. */
 static int g_open_again_stepid = -1;
+
+void open_again_init(JSContext *ctx)
+{
+    DCHECK(g_open_again_stepid < 0, "open_again_init ran twice in one agent");
+    g_open_again_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &open_again_def);
+    CHECK(g_open_again_stepid >= 0, "the open-again machine could not be registered with this runtime");
+}
+
+void open_again_free(void) { g_open_again_stepid = -1; }   /* an index into the runtime's step table */
 
 JSValue *open_again_flow(JSContext *ctx)
 {
     JSValue fn;
     JSValue *base;
 
-    if (g_open_again_stepid < 0) {
-        g_open_again_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &open_again_def);
-        CHECK(g_open_again_stepid >= 0, "the open-again machine could not be registered with this runtime");
-    }
+    DCHECK(g_open_again_stepid >= 0, "the page was opened again before open_again_init registered its machine");
     fn = JS_NewCFunction2(ctx, NULL, "openAgain", 0, JS_CFUNC_step, g_open_again_stepid);
     CHECK(!JS_IsException(fn), "the open-again task callee could not be allocated");
     base = JS_FlowNewCall(ctx, fn, JS_UNDEFINED, 0, NULL, false);

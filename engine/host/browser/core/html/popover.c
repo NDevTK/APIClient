@@ -798,8 +798,7 @@ static void popover_queue_toggle_task(JSContext *ctx, JSValueConst element, cons
         ov = JS_NewString(ctx, old_state);
         CHECK(!JS_IsException(ov), "the popover toggle task's old state could not be allocated");
     }
-    if (g_toggle_task_stepid < 0)
-        g_toggle_task_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_popover_toggle_def);
+    DCHECK(g_toggle_task_stepid >= 0, "a popover toggle task was queued before popover_declare registered it");
     /* THE CALLEE IS MINTED IN THE ENQUEUING REALM: a C function runs in the realm that DEFINED it, and this one
        fires an event at an element of THIS document. */
     fn = JS_NewCFunction2(ctx, NULL, "popoverToggle", 4, JS_CFUNC_step, g_toggle_task_stepid);
@@ -2447,6 +2446,9 @@ void popover_declare(JSContext *ctx)
        call the algorithm first, and a slot declared lazily is a per-realm fact minted from one realm. What each
        REALM then holds is the function object, which popover_install mints. */
     g_hide_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_popover_hide_def);
+    g_toggle_task_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_popover_toggle_def);
+    CHECK(g_hide_stepid >= 0 && g_toggle_task_stepid >= 0,
+          "§6.12's hide and toggle task machines could not be registered with this runtime");
     g_hide_fn_slot = realm_value_declare(ctx, "HTML §6.12 hide a popover (spec prose)");
     /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. The row is `element` and
        NOT this file: HTML §6.12 is declared from popover_declare, which

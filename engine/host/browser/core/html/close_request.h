@@ -194,6 +194,9 @@ int close_request_run(JSContext *ctx, JSStepHdr *hdr, CloseRequestRun *r, lxb_do
    model one, and the fact that everything a flow computes past one is graded FORCED. A browser component that
    decided either would be a network/exploration policy inside the browser half. */
 JSValue *close_request_flow(JSContext *ctx, lxb_dom_node_t *document);
+/* The agent's half: registers the close request task's step machine with the runtime, and gives the id back. */
+void close_request_init(JSContext *ctx);
+void close_request_free(void);
 
 /* Whether the close request steps, run now for `document`, would do anything but reach step 9 having run no
    page code and written nothing: step 1's fullscreen element is not null, or step 7's process close watchers

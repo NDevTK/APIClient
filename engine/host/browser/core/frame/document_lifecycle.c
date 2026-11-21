@@ -875,6 +875,30 @@ static int g_descend_stepid[LC_OP_N] = { -1, -1, -1 };
 static int g_self_stepid[LC_OP_N] = { -1, -1, -1 };
 static int g_close_stepid = -1;
 
+/* The seven machines are the runtime's, registered with the agent (core/platform.c's `document_lifecycle` row)
+   so no flow writes an id. */
+void document_lifecycle_init(JSContext *ctx)
+{
+    JSRuntime *rt = JS_GetRuntime(ctx);
+
+    DCHECK(g_close_stepid < 0, "document_lifecycle_init ran twice in one agent");
+    for (int op = 0; op < LC_OP_N; op++) {
+        g_descend_stepid[op] = JS_RegisterStepDef(rt, LC_DESCEND_DEF[op]);
+        g_self_stepid[op] = JS_RegisterStepDef(rt, LC_SELF_DEF[op]);
+        CHECK(g_descend_stepid[op] >= 0 && g_self_stepid[op] >= 0,
+              "a document-lifecycle machine could not be registered with this runtime");
+    }
+    g_close_stepid = JS_RegisterStepDef(rt, &js_close_def);
+    CHECK(g_close_stepid >= 0, "§7.3's definitely-close machine could not be registered with this runtime");
+}
+
+/* The ids index the runtime's step table, which goes with the agent. */
+void document_lifecycle_free(void)
+{
+    for (int op = 0; op < LC_OP_N; op++) g_descend_stepid[op] = g_self_stepid[op] = -1;
+    g_close_stepid = -1;
+}
+
 /* THEY ARE QUEUED ON THE TASK QUEUE, NOT THE MICROTASK QUEUE, because every one of these algorithms queues a
    GLOBAL TASK — §7.4.2.4, §7.5.9 and §7.5.10 on the navigation and traversal task source, §7.2.2.1 step 6 on
    the DOM manipulation task source. This engine has one task queue, so what the source decides (the order two
@@ -888,15 +912,13 @@ static int g_close_stepid = -1;
    operations are §7.4.2.4, §7.5.9 and §7.5.10's, on the navigation and traversal task source; §7.2.2.1's
    definitely-close is on the DOM manipulation one. A constant here would state one of those for both, which is
    the two-sources-one-answer shape this whole declaration exists to make impossible. */
-static void enqueue_job(JSContext *ctx, JSValueConst proxy, const JSTrampStepDef *def, int *pid, const char *nm,
-                        int after, TaskSource src)
+static void enqueue_job(JSContext *ctx, JSValueConst proxy, int stepid, const char *nm, int after, TaskSource src)
 {
     JSValueConst argv[2];
     JSValue fn, cont;
 
-    if (*pid < 0)
-        *pid = JS_RegisterStepDef(JS_GetRuntime(ctx), def);
-    fn = JS_NewCFunction2(ctx, NULL, nm, 2, JS_CFUNC_step, *pid);
+    DCHECKF(stepid >= 0, "the document-lifecycle job `%s` was queued before document_lifecycle_init", nm);
+    fn = JS_NewCFunction2(ctx, NULL, nm, 2, JS_CFUNC_step, stepid);
     CHECK(!JS_IsException(fn), "a document-lifecycle job's callee could not be allocated");
     cont = JS_NewInt32(ctx, after);
     argv[0] = proxy;
@@ -930,14 +952,14 @@ static void descend_enqueue(JSContext *ctx, JSValueConst proxy, int op, int afte
            "in the peer's own scheduled turn, so this job has to be POSTED to the instance holding that "
            "document (window_proxy_doc names which one) and its completion reported back the way a "
            "cross-origin read's answer is");
-    enqueue_job(ctx, proxy, LC_DESCEND_DEF[op], &g_descend_stepid[op], LC_DESCEND_NAME[op], after,
+    enqueue_job(ctx, proxy, g_descend_stepid[op], LC_DESCEND_NAME[op], after,
                 TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.4, §7.5.9, §7.5.10 */
 }
 
 static void self_enqueue(JSContext *ctx, JSValueConst proxy, int op, int after)
 {
     DCHECK(op >= 0 && op < LC_OP_N, "a subtree operation this file does not name reached its per-document body");
-    enqueue_job(ctx, proxy, LC_SELF_DEF[op], &g_self_stepid[op], LC_SELF_NAME[op], after,
+    enqueue_job(ctx, proxy, g_self_stepid[op], LC_SELF_NAME[op], after,
                 TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);   /* §7.4.2.4, §7.5.9, §7.5.10 */
 }
 
@@ -1089,7 +1111,7 @@ void document_lifecycle_window_close(JSContext *ctx, JSValueConst proxy)
     window_proxy_set_closing(ctx, proxy);                                 /* step 6.1 */
     /* STEP 6.2: queue a task to DEFINITELY CLOSE — never a call, so the page's own line after `close()` runs
        first and reads the `closed` step 6.1 just made true. */
-    enqueue_job(ctx, proxy, &js_close_def, &g_close_stepid, "definitelyClose", LC_AFTER_NONE,
+    enqueue_job(ctx, proxy, g_close_stepid, "definitelyClose", LC_AFTER_NONE,
                 TASK_SOURCE_DOM_MANIPULATION);   /* §7.2.2.1 step 6.2 */
 }
 

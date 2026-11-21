@@ -267,9 +267,19 @@ static const JSTrampStepDef js_close_request_flow_def = {
     .steps = CRQF_STEPS
 };
 
-/* The id JS_RegisterStepDef handed out for the machine above. Runtime-lifetime, so it is registered on first
-   use exactly as report_exception.c's is; the DEFINITION is static data and outlives the runtime. */
+/* The id JS_RegisterStepDef handed out for the machine above, registered with the agent (core/platform.c's
+   `close_request` row) so no flow writes it. */
 static int g_close_request_stepid = -1;
+
+void close_request_init(JSContext *ctx)
+{
+    DCHECK(g_close_request_stepid < 0, "close_request_init ran twice in one agent");
+    g_close_request_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_close_request_flow_def);
+    CHECK(g_close_request_stepid >= 0,
+          "HTML §6.10.1 Close requests' task machine could not be registered with this runtime");
+}
+
+void close_request_free(void) { g_close_request_stepid = -1; }   /* an index into the runtime's step table */
 
 JSValue *close_request_flow(JSContext *ctx, lxb_dom_node_t *document)
 {
@@ -287,11 +297,7 @@ JSValue *close_request_flow(JSContext *ctx, lxb_dom_node_t *document)
     DCHECK(dctx != NULL,
            "HTML §6.10.1 Close requests' task was queued for a Document with no realm — the (document -> realm) "
            "answer is minted with the document and this task runs in the Window it names");
-    if (g_close_request_stepid < 0) {
-        g_close_request_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_close_request_flow_def);
-        CHECK(g_close_request_stepid >= 0,
-              "HTML §6.10.1 Close requests' task machine could not be registered with this runtime");
-    }
+    DCHECK(g_close_request_stepid >= 0, "a close request was queued before close_request_init registered it");
     /* MINTED IN THE REALM THAT USES IT, per task. `js_call_c_function` takes the CALLEE's own realm, so this
        object is what decides which global these steps run in — a function held in a static would answer every
        document's close request with the first document's ctx, which is the per-realm defect a shared prototype

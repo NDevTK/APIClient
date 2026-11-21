@@ -223,6 +223,8 @@ static IdlDictMember ADD_OPTS[] = {   /* `capture` FIRST: it is what the bare bo
 enum { ADD_OPTS_SIGNAL = 3 };
 static const IdlDictMember REMOVE_OPTS[] = { { "capture", IDL_BOOLEAN, false, NULL, 0 } };
 
+static const JSTrampStepDef js_dispatch_def, js_dispatch_pair_def, js_click_def;   /* §2.9's machines, below */
+
 void event_target_init(JSContext *ctx)
 {
     JSClassDef d = { "EventTarget" };
@@ -292,6 +294,13 @@ void event_target_init(JSContext *ctx)
     agent_state_class("event_target", &g_et_class, "§2.7's interface prototype slot and brand");
     agent_state_id("event_target", &g_add_stepid, "§2.7's addEventListener machine");
     agent_state_id("event_target", &g_remove_stepid, "§2.7's removeEventListener machine");
+    /* The dispatch machines are the runtime's, registered with the agent so no realm built inside a flow
+       writes an id. */
+    g_dispatch_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dispatch_def);
+    g_dispatch_pair_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dispatch_pair_def);
+    g_click_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_click_def);
+    CHECK(g_dispatch_stepid >= 0 && g_dispatch_pair_stepid >= 0 && g_click_stepid >= 0,
+          "§2.9's dispatch machines could not be registered with this runtime");
     agent_state_id("event_target", &g_dispatch_stepid, "§2.7's dispatchEvent machine");
     agent_state_id("event_target", &g_dispatch_pair_stepid, "§2.9's internal dispatch machine");
     agent_state_id("event_target", &g_click_stepid, "§2.9's synthetic-click dispatch machine");
@@ -4675,8 +4684,7 @@ static const JSTrampStepDef js_click_def = {
 void event_target_install_click(JSContext *ctx, JSValueConst target)
 {
     DCHECK(JS_IsObject(target), "click was installed on something that is not an object");
-    if (g_click_stepid < 0)
-        g_click_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_click_def);
+    DCHECK(g_click_stepid >= 0, "click was installed before event_target_init registered its machine");
     idl_install_step_method(ctx, target, "click", 0, g_click_stepid);
 }
 
@@ -4815,12 +4823,8 @@ static void event_target_install(JSContext *ctx)
            "event_target_install ran twice in one realm — §3.7 gives a realm ONE EventTarget.prototype, and a "
            "second would leave the objects already chained to the first answering out of a discarded one");
     JS_FreeValue(ctx, prev);
-    /* THE DISPATCH DECLARATIONS are the RUNTIME's — a step def is registered against the runtime and there is
-       one §2.9 machine — so they are declared once and every realm's members carry the same ids. */
-    if (g_dispatch_stepid < 0) {
-        g_dispatch_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dispatch_def);
-        g_dispatch_pair_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dispatch_pair_def);
-    }
+    /* The dispatch machines are the runtime's (event_target_init), so every realm's members carry one id. */
+    DCHECK(g_dispatch_stepid >= 0, "a realm installed EventTarget before event_target_init registered dispatch");
     /* §2.7's `AbortSignal signal` CARRIES ITS OWN CLASS, and it is read HERE for the reason ADD_OPTS states:
        core/platform.c declares `event_target` far above `abort`, so at the declaration this id is still zero,
        and the two rows cannot swap because AbortSignal.prototype chains to the prototype built below. A class
