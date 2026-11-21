@@ -1108,6 +1108,9 @@ static int g_root_n_held, g_root_n_awaited;
 /* …and the third arm: elements whose `src` did not encoding-parse, seeded as the row that fires `error`. */
 static int g_root_n_refused;
 static Flow *g_sess_cur;
+/* Whether the host has been handed the thread since the run queue last emptied with nothing owed
+   (engine_sched_step's drain consultation); lowered whenever a member is stepped. */
+static int g_drain_offered;
 static int g_sess_live;
 /* The finish owed to `g_sess_cur`, deferred across one return to the host. A member's last moment is the only one
    at which its world is complete, and it is inside flow_finish's caller: flow_finish unapplies the COW and DOM
@@ -11187,6 +11190,7 @@ void engine_pick_fresh(long out[5][2]) {
 
 /* The programs are the flow's own rows (`f->dyn`), so this takes no inventory. */
 static int flow_step(JSContext *ctx, Flow *f) {
+    g_drain_offered = 0;
     DCHECK_PRICED("a flow is being stepped inside an unpriced span — an APICLIENT_UNPRICED_BLOCK was left by "
                   "break, return or goto and its span is still open, so no host charge after it retires work");
     /* A flow is about to run, so the flow stamp and the DOM capture must both be on. This is the one point a flow
@@ -16761,6 +16765,16 @@ static int engine_sched_slice(void) {
     g_sess_cur = cur;
     /* No member can run and none waits on the host or a peer: no flow will open or seed a search again, so every
        snapshot is released before the frontier is declared exhausted or written down. */
+    /* The host acts on what the frontier emitted (a re-fire of a finding it read, solve_refire) at its next
+       consultation, and the slice that emitted may be the frontier's last: so a run queue that empties with nothing
+       owed hands the host the thread once, as a yield with the session live, before the frontier is declared
+       exhausted. Not a stall, which bills the host and which a host that pays nothing ends on. A host that adds
+       nothing leaves the next step to exhaust it: one return per emptying, never a wait. */
+    if (!engine_host_owes() && !g_referenced && !g_drain_offered) {
+        g_drain_offered = 1;
+        g_sess_cur = cur;
+        return ENGINE_STEP_YIELD;
+    }
     if (!engine_host_owes() && !g_referenced) engine_shed_cuts(ctx, 1);
     /* The stall claim, checked of every member: the other half of the host-owed mark. The mark's own assert says a
        mark rests on something; nothing else says a mark was never laid on a flow that could still progress, a
