@@ -1133,6 +1133,9 @@ void pending_set(JSValueConst e, int field, JSValue v)
 
 void pending_set_int(JSValueConst e, int field, int64_t v)
 {
+    DCHECKF(v >= -(INT64_C(1) << 53) && v <= (INT64_C(1) << 53),
+            "pending field %d was handed %lld, which a Number does not hold exactly, so pending_get_int would read "
+            "back another integer; split it into fields that fit", field, (long long)v);
     pending_set(e, field, JS_NewInt64(pend_ctx(), v));
 }
 

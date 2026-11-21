@@ -430,7 +430,8 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             SolveWriteSite at = solve_write_site_here(ctx);
 
             pending_set_int(e, PEND_WRITE_FRAMES, at.frames);
-            pending_set_int(e, PEND_WRITE_PATH, (int64_t)at.path);
+            pending_set_int(e, PEND_WRITE_PATH_HI, (int64_t)(at.path >> 32));
+            pending_set_int(e, PEND_WRITE_PATH_LO, (int64_t)(at.path & 0xffffffffu));
         }
     }
     /* Fetch §4.1 Main fetch step 6, run before the key is composed. The reply seam is keyed on (method, mode,
@@ -5230,7 +5231,7 @@ static SolveWriteSite program_park_write(JSValueConst e) {
     SolveWriteSite at;
 
     at.frames = (int)pending_get_int(e, PEND_WRITE_FRAMES);
-    at.path = (uint64_t)pending_get_int(e, PEND_WRITE_PATH);
+    at.path = (uint64_t)pending_get_int(e, PEND_WRITE_PATH_HI) << 32 | (uint64_t)pending_get_int(e, PEND_WRITE_PATH_LO);
     return at;
 }
 
