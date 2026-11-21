@@ -9825,11 +9825,13 @@ TF_UNIT void flow_graph_cross_body_selftest(void)
    by that name. The second runtime reads both into closures over one cell, so a write through one is read by the
    other, and the second record written again gives the same bytes. A read with no born cells refuses the second
    record, whose cell is an anchor only that name resolves. */
-typedef struct { TfXBody body; JSValue objs[8]; void *cells[8]; uint32_t n, n_cells; } TfXCell;   /* body first */
+/* `lim` hides the objects past it from the names, so a record's own objects are built again when it is rewritten,
+   as cold.c's born table does. */
+typedef struct { TfXBody body; JSValue objs[8]; void *cells[8]; uint32_t n, n_cells, lim; } TfXCell;   /* body first */
 static uint32_t tf_xcell_born_name(JSValueConst v, void *opaque)
 {
     const TfXCell *t = opaque;
-    for (uint32_t i = 0; i < t->n; i++) if (JS_VALUE_GET_PTR(t->objs[i]) == JS_VALUE_GET_PTR(v)) return i + 1;
+    for (uint32_t i = 0; i < t->lim; i++) if (JS_VALUE_GET_PTR(t->objs[i]) == JS_VALUE_GET_PTR(v)) return i + 1;
     return 0;
 }
 static JSValue tf_xcell_born_value(uint32_t name, void *opaque)
@@ -9842,6 +9844,7 @@ static void tf_xcell_built(JSValueConst obj, void *opaque)
     TfXCell *t = opaque;
     CHECK(t->n < 8, "the shared cell witness built more objects than its table holds");
     t->objs[t->n++] = JS_DupValue(t->body.ctx, obj);
+    t->lim = t->n;
 }
 static uint32_t tf_xcell_cell_name(const void *cell, void *opaque)
 {
@@ -9892,6 +9895,7 @@ TF_UNIT void flow_graph_cross_cell_selftest(void)
     size_t len[2], again_len = 0;
     int32_t ran = 0;
     int rc0, rc1, rcn, same;
+    uint32_t before;
 
     JS_SetFlowGen(5);
     arr = tf_graph_program(ctx, src);
@@ -9914,14 +9918,19 @@ TF_UNIT void flow_graph_cross_cell_selftest(void)
     CHECK(JS_FlowCompileStep(ctx2, src, strlen(src), sv.name, sv.flags, &t2.body.prog, NULL) == 1,
           "the shared cell witness's second runtime could not parse the recorded program");
     rd = tf_xcell_cross(&t2, true, true, true);
-    ru = tf_xcell_cross(&t2, false, true, true);
+    ru = tf_xcell_cross(&t2, true, false, true);
+    ru.built = NULL;
+    ru.cell_built = NULL;
     rn = tf_xcell_cross(&t2, false, true, false);
     JS_SetFlowGen(9);
     rcn = JS_FlowGraphCrossRead(ctx2, rec[1], len[1], &rn, &back[1], 1);
     rc0 = JS_FlowGraphCrossRead(ctx2, rec[0], len[0], &rd, &back[0], 1);
+    before = t2.n;
     rc1 = rc0 == 0 ? JS_FlowGraphCrossRead(ctx2, rec[1], len[1], &rd, &back[1], 1) : -1;
     if (rc1 == 0) {
+        t2.lim = before;
         again = JS_FlowGraphCrossWrite(ctx2, &back[1], 1, 0, &ru, &again_len);
+        t2.lim = t2.n;
         g = JS_GetGlobalObject(ctx2);
         CHECK(JS_SetPropertyStr(ctx2, g, "bump", JS_DupValue(ctx2, back[0])) >= 0 &&
               JS_SetPropertyStr(ctx2, g, "peek", JS_DupValue(ctx2, back[1])) >= 0,
