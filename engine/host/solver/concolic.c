@@ -6963,6 +6963,7 @@ static JSValue cmp_example(JSContext *ctx, JSValueConst a, JSValueConst b, int c
 }
 
 static int strings_differ_by_class(JSContext *ctx, JSValueConst a, JSValueConst b);
+static int strings_differ_by_affix(JSContext *ctx, JSValueConst a, JSValueConst b);
 int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op) {
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
@@ -6998,13 +6999,14 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
     }
     /* Two Strings in every world: §7.2.13 IsLooselyEqual step 1, §7.2.14 IsStrictlyEqual step 3 and §7.2.10
        SameValueZero step 3 each reach §7.2.11 SameValueNonNumber step 4, true only where both hold the same code
-       units in the same positions. Units that cannot coincide in any world decide it. */
-    if (strings_differ_by_class(ctx, a, b)) {
+       units in the same positions. Units, or a concatenation's page-written ends, that cannot coincide in any
+       world decide it. */
+    if (strings_differ_by_class(ctx, a, b) || strings_differ_by_affix(ctx, a, b)) {
         JSValue ex = cmp_example(ctx, a, b, ca, cb, 0, op);
 
-        DCHECK(JS_IsUndefined(ex) || !JS_ToBool(ctx, ex), "two Strings whose code-unit classes cannot coincide "
-                                                          "were equal on their examples — a class does not hold "
-                                                          "its own value's example");
+        DCHECK(JS_IsUndefined(ex) || !JS_ToBool(ctx, ex), "two Strings whose code-unit classes or concatenated "
+                                                          "ends cannot coincide were equal on their examples — a "
+                                                          "facet does not hold its own value's example");
         JS_FreeValue(ctx, ex);
         JS_FreeValue(ctx, a); JS_FreeValue(ctx, b);
         sp[-2] = JS_NewBool(ctx, is_neq != 0);
@@ -11046,6 +11048,59 @@ static int strings_differ_by_class(JSContext *ctx, JSValueConst a, JSValueConst 
     }
     free(ka);
     free(kb);
+    return differ;
+}
+
+/* The page's own bytes of a String concatenation's shape: the `*plen` before its first hole, at `c->shape`, and the
+   `*slen` after its last, ending the shape. ECMAScript §13.15.3 ApplyStringOrNumericBinaryOperator step 1.c.iii
+   returns the string-concatenation of the operands' Strings, so every value of `c` begins with the first run and
+   ends with the second. NULL where `c` is no concatenation, or where a run holds a WTF-8 surrogate, whose units
+   the UTF-8 spelling of a compared String does not reproduce. */
+static const char *concat_affixes(const Concolic *c, size_t *plen, size_t *slen)
+{
+    size_t n, end, i;
+
+    if (!c || c->ty != CTY_STRING || !c->hole_span) return NULL;
+    n = strlen(c->shape);
+    end = (size_t)c->hole_span[2 * c->hole_n - 1];
+    *plen = (size_t)c->hole_span[0];
+    DCHECKF(*plen <= end && end <= n, "a concatenation's holes [%zu, %zu) lie outside its %zu-byte shape", *plen,
+            end, n);
+    *slen = n - end;
+    for (i = 0; i < n; i++)
+        if ((i < *plen || i >= end) && (unsigned char)c->shape[i] == 0xED) return NULL;
+    return c->shape;
+}
+
+/* Whether `a` and `b`, at least one a String concatenation over an unknown, hold different code units in every
+   world because their page-written ends disagree: a concrete String that does not begin with the concatenation's
+   first run, does not end with its last, or is shorter than the two together; or two concatenations whose first
+   runs, or whose last runs, disagree over the bytes both hold. §7.2.11 SameValueNonNumber step 4 is then false in
+   every world. */
+static int strings_differ_by_affix(JSContext *ctx, JSValueConst a, JSValueConst b)
+{
+    const Concolic *ca = concolic_is(a) ? JS_GetOpaque(a, g_concolic_class) : NULL;
+    const Concolic *cb = concolic_is(b) ? JS_GetOpaque(b, g_concolic_class) : NULL;
+    size_t ap = 0, as = 0, bp = 0, bs = 0, n = 0, p, s, ln;
+    const char *sa = concat_affixes(ca, &ap, &as), *sb = concat_affixes(cb, &bp, &bs), *sh, *t;
+    int differ;
+
+    if (sa && sb) {
+        size_t la = strlen(sa), lb = strlen(sb);
+
+        p = ap < bp ? ap : bp;
+        s = as < bs ? as : bs;
+        return memcmp(sa, sb, p) != 0 || memcmp(sa + la - s, sb + lb - s, s) != 0;
+    }
+    if (sa ? cb || !JS_IsString(b) : !sb || ca || !JS_IsString(a)) return 0;
+    sh = sa ? sa : sb;
+    p = sa ? ap : bp;
+    s = sa ? as : bs;
+    ln = strlen(sh);
+    t = JS_ToCStringLen(ctx, &n, sa ? b : a);
+    CHECK(t != NULL, "concolic: OOM reading a String compared with a concatenation");
+    differ = n < p + s || memcmp(t, sh, p) != 0 || memcmp(t + n - s, sh + ln - s, s) != 0;
+    JS_FreeCString(ctx, t);
     return differ;
 }
 
