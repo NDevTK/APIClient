@@ -306,12 +306,12 @@ static JSModuleDef *module_load(JSContext *ctx, const char *module_name, void *o
    referrer's base URL, a null referrer's being the API base URL), so it is a request the page makes, recorded at
    the module-import door, and where the specifier's own bytes leave its host open the module is the attacker's
    answer (solve_attacker_program_unknown), at the page write that called import().
-   Named residual. Not covered: the request class over this request, since the module-import door records off
-   a park (endpoint.c's door_sends_request) and a dynamic import's park runs in a job no page frame names, so
-   the attacker's answer is never linked to a fire; and the record's address resolves against the document's
-   base URL, not the referrer's. Next diff builds: a door for the request import() makes, its write site carried
-   to its park, and endpoint_record_at taking the base the request resolves against. Absence shows as: an eval
-   record at the attacker's answer to an import() request parked with `tried` 0. */
+   The record is made at the import() call, so the request class reads it there, and the load's park in the
+   call's job stands at the call's path (JS_RunningCallPathHash).
+   Named residual. Not covered: the record's address resolves against the document's base URL, not the
+   referrer's. Next diff builds: endpoint_record_at taking the base the request resolves against. Absence shows
+   as: a relative unknown `import()` in an external script of another directory recorded at the document's
+   directory. */
 static void module_unknown_import(JSContext *ctx, const char *referrer, JSValueConst specifier)
 {
     UrlRecord base;

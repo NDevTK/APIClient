@@ -1296,6 +1296,10 @@ JSValue JS_LoadModule(JSContext *ctx, const char *basename,
     return promise;
 }
 
+/* HostLoadImportedModule for an import() (13.3.10.2 step 12) as a job: argv = [resolve, reject, the referrer,
+   the specifier string, the attribute record, the import() call's call path as its frame count and its hash as
+   a BigInt]. The load is that call's request, so JS_RunningCallPathHash answers the call's path while it runs
+   (rt->import_call_frames), since no page frame stands in a job. */
 static JSValue js_dynamic_import_job(JSContext *ctx,
                                      int argc, JSValueConst *argv)
 {
@@ -1305,7 +1309,13 @@ static JSValue js_dynamic_import_job(JSContext *ctx,
     JSValueConst attributes = argv[4];
     const char *basename = NULL, *filename;
     JSValue ret, err;
+    int32_t frames = 0;
+    uint64_t path = 0;
 
+    CHECK(argc == 7 && JS_ToInt32(ctx, &frames, argv[5]) == 0 && JS_ToBigUint64(ctx, &path, argv[6]) == 0,
+          "an import() load job carries no call path — js_import_job_enqueue queues it with every load");
+    DCHECK(frames >= 0 && ctx->rt->import_call_frames == 0,
+           "an import() load job started inside another one's load, or with a negative frame count");
     if (!JS_IsString(basename_val)) {
         JS_ThrowTypeError(ctx, "no function filename for import()");
         goto exception;
@@ -1318,7 +1328,10 @@ static JSValue js_dynamic_import_job(JSContext *ctx,
     if (!filename)
         goto exception;
 
+    ctx->rt->import_call_frames = frames;
+    ctx->rt->import_call_path = path;
     JS_LoadModuleInternal(ctx, basename, filename, resolving_funcs, attributes);
+    ctx->rt->import_call_frames = 0;
     JS_FreeCString(ctx, filename);
     JS_FreeCString(ctx, basename);
     return JS_UNDEFINED;
@@ -1329,6 +1342,22 @@ static JSValue js_dynamic_import_job(JSContext *ctx,
     JS_FreeValue(ctx, err);
     JS_FreeCString(ctx, basename);
     return JS_UNDEFINED;
+}
+
+/* Queues js_dynamic_import_job on `job_ctx` for the import() `ctx` is running now, with the call's path. */
+static void js_import_job_enqueue(JSContext *job_ctx, JSContext *ctx, JSValueConst resolve, JSValueConst reject,
+                                  JSValueConst basename_val, JSValueConst spec, JSValueConst attrs)
+{
+    uint64_t path = 0;
+    int frames = JS_RunningCallPathHash(ctx, &path);
+    JSValue args[7];
+
+    args[0] = resolve; args[1] = reject; args[2] = basename_val; args[3] = spec; args[4] = attrs;
+    args[5] = js_int32(frames);
+    args[6] = JS_NewBigUint64(ctx, path);
+    CHECK(!JS_IsException(args[6]), "OOM carrying an import() call's path to its load");
+    JS_EnqueueJob(job_ctx, js_dynamic_import_job, 7, vc(args));
+    JS_FreeValue(ctx, args[6]);
 }
 
 /* ---- import()'s options, 13.3.10.2 EvaluateImportCall steps 8-11, as a step machine ----
@@ -1374,10 +1403,7 @@ static int js_import_opts_reject(JSContext *ctx, JSImportOpts *s, JSValue err)
    it would recurse into Evaluate — so it is a job, and nothing here runs the page's code. */
 static int js_import_opts_enqueue(JSContext *ctx, JSImportOpts *s)
 {
-    JSValue args[5];
-    args[0] = s->funcs[0]; args[1] = s->funcs[1];
-    args[2] = s->basename_val; args[3] = s->spec_str; args[4] = s->attrs;
-    JS_EnqueueJob(ctx, js_dynamic_import_job, 5, vc(args));
+    js_import_job_enqueue(ctx, ctx, s->funcs[0], s->funcs[1], s->basename_val, s->spec_str, s->attrs);
     return 0;
 }
 

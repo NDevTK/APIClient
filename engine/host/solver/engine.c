@@ -424,8 +424,9 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
            stated, already asserted present at this function's entry. */
         endpoint_record(ctx, req->method, uv, NULL, 0, NULL, prov, driven, door, req->credentials);
         JS_FreeValue(ctx, uv);
-        /* The page write this program's request was parked at, where its text is announced as a compile
-           (flow_attacker_program_served): the compile runs at host time. */
+        /* The page write this program's request was parked at (an import()'s is the call, whose path its load
+           job carries), where its text is announced as a compile (flow_attacker_program_served): the compile
+           runs at host time. */
         {
             SolveWriteSite at = solve_write_site_here(ctx);
 

@@ -2296,14 +2296,16 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
 }
 
 /* Does this door's request leave from code the running flow ran, through engine.c's park, so that the flow
-   standing here is the one that sent it? Navigations (a form submission included) leave through the navigate
-   algorithm, a batch part never leaves on its own, and the remaining doors record off a park or a reply. */
+   standing here is the one that sent it? An import()'s load parks in the call's own job, at the call's path
+   (JS_RunningCallPathHash). Navigations (a form submission included) leave through the navigate algorithm, a
+   batch part never leaves on its own, and the remaining doors record off a park or a reply. */
 static int door_sends_request(int door) {
     switch ((EndpointDoor)door) {
     case EPD_SCRIPT_ELEMENT: case EPD_LINK_ELEMENT: case EPD_IMAGE_ELEMENT: case EPD_IMAGE_INPUT:
     case EPD_FETCH: case EPD_XHR: case EPD_BEACON: case EPD_WEBSOCKET: case EPD_EVENT_SOURCE:
+    case EPD_MODULE_IMPORT:
         return 1;
-    case EPD_DOCUMENT_SCRIPT: case EPD_INJECTED_SCRIPT: case EPD_MODULE_IMPORT: case EPD_FORM_SUBMIT:
+    case EPD_DOCUMENT_SCRIPT: case EPD_INJECTED_SCRIPT: case EPD_FORM_SUBMIT:
     case EPD_NAVIGATION: case EPD_BATCH_PART: case EPD_REPLY_CHUNK:
         return 0;
     case EPD_UNSTATED: case EPD_COUNT:
@@ -2621,14 +2623,13 @@ void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
        facts about one path: the drive mark is flow_path_driven (an orphan drive or a candidate session) and the
        grade is `forced` exactly when the path stood on a forced arm, so a drive that forced no arm is `derived` and driven, and its values are
        offered as the drive computed them. A door stated off a record is exempt: a reply chunk takes the request's
-       facts, and a program load takes its park's, composed at pending_push off the parking flow, which need not
+       facts, and an element's program load takes its park's, composed at pending_push off the parking flow, which need not
        be the running one (a joined document's rows are laid onto every flow while none is switched in). */
     DCHECKF(driven == 0 || driven == 1, "an endpoint was recorded with the drive mark %d. method=%s", driven,
             method);
     {
         const Flow *rf = flow_running();
-        int off_record = door == EPD_REPLY_CHUNK || door == EPD_DOCUMENT_SCRIPT || door == EPD_INJECTED_SCRIPT ||
-                         door == EPD_MODULE_IMPORT;
+        int off_record = door == EPD_REPLY_CHUNK || door == EPD_DOCUMENT_SCRIPT || door == EPD_INJECTED_SCRIPT;
         DCHECKF(off_record || rf == NULL || driven == flow_path_driven(rf),
                 "an endpoint minted by running code states the drive mark %d while the running flow's is %d — "
                 "the producer composed it without asking engine_driven_of_running_path, so the trusted zone and "
@@ -2743,8 +2744,7 @@ void endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
        acts. Path-wise is exact: forced execution also reaches a request that does not depend on an act on a
        sibling path without it, where `victimAct` reads false. The attacker-host rule below reads `reached` too. */
     const Flow *gf = flow_running();
-    int off_park = door == EPD_REPLY_CHUNK || door == EPD_DOCUMENT_SCRIPT || door == EPD_INJECTED_SCRIPT ||
-                   door == EPD_MODULE_IMPORT;
+    int off_park = door == EPD_REPLY_CHUNK || door == EPD_DOCUMENT_SCRIPT || door == EPD_INJECTED_SCRIPT;
     DCHECK(!gf || off_park || !flow_attacker_acts_only(gf) || (!flow_path_victim_driven(gf) && driven),
            "a path whose only acts are the attacker's own reads as gated, or not as the tool's — the two halves of "
            "the drive fact have collapsed back into one");

@@ -3817,7 +3817,8 @@ JS_EXTERN int JS_RunningSiteHash(JSContext *ctx, uint64_t *out);
 /* The call path the page's code is standing on: JS_RunningSiteHash's (body, offset) pair for every bytecode frame
    on the stack, innermost first, folded into one name, so one write reached through two callers is two names
    where JS_RunningSiteHash gives it one. Answers how many frames it folded, 0 at host time, and writes `*out`
-   only when that is nonzero. Allocation-free, and reproducible within a build for JS_RunningSiteHash's reason. */
+   only when that is nonzero. While an import()'s load job runs it answers that call's path, since the load is
+   the call's request. Allocation-free, and reproducible within a build for JS_RunningSiteHash's reason. */
 JS_EXTERN int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out);
 /* The source text of the function the nearest page frame runs, when it was compiled under `script_name`, with its
    length in `*len`; NULL at host time or for a body of another script. Borrowed while that frame stands. */

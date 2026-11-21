@@ -782,6 +782,9 @@ struct JSRuntime {
     JSModuleCheckSupportedImportAttributes *module_check_attrs;
     JSModuleImportMetaFunc *module_import_meta_func;   /* JS_SetModuleImportMetaFunc's; NULL = none */
     JSModuleUnknownImportFunc *module_unknown_import_func;   /* JS_SetModuleUnknownImportFunc's; NULL = none */
+    /* The call path of the import() whose load job is running (js_dynamic_import_job), frames 0 for none. */
+    int import_call_frames;
+    uint64_t import_call_path;
     void *module_loader_opaque;
     /* ECMA-262 §9.6's [[ModuleAsyncEvaluationCount]], held per runtime though every agent of the runtime has its
        own: the values only order modules of one agent's graphs, and one shared counter still gives each agent
@@ -90612,6 +90615,10 @@ int JS_RunningCallPathHash(JSContext *ctx, uint64_t *out)
     }
     if (n)
         *out = h;
+    else if (rt->import_call_frames) {
+        *out = rt->import_call_path;
+        return rt->import_call_frames;
+    }
     return n;
 }
 
@@ -94781,7 +94788,6 @@ static int js_shadow_realm_importvalue_step(JSContext *ctx, void *st, JSValue cb
     JSShadowRealmData *sd;
     JSValue inner, inner_funcs[2], outer, outer_funcs[2], getter, handlers[2];
     JSValueConst gdata[1];
-    JSValue job_args[5];
     JSAtom basename;
     JSValue basename_val;
     int r;
@@ -94824,9 +94830,7 @@ static int js_shadow_realm_importvalue_step(JSContext *ctx, void *st, JSValue cb
     basename = JS_GetScriptOrModuleName(ctx, 0);
     basename_val = (basename == JS_ATOM_NULL) ? JS_NULL : JS_AtomToValue(ctx, basename);
     JS_FreeAtom(ctx, basename);
-    job_args[0] = inner_funcs[0]; job_args[1] = inner_funcs[1];
-    job_args[2] = basename_val;   job_args[3] = s->spec; job_args[4] = JS_UNDEFINED;
-    JS_EnqueueJob(sd->realm, js_dynamic_import_job, 5, vc(job_args));
+    js_import_job_enqueue(sd->realm, ctx, inner_funcs[0], inner_funcs[1], basename_val, s->spec, JS_UNDEFINED);
     JS_FreeValue(ctx, basename_val);
 
     /* steps 5-7: the ExportGetter, created in the CALLER's realm — which is what decides the realm its

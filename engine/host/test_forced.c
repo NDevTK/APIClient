@@ -3688,6 +3688,7 @@ TF_DOCS[] = {
     { "scriptsrc", HTML_SCRIPTSRC },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },
+    { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },
     { "tuplegate", HTML_TUPLEGATE },
     { "replysrc", HTML_REPLYSRC },
     { "storedreq", HTML_STOREDREQ },
@@ -27887,6 +27888,35 @@ TF_UNIT void probes_scriptsrcmodule(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `scriptsrcimport` document: the import() of the fragment's address is a request-class finding
+   that fires when the request leaves for the attacker's host, and an eval record rooted in the attacker's answer
+   to it fires when the module the attacker's server writes runs the breakout. */
+TF_UNIT void probes_scriptsrcimport(const char *js, Probe *tab, int *n) {
+    const char *rq_why = NULL, *fd_why = NULL, *fr_why = NULL;
+    int rq_tt = 1, fd_tt = 1, fr_tt = 1;
+    char rq_src[1024] = "", to_src[1024] = "";
+    int has_rq = s_rooted_source(js, "request", LOCATION_HASH_SRC, rq_src, sizeof rq_src);
+    int has_to = s_rooted_source(js, "eval", "attacker-server:", to_src, sizeof to_src);
+
+    fold_row(&rq_tt, &rq_why, has_rq, "NOT REACHED: no request-class record is rooted in the fragment, so the "
+                                      "import() of an address the fragment supplies was not read as a request "
+                                      "whose host the attacker decides");
+    fold_row(&rq_tt, &rq_why, has_rq && s_stage(js, "request", rq_src) == S_FIRED,
+             "the import() request whose host the fragment decides was not seen leaving for the attacker's host");
+    fold_row(&fd_tt, &fd_why, has_to,
+             "NOT REACHED: no eval record is rooted in the attacker's answer to the fragment's import() request, so "
+             "a module the attacker's server writes was not read as code execution");
+    fold_row(&fr_tt, &fr_why, has_to && s_stage(js, "eval", to_src) == S_FIRED,
+             "the attacker's answer to the fragment's import() request did not fire: the module never posted the "
+             "marker");
+    const Probe rows[] = {
+        { "ssi-request-fired", rq_tt, "ssiTo", SESS_EXPLORE, rq_why },
+        { "ssi-to-found", fd_tt, "ssiTo", SESS_EXPLORE, fd_why },
+        { "ssi-to-fired", fr_tt, "ssiTo", SESS_EXPLORE, fr_why, .gate = "ssi-to-found" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `tuplegate` document (fixture/tuplegate.h): the fragment sink behind the `m` tuple fires, its
    PoC stating the query its path's facets compose (the tuple present, its value beginning `on`), and the sink
    behind an `n` value no string spells never fires. */
@@ -38473,6 +38503,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_scriptsrc);
     PROBES_DOC(probes_scriptsrccsp);
     PROBES_DOC(probes_scriptsrcmodule);
+    PROBES_DOC(probes_scriptsrcimport);
     PROBES_DOC(probes_tuplegate);
     PROBES_DOC(probes_replysrc);
     PROBES_DOC(probes_storedreq);
