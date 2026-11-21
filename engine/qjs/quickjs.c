@@ -21548,8 +21548,9 @@ static void tramp_buf_free(JSRuntime *rt, JSValue *lb)
 {
     TrampBuf *h = tramp_buf_hdr(lb);
 
-    DCHECKF(h->shares == 1, "a frame that ran is leaving a buffer %d frames share — tramp_caller_own makes a "
-                            "frame's buffer its own before it runs", h->shares);
+    CHECK(h->shares == 1, "a frame that ran is leaving a buffer other frames share — tramp_caller_own and the fork "
+                          "make a frame's buffer its own before it runs, and freeing it frees the other sharers' "
+                          "frames");
     js_free_rt(rt, h);
 }
 
@@ -39527,6 +39528,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 if (unlikely(sf->var_ref_count != 0)) close_var_refs(rt, sf);
                 for (pval = local_buf; pval < sp; pval++) JS_FreeValue(ctx, *pval);
                 tramp_buf_free(rt, local_buf);
+                rtf->local_buf = NULL; rtf->b = NULL;   /* the census walks this frame until it is freed */
                 rt->current_stack_frame = sf->prev_frame;
                 TRAMP_FRAME_RELEASE(rt, rtf);
                 tf_top = rtf->up;
@@ -45327,6 +45329,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         if (unlikely(sf->var_ref_count != 0)) close_var_refs(rt, sf);
         for (pval = local_buf; pval < sp; pval++) JS_FreeValue(ctx, *pval);
         tramp_buf_free(rt, local_buf);
+        rtf->local_buf = NULL; rtf->b = NULL;   /* the census walks this frame until it is freed */
         rt->current_stack_frame = sf->prev_frame;
         TRAMP_FRAME_RELEASE(rt, rtf);
         tf_top = rtf->up;
@@ -47632,6 +47635,10 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
     c->argc = s->argc; c->throw_flag = s->throw_flag;
     cb->cur_sp = NULL;         /* dormant: the live point is in the chain */
 
+    /* the chain's running frame: an anchor has no body, so the frame under it is */
+    const int wrun = (oa[0]->cont_kind == CONT_STEP_YIELD || oa[0]->cont_kind == CONT_GETPROP_YIELD
+                      || oa[0]->cont_kind == CONT_ARRAY_LEN_YIELD || oa[0]->cont_kind == CONT_ARG_LIST_YIELD)
+                     && n > 1;
     /* ---- clone each TrampFrame BOTTOM-UP, relinking its caller_* into the cloned caller ---- */
     #define XL(p, ob_, cb_) ((p) ? (cb_) + ((p) - (ob_)) : NULL)   /* translate a JSValue* between buffers */
     for (int i = n - 1; i >= 0; i--) {
@@ -47937,10 +47944,11 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
                    "clone_deep_flow: the frame's recorded slot count is not what the layout law gives for its "
                    "bytecode — the buffer was allocated by one rule and is being read by another");
             /* A dormant frame's buffer is shared, the sibling taking its own reference to every live value and
-               cell; a pop copies it before either frame runs (tramp_caller_own). The top frame runs on resume and
-               the frame its arguments are borrowed from is written while it runs, so those two are copied. */
-            bool wshare = i > 0 && !(i == 1 && tramp_live_sf(oa[0])->arg_buf >= otf->local_buf
-                                     && tramp_live_sf(oa[0])->arg_buf <= otf->local_buf + wlc);
+               cell; a pop copies it before either frame runs (tramp_caller_own). The running frame — the top, or
+               the frame under a top anchor, which a parent forking inside a machine goes on running without a
+               pop — and the frame its arguments are borrowed from are copied. */
+            bool wshare = i > wrun && !(i == wrun + 1 && tramp_live_sf(oa[wrun])->arg_buf >= otf->local_buf
+                                        && tramp_live_sf(oa[wrun])->arg_buf <= otf->local_buf + wlc);
             ptrdiff_t wlive = live_end - otf->local_buf;
             if (wshare) {
                 ct->local_buf = otf->local_buf;
