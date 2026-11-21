@@ -341,6 +341,12 @@ void event_loop_advance_census(long *asked, long *declined);
    clock that the caller has already established is at or after the moment the loop stands at, and the work
    that got the loop there is subsumed by it rather than added to it. */
 void event_loop_advance_to(JSContext *ctx, JSValueConst when, JSValueConst due);
+/* The end of HTML §8.1.7.3's wait for a source due at `when` that its caller decided strictly ahead of the clock:
+   the clock moves to `when` (event_loop_advance_to, `due` as there), unless the work the deciding asks retired
+   since the caller's read (a race's fork and the values it minted, charged to the running flow) has carried it to
+   or past `when`. Then the source is due at the moment the loop stands at and nothing moves. The licence a race
+   raised is spent either way. */
+void event_loop_reach(JSContext *ctx, JSValueConst when, JSValueConst due);
 
 /* §8.1.7.1's LAST RENDER OPPORTUNITY TIME — the moment the rendering task source last became due. OWNED. */
 JSValue event_loop_last_render(JSContext *ctx);

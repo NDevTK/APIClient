@@ -1443,7 +1443,8 @@ int timer_run_due(JSContext *ctx)
             JS_FreeValue(docctx, whenv);
             return 0;
         } else {
-            event_loop_advance_to(docctx, whenv, whenv);
+            /* The race's ask is path work and can carry the clock to the expiry itself (event_loop_reach). */
+            event_loop_reach(docctx, whenv, whenv);
         }
         JS_FreeValue(docctx, now);
     }

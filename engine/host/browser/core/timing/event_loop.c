@@ -715,6 +715,21 @@ void event_loop_advance_to(JSContext *ctx, JSValueConst when, JSValueConst due)
     el_num_set(ctx, g_atom_work, 0);
 }
 
+void event_loop_reach(JSContext *ctx, JSValueConst when, JSValueConst due)
+{
+    /* The clock as it stands after the caller's asks, which are this path's work: the order is asked again over
+       it, so advance_to's monotonicity read has this decision to discharge. */
+    JSValue now = event_loop_now(ctx);
+    int passed = event_loop_before(ctx, when, now);
+
+    JS_FreeValue(ctx, now);
+    if (passed) {
+        el_num_set(ctx, g_atom_licence, 0);
+        return;
+    }
+    event_loop_advance_to(ctx, when, due);
+}
+
 JSValue event_loop_last_render(JSContext *ctx) { return el_get(ctx, g_atom_render); }
 
 void event_loop_set_last_render(JSContext *ctx, JSValueConst when)
