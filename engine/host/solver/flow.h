@@ -2147,9 +2147,8 @@ void  flow_stand_at(Flow *f, int kind, uint64_t key, int64_t coord);
    their move counts. Both are functions of the members' paths, so two runs of one document whose slices end at
    different points read the same pair. */
 void  flow_stand_series(uint64_t *digest, int64_t *moves);
-/* A member the cold tier rebuilt takes the counters its parked path had reached: a `restored` member's stand
-   series is asserted to pass through the parked one; a replaying member re-derives them, and its agreement is
-   counted. */
+/* A member the cold tier rebuilt takes the counters its parked path had reached: its stand series, restored or
+   re-derived by replay, is counted and asserted to pass through the parked one. */
 void  flow_resume_arm(Flow *f, const FlowPathCounters *parked, bool restored);
 /* The members the cold tier restored, those standing (`live`) and those departed (`gone`, lifetime): how many, the
    path work their parked counters state, the work charged to them since, their parks, how many were picked, and

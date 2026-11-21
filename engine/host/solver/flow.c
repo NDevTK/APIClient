@@ -2225,28 +2225,26 @@ void flow_resume_stand(long *armed, long *met, long *left) {
 }
 
 /* A rebuilt member reaches its parked stand series' move count: it stands where its parked path stood when the
-   digests are equal and its next move (at `coord`, -1 at departure) is past the parked coordinate. Asserted of a
-   restored member, whose counters are its parked path's own; a replaying member re-derives the counters by
-   re-execution (a replay stands at no consumed decision and runs its framed coordinate behind the forked path's),
-   so its agreement is counted, not asserted. Asked once, on the way past the parked point. */
+   digests are equal and its next move (at `coord`, -1 at departure) is past the parked coordinate. Engine work is a
+   function of the path, so a member replayed by re-execution and one restored from its counters both reach the
+   parked series move for move; a difference is a charge that read state other flows wrote. Counted in both builds
+   (`standMet`, `standLeft`) and asserted in a dev build. Asked once, on the way past the parked point. */
 static void flow_resume_meet(Flow *f, int64_t coord) {
     bool same = f->pc.stand_digest == f->resume_pc.stand_digest && (coord < 0 || coord >= f->resume_pc.framed_work);
 
     f->resume_met = 1;
-    if (!f->resume_restored) {
-        if (same) g_resume_met++; else g_resume_left++;
-        return;
-    }
+    if (same) g_resume_met++; else g_resume_left++;
     DCHECKF(f->pc.stand_digest == f->resume_pc.stand_digest,
-            "a member the cold tier rebuilt reached its parked stand series' %lld moves on a different series "
-            "(digest %llx, parked %llx) — its replay moved its stand where the parked path did not, or skipped a "
-            "move it made", (long long)f->pc.stand_moves, (unsigned long long)f->pc.stand_digest,
-            (unsigned long long)f->resume_pc.stand_digest);
+            "a member the cold tier rebuilt (%s) reached its parked stand series' %lld moves on a different series "
+            "(digest %llx at framed work %lld, parked %llx at %lld) — its rebuild moved its stand where the parked "
+            "path did not, skipped a move it made, or was charged work at another coordinate",
+            f->resume_restored ? "restored" : "replayed", (long long)f->pc.stand_moves,
+            (unsigned long long)f->pc.stand_digest, (long long)f->pc.framed_work,
+            (unsigned long long)f->resume_pc.stand_digest, (long long)f->resume_pc.framed_work);
     DCHECKF(coord < 0 || coord >= f->resume_pc.framed_work,
-            "a rebuilt member's replay made a move at framed work %lld, before the parked coordinate %lld, that "
+            "a rebuilt member's %s path made a move at framed work %lld, before the parked coordinate %lld, that "
             "its parked path had not made — the two series share the parked one's moves and no other below it",
-            (long long)coord, (long long)f->resume_pc.framed_work);
-    g_resume_met++;
+            f->resume_restored ? "restored" : "replayed", (long long)coord, (long long)f->resume_pc.framed_work);
 }
 
 void flow_stand_at(Flow *f, int kind, uint64_t key, int64_t coord) {
