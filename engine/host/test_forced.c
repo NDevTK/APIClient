@@ -50510,9 +50510,13 @@ static char *abi_line_grow(char *buf, size_t held, size_t cap)
     for (;;) {
         char *grown = realloc(buf, cap);
         if (grown) return grown;
-        CHECKF(engine_reclaim_at_rest(), "this host could not grow the buffer for a record on its channel from %zu "
-                                         "to %zu bytes, with nothing left to sell — the record is a reply the "
-                                         "frontier is waiting on", held, cap);
+        if (engine_reclaim_at_rest()) continue;
+        /* the allocator's own state at the refusal: whether a free chunk could have served the growth decides
+           whether the record needs memory of its own or the heap needs room */
+        CHECK_FAILF("this host could not grow the buffer for a record on its channel from %zu to %zu bytes, with "
+                    "nothing left to sell, the allocator holding %zu bytes of footprint, %zu live, and %zu as its "
+                    "largest free block — the record is a reply the frontier is waiting on",
+                    held, cap, c_alloc_footprint(), c_alloc_live(), c_alloc_largest(c_alloc_footprint()));
     }
 }
 
