@@ -49053,7 +49053,11 @@ static bool fg_shared_unsealed(FGWriter *w, JSObject *p)
 }
 
 /* The caller's name for the program a body born after the seal belongs to (JSFlowGraphCross.script_name), 0 for
-   none: a body of a recorded compile (JSRuntime.compiled) in a realm the seal named. */
+   none: a body of a recorded compile (JSRuntime.compiled) in a realm the seal named.
+   Named residual. Not covered: a body an eval or a Function constructor compiled, which __JS_EvalInternal does
+   not record, reached from shared state (eval'd code's nested function entered after a later fork, a closure over
+   one). Next diff builds: such a compile recorded with its caller body's name and scope, so a read parses it
+   again in that scope. Absence shows as: `processLocal body` gaps in the cross census. */
 static uint32_t fg_script_name(const JSFlowGraphCross *x, JSRuntime *rt, JSFunctionBytecode *b)
 {
     if (!x || !x->script_name || !b->compiled || !bl_name(rt->baseline, b->realm)) return 0;

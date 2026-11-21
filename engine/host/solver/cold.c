@@ -1638,7 +1638,8 @@ static void park_cross_val_none(JSValueConst v, void *arg) { (void)v; (void)arg;
    a fresh process of the same build rebuilds them against its own seal. Three records carry them:
      b<hex>                    objects born after the seal that members share, each written once per document and
                                named by document ordinal in written order (every object the graph builds by
-                               content takes the next ordinal, so a later record names any of them);
+                               content takes the next ordinal, so a later record names any of them), and the
+                               closed cells they share, which take ordinals of their own the same way;
      h<id>,<base-id|-|x>,<n>,<hex> a frozen heap segment's entries, once per document, over the segment below it
                                (`x`: that one has a part no name reaches and is unwritten);
      p<seg-id|-|x>,<n>,<hex>   the parked member's own head's entries, a field of the flow record before it.
