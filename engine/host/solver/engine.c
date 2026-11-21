@@ -14381,6 +14381,16 @@ long engine_live_js_owners_json(char *buf, size_t cap) {
     return (long)(g_live_owners.heap.flow_born / 1024);
 }
 
+long engine_live_js_frame_shared(long *sharers, long *kib) {
+    const JSHeapCensus *h = &g_live_owners.heap;
+
+    DCHECK(h->frame_shared_bytes <= h->own[JS_HEAP_FRAMES] && h->frame_sharers >= 2 * h->frame_shared_bufs,
+           "the shared frame buffers lie outside the `frames` row or have fewer than two sharers each");
+    *sharers = (long)h->frame_sharers;
+    *kib = (long)(h->frame_shared_bytes / 1024);
+    return (long)h->frame_shared_bufs;
+}
+
 void engine_live_js_frame_bits_json(char *buf, size_t cap) {
     const JSHeapCensus *h = &g_live_owners.heap;
     size_t hi = 0, sum = 0;

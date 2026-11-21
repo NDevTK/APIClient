@@ -1309,6 +1309,9 @@ long engine_live_js_owners_json(char *buf, size_t cap);
 /* From that walk, the `frames` row's heap call frames by the bit length of each one's bytes, rows
    `"bits":[frames,KiB]` for the lengths any frame has. */
 void engine_live_js_frame_bits_json(char *buf, size_t cap);
+/* From that walk, the frame buffers several heap frames share (a fork's sibling shares its dormant frames'): the
+   buffers, with the frames sharing them in `sharers` and their KiB, counted once in `frames`, in `kib`. */
+long engine_live_js_frame_shared(long *sharers, long *kib);
 /* From that walk, every member's snapshot bytes (a resident member's own head, a written stub's serialized bytes)
    against its recipe bytes (decisions and replies by digest since birth), each row
    `[members, snapshotKiB, recipeKiB]`: by the bit length of the snapshot bytes into `snap`, by Flow::born into

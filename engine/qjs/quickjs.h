@@ -1037,6 +1037,9 @@ typedef struct JSHeapCensus {
     size_t own[JS_HEAP_OWNER_N];
     size_t flow_born;
     size_t frame_n[JS_HEAP_FRAME_BITS], frame_bytes[JS_HEAP_FRAME_BITS];
+    /* the frame buffers several frames share (each counted once in `frames`), the frames sharing them, and their
+       backing bytes */
+    size_t frame_shared_bufs, frame_sharers, frame_shared_bytes;
 } JSHeapCensus;
 JS_EXTERN void JS_HeapCensus(JSRuntime *rt, JSHeapCensus *out);
 JS_EXTERN const char *JS_HeapOwnerName(JSHeapOwner k);

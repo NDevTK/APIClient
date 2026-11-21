@@ -1711,6 +1711,13 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET_OBJECT(js_owners_kib, js_now);
     engine_live_js_frame_bits_json(js_frames, sizeof js_frames);
     METRIC_SET_OBJECT(js_frame_bits, js_frames);
+    {
+        long sharers, kib;
+
+        METRIC_SET(js_frame_shared_bufs, engine_live_js_frame_shared(&sharers, &kib));
+        METRIC_SET(js_frame_sharers, sharers);
+        METRIC_SET(js_frame_shared_kib, kib);
+    }
     METRIC_SET(members_counted, engine_members_json(snap, born, rework, ENGINE_MEMBERS_JSON_MAX, &rework_work));
     METRIC_SET_OBJECT(member_snap_bits, snap);
     METRIC_SET_OBJECT(member_born, born);
