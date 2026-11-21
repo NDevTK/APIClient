@@ -400,10 +400,15 @@ static const lxb_dom_tree_observer_t DNI_OBSERVER = {
     dni_inserted, dni_removing, dni_attr_added, dni_attr_removing, dni_document_created, dni_document_destroying,
 };
 
+/* Installs once, at the first document or parser, which a host makes before any flow; every later call only
+   asserts the installation, so no flow writes the process-wide table. */
 void document_name_index_install(void)
 {
     DCHECK(lxb_dom_tree_observer() == NULL || lxb_dom_tree_observer() == &DNI_OBSERVER,
            "lexbor's tree observer is held by another component: the two have to be composed into one table");
+    DCHECK(g_installed == (lxb_dom_tree_observer() == &DNI_OBSERVER),
+           "the name index's installed latch and lexbor's tree observer disagree");
+    if (g_installed) return;
     lxb_dom_tree_observer_set(&DNI_OBSERVER);
     g_installed = true;
 }

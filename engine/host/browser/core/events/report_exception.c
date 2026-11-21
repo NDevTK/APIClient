@@ -130,18 +130,21 @@ void report_exception_set_console_hook(void (*fn)(JSContext *ctx, JSValueConst e
     g_console = fn;
 }
 
+static const JSTrampStepDef js_report_flow_def;   /* §8.1.4.4 step 8's report machine, defined below */
+
 void report_exception_init(JSContext *ctx)
 {
     DCHECK(!g_ready, "report_exception_init ran twice — the key is one per AGENT");
     g_key = JS_NewSymbol(ctx, "inErrorReportingMode", false);
     CHECK(!JS_IsException(g_key), "the error-reporting-mode key allocation failed");
+    /* Registered with the agent, not at the first abrupt completion: a registration inside a flow is a write of
+       agent state from one timeline, and the id it takes would depend on which flow got there first. */
+    g_flow_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_report_flow_def);
+    CHECK(g_flow_stepid >= 0, "§8.1.4.4 step 8's report machine could not be registered with this runtime");
     g_ready = 1;
     /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED. All four were given back by the release below and
        declared to nobody — the released half of a pairing that had only one side, which is a slot
-       agent_state_check_released holds nothing to assert. `g_flow_stepid` is declared here even though
-       report_exception_flow is what SETS it: the declaration is the standing claim that this static is agent
-       state, and the question it makes askable ("is it back at -1 when the agent goes?") has an answer whether
-       or not any classic script of this agent completed abruptly. */
+       agent_state_check_released holds nothing to assert. */
     agent_state_flag("report_exception", &g_ready,
                      "HTML §8.1.4.6 Runtime script errors' declaration latch");
     agent_state_value("report_exception", &g_key,
@@ -181,7 +184,7 @@ void report_exception_free(JSRuntime *rt)
     g_ready = 0;
     /* THE STEP DEFINITION NAMES A RUNTIME THAT IS GOING AWAY. `JS_RegisterStepDef` hands out an index into the
        runtime's own tail, so an id kept across a teardown is an index into a table the next agent has not
-       built — and report_exception_flow's own `if (g_flow_stepid < 0)` is precisely what would read it. */
+       built. */
     g_flow_stepid = -1;
     /* …AND SO DOES THE CONSOLE. It is the HOST's function and outlives this agent, but the registration is the
        agent's: giving it back is the inverse of the claim, and a hook left standing is what would make the
@@ -602,10 +605,6 @@ JSValue *report_exception_flow(JSContext *ctx, JSValueConst exception)
 
     DCHECK(g_ready, "a classic script's abrupt completion asked for §8.1.4.4 step 8's report before this "
                     "component was declared — the error reporting mode has no key, so step 6 cannot be asked");
-    if (g_flow_stepid < 0) {
-        g_flow_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_report_flow_def);
-        CHECK(g_flow_stepid >= 0, "§8.1.4.4 step 8's report machine could not be registered with this runtime");
-    }
     /* MINTED IN THE REALM THAT USES IT, per report. `js_call_c_function` takes the callee's own realm, so this
        object is what decides WHICH global §8.1.4.6 reports for — "script's settings object's global object",
        which is the realm the program was compiled in and not the one the scheduler happens to hold. A function

@@ -409,7 +409,7 @@ lxb_html_parser_t *html_parse_new_parser(void)
            "two different lexbor token-done callbacks reached this component — `lxb_html_tree_token_callback` "
            "is one static function that `lxb_html_tree_init` installs on every tree, so a second one means the "
            "inner callback has to be held per tokenizer instead of once for the program");
-    g_lxb_token_done = inner;
+    if (g_lxb_token_done == NULL) g_lxb_token_done = inner;   /* once, at the first parser: no flow writes it */
     lxb_html_tokenizer_callback_token_done_set(parser->tkz, html_parse_token_done, inner_ctx);
     return parser;
 }
