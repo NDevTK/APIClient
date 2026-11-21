@@ -8217,15 +8217,32 @@ const OBJS_SHARED = SHARED_SOURCES.map((s) => mustObj(OBJ_OF, s));
    — and with it the only two-instance drive in the tree — out of the run entirely. Both are attempted, both
    are reported, and a program that did not link makes its OWN drive a SKIP with that reason. */
 /* The native dev link's static-guard script (see nativeProgram): `objs` are the browser objects, and
-   `.cowguard_probe` is the guard's own positive control. The writable input sections a clang -O1 PIE object
-   carries are named here; solver/static_guard.c asserts at arming that every writable browser static landed
-   inside the range and every other one outside it, so a section this list misses is caught at its first run. */
+   `.cowguard_probe` is the guard's own positive control. Every writable, non-TLS input section of a browser
+   object is either one the script gathers or one the loader makes read-only (RELRO), and that is read from the
+   objects here rather than assumed; solver/static_guard.c asserts at arming that no TU is split across the
+   boundary. */
 function staticGuardScript(target, objs) {
+  const GUARD_SECTIONS = [".data", ".data.rel", ".data.rel.local", ".bss"];   /* local: nativeProgram runs above */
+  const RELRO_SECTIONS = [".data.rel.ro", ".data.rel.ro.local", ".init_array", ".fini_array"];
+  const r = spawnSync("readelf", ["-SW", ...objs], { encoding: "utf8", maxBuffer: 1 << 28 });
+  if (r.status !== 0) throw new Error("[build] readelf could not list the browser objects' sections: " +
+                                      (r.error ? r.error.message : r.stderr));
+  let file = null;
+  for (const line of r.stdout.split("\n")) {
+    const f = /^File: (.*)$/.exec(line);
+    if (f) { file = f[1]; continue; }
+    const m = /^\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+([A-Z]+)\s/.exec(line);
+    if (!m || !m[2].includes("W") || m[2].includes("T")) continue;
+    if (!GUARD_SECTIONS.includes(m[1]) && !RELRO_SECTIONS.includes(m[1]))
+      throw new Error("[build] the browser object " + file + " has the writable section " + m[1] + ", which " +
+                      "the static guard's script neither gathers nor leaves to RELRO; name it in GUARD_SECTIONS " +
+                      "(or RELRO_SECTIONS, if the loader maps it read-only)");
+  }
   const path = join(OUT, "static-guard-" + target + ".ld");
   const each = (secs) => objs.map((o) => '    "' + o + '"(' + secs + ")\n").join("");
   writeFileSync(path,
     "SECTIONS {\n  .cowguard_data : ALIGN(CONSTANT(MAXPAGESIZE)) {\n    __cowguard_data_start = .;\n" +
-    "    *(.cowguard_probe)\n" + each(".data .data.rel .data.rel.local") +
+    "    *(.cowguard_probe)\n" + each(GUARD_SECTIONS.filter((x) => x !== ".bss").join(" ")) +
     "    . = ALIGN(CONSTANT(MAXPAGESIZE));\n    __cowguard_data_stop = .;\n  }\n} INSERT AFTER .data;\n" +
     "SECTIONS {\n  .cowguard_bss (NOLOAD) : ALIGN(CONSTANT(MAXPAGESIZE)) {\n    __cowguard_bss_start = .;\n" +
     each(".bss COMMON") +

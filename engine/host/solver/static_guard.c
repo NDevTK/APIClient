@@ -93,9 +93,10 @@ static int sg_phdr_cb(struct dl_phdr_info *info, size_t size, void *arg) {
 }
 
 /* The program's own .symtab: every data object and every function, each object with the TU its STT_FILE names.
-   Also asserts the link's coverage: a writable, non-TLS, non-RELRO object is in the guarded range exactly when
-   its TU is a browser source (the probe is the one other member). A local's TU is its preceding STT_FILE; a
-   global carries none, so the assert covers locals, which use the same input sections as globals. */
+   Also asserts the link's coverage: a TU's writable, non-TLS, non-RELRO locals are all inside the guarded range
+   or all outside it, the probe aside. A TU split across the boundary is one whose input sections the linker
+   script names only some of. STT_FILE carries a basename, so a TU is its STT_FILE entry, not its name; which
+   objects are browser objects is the script's own list (engine/build.mjs checks their section names). */
 static void sg_load_symbols(uintptr_t relro_lo, uintptr_t relro_hi) {
     int fd = open("/proc/self/exe", O_RDONLY);
     struct stat st;
@@ -114,11 +115,19 @@ static void sg_load_symbols(uintptr_t relro_lo, uintptr_t relro_hi) {
     const Elf64_Sym *sym = (const Elf64_Sym *)(img + symtab->sh_offset);
     const char *str = (const char *)(img + sh[symtab->sh_link].sh_offset);
     size_t n = symtab->sh_size / sizeof *sym;
-    const char *file = NULL;
+    const char *file = NULL, *in_name = NULL, *out_name = NULL;
     int probe_seen = 0;
 
-    for (size_t i = 0; i < n; i++) {
-        int type = ELF64_ST_TYPE(sym[i].st_info), bind = ELF64_ST_BIND(sym[i].st_info);
+    for (size_t i = 0; i <= n; i++) {
+        int type = i < n ? ELF64_ST_TYPE(sym[i].st_info) : STT_FILE;
+        int bind = i < n ? ELF64_ST_BIND(sym[i].st_info) : STB_LOCAL;
+        if (type == STT_FILE || (file && bind != STB_LOCAL)) {
+            CHECKF(!in_name || !out_name, "static guard: the TU %s has the writable static %s inside the guarded "
+                   "range and %s outside it — the native dev link's script names only some of its writable input "
+                   "sections", file, in_name, out_name);
+            in_name = out_name = NULL;
+        }
+        if (i == n) break;
         if (type == STT_FILE) { file = str + sym[i].st_name; continue; }
         if (bind != STB_LOCAL) file = NULL;   /* globals follow every local and carry no TU */
         if (sym[i].st_shndx == SHN_UNDEF || sym[i].st_shndx >= SHN_LORESERVE || sym[i].st_value == 0) continue;
@@ -133,13 +142,7 @@ static void sg_load_symbols(uintptr_t relro_lo, uintptr_t relro_hi) {
         int guarded = sg_in_range(a);
         if (a == (uintptr_t)&g_static_guard_probe) { probe_seen = 1; CHECK(guarded, "static guard: the probe "
             "static is outside the guarded range, so the positive control would write an unguarded page"); }
-        else if (file) {
-            int browser = strstr(file, "host/browser/") != NULL;
-            CHECKF(guarded == browser, "static guard: the writable static %s of %s is %s the guarded range — "
-                   "the native dev link's script names every browser object's .data/.bss input sections, so "
-                   "this is an input section it does not name (or a non-browser object it does)",
-                   str + sym[i].st_name, file, guarded ? "inside" : "outside");
-        }
+        else if (file) *(guarded ? &in_name : &out_name) = str + sym[i].st_name;
         if (guarded) sg_push(&g_sg_objs, (SgSym){ a, sym[i].st_size, str + sym[i].st_name, file });
     }
     CHECK(probe_seen, "static guard: the probe static is not in the program's .symtab");
