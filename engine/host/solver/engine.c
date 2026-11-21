@@ -3565,7 +3565,7 @@ static JSValue perform_q_fork(JSContext *ctx, const Flow *parent) {
 
 /* The arrival slot an operation's take lands in (decide_arrival_landed), keyed by its record's text: the member
    named by what it asks, never by a token, a position or its ordinal among the takes. */
-#define PERFORM_TAKEN "cross-agent operation taken"
+#define PERFORM_TAKEN "(a peer's cross-agent operation was taken — no predicate was asked)"
 static uint64_t perform_what(const char *record)
 {
     uint64_t h = 14695981039346656037ULL;
