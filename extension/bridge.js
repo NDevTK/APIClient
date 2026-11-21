@@ -3165,12 +3165,11 @@ function navigationReplyRecord(r) {
    Two paired outcomes, never defaulted: `bytes` is a byte sequence and `unavailable` null, or `bytes` is null
    and `unavailable` names why in the closed vocabulary the popup renders (status/empty/network). `bytes: null`
    is a load that did not load: the navigable exists and shows an error page. A third outcome, `declined`, is
-   below, and every caller has an arm for it. The chokepoint's refusals arrive as `kind: "network"` with the rule in `statusText`
-   (`blocked-signal:`, `blocked-scheme:`, `blocked-local-network:`).
-   Emptiness is not judged here: an OK zero-length body is an ordinary empty Document; refusing one is a seed's
-   rule, stated at the seed. Every arm also states `reply`, the response record beside `bytes`
-   (navigationReplyRecord) or null where `bytes` is null, and `how`, the reply seam's word for how this zone
-   produced it (`sent`, `answered-locally`, `unknown`). */
+   below, and every caller has an arm for it. The chokepoint's refusals arrive as `kind: "network"` with the rule
+   in `statusText` (`blocked-signal:`, `blocked-scheme:`, `blocked-local-network:`). Emptiness is not judged
+   here: an OK zero-length body is an ordinary empty Document; refusing one is a seed's rule, stated at the seed.
+   Every arm states `reply`, the record beside `bytes` (navigationReplyRecord) or null, and `how`, the reply
+   seam's word for how this zone produced it. */
 /* `fromDoc` is this zone's record of the document issuing this navigation (lib/document-record.js), distinct
    from `provenance` (the engine's word about this navigation act); safe-fetch.js reads both, the record as a
    floor. An omitted one is refused by `_docOf`. The produced document's record is the join of the two
