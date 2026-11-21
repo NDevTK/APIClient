@@ -30,7 +30,7 @@
  *
  * It is the one place the wall clock enters §4. Flags are the latches rather than a sentinel in the double,
  * because a legitimate estimate is a large negative number; g_epoch_known is the flag the release owes and
- * platform_agent_free checks, and g_wall_known says the reading below has been taken.
+ * platform_agent_free checks.
  *
  * The monotonic clock is the event loop's virtual clock and must stay so. The wall clock is read once per agent,
  * to place the monotonic clock's zero against the Unix epoch, and the reading is an input the environment record
@@ -39,13 +39,10 @@
  * (hr_time_wall_now) and File §4.1's `lastModified` hand the page the same reading, so HR-TIME §9.2 Clock drift's
  * comparison of `performance.timeOrigin` against `Date.now() - performance.now()` finds the two agreeing. */
 static int    g_epoch_known;         /* §4's "whose value is initialized by the following steps", once per agent */
-static double g_epoch_estimate_ms;   /* defined ONLY while g_wall_known — see above for why no value can latch */
-/* The first realm's monotonic moment, defined only while g_epoch_known, and the wall-clock reading placed against
-   it: the environment record's (solver/env_record.h), read at the first ask and kept with the epoch estimate it
-   initializes while g_wall_known. The record never changes an answered entry, so the pair cannot go stale. */
+/* The first realm's monotonic moment, defined only while g_epoch_known. The wall-clock reading placed against it
+   is the environment record's (solver/env_record.h) and is read through the record at every ask, never kept
+   here: the record is the one recorded path for an environment value. */
 static double g_session_moment_ms;
-static double g_session_wall_ms;
-static int    g_wall_known;
 
 /* §4 STEP 3's FLOOR, run on a number. The one arithmetic in this file, so that the known path and the example
    of the unknown path cannot drift apart — and so that every call of `coarsen time` this component makes rounds
@@ -77,14 +74,14 @@ static void hr_time_install(JSContext *ctx)
        taken at the first realm this agent builds: hr_time_init runs in core/platform.c's declare pass, before the
        event loop's record exists, and `event_loop_now` is per flow, so a later read would make an agent-wide fact
        one flow's. Step 1's reading is the environment record's, which is the instance's and no flow's, so it is
-       read at the first ask (hr_time_wall_reading), where steps 3 and 4 run. */
+       read through the record at each ask (hr_wall_ms), where steps 3 and 4 run. */
     if (!g_epoch_known) {
         double monotonic_ms = 0;
 
         /* §4 step 2: "Let monotonic time be the monotonic clock's unsafe current time." It is the first realm's
            stated time origin, read once, so the estimate and that origin are placed by one moment. Before any flow
            has run the loop has reached no task source, so the moment is known. Step 1's wall clock is read by
-           hr_time_wall_reading at the first ask, from the environment record, and steps 3 and 4 run there. */
+           hr_wall_ms at each ask, from the environment record, and steps 3 and 4 run there. */
         DCHECK(JS_IsNumber(moment),
                "HR-TIME §4's estimated monotonic time of the Unix epoch was initialized from a monotonic "
                "moment this run does not KNOW — the estimate is one fact for the whole agent, so a derivation "
@@ -98,22 +95,22 @@ static void hr_time_install(JSContext *ctx)
     JS_FreeValue(ctx, moment);
 }
 
-/* §4 steps 1, 3 and 4 at the first ask of either wall-clock reader: step 1's reading is the environment record's
-   (solver/env_record.h), so a resumed residue, a re-fire recipe or a host's environment document that stated it
-   answers here, and otherwise the record draws it. Step 4 passes no cross-origin isolated capability, so `coarsen
-   time` takes its default of false and the grid is 100 microseconds; that is hr_floor and not hr_time_coarsen,
-   whose contract is to ask an environment, which a group does not have. */
-static void hr_time_wall_reading(void)
+/* §4 step 1's wall-clock reading, in milliseconds: the environment record's (solver/env_record.h), so a resumed
+   residue, a re-fire recipe or a host's environment document that stated it answers here, and otherwise the
+   record draws it at the first ask. */
+static double hr_wall_ms(void)
 {
-    const char *v;
-
     DCHECK(g_epoch_known, "the wall clock was asked before the first realm's install took §4's monotonic moment");
-    if (g_wall_known) return;
-    v = env_record_answer(ENV_WALL_CLOCK, 0);
-    g_session_wall_ms = strtod(v, NULL);
-    /* Step 3: "Let epoch time be monotonic time - (wall time - Unix epoch)", the epoch being the reading's zero. */
-    g_epoch_estimate_ms = hr_floor(g_session_moment_ms - g_session_wall_ms, HR_TIME_RESOLUTION_MS);
-    g_wall_known = 1;
+    return strtod(env_record_answer(ENV_WALL_CLOCK, 0), NULL);
+}
+
+/* §4 steps 3 and 4: "Let epoch time be monotonic time - (wall time - Unix epoch)", the epoch being the reading's
+   zero. Step 4 passes no cross-origin isolated capability, so `coarsen time` takes its default of false and the
+   grid is 100 microseconds; that is hr_floor and not hr_time_coarsen, whose contract is to ask an environment,
+   which a group does not have. */
+static double hr_epoch_estimate_ms(void)
+{
+    return hr_floor(g_session_moment_ms - hr_wall_ms(), HR_TIME_RESOLUTION_MS);
 }
 
 JSValue hr_time_origin(JSContext *ctx)
@@ -306,10 +303,9 @@ JSValue hr_time_origin_timestamp(JSContext *ctx)
            "an environment's TIME ORIGIN is neither a moment on the monotonic clock nor a derivation of one — "
            "HR-TIME §4 stores the clock's moment at this environment's creation, which its creator states to "
            "realm_install_intrinsics");
-    hr_time_wall_reading();
     env_record_note_read(ENV_WALL_CLOCK);
     /* §4 step 3: "Return the duration from the estimated monotonic time of the Unix epoch to timeOrigin." */
-    return hr_duration(ctx, JS_NewFloat64(ctx, g_epoch_estimate_ms), origin);   /* consumes both */
+    return hr_duration(ctx, JS_NewFloat64(ctx, hr_epoch_estimate_ms()), origin);   /* consumes both */
 }
 
 JSValue hr_time_relative(JSContext *ctx, JSValueConst unsafe_moment)
@@ -361,8 +357,8 @@ JSValue hr_time_relative(JSContext *ctx, JSValueConst unsafe_moment)
 JSValue hr_time_wall_now(JSContext *ctx)
 {
     JSValue elapsed, start, sp[2];
+    double wall_ms = hr_wall_ms();
 
-    hr_time_wall_reading();
     env_record_note_read(ENV_WALL_CLOCK);
     elapsed = hr_duration(ctx, JS_NewFloat64(ctx, g_session_moment_ms), hr_time_unsafe_shared_current(ctx));
     /* §21.4.1.1 Time Values and Time Range: millisecond precision, so the elapsed part is floored. */
@@ -386,13 +382,13 @@ JSValue hr_time_wall_now(JSContext *ctx)
     }
     start = concolic_is_exploring()
           ? concolic_new(ctx, "{Date.now()}", "Date.now()", CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER,
-                         JS_NewFloat64(ctx, g_session_wall_ms))
-          : JS_NewFloat64(ctx, g_session_wall_ms);
+                         JS_NewFloat64(ctx, wall_ms))
+          : JS_NewFloat64(ctx, wall_ms);
     if (!concolic_is(start) && !concolic_is(elapsed)) {
         double e = 0;
 
         JS_ToFloat64(ctx, &e, elapsed);
-        return JS_NewFloat64(ctx, g_session_wall_ms + e);
+        return JS_NewFloat64(ctx, wall_ms + e);
     }
     sp[0] = start;
     sp[1] = elapsed;
@@ -418,8 +414,7 @@ double hr_time_current_time_value(JSContext *ctx)
 
 double hr_time_session_start(void)
 {
-    hr_time_wall_reading();
-    return g_session_wall_ms;
+    return hr_wall_ms();
 }
 
 void hr_time_session_start_adopt(double wall_ms)
@@ -465,8 +460,5 @@ void hr_time_free(void)
        being left to be read under a `g_epoch_known` a later agent has re-raised: it names a moment on a
        monotonic clock that no longer runs, and the pair is one fact. */
     g_epoch_known = 0;
-    g_epoch_estimate_ms = 0.0;
     g_session_moment_ms = 0.0;
-    g_session_wall_ms = 0.0;
-    g_wall_known = 0;
 }
