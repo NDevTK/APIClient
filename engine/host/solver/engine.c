@@ -1760,13 +1760,13 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
     if (!strncmp(op, "document.fetch\t", 15)) {
         /* HTML §7.4.5's request, named by the fields the load job's op states: a GET in `navigate` mode with
            credentials `include` and no body, its referrer `client`, the op's referrer policy (the fifth field)
-           and its address (the remainder past the seventh tab, navigable.c's grammar). */
+           and its address (the remainder past the sixth tab after the verb, navigable.c's grammar). */
         const char *f = op + 15, *pol = NULL, *pol_end = NULL;
 
-        for (int t = 0; t < 7; t++) {
+        for (int t = 0; t < 6; t++) {
             if (t == 4) pol = f;
             f = strchr(f, '\t');
-            DCHECKF(f != NULL, "a document.fetch op carries fewer than eight fields: `%.80s`", op);
+            CHECKF(f != NULL, "a document.fetch op carries fewer than eight fields: `%.80s`", op);
             if (t == 4) pol_end = f;
             f++;
         }
