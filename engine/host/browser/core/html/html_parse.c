@@ -610,11 +610,16 @@ lxb_status_t html_parse_document_write(lxb_html_document_t *document, const lxb_
            "\"Loading text documents\" step 4 it means the open that precedes it did not report its failure");
     {
         ThreadWorkSpan tw;
+        const lxb_html_tokenizer_t *tkz =
+            ((lxb_html_parser_t *)lxb_dom_interface_document(document)->parser)->tkz;
+        size_t used;
 
         thread_work_begin(&tw);
         st = lxb_html_document_parse_chunk(document, text, size);
-        thread_work_end(&tw, THREAD_WORK_HTML_PARSE, size);
-        thread_work_charge(THREAD_WORK_HTML_PARSE, size);
+        /* A paused parse consumed a prefix; the rest is charged when it is written. */
+        used = tkz->pause ? (size_t)(tkz->paused_at - text) : size;
+        thread_work_end(&tw, THREAD_WORK_HTML_PARSE, used);
+        thread_work_charge(THREAD_WORK_HTML_PARSE, used);
     }
     /* A `CHECK` and not a `DCHECK`: §13.2 tokenization and tree
        construction are error-RECOVERING and define no input they reject, so a non-OK status here is the
@@ -676,8 +681,8 @@ size_t html_parse_document_write_to_script(lxb_html_document_t *document, const 
     }
     DCHECK(g_paused_script.text != NULL && tkz->paused_at >= text && tkz->paused_at <= text + size,
            "the tokenizer stopped with no paused script, or outside the bytes it was handed");
-    /* §13.2.6.4.8's "just before the next input character" is a token boundary: the script end tag was the last
-       token emitted, so the remainder resumes as a new chunk. */
+    /* HTML §13.2.6.4.8's "just before the next input character" is a token boundary: the script end tag was the
+       last token emitted, so the remainder resumes as a new chunk. */
     DCHECK(tkz->token->attr_first == NULL && tkz->pos == tkz->start,
            "the tokenizer paused inside a token — the pause is raised by the script end tag's own emission");
     consumed = (size_t)(tkz->paused_at - text);

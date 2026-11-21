@@ -962,13 +962,10 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
                the position this element holds against the other programs the flow has yet to run. That is what
                engine_queue_docscript_url is (solver/engine.h: the element takes the slot and the flow stops
                there until the reply fills it).
-               Named residual. Not covered: §13.2.6.4.8's pending parsing-blocking script pauses the tokenizer,
-               so in a browser what a `document.write` puts after a `<script src>` is tokenized only once that
-               script has run; here the write tokenizes on, and an inline script written after it runs nested
-               in the write, ahead of it. Next diff builds: this destination pausing the parse as the inline
-               arm does (html_parse_pause_at_script), with the write's run stage waiting on the reply. Absence
-               shows as: a written inline script that calls what an earlier written `<script src>` defines
-               throws a ReferenceError. */
+               Named residual. Not covered: §13.2.6.4.8 pauses the tokenizer on a pending parsing-blocking
+               script; a write here tokenizes on. Next diff builds: this destination pausing the parse as the
+               inline arm does, the write's run stage awaiting the reply. Absence shows as: a written inline
+               script calling what an earlier written `<script src>` defines throws a ReferenceError. */
             DCHECK(sched == SCRIPT_SCHED_IN_ORDER_ASAP || sched == SCRIPT_SCHED_PARSER_BLOCKING ||
                    sched == SCRIPT_SCHED_WHEN_PARSED,
                    "an external script was scheduled somewhere other than the four destinations §4.12.1.1 has "
