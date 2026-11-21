@@ -880,7 +880,7 @@ static int navigation_posting(const Flow *f, const char *own)
     return engine_running_javascript_url_holding(own, strlen(own));
 }
 
-void solve_witness_received(JSContext *ctx, JSValueConst data)
+static void witness_received(JSContext *ctx, JSValueConst data)
 {
     Flow *f = flow_running();
     CandWitness w;
@@ -894,6 +894,17 @@ void solve_witness_received(JSContext *ctx, JSValueConst data)
         return;
     if (JS_ToFloat64(ctx, &v, data) < 0 || v != strtod(own + sizeof WITNESS_HEAD - 1, NULL)) return;
     fire_observed(ctx, f);
+}
+
+/* Run inside an analysis span, as the sink entries are: whether a post proves a fire, and the record it then
+   writes, read the search table other flows wrote, so none of it is the posting flow's work. */
+void solve_witness_received(JSContext *ctx, JSValueConst data)
+{
+    ThreadWorkAnalysis a;
+
+    thread_work_analysis_begin(&a);
+    witness_received(ctx, data);
+    thread_work_analysis_end(&a);
 }
 
 /* Which parser reads a sink class's own output for the context its breakouts leave: §13.2.5 for markup,
