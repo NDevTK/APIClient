@@ -354,14 +354,14 @@ static JSValue loc_of_address(JSContext *ctx, char *owned, const char *op)
     return derived;
 }
 
-/* THE COMPONENT PART OF THIS REALM'S ADDRESS, prefixed as §7.2.4 serializes it ("?x=1", "#frag") and empty when
-   the address has none — the `search` and `hash` getter steps, which differ from each other only in which
-   component and which prefix. Owned by the caller. */
+/* THE COMPONENT PART OF THIS REALM'S ADDRESS, prefixed as §7.2.4 serializes it ("?x=1", "#frag") — the `search`
+   and `hash` getter steps, which differ from each other only in which component and which prefix: step 2 answers
+   the empty string where the component "is either null or the empty string". Owned by the caller. */
 static char *loc_component(const UrlRecord *rec, bool want_query)
 {
     const char *part = want_query ? rec->query : rec->fragment;
 
-    return loc_concat(part ? (want_query ? "?" : "#") : "", part ? part : "");
+    return part && *part ? loc_concat(want_query ? "?" : "#", part) : loc_concat("", "");
 }
 
 /* Whether this Location's address is one the attacker's own navigation produces, so that its query and fragment
@@ -438,16 +438,25 @@ char *location_attack_address(const char *address, const char *src, const char *
    its query and fragment are observed facts, and the value stays concolic so a branch on it still forks. MINTED
    PER READ, never once at the install: a candidate run substitutes a source with a breakout at mint time, so a
    source minted once could never receive one. Both getters return a USVString (§7.2.4), so each mint is a
-   String in every world. */
+   String in every world, and its domain is the getter's: empty, or the prefix and units the component's
+   percent-encode set leaves (URL §4.4's query and fragment states; an http(s) address's query is special). */
 static JSValue loc_source(JSContext *ctx, const UrlRecord *rec, bool want_query)
 {
+    uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
+    JSValue v;
+
     DCHECK(loc_attacker_addressed(ctx, rec->scheme),
            "an attacker URL source was minted for a Location whose address no attacker navigation produces");
-    return want_query
+    v = want_query
         ? concolic_source_wrap(ctx, LOCATION_SEARCH_SHAPE, LOCATION_SEARCH_SRC,
                                idl_member_types("Location", "search"), loc_string(ctx, loc_component(rec, true)))
         : concolic_source_wrap(ctx, LOCATION_HASH_SHAPE, LOCATION_HASH_SRC,
                                idl_member_types("Location", "hash"), loc_string(ctx, loc_component(rec, false)));
+    if (concolic_is(v))
+        concolic_state_url_component(ctx, v, want_query ? '?' : '#', pairs,
+                                     url_component_units(want_query ? URL_SET_SPECIAL_QUERY : URL_SET_FRAGMENT,
+                                                         pairs));
+    return v;
 }
 
 /* §7.2.4's search or hash getter: the attacker's source where loc_attacker_addressed holds, otherwise the
@@ -502,7 +511,9 @@ static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
         DCHECKF(want && got && !strcmp(want, got),
                 "§7.2.4's href over the address `%s` composed the example `%s` out of its query and fragment "
                 "sources — the example is URL §4.5's serialization, so the composition and the serializer "
-                "disagree about steps 6 and 7", want ? want : "(null)", got ? got : "(none)");
+                "disagree about steps 6 and 7. A query or fragment empty but present is a mark the search and "
+                "hash getters answer as \"\", so the composition needs that mark as an unknown of its own",
+                want ? want : "(null)", got ? got : "(none)");
         if (got) JS_FreeCString(ctx, got);
         JS_FreeValue(ctx, ex);
         free(want);

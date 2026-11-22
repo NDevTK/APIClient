@@ -23067,8 +23067,8 @@ TF_UNIT void probes_keydomain(const char *js, Probe *tab, int *n) {
     fold_row(&keep_tt, &keep_why,
              emitted_record_has(js, "/api/kd-a4", "\"door\":\"fetch\"") &&
                  emitted_record_has(js, "/api/kd-a5", "\"door\":\"fetch\""),
-             "an object holding a key the domain contains (`kdNear`), or a name spent on another unknown key, read "
-             "as a miss: its hit arm is gone");
+             "an object holding a key the domain contains (`kdNear`), or a name spent on `window.name`, read as a "
+             "miss: its hit arm is gone");
     fold_row(&keep_tt, &keep_why,
              emitted_record_has(js, "/api/kd-a8", "\"door\":\"fetch\"") &&
                  emitted_record_has(js, "/api/kd-a9", "\"door\":\"fetch\""),
@@ -23083,6 +23083,15 @@ TF_UNIT void probes_keydomain(const char *js, Probe *tab, int *n) {
     fold_row(&keep_tt, &keep_why, emitted_record_has(js, "/api/kd-a15", "\"door\":\"fetch\""),
              "the global `jQuery3710123`, whose digits lie in the expando's domain, did not keep the hit arm of the "
              "WindowProxy's read");
+    fold_row(&miss_tt, &miss_why,
+             emitted_record_has(js, "/api/kd-b16", "\"door\":\"fetch\"") && !strstr(js, "\"/api/kd-a16\""),
+             "no /api/kd-b16 record, or a /api/kd-a16 one: a name spent on `location.hash`, which is empty or "
+             "begins with `#` (HTML §7.2.4's hash getter), took an arm where a key beginning `kd` hit it");
+    fold_row(&miss_tt, &miss_why, !strstr(js, "\"/api/kd-a17\"") && !strstr(js, "\"/api/kd-a18\""),
+             "a /api/kd-a17 or kd-a18 record exists: a read through `location.hash` hit the key `#`, which the "
+             "getter answers as \"\", or `#a b`, whose space the fragment percent-encode set takes");
+    fold_row(&keep_tt, &keep_why, emitted_record_has(js, "/api/kd-b17", "\"door\":\"fetch\""),
+             "a read through `location.hash` did not keep the arm where it is the key `#x`");
     const Probe rows[] = {
         { "keydomain-miss", miss_tt, "kdKey", SESS_EXPLORE, miss_why },
         { "keydomain-kept", keep_tt, "kdKey", SESS_EXPLORE, keep_why },

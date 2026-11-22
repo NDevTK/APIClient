@@ -283,6 +283,10 @@ typedef struct {
        completed normally, in every world: written by concolic_import_namespace. `ty` is CTY_OBJECT wherever it is
        set; 0 says nothing. */
     uint8_t module_namespace;
+    /* The unit every value of a URL component's getter begins with unless it is empty, the value then holding at
+       least one unit more (HTML §7.2.4's and URL §6.1's search and hash getters answer "" for an empty
+       component). Written with its class by concolic_state_url_component; 0 states nothing. */
+    uint8_t lead;
 } Concolic;
 
 /* The value's injection identity, wherever the record keeps it. */
@@ -4048,21 +4052,14 @@ static CarrierKind root_carrier(const char *root)
    percent-encodes "each byte of encodeOutput". */
 static int carrier_shared_byte(unsigned char b) { return b < 0x20 || b > 0x7E; }
 
-/* JSConcolicHooks.lead: the domain fact the delivery declaration holds, for a builtin deciding whether one of
-   its completions is feasible. The prefix is what the component says its own value carries (`#` for a
-   fragment, `?` for a query), the same declaration the candidate delivery is built from, so it is the lead of
-   the source read alone (`src_self`): a derivation inherits its first unknown operand's `src` and begins
-   wherever its own bytes do (`'{"u":"' + location.href`), and a derived row's value (a tuple's, a member's)
-   is a part of its parent component without the prefix. Either answers 0, which bounds nothing. */
+/* JSConcolicHooks.lead: the value's lead facet (concolic_state_url_component), for a builtin deciding whether
+   one of its completions is feasible. Only a URL component's getter states it: a derivation begins wherever its
+   own bytes do (`'{"u":"' + location.href`, `location.hash.slice(1)`) and answers 0, which bounds nothing. */
 static int concolic_lead_hook(JSValueConst v)
 {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
-    int row;
 
-    if (!c || !c->src_self || !CSRC(c)) return 0;
-    row = src_row(CSRC(c), strlen(CSRC(c)));
-    if (row < 0 || g_srcs[row].parent) return 0;
-    return (unsigned char)g_srcs[row].prefix;
+    return c ? c->lead : 0;
 }
 
 /* The candidate as the page reads it. The solver's payload is what the attacker puts in the URL; this is what
@@ -4120,7 +4117,8 @@ static char *deliver_bytes(const SourceDelivery *at, const char *encode, Carrier
     n = strlen(payload);
     out = reclaim_malloc(n * 3 + 2 + strlen(concolic_attacker_page()) + 1);
     CHECK(out != NULL, "concolic: OOM delivering a candidate");
-    if (at && at->prefix) out[o++] = at->prefix;
+    /* HTML §7.2.4's search and hash getters answer "" for an empty component, so an empty payload has no prefix. */
+    if (at && at->prefix && *payload) out[o++] = at->prefix;
     /* A referrer is the attacker page's whole URL, its address before the payload included. */
     if (at && at->deliver == SRC_DELIVER_REFERRING_ADDRESS) {
         o = strlen(concolic_attacker_page());
@@ -6969,6 +6967,7 @@ static JSValue cmp_example(JSContext *ctx, JSValueConst a, JSValueConst b, int c
 static int strings_differ_by_class(JSContext *ctx, JSValueConst a, JSValueConst b);
 static int strings_differ_by_affix(JSContext *ctx, JSValueConst a, JSValueConst b);
 static int strings_differ_by_length(JSValueConst a, JSValueConst b);
+static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b);
 int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op) {
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
@@ -7004,9 +7003,10 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
     }
     /* Two Strings in every world: §7.2.13 IsLooselyEqual step 1, §7.2.14 IsStrictlyEqual step 3 and §7.2.10
        SameValueZero step 3 each reach §7.2.11 SameValueNonNumber step 4, true only where both hold the same code
-       units in the same positions. Units, a concatenation's page-written ends, or lengths that cannot coincide
-       in any world decide it. */
-    if (strings_differ_by_class(ctx, a, b) || strings_differ_by_affix(ctx, a, b) || strings_differ_by_length(a, b)) {
+       units in the same positions. Units, a concatenation's page-written ends, lengths, or a URL component's lead
+       that cannot coincide in any world decide it. */
+    if (strings_differ_by_class(ctx, a, b) || strings_differ_by_affix(ctx, a, b) || strings_differ_by_length(a, b) ||
+        strings_differ_by_lead(ctx, a, b)) {
         JSValue ex = cmp_example(ctx, a, b, ca, cb, 0, op);
 
         DCHECK(JS_IsUndefined(ex) || !JS_ToBool(ctx, ex), "two Strings whose code-unit classes or concatenated "
@@ -11175,6 +11175,43 @@ static int strings_differ_by_length(JSValueConst a, JSValueConst b)
     return 0;
 }
 
+/* Whether `a` and `b`, Strings in every world, differ in every world because one states a lead
+   (concolic_state_url_component) and the other is none of its values: a concrete String that is not empty and
+   does not begin with the lead or is the lead alone, or an unknown never empty whose page-written first unit is
+   another, or whose class holds no unit equal to the lead. §7.2.11 SameValueNonNumber step 4 is then false. */
+static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b)
+{
+    for (int side = 0; side < 2; side++) {
+        JSValueConst uv = side ? b : a, ov = side ? a : b;
+        const Concolic *u = concolic_is(uv) ? JS_GetOpaque(uv, g_concolic_class) : NULL;
+        const Concolic *o = concolic_is(ov) ? JS_GetOpaque(ov, g_concolic_class) : NULL;
+        size_t p = 0, sl = 0, tn = 0;
+        const char *sh, *t;
+        UnitClass *k;
+        int differ;
+
+        if (!u || !u->lead || cty_of_operand(uv) != CTY_STRING) continue;
+        if (!o) {
+            if (!JS_IsString(ov)) continue;
+            t = JS_ToCStringLen(ctx, &tn, ov);
+            CHECK(t != NULL, "concolic: OOM reading a String compared with a URL component");
+            differ = tn > 0 && ((unsigned char)t[0] != u->lead || tn == 1);
+            JS_FreeCString(ctx, t);
+            if (differ) return 1;
+            continue;
+        }
+        if (cty_of_operand(ov) != CTY_STRING) continue;
+        sh = concat_affixes(o, &p, &sl);
+        if (sh && p > 0 && (unsigned char)sh[0] != u->lead) return 1;
+        if (!(sh && p > 0) && o->len_lo == 0) continue;
+        k = value_unit_class(o);
+        differ = k && !uc_has(k, u->lead);
+        free(k);
+        if (differ) return 1;
+    }
+    return 0;
+}
+
 /* `r` is a slice of the String `u`, so each of its code units is one of `u`'s: it lies in `u`'s class. */
 static void slice_class_state(JSContext *ctx, JSValueConst r, JSValueConst u)
 {
@@ -11487,6 +11524,41 @@ void concolic_string_class(JSContext *ctx, JSValueConst r, const uint32_t *pairs
         if (e) JS_FreeCString(ctx, e);
         JS_FreeValue(ctx, ex);
     }
+#endif
+}
+
+void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, const uint32_t *pairs, int n)
+{
+    Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    UnitBits *b;
+
+    DCHECK(c != NULL && c->hole_span == NULL && c->hole_class == NULL && !c->lead,
+           "a URL component's domain was stated of a value that is not a fresh unknown, or stated twice");
+    if (!c->ty) concolic_type_state(v, CTY_STRING);
+    DCHECKF(c->ty == CTY_STRING, "a URL component's domain was stated of a value typed %u", (unsigned)c->ty);
+    b = ub_new();
+    for (int k = 0; k < n; k++) ub_add(b, pairs[2 * k], pairs[2 * k + 1]);
+    DCHECK(ub_has(b, (unsigned char)lead), "a URL component's lead is a unit its own percent-encode set takes");
+    c->hole_class = reclaim_calloc(1, sizeof *c->hole_class);
+    CHECK(c->hole_class, "concolic: OOM recording a URL component's code-unit class");
+    c->hole_class[0] = uc_of_bits(b);
+    free(b);
+    c->lead = (uint8_t)lead;
+#if APICLIENT_DEV
+    APICLIENT_UNPRICED_BLOCK
+    if (concolic_example_present(v)) {
+        JSValue ex = concolic_example(ctx, v);
+        size_t tn = 0;
+        const char *e = JS_IsString(ex) ? JS_ToCStringLen(ctx, &tn, ex) : NULL;
+
+        DCHECKF(e && (tn == 0 || (tn >= 2 && e[0] == lead && uc_holds_all(c->hole_class[0], e, tn))),
+                "a URL component's example `%s` is neither empty nor `%c` and units its percent-encode set "
+                "leaves", e ? e : "(not a String)", lead);
+        if (e) JS_FreeCString(ctx, e);
+        JS_FreeValue(ctx, ex);
+    }
+#else
+    (void)ctx;
 #endif
 }
 

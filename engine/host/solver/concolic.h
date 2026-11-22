@@ -1149,6 +1149,10 @@ int         concolic_string_domain(JSContext *ctx, JSValueConst v, JSValue *pref
                                    int *tail_wide);
 JSValue     concolic_string_keep_prefix(JSContext *ctx, JSValue r, JSValueConst recv, uint32_t k);
 void        concolic_string_class(JSContext *ctx, JSValueConst r, const uint32_t *pairs, int n);
+/* States that the fresh unknown `v` is a URL component as its getter answers it (HTML §7.2.4's and URL §6.1's
+   search and hash getters): a String that is empty, or `lead` followed by at least one unit, every unit lying in
+   the `n` sorted inclusive pairs (url.h's url_component_units). Asserts the example lies in that domain. */
+void        concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, const uint32_t *pairs, int n);
 int         concolic_string_length_reached(JSContext *ctx, JSValueConst v, JSValueConst s);
 void        concolic_string_unit_map(JSContext *ctx, JSValueConst r, JSValueConst recv, const uint32_t *pairs,
                                      int n, int unicode, JSValueConst rep);

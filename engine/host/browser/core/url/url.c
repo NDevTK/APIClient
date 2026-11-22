@@ -201,6 +201,19 @@ static int in_encode_set(unsigned char c, int set)
     return c == '!' || c == '\'' || c == '(' || c == ')' || c == '~';
 }
 
+int url_component_units(int set, uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS])
+{
+    int n = 0;
+
+    for (uint32_t c = 0; c < 0x80; c++) {
+        if (in_encode_set((unsigned char)c, set)) continue;
+        if (n && pairs[2 * n - 1] + 1 == c) { pairs[2 * n - 1] = c; continue; }
+        pairs[2 * n] = pairs[2 * n + 1] = c;
+        n++;
+    }
+    return n;
+}
+
 static void ustr_put_encoded(UStr *out, const char *s, size_t n, int set)
 {
     size_t i;
@@ -2050,7 +2063,7 @@ static unsigned url_record_page_decided(JSContext *ctx, JSValueConst rec, UrlRec
 
 JSValue url_member_unknown(JSContext *ctx, JSValueConst unknown, int member)
 {
-    JSValue hold, ex = JS_UNDEFINED;
+    JSValue hold, ex = JS_UNDEFINED, r;
     const UrlRecord *er;
     UrlRecord page;
 
@@ -2098,7 +2111,17 @@ JSValue url_member_unknown(JSContext *ctx, JSValueConst unknown, int member)
     /* URL §4.4 URL parsing maps §4.5 URL serializing's output back to the record, which the standard's goals
        guarantee for any record the API produced; url_construct_unknown reads that back. */
     if (member == URL_HREF) return concolic_new_derived_kept(ctx, "href", &unknown, 1, ex);
-    return concolic_new_derived(ctx, URL_MEMBER_NAMES[member], &unknown, 1, ex);
+    r = concolic_new_derived(ctx, URL_MEMBER_NAMES[member], &unknown, 1, ex);
+    /* §6.1's search and hash getters: "" for an empty component, else its prefix and units §4.4's query or
+       fragment state left, the query set being the narrower special one only where the scheme is special. */
+    if (member == URL_SEARCH || member == URL_HASH) {
+        uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
+
+        DCHECK(concolic_is(r), "an unknown URL record's component derived a known value");
+        concolic_state_url_component(ctx, r, member == URL_HASH ? '#' : '?', pairs,
+                                     url_component_units(member == URL_HASH ? URL_SET_FRAGMENT : URL_SET_QUERY, pairs));
+    }
+    return r;
 }
 
 JSValue url_serialize_unknown(JSContext *ctx, JSValueConst unknown, bool exclude_fragment)

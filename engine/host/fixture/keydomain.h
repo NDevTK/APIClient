@@ -2,7 +2,10 @@
    shape (`"kd" + Math.random()`). On an object no link of whose chain holds a key in that domain the read misses
    in every world, so no arm reads it present (kd-a1, kd-a2). A slot written through the same key reads back
    what was written (kd-b3). An object holding a key the domain contains (`kdNear`), or a name spent on another
-   unknown key (`location.hash`), keeps both arms (kd-a4, kd-a5). The objects are built by `new Object()` so no
+   unknown key whose domain meets it (`window.name`), keeps both arms (kd-a4, kd-a5); a name spent on
+   `location.hash`, empty or `#` and more (HTML §7.2.4's hash getter), is outside it (kd-a16). Read through
+   `location.hash`, a key that is `#` alone or holds a unit the fragment percent-encode set takes is no member
+   (kd-a17, kd-a18) and `#x` is one (kd-b17). The objects are built by `new Object()` so no
    published record is involved. The same holds of a Document and a WindowProxy, whose named properties are
    asked of the domain by a resting walk: no supported name or own key in it, so no hit arm (kd-a6, kd-a7, kd-a11);
    an `img` named in the domain keeps both (kd-a8, kd-a9), and so does a global whose name lies in it (kd-a10).
@@ -51,8 +54,14 @@ static const char HTML_KEYDOMAIN[] =
     "if (window[kdJqKey]) fetch('/api/kd-a14'); else fetch('/api/kd-b14');"
     "window.jQuery3710123 = 1;"
     "if (window[kdJqKey]) fetch('/api/kd-a15'); else fetch('/api/kd-b15');"
-    "var kdOther = new Object(); kdOther[location.hash] = 1;"
+    "var kdOther = new Object(); kdOther[window.name] = 1;"
     "if (kdOther[kdKey]) fetch('/api/kd-a5'); else fetch('/api/kd-b5');"
+    "var kdHashed = new Object(); kdHashed[location.hash] = 1;"
+    "if (kdHashed[kdKey]) fetch('/api/kd-a16'); else fetch('/api/kd-b16');"
+    "var kdBare = new Object(); kdBare['#'] = 1; kdBare['#x'] = 2; kdBare['#a b'] = 3;"
+    "if (kdBare[location.hash] === 1) fetch('/api/kd-a17');"
+    "if (kdBare[location.hash] === 2) fetch('/api/kd-b17');"
+    "if (kdBare[location.hash] === 3) fetch('/api/kd-a18');"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
