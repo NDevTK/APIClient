@@ -134,7 +134,7 @@ void resize_observer_entry_init(JSContext *ctx)
     JS_NewClass(JS_GetRuntime(ctx), g_class, &d);
     resize_observer_size_init(ctx);
 
-    g_key = JS_NewSymbol(ctx, "resizeObserverEntryState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "resizeObserverEntryState");
     CHECK(!JS_IsException(g_key), "the ResizeObserverEntry state slot key allocation failed");
     g_atom = JS_ValueToAtom(ctx, g_key);
     CHECK(g_atom != JS_ATOM_NULL, "the ResizeObserverEntry state slot key could not be interned");

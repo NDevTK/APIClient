@@ -1170,7 +1170,7 @@ void dom_token_list_init(JSContext *ctx)
     {
         int i;
         for (i = 0; i < TL_N; i++) {
-            g_key[i] = JS_NewSymbol(ctx, TL_MEMBERS[i], false);
+            g_key[i] = JS_NewPrivateSymbol(ctx, TL_MEMBERS[i]);
             CHECK(!JS_IsException(g_key[i]), "a DOMTokenList [SameObject] slot key could not be allocated");
             /* §3.3.10 [PutForwards=value] — the pair is (this member's name, "value") and the machine is
                core/idl_args.c's. Declared in the SAME loop as the slot key so a reflection added to the list
@@ -1178,8 +1178,8 @@ void dom_token_list_init(JSContext *ctx)
             g_put_forwards_id[i] = idl_setter_id_put_forwards(ctx, TL_MEMBERS[i], "value");
         }
     }
-    g_owner_key = JS_NewSymbol(ctx, "tokenListOwner", false);
-    g_which_key = JS_NewSymbol(ctx, "tokenListReflection", false);
+    g_owner_key = JS_NewPrivateSymbol(ctx, "tokenListOwner");
+    g_which_key = JS_NewPrivateSymbol(ctx, "tokenListReflection");
     CHECK(!JS_IsException(g_which_key) && !JS_IsException(g_owner_key),
           "the DOMTokenList slot keys could not be allocated");
     JS_NewClassID(JS_GetRuntime(ctx), &g_tl_class);

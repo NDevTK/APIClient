@@ -182,15 +182,15 @@ void html_script_init(JSContext *ctx)
     DCHECK(g_atom_started == JS_ATOM_NULL, "html_script_init ran twice in one runtime — the slot key is a "
                                            "Symbol, and a second one would leave every element already marked "
                                            "under the first key answering false under the second");
-    g_started_key = JS_NewSymbol(ctx, "scriptAlreadyStarted", false);
+    g_started_key = JS_NewPrivateSymbol(ctx, "scriptAlreadyStarted");
     CHECK(!JS_IsException(g_started_key), "the script already-started slot key allocation failed");
     g_atom_started = JS_ValueToAtom(ctx, g_started_key);
     CHECK(g_atom_started != JS_ATOM_NULL, "the script already-started slot key could not be interned");
-    g_force_async_key = JS_NewSymbol(ctx, "scriptForceAsync", false);
+    g_force_async_key = JS_NewPrivateSymbol(ctx, "scriptForceAsync");
     CHECK(!JS_IsException(g_force_async_key), "the script force-async slot key allocation failed");
     g_atom_force_async = JS_ValueToAtom(ctx, g_force_async_key);
     CHECK(g_atom_force_async != JS_ATOM_NULL, "the script force-async slot key could not be interned");
-    g_parser_doc_key = JS_NewSymbol(ctx, "scriptParserDocument", false);
+    g_parser_doc_key = JS_NewPrivateSymbol(ctx, "scriptParserDocument");
     CHECK(!JS_IsException(g_parser_doc_key), "the script parser-document slot key allocation failed");
     g_atom_parser_doc = JS_ValueToAtom(ctx, g_parser_doc_key);
     CHECK(g_atom_parser_doc != JS_ATOM_NULL, "the script parser-document slot key could not be interned");

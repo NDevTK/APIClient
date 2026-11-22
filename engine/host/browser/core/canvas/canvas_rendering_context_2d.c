@@ -1371,7 +1371,7 @@ void canvas_rendering_context_2d_init(JSContext *ctx)
         }
     }
 
-    g_state_key = JS_NewSymbol(ctx, "canvasRenderingContext2DState", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "canvasRenderingContext2DState");
     CHECK(!JS_IsException(g_state_key), "§4.12.5.1: the 2D context state slot key allocation failed");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     CHECK(g_atom_state != JS_ATOM_NULL, "§4.12.5.1: the 2D context state slot key could not be interned");

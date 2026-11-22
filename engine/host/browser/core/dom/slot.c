@@ -775,10 +775,10 @@ void slot_init(JSContext *ctx)
     static const IdlDictMember ASSIGNED_OPTS[] = { { "flatten", IDL_BOOLEAN } };  /* AssignedNodesOptions */
 
     DCHECK(!g_ready, "slot_init ran twice — §4.2.2 is declared once per AGENT");
-    g_assigned_key = JS_NewSymbol(ctx, "slot assigned nodes", true);
-    g_manual_key = JS_NewSymbol(ctx, "slot manually assigned nodes", true);
-    g_slot_of_key = JS_NewSymbol(ctx, "slottable assigned slot", true);
-    g_manual_of_key = JS_NewSymbol(ctx, "slottable manual slot assignment", true);
+    g_assigned_key = JS_NewPrivateSymbol(ctx, "slot assigned nodes");
+    g_manual_key = JS_NewPrivateSymbol(ctx, "slot manually assigned nodes");
+    g_slot_of_key = JS_NewPrivateSymbol(ctx, "slottable assigned slot");
+    g_manual_of_key = JS_NewPrivateSymbol(ctx, "slottable manual slot assignment");
     CHECK(JS_IsSymbol(g_assigned_key) && JS_IsSymbol(g_manual_key) && JS_IsSymbol(g_slot_of_key) &&
           JS_IsSymbol(g_manual_of_key), "§4.2.2's slot keys could not be minted");
     g_atom_assigned = JS_ValueToAtom(ctx, g_assigned_key);

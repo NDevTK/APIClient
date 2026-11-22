@@ -404,7 +404,7 @@ void html_form_named_declare(JSContext *ctx)
     idl_iface_implements(g_form_class, node_class_id());
     g_id_fn_step = idl_method_id_step(ctx, ARGS, 4, NULL, 0, &FN_DECL, 0);
     agent_state_id("element", &g_id_fn_step, "HTML §4.10.3 the form's named-access step declaration");
-    g_past_key = JS_NewSymbol(ctx, "pastNamesMap", false);
+    g_past_key = JS_NewPrivateSymbol(ctx, "pastNamesMap");
     CHECK(!JS_IsException(g_past_key), "the past names map slot key allocation failed");
     g_atom_past = JS_ValueToAtom(ctx, g_past_key);
     CHECK(g_atom_past != JS_ATOM_NULL, "the past names map slot key could not be interned");

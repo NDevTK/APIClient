@@ -165,7 +165,7 @@ void page_transition_event_init(JSContext *ctx)
     JSClassDef d = { "PageTransitionEvent" };
 
     DCHECK(!g_ready, "page_transition_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "pageTransitionEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "pageTransitionEventSlots");
     CHECK(!JS_IsException(g_key), "the PageTransitionEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_pte_class);
     JS_NewClass(JS_GetRuntime(ctx), g_pte_class, &d);

@@ -474,11 +474,11 @@ void media_list_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_list_class);
     JS_NewClass(JS_GetRuntime(ctx), g_list_class, &d);
     agent_state_class("element", &g_list_class, "CSSOM §4.4 \"The MediaList Interface\"'s class");
-    g_queries_key = JS_NewSymbol(ctx, "mediaListQueries", false);
+    g_queries_key = JS_NewPrivateSymbol(ctx, "mediaListQueries");
     CHECK(!JS_IsException(g_queries_key), "the MediaList slot key allocation failed");
     g_atom_queries = JS_ValueToAtom(ctx, g_queries_key);
     CHECK(g_atom_queries != JS_ATOM_NULL, "the MediaList slot key could not be interned");
-    g_owner_key = JS_NewSymbol(ctx, "mediaListOwner", false);
+    g_owner_key = JS_NewPrivateSymbol(ctx, "mediaListOwner");
     CHECK(!JS_IsException(g_owner_key), "the MediaList owner key allocation failed");
     g_atom_owner = JS_ValueToAtom(ctx, g_owner_key);
     CHECK(g_atom_owner != JS_ATOM_NULL, "the MediaList owner key could not be interned");

@@ -154,7 +154,7 @@ void animation_event_init(JSContext *ctx)
         JS_NewClassID(rt, &g_class);
         CHECK(JS_NewClass(rt, g_class, &def) == 0, "AnimationEvent's prototype slot could not be declared");
     }
-    g_key = JS_NewSymbol(ctx, "animationEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "animationEventSlots");
     CHECK(!JS_IsException(g_key), "the AnimationEvent slot key could not be allocated");
     g_id_ctor = idl_method_id_dict(ctx, CTOR_ARGS, 2, INIT, (int)(sizeof INIT / sizeof INIT[0]), js_ae_ctor, 0);
     idl_optional_from(1);   /* `optional AnimationEventInit animationEventInitDict = {}` */

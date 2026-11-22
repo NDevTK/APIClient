@@ -747,7 +747,7 @@ void mouse_event_init(JSContext *ctx)
     static const IdlArgType MODIFIER_STATE_ARGS[1] = { IDL_DOMSTRING };
 
     DCHECK(!g_ready, "mouse_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "mouseEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "mouseEventSlots");
     CHECK(!JS_IsException(g_key), "the MouseEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_me_class);
     JS_NewClass(JS_GetRuntime(ctx), g_me_class, &d);

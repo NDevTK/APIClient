@@ -1026,14 +1026,14 @@ void element_internals_declare(JSContext *ctx)
     agent_state_class("element", &g_states_class, "§4.13.7.5's CustomStateSet class");
     agent_state_class("element", &g_validity_class, "§4.10.21.1's ValidityState class");
 
-    g_target_key = JS_NewSymbol(ctx, "elementInternalsTarget", false);
-    g_attached_key = JS_NewSymbol(ctx, "attachedInternals", false);
-    g_face_key = JS_NewSymbol(ctx, "formAssociatedState", false);
-    g_states_key = JS_NewSymbol(ctx, "customStateSet", false);
-    g_aria_key = JS_NewSymbol(ctx, "internalContentAttributeMap", false);
-    g_setitems_key = JS_NewSymbol(ctx, "customStateSetValues", false);
-    g_vtarget_key = JS_NewSymbol(ctx, "validityStateTarget", false);
-    g_validity_key = JS_NewSymbol(ctx, "validityState", false);
+    g_target_key = JS_NewPrivateSymbol(ctx, "elementInternalsTarget");
+    g_attached_key = JS_NewPrivateSymbol(ctx, "attachedInternals");
+    g_face_key = JS_NewPrivateSymbol(ctx, "formAssociatedState");
+    g_states_key = JS_NewPrivateSymbol(ctx, "customStateSet");
+    g_aria_key = JS_NewPrivateSymbol(ctx, "internalContentAttributeMap");
+    g_setitems_key = JS_NewPrivateSymbol(ctx, "customStateSetValues");
+    g_vtarget_key = JS_NewPrivateSymbol(ctx, "validityStateTarget");
+    g_validity_key = JS_NewPrivateSymbol(ctx, "validityState");
     CHECK(!JS_IsException(g_validity_key), "the ValidityState cache key allocation failed");
     CHECK(!JS_IsException(g_target_key) && !JS_IsException(g_attached_key) && !JS_IsException(g_face_key) &&
           !JS_IsException(g_states_key) && !JS_IsException(g_aria_key) && !JS_IsException(g_setitems_key) &&

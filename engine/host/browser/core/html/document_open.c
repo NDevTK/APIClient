@@ -31,11 +31,11 @@ static bool    g_ready;
 void document_open_init(JSContext *ctx)
 {
     DCHECK(!g_ready, "document_open_init ran twice — the key is the AGENT's and is minted once in it");
-    g_key = JS_NewSymbol(ctx, "scriptCreatedParser", false);
+    g_key = JS_NewPrivateSymbol(ctx, "scriptCreatedParser");
     CHECK(!JS_IsException(g_key),
           "§8.4.2 step 3's script-created-parser key could not be allocated — without it `close()` cannot tell "
           "a parser §8.4.1 minted from one a document load left open, and would end the wrong parse");
-    g_snap_key = JS_NewSymbol(ctx, "scriptCreatedParserState", false);
+    g_snap_key = JS_NewPrivateSymbol(ctx, "scriptCreatedParserState");
     CHECK(!JS_IsException(g_snap_key), "§8.4.1's parser-state key could not be allocated");
     g_ready = true;
 }

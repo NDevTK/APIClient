@@ -627,7 +627,7 @@ void css_animations_init(JSContext *ctx)
         JS_NewClassID(rt, &g_class);
         CHECK(JS_NewClass(rt, g_class, &def) == 0, "CSSAnimation's prototype slot could not be declared");
     }
-    g_key = JS_NewSymbol(ctx, "cssAnimations", false);
+    g_key = JS_NewPrivateSymbol(ctx, "cssAnimations");
     CHECK(!JS_IsException(g_key), "the CSS animations key could not be allocated");
     agent_state_ptr("animation", &g_rt, "the runtime CSS Animations Level 2 §6.1 was declared in");
     agent_state_class("animation", &g_class, "CSS Animations Level 2 §6.1 CSSAnimation's prototype slot");

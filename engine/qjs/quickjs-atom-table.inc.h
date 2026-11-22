@@ -886,6 +886,32 @@ JSValue JS_NewSymbol(JSContext *ctx, const char *description, bool is_global)
     return symbol;
 }
 
+JSValue JS_NewPrivateSymbol(JSContext *ctx, const char *description)
+{
+    JSAtom atom;
+    JSValue symbol;
+
+    DCHECK(description != NULL, "an internal-slot key was minted with no description, which names it in a census");
+    atom = JS_NewAtom(ctx, description);
+    if (atom == JS_ATOM_NULL)
+        return JS_EXCEPTION;
+    symbol = JS_NewSymbolFromAtom(ctx, atom, JS_ATOM_TYPE_PRIVATE);
+    JS_FreeAtom(ctx, atom);
+    return symbol;
+}
+
+JSAtom JS_NewPrivateAtom(JSContext *ctx, const char *description)
+{
+    JSValue symbol = JS_NewPrivateSymbol(ctx, description);
+    JSAtom atom;
+
+    if (JS_IsException(symbol))
+        return JS_ATOM_NULL;
+    atom = JS_ValueToAtom(ctx, symbol);
+    JS_FreeValue(ctx, symbol);
+    return atom;
+}
+
 #define ATOM_GET_STR_BUF_SIZE 64
 
 static const char *JS_AtomGetStrRT(JSRuntime *rt, char *buf, int buf_size,

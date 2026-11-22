@@ -2290,7 +2290,7 @@ void media_element_declare(JSContext *ctx)
     agent_state_class("element", &g_media_class, "§4.8.11's HTMLMediaElement class");
     agent_state_class("element", &g_error_class, "§4.8.11.1's MediaError class");
     agent_state_class("element", &g_ranges_class, "§4.8.11.14's TimeRanges class");
-    g_state_key = JS_NewSymbol(ctx, "mediaElementState", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "mediaElementState");
     CHECK(!JS_IsException(g_state_key), "§4.8.11: the media element state slot key allocation failed");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     CHECK(g_atom_state != JS_ATOM_NULL, "§4.8.11: the media element state slot key could not be interned");

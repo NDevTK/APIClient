@@ -2390,7 +2390,7 @@ void html_link_declare(JSContext *ctx)
                      "machine are declared once per AGENT, and a second Symbol would leave every link element "
                      "that already carries its processing state under the first key answering as though it had "
                      "none under the second");
-    g_state_key = JS_NewSymbol(ctx, "linkProcessing", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "linkProcessing");
     CHECK(!JS_IsException(g_state_key),
           "HTML §4.6.8.20 Link type \"preload\": the link processing state key allocation failed");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);

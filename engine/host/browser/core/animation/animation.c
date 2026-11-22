@@ -1390,7 +1390,7 @@ void animation_init(JSContext *ctx)
         JS_NewClassID(rt, &g_class);
         CHECK(JS_NewClass(rt, g_class, &def) == 0, "Animation's prototype slot could not be declared");
     }
-    g_key = JS_NewSymbol(ctx, "animationSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "animationSlots");
     CHECK(!JS_IsException(g_key), "the Animation slot key could not be allocated");
     g_id_ctor = idl_method_id(ctx, CTOR_ARGS, 2, js_an_ctor, 0);
     idl_optional_from(0);   /* `optional AnimationEffect? effect = null, optional AnimationTimeline? timeline` */

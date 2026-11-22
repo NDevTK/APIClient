@@ -231,13 +231,13 @@ void event_target_init(JSContext *ctx)
 
     DCHECK(!g_ready, "event_target_init ran twice — one instance is one document");
     eh_assert_types();
-    g_key = JS_NewSymbol(ctx, "eventListeners", false);
+    g_key = JS_NewPrivateSymbol(ctx, "eventListeners");
     CHECK(!JS_IsException(g_key), "the event-listener key allocation failed");
-    g_click_flag_key = JS_NewSymbol(ctx, "clickInProgress", false);
+    g_click_flag_key = JS_NewPrivateSymbol(ctx, "clickInProgress");
     CHECK(!JS_IsException(g_click_flag_key), "HTML §6.5's click in progress flag key allocation failed");
-    g_handler_key = JS_NewSymbol(ctx, "eventHandlers", false);
+    g_handler_key = JS_NewPrivateSymbol(ctx, "eventHandlers");
     g_handler_marker = JS_NewObject(ctx);
-    g_uncompiled_key = JS_NewSymbol(ctx, "internalRawUncompiledHandler", false);
+    g_uncompiled_key = JS_NewPrivateSymbol(ctx, "internalRawUncompiledHandler");
     CHECK(!JS_IsException(g_handler_key) && !JS_IsException(g_handler_marker) &&
           !JS_IsException(g_uncompiled_key),
           "the event-handler key, marker or uncompiled-handler brand allocation failed");

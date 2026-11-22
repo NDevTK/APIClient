@@ -797,7 +797,7 @@ void css_math_value_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_array_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_array_class, &array_def) == 0,
           "CSSNumericArray: the class could not be declared");
-    g_items_key = JS_NewSymbol(ctx, "cssNumericArrayItems", false);
+    g_items_key = JS_NewPrivateSymbol(ctx, "cssNumericArrayItems");
     CHECK(!JS_IsException(g_items_key), "the CSSNumericArray slot key allocation failed");
     g_atom_items = JS_ValueToAtom(ctx, g_items_key);
     CHECK(g_atom_items != JS_ATOM_NULL, "the CSSNumericArray slot key could not be interned");

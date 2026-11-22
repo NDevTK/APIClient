@@ -2166,6 +2166,14 @@ JS_EXTERN JSValue JS_NewSettledPromise(JSContext *ctx, bool is_reject, JSValueCo
 JS_EXTERN int JS_SettleCapability(JSContext *ctx, JSValueConst fn, JSValueConst value);
 
 JS_EXTERN JSValue JS_NewSymbol(JSContext *ctx, const char *description, bool is_global);
+/* A key for an embedder's internal slot: ECMAScript §6.1.7.2 Object Internal Methods and Internal Slots, "Internal
+   slots are not object properties and they are not inherited", and Web IDL §3.8's platform objects hold their state
+   in such slots. The key is a §6.2.12 Private Name, which §10.1.11.1 OrdinaryOwnPropertyKeys never lists, so no
+   reflection names it; the caller keeps the value away from script, since script holding it could use it as a
+   key. A property under it is an ordinary shape slot, captured by the COW delta and the flow graph as any other. */
+JS_EXTERN JSValue JS_NewPrivateSymbol(JSContext *ctx, const char *description);
+/* The same key as an atom the caller owns (JS_FreeAtom), JS_ATOM_NULL on OOM. */
+JS_EXTERN JSAtom JS_NewPrivateAtom(JSContext *ctx, const char *description);
 
 typedef enum JSPromiseHookType {
     JS_PROMISE_HOOK_INIT,     // emitted when a new promise is created

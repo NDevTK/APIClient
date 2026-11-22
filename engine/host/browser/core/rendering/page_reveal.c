@@ -225,7 +225,7 @@ void page_reveal_init(JSContext *ctx)
     g_rt = JS_GetRuntime(ctx);
     g_atom_revealed = JS_NewAtom(ctx, "hasBeenRevealed");
     CHECK(g_atom_revealed != JS_ATOM_NULL, "§7.4.6.3's own key could not be interned");
-    g_key = JS_NewSymbol(ctx, "pageRevealSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "pageRevealSlots");
     CHECK(!JS_IsException(g_key), "the PageRevealEvent slot key allocation failed");
     {
         JSClassDef d = { "PageRevealEvent" };

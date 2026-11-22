@@ -231,7 +231,7 @@ void before_unload_event_init(JSContext *ctx)
     JSClassDef d = { "BeforeUnloadEvent" };
 
     DCHECK(!g_ready, "before_unload_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "beforeUnloadEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "beforeUnloadEventSlots");
     CHECK(!JS_IsException(g_key), "the BeforeUnloadEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_bue_class);
     JS_NewClass(JS_GetRuntime(ctx), g_bue_class, &d);

@@ -1495,7 +1495,7 @@ void lock_manager_init(JSContext *ctx)
     /* ONE KEY FOR BOTH KINDS OF RECORD. A LockManager's record and a Lock's are read off objects of two
        different classes, so one symbol cannot confuse them: a brand check has already decided which interface
        the receiver implements before the slot is read. */
-    g_lock_key = JS_NewSymbol(ctx, "webLocksInternal", false);
+    g_lock_key = JS_NewPrivateSymbol(ctx, "webLocksInternal");
     CHECK(!JS_IsException(g_lock_key), "the Web Locks slot key allocation failed");
     JS_NewClassID(rt, &g_manager_class);
     CHECK(JS_NewClass(rt, g_manager_class, &mdef) == 0,

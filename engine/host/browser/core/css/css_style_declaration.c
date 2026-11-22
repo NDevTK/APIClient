@@ -6548,8 +6548,8 @@ void cssom_init(JSContext *ctx)
           "the CSS parser's selector state could not be allocated");
     g_selectors = lxb_css_parser_selectors(g_parser);
     CHECK(g_selectors != NULL, "the CSS parser accepted its selector state and then reported none");
-    g_decl_key = JS_NewSymbol(ctx, "cssDeclarationBlock", false);
-    g_inline_key = JS_NewSymbol(ctx, "elementInlineStyle", false);
+    g_decl_key = JS_NewPrivateSymbol(ctx, "cssDeclarationBlock");
+    g_inline_key = JS_NewPrivateSymbol(ctx, "elementInlineStyle");
     CHECK(!JS_IsException(g_decl_key) && !JS_IsException(g_inline_key),
           "the CSS declaration block key allocations failed");
     {

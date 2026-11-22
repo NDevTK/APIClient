@@ -107,22 +107,14 @@ static int     g_ready;
    structural rather than a policy: this component holds nothing, the promise holds a marker, and the marker
    dies with the promise. It costs nothing in fidelity because membership is only ever ASKED with the promise in
    hand: §8.1.6.4's handle arm is the sole reader, and "is p in global g's set" is exactly "does p carry g's
-   marker". The marker is a per-realm token object (g_marker_slot), never the realm's `rejectionhandled` driver:
-   the stamp is page-visible, and the driver is a host task's steps no page may call or queue. A promise enters
-   at most one set (it rejects once, so it is appended to one global's about-to-be-notified list), which is why
-   a single-valued stamp is a set membership and not a lossy one.
-   AND IT IS PAGE-VISIBLE, WHICH IS WHY NOTHING HERE ASSERTS ITS ABSENCE. `Object.getOwnPropertySymbols` lists
-   an ordinary Symbol key, so a page can read the marker off one of its own outstanding promises and stamp it
-   onto another. That buys it a spurious `rejectionhandled` at its own global — which it can already fire with
-   `window.dispatchEvent(new PromiseRejectionEvent("rejectionhandled", {promise: p}))`, legal per this very
-   section's IDL — so the forgery grants nothing, and an assert on the stamp's absence would be a DCHECK on
-   attacker input, which is banned. The removal below CAN assert, because no page code runs between its
-   membership read and its delete. */
+   marker". The marker is a per-realm token object (g_marker_slot), never the realm's `rejectionhandled` driver,
+   which is a host task's steps no page may call or queue. A promise enters at most one set (it rejects once, so
+   it is appended to one global's about-to-be-notified list), which is why a single-valued stamp is a set
+   membership and not a lossy one. The key is a private name (JS_NewPrivateSymbol), so no reflection lists the
+   stamp and a page can neither read it off one promise nor put it on another. */
 static JSValue g_out_key = JS_UNDEFINED;
-/* PromiseRejectionEvent: its prototype, and the Symbol its two slots live under — the same shape Event uses for
-   its own. A claim that a page "cannot forge a slot bag it cannot name" stood here and is FALSE of an ordinary
-   Symbol: `Object.getOwnPropertySymbols` on the event a listener is handed names it. What the slot buys is that
-   the bag is not a property LOOKUP (see pre_slot) and is not writable; it is not a capability boundary. */
+/* PromiseRejectionEvent: its prototype, and the private Symbol its two slots live under — the same shape Event
+   uses for its own. The bag is read as an own slot, never a property lookup (see pre_slot). */
 /* PER REALM, for the reason event.c states — a C member runs in the realm that DEFINED it. Held in quickjs's
    own per-context class-proto slot. */
 /* THE CLASS ID IS AGENT STATE AND IS GIVEN BACK AT 0 — core/agent_state.h states the one policy and the
@@ -635,10 +627,10 @@ void unhandled_rejection_init(JSContext *ctx)
 {
     DCHECK(!g_ready, "unhandled_rejection_init ran twice — one instance is one document");
     g_list_slot = realm_value_declare(ctx, "§8.1.3.3 about-to-be-notified rejected promises list");
-    g_pre_key = JS_NewSymbol(ctx, "promiseRejectionSlots", false);
+    g_pre_key = JS_NewPrivateSymbol(ctx, "promiseRejectionSlots");
     CHECK(!JS_IsException(g_pre_key), "the PromiseRejectionEvent slot key allocation failed");
     /* §8.1.3.3's weak set has no allocation of its own — see g_out_key. This is the whole of it. */
-    g_out_key = JS_NewSymbol(ctx, "outstandingRejectedPromise", false);
+    g_out_key = JS_NewPrivateSymbol(ctx, "outstandingRejectedPromise");
     CHECK(!JS_IsException(g_out_key), "the outstanding-rejected-promises marker key allocation failed");
     {
         JSClassDef d = { "PromiseRejectionEvent" };

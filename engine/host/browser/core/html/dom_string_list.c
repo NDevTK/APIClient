@@ -216,7 +216,7 @@ void dom_string_list_init(JSContext *ctx)
     idl_indexed_declare(&DOM_STRING_LIST_INDEXED);
     JS_NewClassID(JS_GetRuntime(ctx), &g_list_class);
     JS_NewClass(JS_GetRuntime(ctx), g_list_class, &d);
-    g_strings_key = JS_NewSymbol(ctx, "domStringListStrings", false);
+    g_strings_key = JS_NewPrivateSymbol(ctx, "domStringListStrings");
     CHECK(!JS_IsException(g_strings_key), "the DOMStringList slot key allocation failed");
     g_atom_strings = JS_ValueToAtom(ctx, g_strings_key);
     CHECK(g_atom_strings != JS_ATOM_NULL, "the DOMStringList slot key could not be interned");

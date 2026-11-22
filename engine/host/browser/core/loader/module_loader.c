@@ -370,7 +370,7 @@ void module_loader_install(JSContext *ctx)
     /* §8.1.6.7.1's resolveFunction is CreateBuiltinFunction(steps, 1, "resolve", « »): one argument, which
        step 1 converts with ToString. */
     g_ml_resolve_id = idl_method_id_step(ctx, RESOLVE_ARGS, 1, NULL, 0, &ml_resolve_decl, 0);
-    key = JS_NewSymbol(ctx, "importMetaResolveBase", false);
+    key = JS_NewPrivateSymbol(ctx, "importMetaResolveBase");
     CHECK(!JS_IsException(key), "the import.meta.resolve base URL slot key could not be allocated");
     g_ml_base_atom = JS_ValueToAtom(ctx, key);
     JS_FreeValue(ctx, key);

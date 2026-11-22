@@ -21,7 +21,7 @@ static JSAtom g_atom_length = JS_ATOM_NULL;
 
 void intl_service_init(JSContext *ctx)
 {
-    g_slots_key = JS_NewSymbol(ctx, "intlSlots", false);
+    g_slots_key = JS_NewPrivateSymbol(ctx, "intlSlots");
     CHECK(!JS_IsException(g_slots_key), "the Intl slot record key could not be allocated");
     g_atom_slots = JS_ValueToAtom(ctx, g_slots_key);
     g_atom_length = JS_NewAtom(ctx, "length");

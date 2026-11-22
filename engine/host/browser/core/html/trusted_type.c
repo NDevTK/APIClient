@@ -128,7 +128,7 @@ void trusted_type_init(JSContext *ctx)
         idl_this_iface(TT_IS[k], TT_NAME[k]);
         agent_state_id("trusted_types", &g_id_stringify[k], "Trusted Types §2.2's stringifier and toJSON()");
     }
-    g_data_key = JS_NewSymbol(ctx, "trustedTypeData", false);
+    g_data_key = JS_NewPrivateSymbol(ctx, "trustedTypeData");
     CHECK(!JS_IsException(g_data_key), "the Trusted Type data key could not be allocated");
     g_data_atom = JS_ValueToAtom(ctx, g_data_key);
     CHECK(g_data_atom != JS_ATOM_NULL, "the Trusted Type data key could not be interned");

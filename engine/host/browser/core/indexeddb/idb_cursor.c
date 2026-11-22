@@ -1486,7 +1486,7 @@ void idb_cursor_init(JSContext *ctx)
     static const IdlArgType VALUE_ARGS[1] = { IDL_ANY };
 
     DCHECK(!g_ready, "idb_cursor_init ran twice — one instance is one document is one agent");
-    g_key = JS_NewSymbol(ctx, "idbCursorState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "idbCursorState");
     CHECK(!JS_IsException(g_key), "the IDBCursor slot key allocation failed");
     g_cursor_rt = rt;
     JS_NewClassID(rt, &g_cursor_class);

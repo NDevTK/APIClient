@@ -209,7 +209,7 @@ void hash_change_event_init(JSContext *ctx)
     JSClassDef d = { "HashChangeEvent" };
 
     DCHECK(!g_ready, "hash_change_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "hashChangeEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "hashChangeEventSlots");
     CHECK(!JS_IsException(g_key), "the HashChangeEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_hce_class);
     JS_NewClass(JS_GetRuntime(ctx), g_hce_class, &d);

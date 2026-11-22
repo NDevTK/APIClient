@@ -253,7 +253,7 @@ void trusted_type_policy_init(JSContext *ctx)
         idl_this_iface(trusted_type_policy_is, "TrustedTypePolicy");
         agent_state_id("trusted_types", &g_id_create[k], "Trusted Types §2.3.3's create* member");
     }
-    g_slots_key = JS_NewSymbol(ctx, "trustedTypePolicy", false);
+    g_slots_key = JS_NewPrivateSymbol(ctx, "trustedTypePolicy");
     CHECK(!JS_IsException(g_slots_key), "the TrustedTypePolicy record key could not be allocated");
     g_slots_atom = JS_ValueToAtom(ctx, g_slots_key);
     CHECK(g_slots_atom != JS_ATOM_NULL, "the TrustedTypePolicy record key could not be interned");

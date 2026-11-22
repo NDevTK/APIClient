@@ -305,7 +305,7 @@ void storage_event_init(JSContext *ctx)
     DCHECK(storage_class_id() != 0,
            "StorageEvent was declared before HTML §12.2.1's Storage class existed — §12.2.4's `storageArea` "
            "brands against it, so core/platform.c's `storage` row must precede its `event` row");
-    g_key = JS_NewSymbol(ctx, "storageEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "storageEventSlots");
     CHECK(!JS_IsException(g_key), "the StorageEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_se_class);
     JS_NewClass(JS_GetRuntime(ctx), g_se_class, &d);

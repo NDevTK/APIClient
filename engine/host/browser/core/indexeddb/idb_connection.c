@@ -1008,7 +1008,7 @@ void idb_connection_init(JSContext *ctx)
     };
 
     DCHECK(!g_ready, "idb_connection_init ran twice — one instance is one document is one agent");
-    g_key = JS_NewSymbol(ctx, "idbDatabaseState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "idbDatabaseState");
     CHECK(!JS_IsException(g_key), "the IDBDatabase slot key allocation failed");
     g_conn_rt = rt;
     JS_NewClassID(rt, &g_conn_class);

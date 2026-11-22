@@ -3265,18 +3265,18 @@ void html_form_declare(JSContext *ctx)
        invention sitting on every form-associated element where a page can see it. Minted once per AGENT,
        beside the member declarations, because the key identifies the same slot in every realm. */
     DCHECK(JS_IsUndefined(g_owner_key), "html_form_declare ran twice — one instance is one agent");
-    g_owner_key = JS_NewSymbol(ctx, "formOwner", false);
+    g_owner_key = JS_NewPrivateSymbol(ctx, "formOwner");
     CHECK(!JS_IsException(g_owner_key), "the form-owner slot key allocation failed");
     g_atom_owner = JS_ValueToAtom(ctx, g_owner_key);
     CHECK(g_atom_owner != JS_ATOM_NULL, "the form-owner slot key could not be interned");
     html_form_named_declare(ctx);   /* §4.10.3's named properties: the class every form element is wrapped with */
     /* §4.10.22.3's own per-form boolean, under a Symbol of its own for the same reason: step 5's
        non-reentrancy is state ON THE FORM, and a page must not be able to see or write it. */
-    g_firing_key = JS_NewSymbol(ctx, "firingSubmissionEvents", false);
+    g_firing_key = JS_NewPrivateSymbol(ctx, "firingSubmissionEvents");
     CHECK(!JS_IsException(g_firing_key), "the firing-submission-events slot key allocation failed");
     g_atom_firing = JS_ValueToAtom(ctx, g_firing_key);
     CHECK(g_atom_firing != JS_ATOM_NULL, "the firing-submission-events slot key could not be interned");
-    g_planned_key = JS_NewSymbol(ctx, "plannedNavigation", false);
+    g_planned_key = JS_NewPrivateSymbol(ctx, "plannedNavigation");
     CHECK(!JS_IsException(g_planned_key), "the planned-navigation slot key allocation failed");
     g_atom_planned = JS_ValueToAtom(ctx, g_planned_key);
     CHECK(g_atom_planned != JS_ATOM_NULL, "the planned-navigation slot key could not be interned");

@@ -6101,7 +6101,7 @@ void node_init(JSContext *ctx)
     DCHECK(g_atom_pi_attrs == JS_ATOM_NULL,
            "node_init ran twice in one runtime — §4.13's attribute-map slot key is a Symbol, so a second one "
            "would leave every map written under the first invisible under the second");
-    g_pi_attrs_key = JS_NewSymbol(ctx, "processingInstructionAttributeMap", false);
+    g_pi_attrs_key = JS_NewPrivateSymbol(ctx, "processingInstructionAttributeMap");
     CHECK(!JS_IsException(g_pi_attrs_key),
           "§4.13's attribute-map slot key allocation failed");
     g_atom_pi_attrs = JS_ValueToAtom(ctx, g_pi_attrs_key);

@@ -918,10 +918,10 @@ void shadow_root_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_sr_class);
     JS_NewClass(JS_GetRuntime(ctx), g_sr_class, &d);
     node_claim_type(LXB_DOM_NODE_TYPE_SHADOW_ROOT, g_sr_class);
-    g_slots_key = JS_NewSymbol(ctx, "ShadowRoot §4.8 record", true);
+    g_slots_key = JS_NewPrivateSymbol(ctx, "ShadowRoot §4.8 record");
     CHECK(JS_IsSymbol(g_slots_key), "§4.8's record key could not be minted");
     g_atom_slots = JS_ValueToAtom(ctx, g_slots_key);
-    g_shadow_key = JS_NewSymbol(ctx, "Element shadow root", true);
+    g_shadow_key = JS_NewPrivateSymbol(ctx, "Element shadow root");
     CHECK(JS_IsSymbol(g_shadow_key), "§4.9's shadow-root association key could not be minted");
     g_atom_shadow = JS_ValueToAtom(ctx, g_shadow_key);
     g_id_attach = idl_method_id_step(ctx, ATTACH_ARGS, 1, SHADOW_ROOT_INIT,

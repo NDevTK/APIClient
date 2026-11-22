@@ -181,7 +181,7 @@ void input_device_capabilities_init(JSContext *ctx)
     JSClassDef d = { "InputDeviceCapabilities" };
 
     DCHECK(!g_ready, "input_device_capabilities_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "inputDeviceCapabilitiesSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "inputDeviceCapabilitiesSlots");
     CHECK(!JS_IsException(g_key), "the InputDeviceCapabilities slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_idc_class);
     JS_NewClass(JS_GetRuntime(ctx), g_idc_class, &d);

@@ -415,7 +415,7 @@ void media_query_list_init(JSContext *ctx)
         CHECK(JS_NewClass(rt, g_ev_class, &ev) == 0,
               "MediaQueryListEvent: the per-realm prototype slot could not be declared");
     }
-    g_ev_key = JS_NewSymbol(ctx, "mediaQueryListEventSlots", false);
+    g_ev_key = JS_NewPrivateSymbol(ctx, "mediaQueryListEventSlots");
     CHECK(!JS_IsException(g_ev_key), "the MediaQueryListEvent slot key allocation failed");
     g_id_match = idl_method_id(ctx, MATCH_ARGS, 1, js_match_media, 0);
     g_id_add = idl_method_id(ctx, LISTENER_ARGS, 1, js_mql_add_listener, 0);

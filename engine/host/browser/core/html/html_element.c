@@ -1166,7 +1166,7 @@ void html_element_init(JSContext *ctx)
     global_attributes_declare(ctx);
     /* §3.2.2 dataset — on HTMLElement, which is where the IDL puts it. */
     dom_string_map_init(ctx);
-    g_dataset_key = JS_NewAtom(ctx, "__datasetSlot");
+    g_dataset_key = JS_NewPrivateAtom(ctx, "datasetSlot");
     CHECK(g_dataset_key != JS_ATOM_NULL, "the dataset slot key could not be interned");
     /* CSSOM VIEW §7's `partial interface HTMLElement`, whose getters are installed per realm below. */
     html_element_view_init(ctx);

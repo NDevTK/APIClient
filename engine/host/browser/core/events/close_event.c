@@ -134,7 +134,7 @@ void close_event_init(JSContext *ctx)
     JSClassDef d = { "CloseEvent" };
 
     DCHECK(!g_ready, "close_event_init ran twice; the interface is declared once per agent");
-    g_key = JS_NewSymbol(ctx, "closeEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "closeEventSlots");
     CHECK(!JS_IsException(g_key), "the CloseEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_ce_class);
     JS_NewClass(JS_GetRuntime(ctx), g_ce_class, &d);

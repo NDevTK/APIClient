@@ -777,7 +777,7 @@ void idb_request_init(JSContext *ctx)
     JSRuntime *rt = JS_GetRuntime(ctx);
 
     DCHECK(!g_ready, "idb_request_init ran twice — one instance is one document is one agent");
-    g_key = JS_NewSymbol(ctx, "idbRequestState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "idbRequestState");
     CHECK(!JS_IsException(g_key), "the IDBRequest slot key allocation failed");
     g_req_rt = rt;
     JS_NewClassID(rt, &g_req_class);

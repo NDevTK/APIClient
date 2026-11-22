@@ -279,7 +279,7 @@ void file_list_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_fl_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_fl_class, &def) == 0,
           "FileList: the per-realm prototype slot could not be declared");
-    g_files_key = JS_NewSymbol(ctx, "fileListFiles", false);
+    g_files_key = JS_NewPrivateSymbol(ctx, "fileListFiles");
     CHECK(!JS_IsException(g_files_key), "the FileList slot key allocation failed");
     g_files_atom = JS_ValueToAtom(ctx, g_files_key);
     CHECK(g_files_atom != JS_ATOM_NULL, "the FileList slot key could not be interned");

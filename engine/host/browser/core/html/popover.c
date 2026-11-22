@@ -2428,7 +2428,7 @@ void popover_declare(JSContext *ctx)
     DCHECK(g_id_show < 0, "popover_declare ran twice — the slot keys and the three members' pool ids are the "
                           "AGENT's");
     for (i = 0; i < PS_SLOT_N; i++) {
-        g_slot_key[i] = JS_NewSymbol(ctx, PS_SLOT_NAME[i], false);
+        g_slot_key[i] = JS_NewPrivateSymbol(ctx, PS_SLOT_NAME[i]);
         CHECK(!JS_IsException(g_slot_key[i]), "a §6.12 popover state slot key allocation failed");
         g_slot_atom[i] = JS_ValueToAtom(ctx, g_slot_key[i]);
         CHECK(g_slot_atom[i] != JS_ATOM_NULL, "a §6.12 popover state slot key could not be interned");

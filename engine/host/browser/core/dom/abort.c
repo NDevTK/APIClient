@@ -131,7 +131,7 @@ static void abort_build_agent(JSContext *ctx);
 void abort_init(JSContext *ctx)
 {
     DCHECK(!g_ready, "abort_init ran twice — one instance is one document");
-    g_key = JS_NewSymbol(ctx, "abortState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "abortState");
     CHECK(!JS_IsException(g_key), "the AbortSignal slot key allocation failed");
     /* EVERY STATIC THIS COMPONENT HOLDS FOR THE WHOLE AGENT, DECLARED BESIDE THE LINE THAT SETS IT
        (core/agent_state.h). Until this component's release reached core/platform.c's column, not one of them

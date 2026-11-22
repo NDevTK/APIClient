@@ -3332,7 +3332,7 @@ void element_init(JSContext *ctx)
     idl_iface_brand(node_class_id());
     idl_iface_narrow(attr_is);
 
-    g_attrs_key = JS_NewAtom(ctx, "__attributesSlot");
+    g_attrs_key = JS_NewPrivateAtom(ctx, "attributesSlot");
     CHECK(g_attrs_key != JS_ATOM_NULL, "the attributes slot key could not be interned");
     /* Selectors 4 §17.3's matching arena, before anything that can run a query. It is the AGENT's and not a
        machine's, which is what lets a selector walk park and fork with nothing lexbor-shaped in its state. */

@@ -719,7 +719,7 @@ void pointer_event_init(JSContext *ctx)
     JSClassDef d = { "PointerEvent" };
 
     DCHECK(!g_ready, "pointer_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "pointerEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "pointerEventSlots");
     CHECK(!JS_IsException(g_key), "the PointerEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_pe_class);
     JS_NewClass(JS_GetRuntime(ctx), g_pe_class, &d);

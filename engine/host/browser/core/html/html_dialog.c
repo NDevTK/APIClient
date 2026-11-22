@@ -1952,7 +1952,7 @@ void html_dialog_declare(JSContext *ctx)
     g_toggle_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_dialog_toggle_def);   /* with the agent */
     CHECK(g_toggle_stepid >= 0, "§4.11.4's toggle task machine could not be registered with this runtime");
     for (i = 0; i < DS_SLOT_N; i++) {
-        g_slot_key[i] = JS_NewSymbol(ctx, DS_SLOT_NAME[i], false);
+        g_slot_key[i] = JS_NewPrivateSymbol(ctx, DS_SLOT_NAME[i]);
         CHECK(!JS_IsException(g_slot_key[i]), "a §4.11.4 dialog state slot key allocation failed");
         g_slot_atom[i] = JS_ValueToAtom(ctx, g_slot_key[i]);
         CHECK(g_slot_atom[i] != JS_ATOM_NULL, "a §4.11.4 dialog state slot key could not be interned");

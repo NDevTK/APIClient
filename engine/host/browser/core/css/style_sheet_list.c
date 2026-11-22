@@ -508,10 +508,10 @@ void style_sheet_list_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_list_class);
     JS_NewClass(JS_GetRuntime(ctx), g_list_class, &d);
     agent_state_class("element", &g_list_class, "CSSOM §6.2.2 \"The StyleSheetList Interface\"'s class");
-    g_sheets_key = JS_NewSymbol(ctx, "cssStyleSheets", false);
-    g_view_key = JS_NewSymbol(ctx, "styleSheetsView", false);
-    g_holder_key = JS_NewSymbol(ctx, "cssStyleSheetHolder", false);
-    g_backing_key = JS_NewSymbol(ctx, "styleSheetListBacking", false);
+    g_sheets_key = JS_NewPrivateSymbol(ctx, "cssStyleSheets");
+    g_view_key = JS_NewPrivateSymbol(ctx, "styleSheetsView");
+    g_holder_key = JS_NewPrivateSymbol(ctx, "cssStyleSheetHolder");
+    g_backing_key = JS_NewPrivateSymbol(ctx, "styleSheetListBacking");
     CHECK(!JS_IsException(g_sheets_key) && !JS_IsException(g_view_key) && !JS_IsException(g_holder_key) &&
           !JS_IsException(g_backing_key), "the §6.2 slot key allocations failed");
     g_atom_sheets = JS_ValueToAtom(ctx, g_sheets_key);

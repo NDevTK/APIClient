@@ -174,7 +174,7 @@ void dom_rect_list_init(JSContext *ctx)
     idl_indexed_declare(&DOM_RECT_LIST_INDEXED);
     JS_NewClassID(JS_GetRuntime(ctx), &g_list_class);
     JS_NewClass(JS_GetRuntime(ctx), g_list_class, &d);
-    g_rects_key = JS_NewSymbol(ctx, "domRectListRects", false);
+    g_rects_key = JS_NewPrivateSymbol(ctx, "domRectListRects");
     CHECK(!JS_IsException(g_rects_key), "the DOMRectList slot key allocation failed");
     g_atom_rects = JS_ValueToAtom(ctx, g_rects_key);
     CHECK(g_atom_rects != JS_ATOM_NULL, "the DOMRectList slot key could not be interned");

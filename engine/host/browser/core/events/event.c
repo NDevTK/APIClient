@@ -944,7 +944,7 @@ void event_init(JSContext *ctx)
     static const IdlArgType INIT_ARGS[3] = { IDL_DOMSTRING, IDL_BOOLEAN, IDL_BOOLEAN };
 
     DCHECK(!g_ready, "event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "eventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "eventSlots");
     CHECK(!JS_IsException(g_key), "the Event slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_event_class);
     JS_NewClass(JS_GetRuntime(ctx), g_event_class, &d);

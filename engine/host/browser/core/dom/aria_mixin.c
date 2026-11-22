@@ -532,7 +532,7 @@ void aria_mixin_init(JSContext *ctx)
             DCHECK(strcmp(ARIA_ELS[i].idl, ARIA_ELS[j].idl) && strcmp(ARIA_ELS[i].attr, ARIA_ELS[j].attr),
                    "an ARIAMixin element reflection is declared twice");
 
-    g_state_key = JS_NewSymbol(ctx, "ariaExplicitlySetElements", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "ariaExplicitlySetElements");
     CHECK(!JS_IsException(g_state_key), "the ARIAMixin state key allocation failed");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     CHECK(g_atom_state != JS_ATOM_NULL, "the ARIAMixin state key could not be interned");

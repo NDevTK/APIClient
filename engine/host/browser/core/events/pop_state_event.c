@@ -197,7 +197,7 @@ void pop_state_event_init(JSContext *ctx)
     JSClassDef d = { "PopStateEvent" };
 
     DCHECK(!g_ready, "pop_state_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "popStateEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "popStateEventSlots");
     CHECK(!JS_IsException(g_key), "the PopStateEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_pse_class);
     JS_NewClass(JS_GetRuntime(ctx), g_pse_class, &d);

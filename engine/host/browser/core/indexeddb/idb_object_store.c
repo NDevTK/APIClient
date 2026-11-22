@@ -1926,7 +1926,7 @@ void idb_object_store_init(JSContext *ctx)
     };
 
     DCHECK(!g_ready, "idb_object_store_init ran twice — one instance is one document is one agent");
-    g_key = JS_NewSymbol(ctx, "idbObjectStoreState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "idbObjectStoreState");
     CHECK(!JS_IsException(g_key), "the IDBObjectStore slot key allocation failed");
     g_os_rt = rt;
     JS_NewClassID(rt, &g_os_class);

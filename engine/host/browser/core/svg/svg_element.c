@@ -114,7 +114,7 @@ void svg_element_init(JSContext *ctx)
     /* `element`, the row whose release gives this slot back (core/agent_state.h): this component is declared
        from element_init and released from element_free. */
     agent_state_class("element", &g_class, "SVG 2 §4.4.1's SVGElement class");
-    g_class_name_key = JS_NewAtom(ctx, "__svgClassNameSlot");
+    g_class_name_key = JS_NewPrivateAtom(ctx, "svgClassNameSlot");
     CHECK(g_class_name_key != JS_ATOM_NULL, "the className slot key could not be interned");
     svg_animated_string_init(ctx);
     g_ready = 1;

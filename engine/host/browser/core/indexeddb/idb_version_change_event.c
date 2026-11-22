@@ -290,7 +290,7 @@ void idb_version_change_event_init(JSContext *ctx)
     JSClassDef d = { "IDBVersionChangeEvent" };
 
     DCHECK(!g_ready, "idb_version_change_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "idbVersionChangeEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "idbVersionChangeEventSlots");
     CHECK(!JS_IsException(g_key), "the IDBVersionChangeEvent slot key allocation failed");
     g_vce_rt = JS_GetRuntime(ctx);
     JS_NewClassID(g_vce_rt, &g_vce_class);

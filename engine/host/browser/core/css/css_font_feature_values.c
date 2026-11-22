@@ -685,11 +685,11 @@ void css_font_feature_values_init(JSContext *ctx)
     agent_state_class("element", &g_map_class,
                       "css-fonts-4 §12.2 \"The CSSFontFeatureValuesRule interface\"'s CSSFontFeatureValuesMap "
                       "class, and this component's latch");
-    g_entries_key = JS_NewSymbol(ctx, "cssFontFeatureValuesEntries", false);
+    g_entries_key = JS_NewPrivateSymbol(ctx, "cssFontFeatureValuesEntries");
     CHECK(!JS_IsException(g_entries_key), "the CSSFontFeatureValuesMap entry-slot key allocation failed");
     g_atom_entries = JS_ValueToAtom(ctx, g_entries_key);
     CHECK(g_atom_entries != JS_ATOM_NULL, "the CSSFontFeatureValuesMap entry-slot key could not be interned");
-    g_kind_key = JS_NewSymbol(ctx, "cssFontFeatureValuesKind", false);
+    g_kind_key = JS_NewPrivateSymbol(ctx, "cssFontFeatureValuesKind");
     CHECK(!JS_IsException(g_kind_key), "the CSSFontFeatureValuesMap kind-slot key allocation failed");
     g_atom_kind = JS_ValueToAtom(ctx, g_kind_key);
     CHECK(g_atom_kind != JS_ATOM_NULL, "the CSSFontFeatureValuesMap kind-slot key could not be interned");

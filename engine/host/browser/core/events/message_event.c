@@ -420,7 +420,7 @@ void message_event_init(JSContext *ctx)
     };
 
     DCHECK(!g_ready, "message_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "messageEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "messageEventSlots");
     CHECK(!JS_IsException(g_key), "the MessageEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_me_class);
     JS_NewClass(JS_GetRuntime(ctx), g_me_class, &d);

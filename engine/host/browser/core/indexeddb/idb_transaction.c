@@ -1648,7 +1648,7 @@ void idb_transaction_init(JSContext *ctx)
     JSRuntime *rt = JS_GetRuntime(ctx);
 
     DCHECK(!g_ready, "idb_transaction_init ran twice — one instance is one document is one agent");
-    g_key = JS_NewSymbol(ctx, "idbTransactionState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "idbTransactionState");
     CHECK(!JS_IsException(g_key), "the IDBTransaction slot key allocation failed");
     g_tx_rt = rt;
     JS_NewClassID(rt, &g_tx_class);

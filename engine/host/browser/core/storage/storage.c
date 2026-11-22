@@ -982,7 +982,7 @@ void storage_init(JSContext *ctx)
     JSClassDef d = { "Storage", NULL, NULL, NULL, &STORAGE_EXOTIC };
 
     DCHECK(!g_ready, "storage_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "storageSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "storageSlots");
     CHECK(!JS_IsException(g_key), "the Storage slot key could not be allocated");
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_class, &d) == 0, "the Storage class could not be registered");

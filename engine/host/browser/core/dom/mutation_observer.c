@@ -934,10 +934,10 @@ void mutation_observer_init(JSContext *ctx)
     agent_state_class("element", &g_mo_class, "DOM §4.3.1 \"Interface MutationObserver\"'s class");
     mutation_record_init(ctx);
 
-    g_mo_key = JS_NewSymbol(ctx, "mutationObserverState", false);
+    g_mo_key = JS_NewPrivateSymbol(ctx, "mutationObserverState");
     CHECK(!JS_IsException(g_mo_key), "the MutationObserver state slot key allocation failed");
     g_atom_mo = JS_ValueToAtom(ctx, g_mo_key);
-    g_ro_key = JS_NewSymbol(ctx, "registeredObserverList", false);
+    g_ro_key = JS_NewPrivateSymbol(ctx, "registeredObserverList");
     CHECK(!JS_IsException(g_ro_key), "the registered observer list slot key allocation failed");
     g_atom_ro = JS_ValueToAtom(ctx, g_ro_key);
     g_atom_queued = JS_NewAtom(ctx, "queued");

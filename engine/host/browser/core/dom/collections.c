@@ -1205,8 +1205,8 @@ void collections_init(JSContext *ctx)
     DCHECK(!g_ready, "collections_init ran twice — the interfaces are declared once per AGENT");
     idl_indexed_declare(&NODELIST_INDEXED);
     idl_indexed_declare(&HTMLCOLL_INDEXED);
-    g_key = JS_NewSymbol(ctx, "collectionSlots", false);
-    g_cache_key = JS_NewSymbol(ctx, "collectionCache", false);
+    g_key = JS_NewPrivateSymbol(ctx, "collectionSlots");
+    g_cache_key = JS_NewPrivateSymbol(ctx, "collectionCache");
     CHECK(!JS_IsException(g_key) && !JS_IsException(g_cache_key),
           "the collection slot keys could not be allocated");
     JS_NewClassID(JS_GetRuntime(ctx), &g_nodelist_class);

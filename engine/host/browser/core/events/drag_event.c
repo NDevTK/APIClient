@@ -152,7 +152,7 @@ void drag_event_init(JSContext *ctx)
     JSClassDef d = { "DragEvent" };
 
     DCHECK(!g_ready, "drag_event_init ran twice — the interface is declared once per agent");
-    g_key = JS_NewSymbol(ctx, "dragEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "dragEventSlots");
     CHECK(!JS_IsException(g_key), "the DragEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_de_class);
     JS_NewClass(JS_GetRuntime(ctx), g_de_class, &d);

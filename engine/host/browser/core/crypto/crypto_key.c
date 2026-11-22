@@ -583,7 +583,7 @@ void crypto_key_init(JSContext *ctx)
     JS_NewClassID(g_rt, &g_key_class);
     CHECK(JS_NewClass(g_rt, g_key_class, &d) == 0,
           "CryptoKey: the per-realm prototype slot could not be declared");
-    g_slot_key = JS_NewSymbol(ctx, "cryptoKeySlots", false);
+    g_slot_key = JS_NewPrivateSymbol(ctx, "cryptoKeySlots");
     CHECK(!JS_IsException(g_slot_key), "the CryptoKey slot key allocation failed");
     g_slot_atom = JS_ValueToAtom(ctx, g_slot_key);
     CHECK(g_slot_atom != JS_ATOM_NULL, "the CryptoKey slot key could not be interned");

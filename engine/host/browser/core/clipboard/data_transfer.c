@@ -882,7 +882,7 @@ static bool dt_file_is(JSContext *ctx, JSValueConst v) { (void)ctx; return blob_
 
 static void key_new(JSContext *ctx, const char *desc, JSValue *key, JSAtom *atom)
 {
-    *key = JS_NewSymbol(ctx, desc, false);
+    *key = JS_NewPrivateSymbol(ctx, desc);
     CHECK(!JS_IsException(*key), "DataTransfer: a slot key could not be allocated");
     *atom = JS_ValueToAtom(ctx, *key);
     CHECK(*atom != JS_ATOM_NULL, "DataTransfer: a slot key could not be interned");

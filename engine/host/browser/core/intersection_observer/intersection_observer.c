@@ -1793,10 +1793,10 @@ void intersection_observer_init(JSContext *ctx)
     JS_NewClass(JS_GetRuntime(ctx), g_class, &d);
     intersection_observer_entry_init(ctx);
 
-    g_state_key = JS_NewSymbol(ctx, "intersectionObserverState", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "intersectionObserverState");
     CHECK(!JS_IsException(g_state_key), "the IntersectionObserver state slot key allocation failed");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
-    g_reg_key = JS_NewSymbol(ctx, "registeredIntersectionObservers", false);
+    g_reg_key = JS_NewPrivateSymbol(ctx, "registeredIntersectionObservers");
     CHECK(!JS_IsException(g_reg_key), "the registered intersection observer list slot key allocation failed");
     g_atom_reg = JS_ValueToAtom(ctx, g_reg_key);
     g_atom_queued = JS_NewAtom(ctx, "queued");

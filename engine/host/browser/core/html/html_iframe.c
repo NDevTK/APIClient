@@ -1124,7 +1124,7 @@ static JSValue js_iframe_content_window(JSContext *ctx, JSValueConst this_val, i
 void iframe_init(JSContext *ctx)
 {
     DCHECK(g_atom_navigable == JS_ATOM_NULL, "iframe_init ran twice — one instance is one document");
-    g_atom_navigable = JS_NewAtom(ctx, "apiclientNavigable");
+    g_atom_navigable = JS_NewPrivateAtom(ctx, "iframeNavigable");
     CHECK(g_atom_navigable != JS_ATOM_NULL, "the iframe navigable slot could not be interned");
     agent_state_atom("html_iframe", &g_atom_navigable,
                      "§4.8.5's navigable slot name on an iframe's wrapper, and the declaration latch");

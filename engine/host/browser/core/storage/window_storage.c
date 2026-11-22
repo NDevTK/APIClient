@@ -123,7 +123,7 @@ static void window_storage_install_realm(JSContext *ctx)
 void window_storage_init(JSContext *ctx)
 {
     DCHECK(!g_ready, "window_storage_init ran twice — the holder key is declared once per AGENT");
-    g_holder_key = JS_NewSymbol(ctx, "documentStorageHolders", false);
+    g_holder_key = JS_NewPrivateSymbol(ctx, "documentStorageHolders");
     CHECK(!JS_IsException(g_holder_key), "the Document storage holder key could not be allocated");
     g_ready = 1;
     agent_state_value("window_storage", &g_holder_key,

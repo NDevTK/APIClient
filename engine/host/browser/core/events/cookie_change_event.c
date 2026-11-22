@@ -231,7 +231,7 @@ void cookie_change_event_init(JSContext *ctx)
     JSClassDef d = { "CookieChangeEvent" };
 
     DCHECK(!g_ready, "cookie_change_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "cookieChangeEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "cookieChangeEventSlots");
     CHECK(!JS_IsException(g_key), "the CookieChangeEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_cce_class);
     JS_NewClass(JS_GetRuntime(ctx), g_cce_class, &d);

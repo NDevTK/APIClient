@@ -818,7 +818,7 @@ void idb_index_handle_init(JSContext *ctx)
     static const IdlArgType GET_ALL_RECORDS_ARGS[1] = { IDL_DICT };
 
     DCHECK(!g_ready, "idb_index_handle_init ran twice — one instance is one document is one agent");
-    g_key = JS_NewSymbol(ctx, "idbIndexState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "idbIndexState");
     CHECK(!JS_IsException(g_key), "the IDBIndex slot key allocation failed");
     g_ix_rt = rt;
     JS_NewClassID(rt, &g_ix_class);

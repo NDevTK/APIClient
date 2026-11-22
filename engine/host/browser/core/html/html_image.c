@@ -1817,7 +1817,7 @@ void html_image_declare(JSContext *ctx)
     DCHECK(!g_ready, "html_image_declare ran twice — §4.8.3's state key and machines are declared once per "
                      "AGENT, and a second Symbol would leave every element that already carries an image "
                      "request under the first key answering `unavailable` under the second");
-    g_state_key = JS_NewSymbol(ctx, "imageRequests", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "imageRequests");
     CHECK(!JS_IsException(g_state_key), "§4.8.4.3: the image request slot key allocation failed");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     CHECK(g_atom_state != JS_ATOM_NULL, "§4.8.4.3: the image request slot key could not be interned");

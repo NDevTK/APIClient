@@ -227,7 +227,7 @@ void performance_observer_entry_list_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
     JS_NewClass(JS_GetRuntime(ctx), g_class, &d);
 
-    g_list_key = JS_NewSymbol(ctx, "performanceObserverEntryList", false);
+    g_list_key = JS_NewPrivateSymbol(ctx, "performanceObserverEntryList");
     CHECK(!JS_IsException(g_list_key), "the §4.2.2 entry-list slot key could not be allocated");
     g_atom_list = JS_ValueToAtom(ctx, g_list_key);
     CHECK(g_atom_list != JS_ATOM_NULL, "the §4.2.2 entry-list slot key could not be interned");

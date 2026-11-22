@@ -266,7 +266,7 @@ void animation_timeline_init(JSContext *ctx)
         JS_NewClassID(rt, &g_dtl_class);
         CHECK(JS_NewClass(rt, g_dtl_class, &dtl) == 0, "DocumentTimeline's prototype slot could not be declared");
     }
-    g_key = JS_NewSymbol(ctx, "documentTimelineSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "documentTimelineSlots");
     CHECK(!JS_IsException(g_key), "the DocumentTimeline slot key could not be allocated");
     g_id_ctor = idl_method_id_dict(ctx, CTOR_ARGS, 1, OPTIONS, 1, js_dtl_ctor, 0);
     idl_optional_from(0);   /* `optional DocumentTimelineOptions options = {}` */

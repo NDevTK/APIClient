@@ -329,7 +329,7 @@ void close_watcher_interface_declare(JSContext *ctx)
        (that row's release column), so `element` is whose release gives this slot back. A sub-component
        names the row that releases it — core/agent_state.h. */
     agent_state_class("element", &g_cw_class, "HTML §6.10.3's CloseWatcher class");
-    g_slot_key = JS_NewSymbol(ctx, "closeWatcherInternal", false);
+    g_slot_key = JS_NewPrivateSymbol(ctx, "closeWatcherInternal");
     CHECK(!JS_IsException(g_slot_key), "the CloseWatcher internal-close-watcher slot key allocation failed");
     g_slot_atom = JS_ValueToAtom(ctx, g_slot_key);
     CHECK(g_slot_atom != JS_ATOM_NULL, "the CloseWatcher internal-close-watcher slot key could not be interned");

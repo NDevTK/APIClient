@@ -236,7 +236,7 @@ void fullscreen_init(JSContext *ctx)
     DCHECK(JS_IsUndefined(g_flag_key),
            "fullscreen_init ran twice — §2 Model's fullscreen-flag slot key is the AGENT's, and a second one "
            "would name a DIFFERENT flag on every element the first key had already written");
-    g_flag_key = JS_NewSymbol(ctx, "elementFullscreenFlag", false);
+    g_flag_key = JS_NewPrivateSymbol(ctx, "elementFullscreenFlag");
     CHECK(!JS_IsException(g_flag_key), "the §2 fullscreen-flag slot key allocation failed");
     g_flag_atom = JS_ValueToAtom(ctx, g_flag_key);
     CHECK(g_flag_atom != JS_ATOM_NULL, "the §2 fullscreen-flag slot key could not be interned");

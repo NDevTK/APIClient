@@ -121,7 +121,7 @@ void mutation_record_init(JSContext *ctx)
        JS_NewClass, so every record agent two minted wore a class the live runtime never registered. See
        core/agent_state.h's ONE POLICY paragraph. */
     agent_state_class("element", &g_record_class, "DOM §4.3.3 \"Interface MutationRecord\"'s class");
-    g_fields_key = JS_NewSymbol(ctx, "mutationRecordFields", false);
+    g_fields_key = JS_NewPrivateSymbol(ctx, "mutationRecordFields");
     CHECK(!JS_IsException(g_fields_key), "the MutationRecord field-list slot key allocation failed");
     g_atom_fields = JS_ValueToAtom(ctx, g_fields_key);
     CHECK(g_atom_fields != JS_ATOM_NULL, "the MutationRecord field-list slot key could not be interned");

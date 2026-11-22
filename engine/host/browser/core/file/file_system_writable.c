@@ -929,7 +929,7 @@ void fs_writable_init(JSContext *ctx)
     JS_NewClassID(rt, &g_fw_class);
     CHECK(JS_NewClass(rt, g_fw_class, &d) == 0,
           "FileSystemWritableFileStream: the per-realm prototype slot could not be declared");
-    g_slot_key = JS_NewAtom(ctx, "__fileSystemWritableSlots");
+    g_slot_key = JS_NewPrivateAtom(ctx, "fileSystemWritableSlots");
     g_atom_type = JS_NewAtom(ctx, "type");
     g_atom_data = JS_NewAtom(ctx, "data");
     g_atom_position = JS_NewAtom(ctx, "position");

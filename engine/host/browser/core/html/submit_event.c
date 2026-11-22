@@ -206,7 +206,7 @@ void submit_event_init(JSContext *ctx)
     JSClassDef d = { "SubmitEvent" };
 
     DCHECK(!g_ready, "submit_event_init ran twice — the interface is declared once per AGENT");
-    g_key = JS_NewSymbol(ctx, "submitEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "submitEventSlots");
     CHECK(!JS_IsException(g_key), "the SubmitEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_se_class);
     JS_NewClass(JS_GetRuntime(ctx), g_se_class, &d);

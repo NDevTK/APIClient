@@ -393,7 +393,7 @@ void html_canvas_element_declare(JSContext *ctx)
                                           js_canvas_get_context, 0);
     idl_optional_from(1);
 
-    g_state_key = JS_NewSymbol(ctx, "canvasElementState", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "canvasElementState");
     CHECK(!JS_IsException(g_state_key), "§4.12.5: the canvas element state slot key allocation failed");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     CHECK(g_atom_state != JS_ATOM_NULL, "§4.12.5: the canvas element state slot key could not be interned");

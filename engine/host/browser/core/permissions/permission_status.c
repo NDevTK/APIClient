@@ -400,7 +400,7 @@ void permission_status_init(JSContext *ctx)
 
     DCHECK(!g_ready, "permission_status_init ran twice — the class and the slot key are the AGENT's");
     g_rt = rt;
-    g_key = JS_NewSymbol(ctx, "permissionStatusState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "permissionStatusState");
     CHECK(!JS_IsException(g_key), "the PermissionStatus slot key allocation failed");
     /* THE CLASS IS BOTH THE PER-REALM PROTOTYPE SLOT AND THE BRAND: the object WEARS it, so §3.7.6
        Attributes' check is a class-id comparison and a page cannot forge one. */

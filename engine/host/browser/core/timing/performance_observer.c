@@ -1051,7 +1051,7 @@ void performance_observer_init(JSContext *ctx)
     JS_NewClass(JS_GetRuntime(ctx), g_class, &d);
     performance_observer_entry_list_init(ctx);
 
-    g_state_key = JS_NewSymbol(ctx, "performanceObserverState", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "performanceObserverState");
     CHECK(!JS_IsException(g_state_key), "the PerformanceObserver state slot key could not be allocated");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     g_atom_queued = JS_NewAtom(ctx, "queued");

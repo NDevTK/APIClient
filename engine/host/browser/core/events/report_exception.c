@@ -135,7 +135,7 @@ static const JSTrampStepDef js_report_flow_def;   /* §8.1.4.4 step 8's report m
 void report_exception_init(JSContext *ctx)
 {
     DCHECK(!g_ready, "report_exception_init ran twice — the key is one per AGENT");
-    g_key = JS_NewSymbol(ctx, "inErrorReportingMode", false);
+    g_key = JS_NewPrivateSymbol(ctx, "inErrorReportingMode");
     CHECK(!JS_IsException(g_key), "the error-reporting-mode key allocation failed");
     /* Registered with the agent, not at the first abrupt completion: a registration inside a flow is a write of
        agent state from one timeline, and the id it takes would depend on which flow got there first. */

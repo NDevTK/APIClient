@@ -185,7 +185,7 @@ void idle_deadline_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
     JS_NewClass(JS_GetRuntime(ctx), g_class, &d);
 
-    g_state_key = JS_NewSymbol(ctx, "idleDeadlineState", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "idleDeadlineState");
     CHECK(!JS_IsException(g_state_key), "§4.3's record slot key could not be allocated");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     g_atom_deadline = JS_NewAtom(ctx, "deadline");

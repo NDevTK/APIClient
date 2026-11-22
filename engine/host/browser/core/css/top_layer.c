@@ -43,11 +43,11 @@ void top_layer_declare(JSContext *ctx)
 {
     DCHECK(JS_IsUndefined(g_layer_key), "top_layer_declare ran twice — one instance is one agent, and the two "
                                         "slot keys identify the same two sets in every realm");
-    g_layer_key = JS_NewSymbol(ctx, "documentTopLayer", false);
+    g_layer_key = JS_NewPrivateSymbol(ctx, "documentTopLayer");
     CHECK(!JS_IsException(g_layer_key), "the top-layer slot key allocation failed");
     g_atom_layer = JS_ValueToAtom(ctx, g_layer_key);
     CHECK(g_atom_layer != JS_ATOM_NULL, "the top-layer slot key could not be interned");
-    g_pending_key = JS_NewSymbol(ctx, "documentPendingTopLayerRemovals", false);
+    g_pending_key = JS_NewPrivateSymbol(ctx, "documentPendingTopLayerRemovals");
     CHECK(!JS_IsException(g_pending_key), "the pending-top-layer-removals slot key allocation failed");
     g_atom_pending = JS_ValueToAtom(ctx, g_pending_key);
     CHECK(g_atom_pending != JS_ATOM_NULL, "the pending-top-layer-removals slot key could not be interned");

@@ -1706,7 +1706,7 @@ void observable_init(JSContext *ctx)
        §2.1's is an array of four. The hand-written reset list put back none of them. */
     agent_state_ptr("observable", &g_obs_rt, "the runtime §2's two classes and every operation's step "
                                              "machine were registered in");
-    g_key = JS_NewSymbol(ctx, "observableState", false);
+    g_key = JS_NewPrivateSymbol(ctx, "observableState");
     CHECK(!JS_IsException(g_key), "the Observable slot key allocation failed");
     agent_state_value("observable", &g_key,
                       "§2.1's and §2.2's internal-slot record key — the private Symbol an "

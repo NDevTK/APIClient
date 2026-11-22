@@ -305,7 +305,7 @@ static JSValue js_style_set_disabled(JSContext *ctx, JSValueConst this_val, JSVa
 void html_style_element_init(JSContext *ctx)
 {
     if (g_ready) return;   /* one AGENT, one key and one pool entry */
-    g_key = JS_NewSymbol(ctx, "htmlStyleElementSheet", false);
+    g_key = JS_NewPrivateSymbol(ctx, "htmlStyleElementSheet");
     CHECK(!JS_IsException(g_key), "the style-element association key allocation failed");
     g_id_set_disabled = idl_setter_id(ctx, IDL_BOOLEAN, false, js_style_set_disabled, 0);
     g_ready = true;

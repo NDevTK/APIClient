@@ -817,7 +817,7 @@ void navigation_init(JSContext *ctx)
     DCHECK(g_nav_rt == NULL, "navigation_init ran twice — the class, the slot and the member declarations are "
                              "made once per AGENT");
     g_nav_rt = JS_GetRuntime(ctx);
-    g_key = JS_NewSymbol(ctx, "navigationSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "navigationSlots");
     CHECK(!JS_IsException(g_key), "the Navigation slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_nav_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_nav_class, &d) == 0,

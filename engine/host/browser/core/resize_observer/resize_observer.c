@@ -904,7 +904,7 @@ void resize_observer_init(JSContext *ctx)
     JS_NewClass(JS_GetRuntime(ctx), g_class, &d);
     resize_observer_entry_init(ctx);
 
-    g_state_key = JS_NewSymbol(ctx, "resizeObserverState", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "resizeObserverState");
     CHECK(!JS_IsException(g_state_key), "the ResizeObserver state slot key allocation failed");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     g_atom_depth = JS_NewAtom(ctx, "shallowestTargetDepth");

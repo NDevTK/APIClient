@@ -183,7 +183,7 @@ void css_rule_list_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_list_class);
     JS_NewClass(JS_GetRuntime(ctx), g_list_class, &d);
     agent_state_class("element", &g_list_class, "CSSOM §6.4.1 \"The CSSRuleList Interface\"'s class");
-    g_rules_key = JS_NewSymbol(ctx, "cssRuleListRules", false);
+    g_rules_key = JS_NewPrivateSymbol(ctx, "cssRuleListRules");
     CHECK(!JS_IsException(g_rules_key), "the CSSRuleList slot key allocation failed");
     g_atom_rules = JS_ValueToAtom(ctx, g_rules_key);
     CHECK(g_atom_rules != JS_ATOM_NULL, "the CSSRuleList slot key could not be interned");

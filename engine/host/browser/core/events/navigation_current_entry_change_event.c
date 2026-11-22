@@ -214,7 +214,7 @@ void navigation_current_entry_change_event_init(JSContext *ctx)
 
     DCHECK(!g_ready, "navigation_current_entry_change_event_init ran twice — the interface is declared once "
                      "per AGENT");
-    g_key = JS_NewSymbol(ctx, "navigationCurrentEntryChangeEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "navigationCurrentEntryChangeEventSlots");
     CHECK(!JS_IsException(g_key), "the NavigationCurrentEntryChangeEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_nce_class);
     JS_NewClass(JS_GetRuntime(ctx), g_nce_class, &d);

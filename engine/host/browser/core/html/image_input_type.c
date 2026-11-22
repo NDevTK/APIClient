@@ -438,7 +438,7 @@ done:
 void image_input_declare(JSContext *ctx)
 {
     DCHECK(!g_ready, "image_input_declare ran twice; the record key is declared once per agent");
-    g_key = JS_NewSymbol(ctx, "imageInput", false);
+    g_key = JS_NewPrivateSymbol(ctx, "imageInput");
     CHECK(!JS_IsException(g_key), "§4.10.5.1.19: the record key allocation failed");
     g_atom = JS_ValueToAtom(ctx, g_key);
     CHECK(g_atom != JS_ATOM_NULL, "§4.10.5.1.19: the record key could not be interned");

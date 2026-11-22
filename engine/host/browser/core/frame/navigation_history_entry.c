@@ -304,7 +304,7 @@ void navigation_history_entry_init(JSContext *ctx)
     DCHECK(g_nhe_rt == NULL,
            "navigation_history_entry_init ran twice — the interface is declared once per AGENT");
     g_nhe_rt = JS_GetRuntime(ctx);
-    g_key = JS_NewSymbol(ctx, "navigationHistoryEntrySlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "navigationHistoryEntrySlots");
     CHECK(!JS_IsException(g_key), "the NavigationHistoryEntry slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_nhe_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_nhe_class, &d) == 0,

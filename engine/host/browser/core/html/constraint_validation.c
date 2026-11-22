@@ -1009,7 +1009,7 @@ void constraint_validation_declare(JSContext *ctx)
     static const IdlArgType ONE_STR[1] = { IDL_DOMSTRING };
 
     DCHECK(JS_IsUndefined(g_custom_key), "constraint_validation_declare ran twice — one instance is one agent");
-    g_custom_key = JS_NewSymbol(ctx, "customValidityErrorMessage", false);
+    g_custom_key = JS_NewPrivateSymbol(ctx, "customValidityErrorMessage");
     CHECK(!JS_IsException(g_custom_key), "the custom-validity slot key allocation failed");
     g_atom_custom = JS_ValueToAtom(ctx, g_custom_key);
     CHECK(g_atom_custom != JS_ATOM_NULL, "the custom-validity slot key could not be interned");

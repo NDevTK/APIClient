@@ -308,7 +308,7 @@ void security_policy_violation_event_init(JSContext *ctx)
     DCHECK((int)(sizeof(js_spv_proto) / sizeof(js_spv_proto[0])) == SPV_N,
            "the SecurityPolicyViolationEvent accessor table and its member enumeration disagree about how "
            "many attributes §5.1 declares");
-    g_key = JS_NewSymbol(ctx, "securityPolicyViolationEventSlots", false);
+    g_key = JS_NewPrivateSymbol(ctx, "securityPolicyViolationEventSlots");
     CHECK(!JS_IsException(g_key), "the SecurityPolicyViolationEvent slot key allocation failed");
     JS_NewClassID(JS_GetRuntime(ctx), &g_spv_class);
     JS_NewClass(JS_GetRuntime(ctx), g_spv_class, &d);

@@ -57,7 +57,7 @@ static JSAtom  g_atom_building = JS_ATOM_NULL;
 void form_entry_list_declare(JSContext *ctx)
 {
     DCHECK(JS_IsUndefined(g_building_key), "form_entry_list_declare ran twice — one instance is one agent");
-    g_building_key = JS_NewSymbol(ctx, "constructingEntryList", false);
+    g_building_key = JS_NewPrivateSymbol(ctx, "constructingEntryList");
     CHECK(!JS_IsException(g_building_key), "the constructing-entry-list slot key allocation failed");
     g_atom_building = JS_ValueToAtom(ctx, g_building_key);
     CHECK(g_atom_building != JS_ATOM_NULL, "the constructing-entry-list slot key could not be interned");

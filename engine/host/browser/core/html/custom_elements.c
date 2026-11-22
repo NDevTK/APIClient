@@ -3617,15 +3617,15 @@ void custom_elements_init(JSContext *ctx)
           "a custom-element atom could not be interned");
     /* §4.13.5 step 2's slot key: a symbol the page cannot mint, so the element's definition is not a string
        property of this engine's invention sitting on every custom element. */
-    g_def_key = JS_NewSymbol(ctx, "customElementDefinition", false);
+    g_def_key = JS_NewPrivateSymbol(ctx, "customElementDefinition");
     CHECK(!JS_IsException(g_def_key), "the custom-element definition slot key allocation failed");
     g_atom_def = JS_ValueToAtom(ctx, g_def_key);
     CHECK(g_atom_def != JS_ATOM_NULL, "the custom-element definition slot key could not be interned");
-    g_state_key = JS_NewSymbol(ctx, "customElementState", false);
+    g_state_key = JS_NewPrivateSymbol(ctx, "customElementState");
     CHECK(!JS_IsException(g_state_key), "the custom element state slot key allocation failed");
     g_atom_state = JS_ValueToAtom(ctx, g_state_key);
     CHECK(g_atom_state != JS_ATOM_NULL, "the custom element state slot key could not be interned");
-    g_is_key = JS_NewSymbol(ctx, "customElementIsValue", false);
+    g_is_key = JS_NewPrivateSymbol(ctx, "customElementIsValue");
     CHECK(!JS_IsException(g_is_key), "the custom element is-value slot key allocation failed");
     g_atom_is = JS_ValueToAtom(ctx, g_is_key);
     CHECK(g_atom_is != JS_ATOM_NULL, "the custom element is-value slot key could not be interned");
@@ -3646,10 +3646,10 @@ void custom_elements_init(JSContext *ctx)
        carried one costs is core/platform.c's conservation identity, which counts every class id the declare
        column minted against every one it was told about. */
     agent_state_class("element", &g_registry_class, "§4.13.4's CustomElementRegistry class");
-    g_reg_key = JS_NewSymbol(ctx, "customElementRegistryRecord", false);
+    g_reg_key = JS_NewPrivateSymbol(ctx, "customElementRegistryRecord");
     CHECK(!JS_IsException(g_reg_key), "the CustomElementRegistry record slot key allocation failed");
     g_atom_reg = JS_ValueToAtom(ctx, g_reg_key);
-    g_node_reg_key = JS_NewSymbol(ctx, "nodeCustomElementRegistry", false);
+    g_node_reg_key = JS_NewPrivateSymbol(ctx, "nodeCustomElementRegistry");
     CHECK(!JS_IsException(g_node_reg_key), "the node custom element registry slot key allocation failed");
     g_atom_node_reg = JS_ValueToAtom(ctx, g_node_reg_key);
     g_atom_defs = JS_NewAtom(ctx, "defs");
@@ -3687,7 +3687,7 @@ void custom_elements_init(JSContext *ctx)
     /* §4.13.6's stack, its backup queue and the two private keys the queues are read through. Built here, in
        the agent's own pre-boot realm, so a flow's push is captured by the heap COW rather than being that
        flow's private object. */
-    g_rq_key = JS_NewSymbol(ctx, "customElementReactionQueue", false);
+    g_rq_key = JS_NewPrivateSymbol(ctx, "customElementReactionQueue");
     CHECK(!JS_IsException(g_rq_key), "the custom element reaction queue slot key allocation failed");
     g_atom_rq = JS_ValueToAtom(ctx, g_rq_key);
     g_atom_rq_head = JS_NewAtom(ctx, "head");
