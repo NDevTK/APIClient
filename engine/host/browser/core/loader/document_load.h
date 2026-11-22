@@ -9,6 +9,7 @@
 #include <lexbor/html/html.h>
 
 #include "core/mime/mime_type.h"
+#include "core/loader/document_load_type.h"   /* DocumentLoadType — which §7.5 arm a load runs */
 #include "solver/dom_cow.h"   /* DomParseRootKind — whose tree a parse builds, declared by whoever opens it */
 #include "core/html/html_parse.h"   /* HtmlScriptingMode — HTML §13.2.4.5's flag, stated by whoever opens the parse */
 #include "quickjs.h"
@@ -132,18 +133,21 @@ void document_load_abort(DocumentLoad *load);
    parser). `snap` and `epoch` are the driver's per-arm record of the HTML parser's state, held in its step state
    so a fork copies it (core/html/html_parser_snapshot.h); `arm_open` records the open, `step_to_script` puts the
    state back, fills one unit stopping after a `script` end tag whose preparation owes an immediate execution (its
-   report in `script`, empty on entry), and records what it left, and `finish_arm` closes. The text and XML arms
-   take no record and stop at no script. */
+   report in `script`, empty on entry), and records what it left, and `finish_arm` closes. The text arm takes the
+   same record and stops at no script (HTML §13.2.5.5 PLAINTEXT state prepares none); the XML arm takes none. */
 void document_load_arm_open(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
 void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch,
                                   ScriptImmediate *script);
 lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
 /* HTML §13.2.7 "The end"'s abort a parser for this arm's parse, steps 3 and 8: the stream is stopped with no EOF
-   and the load destroyed. A text or XML arm is never forked, so its load is the only one and document_load_abort
-   ends it. */
+   and the load destroyed. An XML arm is never forked, so its load is the only one and document_load_abort ends
+   it. */
 void document_load_abort_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
 /* Why this load cannot be forked now, or NULL; a JSTrampStepDef.unforkable answer for its driver. */
 const char *document_load_unforkable(const DocumentLoad *load);
+/* Whether a load of arm `arm` has per-arm halves (the HTML and text arms, which fill one HTML parser), so each
+   timeline parses it from the baseline open rather than the host building the tree before any flow. */
+bool document_load_type_has_arms(DocumentLoadType arm);
 /* A fork's copy of the load and an arm's release of it, which leaves the stream open for a sibling (the
    Document's destruction releases what no arm finished). */
 extern const JSStepTreeOps document_load_step_ops;

@@ -210,11 +210,27 @@ void document_load_abort(DocumentLoad *load)
     free(load);
 }
 
+bool document_load_type_has_arms(DocumentLoadType arm)
+{
+    switch (arm) {
+    case DOC_LOAD_HTML:
+    case DOC_LOAD_TEXT:
+        return true;
+    case DOC_LOAD_XML:
+    case DOC_LOAD_MULTIPART:
+    case DOC_LOAD_MEDIA:
+    case DOC_LOAD_EXTERNAL:
+        return false;
+    }
+    DFAIL("a load-a-document arm outside the enum was asked whether it has per-arm halves");
+    return false;
+}
+
 void document_load_arm_open(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch)
 {
     DCHECK(load != NULL && snap != NULL && JS_IsUndefined(*snap) && epoch != NULL && *epoch == 0,
            "a load's arm record was opened twice, or over a record another load left");
-    if (load->arm == DOC_LOAD_HTML)
+    if (document_load_type_has_arms(load->arm))
         html_parser_arm_leave(ctx, load->document, snap, epoch);   /* the open is the arm's first write */
 }
 
@@ -222,15 +238,19 @@ void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *s
                                   ScriptImmediate *script)
 {
     DCHECK(load != NULL && script != NULL && script->text == NULL, "a load's pausable step was handed no report");
-    if (load->arm != DOC_LOAD_HTML) {
+    if (!document_load_type_has_arms(load->arm)) {
         document_load_step(load);
         return;
     }
     DCHECK(!document_load_ended(load), "a load was stepped after its fill ended; document_load_ended is the test");
     html_parser_arm_enter(ctx, load->document, *snap, *epoch);
-    rest_unit_begin(REST_UNIT_INPUT_BYTES);
-    html_parse_run_step_to_script(load->u.html, script);
-    rest_unit_end();
+    if (load->arm == DOC_LOAD_HTML) {
+        rest_unit_begin(REST_UNIT_INPUT_BYTES);
+        html_parse_run_step_to_script(load->u.html, script);
+        rest_unit_end();
+    } else {
+        text_document_load_step(load->u.text);   /* HTML §13.2.5.5 PLAINTEXT state prepares no script */
+    }
     html_parser_arm_leave(ctx, load->document, snap, epoch);
 }
 
@@ -240,7 +260,7 @@ lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValu
     lxb_status_t st;
 
     DCHECK(load != NULL && snap != NULL && epoch != NULL, "a load's arm was finished with no record");
-    if (load->arm != DOC_LOAD_HTML)
+    if (!document_load_type_has_arms(load->arm))
         return document_load_finish(load);
     document = load->document;
     html_parser_arm_enter(ctx, document, *snap, *epoch);
@@ -253,12 +273,20 @@ lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValu
     return st;
 }
 
+/* One arm's record freed, the stream it shares with its siblings left open. */
+static void document_load_release_arm(DocumentLoad *l)
+{
+    if (l->arm == DOC_LOAD_HTML) html_parse_run_release(l->u.html);
+    else text_document_load_release(l->u.text);
+    free(l);
+}
+
 void document_load_abort_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch)
 {
     lxb_html_document_t *document;
 
     DCHECK(load != NULL && snap != NULL && epoch != NULL, "a load's arm was aborted with no record");
-    if (load->arm != DOC_LOAD_HTML) {
+    if (!document_load_type_has_arms(load->arm)) {
         document_load_abort(load);
         return;
     }
@@ -269,8 +297,7 @@ void document_load_abort_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, 
     JS_FreeValue(ctx, *snap);
     *snap = JS_UNDEFINED;
     *epoch = 0;
-    html_parse_run_release(load->u.html);
-    free(load);
+    document_load_release_arm(load);
 }
 
 const char *document_load_unforkable(const DocumentLoad *load)
@@ -278,12 +305,12 @@ const char *document_load_unforkable(const DocumentLoad *load)
     DCHECK(load != NULL, "document_load_unforkable was asked of no load");
     switch (load->arm) {
     case DOC_LOAD_HTML:
-        return NULL;
     case DOC_LOAD_TEXT:
+        return NULL;
     case DOC_LOAD_XML:
-        return "HTML §7.5.3/§7.5.4: a text or XML document load cannot be forked while it stands — its handle "
-               "holds a tokenizer or a tree build with no per-arm record. Give the arm the HTML arm's shape: a "
-               "position each arm owns over input they share, and the parser's state put back before each write";
+        return "HTML §7.5.3: an XML document load cannot be forked while it stands — its handle holds a tree "
+               "build with no per-arm record. Give the arm the HTML arm's shape: a position each arm owns over "
+               "input they share, and the parser's state put back before each write";
     case DOC_LOAD_MULTIPART:
     case DOC_LOAD_MEDIA:
     case DOC_LOAD_EXTERNAL:
@@ -300,30 +327,31 @@ static void *document_load_clone(JSContext *ctx, void *root, void **cursors[], i
     DocumentLoad *c;
 
     (void)ctx; (void)cursors;
-    DCHECK(l != NULL && ncursors == 0 && l->arm == DOC_LOAD_HTML,
-           "a load was copied for a fork its unforkable answer refuses — only the HTML arm has per-arm halves");
+    DCHECK(l != NULL && ncursors == 0 && document_load_type_has_arms(l->arm),
+           "a load was copied for a fork its unforkable answer refuses — only the HTML and text arms have per-arm "
+           "halves");
     c = lexbor_malloc(sizeof *c);
     CHECK(c != NULL, "OOM copying an HTML §7.4.5 load for a fork's sibling arm");
     *c = *l;
-    c->u.html = html_parse_run_clone(l->u.html);
+    if (l->arm == DOC_LOAD_HTML) c->u.html = html_parse_run_clone(l->u.html);
+    else c->u.text = text_document_load_clone(l->u.text);
     return c;
 }
 
-/* An arm's teardown runs while its flow is not switched in, so it writes into no tree: the HTML arm frees its
-   position and leaves the shared stream to its siblings and the Document. The other two arms are never forked,
-   so their abandoned load is the only one and abort ends it. */
+/* An arm's teardown runs while its flow is not switched in, so it writes into no tree: the HTML and text arms
+   free their position and leave the shared stream to their siblings and the Document. The XML arm is never
+   forked, so its abandoned load is the only one and abort ends it. */
 static void document_load_destroy(JSContext *ctx, void *root)
 {
     DocumentLoad *l = root;
 
     (void)ctx;
     DCHECK(l != NULL, "a load's teardown was handed no load");
-    if (l->arm != DOC_LOAD_HTML) {
+    if (!document_load_type_has_arms(l->arm)) {
         document_load_abort(l);
         return;
     }
-    html_parse_run_release(l->u.html);
-    free(l);
+    document_load_release_arm(l);
 }
 
 const JSStepTreeOps document_load_step_ops = { document_load_clone, document_load_destroy };

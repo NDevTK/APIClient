@@ -322,13 +322,13 @@ static char *qjs_own(const char *s)
 
 static DocumentLoad *engine_load_open(QjsPendingDocument *p);
 
-/* An HTML document is created and decoded here, and its load opened at the install for every timeline to parse
-   (qjs_init_install, qjs_join_install); a root's HTML §13.2.8 scan is begun for the bundle id qjs_load fills. Any
-   other document's load begins here and is filled on the host's own time.
-   Named residual. Not covered: an XML or text document, whose tree is built before any flow and whose scripts
-   run from document_exec_scripts' inventory. Next diff builds: those arms given the HTML arm's per-arm record
-   (document_load_unforkable names them). Absence shows as: a script of such a document seeing elements that
-   follow it in the markup. */
+/* An HTML or text document is created and decoded here, and its load opened at the install for every timeline to
+   parse (qjs_init_install, qjs_join_install); an HTML root's §13.2.8 scan is begun for the bundle id qjs_load
+   fills. Any other document's load begins here and is filled on the host's own time.
+   Named residual. Not covered: an XML document, whose tree is built before any flow and whose scripts run from
+   document_exec_scripts' inventory. Next diff builds: that arm given the HTML arm's per-arm record
+   (document_load_unforkable names it). Absence shows as: a script of such a document seeing elements that follow
+   it in the markup. */
 static void engine_parse_begin(QjsPendingDocument *p, const char *html, size_t html_n,
                                const HeaderList *response_headers, bool is_root)
 {
@@ -361,8 +361,9 @@ static void engine_parse_begin(QjsPendingDocument *p, const char *html, size_t h
        come after the load (core/html/html_parse.h says why the flag is a parameter). The parser is given the
        decode, never the response's bytes (§13.2.3.1 "Parsing with a known character encoding"), with the
        encoding beside it so the loader can refuse a caller that determined none. */
-    if (document_load_type_of(&p->computed) == DOC_LOAD_HTML) {
-        if (is_root) p->scan = html_preload_scan_begin((const lxb_char_t *)p->decoded, p->decoded_n);
+    if (document_load_type_has_arms(document_load_type_of(&p->computed))) {
+        if (is_root && document_load_type_of(&p->computed) == DOC_LOAD_HTML)
+            p->scan = html_preload_scan_begin((const lxb_char_t *)p->decoded, p->decoded_n);
         return;
     }
     p->load = engine_load_open(p);
@@ -711,9 +712,9 @@ static bool qjs_load_fill(QjsPendingDocument *p)
     DCHECK(!quantum_slice_open() && cow_current() == NULL && JS_FlowGen() == 0,
            "a document's load was filled while a flow's slice, capture route or stamp was up — the load is the "
            "host's own time, between two qjs_step returns, and its §13.2.6 writes are the baseline's");
-    DCHECK((p->scan == NULL) != (p->load == NULL),
-           "a pending document holds both a speculative scan and a load, or neither — an HTML root is scanned and "
-           "parsed by its timelines, every other document is loaded here");
+    DCHECK(p->scan == NULL || p->load == NULL,
+           "a pending document holds both a speculative scan and a load — an HTML root is scanned and parsed by its "
+           "timelines, a text one only parsed, every other document is loaded here");
     thread_work_census(&c);
     start = c.charged_units;
     while (p->scan && !html_preload_scan_ended(p->scan)) {
@@ -742,16 +743,24 @@ static void qjs_init_install(QjsPendingDocument *p)
 
     /* Identity from the document's own executable scripts: a concatenation of them cannot represent
        per-<script> scope and would shift with an inline script the page did not ship. An HTML root's comes from
-       HTML §13.2.8's scan of its bytes and its tree is built by its timelines; any other root's tree is built
-       here, and its id and inventory come from that tree. */
-    timelines_parse = p->scan != NULL;
+       HTML §13.2.8's scan of its bytes, a text root has none (HTML §7.5.4's tokenizer is in PLAINTEXT state), and
+       both trees are built by their timelines; any other root's tree is built here, and its id and inventory
+       come from that tree. */
+    timelines_parse = p->load == NULL;
     if (timelines_parse) {
         g_dom = p->dom;
         root_kind = document_load_kind(&p->computed);
         root_encoding = p->encoding;
-        g_bundle_id = html_preload_scan_bundle_id(p->scan);
-        html_preload_scan_free(p->scan);
-        p->scan = NULL;
+        if (p->scan) {
+            g_bundle_id = html_preload_scan_bundle_id(p->scan);
+            html_preload_scan_free(p->scan);
+            p->scan = NULL;
+        } else {
+            BundleId none;
+
+            bundle_id_begin(&none);
+            g_bundle_id = bundle_id_value(&none);
+        }
     } else {
         g_dom = engine_parse_finish(p, &root_kind, &root_encoding);
         g_bundle_id = document_bundle_id(g_dom);
@@ -1004,7 +1013,8 @@ static void qjs_join_install(QjsPendingDocument *p)
     int joined_encoding;
     lxb_html_document_t *dom;
     JSContext *cctx;
-    /* An HTML document's tree is built by its timelines' parse, as the root's is; any other was loaded here. */
+    /* An HTML or text document's tree is built by its timelines' parse, as the root's is; any other was loaded
+       here. */
     bool timelines_parse = p->load == NULL;
     JSValue parse = JS_UNDEFINED;
     char *decoded = NULL;

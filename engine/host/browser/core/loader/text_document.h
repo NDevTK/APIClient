@@ -53,5 +53,10 @@ lxb_status_t     text_document_load_finish(TextDocumentLoad *load);
    LEFT WHERE IT STANDS: whoever owns the Document decides what becomes of it, exactly as they do for a failed
    parse, and a loader that emptied it would be deciding a consequence that is not its own. */
 void             text_document_load_abort(TextDocumentLoad *load);
+/* A fork's arm of a load whose Document has a realm, as html_parse_run_clone and html_parse_run_release are for
+   the HTML arm: `clone` copies the position (the parser and the response are shared, and each arm puts its own
+   parser state back before it writes), `release` frees one arm's record without closing the stream. */
+TextDocumentLoad *text_document_load_clone(const TextDocumentLoad *load);
+void             text_document_load_release(TextDocumentLoad *load);
 
 #endif

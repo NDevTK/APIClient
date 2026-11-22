@@ -230,6 +230,24 @@ lxb_status_t text_document_load_finish(TextDocumentLoad *load)
     return st;
 }
 
+TextDocumentLoad *text_document_load_clone(const TextDocumentLoad *load)
+{
+    TextDocumentLoad *c;
+
+    DCHECK(load != NULL && load->st == LXB_STATUS_OK,
+           "a fork copied an HTML §7.5.4 load that is not filling an open stream");
+    c = lexbor_malloc(sizeof *c);
+    CHECK(c != NULL, "OOM copying an HTML §7.5.4 load for a fork's sibling arm");
+    *c = *load;
+    return c;
+}
+
+void text_document_load_release(TextDocumentLoad *load)
+{
+    DCHECK(load != NULL, "text_document_load_release was asked of no load");
+    free(load);
+}
+
 void text_document_load_abort(TextDocumentLoad *load)
 {
     DCHECK(load != NULL, "text_document_load_abort was asked of no load");

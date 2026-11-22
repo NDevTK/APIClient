@@ -118,7 +118,8 @@ typedef struct {
     DocumentParseTask parse;
 } RootParseState;
 
-#define ROOT_PARSE_ALGORITHM "HTML §7.5.2 \"Loading HTML documents\"'s parse of a document the host loaded"
+#define ROOT_PARSE_ALGORITHM "HTML §7.5.2 \"Loading HTML documents\" or §7.5.4 \"Loading text documents\"'s parse " \
+                             "of a document the host loaded"
 #define ROOT_PARSE_STAGES(X) \
     X(ROOT_PARSE_ADOPT, "this timeline's arm of the open the host made on the baseline") \
     X(ROOT_PARSE_FILL, "HTML §7.5.2: fill the parser's input byte stream, one rest unit per entry, then §13.2.7") \
@@ -213,7 +214,7 @@ JSValue document_parse_task_new(JSContext *ctx, lxb_html_document_t *dom, Docume
            "it, and §13.2.6.4.8's scripts run in the Document's");
     DCHECK(document_load_unforkable(load) == NULL,
            "a parse task was made over a load with no per-arm halves — every timeline takes its own arm of the "
-           "baseline open, and only the HTML arm has them");
+           "baseline open, and only the HTML and text arms have them");
     if (g_opens_n == g_opens_cap) {
         int cap = g_opens_cap ? 2 * g_opens_cap : 2;
         BaselineOpen *grown = realloc(g_opens, (size_t)cap * sizeof *grown);
