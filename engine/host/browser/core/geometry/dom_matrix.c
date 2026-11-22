@@ -26,6 +26,7 @@
 #include "core/geometry/dom_point.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
@@ -98,7 +99,7 @@ static void dm_finalizer(JSRuntime *rt, JSValue val)
     DCHECK(b != NULL, "a DOMMatrix was finalized with no internal member variables — dm_alloc attaches the "
                       "record before the object can reach anything that would free it");
     for (k = 0; k < 16; k++) JS_FreeValueRT(rt, b->m[k]);
-    free(b);
+    c_free_record(b);
 }
 
 static void dm_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -132,8 +133,7 @@ static JSValue dm_alloc(JSContext *ctx, int which, JSValue m[16], bool is2d)
     obj = JS_NewObjectProtoClass(ctx, proto, cls);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "a DOMMatrix could not be allocated");
-    b = lexbor_calloc(1, sizeof(*b));
-    CHECK(b != NULL, "the DOMMatrix record allocation failed");
+    b = c_alloc_record(sizeof *b);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     for (k = 0; k < 16; k++) {
         DCHECK(JS_IsNumber(m[k]) || concolic_is(m[k]),
                "a DOMMatrix element was minted from something that is neither a Number nor unknown input");
