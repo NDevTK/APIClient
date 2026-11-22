@@ -72,15 +72,11 @@ void mutation_observer_move_steps(JSContext *ctx, lxb_dom_node_t *node,
    data` there is the value the node still holds. */
 void mutation_observer_character_data(JSContext *ctx, lxb_dom_node_t *node, const char *old, size_t old_len);
 
-/* HAS THIS AGENT EVER REGISTERED AN OBSERVER? The chokepoint asks before walking a mutated node's ancestors,
-   because with no observer in existence there is no list to find and the walk would materialize a wrapper per
-   ancestor on every attribute write in the document.
- *
- * MONOTONIC — set by the first `observe()` and never cleared, which is what makes it sound under time travel.
- * A count that `disconnect()` decremented would be a count the COW swap could unapply out from under, and the
- * failure mode of a too-low count is an observer that never fires; a flag that is only ever set can only cost
- * a walk that finds nothing. */
-bool mutation_observer_any(void);
+/* Whether a mutation whose record targets `n` can interest an observer: some inclusive ancestor of `n` already has
+   a wrapper carrying a non-empty registered observer list (DOM §4.3.2 step 3's walk, asked without minting a
+   wrapper). Read from the running flow's own heap, so another timeline's registration answers nothing here and
+   the work a mutation does is a function of its own flow's path. */
+bool mutation_observer_observed(const lxb_dom_node_t *n);
 
 /* §4.3 "QUEUE A MUTATION OBSERVER MICROTASK" — the agent's ONE flag and its ONE microtask. Exported because
    §4.2.2.5's "signal a slot change" ends in exactly this operation and must not have a flag of its own: §4.3

@@ -44,7 +44,8 @@ void node_insert_start(JSStepHdr *hdr, NodeInsertState *s, lxb_dom_node_t *node,
     s->child = child;
     s->after = after;
     s->suppress_observers = suppress_observers;
-    s->observed = mutation_observer_any();
+    s->observed = mutation_observer_observed(parent) ||
+                  (node_is_document_fragment(node) && mutation_observer_observed(node));
     if (node_is_document_fragment(node)) {                                     /* STEP 1 */
         s->frag = node;
         hdr->stage = base + NODE_INSERT_PHASE_TAKE;

@@ -48,7 +48,7 @@ void node_replace_start(JSStepHdr *hdr, NodeReplaceState *s, lxb_dom_node_t *nod
     s->child = child;
     s->parent = parent;
     s->after = after;
-    s->observed = mutation_observer_any();
+    s->observed = mutation_observer_observed(parent);
     s->ref = child->next;                                                      /* STEP 2 */
     if (s->ref == node) s->ref = node->next;                                   /* STEP 3 */
     s->prev = child->prev;                                                     /* STEP 4 */
@@ -135,7 +135,7 @@ void node_replace_all_start(JSStepHdr *hdr, NodeReplaceAllState *s, lxb_dom_node
     s->node = node;
     s->parent = parent;
     s->after = after;
-    s->observed = mutation_observer_any();
+    s->observed = mutation_observer_observed(parent);
     hdr->stage = base + NODE_REPLACE_ALL_PHASE_NEXT;
 }
 

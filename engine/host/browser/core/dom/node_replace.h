@@ -38,7 +38,7 @@ typedef struct NodeReplaceState {
     NodeRemoveState rm;
     NodeAdoptState adopt;
     NodeInsertState in;
-    JSValue removed;               /* step 7.1's removedNodes as wrappers while an observer exists; owned */
+    JSValue removed;               /* step 7.1's removedNodes as wrappers while parent is observed; owned */
     int after;
     uint8_t observed;
 } NodeReplaceState;

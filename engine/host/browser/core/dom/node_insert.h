@@ -58,7 +58,7 @@ typedef struct NodeInsertState {
     uint8_t connected;                      /* node is connected after steps 7.2-7.3 (step 7.7.2) */
     uint8_t realm_steps;                    /* ...in a document with a realm, so HTML's insertion steps run */
     uint8_t suppress_observers;             /* insert's suppressObservers: step 8 queues no record */
-    uint8_t observed;                       /* a mutation observer exists, so the records have wrappers to name */
+    uint8_t observed;                       /* a record's target has an observer registered above it */
     uint8_t keep_nodes;                     /* nodes_js outlives the insert, for the caller's record */
     uint8_t done;                           /* step 9 is done */
 } NodeInsertState;

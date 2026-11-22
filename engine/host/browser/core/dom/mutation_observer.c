@@ -75,10 +75,7 @@ static JSValue   g_pending = JS_UNDEFINED;     /* §4.3's "pending mutation obse
 static int       g_notify_stepid = -1;
 static JSClassID g_notify_slot = JS_INVALID_CLASS_ID;
 static int       g_id_observe = -1, g_id_disconnect = -1, g_id_take = -1, g_id_ctor = -1;
-static bool      g_any_observer;
 static int       g_ready;
-
-bool mutation_observer_any(void) { return g_any_observer; }
 
 static uint32_t mo_len(JSContext *ctx, JSValueConst arr)
 {
@@ -143,6 +140,27 @@ static JSValue mo_ro_list(JSContext *ctx, JSValueConst wrap, int create)
     CHECK(!JS_IsException(l), "a node's registered observer list could not be allocated");
     JS_DefinePropertyValue(ctx, (JSValue)wrap, g_atom_ro, JS_DupValue(ctx, l), 0);
     return l;
+}
+
+bool mutation_observer_observed(const lxb_dom_node_t *n)
+{
+    JSContext *ctx = document_realm_of(n);
+
+    if (!g_ready) return false;
+    for (; n; n = n->parent) {
+        JSValueConst wrap = node_wrap_peek(n);
+        JSValue list;
+        bool any;
+
+        if (!JS_IsObject(wrap)) continue;
+        DCHECK(ctx != NULL, "a node of a document no realm was built for has a wrapper, so the registered "
+                            "observer list it may carry has no realm to be read in");
+        list = mo_ro_list(ctx, wrap, 0);
+        any = JS_IsObject(list) && mo_len(ctx, list) > 0;
+        JS_FreeValue(ctx, list);
+        if (any) return true;
+    }
+    return false;
 }
 
 /* A MutationObserverInit member, as §4.3.1's steps ask about it: does it EXIST, and is it TRUE. The two are
@@ -445,7 +463,7 @@ void mutation_observer_queue_record(JSContext *ctx, int type, lxb_dom_node_t *ta
     uint32_t k, count;
 
     DCHECK(target != NULL, "§4.3.2 was entered with no target");
-    if (!g_ready || !g_any_observer) return;
+    if (!mutation_observer_observed(target)) return;
     DCHECK(rctx != NULL, "a node in a document no realm was installed for was mutated — §4.3.2 builds the "
                          "record in that document's realm, so build its realm");
 
@@ -456,11 +474,10 @@ void mutation_observer_queue_record(JSContext *ctx, int type, lxb_dom_node_t *ta
     /* STEP 2/3: the inclusive ancestors of target, and each one's registered observer list. Walked upward,
        which IS "inclusive ancestors" in the order the spec lists them. */
     for (n = target; n; n = n->parent) {
-        JSValue wrap = node_wrap(rctx, n);
-        JSValue list = JS_IsNull(wrap) ? JS_UNDEFINED : mo_ro_list(rctx, wrap, 0);
+        JSValueConst wrap = node_wrap_peek(n);
+        JSValue list = JS_IsObject(wrap) ? mo_ro_list(rctx, wrap, 0) : JS_UNDEFINED;
         uint32_t ln, i;
 
-        JS_FreeValue(rctx, wrap);
         if (!JS_IsObject(list)) { JS_FreeValue(rctx, list); continue; }
         ln = mo_len(rctx, list);
         for (i = 0; i < ln; i++) {
@@ -546,16 +563,15 @@ void mutation_observer_transient_for_removal(JSContext *ctx, lxb_dom_node_t *nod
     lxb_dom_node_t *a;
     JSValue nwrap, nlist;
 
-    if (!g_ready || !g_any_observer || !node || !parent) return;
+    if (!node || !parent || !mutation_observer_observed(parent)) return;
     nwrap = node_wrap(ctx, node);
     if (JS_IsNull(nwrap)) { JS_FreeValue(ctx, nwrap); return; }
     nlist = JS_UNDEFINED;
     for (a = parent; a; a = a->parent) {
-        JSValue wrap = node_wrap(ctx, a);
-        JSValue list = JS_IsNull(wrap) ? JS_UNDEFINED : mo_ro_list(ctx, wrap, 0);
+        JSValueConst wrap = node_wrap_peek(a);
+        JSValue list = JS_IsObject(wrap) ? mo_ro_list(ctx, wrap, 0) : JS_UNDEFINED;
         uint32_t ln, i;
 
-        JS_FreeValue(ctx, wrap);
         if (!JS_IsObject(list)) { JS_FreeValue(ctx, list); continue; }
         ln = mo_len(ctx, list);
         for (i = 0; i < ln; i++) {
@@ -611,7 +627,7 @@ void mutation_observer_removal_record(JSContext *ctx, lxb_dom_node_t *node, lxb_
 
     DCHECK(node != NULL && parent != NULL && node->parent == NULL,
            "§4.2.3 remove step 16 was reached for no node, no parent, or a node still attached");
-    if (!g_ready || !g_any_observer) return;
+    if (!mutation_observer_observed(parent)) return;
     wrap = node_wrap(ctx, node);
     if (JS_IsNull(wrap)) { JS_FreeValue(ctx, wrap); return; }
     list = JS_NewArray(ctx);
@@ -629,7 +645,7 @@ void mutation_observer_insertion_record(JSContext *ctx, lxb_dom_node_t *node, lx
 
     DCHECK(node != NULL && parent != NULL && node->parent == parent,
            "§4.2.3 insert step 8 was reached for no node, no parent, or a node that is not parent's child");
-    if (!g_ready || !g_any_observer) return;
+    if (!mutation_observer_observed(parent)) return;
     wrap = node_wrap(ctx, node);
     if (JS_IsNull(wrap)) { JS_FreeValue(ctx, wrap); return; }
     list = JS_NewArray(ctx);
@@ -649,7 +665,7 @@ void mutation_observer_move_steps(JSContext *ctx, lxb_dom_node_t *node,
     DCHECK(node && old_parent && new_parent,
            "§4.2.3's move queued its records without one of the three nodes they are about — steps 25 and 26 "
            "name oldParent, newParent and node, and step 8 asserts oldParent is non-null");
-    if (!g_ready || !g_any_observer) return;
+    if (!mutation_observer_observed(old_parent) && !mutation_observer_observed(new_parent)) return;
     wrap = node_wrap(ctx, node);
     if (JS_IsNull(wrap)) { JS_FreeValue(ctx, wrap); return; }
     one = JS_NewArray(ctx);
@@ -671,7 +687,7 @@ void mutation_observer_move_steps(JSContext *ctx, lxb_dom_node_t *node,
 
 void mutation_observer_character_data(JSContext *ctx, lxb_dom_node_t *node, const char *old, size_t old_len)
 {
-    if (!g_ready || !g_any_observer || !node) return;
+    if (!node) return;
     mutation_observer_queue_record(ctx, MR_TYPE_CHARACTER_DATA, node, NULL, NULL, old, old_len,
                                    JS_UNDEFINED, JS_UNDEFINED, NULL, NULL);
 }
@@ -735,7 +751,6 @@ static JSValue js_mo_observe(JSContext *ctx, JSValueConst this_val, int argc, JS
         return JS_ThrowTypeError(ctx, "characterDataOldValue requires characterData");
     }
 
-    g_any_observer = true;
     list = mo_ro_list(ctx, argv[0], 1);
     nodes = JS_GetPropertyUint32(ctx, state, MO_S_NODES);
     ln = mo_len(ctx, list);
@@ -1059,37 +1074,7 @@ void mutation_observer_free(JSRuntime *rt)
        NOTHING ABOVE THEM WAS FREED, which is what makes them the population element.c's own release names as
        the one the undo replaces: an entry is an index into the agent's member pool and a realm slot is a
        class id, both valid in a runtime that is still alive here and read by nobody between this line and
-       that undo. The references directly above DO keep their reset, for the opposite half of the same rule.
-       g_any_observer KEEPS ITS RESET AND IS NOT DECLARED — see the residual below. */
-    g_any_observer = false;
-    /* THE LATCH IS RESET HERE AS WELL AS BY THE UNDO, AND THAT IS NOT THE SECOND RESETTER THE PARAGRAPH
-       ABOVE FORBIDS: those two answer different questions about one slot. The undo's write is what a fresh
-       AGENT needs, at the end of the column; this one is what makes THIS FUNCTION idempotent, at the top of
-       which `if (!g_ready) return;` is the guard that stops a second call re-freeing every reference above.
-       The undo runs a dozen releases later, so a reset left to it would leave that window open — and the
-       undo's own write over an already-zero flag is the no-op that costs nothing.
-
-       NAMED RESIDUAL — g_any_observer IS A `bool`, AND NO KIND TAKES ONE.
-         NOT COVERED: core/agent_state.h's flag entry takes `const int *` and `&g_any_observer` is a
-           `bool *`. That is a constraint violation and the compiler diagnoses it — AS A WARNING at this
-           project's own settings, which was measured rather than assumed, because the obvious reading is
-           that it refuses and it does not: `-Wincompatible-pointer-types` is not in build.mjs's
-           QUIET_WARNINGS `-Werror=` pair, so the exact text a build would print is
-           `warning: incompatible pointer types passing 'bool *' to parameter of type 'const int *'`
-           and the object file is still produced. So the miswiring is LOUD and not IMPOSSIBLE, and routing
-           this slot through that entry would read four bytes of a one-byte object rather than check it.
-           The slot is agent-lifetime state by every other test: it is the latch this file's five §4.2.3
-           entry points gate on, it is set once and cleared only here, and a carried `true` would have the
-           next agent's tree mutations walk an observer list belonging to a torn-down runtime.
-         THE NEXT DIFF BUILDS: a `bool` kind in that header, taking `const bool *`, pre-init `false` —
-           which closes this slot and joins the same type gap that registry already has, whose other
-           members `node engine/agentstate.mjs --rev <rev>` bands as `no kind takes long`, `size_t` and
-           `uint32_t`.
-         HOW ITS ABSENCE WOULD SHOW: the reset above may be deleted and agent_state_check_released's report
-           is byte-identical either way — and a `bool` reset raises no row in that sweep's reset channel
-           either, because the channel matches a pre-init SPELLING and `false` is not among the ones it
-           reads out of the header. So this slot sits in NO band of either instrument rather than in a
-           counted one, which is a weaker state than being reported as undeclarable. */
+       that undo. The references directly above DO keep their reset, for the opposite half of the same rule. */
     g_ready = 0;
     /* AND THE CASCADE REACHED THIS FILE — the claim that entitles element_free's last line to put this
        file's slot back. See core/agent_state.h's agent_state_reached. */
