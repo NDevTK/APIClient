@@ -8,6 +8,7 @@
 #include "core/agent_state.h"
 #include "solver/cow.h"
 #include "solver/c_alloc.h"   /* the record arena the memory and its chunks are blocks of */
+#include "solver/static_guard.h"   /* static_guard_record_share: the chunk table is every world's */
 
 /* The per-flow part of the instance: §4.2.9's byte length, in pages. */
 typedef struct {
@@ -16,7 +17,8 @@ typedef struct {
 
 /* The instance. `chunks[i]` is chunk i's storage, allocated at its first store and NULL until then (zeros in
    every flow); `n_chunks` is how many the largest grow so far admits for any flow, and the `cap_chunks -
-   n_chunks` slots after them are NULL, so the class's layout (MEMORY_LAYOUT) states the array by its capacity. */
+   n_chunks` slots after them are NULL, so the class's layout (MEMORY_LAYOUT) states the array by its capacity.
+   The chunk table (the fields from `chunks` on) is every world's: a flow reads it only below its own size. */
 typedef struct {
     WasmMemorySize size;
     bool addr64, has_max;
@@ -96,6 +98,7 @@ static bool reserve(WasmLinearMemory *m, uint64_t pages)
 
     if (want <= m->n_chunks) return true;
     if (want > UINT32_MAX || want > SIZE_MAX / sizeof *m->chunks) return false;
+    static_guard_record_share(&m->chunks, sizeof *m - offsetof(WasmLinearMemory, chunks));
     if (want > m->cap_chunks) {
         uint8_t **grown = realloc(m->chunks, (size_t)want * sizeof *m->chunks);
 

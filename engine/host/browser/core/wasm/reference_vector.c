@@ -9,6 +9,7 @@
 #include "core/agent_state.h"
 #include "solver/cow.h"
 #include "solver/c_alloc.h"   /* the record arena the vector and its chunks are blocks of */
+#include "solver/static_guard.h"   /* static_guard_record_share: the chunk table is every world's */
 
 /* The per-flow part: the length. */
 typedef struct {
@@ -17,7 +18,8 @@ typedef struct {
 
 /* `chunks[i]` holds elements [i * WASM_REFS_CHUNK, (i + 1) * WASM_REFS_CHUNK); `n_chunks` is how many exist for
    any flow, which only the longest vector so far decides, and the `cap_chunks - n_chunks` slots after them are
-   NULL, so the class's layout (REFS_LAYOUT) states the array by its capacity. */
+   NULL, so the class's layout (REFS_LAYOUT) states the array by its capacity. The chunk table (the fields from
+   `chunks` on) is every world's: a flow reads it only below its own length. */
 typedef struct {
     WasmRefsLength length;
     WasmValue **chunks;
@@ -94,6 +96,7 @@ static bool reserve(WasmRefs *r, uint64_t n)
 
     if (want <= r->n_chunks) return true;
     if (want > SIZE_MAX / sizeof *r->chunks) return false;
+    static_guard_record_share(&r->chunks, sizeof *r - offsetof(WasmRefs, chunks));
     if (want > r->cap_chunks) {
         size_t cap = r->cap_chunks <= SIZE_MAX / sizeof *r->chunks / 2 && r->cap_chunks * 2 > want
                      ? r->cap_chunks * 2 : (size_t)want;

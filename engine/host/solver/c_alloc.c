@@ -561,6 +561,14 @@ size_t c_alloc_record_size(const void *p)
     return ((size_t)g_rec_page_class[(a - (uintptr_t)g_rec_base) / C_REC_PAGE] + 1) * C_REC_GRAIN;
 }
 
+const void *c_alloc_record_block(const void *p)
+{
+    uintptr_t a = (uintptr_t)p, page = a & ~(uintptr_t)(C_REC_PAGE - 1);
+    size_t size = c_alloc_record_size(p);
+
+    return size ? (const void *)(page + (a - page) / size * size) : NULL;
+}
+
 #else
 
 void *c_alloc_record(size_t n)
@@ -572,6 +580,7 @@ void *c_alloc_record(size_t n)
 void c_free_record(void *p) { free(p); }
 int c_alloc_record_arena(uintptr_t *lo, uintptr_t *hi) { *lo = *hi = 0; return 0; }
 size_t c_alloc_record_size(const void *p) { (void)p; return 0; }
+const void *c_alloc_record_block(const void *p) { (void)p; return NULL; }
 
 #endif
 

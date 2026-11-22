@@ -12,6 +12,7 @@
 #include "core/wasm/reference_vector.h"
 #include "solver/cow.h"
 #include "solver/c_alloc.h"   /* the record arena the store and its list chunks are blocks of */
+#include "solver/static_guard.h"   /* static_guard_record_share: a list's chunk table is every world's */
 
 static JSClassID g_class;
 static WasmTypeRegistry g_registry;
@@ -188,8 +189,12 @@ static void *list_at(const WasmList *l, size_t i, size_t size, const char *what)
     return l->chunks[i / WASM_LIST_CHUNK] + (i % WASM_LIST_CHUNK) * size;
 }
 
-/* A new zeroed entry of layout `rec` at the end of `l`, in a new chunk when the last is full. Chunks are shared by
-   every flow and only grow; the count and the entry are the running flow's, captured before they are written. */
+/* A new zeroed entry of layout `rec` at the end of `l`, in a new chunk when the last is full. The chunk table (the
+   list's fields before its count) is shared by every flow and only grows, and a flow reads it only below its own
+   count; the count and the entry are the running flow's, captured before they are written. */
+_Static_assert(offsetof(WasmList, chunks) == 0 && offsetof(WasmList, n_chunks) < offsetof(WasmList, n) &&
+               offsetof(WasmList, cap_chunks) < offsetof(WasmList, n), "a list's chunk table is its fields before "
+               "its count");
 static void *list_append(WasmStore *s, WasmList *l, const CowRecord *rec)
 {
     size_t size = rec->size;
@@ -197,6 +202,7 @@ static void *list_append(WasmStore *s, WasmList *l, const CowRecord *rec)
 
     DCHECK(l->n <= l->n_chunks * WASM_LIST_CHUNK, "a WebAssembly store list counts more entries than its chunks");
     if (l->n == l->n_chunks * WASM_LIST_CHUNK) {
+        static_guard_record_share(l, offsetof(WasmList, n));
         if (l->n_chunks == l->cap_chunks) {
             size_t cap = l->cap_chunks ? l->cap_chunks * 2 : 4;
             uint8_t **grown;

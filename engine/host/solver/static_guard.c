@@ -258,7 +258,7 @@ static void sg_segv(int sig, siginfo_t *si, void *uc_) {
     uintptr_t w = sg_writer(pc, stack, sizeof stack);
     size_t rec_size = rec ? c_alloc_record_size((const void *)a) : 0;
     if (rec) {
-        uintptr_t off = (a - g_sg_rec.lo) % 4096, start = a - (rec_size ? off % rec_size : 0);
+        uintptr_t start = rec_size ? (uintptr_t)c_alloc_record_block((const void *)a) : a;
         snprintf(obj, sizeof obj, "record%zu+%zu(block 0x%lx)", rec_size, (size_t)(a - start), (unsigned long)start);
     } else
         sg_name_obj(obj, sizeof obj, a);
@@ -470,6 +470,15 @@ void static_guard_record_open(const void *p, size_t n) {
         CHECK(mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE) == 0, "static guard: opening a record failed");
 }
 
+void static_guard_record_share(const void *p, size_t n) {
+    const void *block = c_alloc_record_block(p);
+
+    DCHECKF(n == 0 || block == c_alloc_record_block((const uint8_t *)p + n - 1),
+            "a shared span of %zu bytes at %p runs past the end of its component record (block %p of %zu bytes): a "
+            "share opens one record's chunk table, never its neighbour", n, p, block, c_alloc_record_size(p));
+    static_guard_record_open(p, n);
+}
+
 void static_guard_probe_write(void) { g_static_guard_probe++; }
 void static_guard_activation_probe_set(int v) { g_static_guard_activation_probe = v; }
 
@@ -480,6 +489,7 @@ void static_guard_step(int open) { (void)open; }
 int static_guard_armed(void) { return 0; }
 void static_guard_probe_write(void) {}
 void static_guard_record_open(const void *p, size_t n) { (void)p; (void)n; }
+void static_guard_record_share(const void *p, size_t n) { (void)p; (void)n; }
 void static_guard_activation_probe_set(int v) { (void)v; }
 StaticGuardMode static_guard_set_mode(StaticGuardMode mode) { (void)mode; return STATIC_GUARD_OFF; }
 StaticGuardMode static_guard_mode(void) { return STATIC_GUARD_OFF; }

@@ -11165,7 +11165,8 @@ TF_UNIT void nested_entry_selftest(JSContext *ctx)
 static int g_tf_sg_unguarded;
 /* One child of the witness: it opens a step with a capture route current and either writes the guard's probe
    (`activation` 0), opens it with the activation probe set (1), or writes a component record made before the
-   step, unopened (2) or opened through static_guard_record_open (3); `out` receives its stderr. Answers its
+   step, unopened (2), opened through static_guard_record_open (3) or inside a span static_guard_record_share
+   opened (4), or shares a span running past its record's end (5); `out` receives its stderr. Answers its
    status. */
 static int tf_static_guard_child(int activation, char *out, size_t cap)
 {
@@ -11190,6 +11191,8 @@ static int tf_static_guard_child(int activation, char *out, size_t cap)
         static_guard_step(1);
         if (activation == 0) static_guard_probe_write();
         if (activation == 3) static_guard_record_open((const void *)rec, 64);
+        if (activation == 4) static_guard_record_share((const void *)(rec + 8), 16);
+        if (activation == 5) static_guard_record_share((const void *)(rec + 56), 16);
         if (rec) rec[8] = 1;
         _exit(0);
     }
@@ -11231,6 +11234,9 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
     char out_rec[8192], out_open[8192];
     int rec = tf_static_guard_child(2, out_rec, sizeof out_rec);
     int open = tf_static_guard_child(3, out_open, sizeof out_open);
+    char out_share[8192], out_past[8192];
+    int share = tf_static_guard_child(4, out_share, sizeof out_share);
+    int past = tf_static_guard_child(5, out_past, sizeof out_past);
     static_guard_set_mode(was);
     int aborted = WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
     int named = strstr(out, "g_static_guard_probe") != NULL;
@@ -11239,13 +11245,19 @@ TF_UNIT void static_guard_selftest(JSContext *ctx)
     int rec_named = strstr(out_rec, "part=record") != NULL || strstr(out_rec, "component record record") != NULL;
     int rec_refused = census ? WIFEXITED(rec) && WEXITSTATUS(rec) == 0 : WIFSIGNALED(rec) && WTERMSIG(rec) == SIGABRT;
     int open_ok = WIFEXITED(open) && WEXITSTATUS(open) == 0 && strstr(out_open, "part=record") == NULL;
+    int share_ok = WIFEXITED(share) && WEXITSTATUS(share) == 0 && strstr(out_share, "part=record") == NULL;
+    int past_refused = WIFSIGNALED(past) && WTERMSIG(past) == SIGABRT &&
+                       strstr(out_past, "runs past the end of its component record") != NULL;
     printf("@STATICGUARD {\"armed\":1,\"census\":%d,\"childAborted\":%d,\"childExit\":%d,\"named\":%d,"
-           "\"idleAborted\":%d,\"idleNamed\":%d,\"recordRefused\":%d,\"recordNamed\":%d,\"openedRetired\":%d}\n",
+           "\"idleAborted\":%d,\"idleNamed\":%d,\"recordRefused\":%d,\"recordNamed\":%d,\"openedRetired\":%d,"
+           "\"sharedRetired\":%d,\"sharePastRefused\":%d}\n",
            census, aborted, WIFEXITED(status) ? WEXITSTATUS(status) : -1, named, act_aborted, act_named, rec_refused,
-           rec_named, open_ok);
+           rec_named, open_ok, share_ok, past_refused);
     CHECK(rec_refused && rec_named, "a flow's write to a component record it never opened was not refused by the "
                                     "guard naming the record arena");
     CHECK(open_ok, "a flow's write to a component record it opened through the capture door was refused");
+    CHECK(share_ok, "a flow's write inside a component record span it shared was refused");
+    CHECK(past_refused, "a shared span running past its component record's end was not refused naming the record");
     CHECK(act_aborted && act_named, "an activation-scoped static left set across a step boundary was not refused "
                                     "by the guard's idle assert naming it");
     CHECK(named && (census ? WIFEXITED(status) && WEXITSTATUS(status) == 0 && strstr(out, "@COWSTATIC part=probe static=")

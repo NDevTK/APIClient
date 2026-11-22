@@ -11,7 +11,8 @@
  * `:browser,qjs,lexbor,record` to arm only those. */
 /* Component records allocated by c_alloc_record (solver/c_alloc.h) are guarded beside the statics, as the part
  * `record`: the arena is read-only while a step is open, and cow_capture_host_record (or the record's creation in
- * that step) opens a record's pages to the running flow until the step closes.
+ * that step, or static_guard_record_share for a span every world shares) opens a record's pages to the running
+ * flow until the step closes.
  * A record quickjs frees by its layout is in the arena when the layout names c_record_allocator (solver/c_alloc.h).
  * Named residual. Not covered: a write to a record sharing a page another record opened in the same step, and a
  * write into malloc'd tables reached through a static (a lexbor hash). Next diff builds: opening a record's own
@@ -56,6 +57,11 @@ void static_guard_step(int open);
    before a flow writes the record, and c_alloc_record for a record a step creates. While a step is open the
    record arena (solver/c_alloc.h) is read-only and any other write to a record faults like a static's. */
 void static_guard_record_open(const void *p, size_t n);
+/* Open the span [p, p + n) of one component record to the running flow's write without capturing it: the record
+   arena's STATIC_REGISTRY, for a chunk table every world shares, which only grows and whose chunks a flow reads
+   only below a count of its own that cow_capture_host_record captures. The definition of the span states why
+   every world reads it alike. An arena span must lie inside one record (asserted). */
+void static_guard_record_share(const void *p, size_t n);
 
 /* Whether the running binary carries the guarded sections and the guard is installed. */
 int static_guard_armed(void);
