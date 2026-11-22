@@ -462,7 +462,7 @@ static bool fx_content_based_operands_ask(lxb_dom_element_t *container)
     FlexLineMember *m;
     BoxTreeChild c;
     size_t n, i;
-    bool done, has;
+    bool done;
     CssPx h;
 
     done = used_value_content_ask(container, false, &h);
@@ -491,9 +491,7 @@ static bool fx_content_based_operands_ask(lxb_dom_element_t *container)
         item = lxb_dom_interface_element(m[i].first);
         /* Step 7's block arm lays the item out as a block-level box, whose automatic height is §10.6.3's. */
         if (used_value_height_behaves_as_auto(item)) done = block_flow_auto_height_ask(item, &h);
-        if (done && flex_baseline_participates(container, &m[i]))
-            done = block_flow_first_line_box_baseline_ask(item, &h, &has) &&
-                   block_flow_last_line_box_baseline_ask(item, &h, &has);
+        if (done && flex_baseline_participates(container, &m[i])) done = flex_baseline_member_ask(container, &m[i]);
     }
     free(m);
     return done;

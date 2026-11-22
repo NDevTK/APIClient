@@ -549,7 +549,7 @@ static bool fp_operands_ask(lxb_dom_element_t *container)
 {
     FlexLineMember *m = NULL;
     size_t n, i;
-    bool done = true, has;
+    bool done = true;
     CssPx px;
 
     if (!used_value_content_ask(container, false, &px) || !used_value_content_ask(container, true, &px) ||
@@ -567,9 +567,7 @@ static bool fp_operands_ask(lxb_dom_element_t *container)
         }
         el = lxb_dom_interface_element(m[i].first);
         done = used_value_offset_operands_ask(el, false) && used_value_offset_operands_ask(el, true);
-        if (done && flex_baseline_participates(container, &m[i]))
-            done = block_flow_first_line_box_baseline_ask(el, &px, &has) &&
-                   block_flow_last_line_box_baseline_ask(el, &px, &has);
+        if (done) done = flex_baseline_member_ask(container, &m[i]);
     }
     free(m);
     return done;

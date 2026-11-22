@@ -2624,6 +2624,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/vshift.h"
 #include "fixture/vrel.h"
 #include "fixture/flexanonbase.h"
+#include "fixture/flexitembase.h"
 #include "fixture/flexratio.h"
 #include "fixture/rangetext.h"
 #include "fixture/willchange.h"
@@ -3590,6 +3591,7 @@ TF_DOCS[] = {
     { "vshift", HTML_VSHIFT },
     { "vrel", HTML_VREL },
     { "flexanonbase", HTML_FLEXANONBASE },
+    { "flexitembase", HTML_FLEXITEMBASE },
     { "flexratio", HTML_FLEXRATIO },
     { "rangetext", HTML_RANGETEXT },
     { "willchange", HTML_WILLCHANGE },
@@ -30484,6 +30486,27 @@ TF_UNIT void probes_flexanonbase(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `flexitembase` document (fixture/flexitembase.h): css-flexbox-1 §9.4 step 8.1 over a group whose
+   first member is a flex container. */
+TF_UNIT void probes_flexitembase(const char *js, Probe *tab, int *n) {
+    const char *fi_why = NULL; int fi_tt = 1;
+    fold_row(&fi_tt, &fi_why, !!strstr(js, "\"/api/flexitembase\""),
+             "NOT REACHED: no /api/flexitembase record, so the document aborted before its fetch");
+    fold_row(&fi_tt, &fi_why, param_value_is(js, "/api/flexitembase", "n1", "8") &&
+                              param_value_is(js, "/api/flexitembase", "b1", "0") &&
+                              param_value_is(js, "/api/flexitembase", "h1", "35"),
+             "css-flexbox-1 §9.4 step 8.1: a single-line container's flex container item is not aligned to its "
+             "§8.5 baseline, or the line is not the group's two maxima summed");
+    fold_row(&fi_tt, &fi_why, param_value_is(js, "/api/flexitembase", "n2", "8") &&
+                              param_value_is(js, "/api/flexitembase", "b2", "0") &&
+                              param_value_is(js, "/api/flexitembase", "h2", "35"),
+             "css-flexbox-1 §9.4 step 8.1: the same group in a multi-line container measures otherwise");
+    const Probe rows[] = {
+        { "flex-item-baseline", fi_tt, "/api/flexitembase", SESS_EXPLORE, fi_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `flexratio` document (fixture/flexratio.h): css-flexbox-1 §9.4 step 7 for a replaced item. */
 TF_UNIT void probes_flexratio(const char *js, Probe *tab, int *n) {
     const char *fr_why = NULL; int fr_tt = 1;
@@ -38502,6 +38525,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_vshift);
     PROBES_DOC(probes_vrel);
     PROBES_DOC(probes_flexanonbase);
+    PROBES_DOC(probes_flexitembase);
     PROBES_DOC(probes_flexratio);
     PROBES_DOC(probes_rangetext);
     PROBES_DOC(probes_willchange);

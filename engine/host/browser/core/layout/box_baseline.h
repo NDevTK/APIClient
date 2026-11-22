@@ -15,5 +15,7 @@
 /* `el`'s first baseline as the distance from its border-box top, with `*has` false when it has no first
    baseline set, which the caller's alignment context then synthesizes. False is "not yet". */
 bool box_first_baseline_ask(lxb_dom_element_t *el, bool *has, CssPx *out);
+/* The same baseline read with a drive of its own; the return value is `*has`, and `*out` is written only then. */
+bool box_first_baseline(lxb_dom_element_t *el, CssPx *out);
 
 #endif

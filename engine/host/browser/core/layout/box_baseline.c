@@ -8,6 +8,7 @@
 #include "core/layout/flex_container_baseline.h"
 #include "core/layout/flex_item.h"
 #include "core/layout/grid_baseline.h"
+#include "core/layout/layout_job.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
 #include "core/layout/used_value.h"
@@ -37,4 +38,15 @@ bool box_first_baseline_ask(lxb_dom_element_t *el, bool *has, CssPx *out)
     }
     if (*has) *out = css_px_add(used_value_leading_edge_px(el, true), inner);
     return true;
+}
+
+bool box_first_baseline(lxb_dom_element_t *el, CssPx *out)
+{
+    LayoutJobDrive d;
+    bool has = false;
+
+    layout_job_drive_begin(&d);
+    while (!box_first_baseline_ask(el, &has, out)) (void)block_flow_drive_deferred(&d);
+    layout_job_drive_end(&d);
+    return has;
 }

@@ -7,6 +7,7 @@
 #include "check.h"
 #include "core/css/css_computed_value.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/box_baseline.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/flex_baseline.h"
 #include "core/layout/flex_cross_size.h"
@@ -59,36 +60,36 @@ bool flex_baseline_participates(lxb_dom_element_t *container, const FlexLineMemb
     return fb_aligns(container, m) && fb_parallel(container, m);
 }
 
-/* An element item's alignment baseline. css-align-3 §9.1: a block container's first/last baseline set "is taken
-   from the first/last in-flow line box in the block container or the first/last in-flow block-level child in the
-   block container that contributes a set of first/last baselines", which core/layout/block_flow.h's two walks
-   answer as a distance from the content edge; with none, "If a box that participates in baseline alignment has
-   no baseline set, then its alignment baseline is synthesized according to the rules of the formatting context
-   in which it participates", which is §8.3's border box, its alphabetic baseline "from the line-under line" (the
-   bottom border edge in `horizontal-tb`). A replaced element has no baseline set. */
+/* An element item's alignment baseline. css-align-3 §9.1 "Determining the Baselines of a Box" determines a box's
+   baseline sets "differently based on the layout model": the first set by core/layout/box_baseline.h, the last
+   here for a block container only, from its last in-flow line box. With none, "If a box that participates in
+   baseline alignment has no baseline set, then its alignment baseline is synthesized according to the rules of
+   the formatting context in which it participates", which is §8.3's border box, its alphabetic baseline "from
+   the line-under line" (the bottom border edge in `horizontal-tb`). A replaced element has no baseline set.
+   `flex_baseline_member_ask` asks what this reads. */
 static FlexBaselineExtent fb_element_extent(lxb_dom_element_t *item, bool last)
 {
     FlexBaselineExtent e;
-    CssPx b[4], mt = used_value_px(item, "margin-top"), mb = used_value_px(item, "margin-bottom");
+    CssPx mt = used_value_px(item, "margin-top"), mb = used_value_px(item, "margin-bottom");
     CssPx border_box = used_value_border_edge_px(item, true), inner = css_px(0.0);
-    CssDisplay d = css_computed_display(item);
-    bool has = false;
+    bool replaced = replaced_element_of(item).replaced, has = false;
     char nbuf[160];
 
-    if (!replaced_element_of(item).replaced) {
-        if (!block_flow_display_is_block_container(d))
-            DFAILF("%s: a baseline-aligned flex item that is not a block container takes its baseline set from "
-                   "its own layout module (css-align-3 §9.1: tables, flex containers per css-flexbox-1 §8.5 "
-                   "\"Flex Container Baselines\", grid containers); build that module's baseline",
-                   box_subject(item, nbuf, sizeof nbuf));
-        has = last ? block_flow_last_line_box_baseline(item, &inner) : block_flow_first_line_box_baseline(item, &inner);
+    if (!last) {
+        has = box_first_baseline(item, &inner);
+    } else if (!replaced) {
+        if (!block_flow_display_is_block_container(css_computed_display(item)))
+            DFAILF("%s: a flex item in last-baseline alignment that is not a block container takes its last "
+                   "baseline set from its own layout module (css-align-3 §9.1: tables, flex containers per "
+                   "css-flexbox-1 §8.5 \"Flex Container Baselines\", grid containers); build that module's last "
+                   "baseline set", box_subject(item, nbuf, sizeof nbuf));
+        else if (block_flow_last_line_box_baseline(item, &inner)) {
+            has = true;
+            inner = css_px_add(used_value_leading_edge_px(item, true), inner);
+        }
     }
-    if (has) {
-        used_value_border_widths_px(item, b);
-        e.before = css_px_add(css_px_add(mt, b[0]), css_px_add(used_value_px(item, "padding-top"), inner));
-    } else {
-        e.before = css_px_add(mt, border_box);
-    }
+    /* `inner` is measured from the border-box top. */
+    e.before = css_px_add(mt, has ? inner : border_box);
     e.after = css_px_sub(css_px_add(css_px_add(mt, border_box), mb), e.before);
     return e;
 }
@@ -141,6 +142,23 @@ static FlexBaselineExtent fb_member_extent(lxb_dom_element_t *container, const F
     e.before = want_last ? last : first;
     e.after = css_px_sub(inner, e.before);
     return e;
+}
+
+bool flex_baseline_member_ask(lxb_dom_element_t *container, const FlexLineMember *m)
+{
+    lxb_dom_element_t *item;
+    CssPx px;
+    bool has;
+
+    if (!fb_aligns(container, m)) return true;
+    if (m->anonymous) return flex_cross_size_anonymous_lines_ask(container, m);
+    item = lxb_dom_interface_element(m->first);
+    if (!fb_parallel(container, m)) return used_value_border_edge_ask(item, false, &px);
+    if (!used_value_border_edge_ask(item, true, &px)) return false;
+    if (fb_align(container, m).baseline != CSS_KEYWORD_LAST) return box_first_baseline_ask(item, &has, &px);
+    if (replaced_element_of(item).replaced || !block_flow_display_is_block_container(css_computed_display(item)))
+        return true;
+    return block_flow_last_line_box_baseline_ask(item, &px, &has);
 }
 
 static void fb_take(FlexBaselineExtent *group, FlexBaselineExtent e, bool *any)

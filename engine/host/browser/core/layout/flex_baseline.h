@@ -26,6 +26,11 @@ typedef struct {
    `align-items` and has no margins. */
 bool flex_baseline_participates(lxb_dom_element_t *container, const FlexLineMember *m);
 
+/* What the extents below read of member `m` when it is baseline-aligned (§8.3's `baseline` with non-auto cross
+   margins): its used border edges and the alignment baseline its preference names, or §4's anonymous item's line
+   boxes; nothing otherwise. False ("not yet") with the deferred questions suspended on the current job. */
+bool flex_baseline_member_ask(lxb_dom_element_t *container, const FlexLineMember *m);
+
 /* Step 8.1's two maxima over every participating member of `line`, whose sum the step adds to the line's cross
    size. FALSE when no member of the line participates. `m` and `n` are the container's members as the caller
    read them (core/layout/flex_line.h), so the caller's ask or drive is what serves them. */
