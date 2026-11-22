@@ -138,6 +138,10 @@ void document_load_arm_open(JSContext *ctx, DocumentLoad *load, JSValue *snap, u
 void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch,
                                   ScriptImmediate *script);
 lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
+/* HTML §13.2.7 "The end"'s abort a parser for this arm's parse, steps 3 and 8: the stream is stopped with no EOF
+   and the load destroyed. A text or XML arm is never forked, so its load is the only one and document_load_abort
+   ends it. */
+void document_load_abort_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
 /* Why this load cannot be forked now, or NULL; a JSTrampStepDef.unforkable answer for its driver. */
 const char *document_load_unforkable(const DocumentLoad *load);
 /* A fork's copy of the load and an arm's release of it, which leaves the stream open for a sibling (the

@@ -3,7 +3,9 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/dom/document.h"   /* step 4's load parser and the Document's flag */
 #include "core/frame/window_proxy.h"
+#include "core/html/document_open.h"   /* step 4's script-created parser */
 #include "core/html/html_iframe.h"   /* a Document's document-tree child navigables */
 #include "core/timing/task_source.h"
 #include "solver/flow.h"
@@ -20,10 +22,19 @@ void document_abort(JSContext *realm, uint32_t doc)
        holds no salvageable field, since every reader of it is on a path where it is already false. */
     flow_abort_document_load(f, doc);
     /* Step 3 is WebDriver BiDi's, which this engine does not implement: no navigation ID is ever recorded. */
-    /* Named residual. Not covered: step 4, a Document with an active parser. Next diff builds: the document's
-       active parser as a per-flow record its parse and §8.4.1's script-created parser write, and step 4's abort
-       over it. Absence shows as: a document destroyed by a script its own parser runs going on to parse. */
-    (void)realm;
+    /* Step 4. A Document whose navigable is unmaterialized has no parser, and an active parser is either the
+       load's (its task performs abort a parser's steps 3 and 8 at its next fill) or §8.4.1's script-created
+       one, aborted here. Both cannot stand at once: §8.4.1 step 5 refuses an open from a script the load's
+       parser is running, and the load holds the agent between its fills. */
+    if (realm == NULL) return;
+    if (document_load_parser_standing(realm)) {
+        DCHECK(!document_open_stream_standing(realm, document_object(realm)),
+               "§7.5.11 step 4 found a Document with both a load parser and a script-created parser standing");
+        document_active_parser_abort(realm);
+    } else if (document_open_stream_standing(realm, document_object(realm))) {
+        document_open_stream_abort(realm, document_object(realm), document_associated(realm));
+        document_active_parser_abort(realm);
+    }
 }
 
 /* The descendant navigables of `realm`'s Document whose active document this agent holds and has materialized,

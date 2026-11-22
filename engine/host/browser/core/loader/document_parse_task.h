@@ -32,7 +32,8 @@ typedef struct {
 typedef enum {
     DOCUMENT_PARSE_FILLED,   /* a unit was filled and bytes remain */
     DOCUMENT_PARSE_PAUSED,   /* a script is owed: document_parse_task_run until it answers 0 */
-    DOCUMENT_PARSE_ENDED     /* §13.2.7 ran, then document_parsed */
+    DOCUMENT_PARSE_ENDED,    /* §13.2.7 ran, then document_parsed */
+    DOCUMENT_PARSE_ABORTED   /* §7.5.11 step 4 aborted the parser; neither ran */
 } DocumentParseFill;
 
 /* Takes `load`, opened over `dom` by the caller, and records this arm's open. */

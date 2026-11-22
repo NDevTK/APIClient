@@ -16,10 +16,12 @@ void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_doc
     t->pepoch = 0;
     html_script_exec_init(&t->exec);
     document_load_arm_open(ctx, load, &t->psnap, &t->pepoch);
+    document_load_parser_stand(document_realm_of(lxb_dom_interface_node(dom)), true);
 }
 
 DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t)
 {
+    JSContext *realm;
     lxb_status_t st;
 
     DCHECK(t != NULL && t->load != NULL && t->dom != NULL,
@@ -27,6 +29,20 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t)
     DCHECK(!html_script_exec_owed(&t->exec),
            "a parse task was filled while the script it paused at is still owed — §13.2.6.4.8 runs that script "
            "with the insertion point before the next input character, so no byte is tokenized until it returns");
+    realm = document_realm_of(lxb_dom_interface_node(t->dom));
+    /* HTML §7.5.11 "Aborting a document load" step 4.2 aborted this parser since its last fill: abort a
+       parser's steps 3 and 8 are this arm's, over its own record. The flag can name no other parser, since a
+       load parses a Document §7.5.1 has just created.
+       Named residual. Not covered: steps 3 and 8 run here, after step 9's readystatechange, where the standard
+       runs them before it. Next diff builds: the load's per-arm parser record on the Document, shared with
+       §8.4.3's writes, so §7.5.11 performs them in place. Absence shows as: a pop-time step (an `svg` element's
+       load event) firing after the aborted Document's readiness became "complete". */
+    if (document_active_parser_was_aborted(realm)) {
+        DCHECK(!document_load_parser_standing(realm), "an aborted load parser still stands");
+        document_load_abort_arm(ctx, t->load, &t->psnap, &t->pepoch);
+        t->load = NULL;
+        return DOCUMENT_PARSE_ABORTED;
+    }
     if (!document_load_ended(t->load)) {
         ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
 
@@ -43,7 +59,8 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t)
     st = document_load_finish_arm(ctx, t->load, &t->psnap, &t->pepoch);
     t->load = NULL;
     CHECK(st == LXB_STATUS_OK, "a Document's §7.5 load did not parse");
-    document_parsed(document_realm_of(lxb_dom_interface_node(t->dom)), t->dom);
+    document_load_parser_stand(realm, false);   /* the parser has stopped */
+    document_parsed(realm, t->dom);
     return DOCUMENT_PARSE_ENDED;
 }
 
@@ -118,6 +135,7 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
     s->parse.psnap = JS_DupValue(ctx, g_root.snap);
     s->parse.pepoch = g_root.epoch;
     html_script_exec_init(&s->parse.exec);
+    document_load_parser_stand(document_realm_of(lxb_dom_interface_node(g_root.dom)), true);
     STEP_GOTO(s->hdr.stage, ROOT_PARSE_FILL, NULL);
     STEP_JUMP(ROOT_PARSE_FILL);
 
@@ -129,6 +147,7 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
         STEP_GOTO(s->hdr.stage, ROOT_PARSE_RUN, NULL);
         return JS_STEP_YIELD;
     case DOCUMENT_PARSE_ENDED:
+    case DOCUMENT_PARSE_ABORTED:
         break;
     }
     return JS_STEP_DONE;

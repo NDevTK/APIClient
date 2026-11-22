@@ -2148,6 +2148,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         STEP_GOTO(s->hdr.stage, NAV_LOAD_RUN, NULL);
         return JS_STEP_YIELD;
     case DOCUMENT_PARSE_ENDED:
+    case DOCUMENT_PARSE_ABORTED:
         break;
     }
     /* The deferred scripts the parse prepared are rows of this flow's sequence behind this job, so §13.2.7's

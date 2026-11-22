@@ -711,6 +711,21 @@ lxb_status_t html_parse_document_close(lxb_html_document_t *document)
     return st;
 }
 
+void html_parse_document_abort(lxb_html_document_t *document)
+{
+    lxb_dom_document_t *doc;
+    lxb_status_t st;
+
+    DCHECK(document != NULL && html_parse_insertion_point_defined(lxb_dom_interface_document(document)),
+           "a parser was aborted over a document whose input stream is not open — abort a parser asserts its "
+           "parser's aborted is false, and a stream already at its end has no parser left to abort");
+    doc = lxb_dom_interface_document(document);
+    st = lxb_html_parse_chunk_abort((lxb_html_parser_t *)doc->parser);
+    dom_cow_parse_release(((lxb_html_parser_t *)doc->parser)->tree);
+    /* A pop's callbacks are this engine's element steps, which allocate and fail only at the memory floor. */
+    CHECK(st == LXB_STATUS_OK, "html-parse-oom: popping an aborted parser's stack of open elements failed");
+}
+
 /* What a run is between two fills: the Document, the input, how far into it the stream has been filled, and the
    open's status (a run whose open failed has no EOF to emit). */
 struct HtmlParseRun {

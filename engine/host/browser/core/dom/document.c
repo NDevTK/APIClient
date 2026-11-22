@@ -2544,6 +2544,63 @@ static void document_set_dcl_queued(JSContext *ctx, bool on)
     JS_FreeValue(ctx, rec);
 }
 
+/* A boolean of this realm's readiness record, which every realm's record is built holding. */
+static bool ready_flag(JSContext *ctx, const char *name)
+{
+    JSValue rec = realm_value_get(ctx, g_ready_slot), v;
+    bool on;
+
+    DCHECK(JS_IsObject(rec), "a realm answered for its document readiness with no record");
+    v = JS_GetPropertyStr(ctx, rec, name);
+    DCHECKF(JS_IsBool(v), "a document's readiness record holds no `%s` flag", name);
+    on = JS_ToBool(ctx, v) != 0;
+    JS_FreeValue(ctx, v);
+    JS_FreeValue(ctx, rec);
+    return on;
+}
+
+static void ready_flag_set(JSContext *ctx, const char *name, bool on)
+{
+    JSValue rec = realm_value_get(ctx, g_ready_slot);
+
+    DCHECK(JS_IsObject(rec), "a realm was asked to set a readiness flag it has no record for");
+    JS_SetPropertyStr(ctx, rec, name, JS_NewBool(ctx, on));
+    JS_FreeValue(ctx, rec);
+}
+
+/* See document.h. The flags live in the readiness record, so each arm of a fork holds its own. */
+void document_load_parser_stand(JSContext *ctx, bool standing)
+{
+    DCHECK(ready_flag(ctx, "parser") != standing,
+           "a Document's load parser was opened while one stands, or ended while none did");
+    DCHECK(!standing || !ready_flag(ctx, "aborted"),
+           "a load parser was opened on a Document whose active parser was aborted — a load parses a Document "
+           "§7.5.1 has just created, and only §7.5.11 sets the flag");
+    ready_flag_set(ctx, "parser", standing);
+}
+
+bool document_load_parser_standing(JSContext *ctx)
+{
+    return ready_flag(ctx, "parser");
+}
+
+bool document_active_parser_was_aborted(JSContext *ctx)
+{
+    return ready_flag(ctx, "aborted");
+}
+
+/* See document.h. Abort a parser's steps 7 and 9 update the readiness; steps 3 and 8 are the parser's own. */
+void document_active_parser_abort(JSContext *ctx)
+{
+    DCHECK(!ready_flag(ctx, "aborted"),
+           "abort a parser step 1: the parser's aborted is false — this Document's active parser was aborted "
+           "already, and an aborted parser is not active");
+    ready_flag_set(ctx, "aborted", true);   /* §7.5.11 step 4.1 */
+    ready_flag_set(ctx, "parser", false);
+    document_set_ready(ctx, 1);             /* abort a parser step 7 */
+    document_set_ready(ctx, 2);             /* step 9 */
+}
+
 /* This document's readiness: 0 loading, 1 interactive, 2 complete. */
 static int document_readiness(JSContext *ctx)
 {
@@ -4569,6 +4626,8 @@ void document_install_proto(JSContext *ctx)
         CHECK(!JS_IsException(rec), "this realm's document-readiness record could not be allocated");
         JS_SetPropertyStr(ctx, rec, "stage", JS_NewInt32(ctx, 0));
         JS_SetPropertyStr(ctx, rec, "dcl", JS_FALSE);
+        JS_SetPropertyStr(ctx, rec, "parser", JS_FALSE);    /* no load parser stands yet */
+        JS_SetPropertyStr(ctx, rec, "aborted", JS_FALSE);   /* §8.4.1: "It is initially false" */
         realm_value_set(ctx, g_ready_slot, rec);
     }
     /* §7.5.9: page showing is "initially false", built here so it is baseline rather than created inside whichever

@@ -247,6 +247,9 @@ void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm);
    stream is not open, because closing twice would hand lexbor a parser in the wrong stage and the second call
    would silently do nothing. */
 lxb_status_t html_parse_document_close(lxb_html_document_t *document);
+/* §13.2.7 "The end"'s abort a parser, steps 3 and 8, over `document`'s open stream: its content is discarded with
+   no EOF processed, the stack of open elements is popped empty, and the insertion point becomes undefined. */
+void html_parse_document_abort(lxb_html_document_t *document);
 
 /* A WHOLE INPUT PARSED A FILL AT A TIME: open with no bytes, `step` fills the input stream with one rest unit of
    bytes (solver/rest_unit.h's REST_UNIT_INPUT_BYTES, the scheduler's number) and lets the parser process them,

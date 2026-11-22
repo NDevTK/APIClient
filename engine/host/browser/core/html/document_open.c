@@ -279,13 +279,13 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
        `document.write` from an unload handler is performed here where a browser ignores it. The counter has to
        be raised and lowered by the unload machine's own stages — a C bracket around a work item reads the
        wrong flow's state, which is the defect core/dom/document_current_script.h records — and it is that
-       machine's to add, not this algorithm's to guess.
-       STEP 7 — "if document's active parser was aborted is true, then return document" — is DECIDED, for the
-       reason core/html/document_write.c states at its own step 8: §8.4.1 declares the boolean with its initial
-       value ("It is initially false") and what sets it is a navigation aborting a document MID-PARSE. This
-       engine has no mid-parse state to abort. It becomes a real field in the diff that gives a document a
-       parse that outlives its own C call — the same diff step 5 above names.
-       NEITHER IS WRITTEN AS `if (0)`: a condition over a constant reads as a check and is not one. */
+       machine's to add, not this algorithm's to guess. It is not written as `if (0)`: a condition over a
+       constant reads as a check and is not one. */
+    /* STEP 7 — "If document's active parser was aborted is true, then return document." */
+    if (realm != NULL && document_active_parser_was_aborted(realm)) {
+        hdr->stage = after;
+        return;
+    }
 
     /* STEP 8 — "If document's node navigable is non-null and document's node navigable's ongoing navigation is
        a navigation ID, then stop loading document's node navigable." THIS ENGINE HAS NO ENTRY FOR IT AND NO
@@ -475,6 +475,16 @@ const char *document_open_script_forbidden(int stage, int base)
            "there would observe a document with half its listeners erased or no parser";
 }
 
+/* This flow's stream is closed: no record, and no state to put back. */
+static void open_stream_record_closed(JSContext *ctx, JSValueConst doc_obj)
+{
+    JSAtom k = JS_ValueToAtom(ctx, g_snap_key);
+
+    open_record_write(ctx, doc_obj, 0);
+    JS_SetProperty(ctx, (JSValue)doc_obj, k, JS_UNDEFINED);
+    JS_FreeAtom(ctx, k);
+}
+
 void document_close_input_stream(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom)
 {
     lxb_status_t st;
@@ -508,11 +518,19 @@ void document_close_input_stream(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
           "§8.4.2 step 6's tokenizer run did not complete — the document is left with an input stream that is "
           "neither open nor closed, and every later `document.write` would insert into a parser that will "
           "never emit its EOF");
-    open_record_write(ctx, doc_obj, 0);
-    {
-        JSAtom k = JS_ValueToAtom(ctx, g_snap_key);
+    open_stream_record_closed(ctx, doc_obj);
+}
 
-        JS_SetProperty(ctx, (JSValue)doc_obj, k, JS_UNDEFINED);   /* no stream, no state to put back */
-        JS_FreeAtom(ctx, k);
-    }
+bool document_open_stream_standing(JSContext *ctx, JSValueConst doc_obj)
+{
+    return open_record_read(ctx, doc_obj);
+}
+
+void document_open_stream_abort(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom)
+{
+    DCHECK(open_record_read(ctx, doc_obj), "a script-created parser this flow did not open was aborted");
+    open_stream_make_current(ctx, doc_obj, dom);
+    html_parse_document_abort(lxb_html_interface_document(dom));
+    ((lxb_html_parser_t *)dom->parser)->write_epoch++;   /* a write, as the close is */
+    open_stream_record_closed(ctx, doc_obj);
 }

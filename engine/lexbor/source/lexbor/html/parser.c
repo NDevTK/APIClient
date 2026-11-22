@@ -454,6 +454,24 @@ lxb_html_parse_chunk_end(lxb_html_parser_t *parser)
     return parser->status;
 }
 
+/* HTML §13.2.7 "The end"'s abort a parser, steps 3 and 8: the input stream's pending and future content is
+   discarded with no EOF token processed, and the stack of open elements is popped until it is empty. */
+lxb_status_t
+lxb_html_parse_chunk_abort(lxb_html_parser_t *parser)
+{
+    if (parser->state != LXB_HTML_PARSER_STATE_PROCESS) {
+        return LXB_STATUS_ERROR_WRONG_STAGE;
+    }
+
+    parser->status = lxb_html_tree_open_elements_pop_all(parser->tree);
+
+    lxb_html_tokenizer_tree_set(parser->tkz, parser->original_tree);
+
+    parser->state = LXB_HTML_PARSER_STATE_END;
+
+    return parser->status;
+}
+
 /*
  * No inline functions for ABI.
  */

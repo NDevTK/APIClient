@@ -253,6 +253,26 @@ lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValu
     return st;
 }
 
+void document_load_abort_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch)
+{
+    lxb_html_document_t *document;
+
+    DCHECK(load != NULL && snap != NULL && epoch != NULL, "a load's arm was aborted with no record");
+    if (load->arm != DOC_LOAD_HTML) {
+        document_load_abort(load);
+        return;
+    }
+    document = load->document;
+    html_parser_arm_enter(ctx, document, *snap, *epoch);
+    html_parse_document_abort(document);
+    html_parser_arm_closed(document);   /* a sibling still filling puts its own open state back */
+    JS_FreeValue(ctx, *snap);
+    *snap = JS_UNDEFINED;
+    *epoch = 0;
+    html_parse_run_release(load->u.html);
+    free(load);
+}
+
 const char *document_load_unforkable(const DocumentLoad *load)
 {
     DCHECK(load != NULL, "document_load_unforkable was asked of no load");

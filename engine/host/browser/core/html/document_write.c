@@ -69,8 +69,8 @@ static bool dw_is_xml_document(const lxb_dom_document_t *dom)
     return strcmp(type, "text/html") != 0;
 }
 
-/* §8.4.3 STEPS 7 AND 8 ARE DECIDED IN THIS ENGINE, and each is decided by a named absence rather than by a
- * field nobody writes — which is the difference between a positive statement and a default hiding a hole.
+/* §8.4.3 step 7 is decided in this engine by a named absence rather than by a field nobody writes — which is the
+ * difference between a positive statement and a default hiding a hole.
  *
  *   STEP 7, the THROW-ON-DYNAMIC-MARKUP-INSERTION COUNTER. §13.2.6.1 "Creating and inserting nodes" is the
  *   ONLY algorithm in HTML that increments it: "create an element for a token" raises it around a custom
@@ -80,14 +80,8 @@ static bool dw_is_xml_document(const lxb_dom_document_t *dom)
  *   the parse), so nothing can raise it and the counter is zero. It becomes a real field in the same diff that
  *   gives this engine a live document parser, because that is the diff in which something first raises it.
  *
- *   STEP 8, ACTIVE PARSER WAS ABORTED. §8.4.1 declares it on the Document and states its initial value —
- *   "Document objects have an active parser was aborted boolean … It is initially false" — and what sets it is
- *   a navigation that aborts a document mid-parse. This engine has no mid-parse state to abort: a document is
- *   parsed to completion before its first flow is seeded. Same rule as step 7 — the field arrives with the
- *   capability that can change it.
- *
- * NEITHER IS WRITTEN AS `if (0)`. A condition over a constant reads as a check and is not one; the statement
- * is the paragraph and the absence of the branch. */
+ * It is not written as `if (0)`. A condition over a constant reads as a check and is not one; the statement is
+ * the paragraph and the absence of the branch. */
 
 /* ---- §8.4.3 steps 1-3: `string` -------------------------------------------------------------------------- */
 
@@ -255,7 +249,14 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
                              "document.write on an XML document");
         return JS_STEP_ABRUPT;
     }
-    /* STEPS 7 AND 8 are decided — see the paragraph above dw_append for which absence decides each. */
+    /* STEP 7 is decided — see the paragraph above dw_append. */
+    {
+        /* STEP 8 — "If document's active parser was aborted is true, then return." A Document that is no realm's
+           active one was never aborted, so its flag holds §8.4.1's initial false. */
+        JSContext *target = document_active_realm_of(lxb_dom_interface_node(dom));
+
+        if (target != NULL && document_active_parser_was_aborted(target)) return JS_STEP_DONE;
+    }
 
     /* THE @S MARKUP SINK, ANNOUNCED HERE — the SAME seam core/dom/element.c's innerHTML, outerHTML and
      * insertAdjacentHTML take (solver/solve.h's solve_html_sink), never a second one.

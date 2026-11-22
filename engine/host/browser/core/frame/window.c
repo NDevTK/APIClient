@@ -280,11 +280,8 @@ static JSValue js_win_close(JSContext *ctx, JSValueConst this_val, int argc, JSV
  * comment declines to write a field with no reader and names this body as the reason), and
  * core/html/document_open.c's HTML §8.4.1 "Opening the input stream" step 8 is the second READER ("If
  * document's node navigable is non-null and document's node navigable's ongoing navigation is a navigation
- * ID, then stop loading document's node navigable"). Step 3's own two effects need
- * state this engine does not keep either — core/frame/document_lifecycle.c argues there is no `salvageable`
- * field because every reader of it is on a path where it is already false, and core/html/document_open.c's step
- * 7 records that there is no mid-parse state to abort — so the abort arrives with the parse that outlives its
- * own C call. Nothing here is approximated in the meantime: the approximations available (treating a parked
+ * ID, then stop loading document's node navigable"). Step 3 is core/frame/document_abort.h's
+ * document_abort_and_descendants. Nothing here is approximated in the meantime: the approximations available (treating a parked
  * host request as the navigation, or asking whether THIS flow is the one navigating) are both about the FLOW
  * and the question is about the NAVIGABLE, which is the same reason document_open.c gives for naming it rather
  * than guessing. */
@@ -310,9 +307,8 @@ static JSValue js_win_stop(JSContext *ctx, JSValueConst this_val, int argc, JSVa
           "loading a navigable` over it. That diff must land ALL THREE SITES TOGETHER, because the field's one "
           "writer and its other reader are already written as absences waiting for it: "
           "core/frame/session_history.c's §7.4.6.2 step 5.1 writes it, and core/html/document_open.c's §8.4.1 "
-          "step 8 reads it. Step 3's `abort a document and its descendants` additionally needs the mid-parse "
-          "state core/html/document_open.c step 7 records as absent, and the `salvageable` field "
-          "core/frame/document_lifecycle.c declines to keep. Until then this member must CRASH rather than "
+          "step 8 reads it. Step 3 is core/frame/document_abort.h's document_abort_and_descendants. Until then "
+          "this member must CRASH rather than "
           "share §6.6.6's `blur` no-effect body, which is what made an unbuilt capability read as the "
           "standard's own do-nothing");
     return JS_UNDEFINED;   /* the release fall-through: DFAIL is compiled out, and there is nothing to run */

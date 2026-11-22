@@ -93,6 +93,9 @@ lxb_html_parse_chunk_process(lxb_html_parser_t *parser,
 LXB_API lxb_status_t
 lxb_html_parse_chunk_end(lxb_html_parser_t *parser);
 
+LXB_API lxb_status_t
+lxb_html_parse_chunk_abort(lxb_html_parser_t *parser);
+
 
 LXB_API lxb_status_t
 lxb_html_parse_fragment_chunk_begin(lxb_html_parser_t *parser,

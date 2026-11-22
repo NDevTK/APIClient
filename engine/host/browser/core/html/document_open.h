@@ -101,6 +101,12 @@ void document_close_input_stream(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
    one state in which they differ and why it must crash rather than resolve to either answer. */
 bool document_open_stream_is_ours(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom);
 
+/* HTML §7.5.11 "Aborting a document load" step 4 over the script-created parser: whether this flow holds one open
+   on the Document `doc_obj` wraps, and §13.2.7 "The end"'s abort a parser steps 3 and 8 over it, after which
+   this flow's record holds no stream. */
+bool document_open_stream_standing(JSContext *ctx, JSValueConst doc_obj);
+void document_open_stream_abort(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom);
+
 /* §8.4.3 steps 10-11 into the script-created parser this flow opened: the bytes are inserted and processed, and
    this flow's record advances to the parser's new write count. When a sibling arm of a fork has written since,
    the parser state this flow's last write left is put back first (core/html/html_parser_snapshot.h). The parse

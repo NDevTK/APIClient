@@ -212,6 +212,19 @@ bool document_dcl_queued(JSContext *ctx);
    DOMParser parse, an XHR responseXML — is "complete", which is §3.1.5's own initial value. BORROWED. */
 const char *document_readiness_of(const lxb_dom_node_t *doc);
 
+/* HTML §7.5.11 "Aborting a document load" step 4's active parser, for this realm's Document's own load parser
+   (core/loader/document_parse_task.h stands it at its open and lowers it at its end; §8.4.1's script-created one
+   is core/html/document_open.h's record). Per flow. */
+void document_load_parser_stand(JSContext *ctx, bool standing);
+bool document_load_parser_standing(JSContext *ctx);
+/* HTML §8.4.1's "active parser was aborted" boolean, initially false, which §8.4.1 step 7 and §8.4.3 step 8
+   read. */
+bool document_active_parser_was_aborted(JSContext *ctx);
+/* §7.5.11 step 4.1, and §13.2.7 "The end"'s abort a parser steps 7 and 9: the flag rises, the load parser no
+   longer stands, and the readiness becomes "interactive" then "complete", each firing `readystatechange`. The
+   caller has performed, or its load's task will perform, steps 3 and 8 over the parser itself. */
+void document_active_parser_abort(JSContext *ctx);
+
 /* HTML §8.4.1 "Opening the input stream" step 18's readiness transition, and ONLY that one — see the body for
    why the entry is named after its algorithm rather than being a general setter. Its caller is
    core/html/document_open.c. */
