@@ -122,7 +122,9 @@ void pending_index_declined(JSValueConst rec, int rule);
    gating signal of its egress table, where the token here is the signal's own name, or a rule family's token
    followed by `:` and its word. A hop's refusal spells `-redirect` before the colon and is the same rule. The
    three `refire-` rows are a re-fire instance's refusals of a request its recipe answers no reply for, or whose
-   recorded reply the zone cannot rebuild (extension/bridge.js refireAnswer). The `unaddressed` row is the
+   recorded reply the zone cannot rebuild (extension/bridge.js refireAnswer). The `awaited-unkept` row is the
+   zone's refusal of a request a resumed instance awaits from a send its parked instance took, when the record of
+   that send was not kept (safe-fetch.js's record-only send). The `unaddressed` row is the
    engine's own refusal of a keyed request whose address holds no bytes (engine.h's
    PENDING_DECLINED_UNADDRESSED). */
 #define PEND_DECLINE_RULES(X) \
@@ -146,6 +148,7 @@ void pending_index_declined(JSValueConst rec, int rule);
     X(REFIRE_UNRECORDED, 0, "refire-unrecorded", reply_declined_refire_unrecorded) \
     X(REFIRE_BODY_UNKEPT, 0, "refire-body-unkept", reply_declined_refire_body_unkept) \
     X(REFIRE_REPLY_MALFORMED, 0, "refire-reply-malformed", reply_declined_refire_reply_malformed) \
+    X(AWAITED_UNKEPT, 0, "awaited-unkept", reply_declined_awaited_unkept) \
     X(UNADDRESSED, 0, "unaddressed", reply_declined_unaddressed) \
     X(UNMETHODED, 0, "unmethoded", reply_declined_unmethoded)
 #define PEND_DECLINE_ENUM_(id, is_signal, token, metric) PEND_DECLINE_##id,
