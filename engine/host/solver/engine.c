@@ -10375,8 +10375,8 @@ void engine_work_settle(JSContext *ctx) {
 
 /* Brings `f`'s reply trail up to the newest record: a row for every park a record filled on its register since
    it last ran, in arrival order, at the coordinate it rests at (solver/reply_record.h). Called at a step's
-   entry, since a host's reply arrives between steps and the flow has not moved since any of them, and on an
-   unwritten stub's stand-ins at its rebuild. */
+   entry, since a host's reply arrives between steps and the flow has not moved since any of them, at a sale, and
+   on an unwritten stub's stand-ins at its rebuild. */
 static void engine_trail_arrivals(Flow *f) {
     uint64_t last = reply_record_last_id();
     struct { uint64_t id; int64_t slot; } *rows = NULL;
@@ -10385,7 +10385,7 @@ static void engine_trail_arrivals(Flow *f) {
 
     DCHECK(f->trail_seen <= last, "a flow's reply trail is ahead of the store that issues its ids");
     if (f->trail_seen == last) return;
-    for (int j = 0, m = pending_count(f->pending); j < m; j++) {
+    for (int j = 0, m = JS_IsUndefined(f->pending) ? 0 : pending_count(f->pending); j < m; j++) {
         JSValue e = pending_entry(f->pending, j);
         uint64_t id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
         int at;
@@ -15650,7 +15650,7 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
            "document — a stub that ran stands on its chain, and the park writes a member once");
     /* What its stand-ins were answered while it was cold is a reply its recorded path took: rowed on its trail at
        its parked coordinate before they go, so its replay's park is answered from the record. */
-    if (!JS_IsUndefined(stand_ins)) engine_trail_arrivals(f);
+    engine_trail_arrivals(f);
     f->pending = JS_UNDEFINED;
     flow_rebuild_begin(f);
     /* A peer's message is the one input the replay's own code does not re-cause: the stub receives again each one
@@ -15744,6 +15744,9 @@ static int engine_sale_release(Flow *tail) {
     }
     sale_vals_free(&vals);
     free(head);
+    /* A reply that reached the register and was not yet taken is one the path took: rowed on the trail here, since
+       the stand-ins copy only the parks still owed and a rebuild's replay is answered from the trail. */
+    engine_trail_arrivals(tail);
     flow_sale_begin(tail);
     /* The stand-ins before the bulk release frees the register, so each park the stub still owes its replay is
        named by a register that is restored with it. */
