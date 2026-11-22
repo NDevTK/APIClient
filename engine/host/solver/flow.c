@@ -21,7 +21,6 @@
 #include "solver/buckets.h"   /* the ledgers' and the identities' paged chained tables */
 #include "solver/paged.h"     /* the registry's pages */
 #include "core/events/listener_act.h" /* a listener act walk released at teardown */
-#include "core/dom/document.h"   /* …and a document load task's walk */
 #include "check.h"
 #include <stdlib.h>
 #include <math.h>      /* INFINITY: the `nmax` of a treap subtree holding no never-dispatched member */
@@ -3957,8 +3956,6 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     /* So does a listener act walk; the flow's next ask, if it has one, walks again. */
     listener_act_walk_free(f->act_walk);
     f->act_walk = NULL;
-    document_load_walk_free(f->load_walk);
-    f->load_walk = NULL;
     /* A written stub keeps its frozen chain, its DOM base and its pin blob for its restore; its head is in the
        bytes, and its DOM head's entries move to the stub with their values given back to the graph. */
     if (f->sold) {
@@ -8980,7 +8977,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
            f->dyn_el == NULL && f->dyn_doc == NULL && f->dyn_realm == NULL && f->dyn_id == NULL &&
            f->dyn_run == NULL &&
            f->dyn_token == NULL && f->dec_blob == NULL && f->pin_blob == NULL &&
-           f->orphan_walk == NULL && f->act_walk == NULL && f->load_walk == NULL,
+           f->orphan_walk == NULL && f->act_walk == NULL,
            "a flow was removed with its lazily-loaded chunk bodies, its suspended decision/pin blobs, an orphan "
            "take or a resting walk still attached — the flow's own allocations, freed by nothing else");
     /* The slot is read off the member (flow.h's `reg_i`), so a departure costs no scan of the frontier; the array is

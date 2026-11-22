@@ -16,14 +16,12 @@
 bool svg_load_is_outermost_svg(const lxb_dom_node_t *n);
 
 /* SVG 2 §15.2 "Supported events"' `load` on `svg` elements, "only dispatched when all resources in the document
-   have been completely loaded": a walk of `doc`'s shadow-including tree that queues `load` at every outermost `svg`
-   element, in tree order. The caller is the load task of HTML §13.2.7 "The end", before it fires `load` at the
-   window. A step reads `nodes` nodes, charged as THREAD_WORK_DOM_WALK, and answers whether nodes are left; the
-   walk holds a pointer to the next node, so its caller steps it again before the flow runs anything else. */
-typedef struct SvgLoadWalk SvgLoadWalk;
-SvgLoadWalk *svg_load_walk_new(JSContext *ctx, lxb_dom_node_t *doc);
-bool svg_load_walk_step(SvgLoadWalk *w, uint64_t nodes);
-void svg_load_walk_free(SvgLoadWalk *w);
+   have been completely loaded": the walk of `doc`'s shadow-including tree that finds every outermost `svg` element,
+   in tree order, for HTML §13.2.7 "The end" step 11's task to dispatch `load` at before step 11.5. A step reads up
+   to `nodes` nodes from `*next` (start it at `doc`), charged as THREAD_WORK_DOM_WALK, appends each outermost svg's
+   wrapper to the Array `list` at index `*n`, advances both, and answers whether nodes are left. */
+bool svg_load_walk_step(JSContext *ctx, lxb_dom_node_t *doc, lxb_dom_node_t **next, JSValueConst list, uint32_t *n,
+                        uint64_t nodes);
 
 /* The `load` Chrome sends a nested `svg` (one svg_load_is_outermost_svg refuses) that an HTML fragment parse
    popped off its stack of open elements. `popped` is the raw pop record while the parse's tree is private

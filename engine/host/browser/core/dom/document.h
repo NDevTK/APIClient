@@ -185,31 +185,24 @@ uint32_t document_environment_doc(JSContext *ctx);
    global scope's url, which document_base_url and document_referrer_source answer. */
 void document_set_worker_environment(JSContext *ctx, JSContext *owner, const char *url);
 
-/* THE LOAD LIFECYCLE, PER DOCUMENT — see the definition. Advances ONE document of this agent by one stage
-   (DOMContentLoaded in tree order, then `load` innermost-first) and returns 1, or 0 when every document is
-   complete. WHEN a document has finished loading is the SCHEDULER's answer — it is the flow that knows it has
-   run everything the documents gave it — so this is registered as that hook; it is declared here as well
-   because a host that drives its own pump has the same lifecycle to run, and a host that runs NONE of it has
-   documents that never fire DOMContentLoaded or `load`. */
-typedef struct DocumentLoadWalk DocumentLoadWalk;
-int document_lifecycle_step(JSContext *ctx, DocumentLoadWalk **rest);
-/* A `load` stage whose walk of the document rests hands the walk to `*rest`, owned by the caller, who resumes it
-   before the flow runs anything else: the resume answers 1 when the stage's task ended (the walk is then spent and
-   still the caller's to free) and 0 when it rested again. */
-int document_load_walk_resume(DocumentLoadWalk *w);
-void document_load_walk_free(DocumentLoadWalk *w);
+/* The load lifecycle, per document (see the definition): advances one document of this agent by one stage, queueing
+   §13.2.7 step 8's DOMContentLoaded task (in tree order) or step 11's load task (innermost first), and returns 1,
+   or 0 when no document has a stage due. When a document has finished loading is the scheduler's answer, since the
+   flow knows it has run everything the documents gave it, so this is registered as that hook; it is declared here
+   because a host that drives its own pump has the same lifecycle to run. */
+int document_lifecycle_step(JSContext *ctx);
 
-/* HTML §13.2.7 "The end" step 3 for ONE document of this agent whose parser has stopped — no row of the running
+/* HTML §13.2.7 "The end" step 4 for ONE document of this agent whose parser has stopped — no row of the running
    flow holds its parse position (solver/engine.h's engine_document_parse_position) — updating its readiness to
    "interactive", which fires `readystatechange`. The due read answers whether such a document exists and writes
    nothing; the step is called only on that yes and returns the update as a call (owned) over that document's
-   realm, written to `*realm`, which the flow runs before anything else, so the listener runs inside step 3.
+   realm, written to `*realm`, which the flow runs before anything else, so the listener runs inside step 4.
    Registered as the scheduler's parse-end hooks, asked before the flow's next program, so a deferred or module
    script reads "interactive" as in a browser. */
 int      document_parse_end_due(JSContext *ctx);
 JSValue *document_parse_end_step(JSContext *ctx, JSContext **realm);
 
-/* Whether §13.2.7 step 6's DOMContentLoaded task has run for this realm's document in the running timeline,
+/* Whether §13.2.7 step 8's DOMContentLoaded task has been queued for this realm's document in the running timeline,
    since the last §8.4.1 reset. */
 bool document_dcl_queued(JSContext *ctx);
 

@@ -542,9 +542,6 @@ typedef struct Flow {
        its realm's acts answered none at this boundary, which engine.c's engine_acts_offer consumes. Not copied to
        an arm, and released with the bulk (flow.c's flow_release_bulk). */
     struct ListenerActWalk *act_walk;
-    /* The walk of a document's `load` task this flow rests inside (core/dom/document.h), owned, NULL when none:
-       flow_step resumes it before anything else. Not copied to an arm, and released with the bulk. */
-    struct DocumentLoadWalk *load_walk;
     /* Is the first dispatch of a minted drive still to come? A drive is a frameless sibling whose own timeline
        begins at that dispatch (engine.c's engine_drive_dispatch), which builds its call and performs a typing
        act once its substitution is installed, before the call's first opcode, and clears the flag. No fork is

@@ -860,8 +860,8 @@ void engine_pending_script_url(JSContext *ctx, const char *url, ScriptType stype
 static int g_referenced;
 
 /* The browser layer's document-load lifecycle, asked when a flow has run everything the document gave it. */
-static int (*g_docdone_hook)(JSContext *ctx, struct DocumentLoadWalk **rest);
-void engine_set_document_done_hook(int (*fn)(JSContext *ctx, struct DocumentLoadWalk **rest))
+static int (*g_docdone_hook)(JSContext *ctx);
+void engine_set_document_done_hook(int (*fn)(JSContext *ctx))
 {
     /* One claimant, and NULL is the release: document_init claims the slot once per agent and
        document_agent_free gives it back. A second claim on a one-entry slot would silently stop the first from
@@ -11411,18 +11411,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
        the step to reach the boundary's acts again, which go on after its document (engine_acts_offer). */
     DCHECK(!g_act_walk_resumed, "a step resumed a listener act walk that ended with no act and did not reach the "
                                 "boundary's acts, which consume it");
-    /* So does a document's `load` task resting inside its walk (core/dom/document.h): its steps are one task. */
-    if (f->load_walk) {
-        DCHECK(f->act_walk == NULL, "a flow rests inside a document's load task and a listener act walk at once");
-        if (document_load_walk_resume(f->load_walk)) {
-            document_load_walk_free(f->load_walk);
-            f->load_walk = NULL;
-            g_step_unit = STEP_UNIT_LIFECYCLE;
-        } else {
-            g_step_unit = STEP_UNIT_LIFECYCLE_RESTED;
-        }
-        return 0;
-    }
     const bool act_walk_resumed = f->act_walk != NULL;
     if (act_walk_resumed) {
         StepUnit unit = engine_listener_act_resume(ctx, f);
@@ -12007,8 +11995,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
              * hang off `load`. An owed `<script src>` holds each stage of its own document only, and only the stage
              * whose list it is in (steps 5 and 7); the hook asks engine_document_dcl_scripts_held and
              * engine_document_load_scripts_held per document. A `fetch()` and a dynamic `import()` delay nothing. */
-            else if (g_docdone_hook && g_docdone_hook(ctx, &f->load_walk)) {
-                g_step_unit = f->load_walk ? STEP_UNIT_LIFECYCLE_RESTED : STEP_UNIT_LIFECYCLE; return 0; }
+            else if (g_docdone_hook && g_docdone_hook(ctx)) { g_step_unit = STEP_UNIT_LIFECYCLE; return 0; }
             /* Another agent of this flow with work of its own (a dedicated worker's program, parks or jobs): the
                window agent has nothing due, so that agent runs before any clock-driven source may move this one's
                clock, and before the flow may rest or finish. */

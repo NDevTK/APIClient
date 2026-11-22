@@ -2483,6 +2483,7 @@ static const char *const DOC_READINESS[3] = { "loading", "interactive", "complet
 
 static int document_readiness(JSContext *ctx);
 static void document_set_dcl_queued(JSContext *ctx, bool on);
+static void ready_flag_set(JSContext *ctx, const char *name, bool on);
 
 /* HTML §3.1.5 "Reporting document loading status"' update the current document readiness, steps 1 to 3: false
    when step 1 returns because the readiness already equals `stage` (a realm's record starts at "loading" before
@@ -2506,10 +2507,10 @@ static bool document_ready_write(JSContext *ctx, int stage)
 
 /* §3.1.5's update for a caller that is not a step machine, steps 1 to 4.
    Named residual. Not covered: step 4 is synchronous, and this enqueues it (event_target_fire queues a task),
-   so a `readystatechange` listener of §8.4.1 step 18, abort a parser's steps 7 and 9 (§7.5.11) and §13.2.7
-   step 9.1 runs after tasks queued before it. Next diff builds: those three callers as step machines running
-   document_readiness_run's machine, as §13.2.7 step 3 does. How its absence would show: a task queued before
-   the readiness moved running before that `readystatechange` listener. */
+   so a `readystatechange` listener of §8.4.1 step 18 and of abort a parser's steps 7 and 9 (§7.5.11) runs after
+   tasks queued before it. Next diff builds: those callers as step machines running doc_ready_update_run, as
+   §13.2.7 steps 4 and 11.1 do. How its absence would show: a task queued before the readiness moved running
+   before that `readystatechange` listener. */
 static void document_set_ready(JSContext *ctx, int stage)
 {
     if (!document_ready_write(ctx, stage)) return;
@@ -2518,9 +2519,35 @@ static void document_set_ready(JSContext *ctx, int stage)
                       JS_UNDEFINED, TASK_SOURCE_NOT_A_TASK);
 }
 
-/* §3.1.5's update as a machine: steps 1 to 3 at entry, then step 4's "fire an event named readystatechange at
-   document" dispatched in place (event_target_fire_run), so its listener runs inside the algorithm that moved
-   the readiness. Arguments: the Document object, and the readiness value as an integer. */
+/* §3.1.5's update as a sub-sequence of a machine that owns `fphase`, `cb` and `*ev`: steps 1 to 3 on entry, then
+   step 4's "fire an event named readystatechange at document" dispatched in place (event_target_fire_run), so its
+   listener runs inside the algorithm that moved the readiness. `realm` is the Document's realm and `doc` its
+   object. Returns what the caller returns while parked (> 0), 0 when done, -1 having thrown; `in` is consumed. */
+static int doc_ready_update_run(JSContext *realm, uint8_t *fphase, JSValue *cb, int cb_cap, JSValue *ev, int stage,
+                                JSValue in, JSValue **out_cb, int *out_argc)
+{
+    JSValueConst doc = doc_here(realm)->doc_obj;
+    int r;
+
+    if (*fphase == 0) {
+        DCHECK(JS_IsUndefined(*ev), "§3.1.5's update was entered with a `readystatechange` still in flight");
+        if (!document_ready_write(realm, stage)) {                                /* steps 1-3 */
+            JS_FreeValue(realm, in);
+            return 0;
+        }
+        *ev = event_new(realm, "readystatechange", /*bubbles*/ false, /*cancelable*/ false);
+        if (JS_IsException(*ev)) { *ev = JS_UNDEFINED; JS_FreeValue(realm, in); return -1; }
+    }
+    r = event_target_fire_run(realm, fphase, cb, cb_cap, doc, *ev, JS_UNDEFINED, in, NULL,   /* step 4 */
+                              out_cb, out_argc);
+    if (r > 0) return r;   /* parked inside the dispatch: a listener is the page's code */
+    JS_FreeValue(realm, *ev);
+    *ev = JS_UNDEFINED;
+    return r;
+}
+
+/* §3.1.5's update as a machine of its own. Arguments: the Document object, and the readiness value as an
+   integer. */
 #define DOC_READY_STAGES(X) \
     X(DOC_READY_FIRE, "HTML §3.1.5 \"Reporting document loading status\" update the current document readiness")
 enum { DOC_READY_STAGES(JS_STEP_STAGE_ENUM) };
@@ -2547,32 +2574,26 @@ static void doc_ready_visit(JSContext *ctx, void *st, JSStepVisit *v)
 static int doc_ready_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     DocReadyRun *s = st;
-    JSValueConst doc = step_arg(&s->hdr, 0);
+    int32_t stage = -1;
     int r;
 
     STEP_DISPATCH(DOC_READY_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
 
     STEP_ARM(DOC_READY_FIRE);
         if (!s->started) {
-            int32_t stage = -1;
             int k;
 
             s->started = 1;
             s->fphase = 0;
             s->ev = JS_UNDEFINED;
             STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
-            DCHECK(JS_IsSameValue(ctx, doc, doc_here(ctx)->doc_obj) && JS_IsNumber(step_arg(&s->hdr, 1)),
+            DCHECK(JS_IsSameValue(ctx, step_arg(&s->hdr, 0), doc_here(ctx)->doc_obj) &&
+                   JS_IsNumber(step_arg(&s->hdr, 1)),
                    "§3.1.5's machine was called with a target that is not its realm's Document, or no readiness");
-            JS_ToInt32(ctx, &stage, step_arg(&s->hdr, 1));
-            if (!document_ready_write(ctx, stage)) return JS_STEP_DONE;           /* steps 1-3 */
-            s->ev = event_new(ctx, "readystatechange", /*bubbles*/ false, /*cancelable*/ false);
-            if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; return JS_STEP_ABRUPT; }
         }
-        r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), doc, s->ev, JS_UNDEFINED, cb_result,  /* step 4 */
-                                  NULL, out_cb, out_argc);
-        if (r > 0) return r;   /* parked inside the dispatch: a listener is the page's code */
-        JS_FreeValue(ctx, s->ev);
-        s->ev = JS_UNDEFINED;
+        JS_ToInt32(ctx, &stage, step_arg(&s->hdr, 1));
+        r = doc_ready_update_run(ctx, &s->fphase, STEP_CB(s->cb), &s->ev, stage, cb_result, out_cb, out_argc);
+        if (r > 0) return r;
         return r < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
 }
 
@@ -2611,10 +2632,11 @@ void document_set_readiness_loading(JSContext *ctx)
 {
     document_set_ready(ctx, 0);
     document_set_dcl_queued(ctx, false);   /* the reopened stream reaches §13.2.7 again */
+    ready_flag_set(ctx, "load", false);
 }
 
-/* See document.h. It is its own fact because step 3 makes the readiness "interactive" before step 5 runs the
-   deferred scripts, so the readiness cannot say it. */
+/* See document.h. It is its own fact because §13.2.7 step 4 makes the readiness "interactive" before step 7 runs
+   the deferred scripts, so the readiness cannot say it. */
 bool document_dcl_queued(JSContext *ctx)
 {
     JSValue rec = realm_value_get(ctx, g_ready_slot), v;
@@ -2817,115 +2839,208 @@ static void completely_finish_loading(JSContext *ctx)
     JS_FreeValue(ctx, container);
 }
 
-/* HTML §13.2.7 "The end" step 9's task from its svg elements' `load` on: a walk of the document that rests in
-   stints (core/svg/svg_load_event.h), then the window's `load` and the steps after it. */
-struct DocumentLoadWalk {
-    JSContext *realm;
-    SvgLoadWalk *svg;
+/* HTML §13.2.7 "The end" step 11's task, as a machine queued on the DOM manipulation task source with the
+ * Document object as its one argument: each fire is dispatched in place, so a listener runs inside its step and
+ * the steps after it wait for it. Steps 11.4, 11.6-11.8 and 11.13 are load timing info, WebDriver BiDi and
+ * Navigation Timing, none of which this build has.
+ * SVG 2 §15.2's `load` at the outermost `svg` elements, which Chrome sends after step 11.1 and before step 11.5
+ * (core/svg/svg_load_event.c), is collected by a walk first and then dispatched one element per stage entry, so
+ * a listener that mutates the tree cannot move the walk's cursor. */
+#define DOC_LOAD_STAGES(X) \
+    X(DOC_LOAD_READY,    "HTML §13.2.7 \"The end\" step 11.1") \
+    X(DOC_LOAD_CONTEXT,  "HTML §13.2.7 \"The end\" steps 11.2-11.4, one O(1) test of the browsing context") \
+    X(DOC_LOAD_SVG_WALK, "SVG 2 §15.2 \"Supported events\" load: the outermost svg elements, a stint of nodes") \
+    X(DOC_LOAD_SVG_FIRE, "SVG 2 §15.2 \"Supported events\" load: one outermost svg element's dispatch") \
+    X(DOC_LOAD_WINDOW,   "HTML §13.2.7 \"The end\" step 11.5") \
+    X(DOC_LOAD_PAGESHOW, "HTML §13.2.7 \"The end\" steps 11.9-11.11") \
+    X(DOC_LOAD_FINISH,   "HTML §13.2.7 \"The end\" step 11.12")
+enum { DOC_LOAD_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const doc_load_steps[] = { DOC_LOAD_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr       hdr;      /* first — the driver writes the def and the operand bounds through it */
+    uint8_t         started;
+    uint8_t         fphase;   /* the dispatch's own phase, held across a suspension */
+    JSValue         ev;       /* the event being dispatched (owned), or JS_UNDEFINED */
+    EventFireCb     cb;       /* §2.9's dispatch request buffer */
+    lxb_dom_node_t *next;     /* the svg walk's next node, NULL once every node is read */
+    JSValue         svgs;     /* the outermost svg elements' wrappers in tree order, an Array (owned) */
+    uint32_t        n_svgs, svg_i;
+} DocLoadRun;
+
+static void doc_load_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    DocLoadRun *s = st;
+    int k;
+
+    if (!s->started) return;   /* the zeroed state owns nothing before its first step */
+    v->val(ctx, &s->ev);
+    STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
+    v->val(ctx, &s->svgs);
+}
+
+/* One dispatch of `s->ev` (built by the caller on the first leg) at `target`, then the event is released. */
+static int doc_load_fire(JSContext *ctx, DocLoadRun *s, JSValueConst target, JSValueConst target_override,
+                         JSValue in, JSValue **out_cb, int *out_argc)
+{
+    int r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), target, s->ev, target_override, in, NULL,
+                                  out_cb, out_argc);
+
+    if (r > 0) return r;
+    JS_FreeValue(ctx, s->ev);
+    s->ev = JS_UNDEFINED;
+    return r;
+}
+
+static int doc_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    DocLoadRun *s = st;
+    Document *d = doc_here(ctx);
+    int r;
+
+    STEP_DISPATCH(DOC_LOAD_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(DOC_LOAD_READY);
+        if (!s->started) {
+            int k;
+
+            s->started = 1;
+            s->ev = JS_UNDEFINED;
+            STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
+            s->svgs = JS_NewArray(ctx);
+            CHECK(!JS_IsException(s->svgs), "§13.2.7 step 11: OOM opening the outermost svg elements' list");
+            DCHECK(JS_IsSameValue(ctx, step_arg(&s->hdr, 0), d->doc_obj),
+                   "§13.2.7 step 11's task was queued for an object that is not its realm's Document");
+        }
+        r = doc_ready_update_run(ctx, &s->fphase, STEP_CB(s->cb), &s->ev, 2, cb_result, out_cb, out_argc);
+        if (r > 0) return r;
+        if (r < 0) return JS_STEP_ABRUPT;
+        STEP_GOTO(s->hdr.stage, DOC_LOAD_CONTEXT, &s->fphase, NULL);
+        return JS_STEP_YIELD;
+
+    STEP_ARM(DOC_LOAD_CONTEXT);
+        /* Step 11.2: a navigable a listener or a §7.5.9 unload destroyed fires no `load` or `pageshow`.
+           Destruction is asked, not `closed`: a closing traversable still has its browsing context. */
+        if (window_proxy_is(d->proxy) && window_proxy_destroyed(d->proxy)) return JS_STEP_DONE;
+        s->next = node_of(d->doc_obj);   /* step 11.3's window is d->win_obj */
+        STEP_GOTO(s->hdr.stage, DOC_LOAD_SVG_WALK, &s->fphase, NULL);
+        return JS_STEP_YIELD;
+
+    STEP_ARM(DOC_LOAD_SVG_WALK);
+        {
+            bool more;
+
+            rest_unit_begin(REST_UNIT_DOM_NODES);
+            more = svg_load_walk_step(ctx, node_of(d->doc_obj), &s->next, s->svgs, &s->n_svgs,
+                                      rest_unit_items(REST_UNIT_DOM_NODES));
+            rest_unit_end();
+            if (more) return JS_STEP_YIELD;
+        }
+        STEP_GOTO(s->hdr.stage, DOC_LOAD_SVG_FIRE, &s->fphase, NULL);
+        return JS_STEP_YIELD;
+
+    STEP_ARM(DOC_LOAD_SVG_FIRE);
+        if (s->svg_i < s->n_svgs) {
+            JSValue el = JS_UNDEFINED;
+
+            if (s->fphase == 0) {
+                el = JS_GetPropertyUint32(ctx, s->svgs, s->svg_i);
+                s->ev = event_new(ctx, "load", /*bubbles*/ false, /*cancelable*/ false);
+                if (JS_IsException(s->ev)) {
+                    s->ev = JS_UNDEFINED;
+                    JS_FreeValue(ctx, el);
+                    JS_FreeValue(ctx, cb_result);
+                    return JS_STEP_ABRUPT;
+                }
+            }
+            r = doc_load_fire(ctx, s, el, JS_UNDEFINED, cb_result, out_cb, out_argc);
+            JS_FreeValue(ctx, el);
+            if (r > 0) return r;
+            if (r < 0) return JS_STEP_ABRUPT;
+            s->svg_i++;
+            return JS_STEP_YIELD;
+        }
+        STEP_GOTO(s->hdr.stage, DOC_LOAD_WINDOW, &s->fphase, NULL);
+        return JS_STEP_YIELD;
+
+    STEP_ARM(DOC_LOAD_WINDOW);
+        /* Step 11.5: not bubbling, with the legacy target override flag set, so a listener's `e.target` is the
+           document. */
+        if (s->fphase == 0) {
+            s->ev = event_new(ctx, "load", /*bubbles*/ false, /*cancelable*/ false);
+            if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; JS_FreeValue(ctx, cb_result); return JS_STEP_ABRUPT; }
+        }
+        r = doc_load_fire(ctx, s, d->win_obj, d->doc_obj, cb_result, out_cb, out_argc);
+        if (r > 0) return r;
+        if (r < 0) return JS_STEP_ABRUPT;
+        STEP_GOTO(s->hdr.stage, DOC_LOAD_PAGESHOW, &s->fphase, NULL);
+        return JS_STEP_YIELD;
+
+    STEP_ARM(DOC_LOAD_PAGESHOW);
+        /* Steps 11.9-11.11 as a transition conditioned on page showing rather than step 11.9's "Assert: Document's
+           page showing is false": §8.4.1 replaces a Document in place, so `document.open(); document.write(…);
+           document.close()` reaches this task again on a showing Document nothing unloaded (only §7.5.9 clears
+           the flag). Step 11.5's `load` is not under the test: a browser fires it again after `close()`, which an
+           iframe's `onload` after a written document relies on. */
+        if (s->fphase == 0) {
+            if (document_page_showing(ctx)) {
+                STEP_GOTO(s->hdr.stage, DOC_LOAD_FINISH, &s->fphase, NULL);
+                return JS_STEP_YIELD;
+            }
+            document_page_showing_set(ctx, true);
+            s->ev = page_transition_event_new(ctx, "pageshow", /*persisted*/ false);
+            if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; JS_FreeValue(ctx, cb_result); return JS_STEP_ABRUPT; }
+        }
+        r = doc_load_fire(ctx, s, d->win_obj, d->doc_obj, cb_result, out_cb, out_argc);
+        if (r > 0) return r;
+        if (r < 0) return JS_STEP_ABRUPT;
+        STEP_GOTO(s->hdr.stage, DOC_LOAD_FINISH, &s->fphase, NULL);
+        return JS_STEP_YIELD;
+
+    STEP_ARM(DOC_LOAD_FINISH);
+        completely_finish_loading(ctx);                                          /* step 11.12 */
+        return JS_STEP_DONE;
+}
+
+static const JSTrampStepDef doc_load_def = {
+    sizeof(DocLoadRun), doc_load_step, NULL, 0,
+    .visit = doc_load_visit,
+    .algorithm = "HTML §13.2.7 \"The end\" step 11's task",
+    .steps = doc_load_steps
 };
 
-static void document_load_finish(JSContext *ctx);
+static int g_doc_load_stepid = -1;
 
-/* The walk's stints of REST_UNIT_DOM_NODES nodes, with a suspend point after each: 1 when the task's steps ended,
-   0 when the policy took the thread with nodes left. */
-static int document_load_walk_run(DocumentLoadWalk *w)
+/* §13.2.7 step 8's DOMContentLoaded task. */
+static void document_dcl_task_queue(JSContext *realm)
 {
-    const uint64_t unit = rest_unit_items(REST_UNIT_DOM_NODES);
-
-    for (;;) {
-        bool more;
-
-        rest_unit_begin(REST_UNIT_DOM_NODES);
-        more = svg_load_walk_step(w->svg, unit);
-        rest_unit_end();
-        if (!more) break;
-        if (JS_FlowCompileOffer()) return 0;
-    }
-    document_load_finish(w->realm);
-    return 1;
+    DCHECK(document_readiness(realm) == 1,
+           "§13.2.7 step 8's DOMContentLoaded task was queued before step 4 made the readiness interactive");
+    document_set_dcl_queued(realm, true);
+    /* §3.1.1: DOMContentLoaded is fired at the document and bubbles, so a listener on window hears it through the
+       document's ancestors. It is not cancelable. */
+    event_target_fire(realm, doc_here(realm)->doc_obj,
+                      event_new(realm, "DOMContentLoaded", /*bubbles*/ true, /*cancelable*/ false),
+                      JS_UNDEFINED, TASK_SOURCE_DOM_MANIPULATION);
 }
 
-int document_load_walk_resume(DocumentLoadWalk *w)
+/* §13.2.7 step 11, "Queue a global task on the DOM manipulation task source given the Document's relevant global
+   object", whose callee is doc_load_def. Steps 9 and 10 are the gates document_lifecycle_step asks first. */
+static void document_load_task_queue(JSContext *realm)
 {
-    DCHECK(w != NULL && w->svg != NULL, "a document's load task was resumed with no walk resting");
-    return document_load_walk_run(w);
+    JSValue fn;
+    JSValueConst argv[1];
+
+    DCHECK(g_doc_load_stepid >= 0, "§13.2.7 step 11's task was queued before document_init registered its machine");
+    ready_flag_set(realm, "load", true);
+    fn = JS_NewCFunction2(realm, NULL, "documentLoad", 1, JS_CFUNC_step, g_doc_load_stepid);
+    CHECK(!JS_IsException(fn), "§13.2.7 step 11: the load task's callee could not be allocated");
+    argv[0] = doc_here(realm)->doc_obj;
+    JS_EnqueueCallTask(realm, fn, 1, argv, TASK_SOURCE_DOM_MANIPULATION);
+    JS_FreeValue(realm, fn);
 }
 
-void document_load_walk_free(DocumentLoadWalk *w)
-{
-    if (w == NULL) return;
-    svg_load_walk_free(w->svg);
-    free(w);
-}
-
-static int document_done_stage(JSContext *ctx, int stage, DocumentLoadWalk **rest)
-{
-    if (stage == 0) {
-        DCHECK(document_readiness(ctx) == 1,
-               "§13.2.7 step 6's DOMContentLoaded task ran before step 3 made the readiness interactive");
-        document_set_dcl_queued(ctx, true);
-        /* §3.1.1: DOMContentLoaded is fired at the document and bubbles, so a listener on window hears it through
-           the document's ancestors. It is not cancelable. */
-        event_target_fire(ctx, doc_here(ctx)->doc_obj,
-                          event_new(ctx, "DOMContentLoaded", /*bubbles*/ true, /*cancelable*/ false),
-                          JS_UNDEFINED, TASK_SOURCE_DOM_MANIPULATION);   /* §13.2.7 */
-        return 1;
-    }
-    DCHECK(stage == 1, "the document lifecycle was asked for a stage it does not have");
-    /* §13.2.7 "The end", step 9: the second of its two queued global tasks, whose sub-steps are each observable and
-       in this order. Steps 7 (the ASAP-script wait, cited by core/loader/script_type.h) and 8 (the load-delay wait)
-       are gates on this task. */
-    document_set_ready(ctx, 2);                                                  /* step 9.1 */
-    /* Step 9.2: "If the Document object's browsing context is null, then abort these steps." A document whose
-       navigable was destroyed (a frame removed, a traversable closed) fires no `load` or `pageshow`, and §7.5.9
-       destroys documents while this walk runs. Destruction is asked, not `closed`: a closing traversable still has
-       its browsing context. */
-    {
-        JSValueConst proxy = doc_here(ctx)->proxy;
-        if (window_proxy_is(proxy) && window_proxy_destroyed(proxy))
-            return 1;
-    }
-    /* SVG 2 §15.2's `load` at the outermost `svg` elements, which Chrome sends here: after the readiness is
-       complete and before the window's `load` (core/svg/svg_load_event.c). A walk that rests is handed to the
-       scheduler, which resumes it before the flow runs anything else (solver/engine.c's flow_step). */
-    {
-        DocumentLoadWalk *w = malloc(sizeof *w);
-
-        CHECK(w != NULL, "OOM opening a document's load task walk");
-        w->realm = ctx;
-        w->svg = svg_load_walk_new(ctx, node_of(doc_here(ctx)->doc_obj));
-        if (document_load_walk_run(w)) document_load_walk_free(w);
-        else *rest = w;
-    }
-    return 1;
-}
-
-/* Step 9's task from step 9.5 on. */
-static void document_load_finish(JSContext *ctx)
-{
-    /* Step 9.5: `load` at the window. It does not bubble, and it is fired with the legacy target override flag set,
-       so a listener's `e.target` is the document. */
-    event_target_fire(ctx, doc_here(ctx)->win_obj,
-                      event_new(ctx, "load", /*bubbles*/ false, /*cancelable*/ false),
-                      doc_here(ctx)->doc_obj, TASK_SOURCE_DOM_MANIPULATION);   /* §13.2.7 */
-    /* Steps 9.9-9.11: the document is showing, and `pageshow` says so with `persisted` false (loaded, not restored);
-       §7.5.9's `pagehide` is the other end of the pair. They are a transition conditioned on the flag rather than
-       step 9.9's literal "Assert: Document's page showing is false", because the standard reaches the end twice:
-       §8.4.1 "Opening the input stream" replaces a Document in place and resets the readiness to "loading", so
-       `document.open(); document.write(…); document.close()` runs §13.2.7 again on a showing Document that nothing
-       unloaded (§7.5.9 is the only algorithm that clears the flag). The `load` fire above is not under the test: a
-       browser fires `load` again after document.close(), which an `iframe`'s `onload` after a written document
-       relies on. */
-    if (!document_page_showing(ctx)) {
-        document_page_showing_set(ctx, true);
-        event_target_fire(ctx, doc_here(ctx)->win_obj,
-                          page_transition_event_new(ctx, "pageshow", /*persisted*/ false),
-                          doc_here(ctx)->doc_obj, TASK_SOURCE_DOM_MANIPULATION);   /* §13.2.7 */
-    }
-    completely_finish_loading(ctx);                                              /* step 9.12 */
-}
-
-/* HTML §13.2.7 "The end" step 8, "Spin the event loop until there is nothing that delays the load event in the
+/* HTML §13.2.7 "The end" step 10, "Spin the event loop until there is nothing that delays the load event in the
  * Document", as a predicate over this agent's navigable tree, asked of one document. The scheduler's quiescence is
  * not this gate: it is a fact about one flow (so a parent could finish ahead of its frames), and HTML makes nothing
  * about a `fetch()` or dynamic `import()` delay the load event.
@@ -2933,9 +3048,14 @@ static void document_load_finish(JSContext *ctx)
  * load event of element's node document if element's content navigable is non-null and any of the following are
  * true: element's content navigable's active document is not ready for post-load tasks; element's content
  * navigable's is delaying load events is true; or anything is delaying the load event of element's content
- * navigable's active document." Readiness < 2 is the first bullet (§13.2.7 step 11 follows step 9.1 with nothing
- * observable between), and the walk covers the whole subtree, so a loading grandchild answers the third. It asks the
- * container relation (window_proxy_parent_navigable), which §7.3.1.6 severs when a flow detaches an `<iframe>`. */
+ * navigable's active document." Readiness < 2 stands for the first bullet, and the walk covers the whole subtree, so a
+ * loading grandchild answers the third. It asks the container relation (window_proxy_parent_navigable), which
+ * §7.3.1.6 severs when a flow detaches an `<iframe>`. */
+/* Named residual. Not covered: §13.2.7 step 13 makes a child ready for post-load tasks as soon as step 11 has queued
+ * its task, while its readiness moves only when that task runs. Next diff builds: step 13's flag on the readiness
+ * record, set beside the "load" latch and never reset, read here, with the initial about:blank's readiness and an
+ * aborted parser's document given their answers. How its absence would show: a task queued by a child's `load`
+ * listener running before its parent's `load`. */
 /* navigable_tree_order lists only materialized local navigables. A child whose document is still being fetched is
  * held by the scheduler instead: §7.4 step 14's fetch parks as a synchronous host request (FLOW_PENDING_HOSTREQ),
  * so flow_blocked is true and no lifecycle stage is asked. A cross-origin child is in another instance and is
@@ -2977,13 +3097,13 @@ static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint3
  * §8.1.7.3 step 3's render-blocked state. The order is the spec's, in two passes: every document's DOMContentLoaded
  * precedes any `load` (a parent's parse finishes while its frames load), in tree order, and a child's `load`
  * precedes its parent's, in reverse tree order. The reverse order decides which of two ready documents goes first;
- * §13.2.7 step 8 (document_load_event_delayed) is the wait, asked per document in pass two. One document per call,
- * because this is a work item on the one frontier and each fire queues listener tasks the loop runs before the next
+ * §13.2.7 step 10 (document_load_event_delayed) is the wait, asked per document in pass two. One document per call,
+ * because this is a work item on the one frontier and each stage queues a task the loop runs before the next
  * stage. Returns 1 when it advanced one, 0 when every document of this agent is complete. */
 /* §13.2.7 "The end"'s premise, asked of one document: "Once the user agent stops parsing the document, the user
  * agent must run the following steps." The readiness does not answer it: §8.4.1 "Opening the input stream" sets the
  * readiness back to "loading" and opens an input stream only §8.4.2's `close()` ends. §13.2.3.5's insertion point
- * is "the parse has not ended" (§13.2.7 step 2 makes it undefined), so this asks the parser. A realm with no Document
+ * is "the parse has not ended" (§13.2.7 step 3 makes it undefined), so this asks the parser. A realm with no Document
  * record cannot be mid-parse. */
 static bool document_parse_ended(JSContext *realm)
 {
@@ -2993,7 +3113,7 @@ static bool document_parse_ended(JSContext *realm)
 }
 
 /* The first document of this agent, in tree order, whose parse has ended with its readiness still "loading" and
-   no script row holding a parse position: §13.2.7 step 3 is owed to it. NULL when none. A read. */
+   no script row holding a parse position: §13.2.7 step 4 is owed to it. NULL when none. A read. */
 static JSContext *document_parse_end_owed(JSContext *ctx)
 {
     JSValue docs = navigable_tree_order(ctx), len;
@@ -3022,26 +3142,24 @@ int document_parse_end_due(JSContext *ctx)
     return document_parse_end_owed(ctx) != NULL;
 }
 
-/* See document.h. Steps 1, 2 and 4 have nothing to do here: there is no speculative parser, and lexbor's close
-   already set the insertion point to undefined and popped the stack of open elements. */
+/* See document.h. Steps 1-3, 5 and 6 have nothing to do here: there is no speculative parser, a document's parser
+   has no fragment context, and lexbor's close already set the insertion point to undefined and popped the stack of
+   open elements. */
 JSValue *document_parse_end_step(JSContext *ctx, JSContext **realm)
 {
     JSContext *owed = document_parse_end_owed(ctx);
 
-    DCHECK(owed != NULL, "§13.2.7 step 3 was performed with no document owing it — the scheduler asks "
+    DCHECK(owed != NULL, "§13.2.7 step 4 was performed with no document owing it — the scheduler asks "
                          "document_parse_end_due and performs only on its yes");
     *realm = owed;
-    return document_readiness_run(owed, 1);   /* step 3, whose §3.1.5 step 4 fires `readystatechange` */
+    return document_readiness_run(owed, 1);   /* step 4, whose §3.1.5 step 4 fires `readystatechange` */
 }
 
-int document_lifecycle_step(JSContext *ctx, DocumentLoadWalk **rest)
+int document_lifecycle_step(JSContext *ctx)
 {
     JSValue docs = navigable_tree_order(ctx), len;
     uint32_t n = 0, i;
     int did = 0;
-
-    DCHECK(rest != NULL && *rest == NULL, "the document lifecycle was stepped with no slot for a resting walk, or "
-                                          "beside one already resting");
 
     len = JS_GetPropertyStr(ctx, docs, "length");
     JS_ToUint32(ctx, &n, len);
@@ -3049,12 +3167,12 @@ int document_lifecycle_step(JSContext *ctx, DocumentLoadWalk **rest)
     for (i = 0; i < n && !did; i++) {          /* pass one: DOMContentLoaded, in tree order */
         JSValue proxy = JS_GetPropertyUint32(ctx, docs, i);
         JSContext *realm = window_proxy_realm(ctx, proxy);
-        /* §13.2.7 steps 5-6: DOMContentLoaded is queued once the list of scripts that will execute when the
+        /* §13.2.7 steps 7-8: DOMContentLoaded is queued once the list of scripts that will execute when the
            document has finished parsing is empty, which is a question about this document's scripts alone.
-           Step 3 (document_parse_end_step) has already made the readiness interactive. */
+           Step 4 (document_parse_end_step) has already made the readiness interactive. */
         if (document_readiness(realm) == 1 && !document_dcl_queued(realm) &&
             !engine_document_dcl_scripts_held(document_doc(realm))) {
-            document_done_stage(realm, 0, rest);
+            document_dcl_task_queue(realm);
             DCHECK(document_dcl_queued(realm),
                    "a document's DOMContentLoaded stage ran and left its latch where it was — this walk "
                    "would then pick the same document for ever, queueing its listeners again every turn, which "
@@ -3066,9 +3184,9 @@ int document_lifecycle_step(JSContext *ctx, DocumentLoadWalk **rest)
     for (i = n; i > 0 && !did; i--) {          /* pass two: `load`, innermost first */
         JSValue proxy = JS_GetPropertyUint32(ctx, docs, i - 1);
         JSContext *realm = window_proxy_realm(ctx, proxy);
-        /* §13.2.7 step 8, the spin: it holds a parent whose child is not ready yet, which the reverse order alone
+        /* §13.2.7 step 10, the spin: it holds a parent whose child is not ready yet, which the reverse order alone
            cannot express. A `script` element's own delaying-the-load-event flag is not a source here: it is set
-           only while the element is fetching, and a fetching script is on one of the lists step 5 or step 7
+           only while the element is fetching, and a fetching script is on one of the lists step 7 or step 9
            waits for until it has run.
            Named residual. Not covered: `img` (§4.8.4.3.5 "Updating the image data": "When delay load event is true,
            fetching the image must delay the load event of element's node document"), the Image Button
@@ -3076,14 +3194,14 @@ int document_lifecycle_step(JSContext *ctx, DocumentLoadWalk **rest)
            media elements' §4.8.11.5 "Loading the media resource" delaying-the-load-event flag. Next diff builds:
            each as a flag its own element component raises and this predicate reads. How its absence would show:
            a document reaching `load` before such an element finished. */
-        /* Step 7, the spin over the two as-soon-as-possible lists, asked before step 8's. */
-        if (document_readiness(realm) == 1 && document_dcl_queued(realm) &&
+        /* Step 9, the spin over the two as-soon-as-possible lists, asked before step 10's. */
+        if (document_readiness(realm) == 1 && document_dcl_queued(realm) && !ready_flag(realm, "load") &&
             !engine_document_load_scripts_held(document_doc(realm)) &&
             !document_load_event_delayed(ctx, docs, n, proxy)) {
-            document_done_stage(realm, 1, rest);
-            DCHECK(document_readiness(realm) == 2,
-                   "a document's `load` stage ran and left its readiness where it was — as above, the walk "
-                   "would re-fire it every turn");
+            document_load_task_queue(realm);
+            DCHECK(ready_flag(realm, "load"),
+                   "a document's `load` task was queued and its latch left where it was — as above, the walk "
+                   "would queue it again every turn");
             did = 1;
         }
         JS_FreeValue(ctx, proxy);
@@ -4682,11 +4800,15 @@ void document_init(JSContext *ctx)
        document of this agent in one call, so the frontier's single document-lifecycle slot is claimed once, here,
        and given back once at document_agent_free (the setter asserts both). */
     engine_set_document_done_hook(document_lifecycle_step);
-    engine_set_parse_end_hooks(document_parse_end_due, document_parse_end_step);   /* §13.2.7 step 3 */
-    DCHECK(g_doc_ready_stepid < 0, "§3.1.5's readiness machine was registered twice in one agent");
+    engine_set_parse_end_hooks(document_parse_end_due, document_parse_end_step);   /* §13.2.7 step 4 */
+    DCHECK(g_doc_ready_stepid < 0 && g_doc_load_stepid < 0,
+           "§3.1.5's readiness machine or §13.2.7 step 11's task machine was registered twice in one agent");
     g_doc_ready_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &doc_ready_def);
     CHECK(g_doc_ready_stepid >= 0, "§3.1.5's readiness machine could not be registered with this runtime");
     agent_state_id("document", &g_doc_ready_stepid, "§3.1.5's readiness update machine");
+    g_doc_load_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &doc_load_def);
+    CHECK(g_doc_load_stepid >= 0, "§13.2.7 step 11's task machine could not be registered with this runtime");
+    agent_state_id("document", &g_doc_load_stepid, "§13.2.7 step 11's load task machine");
     agent_state_ptr("document", &g_document_rt,
                     "the runtime §4.5's interface and its ten sub-components declared into, and the latch");
     agent_state_class("document", &g_document_class, "§4.5's interface prototype slot and brand");
@@ -4783,6 +4905,7 @@ void document_install_proto(JSContext *ctx)
         CHECK(!JS_IsException(rec), "this realm's document-readiness record could not be allocated");
         JS_SetPropertyStr(ctx, rec, "stage", JS_NewInt32(ctx, 0));
         JS_SetPropertyStr(ctx, rec, "dcl", JS_FALSE);
+        JS_SetPropertyStr(ctx, rec, "load", JS_FALSE);      /* §13.2.7 step 11's task not yet queued */
         JS_SetPropertyStr(ctx, rec, "parser", JS_FALSE);    /* no load parser stands yet */
         JS_SetPropertyStr(ctx, rec, "aborted", JS_FALSE);   /* §8.4.1: "It is initially false" */
         realm_value_set(ctx, g_ready_slot, rec);

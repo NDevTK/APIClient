@@ -187,8 +187,6 @@
     /* other answered one. There is no exit left to name.                       */ \
     X(RUN_TASK,           "run-a-task", ABOVE)                                    \
     X(LIFECYCLE,          "document-lifecycle-stage", ABOVE)                      \
-    /* the `load` stage's walk gave the thread back between two stints    */ \
-    X(LIFECYCLE_RESTED,   "rest-inside-a-document-load-task", ABOVE)              \
     X(RENDERING,          "queue-rendering-opportunity", BELOW)                   \
     X(TIMER,              "fire-due-timer", BELOW)                                \
     /* a due timer older than the reply or callback the step would have run */   \

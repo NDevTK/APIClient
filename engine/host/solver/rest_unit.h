@@ -131,7 +131,7 @@ typedef enum {
     REST_UNIT_ORPHAN_ENTRIES,
     /* One node a tree walk reads in stints of this many: the scheduler's listener act walk
        (core/events/listener_act.h's ListenerActWalk, solver/engine.c), whose stints run in an analysis span that
-       retires no work, and a document load task's svg walk (core/dom/document.h's DocumentLoadWalk). Cost: a
+       retires no work, and the svg walk of HTML §13.2.7 step 11's task (core/svg/svg_load_event.h). Cost: a
        wrapper peek and its listener entries or its element test, the svg walk's charged as
        core/timing/thread_work.h's DOM walk by the same input. */
     REST_UNIT_DOM_NODES
