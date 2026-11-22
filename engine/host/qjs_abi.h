@@ -148,7 +148,7 @@ QJS_EXPORT const char *qjs_adopt_environment(const char *lines);
 /* Set-Cookie [URL, field] pairs (JSON) for this agent's jar, stated after qjs_init (main.c). */
 QJS_EXPORT void qjs_receive_cookies(const char *pairs_json);
 QJS_EXPORT int qjs_referenced(void);
-QJS_EXPORT void qjs_route(const char *record, const char *sender_origin);
+QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const char *due);
 QJS_EXPORT void qjs_world_gone(const char *world);
 QJS_EXPORT void qjs_perform(const char *token, const char *record);
 QJS_EXPORT int qjs_host_answer_remote(unsigned req, const char *world, const char *marks, const char *completion);

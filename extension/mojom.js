@@ -723,7 +723,11 @@
             why: "the SENDER'S ORIGIN, stamped by the TRUSTED zone and never by the untrusted engine. " +
                  "SECURITY.md: a forgeable event.origin defeats every origin check in every bundle the engine " +
                  "analyses — it would report exploits that are not real and miss ones that are — so the engine " +
-                 "never supplies one, and this parameter is where the trusted statement crosses" }],
+                 "never supplies one, and this parameter is where the trusted statement crosses" },
+          { name: "due", type: "string", retained: false,
+            why: "the record's due point on the receiving instance's reply clocks, a decimal the zone computes " +
+                 "from the posting flow's clock and the two instances' origins (lib/reply-schedule.js); each " +
+                 "receiving timeline delivers it once its own clock reaches that point, as a network answer lands" }],
         reply: [WORKING_SET] },
 
       { ordinal: 18, name: "Perform",

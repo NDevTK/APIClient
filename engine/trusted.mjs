@@ -70,7 +70,9 @@
  * frontier is out of work, so blocking denies nobody the thread and a round that pays nothing is this zone
  * refusing, the one thing that ends a live session. `poll` says the frontier is running, at every slice.
  * A send's answer is written at the first read after the wire produced it; the engine lands it at its due point
- * on the asking flow's path (solver/engine.h's engine_reply_clock). A record a peer's read causes here is due at
+ * on the asking flow's path (solver/engine.h's engine_reply_clock). A posted message is written at once with its
+ * due point on the receiver's reply clocks, which the engine lands it at as it lands an answer
+ * (extension/lib/reply-schedule.js's replyPeerDue). Any other record a peer's read causes here is due at
  * the clock of the read after its cause plus `PEER_RECORD_LATENCY_WORK`, on the cluster's one timeline; a read
  * pays the peer records due at its clock once no peer can still cause one, and a stalled instance's clock first
  * moves to its earliest such due point.
@@ -904,7 +906,10 @@ async function main() {
   const createdDoc = (doc, url, creator) =>
     ZONE.docRecordWithAddressSpace(doc, ZONE.safeFetchDocumentAddressSpace(url, creator));
   async function provision({ docId, url, origin, headers, bytes, facts, referenced, doc, creator, group, opener,
-                             at }) {
+                             at, pathOrigin }) {
+    if (!Number.isSafeInteger(pathOrigin) || pathOrigin < 0)
+      throw new Error(`an instance was provisioned for ${url} with the path origin ${pathOrigin} — every caller ` +
+                      'states where its reply clocks start on the cluster\'s line (extension/lib/reply-schedule.js)');
     /* The document's record, against which every request it asks is judged (askerRecord). Composed by the
        caller and recorded here, so an instance is never provisioned without one. */
     recordDocument(docId, createdDoc(doc, url, creator));
@@ -931,6 +936,8 @@ async function main() {
     const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     const e = {
       docId, docUrl: url, origin, child, group, referenced,
+      /* Where this instance's reply clocks start on the cluster's line, which a message posted to it is placed by. */
+      pathOrigin,
       /* Every document this instance holds: its root and each one joined into it (`join`). */
       docs: [docId],
       /* THE INSTANCE'S OWN NAME IN THIS ZONE'S NAMESPACE. A document NAME is stable by requirement (the
@@ -1838,7 +1845,8 @@ async function main() {
          page already holds a WindowProxy for this navigable, which is the only reason a delivery has to be
          routed here at all. Its `w.length`, its `w.closed` and every post it makes arrive at this document,
          so this document's timelines may not run out before they do. */
-      await provision({ at: spawnedAt(e), docId: f[C.child], url: loaded.url, origin: childOrigin, group,
+      await provision({ at: spawnedAt(e), pathOrigin: ZONE.replyPeerOrigin(e.pathOrigin, ZONE.replyClockField(f[C.clock])),
+                        docId: f[C.child], url: loaded.url, origin: childOrigin, group,
                         headers: loaded.headers, bytes: loaded.bytes, facts: createFacts(f, doc),
                         /* Under the creating document's record joined with the notice's words: taking the
                            notice's alone would let a child of a document this zone chose to open read as one
@@ -1881,7 +1889,8 @@ async function main() {
          open would park its last flow for a question no instance can ask. */
       /* Under the issuer's and the navigable's records joined with the notice's words (childDoc). */
       const doc = childDoc(swapFrom.from, f[P.provenance], f[P.driven], f[P.pinned]);
-      await provision({ at: spawnedAt(e), docId: f[P.document], url: loaded.url, origin: principalOf(doc, loaded.url),
+      await provision({ at: spawnedAt(e), pathOrigin: ZONE.replyPeerOrigin(e.pathOrigin, ZONE.replyClockField(f[P.clock])),
+                        docId: f[P.document], url: loaded.url, origin: principalOf(doc, loaded.url),
                         headers: loaded.headers, bytes: loaded.bytes,
                         facts: topLevelFacts(loaded.url, ZONE.docRecordSandbox(doc)), doc,
                         creator: swapFrom.issuerDoc, group: newGroup(), referenced: 0,
@@ -1950,7 +1959,8 @@ async function main() {
         flush();
         return;
       }
-      await provision({ at: spawnedAt(e), docId: f[P.document], url: loaded.url, origin: navOrigin,
+      await provision({ at: spawnedAt(e), pathOrigin: ZONE.replyPeerOrigin(e.pathOrigin, ZONE.replyClockField(f[P.clock])),
+                        docId: f[P.document], url: loaded.url, origin: navOrigin,
                         headers: loaded.headers, bytes: loaded.bytes, facts: navFacts, doc,
                         creator: navFrom.issuerDoc, group: e.group, referenced: 1, opener: navOpener });
       return;
@@ -2011,7 +2021,8 @@ async function main() {
          a route the bundle merely DECLARED — this zone named the document because no page ever held one. */
       /* Under the declaring document's record joined with the declaration's words. */
       const doc = childDoc(seedFrom.from, f[2], f[3], f[4]);
-      await provision({ at: spawnedAt(e), docId: `seed${++seedSerial}`, url: loaded.url, origin: principalOf(doc, loaded.url),
+      await provision({ at: spawnedAt(e), pathOrigin: 0, docId: `seed${++seedSerial}`, url: loaded.url,
+                        origin: principalOf(doc, loaded.url),
                         headers: loaded.headers, bytes: loaded.bytes,
                         facts: topLevelFacts(loaded.url, ZONE.docRecordSandbox(doc)), doc,
                         creator: null, group: newGroup(), referenced: 0, opener: null });
@@ -2046,7 +2057,10 @@ async function main() {
                                `policy refuses on \`${refusal}\`, as it would a fetch with the same signals`));
           return true;
         }
-        crossSend(e, t, ['route', stampOrigin(e.origin), b64(post.record)].join('\t'));
+        /* Written at once with its due point on the target's reply clocks (lib/reply-schedule.js), where each
+           receiving timeline takes it, so it is not a record of the cluster's timeline. */
+        t.ready.push(['route', stampOrigin(e.origin), String(ZONE.replyPeerDue(e.pathOrigin, post.clock, t.pathOrigin)),
+                      b64(post.record)].join('\t'));
         flush();
         return true;
       };
@@ -2679,7 +2693,7 @@ async function main() {
      the run reaches is composed against it, so a root stated any other way would silently re-grade the whole
      tree beneath it. */
   const rootDoc = observedDoc(docUrl);
-  const root = await provision({ docId, url: docUrl, origin: new URL(docUrl).origin, at: 0,
+  const root = await provision({ docId, url: docUrl, origin: new URL(docUrl).origin, at: 0, pathOrigin: 0,
                                  headers: seeded.meta.headers, bytes: seeded.bytes,
                                  facts: topLevelFacts(docUrl, ZONE.docRecordSandbox(rootDoc)),
                                  doc: rootDoc, creator: null, group: newGroup(),

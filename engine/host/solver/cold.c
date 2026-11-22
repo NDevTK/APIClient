@@ -252,7 +252,7 @@ bool cold_census(ColdCensus *out)
         if (f->cand_src) out->misc_bytes += (long)strlen(f->cand_src) + 1;
         if (f->cand_payload) out->misc_bytes += (long)strlen(f->cand_payload) + 1;
         /* THE ROUTED DELIVERIES ARE NOT COUNTED HERE, and the two `strlen` rows that were are gone with the
-           two `char *` they measured. The queue is a JS Array of [record, senderOrigin] pairs now, so its
+           two `char *` they measured. The queue is a JS Array of [record, senderOrigin, due] entries now, so its
            bytes are quickjs's and its strings are shared with everything else that names them — the same
            reason the unstarted-operation queue beside it contributes nothing to this walk, and the same rule
            the pending register keeps by asking ITSELF (pending_bytes) rather than restating its shape here.
@@ -975,12 +975,12 @@ static void park_rec_orphan(const Flow *f)
 }
 
 
-/* AN UNMADE ROUTED DELIVERY — one record per [record, senderOrigin] pair still on the flow's queue, written
+/* AN UNMADE ROUTED DELIVERY — one record per [record, senderOrigin, due] entry still on the flow's queue, written
    immediately AFTER the 'f' or 'c' record of the flow that holds it and belonging to it. A message a peer sent
    is the one work item on this frontier that NO REPLAY can re-derive: the asking side of a host request
    re-issues it and a reaction is re-enqueued by the code that queued it, but nothing in the receiving document
-   re-sends someone else's message. So it crosses as what it is — both halves are TEXT, which is exactly what
-   the refusal this replaces named as the way out.
+   re-sends someone else's message. So it crosses as what it is — the record and the origin as TEXT, which is
+   exactly what the refusal this replaces named as the way out, and the due point as a decimal.
    BOUND BY POSITION AND NOT BY AN ORDINAL, unlike the segments: a segment is SHARED (a base is named by every
    chain above it) and so needs a name, while a delivery belongs to exactly one flow and is written with it.
    The reader binds each to the flow it last rebuilt and refuses an 'm' that has no flow before it, which is
@@ -1034,8 +1034,10 @@ static void park_rec_commit(const char *vector, int taken, FlowCommitArm arm)
     }
 }
 
-static void park_rec_deliver(const char *record, const char *sender_origin)
+static void park_rec_deliver(const char *record, const char *sender_origin, int64_t due)
 {
+    char due_s[24];
+
     DCHECK(record != NULL && *record && sender_origin != NULL && *sender_origin,
            "a routed delivery was written to the park document missing its record or the sender ORIGIN the "
            "trusted zone stamped — the origin is the one field every `event.origin` check in every bundle is "
@@ -1045,6 +1047,8 @@ static void park_rec_deliver(const char *record, const char *sender_origin)
     park_hex(record);
     park_str(",");
     park_hex(sender_origin);
+    snprintf(due_s, sizeof due_s, ",%lld", (long long)due);
+    park_str(due_s);
 }
 
 /* THE SEGMENT ORDINALS — the cross-tier NAME of a frozen decision segment, valid only inside one park document
@@ -1289,7 +1293,14 @@ static char *park_rows_text(const Flow *f)
         const char *rec = JS_ToCString(qctx, rv), *org = JS_ToCString(qctx, ov);
 
         CHECK(rec && org, "the cold tier could not read a delivery to compare two recipes");
-        park_rows_put(&out, &len, 'm', rec, org);
+        {
+            char *od = reclaim_malloc(strlen(org) + 24);
+
+            CHECK(od != NULL, "the cold tier could not name a delivery's due point to compare two recipes");
+            snprintf(od, strlen(org) + 24, "%s,%lld", org, (long long)flow_deliver_due(f, k));
+            park_rows_put(&out, &len, 'm', rec, od);
+            free(od);
+        }
         JS_FreeCString(qctx, rec); JS_FreeCString(qctx, org);
         JS_FreeValue(qctx, rv); JS_FreeValue(qctx, ov); JS_FreeValue(qctx, e);
     }
@@ -2994,7 +3005,7 @@ void cold_park_flow(Flow *f)
        fetch's continuation) is re-caused by re-running that code, with its arguments, so the queue is released
        at flow_release rather than written down. A routed delivery's §9.3.3 task is the one job this flow's code
        did not cause, and its arguments are a live MessageEvent init with no identity outside this session; both
-       parks hand it back to `deliver_q` as the [record, senderOrigin] entry it was made from before they reach
+       parks hand it back to `deliver_q` as the [record, senderOrigin, due] entry it was made from before they reach
        here (flow_job_retract_external), so it is written as an 'm' record and delivered again on resume. */
     DCHECK(flow_job_external(f) == 0,
            "a flow was parked holding a routed delivery's §9.3.3 task — engine_park_frontier and the pager hand "
@@ -3155,7 +3166,7 @@ void cold_park_flow(Flow *f)
             CHECK(record != NULL && origin != NULL,
                   "the cold tier could not read a routed delivery off the flow it is parking — a message that "
                   "cannot be written is one the resumed session never receives");
-            park_rec_deliver(record, origin);
+            park_rec_deliver(record, origin, flow_deliver_due(f, k));
             g_parked_census.delivers++;
             JS_FreeCString(qctx, record);
             JS_FreeCString(qctx, origin);
@@ -5136,8 +5147,9 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                choosing a position. Both halves come back as TEXT and the ORIGIN is one of them: it is the
                trusted zone's stamp and this file may not re-derive it, so a residue that lost it would leave
                the resumed session inventing the one field every `event.origin` check is written against. */
-            const char *comma;
-            char *record, *origin;
+            const char *comma, *comma2;
+            char *record, *origin, *due_end;
+            long long due;
 
             DCHECK(last_flow != NULL,
                    "a park document holds a routed delivery before any flow — an 'm' record belongs to the "
@@ -5148,8 +5160,15 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             DCHECK(comma < end,
                    "a parked routed delivery has no field after its record — the sender ORIGIN the trusted "
                    "zone stamped is the second half of this record and no reader may invent one");
+            for (comma2 = comma + 1; comma2 < end && *comma2 != ','; comma2++)
+                ;
+            CHECK(comma2 < end, "a parked routed delivery has no due point after its sender origin — the residue "
+                                "was written by a build whose 'm' record carried none, and the arrival's point "
+                                "on the receiving path is not derivable from the record");
             record = park_unhex(q, comma);
-            origin = park_unhex(comma + 1, end);
+            origin = park_unhex(comma + 1, comma2);
+            due = strtoll(comma2 + 1, &due_end, 10);
+            CHECK(due_end == end && due_end > comma2 + 1, "a parked routed delivery's due point is not a decimal");
             /* THROUGH THE ENTRY THAT REGISTERS THE ARRIVAL, never `flow_deliver_push` directly. The ledger
                solver/engine.h keeps beside these queues is PROCESS-LIFETIME and a park crosses a process, so
                a rebuild that only PUSHED would hand this session a work item whose arrival it has no record
@@ -5157,7 +5176,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                "the delivery queue was rebuilt from the COLD TIER without replaying the arrival" as the first
                of its three causes. One entry does both, so the two cannot come apart here; an assert at the
                delivery detects the separation a whole session after the line that caused it. */
-            engine_routed_rebuilt(ctx, last_flow, record, origin);
+            engine_routed_rebuilt(ctx, last_flow, record, origin, (int64_t)due);
             free(record);
             free(origin);
             c->delivers++;

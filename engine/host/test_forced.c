@@ -11364,7 +11364,7 @@ TF_UNIT void flow_job_selftest(JSContext *fixture_ctx)
     tf_job_push_int(ctx, &a, 7, 1);
     CHECK(flow_job_external(&a) == 0, "a job the flow's own code queued must not be marked external");
     a.deliver_q = JS_UNDEFINED;
-    flow_deliver_push(ctx, &a, "windowproxy.post\tpeer\tw\tm\t*\teA==", "https://a.test");
+    flow_deliver_push(ctx, &a, "windowproxy.post\tpeer\tw\tm\t*\teA==", "https://a.test", 0);
     {
         JSValue entry = flow_deliver_take(ctx, &a);
 
@@ -39720,8 +39720,8 @@ static void fixture_post_from_peer(JSContext *ctx, const char *peer_doc, const c
        name the engine emits. */
     if (data_src) window_message_delivery_sources(rec, NULL, peer_doc, data_src, origin_src, TF_DELIVERY_SRC_CAP);
     /* THE ORIGIN TRAVELS BESIDE THE RECORD AND NEVER INSIDE IT (SECURITY.md): only the trusted zone may stamp
-       one, and this function is standing in for that zone. */
-    engine_route(ctx, rec, origin);
+       one, and this function is standing in for that zone. Due at 0, which every timeline's clock has reached. */
+    engine_route(ctx, rec, origin, 0);
     free(rec);
     free(b64);
     structured_data_free(ctx, &sd);
@@ -51551,8 +51551,10 @@ static int abi_pay(void)
             /* A CROSS-DOCUMENT MESSAGE, ARRIVING — the record VERBATIM as the sending instance wrote it, and
                the SENDER'S ORIGIN beside it rather than inside it. The split is SECURITY.md's: the record is
                the emitting engine's grammar and the origin is the trusted zone's to state, because an engine
-               that named its own sender would forge `event.origin` for every bundle downstream of it. */
+               that named its own sender would forge `event.origin` for every bundle downstream of it. The due
+               point is the zone's too, on this instance's reply clocks (engine_route). */
             const char *origin = abi_take(&p, "sender origin");
+            const char *due = abi_take(&p, "due point");
             char *rec_f = abi_take(&p, "routed record");
             size_t rn = 0;
             char *routed;
@@ -51567,7 +51569,7 @@ static int abi_pay(void)
             DCHECK(rn == strlen(routed),
                    "a routed record carries a NUL — it reaches the ABI as a C string, so everything past that "
                    "byte is a field the sending instance wrote and this engine will never be shown");
-            qjs_route(routed, origin);
+            qjs_route(routed, origin, due);
             free(routed);
             paid++;
         } else if (!strcmp(verb, "perform")) {

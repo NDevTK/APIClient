@@ -172,6 +172,8 @@
     X(AWAIT_DUE_REPLY,    "await-a-reply-at-its-due-point", ABOVE)                \
     /* an idle flow's reply clock moves to its next due point                  */ \
     X(REPLY_CLOCK_MOVE,   "move-to-the-next-reply-due-point", BELOW)              \
+    /* an idle flow's reply clock moves to a routed record's due point          */ \
+    X(ROUTED_CLOCK_MOVE,  "move-to-a-routed-record-due-point", BELOW)             \
     /* an answer the pass's own rungs made due, landed above the clock         */ \
     X(LAND_DUE_NOW,       "land-an-answer-the-pass-made-due", ABOVE)              \
     /* NO `scheme-fetch-answered` ROW, AND ITS ABSENCE IS A STATEMENT. It named */ \

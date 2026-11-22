@@ -2090,13 +2090,20 @@ QJS_EXPORT int qjs_host_decline(unsigned req, const char *reason)
    instance's serialized origin, which only the trusted zone may state (SECURITY.md), since an engine-supplied
    origin would defeat every `event.origin` check. The delivery becomes a flow on the one frontier, ordered,
    preemptible and parkable; nothing runs inside this call. Its allocations, one queue entry per timeline, sell at
-   rest when refused (engine_rest_arm): memory decides where a timeline lives, never whether the message lands. */
-QJS_EXPORT void qjs_route(const char *record, const char *sender_origin)
+   rest when refused (engine_rest_arm): memory decides where a timeline lives, never whether the message lands.
+   `due` is the zone's decimal due point on this instance's reply clocks (engine_route). */
+QJS_EXPORT void qjs_route(const char *record, const char *sender_origin, const char *due)
 {
+    char *end = NULL;
+    long long at;
+
     DCHECK(g_begun, "a record was routed to an engine whose frontier was never seeded — there is no scheduler to "
                     "run the delivery, so it would be dropped");
+    CHECK(due != NULL && *due, "a record was routed with no due point — the zone states one for every route");
+    at = strtoll(due, &end, 10);
+    CHECK(*end == '\0', "a record was routed with a due point that is not a decimal — the zone writes one");
     engine_rest_arm();
-    engine_route(g_ctx, record, sender_origin);
+    engine_route(g_ctx, record, sender_origin, (int64_t)at);
     engine_rest_disarm();
 }
 

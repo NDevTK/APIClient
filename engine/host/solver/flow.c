@@ -3949,8 +3949,8 @@ void flow_release(JSContext *ctx, Flow *f) {
     for (int i = 0; i < f->op_log_n; i++) free(f->op_log[i]);
     free(f->op_log); f->op_log = NULL; f->op_log_n = f->op_done = 0;
     free(f->op_open); f->op_open = NULL;
-    /* And the routed deliveries, one release for the array and every [record, senderOrigin] pair; that they are gone
-       is asserted above and by the caller. */
+    /* And the routed deliveries, one release for the array and every [record, senderOrigin, due] entry; that they
+       are gone is asserted above and by the caller. */
     JS_FreeValue(ctx, f->deliver_q); f->deliver_q = JS_UNDEFINED;
     /* And which sending timelines it was in, one release for the array and every [vector, taken, arm] row. Not on
        the work-item list above: a commitment is not work owed to anybody but what this timeline was, and a flow
@@ -4666,8 +4666,9 @@ int flow_deliver_pending(const Flow *f) {
 }
 
 /* The unmade-delivery FIFO (flow.h has the shape, and why all three mutators live beside the field). An entry is an
-   immutable two-element [record, senderOrigin] Array, so append, take-from-the-front and fork are the whole of it. */
-void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin) {
+   immutable three-element [record, senderOrigin, due] Array, so append, take-from-the-front and fork are the whole
+   of it. */
+void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due) {
     JSValue e;
 
     DCHECK(record != NULL && *record, "a routed delivery was queued with no record");
@@ -4681,6 +4682,7 @@ void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *
     cow_engine_write_begin();
     JS_SetPropertyUint32(ctx, e, 0, JS_NewString(ctx, record));
     JS_SetPropertyUint32(ctx, e, 1, JS_NewString(ctx, sender_origin));
+    JS_SetPropertyUint32(ctx, e, 2, JS_NewInt64(ctx, due));
     if (!JS_IsObject(f->deliver_q)) {
         JS_FreeValue(ctx, f->deliver_q);
         f->deliver_q = JS_NewArray(ctx);
@@ -4718,9 +4720,21 @@ JSValue flow_deliver_entry(const Flow *f, int i) {
     DCHECK(i >= 0 && i < flow_deliver_pending(f),
            "a flow's delivery queue was read past its end — the caller asked it for its length to get here");
     e = JS_GetPropertyUint32(pending_ctx(), f->deliver_q, (uint32_t)i);
-    DCHECK(JS_IsObject(e), "a flow's delivery queue held something that is not a [record, senderOrigin] pair — "
-                           "it is this engine's own Array and nothing outside flow_deliver_push appends");
+    DCHECK(JS_IsObject(e), "a flow's delivery queue held something that is not a [record, senderOrigin, due] "
+                           "entry — it is this engine's own Array and nothing outside flow_deliver_push appends");
     return e;
+}
+
+int64_t flow_deliver_due(const Flow *f, int i) {
+    JSValue e = flow_deliver_entry(f, i), dv = JS_GetPropertyUint32(pending_ctx(), e, 2);
+    int64_t due = 0;
+
+    DCHECK(JS_IsNumber(dv), "a routed delivery's entry holds no due point — flow_deliver_push writes one on every "
+                            "entry");
+    CHECK(JS_ToInt64(pending_ctx(), &due, dv) == 0, "flow: a routed delivery's due point could not be read");
+    JS_FreeValue(pending_ctx(), dv);
+    JS_FreeValue(pending_ctx(), e);
+    return due;
 }
 
 /* The arm's own queue: a new Array naming the parent's entries. The arm is that timeline continued, so a message

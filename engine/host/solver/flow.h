@@ -874,8 +874,8 @@ typedef struct Flow {
        A FIFO, not a slot: HTML §9.3.3 "Posting messages" queues a global task on the posted message task source,
        so two posts from one sender are two tasks observed in order. Senders whose worlds contradict may not
        share a timeline; that is a fork, asserted at the arrival (engine_route).
-       A JS Array of immutable [record, senderOrigin] pairs, so it parks (cold.c writes 'm' records) and a fork
-       shares the pairs at one refcount each. JS_UNDEFINED on a flow with nothing to deliver. */
+       A JS Array of immutable [record, senderOrigin, due] entries, so it parks (cold.c writes 'm' records) and a
+       fork shares the entries at one refcount each. JS_UNDEFINED on a flow with nothing to deliver. */
     JSValue deliver_q;
     /* Which sending timelines this receiving timeline is in. A cross-document message carries the sending flow's
        world, and two arms of one sender branch carry contradicting vectors (world_vec_relate), so a timeline
@@ -1102,9 +1102,11 @@ int flow_deliver_pending(const Flow *f);
  * inside cow_engine_write_begin/end: this is the scheduler's record about a flow, written from outside any
  * flow's delta (engine_route walks every flow), and a delta that captured it would restore a delivered message
  * when a sibling switched in. flow_deliver_take and flow_deliver_entry return an entry the caller owns. */
-void    flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin);
+void    flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due);
 JSValue flow_deliver_take(JSContext *ctx, Flow *f);
 JSValue flow_deliver_entry(const Flow *f, int i);
+/* Entry `i`'s due point on the flow's reply clock (engine.h's engine_route). */
+int64_t flow_deliver_due(const Flow *f, int i);
 JSValue flow_deliver_fork(JSContext *ctx, const Flow *parent);
 
 /* The same operations over the commitment record `deliver_world_q`, a separate list because it outlives every

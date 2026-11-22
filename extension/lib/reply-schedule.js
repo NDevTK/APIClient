@@ -6,26 +6,42 @@
 // it and never schedules it: a non-streamed answer whole once it has settled, a streamed one record by record as
 // each lands (replyStream*). bridge.js (the extension) and engine/trusted.mjs (the native host's zone) both hand
 // answers over through this file, so the two hosts deliver by one rule.
-// A record one instance's read causes in a peer (engine/trusted.mjs's `crossSend`) is due on the cluster's
-// timeline: each instance's clock is its origin, the point on that timeline at which it was provisioned, plus the
-// engine work its reads state (`poll` and `stalled`) plus what its stalls skipped, and the record is due
-// PEER_RECORD_LATENCY_WORK after the causing read.
+// A posted message is due on the receiving instance's reply clocks: each instance has a path origin, the point on
+// the cluster's line where its flows' reply clocks start (a root's is 0, and a provisioned instance's is its
+// provisioning notice's point plus PEER_RECORD_LATENCY_WORK), and the message is due PEER_RECORD_LATENCY_WORK
+// after the posting flow's point on that line (replyPeerDue). Every receiving timeline delivers it once its own
+// clock has reached that point, as an answer lands. Any other record one instance's read causes in a peer
+// (engine/trusted.mjs's `crossSend`) is due on the cluster's timeline: each instance's clock is its origin there,
+// the point at which it was provisioned, plus the engine work its reads state (`poll` and `stalled`) plus what its
+// stalls skipped, and the record is due PEER_RECORD_LATENCY_WORK after the causing read.
 // A streamed answer's records are fixed byte ranges of its body, never the wire's reads: Fetch §4.7 "HTTP-network
 // fetch" enqueues whatever bytes "have been transmitted" when the stream pulls, so reads are the host's network
 // timing and would move a reply's content per record with it.
 
-/* The latency of a record one instance causes in a peer, on the cluster's timeline: HTML §9.3.3 "Posting messages"
-   queues the receiver's task in parallel and names no delay, so it is the hop's time as virtual work. A placeholder
-   heuristic with no evidence, set to the engine's ENGINE_REPLY_LATENCY_WORK (50 ms at core/timing/event_loop.h's
+/* The latency of a record one instance causes in a peer: HTML §9.3.3 "Posting messages" queues the receiver's task
+   in parallel and names no delay, so it is the hop's time as virtual work. A placeholder heuristic with no
+   evidence, set to the engine's ENGINE_REPLY_LATENCY_WORK (50 ms at core/timing/event_loop.h's
    EVENT_LOOP_WORK_PER_MS); the evidence that would set it is the delivery time of cross-origin messages measured in
-   Chrome, converted at that rate.
-   Named residual. Not covered: an instance's clock is the work every one of its flows retired, so a record is due
-   once the receiver's whole frontier, not the receiving timeline, has run its latency past the sender's. Next diff
-   builds: the due point on the sending flow's reply clock (solver/engine.h's engine_reply_clock, offset by the
-   creating flow's clock at the open) and its landing on each receiving timeline's own, as a network answer lands.
-   Absence shows as: a peer's message reaching its receiver only after that instance's exploration has spent the
-   latency twice over, and a page's handshake with a window it opened not completing within a session. */
+   Chrome, converted at that rate. */
 var PEER_RECORD_LATENCY_WORK = 5000000;
+
+/* The path origin of an instance a notice provisions (its CLOCK field, solver/engine.h's engine_notice_clock), made
+   at `clock` on a path of the instance whose path origin is `from`: its flows' clocks start a latency after it. */
+function replyPeerOrigin(from, clock) {
+  DCHECK(Number.isSafeInteger(from) && from >= 0 && Number.isSafeInteger(clock) && clock >= 0,
+         "a provisioned instance's path origin was asked from " + from + " and the clock " + clock);
+  return from + clock + PEER_RECORD_LATENCY_WORK;
+}
+
+/* The due point on the reply clocks of the instance whose path origin is `to` of a message posted at `clock` on a
+   path of the instance whose path origin is `from`. Negative where the post precedes the receiver's origin on the
+   line, a point every receiving timeline has already passed. */
+function replyPeerDue(from, clock, to) {
+  DCHECK(Number.isSafeInteger(from) && from >= 0 && Number.isSafeInteger(clock) && clock >= 0 &&
+         Number.isSafeInteger(to) && to >= 0,
+         "a post's due point was asked from the origins " + from + " and " + to + " and the clock " + clock);
+  return from + clock + PEER_RECORD_LATENCY_WORK - to;
+}
 
 /* The body bytes one record carries. A heuristic: Chrome 155's fetch body reader, reading ten large resources of
    excalidraw.com, tldraw.com and regex101.com through this project's container proxy, yielded 75 chunks from 10

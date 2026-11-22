@@ -3398,6 +3398,9 @@ function engineCreate(code, html, msg, persist, docName, topLevelUrl, inherited,
      (HTML §7.1.3.2 Browsing context group switches due to opener policy) mints a name nothing holds a proxy
      for. Understating it drains a peer about to be read (the crash lands in the asking instance);
      overstating holds a frontier open until the pool releases it, costing a slot and truncating nothing. */
+  DCHECK(Number.isSafeInteger(msg.pathOrigin) && msg.pathOrigin >= 0,
+         "an instance was started with the path origin " + msg.pathOrigin + " — every creator states where its " +
+         "reply clocks start on the cluster's line (0 for a root), and a message posted to it is placed by it");
   DCHECK(referenced === 0 || referenced === 1,
          "an instance was started without stating whether a peer holds a reference into its document — the " +
          "flag decides whether this instance's timelines may finish, so an unstated one is either a peer that " +
@@ -3515,6 +3518,9 @@ function engineReserve(cluster, docId, msg, referenced) {
                 cookiesOpen: false,
                 _coldLookup: null, _coldOther: null, _bundleId: null, _residueEntry: null, _sendsAtEnd: null,
                 origin: msg.origin, _resolvers: [], _remoteAsked: new Set(),
+                /* Where this instance's reply clocks start on the cluster's line (lib/reply-schedule.js), which a
+                   message posted to it is placed by. */
+                pathOrigin: msg.pathOrigin,
                 /* The requests this zone has asked for and not yet answered to the engine, keyed as the
                    answering seam is keyed. The engine re-lists a request with neither value nor refusal every
                    round (solver/engine.c's `skip` is `!u || PEND_HAVE_VALUE || declined`), so a door that issues
@@ -5130,7 +5136,7 @@ async function refireProvision(recipeDigest, session, marker) {
   const msg = { type: "AST_ANALYZE", sourceUrl: root.sourceUrl, origin: rec.principal, groupId: "refire:" + session,
                 responseHeaders: root.responseHeaders, topLevelUrl: root.topLevelUrl, credentialed: root.credentialed,
                 provenance: root.provenance, arrival: root.arrival, sandbox: root.sandbox,
-                addressSpace: root.addressSpace, persist: false,
+                addressSpace: root.addressSpace, persist: false, pathOrigin: 0,
                 refire: { recipe: rec.recipe, marker, replies: rec.replies, bodies: rec.bodies,
                           answered: false, answer: null } };
   DCHECK(hostClusterOf(clusterKeyOf(msg)) === null,
@@ -5696,7 +5702,8 @@ async function hostNotice(eng, line) {
                   provenance: _childDoc.reach, arrival: docRecordArrival(_childDoc),
                   sandbox: docRecordSandbox(_childDoc),
                   addressSpace: self.safeFetchDocumentAddressSpace(loaded.url, _creatorDoc),
-                  responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed) };
+                  responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed),
+                  pathOrigin: replyPeerOrigin(eng.pathOrigin, replyClockField(f[C.clock])) };
     /* The response's own header list, whole; the creator's container is relayed separately below. */
     DCHECK(loaded && loaded.headers && typeof loaded.headers === "object",
            "the document load answered no header list — §7.5.1 creates the child's Document from its " +
@@ -5863,7 +5870,8 @@ async function hostNotice(eng, line) {
                       provenance: _swapDoc.reach, arrival: docRecordArrival(_swapDoc),
                       sandbox: docRecordSandbox(_swapDoc),
                       addressSpace: self.safeFetchDocumentAddressSpace(swapped.url, _swapFrom.issuerDoc),
-                      responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed) };
+                      responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed),
+                      pathOrigin: replyPeerOrigin(eng.pathOrigin, replyClockField(f[P.clock])) };
     for (const _n of Object.keys(swapped.headers)) swapMsg.responseHeaders[_n] = swapped.headers[_n];
     /* The load's Set-Cookie fields go to the jars their URLs' origins key in this document's group. */
     await zoneRouteSetCookies(swapMsg.groupId, swapped.setCookies);
@@ -5939,7 +5947,8 @@ async function hostNotice(eng, line) {
                      provenance: _navDoc.reach, arrival: docRecordArrival(_navDoc),
                      sandbox: docRecordSandbox(_navDoc),
                      addressSpace: self.safeFetchDocumentAddressSpace(navd.url, _navFrom.issuerDoc),
-                     responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed) };
+                     responseHeaders: {}, credentialed: !!(eng.msg && eng.msg.credentialed),
+                     pathOrigin: replyPeerOrigin(eng.pathOrigin, replyClockField(f[P.clock])) };
     for (const _n of Object.keys(navd.headers)) navMsg.responseHeaders[_n] = navd.headers[_n];
     /* The load's Set-Cookie fields go to the jars their URLs' origins key in this document's group. */
     await zoneRouteSetCookies(navMsg.groupId, navd.setCookies);
@@ -6089,7 +6098,10 @@ async function hostNotice(eng, line) {
       engineCountRefusal(eng, "blocked-signal:" + _postRefusal);
       return;
     }
-    await target.r.renderer.route({ record: replyPostNotice(line).record, senderOrigin: stampOrigin(eng.origin) });
+    /* Due on the target's reply clocks a latency after the posting flow's point (lib/reply-schedule.js). */
+    const _post = replyPostNotice(line);
+    await target.r.renderer.route({ record: _post.record, senderOrigin: stampOrigin(eng.origin),
+                                    due: String(replyPeerDue(eng.pathOrigin, _post.clock, target.pathOrigin)) });
     return;
   }
   /* `remoteop.answer <token> <world> <marks> <completion>` — a completion this instance produced for an
@@ -7153,7 +7165,7 @@ async function admitSeatLand(seat) {
     const _seedDoc = seed.doc;
     const msg = { type: "AST_ANALYZE", sourceUrl: loaded.url, origin: principalOf(_seedDoc, seed.principalOrigin),
                   groupId: "seed:" + (_nextSeedGroup++), responseHeaders: loaded.headers,
-                  topLevelUrl: loaded.url,
+                  topLevelUrl: loaded.url, pathOrigin: 0,
                   credentialed: loaded.credentialed,
                   /* The declaring instance's record joined with the declaration's words, as for a child
                      navigable. */
@@ -7225,7 +7237,8 @@ async function admitSeatLand(seat) {
                   /* The word this residue was parked under, re-stated so the entry it parks again keeps it. */
                   provenance: frontierProvenance(stored), arrival: frontierArrival(stored),
                   sandbox: frontierSandbox(stored), addressSpace: frontierAddressSpace(stored), persist: true,
-                  parkedRoot: stored.root };
+                  /* A rehydrated recipe's peers are gone (below), so it is a root of the line. */
+                  parkedRoot: stored.root, pathOrigin: 0 };
     /* A rehydration whose engine aborts is bannered by engineBootFailed at the reservation, with the pool slot
        it releases; no catch here. A rehydrated recipe never has a caller (`cold`). */
     /* The stored document is passed as parked; engineRoot asserts its shape, so a missing document is never
@@ -8259,6 +8272,8 @@ self.astDispatch = async function astDispatch(msg) {
            "(which its cluster's instance already runs) from the group's TOP document (which it does not), and " +
            "an absent one is indistinguishable from frame 0");
     const persist = !!msg.persist;
+    /* A document the person's browser loaded roots the cluster's line (lib/reply-schedule.js). */
+    msg.pathOrigin = 0;
     /* ─── The seed's own navigation, performed here ──────────────────────────────────────────────────────
        The trusted zone hands this entry an address the ambient observer suggested, and the document is loaded
        here through navigationLoad, the same path as a child navigable's load; nothing arrives carrying bytes.

@@ -1735,7 +1735,8 @@ static void wpt_route_post(JSContext *ctx, const char *doc, const char *record, 
     DCHECK(!strcmp(doc, "wpt"),
            "a routed message named a document neither this process nor any child of it holds — the "
            "navigable.create notice for it was dropped, or the post outran it");
-    engine_route(ctx, record, from_origin);
+    /* Due at 0, which every timeline's clock has reached: this host delivers each post as it is routed. */
+    engine_route(ctx, record, from_origin, 0);
 }
 
 /* A BASE64 field of a split create record (navigable_notice.h), decoded with the engine's codec. The field is
@@ -3228,7 +3229,7 @@ static int wpt_child_main(int argc, char **argv)
             /* Nothing runs inside this call. The record becomes a work item of every live timeline of this document,
                each delivering under its own delta when the scheduler runs it: the page's `message` listener was
                registered by a script, so it lives in the delta of the flow that ran that script. */
-            engine_route(ctx, rec, f1);
+            engine_route(ctx, rec, f1, 0);   /* due at once, as the parent's own arm routes it */
             wpt_child_run(ctx, NULL);
             /* The ack is the transport's, not a program's completion: nothing was asked. It goes through the one
                encoder so this pipe has one grammar. */

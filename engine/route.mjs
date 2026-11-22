@@ -844,7 +844,10 @@ function routePending() {
     if (!target) { routeFailures.push(`post ${p.world} -> ${p.doc}`); continue; }
     if (!routedTo.has(p.doc)) routedTo.set(p.doc, 0);
     routedTo.set(p.doc, routedTo.get(p.doc) + 1);
-    target.M.ccall('qjs_route', 'void', ['number','number'], [target.cs(p.record), target.cs(p.origin)]);
+    /* Due at 0, which every receiving timeline's clock has reached: this driver delivers each post at once and
+       places none on the receiver's path (extension/lib/reply-schedule.js's replyPeerDue is the zones'). */
+    target.M.ccall('qjs_route', 'void', ['number','number','number'],
+                   [target.cs(p.record), target.cs(p.origin), target.cs('0')]);
     /* Once, a forged copy of the first post whose marks word no engine writes, as a dishonest instance would
        send to clear a forced path: the receiving edge refuses it before any timeline, and the census below
        requires exactly this one refusal. */
@@ -852,7 +855,8 @@ function routePending() {
       const f = p.record.split('\t');
       if (f.length < 5) fail(`a windowproxy.post record has no marks field: ${p.record}`);
       f[3] = 'observed,undriven,unpinned';
-      target.M.ccall('qjs_route', 'void', ['number','number'], [target.cs(f.join('\t')), target.cs(p.origin)]);
+      target.M.ccall('qjs_route', 'void', ['number','number','number'],
+                     [target.cs(f.join('\t')), target.cs(p.origin), target.cs('0')]);
     }
   }
 }

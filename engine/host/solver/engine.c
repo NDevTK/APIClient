@@ -2753,7 +2753,7 @@ long engine_peer_marks_refused(void) { return g_peer_marks_refused; }
  * this instance), materialized on first arrival by forking the nearest ancestor this instance holds, which is
  * what the record's ancestry is for. Asking for it now lets a later arrival from a world forked off this one
  * inherit these writes; the registry owns it for the world's life. */
-void engine_route(JSContext *ctx, const char *record, const char *sender_origin)
+void engine_route(JSContext *ctx, const char *record, const char *sender_origin, int64_t due)
 {
     char *dup, *doc, *worlds, *tail;
     int n;
@@ -2856,7 +2856,7 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin)
            which admits or refuses it at its own delivery step, once its replay reaches where the path it replays
            delivered it (flow_deliver_head_ready). Arms already forked are live and take it below. */
         if (flow_held(f)) {
-            flow_deliver_push(ctx, f, record, sender_origin);
+            flow_deliver_push(ctx, f, record, sender_origin, due);
             continue;
         }
         /* Appended, because two messages from one world are sequential: HTML §9.3.3 Posting messages ends the
@@ -2866,7 +2866,7 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin)
            scheduler steps and can neither fork nor read a timeline, so each timeline decides at its own delivery
            step (flow_deliver) which arm is its own and mints the sibling that takes the other, reading what it
            has received off the timeline (flow.h's `deliver_world_q`). */
-        flow_deliver_push(ctx, f, record, sender_origin);
+        flow_deliver_push(ctx, f, record, sender_origin, due);
         /* And it is askable again: a host-owed flow is out of the pick until the host does something for it,
            and this record is that (flow.h). A delivery attached to a flow the scheduler will not pick is a
            message the document never receives. */
@@ -2876,7 +2876,8 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin)
 
 /* The cold tier's half of that; engine.h says why registration and push are one entry. The order is
    engine_route's, for engine_route's reason. */
-void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin)
+void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin,
+                           int64_t due)
 {
     DCHECK(f != NULL, "a parked routed delivery was rebuilt onto no flow — an 'm' record belongs to the flow written "
                       "immediately before it");
@@ -2884,7 +2885,7 @@ void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, c
            "a parked routed delivery was rebuilt missing its record or its stamped sender origin — both cross the "
            "tier as text, and the reader may not invent either");
     routed_rec_arrived(record);
-    flow_deliver_push(ctx, (Flow *)f, record, sender_origin);
+    flow_deliver_push(ctx, (Flow *)f, record, sender_origin, due);
 }
 
 /* Which realm of this agent answers for a document a peer names. An instance is an origin-keyed agent cluster
@@ -3365,15 +3366,16 @@ static void deliver_take_marks(Flow *f, EngineArrival m)
     flow_take_peer_marks(f, arrival_marks(m));
 }
 
-/* Whether the oldest routed record on `f` (switched in) may be delivered now: always, except on an arm of a
-   snapshot whose replay has not reached where its frozen path delivered it (source_cut_delivery_ready). */
+/* Whether the oldest routed record on `f` (switched in) may be delivered now: once the flow's reply clock has reached
+   its due point (engine_route), as a network answer lands; on an arm of a snapshot, once its replay has reached
+   where its frozen path delivered it (source_cut_delivery_ready), which that path did at or past the due point. */
 static int flow_deliver_head_ready(JSContext *ctx, const Flow *f)
 {
     JSValue entry, rv;
     const char *record;
     int ready;
 
-    if (!f->hold_on) return 1;
+    if (!f->hold_on) return flow_deliver_due(f, 0) <= engine_reply_clock(f);
     entry = flow_deliver_entry(f, 0);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
     record = JS_ToCString(ctx, rv);
@@ -11907,6 +11909,17 @@ static int flow_step(JSContext *ctx, Flow *f) {
                move the reply clock (event_loop_advance_to). Next diff builds: the same span moved on the event
                loop's clock where no deadline the race put after the arrival lies inside it. Absence shows as: a
                moment read after an answer lands that is earlier than the arrival's example the race compared. */
+            /* A routed record due ahead of the flow's reply clock and ahead of every answer it waits for, and
+               nothing else to run: the flow waits for the record as for an answer, its clock moving to the
+               record's due point, after which the delivery rung takes it. A replaying arm delivers where its
+               frozen path did instead (flow_deliver_head_ready). */
+            else if (flow_deliver_pending(f) && !f->hold_on &&
+                     flow_deliver_due(f, 0) > engine_reply_clock(f) &&
+                     (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > flow_deliver_due(f, 0))) {
+                engine_reply_wait(f, flow_deliver_due(f, 0) - engine_reply_clock(f));
+                g_step_unit = STEP_UNIT_ROUTED_CLOCK_MOVE;
+                return 0;
+            }
             else if (pending_next_due(f->pending) > 0) {
                 int64_t due = pending_next_due(f->pending), now = engine_reply_clock(f);
 

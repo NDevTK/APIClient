@@ -780,8 +780,10 @@ void engine_world_gone(JSContext *ctx, const char *world);
    document, and each flow delivers it in its own world when next run, because the page's `message` listener
    lives in the delta of the flow that registered it. The sender's world contributes its segment in this
    instance (engine.c states the conjunction and crashes on the part not yet built). The frontier is the only
-   inbound queue. */
-void engine_route(JSContext *ctx, const char *record, const char *sender_origin);
+   inbound queue. `due` is the zone's point on this instance's reply clocks (engine_reply_clock) at which the
+   record arrives: a timeline delivers it once its own clock has reached that point, as a network answer lands,
+   and may be negative where the sender's post precedes this instance's origin. */
+void engine_route(JSContext *ctx, const char *record, const char *sender_origin, int64_t due);
 
 /* Put a routed record the cold tier rebuilt back on flow `f`'s delivery queue, registering its arrival on the
    ledger (engine_routed_census's `zero_delivery`, keyed on record text) in the same call. The pair is one entry
@@ -789,7 +791,8 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin)
    registers before it attaches, as engine_route does, so a record whose attach aborts still counts. A rebuilt
    record is a new arrival: the ledger is process-lifetime and a park crosses a process, so a residue resumed
    and never delivered is a loss this census states. */
-void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin);
+void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin,
+                           int64_t due);
 /* Append an operation the cold tier read off `f`'s path to its log (flow.h's `op_log`): `performed` when the member
    is restored and its parked run had performed it, so its delta holds what the program did; owed otherwise. */
 void engine_perform_rebuilt(struct Flow *f, const char *record, bool performed);
