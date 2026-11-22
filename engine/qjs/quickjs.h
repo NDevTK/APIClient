@@ -2507,6 +2507,11 @@ JS_EXTERN void JS_FlowRealizeEnd(void);
    birth still counts toward the heap's growth. Spans nest. */
 JS_EXTERN void JS_FlowAnalysisBegin(void);
 JS_EXTERN void JS_FlowAnalysisEnd(void);
+/* The interpreter's activation registers: thread-local depths one C activation raises and lowers before it
+   returns (no-user-code, fork assembly, realization, analysis, key-ledger capture) and the heap census's runtime.
+   None may stand across the outermost step boundary, where another flow is switched in. Answers the name of the
+   first one not at rest, or NULL. */
+JS_EXTERN const char *JS_FlowActivationBusy(void);
 JS_EXTERN uint64_t JS_FlowResidencyWorkLife(void);
 /* The share of the retired work that ran with no page frame standing (JS_RunningSiteHash would answer 0), compiles
    left out, over the thread: host work the host entered on its own, such as a rendering task's paint. */

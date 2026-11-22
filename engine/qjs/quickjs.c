@@ -27414,6 +27414,18 @@ void JS_FlowAnalysisEnd(void)
     DCHECK(g_flow_analysis_depth > 0, "an analysis span ended with none open");
     g_flow_analysis_depth--;
 }
+const char *JS_FlowActivationBusy(void)
+{
+#if APICLIENT_DEV   /* the two dev-only registers */
+    if (g_no_user_code_depth != 0) return "g_no_user_code_depth";
+    if (g_key_ledger_in_capture != 0) return "g_key_ledger_in_capture";
+#endif
+    return g_flow_fork_depth != 0     ? "g_flow_fork_depth"
+         : g_flow_realize_depth != 0  ? "g_flow_realize_depth"
+         : g_flow_analysis_depth != 0 ? "g_flow_analysis_depth"
+         : g_heap_census_rt != NULL   ? "g_heap_census_rt"
+         : NULL;
+}
 uint64_t JS_FlowResidencyWorkLife(void) { return g_flow_residency_work; }
 
 /* `units` of a compile's own work: retired on the running flow's clock as compile work, and counted in `share`,

@@ -16198,6 +16198,10 @@ static int engine_sched_slice(void) {
                flow's own. Restored rather than cleared, because the step can reach this loop again through a
                nested driver. */
             int prev_reclaim = engine_reclaim_set(1);
+            DCHECKF(g_in_step > 0 || JS_FlowActivationBusy() == NULL,
+                    "quickjs's activation register %s stands at the opening of an outermost step: the activation "
+                    "that raised it returned without lowering it, so the flow switched in would inherit it",
+                    JS_FlowActivationBusy());
             g_in_step++;
             static_guard_step(1);
             /* The scheduler's pick is behind this line (solve_seed_candidates, flow_next_to_run, the context switch,
@@ -16406,6 +16410,10 @@ static int engine_sched_slice(void) {
             const int64_t step_work = g_service_work - step_work0;
             g_in_step--;
             static_guard_step(g_in_step > 0);
+            DCHECKF(g_in_step > 0 || JS_FlowActivationBusy() == NULL,
+                    "quickjs's activation register %s stands at the close of an outermost step: an activation of "
+                    "the stepped flow parked or returned without lowering it, and the next flow would inherit it",
+                    JS_FlowActivationBusy());
             engine_reclaim_set(prev_reclaim);
             /* The charge, billed to the flow that ran: `flow_age_running` bills whoever the registry says is
                running, which is the flow this step advanced only while nothing since the switch-in changed it
