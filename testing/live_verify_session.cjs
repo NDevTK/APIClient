@@ -41,8 +41,8 @@
 //   reply          an innerHTML finding at the attacker's answer to a fetch: the page fetches the address its
 //                  fragment names and writes a field of the JSON reply into markup, which the server's answer
 //                  from the PoC's serve act breaks out of: FIRED
-// A failing case prints the offscreen document's and the popup's console errors beside its verdict. Exit status 0
-// is every expectation met.
+// A failing case prints the offscreen document's and the popup's console errors beside its verdict, and an abort of
+// the verify's start ends its wait. Exit status 0 is every expectation met.
 //
 //   node testing/live_verify_session.cjs [extension-dir] [case...]
 "use strict";
@@ -264,14 +264,16 @@ async function runCase(name, logs) {
       }, state, base + c.page, c.recipeDigest || null, c.sink || null);
       await popup.bringToFront();
       await popup.click("#lv-card .verify-btn");
-      /* A popup abort leaves the card building, so a popup error ends the wait too. */
-      const before = logs.filter((l) => l.startsWith("popup ")).length;
+      /* An abort of the verify's own start leaves the card building, so its error ends the wait too; the popup's
+         other panels report their own errors, which are no answer about this card. */
+      const startAbort = (l) => l.startsWith("popup ") && l.includes("EXPLOIT_PROBE_START");
+      const before = logs.filter(startAbort).length;
       let built = false, aborted = false;
       for (let i = 0; i < 500 && !built && !aborted; i++) {
         await sleep(1000);
         built = await popup.evaluate(() => document.querySelector("#lv-card .verify-open-btn") !== null ||
                                            /^not deliverable/.test(document.querySelector("#lv-card .verify-result").textContent));
-        aborted = logs.filter((l) => l.startsWith("popup ")).length > before;
+        aborted = logs.filter(startAbort).length > before;
       }
       if (!built) {
         out.push({ verdict: aborted ? "the popup aborted building the delivery" : "the delivery was never built",
