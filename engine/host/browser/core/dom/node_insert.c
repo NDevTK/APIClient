@@ -277,6 +277,19 @@ int node_insert_run(JSContext *ctx, JSStepHdr *hdr, NodeInsertState *s, int base
     }
 }
 
+void node_parser_insertion_steps(lxb_dom_node_t *node)
+{
+    lxb_dom_node_t *n;
+
+    DCHECK(node != NULL && node->parent != NULL,
+           "a parser's insert reached its insertion steps with no node, or before linking it into a parent");
+    if (!node_is_connected(node)) return;
+    for (n = node; n; n = node_next_in(n, node)) {
+        html_base_element_insertion_steps(n);
+        thread_work_charge(THREAD_WORK_DOM_WALK, 1);
+    }
+}
+
 const char *node_insert_script_forbidden(int stage, int base)
 {
     if (stage < base || stage >= base + NODE_INSERT_PHASE_N) return NULL;

@@ -11,6 +11,7 @@
 #include "core/dom/attr_list.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
+#include "core/dom/node_insert.h"
 #include "core/xml/xml_char.h"
 #include "core/xml/xml_element.h"
 #include "core/xml/xml_name.h"
@@ -104,6 +105,7 @@ void xml_tree_place_created(lxb_dom_node_t *root, DomParseRootKind kind,
            the insert that could run more than once for one node. */
         dom_cow_note_created(node);
         dom_cow_parse_append_shared(parent, node);
+        node_parser_insertion_steps(node);
         return;
     }
     /* NOT A `default:` ARM — the switch is exhaustive over DomParseRootKind, so a third disposition makes this

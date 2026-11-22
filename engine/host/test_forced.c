@@ -68,6 +68,7 @@
 #include "core/frame/window_message.h"   /* §9.3.3's two attacker sources, spelled once by their owner */
 #include "core/structured_clone.h"       /* §2.7's serialize — a peer's post crosses as the bytes IT produces */
 #include "core/frame/remote_object.h"
+#include "core/html/html_base_element.h"
 #include "core/html/html_iframe.h"
 #include "core/html/html_parse.h"   /* the ONE place a Document is parsed — that header owns the token bytes */
 #include "solver/reply_body.h"
@@ -53497,6 +53498,8 @@ int main(int argc, char **argv) {
             char *xfo = (char *)tf_doc_xfo(doc_name);
             document_state_x_frame_options(ctx, xfo ? &xfo : NULL, xfo ? 1 : 0);
         }
+        /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
+        html_base_element_parsed(ctx, lxb_dom_interface_node(dom));
         /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
         document_parsed(ctx, dom);
         JS_FreeValue(ctx, root_proxy);

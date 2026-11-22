@@ -254,13 +254,14 @@ void dom_cow_parse_release(lxb_html_tree_t *tree);
  * detached by the undo and freed by nobody. It cannot be folded into `insert_child` — §13.2.6.4.7's adoption
  * agency re-inserts one node several times, and two ownership records that each destroy it is a double free.
  *
- * It runs none of DOM §4.2.3's insertion steps, which is a statement about those steps and not about capture:
- * tree construction is not §4.2.3 insert, and the table a parsed node's insert does reach is lexbor's own
- * per-document `mutation`, whose members are lexbor's per-tag element steps. A shared parse and a private one
- * agree in this, as the declaration is about isolation and says nothing about the DOM's steps. */
+ * A shared parse's two insert members then run DOM §4.2.3 insert step 7.7 for the node
+ * (core/dom/node_insert.h's node_parser_insertion_steps), because HTML §13.2.6.1's "insert an element at the
+ * adjusted insertion location" inserts with DOM's insert. A private parse runs none: its Document has no realm
+ * until document_new installs one and walks the finished tree, and §13.4's temporary document's nodes reach a
+ * realm's tree only through DOM §4.2.3 insert. */
 void dom_cow_install_tree_construction(void);
 /* A parser's append of a parentless node into a SHARED tree (HTML §13.2.6's table above, and HTML §14.2's XML
-   tree builder): captured for the delta. Tree construction is not DOM §4.2.3 insert and runs none of its steps. */
+   tree builder): captured for the delta. The caller runs the insertion steps after it. */
 void dom_cow_parse_append_shared(lxb_dom_node_t *parent, lxb_dom_node_t *node);
 /* The inverse, for the partial tree a failed parse leaves (HTML §7.5.3's discard): one childless node the parse
    declared under `kind` appended. A private tree's node, or a shared tree's built with capture off, is freed in

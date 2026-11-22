@@ -55,6 +55,7 @@
 #include "core/frame/remote_location.h"
 #include "core/frame/remote_object.h"
 #include "core/frame/remote_op.h"
+#include "core/html/html_base_element.h"
 #include "core/html/html_iframe.h"
 #include "core/frame/navigable_notice.h"   /* the provisioning notices' field tables */
 #include "core/frame/navigable.h"
@@ -2913,6 +2914,8 @@ static JSContext *wpt_build_document(const char *doc_name, const char *origin, c
             document_set_encoding(ctx, root_encoding);
         /* …and HTML §7.7's input from the same response. */
         document_state_x_frame_options(ctx, np.x_frame_options, np.n_x_frame_options);
+        /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
+        html_base_element_parsed(ctx, lxb_dom_interface_node(g_wpt_dom));
         /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
         document_parsed(ctx, g_wpt_dom);
         JS_FreeValue(ctx, root_proxy);

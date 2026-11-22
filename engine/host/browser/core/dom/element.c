@@ -2337,7 +2337,7 @@ static void element_moving_steps(JSContext *ctx, lxb_dom_node_t *n, bool is_subt
  * NAMED RESIDUAL. WHAT IS NOT COVERED: a load's parse runs none of §4.2.3's per-insert steps, so the work
  * those steps do for the markup's own elements is done by document_parsed's walk family over the
  * FINISHED tree instead — §4.2.5.3 "Pragma directives"' `<meta http-equiv>` through document_meta_csp_inserted,
- * html_base_element_parsed, html_script_parsed, declarative_shadow_parsed, media_element_parsed,
+ * html_script_parsed, declarative_shadow_parsed, media_element_parsed,
  * html_image_parsed, html_link_parsed, html_style_element_parsed, iframe_document_parsed and
  * autofocus_document_parsed — so the ORDER within the parse is lost while the effects are not, and
  * §14.2 "Parsing XML documents"' `script` preparation stays at its own end tag in
@@ -2346,17 +2346,9 @@ static void element_moving_steps(JSContext *ctx, lxb_dom_node_t *n, bool is_subt
  * What the next diff builds: §7.5.1's order (realm and Document before §7.5.2 creates the parser), which a
  * child navigable has (core/frame/navigable.c's nav_create), for the root and joined documents, after which
  * this predicate is true of every connected node and the LOAD drains what the XML parse records.
- * THIS CLAUSE ALSO SAID THAT ORDER MAKES A LOAD'S PARSE RECORD LIKE EVERY OTHER WRITE AND DELETES THE WHOLE
- * PARSED-WALK FAMILY WITH IT, AND BOTH ARE FALSE — recorded here rather than quietly dropped, because the
- * clause reads as an instruction and the next reader is the one person who acts on it. §7.5.2's HTML load
- * does not reach DOM §4.2.3 "Mutation algorithms" at all: §13.2.6 "Tree construction" writes through
- * solver/dom_cow.c's own `lxb_html_tree_dom_cb_t` table, whose insert entries capture for the delta and call
- * `lxb_dom_node_insert_child` DIRECTLY — they never fire the insertion/removing hook, and that is deliberate
- * rather than pending, because tree construction is not `insert`. So the parsed-walk family exists because
- * the HTML parse bypasses the hook, which is a SECOND missing mechanism and not a consequence of the realm's
- * absence; the ordering above does not touch it and the family does not go with it. What the ordering DOES
- * deliver is the realm those walks and §4.12.1.1's own end-tag preparation need — see
- * core/html/html_script.h's residual, which owes the same diff from the `script` side.
+ * A load's parse runs DOM §4.2.3 insert step 7.7 itself (core/dom/node_insert.h's node_parser_insertion_steps,
+ * because HTML §13.2.6.1 inserts with DOM's insert) and records nothing here; the walk family's members move
+ * into those steps one at a time, and §4.2.3 "The base element"'s already has.
  * HOW ITS ABSENCE WOULD SHOW: a document whose markup writes a `<base href>` AFTER a
  * `<link rel=stylesheet href=relative>` resolves that link against the base, where a browser's tree
  * construction had not yet seen the `<base>` when it fetched the sheet; and, once §4.13.5 "Upgrades"' upgrade

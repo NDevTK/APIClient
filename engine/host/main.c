@@ -32,6 +32,7 @@
 #include "browser/core/events/broadcast_channel.h"
 #include "browser/core/frame/window_message.h"
 #include "browser/core/frame/remote_object.h"
+#include "browser/core/html/html_base_element.h"
 #include "browser/core/html/html_iframe.h"
 #include "browser/core/loader/cookie_jar.h"         /* the agent's jar, which qjs_receive_cookies writes */
 #include "browser/core/loader/document_load_type.h"  /* §7.4.5: which document a response loads as */
@@ -774,6 +775,8 @@ static void qjs_init_install(QjsPendingDocument *p)
         document_set_encoding(g_ctx, root_encoding);
         /* …and HTML §7.7's input from the same response. */
         document_state_x_frame_options(g_ctx, np->x_frame_options, np->n_x_frame_options);
+        /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
+        html_base_element_parsed(g_ctx, lxb_dom_interface_node(g_dom));
         /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
         document_parsed(g_ctx, g_dom);
         /* §7.4.1.2's request referrer policy of the root's entry: the trusted zone's load of this document
@@ -990,6 +993,8 @@ static void qjs_join_install(QjsPendingDocument *p)
         /* §13.2.3.2's answer onto this document, decoded with its own encoding, for qjs_init's reason. */
         document_set_encoding(cctx, joined_encoding);
         document_state_x_frame_options(cctx, np->x_frame_options, np->n_x_frame_options);
+        /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
+        html_base_element_parsed(cctx, lxb_dom_interface_node(dom));
         /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
         document_parsed(cctx, dom);
         /* …and its entry's request referrer policy, for the root's reason. */

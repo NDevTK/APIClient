@@ -14,6 +14,7 @@
 #include "core/dom/node_heap.h"     /* …and its BYTES are the agent's, which is why kind 8 asserts and moves nothing */
 #include "core/dom/node_interface.h"   /* dom_document_destroy — a document's nodes go back before its arenas do */
 #include "core/dom/document_name_index.h"   /* kind 9 moves one element's values in and out of its index */
+#include "core/dom/node_insert.h"   /* DOM §4.2.3 insert step 7.7 for a shared parse's insert */
 #include "core/dom/node.h"   /* node_template_content — §4.12.3's second tree, which a parse also builds into */
 #include "solver/quantum.h"   /* quantum_slice_open — HOST TIME, asserted by the baseline write below */
 #include "solver/attr_shadow.h"   /* the taint shadow rides the attribute delta (per-flow isolation of stashed taint) */
@@ -2375,6 +2376,7 @@ static void cow_tc_insert_child(lxb_html_tree_t *tree, lxb_dom_node_t *to, lxb_d
         return;
     }
     dom_cow_parse_append_shared(to, node);
+    node_parser_insertion_steps(node);
 }
 
 void dom_cow_parse_append_shared(lxb_dom_node_t *parent, lxb_dom_node_t *node)
@@ -2424,6 +2426,7 @@ static void cow_tc_insert_before(lxb_html_tree_t *tree, lxb_dom_node_t *to, lxb_
     }
     dom_insert_capture(node);
     lxb_dom_node_insert_before(to, node);
+    node_parser_insertion_steps(node);
 }
 
 static void cow_tc_remove(lxb_html_tree_t *tree, lxb_dom_node_t *node)

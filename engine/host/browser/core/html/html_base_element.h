@@ -16,9 +16,8 @@
  * INSERTION, by a REMOVAL (the one in front of it leaves and a later one becomes first), and by an ATTRIBUTE
  * change (an `href` appears on an element that precedes the current first, or leaves the current first);
  * "…and its href content attribute is changed" is the second situation and is the same attribute seam. The
- * third is not a situation at all — a Lexbor parse has no per-token hook, so the tree the parser built gets
- * its freeze in one walk, exactly where core/html/media_element.c's and core/html/autofocus.c's parsed walks
- * stand and for the identical reason.
+ * third is not a situation at all: a tree parsed before its Document had a realm gets its freeze in one walk
+ * (html_base_element_parsed).
  *
  * THE ELEMENT'S OWN `href` GETTER IS A THIRD ALGORITHM AND NOT EITHER OF THE OTHER TWO — §4.2.3 states it out:
  * it parses the content attribute against the document's FALLBACK base URL, "thus the base element isn't
@@ -55,12 +54,14 @@ void html_base_element_insertion_steps(lxb_dom_node_t *n);
    element_attr_changed beside media_element_attr_changed. */
 void html_base_element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local);
 
-/* THE SAME FREEZE FOR THE TREE THE PARSER BUILT. A browser sets the frozen base URL while tree construction
-   inserts the element, so a `<base href>` in the page's own markup is in force before the first script runs
-   AND before anything else in the document resolves a URL — which is why core/dom/document.c runs this FIRST
-   among its parsed walks: §4.8.5's iframe walk resolves `src`, §4.8.11.2's media walk resolves `src`, and
-   HTML §4.12.1.1's scripts resolve theirs, all against the document base URL this decides. `root` is the DOCUMENT
-   node, because §4.2.3 says "in its Document" and a `<base>` the parser put outside `<head>` is still in it. */
+/* The same freeze for a whole tree a parser built while its Document had no realm, which the insertion steps
+   (core/dom/node_insert.h's node_parser_insertion_steps) therefore skipped: a DOMParser or XHR document, and a
+   root or joined document, which a host parses before it builds the realm. `root` is the Document node, because
+   §4.2.3 says "in its Document" and a `<base>` the parser put outside `<head>` is still in it.
+   Named residual. Not covered: a root or joined document's `<base href>` freezes after its parse rather than at
+   insertion. Next diff builds: those documents parsed inside their realm, deleting the hosts' calls. How its
+   absence shows: a root document's script that runs during its parse resolves against the address after a
+   `<base href>`. */
 void html_base_element_parsed(JSContext *ctx, lxb_dom_node_t *root);
 
 /* HTML §4.2.3 "The base element" — GET AN ELEMENT'S TARGET, given an `a`, `area` or `form` `element` and an

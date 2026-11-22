@@ -2191,8 +2191,8 @@ void document_set_frozen_base_url(lxb_dom_document_t *dom, lxb_dom_element_t *el
 }
 
 /* §7.4's about base URL has no setter: it is an argument of doc_rec_new, so the record is born with it, before
- * document_parsed's walks run. Two of them read §2.4.3 "Document base URLs": §4.2.3's freeze (the fallback
- * base URL) and §4.8.5's iframe walk (the document base URL for a nested `src`), and for an iframe srcdoc document a
+ * its parse inserts anything. Two readers of §2.4.3 "Document base URLs" follow: §4.2.3's freeze (the fallback
+ * base URL, at a `<base>`'s insertion) and §4.8.5's iframe walk (the document base URL for a nested `src`), and for an iframe srcdoc document a
  * null about base URL would fire §2.4.3 step 1's assert on ordinary markup such as `<iframe srcdoc="<base
  * href=/x/>">`, or in release resolve every relative URL against `about:srcdoc`, whose parse fails. */
 
@@ -4667,7 +4667,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
        create-and-initialize-a-Document-object gives it as one row of the table that gives the address, beside `URL`,
        `policy container` and `final sandboxing flag set`. The value is a fact about §7.4's operation, which
        core/frame/navigable.c owns and the host builder carries, as it carries the address, §7.1.7's container and
-       §7.1.5's flags. It must exist before document_parsed's walks run (§4.2.3's freeze
+       §7.1.5's flags. It must exist before the parse inserts a `<base>` (§4.2.3's freeze
        and §4.8.5's iframe walk ask §2.4.3 for a fallback base URL), or an iframe srcdoc document fires §2.4.3 step
        1's assert. No COW capture: no flow can yet read the field and there is no `document` object for a delta. */
     DCHECK(about_base_url == NULL || about_base_url[0] != '\0',
@@ -5254,11 +5254,6 @@ void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
             if (cur) cur = cur->next;
         }
     }
-    /* HTML §4.2.3 for the tree the parser built, first among these walks. A browser sets the frozen base URL as
-       tree construction inserts the element, so a markup `<base href>` is in force before anything resolves a URL,
-       and every walk below resolves one (§4.8.5's iframe `src`, §4.8.11.2's media `src`, the script inventory's
-       `<script src>`). */
-    html_base_element_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.12.1.1's `force async`, "set to false by the HTML parser and the XML parser on script elements they
        insert". A lexbor parse has no per-token hook, so the stamp happens on the built tree, before the document's
        first script can read `async`. Not inert: a document parse's scripts run. Before the declarative-shadow

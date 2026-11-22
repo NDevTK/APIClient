@@ -87,4 +87,13 @@ void node_insert_visit(JSContext *ctx, NodeInsertState *s, JSStepVisit *v);
 /* Why the page's code must not run at `stage`, or NULL: every stage of the block at `base`. */
 const char *node_insert_script_forbidden(int stage, int base);
 
+/* DOM §4.2.3 insert step 7.7's insertion steps for `node` and its inclusive descendants, which a parser has just
+   linked into a shared tree: HTML §13.2.6.1 "Creating and inserting nodes"' "Insert element into targetParent
+   before referenceChild" is DOM's insert, and HTML §14.2 "Parsing XML documents" acts "as if elements and
+   attributes were individually appended". Runs nothing when node is not connected, as step 7.7 does here.
+   Named residual. Not covered: every insertion step but HTML §4.2.3 "The base element"'s. Next diff builds:
+   core/dom/document.h's document_parsed walks as these steps. How its absence shows: a parsed element's
+   insertion effect lands after the parse's later scripts have run. */
+void node_parser_insertion_steps(lxb_dom_node_t *node);
+
 #endif
