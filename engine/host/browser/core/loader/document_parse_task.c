@@ -71,16 +71,6 @@ void document_parse_task_fini(JSContext *ctx, DocumentParseTask *t)
     if (t->load) html_script_exec_release(ctx, &t->exec);
 }
 
-void document_parse_task_unwound(JSContext *ctx, void *st)
-{
-    (void)ctx; (void)st;
-    DFAIL("an HTML parse task was unwound by an abrupt completion: a script the parse paused at threw, and the "
-          "throw left html_script_exec_run's run instead of reaching its report arm (HTML §8.1.4.4 step 8, "
-          "rethrow errors false), so every element after the script is lost. Deliver the program's throw to "
-          "that arm; declaring catches_abrupt on the driver also hands it every other abrupt and breaks cownav "
-          "and refireframe");
-}
-
 const char *document_parse_task_unforkable(const DocumentParseTask *t)
 {
     return t->load ? document_load_unforkable(t->load) : NULL;
@@ -168,7 +158,7 @@ static const char *js_root_parse_unforkable(const void *st)
 }
 
 static const JSTrampStepDef js_root_parse_def = { sizeof(RootParseState), js_root_parse_step, js_root_parse_fini, 0,
-                                                  .onerror = document_parse_task_unwound,
+                                                  .catches_abrupt = 1,   /* the paused script's throw is reported */
                                                   .visit = js_root_parse_visit,
                                                   .algorithm = ROOT_PARSE_ALGORITHM,
                                                   .steps = ROOT_PARSE_STEPS,

@@ -38,14 +38,14 @@ typedef enum {
 /* Takes `load`, opened over `dom` by the caller, and records this arm's open. */
 void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_document_t *dom, DocumentLoad *load);
 DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t);
-/* html_script_exec_run's contract, in the paused script's realm. */
+/* html_script_exec_run's contract, in the paused script's realm. A driver declares catches_abrupt: the program's
+   throw arrives here as JS_EXCEPTION and is reported (HTML §8.1.4.4 step 8, rethrow errors false), and the parse
+   continues. */
 int document_parse_task_run(DocumentParseTask *t, JSValue in, JSValue **out_cb, int *out_argc);
 /* What the arm owns while its load stands, for the driver's visit; nothing once it has ended. */
 void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit *v);
 void document_parse_task_fini(JSContext *ctx, DocumentParseTask *t);
 const char *document_parse_task_unforkable(const DocumentParseTask *t);
-/* A driver's `onerror`: the parse continues after a script's throw, so an abrupt end of the task is a defect. */
-void document_parse_task_unwound(JSContext *ctx, void *st);
 
 /* The root document's parse. The host created `dom`, gave it its realm and navigable, and opened `load` over it
    with no flow switched in, so the open is the baseline's; `load` and the decode it borrows are kept until

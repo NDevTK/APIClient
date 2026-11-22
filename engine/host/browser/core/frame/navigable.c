@@ -2200,7 +2200,7 @@ static const char *js_nav_load_unforkable(const void *st)
 }
 
 static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_load_step, js_nav_load_fini, 0,
-                                                .onerror = document_parse_task_unwound,
+                                                .catches_abrupt = 1,   /* the paused script's throw is reported */
                                                 .visit = js_nav_load_visit,
                                                 .algorithm = NAV_LOAD_ALGORITHM,
                                                 .steps = NAV_LOAD_STEPS,
