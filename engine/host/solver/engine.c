@@ -450,21 +450,28 @@ static uint64_t reply_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, co
             "a park at slot %lld, which this path's trail answers, was made by a flow not replaying below its parked "
             "coordinate — slots only climb on a path, so the answered park is already behind it",
             (long long)pending_get_int(e, PEND_SLOT));
-    reply_record_key(reply_record_by_id(id), &k);
-    bv = pending_get(e, PEND_BODY);
-    bp = JS_IsNull(bv) ? NULL : JS_GetArrayBuffer(ctx, &bn, bv);
-    if (!JS_IsNull(bv) && bp == NULL) bp = (const uint8_t *)"";
-    reply_record_key_body(&here, bp, bn);
-    JS_FreeValue(ctx, bv);
-    /* The credentials mode is left out: the record folds it over the parks of its line (engine_provide). */
-    DCHECKF(!strcmp(k.method, method) && !strcmp(k.url, url) && park_field_is(ctx, e, PEND_MODE, k.mode) &&
-                park_field_is(ctx, e, PEND_REFERRER_POLICY, k.referrer_policy) &&
-                park_field_is(ctx, e, PEND_REFERRER, k.referrer) && here.has_body == k.has_body &&
-                !memcmp(here.body_digest, k.body_digest, sizeof k.body_digest),
-            "a replay's park at slot %lld asks `%s %s` where its path's park was answered by record %llu for `%s %s` "
-            "(or the two differ in mode, referrer or body) — the replay below its parked coordinate re-executes the "
-            "recorded path, so the same slot makes the same request",
-            (long long)pending_get_int(e, PEND_SLOT), method, url, (unsigned long long)id, k.method, k.url);
+#if APICLIENT_DEV
+    /* The identity check, a second derivation a release build does not make, so it is no work of the path. */
+    APICLIENT_UNPRICED_BLOCK {
+        reply_record_key(reply_record_by_id(id), &k);
+        bv = pending_get(e, PEND_BODY);
+        bp = JS_IsNull(bv) ? NULL : JS_GetArrayBuffer(ctx, &bn, bv);
+        if (!JS_IsNull(bv) && bp == NULL) bp = (const uint8_t *)"";
+        reply_record_key_body(&here, bp, bn);
+        JS_FreeValue(ctx, bv);
+        /* The credentials mode is left out: the record folds it over the parks of its line (engine_provide). */
+        DCHECKF(!strcmp(k.method, method) && !strcmp(k.url, url) && park_field_is(ctx, e, PEND_MODE, k.mode) &&
+                    park_field_is(ctx, e, PEND_REFERRER_POLICY, k.referrer_policy) &&
+                    park_field_is(ctx, e, PEND_REFERRER, k.referrer) && here.has_body == k.has_body &&
+                    !memcmp(here.body_digest, k.body_digest, sizeof k.body_digest),
+                "a replay's park at slot %lld asks `%s %s` where its path's park was answered by record %llu for "
+                "`%s %s` (or the two differ in mode, referrer or body) — the replay below its parked coordinate "
+                "re-executes the recorded path, so the same slot makes the same request",
+                (long long)pending_get_int(e, PEND_SLOT), method, url, (unsigned long long)id, k.method, k.url);
+    }
+#else
+    (void)k; (void)here; (void)bv; (void)bn; (void)bp; (void)method; (void)url;
+#endif
     pending_set_int(e, PEND_REPLY_ID, (int64_t)id);
     return id;
 }
@@ -759,12 +766,6 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        engine here, past §4.1's upgrade and blocking steps, which is the point a request fire reads. */
     case SCHEME_FETCH_NETWORK:
         request_observe_park(ctx, &sf);
-        /* A park its trail answers waits for its record as for the zone's answer (engine_trail_land). */
-        if (recorded) {
-            engine_reply_owe(ctx, f, e);
-            free(up_url);
-            return;
-        }
         /* A request to the attacker's site that the running world's serve act answers (solver/recipe.h's `S`):
            the attacker's server is that act, executed here as a recorded reply is, so nothing is sent. A host
            the attacker does not own is never asked, so no act answers for another party. */
@@ -779,6 +780,11 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             }
         }
         engine_reply_owe(ctx, f, e);
+        /* A park its trail answers waits for its record as for the zone's answer (engine_trail_land). */
+        if (recorded) {
+            free(up_url);
+            return;
+        }
         decline_log_answer(ctx, f, e);
         free(up_url);
         return;
@@ -1495,17 +1501,25 @@ static uint64_t host_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, con
             "a send at slot %lld, which this path's trail answers, was made by a flow not replaying below its parked "
             "coordinate — slots only climb on a path, so the answered send is already behind it",
             (long long)pending_get_int(e, PEND_SLOT));
-    reply_record_key(reply_record_by_id(id), &k);
-    host_send_key(ctx, op, &here);
-    DCHECKF(!strcmp(k.method, here.method) && !strcmp(k.url, here.url) && !strcmp(k.mode, here.mode) &&
-                !strcmp(k.referrer_policy, here.referrer_policy) && !strcmp(k.referrer, here.referrer) &&
-                !strcmp(k.credentials, here.credentials) && k.has_body == here.has_body &&
-                !memcmp(k.body_digest, here.body_digest, sizeof k.body_digest),
-            "a replay's send at slot %lld asks `%s %s` where its path's send was answered by record %llu for `%s %s` "
-            "(or the two differ in mode, referrer, credentials or body) — the replay below its parked coordinate "
-            "re-executes the recorded path, so the same slot makes the same request",
-            (long long)pending_get_int(e, PEND_SLOT), here.method, here.url, (unsigned long long)id, k.method, k.url);
-    host_send_key_free(&here);
+#if APICLIENT_DEV
+    /* The identity check, a second derivation a release build does not make, so it is no work of the path. */
+    APICLIENT_UNPRICED_BLOCK {
+        reply_record_key(reply_record_by_id(id), &k);
+        host_send_key(ctx, op, &here);
+        DCHECKF(!strcmp(k.method, here.method) && !strcmp(k.url, here.url) && !strcmp(k.mode, here.mode) &&
+                    !strcmp(k.referrer_policy, here.referrer_policy) && !strcmp(k.referrer, here.referrer) &&
+                    !strcmp(k.credentials, here.credentials) && k.has_body == here.has_body &&
+                    !memcmp(k.body_digest, here.body_digest, sizeof k.body_digest),
+                "a replay's send at slot %lld asks `%s %s` where its path's send was answered by record %llu for "
+                "`%s %s` (or the two differ in mode, referrer, credentials or body) — the replay below its parked "
+                "coordinate re-executes the recorded path, so the same slot makes the same request",
+                (long long)pending_get_int(e, PEND_SLOT), here.method, here.url, (unsigned long long)id, k.method,
+                k.url);
+        host_send_key_free(&here);
+    }
+#else
+    (void)k; (void)here; (void)op; (void)ctx;
+#endif
     pending_set_int(e, PEND_REPLY_ID, (int64_t)id);
     return id;
 }
