@@ -50750,48 +50750,78 @@ TF_UNIT void looseeq_selftest(void)
  * write aborts in the CREATOR's instance naming the discarded browsing context, where a browser navigates the
  * peer; and any read of that peer's opener policy aborts one line earlier for the same missing route. */
 
-/* Grow the record buffer through the reclaim edge: a refusal sells the frontier's tail at rest
-   (engine_reclaim_at_rest) and asks again, so a record arriving at the RAM floor is a sale and not a broken
-   channel. NULL `buf` allocates; `held` is the bytes it holds. The old buffer survives a refusal, so the retry
-   hands back a live pointer. */
-static char *abi_line_grow(char *buf, size_t held, size_t cap)
+/* `n` bytes for the record channel between steps, where the refusal edge is not armed: a refusal sells the
+   frontier's tail at rest (engine_reclaim_at_rest) and asks again, so a record arriving at the RAM floor is a sale
+   and not a broken channel. At the floor the abort states the request and the allocator's state, since whether a
+   free chunk could have held it decides whether the record needs memory of its own or the heap needs room. */
+static void *abi_rest_alloc(size_t n, const char *what)
 {
-    for (;;) {
-        char *grown = realloc(buf, cap);
-        if (grown) return grown;
-        if (engine_reclaim_at_rest()) continue;
-        /* the allocator's own state at the refusal: whether a free chunk could have served the growth decides
-           whether the record needs memory of its own or the heap needs room */
-        CHECK_FAILF("this host could not grow the buffer for a record on its channel from %zu to %zu bytes, with "
-                    "nothing left to sell, the allocator holding %zu bytes of footprint, %zu live, and %zu as its "
-                    "largest free block — the record is a reply the frontier is waiting on",
-                    held, cap, c_alloc_footprint(), c_alloc_live(), c_alloc_largest(c_alloc_footprint()));
-    }
+    void *p;
+
+    while ((p = malloc(n)) == NULL)
+        CHECKF(engine_reclaim_at_rest(), "this host could not allocate %zu bytes for %s with nothing left to sell, "
+               "the allocator holding %zu bytes of footprint, %zu live, and %zu as its largest free block — the "
+               "record is this process's input or a reply the frontier is waiting on",
+               n, what, c_alloc_footprint(), c_alloc_live(), c_alloc_largest(c_alloc_footprint()));
+    return p;
 }
+
+/* A page of a record as it is read: the record is held in page-sized blocks until its end is known, and then in one
+   block of its exact size, so the only block it asks beyond a page is the one it needs (a buffer grown by doubling
+   asks every power of two up to twice the record, each of whose freed blocks a later small allocation splits).
+   Named residual. Not covered: the record's one block of its own size, and each field's decode beside it, are
+   contiguous, which at a fragmented floor no sale may form. Next diff builds: the fields decoded out of the chain
+   into the block their consumer keeps. Absence shows as: abi_rest_alloc's abort at a multi-megabyte request whose
+   largest free block is smaller while the footprint is twice the live bytes. */
+#define ABI_SEG_BYTES (BUCKET_PAGE_BYTES - 2 * sizeof(void *))
+typedef struct AbiSeg {
+    struct AbiSeg *next;
+    size_t n;
+    char b[ABI_SEG_BYTES];
+} AbiSeg;
 
 /* One record off stdin: malloc'd text with the '\n' removed, or NULL where the stream produced no record. NULL is
    two facts, end of input (a writer that went away) or a read error (this process's own IO failing), and
    `abi_pay` separates them with `ferror(stdin)`, so errno is kept across the release. A record is megabytes of
-   base64 for a real bundle, so the buffer grows with it; it grows here rather than inside getdelim so the growth
-   can sell at the floor. Only the '\n' is stripped: every field is an address, a name or base64, so a stray CR
-   is a writer of another grammar and the decode says so. A final record with no '\n' is returned as read. */
+   base64 for a real bundle; it is read here rather than by getdelim so its blocks can sell at the floor. Only the
+   '\n' is stripped: every field is an address, a name or base64, so a stray CR is a writer of another grammar and
+   the decode says so. A final record with no '\n' is returned as read. */
 static char *abi_line(void)
 {
-    size_t cap = 4096, n = 0;
-    char *buf = abi_line_grow(NULL, 0, cap);
+    AbiSeg *head = NULL, *tail = NULL;
+    size_t n = 0;
+    char *buf, *w;
     int c;
 
     while ((c = getc_unlocked(stdin)) != EOF && c != '\n') {
-        if (n + 1 == cap) { buf = abi_line_grow(buf, cap, cap * 2); cap *= 2; }
-        buf[n++] = (char)c;
+        if (!tail || tail->n == ABI_SEG_BYTES) {
+            AbiSeg *seg = abi_rest_alloc(sizeof *seg, "a page of a record on its channel");
+
+            seg->next = NULL;
+            seg->n = 0;
+            if (tail) tail->next = seg; else head = seg;
+            tail = seg;
+        }
+        tail->b[tail->n++] = (char)c;
+        n++;
     }
     if (c == EOF && (n == 0 || ferror(stdin))) {
         int e = errno;
 
-        free(buf);
+        while (head) { AbiSeg *nx = head->next; free(head); head = nx; }
         errno = e;
         return NULL;
     }
+    buf = w = abi_rest_alloc(n + 1, "a record on its channel");
+    while (head) {
+        AbiSeg *nx = head->next;
+
+        memcpy(w, head->b, head->n);
+        w += head->n;
+        free(head);
+        head = nx;
+    }
+    DCHECKF((size_t)(w - buf) == n, "a record's pages held %zu bytes and it read %zu", (size_t)(w - buf), n);
     buf[n] = 0;
     return buf;
 }
@@ -50830,13 +50860,7 @@ static char *abi_bytes(const char *b64, size_t *plen, const char *what)
     char *bytes;
     int err = 0;
 
-    /* Between steps, where the refusal edge is not armed: a refusal sells at rest and asks again, as abi_line_grow
-       does, so a record decoded at the RAM floor is paid for by a sale. */
-    while ((bytes = malloc(cap)) == NULL)
-        CHECKF(engine_reclaim_at_rest(), "OOM decoding the %s field of the document record into %zu bytes with "
-               "nothing left to sell, the allocator holding %zu bytes of footprint, %zu live, and %zu as its largest "
-               "free block — the record is this process's input, so there is nothing left to run",
-               what, cap, c_alloc_footprint(), c_alloc_live(), c_alloc_largest(c_alloc_footprint()));
+    bytes = abi_rest_alloc(cap, what);
     *plen = JS_Base64Decode((uint8_t *)bytes, cap, b64, n, &err);
     DCHECKF(!err, "the %s field of the document record is not base64 — this channel is line-oriented, so a "
                   "byte sequence crosses it encoded, and a raw field is a writer that does not share this "
