@@ -12,14 +12,17 @@
  *           lies in its source array (engine/host/fixture/*.h) or its TF_DOCS entry;
  *   reach   its mapped reach holds a function the range changed;
  *   sample  drawn from the rest with the seed (printed, and drawn when none is given).
- * A changed function is the definition enclosing a changed code line, on the side of the diff the line is on;
- * a line outside every function changes every function of its file, and of every file that includes it when
- * the file is a header. Changed functions the map's table does not hold are listed as unobserved, and ones it
- * holds that no mapped document entered as unreached: neither selects anything, and both are shown.
+ * A changed function is the definition enclosing a changed code line, on the side of the diff the line is on.
+ * A changed `#define` or function declaration outside every function changes the functions that use its name
+ * (closed over the macros that use it) in its file and, for a header, every file including it; any other
+ * top-level line changes every function of those files. Changed functions the map's table does not hold are
+ * listed as unobserved, and ones it holds that no mapped document entered as unreached: neither selects
+ * anything, and both are shown.
  *
- * Named residual: a header's top-level change selects every function of every file including it. Not covered:
- * narrowing a changed macro or declaration to the functions that use its identifier; the next diff builds that
- * from the scanned bodies. Its absence shows as a header-only range whose reach tier is the whole mapped set.
+ * Named residual: a changed type or variable declaration selects every function of its file and its
+ * includers. Not covered: narrowing to the functions that name the type or a variable declared with it; the
+ * next diff closes the identifier set over declarations as it is closed over macros. Its absence shows as a
+ * range that changes one struct and whose changed list holds its whole file.
  * Named residual: engine/lexbor's own sources are compiled by its cmake build without the reach flags, so a
  * lexbor function outside a host header is unobserved. Not covered: instrumenting the lexbor archive; the next
  * diff passes the coverage flags through lexborNativeArchive. Its absence shows as lexbor definitions listed
@@ -88,12 +91,13 @@ function readMap(path) {
 
 /* ── C structure ─────────────────────────────────────────────────────────────────────────────────────────── */
 
-/* The text with comments, string and character literals and preprocessor lines blanked (newlines kept), and
-   per line whether it holds anything but comments and space (a literal or a directive is code). */
+/* The text with comments, string and character literals and preprocessor lines blanked (newlines kept), per
+   line whether it holds anything but comments and space (a literal or a directive is code), and each
+   `#define` as { name, start, end, body } with the body's comments removed. */
 export function cMask(text) {
   const out = text.split("");
   const n = text.length;
-  const code = new Set();
+  const code = new Set(), macros = [];
   let line = 1, lineStart = true;
   const blank = (i) => { if (out[i] !== "\n") out[i] = " "; };
   for (let i = 0; i < n; i++) {
@@ -115,17 +119,23 @@ export function cMask(text) {
     code.add(line);
     if (lineStart && c === "#") {
       /* A directive runs to an unescaped newline; a block comment inside it may span lines. */
+      const start = line;
+      let body = "";
       for (; i < n && !(text[i] === "\n" && text[i - 1] !== "\\"); i++) {
         if (text[i] === "/" && text[i + 1] === "*") {
           const end = text.indexOf("*/", i + 2);
           const stop = end < 0 ? n : end + 2;
           for (; i < stop; i++) { if (text[i] === "\n") line++; blank(i); }
           i--;
+          body += " ";
           continue;
         }
         if (text[i] === "\n") { line++; code.add(line); }
+        body += text[i];
         blank(i);
       }
+      const d = /^#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(body);
+      if (d) macros.push({ name: d[1], start, end: line, body });
       i--;
       lineStart = false;
       continue;
@@ -141,24 +151,32 @@ export function cMask(text) {
       blank(i);
     }
   }
-  return { masked: out.join(""), code };
+  return { masked: out.join(""), code, macros };
 }
 
 const ATTRIBUTE_CALLS = new Set(["__attribute__", "__declspec", "__asm__", "asm", "__asm"]);
 
-/* Every top-level function definition as { name, start, end } (1-based lines, inclusive), read off the
-   masked text: a top-level `{` whose declaration holds a parenthesised group and no `=` begins one, and the
-   name is the identifier before its first group that is not an attribute. Refuses unbalanced braces. */
+/* Every top-level function definition as { name, start, end } (1-based lines, inclusive) in `fns`, and every
+   top-level declaration ending in `;` as { name, start, end } in `decls` (name null unless it declares a
+   function), read off the masked text: a top-level `{` whose declaration holds a parenthesised group and no
+   `=` begins a definition, and the name is the identifier before its last group that is not an attribute (a
+   leading attribute macro such as check.h's APICLIENT_PRINTF is a group too). An `extern "C" {` block is
+   transparent. Refuses unbalanced braces. */
 export function cFunctions(text, label) {
   const { masked } = cMask(text);
-  const fns = [];
-  let depth = 0, declStart = 0, open = -1, isFn = false, name = null, line = 1, openLine = 0;
+  const fns = [], decls = [];
+  let depth = 0, declStart = 0, open = -1, isFn = false, name = null, line = 1, openLine = 0, linkage = 0;
   const lineAt = [];
   for (let i = 0; i < masked.length; i++) {
     lineAt[i] = line;
     const c = masked[i];
     if (c === "\n") line++;
     if (c === "{") {
+      if (depth === 0 && /^\s*extern\s*$/.test(masked.slice(declStart, i))) {
+        linkage++;
+        declStart = i + 1;
+        continue;
+      }
       if (depth === 0) {
         const decl = masked.slice(declStart, i);
         open = i;
@@ -167,6 +185,9 @@ export function cFunctions(text, label) {
         isFn = name !== null;
       }
       depth++;
+    } else if (c === "}" && depth === 0 && linkage > 0) {
+      linkage--;
+      declStart = i + 1;
     } else if (c === "}") {
       depth--;
       if (depth < 0) throw new Error(`[fixturepick] ${label}: a } at line ${line} closes no block`);
@@ -179,30 +200,33 @@ export function cFunctions(text, label) {
         isFn = false;
       }
     } else if (c === ";" && depth === 0) {
+      const decl = masked.slice(declStart, i), lead = decl.search(/\S/);
+      if (lead >= 0) decls.push({ name: functionName(decl), start: lineAt[declStart + lead], end: line });
       declStart = i + 1;
     }
   }
   if (depth !== 0) throw new Error(`[fixturepick] ${label}: ${depth} block(s) are open at the end of the file`);
-  return fns;
+  return { fns, decls, masked };
 }
+
+const C_KEYWORDS = new Set(["void", "char", "short", "int", "long", "float", "double", "signed", "unsigned",
+  "_Bool", "bool", "const", "volatile", "static", "extern", "inline", "return", "if", "while", "for", "switch",
+  "sizeof", "typedef", "struct", "union", "enum", "_Static_assert", "static_assert", "_Alignas", "typeof"]);
 
 function functionName(decl) {
   if (/=/.test(decl.replace(/\([^()]*\)/g, ""))) return null;
   if (/\b(struct|union|enum)\b[^()]*$/.test(decl)) return null;
-  const re = /([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
-  let depth = 0, m;
+  let depth = 0, name = null;
   for (let i = 0; i < decl.length; i++) {
     if (decl[i] === "(") {
       if (depth === 0) {
-        re.lastIndex = 0;
-        const before = decl.slice(0, i + 1);
-        m = /([A-Za-z_][A-Za-z0-9_]*)\s*\($/.exec(before);
-        if (m && !ATTRIBUTE_CALLS.has(m[1])) return m[1];
+        const m = /([A-Za-z_][A-Za-z0-9_]*)\s*\($/.exec(decl.slice(0, i + 1));
+        if (m && !ATTRIBUTE_CALLS.has(m[1])) name = C_KEYWORDS.has(m[1]) ? null : m[1];
       }
       depth++;
     } else if (decl[i] === ")") depth--;
   }
-  return null;
+  return name;
 }
 
 /* Each `static const char HTML_X[] =` array of a fixture header as { macro, start, end }. */
@@ -322,26 +346,64 @@ function pick(range, opts) {
 
   const named = namedByMessages(git("log", "--format=%B", `${from}..${to}`), names);
   const nameDoc = (n, why) => { if (names.has(n) && !named.has(n)) named.set(n, why); };
-  const changed = new Map();    /* "file\0name" -> why */
+  /* "file\0name" -> { rank, why }: a changed body (0) outranks a use of a changed declaration or macro (1),
+     which outranks a file-wide change (2), so each function keeps the strongest reason that selected it. */
+  const changed = new Map();
+  const mark = (key, rank, why) => {
+    const had = changed.get(key);
+    if (had === undefined || rank < had.rank) changed.set(key, { rank, why });
+  };
   const outside = [];
   const includedBy = includers(to);
+  const scans = new Map();
+  const scanAt = (rev, path) => {
+    const k = rev + ":" + path;
+    if (!scans.has(k)) {
+      const text = showAt(rev, path);
+      scans.set(k, text === null ? null : { text, ...cMask(text), ...cFunctions(text, `${path} at ${rev.slice(0, 9)}`) });
+    }
+    return scans.get(k);
+  };
   const fileWide = (file, why) => {
-    for (const [f, n] of map.functions) if (f === file) changed.set(f + "\0" + n, why);
+    for (const [f, n] of map.functions) if (f === file) mark(f + "\0" + n, 2, why);
+    const sc = scanAt(to, file);
+    if (sc) for (const fn of sc.fns) mark(file + "\0" + fn.name, 2, why);
+  };
+  /* The functions of `files` (at <to>) whose bodies use one of `idents`, closed over the macros of those files
+     whose bodies use one, and every definition of an ident the map holds. */
+  const users = (idents, files, why) => {
+    const want = new Set(idents);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const f of files) for (const m of scanAt(to, f)?.macros || [])
+        if (!want.has(m.name) && [...want].some((w) => new RegExp(`\\b${w}\\b`).test(m.body.slice(m.body.indexOf(m.name) + m.name.length)))) {
+          want.add(m.name);
+          grew = true;
+        }
+    }
+    const re = new RegExp(`\\b(?:${[...want].join("|")})\\b`);
+    for (const f of files) {
+      const sc = scanAt(to, f);
+      if (!sc) continue;
+      const lines = sc.masked.split("\n");
+      for (const fn of sc.fns)
+        if (re.test(lines.slice(fn.start - 1, fn.end).join("\n"))) mark(f + "\0" + fn.name, 1, why);
+    }
+    for (const [f, n] of map.functions) if (idents.includes(n)) mark(f + "\0" + n, 1, why);
   };
   for (const [path, ch] of changedLines(from, to)) {
     if (!PROGRAM_DIRS.some((d) => path.startsWith(d)) || !/\.[ch]$/.test(path)) { outside.push(path); continue; }
     for (const [side, rev, lines] of [["old", from, ch.old], ["new", to, ch.new]]) {
       if (!lines.length) continue;
-      const text = showAt(rev, path);
-      if (text === null) continue;
-      const { code } = cMask(text);
-      const live = lines.filter((l) => code.has(l));
+      const sc = scanAt(rev, path);
+      if (sc === null) continue;
+      const live = lines.filter((l) => sc.code.has(l));
       if (!live.length) continue;
       if (path === DOC_TABLE && side === "new")
         for (const d of docsAt) if (live.includes(d.line)) nameDoc(d.name, `its TF_DOCS entry changed`);
       let top = live;
       if (path.startsWith(FIXTURE_DIR)) {
-        const arrays = docArrays(text);
+        const arrays = docArrays(sc.text);
         top = live.filter((l) => {
           const a = arrays.find((x) => l >= x.start && l <= x.end);
           if (a) for (const n of byMacro.get(a.macro) || []) nameDoc(n, `its source ${a.macro} changed (${path})`);
@@ -350,14 +412,20 @@ function pick(range, opts) {
         if (top.length) for (const a of arrays) for (const n of byMacro.get(a.macro) || [])
           nameDoc(n, `its fixture header ${path} changed outside its source`);
       }
-      const fns = cFunctions(text, `${path} at ${rev.slice(0, 9)}`);
+      const scope = path.endsWith(".h") ? [path, ...includedBy(path)] : [path];
       for (const l of top) {
-        const f = fns.find((x) => l >= x.start && l <= x.end);
-        if (f) { changed.set(path + "\0" + f.name, `${side} line ${l}`); continue; }
-        fileWide(path, `top-level ${side} line ${l} of ${path}`);
-        for (const fn of fns) changed.set(path + "\0" + fn.name, `top-level ${side} line ${l} of ${path}`);
-        if (path.endsWith(".h"))
-          for (const inc of includedBy(path)) fileWide(inc, `includes ${path}, changed at top-level ${side} line ${l}`);
+        const f = sc.fns.find((x) => l >= x.start && l <= x.end);
+        if (f) { mark(path + "\0" + f.name, 0, `${side} line ${l}`); continue; }
+        /* A changed macro or function declaration reaches what uses its name; any other top-level line (a
+           type, a variable, an include) reaches every function of its file and of the files including it. */
+        const m = sc.macros.find((x) => l >= x.start && l <= x.end);
+        const d = m ? null : sc.decls.find((x) => l >= x.start && l <= x.end);
+        if (m) { users([m.name], scope, `uses ${m.name}, changed at ${path}:${l} (${side})`); continue; }
+        if (d && d.name !== null && !/^\s*typedef\b/.test(sc.masked.split("\n").slice(d.start - 1, d.end).join(" "))) {
+          users([d.name], scope, `uses ${d.name}, declared at ${path}:${l} (${side})`);
+          continue;
+        }
+        for (const inc of scope) fileWide(inc, `top-level ${side} line ${l} of ${path}` + (inc === path ? "" : `, included by ${inc}`));
       }
     }
   }
@@ -365,7 +433,7 @@ function pick(range, opts) {
   const reached = new Map();    /* doc -> { fn, how } */
   const unobserved = [], unreached = [];
   const docBits = Object.entries(map.docs).map(([d, r]) => [d, unpack(r.entered), unpack(r.inlined)]);
-  for (const [key, why] of [...changed].sort()) {
+  for (const [key, { why }] of [...changed].sort((a, b) => a[1].rank - b[1].rank || (a[0] < b[0] ? -1 : 1))) {
     const i = index.get(key);
     const [file, fname] = key.split("\0");
     if (i === undefined) { unobserved.push({ file, name: fname, why }); continue; }
@@ -396,7 +464,7 @@ function pick(range, opts) {
   }
   for (const n of rest.slice(0, opts.sample)) tier.set(n, { tier: "sample", why: `seed ${seed}` });
   const unmapped = docsAt.map((d) => d.name).filter((n) => !(n in map.docs));
-  const changedReport = [...changed].map(([key, why]) => {
+  const changedReport = [...changed].map(([key, { why }]) => {
     const [file, name] = key.split("\0"), i = index.get(key);
     const docs = i === undefined ? null : docBits.filter(([, e]) => e.has(i)).length;
     const inl = i === undefined ? null : docBits.filter(([, e, n]) => !e.has(i) && n.has(i)).length;
@@ -418,7 +486,7 @@ function printPick(r) {
                 `entered by ${c.entered}, inlined into an entered function in ${c.inlined} more`) + `\t(${c.why})`);
   for (const u of r.unobserved) console.log(`unobserved\t${u.file}:${u.name}\t(${u.why})`);
   for (const u of r.unreached) console.log(`unreached\t${u.file}:${u.name}\t(${u.why})`);
-  for (const d of r.unmapped) console.log(`unmapped\t${d}\tno row in the map`);
+  if (r.unmapped.length) console.log(`unmapped\t${r.unmapped.length} document(s) with no row in the map: ${r.unmapped.join(" ")}`);
   for (const f of r.outside) console.log(`outside\t${f}\tchanged, and no C source of the program`);
   console.log(`docs ${r.picked.map((p) => p.doc).join(" ")}`);
 }
