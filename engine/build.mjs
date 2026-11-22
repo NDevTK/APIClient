@@ -7332,6 +7332,7 @@ function coldRoundTripStages(bin, kind) {
   /* The negative control for cold_resume's root CHECK: the same residue handed to a session rooted under a name
      no instance parked it under must abort at that CHECK, so the positive session above is evidence. */
   const v3 = coldRootControl(bin, residue);
+  const third = coldThirdSession(bin, residue, store, whole, v2);
   /* COLLECTED, NOT REPORTED, and the difference is a whole stage. `report()` ALWAYS exits — both arms end in
      `process.exit` — so reporting here ended the run, and the native run below was UNREACHABLE FROM `cold`.
      Not merely on a red cold round trip: on every invocation of it, green included. So `node engine/build.mjs
@@ -7343,7 +7344,54 @@ function coldRoundTripStages(bin, kind) {
      fixture records having had three times — and `native cold` answered with a cold verdict and no fixture at
      all. The two are INDEPENDENT questions about one binary, so they are two stages of one report, and a red
      cold round trip must not decide whether the fixture is exercised. */
-  return [onHost(v0, STAGE_HOST.NATIVE), onHost(v1, STAGE_HOST.NATIVE), onHost(v2, STAGE_HOST.NATIVE), v3];
+  return [onHost(v0, STAGE_HOST.NATIVE), onHost(v1, STAGE_HOST.NATIVE), onHost(v2, STAGE_HOST.NATIVE), v3,
+          ...third];
+}
+/* A third session. Session TWO's residue is resumed again and its frontier parked at the first consultation
+   (`--cold-repark`), while every member still stands as a stub no pick reached; session THREE resumes that
+   park. Nothing ran between the two parks, so session THREE resumes the frontier session TWO did: it must
+   restore and replay the same members and run them through the same stand series and the same work, which
+   session TWO's @COLDRESUME and @COLDRESTORED state. */
+const COLD_THIRD_SAME = ["flows", "cands", "restoresOwed", "standArmed", "standMet", "standLeft", "orphansMet",
+                         "orphansUnmet", "restored"];
+const COLDRESTORED_FIELDS = ["restored", "picked", "prefixWork", "chargedWork", "emitters", "awaited"];
+function coldThirdSession(bin, residue, store, whole, v2) {
+  const reLabel = "session TWO parked again (--cold-repark, at its first consultation)";
+  const label = "session THREE (--cold-resume of session TWO's park)";
+  if (bin === null)
+    return [reLabel, label].map((l) => onHost(skipped(l, "the native program did not link"), STAGE_HOST.NATIVE));
+  if (!residue)
+    return [reLabel, label].map((l) => onHost(skipped(l, "session ONE wrote no residue to resume"), STAGE_HOST.NATIVE));
+  const store3 = store + ".three";
+  for (const x of ["", ".writer", ".root", ".zone"]) rmSync(store3 + x, { force: true });
+  const re = runChild(reLabel, bin, ["--cold-resume", store, "--cold-repark", store3],
+                      "this session parks at its first consultation, so a defect here is in the park of a " +
+                      "frontier of stubs (engine_park_frontier, cold_park_flow)");
+  const parked = existsSync(store3) && readFileSync(store3, "utf8").trim().length > 0;
+  if (!parked)
+    return [onHost(re, STAGE_HOST.NATIVE), onHost(skipped(label, "the re-park wrote no residue"), STAGE_HOST.NATIVE)];
+  const v = runChild(label, bin, ["--cold-resume", store3, ...(existsSync(whole) ? ["--cold-whole-ref", whole] : [])],
+                     "compare its @COLDRESUME and @COLDRESTORED lines with session TWO's: a member the re-park " +
+                     "wrote restorable that session TWO replayed is a stub written with state it does not hold");
+  if (v.code || v2.code || !v2.captured) return [onHost(re, STAGE_HOST.NATIVE), onHost(v, STAGE_HOST.NATIVE)];
+  const two = oneCensus(v2.captured, "@COLDRESUME", COLDRESUME_FIELDS);
+  const three = oneCensus(v.captured, "@COLDRESUME", COLDRESUME_FIELDS);
+  const twoR = oneCensus(v2.captured, "@COLDRESTORED", COLDRESTORED_FIELDS);
+  const threeR = oneCensus(v.captured, "@COLDRESTORED", COLDRESTORED_FIELDS);
+  if (!two || !three || !twoR || !threeR)
+    throw new Error("[build] session TWO or THREE exited 0 with no @COLDRESUME or @COLDRESTORED line — " +
+                    "test_forced.c prints both for every --cold-resume run that reaches its census");
+  const off = [...COLD_THIRD_SAME.map((k) => [k, two[k], three[k]]),
+               ...COLDRESTORED_FIELDS.map((k) => ["restored." + k, twoR[k], threeR[k]])]
+    .filter(([, a, b]) => a !== b);
+  console.log(`[build] cold third session — session TWO against session THREE: ` +
+              [...COLD_THIRD_SAME.map((k) => `${k} ${two[k]}/${three[k]}`),
+               ...COLDRESTORED_FIELDS.map((k) => `restored.${k} ${twoR[k]}/${threeR[k]}`)].join(", "));
+  if (!off.length) return [onHost(re, STAGE_HOST.NATIVE), onHost(v, STAGE_HOST.NATIVE)];
+  return [onHost(re, STAGE_HOST.NATIVE), onHost(Object.assign(v, { code: 1, kind: STAGE_KIND.DEFECT,
+    verdict: `DIFFERS from session TWO on ${off.map(([k, a, b]) => `${k} ${a}→${b}`).join(", ")} — nothing ran ` +
+             `between the two parks, so a member restored or replayed otherwise is one the re-park wrote with ` +
+             `state other than what it held` }), STAGE_HOST.NATIVE)];
 }
 /* Session TWO rooted under another name (`--cold-resume-root`): PASS only when it aborts at cold.c's root
    CHECK; a run that resumed, or aborted anywhere else, is a DEFECT of the control. */

@@ -784,6 +784,9 @@ static void fixture_ask_remote_op(JSContext *ctx);
 /* The members tagged at the park moment (--cold-park, --cold-whole) and the restored members a resume tagged at its
    first consultation, -1 before the tag; and the comparison of their lineages (defined beside the hooks that tag). */
 static int g_moment_tagged = -1, g_resume_tagged = -1;
+/* The stubs a re-parking session's frontier held at its park (--cold-repark), -1 before it: restoring, unwritten
+   and written. */
+static int g_repark_restoring = -1, g_repark_unwritten = -1, g_repark_written = -1;
 /* The exploring members standing at the park moment on the arm of the document's memory.grow that went against its
    example (the assumption), counted at the tag: the timelines a resume runs to that arm's read-back. */
 static int g_moment_grow_assumed;
@@ -14568,8 +14571,10 @@ typedef struct { const char *name; int ok; const char *key; unsigned char sess; 
                  int unaskable; const char *gate; const char *reach; } Probe;
 /* SESS_WHOLE runs HTML_COLD as SESS_PARK does up to the park moment and then on to its end with no park, the
    uninterrupted run a park and resume of that document is compared against. SESS_REFIRE runs a document in a
-   fresh instance whose only member is a recipe an earlier invocation's finding stated (`--refire-recipe`). */
-enum { SESS_EXPLORE = 0, SESS_PARK = 1, SESS_RESUME = 2, SESS_WHOLE = 3, SESS_REFIRE = 4 };
+   fresh instance whose only member is a recipe an earlier invocation's finding stated (`--refire-recipe`).
+   SESS_REPARK resumes a residue as SESS_RESUME does and parks its frontier at its first consultation
+   (`--cold-repark`), while every member it resumed still stands as a stub, for a third session to resume. */
+enum { SESS_EXPLORE = 0, SESS_PARK = 1, SESS_RESUME = 2, SESS_WHOLE = 3, SESS_REFIRE = 4, SESS_REPARK = 5 };
 
 /* WHERE A ROW'S GATE STANDS IN A TABLE, OR -1. SIDE-EFFECT-FREE, which is the whole reason it is a function
    rather than a loop written out at each site: a DCHECK's condition may not have effects, and the two callers
@@ -14685,7 +14690,7 @@ static int tf_cold_late_hold(const char *abs, const char *line) {
     if (strncmp(abs, TF_COLD_LATE_URL, strlen(TF_COLD_LATE_URL))) return 0;
     DCHECK(g_sess != SESS_EXPLORE, "an exploring document asked for HTML_COLD's in-flight request");
     g_tf_late.shown++;
-    if (g_sess == SESS_RESUME) {
+    if (g_sess == SESS_RESUME || g_sess == SESS_REPARK) {
         g_tf_late.resent++;
         return 0;
     }
@@ -14746,7 +14751,8 @@ static int tf_cold_late_awaits(JSContext *ctx) {
     const char *b = engine_pending_awaits();
     int filled = 0;
 
-    DCHECK(g_sess == SESS_RESUME || !*b, "a session that resumes nothing awaits a send from an earlier one");
+    DCHECK(g_sess == SESS_RESUME || g_sess == SESS_REPARK || !*b,
+           "a session that resumes nothing awaits a send from an earlier one");
 
     while (*b) {
         const char *nl = strchr(b, '\n');
@@ -14772,7 +14778,8 @@ static int tf_cold_late_awaits(JSContext *ctx) {
 }
 
 /* The park session's sends still held at its end, kept beside the store at `<path>.zone`, one `<abs><TAB><line>`
-   per line: the replies land after the park, and the zone keeps them for the instance that resumes it. */
+   per line: the replies land after the park, and the zone keeps them for the instance that resumes it. A session
+   that resumed and parks again keeps, beside them, the earlier session's sends no await of its own consumed. */
 static void tf_cold_late_store(const char *path) {
     char at[4096];
     FILE *f;
@@ -14785,6 +14792,10 @@ static void tf_cold_late_store(const char *path) {
     for (int i = 0; i < g_tf_late.n; i++) {
         CHECK(fprintf(f, "%s\t%s\n", g_tf_late.abs[i], g_tf_late.line[i]) > 0, "this host could not keep a send");
     }
+    for (int i = 0; i < g_tf_late.kept_n; i++)
+        if (g_tf_late.kept[i])
+            CHECK(fprintf(f, "%s\t%s\n", g_tf_late.kept_abs[i], g_tf_late.kept[i]) > 0,
+                  "this host could not keep a send");
     closed = fclose(f);
     CHECK(closed == 0, "this host could not write its record of the sends its parked instance left in flight");
 }
@@ -37006,6 +37017,11 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
     int cold_res_late = g_sess == SESS_RESUME && g_cr.restored_awaited > 0 && g_cr.restored_tracked == 0 &&
                         g_tf_late.kept_served > 0;
     int cold_whole_tagged = g_sess == SESS_WHOLE && g_moment_tagged > 0, cold_whole_emits;
+    /* A re-park is taken over a frontier of stubs no pick reached, restoring and unwritten both, and it writes
+       every member the session resumed. */
+    int cold_repark_stubs = g_sess == SESS_REPARK && g_repark_restoring > 0 && g_repark_unwritten > 0;
+    int cold_repark_wrote = g_sess == SESS_REPARK && cold_park_records() > 0 &&
+                            g_cp.flows + g_cp.cands == g_cr.flows + g_cr.cands;
 
     for (int i = 0; g_sess == SESS_WHOLE && i < lineage_count(); i++) {
         const char *const *reqs;
@@ -37496,6 +37512,12 @@ TF_UNIT void probes_park_resume(const char *js, Probe *tab, int *n) {
         { "resumed-inflight-awaited", cold_res_late, "/api/cold/inflight", SESS_RESUME,
           "no restored member's register record was in flight at the park and answered from the send the zone kept, "
           "or one was tracked again, so the zone is asked for it in this session too", .gate = "resumed" },
+        { "repark-stubs", cold_repark_stubs, "state.code", SESS_REPARK,
+          "the re-park's frontier held no restoring stub or no unwritten stub at its first consultation, so the "
+          "park of a stub is not exercised" },
+        { "repark-wrote", cold_repark_wrote, "state.code", SESS_REPARK,
+          "the re-park wrote no document, or wrote another number of members than the session resumed",
+          .gate = "repark-stubs" },
         { "whole-tagged", cold_whole_tagged, "state.code", SESS_WHOLE,
           "the run never reached the park moment, so no member was tagged and nothing is compared" },
         { "whole-emitted", cold_whole_emits, "/api/cold/after", SESS_WHOLE,
@@ -39951,6 +39973,21 @@ static int fixture_resume_hook(void) {
             g_resume_tagged++;
         }
     return 0;
+}
+
+/* --cold-repark's hook: the park, at the first consultation, before any pick, with the stubs standing counted. */
+static int fixture_repark_hook(void) {
+    Flow *f;
+
+    if (g_repark_restoring >= 0) return 0;
+    g_repark_restoring = g_repark_unwritten = g_repark_written = 0;
+    for (int i = 0; (f = flow_at(i)) != NULL; i++) {
+        DCHECK(f->picks == 0, "a resumed member was picked before the first consultation of its session");
+        g_repark_restoring += f->restore != NULL;
+        g_repark_unwritten += flow_cold(f) && f->restore == NULL && f->sold == NULL;
+        g_repark_written += flow_cold(f) && f->sold != NULL;
+    }
+    return 1;
 }
 
 /* The whole run's lineages, as --cold-whole writes them and --cold-resume reads them (`--cold-whole-ref`): one line
@@ -53448,6 +53485,8 @@ int main(int argc, char **argv) {
     const char *cold_resume_path = arg_val(argc, argv, "--cold-resume");
     const char *cold_whole_path = arg_val(argc, argv, "--cold-whole");
     const char *cold_whole_ref = arg_val(argc, argv, "--cold-whole-ref");
+    /* Where a resuming session parks its frontier again, at its first consultation (SESS_REPARK). */
+    const char *cold_repark_path = arg_val(argc, argv, "--cold-repark");
     /* A recipe in hex, as a finding of an earlier `--doc refire` run states it: this run is a fresh instance
        whose only member is that recipe, under TF_REFIRE_FRESH. */
     const char *refire_recipe_path = arg_val(argc, argv, "--refire-recipe");
@@ -53467,6 +53506,9 @@ int main(int argc, char **argv) {
     DCHECK(!(cold_park_path && cold_resume_path),
            "this host was asked to park AND to resume in one invocation — its probe table answers for one "
            "session, so the two halves of the round trip are two runs of this binary");
+    DCHECK(!cold_repark_path || (cold_resume_path && !cold_whole_ref && strcmp(cold_repark_path, cold_resume_path)),
+           "`--cold-repark` parks a resumed frontier again, so it needs `--cold-resume`, a path of its own, and no "
+           "whole run to compare against");
     DCHECK(!(cold_doc && min_doc),
            "the cold round trip was asked for over the minimal document — the park refuses a frontier holding "
            "a foreign world's segment and that document opens child navigables, so this run would abort in "
@@ -53489,7 +53531,8 @@ int main(int argc, char **argv) {
        what decides which rows this run carries. */
     g_doc = doc;
     g_probe_ctx = ctx;
-    g_sess = cold_park_path ? SESS_PARK : cold_resume_path ? SESS_RESUME : cold_whole_path ? SESS_WHOLE
+    g_sess = cold_park_path ? SESS_PARK : cold_repark_path ? SESS_REPARK : cold_resume_path ? SESS_RESUME
+           : cold_whole_path ? SESS_WHOLE
            : refire_recipe_path ? SESS_REFIRE : SESS_EXPLORE;
     DCHECK(!refire_recipe_path || ((doc == HTML_REFIRE || doc == HTML_DETERMINISM) && !cold_doc),
            "`--refire-recipe` was given for a document with no re-fire rows, or beside the cold round trip");
@@ -53802,6 +53845,7 @@ int main(int argc, char **argv) {
        and --cold-whole sessions never park: their documents drain, and their hooks only tag members at an instant
        (the resume's first consultation, the whole run's park moment) so their lineages can be compared. */
     if (cold_park_path)            engine_set_park_hook(fixture_want_park);
+    else if (cold_repark_path)     engine_set_park_hook(fixture_repark_hook);
     else if (cold_whole_path)      engine_set_park_hook(fixture_whole_hook);
     else if (cold_resume_path)     engine_set_park_hook(fixture_resume_hook);
     else                           engine_set_park_hook(fixture_have_answers);
@@ -53899,12 +53943,14 @@ int main(int argc, char **argv) {
         /* THE RESIDUE GOES TO THE SHELF BEFORE THE TEARDOWN RUNS. flow_registry_free frees the park document
            with the frontier it belongs to, so a store written after it would be written from freed memory —
            and the residue is the only remaining copy of every flow in it. */
-        if (cold_park_path) tf_park_store(cold_park_path);
-        if (cold_park_path) tf_park_root_store(cold_park_path, tf_root);
+        const char *park_to = cold_park_path ? cold_park_path : cold_repark_path;
+
+        if (park_to) tf_park_store(park_to);
+        if (park_to) tf_park_root_store(park_to, tf_root);
 #if !defined(__EMSCRIPTEN__)
-        if (cold_park_path) tf_park_writer_store(cold_park_path, tf_binary);
+        if (park_to) tf_park_writer_store(park_to, tf_binary);
 #endif
-        if (cold_park_path) tf_cold_late_store(cold_park_path);
+        if (park_to) tf_cold_late_store(park_to);
         /* AND THE FOREIGN SEGMENTS BESIDE THE KINDS, because the 'w' arm of the grammar is the one this
            fixture's own census could not otherwise say anything about — ColdParked counts it and, until this
            column existed, only cold_park's internal preview check ever read the number. A kind that is written
@@ -53924,7 +53970,7 @@ int main(int argc, char **argv) {
                "\"restorable\":%ld,\"bytes\":%zu,\"store\":\"%s\"}\n",
                cold_park_records(), g_cp.segs, g_cp.flows, g_cp.cands, g_cp.orphans, g_cp.worlds,
                g_cp.commits, g_cp.delivers, g_cp.counters, g_cp.scalars, g_cp.assumed, pc.restorable,
-               cold_park_bytes(), cold_park_path ? cold_park_path : "-");
+               cold_park_bytes(), park_to ? park_to : "-");
     }
     if (cold_resume_path) {
         long met = 0, unmet = 0;
@@ -54060,6 +54106,9 @@ int main(int argc, char **argv) {
                   "sessions and the arms still exploring, each standing on the decision segments it forked at, "
                   "which is every record kind this document can produce (see HTML_COLD for the one that needs a "
                   "capability nothing here has) — resume it with --cold-resume over the same path"
+                : cold_repark_path
+                ? "PASS: the resumed frontier was written again at its first consultation, its members still "
+                  "standing as stubs — resume it with --cold-resume over the --cold-repark path"
                 : cold_whole_path
                 ? "PASS: the document ran past the park moment with no park, and the members standing there were "
                   "tagged and their lineages' requests written for a resume to be compared against"
