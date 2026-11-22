@@ -7764,10 +7764,17 @@ static int flow_is_min_weight(const Flow *tail, const Flow *exclude) {
     double tw = flow_weight(tail);
     int i;
     for (i = 0; i < g_flows_n; i++) {
-        if (FLOW_AT(i) == exclude || FLOW_AT(i) == tail || FLOW_AT(i)->held || FLOW_AT(i)->cold) continue;
+        if (FLOW_AT(i) == exclude || FLOW_AT(i) == tail || FLOW_AT(i)->held || flow_sale_exempt(FLOW_AT(i))) continue;
         if (flow_weight(FLOW_AT(i)) < tw) return 0;
     }
     return 1;
+}
+
+/* How many members the pager's tail may answer: neither held nor exempt from sale. */
+static int flow_sellable_count(void) {
+    int n = 0;
+    for (int i = 0; i < g_flows_n; i++) n += !FLOW_AT(i)->held && !flow_sale_exempt(FLOW_AT(i));
+    return n;
 }
 
 /* The index against the frontier it indexes, asked at every census: the eager checks in flow_ix_query see only
@@ -7954,10 +7961,10 @@ static void flow_ix_check(void) {
     {
         int64_t te = 0, tw = 0;
         const Flow *t1 = flow_tail_of(NULL, &te, &tw), *t2 = t1 ? flow_tail_of(t1, &te, &tw) : NULL;
-        DCHECK(t1 == NULL ? g_flows_n == flow_held_count() + g_cold_n : flow_is_min_weight(t1, NULL),
+        DCHECK(t1 == NULL ? flow_sellable_count() == 0 : flow_is_min_weight(t1, NULL),
                "the pager's tail is not the lowest-weight member of the frontier — the tail query and the order are "
                "two readings of one comparator, so a bound or a re-key is wrong");
-        DCHECK(t1 == NULL || (t2 == NULL ? g_flows_n - flow_held_count() - g_cold_n == 1 :
+        DCHECK(t1 == NULL || (t2 == NULL ? flow_sellable_count() == 1 :
                                             (t2 != t1 && flow_is_min_weight(t2, t1))),
                "the pager's tail with a member excluded is not the lowest-weight of the rest, or is the excluded "
                "member — the query's class walk passes over the excluded representative to the class's next member");
