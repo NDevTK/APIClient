@@ -3406,6 +3406,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     CowDelta *seg;
     JSContext *rctx;
     EngineArrival marks;
+    int64_t due;
 
     /* Asserted before the queue is touched, because the take mutates: an abort after it would consume a peer's
        message and leave the residue missing the work item the crash is about. */
@@ -3463,6 +3464,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     /* The oldest unmade delivery, taken from the front and owned here. One per step: the record becomes a task
        at the receiving Window (window_message_route), so two posts from one sender enqueue two tasks in post
        order, as §9.3.3's task source guarantees. */
+    due = flow_deliver_due(f, 0);
     entry = flow_deliver_take(ctx, f);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
     ov = JS_GetPropertyUint32(ctx, entry, 1);
@@ -3471,8 +3473,11 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     CHECK(record != NULL && origin != NULL,
           "engine: OOM reading a routed delivery off its queue — a record that cannot be read is a peer's "
           "message this document never receives");
+    /* A held replay delivers where its recorded path did, which took it at or past its due point: a path that
+       waited for it there moved its reply clock to the point (the ROUTED_CLOCK_MOVE rung), so the replay does. */
+    if (f->hold_on && due > engine_reply_clock(f)) engine_reply_wait(f, due - engine_reply_clock(f));
     /* Where this timeline's path took it, which an arm replaying the path waits for (solver/source_cut.h). */
-    source_cut_note_delivery(record);
+    source_cut_note_delivery(record, origin, due);
     dup = reclaim_strdup(record);
     CHECK(dup != NULL, "engine: OOM splitting a routed delivery's transport fields");
     doc = strchr(dup, '\t');    *doc++ = 0;
@@ -14876,15 +14881,62 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
    Named residual. Not covered: a request the path made after its seed loses its last naming here and is asked
    again when the replay reaches it. Next diff builds: the stand-ins held on the member until its replay meets
    its recorded coordinate. Absence shows as: a rebuilt member's request withdrawn and then sent again. */
+/* The messages a rebuilt stub's history delivered (source_cut_rebuild_hold), queued on it again ahead of the ones
+   it had not delivered, in delivery order: HTML §9.3.3 Posting messages queues each on the posted message task
+   source, whose order §8.1.7.1 Definitions keeps. Each arrives on the ledger as a peer's message does
+   (routed_rec_arrived), because the replay's delivery admits it again. */
+static void engine_deliveries_requeue(JSContext *ctx, Flow *f, const struct SourceCutLog *log) {
+    int n = flow_deliver_pending(f), k = source_cut_log_n(log);
+    JSValue *queued = n ? reclaim_malloc((size_t)n * sizeof *queued) : NULL;
+
+    CHECK(n == 0 || queued != NULL, "engine: OOM holding a rebuilt stub's undelivered messages");
+    int64_t *due = n ? reclaim_malloc((size_t)n * sizeof *due) : NULL;
+
+    CHECK(n == 0 || due != NULL, "engine: OOM holding a rebuilt stub's undelivered messages");
+    for (int i = 0; i < n; i++) {
+        due[i] = flow_deliver_due(f, 0);
+        queued[i] = flow_deliver_take(ctx, f);
+    }
+    for (int i = 0; i < k; i++) {
+        routed_rec_arrived(source_cut_log_rec(log, i));
+        flow_deliver_push(ctx, f, source_cut_log_rec(log, i), source_cut_log_org(log, i), source_cut_log_due(log, i));
+    }
+    for (int i = 0; i < n; i++) {
+        JSValue rv = JS_GetPropertyUint32(ctx, queued[i], 0), ov = JS_GetPropertyUint32(ctx, queued[i], 1);
+        const char *record = JS_ToCString(ctx, rv), *origin = JS_ToCString(ctx, ov);
+
+        CHECK(record != NULL && origin != NULL, "engine: OOM reading a rebuilt stub's undelivered message");
+        flow_deliver_push(ctx, f, record, origin, due[i]);
+        JS_FreeCString(ctx, record);
+        JS_FreeCString(ctx, origin);
+        JS_FreeValue(ctx, rv);
+        JS_FreeValue(ctx, ov);
+        JS_FreeValue(ctx, queued[i]);
+    }
+    free(queued);
+    free(due);
+    DCHECK(flow_deliver_pending(f) == n + k,
+           "a rebuilt stub's message queue is not its history's deliveries followed by its undelivered messages");
+}
+
 static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     JSValue stand_ins = f->pending;
     void *path = f->dec_blob;
+    struct SourceCutLog *delivered;
+    long path_len = 0;
 
     DCHECK(f->started == (path != NULL) && !f->paged,
            "an unwritten stub's recorded path and its start mark disagree, or its recipe is already in the park "
            "document — a stub that ran stands on its chain, and the park writes a member once");
     f->pending = JS_UNDEFINED;
     flow_rebuild_begin(f);
+    /* A peer's message is the one input the replay's own code does not re-cause: the stub receives again each one
+       its history delivered, where its history delivered it. */
+    if (path) decide_blob_stats(path, &path_len, NULL);
+    DCHECK(path_len <= 0x7fffffff, "a stub's recorded path is longer than a decision cursor counts");
+    delivered = source_cut_rebuild_hold(f, (int)path_len);
+    if (delivered) engine_deliveries_requeue(ctx, f, delivered);
+    source_cut_log_free(delivered);
     if (path) {
         f->dec_blob = decide_blob_new((void *)decide_blob_seg(path));
         decide_blob_free(path);
