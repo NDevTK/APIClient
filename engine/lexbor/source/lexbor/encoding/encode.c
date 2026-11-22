@@ -1512,6 +1512,20 @@ begin:
 
     index = lxb_encoding_multi_jis0208_index(cp);
     if (index == UINT16_MAX) {
+        /* Encoding §12.2.2: "If ISO-2022-JP encoder state is jis0208, then restore codePoint to ioQueue, set
+           ISO-2022-JP encoder state to ASCII, and return three bytes 0x1B 0x28 0x42." */
+        if (ctx->state == LXB_ENCODING_ENCODE_2022_JP_JIS0208) {
+            if ((*data + 3) > end) {
+                goto small_buffer;
+            }
+
+            memcpy(*data, "\x1B\x28\x42", 3);
+            *data = *data + 3;
+            ctx->state = LXB_ENCODING_ENCODE_2022_JP_ASCII;
+
+            return LXB_ENCODING_ENCODE_RESTORE;
+        }
+
         goto failed;
     }
 

@@ -1566,9 +1566,23 @@ bool url_encoded_list_has_hole(const UrlEncodedList *l)
     return false;
 }
 
-/* §5.2 application/x-www-form-urlencoded serializing: `name=value` joined by `&`, each half through the
-   urlencoded encode set, whose own rule writes SPACE as `+`. */
-char *url_encoded_serialize(const UrlEncodedList *l, size_t *out_n)
+/* §1.3 "percent-encode after encoding" with the urlencoded set, whose own rule writes SPACE as `+`: the
+   scalar value string `p[0 .. n)` encoded with `encoding` by Encoding §6.1's encode or fail loop, each byte
+   percent-encoded. Owned. */
+static char *url_encode_urlencoded(const char *p, size_t n, int encoding)
+{
+    char *bytes, *out;
+    size_t bn;
+
+    if (encoding == encoding_utf8()) return url_percent_encode(p, n, URL_SET_URLENCODED);
+    bytes = encoding_encode(encoding, p, n, ENCODE_OR_FAIL, &bn);
+    out = url_percent_encode(bytes, bn, URL_SET_URLENCODED);
+    free(bytes);
+    return out;
+}
+
+/* §5.2 application/x-www-form-urlencoded serializing (see url.h). */
+char *url_encoded_serialize(const UrlEncodedList *l, int encoding, size_t *out_n)
 {
     char *out = NULL;
     size_t cap = 0, n = 0;
@@ -1592,8 +1606,8 @@ char *url_encoded_serialize(const UrlEncodedList *l, size_t *out_n)
         CHECK(!l->e[i].nhole && !l->e[i].vhole,
               "§5.2's serializer was handed a tuple whose name or value is unknown input, held as its display "
               "shape. Serialize the halves' examples, or answer the unknown the list's serialization derives");
-        en = url_percent_encode(l->e[i].name,  l->e[i].nlen, URL_SET_URLENCODED);
-        ev = url_percent_encode(l->e[i].value, l->e[i].vlen, URL_SET_URLENCODED);
+        en = url_encode_urlencoded(l->e[i].name,  l->e[i].nlen, encoding);
+        ev = url_encode_urlencoded(l->e[i].value, l->e[i].vlen, encoding);
         need = strlen(en) + strlen(ev) + 3;
         if (n + need > cap) {
             cap = (n + need) * 2;

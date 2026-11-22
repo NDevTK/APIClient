@@ -1227,16 +1227,14 @@ static bool submit_pairs_hold_non_ascii(const UrlEncodedList *l)
     return false;
 }
 
-/* §4.10.22.6's pairs of `entries`, which hold no unknown, for a serializer given `encoding` (§4.10.22.5's name).
-   A pair outside ASCII under an encoding other than UTF-8 needs a legacy encoder: it DFAILs, and the release arm
-   keeps the pairs' UTF-8 bytes. */
-static void submit_name_value_pairs(JSContext *ctx, JSValueConst entries, const char *encoding, UrlEncodedList *out)
+/* §4.10.22.5's encoding, a name the registry knows, as its Encoding §4.2 id. */
+static int submit_encoding(const char *encoding)
 {
-    form_data_name_value_pairs(ctx, entries, out);
-    if (strcmp(encoding, "UTF-8") != 0 && submit_pairs_hold_non_ascii(out))
-        DFAIL("a form submits in an encoding other than UTF-8 with an entry outside ASCII — §4.10.22.3 encodes "
-              "the entries with the form's encoding, and this engine has no encoder for a legacy encoding. Build "
-              "Encoding §6.1 \"Legacy hooks for standards\"' encode over the §9-§15 encoders");
+    int enc = encoding_lookup(encoding, strlen(encoding));
+
+    DCHECK(enc >= 0 && encoding_output_encoding(enc) == enc,
+           "a form submission's encoding is not an output encoding §4.10.22.5 selects");
+    return enc;
 }
 
 /* §4.10.22.6 "converting an entry list to a list of name-value pairs" followed by URL §5.2's urlencoded
@@ -1251,8 +1249,8 @@ static void fb_pairs(JSContext *ctx, FormBuf *b, JSValueConst entries, const cha
         size_t qn = 0;
         char *q;
 
-        submit_name_value_pairs(ctx, entries, encoding, &pairs);
-        q = url_encoded_serialize(&pairs, &qn);
+        form_data_name_value_pairs(ctx, entries, &pairs);
+        q = url_encoded_serialize(&pairs, submit_encoding(encoding), &qn);
         CHECK(q != NULL, "form: OOM serializing a submission's entries");
         fb_add(b, q, qn);
         free(q);
@@ -1808,7 +1806,12 @@ static char *submit_entity_body(JSContext *ctx, JSSubmitState *s, int enctype, s
     if (enctype == FORM_ENCTYPE_MULTIPART) {
         /* The multipart/form-data encoding algorithm encodes names, values and filenames with `encoding`, the
            strings the pairs hold, so their test is its encoder's. */
-        submit_name_value_pairs(ctx, s->entry_list, s->encoding, &pairs);
+        form_data_name_value_pairs(ctx, s->entry_list, &pairs);
+        if (submit_encoding(s->encoding) != encoding_utf8() && submit_pairs_hold_non_ascii(&pairs))
+            DFAIL("a form submits multipart/form-data in an encoding other than UTF-8 with an entry outside ASCII "
+                  "— §4.10.22.8 encodes each name, value and filename with the form's encoding, and "
+                  "form_data_serialize_multipart encodes UTF-8. Pass the encoding to it and encode each string "
+                  "with encoding_encode's ENCODE_HTML before its escapes");
         url_encoded_list_free(&pairs);
         body = form_data_serialize_multipart(ctx, s->entry_list, boundary, out_n);
         CHECK(body != NULL, "form: OOM encoding a multipart/form-data body");
@@ -1817,7 +1820,7 @@ static char *submit_entity_body(JSContext *ctx, JSSubmitState *s, int enctype, s
         sprintf(*out_mime, "multipart/form-data; boundary=%s", boundary);
         return body;
     }
-    submit_name_value_pairs(ctx, s->entry_list, s->encoding, &pairs);
+    form_data_name_value_pairs(ctx, s->entry_list, &pairs);
     if (enctype == FORM_ENCTYPE_TEXT) {
         int i;
 
@@ -1827,10 +1830,12 @@ static char *submit_entity_body(JSContext *ctx, JSSubmitState *s, int enctype, s
             fb_add(&b, pairs.e[i].value, pairs.e[i].vlen);
             fb_str(&b, "\r\n");
         }
-        body = b.s ? b.s : lexbor_calloc(1, 1);
-        *out_n = b.n;
+        /* "Set body to the result of encoding body using encoding": Encoding §6.1's encode. */
+        body = encoding_encode(submit_encoding(s->encoding), b.s ? b.s : "", b.n, ENCODE_HTML, out_n);
+        free(b.s);
     } else {
-        body = url_encoded_serialize(&pairs, out_n);   /* URL §5.2 application/x-www-form-urlencoded serializing */
+        /* URL §5.2 application/x-www-form-urlencoded serializing with encoding */
+        body = url_encoded_serialize(&pairs, submit_encoding(s->encoding), out_n);
     }
     CHECK(body != NULL, "form: OOM encoding an entity body");
     url_encoded_list_free(&pairs);

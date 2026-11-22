@@ -243,9 +243,10 @@ void  url_encoded_list_append(UrlEncodedList *l, const char *name, size_t nn, in
 void  url_encoded_parse(UrlEncodedList *out, const char *s, size_t len);
 /* Whether any half of `l` is a hole. */
 bool  url_encoded_list_has_hole(const UrlEncodedList *l);
-/* §5.2 application/x-www-form-urlencoded serializing: `name=value` joined by `&`, each half through the
-   urlencoded encode set. `l` holds no hole (a CHECK). Owned. */
-char *url_encoded_serialize(const UrlEncodedList *l, size_t *out_n);
+/* §5.2 application/x-www-form-urlencoded serializing given `encoding` (an Encoding §4.2 id; UTF-8 is the
+   default the section names): `name=value` joined by `&`, each half through percent-encode after encoding with
+   the urlencoded set. `l` holds no hole (a CHECK). Owned. */
+char *url_encoded_serialize(const UrlEncodedList *l, int encoding, size_t *out_n);
 char *url_encoded_strdup(const char *s, size_t n);
 
 /* URL §6.1 "URL class" — the `URL` interface. This line cited §5, which is "application/x-www-form-urlencoded"

@@ -21,6 +21,7 @@
 #include "solver/cow.h"
 #include "core/agent_state.h"
 #include "core/byte_reader.h"
+#include "core/encoding/encoding.h"
 #include "core/encoding/text_stream.h"
 #include "core/fetch/body.h"
 #include "core/idl_args.h"
@@ -731,7 +732,7 @@ int body_extract(JSContext *ctx, BodyState *b, JSValueConst init, bool keepalive
         }
     }
     if (list != NULL) {
-        char *body = url_encoded_serialize(list, &len);
+        char *body = url_encoded_serialize(list, encoding_utf8(), &len);
         r = body_state_set(ctx, b, body, len);
         free(body);
         *out_mime = strdup("application/x-www-form-urlencoded;charset=UTF-8");

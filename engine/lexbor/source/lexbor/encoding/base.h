@@ -45,7 +45,11 @@ enum {
 enum {
     LXB_ENCODING_ENCODE_OK           =  0x00,
     LXB_ENCODING_ENCODE_ERROR        = -0x01,
-    LXB_ENCODING_ENCODE_SMALL_BUFFER = -0x02
+    LXB_ENCODING_ENCODE_SMALL_BUFFER = -0x02,
+    /* A single encoder wrote bytes (`*data` advanced past them) and restored the code point to the queue, as
+       Encoding §12.2.2 "ISO-2022-JP encoder" does for an unencodable code point in the jis0208 state: the
+       caller encodes the same code point again. */
+    LXB_ENCODING_ENCODE_RESTORE      = -0x03
 };
 
 enum {

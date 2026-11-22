@@ -157,6 +157,15 @@ char *encoding_hook_run_take(EncHookRun *run, size_t *out_n);
 /* Frees a run and what it decoded so far; NULL is nothing. */
 void encoding_hook_run_free(EncHookRun *run);
 
+/* Encoding §6.1 "Legacy hooks for standards" over output encoding `enc` (§4.3) and the scalar value string
+   `p[0 .. n)` as UTF-8. ENCODE_HTML is "encode": §4.1 process a queue in "html" mode, so an unencodable code
+   point becomes `&#N;` encoded by the same encoder. ENCODE_OR_FAIL is the "encode or fail" loop URL §1.3
+   "percent-encode after encoding" runs, one encoder instance across errors, with each error's `&#N;` written
+   between the encoder's outputs and not through it: percent-encoding those bytes with a set holding `&`, `#`
+   and `;` gives that loop's `%26%23N%3B`. Malloc'd; `*out_n` is its length. Charged as encode work by `n`. */
+typedef enum { ENCODE_HTML, ENCODE_OR_FAIL } EncodeErrorMode;
+char *encoding_encode(int enc, const char *p, size_t n, EncodeErrorMode mode, size_t *out_n);
+
 /* Infra's "scalar value string" — a string whose code points are all scalar values — over the UTF-8 BYTES a C
    component holds one as, which it is exactly when those bytes are well-formed UTF-8. This is what a standard's
    own `Assert: … is a scalar value string` is written as, so it is a DCHECK's condition: it allocates a scratch

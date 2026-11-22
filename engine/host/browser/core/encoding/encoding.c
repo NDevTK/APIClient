@@ -51,6 +51,7 @@
 #include "core/agent_state.h"
 #include "core/realm.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
+#include <lexbor/encoding/encoding.h>   /* §9-§15's encoders, which encoding_encode drives */
 
 /* ---- §4.2's "get an encoding" ------------------------------------------------------------------------------
  *
@@ -1575,6 +1576,78 @@ char *encoding_decode(const char *p, size_t n, int fallback_encoding, size_t *ou
 char *encoding_utf8_decode_without_bom(const char *p, size_t n, size_t *out_n)
 {
     return hook_decode_whole(ENC_HOOK_UTF8_DECODE_WITHOUT_BOM, 0, p, n, out_n);
+}
+
+static void enc_put_bytes(EncBuf *o, const void *b, size_t k)
+{
+    if (o->n + k > o->cap) {
+        size_t want = o->cap ? o->cap : 64;
+        char *g;
+
+        while (want < o->n + k) want *= 2;
+        g = lexbor_realloc(o->b, want);
+        CHECK(g, "encoding: OOM encoding");
+        o->b = g;
+        o->cap = want;
+    }
+    memcpy(o->b + o->n, b, k);
+    o->n += k;
+}
+
+/* One code point through `e`, per §4.1 process an item: its bytes onto `o`, an encoder's restore (ISO-2022-JP's
+   jis0208 exit) encoding it again. Answers 0, or the error's code point (§12.2.2 reports U+FFFD for U+000E,
+   U+000F and U+001B). */
+static uint32_t enc_encode_item(lxb_encoding_encode_t *e, EncBuf *o, uint32_t cp)
+{
+    lxb_char_t buf[16], *w;
+    int8_t r;
+
+    for (;;) {
+        w = buf;
+        r = e->encoding_data->encode_single(e, &w, buf + sizeof buf, cp);
+        enc_put_bytes(o, buf, (size_t)(w - buf));
+        if (r != LXB_ENCODING_ENCODE_RESTORE) break;
+    }
+    DCHECK(r != LXB_ENCODING_ENCODE_SMALL_BUFFER, "an encoder needed more than 16 bytes for one code point");
+    if (r >= 0) return 0;
+    return e->encoding_data->encoding == LXB_ENCODING_ISO_2022_JP && (cp == 0x0E || cp == 0x0F || cp == 0x1B)
+         ? 0xFFFD : cp;
+}
+
+char *encoding_encode(int enc, const char *p, size_t n, EncodeErrorMode mode, size_t *out_n)
+{
+    const char *name = encoding_name(enc);
+    const lxb_encoding_data_t *data = lxb_encoding_data_by_name((const lxb_char_t *)name, strlen(name));
+    const lxb_char_t *s = (const lxb_char_t *)p, *end = s + n;
+    lxb_encoding_encode_t e;
+    lxb_char_t tail[8], *w = tail;
+    EncBuf o = { 0 };
+
+    DCHECK(encoding_output_encoding(enc) == enc && data != NULL,
+           "an encode was asked of an encoding that is not an output encoding (§4.3) or that Lexbor does not name");
+    DCHECK(encoding_is_scalar_value_string(p, n), "an encode was handed bytes that are not a scalar value string");
+    lxb_encoding_encode_init_single(&e, data);
+    while (s < end) {
+        uint32_t err = enc_encode_item(&e, &o, lxb_encoding_decode_valid_utf_8_single(&s, end));
+        char ncr[16];
+        int k;
+
+        if (err == 0) continue;
+        k = snprintf(ncr, sizeof ncr, "&#%u;", (unsigned)err);
+        if (mode == ENCODE_OR_FAIL) { enc_put_bytes(&o, ncr, (size_t)k); continue; }
+        /* §4.1 process an item, "html" mode: the reference is prepended to the queue, so it is encoded too. */
+        for (int i = 0; i < k; i++) {
+            uint32_t again = enc_encode_item(&e, &o, (unsigned char)ncr[i]);
+
+            DCHECK(again == 0, "an encoder refused an ASCII character of a numeric character reference");
+            (void)again;
+        }
+    }
+    (void)lxb_encoding_encode_finish_single(&e, &w, tail + sizeof tail);   /* end-of-queue: ISO-2022-JP's ESC ( B */
+    enc_put_bytes(&o, tail, (size_t)(w - tail));
+    thread_work_charge(THREAD_WORK_DECODE, n);
+    *out_n = o.n;
+    return o.b ? o.b : lexbor_calloc(1, 1);
 }
 
 bool encoding_is_scalar_value_string(const char *p, size_t n)
