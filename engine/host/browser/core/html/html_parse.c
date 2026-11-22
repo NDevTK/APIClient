@@ -634,8 +634,8 @@ lxb_status_t html_parse_document_write(lxb_html_document_t *document, const lxb_
 
 /* The one parse whose caller runs a paused script (html_parse_document_write_to_script's span), and the script
    it paused at. A parse is not re-entered while this is set: the door that pauses runs no page code. */
-static lxb_dom_document_t *g_pausable;
-static ScriptImmediate g_paused_script;
+STATIC_ACTIVATION static lxb_dom_document_t *g_pausable;
+STATIC_ACTIVATION static ScriptImmediate g_paused_script;
 
 void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm)
 {
