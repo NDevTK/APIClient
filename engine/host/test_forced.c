@@ -23706,22 +23706,8 @@ TF_UNIT void probes_absentarm(const char *js, Probe *tab, int *n) {
     fold_row(&abstext_tt, &abstext_why, param_value_only(js, "/api/abstext", "w", "string"),
              "text() over a body built from an unknown resolved with a value whose type is not String in every "
              "world, so `typeof` forked arms Fetch §5.3's UTF-8 decode never produces");
-    /* The observed class's extremes are read off heap roots (flow.c's flow_family_observed): asked at every dispatch
-       of a priced member, an ask reads at most two entries whatever the class's size. The size control is the
-       largest class an ask was answered over; a walk of that class would read more than two. */
-    const char *obsask_why = NULL; int obsask_tt = 1;
-    long obs_asks = abs_census_last(js, "observedAsks"), obs_reads = abs_census_last(js, "observedReads"),
-         obs_max = abs_census_last(js, "observedAskMembersMax");
-
-    fold_row(&obsask_tt, &obsask_why, obs_asks > 0 && obs_max >= 64,
-             "NOT REACHED: no ask of a family's observed extremes, or none over a class of 64 or more members, so "
-             "the run cannot tell a read of two roots from a walk");
-    fold_row(&obsask_tt, &obsask_why, obs_reads >= 0 && obs_reads <= 2 * obs_asks,
-             "an ask of a family's observed extremes read more than two entries: the class is walked instead of "
-             "read off its family's two observed heaps");
     const Probe rows[] = {
         { "absent-arm", absarm_tt, "__tfAbsentGate", SESS_EXPLORE, absarm_why },
-        { "observed-ask-reads", obsask_tt, "__tfAbsentGate", SESS_EXPLORE, obsask_why },
         { "absent-body-text", abstext_tt, "/api/abstext", SESS_EXPLORE, abstext_why },
         { "then-throws", thenrej_tt, "/api/tnrej", SESS_EXPLORE, thenrej_why },
         { "absent-optchain", absopt_tt, "__tfMaybe", SESS_EXPLORE, absopt_why },

@@ -5852,8 +5852,7 @@ double flow_weight(const Flow *f) {
 }
 
 /* Lifetime: the asks of flow_family_observed, the heap roots they read, and the most observed members one ask
-   was answered over, published as `observedAsks`, `observedReads` and `observedAskMembersMax`, so a row can state
-   that an ask over a large class reads no member list. */
+   was answered over, published as `observedAsks`, `observedReads` and `observedAskMembersMax`. */
 static int64_t g_obs_asks, g_obs_reads, g_obs_ask_members_max;
 int64_t flow_observed_asks(void) { return g_obs_asks; }
 int64_t flow_observed_reads(void) { return g_obs_reads; }
