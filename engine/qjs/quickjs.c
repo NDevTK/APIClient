@@ -27378,7 +27378,7 @@ void JS_FlowChargeCompileWork(uint64_t units)
 uint64_t JS_FlowFramelessWorkLife(void) { return g_flow_frameless_work; }
 /* Pattern bytes regexp compiles have consumed, and the rests a compile inside a machine took, over the process:
    a report for the same census (lre_compile_poll, step_regexp_compile_run). */
-static uint64_t g_regexp_compile_bytes, g_regexp_compile_rests;
+JS_STATIC_INSTRUMENT static uint64_t g_regexp_compile_bytes, g_regexp_compile_rests;
 uint64_t JS_RegExpCompileBytesLife(void) { return g_regexp_compile_bytes; }
 uint64_t JS_RegExpCompileRestsLife(void) { return g_regexp_compile_rests; }
 
