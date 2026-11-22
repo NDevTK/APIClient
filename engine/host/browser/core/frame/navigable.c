@@ -593,16 +593,16 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char 
     window_proxy_navigate_to_peer(ctx, proxy, incoming, url, origin);
 }
 
-/* THE CHILD'S DOCUMENT, OPENED: the §7.5 subsection §7.4.5's computed type routes the response to, standing at its
+/* The child's Document, opened: the §7.5 subsection §7.4.5's computed type routes the response to, standing at its
    first item, or §7.4's initial about:blank parsed when there was no response. A real lexbor parse either way,
    because tree construction always produces <html><head><body> and a child whose body is missing is not a
    document a page can append to.
-   WHICH PARSE IT IS, IS §7.4.5's TO DECIDE ("Let type be the computed type of navigationParams's response"), and
+   Which parse it is, is §7.4.5's to decide ("Let type be the computed type of navigationParams's response"), and
    core/loader/document_load.h routes it: an HTML response to the HTML parser, an XML one to the XML parser. A
    NULL `computed_type` means there was no response (§7.4's initial about:blank, or an address whose fetch
    failed), which is an HTML document by §7.4 with the `EMPTY` skeleton below as its tree; a response that
    carried no `Content-Type` is not that, because MIME Sniffing §7 computed a type out of its bytes.
-   THE RESPONSE'S PARSE IS DECLARED SHARED: the Document already has its realm and is its navigable's active
+   The response's parse is declared shared: the Document already has its realm and is its navigable's active
    document, so its scripts run at their end tags, the flow filling it can fork, and §13.2.6's writes are captured
    (solver/dom_cow.h). The about:blank parse runs no page code and ends in this call, so its tree is private to it.
    §13.2.4.5's scripting flag is enabled on both: an `<iframe>`'s document runs its scripts, and a page writes into
@@ -633,7 +633,7 @@ static DocumentLoad *child_document_open(lxb_html_document_t *dom, const char *b
     return load;
 }
 
-/* THE DECODED ENTITY A LOAD READS, shared by a fork's arms (each holds a reference through JSStepVisit's `shared`):
+/* The decoded entity a load reads, shared by a fork's arms (each holds a reference through JSStepVisit's `shared`):
    lexbor's chunked tokenizer keeps pointers into the bytes until the parse ends, and both arms' positions name
    them, so they are never copied and never written. */
 typedef struct {
@@ -652,7 +652,7 @@ static void nav_entity_destroy(JSContext *ctx, void *p)
     free(e);
 }
 
-/* HTML §7.5.1 "Shared document creation infrastructure"'s CREATE AND INITIALIZE A DOCUMENT OBJECT, in its own
+/* HTML §7.5.1 "Shared document creation infrastructure"'s create and initialize a Document object, in its own
  * order: the Document and its realm, §7.4.6.2's update the document for a navigation, and only then the parser
  * §7.5.2 "Loading HTML documents" creates and associates with it. So the door at a `script` end tag
  * (core/html/html_script.c) prepares the markup's own scripts in their realm, and a `<script>` the parser pauses
@@ -2035,7 +2035,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     JS_FreeCString(ctx, inherited_coep_report_only);
     JS_FreeCString(ctx, inherited_coep_report_only_endpoint);
     JS_FreeCString(ctx, about_base);
-    /* §7.4.5's DOCUMENT RESOURCE, HERE AND NOT EARLIER: `body` points into these bytes and nav_create is where
+    /* §7.4.5's document resource, here and not earlier: `body` points into these bytes and nav_create is where
        §13.2.3.2's decode copies them into the entity the load owns. */
     JS_FreeCString(ctx, resource);
     free(resp_csp);
@@ -2048,7 +2048,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        from. The creation reads it through core/loader/document_load_decode.h at its OPEN and never after, so
        the list owes nothing to the far side of a suspension. */
     header_list_free(&response_headers);
-    /* CSP §2.2.2's SELF-ORIGIN BYTES, WHICH THIS FRAME OWNS AND THE REALM HAS COPIED — freed after nav_create
+    /* CSP §2.2.2's self-origin bytes, which this frame owns and the realm has copied, freed after nav_create
        for `resp_csp`'s reason: the serialized container the creation was handed borrows them. */
     free(response_self);
     /* Initialised at the top of this frame and freed unconditionally — §4.4 leaves an empty record behind on
@@ -2076,13 +2076,13 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        that SWAPPED browsing context groups creates no Document in this heap and has no creation to finish. */
     if (s->load == NULL)
         return JS_STEP_DONE;
-    /* THE TRANSFER IS MADE IN THIS SAME ENTRY AND IS NOT ITSELF A REST POINT; the rest point is inside the arm, at
+    /* The transfer is made in this same entry and is not itself a rest point; the rest point is inside the arm, at
        each item, so a response yields after its first item. A destination with no response (§7.4's `about:blank`)
        has been parsed whole by the creation and ended above. */
     STEP_GOTO(s->hdr.stage, NAV_LOAD_CREATE, NULL);
     STEP_JUMP(NAV_LOAD_CREATE);
 
-    /* §7.5.2 / §7.5.3 / §7.5.4, ONE REST UNIT PER ENTRY, so the scheduler is asked between every one of them and
+    /* §7.5.2 / §7.5.3 / §7.5.4, one rest unit per entry, so the scheduler is asked between every one of them and
        a page-sized parse is preemptible and parkable; solver/rest_unit.h owns what a unit is. A unit stops early
        after a `script` end tag whose preparation owes an immediate execution, and that script runs in the next
        stage before the bytes after it are tokenized. */
@@ -2135,7 +2135,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     }
 }
 
-/* WHAT THIS MACHINE OWNS WHILE IT FILLS: the load (one arm's position; a fork copies it and a teardown frees it
+/* What this machine owns while it fills: the load (one arm's position; a fork copies it and a teardown frees it
    without closing the stream a sibling may still fill), the decoded entity every arm reads (shared), this arm's
    parser record, and the script it is executing. Before the response and after §13.2.7 it owns nothing; its
    arguments are the header's. */
@@ -2150,7 +2150,7 @@ static void js_nav_load_visit(JSContext *ctx, void *st, JSStepVisit *v)
     html_script_exec_visit(ctx, &s->exec, v);
 }
 
-/* THE FLOW DRIVING THIS LOAD IS GONE — abandoned mid-parse, or unwound by a throw. What the visit declares is
+/* The flow driving this load is gone, abandoned mid-parse, or unwound by a throw. What the visit declares is
    released by the teardown; the Document is its realm's, and an open stream left by every arm ends with it. There
    is no completion to state: this machine's result is a navigable holding a document, never a value. */
 static JSValue js_nav_load_fini(JSContext *ctx, void *st, bool take_result)

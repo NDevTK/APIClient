@@ -174,7 +174,7 @@ void xml_document_load_step(XmlDocumentLoad *load)
                "prepare the script element" runs with `parser document` non-null. One capability, one
                implementation — core/html/html_script.h owns which of HTML §4.12.1.1's five destinations the element
                takes, and an XML document's script must not answer that question in a second place.
-               A CHILD NAVIGABLE'S LOAD PREPARES HERE: its Document has its realm before the parse
+               A child navigable's load prepares here: its Document has its realm before the parse
                (core/frame/navigable.c), so an inline script owed an immediate execution reaches
                html_parse_pause_at_script, whose crash names the pausable driver this XML load does not have. A
                root or joined document is parsed before its realm, so its scripts return at HTML §4.12.1.1 step 18

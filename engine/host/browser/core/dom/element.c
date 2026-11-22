@@ -2343,11 +2343,9 @@ static void element_moving_steps(JSContext *ctx, lxb_dom_node_t *n, bool is_subt
  * §14.2 "Parsing XML documents"' `script` preparation stays at its own end tag in
  * core/loader/xml_document.c. That is the
  * state §7.5.2's HTML load has always been in, so this makes the two agree rather than narrowing one of them.
- * WHAT THE NEXT DIFF BUILDS: §7.5.1 "Shared document creation infrastructure"'s own order — the realm and
- * Window and the Document built BEFORE §7.5.2 "Loading HTML documents" creates the parser — is built for a
- * child navigable (core/frame/navigable.c's nav_create) and is next for the root and joined documents, after
- * which this predicate is true of every connected node and the LOAD is the machine that drains what the XML
- * parse records.
+ * What the next diff builds: §7.5.1's order (realm and Document before §7.5.2 creates the parser), which a
+ * child navigable has (core/frame/navigable.c's nav_create), for the root and joined documents, after which
+ * this predicate is true of every connected node and the LOAD drains what the XML parse records.
  * THIS CLAUSE ALSO SAID THAT ORDER MAKES A LOAD'S PARSE RECORD LIKE EVERY OTHER WRITE AND DELETES THE WHOLE
  * PARSED-WALK FAMILY WITH IT, AND BOTH ARE FALSE — recorded here rather than quietly dropped, because the
  * clause reads as an instruction and the next reader is the one person who acts on it. §7.5.2's HTML load

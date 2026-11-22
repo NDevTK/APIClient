@@ -127,7 +127,7 @@ lxb_status_t document_load_finish(DocumentLoad *load);
    parse, and a loader that emptied it would be deciding a consequence that is not its own. */
 void document_load_abort(DocumentLoad *load);
 
-/* THE SAME LOAD FOR A DRIVER WHOSE DOCUMENT HAS ITS REALM, so the parser's scripts run at their end tags and the
+/* The same load for a driver whose Document has its realm, so the parser's scripts run at their end tags and the
    driver's flow can fork while the load stands (HTML §7.5.1 builds the Document before §7.5.2 creates the
    parser). `snap` and `epoch` are the driver's per-arm record of the HTML parser's state, held in its step state
    so a fork copies it (core/html/html_parser_snapshot.h); `arm_open` records the open, `step_to_script` puts the

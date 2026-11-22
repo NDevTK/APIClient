@@ -236,9 +236,9 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
      * it's called in an inline script found during parsing, while still letting it have an effect when called
      * from a non-parser task such as a timer callback or event handler."
      *
-     * A CHILD NAVIGABLE'S DOCUMENT IS IN THAT STATE: its §7.5.2 load runs each parser-inserted script at its
+     * A child navigable's Document is in that state: its §7.5.2 load runs each parser-inserted script at its
      * end tag with the parser paused (core/frame/navigable.c), so the document has an active parser and step 5
-     * returns. A ROOT OR JOINED DOCUMENT IS NOT: its parse runs to §13.2.7 "The end" before any of its scripts
+     * returns. A root or joined document is not: its parse runs to §13.2.7 "The end" before any of its scripts
      * are seeded as flows (main.c), so while they run it has no active parser — a browser's post-load state
      * reached from a browser's mid-parse moment. Serving such a write here would ERASE the page the script runs
      * in, in the one case the standard singles out for being left alone, so that case crashes.
