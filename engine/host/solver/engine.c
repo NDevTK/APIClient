@@ -8567,16 +8567,7 @@ static JSContext *engine_act_realm(JSContext *ctx) {
  * called its body: an act claims nothing about other callers, and the boundary it is asked at is a function of the
  * path (replies land at their due points on the flow's own reply clock), so a replay asks it where the recording
  * did. Not while a take is parked between two stints of its walk, which only the seed rung resumes. Returns the
- * step unit of the act asked, or STEP_UNIT_NONE when none was due.
- * A listener act is offered in every document of this agent the flow's timeline holds, in HTML §8.1.7.3 Processing
- * model's list order (navigable_tree_order): a popup the page opened, or a second load of the page, holds
- * listeners a person or the attacker reaches as surely as the session's page does.
- * Named residual. Not covered: the scroll act is offered in the session page's document only, and an act's
- * envelope names no document, so a PoC whose act is in another document states its target as if it were in the
- * page's. Next diff builds: a `document` field of the envelope by the document's path below the seed, which
- * bridge.js's docSinkAct and popup-security.js's step text read, then the scroll offered per document. Absence
- * shows as: a fire verified under an act on a popup's listener whose target locator live verify resolves in the
- * opener. */
+ * step unit of the act asked, or STEP_UNIT_NONE when none was due. */
 static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
     StepUnit unit = STEP_UNIT_NONE;
     JSContext *doc;
@@ -8587,6 +8578,13 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
        no Document to ask a navigable of. */
     if (!g_sess_forking || engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
     if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
+    /* A listener act in every document of this agent the timeline holds, in HTML §8.1.7.3 Processing model's list
+       order (navigable_tree_order): a popup the page opened holds listeners a person or the attacker reaches.
+       Named residual. Not covered: the scroll act is offered in the session page's document only, and an act's
+       envelope names no document, so a PoC whose act is in another document states its target as the page's.
+       Next diff builds: a `document` field of the envelope by its path below the seed, which bridge.js's
+       docSinkAct and popup-security.js's step text read, then the scroll per document. Absence shows as: a fire
+       verified under an act on a popup's listener whose target live verify resolves in the opener. */
     docs = navigable_tree_order(doc);
     len = JS_GetPropertyStr(doc, docs, "length");
     JS_ToUint32(doc, &n, len);
