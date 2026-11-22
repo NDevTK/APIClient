@@ -8516,6 +8516,17 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     return 1;
 }
 
+/* The realm whose document the acts target: the active document of the navigable the session's page was loaded in
+   (HTML §7.3.1 "Navigables": "the navigable's active document"), in the running flow's timeline. `ctx` is the
+   page's first realm, which a navigation of that navigable (a fresh open, a reload) leaves behind. NULL when that
+   navigable shows a peer's document or §7.5.10 destroyed it, so no document of this agent is there to act on. */
+static JSContext *engine_act_realm(JSContext *ctx) {
+    JSValueConst proxy = document_window_proxy(ctx);
+
+    if (window_proxy_is_remote(proxy) || window_proxy_destroyed(proxy)) return NULL;
+    return window_proxy_realm(ctx, proxy);
+}
+
 /* The acts another party performs, offered at a task boundary of the running flow: an act on a listener's target
  * (engine_listener_act), the person scrolling an observed target into view (engine_user_scroll), a potential close
  * request (HTML §6.10.1 Close requests, engine_close_request_fork), and the attacker opening the address again
@@ -8530,12 +8541,16 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
  * step unit of the act asked, or STEP_UNIT_NONE when none was due. */
 static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
     StepUnit unit;
+    JSContext *doc;
 
-    if (engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
-    if ((unit = engine_listener_act(ctx, f)) != STEP_UNIT_NONE) return unit;
-    if (engine_user_scroll(ctx, f)) return STEP_UNIT_USER_SCROLL;
-    if (engine_close_request_fork(ctx, f)) return STEP_UNIT_CLOSE_REQUEST;
-    if (engine_open_again(ctx, f)) return STEP_UNIT_OPEN_AGAIN;
+    /* Every act's own gate, asked before the realm: a non-forking session performs none, and its realm may have
+       no Document to ask a navigable of. */
+    if (!g_sess_forking || engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
+    if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
+    if ((unit = engine_listener_act(doc, f)) != STEP_UNIT_NONE) return unit;
+    if (engine_user_scroll(doc, f)) return STEP_UNIT_USER_SCROLL;
+    if (engine_close_request_fork(doc, f)) return STEP_UNIT_CLOSE_REQUEST;
+    if (engine_open_again(doc, f)) return STEP_UNIT_OPEN_AGAIN;
     return STEP_UNIT_NONE;
 }
 

@@ -4306,6 +4306,11 @@ bool document_fully_active(JSContext *ctx)
        premise ("the relevant global object is a Window") is false and the algorithm proceeds. */
     if (!window_proxy_is(d->proxy))
         return true;
+    /* "d is the active document of a navigable": a navigation of d's navigable (a fresh open, a reload, an
+       assignment to `location`) moves the navigable to another Document and leaves d's realm alive for any flow
+       parked in it, so the proxy d was installed under no longer names d. Per flow, as the navigable's record is. */
+    if (window_proxy_doc(d->proxy) != d->doc)
+        return false;
     cur = JS_DupValue(ctx, d->proxy);
     for (;;) {
         JSValue parent;
