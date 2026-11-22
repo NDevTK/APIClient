@@ -8953,10 +8953,10 @@ bool concolic_key_environment_hook(JSContext *ctx, JSValueConst key)
    so the running world is its example's until this flow takes an arm against it, and an element access through
    it is the real access at that key. A read is the fork over the base's keys (quickjs.c js_key_partition_read),
    whose arm at the example's key is the observed one. Owned.
-   A write, `in` and `delete` are the same fork (concolic_key_environment_hook).
-   Named residual. Not covered: the worlds where a key-taking builtin (`hasOwnProperty`, Reflect's, Object's
-   descriptor members) names another member than the example's. Next diff builds: those builtins asking the
-   partition at their own step machine. Absence shows as: `o.hasOwnProperty(k)` through a Math.random() key
+   A write, `in`, `delete`, hasOwnProperty and Object.hasOwn are the same fork (concolic_key_environment_hook).
+   Named residual. Not covered: the worlds where Reflect's key-taking members or Object's descriptor members name
+   another member than the example's. Next diff builds: those builtins asking the partition at their own step
+   machine, as the hasOwn machine does. Absence shows as: `Reflect.has(o, k)` through a Math.random() key
    answering only the example's member. */
 static JSValue key_of_example(JSContext *ctx, JSValueConst key)
 {

@@ -24,7 +24,8 @@
    `delete` through `kdKey` fork over the members the base holds: `kd0.5` is overwritten, held and deleted in one
    world and not in another (kd-b19 to kd-b24), and `zz`, outside the domain, is never written (kd-a25). The
    member a write through `kdKey` filled enumerates as `kdKey` itself, not its example's name (Object.keys,
-   kd-b26 and kd-b27; for-in, kd-b28). */
+   kd-b26 and kd-b27; for-in, kd-b28). hasOwnProperty and Object.hasOwn through `kdKey` fork over the own members
+   the same way (kd-b29 to kd-b32). */
 static const char HTML_KEYDOMAIN[] =
     "<!doctype html><html><body>"
     "<img name=\"ziNamedImageWhoseNameLiesInTheDomainOfTheKey\">"
@@ -76,6 +77,9 @@ static const char HTML_KEYDOMAIN[] =
     "var kdTwo = new Object(); kdTwo[kdKey] = 'one'; var kdE = Object.keys(kdTwo)[0];"
     "if (kdE === 'kd0.5') fetch('/api/kd-b26'); else fetch('/api/kd-b27');"
     "for (var kdF in kdTwo) if (kdF === 'kd0.5') fetch('/api/kd-b28');"
+    "var kdOwn = new Object(); kdOwn['kd0.5'] = 1;"
+    "if (kdOwn.hasOwnProperty(kdKey)) fetch('/api/kd-b29'); else fetch('/api/kd-b30');"
+    "if (Object.hasOwn(kdOwn, kdKey)) fetch('/api/kd-b31'); else fetch('/api/kd-b32');"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

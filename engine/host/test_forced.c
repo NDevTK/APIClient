@@ -23127,6 +23127,13 @@ TF_UNIT void probes_keydomain(const char *js, Probe *tab, int *n) {
                  emitted_record_has(js, "/api/kd-b28", "\"door\":\"fetch\""),
              "the member a write through the unknown key filled enumerated as its example's name, so a test of it "
              "against `kd0.5` did not keep both arms (kd-b26, kd-b27 for Object.keys, kd-b28 for for-in)");
+    fold_row(&keep_tt, &keep_why,
+             emitted_record_has(js, "/api/kd-b29", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b30", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b31", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b32", "\"door\":\"fetch\""),
+             "hasOwnProperty or Object.hasOwn through the unknown key did not keep both the world where it is the "
+             "own member `kd0.5` and the one where it is none (kd-b29 to kd-b32)");
     const Probe rows[] = {
         { "keydomain-miss", miss_tt, "kdKey", SESS_EXPLORE, miss_why },
         { "keydomain-kept", keep_tt, "kdKey", SESS_EXPLORE, keep_why },

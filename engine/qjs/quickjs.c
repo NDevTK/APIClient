@@ -28099,33 +28099,22 @@ static JSValue js_unknown_key_slot_key(JSContext *ctx, JSValueConst obj, JSAtom 
     return a ? js_dup(a->u.array.u.values[2]) : JS_UNINITIALIZED;
 }
 
-/* An operation at the unknown key `*keyp` over the Object `base` whose chain is ordinary (§10.1.8.1 OrdinaryGet,
-   §10.1.9.1 OrdinarySet, §10.1.7.1 OrdinaryHasProperty; §10.1.10.1 OrdinaryDelete's own keys where `own_only`):
-   the key is one of the String keys the chain holds, or none of them, so the operation is the fork over that
-   partition. Each key, own before inherited and a shadowed one once, is asked as the comparison seam asks the
-   page's own `key === "k"`, so a later spelling of the same test is the same gate; a fork snapshots at the
-   opcode `op_pc`, dispatched at work position `op_at`, with its operands on the stack below `sp`, and the
-   sibling re-asks and reads its arm from its decision vector. The equality is §7.1.21 ToPropertyKey's, over the
-   key's String form; a key outside the key's stated String domain is no member. Answers 1 with `*keyp` replaced
-   by the key whose equality holds, for the ordinary operation; 2 where every equality failed, a miss; 0 where a
-   link's keys are not its storage (a Proxy, a class with exotic methods); -1 on an exception.
-   Named residual. Not covered: a chain with a Proxy or an exotic link, whose keys are page code or a walk.
-   Next diff builds: the partition as a step machine over the keyed entry's GP_OWNKEYS. Absence shows as: a
-   computed-key read on a DOM collection or a Proxy answering one unknown, or only the example's member, rather
-   than an arm per key. */
-static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bool own_only, JSValue *sp,
-                            uint8_t *op_pc, uint64_t op_at, JSStackFrame *sf, void *tf_top,
-                            JSAsyncFunctionState *gen_state)
+/* The keys an operation at the unknown key `key` over the Object `base` partitions over (js_key_partition):
+   the String keys the chain holds (only `base`'s where `own_only`), own before inherited and a shadowed one
+   once, less those outside the key's stated String domain. `*keysp` (owned atoms) and `*holdersp` (the link
+   each was found on, borrowed while no page code runs) are js_free'd by the caller. 1 where listed, 0 where a
+   link's keys are not its storage (a Proxy, a class with exotic methods), -1 on an exception. */
+static int js_key_partition_keys(JSContext *ctx, JSValueConst base, JSValueConst key, bool own_only,
+                                 JSAtom **keysp, JSObject ***holdersp, uint32_t *np)
 {
     JSAtom *keys = NULL;
-    JSObject **holders = NULL;   /* the link each key was found on, its first */
+    JSObject **holders = NULL;
     uint32_t n = 0, cap = 0;
-    bool domain = g_concolic.key_domain_stated(ctx, *keyp);
-    JSValue skey;
-    int ret = 2;
+    bool domain = g_concolic.key_domain_stated(ctx, key);
+    int ret = 1;
 
-    DCHECK(JS_VALUE_GET_TAG(base) == JS_TAG_OBJECT && js_value_is_concolic(*keyp) && keyp < sp,
-           "the key partition was asked of an operation that is not an unknown key on the stack over an Object");
+    DCHECK(JS_VALUE_GET_TAG(base) == JS_TAG_OBJECT && js_value_is_concolic(key),
+           "the key partition was asked of a key that is not unknown, or over a base that is not an Object");
     for (JSObject *p = JS_VALUE_GET_OBJ(base); p; p = own_only ? NULL : p->shape->proto) {
         JSPropertyEnum *tab;
         uint32_t len;
@@ -28151,7 +28140,7 @@ static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bo
                     const char *b = JS_ToCStringLen(ctx, &blen, name);
 
                     if (!b) { JS_FreeValue(ctx, name); js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
-                    member = g_concolic.key_domain_holds(ctx, *keyp, b, blen);
+                    member = g_concolic.key_domain_holds(ctx, key, b, blen);
                     JS_FreeCString(ctx, b);
                 }
                 JS_FreeValue(ctx, minted);
@@ -28173,35 +28162,81 @@ static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bo
         }
         js_free_prop_enum(ctx, tab, len);
     }
+done:
+    if (ret <= 0) {
+        for (uint32_t k = 0; k < n; k++) JS_FreeAtom(ctx, keys[k]);
+        js_free(ctx, keys);
+        js_free(ctx, holders);
+        keys = NULL; holders = NULL; n = 0;
+    }
+    *keysp = keys; *holdersp = holders; *np = n;
+    return ret;
+}
+
+/* The partition's question for the listed key `a` found on `holder`: `skey === a`, the comparison seam's own
+   answer over the unknown key's String form `skey` (borrowed), where a name minted for another unknown key, or
+   spent on its example by a write through it (the slot's record), is compared as that unknown's String form.
+   Owned; JS_EXCEPTION on an exception. */
+static JSValue js_key_partition_ask(JSContext *ctx, JSValueConst skey, JSAtom a, JSObject *holder)
+{
+    JSValue pair[2], minted;
+
+    pair[0] = js_dup(skey);
+    pair[1] = JS_AtomToString(ctx, a);
+    if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
+    minted = g_concolic.key_value(ctx, pair[1]);
+    if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, JS_MKPTR(JS_TAG_OBJECT, holder), a);
+    if (JS_IsException(minted)) { JS_FreeValue(ctx, pair[1]); JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
+    if (!JS_IsUninitialized(minted)) {
+        JS_FreeValue(ctx, pair[1]);
+        pair[1] = g_concolic.to_str(ctx, minted);
+        JS_FreeValue(ctx, minted);
+        if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); return JS_EXCEPTION; }
+    }
+    if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT))
+        DFAIL("the concolic comparison hook declined an unknown key's equality with a key its base holds");
+    return pair[0];
+}
+
+/* An operation at the unknown key `*keyp` over the Object `base` whose chain is ordinary (§10.1.8.1 OrdinaryGet,
+   §10.1.9.1 OrdinarySet, §10.1.7.1 OrdinaryHasProperty; §10.1.10.1 OrdinaryDelete's own keys where `own_only`):
+   the key is one of the String keys the chain holds, or none of them, so the operation is the fork over that
+   partition (js_key_partition_keys). Each key is asked as the comparison seam asks the page's own `key === "k"`
+   (js_key_partition_ask), so a later spelling of the same test is the same gate; a fork snapshots at the
+   opcode `op_pc`, dispatched at work position `op_at`, with its operands on the stack below `sp`, and the
+   sibling re-asks and reads its arm from its decision vector. The equality is §7.1.21 ToPropertyKey's, over the
+   key's String form. Answers 1 with `*keyp` replaced by the key whose equality holds, for the ordinary
+   operation; 2 where every equality failed, a miss; 0 where a link's keys are not its storage; -1 on an
+   exception.
+   Named residual. Not covered: a chain with a Proxy or an exotic link, whose keys are page code or a walk.
+   Next diff builds: the partition as a step machine over the keyed entry's GP_OWNKEYS. Absence shows as: a
+   computed-key read on a DOM collection or a Proxy answering one unknown, or only the example's member, rather
+   than an arm per key. */
+static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bool own_only, JSValue *sp,
+                            uint8_t *op_pc, uint64_t op_at, JSStackFrame *sf, void *tf_top,
+                            JSAsyncFunctionState *gen_state)
+{
+    JSAtom *keys;
+    JSObject **holders;
+    uint32_t n;
+    JSValue skey;
+    int ret;
+
+    DCHECK(keyp < sp, "the key partition was asked of a key that is not on the stack");
+    ret = js_key_partition_keys(ctx, base, *keyp, own_only, &keys, &holders, &n);
+    if (ret <= 0) return ret;
+    ret = 2;
     skey = g_concolic.to_str(ctx, *keyp);
     if (JS_IsException(skey)) { ret = -1; goto done; }
     DCHECK(js_value_is_concolic(skey), "an unknown key's String form is not an unknown");
     for (uint32_t k = 0; k < n; k++) {
-        JSValue pair[2], minted;
+        JSValue pred = js_key_partition_ask(ctx, skey, keys[k], holders[k]);
         int harm, holds;
 
-        pair[0] = js_dup(skey);
-        pair[1] = JS_AtomToString(ctx, keys[k]);
-        if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); JS_FreeValue(ctx, skey); ret = -1; goto done; }
-        /* A name minted for another unknown key, or spent on its example by a write through it (the slot's
-           record), is compared as that unknown's String form. */
-        minted = g_concolic.key_value(ctx, pair[1]);
-        if (JS_IsUninitialized(minted)) minted = js_unknown_key_slot_key(ctx, JS_MKPTR(JS_TAG_OBJECT, holders[k]),
-                                                                         keys[k]);
-        if (JS_IsException(minted)) {
-            JS_FreeValue(ctx, pair[1]); JS_FreeValue(ctx, pair[0]); JS_FreeValue(ctx, skey); ret = -1; goto done;
-        }
-        if (!JS_IsUninitialized(minted)) {
-            JS_FreeValue(ctx, pair[1]);
-            pair[1] = g_concolic.to_str(ctx, minted);
-            JS_FreeValue(ctx, minted);
-            if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); JS_FreeValue(ctx, skey); ret = -1; goto done; }
-        }
-        if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT))
-            DFAIL("the concolic comparison hook declined an unknown key's equality with a key its base holds");
-        harm = branch_arm_fork(ctx, pair[0], op_pc, op_at, sf, sp, tf_top, gen_state);
-        holds = harm >= 0 ? harm : JS_ToBool(ctx, pair[0]);
-        JS_FreeValue(ctx, pair[0]);
+        if (JS_IsException(pred)) { JS_FreeValue(ctx, skey); ret = -1; goto done; }
+        harm = branch_arm_fork(ctx, pred, op_pc, op_at, sf, sp, tf_top, gen_state);
+        holds = harm >= 0 ? harm : JS_ToBool(ctx, pred);
+        JS_FreeValue(ctx, pred);
         if (holds) {
             JSValue key = JS_AtomToString(ctx, keys[k]);
 

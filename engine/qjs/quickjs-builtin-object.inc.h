@@ -1501,6 +1501,11 @@ typedef struct JSHasOwn {
     JSValue obj;      /* ToObject's result (owned) */
     JSAtom key;       /* ToPropertyKey's result (owned) */
     JSValue result;   /* DONE (owned) */
+    /* Through an environment unknown's key (HASOWN_PART): the own keys it may be, as Strings, and the question
+       whether it is each (js_key_partition_ask), asked in order from `part_at` (each owned, `part_n` long). */
+    JSValue *part_name;
+    JSValue *part_ask;
+    int part_n, part_at;
 } JSHasOwn;
 #define HASOWN_STATIC 1   /* Object.hasOwn(O, P); 0 = Object.prototype.hasOwnProperty(V) */
 
@@ -1516,20 +1521,70 @@ static int js_hasown_toobject(JSContext *ctx, JSHasOwn *s)
 /* TWO algorithms, one machine, and the ORDER of their first two steps is the whole difference — so the shared
    stage takes its text from the algorithm rather than describing one of them. ONE stage list expanded once per
    algorithm; see AFIND_STAGES. */
-#define HASOWN_STAGES(X, KEY, HAS) \
+#define HASOWN_STAGES(X, KEY, HAS, PART) \
     X(HASOWN_KEY, KEY) \
-    X(HASOWN_HAS, HAS)
-enum { HASOWN_STAGES(JS_STEP_STAGE_ENUM, 0, 0) };
+    X(HASOWN_HAS, HAS) \
+    X(HASOWN_PART, PART)
+enum { HASOWN_STAGES(JS_STEP_STAGE_ENUM, 0, 0, 0) };
 static const char *const js_hasown_steps[] = {
     HASOWN_STAGES(JS_STEP_STAGE_LABEL,
         "20.1.2.14 steps 1-2 (obj is ToObject(O); key is ToPropertyKey(P))",
-        "20.1.2.14 step 3 (HasOwnProperty(obj, key))")
+        "20.1.2.14 step 3 (HasOwnProperty(obj, key))",
+        "20.1.2.14 step 3 (HasOwnProperty(obj, key)) over the own keys an environment unknown's key may be")
     NULL };
 static const char *const js_hasownprop_steps[] = {
     HASOWN_STAGES(JS_STEP_STAGE_LABEL,
         "20.1.3.2 steps 1-2 (P is ToPropertyKey(V); O is ToObject(this value))",
-        "20.1.3.2 step 3 (HasOwnProperty(O, P))")
+        "20.1.3.2 step 3 (HasOwnProperty(O, P))",
+        "20.1.3.2 step 3 (HasOwnProperty(O, P)) over the own keys an environment unknown's key may be")
     NULL };
+
+/* Whether `key` is an environment unknown that is a String or a Number in every world, whose §7.1.21
+   ToPropertyKey ( argument ) runs no page code and names one of the own keys `obj` holds or none: the fork over
+   those keys answers HasOwnProperty, as js_key_partition answers `in` and `delete`. */
+static bool js_hasown_partitions(JSContext *ctx, JSValueConst key)
+{
+    unsigned ty;
+
+    if (!g_concolic.is(key) || !g_concolic.key_environment(ctx, key) || !g_concolic.lang_types) return false;
+    ty = g_concolic.lang_types(key);
+    return ty != 0 && !(ty & ~(unsigned)(JS_LANG_TYPE_STRING | JS_LANG_TYPE_NUMBER));
+}
+
+/* Lists the own keys of an ordinary `obj` the unknown key may be, with the question for each. 1 where listed
+   (possibly none), 0 where obj's keys are not its storage, -1 on an exception. */
+static int js_hasown_part_begin(JSContext *ctx, JSHasOwn *s, JSValueConst key)
+{
+    JSAtom *keys;
+    JSObject **holders;
+    uint32_t n;
+    JSValue skey;
+    int r = js_key_partition_keys(ctx, s->obj, key, /*own_only*/true, &keys, &holders, &n);
+
+    if (r <= 0) return r;
+    skey = g_concolic.to_str(ctx, key);
+    r = JS_IsException(skey) ? -1 : 1;
+    if (r > 0 && n) {
+        s->part_name = js_mallocz(ctx, sizeof(JSValue) * n);
+        s->part_ask = s->part_name ? js_mallocz(ctx, sizeof(JSValue) * n) : NULL;
+        if (!s->part_ask) r = -1;
+    }
+    for (uint32_t k = 0; r > 0 && k < n; k++) {
+        JSValue name = JS_AtomToString(ctx, keys[k]), ask;
+
+        if (JS_IsException(name)) { r = -1; break; }
+        ask = js_key_partition_ask(ctx, skey, keys[k], holders[k]);
+        if (JS_IsException(ask)) { JS_FreeValue(ctx, name); r = -1; break; }
+        s->part_name[k] = name;
+        s->part_ask[k] = ask;
+        s->part_n = (int)k + 1;
+    }
+    JS_FreeValue(ctx, skey);
+    for (uint32_t k = 0; k < n; k++) JS_FreeAtom(ctx, keys[k]);
+    js_free(ctx, keys);
+    js_free(ctx, holders);
+    return r;
+}
 
 static int js_hasown_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
@@ -1543,9 +1598,40 @@ static int js_hasown_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             JS_FreeValue(ctx, cb_result);
             cb_result = JS_UNDEFINED;
             s->obj = JS_UNDEFINED; s->key = JS_ATOM_NULL; s->result = JS_UNDEFINED;
+            s->part_name = NULL; s->part_ask = NULL; s->part_n = 0; s->part_at = 0;
             if (statik && js_hasown_toobject(ctx, s) < 0)   /* 20.1.2.14 step 1 */
                 return -1;
+            if (js_hasown_partitions(ctx, keysrc)) {
+                if (!statik && js_hasown_toobject(ctx, s) < 0)   /* 20.1.3.2 step 2 */
+                    return -1;
+                r = js_hasown_part_begin(ctx, s, keysrc);
+                if (r < 0) return -1;
+                if (r) s->hdr.stage = HASOWN_PART;
+                else if (!statik) { JS_FreeValue(ctx, s->obj); s->obj = JS_UNDEFINED; }
+            }
         }
+    }
+    if (s->hdr.stage == HASOWN_PART) {
+        /* Step 3 over each own key in turn: the first whose question holds is the key, and where none holds
+           the key names no own property. */
+        JS_FreeValue(ctx, cb_result);
+        while (s->part_at < s->part_n) {
+            int holds;
+
+            r = step_tobool_run(ctx, &s->hdr, s->part_ask[s->part_at], "HasOwnProperty over an own key", &holds);
+            if (r) return r;
+            if (holds) {
+                s->key = JS_ValueToAtom(ctx, s->part_name[s->part_at]);
+                if (s->key == JS_ATOM_NULL) return -1;
+                s->result = JS_TRUE;
+                return 0;
+            }
+            s->part_at++;
+        }
+        s->result = JS_FALSE;
+        return 0;
+    }
+    if (s->hdr.stage == HASOWN_KEY) {
         /* ToPropertyKey: step 1 of the prototype form, step 2 of the static one. */
         r = step_topropkey_run(ctx, &s->hdr, keysrc, cb_result, &s->key, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
@@ -1575,6 +1661,8 @@ static void js_hasown_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->result);
     v->val(ctx, &s->obj);
     v->atom(ctx, &s->key);
+    v->array(ctx, (void **)&s->part_name, sizeof(JSValue), s->part_n, s->part_n, js_step_visit_value_elem);
+    v->array(ctx, (void **)&s->part_ask, sizeof(JSValue), s->part_n, s->part_n, js_step_visit_value_elem);
 }
 
 static JSValue js_hasown_fini(JSContext *ctx, void *st, bool take_result)
