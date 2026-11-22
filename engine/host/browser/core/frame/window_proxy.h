@@ -696,6 +696,15 @@ JSValue window_proxy_parent(JSContext *ctx, JSValueConst proxy);
 /* THE NAVIGABLE THIS ONE IS NESTED IN, for an ENGINE walk rather than for `window.parent`: JS_UNDEFINED at the
    top instead of the proxy itself, because a walk up the tree wants "nothing above this". Owned. */
 JSValue window_proxy_parent_navigable(JSContext *ctx, JSValueConst proxy);
+/* §7.3.1.3's parent of the navigable an instance is rooted in, when the host states a peer's: `identity` is that
+   navigable's identity record (core/frame/remote_object.h), kept as text because each timeline mints its own proxy
+   for a peer's navigable. Stated once, at rooting, before any timeline takes the navigable. */
+void window_proxy_state_peer_parent(JSValueConst proxy, const char *identity);
+/* That identity, or NULL for a navigable with no stated peer parent. Borrowed (interned). */
+const char *window_proxy_peer_parent(JSValueConst proxy);
+/* The asking timeline takes it: `parent` (borrowed) is that timeline's proxy for the stated navigable, written into
+   this timeline's view of the parent slot. */
+void window_proxy_take_peer_parent(JSContext *ctx, JSValueConst proxy, JSValueConst parent);
 /* HTML §7.3.1.3 "Child navigables"' CONTAINER OF A NAVIGABLE — "the navigable container whose content
    navigable is navigable, or null if there is no such element". The container ELEMENT's wrapper (owned), or
    JS_NULL for a navigable nested through nothing (a top-level traversable, and every auxiliary one §7.3.1.7

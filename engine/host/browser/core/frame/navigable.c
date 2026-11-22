@@ -3147,7 +3147,7 @@ static JSValue g_group = JS_UNDEFINED;   /* the browsing context group's top-lev
 /* The navigables this instance was rooted in whose §7.3.1.3 parent is a peer's: the roots of this agent's subtrees
    that no walk from a top-level traversable reaches, since the walk does not descend through a navigable whose
    document another instance holds. The root's is listed at the baseline and a joined document's in each timeline
-   that took it (navigable_list_peer_parented). */
+   that took it (navigable_root_take). */
 static JSValue g_peer_parented = JS_UNDEFINED;
 
 /* THE ONE WALK OVER THE NAVIGABLE TREE, in HTML §7.3.1.5 "Related navigable collections" order, as an Array of
@@ -4226,7 +4226,8 @@ JSValue navigable_root(JSContext *ctx, uint32_t doc, const char *name, OpenerPol
                        const char *parent_navigable, SerializedPolicyContainer inherited,
                        const EmbedderPolicy *response_embedder, SandboxFlags creation_sandbox_flags)
 {
-    JSValue parent, proxy;
+    JSValue proxy;
+    bool peer_parent;
 
     DCHECK(parent_navigable != NULL && *parent_navigable,
            "a navigable was rooted with no §7.3.1.3 PARENT field at all — a navigable either has a parent or is "
@@ -4238,8 +4239,10 @@ JSValue navigable_root(JSContext *ctx, uint32_t doc, const char *name, OpenerPol
            "policy-container-from-a-fetch-response obtains one for every response and §7.1.4's own initial value "
            "answers for a document that has none, so an absent one is a host that did not run the obtain rather "
            "than a response that carried nothing");
-    parent = remote_object_decode(ctx, parent_navigable);
-    if (window_proxy_is(parent)) {
+    /* The parent is stated, never resolved here: each timeline holds its own proxy for a peer's navigable, so each
+       resolves it when it takes this navigable (navigable_root_take). */
+    peer_parent = strcmp(parent_navigable, "u") != 0;
+    if (peer_parent) {
         /* §7.1.4.2 steps 2-6. The container is asserted to EXIST rather than read through a "none", whose
            embedder policy answers `unsafe-none` — a value that makes step 4 return true, so a lost container
            would turn this check off with nothing to say so. */
@@ -4271,26 +4274,29 @@ JSValue navigable_root(JSContext *ctx, uint32_t doc, const char *name, OpenerPol
        navigable whose creator, in another instance, ran §7.3.1.7's rules for choosing a navigable under the
        sandbox propagates to auxiliary browsing contexts flag; the host states that set from its record of the
        navigable (the trusted zone's lib/document-record.js), as it states a nested navigable's. */
-    proxy = window_proxy_new_self(ctx, doc, name, opener_policy, parent, creation_sandbox_flags);
-    JS_FreeValue(ctx, parent);
+    proxy = window_proxy_new_self(ctx, doc, name, opener_policy, JS_UNDEFINED, creation_sandbox_flags);
+    if (peer_parent && !JS_IsException(proxy)) window_proxy_state_peer_parent(proxy, parent_navigable);
     return proxy;
 }
 
-void navigable_list_peer_parented(JSContext *ctx, JSValueConst proxy)
+void navigable_root_take(JSContext *ctx, JSValueConst proxy)
 {
-    JSValue parent = window_proxy_parent_navigable(ctx, proxy);
+    const char *identity = window_proxy_peer_parent(proxy);
     uint32_t n = 0;
-    JSValue len;
+    JSValue len, parent;
 
     DCHECK(window_proxy_is(proxy) && JS_IsArray(g_peer_parented),
-           "a navigable was listed that is no WindowProxy, or before navigable_init built the list");
-    if (window_proxy_is(parent) && window_proxy_is_remote(parent)) {
-        len = JS_GetPropertyStr(ctx, g_peer_parented, "length");
-        JS_ToUint32(ctx, &n, len);
-        JS_FreeValue(ctx, len);
-        JS_SetPropertyUint32(ctx, g_peer_parented, n, JS_DupValue(ctx, proxy));
-    }
+           "a navigable was taken that is no WindowProxy, or before navigable_init built the list");
+    if (identity == NULL) return;
+    /* The one door an arriving identity takes (core/frame/remote_object.h): this timeline's proxy for the peer's
+       navigable when it holds one, minted in this timeline when it does not. */
+    parent = remote_object_decode(ctx, identity);
+    window_proxy_take_peer_parent(ctx, proxy, parent);
     JS_FreeValue(ctx, parent);
+    len = JS_GetPropertyStr(ctx, g_peer_parented, "length");
+    JS_ToUint32(ctx, &n, len);
+    JS_FreeValue(ctx, len);
+    JS_SetPropertyUint32(ctx, g_peer_parented, n, JS_DupValue(ctx, proxy));
 }
 
 /* THE OTHER LINK OF §7.3.1.3 FOR THAT SAME NAVIGABLE — its CONTAINER, which for the navigable an instance is
@@ -4305,10 +4311,9 @@ void navigable_list_peer_parented(JSContext *ctx, JSValueConst proxy)
  * container is the §9.7 step 1 that grants a cross-origin child every feature its embedder holds. */
 void navigable_root_container(JSContext *ctx, JSValueConst proxy, const char *container_policy)
 {
-    JSValue parent = window_proxy_parent_navigable(ctx, proxy);
-    bool remote_parent = window_proxy_is(parent) && window_proxy_is_remote(parent);
+    bool remote_parent = window_proxy_peer_parent(proxy) != NULL;
 
-    JS_FreeValue(ctx, parent);
+    (void)ctx;
     DCHECK(container_policy != NULL && *container_policy != '\0',
            "a navigable was rooted and then told NOTHING about its §7.3.1.3 CONTAINER — Permissions Policy "
            "§9.5's answer and \"there is no container\" are the two things this statement can make, and an "
@@ -4346,10 +4351,9 @@ void navigable_root_container(JSContext *ctx, JSValueConst proxy, const char *co
  * naming this call. */
 void navigable_root_ancestor_origins(JSContext *ctx, JSValueConst proxy, const char *ancestor_origins)
 {
-    JSValue parent = window_proxy_parent_navigable(ctx, proxy);
-    bool remote_parent = window_proxy_is(parent) && window_proxy_is_remote(parent);
+    bool remote_parent = window_proxy_peer_parent(proxy) != NULL;
 
-    JS_FreeValue(ctx, parent);
+    (void)ctx;
     DCHECK(ancestor_origins != NULL && *ancestor_origins != '\0',
            "a navigable was rooted and then told NOTHING about §3.1.3's ANCESTOR ORIGINS of its Document — the "
            "composed list and \"there are no ancestors\" are the two things this statement can make, and an "
@@ -4374,10 +4378,9 @@ void navigable_root_ancestor_origins(JSContext *ctx, JSValueConst proxy, const c
    that peer answered, an `object` or `embed` container included (no container frame element, both `-`). */
 void navigable_root_frame_owner(JSContext *ctx, JSValueConst proxy, const char *frame_owner)
 {
-    JSValue parent = window_proxy_parent_navigable(ctx, proxy);
-    bool remote_parent = window_proxy_is(parent) && window_proxy_is_remote(parent);
+    bool remote_parent = window_proxy_peer_parent(proxy) != NULL;
 
-    JS_FreeValue(ctx, parent);
+    (void)ctx;
     DCHECK(frame_owner != NULL && css_frame_owner_margins_valid(frame_owner),
            "a navigable was rooted with container frame element margins outside "
            "css_frame_owner_margins_serialize's grammar — two comma-joined parts, each a digit run or `-`");
@@ -4388,13 +4391,16 @@ void navigable_root_frame_owner(JSContext *ctx, JSValueConst proxy, const char *
         window_proxy_set_remote_frame_owner(proxy, frame_owner);
 }
 
-/* See navigable.h. */
+/* See navigable.h.
+   Named residual. Not covered: the opener is resolved here, once, so a document joined while timelines run shares the
+   opener proxy the flowless lookup found. Next diff builds: the opener stated as an identity and resolved per
+   timeline at navigable_root_take, as the parent is. Absence shows as: a joined auxiliary navigable whose `opener`
+   is not the asking timeline's proxy for its opener. */
 void navigable_root_opener(JSContext *ctx, JSValueConst proxy, const char *opener_navigable)
 {
-    JSValue parent = window_proxy_parent_navigable(ctx, proxy), opener;
-    bool has_parent = window_proxy_is(parent);
+    JSValue opener;
+    bool has_parent = window_proxy_peer_parent(proxy) != NULL;
 
-    JS_FreeValue(ctx, parent);
     DCHECK(opener_navigable != NULL && *opener_navigable != '\0',
            "a navigable was rooted and told NOTHING about §7.2.2.4's OPENER — an identity and `N` are the two "
            "things this statement can make, and an empty field is a host that stopped making it");

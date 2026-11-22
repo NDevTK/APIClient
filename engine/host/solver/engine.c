@@ -9676,7 +9676,7 @@ static void flow_join_take(Flow *f)
     }
     f->join_done++;
     flow_take_peer_marks(f, arrival_marks(seed->arrival));
-    navigable_list_peer_parented(g_sess_ctx, document_window_proxy(doc_realm(seed->doc)));
+    navigable_root_take(g_sess_ctx, document_window_proxy(doc_realm(seed->doc)));
     join_parse_task(f, seed);
     decide_arrival_landed(JOIN_TAKEN, join_what(doc));
     g_joins_taken++;

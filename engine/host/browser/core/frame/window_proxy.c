@@ -93,7 +93,12 @@ typedef struct {
     /* The navigable's own state (see the member table below for why it is here and not in the peer). All of it is
        per flow: a flow that closed or renamed the window is the only one whose timeline contains that, and
        `parent`/`opener` are values a fork must carry. */
-    JSValue parent;    /* the parent navigable's proxy; JS_UNDEFINED = top-level */
+    JSValue parent;    /* the parent navigable's proxy; JS_UNDEFINED = top-level, or a peer parent not yet taken */
+    /* §7.3.1.3's parent of the navigable an instance is rooted in, as the host stated it: a navigable identity
+       (core/frame/remote_object.h) of a peer's navigable, which each timeline resolves into its own `parent` when
+       it takes this navigable (window_proxy_take_peer_parent), since a peer navigable's proxy is minted per
+       timeline. A creation fact, interned; NULL for every other navigable. */
+    const char *peer_parent;
     JSValue opener;    /* §7.2.2.4's opener: the navigable that opened this one, or JS_NULL */
     /* HTML §7.3.1.3's container: the navigable container element this navigable is presented by, as its wrapper,
        or JS_NULL for one nested through nothing. §7.3.1.3 defines it as a derived relation ("the navigable
@@ -575,6 +580,7 @@ static const CowRecordName PROXY_NAMES[] = {
     WP_NAME(realm, proxy_name_realm, proxy_unname_realm),
     WP_CSTR(url),
     WP_NAME(origin, proxy_name_origin, proxy_unname_origin),
+    WP_CSTR(peer_parent),
     WP_CSTR(remote_container),
     WP_CSTR(remote_ancestor_origins),
     WP_CSTR(remote_frame_owner),
@@ -633,6 +639,21 @@ static void wp_set_at(JSContext *ctx, JSValueConst owner, ProxyData *p, JSValue 
     cow_record_set_at(ctx, owner, p, &PROXY_REC, slot, v, file, line);
 }
 #define wp_set(ctx_, owner_, p_, slot_, v_) wp_set_at((ctx_), (owner_), (p_), (slot_), (v_), __FILE__, __LINE__)
+
+/* Whether the navigable has a §7.3.1.3 parent, a fact of every timeline: one held, or a peer's the host stated. */
+static bool proxy_has_parent(const ProxyData *p)
+{
+    return !JS_IsUndefined(p->parent) || p->peer_parent != NULL;
+}
+
+/* The parent slot a walk climbs, which a timeline holds once it has taken a peer-parented navigable. */
+static JSValueConst proxy_parent_slot(const ProxyData *p)
+{
+    DCHECK(p->peer_parent == NULL || !JS_IsUndefined(p->parent),
+           "a navigable rooted under a peer's parent was walked in a timeline that has not taken it — the take "
+           "(navigable_root_take) resolves the parent in each timeline before that timeline reaches the navigable");
+    return p->parent;
+}
 
 /* The check §7.2.1 makes, §7.1.1's same origin over two records: step 1's nonce comparison and step 2's tuple
  * comparison, both inside origin_same. Step 1 ("If A and B are the same opaque origin, then return true") is an
@@ -1021,7 +1042,7 @@ void window_proxy_navigate_to_peer(JSContext *ctx, JSValueConst proxy, uint32_t 
     DCHECK(!world_doc_hosted(doc),
            "a navigable was navigated to a PEER's document that this agent holds — the incoming Document's "
            "origin is not this agent's, so its name must be one this instance minted and never adopted");
-    DCHECK(JS_IsUndefined(p->parent),
+    DCHECK(!proxy_has_parent(p),
            "a nested navigable's active document was moved to a peer — the record a peer needs to attach a "
            "Document to a navigable whose parent and container are here is not built");
     DCHECK(!p->destroyed && !p->bc_discarded,
@@ -1131,7 +1152,7 @@ void window_proxy_set_opened_by_page(JSValueConst proxy)
 {
     ProxyData *p = JS_GetOpaque(proxy, g_proxy_class);
 
-    DCHECK(p != NULL && !p->is_auxiliary && !p->opened_by_page && JS_IsUndefined(p->parent),
+    DCHECK(p != NULL && !p->is_auxiliary && !p->opened_by_page && !proxy_has_parent(p),
            "a navigable was stated as opened by a page after it had an opener or a parent — the host states it once, "
            "when it roots a top-level traversable a peer's window open steps created");
     p->opened_by_page = 1;
@@ -1768,14 +1789,14 @@ bool window_proxy_familiar_with(JSContext *ctx, JSValueConst proxy)
         }
         /* Step 4: an ancestor browsing context of B whose active document is same origin with A's, which includes
            A being that ancestor. */
-        anc = JS_DupValue(ctx, p->parent);
+        anc = JS_DupValue(ctx, proxy_parent_slot(p));
         while (!JS_IsUndefined(anc)) {
             const ProxyData *q = JS_GetOpaque(anc, g_proxy_class);
             JSValue up;
 
             CHECK(q != NULL, "a §7.3.2.2 ancestor of B is not a WindowProxy — the loop stops at JS_UNDEFINED");
             if (proxy_same_origin(q)) { ok = true; break; }
-            up = JS_DupValue(ctx, q->parent);
+            up = JS_DupValue(ctx, proxy_parent_slot(q));
             JS_FreeValue(ctx, anc);
             anc = up;
         }
@@ -1903,7 +1924,7 @@ void window_proxy_become_auxiliary(JSContext *ctx, JSValueConst proxy, JSValueCo
 {
     ProxyData *p = proxy_for_write(proxy);
 
-    DCHECK(p != NULL && !p->is_auxiliary && JS_IsNull(p->opener) && JS_IsUndefined(p->parent),
+    DCHECK(p != NULL && !p->is_auxiliary && JS_IsNull(p->opener) && !proxy_has_parent(p),
            "a navigable became an auxiliary browsing context while it already had an opener or a parent — "
            "§7.3.2.1's create a new auxiliary browsing context makes a top-level browsing context with none");
     DCHECK(window_proxy_is(opener), "an auxiliary browsing context was given an opener that is not a navigable");
@@ -1918,7 +1939,7 @@ JSValue window_proxy_session_shed(JSContext *ctx, JSValueConst traversable)
 {
     const ProxyData *p = proxy_of(traversable);
 
-    DCHECK(p != NULL && JS_IsUndefined(p->parent),
+    DCHECK(p != NULL && !proxy_has_parent(p),
            "a storage shed was read off something that is not a top-level traversable — Storage §4.3 gives one "
            "to a traversable navigable, and every traversable is top-level (HTML §7.3.1.2)");
     return JS_DupValue(ctx, p->session_shed);
@@ -1928,7 +1949,7 @@ void window_proxy_set_session_shed(JSContext *ctx, JSValueConst traversable, JSV
 {
     ProxyData *p = proxy_for_write(traversable);
 
-    DCHECK(p != NULL && JS_IsUndefined(p->parent),
+    DCHECK(p != NULL && !proxy_has_parent(p),
            "a storage shed was given to something that is not a top-level traversable — Storage §4.3 gives one "
            "to a traversable navigable, and every traversable is top-level (HTML §7.3.1.2)");
     DCHECK(JS_IsObject(shed), "a traversable navigable was given a storage shed that is not a map");
@@ -3194,13 +3215,13 @@ JSValue window_proxy_top_navigable(JSContext *ctx, JSValueConst self)
 
     for (;;) {
         const ProxyData *q = JS_GetOpaque(cur, g_proxy_class);
-        if (!q || JS_IsUndefined(q->parent)) return JS_DupValue(ctx, cur);
+        if (!q || JS_IsUndefined(proxy_parent_slot(q))) return JS_DupValue(ctx, cur);
         /* The chain is proxies all the way up, because §7.2.2.4 says `parent` is one, so the walk never reads
            `top` off a Window (a scriptable property read from a C activation, which this interpreter refuses). */
         DCHECK(window_proxy_is(q->parent),
                "a navigable's parent is not a WindowProxy — §7.2.2.4 says it is one, and a walk that has to ask "
                "what kind of object it reached is a walk that will read a scriptable property to continue");
-        cur = q->parent;
+        cur = proxy_parent_slot(q);
     }
 }
 
@@ -3254,14 +3275,14 @@ bool window_proxy_navigable_null(JSContext *ctx, JSValueConst proxy)
         if (q->destroyed) return true;
         /* §7.3.1.3 "Child navigables": a navigable "is a child navigable", "which means that its parent is
            non-null". A top-level traversable is at the top of the tree, so it is attached by being one. */
-        if (!window_proxy_is(q->parent)) return false;
+        if (!window_proxy_is(proxy_parent_slot(q))) return false;
         if (window_proxy_remote_container(cur) != NULL) return false;
         container = window_proxy_container(ctx, cur);
         if (JS_IsNull(container)) return true;   /* §7.3.1.6 step 3 ran, in this flow */
         JS_FreeValue(ctx, container);
         /* Borrowed, as window_proxy_top_navigable borrows: each link is held by the record of the navigable below
            it, and that record by the object this iteration stands on. */
-        cur = q->parent;
+        cur = proxy_parent_slot(q);
     }
 }
 
@@ -3306,7 +3327,7 @@ static JSValue proxy_member_get(JSContext *ctx, JSValueConst this_val, int magic
            navigable's parent. Return navigable's active WindowProxy." Step 2 is the null test WP_TOP below
            explains. */
         if (window_proxy_navigable_null(ctx, nav)) return JS_NULL;
-        return JS_DupValue(ctx, JS_IsUndefined(p->parent) ? nav : p->parent);
+        return JS_DupValue(ctx, JS_IsUndefined(proxy_parent_slot(p)) ? nav : p->parent);
     case WP_TOP:
         /* §7.2.2.4's top getter steps: "If this's navigable is null, then return null. Return this's navigable's
          * top-level traversable's active WindowProxy." Both steps: §7.2.2.4 closes with a worked example whose
@@ -3399,11 +3420,41 @@ JSValue window_proxy_parent(JSContext *ctx, JSValueConst proxy)
    would otherwise report a top-level navigable as its own container and loop, or deliver §7.5.10's
    child-destroyed report back to its sender. JS_UNDEFINED at the top, an auxiliary navigable included, which is
    not a WindowProxy; that is the caller's test. */
+void window_proxy_state_peer_parent(JSValueConst proxy, const char *identity)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL && identity != NULL && *identity, "a peer parent was stated for no navigable, or as nothing");
+    DCHECK(!proxy_has_parent(p), "a navigable was given a second §7.3.1.3 parent — a navigable's parent is created "
+                                 "with it and never changes");
+    p->peer_parent = proxy_intern(identity);
+}
+
+const char *window_proxy_peer_parent(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "the peer parent of something that is not a WindowProxy was asked for");
+    return p->peer_parent;
+}
+
+void window_proxy_take_peer_parent(JSContext *ctx, JSValueConst proxy, JSValueConst parent)
+{
+    ProxyData *p = proxy_for_write(proxy);
+
+    DCHECK(p != NULL && p->peer_parent != NULL && JS_IsUndefined(p->parent),
+           "a timeline took a navigable's peer parent twice, or one no host stated");
+    DCHECK(window_proxy_is(parent) && window_proxy_is_remote(parent),
+           "a navigable's stated peer parent resolved to something that is not a peer's navigable — the host names "
+           "the parent in the instance that holds the container element, never one of this agent");
+    wp_set(ctx, proxy, p, &p->parent, JS_DupValue(ctx, parent));
+}
+
 JSValue window_proxy_parent_navigable(JSContext *ctx, JSValueConst proxy)
 {
     const ProxyData *p = proxy_of(proxy);
     DCHECK(p != NULL, "the containing navigable of something that is not a WindowProxy was asked for");
-    return JS_DupValue(ctx, p->parent);
+    return JS_DupValue(ctx, proxy_parent_slot(p));
 }
 
 /* §7.3.1.3's create-a-new-child-navigable step "Set element's content navigable to navigable", from the
@@ -3753,7 +3804,7 @@ bool window_proxy_is_top_level(JSValueConst proxy)
 {
     const ProxyData *p = proxy_of(proxy);
     DCHECK(p != NULL, "something that is not a WindowProxy was asked whether it is a top-level traversable");
-    return JS_IsUndefined(p->parent);
+    return !proxy_has_parent(p);
 }
 
 /* §7.2.2.1's is closing, for the Window spelling of `close()`: window.c's member and the proxy's are one method on
@@ -3765,7 +3816,7 @@ void window_proxy_set_closing(JSContext *ctx, JSValueConst proxy)
     ProxyData *p = proxy_for_write(proxy);
     (void)ctx;
     DCHECK(p != NULL, "something that is not a WindowProxy was closed");
-    DCHECK(JS_IsUndefined(p->parent),
+    DCHECK(!proxy_has_parent(p),
            "§7.2.2.1's is closing was set on a navigable that is not a TOP-LEVEL traversable — the flag is only "
            "ever true for one, and close() returns early for anything else");
     p->closing = 1;
@@ -3984,7 +4035,7 @@ static int proxy_get_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
        written by §7.3.1.6's destroy a child navigable, run by the agent holding the container element: this one. A
        peer asked about its own document would answer out of its root proxy, the record of a navigable it believes is
        top-level. */
-    if (magic == WP_CLOSED && !JS_IsUndefined(p->parent)) { *presult = JS_FALSE; return JS_STEP_DONE; }
+    if (magic == WP_CLOSED && proxy_has_parent(p)) { *presult = JS_FALSE; return JS_STEP_DONE; }
 
     if (s->req == 0) {
         /* Two world vectors fit here: the record carries the asking flow's world and the peer timeline this flow
@@ -4157,6 +4208,7 @@ static const JSRecordField PROXY_FIELDS[] = {
     WP_ORIGIN(origin),
     WP_ORIGIN(top_level_origin),
     WP_INTERNED(url),
+    WP_INTERNED(peer_parent),
     WP_INTERNED(remote_container),
     WP_INTERNED(remote_ancestor_origins),
     WP_INTERNED(remote_frame_owner),
