@@ -170,30 +170,26 @@ static PermissionConstraintFn PF_CONSTRAINT_FN[PF_N];
 
 /* ---- the agent's state ------------------------------------------------------------------------------------
  *
- * THREE THINGS, ALL OF THEM THE AGENT'S. §3.2's store is the user agent's by the standard's own words; the
- * per-feature sources are the user's decisions about this ORIGIN, which is what an instance is (SECURITY.md);
- * and the key is the one permission key every environment of this agent generates.
+ * TWO THINGS, BOTH OF THEM THE AGENT'S. §3.2's store is the user agent's by the standard's own words; the
+ * per-feature sources are the user's decisions about this ORIGIN, which is what an instance is (SECURITY.md).
  *
  * THE STORE AND THE SOURCES ARE JS OBJECTS, so the per-flow COW delta captures a write to either with no new
  * delta kind — a flow that learns the user granted `camera` has learnt it in its own timeline, and its sibling
  * still holds the unknown. A malloc'd table would be one timeline for every flow at once. */
-static JSValue g_store;     /* §3.2: index PF_SLOT -> a PermissionState string, or undefined for no entry */
+/* §3.2: index PF_SLOT -> the descriptor's entries, an array of [origin_id(key), PermissionState string], or
+   undefined for none */
+static JSValue g_store;
 static JSValue g_sources;   /* index by FEATURE -> §5.1 step 8's value for it */
+static int     g_ready;
+static JSRuntime *g_rt;
+
 /* §5.1 STEP 5's PERMISSION KEY, WHICH IS AN ORIGIN AND IS HELD AS ONE. The default permission key generation
    algorithm "takes an origin origin and an origin embedded origin" and its whole body is "Return origin",
    where step 5 passes "settings's TOP-LEVEL ORIGIN and settings's origin" — so the key IS §7.1.1's record
    (core/url/origin.h) and it is the top-level one, which is permission delegation and the standard says so:
    "Most powerful features grant permission to the top-level origin and delegate access to the requesting
    document via Permissions Policy."
-   THE KEY THIS STORE IS KEYED BY is the one the first read generated; every read after it generates its own
-   and compares, which is §3.2's own shape ("an entry whose descriptor is descriptor, and whose key is EQUAL
-   TO key given descriptor") with one entry per descriptor because this agent has one key. A record here is
-   agent-lifetime and immutable, so which environment happened to read first cannot change what is held. */
-static const Origin *g_key;
-static int     g_ready;
-static JSRuntime *g_rt;
-
-/* §5.1 STEP 5, GENERATED WHERE THE STANDARD GENERATES IT — at the read, from the environment doing the
+ * §5.1 STEP 5, GENERATED WHERE THE STANDARD GENERATES IT — at the read, from the environment doing the
  * reading. It reads §8.1.3.1's TOP-LEVEL ORIGIN, which is a FIELD OF THE ENVIRONMENT and not a derivation of
  * its top-level creation URL; HTML says exactly that at the field ("This is distinct from the top-level
  * creation URL's origin when sandboxing, workers, and worklets are involved"), and this component used to run
@@ -214,47 +210,50 @@ static const Origin *permission_key(JSContext *ctx)
     return window_proxy_top_level_origin(nav);
 }
 
-/* §3.2's "whose key is EQUAL TO key given descriptor", which for every feature registered above is the DEFAULT
-   permission key comparison algorithm — "Return key1 is same origin with key2" — and therefore §7.1.1, whose
-   step 1 compares IDENTITY. It is asked at every store touch rather than once per realm, because that is when
-   §5.1 generates a key at all; and the store holds ONE, so what this asserts is that this agent has exactly
-   one top-level origin to be keyed by. It NAMES what a second one means, which is not a peer instance: an
-   instance is (browsing-context group, origin) and a browsing-context group can hold several top-level
-   traversables, so a cross-origin frame's instance that also opens a popup legitimately holds two. */
-static void permission_key_assert(JSContext *ctx)
+/* Permissions §3.2 Permission Store: "whose key is equal to key given descriptor", which for every feature
+   registered above is the default permission key comparison algorithm, "key1 is same origin with key2".
+   `list` is one descriptor's entries; answers the index of the entry keyed by `key`, or the list's length. */
+static uint32_t permission_entry_find(JSContext *ctx, JSValueConst list, const Origin *key)
 {
-    const Origin *key = permission_key(ctx);
+    uint32_t n = 0, i;
+    JSValue len = JS_GetPropertyStr(ctx, list, "length");
 
-    if (!g_key)
-        g_key = key;
-    DCHECK(origin_same(g_key, key),
-           "§5.1 step 5 generated a permission key this agent's store is not keyed by. §3.2's store is a LIST "
-           "of entries each carrying its own key, and this one collapses that to a single key per descriptor "
-           "because one instance has one origin — but §8.1.3.1's TOP-LEVEL origin is a different fact from "
-           "this agent's own, and an instance holding both a NESTED document (keyed by its embedder's top) "
-           "and a top-level traversable it opened (keyed by its own) holds two of them. BUILD the keyed "
-           "store: §3.2's entry carries its key, get/set compare with the feature's permission key comparison "
-           "algorithm, and this assert becomes that lookup");
+    JS_ToUint32(ctx, &n, len);
+    JS_FreeValue(ctx, len);
+    for (i = 0; i < n; i++) {
+        JSValue e = JS_GetPropertyUint32(ctx, list, i), id = JS_GetPropertyUint32(ctx, e, 0);
+        uint32_t k = 0;
+
+        DCHECK(JS_IsNumber(id), "a permission store entry carries no key handle; set is its only writer");
+        JS_ToUint32(ctx, &k, id);
+        JS_FreeValue(ctx, id);
+        JS_FreeValue(ctx, e);
+        if (origin_same(origin_by_id(k), key)) return i;
+    }
+    return n;
 }
 
 /* ---- §3.2's store ---------------------------------------------------------------------------------------- */
 
 int permission_store_get(JSContext *ctx, const PermissionDescriptor *d)
 {
-    JSValue v;
+    JSValue list, e, v;
     const char *s;
+    uint32_t at;
     int state;
 
     DCHECK(g_ready, "§3.2's store was read before permission_store_init built it");
     DCHECK(d->feature >= 0 && d->feature < PF_N, "§3.2's store was asked about a feature §4's registry has no "
                                                  "row for — a descriptor is built from that registry and "
                                                  "nowhere else");
-    permission_key_assert(ctx);
-    v = JS_GetPropertyUint32(ctx, g_store, (uint32_t)PF_SLOT(d));
-    if (JS_IsUndefined(v)) {
-        JS_FreeValue(ctx, v);
-        return -1;                         /* §3.2's "Return null" — no entry, which is not the same as prompt */
-    }
+    list = JS_GetPropertyUint32(ctx, g_store, (uint32_t)PF_SLOT(d));
+    if (JS_IsUndefined(list)) return -1;   /* §3.2's "Return null" — no entry, which is not the same as prompt */
+    at = permission_entry_find(ctx, list, permission_key(ctx));
+    e = JS_GetPropertyUint32(ctx, list, at);
+    JS_FreeValue(ctx, list);
+    if (JS_IsUndefined(e)) return -1;
+    v = JS_GetPropertyUint32(ctx, e, 1);
+    JS_FreeValue(ctx, e);
     s = JS_ToCString(ctx, v);
     JS_FreeValue(ctx, v);
     state = permission_state_of(s);
@@ -274,6 +273,8 @@ void permission_store_set(JSContext *ctx, const PermissionDescriptor *din, int s
 {
     PermissionDescriptor c = *din;
     const PermissionDescriptor *d = &c;
+    const Origin *key;
+    JSValue list, entry;
     int fixed;
 
     DCHECK(g_ready, "§3.2's store was written before permission_store_init built it");
@@ -287,11 +288,22 @@ void permission_store_set(JSContext *ctx, const PermissionDescriptor *din, int s
                       "since §5.1 answers the constraint ahead of the store, so writing one is a decision "
                       "about a world the standard says cannot exist");
     (void)fixed;
-    permission_key_assert(ctx);
-    /* §3.2: "If the user agent's permission store contains an entry whose descriptor is descriptor, and whose
-       key is equal to key given descriptor, REPLACE that entry"; otherwise append. One slot per descriptor is
-       both halves of that at once — the entry can appear "at most once in this list" by construction. */
-    JS_SetPropertyUint32(ctx, g_store, (uint32_t)PF_SLOT(d), JS_NewString(ctx, permission_state_str(state)));
+    /* §3.2 set a permission store entry: newEntry replaces the entry whose descriptor is descriptor and whose
+       key is equal to key given descriptor, and is appended otherwise. The key is §5.1 step 5's, generated from
+       the environment doing the write. */
+    key = permission_key(ctx);
+    list = JS_GetPropertyUint32(ctx, g_store, (uint32_t)PF_SLOT(d));
+    if (JS_IsUndefined(list)) {
+        list = JS_NewArray(ctx);
+        CHECK(!JS_IsException(list), "a descriptor's permission store entries could not be allocated");
+        JS_SetPropertyUint32(ctx, g_store, (uint32_t)PF_SLOT(d), JS_DupValue(ctx, list));
+    }
+    entry = JS_NewArray(ctx);
+    CHECK(!JS_IsException(entry), "a permission store entry could not be allocated");
+    JS_SetPropertyUint32(ctx, entry, 0, JS_NewUint32(ctx, origin_id(key)));
+    JS_SetPropertyUint32(ctx, entry, 1, JS_NewString(ctx, permission_state_str(state)));
+    JS_SetPropertyUint32(ctx, list, permission_entry_find(ctx, list, key), entry);
+    JS_FreeValue(ctx, list);
 
 #if APICLIENT_DEV
     /* §4's PARTIAL ORDER, ASSERTED WHERE BOTH HALVES OF IT ARE KNOWN. "If descriptorA is stronger than
@@ -717,11 +729,6 @@ void permission_store_init(JSContext *ctx)
     CHECK(!JS_IsException(g_store), "§3.2's permission store could not be allocated");
     g_sources = JS_NewArray(ctx);
     CHECK(!JS_IsException(g_sources), "the permission sources record could not be allocated");
-    /* THE KEY CANNOT BE GENERATED HERE. §5.1 step 5 reads the ENVIRONMENT's top-level origin, and this
-       declaration runs before this agent has a realm, let alone a navigable carrying the field — so it is
-       generated where the standard generates it, at the read, and the first read is what this store is keyed
-       by from then on. */
-    g_key = NULL;
     /* §5.1 STEP 8's VALUE FOR EVERY FEATURE, MINTED WITH THE AGENT. Built here and not lazily on the first
        query for the reason core/frame/navigator.c builds its record with the realm: a value minted on first
        read is minted inside whichever flow happened to ask first, and that flow's baseline becomes every other
@@ -754,9 +761,6 @@ void permission_store_free(void)
     JS_FreeValueRT(g_rt, g_store);
     JS_FreeValueRT(g_rt, g_sources);
     g_store = g_sources = JS_UNDEFINED;
-    /* THE KEY IS AN ORIGIN AND ORIGINS GO WITH THE AGENT (origin_release), so there is nothing here to free —
-       only the pointer to drop, so the next agent's first read generates its own. */
-    g_key = NULL;
     g_ready = 0;
     g_rt = NULL;
     /* §4's per-feature ALGORITHMS are the agent's, declared by the components that own the features — so they
