@@ -1,7 +1,7 @@
-/* THE LIVE-RANGE REGISTRY DOCUMENT: after a fork on an attacker-chosen fragment each arm creates a Range whose
+/* The live-range registry document: after a fork on an attacker-chosen fragment each arm creates a Range whose
    start is offset 2 in a container both arms share, then parks on a reply, removes the container's first child
-   (DOM §5.5's live range pre-remove steps move its own range to 1), parks again and reports its range's start
-   offset. Both arms create before either removes, since each parks between the two, so a live-range table that
+   (DOM §5.6 "Interface Range"'s live range pre-remove steps move its own range to 1), parks again and reports its
+   range's start offset. Both arms create before either removes, since each parks between the two, so a live-range table that
    is not filtered by the asking timeline moves an arm's range by its sibling's removal too and it reports 0.
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */

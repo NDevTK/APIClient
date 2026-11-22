@@ -84,7 +84,7 @@ static JSClassID g_global_names_slot;
 /* HR-TIME §4's TIME ORIGIN OF THIS REALM'S ENVIRONMENT, stated by its creator for the URL's reason: a field of
    the environment, settled at the build and read by an intrinsic (hr_time's) while the list is installing. */
 static JSClassID g_time_origin_slot;
-/* THE TIMELINE THAT BUILT THIS REALM, as [doc, session, serial, epoch] of its FlowCreation: the running flow's
+/* The timeline that built this realm, as [doc, session, serial, epoch] of its FlowCreation: the running flow's
    creation at the build, or WORLD_NONE's zeros outside every flow. A realm a flow builds is a creation of that flow, which its
    delta does not capture, so the runtime holds it for every flow while it exists only in the builder's lineage. */
 static JSClassID g_building_world_slot;
