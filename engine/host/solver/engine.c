@@ -7604,11 +7604,13 @@ static long g_orphan_claims_met, g_orphan_claims_unmet;
    their seed ahead of the cursor, which leave the recorded path at the call: the replay could reach no further. */
 static long g_orphan_resumes_built, g_orphan_resumes_off_record;
 /* The same round trip for waits this session seated on its own @S candidates (engine_orphan_wait_seat): members
-   seated and members handed a body. Kept apart from the inherited pair, which states a residue's round trip. */
-static long g_orphan_waits_seated, g_orphan_waits_met;
-/* And for the waits an unwritten drive's rebuild reopened (engine_sale_rebuild): chain members waiting and members
-   handed a body. A rebuilt member's hand-overs are counted here whatever population first seated its wait. */
-static long g_orphan_waits_rebuilt, g_orphan_rebuilt_met;
+   seated, members handed a body, and claimants that finished without one. Kept apart from the inherited pair,
+   which states a residue's round trip. */
+static long g_orphan_waits_seated, g_orphan_waits_met, g_orphan_waits_unmet;
+/* And for the waits an unwritten drive's rebuild reopened (engine_sale_rebuild): chain members waiting, members
+   handed a body, and claimants that finished without one. A rebuilt member's claims are counted here whatever
+   population first seated its wait. */
+static long g_orphan_waits_rebuilt, g_orphan_rebuilt_met, g_orphan_rebuilt_unmet;
 /* Whether any claim is still open: a latch set by a walk that found none, rather than a counter that flow_remove,
    flow_release and the park would all have to decrement. cold_resume opens claims before any flow is picked, and
    engine_orphan_wait_seat reopens the latch for a candidate it seats. An unwritten drive its pick rebuilt waits
@@ -7719,6 +7721,23 @@ static void engine_orphan_claim_met(JSContext *ctx, Flow *fl, JSValueConst fn, i
            "more orphan claims were satisfied than the cold tier rebuilt, this session seated or its sales' "
            "rebuilds reopened — a claim belongs to the one flow its 'o' record, its seat or its rebuild named, "
            "so a second holder is a fork that copied the wait (engine_sibling_assemble)");
+}
+
+/* Counts the claimant `f`, finishing still waiting, in the population engine_orphan_claim_met would have counted
+   its hand-over in. A seated candidate's payload may steer its replay past the body's creation, a legitimate miss;
+   only an inherited claim's loss is the residue's round-trip verdict. A seated or rebuilt episode opened at most
+   one wait per chain member and each member ends at most once, met or with its claimant's finish. */
+static void engine_orphan_claim_lost(const Flow *f) {
+    DCHECK(f->orphan_want && JS_IsUndefined(f->orphan_claim_fn),
+           "a claim was counted lost on a flow that is not a drive waiting for a body");
+    if (f->rebuilt) g_orphan_rebuilt_unmet++;
+    else if (orphan_wait_seated(f)) g_orphan_waits_unmet++;
+    else g_orphan_claims_unmet++;
+    DCHECK(g_orphan_waits_met + g_orphan_waits_unmet <= g_orphan_waits_seated &&
+               g_orphan_rebuilt_met + g_orphan_rebuilt_unmet <= g_orphan_waits_rebuilt,
+           "more seated or rebuilt orphan claims ended, met or lost, than this session seated or its sales' "
+           "rebuilds reopened — a claim belongs to the one flow its seat or its rebuild named, so a second "
+           "holder is a fork that copied the wait (engine_sibling_assemble)");
 }
 
 static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64_t hash) {
@@ -12566,9 +12585,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                            "engine_orphan_resume's second rung, below the owed rest, builds on that pair, so "
                            "reaching the exit in that state means the two reads disagree and the drive's call "
                            "would be built by nobody");
-                    /* A seated candidate's payload may steer its replay past the body's creation, which is a
-                       legitimate miss and not a residue's loss. */
-                    if (!orphan_wait_seated(f)) g_orphan_claims_unmet++;
+                    engine_orphan_claim_lost(f);
                 }
                 /* And it may not finish holding an un-notified rejection, the other half of the job assertion
                    above. HTML §8.1.4.7 Unhandled promise rejections' notify runs at the end of every microtask
@@ -18386,8 +18403,8 @@ void solver_agent_free(JSContext *ctx)
        first session's round trip and skip the routing walk on a frontier just rebuilt with claims in it. */
     g_orphan_claims_met = 0; g_orphan_claims_unmet = 0; g_orphan_claims_closed = 0;
     g_orphan_resumes_built = 0; g_orphan_resumes_off_record = 0;
-    g_orphan_waits_seated = 0; g_orphan_waits_met = 0;
-    g_orphan_waits_rebuilt = 0; g_orphan_rebuilt_met = 0;
+    g_orphan_waits_seated = 0; g_orphan_waits_met = 0; g_orphan_waits_unmet = 0;
+    g_orphan_waits_rebuilt = 0; g_orphan_rebuilt_met = 0; g_orphan_rebuilt_unmet = 0;
     g_park_refused = 0;
     attr_shadow_free(ctx);
     endpoint_free();
