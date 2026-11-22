@@ -3997,6 +3997,7 @@ void flow_release(JSContext *ctx, Flow *f) {
     for (int i = 0; i < f->op_log_n; i++) free(f->op_log[i]);
     free(f->op_log); f->op_log = NULL; f->op_log_n = f->op_done = 0;
     free(f->op_open); f->op_open = NULL;
+    free(f->op_at); f->op_at = NULL;
     /* And the routed deliveries, one release for the array and every [record, senderOrigin, due] entry; that they
        are gone is asserted above and by the caller. */
     JS_FreeValue(ctx, f->deliver_q); f->deliver_q = JS_UNDEFINED;

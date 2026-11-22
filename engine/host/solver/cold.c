@@ -1314,7 +1314,12 @@ static char *park_rows_text(const Flow *f)
         JS_FreeCString(qctx, rec); JS_FreeCString(qctx, org);
         JS_FreeValue(qctx, rv); JS_FreeValue(qctx, ov); JS_FreeValue(qctx, e);
     }
-    for (k = 0; k < f->op_log_n; k++) park_rows_put(&out, &len, 'M', f->op_log[k], "");
+    for (k = 0; k < f->op_log_n; k++) {
+        char at[24];
+
+        snprintf(at, sizeof at, "%lld", (long long)f->op_at[k]);
+        park_rows_put(&out, &len, 'M', f->op_log[k], at);
+    }
     return out;
 }
 
@@ -3204,14 +3209,18 @@ void cold_park_flow(Flow *f)
             JS_FreeValue(qctx, e);
         }
     }
-    /* And the operations its path took, in take order, each marked whether this run had performed it (a member
-       parked mid-replay still owes the rest), which its replay re-performs where each one's arrival slot stands
-       (flow.h's `op_log`). */
+    /* And the operations its path took, in take order, as `M<0|1><take clock>,<record hex>`: whether this run had
+       performed it (a member parked mid-replay still owes the rest), and the reply clock its take stood at, where its
+       replay re-performs it once the arrival slot stands there too (flow.h's `op_log`, `op_at`). */
     for (int k = 0; k < f->op_log_n; k++) {
+        char at[24];
+
         DCHECK(!f->op_open[k], "a parked path's log holds an operation still owing its peer an answer — the "
                                "hand-back before every park drops each one (perform_log_handed_back)");
         park_open_rec();
         park_str(k < f->op_done ? "M1" : "M0");
+        snprintf(at, sizeof at, "%lld,", (long long)f->op_at[k]);
+        park_str(at);
         park_hex(f->op_log[k]);
         g_parked_census.performed++;
     }
@@ -5236,14 +5245,18 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
         } else if (kind == 'M') {
             /* An operation the flow written before it took, which its replay re-performs, and a restore too unless
                its parked run had performed it. */
-            char *record;
+            char *record, *ep;
+            long long at;
 
             DCHECK(last_flow != NULL && m.f == last_flow,
                    "a park document holds an operation taken before any flow — an 'M' record belongs to the flow "
                    "written immediately before it");
             CHECK(q < end && (*q == '0' || *q == '1'), "cold: an 'M' record does not say whether it was performed");
-            record = park_unhex(q + 1, end);
-            engine_perform_rebuilt(last_flow, record, m.restores && *q == '1');
+            at = strtoll(q + 1, &ep, 10);
+            CHECK(ep > q + 1 && ep < end && *ep == ',' && at >= 0,
+                  "cold: an 'M' record does not state the reply clock its take stood at");
+            record = park_unhex(ep + 1, end);
+            engine_perform_rebuilt(last_flow, record, (int64_t)at, m.restores && *q == '1');
             free(record);
             c->performed++;
         } else if (kind == 'k') {

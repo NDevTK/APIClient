@@ -3708,18 +3708,25 @@ static uint64_t perform_what(const char *record)
     return h;
 }
 
-/* `f`'s path took `record` (flow.h's `op_log`). */
-static void perform_log_push(Flow *f, const char *record)
+/* `f`'s path took `record` with its reply clock at `at` (flow.h's `op_log`, `op_at`). */
+static void perform_log_push(Flow *f, const char *record, int64_t at)
 {
     char **grown = reclaim_realloc(f->op_log, (size_t)(f->op_log_n + 1) * sizeof *grown);
     unsigned char *open;
+    int64_t *ats;
 
+    DCHECKF(at >= 0, "a cross-agent operation's take was logged at reply clock %lld — the clock only climbs from 0",
+            (long long)at);
     CHECK(grown != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_log = grown;
     open = reclaim_realloc(f->op_open, (size_t)(f->op_log_n + 1));
     CHECK(open != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_open = open;
     f->op_open[f->op_log_n] = 0;
+    ats = reclaim_realloc(f->op_at, (size_t)(f->op_log_n + 1) * sizeof *ats);
+    CHECK(ats != NULL, "engine: OOM logging a cross-agent operation the path took");
+    f->op_at = ats;
+    f->op_at[f->op_log_n] = at;
     f->op_log[f->op_log_n] = reclaim_strdup(record);
     CHECK(f->op_log[f->op_log_n] != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_log_n++;
@@ -3735,7 +3742,7 @@ static void perform_log_fork(Flow *sib, const Flow *parent)
     DCHECK(sib->op_log == NULL && sib->op_log_n == 0, "a fork's arm already held a log of operations taken");
     for (int i = 0; i < parent->op_log_n; i++)
         if (parent != g_perform_taker || i != g_perform_at) {
-            perform_log_push(sib, parent->op_log[i]);
+            perform_log_push(sib, parent->op_log[i], parent->op_at[i]);
             sib->op_open[sib->op_log_n - 1] = parent->op_open[i];
         }
     sib->op_done = parent->op_done;
@@ -3756,6 +3763,7 @@ static void perform_log_handed_back(Flow *f, int n)
             continue;
         }
         f->op_log[k] = f->op_log[i];
+        f->op_at[k] = f->op_at[i];
         f->op_open[k++] = 0;
     }
     DCHECKF(dropped == n, "a hand-back took %d started rows and the log held %d operations owing an answer — a row "
@@ -3765,51 +3773,83 @@ static void perform_log_handed_back(Flow *f, int n)
 }
 
 /* The running flow `f` takes `record` here: its log holds it as performed, and the take lands its arrival slot
-   (decide_arrival_landed), which flow_perform_due held it for. After the fork that mints the arm never asked. */
+   (decide_arrival_landed), which flow_perform_due held it for. After the fork that mints the arm never asked. A
+   re-execution below a rebuild's recorded coordinate is its parked path byte for byte, so it takes an owed entry at
+   the reply clock that path took it at. */
 static void perform_taken(Flow *f, const char *record)
 {
+    const int64_t now = engine_reply_clock(f);
+
     DCHECK(g_perform_taker == f, "an operation's take was recorded on a flow that is not taking one");
     DCHECK(g_perform_at < 0 ? f->op_done == f->op_log_n : g_perform_at == f->op_done,
            "an operation was taken out of its path's order — a peer's question is taken only once the replay has "
            "re-performed every operation its record owes");
-    if (g_perform_at < 0) perform_log_push(f, record);
+    DCHECKF(g_perform_at < 0 || !flow_in_prefix(f) || now == f->op_at[g_perform_at],
+            "a rebuilt member re-performed the operation its path took at reply clock %lld at %lld — its replay met "
+            "a peer's question at another boundary than its parked path did",
+            (long long)(g_perform_at < 0 ? -1 : f->op_at[g_perform_at]), (long long)now);
+    if (g_perform_at < 0) perform_log_push(f, record, now);
     g_perform_at = f->op_done++;
     g_perform_taker = NULL;
     decide_arrival_landed(PERFORM_TAKEN, perform_what(record));
 }
 
 /* See engine.h. The performed entries are a prefix of the log, since a run re-performs its owed ones in order. */
-void engine_perform_rebuilt(Flow *f, const char *record, bool performed)
+void engine_perform_rebuilt(Flow *f, const char *record, int64_t at, bool performed)
 {
     DCHECK(f != NULL && record != NULL && *record, "an operation the cold tier read names no flow or no record");
     DCHECK(!performed || f->op_done == f->op_log_n,
            "a rebuilt member's log holds a performed operation after an owed one — a run re-performs its owed "
            "operations in take order");
-    perform_log_push(f, record);
+    DCHECKF(f->op_log_n == 0 || f->op_at[f->op_log_n - 1] <= at,
+            "a rebuilt member's log takes an operation at reply clock %lld after one at %lld — takes are logged in "
+            "path order and the clock only climbs", (long long)at, (long long)f->op_at[f->op_log_n - 1]);
+    perform_log_push(f, record, at);
     if (performed) f->op_done = f->op_log_n;
 }
 
 /* See engine.h. */
-void engine_perform_route_owed(Flow *f, char *const *log, int n)
+void engine_perform_route_owed(Flow *f, char *const *log, const int64_t *at, int n)
 {
     DCHECK(f != NULL && f->op_done == f->op_log_n && f->op_log_n <= n,
            "a candidate owes operations before its route's are handed it, or holds more than its route took");
     for (int i = 0; i < f->op_log_n; i++)
         DCHECK(!strcmp(f->op_log[i], log[i]), "a cut arm's operations taken are not a prefix of its route's — the "
                                               "route's path extends the snapshot's history");
-    for (int i = f->op_log_n; i < n; i++) perform_log_push(f, log[i]);
+    for (int i = f->op_log_n; i < n; i++) perform_log_push(f, log[i], at[i]);
 }
 
-/* Whether `f` (switched in) takes an operation at this boundary: the oldest its replay owes, or else the oldest
-   queued, once its recorded slot is not ahead of the cursor (decide_arrival_ahead). A fresh one waits for a replay
-   to pass the record, which holds no slot for it. */
+/* Whether `f` (switched in) takes an operation at this boundary: the oldest its replay owes, once its reply clock has
+   reached the point its path took it at and its recorded slot is not ahead of the cursor (decide_arrival_ahead), or
+   else the oldest queued, once its slot is not ahead. A fresh one waits for a replay to pass the record, which holds
+   no slot for it.
+   Named residual. Not covered: a question the zone re-asks after a park's hand-back (perform_log_handed_back) is held
+   by its slot alone, since the hand-back drops its take's clock with its entry. Next diff builds: the handed-back
+   take kept in the log with its clock, matched by the re-ask's record. Absence shows as: a rebuilt member whose
+   re-asked operation is taken at a boundary its parked path did not take it at, read off its stand or work series. */
+/* Whether the entry `f`'s replay owes next waits for its clock alone: its take point lies ahead of the clock and
+   before the next answer's and the oldest routed record's due points, and its slot is not ahead of the cursor. */
+static int flow_perform_clock_owed(const Flow *f)
+{
+    int64_t at;
+
+    if (f->op_done >= f->op_log_n) return 0;
+    at = f->op_at[f->op_done];
+    return at > engine_reply_clock(f) &&
+           (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
+           (!flow_deliver_pending(f) || f->hold_on || flow_deliver_due(f, 0) > at) &&
+           !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
+}
+
 static int flow_perform_due(JSContext *ctx, const Flow *f)
 {
     JSValue e, rv;
     const char *record;
     int due;
 
-    if (f->op_done < f->op_log_n) return !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
+    if (f->op_done < f->op_log_n)
+        return engine_reply_clock(f) >= f->op_at[f->op_done] &&
+               !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
     if (flow_perform_pending(f) == 0) return 0;
     e = JS_GetPropertyUint32(ctx, f->perform_q, 0);
     rv = JS_GetPropertyUint32(ctx, e, 0);
@@ -12072,6 +12112,18 @@ static int flow_step(JSContext *ctx, Flow *f) {
                nothing else to run: the flow waits for the record as for an answer, its clock moving to the
                record's due point, after which the delivery rung takes it. A replaying arm delivers where its
                frozen path did instead (flow_deliver_head_ready). */
+            /* An operation the replay owes, whose take point is ahead of the clock and of every other due point,
+               and nothing else to run: the flow waits for the peer's question as for an answer, its clock moving to
+               the point (flow_perform_due). A rebuild's own path never waits here: the run that recorded it took
+               the question at the first boundary after its arrival, at whatever clock that boundary stood. */
+            else if (flow_perform_clock_owed(f)) {
+                DCHECK(!flow_in_prefix(f),
+                       "a rebuilt member's replay waited for an operation its parked path took without waiting — "
+                       "the replay stands at a boundary with less run than its path had when it took the question");
+                engine_reply_wait(f, f->op_at[f->op_done] - engine_reply_clock(f));
+                g_step_unit = STEP_UNIT_OPERATION_CLOCK_MOVE;
+                return 0;
+            }
             else if (flow_deliver_pending(f) && !f->hold_on &&
                      flow_deliver_due(f, 0) > engine_reply_clock(f) &&
                      (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > flow_deliver_due(f, 0))) {

@@ -798,12 +798,14 @@ void engine_route(JSContext *ctx, const char *record, const char *sender_origin,
    and never delivered is a loss this census states. */
 void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, const char *sender_origin,
                            int64_t due);
-/* Append an operation the cold tier read off `f`'s path to its log (flow.h's `op_log`): `performed` when the member
-   is restored and its parked run had performed it, so its delta holds what the program did; owed otherwise. */
-void engine_perform_rebuilt(struct Flow *f, const char *record, bool performed);
-/* A candidate `f` standing on a route whose path took the operations `log` (`n` of them, its flow.h `op_log`):
-   those past what `f` already holds (a cut arm holds its snapshot's, a prefix) are owed to its replay. */
-void engine_perform_route_owed(struct Flow *f, char *const *log, int n);
+/* Append an operation the cold tier read off `f`'s path to its log (flow.h's `op_log`), taken at reply clock `at`:
+   `performed` when the member is restored and its parked run had performed it, so its delta holds what the program
+   did; owed otherwise. */
+void engine_perform_rebuilt(struct Flow *f, const char *record, int64_t at, bool performed);
+/* A candidate `f` standing on a route whose path took the operations `log` at the reply clocks `at` (`n` of them,
+   its flow.h `op_log` and `op_at`): those past what `f` already holds (a cut arm holds its snapshot's, a prefix) are
+   owed to its replay. */
+void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *at, int n);
 /* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
    it left and the deepest program it started are this document's, raised into the row census (the deepest row
    left, the deepest program started) as ENGINE_LEAVE_ROW and the compile raise them for a cursor moved here. */

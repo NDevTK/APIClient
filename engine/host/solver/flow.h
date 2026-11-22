@@ -911,9 +911,12 @@ typedef struct Flow {
        flow_perform) and the park writes as 'M' records. Entries below `op_done` this run has performed; a rebuild
        by re-execution sets it to 0 and re-performs each where its slot stands, answering no peer. `op_open` marks
        an entry whose program still owes its peer the answer; a park's hand-back drops such an entry, since the zone
-       asks it again. Owned, copied at a fork. */
+       asks it again. `op_at` is the reply clock each take stood at (engine_reply_clock), the arrival's point on the
+       path: a replay takes the entry once its clock has reached it, since question order alone does not separate two
+       boundaries no question stands between. Owned, copied at a fork. */
     char **op_log;
     unsigned char *op_open;
+    int64_t *op_at;
     int op_log_n, op_done;
 
     /* Dev-only stamps for the assertion sub-linear ordering rests on: a member not holding the thread cannot
