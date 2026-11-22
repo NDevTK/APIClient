@@ -72,6 +72,9 @@ void             xml_document_load_abort(XmlDocumentLoad *load);
 /* The step for a driver whose Document has its realm: HTML §14.2's preparation at a `script` end tag reports the
    immediate execution it owes in `script` (empty on entry), and the driver runs it before the next step. */
 void             xml_document_load_step_to_script(XmlDocumentLoad *load, ScriptImmediate *script);
+/* Whether the load stands at a `script` element's end tag, owing §14.2's microtask checkpoint before the step that
+   prepares it. */
+bool             xml_document_load_at_script(const XmlDocumentLoad *load);
 /* A fork's copy for a sibling arm (its parse copied, core/xml/xml_parse.h), whose walks are claimed by the flow
    that takes its first step; and the release of an arm torn down while its flow is not switched in, which writes
    into no tree. Both arms' trees hold the nodes the load names (its partial tree's discard cursor, a `script`

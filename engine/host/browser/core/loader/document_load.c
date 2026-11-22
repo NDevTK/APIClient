@@ -263,6 +263,23 @@ void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *s
     html_parser_arm_leave(ctx, load->document, snap, epoch);
 }
 
+bool document_load_at_script_end(const DocumentLoad *load)
+{
+    DCHECK(load != NULL, "document_load_at_script_end was asked of no load");
+    switch (load->arm) {
+    case DOC_LOAD_HTML: return html_parse_run_at_script_end(load->u.html);
+    case DOC_LOAD_XML:  return xml_document_load_at_script(load->u.xml);
+    case DOC_LOAD_TEXT: return false;
+    case DOC_LOAD_MULTIPART:
+    case DOC_LOAD_MEDIA:
+    case DOC_LOAD_EXTERNAL:
+        break;
+    }
+    DFAIL("a load with no loader was asked whether it stands at a `script` end tag — document_load_begin returns "
+          "NULL for those");
+    return false;
+}
+
 lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch)
 {
     lxb_html_document_t *document;

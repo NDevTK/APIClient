@@ -18,7 +18,7 @@ void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_doc
     document_load_parser_stand(document_realm_of(lxb_dom_interface_node(dom)), true);
 }
 
-DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t)
+DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t, JSStepHdr *hdr)
 {
     JSContext *realm;
     lxb_status_t st;
@@ -45,6 +45,12 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t)
     if (!document_load_ended(t->load)) {
         ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
 
+        /* "Perform a microtask checkpoint", then prepare: HTML §13.2.6.4.8's step 1 for a "script" end tag, whose
+           condition (the execution context stack is empty) step_checkpoint_run asks, and §14.2's end-tag step. It
+           runs what the parse's own inserts queued since the last checkpoint (a MutationObserver's notify), and
+           the fill re-entered after it takes the step that prepares. */
+        if (document_load_at_script_end(t->load) && step_checkpoint_run(ctx, hdr) != 0)
+            return DOCUMENT_PARSE_CHECKPOINT;
         document_load_step_to_script(ctx, t->load, &t->psnap, &t->pepoch, &imm);
         if (imm.text) {
             html_script_exec_begin(&t->exec, &imm);
@@ -156,9 +162,11 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
     STEP_JUMP(ROOT_PARSE_FILL);
 
     STEP_ARM(ROOT_PARSE_FILL);
-    switch (document_parse_task_fill(ctx, &s->parse)) {
+    switch (document_parse_task_fill(ctx, &s->parse, &s->hdr)) {
     case DOCUMENT_PARSE_FILLED:
         return JS_STEP_YIELD;
+    case DOCUMENT_PARSE_CHECKPOINT:
+        return JS_STEP_CHECKPOINT;   /* re-entered at this stage once the microtask queue is empty */
     case DOCUMENT_PARSE_PAUSED:
         STEP_GOTO(s->hdr.stage, ROOT_PARSE_RUN, NULL);
         return JS_STEP_YIELD;

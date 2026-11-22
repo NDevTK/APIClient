@@ -2450,6 +2450,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/textrest.h"
 #include "fixture/childremoverest.h"
 #include "fixture/insertrecord.h"
+#include "fixture/parsecheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/mixinrest.h"
 #include "fixture/adoptrest.h"
@@ -3363,6 +3364,7 @@ TF_DOCS[] = {
     { "textrest", HTML_TEXTREST },
     { "childremoverest", HTML_CHILDREMOVEREST },
     { "insertrecord", HTML_INSERTRECORD },
+    { "parsecheckpoint", HTML_PARSECHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "mixinrest", HTML_MIXINREST },
     { "adoptrest", HTML_ADOPTREST },
@@ -11817,26 +11819,30 @@ static int hostreq_answer_all(JSContext *ctx)
                 if ((size_t)(end - asked) >= sizeof FIXTURE_CROSS_SITE - 1 &&
                     !memcmp(asked, FIXTURE_CROSS_SITE, sizeof FIXTURE_CROSS_SITE - 1))
                     g_docfetch_cross_site++;
-                bool cookie_doc = false, reject_doc = false;
+                bool cookie_doc = false, reject_doc = false, xml_doc = false;
                 size_t ask_len = (size_t)(end - asked), ak;
                 bool own_doc = tf_own_document_at(asked, ask_len);
                 for (ak = 0; ak + 11 <= ask_len && !cookie_doc; ak++)
                     cookie_doc = !memcmp(asked + ak, "/cookieload", 11);
                 for (ak = 0; ak + 8 <= ask_len && !reject_doc; ak++)
                     reject_doc = !memcmp(asked + ak, "/rejload", 8);
+                for (ak = 0; ak + 14 <= ask_len && !xml_doc; ak++)
+                    xml_doc = !memcmp(asked + ak, "/xmlcheckpoint", 14);
                 /* Fetch §2.2.6's response record (fetch_reply_new), as the trusted zone answers a same-origin load:
                    status 200, no headers (the bytes come out of a string literal), the document's bytes, and a URL
                    list of the address asked, since this fixture follows no redirect. */
                 {
-                    const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT : DOC;
+                    const char *docb = own_doc ? g_doc : cookie_doc ? DOC_COOKIE : reject_doc ? DOC_REJECT
+                                     : xml_doc ? PARSECHECKPOINT_XML : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
-                                : reject_doc ? sizeof DOC_REJECT - 1 : sizeof DOC - 1;
+                                : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
+                                : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
                     HeaderList none = { 0 };
 
                     CHECK(url != NULL, "the fixture could not copy a document load's address");
-                    v = fetch_reply_new(ctx, 200, "OK", &none, docb, docn, (const char *const *)&url, 1, "text/html",
-                                        "basic");
+                    v = fetch_reply_new(ctx, 200, "OK", &none, docb, docn, (const char *const *)&url, 1,
+                                        xml_doc ? "application/xhtml+xml" : "text/html", "basic");
                     free(url);
                 }
                 /* This fixture holds no response for a later provision record (`-`). */
@@ -20949,6 +20955,30 @@ TF_UNIT void probes_childremoverest(const char *js, Probe *tab, int *n) {
         { "childnode-remove-sibling-tree", kt, "crBox.remove()", SESS_EXPLORE, kwhy },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+/* The rows of the `parsecheckpoint` document (fixture/parsecheckpoint.h): what the second script of each page
+   logged, every value Chrome 153.0.8010.12's. */
+TF_UNIT void probes_parsecheckpoint(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *param, *why; } R[] = {
+        { "parsecheckpoint-html", "h",
+          "HTML §13.2.6.4.8 'The \"text\" insertion mode', an end tag whose tag name is \"script\", step 1: the "
+          "microtask checkpoint before the second script's preparation runs the observer the parser's inserts "
+          "queued (p1.mo2, as Chrome 153.0.8010.12 logs)" },
+        { "parsecheckpoint-xml", "x",
+          "HTML §14.2 \"Parsing XML documents\": the XML parser performs a microtask checkpoint, and then prepares "
+          "the script element, so the observer the parser's inserts queued runs first (p1.mo2, as Chrome "
+          "153.0.8010.12 logs)" },
+    };
+
+    for (int i = 0; i < (int)COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, !!strstr(js, "\"/api/parsecheckpoint\""),
+                 "NOT REACHED: there is no /api/parsecheckpoint record, so no second script ran");
+        fold_row(&tt, &why, param_value_is(js, "/api/parsecheckpoint", R[i].param, "p1.mo2"), R[i].why);
+        const Probe row[] = { { R[i].row, tt, "/api/parsecheckpoint", SESS_EXPLORE, why } };
+        probes_append(tab, n, row, 1);
+    }
 }
 
 /* The rows of the `insertrecord` document (fixture/insertrecord.h): one per member, each the records and children
@@ -38561,6 +38591,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_textrest);
     PROBES_DOC(probes_childremoverest);
     PROBES_DOC(probes_insertrecord);
+    PROBES_DOC(probes_parsecheckpoint);
     PROBES_DOC(probes_fragrest);
     PROBES_DOC(probes_mixinrest);
     PROBES_DOC(probes_adoptrest);

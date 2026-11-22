@@ -12,10 +12,11 @@
  * else. So the parse is one question and this is another, asked by the one caller that has to ask it.
  *
  * WHAT §14.2 SAYS, IN ITS OWN WORDS, AND WHICH HALF LANDS WHERE. "When an XML parser with XML scripting
- * support enabled creates a script element, it must have its parser document set and its force async set to
- * false. If the parser was created as part of the XML fragment parsing algorithm, then the element's already
- * started must be set to true. When the element's end tag is subsequently parsed, the user agent must perform
- * a microtask checkpoint, and then prepare the script element."
+ * support enabled creates a script element, it must have its parser document and intended document set to the
+ * Document with which the parser is associated, and its force async set to false. [...] When the user agent
+ * finishes parsing the children of the script element because its end tag was parsed or because it is
+ * represented by an empty-element tag, the user agent must perform a microtask checkpoint, and then prepare
+ * the script element."
  *   `force async` IS ALREADY WRITTEN AND NOT BY THIS FILE — HTML §4.12.1.1 "Processing model" states that flag
  * of BOTH parsers in one sentence ("It is set to false by the HTML parser and the XML parser on script
  * elements they insert"), and core/html/html_script.h's `html_script_parsed` is the one walk that applies it,
@@ -37,12 +38,7 @@
  * beside it. Two sections, one body: an XML document's script joins the flow's program sequence through the
  * identical door an HTML document's does, which is what keeps HTML §4.12.1.1's type steps, its `already started` and
  * its five destinations from having to be right twice.
- *
- * WHAT REPLACED THE CRASH THAT STOOD HERE, AND WHAT THAT CRASH GOT WRONG. It named two things to build and one
- * of them was already built: it instructed the next reader to unset `force async` at the parse, which
- * `document_install` has been doing for XML trees along with HTML ones. That is CLAUDE.md §DFAIL's own failure
- * mode — text that stays accurate about the SPEC and goes wrong about THIS TREE — and it is why the rule is to
- * grep the entry a crash names before writing the code it asks for. */
+ */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,10 +77,10 @@ enum { XML_LOAD_PARSE = 0,   /* REST_UNIT_XML_CONSTRUCTS items of core/xml/xml_p
    element's end tag — "the user agent must perform a microtask checkpoint, and then prepare the script
    element" — with the checkpoint FIRST, so between them the load is standing at a position that has to be
    expressible. It holds the element whose end tag the parse has just read and whose preparation is still owed.
-   IT IS A BORROWED NODE OF THE TREE THIS LOAD IS BUILDING, which is sound for exactly one step: the step that
-   sets it RETURNS immediately and the next step consumes it before anything else runs, so no phase that
-   removes nodes (XML_LOAD_DISCARD) can be reached while it is non-NULL — asserted at both transitions rather
-   than argued here. */
+   IT IS A BORROWED NODE OF THE TREE THIS LOAD IS BUILDING. Between the step that sets it and the step that
+   consumes it only the driver's checkpoint runs, in this flow, and a microtask that removes the element leaves
+   it allocated (a node is freed with the delta that created it); no phase that removes nodes (XML_LOAD_DISCARD)
+   can be reached while it is non-NULL — asserted at both transitions. */
 struct XmlDocumentLoad {
     lxb_html_document_t *document;
     lxb_dom_node_t      *root;
@@ -140,6 +136,12 @@ bool xml_document_load_ended(const XmlDocumentLoad *load)
     return load->phase == XML_LOAD_DONE;
 }
 
+bool xml_document_load_at_script(const XmlDocumentLoad *load)
+{
+    DCHECK(load != NULL, "xml_document_load_at_script was asked of no load");
+    return load->script_pending != NULL;
+}
+
 /* A fork's copy names no flow until the flow holding it first acts on it. */
 static void xml_document_load_claim(XmlDocumentLoad *load)
 {
@@ -162,19 +164,10 @@ static void xml_document_load_item(XmlDocumentLoad *load, ScriptImmediate *scrip
 
     switch (load->phase) {
     case XML_LOAD_PARSE:
-        /* §14.2's END-TAG STEP, SECOND ACTION: "the user agent must perform a microtask checkpoint, and THEN
-           prepare the script element." The checkpoint is the FIRST action and it has already happened — it is
-           the RETURN that ended the previous step and handed the thread back to the one WFQ, which is what a
-           microtask checkpoint IS in this engine: CLAUDE.md §Every-runtime-job makes every queued reaction a
-           first-class flow and states outright that there is no `while(JS_ExecutePendingJob)` loop, so a drain
-           written here would be the second scheduler §THERE-IS-NO-GRIND forbids. That is why the two actions
-           are two steps and not one: expressing "checkpoint, then prepare" needs a position between them.
-           A script this parse ran performed its own checkpoint in its clean up (HTML §8.1.4.4), so what this
-           return leaves to the scheduler is what the parse's inserts queued since.
-           Named residual. Not covered: a microtask the parse's own inserts queued (a MutationObserver's notify)
-           is not performed before the preparation. Next diff builds: the driver's step_checkpoint_run stage
-           before it, shared with HTML §13.2.6.4.8's at a `script` end tag. Absence shows as: an observer's
-           callback for parsed nodes running after the next script rather than before it. */
+        /* §14.2's end-tag step, second action: "the user agent must perform a microtask checkpoint, and then
+           prepare the script element." The step that set `script_pending` returned, and the driver performed
+           the checkpoint between the two steps (xml_document_load_at_script asks it), as it does before HTML
+           §13.2.6.4.8's preparation; this component holds no queue and runs no microtask. */
         if (load->script_pending != NULL) {
             lxb_dom_node_t *script_node = load->script_pending;
 

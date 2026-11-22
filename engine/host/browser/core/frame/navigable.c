@@ -2152,9 +2152,11 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     DCHECK(s->req == 0,
            "§7.4 step 14's load reached its fill still holding a host register — the fetch stage takes and clears "
            "that id before it transfers, and a flow carrying one is parked on a rendezvous nothing will read");
-    switch (document_parse_task_fill(ctx, &s->parse)) {
+    switch (document_parse_task_fill(ctx, &s->parse, &s->hdr)) {
     case DOCUMENT_PARSE_FILLED:
         return JS_STEP_YIELD;
+    case DOCUMENT_PARSE_CHECKPOINT:
+        return JS_STEP_CHECKPOINT;   /* re-entered at this stage once the microtask queue is empty */
     case DOCUMENT_PARSE_PAUSED:
         /* The paused script runs in this entry: the parse task holds its source text until the run's first leg
            compiles it (core/html/html_script.c), so no rest point may stand between the pause and the run. */

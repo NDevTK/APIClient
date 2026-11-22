@@ -272,11 +272,11 @@ HtmlScriptParserMetadata html_script_parser_metadata(const lxb_dom_element_t *el
  * current node, pop it, restore the insertion mode and the insertion point, and "prepare the script element
  * script". `script` is that node, taken by core/html/html_parse.c's token-done wrapper BEFORE tree construction
  * consumes the token, because the pop is what the section performs first.
- *   HTML §14.2 "Parsing XML documents" — "When the element's end tag is subsequently parsed, the user agent
- * must perform a microtask checkpoint, and then prepare the script element", for a parser invoked with XML
- * scripting support enabled. core/loader/xml_document.c is that caller and owns the checkpoint, the scripting
- * mode and the end-tag boundary; what it must NOT own is a second preparation, because §4.12.1.1's type steps,
- * its `already started` and its five destinations would then be right in one file and drifting in the other.
+ *   HTML §14.2 "Parsing XML documents" — "the user agent must perform a microtask checkpoint, and then prepare
+ * the script element", with XML scripting support enabled. core/loader/xml_document.c is that caller and owns the
+ * scripting mode and the end-tag boundary (its driver performs the checkpoint); it must not own a second
+ * preparation, because §4.12.1.1's type steps, its `already started` and its five destinations would then be
+ * right in one file and drifting in the other.
  * The XML side is not a copy of the HTML side in ANY other respect — there is no raw-text tokenizer state in
  * XML, so a `script` body is ordinary XML §3.1's [43] `content` — and this is the one thing the two share.
  *

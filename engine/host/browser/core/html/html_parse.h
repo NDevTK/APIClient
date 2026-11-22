@@ -266,8 +266,12 @@ bool html_parse_run_ended(const HtmlParseRun *run);
 void html_parse_run_step(HtmlParseRun *run);
 /* The step for a driver that runs the scripts the parser prepares (html_parse_document_write_to_script's
    contract): the fill stops after a `script` end tag whose preparation owes an immediate execution, `script`
-   (empty on entry) holds its report, and the next step writes the rest of the input once the script has run. */
+   (empty on entry) holds its report, and the next step writes the rest of the input once the script has run.
+   The driver also performs §13.2.6.4.8's microtask checkpoint, so the fill first stops before each `script` end
+   tag's tree construction (html_parse_run_at_script_end), and the next step begins with that token. */
 void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script);
+/* Whether the run stands before a `script` end tag whose checkpoint the driver owes before its next step. */
+bool html_parse_run_at_script_end(const HtmlParseRun *run);
 /* §13.2.7's EOF, and the record is freed. A run whose open failed closes nothing and answers its status. */
 lxb_status_t html_parse_run_finish(HtmlParseRun *run);
 /* The driver is gone: close what is open and free the record, leaving the partial tree to the Document's owner. */

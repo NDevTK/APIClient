@@ -53,6 +53,11 @@ static lxb_html_tokenizer_token_f g_lxb_token_done;
    name and its bytes, and nothing else. */
 STATIC_ACTIVATION static lxb_html_token_t *g_token_in_construction;
 
+/* The load parse whose driver performs §13.2.6.4.8's checkpoint before a `script` end tag (html_parse_run's
+   pausable write names it for the span of one write), and whether its tokenizer stopped before one. */
+STATIC_ACTIVATION static lxb_dom_document_t *g_checkpointing;
+STATIC_ACTIVATION static bool g_stopped_at_script_end;
+
 /* THE ADOPTION, WATCHED. `lxb_dom_element_attr_append` calls this AFTER `lxb_dom_attr_set_value_wo_copy` has
    already stored the token's own allocation in `attr->value->data`, and hands that exact pointer over as
    `value` — so a pointer match is the DOM taking ownership of those bytes, recorded by CLEARING the token's
@@ -316,6 +321,19 @@ static lxb_html_token_t *html_parse_token_done(lxb_html_tokenizer_t *tkz, lxb_ht
             cur->ns == LXB_NS_HTML &&
             (token->tag_id == LXB_TAG__END_OF_FILE || (token->type & LXB_HTML_TOKEN_TYPE_CLOSE)))
             script_node = cur;
+    }
+    /* §13.2.6.4.8, an end tag whose tag name is "script", step 1: "If the active speculative HTML parser is null
+       and the JavaScript execution context stack is empty, then perform a microtask checkpoint", before the pop.
+       A load's driver performs it, so the tokenizer stops before this token's tree construction and the run
+       hands the token back to it once the checkpoint has run (html_parse_script_end_resume). */
+    if (script_node != NULL && token->tag_id != LXB_TAG__END_OF_FILE &&
+        g_checkpointing == lxb_dom_interface_document(tree->document)) {
+        DCHECK(!lxb_html_tree_is_fragment(tree) && !g_stopped_at_script_end,
+               "a fragment parse, or a second `script` end tag in one write, stopped for a load's checkpoint");
+        g_stopped_at_script_end = true;
+        tkz->pause = true;
+        html_parse_release_token(tkz, token, tree);
+        return token;
     }
     prev = g_token_in_construction;
     g_token_in_construction = token;
@@ -674,35 +692,84 @@ void html_parse_pause_at_script(lxb_dom_node_t *script, ScriptImmediate *imm)
     ((lxb_html_parser_t *)doc->parser)->tkz->pause = true;
 }
 
-size_t html_parse_document_write_to_script(lxb_html_document_t *document, const lxb_char_t *text, size_t size,
-                                           ScriptImmediate *script)
+/* The pausable write. `at_script_end` is NULL for a write inside running script (§8.4.3), and otherwise the
+   load run's flag, raised when the tokenizer stopped before a `script` end tag for the driver's checkpoint. */
+static size_t html_parse_write_to_pause(lxb_html_document_t *document, const lxb_char_t *text, size_t size,
+                                        ScriptImmediate *script, bool *at_script_end)
 {
     lxb_dom_document_t *doc = lxb_dom_interface_document(document);
     lxb_html_tokenizer_t *tkz;
     size_t consumed;
 
     DCHECK(script != NULL && script->text == NULL, "a pausable write was handed a report that is already full");
-    DCHECK(g_pausable == NULL && g_paused_script.text == NULL,
+    DCHECK(g_pausable == NULL && g_paused_script.text == NULL && g_checkpointing == NULL,
            "a pausable write began inside another — a paused script runs after its write returns, never inside it");
     g_pausable = doc;
+    g_checkpointing = at_script_end ? doc : NULL;
     html_parse_document_write(document, text, size);
     g_pausable = NULL;
+    g_checkpointing = NULL;
     tkz = ((lxb_html_parser_t *)doc->parser)->tkz;
     if (!tkz->pause) {
-        DCHECK(g_paused_script.text == NULL, "a script paused the parse and the tokenizer did not stop");
+        DCHECK(g_paused_script.text == NULL && !g_stopped_at_script_end,
+               "a script paused the parse, or a `script` end tag stopped it, and the tokenizer did not stop");
         return size;
     }
-    DCHECK(g_paused_script.text != NULL && tkz->paused_at >= text && tkz->paused_at <= text + size,
-           "the tokenizer stopped with no paused script, or outside the bytes it was handed");
+    DCHECK((g_paused_script.text != NULL) != g_stopped_at_script_end &&
+           tkz->paused_at >= text && tkz->paused_at <= text + size,
+           "the tokenizer stopped for neither a paused script nor a `script` end tag, or for both, or outside the "
+           "bytes it was handed");
     /* HTML §13.2.6.4.8's "just before the next input character" is a token boundary: the script end tag was the
        last token emitted, so the remainder resumes as a new chunk. */
     DCHECK(tkz->token->attr_first == NULL && tkz->pos == tkz->start,
            "the tokenizer paused inside a token — the pause is raised by the script end tag's own emission");
     consumed = (size_t)(tkz->paused_at - text);
-    *script = g_paused_script;
-    memset(&g_paused_script, 0, sizeof g_paused_script);   /* SCRIPT_TYPE_NONE is 0: the empty report */
+    if (g_stopped_at_script_end) {
+        *at_script_end = true;
+        g_stopped_at_script_end = false;
+    } else {
+        *script = g_paused_script;
+        memset(&g_paused_script, 0, sizeof g_paused_script);   /* SCRIPT_TYPE_NONE is 0: the empty report */
+    }
     tkz->pause = false;
     return consumed;
+}
+
+size_t html_parse_document_write_to_script(lxb_html_document_t *document, const lxb_char_t *text, size_t size,
+                                           ScriptImmediate *script)
+{
+    return html_parse_write_to_pause(document, text, size, script, NULL);
+}
+
+/* §13.2.6.4.8's "script" end tag after its step 1: the token the tokenizer stopped before goes to tree
+   construction (the pop, the insertion mode, "prepare the script element"), and `script` holds the report when
+   the preparation owes an immediate execution. The token is rebuilt from what a `script` end tag is: the
+   tokenizer cleaned its record after the stop, and an end tag's attributes are never adopted. */
+static void html_parse_script_end_resume(lxb_html_document_t *document, ScriptImmediate *script)
+{
+    lxb_dom_document_t *doc = lxb_dom_interface_document(document);
+    lxb_html_tokenizer_t *tkz = ((lxb_html_parser_t *)doc->parser)->tkz;
+    lxb_html_token_t *token = tkz->token, *out;
+
+    DCHECK(g_pausable == NULL && g_paused_script.text == NULL && g_checkpointing == NULL,
+           "a load's `script` end tag was resumed inside a pausable write");
+    DCHECK(token->tag_id == LXB_TAG__UNDEF && token->attr_first == NULL && tkz->pos == tkz->start,
+           "a load's `script` end tag was resumed with the tokenizer inside another token");
+    token->tag_id = LXB_TAG_SCRIPT;
+    token->type = LXB_HTML_TOKEN_TYPE_CLOSE;
+    g_pausable = doc;
+    out = tkz->callback_token_done(tkz, token, lxb_html_tokenizer_callback_token_done_ctx(tkz));
+    g_pausable = NULL;
+    CHECK(out != NULL, "html-parse-oom: tree construction failed on a load's `script` end tag");
+    tkz->token = out;
+    lxb_html_token_clean(out);
+    DCHECK(tkz->pause == (g_paused_script.text != NULL),
+           "a `script` end tag's preparation paused the tokenizer with no report, or reported without pausing");
+    if (tkz->pause) {
+        *script = g_paused_script;
+        memset(&g_paused_script, 0, sizeof g_paused_script);
+        tkz->pause = false;
+    }
 }
 
 lxb_status_t html_parse_document_close(lxb_html_document_t *document)
@@ -746,6 +813,7 @@ struct HtmlParseRun {
     const lxb_char_t    *html;
     size_t               len, off;
     lxb_status_t         st;
+    bool                 at_script_end;   /* stopped before a `script` end tag, for the driver's checkpoint */
 };
 
 HtmlParseRun *html_parse_run_begin(lxb_html_document_t *document, DomParseRootKind root_kind,
@@ -762,6 +830,7 @@ HtmlParseRun *html_parse_run_begin(lxb_html_document_t *document, DomParseRootKi
     r->html = html;
     r->len = size;
     r->off = 0;
+    r->at_script_end = false;
     /* The stream opens holding nothing; the bytes arrive through `step`. */
     r->st = html_parse_document_open(document, root_kind, scripting, html, 0);
     return r;
@@ -770,15 +839,22 @@ HtmlParseRun *html_parse_run_begin(lxb_html_document_t *document, DomParseRootKi
 bool html_parse_run_ended(const HtmlParseRun *run)
 {
     DCHECK(run != NULL, "html_parse_run_ended was asked of no run");
-    return run->st != LXB_STATUS_OK || run->off == run->len;
+    return run->st != LXB_STATUS_OK || (run->off == run->len && !run->at_script_end);
+}
+
+bool html_parse_run_at_script_end(const HtmlParseRun *run)
+{
+    DCHECK(run != NULL, "html_parse_run_at_script_end was asked of no run");
+    return run->at_script_end;
 }
 
 void html_parse_run_step(HtmlParseRun *run)
 {
     size_t n;
 
-    DCHECK(run != NULL && !html_parse_run_ended(run),
-           "an HTML parse run was stepped after its input was filled; html_parse_run_ended is the driver's test");
+    DCHECK(run != NULL && !html_parse_run_ended(run) && !run->at_script_end,
+           "an HTML parse run was stepped after its input was filled, or by a driver with no checkpoint; "
+           "html_parse_run_ended is the driver's test");
     /* The last fill is short: `ended` is off == len and this runs only when it is false. */
     n = rest_unit_items(REST_UNIT_INPUT_BYTES);
     if (n > run->len - run->off)
@@ -793,10 +869,15 @@ void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script)
 
     DCHECK(run != NULL && !html_parse_run_ended(run),
            "an HTML parse run was stepped after its input was filled; html_parse_run_ended is the driver's test");
+    if (run->at_script_end) {
+        run->at_script_end = false;
+        html_parse_script_end_resume(run->document, script);
+        if (script->text != NULL || run->off == run->len) return;
+    }
     n = rest_unit_items(REST_UNIT_INPUT_BYTES);
     if (n > run->len - run->off)
         n = run->len - run->off;
-    run->off += html_parse_document_write_to_script(run->document, run->html + run->off, n, script);
+    run->off += html_parse_write_to_pause(run->document, run->html + run->off, n, script, &run->at_script_end);
 }
 
 HtmlParseRun *html_parse_run_clone(const HtmlParseRun *run)
