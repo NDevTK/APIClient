@@ -346,6 +346,10 @@ METRIC(cands_measured, "candsMeasured", LIFETIME, "flow", PROCESS, "solver/engin
 /* The exhaustion's two ends: sent by the answering instance when its last holder lets a rendezvous go, and
    delivered to the asking one. A standby left and never retired beside a zero here is an exhaustion not sent. */
 METRIC(perform_exhausted, "performExhausted", LIFETIME, "rendezvous", PROCESS, "solver/engine.c", INT)
+/* Joined documents a timeline took at a boundary of its own step (`joinsTaken`), and of those the ones a replay
+   took again at the slot and clock its path had taken them at (`joinsReplayed`): arrivals in timelines. */
+METRIC(joins_taken, "joinsTaken", LIFETIME, "arrival", PROCESS, "solver/engine.c", INT)
+METRIC(joins_replayed, "joinsReplayed", LIFETIME, "arrival", PROCESS, "solver/engine.c", INT)
 METRIC(host_exhausted, "hostExhausted", LIFETIME, "rendezvous", PROCESS, "solver/engine.c", INT)
 METRIC(host_terminated, "hostTerminated", LIFETIME, "rendezvous", PROCESS, "solver/engine.c", INT)
 /* The four ends of the reply door, together because the asked/answered gap means nothing without

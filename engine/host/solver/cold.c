@@ -1122,12 +1122,12 @@ static void park_doc_agrees(void)
                g_parked_census.cuts + g_parked_census.program_rows + g_parked_census.sources +
                g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
                g_parked_census.replies + g_parked_census.chains + g_parked_census.trails +
-               g_parked_census.performed;
+               g_parked_census.performed + g_parked_census.joins;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
-            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld. A record kind was written without counting itself, so every host "
+            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1137,7 +1137,8 @@ static void park_doc_agrees(void)
             g_parked_census.registers, g_parked_census.scalars, g_parked_census.assumed,
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
             g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
-            g_parked_census.replies, g_parked_census.chains, g_parked_census.trails, g_parked_census.performed);
+            g_parked_census.replies, g_parked_census.chains, g_parked_census.trails, g_parked_census.performed,
+            g_parked_census.joins);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -1279,7 +1280,7 @@ static void park_rows_put(char **buf, size_t *len, char kind, const char *a, con
 static int park_row_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 /* One flow's 'r' rows, sorted since their order carries nothing, then its 'm' rows in queue order, which the
-   reader keeps, then its 'M' rows in take order. malloc'd, the caller's. */
+   reader keeps, then its 'M' and 'J' rows in take order and its 'Q' rows in queue order. malloc'd, the caller's. */
 static char *park_rows_text(const Flow *f)
 {
     JSContext *qctx = pending_ctx();
@@ -1332,10 +1333,23 @@ static char *park_rows_text(const Flow *f)
         snprintf(at, sizeof at, "%lld", (long long)f->op_at[k]);
         park_rows_put(&out, &len, 'M', f->op_log[k], at);
     }
+    for (k = 0; k < f->join_log_n; k++) {
+        char at[24];
+
+        snprintf(at, sizeof at, "%lld", (long long)f->join_at[k]);
+        park_rows_put(&out, &len, 'J', world_doc_name(f->join_log[k]), at);
+    }
+    for (k = 0; k < f->join_q_n; k++) {
+        char due[24];
+
+        snprintf(due, sizeof due, "%lld", (long long)f->join_qdue[k]);
+        park_rows_put(&out, &len, 'Q', world_doc_name(f->join_q[k]), due);
+    }
     return out;
 }
 
-/* Whether two parked flows write the same 'r', 'm' and 'M' rows: the rest of what a recipe replays beside its path. */
+/* Whether two parked flows write the same 'r', 'm', 'M', 'J' and 'Q' rows: the rest of what a recipe replays beside
+   its path. */
 static int park_rows_equal(const Flow *a, const Flow *b)
 {
     char *ta = park_rows_text(a), *tb = park_rows_text(b);
@@ -3238,6 +3252,30 @@ void cold_park_flow(Flow *f)
         park_str(at);
         park_hex(f->op_log[k]);
         g_parked_census.performed++;
+    }
+    /* And the documents joined to its agent: each its path took, in take order, as `J<0|1><take clock>,<name hex>`
+       (whether this run had laid it, and the reply clock its take stood at), then each it is owed, as
+       `Q<due point>,<name hex>`.
+       A document is named by its world-registry name, which its join and a replay of its creating history mint
+       alike, never by its ordinal among the joins (flow.h's `join_log`, `join_q`). */
+    for (int k = 0; k < f->join_log_n; k++) {
+        char at[24];
+
+        park_open_rec();
+        park_str(k < f->join_done ? "J1" : "J0");
+        snprintf(at, sizeof at, "%lld,", (long long)f->join_at[k]);
+        park_str(at);
+        park_hex(world_doc_name(f->join_log[k]));
+        g_parked_census.joins++;
+    }
+    for (int k = 0; k < f->join_q_n; k++) {
+        char due[24];
+
+        park_open_rec();
+        snprintf(due, sizeof due, "Q%lld,", (long long)f->join_qdue[k]);
+        park_str(due);
+        park_hex(world_doc_name(f->join_q[k]));
+        g_parked_census.joins++;
     }
     /* AND THE DOCUMENT STILL ADDS UP AFTER THE LAST RECORD THIS FLOW WROTE. park_open_rec asks BEFORE a
        record and so can never see one, and a host that calls only this primitive — a PARTIAL self-park under
@@ -5345,6 +5383,25 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             engine_perform_rebuilt(last_flow, record, (int64_t)at, m.restores && *q == '1');
             free(record);
             c->performed++;
+        } else if (kind == 'J' || kind == 'Q') {
+            /* A join the flow written before it took, which its replay takes again, and a restore too unless its
+               parked run had laid it; or one it is owed. */
+            const char *num = kind == 'J' ? q + 1 : q;
+            char *name, *ep;
+            long long at;
+
+            DCHECK(last_flow != NULL && m.f == last_flow,
+                   "a park document holds a join before any flow — a 'J' or 'Q' record belongs to the flow written "
+                   "immediately before it");
+            CHECK(kind == 'Q' || (q < end && (*q == '0' || *q == '1')),
+                  "cold: a 'J' record does not say whether it was laid");
+            at = strtoll(num, &ep, 10);
+            CHECK(ep > num && ep < end && *ep == ',' && at >= 0,
+                  "cold: a 'J' or 'Q' record does not state the reply clock its take stood at or is due at");
+            name = park_unhex(ep + 1, end);
+            engine_join_rebuilt(last_flow, name, (int64_t)at, kind == 'J' && m.restores && *q == '1', kind == 'Q');
+            free(name);
+            c->joins++;
         } else if (kind == 'k') {
             /* The counters the parked path had reached, for the flow written immediately before (park_rec_counters). */
             FlowPathCounters pc;

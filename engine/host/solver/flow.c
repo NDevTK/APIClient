@@ -3856,6 +3856,7 @@ void flow_rebuild_begin(Flow *f) {
     f->visits = 0; f->park_slots = 0; f->unit_seq = 0; f->step_unit = STEP_UNIT_NONE;
     reply_trail_release(f->trail); f->trail = NULL; f->trail_seen = 0;
     f->op_done = 0;   /* the replay re-performs every operation its path took */
+    f->join_done = 0;   /* and re-takes every join, where its path took it */
     f->in_compile = 0; f->reporting = 0; f->close_req = 0; f->close_req_asked = 0; f->persist_wrote = 0;
     f->delivery_contradicted = 0; f->cand_measured = 0; f->path_forced = 0; f->forced_by = 0;
     f->path_pinned = 0;
@@ -4199,9 +4200,9 @@ void flow_release(JSContext *ctx, Flow *f) {
            the park fires this, naming the flows it threw away. */
         DCHECK(f->paged || f->retired || f->held ||
                    (!flow_holds_parks(f) && !flow_holds_frame(f) && flow_jobs_held(f) == 0 &&
-                            pending_count(f->pending) == 0 && flow_deliver_pending(f) == 0),
+                            pending_count(f->pending) == 0 && flow_deliver_pending(f) == 0 && f->join_q_n == 0),
                "a flow was released holding work (a parked continuation, a suspended frame, queued reactions, replies "
-               "owed to it, or a routed message) without being written to the cold tier — nothing replays it, so the "
+               "owed to it, a routed message or a joined document) without being written to the cold tier — nothing replays it, so the "
                "frontier just dropped those work items");
         flow_release_bulk(ctx, f);
     }
@@ -4216,6 +4217,12 @@ void flow_release(JSContext *ctx, Flow *f) {
     free(f->op_log); f->op_log = NULL; f->op_log_n = f->op_done = 0;
     free(f->op_open); f->op_open = NULL;
     free(f->op_at); f->op_at = NULL;
+    /* The joins it was owed and the ones its path took: handles into the world registry, which owns the names. */
+    free(f->join_q); f->join_q = NULL; f->join_q_n = 0;
+    free(f->join_qdue); f->join_qdue = NULL;
+    free(f->join_log); f->join_log = NULL;
+    free(f->join_at); f->join_at = NULL;
+    f->join_log_n = f->join_done = 0;
     /* And the routed deliveries, one release for the array and every [record, senderOrigin, due] entry; that they
        are gone is asserted above and by the caller. */
     JS_FreeValue(ctx, f->deliver_q); f->deliver_q = JS_UNDEFINED;

@@ -923,6 +923,20 @@ typedef struct Flow {
     unsigned char *op_open;
     int64_t *op_at;
     int op_log_n, op_done;
+    /* The documents joined to this agent (engine.c's engine_join_document) that this timeline is owed and has not
+       taken, oldest first, each as its world-registry handle, whose name the park writes, beside the point on its
+       reply clock it is due at (engine_reply_due at the join, or at the seed of a timeline minted after it), so a
+       take lands at the first boundary past it on the path whatever the slicing. Owned, copied at a fork. */
+    uint32_t *join_q;
+    int64_t *join_qdue;
+    int join_q_n;
+    /* The joins this path has taken, in take order, each by its document and the reply clock its take stood at: an
+       input of the path, whose take lands an arrival slot keyed by the document's name and the park writes as 'J'
+       records. Entries below `join_done` this run has laid; a rebuild by re-execution sets it to 0 and lays each
+       where its clock and slot stand again. Owned, copied at a fork. */
+    uint32_t *join_log;
+    int64_t *join_at;
+    int join_log_n, join_done;
 
     /* Dev-only stamps for the assertion sub-linear ordering rests on: a member not holding the thread cannot
        change its own half of the order while the frontier generation stands still. flow_weight is the family's

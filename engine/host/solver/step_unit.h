@@ -161,6 +161,8 @@
     /* earlier census can have filed it anywhere at all.                    */ \
     X(ROUTED_TARGET_DESTROYED,                                                    \
                           "routed-delivery-the-target-document-was-destroyed", ABOVE) \
+    /* a document joined to the agent, taken at this boundary (flow_join_take)   */ \
+    X(DOCUMENT_JOIN,      "document-join", ABOVE)                                 \
     X(CROSS_AGENT_OP,     "cross-agent-operation", ABOVE)                         \
     /* an operation from a world this timeline is committed against: consumed */  \
     /* unperformed, as a routed delivery is refused (flow_perform)            */  \
@@ -176,6 +178,8 @@
     X(ROUTED_CLOCK_MOVE,  "move-to-a-routed-record-due-point", BELOW)             \
     /* an idle flow's reply clock moves to the point its replay owes an operation at */ \
     X(OPERATION_CLOCK_MOVE, "move-to-an-owed-operation-take-point", BELOW)        \
+    /* an idle flow's reply clock moves to the point its replay owes a join at   */ \
+    X(JOIN_CLOCK_MOVE,    "move-to-an-owed-join-take-point", BELOW)               \
     /* an answer the pass's own rungs made due, landed above the clock         */ \
     X(LAND_DUE_NOW,       "land-an-answer-the-pass-made-due", ABOVE)              \
     /* NO `scheme-fetch-answered` ROW, AND ITS ABSENCE IS A STATEMENT. It named */ \

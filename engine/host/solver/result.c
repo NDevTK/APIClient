@@ -1807,6 +1807,8 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(cands_contradicted, e.cands_contradicted);
     METRIC_SET(cands_measured, e.cands_measured);
     METRIC_SET(perform_exhausted, e.perform_exhausted);
+    METRIC_SET(joins_taken, e.joins_taken);
+    METRIC_SET(joins_replayed, e.joins_replayed);
     METRIC_SET(host_exhausted, e.host_exhausted);
     METRIC_SET(host_answers_late, e.host_answers_late);
     METRIC_SET(host_answers_refused, e.host_answers_refused);

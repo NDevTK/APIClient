@@ -800,6 +800,10 @@ void engine_routed_rebuilt(JSContext *ctx, struct Flow *f, const char *record, c
    `performed` when the member is restored and its parked run had performed it, so its delta holds what the program
    did; owed otherwise. */
 void engine_perform_rebuilt(struct Flow *f, const char *record, int64_t at, bool performed);
+/* A join the cold tier read off `f`'s recipe, naming the joined document `name` (its world-registry name): owed and
+   due at reply clock `at` when `owed` (flow.h's `join_q`), else taken by its path at reply clock `at` (`join_log`),
+   and `taken` when the member is restored and its parked run had laid it. Read in the order the park wrote them. */
+void engine_join_rebuilt(struct Flow *f, const char *name, int64_t at, bool taken, bool owed);
 /* A candidate `f` standing on a route whose path took the operations `log` at the reply clocks `at` (`n` of them,
    its flow.h `op_log` and `op_at`): those past what `f` already holds (a cut arm holds its snapshot's, a prefix) are
    owed to its replay. */
@@ -1427,6 +1431,8 @@ typedef struct {
     long cands_measured;          /* candidates retired once they emitted their search's measurement */
     long cuts_shed;               /* held snapshots released (engine_shed_standby, solver/source_cut.h) */
     long perform_exhausted;  /* `remoteop.exhausted` notices this instance sent (perform_token_spent) */
+    long joins_taken;        /* joined documents a timeline took (flow_join_take) */
+    long joins_replayed;     /* of those, the ones a replay took again where its path had taken them */
     long host_exhausted;     /* exhaustions this instance was delivered (engine_host_exhausted) */
     long host_answers_extra; /* answers landing on an already-settled request, one per extra peer timeline;
                               * not a payment, so never added into `host_answered` */

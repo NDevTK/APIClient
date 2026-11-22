@@ -1085,9 +1085,10 @@ typedef struct RootScript {
     lxb_dom_element_t *el;
 } RootScript;
 static RootScript *g_root_scripts;
-/* The documents joined to this agent during the session (engine_join_document), each with the table its rows were
-   laid from and its arrival's marks, kept so every timeline minted from the baseline afterwards is seeded with them
-   too. Freed where the session ends, with the root's table. */
+/* The documents joined to this agent during the session (engine_join_document), each with the table its rows are
+   laid from and its arrival's marks, kept for every take: a timeline takes a join at a boundary of its own step
+   (flow_join_take), a rebuild takes it again where its path did, and a timeline minted from the baseline afterwards
+   is owed it. Freed where the session ends, with the root's table. */
 typedef struct {
     uint32_t doc;
     EngineArrival arrival;
@@ -3702,6 +3703,8 @@ static JSValue perform_q_fork(JSContext *ctx, const Flow *parent) {
     return out;
 }
 
+static int64_t join_point(const Flow *f);
+
 /* The arrival slot an operation's take lands in (decide_arrival_landed), keyed by its record's text: the member
    named by what it asks, never by a token, a position or its ordinal among the takes. */
 #define PERFORM_TAKEN "(a peer's cross-agent operation was taken — no predicate was asked)"
@@ -3843,6 +3846,7 @@ static int flow_perform_clock_owed(const Flow *f)
     return at > engine_reply_clock(f) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
            (!flow_deliver_pending(f) || f->hold_on || flow_deliver_due(f, 0) > at) &&
+           (join_point(f) < 0 || join_point(f) > at) &&
            !decide_arrival_ahead(PERFORM_TAKEN, perform_what(f->op_log[f->op_done]));
 }
 
@@ -3962,6 +3966,7 @@ char *engine_flow_addressee(JSContext *ctx, Flow *f, const char *doc_name)
    third count: the arms a fork made that hold a question their parent held (engine_sibling_assemble copies the
    queue and the row tokens), which holders that engine_perform never attached to. */
 static long g_perform_asks, g_perform_attached, g_perform_inherited;
+static void join_fork(Flow *sib, const Flow *parent);
 
 void engine_perform_census(long *asks, long *attached, long *inherited)
 {
@@ -6509,6 +6514,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     sib->perform_q = perform_q_fork(ctx, parent);
     /* And the operations the path took, which the arm's path took too; the arm owes what its parent owes. */
     perform_log_fork(sib, parent);
+    /* And the joined documents, owed or taken, by the same reading. */
+    join_fork(sib, parent);
     /* The arm now holds every question its parent held, queued or started, without engine_perform attaching it
        there; counted, so the park's holder count is bounded by attaches plus inheritances. Asked after both
        copies (the row tokens above, the queue on the line before). */
@@ -9215,10 +9222,20 @@ static void seed_baseline_call(void *ud, JSContext *ctx, JSJobFunc *fn, int argc
 static void seed_root_parse_task(Flow *f);
 static void seed_parse_task(Flow *f, JSValue *parse, JSTaskHandle handle);
 
+static int join_names(const Flow *f, uint32_t doc);
+static void join_q_push(Flow *f, uint32_t doc, int64_t due);
+static void join_parse_task(Flow *f, const JoinedSeed *seed);
+
 /* A timeline minted from the baseline stands on the pre-boot state, so it owes what that state queued: the root's
-   programs or its parse task, the callbacks the baseline queued before any flow existed (adopted when the session
-   opened, so every such timeline, the boot flow among them, takes the same list whenever it is seeded), and every
-   document joined to the agent since, in that order. */
+   programs or its parse task, and the callbacks the baseline queued before any flow existed (adopted when the session
+   opened, so every such timeline, the boot flow among them, takes the same list whenever it is seeded). A document
+   joined to the agent since is an arrival the timeline is owed and takes at a boundary of its own step
+   (flow_join_take), so a rebuild meets each join where its path took it; one its record does not name is queued.
+   Named residual. Not covered: a from-baseline @S candidate holds its route's joins by their arrival slots alone,
+   not by the reply clock the route took each at. Next diff builds: the route's join log frozen with its path
+   (solve.c's cand_learn_path) and handed over as engine_perform_route_owed hands operations. Absence shows as: a
+   candidate taking a join at another boundary between the same two decisions than its route, read off its stand
+   series. */
 static void engine_seed_root_flow(Flow *f) {
     DCHECK(JS_IsUndefined(g_root_parse_task) || g_root_n == 0,
            "the root document was given both a script inventory and a parse task — its scripts run from one or "
@@ -9233,11 +9250,174 @@ static void engine_seed_root_flow(Flow *f) {
     engine_seed_scripts(f, g_sess_doc, g_root_scripts, g_root_n);
     if (!JS_IsUndefined(g_root_parse_task)) seed_root_parse_task(f);
     JS_BaselineCallsEach(JS_GetRuntime(g_sess_ctx), seed_baseline_call, f);
-    for (int j = 0; j < g_joins_n; j++) {
-        flow_take_peer_marks(f, arrival_marks(g_joins[j].arrival));
-        engine_seed_scripts(f, g_joins[j].doc, g_joins[j].rows, g_joins[j].n);
-        if (!JS_IsUndefined(g_joins[j].parse)) seed_parse_task(f, &g_joins[j].parse, g_joins[j].parse_handle);
+    for (int j = 0; j < g_joins_n; j++)
+        if (!join_names(f, g_joins[j].doc)) join_q_push(f, g_joins[j].doc, engine_reply_due(f));
+}
+
+/* The arrival slot a join's take lands in (decide_arrival_landed), keyed by the joined document's name: the
+   document by its identity, which a recipe carries across a build, never by its ordinal among the joins. */
+#define JOIN_TAKEN "(a document joined this agent — no predicate was asked)"
+static uint64_t join_what(uint32_t doc)
+{
+    uint64_t h = 14695981039346656037ULL;
+
+    for (const unsigned char *p = (const unsigned char *)world_doc_name(doc); *p; p++) h = (h ^ *p) * 1099511628211ULL;
+    return h;
+}
+
+/* This session's seed table for `doc`, or NULL when no document of that name has joined the agent in it. */
+static const JoinedSeed *join_seed_of(uint32_t doc)
+{
+    for (int j = 0; j < g_joins_n; j++)
+        if (g_joins[j].doc == doc) return &g_joins[j];
+    return NULL;
+}
+
+/* Whether `f` is owed `doc` or its path has taken it. A document joins an agent once (main.c's qjs_join), so a flow
+   holds at most one entry naming it. */
+static int join_names(const Flow *f, uint32_t doc)
+{
+    for (int i = 0; i < f->join_q_n; i++)
+        if (f->join_q[i] == doc) return 1;
+    for (int i = 0; i < f->join_log_n; i++)
+        if (f->join_log[i] == doc) return 1;
+    return 0;
+}
+
+static void join_q_push(Flow *f, uint32_t doc, int64_t due)
+{
+    uint32_t *grown = reclaim_realloc(f->join_q, (size_t)(f->join_q_n + 1) * sizeof *grown);
+    int64_t *dues;
+
+    DCHECK(doc != 0 && !join_names(f, doc), "a flow was owed a joined document twice, or one naming no document");
+    DCHECKF(due > 0 && (f->join_q_n == 0 || f->join_qdue[f->join_q_n - 1] <= due),
+            "a join was queued due at reply clock %lld — a due point lies past the clock, which only climbs",
+            (long long)due);
+    CHECK(grown != NULL, "engine: OOM queueing a joined document onto a timeline");
+    f->join_q = grown;
+    dues = reclaim_realloc(f->join_qdue, (size_t)(f->join_q_n + 1) * sizeof *dues);
+    CHECK(dues != NULL, "engine: OOM queueing a joined document onto a timeline");
+    f->join_qdue = dues;
+    f->join_q[f->join_q_n] = doc;
+    f->join_qdue[f->join_q_n++] = due;
+}
+
+/* `f`'s path took `doc` with its reply clock at `at` (flow.h's `join_log`, `join_at`). */
+static void join_log_push(Flow *f, uint32_t doc, int64_t at)
+{
+    uint32_t *grown = reclaim_realloc(f->join_log, (size_t)(f->join_log_n + 1) * sizeof *grown);
+    int64_t *ats;
+
+    DCHECKF(at >= 0 && (f->join_log_n == 0 || f->join_at[f->join_log_n - 1] <= at),
+            "a join was logged at reply clock %lld — the clock only climbs from 0, and takes are logged in path "
+            "order", (long long)at);
+    CHECK(grown != NULL, "engine: OOM logging a join the path took");
+    f->join_log = grown;
+    ats = reclaim_realloc(f->join_at, (size_t)(f->join_log_n + 1) * sizeof *ats);
+    CHECK(ats != NULL, "engine: OOM logging a join the path took");
+    f->join_at = ats;
+    f->join_log[f->join_log_n] = doc;
+    f->join_at[f->join_log_n++] = at;
+}
+
+/* A fork's half: the arm is owed what its parent is owed and its path took what its parent's took. */
+static void join_fork(Flow *sib, const Flow *parent)
+{
+    DCHECK(sib->join_q_n == 0 && sib->join_log_n == 0, "a fork's arm already held joins");
+    for (int i = 0; i < parent->join_q_n; i++) join_q_push(sib, parent->join_q[i], parent->join_qdue[i]);
+    for (int i = 0; i < parent->join_log_n; i++) join_log_push(sib, parent->join_log[i], parent->join_at[i]);
+    sib->join_done = parent->join_done;
+}
+
+/* The document `f` takes next: the oldest its replay owes, else the oldest queued; 0 for none. */
+static uint32_t join_next(const Flow *f)
+{
+    if (f->join_done < f->join_log_n) return f->join_log[f->join_done];
+    return f->join_q_n ? f->join_q[0] : 0;
+}
+
+/* The reply clock that take waits for: the point its path took it at, or the queued one's due point; -1 for none. */
+static int64_t join_point(const Flow *f)
+{
+    if (f->join_done < f->join_log_n) return f->join_at[f->join_done];
+    return f->join_q_n ? f->join_qdue[0] : -1;
+}
+
+/* Whether the switched-in `f` takes a join at this boundary: the next once its reply clock has reached that point,
+   its recorded slot is not ahead of the cursor (decide_arrival_ahead) and this session holds the document. */
+static int flow_join_due(const Flow *f)
+{
+    uint32_t doc = join_next(f);
+
+    if (!doc || !join_seed_of(doc) || decide_arrival_ahead(JOIN_TAKEN, join_what(doc))) return 0;
+    return engine_reply_clock(f) >= join_point(f);
+}
+
+/* Whether the next join waits for `f`'s clock alone: its point lies ahead of the clock and before the next answer's
+   and the oldest routed record's due points, and its slot is not ahead of the cursor. */
+static int flow_join_clock_owed(const Flow *f)
+{
+    uint32_t doc = join_next(f);
+    int64_t at = join_point(f);
+
+    if (!doc || !join_seed_of(doc)) return 0;
+    return at > engine_reply_clock(f) &&
+           (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
+           (!flow_deliver_pending(f) || f->hold_on || flow_deliver_due(f, 0) > at) &&
+           !decide_arrival_ahead(JOIN_TAKEN, join_what(doc));
+}
+
+/* Lifetime: joins taken, and of those the ones a replay took again where its path had taken them. */
+static long g_joins_taken, g_joins_replayed;
+
+/* The running flow `f` takes the join flow_join_due answered for: the navigation's marks, as a timeline holding a
+   peer's answer takes the asker's, and the document's rows laid after the flow's own in the document's order or its
+   parse task queued, so the rows' requests take the path's next slots here, at the boundary its path reached. */
+static void flow_join_take(Flow *f)
+{
+    const int replay = f->join_done < f->join_log_n;
+    const uint32_t doc = join_next(f);
+    const JoinedSeed *seed = join_seed_of(doc);
+
+    DCHECK(f == flow_running() && seed != NULL,
+           "a join was taken by a flow not switched in, or naming a document this session never joined");
+    DCHECKF(!replay || !flow_in_prefix(f) || engine_reply_clock(f) == f->join_at[f->join_done],
+            "a rebuilt member re-took the join its path took at reply clock %lld at %lld — its replay met the "
+            "document's arrival at another boundary than its parked path did",
+            (long long)(replay ? f->join_at[f->join_done] : -1), (long long)engine_reply_clock(f));
+    if (!replay) {
+        memmove(f->join_q, f->join_q + 1, (size_t)(f->join_q_n - 1) * sizeof *f->join_q);
+        memmove(f->join_qdue, f->join_qdue + 1, (size_t)(f->join_q_n - 1) * sizeof *f->join_qdue);
+        f->join_q_n--;
+        join_log_push(f, doc, engine_reply_clock(f));
     }
+    f->join_done++;
+    flow_take_peer_marks(f, arrival_marks(seed->arrival));
+    engine_seed_scripts(f, seed->doc, seed->rows, seed->n);
+    if (!JS_IsUndefined(seed->parse)) join_parse_task(f, seed);
+    decide_arrival_landed(JOIN_TAKEN, join_what(doc));
+    g_joins_taken++;
+    if (replay) g_joins_replayed++;
+}
+
+/* See engine.h. */
+void engine_join_rebuilt(Flow *f, const char *name, int64_t at, bool taken, bool owed)
+{
+    const uint32_t doc = world_doc_intern(name);
+
+    DCHECK(f != NULL && name != NULL && *name && !join_names(f, doc),
+           "a parked join names no flow, no document, or one its flow already holds");
+    /* A document of an earlier session: nothing has joined it to this agent yet, and a replay that reached its take
+       would wait for it. */
+    if (!join_seed_of(doc))
+        DFAIL("a resumed member's recipe names a document joined to its agent in an earlier session — the zone "
+              "provisions a resumed instance without re-joining it. Build: the zone re-joins each document a resumed "
+              "recipe names, by its name, before the replay reaches the take");
+    if (owed) { join_q_push(f, doc, at); return; }
+    DCHECK(!taken || f->join_done == f->join_log_n,
+           "a rebuilt member's log holds a taken join after an owed one — a run re-takes its joins in take order");
+    join_log_push(f, doc, at);
+    if (taken) f->join_done = f->join_log_n;
 }
 
 /* Whether unstarted row `k` of `f`, still owed its bytes, was filed by a parser. HTML §4.12.1.1 files a
@@ -10385,7 +10565,7 @@ static void seed_baseline_call(void *ud, JSContext *ctx, JSJobFunc *fn, int argc
 }
 
 /* A document's parse task into timeline `f`, not the running one: the root's at the seed
-   (engine_set_root_parse_task), a joined document's at the join and at every later seed. */
+   (engine_set_root_parse_task). A joined document's is queued by its take (flow_join_take). */
 static void seed_parse_task(Flow *f, JSValue *parse, JSTaskHandle handle) {
     DCHECK(f != NULL && f != flow_running(), "a parse task was handed to no flow, or to the running one");
     g_jobs_q++;
@@ -10394,6 +10574,13 @@ static void seed_parse_task(Flow *f, JSValue *parse, JSTaskHandle handle) {
 
 static void seed_root_parse_task(Flow *f) {
     seed_parse_task(f, &g_root_parse_task, g_root_parse_handle);
+}
+
+/* A joined document's parse task into the running timeline `f`, at its take (flow_join_take). */
+static void join_parse_task(Flow *f, const JoinedSeed *seed) {
+    DCHECK(f != NULL && f == flow_running(), "a joined document's parse task was taken by a flow not switched in");
+    g_jobs_q++;
+    flow_job_push(g_sess_ctx, f, JS_CallTaskJob(), 1, (JSValue *)&seed->parse, /*task*/ 1, seed->parse_handle);
 }
 
 /* The third part of that ownership (installed as JS_SetJobRemoveHook): HTML §4.11.4 The dialog element's "Remove
@@ -11186,6 +11373,7 @@ typedef enum {
     NEXT_RESUME_PARKED,
     NEXT_RESUME_PROGRAM,
     NEXT_LINK_CONNECTED,
+    NEXT_DOCUMENT_JOIN,
     NEXT_ROUTED_DELIVERY,
     NEXT_CROSS_AGENT_OP,
     NEXT_MICROTASK,
@@ -11277,6 +11465,7 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
        stand, which its path moves (the fork, its rests) and where a step ended does not. */
     if (nu.arm != NEXT_IDLE) return nu;
     if (!task_done && g_link_connected_due && g_link_connected_due(ctx)) { nu.arm = NEXT_LINK_CONNECTED; return nu; }
+    if (!task_done && flow_join_due(f)) { nu.arm = NEXT_DOCUMENT_JOIN; return nu; }
     if (!task_done && flow_deliver_pending(f) && flow_deliver_head_ready(ctx, f)) {
         nu.arm = NEXT_ROUTED_DELIVERY;
         return nu;
@@ -11620,6 +11809,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
             /* The routed deliveries this flow was handed, before the arms that find their tasks on the queue. One
                per step, oldest first: each becomes a §9.3.3 task at the receiving Window, so tasks are enqueued in
                post order and the scheduler re-ranks between them. */
+            /* A document joined to the agent, before the deliveries, which may be addressed to it: its rows or its
+               parse task join this timeline here, at a boundary its replay meets again. */
+            if (nu.arm == NEXT_DOCUMENT_JOIN) {
+                g_step_unit = STEP_UNIT_DOCUMENT_JOIN; flow_join_take(f); return 0; }
             if (nu.arm == NEXT_ROUTED_DELIVERY) {
                 g_step_unit = flow_deliver(ctx, f); return 0; }
             /* The operation a peer is parked on, before this flow's own programs for the delivery's reason: another
@@ -12129,6 +12322,14 @@ static int flow_step(JSContext *ctx, Flow *f) {
                        "the replay stands at a boundary with less run than its path had when it took the question");
                 engine_reply_wait(f, f->op_at[f->op_done] - engine_reply_clock(f));
                 g_step_unit = STEP_UNIT_OPERATION_CLOCK_MOVE;
+                return 0;
+            }
+            /* A join due ahead of the clock and of every other due point, and nothing else to run: the flow waits
+               for the document as for an answer, its clock moving to the point, after which the join rung takes it.
+               A rebuild waits here where its path waited, since the point is the one that path took it at. */
+            else if (flow_join_clock_owed(f)) {
+                engine_reply_wait(f, join_point(f) - engine_reply_clock(f));
+                g_step_unit = STEP_UNIT_JOIN_CLOCK_MOVE;
                 return 0;
             }
             else if (flow_deliver_pending(f) && !f->hold_on &&
@@ -16164,6 +16365,25 @@ void engine_host_baseline(void) {
     g_slice_delta = NULL;
 }
 
+/* `doc`, just recorded in g_joins, owed to each of the frontier's `flows` members: queued on its timeline, which takes
+   it at a boundary of its own step, and askable again, since a resting timeline now has the document to take. A
+   stub is owed it as a resident member is, and takes it once its pick restores or rebuilds it; a held snapshot
+   never steps, so the arms forked off it later take it. A member whose recipe already names the document (a resumed
+   one, engine_join_rebuilt) is only made askable. */
+static void join_owe_every_flow(uint32_t doc, int flows)
+{
+    DCHECKF(flows == flow_count() && g_joins_n > 0 && g_joins[g_joins_n - 1].doc == doc,
+            "a join was owed to %d members of a frontier of %d, or before its table was recorded", flows,
+            flow_count());
+    for (int i = 0; i < flows; i++) {
+        Flow *f = flow_at(i);
+
+        if (f->restore) cold_restore_install(g_sess_ctx, f);   /* its records first, so its own joins lead */
+        if (!join_names(f, doc)) join_q_push(f, doc, engine_reply_due(f));
+        if (!flow_held(f)) flow_clear_host_owed(f);
+    }
+}
+
 /* A second document of this agent, appended to every timeline on the running frontier (engine.h).
  *
  * The agent has one event loop (HTML §8.1.7.1 "Definitions"), so a flow is a timeline of every document the
@@ -16171,8 +16391,9 @@ void engine_host_baseline(void) {
  * second root world in this instance's forest, where world_vec_relate reads two roots as the two arms of one
  * branch: a peer that took an answer from one timeline would refuse every post and answer from the other, and
  * neither timeline would ever hold both documents' writes.
- * A timeline minted from the baseline after this call (an @S candidate session, witness_verify's run) is seeded
- * with this document's rows too, from the table kept in g_joins (engine_seed_root_flow).
+ * Each timeline is owed the document and takes it at a boundary of its own step (flow_join_take), a stub when its
+ * pick rebuilds or restores it; a timeline minted from the baseline after this call is owed it at its seed
+ * (engine_seed_root_flow). The table is kept in g_joins for every take.
  * Named residual. Not covered: an order the agent's event loop allows. A flow's sequence has one cursor, so these
  * rows run after the flow's remaining rows of other documents, and a parser-blocking script of one document holds
  * another's. Next diff builds: a cursor per document in the flow's sequence. Absence shows as: a joined document's
@@ -16254,27 +16475,9 @@ void engine_join_document(JSContext *cctx, uint32_t doc, char **bodies, char **s
         }
         rown++;
     }
-    /* Each flow takes the navigation's marks, as a timeline holding a peer's answer takes the asker's, and is
-       askable again: a resting timeline now has rows to run. engine_seed_scripts lays the document's rows after
-       the flow's own, in the document's order. */
-    for (i = 0; i < flows; i++) {
-        Flow *f = flow_at(i);
-
-        if (f->restore) cold_restore_install(g_sess_ctx, f);   /* resident without running anything */
-        if (flow_cold(f)) {
-            DFAIL("a document joined an agent while a member is cold-resident — a resident path parks the rows' "
-                  "requests at the join, taking the path's next slots, and a body replayed from the baseline would "
-                  "park them at its seed. Build: the join recorded on the path with its coordinate, so a body "
-                  "lays the rows where the path took them");
-            continue;
-        }
-        flow_take_peer_marks(f, arrival_marks(arrival));
-        engine_seed_scripts(f, doc, rows, rown);
-        flow_clear_host_owed(f);
-    }
-    /* The table outlives the call, as the root's does: it seeds every timeline minted from the baseline from now
-       on (engine_seed_root_flow). engine_queue_into copies each address and takes its own reference on each body,
-       so the session's end gives this copy back. */
+    /* The table outlives the call, as the root's does: every take lays its rows (flow_join_take).
+       engine_queue_into copies each address and takes its own reference on each body, so the session's end gives
+       this copy back. */
     {
         JoinedSeed *grown = realloc(g_joins, (size_t)(g_joins_n + 1) * sizeof *grown);
 
@@ -16282,11 +16485,11 @@ void engine_join_document(JSContext *cctx, uint32_t doc, char **bodies, char **s
         g_joins = grown;
         g_joins[g_joins_n++] = (JoinedSeed){ doc, arrival, rows, rown, JS_UNDEFINED, 0 };
     }
+    join_owe_every_flow(doc, flows);
 }
 
-/* See engine.h. engine_join_document's fan-out, with the document's parse task as the one item each timeline
-   takes: HTML §7.5.2's networking task, queued in every live timeline at the join and seeded into every timeline
-   minted from the baseline after it. */
+/* See engine.h. engine_join_document's fan-out, with the document's parse task as the one item each take queues:
+   HTML §7.5.2's networking task. */
 void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst parse, EngineArrival arrival) {
     int flows = flow_count();
     JoinedSeed *grown;
@@ -16304,20 +16507,7 @@ void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst pars
     g_joins = grown;
     seed = &g_joins[g_joins_n++];
     *seed = (JoinedSeed){ doc, arrival, NULL, 0, JS_DupValue(cctx, parse), JS_NewTaskHandle(JS_GetRuntime(cctx)) };
-    for (int i = 0; i < flows; i++) {
-        Flow *f = flow_at(i);
-
-        if (f->restore) cold_restore_install(g_sess_ctx, f);   /* resident without running anything */
-        if (flow_cold(f)) {
-            DFAIL("a document joined an agent while a member is cold-resident — a body replayed from the baseline "
-                  "would take the parse at its seed rather than where the path took it. Build: the join recorded "
-                  "on the path with its coordinate");
-            continue;
-        }
-        flow_take_peer_marks(f, arrival_marks(arrival));
-        seed_parse_task(f, &seed->parse, seed->parse_handle);
-        flow_clear_host_owed(f);
-    }
+    join_owe_every_flow(doc, flows);
 }
 
 void engine_set_referenced(int referenced) {
@@ -17613,6 +17803,8 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->cands_measured = g_cands_measured;
     out->cuts_shed = g_cuts_shed;
     out->perform_exhausted = g_perform_exhausted;
+    out->joins_taken = g_joins_taken;
+    out->joins_replayed = g_joins_replayed;
     out->host_exhausted = g_host_exhausted;
     out->host_answers_late  = g_host_answers_late;
     out->host_answers_refused = g_host_answers_refused;
