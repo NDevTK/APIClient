@@ -85,7 +85,7 @@ void html_parser_snapshot_restore(JSContext *ctx, lxb_html_parser_t *parser, JSV
     /* NAMED RESIDUAL: a snapshot taken mid-token (pending characters or a tag in the temp buffer, an attribute
        under construction, a split UTF-8 sequence, pending table text) is not restorable; the token and those
        buffers are not copied. The next diff copies the temp buffer and the token with its attributes. Its
-       absence shows as this crash: a fork between two writes that split a token. */
+       absence shows as this crash: two arms of a fork interleaving writes, one of which split a token. */
     /* A sibling's §8.4.2 close ran §13.2.7 over this parser (lxb_html_parse_chunk_end): the tree builder
        popped its open elements, the tokenizer went back to its original tree and the parser to END, and the
        parse's declaration was released. This arm's stream is still open, so all four are undone first. */
@@ -96,9 +96,9 @@ void html_parser_snapshot_restore(JSContext *ctx, lxb_html_parser_t *parser, JSV
         dom_cow_parse_declare(tree, lxb_dom_interface_node(tree->document), DOM_PARSE_ROOT_SHARED);
     }
     if (!h.between_tokens)
-        DFAIL("§8.4.3 document.write(): a fork's arm resumed a script-created parser whose last write ended "
-              "mid-token, and only a tokenizer standing between tokens is restorable. Copy the temp buffer, "
-              "the token and its attributes into the snapshot");
+        DFAIL("a fork's arm resumed a parser several arms fill (a script-created one, or a §7.5.2 load's) whose "
+              "last write ended mid-token, and only a tokenizer standing between tokens is restorable. Copy the "
+              "temp buffer, the token and its attributes into the snapshot");
     tkz->state = h.state;
     tkz->state_return = h.state_return;
     tkz->tmp_tag_id = h.tmp_tag_id;
@@ -125,4 +125,35 @@ void html_parser_snapshot_restore(JSContext *ctx, lxb_html_parser_t *parser, JSV
     memcpy(tree->template_insertion_modes->list, buf + sizeof h + (h.n_open + h.n_active) * sizeof(void *),
            h.n_template * h.template_size);
     tree->template_insertion_modes->length = h.n_template;
+}
+
+void html_parser_arm_enter(JSContext *ctx, lxb_html_document_t *document, JSValueConst snap, uint64_t epoch)
+{
+    lxb_html_parser_t *parser = (lxb_html_parser_t *)lxb_dom_interface_document(document)->parser;
+
+    DCHECK(parser != NULL && JS_IsObject(snap) && epoch != 0,
+           "an arm entered a shared parser with no record of it — html_parser_arm_leave records the open itself, "
+           "so an arm holding none never opened the load it is filling");
+    if (epoch == parser->write_epoch) return;
+    html_parser_snapshot_restore(ctx, parser, snap);
+}
+
+void html_parser_arm_leave(JSContext *ctx, lxb_html_document_t *document, JSValue *snap, uint64_t *epoch)
+{
+    lxb_html_parser_t *parser = (lxb_html_parser_t *)lxb_dom_interface_document(document)->parser;
+
+    DCHECK(parser != NULL && snap != NULL && epoch != NULL, "an arm left a shared parser with nowhere to record it");
+    parser->write_epoch++;
+    *epoch = parser->write_epoch;
+    JS_FreeValue(ctx, *snap);
+    *snap = html_parser_snapshot_take(ctx, parser);
+}
+
+void html_parser_arm_closed(lxb_html_document_t *document)
+{
+    lxb_html_parser_t *parser = (lxb_html_parser_t *)lxb_dom_interface_document(document)->parser;
+
+    DCHECK(parser != NULL && parser->state != LXB_HTML_PARSER_STATE_PROCESS,
+           "an arm counted a close of a parser whose stream is still open");
+    parser->write_epoch++;
 }

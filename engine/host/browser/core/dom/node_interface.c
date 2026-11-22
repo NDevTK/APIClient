@@ -423,6 +423,7 @@ void dom_document_destroy(lxb_html_document_t *dom)
            "after the release that clears it");
     /* `lxb_dom_node_destroy_deep` DETACHES each node before it frees it, so the document's child list drains
        as the loop runs; it is iterative, so the depth of the page's markup costs no C stack. */
+    html_parse_document_destroying(doc);
     while ((child = doc->node.first_child) != NULL)
         lxb_dom_node_destroy_deep(child);
     /* THE DOCUMENT'S OWN NODE IS THE ONE NODE THIS FUNCTION FREES WITHOUT THE DISPATCHER, so it is the one

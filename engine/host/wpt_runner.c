@@ -2629,11 +2629,9 @@ static JSContext *wpt_child_realm(JSRuntime *rt, lxb_html_document_t *dom, const
     realm_install_intrinsics(ctx, platform_window_agent(), top_level_url, "Window", false, time_origin);
     wpt_realm_install(ctx, dom, url, origin, kind, policy, permissions_policy, sandbox_flags, doc_id,
                       nav_proxy, about_base_url, is_iframe_srcdoc);
-    /* The child's scripts run in its realm, and they are not run here. A realm is built from inside a navigation's load
-       job, a C activation in the middle of some flow's program, so running them now would re-enter JS from C.
-       navigable_seed_scripts (core/frame/navigable.c) queues them, for every host, as programs of the one
-       frontier on the flow that created the navigable, naming this document: that flow's timeline is the one this
-       child exists in, and the queue entry naming the document compiles them in the realm just built. */
+    /* The child's scripts run in its realm, and they are not run here: this builds the realm before the parse
+       (core/frame/navigable.c's nav_create), and the load job runs each script the parse prepares, for every
+       host, on the flow that is loading the navigable. */
     return ctx;
 }
 

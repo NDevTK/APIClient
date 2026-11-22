@@ -1221,12 +1221,14 @@ static void flow_agent_switch(JSContext *ctx, Flow *f, int i)
    inside one: a fork of the flow clones every other agent's base and parks (flow_agents_fork), and that clone
    cannot wait the way a rung on the forking chain does. Each operation ends within its own agent's work, bounded
    by its input: HTML §8.5.4's fragment parse at its placement (FRAG_DONE), its XML half at the end of the parse,
-   §7.4 step 14's Document creation at the end of the decoded entity; js_idl_args_unforkable only forwards.
+   a §7.4 step 14 text or XML document load at the end of the decoded entity (an HTML load is forkable at every
+   item); js_idl_args_unforkable only forwards.
    Named residual. Not covered: those three are engine passes over page-grown input held as atomic sections,
    where the design makes each a forkable step state like every other pass. Next diff builds: the fragment
-   parse's and the Document creation's parser state as step state a fork copies or re-derives, retiring their
-   unforkable reasons and this hold with them. Absence shows as: a page-sized innerHTML or document load during
-   which no other agent of its flow runs and every fork its flow owes waits for the end. */
+   parse's and the text and XML loads' parser state as step state a fork copies or re-derives, as the HTML
+   load's is, retiring their unforkable reasons and this hold with them. Absence shows as: a page-sized innerHTML
+   or XML document load during which no other agent of its flow runs and every fork its flow owes waits for the
+   end. */
 const char *flow_agent_atomic(JSContext *ctx, const Flow *f)
 {
     const FlowAgent *a = &f->agents[f->cur_agent];

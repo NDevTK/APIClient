@@ -11,6 +11,8 @@
 #include "core/mime/mime_type.h"
 #include "solver/dom_cow.h"   /* DomParseRootKind — whose tree a parse builds, declared by whoever opens it */
 #include "core/html/html_parse.h"   /* HtmlScriptingMode — HTML §13.2.4.5's flag, stated by whoever opens the parse */
+#include "quickjs.h"
+#include "quickjs-step.h"   /* JSStepTreeOps — a load is a structure its driver's fork copies */
 
 /* §7.4.5's load-a-document, from the computed type through to a parsed Document: the ONE route from a
    RESPONSE to a parser in this engine.
@@ -125,15 +127,31 @@ lxb_status_t document_load_finish(DocumentLoad *load);
    parse, and a loader that emptied it would be deciding a consequence that is not its own. */
 void document_load_abort(DocumentLoad *load);
 
+/* THE SAME LOAD FOR A DRIVER WHOSE DOCUMENT HAS ITS REALM, so the parser's scripts run at their end tags and the
+   driver's flow can fork while the load stands (HTML §7.5.1 builds the Document before §7.5.2 creates the
+   parser). `snap` and `epoch` are the driver's per-arm record of the HTML parser's state, held in its step state
+   so a fork copies it (core/html/html_parser_snapshot.h); `arm_open` records the open, `step_to_script` puts the
+   state back, fills one unit stopping after a `script` end tag whose preparation owes an immediate execution (its
+   report in `script`, empty on entry), and records what it left, and `finish_arm` closes. The text and XML arms
+   take no record and stop at no script. */
+void document_load_arm_open(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
+void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch,
+                                  ScriptImmediate *script);
+lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
+/* Why this load cannot be forked now, or NULL; a JSTrampStepDef.unforkable answer for its driver. */
+const char *document_load_unforkable(const DocumentLoad *load);
+/* A fork's copy of the load and an arm's release of it, which leaves the stream open for a sibling (the
+   Document's destruction releases what no arm finished). */
+extern const JSStepTreeOps document_load_step_ops;
+
 /* THE COMPLETE LOAD — begin, step to the end, finish — FOR A CALLER ON THE HOST'S OWN TIME, and the DCHECK
    inside it is what holds that to being true. Its one caller is the WPT runner's top-level document, which
    drives flows under its own preempt policy with no frontier to be fair between. The production ABI fills its
    documents through the pull seam itself: main.c's `qjs_load` a work quantum per call for the root, and
    `qjs_join` inside its own call, which main.c names as a residual.
    THE CHILD NAVIGABLE IS NOT ONE OF THEM. core/frame/navigable.c's create-a-new-child-navigable is a step
-   machine that uses the pull seam directly — it opens the load in `child_document`, steps it in
-   `nav_create_step` and closes it in `nav_create_finish` — so it has a driver to park in and never reaches
-   this entry at all.
+   machine that uses the pull seam directly — it opens the load in `child_document_open` and its load job steps
+   and closes it — so it has a driver to park in and never reaches this entry at all.
    AND WHAT THE DCHECK ASKS IS THE SLICE, NOT THE FLOW STAMP, because those are two questions and only one of
    them is "is the engine executing". `flow_running()` names whichever flow was last switched in and stays up
    across the whole of the host's time by design (a yielded flow's COW delta is still applied to the heap), so

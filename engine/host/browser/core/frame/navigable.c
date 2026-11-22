@@ -26,9 +26,8 @@
                                              target has already been through — see navigable_open */
 #include "core/html/html_iframe.h"   /* §7.2.2.2's document-tree child navigables — §7.1's walk descends them */
 #include "core/html/html_parse.h"    /* the ONE place a Document is parsed — that header owns the token bytes */
-#include "core/html/html_script.h"   /* §4.12.1.1's encoding-parse of `src`, stated once for its three callers */
+#include "core/html/html_script.h"   /* "execute the script element", for the script a load's parse pauses at */
 #include "core/loader/document_load_decode.h"  /* §13.2.3.2: WHICH DECODER a navigated response's bytes need */
-#include "core/loader/document_scripts.h"  /* §4.12.1's script inventory: what a parsed Document's programs ARE */
 #include "core/loader/document_load_type.h"  /* §7.4.5: a response's COMPUTED TYPE, and which document it loads as */
 #include "core/loader/document_load.h"       /* §7.4.5's load-a-document: the §7.5 subsection that arm runs */
 #include "core/loader/cookie_jar.h"          /* the agent's jar, which a navigation response's Set-Cookie writes */
@@ -314,7 +313,7 @@ static void navigable_realm_teardown(JSRuntime *rt, JSContext *cctx)
         /* AND THE THREE-NUMBER LAW, AT THE ONE SITE THAT LOWERS THE LIVE COUNT. It is asserted at both
            mutation sites rather than in a helper the two share, because a helper would report ITS line for
            whichever of them broke and these are the only two there are: a realm is recorded in
-           nav_create_finish and forgotten here. A member reaching this line means at least one was recorded,
+           nav_create and forgotten here. A member reaching this line means at least one was recorded,
            so `made` cannot be zero and `peak` cannot be below the count that is about to drop — if either is,
            the recording site ran without counting and every reading built on these numbers, the fixture's
            reclamation row included, is a reading of a register nothing maintains. */
@@ -322,7 +321,7 @@ static void navigable_realm_teardown(JSRuntime *rt, JSContext *cctx)
                "a child realm reached its teardown while this component's own census disagreed that it had "
                "ever been recorded — `made` is monotone and `peak` is the high-water of the live count, so a "
                "member leaving a list with a zero `made`, or with a `peak` below the live count it is about "
-               "to lower, means nav_create_finish recorded a realm into the list without counting it. Every "
+               "to lower, means nav_create recorded a realm into the list without counting it. Every "
                "reader of these three numbers (this file's OOM CHECK, the result document's `_heap`, the "
                "fixture row that asks whether reclamation ever ran) is then reporting a register that is not "
                "being kept");
@@ -594,738 +593,230 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char 
     window_proxy_navigate_to_peer(ctx, proxy, incoming, url, origin);
 }
 
-/* THE CHILD'S DOCUMENT — the parse of what the address served, or §7.4's initial about:blank when it served
-   nothing. A REAL LEXBOR PARSE either way, because tree construction always produces <html><head><body> and a
-   child whose body is missing is not a document a page can append to.
-   THE PARSE IS THE ENGINE'S AND THE BYTES ARE THE HOST'S. That is CLAUDE.md's split — Lexbor and quickjs own
-   what a document IS, the host owns the network — and it is why the bytes ARRIVE HERE rather than being asked
-   for here: fetching is a suspend, this runs inside a property read that cannot suspend, and the one caller
-   that can suspend does the asking (js_nav_load_step).
-   NO BYTES IS NOT AN ERROR. `about:blank` served none, and neither did an address whose fetch failed — a
-   browser showing an error page still has a navigable, with a document, in the tree.
-
-   AND WHICH PARSE IT IS, IS §7.4.5's TO DECIDE AND NOT THIS FUNCTION'S. "Let type be the computed type of
-   navigationParams's response" — an HTML MIME type loads an HTML document (§7.5.2) and an XML MIME type loads
-   an XML document (§7.5.3), and this function used to run the HTML parser over BOTH. That is not a missing
-   feature wearing a wrong answer, it is a wrong answer with nothing to say so: `/common/dummy.xml` is the
-   twenty-nine bytes `<foo>Dummy XML document</foo>\n`, the HTML parser synthesises `<html><head></head><body>`
-   around it and puts the trailing newline — XML §2.1's `Misc` AFTER the document element, which is not in the
-   DOM at all — inside that `<body>`, so `documentElement.textContent` answered `"Dummy XML document\n"` for a
-   document containing no such string. No crash, no log, and a tree real enough that every read after it looked
-   like a measurement.
-   `computed_type` IS §7.4.5's COMPUTED TYPE for the response, and NULL means THERE WAS NO RESPONSE — §7.4's
-   initial about:blank, or an address whose fetch failed. Those are HTML documents by §7.4 and not by a
-   default: the `EMPTY` skeleton below is the tree §7.4 gives them, and there is nothing to compute a type
-   from. A response that carried no `Content-Type` is a DIFFERENT fact and does not arrive here as NULL — MIME
-   Sniffing §7 computed a type for it out of its bytes, which is why this function no longer sees a header
-   value at all. */
-static lxb_html_document_t *child_document(const char *body, size_t body_len, const MimeType *computed_type,
-                                           int encoding, DocumentLoad **out_load)
+/* THE CHILD'S DOCUMENT, OPENED: the §7.5 subsection §7.4.5's computed type routes the response to, standing at its
+   first item, or §7.4's initial about:blank parsed when there was no response. A real lexbor parse either way,
+   because tree construction always produces <html><head><body> and a child whose body is missing is not a
+   document a page can append to.
+   WHICH PARSE IT IS, IS §7.4.5's TO DECIDE ("Let type be the computed type of navigationParams's response"), and
+   core/loader/document_load.h routes it: an HTML response to the HTML parser, an XML one to the XML parser. A
+   NULL `computed_type` means there was no response (§7.4's initial about:blank, or an address whose fetch
+   failed), which is an HTML document by §7.4 with the `EMPTY` skeleton below as its tree; a response that
+   carried no `Content-Type` is not that, because MIME Sniffing §7 computed a type out of its bytes.
+   THE RESPONSE'S PARSE IS DECLARED SHARED: the Document already has its realm and is its navigable's active
+   document, so its scripts run at their end tags, the flow filling it can fork, and §13.2.6's writes are captured
+   (solver/dom_cow.h). The about:blank parse runs no page code and ends in this call, so its tree is private to it.
+   §13.2.4.5's scripting flag is enabled on both: an `<iframe>`'s document runs its scripts, and a page writes into
+   the initial about:blank, where §13.2.6.4.4 prepares the written `script`. */
+static DocumentLoad *child_document_open(lxb_html_document_t *dom, const char *body, size_t body_len,
+                                         const MimeType *computed_type, int encoding)
 {
     static const char EMPTY[] = "<!doctype html><html><head></head><body></body></html>";
-    lxb_html_document_t *dom;
+    DocumentLoad *load;
 
-    DCHECK(out_load != NULL,
-           "a child navigable's Document was asked for without the handle its §7.5 load stands in — the parse "
-           "is a PULL and the loop over its items belongs to whoever can park between them, so a caller that "
-           "takes no handle is one that was going to drive it to completion");
-
-    /* THE TWO TRAVEL TOGETHER OR NEITHER DOES. A response is bytes AND a computed type; one without the other
-       is a caller that computed the type from something that is not this response, or that has a response it
-       forgot to sniff — and the second reads as §7.4's initial about:blank, which parses HTML and says
-       nothing. */
+    DCHECK(dom != NULL, "a child navigable's §7.5 load was opened with no Document");
     DCHECK((body != NULL) == (computed_type != NULL),
            "a child navigable's Document was built from a response with only one of its two halves — MIME "
            "Sniffing §7's computed type is a fact about the same bytes, so bytes with no type is a load that "
            "skipped the sniff and a type with no bytes is one computed for another response");
-    /* §7.4.5's LOAD A DOCUMENT — the dispatch AND the §7.5 subsection it routes to, both from
-       core/loader/document_load.h, run at the parse below. This site used to hold its own copy of the arm
-       test and its own crash, as the other two entries that build a Document out of a response did; one
-       component owns both now, the arm this build has no loader for crashes by name THERE, and each §7.5
-       loader re-asks the dispatch at its own parse so a route that skips the router still crashes. */
-    dom = dom_document_create();
-
-    /* WHAT ACTUALLY FILLED THE HEAP WHEN THIS FIRES IS NOT DOCUMENTS — see the realm list in navigable_realm.
-       The message says so, because a `@WHY` is read at the site and "OOM" alone sends the reader here. It names
-       what this component contributed, and it says WHERE TO LOOK FIRST, because it does not know what else in
-       the run was allocating: the same fixture with no src'd navigable in it at all builds zero realms and
-       still reaches gigabytes (navigable_realm's note has the numbers), so a reader who arrives here must
-       check the realm count before believing this paragraph is their answer.
-       WHERE THAT NUMBER IS, AND IT IS NOT WHERE THIS MESSAGE USED TO SEND PEOPLE. It named the heap-census
-       LINE, which is printed by `run_scheduler` — a loop only `engine_run` enters, so the extension, which is
-       where a real page reaches this OOM, prints no such line at all. An instruction that is accurate about
-       the ENGINE and wrong about THIS HOST is the stale-DFAIL failure with an allocation under it: the reader
-       is standing at the crash and is sent to look for output nothing wrote. The census rides the result
-       document now (solver/result.c's `_heap`), which every host publishes, so the message names a FIELD
-       rather than a stream. */
-    CHECK(dom != NULL,
-          "OOM creating a child navigable's Document — CHECK the result document's `_heap.childRealms`, "
-          "`childRealmsMade` and `childRealmsPeak` TOGETHER (a host whose output is a stream of lines prints "
-          "those same bytes). READING ONE OF THEM DECIDES NOTHING, and this message used to say it did: "
-          "`childRealms` is the count that is LIVE RIGHT NOW, so a small one is the answer for a run that "
-          "built no child realm at all AND for a run that built a hundred thousand and reclaimed every one, "
-          "which are opposite facts about this crash. `childRealmsMade` is monotone and `childRealmsPeak` is "
-          "the high-water live, so the three of them separate the three cases. MADE 0: this component built "
-          "nothing, this OOM is a bystander, and the memory is elsewhere in the run (measured: the smoke "
-          "fixture once built zero child realms over 14003 flows and still reached 3.39 GB). MADE HIGH AND "
-          "PEAK LOW: reclamation is running and realms are CHURN rather than a working set — look at what the "
-          "churn allocates outside the realm, not at the realms. PEAK EQUAL TO MADE: not one realm was ever "
-          "reclaimed, which is the ceiling itself — the working set is REACHABLE NAVIGABLES, a flow per src'd "
-          "iframe each holding its document, and the question is then what still names them rather than "
-          "whether reclamation exists: HTML §7.5.10 \"Destroying documents\" step 7 has the navigable let go "
-          "of the Document (core/frame/window_proxy.c's window_proxy_set_destroyed), after which a realm is a "
-          "garbage CYCLE its function objects and its Window hold together, the collector breaks it, and the "
-          "teardown that follows is split by phase in quickjs.c so the reference releases run inside the "
-          "collection and the tables in the sweep after it");
-    /* FLOW-PRIVATE: `dom_document_create` above and this parse are one uninterrupted operation, so the child
-       navigable's Document is a tree no other flow can reach while §13.2.6 builds it (solver/dom_cow.h).
-       THE TWO CALLS ARE §7.4.5's LOAD-A-DOCUMENT AND §7.4's INITIAL about:blank, and they are different
-       algorithms rather than one with a null argument: a RESPONSE is dispatched on its computed type, and a
-       child with no response is an HTML document by §7.4 with no type to compute and nothing to dispatch on.
-       The status is CHECKed on both, which is what makes the router's release behaviour real — a `DFAIL` is
-       compiled out at APICLIENT_DEV=0 and this CHECK is not. */
-    /* §13.2.4.5 ENABLED ON BOTH ARMS, AND THIS IS THE SITE THAT PROVES THE FLAG IS NOT `root_kind`. The
-       declaration beside it is PRIVATE and correct — no other flow can reach this tree while §13.2.6 builds
-       it — and this Document is an `<iframe>`'s, whose scripts this engine runs. Deriving the scripting mode
-       from the COW declaration would give every framed document §13.2.6.4.7's Disabled arm. §7.4's initial
-       `about:blank` takes it too: a page writes into that document and §13.2.6.4.4 PREPARES the written
-       `script`, so it is script-running before it has a single byte of its own. */
-    /* AND THE RESPONSE'S ARM IS OPENED RATHER THAN RUN. A document parse is O(document), so completing one
-       here held the thread for the length of the response inside a flow's slice — core/loader/document_load.h
-       is where that is stated and where the assert that refuses it now stands. What comes back is the load
-       STANDING AT ITS FIRST ITEM; the loop belongs to the step machine above, which parks between items.
-       §7.4's INITIAL about:blank IS NOT THAT and takes no handle: its markup is the fifty-three byte constant
-       on the line above, which is a fact about this build and not about any response, so it is O(1) in the
-       one quantity that matters and there is nothing for a driver to step. */
-    if (body) {
-        *out_load = document_load_begin(dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_ENABLED, computed_type,
-                                        encoding, (const lxb_char_t *)body, body_len);
-        CHECK(*out_load != NULL,
-              "a child navigable's response took an HTML §7.4.5 arm this build has no §7.5 loader for — the "
-              "router has already named the subsection in a dev build, and in release this is where the "
-              "navigation stops rather than handing the response to a parser that does not serve it");
-    } else {
-        *out_load = NULL;
+    if (!body) {
         CHECK(html_parse_document(dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_ENABLED,
                                   (const lxb_char_t *)EMPTY, sizeof EMPTY - 1) == LXB_STATUS_OK,
               "a child navigable's initial about:blank did not parse");
+        return NULL;
     }
-    return dom;
+    load = document_load_begin(dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED, computed_type, encoding,
+                               (const lxb_char_t *)body, body_len);
+    CHECK(load != NULL,
+          "a child navigable's response took an HTML §7.4.5 arm this build has no §7.5 loader for — the router has "
+          "already named the subsection in a dev build, and in release this is where the navigation stops rather "
+          "than handing the response to a parser that does not serve it");
+    return load;
 }
 
-/* THE PASSES, IN THE ORDER §13.2.7 RUNS THEM.
- *   PARSE_POSITION — an inline classic script ("immediately execute the script element") and the `pending
- *     parsing-blocking script`, whose fetch AND evaluation everything later in the document waits for: §13.2.6.4.8
- *     'The "text" insertion mode' blocks the tokenizer and spins the event loop until that script's `ready to be
- *     parser-executed` becomes true.
- *   WHEN_PARSED — the `list of scripts that will execute when the document has finished parsing`, which §13.2.7
- *     runs IN ORDER, after the parse and before DOMContentLoaded.
- *   ASAP — the `set of scripts that will execute as soon as possible`, which has no position at all: §13.2.7
- *     waits for that set only before the load event, so any arrival order is a correct one and these park on
- *     their replies instead of taking a slot. It is the one schedule script_sched_is_ordered answers "no" for. */
-enum { SCRIPT_PASS_PARSE_POSITION = 0, SCRIPT_PASS_WHEN_PARSED, SCRIPT_PASS_ASAP };
-
-static int script_sched_pass(ScriptSchedule s)
-{
-    if (!script_sched_is_ordered(s))   return SCRIPT_PASS_ASAP;
-    if (s == SCRIPT_SCHED_WHEN_PARSED) return SCRIPT_PASS_WHEN_PARSED;
-    DCHECK(s != SCRIPT_SCHED_IN_ORDER_ASAP,
-           "a PARSED document's script inventory holds a member of the `list of scripts that will execute in "
-           "order as soon as possible` — HTML §4.12.1.1 reaches that list only for an element that is NOT "
-           "parser-inserted, and the HTML parser gives every element it inserts a parser document, so this "
-           "schedule was read off something that is not a parse product");
-    return SCRIPT_PASS_PARSE_POSITION;
-}
-
-/* A DOCUMENT'S OWN SCRIPTS ARE PROGRAMS OF THE ONE FRONTIER, AND SEEDING THEM IS THE DOCUMENT'S OWN BEHAVIOUR
- * RATHER THAN A HOST EDGE. §7.11's create-and-initialize-a-Document ends by handing the response's bytes to the
- * parser, and what the parser does with a `<script>` is HTML §4.12.1.1 — so a Document this agent built out of a
- * response and never ran the scripts of is not a document that has been analysed at all. It is here because
- * this is the ONE place a same-origin Document of this agent comes into existence.
- *
- * IT WAS IN THE HOST, AND ONLY IN ONE OF THE THREE. `wpt_runner.c`'s child-realm builder seeded them and
- * `main.c`'s and `test_forced.c`'s did not — the identical drift core/realm.h was written to abolish for the
- * per-realm intrinsic list, arriving a second time through the one seam that is still hand-copied per host.
- * The cost of it was not a WPT-only detail: in the SHIPPED extension a same-origin `<iframe src>` got a realm,
- * a parsed Document and a WindowProxy, and its own bundle never ran — measured on real Chrome over a
- * same-origin fixture, where the child document contributed ZERO endpoints and the run's document list named
- * only the parent, while the CROSS-origin spelling of the same page (a second instance, whose `qjs_init` seeds
- * its own scripts) reported the child's. A host builds a platform surface; WHICH programs a Document runs is
- * the Document's, and the two hosts that never wrote the line are the reason it may not live there.
- *
- * THE ORDER IS THE DOCUMENT'S ORDER, AND IT IS NOT ONE WALK OF THE INVENTORY. HTML §4.12.1.1's last steps sort each
- * element into one of the Document's four queues, and §13.2.7 "The end" runs those queues — so the document's
- * run order is the PASSES below, and a `defer`red script written between two inline ones runs after both of
- * them. Every entry of the ordered passes becomes a POSITION in the flow's sequence: an inline script's program
- * in place, an external script's ADDRESS in place (engine_queue_docscript_url), with the flow stopping there
- * until the reply fills it. That last half is what this seam did not have: an external script could only be
- * PARKED on, joining the sequence when its reply drained — after everything queued in this pass and in ARRIVAL
- * order among the replies — so an inline script after a parser-blocking `<script src>` ran before the bundle it
- * is written after, and two ordered externals ran in whichever order the network answered. Both were aborts.
- *
- * `doc` NAMES THE DOCUMENT AND THEREFORE THE REALM the program is compiled in (solver/engine.h): a child's
- * script compiled in its creator's realm defines the child's globals on the parent and reads the parent's back
- * as the child's. */
-static void navigable_seed_scripts(JSContext *cctx, lxb_html_document_t *dom, uint32_t doc)
-{
-    DocScripts ds;
-    int pass, i;
-
-    DCHECK(cctx != NULL && dom != NULL, "a Document's scripts were seeded with no realm or no tree");
-    DCHECK(document_doc(cctx) == doc,
-           "a child Document's scripts were seeded naming a document its own realm does not answer with — the "
-           "name decides which realm the program is compiled in, so the two disagreeing compiles the child's "
-           "code in another document's Window");
-    ds = document_exec_scripts(dom);
-    for (pass = SCRIPT_PASS_PARSE_POSITION; pass <= SCRIPT_PASS_ASAP; pass++)
-    for (i = 0; i < ds.n; i++) {
-        char *abs_url;
-
-        if (script_sched_pass(ds.sched[i]) != pass) continue;
-        /* §8.1.4.4 "Calling scripts"'S TWO ALGORITHMS, AND BOTH NOW HAVE A ROUTE. The row carries the
-           element's type (solver/flow.h's `dyn_type`), so this document's `<script type=module>` reaches
-           run-a-module-script instead of being handed to the CLASSIC entry, where the child's own `import`
-           would have come back a SyntaxError from a parser that is perfectly correct. The DCHECK that stood
-           here aborted the whole engine on any child navigable whose document had one — one of three, with
-           engine_join_document's and core/html/html_script.c's, all three naming this column. */
-        DCHECK(script_type_is_sequenced(ds.types[i]),
-               "a document's script inventory holds a row of a type no sequence holds — document_exec_scripts "
-               "drops a set of speculation rules and §4.12.1.1's null type before either becomes a row, so this "
-               "answer means the types column was never written for this row");
-        if (ds.bodies[i]) {
-            /* WHERE AN INLINE ENTRY LANDS IS ITS SCHEDULE'S ANSWER, AND THE TWO ANSWERS ARE DIFFERENT SPEC
-               STEPS. §4.12.1.1 "Processing model" reaches `immediately execute the script element` only for
-               what falls past "If el's type is `classic` and el has a src attribute, or el's type is
-               `module`" — so an inline CLASSIC script runs where it stands, and an inline MODULE is appended
-               to the `list of scripts that will execute when the document has finished parsing` (every element
-               of this scan is parser-inserted) and takes a POSITION in the sequence instead. Not one call with
-               a flag: the standard runs them at two different times, and a module has a graph to LOAD before
-               its result exists, which is exactly why the standard does not run it in place. */
-            if (ds.sched[i] == SCRIPT_SCHED_IMMEDIATE) {
-                DCHECK(ds.types[i] == SCRIPT_TYPE_CLASSIC || ds.types[i] == SCRIPT_TYPE_IMPORTMAP,
-                       "an inline entry of a document's script inventory reached `immediately execute the "
-                       "script element` as a module — §4.12.1.1 sends every module to one of the three lists "
-                       "before that step, so the schedule and the type disagree about one element");
-                /* THE ELEMENT ENTRY, because this row HAS an element: the element-less entry
-                   (engine_queue_fetched_script) is for a program no `<script>` caused, and a row seeded out of
-                   a document's inventory is never one.
-                   Same position (this seed builds the sequence in document order, so APPEND *is* in place) and
-                   the same type the assert above has just pinned; what it adds is the element §4.12.1.1's
-                   "execute the script element" switches on and sets §3.1.7's `currentScript` to.
-                   THE LENGTH IS THE `strlen` FOR THIS SEAM, AND THAT IS THE TOKENIZER'S GUARANTEE. Every row
-                   of `ds` came out of a Lexbor parse of this document's bytes, so an inline `<script>`'s text
-                   is what HTML §13.2.5.4 "Script data state" emitted — and its U+0000 NULL row is "This is an
-                   unexpected-null-character parse error. Emit a U+FFFD REPLACEMENT CHARACTER character token",
-                   with §13.2.5.84 "Numeric character reference end state" answering the same for `&#0;`. A
-                   program that CAN carry a NUL never comes from here; the seams that do (an injected element's
-                   `.textContent`, a `javascript:` URL, an @S candidate) each hand this queue a real length. */
-                engine_queue_element_script(doc, ds.bodies[i], strlen(ds.bodies[i]), ds.types[i], ds.els[i]);
-            } else {
-                DCHECK(ds.types[i] == SCRIPT_TYPE_MODULE,
-                       "an inline entry of a document's script inventory is scheduled somewhere other than its "
-                       "own parse position and is not a module — §4.12.1.1 owes no fetch for a classic script "
-                       "whose source it already has, so nothing else can reach a list from an inline row");
-                /* …AND THE SAME LENGTH FOR THE SAME REASON — see the classic arm above. */
-                engine_queue_element_script(doc, ds.bodies[i], strlen(ds.bodies[i]), ds.types[i], ds.els[i]);
-            }
-            continue;
-        }
-        DCHECK(ds.srcs[i] != NULL,
-               "a document's script inventory holds an entry that is neither an inline body nor an external "
-               "address — document_exec_scripts states one of the two for every executable entry");
-        abs_url = script_src_absolute(cctx, ds.srcs[i], strlen(ds.srcs[i]));
-        if (!abs_url) continue;
-        /* FETCH §4.3 SCHEME FETCH IS ASKED BY THE PARK, NOT HERE. §8.1.4.2 "Fetching scripts" runs the same
-           algorithm `fetch()` does, so the switch on the URL's scheme decides who answers these bytes here as
-           well — and both destinations below reach the flow's pending register, where solver/engine.c's
-           pending_park_request runs §4.3 and places its response on the record for the same delivery that
-           reads the trusted zone's. A `<script src="data:text/javascript,…">` in a child navigable's document
-           therefore loads, at its own position, out of bytes already in this address space. */
-        /* THE SET PARKS AND THE ORDERED PASSES TAKE A SLOT — the whole difference between having a position and
-           not needing one. A parked reply becomes a program of this flow whenever it drains, which is the
-           arrival order a SET is entitled to; a slot holds the sequence at this script until its reply fills it. */
-        /* AND EVERY ROW OF THIS WALK IS PARSER-INSERTED IN HTML §4.12.1.1 "Processing model"'s SENSE, BY
-           CONSTRUCTION AND NOT BY ASSUMPTION: `ds` is core/loader/document_scripts.h's inventory of THIS
-           DOCUMENT'S OWN MARKUP, so every element in it was placed by the parser that built the tree — which
-           is the same statement
-           `document_scripts.c` already makes by asking `script_block_schedule` for these rows with
-           `parser_inserted` hardcoded true. The request each park owes is graded on it (solver/pending.h's
-           `pending_prov_compose`), and it cannot be read back off the element: this document was parsed before
-           it was given a realm, so `html_script_prepare` never ran over these elements and the slot
-           core/html/html_script.h keeps the flag in is UNSTATED for exactly this population. */
-        if (pass == SCRIPT_PASS_ASAP)
-            engine_pending_script_url(cctx, abs_url, ds.types[i], ds.els[i], /*parser_inserted*/1);
-        else
-            engine_queue_docscript_url(doc, abs_url, ds.types[i], ds.els[i], /*parser_inserted*/1);
-        free(abs_url);
-    }
-    doc_scripts_free(&ds);
-}
-
-/* BUILD A CHILD NAVIGABLE'S REALM AROUND A RESPONSE — see navigable.h. Two callers, and they are the two
-   documents a navigable has: the load job, which has the bytes §7.4 step 14 fetched, and `proxy_realm`, which
-   is materializing the initial about:blank and has none. The realm is still built after the parse; §7.5's own
-   sequence (create the Document, then fill its input byte stream) is document_parsed's named residual.
- *
- * AND THAT IS WHY IT IS A WORK RECORD AND NOT A CALL. The parse in the middle of it is O(document), so the
- * whole of this ran inside one un-preemptible span of a flow's slice — core/loader/document_load.h states the
- * consequence and carries the assert that now refuses it. The loop belongs to the step machine that can park,
- * and that machine's FRAME cannot hold what the other side of the suspension needs: §7.4.5 determines the
- * address, the origin, the policy container, the opener policy and the sandboxing flag set into C locals, and
- * core/frame/policy_container.h says in as many words that its serialization's text is BORROWED and that "a
- * live value crosses neither an instance, nor a session, nor a PARK". So this record COPIES what it will still
- * need afterwards and the machine carries ONE pointer across the stage boundary instead of fifteen.
- *
- * `navigates` IS A FACT ABOUT THE OPERATION AND NOT ABOUT THE NAVIGABLE. A load hands the navigable its new
- * active document once that Document exists; `proxy_realm` is MATERIALIZING the initial about:blank the
- * navigable already has and must move no binding at all. Neither is recoverable by inspecting the navigable,
- * which is CLAUDE.md's "an operation that becomes a work item takes its inputs with it" exactly — so the
- * caller states it, the same way the address and the initiator's policy container already travel with the job. */
+/* THE DECODED ENTITY A LOAD READS, shared by a fork's arms (each holds a reference through JSStepVisit's `shared`):
+   lexbor's chunked tokenizer keeps pointers into the bytes until the parse ends, and both arms' positions name
+   them, so they are never copied and never written. */
 typedef struct {
-    uint32_t doc;
-    char *url, *top_level_url, *about_base_url;
-    /* HTML §4.8.5 "The `iframe` element"'s CLASS for the Document this creation builds — "the resulting
-       Document must be considered an iframe srcdoc document". A SCALAR beside the address rather than a
-       re-read of it at the finish, because by the time the finish runs the only thing left to ask would be
-       that address, and the address is a strictly larger question (navigable.h states both directions at the
-       RealmBuilder row). It is settled at the OPEN, where §7.4.5's document resource is still in hand. */
-    bool is_iframe_srcdoc;
-    /* §7.1.7's CONTAINER, ITEM BY ITEM AND COPIED. Its serialization borrows every string from whoever built
-       it (policy_container.h), and this record outlives that frame — so the items are held rather than the
-       struct, and the struct is rebuilt from them at the finish. */
-    char *csp, *self_origin, *coep_endpoint, *coep_report_only_endpoint;
-    /* §7.1.7's INTEGRITY POLICY ITEM, held as the HEADER TEXT for `csp`'s reason exactly — the serialization
-       borrows it and this record outlives the frame that built one. IT IS HERE BECAUSE THIS RECORD IS ONE OF
-       THE TWO WIRES A CONTAINER CROSSES ON: SerializedPolicyContainer carries the item between a live
-       container and its bytes, and it is this struct and the navigate job's argument vector that carry it
-       between one OPERATION and the next. An item on the serialized struct and not on both of these is
-       dropped for exactly the documents whose container is INHERITED rather than obtained from a response. */
-    char *integrity_policy;
-    /* …and §7.1.7's referrer policy item, for the same two wires; NULL for a container that states none. */
-    char *referrer_policy;
-    /* …and the CSP list's REPORT policies, for `csp`'s reason; NULL for none. */
-    char *csp_report_only;
-    /* PERMISSIONS POLICY §9.1's TWO RESPONSE HEADER FIELD VALUES, copied for the same reason `csp` is: HTML
-       §7.5.1 creates the Document from them and the creation is finished on the far side of however many
-       suspensions the parse takes, by which time the header list this frame read them out of is gone. NULL for
-       the no-response arm, which is §9.1 step 3's empty ordered map and is the whole of what §7.3.2.1's initial
-       about:blank has to say about a header. */
-    char *permissions_policy, *permissions_policy_report_only;
-    EmbedderPolicyValue coep_value, coep_report_only_value;
-    /* §7.1.1's ORIGINS, HELD AS POINTERS AND NOT COPIED, which is a statement about origin records rather than
-       an exception to the paragraph above: an origin belongs to the agent and outlives every frame that names
-       one (nothing in the load job frees these), and its IDENTITY is what §7.3.2.1's determine the origin
-       returns for an `about:` destination — a copy would mint a second record and make the loaded document
-       cross-origin to the document that navigated it. */
-    const Origin *origin, *top_level_origin;
-    OpenerPolicyValue opener_policy;
-    SandboxFlags sandbox_flags;
-    /* DOM §4.5's TYPE AND CONTENT TYPE for the Document this create is making — HTML §7.5.1's own two
-       arguments, decided by §7.4.5's arm at the BEGIN and held until the realm exists. It is a VALUE and not
-       a pointer to the computed type for the reason the policy items above are copied: the record outlives
-       the frame that computed it, and a snapshot of this work item outlives the session. */
-    DocumentKind kind;
-    bool navigates;
-    /* HTML §13.2.3.2's ANSWER FOR THIS RESPONSE, and the UTF-8 the parser is handed because of it. -1 is "no
-       response", which is §7.4's initial about:blank and an address whose fetch failed: those get DOM §4.5
-       Interface Document's default ("unless stated otherwise, a document's encoding is the utf-8 encoding"),
-       which doc_rec_new already wrote, and there is nothing here to determine. */
-    int encoding;
-    /* HTML §7.7's input from this response (Fetch §2.2.2's get, decode, and split of `X-Frame-Options`), NULL
-       when it carried none or there is no response; stated onto the Document beside the encoding. Owned. */
-    char **xfo;
-    size_t n_xfo;
-    /* THE DECODED ENTITY, OWNED HERE AND BORROWED BY THE LOAD until it is finished — core/loader/
-       document_load.h's contract, and the reason this cannot be freed where the decode happens any more. */
-    char *decoded;
-    lxb_html_document_t *dom;
-    DocumentLoad *load;   /* NULL for a destination with no response — §7.4's initial about:blank */
-} NavCreateWork;
+    int refs;
+    char *bytes;
+    size_t len;
+} NavEntity;
 
-/* A COPY OR NOTHING. Every string this record holds is optional in exactly one sense — `about_base_url` and
-   the CSP text are legitimately absent — and a NULL copy is the same positive statement the original was. */
-static char *nav_strdup(const char *s)
+static void nav_entity_destroy(JSContext *ctx, void *p)
 {
-    char *p;
-    size_t n;
-    if (s == NULL) return NULL;
-    n = strlen(s);
-    p = lexbor_malloc(n + 1);
-    CHECK(p != NULL, "navigable: OOM copying a §7.5.1 creation item across a suspension");
-    memcpy(p, s, n + 1);
-    return p;
+    NavEntity *e = p;
+
+    (void)ctx;
+    DCHECK(e != NULL && e->refs == 0, "a load's decoded entity was destroyed while an arm still reads it");
+    free(e->bytes);
+    free(e);
 }
 
-static void nav_create_free(NavCreateWork *w)
+/* HTML §7.5.1 "Shared document creation infrastructure"'s CREATE AND INITIALIZE A DOCUMENT OBJECT, in its own
+ * order: the Document and its realm, §7.4.6.2's update the document for a navigation, and only then the parser
+ * §7.5.2 "Loading HTML documents" creates and associates with it. So the door at a `script` end tag
+ * (core/html/html_script.c) prepares the markup's own scripts in their realm, and a `<script>` the parser pauses
+ * at runs before the bytes after it are tokenized.
+ * Two callers, the two documents a navigable has: the load job, with the response §7.4 step 14 fetched and
+ * `navigates` true (the navigable takes the Document as its active one), and `navigable_realm`, materializing
+ * §7.4's initial about:blank with no response and moving no binding. Every argument is borrowed and read here:
+ * nothing of it crosses a suspension, because the parse is the only part that does.
+ * Returns the realm. `*out_load` is the load standing at its first item and `*out_entity` the decoded bytes it
+ * reads (both owned by the caller), or both NULL for no response, whose about:blank is parsed and its parsed-tree
+ * steps run before this returns. `time_origin` is the new environment's HR-TIME §4 time origin, or JS_UNDEFINED
+ * for one created by this build (core/realm.h). */
+static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, const char *top_level_url,
+                             const Origin *origin, const Origin *top_level_origin,
+                             OpenerPolicyValue opener_policy, bool navigates,
+                             const char *body, size_t body_len,
+                             const HeaderList *response_headers, const MimeType *computed_type,
+                             SerializedPolicyContainer policy,
+                             SerializedResponsePermissionsPolicy permissions_policy,
+                             const char *about_base_url, SandboxFlags sandbox_flags,
+                             bool is_iframe_srcdoc, JSValueConst nav_proxy, JSValueConst time_origin,
+                             lxb_html_document_t **out_dom, DocumentLoad **out_load, NavEntity **out_entity)
 {
-    free(w->url); free(w->top_level_url); free(w->about_base_url);
-    free(w->csp); free(w->self_origin); free(w->coep_endpoint); free(w->coep_report_only_endpoint);
-    free(w->integrity_policy);
-    free(w->referrer_policy);
-    free(w->csp_report_only);
-    free(w->permissions_policy); free(w->permissions_policy_report_only);
-    free(w->decoded);
-    header_values_free(w->xfo, w->n_xfo);
-    free(w);
-}
-
-/* HTML §7.5.1 "Shared document creation infrastructure"'s CREATE AND INITIALIZE A DOCUMENT OBJECT, OPENED —
-   every item copied, the response decoded, the Document made, and its §7.5 subsection standing at its first
-   item. Nothing has been parsed when this returns. */
-static NavCreateWork *nav_create_begin(JSContext *ctx, uint32_t doc, const char *url, const char *top_level_url,
-                                       const Origin *origin, const Origin *top_level_origin,
-                                       OpenerPolicyValue opener_policy, bool navigates,
-                                       const char *body, size_t body_len,
-                                       const HeaderList *response_headers, const MimeType *computed_type,
-                                       SerializedPolicyContainer policy,
-                                       SerializedResponsePermissionsPolicy permissions_policy,
-                                       const char *about_base_url, SandboxFlags sandbox_flags,
-                                       bool is_iframe_srcdoc)
-{
-    NavCreateWork *w;
     int encoding = -1;
-    char *decoded = NULL;
-    size_t decoded_len = 0;
+    char *decoded = NULL, **xfo;
+    size_t decoded_len = 0, n_xfo = 0;
+    lxb_html_document_t *dom;
+    JSContext *cctx;
 
-    /* A REALM THIS AGENT BUILDS IS A DOCUMENT OF THIS AGENT'S PRINCIPAL. §7.1.1's check says so here, at the
-       one place a second realm is made, which is what lets the host boundary below carry only a SERIALIZATION:
-       the identity never has to survive that round trip because it is already known to be this agent's. */
+    /* A realm this agent builds is a document of this agent's principal (§7.1.1), which is what lets the builder
+       below be handed only a serialization of it. */
     DCHECK(origin != NULL && origin_same(origin, origin_agent()),
            "a realm was built for a document whose origin is not this agent's — an instance is an ORIGIN-KEYED "
            "agent cluster, so a cross-origin document is a second INSTANCE the host provisions and never a "
            "second realm in this heap");
     DCHECK(top_level_url != NULL && *top_level_url,
            "a child navigable's realm was asked for with no TOP-LEVEL CREATION URL — §8.1.3.5 reads it to "
-           "decide whether the environment is a secure context, so the realm's platform surface depends on it "
-           "and a builder handed nothing would install a surface belonging to no document");
+           "decide whether the environment is a secure context, so the realm's platform surface depends on it");
     DCHECK(url != NULL,
            "a child navigable's Document was asked for with no ADDRESS — §7.5.1's creationURL is what "
-           "`document.URL`, `location.href` and every relative URL this Document resolves are read off, and a "
-           "Document created without one resolves them against nothing");
+           "`document.URL`, `location.href` and every relative URL this Document resolves are read off");
     DCHECK(g_realm_builder != NULL,
            "a same-origin child navigable was reached in an agent whose host declared no realm builder — a "
            "same-origin document is a second REALM in this heap, and only the host knows which platform "
            "surface a document of this build has; declare it with navigable_set_realm_builder");
-    /* §7.1.5 STATES A CONSEQUENCE OF THE FLAG SET THIS AGENT CANNOT HONOUR, AND IT IS ASSERTED RATHER THAN
-       IGNORED: the SANDBOXED ORIGIN flag "forces content into an opaque origin", and an opaque origin is same
-       origin with nothing — so a Document carrying it is a document of a DIFFERENT agent cluster and belongs
-       in another instance. Reaching here with it set means §7.3.2.1's determine-the-origin was asked with a
-       different flag set than the one the Document is being created with, which is the "an operation takes
-       its inputs with it" split getting one of its two answers from the wrong place.
-       IT IS ASKED BEFORE THE PARSE and not after it, which is where it used to sit: a Document this build
-       refuses is a Document it must not spend a response building. */
+    /* §7.1.5's sandboxed origin flag forces an opaque origin, which is same origin with nothing, so such a
+       Document belongs to another instance; reaching here with it means §7.3.2.1 determined the origin from a
+       different flag set than the one the Document is created with. */
     DCHECK(!(sandbox_flags & SANDBOX_ORIGIN),
            "a realm of THIS agent was built for a Document whose active sandboxing flag set has the sandboxed "
-           "origin browsing context flag — §7.1.5 forces such a Document into a fresh OPAQUE origin, which is "
-           "same origin with nothing, so it is a second INSTANCE the host provisions and never a second realm "
-           "in this heap; the origin this call was handed was determined from a different flag set");
-    /* AND §7.1.7's CONTAINER, WHOLE, which crosses as bytes for the same reason the principal above does — see
-       RealmBuilder. It is REQUIRED rather than derivable here: the two callers of this function differ in
-       exactly this argument, because WHICH container a Document is created with belongs to the operation
-       (§7.1.7's determine step over the response's own for a load, §7.3.2.1's clone of the creator's for a
-       materialized about:blank), and no inspection of the navigable being built could recover it. */
+           "origin browsing context flag — §7.1.5 forces such a Document into a fresh OPAQUE origin, so it is a "
+           "second INSTANCE the host provisions; the origin this call was handed came from a different flag set");
+    /* §7.1.7's container is the operation's (§7.1.7's determine step for a load, §7.3.2.1's clone of the
+       creator's for a materialized about:blank), so the caller states it. */
     DCHECK(serialized_policy_container_exists(policy),
            "a realm was built with no §7.1.7 POLICY CONTAINER — every Document is created with one, and CSP "
-           "§2.2 gives its list a self-origin, so a Document without one resolves `'self'` against nothing and "
-           "reports its own scripts as blocked by its own policy");
+           "§2.2 gives its list a self-origin, so a Document without one resolves `'self'` against nothing");
     DCHECK(policy.embedder.endpoint != NULL && policy.embedder.report_only_endpoint != NULL,
            "a §7.1.4 EMBEDDER POLICY reached §7.5.1's creation with a null endpoint — the section spells an "
-           "absent endpoint as the EMPTY STRING, so a null is a second absence with no meaning and the copy "
-           "this record takes could not tell the two apart");
+           "absent endpoint as the EMPTY STRING, so a null is a second absence with no meaning");
+    DCHECK(out_dom != NULL && out_load != NULL && out_entity != NULL, "§7.5.1's creation was given nowhere to "
+                                                                      "hand the Document and its load");
 
-    /* HTML §13.2.3.2 "Determining the character encoding", THEN §13.2.3.1 "Parsing with a known character
-       encoding" — the two halves of what this site used to do by handing the response's bytes to a parser that
-       takes UTF-8 and hoping. The comment at the fetch (js_nav_load_step) named this as the decode still owed
-       once the bytes stopped being destroyed a zone earlier, and this is it: the response's `Content-Type`,
-       its BOM and its first 1024 bytes decide the encoding (core/html/html_encoding_sniff.h), and Encoding
-       §6.1 Legacy hooks for standards' `decode` turns the body into the UTF-8 lexbor's tokenizer requires.
-       THE CONTAINER DOCUMENT'S ENCODING IS §13.2.3.2's STEP 6, and `ctx` is the realm of the document that is
-       performing this navigation — which for a child navigable IS the container document. Its origin is the
-       same as this one's by the assertion at the top of this function (an instance is an ORIGIN-KEYED agent
-       cluster, so a realm built here can only be same-origin), which is the first half of the step's own
-       condition; the second half is the algorithm's and is applied there.
-       A DECODE IS NOT A RE-ENCODE OF THE SAME BYTES: `decoded` is what the tree is built from, so the token
-       byte ownership html_parse.h describes attaches to the decoded buffer's contents through lexbor's own
-       copies — and this buffer is now OWNED BY THIS RECORD rather than freed at the call, because the §7.5
-       load BORROWS it across every suspension until it is finished. */
-    if (body) {
-        /* ONE COMPONENT FOR BOTH STEPS, AND FOR THE `Content-Type` READ THEY RUN ON — this site used to hold
-           the sniff, the decode and its own read of the header, and it was the ONLY entry that held any of
-           them, so the other two handed a tokenizer that reads UTF-8 the response's own bytes. A rule spelled
-           at one of three entries is not a rule; core/loader/document_load_decode.h is where it lives now,
-           beside the WHICH-DOCUMENT dispatch it is the other half of. */
+    /* HTML §13.2.3.2 "Determining the character encoding", then §13.2.3.1's decode, by the one component every
+       entry that builds a Document from a response calls (core/loader/document_load_decode.h). Step 6's container
+       document is `ctx`'s, the realm performing this navigation, same-origin by the assert above. */
+    if (body)
         encoding = document_load_decode(&decoded, &decoded_len, response_headers, body, body_len,
                                         document_encoding(ctx));
-    }
-
-    w = lexbor_calloc(1, sizeof *w);
-    CHECK(w != NULL, "navigable: OOM opening HTML §7.5.1's create and initialize a Document object");
-    w->doc                      = doc;
-    w->url                      = nav_strdup(url);
-    w->top_level_url            = nav_strdup(top_level_url);
-    w->about_base_url           = nav_strdup(about_base_url);
-    w->is_iframe_srcdoc         = is_iframe_srcdoc;
-    w->csp                      = nav_strdup(policy.csp);
-    w->self_origin              = nav_strdup(policy.self_origin);
-    w->coep_endpoint            = nav_strdup(policy.embedder.endpoint);
-    w->coep_report_only_endpoint = nav_strdup(policy.embedder.report_only_endpoint);
-    w->integrity_policy         = nav_strdup(policy.integrity_policy);
-    w->referrer_policy          = nav_strdup(policy.referrer_policy);
-    w->csp_report_only          = nav_strdup(policy.csp_report_only);
-    w->permissions_policy       = nav_strdup(permissions_policy.enforced);
-    w->permissions_policy_report_only = nav_strdup(permissions_policy.report_only);
-    w->coep_value               = policy.embedder.value;
-    w->coep_report_only_value   = policy.embedder.report_only_value;
-    w->origin                   = origin;
-    w->top_level_origin         = top_level_origin;
-    w->opener_policy            = opener_policy;
-    w->sandbox_flags            = sandbox_flags;
-    w->navigates                = navigates;
-    w->encoding                 = encoding;
-    w->decoded                  = decoded;
-    w->xfo = response_headers ? header_list_get_decode_split(response_headers, "x-frame-options", &w->n_xfo) : NULL;
-    /* DOM §4.5's TYPE AND CONTENT TYPE, TAKEN HERE AND CARRIED, for CLAUDE.md's "an operation that becomes a
-       work item takes its inputs with it": the pair is a fact about the RESPONSE this create was given, the
-       computed type it is read from is the caller's stack record and is freed when that frame returns, and
-       the realm this pair is for is not built until a later STEP of this same work item. Reading it back off
-       anything at that point would be reading it at the wrong time. §7.3.2.1 "Creating browsing contexts"'s
-       constant is the answer for the no-response arm — this create's own §7.4 initial `about:blank`. */
-    w->kind = computed_type ? document_load_kind(computed_type) : document_kind_initial_about_blank();
-    w->dom = child_document(body ? decoded : NULL, decoded_len, computed_type, encoding, &w->load);
-    return w;
-}
-
-/* HAS THE DOCUMENT'S §7.5 SUBSECTION NOTHING LEFT TO FILL? TRUE with no load at all, which is §7.4's initial
-   about:blank and a positive statement rather than a hole: that Document came from no response. */
-static bool nav_create_ended(const NavCreateWork *w)
-{
-    DCHECK(w != NULL, "nav_create_ended was asked of no creation");
-    return w->load == NULL || document_load_ended(w->load);
-}
-
-static void nav_create_step(NavCreateWork *w)
-{
-    DCHECK(w != NULL, "nav_create_step was asked of no creation");
-    DCHECK(!nav_create_ended(w),
-           "§7.5.1's creation was stepped after its §7.5 subsection had nothing left to fill — "
-           "nav_create_ended is what a driver's loop tests, and asking past it is a driver that did not");
-    document_load_step(w->load);
-}
-
-/* THE FLOW THAT WAS BUILDING THIS DOCUMENT IS GONE — the machine's teardown, and the only place that owns
-   what a half-built creation holds. NOTHING ELSE CAN EVER COLLECT IT: no realm was built, so no navigable and
-   no world row names this Document, and the parse's own lexbor parser is reachable from it alone. */
-static void nav_create_abandon(NavCreateWork *w)
-{
-    if (w->load) {
-        document_load_abort(w->load);
-        w->load = NULL;
-    }
-    if (w->dom) {
-        dom_document_destroy(w->dom);
-        w->dom = NULL;
-    }
-    nav_create_free(w);
-}
-
-/* §7.5.1's CREATE AND INITIALIZE A DOCUMENT OBJECT, FINISHED — the parse's own end, then the realm the host
-   builds around the finished tree, then §7.4.6.2's update the document for a navigation. */
-/* `time_origin` is the new environment's HR-TIME §4 time origin, borrowed, or JS_UNDEFINED for one created by
-   this build (core/realm.h): handed to the realm build rather than held on `w`, which is malloc'd and crosses
-   parks a JSValue may not. */
-static JSContext *nav_create_finish(JSContext *ctx, NavCreateWork *w, JSValueConst nav_proxy,
-                                    JSValueConst time_origin)
-{
-    SerializedPolicyContainer policy;
-    JSContext *cctx;
-
-    DCHECK(w != NULL, "nav_create_finish was asked of no creation");
-    DCHECK(nav_create_ended(w),
-           "§7.5.1's creation was finished with response bytes still unfilled — document_parsed's steps run "
-           "over the finished tree here, so a Document handed over would have the steps of a prefix of itself");
-    /* AND THE DOCUMENT NAME THIS CREATION CARRIES IS RE-READ HERE, BECAUSE THE BRANCH THAT CHOSE IT READ A
-       PER-FLOW FACT TWO STAGES AGO. §7.4 step 14's load takes `doc` from `window_proxy_materialized(proxy)`:
-       materialized means the navigable already has an active Document in the READING FLOW's timeline, so the
-       navigation supersedes it and §7.5.1's new Document is minted a NEW name; not materialized means §7.4's own
-       name was never installed and this creation may take it. That read is in the FETCH stage and this install is
-       in the CREATE stage, at least one JS_STEP_YIELD later (the first CREATE arm always steps the parse once and
-       returns one) — and `ProxyData`'s `realm` is a POD field inside the COW-captured bytes (window_proxy.c's
-       PROXY_REC), so it answers about whichever TIMELINE is applied rather than about the navigable. A sibling
-       flow materializing the initial about:blank through this same navigable flips it, and so does this job's
-       flow simply being a different flow from the one that materialized it. NEITHER NEEDS A FORK.
-       WITHOUT IT THE STATE SURFACED TWO STAGES ON AND IN ANOTHER COMPONENT, AND NOW IT DOES NOT SURFACE AT ALL
-       — kept in its own words because the reason this assert exists is the reason it was built: `document_install`
-       wrote solver/world.c's instance-global realm row, which aborted naming the (document, WORLD) binding,
-       true about the row and a long way from the branch that chose the name. That row is DELETED and the
-       (document -> realm) answer is the asking timeline's (core/frame/window_proxy.h), so the SECOND Document
-       wearing one name is no longer caught anywhere downstream of here. This assert is the only thing that
-       catches it, which is what made it worth landing ahead of the deletion rather than beside it.
-       Measured: this assert did NOT fire in either smoke stage of a completed frozen build whose log
-       carries the deleted row's abort twice, and its text occurs once in each of the two built
-       artifacts — so its silence is a HOLD and not an absence (§AN-ABSENT-CRASH-IS-NOT-A-CORRECT-VALUE).
-       An instance-GLOBAL mint decided from a PER-FLOW read is
-       CLAUDE.md §AN-OPERATION-THAT-BECOMES-A-WORK-ITEM-TAKES-ITS-INPUTS-WITH-IT over `doc` rather than over the
-       address, which is the same rule this file already obeys for the address and the about base URL.
-       RETIREMENT: this record goes when the name travels as an argument of this job's own vector (a
-       NAV_LOAD_ARG_ beside the address), because nothing then re-derives it off the navigable at all. */
-    DCHECK(!w->navigates || w->doc != window_proxy_doc(nav_proxy) || !window_proxy_materialized(nav_proxy),
-           "a NAVIGATION reached §7.5.1's create holding the NAVIGABLE'S OWN document name while that navigable "
-           "has since been MATERIALIZED — the name was taken at the fetch stage because nothing had read through "
-           "this navigable yet, something has, and the Document about to be installed is therefore the SECOND one "
-           "wearing that name. The name is not the navigable's to answer across a suspension: carry it with the "
-           "job as its address already is, decided once where the navigation is");
-    if (w->load) {
-        CHECK(document_load_finish(w->load) == LXB_STATUS_OK, "a child navigable's Document did not parse");
-        w->load = NULL;
-    }
-    /* THE CONTAINER, REBUILT FROM THE ITEMS THIS RECORD COPIED. It is assembled here rather than held as a
-       struct because what a struct of borrowed pointers survives is a call and not a park. */
-    policy = serialized_policy_container(w->csp, w->csp_report_only, w->self_origin,
-                                         serialized_embedder_policy(w->coep_value, w->coep_endpoint,
-                                                                    w->coep_report_only_value,
-                                                                    w->coep_report_only_endpoint),
-                                         w->integrity_policy, w->referrer_policy);
-    /* THE HOST IS HANDED THE SERIALIZATION, because a host builds a platform surface and does not decide a
-       principal — and because the identity it would have to carry is this agent's, asserted at the begin. */
-    /* HTML §7.4's ABOUT BASE URL TRAVELS WITH THE CREATION, which is why it is an argument of this call and
-       not a write that follows it. §7.5.1 "Shared document creation infrastructure" gives it as a row of the
-       table that creates the Document — the row beside the address and the policy container already here —
-       and core/dom/document.c builds that Document's RECORD inside this call and then runs §4.2.3's freeze
-       and §4.8.5's iframe walk over the finished tree before returning. Both of those ask §2.4.3 "Document
-       base URLs" for a base URL, so a value written AFTERWARDS is a value written after the two readers that
-       most need it: `<iframe srcdoc="<base href=/x/>">` and `<iframe srcdoc="<iframe src=/y>">` reached
-       §2.4.3 step 1's assert on ordinary markup, and in release resolved against `about:srcdoc`, whose opaque
-       path makes the parse fail.
-       THIS DOES NOT ASK THE HOST TO ANSWER ANYTHING, and the argument that used to stand here — that the
-       builder is the HOST's, so routing the base URL through it would be a second protocol for a fact this
-       component owns — is rewritten rather than dropped, because its OWNERSHIP half is correct and a reader
-       will re-derive it. Whose base URL a created Document inherits is decided HERE, by §7.4.2.2 "Beginning
-       navigation" reading the INITIATOR, and the host neither computes it nor may. What the argument got
-       wrong is that the builder's parameter list is not a protocol for a host's ANSWERS, it is a protocol for
-       the creation's FACTS: `w->url`, `policy` and `w->sandbox_flags` on this very line are all decided by
-       this component and merely carried, and the about base URL is the fourth of them — so it is the SAME
-       protocol rather than a second one. */
-    cctx = g_realm_builder(JS_GetRuntime(ctx), w->dom, w->url, w->top_level_url, origin_serialized(w->origin),
-                           w->kind, policy,
-                           serialized_response_permissions_policy(w->permissions_policy,
-                                                                  w->permissions_policy_report_only),
-                           w->sandbox_flags, w->doc, nav_proxy,
-                           w->about_base_url && *w->about_base_url ? w->about_base_url : NULL,
-                           w->is_iframe_srcdoc, time_origin);
+    dom = dom_document_create();
+    /* What fills the heap when this fires is usually not documents: read the realm census beside it. */
+    CHECK(dom != NULL,
+          "OOM creating a child navigable's Document — CHECK the result document's `_heap.childRealms`, "
+          "`childRealmsMade` and `childRealmsPeak` TOGETHER: `childRealms` is the live count, `childRealmsMade` is "
+          "monotone and `childRealmsPeak` the high-water live. MADE 0: this component built nothing and the "
+          "memory is elsewhere in the run. MADE HIGH AND PEAK LOW: realms are churn, so look at what the churn "
+          "allocates outside the realm. PEAK EQUAL TO MADE: no realm was ever reclaimed, and the question is what "
+          "still names them — HTML §7.5.10 \"Destroying documents\" step 7 (core/frame/window_proxy.c's "
+          "window_proxy_set_destroyed) is what lets a navigable's Document go");
+    /* The builder is handed this creation's facts (§7.5.1's table: the address, the container, the flags, §7.4's
+       about base URL), which this component decides and the host only carries; §2.4.3's base URL must be on the
+       record before §4.2.3's freeze and §4.8.5's iframe walk read it. DOM §4.5's type is §7.4.5's arm, or
+       §7.3.2.1's constant for the initial about:blank. */
+    cctx = g_realm_builder(JS_GetRuntime(ctx), dom, url, top_level_url, origin_serialized(origin),
+                           computed_type ? document_load_kind(computed_type) : document_kind_initial_about_blank(),
+                           policy, permissions_policy, sandbox_flags, doc, nav_proxy,
+                           about_base_url && *about_base_url ? about_base_url : NULL, is_iframe_srcdoc,
+                           time_origin);
     CHECK(cctx != NULL, "the host's realm builder produced no realm for a same-origin child navigable");
-    /* AND §13.2.3.2's ANSWER ONTO THE DOCUMENT IT IS ABOUT, for the same reason and in the same place as the
-       about base URL below: it is a fact the OPERATION determined and the host's realm builder cannot answer.
-       It is written here rather than before the parse because the Document RECORD is what carries it and the
-       record is the realm builder's product — the bytes the parse consumed were already decoded with it. */
-    if (w->encoding >= 0) document_set_encoding(cctx, w->encoding);
-    document_state_x_frame_options(cctx, w->xfo, w->n_xfo);
-    /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding: the
-       builder created the Document and the parse is already finished (nav_create_ended). */
-    document_parsed(cctx, w->dom);
+    /* §13.2.3.2's answer and §7.7's X-Frame-Options input onto the Document they are about, which the builder
+       has just created; -1 is no response, whose encoding is DOM §4.5's utf-8 default already on the record. */
+    if (encoding >= 0) document_set_encoding(cctx, encoding);
+    xfo = response_headers ? header_list_get_decode_split(response_headers, "x-frame-options", &n_xfo) : NULL;
+    document_state_x_frame_options(cctx, xfo, n_xfo);
+    header_values_free(xfo, n_xfo);
     CHECK(RealmList_grow(&g_realms, (size_t)g_realms_n + 1), "navigable: OOM recording a child realm");
     *RealmList_at(&g_realms, (size_t)g_realms_n++) = cctx;
-    /* THE CENSUS THIS SITE OWES, AT THE ONE PLACE A CHILD REALM COMES INTO EXISTENCE. `made` never falls and
-       `peak` never falls, so the pair states what the live count above cannot: how many this run has built and
-       how many were alive at once. The assert is the same three-number law the teardown states from the other
-       end, written here rather than shared, so that a break reports the site that broke it. */
     g_realms_made++;
     if (g_realms_n > g_realms_peak) g_realms_peak = g_realms_n;
     DCHECK(g_realms_n <= g_realms_peak && g_realms_peak <= g_realms_made,
            "a child realm was recorded and this component's census came out inconsistent — the live count can "
-           "never exceed the high-water it just set, and that high-water can never exceed the monotone total "
-           "of realms ever recorded. Reaching this means the list gained a member through a path that is not "
-           "this one, so `made` under-counts and the run's reclamation reading (test_forced.c's "
-           "`realm-reclaim` row, `_heap.childRealmsMade`) is measured against a total that is not the total");
-    /* §7.4.6.2's UPDATE THE DOCUMENT, and §7.5.1's OPENER POLICY ROW for the Document this navigation creates
-       — "opener policy … navigationParams's cross-origin opener policy", which is §7.4.5's responseCOOP. It
-       moves with the rest of the binding because a navigation is what replaces a navigable's active document,
-       and it is HERE rather than at the load job's frame because the frame that determined it has already
-       parked and come back: the record is what carried those five facts across the suspension.
-       IT RUNS BEFORE THE SCRIPTS ARE SEEDED, AND THAT ORDER IS THE WHOLE OF A MEASURED RENDERER KILL. It used
-       to run AFTER — seventeen lines later, past the reference handoff — and the seed's own comment stated the
-       requirement that ordering does not meet: "a program names its document and the document's realm has to be
-       the one this agent is holding by then". RECORDING the realm in this agent's list is not what makes the
-       document's NAME resolve to it. THIS LINE IS: solver/engine.c's `doc_realm` answers a `uint32_t doc` by
-       asking the NAVIGABLE for its active document's realm (window_proxy_realm_of_document), so until the
-       navigable presents `w->doc` there is no answer for it — and `navigable_seed_scripts` queues rows naming
-       `w->doc` AND PARKS ON THEM, with engine_pending_docscript reading `doc_realm(f->dyn_doc[at])` inside the
-       same call.
-       MEASURED on app.gitpod.io, and it is the top product blocker: `@WHY {"at":"engine/host/solver/engine.c:
-       3275", … "asked at engine/host/solver/engine.c:8618"}` — doc_realm's WP_DOC_NO_NAVIGABLE arm — on 4 of 4
-       dev drives that answered a document, and on a RELEASE artifact, where that DFAILF is compiled out, the
-       same path carried the row's BORROWED `dyn_el` pointer into §2.5.6's nonce read and killed the renderer
-       with `RuntimeError: memory access out of bounds` and `why: []`, 3 of 3 drives of two artifacts. A run that
-       took it learned nothing and said nothing. The crash correlates EXACTLY with `docsAnswered >= 1`: the one
-       dev pass that answered no document was clean.
-       AND IT IS THE STANDARD'S OWN ORDER, which is why this is a repair and not a rearrangement. §7.4.6.2
-       "update the document for history step application" replaces the navigable's active document, and §7.5.2
-       "Loading HTML documents" creates the parser — and therefore reaches §4.12.1.1 for the markup's scripts —
-       for a Document that is ALREADY the active one. Seeding first was the inversion.
-       BOTH CONSTRAINTS THE SEED'S COMMENT NAMES STILL HOLD, and they are why this moved UP rather than the seed
-       moving DOWN: the realm is recorded above, and this line is now before the `JS_FreeContext` handoff rather
-       than after it — so `cctx` is held by the builder's own reference here instead of only by the Window graph
-       the DCHECK below reasons about. The seed keeps its own position relative to that handoff. */
-    if (w->navigates)
-        window_proxy_navigate(ctx, nav_proxy, cctx, w->doc, w->url, w->top_level_url,
-                              w->top_level_origin, w->origin, w->opener_policy);
-    /* AND THE DOCUMENT RUNS ITS OWN SCRIPTS — see navigable_seed_scripts. AFTER the realm is recorded, because
-       a program names its document and the document's realm has to be the one this agent is holding by then;
-       BEFORE the reference handoff below, so nothing here reads a realm whose only reference has just gone.
-       The initial about:blank reaches this with an empty tree and seeds nothing, which is §7.4's own fact
-       rather than a case to test for: that Document came from no response and has no scripts by construction. */
-    navigable_seed_scripts(cctx, w->dom, w->doc);
-    /* THE BUILDER'S REFERENCE IS HANDED TO THE NAVIGABLE — see the list's own note for why the agent must not
-       keep one. What holds the realm afterwards is its own graph: the WindowProxy holds the child's Window, the
-       Window's methods are C function objects, and every one of those holds a counted reference to the realm
-       that defined them. So the count cannot be at one here, and if it were, this line would free the realm
-       that all three of this function's callers are about to read. */
+           "never exceed the high-water it just set, and that high-water can never exceed the monotone total, so "
+           "the list gained a member through a path that is not this one");
+    /* §7.4.6.2's update the document, with §7.5.1's opener policy row (§7.4.5's responseCOOP): the navigable
+       presents the Document before its parse begins, which is what makes the document's name resolve to this
+       realm (solver/engine.c's doc_realm) for every program the parse prepares. */
+    if (navigates)
+        window_proxy_navigate(ctx, nav_proxy, cctx, doc, url, top_level_url, top_level_origin, origin,
+                              opener_policy);
+    *out_dom = dom;
+    *out_entity = NULL;
+    *out_load = child_document_open(dom, body ? decoded : NULL, decoded_len, computed_type, encoding);
+    if (*out_load) {
+        NavEntity *e = lexbor_malloc(sizeof *e);
+
+        CHECK(e != NULL, "navigable: OOM holding a load's decoded entity");
+        e->refs = 1;
+        e->bytes = decoded;
+        e->len = decoded_len;
+        *out_entity = e;
+    } else {
+        free(decoded);
+        /* HTML §13.2.6's steps for the elements the about:blank parse inserted. */
+        document_parsed(cctx, dom);
+    }
+    /* The builder's reference is handed to the navigable: what holds the realm afterwards is its own graph (the
+       WindowProxy holds the child's Window, whose C function objects each hold the realm). */
     DCHECK(JS_ContextRefCount(cctx) > 1,
            "a child realm was built holding nothing but the builder's own reference — its own function objects "
            "are what keep a realm alive, and a realm with none of them is not a realm this agent can hand to a "
            "navigable");
     JS_FreeContext(cctx);
-    nav_create_free(w);
     return cctx;
 }
 
-/* THE ONE-CALL FORM, for the caller with no response and therefore nothing to step: `proxy_realm`
-   materializing §7.4's initial about:blank, whose markup is a constant of this build. A caller arriving here
-   WITH a response has skipped the pull — the parse of a response is O(document) and the loop over it belongs
-   to the step machine that can park between its items — and that is asserted rather than described. */
+/* THE ONE-CALL FORM, for `proxy_realm` materializing §7.4's initial about:blank, whose markup is a constant of
+   this build. A response is the load job's: its parse is O(document) and is stepped by the machine that parks. */
 JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const char *top_level_url,
                            const Origin *origin, JSValueConst nav_proxy, const char *body, size_t body_len,
                            const char *content_type, const MimeType *computed_type,
                            SerializedPolicyContainer policy,
                            const char *about_base_url, SandboxFlags sandbox_flags, JSValueConst created)
 {
-    NavCreateWork *w;
+    lxb_html_document_t *dom;
+    DocumentLoad *load;
+    NavEntity *entity;
+    JSContext *cctx;
 
     (void)body; (void)body_len; (void)content_type; (void)computed_type;
     DCHECK(body == NULL && body_len == 0 && content_type == NULL && computed_type == NULL,
            "a Document was created from a RESPONSE through the one-call realm entry — §7.4.5's response arm is "
-           "the load job's, where it is opened with nav_create_begin, stepped one item at a time and finished "
-           "on the other side of however many suspensions the frontier asked for. This entry exists for the "
-           "destination that has no response at all, and driving a response through it would hold the thread "
-           "for the length of the document inside whatever flow happened to be running");
-    /* NO RESPONSE, SO NO §9.1 HEADER VALUES — and that is §9.6 answering rather than this call declining to.
-       §9.1 step 3 gives an absent header the empty ordered map, so §9.6's merge copies nothing and the initial
-       about:blank's permissions policy is exactly §9.5's, which is what §7.3.2.1 creates it with. It is stated
-       here rather than defaulted because serialized_response_permissions_policy is the only constructor and a
-       caller that stops stating it stops compiling. */
-    /* NOT AN IFRAME SRCDOC DOCUMENT, AND THE ASSERT ABOVE IS WHY IT CANNOT BE. HTML §4.8.5's srcdoc arm
-       navigates with a DOCUMENT RESOURCE, which is a response this entry refuses outright, so the class is
-       the constant false here rather than a fact this caller happens not to have. */
-    w = nav_create_begin(ctx, doc, url, top_level_url, origin, NULL, OPENER_POLICY_UNSAFE_NONE, /*navigates*/false,
-                         NULL, 0, NULL, NULL, policy,
-                         serialized_response_permissions_policy(NULL, NULL), about_base_url, sandbox_flags,
-                         /*is_iframe_srcdoc*/ false);
-    DCHECK(nav_create_ended(w),
-           "§7.4's initial about:blank was opened as a creation with items left to fill — its markup is a "
-           "constant of this build and reaches child_document as the no-response arm, which takes no load "
-           "handle at all, so a steppable one here is a response that arrived through the entry above");
-    /* §7.3.2.1's initial about:blank: its navigation start time, and so §7.2.2.6's time origin, is the
-       navigable's creation moment, not this build's. */
-    return nav_create_finish(ctx, w, nav_proxy, created);
+           "the load job's, which fills the parse one item at a time on the far side of however many "
+           "suspensions the frontier asks for");
+    /* No response, so no §9.1 header values (§9.1 step 3's empty map), and not an iframe srcdoc document, whose
+       §4.8.5 arm navigates with a document resource. `created` is the navigable's creation moment, which is
+       §7.3.2.1's navigation start time for its initial about:blank. */
+    cctx = nav_create(ctx, doc, url, top_level_url, origin, NULL, OPENER_POLICY_UNSAFE_NONE, /*navigates*/false,
+                      NULL, 0, NULL, NULL, policy, serialized_response_permissions_policy(NULL, NULL),
+                      about_base_url, sandbox_flags, /*is_iframe_srcdoc*/ false, nav_proxy, created,
+                      &dom, &load, &entity);
+    DCHECK(load == NULL && entity == NULL,
+           "§7.4's initial about:blank was opened as a load with items left to fill — its markup is a constant of "
+           "this build, parsed whole inside the creation");
+    return cctx;
 }
 
 /* §7.4 STEP 14's NAVIGATE IS A SCHEDULED WORK ITEM, and it has to be one because NOT ONE of its three callers
@@ -1370,11 +861,15 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
 typedef struct {
     JSStepHdr hdr;
     uint32_t  req;   /* the host-owed response, 0 before it is asked for */
-    /* §7.5.1's CREATION, ONCE §7.4.5 HAS DETERMINED EVERYTHING IT IS MADE OF — the one thing that crosses this
-       machine's stage boundary. It is a POINTER and not the fifteen values it holds because those values are
-       borrowed text and C locals, and a park is exactly what neither survives (see NavCreateWork). NULL until
-       the response has been turned into one, and NULL again the moment it is finished. */
-    NavCreateWork *create;
+    /* §7.5's load filling the Document §7.5.1 created at the response, and what it reads: NULL before the
+       response and after §13.2.7, and NULL throughout for a destination with no response. */
+    DocumentLoad *load;
+    NavEntity *entity;
+    lxb_html_document_t *dom;   /* that Document; its realm owns it */
+    /* This arm's record of the HTML parser it shares with a fork's siblings (core/html/html_parser_snapshot.h). */
+    JSValue psnap;
+    uint64_t pepoch;
+    ScriptExec exec;            /* the script the parser paused at, executing (NAV_LOAD_RUN) */
 } NavLoadState;
 
 /* WHERE THIS MACHINE RESTS. It is §7.4 step 14's load as a JOB, and it rests in TWO places because the
@@ -1394,8 +889,9 @@ typedef struct {
                       "initialize a Document object over the response)") \
     X(NAV_LOAD_CREATE, "HTML §7.5.2 \"Loading HTML documents\" / §7.5.3 \"Loading XML documents\" / §7.5.4 " \
                        "\"Loading text documents\" (fill the parser's input byte stream with the fetched " \
-                       "bytes, one item per step), then §13.2.7 \"The end\" and §7.4.6.2's update the " \
-                       "document)")
+                       "bytes, one item per step), then §13.2.7 \"The end\"") \
+    X(NAV_LOAD_RUN, "HTML §13.2.6.4.8 'The \"text\" insertion mode' (immediately execute the script element the " \
+                    "parser paused after, with the insertion point just before the next input character)")
 enum { NAV_LOAD_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const NAV_LOAD_STEPS[] = { NAV_LOAD_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -1682,7 +1178,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     char *resp_url = NULL;
     /* §7.4.2.2's `documentResource`, OWNED — the bytes §7.4.5's srcdoc constructor makes its response's body
        out of. It is released beside `about_base` at the one exit past the creation, because `body` points INTO
-       it and §13.2.3.2's decode does not run until nav_create_begin. NULL for every other destination. */
+       it and §13.2.3.2's decode does not run until nav_create. NULL for every other destination. */
     const char *resource = NULL;
     /* AND THE URL EVERY ALGORITHM BELOW IS RUN OVER, BORROWED from one of the two above. §7.4.5 builds
        navigation params three ways and only create-navigation-params-BY-FETCHING has a response: its
@@ -1783,8 +1279,11 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     int orc;
     bool fetches;
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
+    /* Only the paused script's run asks for anything, so every other stage is entered with no completion. */
+    if (s->hdr.stage != NAV_LOAD_RUN) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
     mime_type_init(&computed);
     memset(&response_headers, 0, sizeof response_headers);
     opener_policy_init(&response_coop);   /* §7.4.5: "Let responseCOOP be a new opener policy" */
@@ -2064,7 +1563,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            — so a document served in any other encoding reached lexbor already replaced with U+FFFD
            and the algorithm that decides its encoding had nothing left to decide. §2.2.5's body is a byte
            sequence and the host now hands one over (core/fetch/fetch.h), and HTML §13.2.3.2 "Determining the
-           character encoding" runs on it in nav_create_begin — the BOM sniff, then the transport layer's
+           character encoding" runs on it in nav_create — the BOM sniff, then the transport layer's
            charset, then the prescan of the first 1024 bytes — with Encoding §6.1 Legacy hooks for standards'
            `decode` producing the UTF-8 lexbor's tokenizer takes. So the pair that travels from here is the
            BYTES AND THE HEADER VALUE, never a string somebody already decoded: reinstating a decode on this
@@ -2374,7 +1873,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             /* §7.1.3.2's SWAP ARM, performed by core/frame/browsing_context_group.c — a new top-level browsing
                context in a NEW group, announced to the host as a SECOND INSTANCE, and this navigable's browsing
                context discarded. THIS NAVIGATION THEN CREATES NO DOCUMENT HERE, which is what `swapped` gates
-               below: nav_create_begin/_finish would build the swapped Document's realm in this heap, which is the
+               below: nav_create would build the swapped Document's realm in this heap, which is the
                second agent cluster in one JSRuntime SECURITY.md's key forbids, and `window_proxy_navigate`
                would move this navigable's binding onto it — precisely the update §7.1.3.2 withholds, and the
                update whose ABSENCE is what makes the opener's handle answer `closed`. The document NAME is not
@@ -2463,12 +1962,15 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            to. So both arms name the address the response came from, and the address the navigation ASKED for is
            the FIRST item of that list. It is what `document.URL`, `location.href` and every relative URL this
            Document resolves are read off. */
-        /* §7.5.1's CREATION IS OPENED HERE AND FINISHED IN THE NEXT STAGE. Everything §7.4.5 determined is
-           handed over in this one call — including §7.5.1's opener policy row and the top-level origin, which
-           §7.4.6.2's update the document needs on the far side of however many suspensions the parse takes —
-           because the record COPIES what a park does not carry, and this frame's locals are all freed below.
-           `navigates` is TRUE: this is a navigation, so the navigable takes the Document as its active one. */
-        s->create = nav_create_begin(ctx, doc, dest_url, tlu, origin, tlo, response_coop.value,
+        /* §7.5.1's CREATION, WHOLE, HERE: everything §7.4.5 determined is read in this one call, and what
+           crosses into the next stage is the parse alone. `navigates` is TRUE: this is a navigation, so the
+           navigable takes the Document as its active one.
+           Named residual. Not covered: §7.5.1 gives a navigated Document "navigation start time set to
+           navigationParams's response's timing info's start time", and this load records no fetch timing, so the
+           time origin is the moment the Document is created, later than the fetch began. Next diff builds: the
+           load's fetch-start moment, read when the fetch is asked and carried on the job as a JS value. Absence
+           shows as: a navigated document's performance.timeOrigin later than its own navigation's fetch. */
+        JSContext *cctx = nav_create(ctx, doc, dest_url, tlu, origin, tlo, response_coop.value,
                                      /*navigates*/true, (const char *)body, body_len, &response_headers,
                                      computed_defined ? &computed : NULL,
                                      policy,
@@ -2484,139 +1986,15 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                                         other. It is the SAME operand navigable_load_enqueue already pairs
                                         with the address and with the about base URL, read here off the slot
                                         the job carried rather than off the address it produced. */
-                                     /*is_iframe_srcdoc*/ resource != NULL);
-    }
-    opener_policy_free(&response_coop);
-    embedder_policy_free(&response_ep);
-    /* THE INHERITED CONTAINER'S BYTES, WHICH THIS FRAME OWNS AND THE REALM HAS ALREADY COPIED. They are freed
-       unconditionally because the job always carries a container: the conversions above are the only
-       producers of these pointers and none of them is conditional. */
-    JS_FreeCString(ctx, inherited_csp);
-    JS_FreeCString(ctx, inherited_csp_report_only);
-    JS_FreeCString(ctx, inherited_integrity);
-    if (inherited_referrer_policy) JS_FreeCString(ctx, inherited_referrer_policy);
-    JS_FreeCString(ctx, inherited_self);
-    JS_FreeCString(ctx, inherited_coep);
-    JS_FreeCString(ctx, inherited_coep_endpoint);
-    JS_FreeCString(ctx, inherited_coep_report_only);
-    JS_FreeCString(ctx, inherited_coep_report_only_endpoint);
-    JS_FreeCString(ctx, about_base);
-    /* §7.4.5's DOCUMENT RESOURCE, HERE AND NOT EARLIER: `body` points into these bytes and nav_create_begin is
-       where §13.2.3.2's decode copies them into a buffer the creation record owns — the same ownership the
-       fetched body's own note states one screen down, and the same reason. */
-    JS_FreeCString(ctx, resource);
-    free(resp_csp);
-    free(resp_csp_report_only);
-    free(resp_integrity);
-    free(resp_referrer_policy);
-    free(resp_pp);
-    free(resp_pp_report_only);
-    /* AND THE LIST ITSELF, HERE RATHER THAN BEFORE THE CREATION ABOVE — see the note at the site it moved
-       from. The creation reads it through core/loader/document_load_decode.h at its OPEN and never after, so
-       the list owes nothing to the far side of a suspension. */
-    header_list_free(&response_headers);
-    /* CSP §2.2.2's SELF-ORIGIN BYTES, WHICH THIS FRAME OWNS AND THE CONTAINER HAS COPIED — the same ownership
-       as `resp_csp` beside it, and freed after nav_create_begin for the same reason: the container the
-       creation record was opened with names these bytes until that record has taken its own copy — which it
-       does at the OPEN and not at the finish, because the finish is on the far side of a suspension and
-       policy_container.h's serialization is borrowed text that does not cross one. */
-    free(response_self);
-    /* Initialised at the top of this frame and freed unconditionally — §4.4 leaves an empty record behind on
-       failure, so a `free` of one that was never filled is the same operation as a free of one that was, and
-       there is no path out of here that can skip it. The destination's record is the same statement: `dest` is
-       url_record_init'd before the parse, so it is freeable whether or not the parse filled it. */
-    url_record_free(&dest);
-    mime_type_free(&computed);
-    /* NO `JS_FreeCString(ctx, body)`: `body` points INTO `bodyv`'s own buffer and owns nothing, so its whole
-       lifetime is that value's — which is why the release below must stay AFTER nav_create_begin, which is
-       where §13.2.3.2's decode copies the bytes into a buffer the creation record owns. */
-    JS_FreeValue(ctx, cookiesv);
-    if (!JS_IsUndefined(heldv)) JS_FreeCString(ctx, held);
-    JS_FreeValue(ctx, heldv);
-    JS_FreeValue(ctx, bodyv);
-    /* THE TWO ADDRESSES THIS FRAME OWNS — the one the navigation asked for and the one the response came from.
-       `resp_url` is NULL for a destination that made no request, which is the same fact `fetches` states and
-       the reason `dest_url` borrows rather than owns: one of these two is what it points at, and a free of the
-       borrow would be a double free of whichever it was. */
-    free(resp_url);
-    JS_FreeCString(ctx, addr);
-    /* AND THE STAGE ENDS WITH EVERYTHING THIS FRAME OWNED ALREADY RELEASED, which is what makes the rest point
-       below a rest point at all: the creation record is the only thing left alive, the host register has been
-       taken and cleared, and a flow parked here holds no borrowed string and no unanswered request. A load
-       that SWAPPED browsing context groups creates no Document in this heap and has no creation to finish. */
-    if (s->create == NULL)
-        return JS_STEP_DONE;
-    /* THE TRANSFER IS MADE IN THIS SAME ENTRY AND IS NOT ITSELF A REST POINT — what it crosses is the arm
-       boundary and nothing else, which is the one thing STEP_JUMP is for. The rest point is INSIDE the arm,
-       at each item, so a destination with no response (§7.4's `about:blank`, whose markup is a constant of
-       this build) finishes in this entry exactly as it did before there were two stages, and a response
-       yields after its first item. */
-    STEP_GOTO(s->hdr.stage, NAV_LOAD_CREATE, NULL);
-    STEP_JUMP(NAV_LOAD_CREATE);
+                                     /*is_iframe_srcdoc*/ resource != NULL, proxy, JS_UNDEFINED,
+                                     &s->dom, &s->load, &s->entity);
 
-    /* §7.5.2 / §7.5.3 / §7.5.4, ONE REST UNIT PER ENTRY. The scheduler is asked between every one of them, so
-       a higher-value sibling preempts a page-sized parse, the cooperative quantum can take the thread back
-       inside it, and the flow that is doing it is an ordinary member of the ONE frontier rather than a C loop
-       nothing can interrupt. There is no second driver here and no loop: this arm performs ONE unit and
-       returns, and what decides whether it runs again is the frontier.
-       WHAT A UNIT IS, IS NOT ASKED HERE AND MUST NOT BE. solver/rest_unit.h owns the count — a networking
-       task's worth of bytes for the two HTML-parser arms, per §7.5.2's and §7.5.4's own sentence — because it
-       trades the cost of this round trip against the delay before a due suspension is taken, and both of those
-       are the scheduler's quantities rather than a loader's or a driver's. */
-    STEP_ARM(NAV_LOAD_CREATE);
-    DCHECK(s->create != NULL,
-           "§7.4 step 14's load resumed at its creation stage with no creation — the fetch stage transfers "
-           "here only after nav_create_begin has produced one, so a null here is a stage reached by something "
-           "that is not this machine's own transfer");
-    /* AND THE HOST REGISTER LEFT WITH THE STAGE IT BELONGED TO. The fetch stage's own exit says in prose that
-       "the host register has been taken and cleared", and the rest point below is a rest point BECAUSE of it;
-       nothing asserted it, and the two facts are written by different code — `stage` by the transfer, `req` by
-       the take above it — so they can disagree. What a disagreement costs is not a wrong value: an
-       unanswered synchronous request is what makes a flow BLOCKED (solver/pending.h's pending_blocked), the
-       mark comes off only when that id is answered, and a load that reached this stage still naming one is a
-       flow waiting on a rendezvous no arm of this machine will ever read again — removed from the frontier
-       with nothing anywhere to say so, which §scheduler's razor calls a CAP. */
-    DCHECK(s->req == 0,
-           "§7.4 step 14's load reached its creation stage still holding a host register — the fetch stage takes "
-           "and clears that id before it transfers, and a flow that carries one past the transfer is parked on "
-           "a rendezvous nothing is going to read: it reads as BLOCKED to every pick and no answer can clear "
-           "it, because the machine that asked has moved to a stage that never asks again");
-    if (!nav_create_ended(s->create)) {
-        nav_create_step(s->create);
-        return JS_STEP_YIELD;
-    }
-    /* §13.2.7 "The end", the realm the host builds around the finished tree, this document's own scripts, and
-       §7.4.6.2's update the document — all of it inside nav_create_finish, which is where the five facts this
-       frame determined before the suspension come back out of the record. */
-    {
-        /* Named residual. Not covered: §7.5.1 gives a navigated Document "navigation start time set to
-           navigationParams's response's timing info's start time", and this load records no fetch timing, so the
-           time origin is the moment the Document is created, later than the fetch began. Next diff builds: the
-           load's fetch-start moment, read when the fetch is asked and carried on the job as a JS value. Absence
-           shows as: a navigated document's performance.timeOrigin later than its own navigation's fetch. */
-        JSContext *cctx = nav_create_finish(ctx, s->create, proxy, JS_UNDEFINED);
-
-        s->create = NULL;
-        /* HTML §7.4.1.2 "Document state"'s RESOURCE ONTO THE ENTRY THE INSTALL HAS JUST MINTED — the field
-           §7.4.5 "Populating a session history entry" reads, written here because this engine's populate and
-           its entry are in the opposite ORDER from the standard's. §7.4.2.2 "Beginning navigation" lists the
-           resource as a row of the document state it builds BEFORE anything is populated, so the standard's
-           §7.4.5 finds the value already on the entry; here the load builds the Document first
-           and session_history_install_document mints the entry for it inside the realm builder above, so the
-           value has to be written from this side of that call. There is nowhere earlier it could go: the entry
-           does not exist until the realm does.
-           IT COMES OFF THIS JOB'S OWN SLOT AND NOT OFF THE CREATION RECORD, which is the same "an operation
-           takes its inputs with it" split the address and the about base URL take, read one step further: the
-           argument vector is what carried this value across the suspension, so a copy on NavCreateWork beside
-           it would be two derivations of one fact and the pair that drifts. The bytes are therefore the SAME
-           bytes the fetch stage handed the parse — a reload re-parses what this load parsed, rather than a
-           second reading of the attribute.
-           AND IT IS AHEAD OF EVERY SCRIPT OF THIS DOCUMENT. nav_create_finish SEEDS programs (it queues them
-           onto the frontier) and runs none of them, so nothing of the page can observe the entry between the
-           install and this line — which is what keeps the write at that realm's pre-boot BASELINE, where it
-           belongs to every flow rather than to whichever one forked first.
-           THE SLOT IS THE QUESTION AND NEVER THE STRING'S LENGTH: `<iframe srcdoc="">` carries a real empty
-           resource, which is the destination §4.8.5's arm used to answer with an empty frame. */
+        /* HTML §7.4.1.2 "Document state"'s resource onto the entry the realm builder has just minted, which
+           §7.4.5 reads and §7.4.2.2 states before anything is populated; here the entry exists only once the
+           realm does. It comes off this job's own slot, the bytes the parse is handed, so a reload re-parses
+           them. Written before the parse, so no script of this document observes the entry without it. The
+           slot is the question and never the string's length: `<iframe srcdoc="">` carries a real empty
+           resource. */
         if (JS_IsString(step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
             const char *entry_resource = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE));
 
@@ -2635,116 +2013,162 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             session_history_set_active_entry_request_referrer_policy(cctx, entry_policy);
             JS_FreeCString(ctx, entry_policy);
         }
+        if (s->load) {
+            s->psnap = JS_UNDEFINED;
+            s->pepoch = 0;
+            html_script_exec_init(&s->exec);
+            document_load_arm_open(ctx, s->load, &s->psnap, &s->pepoch);
+        }
+    }
+    opener_policy_free(&response_coop);
+    embedder_policy_free(&response_ep);
+    /* THE INHERITED CONTAINER'S BYTES, WHICH THIS FRAME OWNS AND THE REALM HAS ALREADY COPIED. They are freed
+       unconditionally because the job always carries a container: the conversions above are the only
+       producers of these pointers and none of them is conditional. */
+    JS_FreeCString(ctx, inherited_csp);
+    JS_FreeCString(ctx, inherited_csp_report_only);
+    JS_FreeCString(ctx, inherited_integrity);
+    if (inherited_referrer_policy) JS_FreeCString(ctx, inherited_referrer_policy);
+    JS_FreeCString(ctx, inherited_self);
+    JS_FreeCString(ctx, inherited_coep);
+    JS_FreeCString(ctx, inherited_coep_endpoint);
+    JS_FreeCString(ctx, inherited_coep_report_only);
+    JS_FreeCString(ctx, inherited_coep_report_only_endpoint);
+    JS_FreeCString(ctx, about_base);
+    /* §7.4.5's DOCUMENT RESOURCE, HERE AND NOT EARLIER: `body` points into these bytes and nav_create is where
+       §13.2.3.2's decode copies them into the entity the load owns. */
+    JS_FreeCString(ctx, resource);
+    free(resp_csp);
+    free(resp_csp_report_only);
+    free(resp_integrity);
+    free(resp_referrer_policy);
+    free(resp_pp);
+    free(resp_pp_report_only);
+    /* AND THE LIST ITSELF, HERE RATHER THAN BEFORE THE CREATION ABOVE — see the note at the site it moved
+       from. The creation reads it through core/loader/document_load_decode.h at its OPEN and never after, so
+       the list owes nothing to the far side of a suspension. */
+    header_list_free(&response_headers);
+    /* CSP §2.2.2's SELF-ORIGIN BYTES, WHICH THIS FRAME OWNS AND THE REALM HAS COPIED — freed after nav_create
+       for `resp_csp`'s reason: the serialized container the creation was handed borrows them. */
+    free(response_self);
+    /* Initialised at the top of this frame and freed unconditionally — §4.4 leaves an empty record behind on
+       failure, so a `free` of one that was never filled is the same operation as a free of one that was, and
+       there is no path out of here that can skip it. The destination's record is the same statement: `dest` is
+       url_record_init'd before the parse, so it is freeable whether or not the parse filled it. */
+    url_record_free(&dest);
+    mime_type_free(&computed);
+    /* NO `JS_FreeCString(ctx, body)`: `body` points INTO `bodyv`'s own buffer and owns nothing, so its whole
+       lifetime is that value's — which is why the release below must stay AFTER nav_create, which is where
+       §13.2.3.2's decode copies the bytes into the entity the load owns. */
+    JS_FreeValue(ctx, cookiesv);
+    if (!JS_IsUndefined(heldv)) JS_FreeCString(ctx, held);
+    JS_FreeValue(ctx, heldv);
+    JS_FreeValue(ctx, bodyv);
+    /* THE TWO ADDRESSES THIS FRAME OWNS — the one the navigation asked for and the one the response came from.
+       `resp_url` is NULL for a destination that made no request, which is the same fact `fetches` states and
+       the reason `dest_url` borrows rather than owns: one of these two is what it points at, and a free of the
+       borrow would be a double free of whichever it was. */
+    free(resp_url);
+    JS_FreeCString(ctx, addr);
+    /* AND THE STAGE ENDS WITH EVERYTHING THIS FRAME OWNED ALREADY RELEASED, which is what makes the rest point
+       below a rest point at all: the creation record is the only thing left alive, the host register has been
+       taken and cleared, and a flow parked here holds no borrowed string and no unanswered request. A load
+       that SWAPPED browsing context groups creates no Document in this heap and has no creation to finish. */
+    if (s->load == NULL)
+        return JS_STEP_DONE;
+    /* THE TRANSFER IS MADE IN THIS SAME ENTRY AND IS NOT ITSELF A REST POINT; the rest point is inside the arm, at
+       each item, so a response yields after its first item. A destination with no response (§7.4's `about:blank`)
+       has been parsed whole by the creation and ended above. */
+    STEP_GOTO(s->hdr.stage, NAV_LOAD_CREATE, NULL);
+    STEP_JUMP(NAV_LOAD_CREATE);
+
+    /* §7.5.2 / §7.5.3 / §7.5.4, ONE REST UNIT PER ENTRY, so the scheduler is asked between every one of them and
+       a page-sized parse is preemptible and parkable; solver/rest_unit.h owns what a unit is. A unit stops early
+       after a `script` end tag whose preparation owes an immediate execution, and that script runs in the next
+       stage before the bytes after it are tokenized. */
+    STEP_ARM(NAV_LOAD_CREATE);
+    DCHECK(s->load != NULL && s->dom != NULL,
+           "§7.4 step 14's load resumed at its fill with no load — the fetch stage transfers here only after "
+           "nav_create has opened one");
+    /* The fetch stage took and cleared the host register before it transferred; a load still naming one would
+       read as BLOCKED to every pick with nothing left to answer it. */
+    DCHECK(s->req == 0,
+           "§7.4 step 14's load reached its fill still holding a host register — the fetch stage takes and clears "
+           "that id before it transfers, and a flow carrying one is parked on a rendezvous nothing will read");
+    if (!document_load_ended(s->load)) {
+        ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
+
+        document_load_step_to_script(ctx, s->load, &s->psnap, &s->pepoch, &imm);
+        if (!imm.text) return JS_STEP_YIELD;
+        html_script_exec_begin(&s->exec, &imm);
+        STEP_GOTO(s->hdr.stage, NAV_LOAD_RUN, NULL);
+        return JS_STEP_YIELD;
+    }
+    /* §13.2.7 "The end"'s EOF, then HTML §13.2.6's steps for the elements the parse inserted that tree
+       construction does not run at insertion (core/dom/document.h's document_parsed). The scripts the parse
+       prepared that wait for it are rows of this flow's sequence behind this job, so §13.2.7's "execute the
+       deferred scripts" runs the document's list of scripts that will execute when the document has finished
+       parsing in the order their preparation queued them (core/html/html_script.c's ordered destination). */
+    {
+        lxb_status_t st = document_load_finish_arm(ctx, s->load, &s->psnap, &s->pepoch);
+
+        s->load = NULL;
+        CHECK(st == LXB_STATUS_OK, "a child navigable's Document did not parse");
+        document_parsed(document_realm_of(lxb_dom_interface_node(s->dom)), s->dom);
+        if (--s->entity->refs == 0) nav_entity_destroy(ctx, s->entity);
+        s->entity = NULL;
     }
     return JS_STEP_DONE;
+
+    STEP_ARM(NAV_LOAD_RUN);
+    {
+        JSContext *dctx = document_realm_of(lxb_dom_interface_node(s->exec.el));
+        int r;
+
+        DCHECK(dctx != NULL && s->load != NULL,
+               "the script a load's parse paused at has no realm, or the load is gone — the door that paused the "
+               "parse prepared the script in that realm, and the load ends only after its fill");
+        r = html_script_exec_run(dctx, &s->exec, cb_result, out_cb, out_argc);
+        if (r) return r;
+        STEP_GOTO(s->hdr.stage, NAV_LOAD_CREATE, NULL);
+        return JS_STEP_YIELD;
+    }
 }
 
-/* WHAT THIS MACHINE OWNS: nothing that is a JSValue. Its five arguments are the header's and the flow owns
-   those, the response is the host register's until it is taken, and the load leaves its results on the
-   navigable rather than in this state. The declaration is still REQUIRED and is not a formality — a machine
-   with no visit cannot be FORKED, so a concolic branch reached from inside the load would abort the fork
-   instead of exploring both arms, and check_step_visits is what says so before anything is compiled.
-   THE CREATION RECORD IS NOT NAMED HERE AND CANNOT BE, and the reason is NOT that a private DOM tree has no
-   operation — `v->tree` is one, and core/html/fragment_parser.c's §14.4 half declares its own tree through it.
-   It is that a HALF-BUILT DOCUMENT IS NOT A STRUCTURE THAT OPERATION CAN NAME: its clone copies a structure
-   into one WITH THE SAME OWNER, and a Document IS the owner — so there is no same-owner copy of one to make,
-   which solver/dom_cow.c's own dom_private_copy_one states back as
-   `c->owner_document == src->owner_document`. The property is stated and the declaration is NOT QUOTED: that
-   banner is moving (its own residual names a rename as the next diff, and it has already been generalised from
-   a DOM tree to a host allocation once), and a quotation of a sentence the file no longer holds reads as a
-   fabrication to the one channel that checks quotations. THIS SENTENCE USED TO READ "the same hole
-   core/dom/element.c's fragment parse names" AND BOTH HALVES WERE WRONG: that argument lives in
-   core/html/fragment_parser.c (element.c is one of its three CONSUMERS, which is a `.unforkable =` line and
-   not an argument), and the hole is not the same one — that machine's tree IS declared now and what holds its
-   fork is two per-node cases its own FRAG_FEED boundary creates. It is kept here as a correction rather than
-   deleted, because a reader who re-derives "no operation names a tree" from this machine's empty visit is the
-   reader who will go and build `v->tree` a second time.
-   SO WHAT ANSWERS THE FORK IS `unforkable` below and what answers the TEARDOWN is `fini`, which are different
-   consumers and different questions. */
+/* WHAT THIS MACHINE OWNS WHILE IT FILLS: the load (one arm's position; a fork copies it and a teardown frees it
+   without closing the stream a sibling may still fill), the decoded entity every arm reads (shared), this arm's
+   parser record, and the script it is executing. Before the response and after §13.2.7 it owns nothing; its
+   arguments are the header's. */
 static void js_nav_load_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    (void)ctx; (void)st; (void)v;
+    NavLoadState *s = st;
+
+    if (!s->load) return;
+    v->tree(ctx, (void **)&s->load, NULL, 0, &document_load_step_ops);
+    v->shared(ctx, (void **)&s->entity, &s->entity->refs, nav_entity_destroy);
+    v->val(ctx, &s->psnap);
+    html_script_exec_visit(ctx, &s->exec, v);
 }
 
-/* THE FLOW DRIVING THIS LOAD IS GONE — abandoned mid-parse, or unwound by a throw. The state holds no JSValue,
-   so this exists for exactly one thing: the creation record, which owns the decoded entity, an open §7.5 load
-   with a lexbor parser inside it, and the half-built Document itself. NOTHING ELSE NAMES ANY OF THEM — the
-   realm has not been built, so no navigable and no world row points at that Document — and a step state is
-   plain memory no gc walk and no refcount report can reach, which is exactly the leak class §C-stack's
-   ownership rule is about. There is no completion to state: this machine's result is a navigable holding a
-   document, never a value. */
+/* THE FLOW DRIVING THIS LOAD IS GONE — abandoned mid-parse, or unwound by a throw. What the visit declares is
+   released by the teardown; the Document is its realm's, and an open stream left by every arm ends with it. There
+   is no completion to state: this machine's result is a navigable holding a document, never a value. */
 static JSValue js_nav_load_fini(JSContext *ctx, void *st, bool take_result)
 {
     NavLoadState *s = st;
-    (void)ctx; (void)take_result;
-    if (s->create) {
-        nav_create_abandon(s->create);
-        s->create = NULL;
-    }
+
+    (void)take_result;
+    if (s->load) html_script_exec_release(ctx, &s->exec);
     return JS_UNDEFINED;
 }
 
-/* WHY THIS MACHINE MUST NOT BE FORKED WHILE IT IS CREATING A DOCUMENT: between two items of §7.5.2's fill it
-   holds an lxb_html_parser_t standing at a position with an open-element stack and an insertion mode behind
-   it, and lexbor exposes no copy of one. core/html/fragment_parser.c answers the same parser by shedding it as
-   a cache and re-feeding its markup, which holds there because §13.4 builds a detached private tree. THIS ONE
-   ALSO HOLDS THE HALF-BUILT DOCUMENT, and a Document is not a detached subtree: `v->tree` copies a tree into a
-   tree with the SAME owner, and a Document is the owner, so no operation names one and no shed rebuilds one.
-   IT IS A PROPERTY OF THE ENGINE AND NOT OF THE PAGE: no page code runs across a fill, but RAM pressure, a
-   cold-tier eviction and a cross-session resume never ask what the page is doing, and a fork can arrive from
-   anywhere the scheduler puts one. */
+/* Why this machine must not be forked now: a text or XML load holds a handle with no per-arm halves
+   (core/loader/document_load.h). An HTML load is forkable at every item. */
 static const char *js_nav_load_unforkable(const void *st)
 {
     const NavLoadState *s = st;
-    return s->create
-         ? "§7.4 step 14's document load cannot be forked while it is creating its Document — between two "
-           "items of §7.5.2/§7.5.3/§7.5.4's fill this machine owns the decoded entity, an open §7.5 load "
-           "holding a parser standing at a position, and the half-built Document those bytes are going into. "
-           "js_nav_load_visit declares none of them, so the sibling arm would share one Document with the "
-           "original: two arms filling one tree and two teardowns destroying it. "
-           "THIS MESSAGE USED TO SAY THE REASON WAS "
-           "`JSStepVisit has no operation for a PRIVATE DOM TREE`, AND IT NAMED `v->tree` THREE LINES LATER "
-           "AS WHAT TO BUILD — an absence asserted after it "
-           "was filled, which is the one failure mode a @WHY has: accurate about the spec and wrong about "
-           "this tree, so the next reader is sent to write what is already there. The operation EXISTS "
-           "(quickjs-step.h's `tree`, with solver/dom_cow.c's dom_private_tree_clone behind it) and "
-           "core/html/fragment_parser.c's §14.4 half declares its own tree through it. "
-           "WHAT IS ABSENT IS AN OPERATION THAT CAN NAME A DOCUMENT. That clone copies a structure into one "
-           "WITH THE SAME OWNER — stated as the property and not quoted, because the wording at the "
-           "declaration is moving (its own residual names a rename as the next diff) and a quotation of a "
-           "sentence a file no longer holds reads as a fabrication. dom_private_copy_one asserts the same "
-           "property as "
-           "`c->owner_document == src->owner_document`; a Document IS the owner, so it has no same-owner "
-           "copy, and lexbor's own clone of a Document node answers a bare lxb_dom_document_t that shares the "
-           "original's `doctype` POINTER — two owners of one node, which is the corruption this abort exists "
-           "to prevent. "
-           "WHAT TO BUILD, IN THIS ORDER. (1) THE DOCUMENT'S OWN COPY, which is this machine's and not that "
-           "one's: a second §7.5.1 Document in this agent holding the copy of the partial tree, its "
-           "compat mode, its own DocumentType node rather than a shared pointer, and the five facts "
-           "nav_create_finish takes back out of the creation record — after which the subtree under it is a "
-           "same-owner copy `v->tree` could make, and only then is a node->node map worth having. (2) "
-           "THE PARSER: either the shed core/html/fragment_parser.c takes (re-feed the entity's bytes, one per "
-           "step, into the Document's copy), or §13.2.5's tokenizer as an engine component whose state is a "
-           "spec-named enum rather than a raw code pointer into lexbor's 182 static state functions. "
-           "AND THIS STATE IS THREE CAPABILITIES AND NOT ONE, WHICH IS WHAT THE DECLARER COUNT HIDES AND IS "
-           "HOW IT SHOULD BE PRICED — two of the three are shared with other machines and retire with them, "
-           "and only one is this machine's own. "
-           "EVERY char* ON NavCreateWork IS PLAIN BYTES, the decoded entity included, so a `{clone, destroy}` "
-           "pair over a host allocation carries all of it today and `v->buf` would carry it without one; the "
-           "two Origin records are deliberately NOT copied (an origin belongs to the agent, and a copy would "
-           "mint a second record and make this document cross-origin to the one that navigated it), so they "
-           "need no mechanism at all. "
-           "THE §7.5 LOAD'S PARSER IS NOT a copy of lexbor's tokenizer — nobody here owns the file a pair "
-           "would be written in — and is (2) above. "
-           "THE DOCUMENT IS THIS MACHINE'S OWN AND IS THE ONE NEITHER MECHANISM REACHES. A `{clone, destroy}` "
-           "pair is written by whoever owns the allocation and this one IS owned here, so the pair is "
-           "writable — and it would be the wrong thing, because a Document is not an allocation whose bytes "
-           "are the state: its arenas, its interned tag and attribute ids and its DocumentType are what every "
-           "node under it NAMES, and lexbor's own clone of one answers a bare lxb_dom_document_t sharing the "
-           "original's `doctype` pointer. What has to be built is the §7.5.1 creation performed a second time "
-           "against the copy rather than a copy of its result, after which the subtree under it is a "
-           "same-owner tree `v->tree` already names and no new operation is needed for the tree at all"
-         : NULL;
+
+    return s->load ? document_load_unforkable(s->load) : NULL;
 }
 
 static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_load_step, js_nav_load_fini, 0,
@@ -3178,7 +2602,7 @@ JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, 
            about:blank its insertion created, which is precisely the document the standard names. */
         target = window_proxy_realm(ctx, proxy);
         DCHECK(target != NULL,
-               "materializing the target navigable's active document answered no realm — nav_create_finish "
+               "materializing the target navigable's active document answered no realm — nav_create "
                "CHECKs that the host's realm builder produced one, so a null here is that guarantee having "
                "come apart between the build and this read");
         /* `addr` AND NOT `url`, because "evaluate a `javascript:` URL" step 1 is "let urlString be the result

@@ -160,10 +160,12 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
    tree: §4.2.5.3's and §4.2.5.1's `<meta>`, §4.2.3's `<base>`, §4.12.1.1's `force async`, §13.2.6.4.4's
    declarative shadow roots, and the media, image, link, style, dialog, event handler, iframe and autofocus
    steps. Separate from document_install because §7.5.1 creates the Document before §7.5.2 parses into it.
-   Named residual. Not covered: each step's moment inside the parse; they run once, after it. Next diff
-   builds: a child navigable's Document created before its parse, so these become steps at each insertion.
-   How its absence shows: a markup `<base href>` after a `<link rel=stylesheet href=relative>` resolves the
-   link against that base. */
+   Named residual. Not covered: each step's moment inside the parse; they run once, after it, though a child
+   navigable's scripts now run during its parse (core/frame/navigable.c). Next diff builds: §4.2.5.3's meta CSP
+   and referrer and §4.2.3's base applied at insertion from the token-done wrapper once the root and joined
+   documents also parse with their realm, then the rest as insertion steps. How its absence shows: a framed
+   document's inline `<script>` after a `<meta http-equiv=content-security-policy>` that blocks it runs, and a
+   markup `<base href>` after a `<link rel=stylesheet href=relative>` resolves the link against that base. */
 void document_parsed(JSContext *ctx, lxb_html_document_t *dom);
 
 /* WHICH DOCUMENT THIS REALM IS, in the world registry's naming. §7.4 mints a child's name from it, so a

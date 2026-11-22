@@ -261,10 +261,22 @@ HtmlParseRun *html_parse_run_begin(lxb_html_document_t *document, DomParseRootKi
    each in solver/rest_unit.h's unit; the run does not, since html_parse_document can run inside another unit. */
 bool html_parse_run_ended(const HtmlParseRun *run);
 void html_parse_run_step(HtmlParseRun *run);
+/* The step for a driver that runs the scripts the parser prepares (html_parse_document_write_to_script's
+   contract): the fill stops after a `script` end tag whose preparation owes an immediate execution, `script`
+   (empty on entry) holds its report, and the next step writes the rest of the input once the script has run. */
+void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script);
 /* §13.2.7's EOF, and the record is freed. A run whose open failed closes nothing and answers its status. */
 lxb_status_t html_parse_run_finish(HtmlParseRun *run);
 /* The driver is gone: close what is open and free the record, leaving the partial tree to the Document's owner. */
 void html_parse_run_abort(HtmlParseRun *run);
+/* A fork's arm of a run whose Document has a realm: `clone` copies the position (the parser and the input are
+   shared, and each arm puts its own parser state back before it writes: core/html/html_parser_snapshot.h), and
+   `release` frees one arm's record without closing the stream a sibling may still be filling. */
+HtmlParseRun *html_parse_run_clone(const HtmlParseRun *run);
+void html_parse_run_release(HtmlParseRun *run);
+/* The Document is being destroyed: a stream every arm released while open (html_parse_run_release) ends with it,
+   and its §13.2.6 declaration is released so a later parser at the same tree builder address is not read as it. */
+void html_parse_document_destroying(lxb_dom_document_t *doc);
 
 /* THE COMPLETE PARSE, for a caller that wants a finished Document (§8.5.1 DOMParser, §4.5.1
    createHTMLDocument, XHR's responseXML, an @S oracle's scratch parse): an HtmlParseRun driven to its end. */

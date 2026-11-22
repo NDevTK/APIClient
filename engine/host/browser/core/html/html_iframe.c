@@ -155,7 +155,7 @@ static bool iframe_has_srcdoc(JSContext *ctx, JSValueConst wrap)
  *
  * WHAT STOOD HERE WAS A CRASH NAMING THIS ROUTE, AND ITS OWN NEXT-DIFF CLAUSE SAID THE CRASH GOES WITH IT. It
  * named five things to build — a document resource on navigable_create, on navigable_load_enqueue's job, into
- * nav_create_begin's body, the create's `about:` no-load guard admitting a destination that carries one, and
+ * the Document creation's body, the create's `about:` no-load guard admitting a destination that carries one, and
  * §4.8.5's first trigger at iframe_attr_changed — and all five are now here. What it was right about and worth
  * keeping is the DEFECT it replaced, because the wrong answer is the intuitive one: §4.8.5 states the precedence
  * in its own prose — "If the `src` attribute and the `srcdoc` attribute are both specified together, the

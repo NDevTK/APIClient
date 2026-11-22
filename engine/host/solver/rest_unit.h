@@ -42,9 +42,10 @@
 typedef enum {
     /* One byte into an HTML parser's input byte stream, §7.5.2/§7.5.4's fill quoted above. Cost: linear in
        the unit, with HTML §13.2.5 "Tokenization", §13.2.6 "Tree construction" and solver/dom_cow.h's
-       announcement of each node as the per-byte constant. A fill runs no page code because a Document's
-       scripts are seeded after §13.2.7 "The end" (core/frame/navigable.c's navigable_seed_scripts); if script
-       execution moves into the parse, the bracket's work assert is what reports the unbounded unit. */
+       announcement of each node as the per-byte constant. A fill runs no page code: a script the parser
+       prepares and must execute stops the fill after its end tag and runs outside the bracket
+       (core/html/html_parse.h's html_parse_document_write_to_script), and the bracket's work assert is what
+       reports a unit that page code ran inside. */
     REST_UNIT_INPUT_BYTES = 0,
     /* One construct of XML §2.1 "Well-Formed XML Documents"' [1] `document`, core/xml/xml_parse.h's step,
        reached from HTML §7.5.3 "Loading XML documents". Cost: one production instance, whose size the document

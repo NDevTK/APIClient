@@ -148,10 +148,12 @@ bool document_open_stream_is_ours(JSContext *ctx, JSValueConst doc_obj, lxb_dom_
        never opened one (`setTimeout(function () { document.write('<b>x</b>'); }, 0)` after an unclosed write
        is the shape, a stream left open across a flow boundary). */
     DCHECK(ours || !html_parse_insertion_point_defined(dom),
-           "§8.4.2 step 3: another flow's script-created parser is open on this document and this flow never "
-           "opened one. Lexbor's parser is one lxb_html_parser_t; per-arm state exists only for the flows that "
-           "wrote into it (core/html/html_parser_snapshot.h). Build the case of a flow that did not open the "
-           "stream: its own closed state, restored before its §8.4.1 open steps run");
+           "§8.4.2 step 3: a parser this flow did not open is open on this document — another flow's "
+           "script-created parser, or the document's own §7.5.2 load (core/frame/navigable.c), whose "
+           "parser-inserted script is the caller. Build the load's case: the insertion point is defined while "
+           "that script runs, so the write tokenizes at it under the load's per-arm parser record, which "
+           "document.write and the load then share in one place; and for the sibling's, this flow's own closed "
+           "state restored before its §8.4.1 open steps run");
     return ours;
 }
 
@@ -234,12 +236,12 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
      * it's called in an inline script found during parsing, while still letting it have an effect when called
      * from a non-parser task such as a timer callback or event handler."
      *
-     * THIS ENGINE CANNOT BE IN THAT STATE AND IS IN THE STATE IT STANDS FOR. A document's parse runs to
-     * §13.2.7 "The end" before any of its scripts are seeded as flows, so while those scripts run the document
-     * has NO active parser and an UNDEFINED insertion point — which is a browser's post-load state, reached
-     * from a browser's mid-parse moment. Serving such a write out of these steps is not a near-miss: it would
-     * ERASE the page the script is running in, in the one case the standard singles out for being left alone.
-     * So it crashes, and the crash is what keeps the two halves of this algorithm distinguishable.
+     * A CHILD NAVIGABLE'S DOCUMENT IS IN THAT STATE: its §7.5.2 load runs each parser-inserted script at its
+     * end tag with the parser paused (core/frame/navigable.c), so the document has an active parser and step 5
+     * returns. A ROOT OR JOINED DOCUMENT IS NOT: its parse runs to §13.2.7 "The end" before any of its scripts
+     * are seeded as flows (main.c), so while they run it has no active parser — a browser's post-load state
+     * reached from a browser's mid-parse moment. Serving such a write here would ERASE the page the script runs
+     * in, in the one case the standard singles out for being left alone, so that case crashes.
      * THE CONDITION IS THE STANDARD'S OWN AND IT IS ASKED OF THE ELEMENT, NOT OF THE READINESS. §4.12.1.1
      * parks the running classic script in `currentScript`, and its HTML §4.12.1.1 SCHEDULE says whether the parser is
      * standing inside it — core/dom/document_current_script.c states the whole argument, including the three
@@ -248,37 +250,13 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
      * `document`'s parser and the caller may be another realm's script. */
     if (realm != NULL && !open_record_read(ctx, doc_obj) &&
         document_current_script_is_parser_executed(realm)) {
-        DFAIL("§8.4.1 step 5 — the document open steps were reached for a Document that is still LOADING, "
-              "which in HTML is a Document with an ACTIVE PARSER: §13.2.7 \"The end\" sets the insertion point "
-              "to undefined and the readiness to \"interactive\" in consecutive steps, so a script running at "
-              "\"loading\" is a script the parser is executing, and step 5 returns for it — a parse-time "
-              "`document.write` APPENDS at §13.2.3.5's insertion point and must never replace the document. "
-              "This engine reaches here because it parses a document to completion and seeds its scripts as "
-              "flows afterwards, so the mid-parse state the standard is describing does not exist. What must "
-              "be built is the document's own parse kept OPEN across script execution — its OWNERSHIP half is "
-              "DONE (solver/dom_cow.c's cow_tc_create records every node §13.2.6 makes into the running flow's "
-              "delta, so a live parser's nodes die with the flow that built them exactly as an appendChild's "
-              "do). WHAT IS LEFT IS *WHEN* §13.2.7 \"The end\" RUNS, AND NOT WHICH ENTRY OPENS THE PARSE: "
-              "core/loader/html_document.c ALREADY opens the §7.5.2 load with html_parse_document_open and "
-              "fills it a rest unit at a time, so the parse is incremental and the stream is genuinely open "
-              "while it runs. What completes it before any script of that document exists is the FINISH — "
-              "core/loader/document_load.c's document_load_finish, reached from core/frame/navigable.c's "
-              "nav_create_finish for a child navigable and from the host's own completing document_load for "
-              "the root — and moving it is not a relocation of one call, because that finish is what the "
-              "REALM is built after: nav_create_finish's own assert says the Document handed over must be "
-              "PARSED, since document_parsed walks the finished tree. So "
-              "the subproblem this crash names is an ORDER a browser gets by construction and this engine "
-              "buys with the finish: §4.2.5.3 \"Pragma directives\" says \"when a meta element is inserted "
-              "into the document, if its http-equiv attribute is present and represents one of the above "
-              "states, then the user agent must run the algorithm appropriate for that state\", and "
-              "§13.2.6.4.4 'The \"in head\" insertion mode' does that insertion AT THE TOKEN — so a browser "
-              "has the policy in force before the next token is read, while this engine has it only because "
-              "the whole tree exists before the realm does. That ordering, and not the opening, is what the "
-              "next diff owes. Its hazard is html_parse.c's own: lexbor "
-              "emits the EOF token in `chunk_end` and §13.2.6 builds html/head/body from it, so a document "
-              "whose source produced none has a NULL documentElement until the close, and each reader that "
-              "assumes otherwise is what must change. With that, a parse-time script runs with the insertion "
-              "point DEFINED and never reaches §8.4.3 step 9 at all");
+        if (!html_parse_insertion_point_defined(dom))
+            DFAIL("§8.4.1 step 5 — the document open steps were reached from a script the parser is executing, in "
+                  "a Document whose parse has already ended: a root or joined document, parsed to §13.2.7 \"The "
+                  "end\" before its scripts are seeded (main.c), so a parse-time `document.write` that must APPEND "
+                  "at §13.2.3.5's insertion point would replace the document instead. Build the root's and the "
+                  "joined document's parse inside the boot flow, as a child navigable's load runs "
+                  "(core/frame/navigable.c), so the script runs with the parser active");
         /* STEP 5's OWN ACTION — "return document" — so that a release build, where the DFAIL above is compiled
            out, takes the standard's branch for the state it believes it is in rather than falling through into
            the destructive half of an algorithm the crash exists to keep it out of.

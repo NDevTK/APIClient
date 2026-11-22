@@ -28,6 +28,7 @@
 #include "core/loader/html_document.h"
 #include "core/loader/text_document.h"
 #include "core/loader/xml_document.h"
+#include "core/html/html_parser_snapshot.h"   /* an arm's record of the parser it shares with its siblings */
 #include "core/mime/mime_type.h"
 #include "solver/quantum.h"
 #include "solver/rest_unit.h"   /* the unit the HTML arm's fill is bracketed in */
@@ -41,6 +42,7 @@
    nullable fields would be three ways to say the same thing and one way to disagree. */
 struct DocumentLoad {
     DocumentLoadType arm;
+    lxb_html_document_t *document;
     union {
         HtmlParseRun *html;
         TextDocumentLoad *text;
@@ -106,6 +108,7 @@ DocumentLoad *document_load_begin(lxb_html_document_t *document, DomParseRootKin
           "OOM opening an HTML §7.4.5 load-a-document — the DOM this parse produces is what every flow of "
           "this instance reads, so a load that cannot even begin is not a document with no endpoints");
     l->arm = arm;
+    l->document = document;
     switch (arm) {
     /* §7.5.2, §7.5.3 and §7.5.4 each re-ask the dispatch about the type they were handed. That is not a second
        answer to this switch — it is the closure at the consumer, which catches a route that reaches a loader
@@ -207,6 +210,104 @@ void document_load_abort(DocumentLoad *load)
     free(load);
 }
 
+void document_load_arm_open(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch)
+{
+    DCHECK(load != NULL && snap != NULL && JS_IsUndefined(*snap) && epoch != NULL && *epoch == 0,
+           "a load's arm record was opened twice, or over a record another load left");
+    if (load->arm == DOC_LOAD_HTML)
+        html_parser_arm_leave(ctx, load->document, snap, epoch);   /* the open is the arm's first write */
+}
+
+void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch,
+                                  ScriptImmediate *script)
+{
+    DCHECK(load != NULL && script != NULL && script->text == NULL, "a load's pausable step was handed no report");
+    if (load->arm != DOC_LOAD_HTML) {
+        document_load_step(load);
+        return;
+    }
+    DCHECK(!document_load_ended(load), "a load was stepped after its fill ended; document_load_ended is the test");
+    html_parser_arm_enter(ctx, load->document, *snap, *epoch);
+    rest_unit_begin(REST_UNIT_INPUT_BYTES);
+    html_parse_run_step_to_script(load->u.html, script);
+    rest_unit_end();
+    html_parser_arm_leave(ctx, load->document, snap, epoch);
+}
+
+lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch)
+{
+    lxb_html_document_t *document;
+    lxb_status_t st;
+
+    DCHECK(load != NULL && snap != NULL && epoch != NULL, "a load's arm was finished with no record");
+    if (load->arm != DOC_LOAD_HTML)
+        return document_load_finish(load);
+    document = load->document;
+    html_parser_arm_enter(ctx, document, *snap, *epoch);
+    st = document_load_finish(load);
+    /* The close moves the parser to END, which is a write: a sibling arm still filling restores and reopens. */
+    html_parser_arm_closed(document);
+    JS_FreeValue(ctx, *snap);
+    *snap = JS_UNDEFINED;
+    *epoch = 0;
+    return st;
+}
+
+const char *document_load_unforkable(const DocumentLoad *load)
+{
+    DCHECK(load != NULL, "document_load_unforkable was asked of no load");
+    switch (load->arm) {
+    case DOC_LOAD_HTML:
+        return NULL;
+    case DOC_LOAD_TEXT:
+    case DOC_LOAD_XML:
+        return "HTML §7.5.3/§7.5.4: a text or XML document load cannot be forked while it stands — its handle "
+               "holds a tokenizer or a tree build with no per-arm record. Give the arm the HTML arm's shape: a "
+               "position each arm owns over input they share, and the parser's state put back before each write";
+    case DOC_LOAD_MULTIPART:
+    case DOC_LOAD_MEDIA:
+    case DOC_LOAD_EXTERNAL:
+        break;
+    }
+    DFAIL("a load-a-document handle names an arm this build has no loader for — document_load_begin returns "
+          "NULL for those, so a handle carrying one was not built by it");
+    return "an arm with no loader";
+}
+
+static void *document_load_clone(JSContext *ctx, void *root, void **cursors[], int ncursors)
+{
+    const DocumentLoad *l = root;
+    DocumentLoad *c;
+
+    (void)ctx; (void)cursors;
+    DCHECK(l != NULL && ncursors == 0 && l->arm == DOC_LOAD_HTML,
+           "a load was copied for a fork its unforkable answer refuses — only the HTML arm has per-arm halves");
+    c = lexbor_malloc(sizeof *c);
+    CHECK(c != NULL, "OOM copying an HTML §7.4.5 load for a fork's sibling arm");
+    *c = *l;
+    c->u.html = html_parse_run_clone(l->u.html);
+    return c;
+}
+
+/* An arm's teardown runs while its flow is not switched in, so it writes into no tree: the HTML arm frees its
+   position and leaves the shared stream to its siblings and the Document. The other two arms are never forked,
+   so their abandoned load is the only one and abort ends it. */
+static void document_load_destroy(JSContext *ctx, void *root)
+{
+    DocumentLoad *l = root;
+
+    (void)ctx;
+    DCHECK(l != NULL, "a load's teardown was handed no load");
+    if (l->arm != DOC_LOAD_HTML) {
+        document_load_abort(l);
+        return;
+    }
+    html_parse_run_release(l->u.html);
+    free(l);
+}
+
+const JSStepTreeOps document_load_step_ops = { document_load_clone, document_load_destroy };
+
 lxb_status_t document_load(lxb_html_document_t *document, DomParseRootKind root_kind,
                            HtmlScriptingMode scripting,
                            const MimeType *type, int encoding,
@@ -255,8 +356,8 @@ lxb_status_t document_load(lxb_html_document_t *document, DomParseRootKind root_
        asserts the converse at the one point the scheduling policy is consulted — so a route that reaches this
        entry from inside a flow's slice crashes here and names the seam to build. The seam is not hypothetical
        and it is not this component's to hold: core/frame/navigable.c's create-a-new-child-navigable opens the
-       load in `child_document`, steps it in `nav_create_step` and closes it in `nav_create_finish`, and this
-       assert is what catches that regressing to a completing call.
+       load in `child_document_open`, steps it in its load job's fill stage and closes it at that stage's end, and
+       this assert is what catches that regressing to a completing call.
        IT IS AN ASSERTION AND NEVER A BRANCH. solver/quantum.h says so at the predicate itself: a caller that
        BRANCHES on the slice is choosing between a scheduled path and an unscheduled one, which is the fallback
        CLAUDE.md §C-stack bans. Each caller statically calls one entry or the other — the step machine calls

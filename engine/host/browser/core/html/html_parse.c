@@ -759,6 +759,43 @@ void html_parse_run_step(HtmlParseRun *run)
     run->off += n;
 }
 
+void html_parse_run_step_to_script(HtmlParseRun *run, ScriptImmediate *script)
+{
+    size_t n;
+
+    DCHECK(run != NULL && !html_parse_run_ended(run),
+           "an HTML parse run was stepped after its input was filled; html_parse_run_ended is the driver's test");
+    n = rest_unit_items(REST_UNIT_INPUT_BYTES);
+    if (n > run->len - run->off)
+        n = run->len - run->off;
+    run->off += html_parse_document_write_to_script(run->document, run->html + run->off, n, script);
+}
+
+HtmlParseRun *html_parse_run_clone(const HtmlParseRun *run)
+{
+    HtmlParseRun *c;
+
+    DCHECK(run != NULL && run->st == LXB_STATUS_OK,
+           "a fork copied an HTML parse run that is not filling an open stream");
+    c = lexbor_malloc(sizeof *c);
+    CHECK(c != NULL, "html-parse-oom: a fork's copy of an HTML parse run could not be allocated");
+    *c = *run;
+    return c;
+}
+
+void html_parse_run_release(HtmlParseRun *run)
+{
+    DCHECK(run != NULL, "html_parse_run_release was asked of no run");
+    free(run);
+}
+
+void html_parse_document_destroying(lxb_dom_document_t *doc)
+{
+    DCHECK(doc != NULL, "a Document's destruction was announced for no document");
+    if (html_parse_insertion_point_defined(doc))
+        dom_cow_parse_release(((lxb_html_parser_t *)doc->parser)->tree);
+}
+
 lxb_status_t html_parse_run_finish(HtmlParseRun *run)
 {
     lxb_status_t st;

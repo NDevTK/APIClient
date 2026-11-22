@@ -174,15 +174,12 @@ void xml_document_load_step(XmlDocumentLoad *load)
                "prepare the script element" runs with `parser document` non-null. One capability, one
                implementation — core/html/html_script.h owns which of HTML §4.12.1.1's five destinations the element
                takes, and an XML document's script must not answer that question in a second place.
-               IT RETURNS AT HTML §4.12.1.1 STEP 18 FOR EVERY LOAD THIS ENGINE PERFORMS TODAY, and that is the
-               standard's own step rather than a gap: "if scripting is disabled for el, then return", which
-               §8.1.3.4 "Enabling and disabling scripting" defines over the node document's browsing context —
-               and §7.5.1 "Shared document creation infrastructure" creates the Document and parses into it,
-               while this engine parses and THEN builds the realm, so during a load there is no browsing
-               context to be enabled. The scripts of a finished tree are inventoried by
-               core/loader/document_scripts.h instead, which is exactly what §13.2.6.4.8's route does for an
-               HTML document — so the two parsers agree, and they will still agree the day that order is
-               corrected, with nothing here to change. */
+               A CHILD NAVIGABLE'S LOAD PREPARES HERE: its Document has its realm before the parse
+               (core/frame/navigable.c), so an inline script owed an immediate execution reaches
+               html_parse_pause_at_script, whose crash names the pausable driver this XML load does not have. A
+               root or joined document is parsed before its realm, so its scripts return at HTML §4.12.1.1 step 18
+               ("if scripting is disabled for el, then return": no browsing context yet) and
+               core/loader/document_scripts.h inventories them, as for an HTML root. */
             html_script_parser_inserted(script);
             return;
         }

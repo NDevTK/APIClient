@@ -62,7 +62,7 @@ typedef struct {
        and the reading realm would count the wrong document's frames.
        Borrowed from `window` above. navigable.c's agent owns no realm (an agent-held reference is an external root
        that would keep the realm, and so this proxy whose collection says the navigable is gone, reachable): its
-       list is borrowed pointers, nav_create_finish drops the builder's reference (JS_FreeContext) once the
+       list is borrowed pointers, nav_create drops the builder's reference (JS_FreeContext) once the
        navigable has the realm, and navigable_free releases no realm. What keeps a child realm alive is `window`,
        whose C function objects each hold the realm that defined them (js_call_c_function reads
        `p->u.cfunc.realm`), so this pointer is valid only while that field is set. The two are written and cleared

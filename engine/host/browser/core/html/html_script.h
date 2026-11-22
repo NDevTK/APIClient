@@ -306,16 +306,13 @@ HtmlScriptParserMetadata html_script_parser_metadata(const lxb_dom_element_t *el
  * condition on it at all ("If the active speculative HTML parser is null, then prepare the script element
  * script"), so the door prepares and `html_script_prepare` reaches step 18 in its place.
  *
- * Named residual. Not covered: a Document this engine loads is parsed before it is given its realm (core/dom/
- * element.c's tree_steps_can_run states the same inversion), so this door returns at its realm test for the
- * markup's `<script>` elements, which leave the parse with `already started` false, and core/loader/
- * document_scripts.c's inventory runs them. Next diff builds: HTML §7.5.1 "Shared document creation infrastructure"'s Document and
- * realm existing before §7.5.2 "Loading HTML documents" creates the parser, with the load's fills inside a flow
- * whose driver runs what this door pauses at (html_parse_pause_at_script), as §8.4.3's write does. A realm
- * alone is not enough: the root's fills are host time with no flow (main.c's qjs_load_fill asserts it), and
- * qjs_bundle_id reads the frontier key off the parsed tree before qjs_begin seeds a flow. Absence shows as: a
- * loaded document's markup `<script>` reached a second time (moved, or re-inserted before a reference child)
- * runs again. */
+ * Named residual. Not covered: a root or joined document is parsed before it is given its realm (main.c), so
+ * this door returns at its realm test for that markup's `<script>` elements, which leave the parse with `already
+ * started` false, and core/loader/document_scripts.c's inventory runs them; a child navigable's Document has its
+ * realm before its parse and its load runs what this door pauses at (core/frame/navigable.c). Next diff builds:
+ * the root's and the joined document's fills inside the boot flow, with the frontier key read off a tokenize-only
+ * scan of the response bytes before it. Absence shows as: a root document's markup `<script>` reached a second
+ * time (moved, or re-inserted before a reference child) runs again. */
 void html_script_parser_inserted(lxb_dom_node_t *script);
 
 /* HTML §13.2.6.4.8 'The "text" insertion mode' — "An end-of-file token: … If the current node is a script

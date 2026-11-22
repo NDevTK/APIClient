@@ -826,21 +826,14 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
        engine computed and there is nothing here for a DCHECK to stand on. §4.2.3's other half is the
        violation report, which this engine emits for no caller of this check; that is a gap the check itself
        owns rather than this site.
-       NAMED RESIDUAL — WHAT IS NOT COVERED: the inline `<script>` elements of a Document this engine
-       NAVIGATES to, which is the population a page's own policy most governs. Those never reach these steps
-       at all: the parse runs before the Document has a realm, so `html_script_parser_inserted`'s door below
-       returns at its realm test and core/loader/document_scripts.c's inventory runs those rows instead —
-       core/frame/navigable.c says the same thing from the other end, that `html_script_prepare` never ran
-       over these elements and the flag slot is UNSTATED for exactly this population. What this line DOES
-       govern is every `<script>` a program inserts or writes text into, and every one a `document.write`
-       prepares into a document that already has a realm. WHAT THE NEXT DIFF BUILDS: the ordering
-       core/html/html_script.h already owes by name — HTML §7.5.1 "Shared document creation infrastructure"
-       creating the Document and its realm before HTML §7.5.2 "Loading HTML documents" creates the parser —
-       after which the door prepares the markup's own scripts and this check governs them with nothing here
-       to change; the same diff answers it for HTML §7.5.3 "Loading XML documents", whose door is the same
-       one. HOW ITS ABSENCE WOULD SHOW: a navigated document under `script-src 'self'` runs its own inline
-       `<script>` programs and their endpoints reach the @H surface, while a byte-identical program the page
-       inserts is refused at this line — one document, one policy, two answers. */
+       NAMED RESIDUAL — WHAT IS NOT COVERED: the inline `<script>` elements of a root or joined document,
+       which is parsed before it has a realm (main.c), so `html_script_parser_inserted`'s door returns at its
+       realm test and core/loader/document_scripts.c's inventory runs those rows instead. A child navigable's
+       markup reaches this line: its Document has its realm before its parse (core/frame/navigable.c). WHAT THE
+       NEXT DIFF BUILDS: the root's and the joined document's parse inside the boot flow, after which this check
+       governs their markup with nothing here to change. HOW ITS ABSENCE WOULD SHOW: a top-level document under
+       `script-src 'self'` runs its own inline `<script>` programs and their endpoints reach the @H surface,
+       while a byte-identical program the page inserts is refused at this line. */
     if (!has_src) {
         size_t csp_n = 0;
         char *csp_text = dom_child_text_content(n, &csp_n);
@@ -963,9 +956,10 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
                engine_queue_docscript_url is (solver/engine.h: the element takes the slot and the flow stops
                there until the reply fills it).
                Named residual. Not covered: §13.2.6.4.8 pauses the tokenizer on a pending parsing-blocking
-               script; a write here tokenizes on. Next diff builds: this destination pausing the parse as the
-               inline arm does, the write's run stage awaiting the reply. Absence shows as: a written inline
-               script calling what an earlier written `<script src>` defines throws a ReferenceError. */
+               script; a write or a child navigable's load here tokenizes on, so the element runs after the
+               document's later inline scripts. Next diff builds: this destination pausing the parse as the
+               inline arm does, the driver's run stage awaiting the reply. Absence shows as: an inline script
+               calling what an earlier parser-blocking `<script src>` defines throws a ReferenceError. */
             DCHECK(sched == SCRIPT_SCHED_IN_ORDER_ASAP || sched == SCRIPT_SCHED_PARSER_BLOCKING ||
                    sched == SCRIPT_SCHED_WHEN_PARSED,
                    "an external script was scheduled somewhere other than the four destinations §4.12.1.1 has "
