@@ -21103,7 +21103,8 @@ static long tf_hist_above(const char *js, const char *key, int from) {
    its report reading the arm that holds the tuple. sale-spread-*: as sale-find-*, for a member sold in a Proxy's
    getOwnPropertyDescriptor trap an object spread called. */
 /* sale-cdp-*: as sale-find-*, for a member sold in a keyed read an object spread's machine requested, the machine's
-   read in flight. sale-rf-*: as sale-find-*, for a member sold resting in a promise resolving function's machine.
+   read in flight. sale-rf-*: as sale-find-*, for a member sold in the `then` getter a promise resolving function's
+   machine reads.
    sale-store-*: as sale-forced-returns, for a member holding a Storage object born in its own flow.
    sale-take-world: a member sold resting in Iterator.prototype.take's limit coercion closed nothing in any world of
    the member owing the reply, which reported after a throw of its own. sale-await-*: as sale-find-*, for a member
@@ -21513,14 +21514,15 @@ TF_UNIT void probes_sale(const char *js, Probe *tab, int *n) {
         fold_row(&rfw, &rfwwhy, gk_end && !tf_span_has(gk, gk_end, "27.5.1.3 CreateResolvingFunctions")
                                     && !tf_span_has(gk, gk_end, "\"frame anchor\"")
                                     && !tf_span_has(gk, gk_end, "\"stepField views\""),
-                 "a sale waited on a resolving function's machine, on its anchor or on an unaudited state (`views`), "
-                 "or the result carries no `waitsGapKinds`: the machine resting at its anchor was not written");
+                 "a sale waited on a resolving function's machine, on an anchor or on an unaudited state (`views`), "
+                 "or the result carries no `waitsGapKinds`: the machine resting at its `then` read was not written");
         fold_row(&rfr, &rfrwhy, armed, unarmed);
         fold_row(&rfr, &rfrwhy, wrote > 0 && restored > 0,
                  "no sold member was restored from its written bytes (`soldRestores`, `restored`)");
-        fold_row(&rfr, &rfrwhy, param_value_is(js, "/api/sl-rf-busy", "v", "49999"),
-                 "NOT REACHED: no /api/sl-rf-busy?v=49999 record, so the member sold resolving the promises did not "
-                 "return within the session and fulfil the last one");
+        fold_row(&rfr, &rfrwhy, param_value_is(js, "/api/sl-rf-busy", "v", "true")
+                                    && param_value_is(js, "/api/sl-rf-busy", "n", "100000"),
+                 "NOT REACHED: no /api/sl-rf-busy?v=true&n=100000 record, so the member sold in the resolving "
+                 "function's `then` read did not return within the session and fulfil the promise with its object");
     }
     {
         const int armed = g_tf_sale.listed && g_tf_sale.gave > 0 && sold > 0;

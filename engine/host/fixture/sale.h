@@ -468,21 +468,22 @@ static const char HTML_SALECDP[] =
     TF_CANVAS_INK
     "</body></html>";
 
-/* `sale`'s shape where the busy arm calls 50000 promise resolving functions made before the fork (ECMA-262's
-   CreateResolvingFunctions), so the member sold beside the owing one can rest at the top of its chain in a
-   resolving function's machine; its report is a reaction to the last promise. */
+/* `sale`'s shape where the busy arm resolves a promise made before the fork (ECMA-262's CreateResolvingFunctions)
+   with an object whose `then` getter holds the thread, so the member sold beside the owing one rests in the
+   resolving function's machine at its step 2.f Get(resolution, "then"), the getter's frame above it. `then` reads
+   undefined, so step 2.i fulfils with the object, which the report's reaction compares. */
 static const char HTML_SALERF[] =
     "<!doctype html><html><body>"
     "<script>"
-    "var slRfR = [], slRfP = [];"
-    "for (var slRfI = 0; slRfI < 50000; slRfI++) slRfP.push(new Promise(function (r) { slRfR.push(r); }));"
+    "var slRfR, slRfP = new Promise(function (r) { slRfR = r; });"
     "var slRfOwe = location.hash === '#owe';"
     "if (slRfOwe) {"
     "  fetch('/api/sl-rf-owed').then(function (r) { return r.text(); })"
     "    .then(function (t) { fetch('/api/sl-rf-done?b=' + t.length); });"
     "} else {"
-    "  for (var slRfJ = 0; slRfJ < 50000; slRfJ++) slRfR[slRfJ](slRfJ);"
-    "  slRfP[49999].then(function (v) { fetch('/api/sl-rf-busy?v=' + v); });"
+    "  var slRfT = { get then() {" TF_SALE_BUSY " this.n = slN; return undefined; } };"
+    "  slRfR(slRfT);"
+    "  slRfP.then(function (v) { fetch('/api/sl-rf-busy?v=' + (v === slRfT) + '&n=' + v.n); });"
     "}"
     "</script>"
     TF_CANVAS_INK
