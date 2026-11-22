@@ -5147,43 +5147,26 @@ enum { CSSD_PROP_WROTE = 0, CSSD_PROP_LEFT_ALONE, CSSD_PROP_REMOVED, CSSD_PROP_O
  * census carries two entries whose operation strings differ only in the property name over one source
  * identity, for a document that assigned one unknown to two properties. */
 
-/* The composed key for one property, interned for the component's lifetime. step_fork_run borrows the key
-   until the driver reads it after the machine has returned, so it cannot be a C local, and a custom
-   property's name is whatever the page wrote, so no fixed-width state field holds it. One entry spells it for
-   every ask, so a parent's ask and its sibling's re-ask cannot differ by a character. Freed by cssom_free. */
-static char **g_prop_fork_op;
-static size_t g_prop_fork_op_n, g_prop_fork_op_cap;
-
-static const char *cssd_prop_fork_op(const char *property)
+/* The composed key for one property, interned in the runtime (JS_InternName), which keeps it until the runtime
+   is freed. step_fork_run borrows the key until the driver reads it after the machine has returned, so it cannot
+   be a C local, and a custom property's name is whatever the page wrote, so no fixed-width state field holds it.
+   One interned copy spells it for every ask, so a parent's ask and its sibling's re-ask cannot differ by a
+   character, and the copy is the same in every world. */
+static const char *cssd_prop_fork_op(JSContext *ctx, const char *property)
 {
-    size_t len = sizeof CSSD_PROP_FORK_PREDICATE + strlen(property) + 2, i;
+    size_t len = sizeof CSSD_PROP_FORK_PREDICATE + strlen(property) + 2;
     char *op = malloc(len);
+    const char *key;
     int wrote;
 
     CHECK(op != NULL, "cssom: OOM composing the constraint key of setProperty's outcome fork");
     wrote = snprintf(op, len, "%s %s)", CSSD_PROP_FORK_PREDICATE, property);
     DCHECK(wrote > 0 && (size_t)wrote == len - 1,
            "setProperty's constraint key was measured at one length and spelled at another");
-    for (i = 0; i < g_prop_fork_op_n; i++)
-        if (strcmp(g_prop_fork_op[i], op) == 0) { free(op); return g_prop_fork_op[i]; }
-    if (g_prop_fork_op_n == g_prop_fork_op_cap) {
-        size_t cap = g_prop_fork_op_cap ? g_prop_fork_op_cap * 2 : 16;
-        char **g = realloc(g_prop_fork_op, cap * sizeof *g);
-
-        CHECK(g != NULL, "cssom: OOM recording the constraint key of setProperty's outcome fork");
-        g_prop_fork_op = g;
-        g_prop_fork_op_cap = cap;
-    }
-    g_prop_fork_op[g_prop_fork_op_n++] = op;
-    return op;
-}
-
-static void cssd_prop_fork_op_free(void)
-{
-    while (g_prop_fork_op_n > 0) free(g_prop_fork_op[--g_prop_fork_op_n]);
-    free(g_prop_fork_op);
-    g_prop_fork_op = NULL;
-    g_prop_fork_op_cap = 0;
+    key = JS_InternName(JS_GetRuntime(ctx), op);
+    free(op);
+    CHECK(key != NULL, "cssom: OOM interning the constraint key of setProperty's outcome fork");
+    return key;
 }
 
 /* §6.6.1 step 2: a custom property keeps the page's spelling; any other name is ASCII-lowercased and must be a
@@ -5259,7 +5242,7 @@ static int cssd_set_run(JSContext *ctx, JSStepHdr *hdr, const char *property, JS
     /* The state is complete-or-empty at the ask: the sibling's snapshot is taken here and every local is
        re-derived on re-entry. The operand is the unknown the page assigned (cssd_value's `taint`). `real` is
        unstated because a value with no example has no bytes to run step 3 or step 5 on. */
-    rc = step_fork_run(ctx, hdr, v.taint, cssd_prop_fork_op(name), CSSD_PROP_OUTCOMES, JS_OUTCOME_REAL_UNSTATED,
+    rc = step_fork_run(ctx, hdr, v.taint, cssd_prop_fork_op(ctx, name), CSSD_PROP_OUTCOMES, JS_OUTCOME_REAL_UNSTATED,
                        &arm);
     if (rc) {
         free(lower);
@@ -6837,7 +6820,6 @@ void cssom_free(JSRuntime *rt)
        pointing at the arena it is about to free — a check that reads `g_parser` and would read it out of
        freed memory if the parser had gone first. */
     cssd_sheet_parse_free();
-    cssd_prop_fork_op_free();
     /* The selector state is released BY NAME: `lxb_css_parser_destroy` frees the parser's stack, rules, string
        buffer, log and tokenizer and does NOT touch `selectors`, so the record installed in cssom_init is this
        component's to free — and freeing it after the parser would read a pointer out of freed memory. */
