@@ -7350,8 +7350,18 @@ static int orphan_wait_seated(const Flow *f) {
     return f->orphan_seated;
 }
 
-/* Whether chain member `k` calls a body an earlier member called in the same load: a listener's later event, which
-   no birth or take hands over again. */
+/* The document a body belongs to, as a chain member names it (flow.h's `orphan_chain_doc`): its function realm's
+   environment, a dedicated worker's being its owner's (document_environment_doc). */
+static uint32_t engine_fn_doc(JSContext *ctx, JSValueConst fn) {
+    JSContext *realm = JS_GetFunctionRealm(ctx, fn);
+
+    DCHECK(realm != NULL, "a drive's body has no realm — a take and a route hand over bytecode functions, never a "
+                          "revoked proxy");
+    return document_environment_doc(realm);
+}
+
+/* Whether chain member `k` calls a body an earlier member called in the same document: a listener's later event,
+   which no birth or take hands over again. */
 static int orphan_member_repeats(const Flow *f, int k) {
     for (int j = 0; j < k; j++)
         if (f->orphan_chain[j] == f->orphan_chain[k] && f->orphan_chain_doc[j] == f->orphan_chain_doc[k]) return 1;
@@ -7429,6 +7439,7 @@ static void engine_orphan_claim_met(JSContext *ctx, Flow *fl, JSValueConst fn, i
 static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64_t hash) {
     Flow *fl;
     int i, open = 0, n = 0;
+    uint32_t doc = 0;
 
     for (i = 0; (fl = flow_at(i)) != NULL; i++) {
         if (flow_cold(fl) || !fl->orphan_want || !JS_IsUndefined(fl->orphan_claim_fn)) continue;
@@ -7438,9 +7449,10 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
                "a flow holds an open orphan claim past the end of its chain of drives — `orphan_want` clears when "
                "the last member's call is built");
         if (fl->orphan_chain[fl->orphan_claim_at] != hash) continue;
-        /* …in the load of the page the member was called in: every load builds a body of that locator, and the
-           replay re-performs each fresh open, so the claimant's own count says which load it stands in now. */
-        if (fl->orphan_chain_doc[fl->orphan_claim_at] != flow_document_ordinal(fl)) continue;
+        /* …of the document the member's body belonged to: every document that compiles the script builds a body
+           of that locator, and a replay of the creating history mints that document's name again. */
+        if (!doc) doc = engine_fn_doc(ctx, fn);
+        if (fl->orphan_chain_doc[fl->orphan_claim_at] != doc) continue;
         /* A listener's later event calls the listener its world holds (engine_orphan_resume), not another
            closure built from the same body. */
         if (orphan_member_repeats(fl, fl->orphan_claim_at)) continue;
@@ -7459,7 +7471,7 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
     return n;
 }
 
-void engine_orphan_wait_seat(Flow *f, const uint64_t *hash, const int *doc, int n) {
+void engine_orphan_wait_seat(Flow *f, const uint64_t *hash, const uint32_t *doc, int n) {
     DCHECK(f && hash && doc && n > 0 && f->cand_src && !f->orphan_seated && !f->orphan && f->orphan_chain_n == 0 &&
                JS_IsUndefined(f->fn),
            "a wait was seated on something other than a fresh, unseeded @S candidate holding no drive — the seat is "
@@ -7795,14 +7807,18 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
         return 0;
     }
 
-    /* A member calling a body an earlier member of this load called is a listener's later event (engine_listener_
-     * act), which no birth or take hands over again: its function is the listener of that body this world holds,
-     * looked up where the replay stands, as the recording flow's rung found it. */
+    /* A member calling a body an earlier member of its document called is a listener's later event (engine_
+     * listener_act), which no birth or take hands over again: its function is the listener of that body this
+     * world holds in the member's document, looked up where the replay stands, as the recording flow's rung found
+     * it. */
     if (f->orphan_want && JS_IsUndefined(f->orphan_claim_fn) && orphan_member_repeats(f, f->orphan_claim_at)) {
         ListenerBody k = { ctx, f->orphan_chain[f->orphan_claim_at] };
+        JSContext *realm = window_proxy_realm_of_document(f->orphan_chain_doc[f->orphan_claim_at]);
         JSValue fn;
-        char *key, *act = listener_act_next(ctx, listener_body_other, &k, &fn, &key);
+        char *key, *act;
 
+        if (!realm) return 0;   /* the member's document is not this world's active one at this point of the replay */
+        act = listener_act_next(realm, listener_body_other, &k, &fn, &key);
         if (!act) return 0;   /* not registered yet at this point of the replay */
         free(act);
         free(key);
@@ -8039,7 +8055,7 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
            "exactly those");
     sib->dispatch_due = 1;
     sib->call_pos = pos;
-    flow_orphan_chain_push(sib, hash, act, flow_document_ordinal(sib), act != NULL);
+    flow_orphan_chain_push(sib, hash, act, engine_fn_doc(ctx, fn), act != NULL);
     sib->orphan_claim_at = sib->orphan_chain_n;
     /* And how much of this body the product had already explored, read at the seed: the drive's key is the
        body's locator (solver/novelty.h's NOVELTY_DRIVE), which is its script's content and its position there,
@@ -8301,9 +8317,9 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
         if (recorded == 1 && mine) {
             /* A later event of a body the chain already called is not routed: its listener is the one this walk
                found, as the recording's walk found it. */
-            DCHECK(f->orphan_chain_doc[f->orphan_claim_at] == flow_document_ordinal(f),
-                   "a replay met its drive's recorded act in another load of the page than its chain names — the "
-                   "slot and the member were recorded by one mint");
+            DCHECK(f->orphan_chain_doc[f->orphan_claim_at] == engine_fn_doc(ctx, fn),
+                   "a replay met its drive's recorded act on another document's listener than its chain names — "
+                   "the slot and the member were recorded by one mint");
             if (JS_IsUndefined(f->orphan_claim_fn)) {
                 f->orphan_claim_fn = JS_DupValue(ctx, fn);
                 f->orphan_argc = JS_FunctionArgCount(fn);

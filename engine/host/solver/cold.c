@@ -775,8 +775,8 @@ static void park_rec_world(const char *vector)
  * it one member's name where a minified bundle repeats a body's text.
  *
  * Grammar: sixteen lower-case hex digits, fixed width so a reader refuses a short name, written outside
- * park_rec, whose charset has no 'a' to 'd'; then ',' and the member's document ordinal in decimal (flow.h's
- * `orphan_chain_doc`), inside the same record. */
+ * park_rec, whose charset has no 'a' to 'd'; then ',' and the member's document name (world_doc_name of flow.h's
+ * `orphan_chain_doc`) in lower-case hex, as an 'l' record names a program's document, inside the same record. */
 /* A locator's spelling: sixteen lower-case hex digits, most significant first, NUL-terminated. */
 static void park_orphan_hex(uint64_t hash, char out[17])
 {
@@ -959,15 +959,12 @@ static void park_rec_orphan(const Flow *f)
         DCHECK(f->orphan_chain[k] != 0,
                "a driven orphan was parked with a chain member naming no body — the resumed drive would wait for "
                "a function that is never handed to it");
-        char doc[16];
-
         park_orphan_hex(f->orphan_chain[k], rec);
-        snprintf(doc, sizeof doc, "%d", f->orphan_chain_doc[k]);
         park_open_rec();
         park_str("o");
         park_str(rec);
         park_str(",");
-        park_str(doc);   /* the load of the page the member was called in (flow.h's `orphan_chain_doc`) */
+        park_hex(world_doc_name(f->orphan_chain_doc[k]));   /* the document the member's body belongs to */
         g_parked_census.orphans++;   /* per record, since the next record's open checks the census */
     }
 }
@@ -5250,16 +5247,16 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    "a park document holds an orphan locator before any flow — an 'o' record belongs to the flow "
                    "written immediately before it, so one at the head of the document names nothing and would "
                    "attach a drive to whichever flow happened to come next");
-            long doc = -1;
+            char *name;
+            uint32_t doc;
 
             DCHECK(end - q > 17 && q[16] == ',',
-                   "a parked orphan locator is not sixteen hex digits and a document ordinal — the name is fixed "
+                   "a parked orphan locator is not sixteen hex digits and a document name — the name is fixed "
                    "width so a short one cannot be read as a valid name, so this document was not written by "
                    "this engine's park");
-            for (d = 17; d < end - q; d++) {
-                DCHECK(q[d] >= '0' && q[d] <= '9', "a parked orphan member's document ordinal is not a number");
-                doc = (doc < 0 ? 0 : doc * 10) + (q[d] - '0');
-            }
+            name = park_unhex(q + 17, end);
+            doc = world_doc_intern(name);
+            free(name);
             for (d = 0; d < 16; d++) {
                 int hv = park_hexval(q[d]);
                 DCHECK(hv >= 0,
@@ -5282,7 +5279,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             last_flow->orphan_want = 1;
             last_flow->orphan_claim_at = 0;
             /* The act is read when the member's call is built; a repeated body is a listener driven again. */
-            flow_orphan_chain_push(last_flow, hash, NULL, (int)doc, 1);
+            flow_orphan_chain_push(last_flow, hash, NULL, doc, 1);
             c->orphans++;
         } else if (kind == 'j') {
             park_program(ctx, q, end, &programs, c);

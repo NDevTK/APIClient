@@ -176,6 +176,13 @@ const char *world_doc_name(uint32_t doc);
    parent is named rather than assumed to be the instance root, since a same-origin child is a realm of this
    instance and creates children of its own. */
 uint32_t world_mint_doc(uint32_t parent);
+/* `doc`'s name below the seed it descends from: the host names a seed with no '.', and every other name is minted
+   from a parent, so the text after the seed's name is the creation history from the seed, "" for the seed itself.
+   A recipe names a document by it, because a session loaded afresh is a seed its host names anew. Borrowed. */
+const char *world_doc_seed_path(uint32_t doc);
+/* The handle of the document at `path` (world_doc_seed_path's spelling) below this instance's seed, interned as
+   world_doc_intern interns: a recipe's document, which a replay of its creating history mints under that name. */
+uint32_t    world_doc_of_seed_path(const char *path);
 /* Whether `w` is `a` or one of its descendants in this instance's minted table: the timeline `a` named
    continued. Worlds of another document or session answer false. O(log depth of `w`): a climb by the minted
    table's jump pointers to `a`'s depth, so a caller may ask it per entry of a walk. */

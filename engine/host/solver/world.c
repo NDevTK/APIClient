@@ -254,6 +254,32 @@ uint32_t world_mint_doc(uint32_t parent)
     return doc;
 }
 
+const char *world_doc_seed_path(uint32_t doc)
+{
+    const char *name = world_doc_name(doc);
+
+    return name + strcspn(name, ".");
+}
+
+uint32_t world_doc_of_seed_path(const char *path)
+{
+    const char *seed = world_doc_name(g_doc);
+    size_t n = strcspn(seed, "."), m;
+    uint32_t doc;
+    char *buf;
+
+    DCHECK(path != NULL && (*path == '\0' || *path == '.'),
+           "a document was named by a seed path that is not one — a recipe's reader refuses any other spelling");
+    m = strlen(path);
+    buf = reclaim_malloc(n + m + 1);
+    CHECK(buf != NULL, "world registry: OOM naming a recipe's document");
+    memcpy(buf, seed, n);
+    memcpy(buf + n, path, m + 1);
+    doc = world_doc_intern(buf);
+    free(buf);
+    return doc;
+}
+
 static void world_segment_counts_reset(void);   /* defined with the counters it clears */
 static void world_gone_reset(void);             /* defined with the buffer it empties */
 

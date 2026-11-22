@@ -1898,39 +1898,23 @@ int flow_credit_emit(double v) {
     return 1;
 }
 
-/* See flow.h: the seed's statement of how much of this body the product had explored. The drive was assembled as
-   a sibling, so flow_fork_inherit has already held it equal to its discoverer; this is the one term that differs,
-   and it is written before the drive is ever dispatched. Two drives seeded at two instants may read two counts:
-   the count is a fact about the product at the drive's arrival, as the clock it is placed at is, and not about any
-   executed prefix, so nothing on either drive's path could make them agree. */
-int flow_document_ordinal(const Flow *f)
-{
-    int n = 0;
-
-    for (int i = 0; i < f->user_acts_n; i++) n += f->user_act_attacker[i];
-    return n;
-}
-
-/* Append `hash` to `f`'s chain of drives (flow.h's `orphan_chain`). A member names a body, and one body is not
-   driven twice in one document's part of the chain: a take hands a body over once per timeline, and a fresh
-   open of the page builds the same bodies again in a new document. */
-void flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, int doc, int repeat)
+/* Append `hash` to `f`'s chain of drives (flow.h's `orphan_chain`). A member names a body in a document, and one
+   body of one document is not driven twice in the chain: a take hands a body over once per timeline, and every
+   document that compiles the script builds a body of that locator of its own. */
+void flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, uint32_t doc, int repeat)
 {
     uint64_t *grown;
-    int *docs;
+    uint32_t *docs;
     char **acts;
     int i;
 
     DCHECK(hash != 0, "a drive was added to a chain with the locator that means 'not a drive'");
-    DCHECK(doc >= 0 && (f->orphan_chain_n == 0 || f->orphan_chain_doc[f->orphan_chain_n - 1] <= doc),
-           "a chain member was called in an earlier load of the page than the member before it");
+    DCHECK(doc != 0, "a drive was added to a chain with no document — the member names its body's document");
     for (i = 0; i < f->orphan_chain_n && !repeat; i++)
         DCHECK(f->orphan_chain_doc[i] != doc || f->orphan_chain[i] != hash,
-               "a body was added to a chain of drives that already holds it in this load of the page — only a "
-               "fully active document's body is taken, once per timeline, so a second live document compiled "
-               "the same script (two windows of one page in one instance) and the member's document coordinate, "
-               "a count of fresh opens, cannot say which; build it as the body's document's minted name "
-               "(world_doc_name)");
+               "a body was added to a chain of drives that already holds that document's body — a take hands a "
+               "body over once per timeline, so the walk handed over an entered body or a document compiled one "
+               "script twice and its two bodies share one locator");
     grown = realloc(f->orphan_chain, (size_t)(f->orphan_chain_n + 1) * sizeof *grown);
     CHECK(grown, "engine: OOM extending a flow's chain of drives");
     f->orphan_chain = grown;
@@ -2276,6 +2260,11 @@ void flow_stand_series(uint64_t *digest, int64_t *moves) {
     *moves = m;
 }
 
+/* See flow.h: the seed's statement of how much of this body the product had explored. The drive was assembled as
+   a sibling, so flow_fork_inherit has already held it equal to its discoverer; this is the one term that differs,
+   and it is written before the drive is ever dispatched. Two drives seeded at two instants may read two counts:
+   the count is a fact about the product at the drive's arrival, as the clock it is placed at is, and not about any
+   executed prefix, so nothing on either drive's path could make them agree. */
 void flow_set_orphan_seen(Flow *f, int64_t seen) {
     DCHECK(f != NULL && f->orphan && f->picks == 0 && seen >= 0 && f->at != NULL &&
                f->at->code->kind == FLOW_SITE_DRIVE,

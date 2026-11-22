@@ -475,10 +475,11 @@ typedef struct Flow {
        the rebuild reads them back into it. 0 and NULL for a flow that is not a drive. */
     uint64_t *orphan_chain;
     int orphan_chain_n;
-    /* Beside each member, the document of the path it was called in: how many fresh opens of the page
-       (attacker acts, flow_document_ordinal) preceded its call. A replay hands a member its body only in that
-       document, since the same locator names a body in every load of the page. Parallel to `orphan_chain`. */
-    int *orphan_chain_doc;
+    /* Beside each member, the document its body belongs to (document_environment_doc of the body's function
+       realm) as this instance's world-registry handle; the park and the recipe write its name, which a replay of
+       the creating history mints alike (solver/world.h). A replay hands a member only that document's body, since
+       the same locator names a body in every document that compiles the script. Parallel to `orphan_chain`. */
+    uint32_t *orphan_chain_doc;
     /* Beside each chain member, the user act that runs its body as a listener (core/events/listener_act.h's
        envelope step, malloc'd), or NULL where no act a page user can perform calls it, or where a resumed drive
        has not yet built that member's call. A fire verified under the chain states these acts; one verified
@@ -2145,11 +2146,10 @@ int64_t flow_site_served(const Flow *f);
 /* Does `f` stand at the code site (`kind`, `key`)? */
 int     flow_stands_at(const Flow *f, int kind, uint64_t key);
 /* A flow's chain of drives (`orphan_chain`): one more member, or an arm's copy of its parent's first `n`. */
-/* Takes `act` (may be NULL); `doc` is the member's document ordinal. `repeat` admits a body the chain already holds:
-   a listener's later event (engine.c's engine_listener_act), where a take hands a body over once per timeline. */
-void  flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, int doc, int repeat);
-/* Which load of the page `f` stands in: the number of fresh opens of its address (attacker acts) on its path. */
-int   flow_document_ordinal(const Flow *f);
+/* Takes `act` (may be NULL); `doc` is the handle of the member's body's document. `repeat` admits a body the chain
+   already holds: a listener's later event (engine.c's engine_listener_act), where a take hands a body over once per
+   timeline. */
+void  flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, uint32_t doc, int repeat);
 void  flow_orphan_chain_copy(Flow *dst, const Flow *src, int n);
 /* Append a modelled user act (`act` consumed) performed after `at` called drive members; copy `src`'s acts. */
 void  flow_user_act_push(Flow *f, char *act, int at);

@@ -5,7 +5,7 @@
 // clause that breaks it, never asserted on. Every other kind is walked over field by field and not read; the
 // engine is the reader of those (solver/recipe.c's recipe_read).
 
-var RECIPE_MAGIC_TEXT = "apiclient-recipe/1\n";
+var RECIPE_MAGIC_TEXT = "apiclient-recipe/2\n";
 var RECIPE_R_FIELDS = ["method", "mode", "policy", "referrer", "url", "credentials", "body", "occurrence",
                        "status", "text", "type", "sniffed", "urls", "headers", "digest"];
 

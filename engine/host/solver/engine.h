@@ -1630,10 +1630,10 @@ void engine_orphan_claims(long *met, long *unmet);
    cursor (engine_orphan_resume), which leave the recorded path. Lifetime. */
 void engine_orphan_resumes(long *built, long *off_record);
 /* Seats `f`, a freshly seeded @S candidate, on the `n` drives its search's detecting flow had called (each body's
-   locator `hash[i]` and the document ordinal `doc[i]` it was called in), in that order. The candidate waits for
+   locator `hash[i]` and the handle `doc[i]` of the document it belongs to), in that order. The candidate waits for
    each body as a resumed drive does (engine_orphan_route) and builds each call where its replay runs out, so it
    stands on the detecting flow's whole path and a fire states that path's acts. Copies the arrays. */
-void engine_orphan_wait_seat(struct Flow *f, const uint64_t *hash, const int *doc, int n);
+void engine_orphan_wait_seat(struct Flow *f, const uint64_t *hash, const uint32_t *doc, int n);
 
 /* The DOM registers the wrapper identity map's counter for the scheduler's diagnostic line, so the solver does
    not include node.h and pull in Lexbor. */

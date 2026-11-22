@@ -7,7 +7,7 @@
  * that order, so two writes of one recipe are byte-equal and no two byte strings read as one recipe.
  *
  *     recipe  = magic entry*
- *     magic   = "apiclient-recipe/1" "\n"
+ *     magic   = "apiclient-recipe/2" "\n"
  *     entry   = kind field* "\n"         kinds appear in the order of RecipeKind below
  *     field   = length ":" octets        a literal: `length` in decimal without a leading zero, then that many
  *                                        octets, none of them NUL
@@ -19,7 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define RECIPE_MAGIC "apiclient-recipe/1\n"
+#define RECIPE_MAGIC "apiclient-recipe/2\n"
 /* The slot class of the witness marker: a recipe states the witness by its class, never by a marker, so its
    digest is the same for every session that fills it. */
 #define RECIPE_SLOT_WITNESS 'w'
@@ -58,7 +58,8 @@ typedef enum {
     RECIPE_SERVE = 'S',
     /* O locator document: a drive the fired path called, in call order — a function the page never called, or a
        listener the person's act reaches — by its cross-session name (16 lower-case hex digits of quickjs's
-       JS_OrphanHash locator) and the document load it was called in (flow_document_ordinal), decimal. */
+       JS_OrphanHash locator) and the document its body belongs to, by its creation path below the session's seed
+       document (solver/world.h's world_doc_seed_path; empty for the seed itself). */
     RECIPE_DRIVE = 'O',
     /* Q key arm: a forced arm — a question the fired path decided with no example of its run answering it, keyed
        by the question's constraint key itself (decide.c's decide_key or outcome_key text) and answered `0` or `1`.
@@ -101,7 +102,7 @@ typedef struct { RecipePiece *p; int n; } RecipePieced;
 typedef struct { char *src, *val; } RecipeGate;
 typedef struct { char *src; RecipePieced val; } RecipeDelivery;
 typedef struct { char *method, *url, *src; } RecipeServe;
-typedef struct { uint64_t locator; int doc; } RecipeDrive;
+typedef struct { uint64_t locator; char *doc; } RecipeDrive;
 typedef struct { int frames; uint64_t path; } RecipeWrite;
 typedef struct { char *key; int arm; } RecipeAnswer;
 typedef struct { char *api; uint32_t call; char *value; } RecipeEnv;
@@ -145,7 +146,7 @@ void    recipe_add_gate(Recipe *r, const char *src, const char *val);
 void    recipe_add_cosource(Recipe *r, const char *src);
 void    recipe_add_delivery(Recipe *r, const char *src, const char *val);
 void    recipe_add_serve(Recipe *r, const char *method, const char *url, const char *src);
-void    recipe_add_drive(Recipe *r, uint64_t locator, int doc);
+void    recipe_add_drive(Recipe *r, uint64_t locator, const char *doc);
 void    recipe_add_write(Recipe *r, int frames, uint64_t path);
 void    recipe_add_answer(Recipe *r, const char *key, int arm);
 void    recipe_add_reply(Recipe *r, const RecipeReply *rep);

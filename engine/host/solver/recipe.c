@@ -64,6 +64,7 @@ void recipe_free(Recipe *r) {
     free(r->dl);
     for (int i = 0; i < r->nserve; i++) { free(r->serve[i].method); free(r->serve[i].url); free(r->serve[i].src); }
     free(r->serve);
+    for (int i = 0; i < r->ndrive; i++) free(r->drive[i].doc);
     free(r->drive);
     free(r->write);
     for (int i = 0; i < r->nans; i++) free(r->ans[i].key);
@@ -157,12 +158,12 @@ void recipe_add_delivery(Recipe *r, const char *src, const char *val) {
     recipe_pieced_of(&d->val, val);
 }
 
-void recipe_add_drive(Recipe *r, uint64_t locator, int doc) {
+void recipe_add_drive(Recipe *r, uint64_t locator, const char *doc) {
     RecipeDrive *d = recipe_grow(&r->drive, &r->ndrive, sizeof *r->drive);
 
-    DCHECK(doc >= 0, "a drive was recorded in a document load before the first");
+    DCHECK(doc != NULL, "a drive was recorded with no document");
     d->locator = locator;
-    d->doc = doc;
+    d->doc = recipe_strdup(doc);
 }
 
 void recipe_add_write(Recipe *r, int frames, uint64_t path) {
@@ -364,8 +365,7 @@ char *recipe_write(const Recipe *r, size_t *len) {
         put_kind(&w, RECIPE_DRIVE);
         snprintf(num, sizeof num, "%016llx", (unsigned long long)r->drive[i].locator);
         put_str(&w, num);
-        snprintf(num, sizeof num, "%d", r->drive[i].doc);
-        put_str(&w, num);
+        put_str(&w, r->drive[i].doc);
         put_end(&w);
     }
     {
@@ -469,6 +469,23 @@ static int take_pieced(RecipeIn *in, RecipePieced *v) {
 
 static int is_hex(const char *s, size_t n) {
     return strlen(s) == n && strspn(s, "0123456789abcdef") == n;
+}
+
+/* Whether `s` is a creation path below a seed document (solver/world.h's world_doc_seed_path): zero or more
+   `.<ordinal>-<history>` steps, the ordinal a decimal from 1 with no leading zero and the history sixteen lower-case
+   hex digits, as world_mint_doc spells each. */
+static int is_seed_path(const char *s) {
+    while (*s) {
+        size_t n;
+
+        if (*s++ != '.' || *s < '1' || *s > '9') return 0;
+        n = strspn(s, "0123456789");
+        if (n > 10 || s[n] != '-') return 0;
+        s += n + 1;
+        if (strspn(s, "0123456789abcdef") < 16) return 0;
+        s += 16;
+    }
+    return 1;
 }
 
 /* A decimal with no sign and no leading zero, into `*v`; 0 when `s` is not one or overflows `max`. */
@@ -584,18 +601,15 @@ Recipe *recipe_read(const char *text, size_t len, const char **why) {
             break;
         }
         case RECIPE_DRIVE: {
-            char *loc, *doc;
-            long v;
+            char *loc;
             RecipeDrive *d = recipe_grow(&r->drive, &r->ndrive, sizeof *r->drive);
 
             LIT(loc);
             if (!is_hex(loc, 16)) { free(loc); REFUSE("a drive's locator is not sixteen lower-case hex digits"); }
             d->locator = strtoull(loc, NULL, 16);
             free(loc);
-            LIT(doc);
-            if (!dec_of(doc, 1 << 30, &v)) { free(doc); REFUSE("a drive's document load is not a decimal"); }
-            free(doc);
-            d->doc = (int)v;
+            LIT(d->doc);
+            if (!is_seed_path(d->doc)) REFUSE("a drive's document is not a creation path below the seed document");
             break;
         }
         case RECIPE_ANSWER: {
