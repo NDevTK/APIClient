@@ -32,6 +32,7 @@
 #include "core/realm.h"
 #include "core/url/url.h"
 #include "core/websockets/web_socket.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include "solver/endpoint.h"
@@ -102,7 +103,7 @@ static void ws_finalizer(JSRuntime *rt, JSValue val)
     if (!d) return;
     for (i = 0; i < sizeof(WS_VALS) / sizeof(WS_VALS[0]); i++)
         JS_FreeValueRT(rt, *(JSValue *)((char *)d + WS_VALS[i]));
-    free(d);
+    c_free_record(d);
 }
 
 static void ws_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -563,8 +564,7 @@ static JSValue js_ws_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
         url_record_free(&rec);
         return JS_EXCEPTION;
     }
-    d = lexbor_calloc(1, sizeof *d);
-    CHECK(d != NULL, "WebSocket: OOM building a WebSocket");
+    d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     d->realm = ctx;
     d->url = JS_NewString(ctx, ser);   /* step 10 */
     d->protocols = protocols;
