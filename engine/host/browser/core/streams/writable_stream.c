@@ -33,6 +33,7 @@
 #include "core/dom/abort.h"
 #include "core/events/event_target.h"
 #include "core/streams/stream_work.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
 #include "core/agent_state.h"
 #include "core/streams/writable_stream.h"
@@ -109,7 +110,7 @@ static void ws_finalizer(JSRuntime *rt, JSValue val)
         JS_FreeValueRT(rt, d->close_request[i]);
         JS_FreeValueRT(rt, d->abort_funcs[i]);
     }
-    js_free_rt(rt, d);
+    c_free_record(d);
 }
 
 static void ws_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -143,7 +144,7 @@ static void wr_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, w->closed);
     JS_FreeValueRT(rt, w->ready);
     for (i = 0; i < 2; i++) { JS_FreeValueRT(rt, w->closed_funcs[i]); JS_FreeValueRT(rt, w->ready_funcs[i]); }
-    js_free_rt(rt, w);
+    c_free_record(w);
 }
 
 static void wr_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -175,7 +176,7 @@ static void wc_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, c->signal);
     JS_FreeValueRT(rt, c->queue);
     JS_FreeValueRT(rt, c->queue_size);
-    js_free_rt(rt, c);
+    c_free_record(c);
 }
 
 static void wc_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -1631,8 +1632,7 @@ static int js_gw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
             JS_FreeValue(ctx, proto);
         }
         if (JS_IsException(obj)) return -1;
-        wr = js_mallocz(ctx, sizeof *wr);
-        if (!wr) { JS_FreeValue(ctx, obj); return -1; }
+        wr = c_alloc_record(sizeof *wr);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
         wr->stream = wr->closed = wr->ready = JS_UNDEFINED;
         wr->closed_funcs[0] = wr->closed_funcs[1] = JS_UNDEFINED;
         wr->ready_funcs[0] = wr->ready_funcs[1] = JS_UNDEFINED;
@@ -1962,8 +1962,7 @@ JSValue writable_stream_create(JSContext *ctx, JSValueConst write_fn, JSValueCon
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj)) return obj;
-    d = js_mallocz(ctx, sizeof *d);
-    if (!d) { JS_FreeValue(ctx, obj); return JS_EXCEPTION; }
+    d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     d->stored_error = d->writer = d->controller = JS_UNDEFINED;
     d->abort_p = d->abort_reason = JS_UNDEFINED;
     d->in_flight_write[0] = d->in_flight_write[1] = JS_UNDEFINED;
@@ -1982,8 +1981,7 @@ JSValue writable_stream_create(JSContext *ctx, JSValueConst write_fn, JSValueCon
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(ctrl)) goto fail;
-    c = js_mallocz(ctx, sizeof *c);
-    if (!c) { JS_FreeValue(ctx, ctrl); goto fail; }
+    c = c_alloc_record(sizeof *c);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     c->stream = c->sink = c->write_fn = c->close_fn = c->abort_fn = c->size_fn = JS_UNDEFINED;
     c->signal = JS_UNDEFINED;
     c->hwm = 1;
