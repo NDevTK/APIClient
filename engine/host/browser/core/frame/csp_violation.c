@@ -35,6 +35,7 @@
 #include <string.h>
 
 #include "check.h"
+#include "solver/static_guard.h"   /* STATIC_TOKEN */
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/agent_state.h"
@@ -437,7 +438,9 @@ void csp_violation_free(JSRuntime *rt)
     g_csp_task_stepid = -1;
 }
 
-static unsigned long g_csp_violation_reports;
+/* How many §5.5 reports have been asked, a token: its one reader (main.c's request-policy answer) compares it
+   against a value it read in the same synchronous host call, where no other flow can advance it. */
+STATIC_TOKEN static unsigned long g_csp_violation_reports;
 
 unsigned long csp_violation_reports(void) { return g_csp_violation_reports; }
 
