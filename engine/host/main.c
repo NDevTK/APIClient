@@ -835,7 +835,7 @@ static void qjs_init_install(QjsPendingDocument *p)
             /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
             html_base_element_parsed(g_ctx, lxb_dom_interface_node(g_dom));
             /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
-            document_parsed(g_ctx, g_dom);
+            document_parsed_unstepped(g_ctx, g_dom);
         }
         /* §7.4.1.2's request referrer policy of the root's entry: the trusted zone's load of this document
            states none (bridge.js's DOCUMENT_REQUEST_UNSTATED), which is §7.4.2.2's default, the empty string. */
@@ -1054,7 +1054,7 @@ static void qjs_join_install(QjsPendingDocument *p)
         /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
         html_base_element_parsed(cctx, lxb_dom_interface_node(dom));
         /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
-        document_parsed(cctx, dom);
+        document_parsed_unstepped(cctx, dom);
         /* …and its entry's request referrer policy, for the root's reason. */
         session_history_set_active_entry_request_referrer_policy(cctx, "");
         JS_FreeValue(cctx, proxy);

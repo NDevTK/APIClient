@@ -5231,7 +5231,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     }
 }
 
-void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
+static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool unstepped)
 {
     const Document *d = doc_of(ctx);
 
@@ -5239,10 +5239,11 @@ void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
            "the steps for a parsed tree ran over a document that is not this realm's installed one — "
            "document_install creates the Document and its wrapper before the parse is walked");
     /* HTML §4.2.5.3 "Pragma directives"' content security policy state and §4.2.5.1's meta `referrer`, for each
-       element the parser inserted, in tree order, which is their insertion order ("Only the most-recently-inserted
-       or most-recently-modified meta element in this state has an effect"). First, because every walk below may
-       fetch, and a fetch is judged under the list a `<meta>` before it grew. */
-    {
+       element an unstepped parse inserted, in tree order, which is their insertion order ("Only the
+       most-recently-inserted or most-recently-modified meta element in this state has an effect"). First, because
+       every walk below may fetch, and a fetch is judged under the list a `<meta>` before it grew. A stepped parse
+       ran them at each insert (node_parser_insertion_steps). */
+    if (unstepped) {
         lxb_dom_node_t *cur;
         for (cur = lxb_dom_interface_node(dom)->first_child; cur; ) {
             if (cur->type == LXB_DOM_NODE_TYPE_ELEMENT) {
@@ -5262,8 +5263,8 @@ void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
     html_script_parsed(ctx, lxb_dom_interface_node(dom), /*inert*/false);
     /* HTML §13.2.6.4.4's template start tag, for the same tree and reason: `<template shadowrootmode>` attaches a
        shadow root to its parent during tree construction, a step a lexbor parse lacks, so the parsed tree's
-       declarative shadow roots are attached here, before the first script can read one. Before the iframe walk,
-       because an `<iframe>` among the moved contents belongs to the tree it ends up in.
+       declarative shadow roots are attached here, before the first script can read one. The conversion runs the
+       moved nodes' insertion and post-connection steps, so an `<iframe>` among them gets its navigable there.
        "Allow declarative shadow roots" is the document's, and this function installs only documents a navigation
        produced, whose "read html" parser has the flag true. The documents whose flag is false
        (`createHTMLDocument`, `DOMParser`, XHR's `responseXML`) are built by document_new and never reach here, so
@@ -5321,13 +5322,10 @@ void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
        navigable's creation is the first thing in this function that can fire a `load` at something in this tree,
        and a handler installed after that dispatch would miss it. */
     event_handler_attribute_parsed(ctx, lxb_dom_interface_node(dom));
-    /* HTML §4.8.5 for the tree the parser built. A browser runs the insertion steps during tree construction, so an
-       <iframe> in the page's own markup has a child navigable before the first script runs. No document load here
-       reaches those steps (§7.5.2's Lexbor parse never reaches the DOM chokepoint; §7.5.3's XML parse reaches it
-       and is refused at the record by core/dom/element.c's tree_steps_can_run, since the realm this install builds
-       does not exist until after the parse), so the parsed tree's iframes get their step here. After every wrapper
-       and prototype exists, because creating a navigable wraps the element and stores a WindowProxy on it. */
-    iframe_document_parsed(ctx);
+    /* HTML §4.8.5's post-connection steps for a tree whose parse ran none (node_parser_insertion_steps runs them
+       while the Document has a realm). After every wrapper and prototype exists, because creating a navigable
+       wraps the element and stores a WindowProxy on it. */
+    if (unstepped) iframe_document_parsed(ctx);
     /* HTML §6.6.7 for the tree the parser built, for the iframe walk's reason: a browser runs the insertion steps
        during tree construction, so `<input autofocus>` in the page's own markup is a candidate before the first
        script runs. After the iframe walk, because an `<iframe autofocus>` is a candidate whose focusable area is its
@@ -5335,6 +5333,16 @@ void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
     autofocus_document_parsed(ctx);
     /* §13.2.7's load lifecycle is one slot on the frontier and an agent fact, so document_init claims it once and
        document_agent_free gives it back; no install claims it. */
+}
+
+void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
+{
+    document_parsed_steps(ctx, dom, /*unstepped*/ false);
+}
+
+void document_parsed_unstepped(JSContext *ctx, lxb_html_document_t *dom)
+{
+    document_parsed_steps(ctx, dom, /*unstepped*/ true);
 }
 
 /* The document-to-realm answer, which §4.2.3 needs and §3.7 explains. The insertion and removing steps belong to

@@ -53595,7 +53595,7 @@ int main(int argc, char **argv) {
         /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
         html_base_element_parsed(ctx, lxb_dom_interface_node(dom));
         /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
-        document_parsed(ctx, dom);
+        document_parsed_unstepped(ctx, dom);
         JS_FreeValue(ctx, root_proxy);
     }
 

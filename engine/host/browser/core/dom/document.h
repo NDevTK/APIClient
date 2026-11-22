@@ -157,16 +157,20 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
                       uint32_t doc_id, JSValueConst nav_proxy, const char *about_base_url,
                       bool is_iframe_srcdoc);
 /* The steps tree construction owes the elements of `dom`, this realm's installed Document, run over the parsed
-   tree: §4.2.5.3's and §4.2.5.1's `<meta>`, §4.12.1.1's `force async`, §13.2.6.4.4's
-   declarative shadow roots, and the media, image, link, style, dialog, event handler, iframe and autofocus
-   steps. Separate from document_install because §7.5.1 creates the Document before §7.5.2 parses into it.
-   Named residual. Not covered: each step's moment inside the parse; they run once, after it, though a child
-   navigable's scripts now run during its parse (core/frame/navigable.c). Next diff builds: §4.2.5.3's meta CSP
-   and referrer applied at insertion (core/dom/node_insert.h's node_parser_insertion_steps) once the root and
-   joined documents also parse with their realm, then the rest as insertion steps. How its absence shows: a framed
-   document's inline `<script>` after a `<meta http-equiv=content-security-policy>` that blocks it runs, and a
-   markup `<base href>` after a `<link rel=stylesheet href=relative>` resolves the link against that base. */
+   tree: HTML §4.12.1.1's `force async`, HTML §13.2.6.4.4's declarative shadow roots, and the media, image, link,
+   style, dialog, event handler and autofocus steps. For a Document parsed in its realm
+   (core/loader/document_parse_task.h), whose parse ran DOM §4.2.3's insertion and post-connection steps at each
+   insert (core/dom/node_insert.h's node_parser_insertion_steps). Separate from document_install because §7.5.1
+   creates the Document before §7.5.2 parses into it.
+   Named residual. Not covered: each remaining step's moment inside the parse; they run once, after it. Next diff
+   builds: those steps as insertion steps. How its absence shows: a markup `<base href>` after a
+   `<link rel=stylesheet href=relative>` resolves the link against that base. */
 void document_parsed(JSContext *ctx, lxb_html_document_t *dom);
+/* The same for a tree whose parse ran no insertion steps — a host parsed it before the realm existed (main.c's
+   non-HTML roots and joined documents, test_forced.c, wpt_runner.c) or privately (a child's initial
+   about:blank) — so HTML §4.2.5.3's and HTML §4.2.5.1's `<meta>` steps and §4.8.5's iframe post-connection steps
+   run here too, in their place among the others. */
+void document_parsed_unstepped(JSContext *ctx, lxb_html_document_t *dom);
 
 /* WHICH DOCUMENT THIS REALM IS, in the world registry's naming. §7.4 mints a child's name from it, so a
    same-origin child of a child is named from the child and not from the instance root. */

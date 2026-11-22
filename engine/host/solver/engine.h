@@ -924,7 +924,7 @@ uint32_t engine_host_request_unaddressed_async(JSContext *ctx, const char *op, J
  * does). The engine states; `extension/lib/safe-fetch.js` and its callers decide.
  *   Named residual: not covered is a child navigable whose `<iframe src>` came from parsing bytes the zone
  * fetched, which should be `observed` and is answered `derived`; the next diff threads the parser-inserted bit
- * as a parameter from core/html/html_iframe.c's `iframe_document_parsed` through `iframe_create_navigable`,
+ * as a parameter from core/html/html_iframe.c's `iframe_post_connection_steps` through `iframe_create_navigable`,
  * `navigable_create` and `navigable_load_enqueue`; its absence shows when a host first treats `observed` and
  * `derived` navigations differently, as every parser-inserted child navigable landing on the wrong side. */
 const char *engine_provenance_of_running_path(void);

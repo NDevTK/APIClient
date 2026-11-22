@@ -797,7 +797,7 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
     } else {
         free(decoded);
         /* HTML §13.2.6's steps for the elements the about:blank parse inserted. */
-        document_parsed(cctx, dom);
+        document_parsed_unstepped(cctx, dom);
     }
     /* The builder's reference is handed to the navigable: what holds the realm afterwards is its own graph (the
        WindowProxy holds the child's Window, whose C function objects each hold the realm). */

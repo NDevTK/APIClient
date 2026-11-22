@@ -2336,10 +2336,9 @@ static void element_moving_steps(JSContext *ctx, lxb_dom_node_t *n, bool is_subt
  *
  * NAMED RESIDUAL. WHAT IS NOT COVERED: a load's parse runs none of §4.2.3's per-insert steps, so the work
  * those steps do for the markup's own elements is done by document_parsed's walk family over the
- * FINISHED tree instead — §4.2.5.3 "Pragma directives"' `<meta http-equiv>` through document_meta_csp_inserted,
- * html_script_parsed, declarative_shadow_parsed, media_element_parsed,
- * html_image_parsed, html_link_parsed, html_style_element_parsed, iframe_document_parsed and
- * autofocus_document_parsed — so the ORDER within the parse is lost while the effects are not, and
+ * FINISHED tree instead — html_script_parsed, declarative_shadow_parsed, media_element_parsed,
+ * html_image_parsed, html_link_parsed, html_style_element_parsed and autofocus_document_parsed — so the ORDER
+ * within the parse is lost while the effects are not, and
  * §14.2 "Parsing XML documents"' `script` preparation stays at its own end tag in
  * core/loader/xml_document.c. That is the
  * state §7.5.2's HTML load has always been in, so this makes the two agree rather than narrowing one of them.
@@ -2348,7 +2347,8 @@ static void element_moving_steps(JSContext *ctx, lxb_dom_node_t *n, bool is_subt
  * this predicate is true of every connected node and the LOAD drains what the XML parse records.
  * A load's parse runs DOM §4.2.3 insert step 7.7 itself (core/dom/node_insert.h's node_parser_insertion_steps,
  * because HTML §13.2.6.1 inserts with DOM's insert) and records nothing here; the walk family's members move
- * into those steps one at a time, and §4.2.3 "The base element"'s already has.
+ * into those steps one at a time, and §4.2.3 "The base element"'s, §4.2.5.3's and §4.2.5.1's `<meta>` and
+ * §4.8.5's iframe steps already have.
  * HOW ITS ABSENCE WOULD SHOW: a document whose markup writes a `<base href>` AFTER a
  * `<link rel=stylesheet href=relative>` resolves that link against the base, where a browser's tree
  * construction had not yet seen the `<base>` when it fetched the sheet; and, once §4.13.5 "Upgrades"' upgrade
@@ -2674,25 +2674,9 @@ static int tree_steps_post_connection(JSContext *ctx, TreeStepBuf *b, JSValue in
                "node was written for a document that had a realm and does not now: either the document was "
                "released while a flow held an undrained entry into it, or a second recorder was added that "
                "does not ask. It is NOT the load's parse, which that predicate already refuses");
-        /* HTML §4.8.5 "The iframe element": "The iframe HTML element POST-CONNECTION steps, given insertedNode,
-           are: 1. If insertedNode has a sandbox attribute, then parse the sandboxing directive… 2. Create a
-           new child navigable for insertedNode. 3. Process the iframe attributes for insertedNode, with
-           initialInsertion set to true." It reads post-connection rather than insertion because it CREATES A
+        /* HTML §4.8.5's post-connection steps. Post-connection rather than insertion because they CREATE A
            BROWSING CONTEXT, which §4.2.3 names among the things the insertion steps must not do. */
-        if (iframe_element_is(n)) {
-            JSValue w = node_wrap(dctx, n);
-            iframe_create_navigable(dctx, w);
-            /* …AND ITS THIRD STEP, which is where a srcless frame's `load` comes from: a url that matches
-               about:blank fires the iframe load event steps HERE and does not navigate. §7.5.8's own note says
-               why it has to be here rather than at the load's end ("we do not fire an asynchronous load event
-               on the container element for such cases"), and without it
-               `document.body.appendChild(document.createElement("iframe"))` never fires `onload` at all —
-               which is a deadlock and not a delay, because the handler is where a test first touches
-               `contentWindow` and touching it is what would have materialized the document the lifecycle walk
-               was waiting to see. */
-            iframe_process_attributes(dctx, w, /*initialInsertion*/ true);
-            JS_FreeValue(dctx, w);
-        }
+        iframe_post_connection_steps(dctx, n);
         /* HTML §4.12.1.1 "Processing model": "The script HTML element POST-CONNECTION steps, given
            insertedNode, are: If insertedNode is parser-inserted, then return. Prepare the script element given
            insertedNode." Post-connection rather than insertion because preparing a script RUNS IT, which is

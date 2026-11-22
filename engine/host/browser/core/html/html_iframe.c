@@ -34,7 +34,6 @@
 #include "core/html/referrer_policy_attribute.h"   /* §7.1.6 returns §2.5.5's attribute STATE, not its bytes */
 #include "core/dom/element.h"
 #include "core/dom/node.h"
-#include "core/dom/shadow_root.h"   /* §4.8 "Interface ShadowRoot"'s shadow-including tree order */
 #include "core/dom/document.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
@@ -811,54 +810,42 @@ void iframe_run_load_event_steps(JSContext *ctx, JSValueConst wrap)
                       JS_UNDEFINED, TASK_SOURCE_NOT_A_TASK);                                      /* STEP 6 */
 }
 
-/* §4.8.5 FOR THE ELEMENTS THE PARSER INSERTED. A browser runs the insertion steps during tree construction, so
- * an `<iframe>` in the page's own markup has a navigable before the first script runs — `window.length` is 1 on
- * a document that never scripted anything. No document load in this engine reaches those steps — HTML §7.5.2
- * "Loading HTML documents"' Lexbor parse never reaches the DOM chokepoint, and §7.5.3 "Loading XML documents"'
- * parse reaches it and is refused at the record by core/dom/element.c's tree_steps_can_run, because the steps
- * run in the node's document's realm and this engine installs that realm after the parse — so the parsed
- * tree's iframes get their step here, once, when the document is installed. Everything a script appends
- * afterwards goes through the chokepoint and needs nothing from this.
- *
- * THE WALK IS SHADOW-INCLUDING, and the standard says so in a sentence of its own: §4.8.5's own note beside
- * these steps reads "Although iframes are processed while in a shadow tree, per the above, several other
- * aspects of their behavior are not well-defined with regards to shadow trees." Processed — so an `<iframe>`
- * inside a shadow tree gets its navigable, which is the same fact core/dom/element.c's chokepoint already acts
- * on for the script-inserted half (DOM §4.4's `isConnected` is stated over the SHADOW-INCLUDING root, so such
- * an element IS browsing-context connected and §4.2.3 insert step 7.7 reaches it). This entry ran the LIGHT
- * tree and therefore answered differently from the chokepoint for one shape — the one this walk exists for:
- * `<template shadowrootmode=open><iframe src=x></template>` in the page's own markup. document_install runs
- * declarative_shadow_parsed BEFORE this line, deliberately, so by now that `<iframe>` is in a shadow tree and
- * a `first_child`/`next`/`parent` walk cannot see it — it got no navigable, never loaded, never fired `load`,
- * had no `contentWindow`, and was absent from §7.3.1.5 "Related navigable collections"' descendant navigables,
- * while the identical markup written by a script got all of it. Its sibling walks in that same install
- * sequence — core/html/media_element.c's §4.8.11.2 sweep, html_image.c's, html_link.c's,
- * html_style_element.c's, event_handler_attribute.c's — are all shadow-including for this one reason, and this
- * was the entry that was not.
- *
- * IT IS NOT THE SAME QUESTION `child_navigables` BELOW ASKS, and the two walkers disagreeing is the correct
- * state rather than a leftover: that one is §7.3.1.5's DOCUMENT-TREE CHILD NAVIGABLES, which the same section
- * states over "all descendants of document that are navigable containers, in tree order" — light, deliberately,
- * one paragraph after stating descendant navigables over "all shadow-including descendants … in
- * shadow-including tree order". So a shadow-tree frame LOADS and is not counted by `window.length`, which is
- * exactly the under-specification §4.8.5's note is pointing at. */
+void iframe_post_connection_steps(JSContext *ctx, lxb_dom_node_t *n)
+{
+    JSValue w;
+
+    DCHECK(ctx != NULL && n != NULL && document_realm_of(n) == ctx,
+           "§4.8.5's post-connection steps ran outside the inserted node's document's realm — DOM §4.2.3's steps "
+           "belong to the node document, whichever realm performed the insert");
+    if (!iframe_element_is(n)) return;
+    w = node_wrap(ctx, n);
+    iframe_create_navigable(ctx, w);                                  /* STEPS 2-3 */
+    /* STEP 4. A url that matches about:blank fires the iframe load event steps here and does not navigate:
+       §7.5.8's note says the initial about:blank's container gets no asynchronous load event, so a srcless
+       frame's one `load` comes from this call. */
+    iframe_process_attributes(ctx, w, /*initialInsertion*/ true);
+    JS_FreeValue(ctx, w);
+}
+
+/* The light tree only: an iframe in a declarative shadow tree was connected by the conversion, which ran its steps
+   there, and §4.8.5's note ("although iframes are processed while in a shadow tree") is why it has them. */
 void iframe_document_parsed(JSContext *ctx)
 {
     lxb_dom_node_t *root = document_root_node(ctx), *n;
 
-    for (n = root; n; n = shadow_root_next_in_shadow_including(ctx, n, root)) {
+    for (n = root; n; n = node_next_in(n, root)) {
+#if APICLIENT_DEV
         if (iframe_element_is(n)) {
             JSValue w = node_wrap(ctx, n);
-            iframe_create_navigable(ctx, w);
-            /* §4.8.5's POST-CONNECTION STEP 3, which belongs to every entry that runs step 2 and not only to
-               the chokepoint's. A `<iframe>` the PARSER inserted is one a browser ran the whole of these steps
-               for during tree construction, so a page whose markup carries a srcless frame has already had its
-               `load` by the time its first script runs — asking this question at one of the two entries and
-               not the other is one capability wearing two names, and the entry that skipped it would report a
-               frame that never loads while the other reports one that does. */
-            iframe_process_attributes(ctx, w, /*initialInsertion*/ true);
+
+            DCHECK(!iframe_has_navigable(ctx, w),
+                   "a light-tree iframe of a Document whose parse ran no insertion steps already has a child "
+                   "navigable — its parse ran §4.8.5's post-connection steps, so this walk would process its "
+                   "attributes a second time");
             JS_FreeValue(ctx, w);
         }
+#endif
+        iframe_post_connection_steps(ctx, n);
     }
 }
 

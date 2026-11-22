@@ -26,6 +26,7 @@
 #include "core/dom/slot.h"
 #include "core/html/custom_elements.h"
 #include "core/html/html_base_element.h"
+#include "core/html/html_iframe.h"
 #include "core/timing/thread_work.h"
 
 void node_insert_start(JSStepHdr *hdr, NodeInsertState *s, lxb_dom_node_t *node, lxb_dom_node_t *parent,
@@ -280,12 +281,29 @@ int node_insert_run(JSContext *ctx, JSStepHdr *hdr, NodeInsertState *s, int base
 void node_parser_insertion_steps(lxb_dom_node_t *node)
 {
     lxb_dom_node_t *n;
+    JSContext *ctx;
 
     DCHECK(node != NULL && node->parent != NULL,
            "a parser's insert reached its insertion steps with no node, or before linking it into a parent");
     if (!node_is_connected(node)) return;
-    for (n = node; n; n = node_next_in(n, node)) {
+    /* A Document a host parses before its realm exists has no record to enforce a policy on and no realm to run
+       the post-connection steps in; core/dom/document.h's document_parsed_unstepped runs those after the parse. */
+    ctx = document_realm_of(node);
+    for (n = node; n; n = node_next_in(n, node)) {                              /* STEP 7.7 */
         html_base_element_insertion_steps(n);
+        if (ctx && n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
+            /* HTML §4.2.5.3 "Pragma directives"' content security policy state, then HTML §4.2.5.1's `referrer`,
+               both run "when the meta element is inserted": a later element's fetch is judged under them. */
+            document_meta_csp_inserted(lxb_dom_interface_element(n));
+            document_meta_referrer_changed(lxb_dom_interface_element(n));
+        }
+        thread_work_charge(THREAD_WORK_DOM_WALK, 1);
+    }
+    /* STEP 12, after every node's insertion steps. A parser's `script` is parser-inserted, so its post-connection
+       steps return at their step 1 and its end tag prepares it instead (core/html/html_script.h). */
+    if (!ctx) return;
+    for (n = node; n; n = node_next_in(n, node)) {
+        iframe_post_connection_steps(ctx, n);
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
     }
 }

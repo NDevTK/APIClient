@@ -2917,7 +2917,7 @@ static JSContext *wpt_build_document(const char *doc_name, const char *origin, c
         /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
         html_base_element_parsed(ctx, lxb_dom_interface_node(g_wpt_dom));
         /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
-        document_parsed(ctx, g_wpt_dom);
+        document_parsed_unstepped(ctx, g_wpt_dom);
         JS_FreeValue(ctx, root_proxy);
     }
     navigation_params_free(&np);   /* document_install built its container from it and keeps no pointer */

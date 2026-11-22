@@ -40,6 +40,7 @@
 #include "quickjs.h"
 #include "core/dom/element.h"
 #include "core/dom/node.h"
+#include "core/dom/node_insert.h"   /* the steps a parser's insert owes, once the contents are the shadow root's */
 #include "core/dom/shadow_root.h"
 #include "core/dom/slot.h"
 #include "core/html/declarative_shadow.h"
@@ -295,6 +296,11 @@ void declarative_shadow_parsed(JSContext *ctx, lxb_dom_node_t *tree, const lxb_d
             for (child = contents->first_child; child; child = cnext) {
                 cnext = child->next;
                 dom_cow_move_private(contents, shadow, shadow, child);
+                /* The parse inserted each node into the shadow root the standard attached at the start tag, so
+                   this is where a connected host's shadow tree gets DOM §4.2.3's insertion and post-connection
+                   steps: an `<iframe>` in it has its navigable from here. Nothing while the host is not
+                   connected (a fragment parse), whose insert runs them. */
+                node_parser_insertion_steps(child);
             }
             /* "Insert a foreign element for templateStartTag, with HTML namespace and TRUE" — the true is
                `onlyAddToElementStack`, so the standard's template element is on the stack of open elements and

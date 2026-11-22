@@ -83,12 +83,17 @@ void iframe_destroy_navigable(JSContext *ctx, JSValueConst wrapper);
    element's node document's relevant global — the parent's — and the child's document is the one whose loading
    just finished. Handing the child's realm here would enqueue the parent's listeners onto the child's queue. */
 void iframe_run_load_event_steps(JSContext *ctx, JSValueConst wrapper);
-/* §4.8.5 for the iframes the PARSER inserted: a browser runs the insertion steps during tree construction, and
-   no document load in this engine reaches them — HTML §7.5.2's Lexbor parse never reaches the DOM chokepoint,
-   and §7.5.3's XML parse reaches it and is refused at the record by core/dom/element.c's tree_steps_can_run,
-   because those steps run in the node's document's realm and this engine installs that realm after the parse.
-   Run once, when the document is installed; anything a script appends afterwards goes through the chokepoint
-   instead. */
+/* HTML §4.8.5 "The iframe element"'s iframe HTML element post-connection steps for `n` in its node document's realm
+   `ctx`: create a new child navigable (iframe_create_navigable, which parses the sandboxing directive), then
+   process the iframe attributes with initialInsertion true. A no-op for a node that is not an iframe. The two
+   doors into DOM §4.2.3 insert step 12 call it: core/dom/element.c's walk and node_parser_insertion_steps.
+   Named residual. Not covered: step 1, "if insertedNode's node document's browsing context is null, then return".
+   Next diff builds: that test over the node document's browsing context. How its absence shows: an iframe
+   inserted into a document with no browsing context (a DOMParser result) has a non-null contentWindow. */
+void iframe_post_connection_steps(JSContext *ctx, lxb_dom_node_t *n);
+/* The same steps for the light tree of this realm's Document when its parse ran no insertion steps (a host parsed
+   it before the realm, or privately): core/dom/document.h's document_parsed_unstepped. An iframe in a declarative
+   shadow tree gets them when the conversion connects it (core/html/declarative_shadow.c). */
 void iframe_document_parsed(JSContext *ctx);
 
 /* §7.2.2.2's DOCUMENT-TREE CHILD NAVIGABLES, in tree order: what `window.length` counts and `window[i]` indexes.
