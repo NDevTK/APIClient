@@ -28,6 +28,7 @@
 #include "core/dom/name_intern.h"   /* §4.9.2's storage step stores the three names AS GIVEN */
 #include "core/dom/node.h"   /* node_wrap_forget / node_agent_runtime — a destroyed Attr hands back its wrapper */
 #include "solver/attr_shadow.h"   /* …and the taint keyed on it, for the same pool-reuse reason */
+#include "solver/dom_seal.h"   /* …and its born name, which a park document gave it (solver/dom_seal.h) */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 const lxb_char_t *dom_attr_ns(const lxb_dom_attr_t *a, size_t *len)
@@ -226,6 +227,7 @@ void dom_attr_destroy(lxb_dom_attr_t *a)
                              "document, so the free would leave the element's list naming freed memory");
     node_wrap_forget(lxb_dom_interface_node(a));
     attr_shadow_forget(node_agent_runtime(), a);
+    dom_seal_forget(lxb_dom_interface_node(a));
     lxb_dom_attr_interface_destroy(a);
 }
 

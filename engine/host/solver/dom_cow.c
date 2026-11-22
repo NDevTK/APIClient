@@ -16,6 +16,7 @@
 #include "core/dom/document_name_index.h"   /* kind 9 moves one element's values in and out of its index */
 #include "core/dom/node_insert.h"   /* DOM §4.2.3 insert step 7.7 for a shared parse's insert */
 #include "core/dom/node.h"   /* node_template_content — §4.12.3's second tree, which a parse also builds into */
+#include "core/dom/element.h"   /* element_create_ns and element_prefix — an element read back by its three names */
 #include "solver/quantum.h"   /* quantum_slice_open — HOST TIME, asserted by the baseline write below */
 #include "solver/attr_shadow.h"   /* the taint shadow rides the attribute delta (per-flow isolation of stashed taint) */
 /* DOM §4.4 Interface Node's `clone a node` STEP 3 CLONING STEPS, which a private tree's copy owes exactly as
@@ -3121,4 +3122,742 @@ const void *dom_buf_current(int *n, int *cap)
     if (n) *n = g_dom_undo_n;
     if (cap) *cap = g_dom_undo_cap;
     return g_dom_undo;
+}
+
+/* ---- The cross-session form — see dom_cow.h's DomCowCross ---------------------------------------------------
+ * A record is unsigned LEB128 numbers and length-led byte runs (a run's lead is 0 for none, one more than its
+ * length otherwise): the trees the entries created, each node led by its parent's place in its tree; then the
+ * entries in order, each node named by its name and each attribute by its name or by its element and index; then,
+ * for a frozen segment, the site names it introduced and its digest. Nothing in it is a pointer, so a process of
+ * the same build reads it against its own seal. */
+
+bool dom_cow_baseline_shown(void) { return g_dom_installed == NULL && g_dom_undo == NULL && g_dom_undo_n == 0; }
+
+void dom_cow_install_baseline(void)
+{
+    DCHECK(g_dom_undo == NULL && g_dom_undo_n == 0 && g_dom_base == NULL,
+           "the document's baseline was asked for while a flow's DOM head or chain is loaded — the switch-out "
+           "takes both, so a flow is still switched in");
+    dom_install_chain(NULL);
+}
+
+int dom_cow_seg_count(const void *seg) { return ((const DomSeg *)seg)->n; }
+const void *dom_cow_seg_below(const void *seg) { return ((const DomSeg *)seg)->base; }
+int dom_cow_seg_values(const void *seg, void (*take)(JSValue v, void *arg), void *arg)
+{
+    const DomSeg *s = seg;
+
+    DCHECK(g_cow_ctx != NULL, "a frozen DOM segment's values were taken with no context");
+    for (int i = 0; i < s->n; i++) {
+        take(JS_DupValue(g_cow_ctx, s->e[i].sh_old), arg);
+        take(JS_DupValue(g_cow_ctx, s->e[i].sh_cur), arg);
+    }
+    return s->n * DOM_HEAD_ENTRY_VALUES;
+}
+int dom_cow_seg_values_put(void *seg, const JSValue *vals, int n_vals)
+{
+    DomSeg *s = seg;
+
+    return dom_cow_head_values_put(s->e, s->n, vals, n_vals);
+}
+
+typedef struct { uint8_t *b; size_t n, cap; } DomXOut;
+static void dx_put(DomXOut *o, const void *p, size_t k)
+{
+    if (o->n + k > o->cap) {
+        size_t cap = o->cap ? o->cap : 256;
+
+        while (cap < o->n + k) cap *= 2;
+        o->b = realloc(o->b, cap);
+        CHECK(o->b != NULL, "dom-cow: OOM writing a DOM delta's cross-session form");
+        o->cap = cap;
+    }
+    if (k) memcpy(o->b + o->n, p, k);
+    o->n += k;
+}
+static void dx_num(DomXOut *o, uint64_t v)
+{
+    uint8_t b[10];
+    int k = 0;
+
+    do { b[k] = (uint8_t)(v & 0x7f); v >>= 7; if (v) b[k] |= 0x80; k++; } while (v);
+    dx_put(o, b, (size_t)k);
+}
+static void dx_run(DomXOut *o, const void *p, size_t k, bool present)
+{
+    dx_num(o, present ? (uint64_t)k + 1 : 0);
+    if (present) dx_put(o, p, k);
+}
+static void dx_cstr(DomXOut *o, const char *s) { dx_run(o, s, s ? strlen(s) : 0, s != NULL); }
+
+/* The writer's two passes over one record: a survey that finds the nodes the record describes and every gap, and
+   the write, which runs only over a survey with no gap, after every described node took its name. `set` maps a
+   described node's address to its place in `born` plus one. */
+typedef struct { const void *k; uint32_t v; } DomXSlot;
+typedef struct {
+    const DomCowCross *x;
+    bool survey, gap;
+    const lxb_dom_node_t **born;
+    uint32_t n_born, cap_born;
+    DomXSlot *set;
+    uint32_t set_cap;
+    DomXOut out;
+} DomXW;
+
+static uint32_t dx_set_get(const DomXW *w, const void *k)
+{
+    if (!w->set_cap) return 0;
+    for (uint32_t h = (uint32_t)(((uintptr_t)k * 0x9E3779B97F4A7C15ull) >> 17) & (w->set_cap - 1); w->set[h].k;
+         h = (h + 1) & (w->set_cap - 1))
+        if (w->set[h].k == k) return w->set[h].v;
+    return 0;
+}
+static void dx_set_put(DomXSlot *set, uint32_t cap, const void *k, uint32_t v)
+{
+    uint32_t h = (uint32_t)(((uintptr_t)k * 0x9E3779B97F4A7C15ull) >> 17) & (cap - 1);
+
+    while (set[h].k) h = (h + 1) & (cap - 1);
+    set[h] = (DomXSlot){ k, v };
+}
+static void dx_born_add(DomXW *w, const lxb_dom_node_t *n)
+{
+    DCHECK(dx_set_get(w, n) == 0, "a DOM delta's survey reached one created node twice — every node a creation "
+                                  "entry owns is under that entry's node alone, and no node has two creations");
+    if (w->n_born == w->cap_born) {
+        w->cap_born = w->cap_born ? w->cap_born * 2 : 64;
+        w->born = realloc(w->born, sizeof *w->born * w->cap_born);
+        CHECK(w->born != NULL, "dom-cow: OOM surveying a DOM delta's created nodes");
+    }
+    w->born[w->n_born++] = n;
+    if ((w->n_born + 1) * 2 > w->set_cap) {
+        uint32_t cap = w->set_cap ? w->set_cap * 2 : 128;
+        DomXSlot *set = calloc(cap, sizeof *set);
+
+        CHECK(set != NULL, "dom-cow: OOM indexing a DOM delta's created nodes");
+        for (uint32_t i = 0; i < w->n_born - 1; i++) dx_set_put(set, cap, w->born[i], i + 1);
+        free(w->set);
+        w->set = set;
+        w->set_cap = cap;
+    }
+    dx_set_put(w->set, w->set_cap, n, w->n_born);
+}
+static void dx_gap(DomXW *w, const char *kind)
+{
+    w->gap = true;
+    if (w->x->gap) w->x->gap(kind, w->x->opaque);
+}
+/* A node an entry or a tree names: its name, or, while surveying, a gap when nothing names it and the record does
+   not describe it. */
+static void dx_node(DomXW *w, const lxb_dom_node_t *n)
+{
+    uint32_t v = n ? w->x->name(n, w->x->opaque) : 0;
+
+    if (w->survey) {
+        if (n && !v && !dx_set_get(w, n)) dx_gap(w, "dom node unnamed");
+        return;
+    }
+    DCHECK(n == NULL || v != 0, "a node the survey of a DOM delta found named or described has no name at the write");
+    dx_num(&w->out, v);
+}
+/* An attribute an entry names: 0 for none; 1 and its name; or 2, its element and its index in that element's list. */
+static void dx_attr(DomXW *w, const lxb_dom_attr_t *a)
+{
+    const lxb_dom_node_t *n = a ? lxb_dom_interface_node(a) : NULL;
+    uint32_t v = n ? w->x->name(n, w->x->opaque) : 0;
+    uint64_t i = 0;
+
+    if (w->survey) {
+        if (n && !v && !dx_set_get(w, n)) {
+            if (a->owner) dx_node(w, lxb_dom_interface_node(a->owner));
+            else dx_gap(w, "dom attr unnamed");
+        }
+        return;
+    }
+    if (!a) { dx_num(&w->out, 0); return; }
+    if (v) { dx_num(&w->out, 1); dx_num(&w->out, v); return; }
+    DCHECK(a->owner != NULL, "an attribute the survey of a DOM delta found on an element is on none at the write");
+    for (const lxb_dom_attr_t *b = a->owner->first_attr; b != a; b = b->next) {
+        DCHECK(b != NULL, "an attribute is not in the list of the element it names as its owner");
+        i++;
+    }
+    dx_num(&w->out, 2);
+    dx_node(w, lxb_dom_interface_node(a->owner));
+    dx_num(&w->out, i);
+}
+
+/* The node after `n` in a created tree's walk under `top`: a template's content before its children, each
+   subtree before the next sibling. Climbs out of a content fragment through its host, the one link out of it. */
+static const lxb_dom_node_t *dx_walk_next(const lxb_dom_node_t *n, const lxb_dom_node_t *top)
+{
+    const lxb_dom_node_t *c = node_template_content(n);
+
+    if (c && c->first_child) return c->first_child;
+    if (n->first_child) return n->first_child;
+    for (;;) {
+        if (n == top) return NULL;
+        if (n->next) return n->next;
+        if (n->parent == NULL) {
+            const lxb_dom_node_t *host = node_template_content_host(n);
+
+            DCHECK(host != NULL, "a created tree's walk climbed out of a root that is not a template's content");
+            if (host->first_child) return host->first_child;
+            n = host;
+            continue;
+        }
+        n = n->parent;
+    }
+}
+
+static const lxb_char_t *dx_ns(const lxb_dom_node_t *n, size_t *len)
+{
+    *len = 0;
+    return n->ns == LXB_NS__UNDEF ? NULL : lxb_ns_by_id(n->owner_document->ns, n->ns, len);
+}
+
+/* An attribute by content: its three names, its qualified name (which the read builds from the three and the write
+   again compares), and its value, absent for none. */
+static void dx_attr_body(DomXW *w, lxb_dom_attr_t *a)
+{
+    const lxb_char_t *s;
+    size_t l;
+
+    s = dom_attr_ns(a, &l); dx_run(&w->out, s, l, s != NULL);
+    s = dom_attr_prefix(a, &l); dx_run(&w->out, s, l, s != NULL);
+    s = lxb_dom_attr_local_name(a, &l); dx_run(&w->out, s, l, true);
+    s = lxb_dom_attr_qualified_name(a, &l); dx_run(&w->out, s, l, true);
+    s = lxb_dom_attr_value(a, &l); dx_run(&w->out, s, l, s != NULL);
+}
+
+/* One created tree, from the node a creation entry owns: surveyed (each node into `born`, in the walk's order,
+   with its attributes and a template's content after it), or written, each node after the first led by its
+   parent's place among the tree's described nodes. */
+static void dx_tree(DomXW *w, const lxb_dom_node_t *top)
+{
+    uint32_t start = 0;
+    uint64_t m = 0;
+
+    if (top->type == LXB_DOM_NODE_TYPE_ATTRIBUTE) {
+        lxb_dom_attr_t *a = lxb_dom_interface_attr((lxb_dom_node_t *)(uintptr_t)top);
+
+        if (w->survey) {
+            DCHECK(a->owner == NULL, "a flow's created attribute is on an element while the document shows its "
+                                     "baseline — the entry that attached it is unapplied, so it is detached");
+            dx_node(w, lxb_dom_interface_node(top->owner_document));
+            dx_born_add(w, top);
+            return;
+        }
+        dx_num(&w->out, 0);
+        dx_node(w, lxb_dom_interface_node(top->owner_document));
+        dx_attr_body(w, a);
+        return;
+    }
+    if (w->survey) {
+        if (top->type == LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT && lxb_dom_interface_document_fragment(top)->host)
+            dx_gap(w, "dom fragment hosted");
+    } else {
+        start = dx_set_get(w, top) - 1;
+        dx_num(&w->out, 1);
+        dx_node(w, lxb_dom_interface_node(top->owner_document));
+        for (const lxb_dom_node_t *n = top; n; n = dx_walk_next(n, top)) m++;
+        dx_num(&w->out, m);
+    }
+    if (w->survey) dx_node(w, lxb_dom_interface_node(top->owner_document));
+    for (const lxb_dom_node_t *n = top; n; n = dx_walk_next(n, top)) {
+        if (w->survey) {
+            if (n->owner_document != top->owner_document) dx_gap(w, "dom node document mixed");
+            dx_born_add(w, n);
+        } else if (n != top) {
+            uint32_t p = dx_set_get(w, n->parent);
+
+            DCHECK(p > start, "a created tree's node has a parent the walk did not describe before it");
+            dx_num(&w->out, p - 1 - start);
+        }
+        if (!w->survey) dx_num(&w->out, (uint64_t)n->type);
+        switch (n->type) {
+        case LXB_DOM_NODE_TYPE_ELEMENT: {
+            lxb_dom_element_t *el = lxb_dom_interface_element((lxb_dom_node_t *)(uintptr_t)n);
+            const lxb_dom_node_t *c = node_template_content(n);
+            const lxb_char_t *s;
+            size_t l;
+            uint64_t na = 0;
+
+            if (w->survey) {
+                if (el->baseline_shadow_root || (g_cow_ctx && shadow_root_of_element(g_cow_ctx, el)))
+                    dx_gap(w, "dom shadow host");
+                for (lxb_dom_attr_t *a = el->first_attr; a; a = a->next) dx_born_add(w, lxb_dom_interface_node(a));
+                if (c) dx_born_add(w, c);
+                break;
+            }
+            s = dx_ns(n, &l); dx_run(&w->out, s, l, s != NULL);
+            s = (const lxb_char_t *)element_prefix(el, &l); dx_run(&w->out, s, l, s != NULL);
+            s = lxb_dom_element_local_name(el, &l); dx_run(&w->out, s, l, true);
+            s = lxb_dom_element_qualified_name(el, &l); dx_run(&w->out, s, l, true);
+            dx_run(&w->out, el->is_value ? el->is_value->data : NULL, el->is_value ? el->is_value->length : 0,
+                   el->is_value != NULL);
+            dx_num(&w->out, (uint64_t)el->custom_state);
+            for (lxb_dom_attr_t *a = el->first_attr; a; a = a->next) na++;
+            dx_num(&w->out, na);
+            for (lxb_dom_attr_t *a = el->first_attr; a; a = a->next) dx_attr_body(w, a);
+            dx_num(&w->out, c != NULL);
+            break;
+        }
+        case LXB_DOM_NODE_TYPE_TEXT:
+        case LXB_DOM_NODE_TYPE_CDATA_SECTION:
+        case LXB_DOM_NODE_TYPE_COMMENT:
+        case LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION: {
+            const lxb_dom_character_data_t *cd = lxb_dom_interface_character_data((lxb_dom_node_t *)(uintptr_t)n);
+
+            if (w->survey) break;
+            if (n->type == LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION) {
+                const lexbor_str_t *t = &lxb_dom_interface_processing_instruction((lxb_dom_node_t *)(uintptr_t)n)->target;
+                dx_run(&w->out, t->data, t->length, true);
+            }
+            dx_run(&w->out, cd->data.data, cd->data.length, true);
+            break;
+        }
+        case LXB_DOM_NODE_TYPE_DOCUMENT_TYPE: {
+            lxb_dom_document_type_t *dt = lxb_dom_interface_document_type((lxb_dom_node_t *)(uintptr_t)n);
+            const lxb_char_t *s;
+            size_t l;
+
+            if (w->survey) break;
+            s = lxb_dom_document_type_name(dt, &l);
+            dx_run(&w->out, s, l, dt->name != LXB_DOM_ATTR__UNDEF);
+            dx_run(&w->out, dt->public_id.data, dt->public_id.length, dt->public_id.data != NULL);
+            dx_run(&w->out, dt->system_id.data, dt->system_id.length, dt->system_id.data != NULL);
+            break;
+        }
+        case LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT:
+            if (w->survey && n != top) dx_gap(w, "dom node type fragment child");
+            break;
+        default:
+            if (w->survey) dx_gap(w, "dom node type");
+            break;
+        }
+    }
+}
+
+/* One entry: its kind and site, then the fields its kind's apply and unapply read, as the baseline leaves them. */
+static void dx_entry(DomXW *w, const DomUndo *u)
+{
+    DomXOut *o = &w->out;
+
+    if (w->survey) {
+        DCHECK(u->kind != 1 || u->detached, "a DOM insert entry is applied while the document shows its baseline");
+        DCHECK(u->kind != 2 || u->reinserted, "a DOM removal entry is applied while the document shows its baseline");
+        DCHECK(u->kind != 0 || u->sh_owner == u->el, "an attribute entry's taint is keyed on another than its element");
+        DCHECK(u->kind != 7 || u->sh_owner == u->node, "a detached attribute's taint is keyed on another than itself");
+        if (u->kind == 5) dx_gap(w, "dom created document");
+    } else {
+        dx_num(o, (uint64_t)u->kind);
+        dx_num(o, (uint64_t)u->sited);
+        if (u->sited) dx_num(o, u->site);
+    }
+    switch (u->kind) {
+    case 0:
+        if (!w->survey) dx_num(o, (uint64_t)u->slot);
+        dx_node(w, lxb_dom_interface_node(u->el));
+        dx_attr(w, u->attr); dx_attr(w, u->attr_next); dx_attr(w, u->cur_attr); dx_attr(w, u->cur_attr_next);
+        if (w->survey) break;
+        dx_cstr(o, u->ns); dx_cstr(o, u->prefix); dx_cstr(o, u->name);
+        dx_run(o, u->old, u->old_len, u->old != NULL); dx_num(o, (uint64_t)u->had);
+        dx_run(o, u->cur, u->cur_len, u->cur != NULL); dx_num(o, (uint64_t)u->cur_had);
+        dx_num(o, (uint64_t)u->sh_had); dx_num(o, (uint64_t)u->sh_cur_had);
+        break;
+    case 1:
+    case 2:
+        dx_node(w, u->node); dx_node(w, u->parent); dx_node(w, u->next);
+        if (!w->survey) dx_num(o, (uint64_t)u->index_apart);
+        break;
+    case 3:
+    case 7:
+        dx_node(w, u->node);
+        if (w->survey) break;
+        if (u->kind == 7) { dx_num(o, (uint64_t)u->slot); dx_cstr(o, u->ns); dx_cstr(o, u->name); }
+        dx_run(o, u->old, u->old_len, u->old != NULL); dx_num(o, (uint64_t)u->had);
+        dx_run(o, u->cur, u->cur_len, u->cur != NULL); dx_num(o, (uint64_t)u->cur_had);
+        if (u->kind == 7) { dx_num(o, (uint64_t)u->sh_had); dx_num(o, (uint64_t)u->sh_cur_had); }
+        break;
+    case 4:
+    case 6:
+        dx_node(w, u->node);
+        break;
+    case 8:
+        dx_node(w, u->node);
+        dx_node(w, lxb_dom_interface_node(u->doc_old));
+        dx_node(w, lxb_dom_interface_node(u->doc_cur));
+        break;
+    case 9:
+        dx_node(w, lxb_dom_interface_node(u->el));
+        dx_node(w, lxb_dom_interface_node(u->index_doc));
+        if (!w->survey) dx_num(o, u->sign > 0);
+        break;
+    default:
+        DCHECK(u->kind == 5, "a DOM delta entry's kind is not one of the kinds dom_cow.c pushes");
+        break;
+    }
+}
+
+static void dx_pass(DomXW *w, const DomUndo *e, int n, const DomSeg *seg)
+{
+    uint64_t roots = 0;
+
+    for (int i = 0; i < n; i++) roots += (e[i].kind == 4 || e[i].kind == 6) && e[i].node;
+    if (!w->survey) dx_num(&w->out, roots);
+    for (int i = 0; i < n; i++)
+        if ((e[i].kind == 4 || e[i].kind == 6) && e[i].node) dx_tree(w, e[i].node);
+    if (!w->survey) dx_num(&w->out, (uint64_t)n);
+    for (int i = 0; i < n; i++) dx_entry(w, &e[i]);
+    if (w->survey || !seg) return;
+    dx_num(&w->out, (uint64_t)seg->n_newsites);
+    for (int i = 0; i < seg->n_newsites; i++) dx_num(&w->out, seg->newsites[i]);
+    dx_num(&w->out, seg->digest);
+}
+
+uint8_t *dom_cow_cross_write(const void *seg, const void *head, int n, const DomCowCross *x, size_t *len)
+{
+    const DomSeg *s = seg;
+    const DomUndo *e = s ? s->e : head;
+    DomXW w = { .x = x, .survey = true };
+
+    DCHECK(dom_cow_baseline_shown(),
+           "a DOM delta was written while the document shows a flow's writes — an entry's parked fields and a "
+           "created node's shape are the baseline's only when every chain is unapplied");
+    DCHECK(x && x->name && x->born, "a DOM delta's cross-session write was given no names to write it with");
+    if (s) n = s->n;
+    dx_pass(&w, e, n, s);
+    if (!w.gap) {
+        for (uint32_t i = 0; i < w.n_born; i++) x->born(w.born[i], x->opaque);
+        w.survey = false;
+        dx_pass(&w, e, n, s);
+    }
+    free(w.born);
+    free(w.set);
+    if (w.gap) { free(w.out.b); *len = 0; return NULL; }
+    *len = w.out.n;
+    return w.out.b ? w.out.b : malloc(1);
+}
+
+/* ---- The read ---- */
+typedef struct { const uint8_t *p, *end; } DomXIn;
+static uint64_t dxi_num(DomXIn *in)
+{
+    uint64_t v = 0;
+    int sh = 0;
+
+    for (;;) {
+        uint8_t b;
+
+        CHECK(in->p < in->end && sh < 64, "dom-cow: a DOM delta's cross-session record ends inside a number");
+        b = *in->p++;
+        v |= (uint64_t)(b & 0x7f) << sh;
+        if (!(b & 0x80)) return v;
+        sh += 7;
+    }
+}
+/* A run, NUL-terminated in a malloc'd copy (NULL for none), its length in `*len`. */
+static char *dxi_run(DomXIn *in, size_t *len)
+{
+    uint64_t lead = dxi_num(in);
+    char *s;
+
+    *len = 0;
+    if (lead == 0) return NULL;
+    CHECK(lead - 1 <= (uint64_t)(in->end - in->p), "dom-cow: a DOM delta's cross-session run is longer than its record");
+    *len = (size_t)(lead - 1);
+    s = malloc(*len + 1);
+    CHECK(s != NULL, "dom-cow: OOM reading a DOM delta's cross-session record");
+    memcpy(s, in->p, *len);
+    s[*len] = 0;
+    in->p += *len;
+    return s;
+}
+static lxb_dom_node_t *dxi_node(DomXIn *in, const DomCowCross *x)
+{
+    uint64_t v = dxi_num(in);
+    lxb_dom_node_t *n;
+
+    if (v == 0) return NULL;
+    CHECK(v <= UINT32_MAX, "dom-cow: a DOM delta's cross-session record names a node past every name");
+    n = x->node((uint32_t)v, x->opaque);
+    CHECK(n != NULL, "dom-cow: a DOM delta's cross-session record names a node this session has no node for");
+    return n;
+}
+static lxb_dom_attr_t *dxi_attr(DomXIn *in, const DomCowCross *x)
+{
+    uint64_t tag = dxi_num(in), i;
+    lxb_dom_node_t *n;
+    lxb_dom_attr_t *a;
+
+    if (tag == 0) return NULL;
+    if (tag == 1) {
+        n = dxi_node(in, x);
+        CHECK(n && n->type == LXB_DOM_NODE_TYPE_ATTRIBUTE, "dom-cow: a cross-session attribute name names no attribute");
+        return lxb_dom_interface_attr(n);
+    }
+    CHECK(tag == 2, "dom-cow: a cross-session attribute is named in no form the writer has");
+    n = dxi_node(in, x);
+    CHECK(n && n->type == LXB_DOM_NODE_TYPE_ELEMENT, "dom-cow: a cross-session attribute's element is no element");
+    i = dxi_num(in);
+    for (a = lxb_dom_interface_element(n)->first_attr; a && i; a = a->next) i--;
+    CHECK(a != NULL, "dom-cow: a cross-session attribute's index is past its element's list");
+    return a;
+}
+static lxb_dom_attr_t *dxi_attr_body(DomXIn *in, lxb_dom_document_t *doc)
+{
+    size_t nl, pl, ll, ql, vl;
+    char *ns = dxi_run(in, &nl), *prefix = dxi_run(in, &pl), *local = dxi_run(in, &ll), *qname = dxi_run(in, &ql);
+    char *val = dxi_run(in, &vl);
+    lxb_dom_attr_t *a;
+
+    CHECK(local != NULL, "dom-cow: a cross-session attribute has no local name");
+    a = dom_attr_create(doc, ns, prefix, local);
+    CHECK(a != NULL, "dom-cow: an attribute could not be built from its cross-session description");
+    if (val) dom_attr_set_value(a, val, vl);
+    free(ns); free(prefix); free(local); free(qname); free(val);
+    return a;
+}
+/* One created tree, built in the writer's walk order, each described node given through `built`: an attribute
+   (led by 0) or a node and what is under it (led by 1), after the name of its node document. */
+static void dxi_tree(DomXIn *in, const DomCowCross *x)
+{
+    lxb_dom_node_t **slot = NULL;
+    uint64_t m;
+    uint32_t n_slot = 0, cap_slot = 0;
+    lxb_dom_document_t *doc;
+    lxb_dom_node_t *docn;
+
+#define DXI_SLOT(nd) do { \
+        if (n_slot == cap_slot) { \
+            cap_slot = cap_slot ? cap_slot * 2 : 32; \
+            slot = realloc(slot, sizeof *slot * cap_slot); \
+            CHECK(slot != NULL, "dom-cow: OOM building a created tree from its cross-session description"); \
+        } \
+        slot[n_slot++] = (nd); \
+        x->built((nd), x->opaque); \
+    } while (0)
+
+    m = dxi_num(in);
+    CHECK(m <= 1, "dom-cow: a created tree is led by neither an attribute's nor a node's mark");
+    docn = dxi_node(in, x);
+    CHECK(docn && docn->type == LXB_DOM_NODE_TYPE_DOCUMENT, "dom-cow: a created tree's node document is no document");
+    doc = lxb_dom_interface_document(docn);
+    if (m == 0) {
+        lxb_dom_node_t *a = lxb_dom_interface_node(dxi_attr_body(in, doc));
+
+        x->built(a, x->opaque);
+        return;
+    }
+    m = dxi_num(in);
+    CHECK(m >= 1, "dom-cow: a created tree holds no node");
+    for (uint64_t k = 0; k < m; k++) {
+        lxb_dom_node_t *parent = NULL, *nd = NULL;
+        uint64_t type;
+
+        if (k) {
+            uint64_t p = dxi_num(in);
+
+            CHECK(p < n_slot, "dom-cow: a created tree's node names a parent not built before it");
+            parent = slot[p];
+        }
+        type = dxi_num(in);
+        switch (type) {
+        case LXB_DOM_NODE_TYPE_ELEMENT: {
+            size_t nl, pl, ll, ql, il;
+            char *ns = dxi_run(in, &nl), *prefix = dxi_run(in, &pl), *local = dxi_run(in, &ll);
+            char *qname = dxi_run(in, &ql), *is = dxi_run(in, &il);
+            lxb_dom_element_t *el;
+            uint64_t state, na;
+
+            CHECK(local != NULL, "dom-cow: a cross-session element has no local name");
+            el = element_create_ns(doc, ns, nl, local, ll, prefix, pl);
+            if (is) CHECK(lxb_dom_element_is_set(el, (const lxb_char_t *)is, il) == LXB_STATUS_OK,
+                          "dom-cow: an element's is value could not be stored");
+            state = dxi_num(in);
+            el->custom_state = (lxb_dom_element_custom_state_t)state;
+            free(ns); free(prefix); free(local); free(qname); free(is);
+            nd = lxb_dom_interface_node(el);
+            DXI_SLOT(nd);
+            na = dxi_num(in);
+            for (uint64_t i = 0; i < na; i++) {
+                lxb_dom_attr_t *a = dxi_attr_body(in, doc);
+
+                dom_attr_attach(el, a, NULL);
+                DXI_SLOT(lxb_dom_interface_node(a));
+            }
+            if (dxi_num(in)) {
+                lxb_dom_node_t *c = node_template_content(nd);
+
+                CHECK(c != NULL, "dom-cow: a cross-session template element was built with no content");
+                DXI_SLOT(c);
+            } else {
+                CHECK(node_template_content(nd) == NULL, "dom-cow: an element was built with a content the writer's had not");
+            }
+            break;
+        }
+        case LXB_DOM_NODE_TYPE_TEXT:
+        case LXB_DOM_NODE_TYPE_CDATA_SECTION:
+        case LXB_DOM_NODE_TYPE_COMMENT:
+        case LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION: {
+            size_t tl = 0, dl;
+            char *target = type == LXB_DOM_NODE_TYPE_PROCESSING_INSTRUCTION ? dxi_run(in, &tl) : NULL;
+            char *data = dxi_run(in, &dl);
+            const lxb_char_t *d = (const lxb_char_t *)(data ? data : "");
+
+            if (type == LXB_DOM_NODE_TYPE_TEXT)
+                nd = lxb_dom_interface_node(lxb_dom_document_create_text_node(doc, d, dl));
+            else if (type == LXB_DOM_NODE_TYPE_COMMENT)
+                nd = lxb_dom_interface_node(lxb_dom_document_create_comment(doc, d, dl));
+            else if (type == LXB_DOM_NODE_TYPE_CDATA_SECTION)
+                nd = lxb_dom_interface_node(lxb_dom_document_create_cdata_section(doc, d, dl));
+            else
+                nd = lxb_dom_interface_node(lxb_dom_document_create_processing_instruction(
+                    doc, (const lxb_char_t *)(target ? target : ""), tl, d, dl));
+            CHECK(nd != NULL, "dom-cow: a character-data node could not be built from its cross-session description");
+            free(target); free(data);
+            DXI_SLOT(nd);
+            break;
+        }
+        case LXB_DOM_NODE_TYPE_DOCUMENT_TYPE: {
+            size_t nl, pl, sl;
+            char *name = dxi_run(in, &nl), *pub = dxi_run(in, &pl), *sys = dxi_run(in, &sl);
+            lxb_dom_document_type_t *dt = lxb_dom_document_type_interface_create(doc);
+
+            CHECK(dt != NULL, "dom-cow: a doctype could not be built from its cross-session description");
+            if (name) {
+                dt->name = dom_intern_attribute_local_name(doc, name, nl);
+            }
+            if (pub) {
+                dt->public_id.data = lxb_dom_document_create_text(doc, pl + 1);
+                CHECK(dt->public_id.data != NULL, "dom-cow: OOM building a doctype's public id");
+                (void)lexbor_str_copy_to_with_null(&dt->public_id, (const lxb_char_t *)pub, pl);
+            }
+            if (sys) {
+                dt->system_id.data = lxb_dom_document_create_text(doc, sl + 1);
+                CHECK(dt->system_id.data != NULL, "dom-cow: OOM building a doctype's system id");
+                (void)lexbor_str_copy_to_with_null(&dt->system_id, (const lxb_char_t *)sys, sl);
+            }
+            free(name); free(pub); free(sys);
+            nd = lxb_dom_interface_node(dt);
+            DXI_SLOT(nd);
+            break;
+        }
+        case LXB_DOM_NODE_TYPE_DOCUMENT_FRAGMENT:
+            CHECK(k == 0, "dom-cow: a cross-session fragment is not its tree's root");
+            nd = lxb_dom_interface_node(lxb_dom_document_create_document_fragment(doc));
+            CHECK(nd != NULL, "dom-cow: a fragment could not be built from its cross-session description");
+            DXI_SLOT(nd);
+            break;
+        default:
+            CHECK(0, "dom-cow: a cross-session tree names a node type the writer does not describe");
+        }
+        if (parent) lxb_dom_node_insert_child(parent, nd);
+    }
+#undef DXI_SLOT
+    free(slot);
+}
+
+void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below, const DomCowCross *x, int *n)
+{
+    DomXIn in = { b, b + len };
+    DomSeg *base = below;
+    DomUndo *e = NULL;
+    uint64_t roots, count;
+
+    DCHECK(!g_dom_capture, "a DOM delta was read with capture on — its nodes would be recorded as a running "
+                           "flow's creations");
+    DCHECK(x && x->node && x->built, "a DOM delta's cross-session read was given no names to read it with");
+    roots = dxi_num(&in);
+    for (uint64_t r = 0; r < roots; r++) dxi_tree(&in, x);
+    count = dxi_num(&in);
+    CHECK(count <= (uint64_t)INT32_MAX, "dom-cow: a DOM delta's cross-session record holds more entries than a delta");
+    if (count) {
+        e = calloc((size_t)count, sizeof *e);
+        CHECK(e != NULL, "dom-cow: OOM reading a DOM delta's entries");
+    }
+    for (uint64_t i = 0; i < count; i++) {
+        DomUndo *u = &e[i];
+        size_t l;
+
+        u->sh_old = u->sh_cur = JS_UNDEFINED;
+        u->kind = (int)dxi_num(&in);
+        u->sited = (int)dxi_num(&in);
+        if (u->sited) u->site = dxi_num(&in);
+        switch (u->kind) {
+        case 0:
+            u->slot = (int)dxi_num(&in);
+            u->el = lxb_dom_interface_element(dxi_node(&in, x));
+            u->sh_owner = u->el;
+            u->attr = dxi_attr(&in, x); u->attr_next = dxi_attr(&in, x);
+            u->cur_attr = dxi_attr(&in, x); u->cur_attr_next = dxi_attr(&in, x);
+            u->ns = dxi_run(&in, &l); u->prefix = dxi_run(&in, &l); u->name = dxi_run(&in, &l);
+            u->old = (lxb_char_t *)dxi_run(&in, &u->old_len); u->had = (int)dxi_num(&in);
+            u->cur = (lxb_char_t *)dxi_run(&in, &u->cur_len); u->cur_had = (int)dxi_num(&in);
+            u->sh_had = (int)dxi_num(&in); u->sh_cur_had = (int)dxi_num(&in);
+            break;
+        case 1:
+        case 2:
+            u->node = dxi_node(&in, x); u->parent = dxi_node(&in, x); u->next = dxi_node(&in, x);
+            u->index_apart = (int)dxi_num(&in);
+            if (u->kind == 1) u->detached = 1; else u->reinserted = 1;
+            break;
+        case 3:
+        case 7:
+            u->node = dxi_node(&in, x);
+            if (u->kind == 7) {
+                u->slot = (int)dxi_num(&in); u->ns = dxi_run(&in, &l); u->name = dxi_run(&in, &l);
+                u->sh_owner = u->node;
+            }
+            u->old = (lxb_char_t *)dxi_run(&in, &u->old_len); u->had = (int)dxi_num(&in);
+            u->cur = (lxb_char_t *)dxi_run(&in, &u->cur_len); u->cur_had = (int)dxi_num(&in);
+            if (u->kind == 7) { u->sh_had = (int)dxi_num(&in); u->sh_cur_had = (int)dxi_num(&in); }
+            break;
+        case 4:
+        case 6:
+            u->node = dxi_node(&in, x);
+            CHECK(u->node && (u->kind == 4) == (u->node->type != LXB_DOM_NODE_TYPE_ATTRIBUTE),
+                  "dom-cow: a cross-session creation entry names a node of the other creation kind");
+            if (u->kind == 4) dom_claim_note(u->node);
+            break;
+        case 8:
+            u->node = dxi_node(&in, x);
+            u->doc_old = lxb_dom_interface_document(dxi_node(&in, x));
+            u->doc_cur = lxb_dom_interface_document(dxi_node(&in, x));
+            break;
+        case 9:
+            u->el = lxb_dom_interface_element(dxi_node(&in, x));
+            u->index_doc = lxb_dom_interface_document(dxi_node(&in, x));
+            u->sign = dxi_num(&in) ? 1 : -1;
+            break;
+        default:
+            CHECK(0, "dom-cow: a cross-session record holds an entry of a kind the writer does not write");
+        }
+    }
+    if (base) base->refcount++;
+    if (!frozen) {
+        CHECK(in.p == in.end, "dom-cow: a parked DOM head's cross-session record holds more than its entries");
+        *n = (int)count;
+        return e;
+    }
+    {
+        DomSeg *seg = calloc(1, sizeof *seg);
+        uint64_t k = dxi_num(&in);
+
+        CHECK(seg != NULL, "dom-cow: OOM reading a frozen DOM segment");
+        CHECK(k <= (uint64_t)INT32_MAX, "dom-cow: a frozen DOM segment introduces more site names than a segment holds");
+        seg->n_newsites = (int)k;
+        if (k) {
+            seg->newsites = malloc(sizeof *seg->newsites * (size_t)k);
+            CHECK(seg->newsites != NULL, "dom-cow: OOM reading a frozen DOM segment's site names");
+            for (uint64_t i = 0; i < k; i++) seg->newsites[i] = dxi_num(&in);
+        }
+        seg->digest = dxi_num(&in);
+        CHECK(in.p == in.end, "dom-cow: a frozen DOM segment's cross-session record holds more than its segment");
+        CHECK(seg->digest == ((base ? base->digest : 0) ^ dom_sites_fold(seg->newsites, seg->n_newsites)),
+              "dom-cow: a frozen DOM segment's digest is not its chain's folded with the names it introduced");
+        seg->e = e; seg->n = (int)count; seg->base = base; seg->refcount = 1;
+        g_dom_seg_live++; g_dom_seg_entries_live += seg->n;
+        *n = seg->n;
+        return seg;
+    }
 }

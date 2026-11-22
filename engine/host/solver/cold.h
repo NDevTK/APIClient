@@ -747,6 +747,9 @@ typedef struct {
     long joins;       /* 'J' and 'Q': each join its path took, then each it is owed (flow.h's `join_log`), after 'M' */
     long declines;    /* 'D': each refusal its path took (flow.h's `decl_slot`), after its 'J' and 'Q' records */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
+    /* 'N' and 'O': the DOM delta in the cross-session form (cold.c's park_dom_member) — blocks (frozen segments,
+       once per document, and members' heads) and their values; `dom_bytes` is the 'N' records' bytes before hex. */
+    long dom_blocks, dom_vals, dom_bytes;
 } ColdParked;
 void cold_parked(ColdParked *out);
 
@@ -947,7 +950,8 @@ void cold_set_residue_writer(uint64_t digest);
    candidates. `gaps` tallies each replaying member once per kind of part with no cross-session
    writer: its heap delta by entry kind (`heap cell|coro|map|state`, a component record's by the site that
    captures its layout, and `heap slot` when its slots were not written, beside `heap slot ` and each
-   cross-session gap that stopped them), `dom`, `frame`, `agents`,
+   cross-session gap that stopped them), its DOM delta's (`dom ` and the part dom_cow.h's cross-session form has
+   no description of), `frame`, `agents`,
    `register`, `pins`, the parts of its flow record no record writes (`record ` and the part, cold.c's
    park_cross_record), and the cross-session graph survey of its values (`graph ` and the survey's gap name).
    The survey reads a shared object as the heap holds it with no member switched in, so it names kinds, not
@@ -1093,6 +1097,12 @@ typedef struct {
        does not name, a parse that failed); under another build, skipped. `bodies` counts the bodies the 'b', 'h'
        and 'p' reads took from those programs. */
     long scripts, scripts_compiled, scripts_refused, scripts_skipped, bodies;
+    /* The 'N' records read: under the same build, each block's nodes built and its entries rebuilt
+       (dom_cow_cross_read), then written again identical to the record's bytes or not; under another, skipped. The
+       three sum to `dom_blocks`. The 'O' records likewise: read against this session's seal, written again
+       identical or not, or refused by the read, or skipped; the four sum to `dom_vals`. */
+    long dom_blocks, dom_blocks_identical, dom_blocks_differ, dom_blocks_skipped;
+    long dom_vals, dom_vals_identical, dom_vals_differ, dom_vals_refused, dom_vals_skipped;
 } ColdResumed;
 void cold_resumed(ColdResumed *out);
 /* A restoring member's stub (Flow::restore) made resident: the records cold_resume read and kept for it installed

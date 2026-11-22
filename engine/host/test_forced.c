@@ -54150,10 +54150,11 @@ int main(int argc, char **argv) {
         cold_park_cross(&pc);
         printf("@COLDPARK {\"records\":%ld,\"segs\":%ld,\"flows\":%ld,\"cands\":%ld,\"orphans\":%ld,"
                "\"worlds\":%ld,\"commits\":%ld,\"delivers\":%ld,\"counters\":%ld,\"scalars\":%ld,\"assumed\":%ld,"
-               "\"restorable\":%ld,\"bytes\":%zu,\"store\":\"%s\"}\n",
+               "\"restorable\":%ld,\"domBlocks\":%ld,\"domVals\":%ld,\"domBytes\":%ld,\"bytes\":%zu,"
+               "\"store\":\"%s\"}\n",
                cold_park_records(), g_cp.segs, g_cp.flows, g_cp.cands, g_cp.orphans, g_cp.worlds,
                g_cp.commits, g_cp.delivers, g_cp.counters, g_cp.scalars, g_cp.assumed, pc.restorable,
-               cold_park_bytes(), park_to ? park_to : "-");
+               g_cp.dom_blocks, g_cp.dom_vals, g_cp.dom_bytes, cold_park_bytes(), park_to ? park_to : "-");
     }
     if (cold_resume_path) {
         long met = 0, unmet = 0;
@@ -54195,7 +54196,8 @@ int main(int argc, char **argv) {
                "\"decisionsIdentical\":%ld,\"decisionsDiffer\":%ld,\"paid\":%ld,\"paidIdentical\":%ld,"
                "\"paidDiffer\":%ld,\"replies\":%ld,\"repliesIdentical\":%ld,\"repliesDiffer\":%ld,"
                "\"repliesSkipped\":%ld,\"registerReplies\":%ld,\"restored\":%ld,\"chains\":%ld,"
-               "\"worldsParked\":%ld}\n",
+               "\"worldsParked\":%ld,\"domBlocks\":%ld,\"domBlocksIdentical\":%ld,\"domBlocksDiffer\":%ld,"
+               "\"domVals\":%ld,\"domValsIdentical\":%ld,\"domValsDiffer\":%ld,\"domValsRefused\":%ld}\n",
                g_cr.segs, g_cr.flows, g_cr.cands, g_cr.orphans, g_cr.worlds,
                g_cr.commits, g_cr.delivers, g_cr.counters, met, unmet, stand_armed, stand_met, stand_left,
                g_cr.cross_identical, g_cr.cross_differs, g_cr.cross_refused, g_cr.cross_skipped, g_cr.scripts,
@@ -54209,7 +54211,9 @@ int main(int argc, char **argv) {
                g_cr.members_unstarted, g_cr.members_gapped, g_cr.restores_owed, g_cr.decisions,
                g_cr.decisions_identical, g_cr.decisions_differ, g_cr.paid, g_cr.paid_identical, g_cr.paid_differ,
                g_cr.replies, g_cr.replies_identical, g_cr.replies_differ, g_cr.replies_skipped,
-               g_cr.register_replies, g_cr.restored, g_cr.chains, g_cr.worlds_parked);
+               g_cr.register_replies, g_cr.restored, g_cr.chains, g_cr.worlds_parked, g_cr.dom_blocks,
+               g_cr.dom_blocks_identical, g_cr.dom_blocks_differ, g_cr.dom_vals, g_cr.dom_vals_identical,
+               g_cr.dom_vals_differ, g_cr.dom_vals_refused);
         free(unread_kinds);
         /* The restored members as this session leaves them, standing and departed: the work charged to them here
            past the prefix their parked counters state, their parks against the ones their records state, how many

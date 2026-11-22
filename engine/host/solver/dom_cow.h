@@ -508,6 +508,40 @@ long dom_cow_head_bytes(int cap);
 typedef struct { long head, chain, segs, kinds[DOM_UNDO_KINDS], str_bytes, created_nodes, created_text_bytes, head_bytes; } DomSerialCensus;
 void dom_cow_serial_census(const void *head, int n, const void *base, DomSerialCensus *out);
 
+/* The cross-session form of a flow's DOM delta (solver/cold.c's 'N' and 'V' records): one frozen segment or one
+   parked head, written while the document shows its baseline, so every entry is unapplied and every node the
+   delta created stands detached in the shape its creation gave it. The nodes an entry created are described by
+   content, each taking the next name through `born` in the walk's order (a node, its attributes, a template's
+   content, its content's subtree, its children); every other node an entry names is named through `name`, and
+   one neither names is a gap. A read builds the described nodes in the same order, giving each through `built`,
+   and resolves the rest through `node`. An entry's two values (dom_cow_seg_values) cross apart from the bytes. */
+typedef struct {
+    uint32_t (*name)(const lxb_dom_node_t *n, void *opaque);   /* a node's name, 0 for none */
+    void (*born)(const lxb_dom_node_t *n, void *opaque);      /* the write describes `n` by content */
+    lxb_dom_node_t *(*node)(uint32_t name, void *opaque);     /* the read: the node named, NULL for none */
+    void (*built)(lxb_dom_node_t *n, void *opaque);           /* the read built `n` from its description */
+    void (*gap)(const char *kind, void *opaque);             /* a part with no cross-session form */
+    void *opaque;
+} DomCowCross;
+/* The bytes of frozen segment `seg`, or (`seg` NULL) of the parked head `head` of `n` entries, malloc'd; NULL,
+   with each gap reported and nothing born, when a part has no cross-session form. */
+uint8_t *dom_cow_cross_write(const void *seg, const void *head, int n, const DomCowCross *x, size_t *len);
+/* The read of what dom_cow_cross_write wrote: a frozen segment over `below` (NULL: the baseline) holding one
+   reference, which dom_base_release gives back; or (`frozen` false) a parked head of `*n` entries, dom_buf_free's
+   to free, with `below` its flow's base. Either takes a reference on `below`. A record whose bytes do not read is
+   refused with CHECK. Requires capture off. */
+void *dom_cow_cross_read(const uint8_t *b, size_t len, bool frozen, void *below, const DomCowCross *x, int *n);
+/* A frozen segment's entry count, the segment below it, and its entries' values as dom_cow_head_values hands a
+   head's; the read's values go back through dom_cow_seg_values_put, as dom_cow_head_values_put's do. */
+int dom_cow_seg_count(const void *seg);
+const void *dom_cow_seg_below(const void *seg);
+int dom_cow_seg_values(const void *seg, void (*take)(JSValue v, void *arg), void *arg);
+int dom_cow_seg_values_put(void *seg, const JSValue *vals, int n_vals);
+/* Whether the document shows its baseline: no chain installed and no head applied; and the chain moved to none,
+   which a host asks for before the cold tier writes (cow.h's cow_install_baseline is the heap's twin). */
+bool dom_cow_baseline_shown(void);
+void dom_cow_install_baseline(void);
+
 /* THIS FLOW CREATED THIS NODE. Called from every place a node is made, so the delta owns it and destroys it
    when the delta is discarded. Inert while capture is off — a boot-time creation is baseline and outlives
    every delta.
