@@ -4417,6 +4417,13 @@ compile_handler:
                 goto resume_listener;
             }
 resolve_operation:
+            /* Named residual. Not covered: HTML §8.1.4.4 "Calling scripts"' clean up after running script step 3,
+               "If the JavaScript execution context stack is now empty, perform a microtask checkpoint", after a
+               listener this machine called from a task returns: the machine's own frame keeps the flow's stack
+               non-empty, so the checkpoint waits for the whole task. Next diff builds: the driver's checkpoint
+               when the stack under a returning callback holds only host step frames. How its absence would show:
+               a microtask a listener queued running after a later listener, or after a later event the same task
+               dispatches in place. */
             /* §2.9 "inner invoke" step 2.11 is "CALL A USER OBJECT'S OPERATION with listener's callback and
                `handleEvent`", and Web IDL §3.11 "Callback interfaces" step 10 is what that means for a callback
                INTERFACE: a callable callback is itself the operation and keeps the given `this`; a NON-callable
