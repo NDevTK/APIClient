@@ -47404,8 +47404,9 @@ static int tramp_cont_relink_outer(JSContext *ctx, void *clone, uint8_t kind)
 /* Which owned block of a step machine holds a pointer: a visit (the machine's own ownership declaration) whose
    `array` and `buf` operations test each block and record the SLOT naming the one that holds it. The visit
    operations take no context argument, so the question rides this record for the length of one
-   step_owned_block_of call, which runs no page code and cannot be re-entered. */
-static struct { const uint8_t *q; void **slot; size_t off; } g_step_locate;
+   step_owned_block_of call, which runs no page code and cannot be re-entered: an activation static, at rest
+   (all zero) outside that call, also when the call is a fork's inside a running flow. */
+JS_STATIC_ACTIVATION static struct { const uint8_t *q; void **slot; size_t off; } g_step_locate;
 static void step_locate_val(JSContext *ctx, JSValue *slot) { (void)ctx; (void)slot; }
 static void step_locate_strbuf(JSContext *ctx, StringBuffer *slot) { (void)ctx; (void)slot; }
 static void step_locate_props(JSContext *ctx, JSPropertyEnum **slot, uint32_t n) { (void)ctx; (void)slot; (void)n; }
@@ -47451,7 +47452,7 @@ static void **step_owned_block_of(JSContext *ctx, const JSStepHdr *h, const void
     h->def->visit(ctx, (void *)h, (JSStepVisit *)&js_step_visit_locate);
     slot = g_step_locate.slot;
     *off = g_step_locate.off;
-    g_step_locate.q = NULL; g_step_locate.slot = NULL;
+    g_step_locate.q = NULL; g_step_locate.slot = NULL; g_step_locate.off = 0;
     return slot;
 }
 
