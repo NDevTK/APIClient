@@ -14854,7 +14854,7 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     pending_free(ctx, &stand_ins);
     flow_rebuild_end(f);
     /* A drive's stub waits for its body (flow_release_bulk), which its replay's take hands it. */
-    if (f->orphan_want) g_orphan_waits_rebuilt += f->orphan_chain_n;
+    if (f->orphan_want && f->rebuilt) g_orphan_waits_rebuilt += f->orphan_chain_n;
 }
 
 /* A sale: the member stays in the registry as a cold-resident stub (flow.h's `cold`) and gives back what its
@@ -15760,9 +15760,10 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        recipes, so nothing but their re-fires runs in it. */
     DCHECK(!(solve_refires_owed() && recipes && *recipes),
            "a session was handed both a parked residue and recipes to re-fire — they are alternative seedings");
-    /* Named residual. Not covered: a residue is rebuilt whole here, inside qjs_begin, rather than as scheduled
-       work, so its members' rebuild neither yields at the work quantum nor waits for the value order. Next diff
-       builds: each parked member entering the frontier as a written stub of its record, read back when a pick
+    /* A replaying member of a residue enters as an unwritten stub (flow_resume_stub), seeded when a pick reaches
+       it. Named residual. Not covered: a restoring member's records are read and installed whole here, inside
+       qjs_begin, so their reading neither yields at the work quantum nor waits for the value order. Next diff
+       builds: each restoring member entering the frontier as a written stub of its record, read back when a pick
        reaches it as a sold member is (engine_sale_restore), after one pass over the records members share.
        Absence shows as: a resumed session's first step returning long after its qjs_begin on a large residue. */
     /* The pre-boot callbacks become the session's before any timeline is minted, so every seed hands one list
@@ -17340,11 +17341,13 @@ void engine_frontier_census(EngineFrontierCensus *out)
     /* A sold member is a stub standing, a stub that left the registry, a stub a pick restored or one a pick
        rebuilt: a sale is no departure. A member sold again after its return is counted once per sale, as each
        return is. */
-    DCHECKF((long)flow_cold_count() + (long)flow_cold_departed() + out->restored + flow_rebuilt_count() == out->sold,
-            "the stubs standing (%d), departed (%lld), restored (%ld) and rebuilt (%ld) do not account for the "
-            "members sold (%ld) — a sale left the registry without flow_remove, or a member went cold outside "
-            "engine_sale_release", flow_cold_count(), (long long)flow_cold_departed(), out->restored,
-            flow_rebuilt_count(), out->sold);
+    DCHECKF((long)flow_cold_count() + (long)flow_cold_departed() + out->restored + flow_rebuilt_count() +
+                    flow_resume_stub_rebuilt_count() == out->sold + flow_resume_stub_count(),
+            "the stubs standing (%d), departed (%lld), restored (%ld), rebuilt (%ld) and resumed stubs rebuilt (%ld) "
+            "do not account for the members sold (%ld) and the resumed stubs entered (%ld) — a stub left the "
+            "registry without flow_remove, or a member went cold outside engine_sale_release and flow_resume_stub",
+            flow_cold_count(), (long long)flow_cold_departed(), out->restored, flow_rebuilt_count(),
+            flow_resume_stub_rebuilt_count(), out->sold, flow_resume_stub_count());
     /* And the two totals partition the frontier's departures, one level up: without this, the frontier's departure
        count and this file's retirement totals are three numbers in two censuses with no identity between them, and
        "this engine retires nothing" is a subtraction across them. Exact by construction: solver/flow.c's

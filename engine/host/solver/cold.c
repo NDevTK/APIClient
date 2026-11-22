@@ -5056,12 +5056,13 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             world_next = WORLD_NONE;
             fl->started = 1;
             fl->dec_blob = decide_blob_new(sid >= 0 ? seg[sid] : NULL);
-            fl->pin_blob = concolic_pins_blob_empty();
             flows++; c->flows++;
             last_flow = fl;
             m.f = fl;
             m.restores = restores;
-            if (!restores) flow_seed(fl);
+            /* A replaying member is an unwritten stub until a pick rebuilds it, which seeds it then. */
+            if (restores) fl->pin_blob = concolic_pins_blob_empty();
+            else flow_resume_stub(fl);
         } else if (kind == 'W') {
             CHECK(world_is_none(world_next), "cold: a member's world chain is followed by another before its flow record");
             world_next = park_worlds_read(p, end, &worlds, c);
@@ -5180,11 +5181,13 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             FLOW_PATH_COUNTERS(PARK_COUNTER_READ)
 #undef PARK_COUNTER_READ
             DCHECK(q == end, "a park document's 'k' record holds more counters than FLOW_PATH_COUNTERS names");
-            /* A replay re-derives them by re-execution and compares; a restore assigns them (park_member_install). */
+            /* A replay re-derives them by re-execution and compares against them; a restore assigns them
+               (park_member_install). */
             DCHECK(m.f == last_flow && c->gapsets == c->counters + 1,
                    "a park document's 'k' record follows no member's gap set");
             m.pc = pc;
-            if (!m.restores) flow_resume_arm(last_flow, &pc, false);
+            /* A replaying member's stub holds them, and its rebuild arms the replay with them. */
+            if (!m.restores) last_flow->pc = pc;
             c->counters++;
         } else if (kind == 'u') {
             /* The scalars of the flow written immediately before (park_rec_scalars): read, bounded, written again.

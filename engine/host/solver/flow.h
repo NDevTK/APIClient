@@ -954,6 +954,9 @@ typedef struct Flow {
        an observation for the census (flow_credit_rebuilt) and for the orphan claims' round trip (engine.c's
        engine_orphan_route); no weight term reads it. Never inherited. */
     unsigned char rebuilt;
+    /* Whether this member entered the frontier as a resumed residue's unwritten stub (flow_resume_stub) and no pick
+       has rebuilt it yet. Never inherited. */
+    unsigned char resume_stub;
     /* Its links in two populations the index re-keys or re-admits as a whole: its family's away list (members
        whose own silence is non-zero in the current window, the ones an emission re-keys) and the host-owed list
        (members out of the index, re-admitted by flow_wake_owed_holding). NULL-linked, owned by flow.c. */
@@ -2384,6 +2387,13 @@ void  flow_rebuild_begin(Flow *f);
 void  flow_rebuild_end(Flow *f);
 /* Unwritten stubs rebuilt within the session. Lifetime. */
 long  flow_rebuilt_count(void);
+/* A replaying member a resumed residue named, entered as an unwritten stub: `started` on its recorded chain, no pin
+   blob, its parked path counters in `pc`, not yet seeded. Its pick rebuilds it (flow_rebuild_begin), so the value
+   order decides when its replay starts, as for a sold member. */
+void  flow_resume_stub(Flow *f);
+/* Members flow_resume_stub entered, and those of them a pick has rebuilt. Lifetime. */
+long  flow_resume_stub_count(void);
+long  flow_resume_stub_rebuilt_count(void);
 /* The paid credits made by members a restore read back (Flow::restored), and their value in `*value`. Lifetime. */
 int64_t flow_credit_restored(double *value);
 /* The paid credits made by members a rebuild returned (Flow::rebuilt), and their value in `*value`. Lifetime. */

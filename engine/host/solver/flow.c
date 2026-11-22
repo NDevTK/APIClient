@@ -3617,7 +3617,7 @@ static int64_t g_cold_departed;
    recipe (decision chain, deliveries, commitments, drive chain, candidate), its account and its world, so the
    replay continues the member it was. Its path counters restart and the replay is armed with the ones the path
    had reached, or with the ones an unfinished earlier replay was still re-deriving. */
-static long g_rebuilt;
+static long g_rebuilt, g_resume_stubs, g_resume_stubs_rebuilt;
 
 void flow_rebuild_begin(Flow *f) {
     FlowPathCounters reached;
@@ -3670,9 +3670,28 @@ void flow_rebuild_begin(Flow *f) {
        re-derived from the series' start. */
     flow_site_move(f, flow_site_for(f, 0, 0));
     flow_resume_arm(f, &reached, false);
-    f->rebuilt = 1;
-    g_rebuilt++;
+    if (f->resume_stub) { f->resume_stub = 0; g_resume_stubs_rebuilt++; }
+    else { f->rebuilt = 1; g_rebuilt++; }
 }
+
+void flow_resume_stub(Flow *f) {
+    DCHECK(f != NULL && f->ix_in && !f->cold && !f->bulk_released && f->started && f->dec_blob != NULL &&
+               f->pin_blob == NULL && f->delta == NULL && f->dyn_n == 0 && JS_IsUndefined(f->pending) &&
+               !f->resume_armed && f != g_running,
+           "a resumed member entered as a stub that is indexed nowhere, already cold, seeded, armed or running, or "
+           "holds no recorded chain");
+    flow_ix_remove(f);
+    f->cold = 1;
+    f->bulk_released = 1;
+    f->resume_stub = 1;
+    g_cold_n++;
+    g_resume_stubs++;
+    flow_ix_insert(f);
+    frontier_rank_changed();
+}
+
+long flow_resume_stub_count(void) { return g_resume_stubs; }
+long flow_resume_stub_rebuilt_count(void) { return g_resume_stubs_rebuilt; }
 
 void flow_rebuild_end(Flow *f) {
     DCHECK(f != NULL && !f->cold && !f->ix_in && f->resume_armed && f->started == (f->dec_blob != NULL) &&
