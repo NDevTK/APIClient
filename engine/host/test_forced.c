@@ -1465,8 +1465,8 @@ static int tf_replytwice_pay(JSContext *ctx) {
    when the request was first shown, a request whose answer is owed is not worked again when a later bill shows
    it, and the answer is written at a later read. `/api/dkey`'s first line states `forced` and is refused, the
    refusal written at the payment whose bill first shows the pair with an unforced vector; `/api/dkrev`'s first
-   line is answered, the reply written once `/api/dkrev-pre` has been answered and an assumed arm's park has
-   joined the pair (tf_dkrev_joined), whichever slice runs that arm. */
+   line is answered, the reply written once a member that waited on `/api/dkrev-pre` parks on `/api/dkrev`
+   (tf_dkrev_joined), whichever slice runs that member. */
 #define TF_DK_URL "https://x.test/api/dkey"
 #define TF_DKREV_URL "https://x.test/api/dkrev"
 #define TF_DKREV_PRE_URL "https://x.test/api/dkrev-pre"
@@ -1528,26 +1528,41 @@ static int tf_dk_hold(const char *abs, const char *line, const char *provenance)
     return 0;
 }
 
-/* Whether a park on a forced path has joined the pair the owed `/api/dkrev` line names: the assumed arm, parked
-   behind `/api/dkrev-pre`, beside the own run's park whose send is in flight. */
-static int tf_dkrev_joined(const char *line) {
-    const char *f[15];
-    char *one = strdup(line);
-    PendIndexNode *node;
-    int joined = 0;
+/* Whether the resident member `f`'s register holds a park on exactly `url`. */
+static int tf_dk_parked_on(const Flow *f, const char *url) {
+    int hit = 0;
 
-    CHECK(one != NULL, "the fixture could not read the line it owes a reply for");
-    engine_pending_split(one, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8], &f[9], &f[10],
-                         &f[11], &f[12], &f[13], &f[14]);
-    node = pending_index_find(&(PendRequestKey){ f[0], f[7], f[8], f[9], f[10], f[11], f[14] });
-    for (int i = 0, n = node ? pending_index_node_count(node) : 0; i < n && !joined; i++) {
-        JSValue pe = pending_index_node_member(node, i);
+    for (int i = 0, n = pending_count(f->pending); i < n && !hit; i++) {
+        JSValue e = pending_entry(f->pending, i), u = pending_get(e, PEND_URL);
+        const char *us = JS_IsString(u) ? JS_ToCString(pending_ctx(), u) : NULL;
 
-        joined = pending_get_int(pe, PEND_PROV) == PROV_FORCED;
-        JS_FreeValue(pending_ctx(), pe);
+        hit = us != NULL && !strcmp(us, url);
+        if (us) JS_FreeCString(pending_ctx(), us);
+        JS_FreeValue(pending_ctx(), u);
+        JS_FreeValue(pending_ctx(), e);
     }
-    free(one);
-    return joined;
+    return hit;
+}
+
+/* The members parked on /api/dkrev-pre when it was answered: the assumed arm, which parks on /api/dkrev next. */
+static struct { const Flow *f[16]; int n; } g_tf_dkrev_pre;
+
+static void tf_dkrev_pre_note(void) {
+    for (int i = 0; flow_at(i); i++)
+        if (!flow_cold(flow_at(i)) && tf_dk_parked_on(flow_at(i), TF_DKREV_PRE_URL)) {
+            CHECK(g_tf_dkrev_pre.n < 16, "the fixture found more /api/dkrev-pre waiters than it records");
+            g_tf_dkrev_pre.f[g_tf_dkrev_pre.n++] = flow_at(i);
+        }
+}
+
+/* Whether a member that waited on /api/dkrev-pre now parks on /api/dkrev beside the own run's park in flight. */
+static int tf_dkrev_joined(void) {
+    for (int i = 0; flow_at(i); i++)
+        for (int k = 0; k < g_tf_dkrev_pre.n; k++)
+            if (flow_at(i) == g_tf_dkrev_pre.f[k] && !flow_cold(flow_at(i)) &&
+                tf_dk_parked_on(flow_at(i), TF_DKREV_URL))
+                return 1;
+    return 0;
 }
 
 /* The provider's statement of what it holds (engine_set_provider). */
@@ -1630,7 +1645,7 @@ static int tf_dk_pay(JSContext *ctx) {
         g_tf_dk.refused = NULL;
         g_tf_dk.refusal_due = 0;
     }
-    if (g_tf_dk.replied && g_tf_dk.rev_pre_at >= 0 && tf_dkrev_joined(g_tf_dk.replied)) {
+    if (g_tf_dk.replied && g_tf_dk.rev_pre_at >= 0 && tf_dkrev_joined()) {
         static const char rbody[] = "{\"region\":\"us-west-2\"}";
         const char *const list[1] = { TF_DKREV_URL };
         const char *f[15];
@@ -2231,6 +2246,7 @@ static int fixture_provide(JSContext *ctx) {
                     : fetch_reply_new(ctx, 200, "OK", &eh, rbody, rlen, (const char *const *)&abs, 1, rtype,
                                       "basic");
             header_list_free(&eh);
+            if (!strcmp(abs, TF_DKREV_PRE_URL)) tf_dkrev_pre_note();
             filled += engine_provide(ctx, &key, TF_REPLY_HOW, TF_REPLY_REACH, reply);
             JS_FreeValue(ctx, reply);
             if (!strcmp(abs, TF_REPLYTWICE_URL)) g_tf_r2.answered++;
