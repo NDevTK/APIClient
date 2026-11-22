@@ -75,7 +75,7 @@ void iframe_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, 
 void iframe_destroy_navigable(JSContext *ctx, JSValueConst wrapper);
 /* HTML §4.8.5's "RUN THE IFRAME LOAD EVENT STEPS, given an iframe element element" — the algorithm that makes
    `frame.onload` a thing that happens. TWO callers, and they are the standard's two, split by which Document
-   the frame is showing: §7.5.8's completely-finish-loading — §13.2.7 "The end" step 9.12 of the CHILD's own
+   the frame is showing: §7.5.8's completely-finish-loading — §13.2.7 "The end" step 11.12 of the CHILD's own
    document (core/dom/document.c) — for a Document a navigation produced, and iframe_process_attributes above
    for the INITIAL about:blank, whose container is null when §7.5.8 runs for it. A frame reaches exactly one of
    them; §7.5.8's arm asks the navigable's §7.4.4 "is initial about:blank" so that it is never both.

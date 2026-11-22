@@ -2799,7 +2799,7 @@ static void completely_finish_loading(JSContext *ctx)
     lxb_dom_node_t *cn;
     JSContext *cctx;
 
-    /* Step 1. Step 9.2 already returned for a destroyed navigable, so a Document here with no navigable would be
+    /* Step 1. §13.2.7 step 11.2 already returned for a destroyed navigable, so a Document here with no navigable would be
        §4.5's createDocument or a DOMParser's, which never reach §13.2.7's end because document_lifecycle_step walks
        navigables. */
     DCHECK(window_proxy_is(proxy),

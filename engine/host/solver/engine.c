@@ -872,14 +872,14 @@ void engine_set_document_done_hook(int (*fn)(JSContext *ctx))
     g_docdone_hook = fn;
 }
 
-/* The browser layer's §13.2.7 step 3, see engine.h. */
+/* The browser layer's §13.2.7 step 4, see engine.h. */
 static int (*g_parse_end_due)(JSContext *ctx);
 static JSValue *(*g_parse_end_step)(JSContext *ctx, JSContext **realm);
 void engine_set_parse_end_hooks(int (*due)(JSContext *ctx), JSValue *(*step)(JSContext *ctx, JSContext **realm))
 {
-    DCHECK((due == NULL) == (step == NULL), "§13.2.7 step 3's read and perform were claimed apart");
+    DCHECK((due == NULL) == (step == NULL), "§13.2.7 step 4's read and perform were claimed apart");
     DCHECK(due == NULL || g_parse_end_due == NULL,
-           "a second component claimed §13.2.7 step 3 — one call answers for every document of this agent");
+           "a second component claimed §13.2.7 step 4 — one call answers for every document of this agent");
     g_parse_end_due = due;
     g_parse_end_step = step;
 }
@@ -5448,9 +5448,9 @@ static void engine_queue_el(uint32_t doc, const char *body, size_t body_n, DynKi
 static void engine_queue_el_body(uint32_t doc, DynBody *body, DynKind kind, ScriptType stype, const char *url,
                                  TaskSource src, lxb_dom_element_t *el, int parser_inserted);
 
-/* HTML §13.2.7 "The end": the parse's own scripts run before step 5's list, and step 5 runs before the
+/* HTML §13.2.7 "The end": the parse's own scripts run before step 7's list, and step 7 runs before the
    DOMContentLoaded task is queued, so a parser-inserted script row's bytes reach a document whose
-   DOMContentLoaded has not run. The readiness cannot say so: step 3 makes it "interactive" before step 5. A
+   DOMContentLoaded has not run. The readiness cannot say so: step 4 makes it "interactive" before step 7. A
    failed load counts: §4.12.1.1 step 4's `error` is that script's execution. Asserted at the arrival, where both
    its document and its park are in hand. A macro so each arm reports its own line; under the dev guard because
    the read interns an atom. */
@@ -11449,7 +11449,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
            the loop iterates (the turn continuation at the reply delivery), and a continued pass must not rename a
            step already named for the task it performed, or `deliver-one-reply` would be credited only to
            deliveries whose `turn_continues()` answered no. `turn_task_done` is that settled-name predicate: its
-           writers are the reply-delivery arm and §13.2.7 step 3's arm, meaning this step performed its task. */
+           writers are the reply-delivery arm and §13.2.7 step 4's arm, meaning this step performed its task. */
         if (nu.arm == NEXT_RETIRE) {
             g_step_unit = f->delivery_contradicted ? STEP_UNIT_RETIRE_CONTRADICTED_DELIVERY
                         : f->cand_measured         ? STEP_UNIT_RETIRE_MEASURED_CANDIDATE
@@ -11479,7 +11479,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
            assignment added above without the guard crashes here. */
         DCHECK(!turn_task_done || g_step_unit == STEP_UNIT_DELIVER_REPLY || g_step_unit == STEP_UNIT_PARSE_END,
                "a continued pass of one step carries a unit name that is not the task it performed — "
-               "`turn_task_done` is written only by the reply-delivery arm and §13.2.7 step 3's arm, each on the "
+               "`turn_task_done` is written only by the reply-delivery arm and §13.2.7 step 4's arm, each on the "
                "line after it names the step, so any other name here is an assignment that ran on a pass created "
                "by this function's own `continue` and the step is about to be reported as an arm it never took");
         /* Resuming a parked continuation is progress only if the flow can still get somewhere: a flow blocked on
@@ -11616,7 +11616,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                checkpoint above has drained (2.8), so the next task is the next iteration and the next step. This
                return keeps the continuation from becoming a drain: one task per call of flow_step. */
             if (nu.arm == NEXT_TURN_DONE) return 0;
-            /* HTML §13.2.7 "The end" step 3, "Update the current document readiness to 'interactive'", in the
+            /* HTML §13.2.7 "The end" step 4, "Update the current document readiness to 'interactive'", in the
                parser's own task: the program that held the last parse position has left the stack and its
                checkpoint has drained, and nothing else of this flow may start first, because step 5's spin is
                where the event loop runs again. The update is a call installed here and resumed on this flow's
@@ -11626,10 +11626,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 JSContext *realm = NULL;
                 JSValue *base;
 
-                DCHECK(flow_frame(f) == NULL, "§13.2.7 step 3 was due with a frame live — it is asked only of an "
+                DCHECK(flow_frame(f) == NULL, "§13.2.7 step 4 was due with a frame live — it is asked only of an "
                                               "empty execution context stack");
                 base = g_parse_end_step(ctx, &realm);
-                DCHECK(base != NULL && realm != NULL, "§13.2.7 step 3 answered no call or no realm to run it in");
+                DCHECK(base != NULL && realm != NULL, "§13.2.7 step 4 answered no call or no realm to run it in");
                 flow_install_base(f, realm, base);
                 g_step_unit = STEP_UNIT_PARSE_END;
                 return 0;
@@ -11891,7 +11891,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    so control reaches that one compile. The one statement is a report (`g_task_held_seq`): the arrival
                    comparison answered no, so a task on the queue here is one the sequence went in front of. */
                 if (jobs_here > 0) g_task_held_seq++;
-                /* HTML §13.2.7 "The end" step 5.1, "Spin the event loop until the first script in the list of
+                /* HTML §13.2.7's execute the deferred scripts step 1.1, "Spin the event loop until the first script in the list of
                    scripts that will execute when the document has finished parsing has its ready to be
                    parser-executed set to true …", once per such row. §8.1.7.3's spin stops the parser's task and
                    queues a new one to continue, so the row's arrival is re-minted, and a rendering task whose frame
@@ -11990,10 +11990,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
              * tree order, then `load` innermost-first, one per turn. Before the clock-driven sources, because a
              * finished parse is already due and everything due runs before the clock may move (a parse-time
              * `setTimeout(f, 0)` runs after DOMContentLoaded). Above the owed return, because HTML §13.2.7 The end
-             * step 8 waits until "there is nothing that delays the load event in the Document", not for quiescence:
+             * step 10 waits until "there is nothing that delays the load event in the Document", not for quiescence:
              * a `fetch()` or a dynamic `import()` delays nothing, and an SPA's bootstrap, router and lazy loaders
              * hang off `load`. An owed `<script src>` holds each stage of its own document only, and only the stage
-             * whose list it is in (steps 5 and 7); the hook asks engine_document_dcl_scripts_held and
+             * whose list it is in (steps 7 and 9); the hook asks engine_document_dcl_scripts_held and
              * engine_document_load_scripts_held per document. A `fetch()` and a dynamic `import()` delay nothing. */
             else if (g_docdone_hook && g_docdone_hook(ctx)) { g_step_unit = STEP_UNIT_LIFECYCLE; return 0; }
             /* Another agent of this flow with work of its own (a dedicated worker's program, parks or jobs): the
@@ -18143,7 +18143,7 @@ void solver_agent_free(JSContext *ctx)
            "§13.2.7's document-load lifecycle step was still registered when the solver's agent state was released — "
            "core/dom/document.c gives it back at document_agent_free, which runs first");
     DCHECK(g_parse_end_due == NULL,
-           "§13.2.7 step 3 was still registered when the solver's agent state was released — document_agent_free "
+           "§13.2.7 step 4 was still registered when the solver's agent state was released — document_agent_free "
            "gives it back");
     DCHECK(g_link_connected_due == NULL,
            "§4.6.8.20's connected time for parsed link elements was still registered when the solver's agent state "

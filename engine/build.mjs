@@ -1944,10 +1944,10 @@ function wfqReading(out) {
    readiness where it was … which is a live-lock the scheduler cannot tell from progress", and the same again
    at `load`. An arm that crashes rather than repeat itself is the opposite of unbounded periodic work.
    SO THE MIS-GROUPING WAS NOT A WORDING SLIP — IT CHANGED THE DIFF A READER WOULD GO AND WRITE. A frontier
-   sitting in this arm is a document held at HTML §13.2.7 "The end" step 8, whose whole text is "Spin the event
+   sitting in this arm is a document held at HTML §13.2.7 "The end" step 10, whose whole text is "Spin the event
    loop until there is nothing that delays the load event in the Document" — so a member resting there is
    WAITING BY THE SPEC'S OWN INSTRUCTION, which is the precise opposite of a loop that should not be running.
-   (§13.2.7 is 11 top-level steps with list depth tracked; 7 and 8 are both spins and only 8 is this one.) What
+   (§13.2.7 is 13 top-level steps with list depth tracked; 9 and 10 are both spins and only 10 is this one.) What
    this engine models as the delayer is a CHILD document that is not ready yet, which is why document.c's
    second pass walks innermost-first. The honest next question is which child and what it is owed — the
    delaying-the-load-event sources document.c names at that site as belonging to their own components — and

@@ -790,7 +790,7 @@ void iframe_destroy_navigable(JSContext *ctx, JSValueConst wrap)
  *
  * `load` AT AN ELEMENT DOES NOT BUBBLE. DOM's "fire an event named e at target" with no initialisation is
  * bubbles false and cancelable false, and this is the one `load` in the engine that is not the Window's — the
- * Window's is §13.2.7 step 9.5 and carries a legacy target override this one has no business with. */
+ * Window's is §13.2.7 step 11.5 and carries a legacy target override this one has no business with. */
 void iframe_run_load_event_steps(JSContext *ctx, JSValueConst wrap)
 {
     /* STEP 1, and it is an assert in the standard's own word. Either caller reached this element through a

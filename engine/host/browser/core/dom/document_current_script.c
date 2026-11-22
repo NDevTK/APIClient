@@ -93,7 +93,7 @@ bool document_current_script_is_from_external_file(JSContext *ctx)
  * wrong place. "The parser is standing inside this script" is true for exactly two of §4.12.1.1's five
  * destinations — an inline classic script and the pending parsing-blocking script — because those are the two
  * §13.2.6.4.8 'The "text" insertion mode' runs WITH the insertion point defined and the tokenizer stopped. A
- * `defer` script and a module run from §13.2.7 "The end" step 5, after the parse; the two `as soon as
+ * `defer` script and a module run from §13.2.7 "The end" step 7, after the parse; the two `as soon as
  * possible` destinations are not parser-inserted at all. All three of those are destructive writes in a
  * browser, so answering them with the readiness — which is still "loading" for every one of them — would
  * refuse a write the standard performs. So would the readiness alone for a write made by ANOTHER document's

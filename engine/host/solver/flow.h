@@ -761,7 +761,7 @@ typedef struct Flow {
        each program in its sequence once and a preempted flow resumes its suspended frame; recompiling would
        re-execute side effects against a delta that already holds them. */
     int   last_compiled;   /* -1 until the flow compiles its first program */
-    /* The `dyn_id` of the row whose HTML §13.2.7 step 5.1 spin of the event loop has run, so the row's own
+    /* The `dyn_id` of the row whose HTML §13.2.7's execute the deferred scripts step 1.1 spin of the event loop has run, so the row's own
        continuation is not spun again; 0 names no row. A fork carries it; a replay re-derives it. */
     uint64_t spin_row;
     /* How many arrivals this timeline has recorded as landed (decide_arrival_landed): `pc.replies_taken`, or one
@@ -811,7 +811,7 @@ typedef struct Flow {
        pending register names rows by (PEND_SCRIPT_ROW).
        Two writers: engine_queue_into mints it equal to `dyn_id`, and the two lines that take a row out of
        DYN_SCRIPT_SRC (flow_deliver_one_reply's program arm and its null arm, §4.12.1.1 step 4's `error`)
-       re-mint it, and so does §13.2.7 step 5.1's spin (flow_step, once per row, `spin_row`), whose
+       re-mint it, and so does §13.2.7's execute the deferred scripts step 1.1's spin (flow_step, once per row, `spin_row`), whose
        continuation is a new task. It is written once per readiness and never moved, so the set of items
        outranking a job is fixed at the job's birth: an order, not a bound. Zero is no stamp (flow.c's g_work_seq starts at 1), which
        lets the ladder DCHECK a live row's stamp. Parked as `dyn_id` is. */

@@ -35603,7 +35603,7 @@ TF_UNIT void probes_scripts(const char *js, Probe *tab, int *n) {
              "§4.12.1.1's \"immediately execute the script element\" read the WRONG element: /api/csinj's "
              "`el` is not `csINJ`, so the injected program saw the element that injected it rather than its "
              "own — a slot written by the injecting program");
-    /* HTML §13.2.7 "The end": step 3's "interactive" precedes step 5's deferred scripts, and an inline script
+    /* HTML §13.2.7 "The end": step 4's "interactive" precedes step 7's deferred scripts, and an inline script
        the parser runs still sees "loading". `ev` empty is no `readystatechange` before the module. */
     const char *rsmod_why = NULL;
  int rsmod_tt = 1;
@@ -35614,7 +35614,7 @@ TF_UNIT void probes_scripts(const char *js, Probe *tab, int *n) {
              "a parser-inserted inline script did not see \"loading\": /api/rsmod's `at` is not `loading`, so "
              "the readiness moved before the parse stopped");
     fold_row(&rsmod_tt, &rsmod_why, param_value_is(js, "/api/rsmod", "rs", "interactive"),
-             "§13.2.7 step 3 had not run when step 5 executed the module script: /api/rsmod's `rs` is not "
+             "§13.2.7 step 4 had not run when step 7 executed the module script: /api/rsmod's `rs` is not "
              "`interactive` (`loading` is the readiness moved at DOMContentLoaded instead)");
     fold_row(&rsmod_tt, &rsmod_why, param_value_is(js, "/api/rsmod", "ev", "interactive"),
              "§3.1.5 step 4's `readystatechange` for step 3 did not reach the listener before the module ran: "

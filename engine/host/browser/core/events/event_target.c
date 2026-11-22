@@ -2665,7 +2665,7 @@ static void handler_deactivate(JSContext *ctx, JSValueConst target, JSValueConst
  * "Most of the time, the object that exposes an event handler is the same as the object on which the
  * corresponding event listener is added. However, the body and frameset elements expose several event handlers
  * that act upon the element's Window object, if one exists." That sentence is the whole of this function and it
- * is not a conformance detail: §13.2.7 "The end" step 9.5 fires `load` AT THE WINDOW, so a `load` handler left
+ * is not a conformance detail: §13.2.7 "The end" step 11.5 fires `load` AT THE WINDOW, so a `load` handler left
  * on the body is a handler on an object that dispatch never visits. `document.body.onload = init` and
  * `<body onload="init()">` are two of the commonest ways a bundle starts, and both of them were dead.
  *

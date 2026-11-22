@@ -417,7 +417,7 @@ void event_target_set_handler_hook(void (*after_set)(JSContext *ctx, JSValueCons
  * object that exposes an event handler is the same as the object on
  * which the corresponding event listener is added. However, the body and frameset elements expose several
  * event handlers that ACT UPON THE ELEMENT'S Window OBJECT, if one exists." Without the determination,
- * `document.body.onload = f` registers a `load` listener ON THE BODY — and §13.2.7 "The end" step 9.5 fires
+ * `document.body.onload = f` registers a `load` listener ON THE BODY — and §13.2.7 "The end" step 11.5 fires
  * `load` AT THE WINDOW with the legacy target override flag, a dispatch whose propagation path the body is not
  * on at all. So the handler is never invoked and the page's entry point never runs; `<body onload="init()">`
  * and `document.body.onload = init` are two of the commonest ways a bundle starts.
