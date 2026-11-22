@@ -8334,7 +8334,8 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
        before anything else ran (engine_drive_dispatch), so no act the recording never asked at this boundary is
        offered between the two. */
     doc = engine_fn_doc(ctx, fn);
-    mine = f->orphan_want && f->orphan_chain[f->orphan_claim_at] == hash && f->orphan_chain_doc[f->orphan_claim_at] == doc;
+    mine = f->orphan_want && f->orphan_chain[f->orphan_claim_at] == hash &&
+           f->orphan_chain_doc[f->orphan_claim_at] == doc;
     recorded = decide_arrival_recorded(LISTENER_ACT_WHY, orphan_member_key(hash, doc));
     if (recorded == 1 && !mine) decide_leave_path();
     if (recorded >= 0) {
@@ -8620,10 +8621,11 @@ static bool engine_drive_is_act(JSContext *ctx, const Flow *f) {
    an earlier boundary of the same act, since both slots carry one key. Not behind the orphan gate, since an act
    claims nothing about other callers; a seed's drive still is (the gated rung in flow_step). */
 static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
+    int k;
+
     if (!g_sess_forking || !engine_drive_is_act(ctx, f)) return 0;
-    if (decide_arrival_held(LISTENER_ACT_WHY,
-                            orphan_member_key(f->orphan_chain[f->orphan_claim_at], f->orphan_chain_doc[f->orphan_claim_at])))
-        return 0;
+    k = f->orphan_claim_at;
+    if (decide_arrival_held(LISTENER_ACT_WHY, orphan_member_key(f->orphan_chain[k], f->orphan_chain_doc[k]))) return 0;
     return engine_orphan_resume(ctx, f, 1);
 }
 
