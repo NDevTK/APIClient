@@ -19256,14 +19256,22 @@ JSValue JS_EnumKeyValue(JSContext *ctx, JSAtom atom)
    the "exhausted" endings go through here so the shape cannot drift between them. */
 static void js_for_in_deliver(JSContext *ctx, JSValue *sp, JSValueConst obj, JSAtom prop)
 {
+    JSValueConst holder = obj;
+
     if (prop == JS_ATOM_NULL) { sp[0] = JS_UNDEFINED; sp[1] = JS_TRUE; return; }
     /* §14.7.5.10.2.1 %ForInIteratorPrototype%.next ( ) binds this to the loop variable, so it is a VALUE the
        page computes with and not an atom the engine looks up — see js_enum_key_value. `obj` is the object being
-       enumerated, whose own slot a write through an unknown key may have filled.
-       Named residual. Not covered: an inherited member a write through an environment unknown filled on a
-       prototype. Next diff builds: the iterator naming the link each candidate came from. Absence shows as: a
-       for-in over an object whose prototype was written through Math.random() yielding the example's name. */
-    sp[0] = js_enum_key_value(ctx, obj, prop);
+       enumerated; the key is the member of the first link that owns it (a shadowed one is never yielded), whose
+       slot a write through an unknown key may have filled. The walk stops at a Proxy, whose own keys are its
+       trap's and whose slots hold no such record. */
+    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT) {
+        for (JSObject *p = JS_VALUE_GET_OBJ(obj); p && p->class_id != JS_CLASS_PROXY; p = p->shape->proto) {
+            JSProperty *pr;
+
+            if (find_own_property(&pr, p, prop)) { holder = JS_MKPTR(JS_TAG_OBJECT, p); break; }
+        }
+    }
+    sp[0] = js_enum_key_value(ctx, holder, prop);
     sp[1] = JS_FALSE;
 }
 
