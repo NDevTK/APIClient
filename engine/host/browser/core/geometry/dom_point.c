@@ -12,8 +12,8 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "solver/concolic.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
-#include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 
 /* §2's four internal member variables, which "must not be exposed in any way". */
 typedef struct {
@@ -87,7 +87,7 @@ static void dp_finalizer(JSRuntime *rt, JSValue val)
     DCHECK(b != NULL, "a DOMPoint was finalized with no internal member variables — dp_alloc attaches the record "
                       "before the object can reach anything that would free it");
     for (i = 0; i < 4; i++) JS_FreeValueRT(rt, b->v[i]);
-    free(b);
+    c_free_record(b);
 }
 
 static void dp_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -123,8 +123,7 @@ static JSValue dp_alloc(JSContext *ctx, int which, JSValue v[4])
     obj = JS_NewObjectProtoClass(ctx, proto, cls);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "a DOMPoint could not be allocated");
-    b = lexbor_calloc(1, sizeof(*b));
-    CHECK(b != NULL, "the DOMPoint record allocation failed");
+    b = c_alloc_record(sizeof(*b));   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     for (i = 0; i < 4; i++) b->v[i] = dp_value(ctx, v[i], i);
     JS_SetOpaque(obj, b);
     return obj;
