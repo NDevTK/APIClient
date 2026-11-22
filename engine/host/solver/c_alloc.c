@@ -127,6 +127,9 @@ extern void *__libc_memalign(size_t align, size_t n);
    the bytes the allocator holds for live blocks, headers included, since a heap of small blocks spends a word on
    each. */
 static size_t g_heap_chunks;
+/* The part of that total the component-record arena holds (c_alloc_record), which is no glibc chunk, so the census
+   compares glibc's in-use bytes with the rest. */
+static size_t g_rec_chunks;
 
 /* The open span (c_alloc.h): the footprint and the live bytes at its open, the most each has reached since, and
    the largest refused request. Both, because a block freed inside the span can leave a hole the next, larger
@@ -406,11 +409,13 @@ size_t c_alloc_footprint(void)
 void c_alloc_census(CAllocCensus *out)
 {
     size_t heap = __atomic_load_n(&g_heap_chunks, __ATOMIC_RELAXED);
+    size_t rec = __atomic_load_n(&g_rec_chunks, __ATOMIC_RELAXED);
 #if defined(__EMSCRIPTEN__)
     /* dlmalloc's mallinfo walks every chunk of the heap, which a census may not cost, so the wasm build states its
        footprint and no residue. */
     DCHECK(out != NULL, "the allocator census was asked to fill nothing");
     (void)heap;
+    (void)rec;
     out->arena = c_alloc_footprint();
     out->residue = -1;
 #else
@@ -420,6 +425,9 @@ void c_alloc_census(CAllocCensus *out)
 
     DCHECK(out != NULL, "the allocator census was asked to fill nothing");
     DCHECK(g_first == 2, "the allocator was asked for its census before anything was allocated through it");
+    DCHECKF(rec <= heap, "the record arena's live bytes (%zu) exceed the C heap's running total (%zu), which counts "
+            "them", rec, heap);
+    heap -= rec;
     DCHECKF(m.hblkhd == 0, "glibc holds %zu bytes in chunks mapped on their own although c_alloc_configure turned "
             "them off", m.hblkhd);
     DCHECKF(heap + g_tcache_block <= m.uordblks,
@@ -507,6 +515,7 @@ void *c_alloc_record(size_t n)
     static_guard_record_open(b, sz);   /* a record made inside a step is the running flow's own */
     memset(b, 0, sz);
     __atomic_add_fetch(&g_heap_chunks, sz, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_rec_chunks, sz, __ATOMIC_RELAXED);
     return b;
 }
 
@@ -530,6 +539,7 @@ void c_free_record(void *p)
     }
     g_rec_free[k][g_rec_free_n[k]++] = p;
     __atomic_sub_fetch(&g_heap_chunks, (k + 1) * C_REC_GRAIN, __ATOMIC_RELAXED);
+    __atomic_sub_fetch(&g_rec_chunks, (k + 1) * C_REC_GRAIN, __ATOMIC_RELAXED);
 }
 
 int c_alloc_record_arena(uintptr_t *lo, uintptr_t *hi)
