@@ -2570,6 +2570,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/svglocalname.h"
 #include "fixture/typefacet.h"
 #include "fixture/windowthis.h"
+#include "fixture/slotkeys.h"
 #include "fixture/intl.h"
 #include "fixture/contchain.h"
 #include "fixture/weakchain.h"
@@ -3536,6 +3537,7 @@ TF_DOCS[] = {
     { "svglocalname", HTML_SVGLOCALNAME },
     { "typefacet", HTML_TYPEFACET },
     { "windowthis", HTML_WINDOWTHIS },
+    { "slotkeys", HTML_SLOTKEYS },
     { "intl", HTML_INTL },
     { "contchain", HTML_CONTCHAIN },
     { "weakchain", HTML_WEAKCHAIN },
@@ -33723,6 +33725,25 @@ TF_UNIT void probes_windowthis(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `slotkeys` document (fixture/slotkeys.h). */
+TF_UNIT void probes_slotkeys(const char *js, Probe *tab, int *n) {
+    static char leaks[1024];
+    const char *sk_why = NULL; int sk_tt = 1;
+
+    fold_row(&sk_tt, &sk_why, !!strstr(js, "\"/api/slotkeys\""),
+             "NOT REACHED: there is no /api/slotkeys record at all, so the document aborted before its fetch");
+    fold_row(&sk_tt, &sk_why, param_value_only(js, "/api/slotkeys", "ctl", "2"),
+             "the control is not armed: a page object's unique and registered symbols are not both reported");
+    if (param_values_other(js, "/api/slotkeys", "k", "none", leaks, sizeof leaks) > 0)
+        fold_row(&sk_tt, &sk_why, 0, leaks);
+    fold_row(&sk_tt, &sk_why, param_value_only(js, "/api/slotkeys", "n", "0"),
+             "ECMAScript §6.1.7.2: a platform object lists a key that is no property its interface defines");
+    const Probe rows[] = {
+        { "internal-slot-keys-unobservable", sk_tt, "/api/slotkeys", SESS_EXPLORE, sk_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `intl` document. */
 TF_UNIT void probes_intl(const char *js, Probe *tab, int *n) {
     static const struct { const char *p, *v, *why; } TZ[] = {
@@ -38821,6 +38842,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_svglocalname);
     PROBES_DOC(probes_typefacet);
     PROBES_DOC(probes_windowthis);
+    PROBES_DOC(probes_slotkeys);
     PROBES_DOC(probes_intl);
     PROBES_DOC(probes_custommedia);
     PROBES_DOC(probes_visualupdate);
