@@ -50833,8 +50833,10 @@ static char *abi_bytes(const char *b64, size_t *plen, const char *what)
     /* Between steps, where the refusal edge is not armed: a refusal sells at rest and asks again, as abi_line_grow
        does, so a record decoded at the RAM floor is paid for by a sale. */
     while ((bytes = malloc(cap)) == NULL)
-        CHECK(engine_reclaim_at_rest(), "OOM decoding a field of the document record with nothing left to sell — "
-                                        "the record is this process's input, so there is nothing left to run");
+        CHECKF(engine_reclaim_at_rest(), "OOM decoding the %s field of the document record into %zu bytes with "
+               "nothing left to sell, the allocator holding %zu bytes of footprint, %zu live, and %zu as its largest "
+               "free block — the record is this process's input, so there is nothing left to run",
+               what, cap, c_alloc_footprint(), c_alloc_live(), c_alloc_largest(c_alloc_footprint()));
     *plen = JS_Base64Decode((uint8_t *)bytes, cap, b64, n, &err);
     DCHECKF(!err, "the %s field of the document record is not base64 — this channel is line-oriented, so a "
                   "byte sequence crosses it encoded, and a raw field is a writer that does not share this "
