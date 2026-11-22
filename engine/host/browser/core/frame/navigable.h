@@ -274,6 +274,14 @@ void navigable_install(JSContext *ctx, JSValueConst global, const char *origin);
  * is iterative, since its depth is the page's iframe nesting. */
 JSValue navigable_tree_order(JSContext *ctx);
 
+/* HTML §7.4.1.2 "Document state"'s POST resource: a request body and a request content-type
+   (`application/x-www-form-urlencoded`, `multipart/form-data; boundary=…` or `text/plain`). Borrowed. */
+typedef struct {
+    const uint8_t *body;
+    size_t body_len;
+    const char *content_type;
+} PostResource;
+
 /* `document_resource` is HTML §7.4.2.2 "Beginning navigation"'s own third input, declared in the algorithm's
  * first sentence: "To navigate a navigable navigable to a URL url using an optional Document-or-null
  * sourceDocument (default null), with an optional POST resource, string, or null documentResource (default
@@ -288,17 +296,9 @@ JSValue navigable_tree_order(JSContext *ctx);
  * one is the SAME four words. `about:srcdoc` names the constructor and the resource is the document; a scheme
  * that carried its own bytes would make every reader of a destination — the fetch, §7.1.7's determine step,
  * §7.3.2.1's determine-the-origin, §2.4.3's base URL — parse a document out of a URL to answer a question
- * about a URL.
- *
- * `post` is the documentResource's POST RESOURCE arm (HTML §7.4.1.2 "Document state": a request body and a request
- * content-type), which §4.10.22.3's plan to navigate passes for a form submitted as entity body; NULL otherwise.
- * At most one of `document_resource` and `post` is non-NULL (asserted). Both are borrowed for the call. */
-typedef struct {
-    const uint8_t *body;        /* the request body's bytes */
-    size_t body_len;
-    const char *content_type;   /* `application/x-www-form-urlencoded`, `multipart/form-data; boundary=…` or
-                                   `text/plain` */
-} PostResource;
+ * about a URL. */
+/* `post` is documentResource's POST resource arm, which §4.10.22.3's plan to navigate passes for a form submitted
+   as entity body; NULL otherwise. At most one of `document_resource` and `post` is non-NULL (asserted). */
 JSValue navigable_navigate(JSContext *ctx, JSValueConst proxy, const char *url, const char *document_resource,
                            const PostResource *post, const char *referrer_policy);
 

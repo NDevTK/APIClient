@@ -2521,7 +2521,7 @@ async function main() {
            names the same word its cross-agent twin above carries, taken off the same load job, so the two
            callers reach one decision from one fact: the agent boundary decides WHERE a document is built and
            never WHETHER this zone may spend the network on it.
-           SPLIT AT THE FIRST NINE TABS AFTER THE VERB, ADDRESS LAST — a URL cannot contain a tab (URL Standard
+           Split at the first nine tabs after the verb, address last: a URL cannot contain a tab (URL Standard
            §4.4 "URL parsing" strips every ASCII tab from its input), the four tokens in front of the policy are
            ASCII lowercase words, the policy is a Referrer Policy §3 policy or "", and the method, content-type
            and body are HTML §7.4.5 step 6's (`GET`, "" and `-` with no POST resource). This host composes no
