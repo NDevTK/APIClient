@@ -82,10 +82,4 @@ void dom_attr_destroy(lxb_dom_attr_t *a);
 lxb_dom_attr_t *dom_attr_write(lxb_dom_element_t *el, const char *ns, const char *prefix, const char *local,
                                const char *val, size_t val_len, bool *created);
 
-/* THE PARSE BOUNDARY. HTML tree construction produces attributes in the NULL namespace; lexbor stamps them with
-   the element's namespace instead, and the difference is only knowable at the boundary — afterwards a parsed
-   attribute and a scripted `setAttributeNS(XHTML, …)` are indistinguishable. Run on the tree a parse just
-   built, and on nothing else. */
-void dom_attr_normalize_parsed(lxb_dom_node_t *root);
-
 #endif

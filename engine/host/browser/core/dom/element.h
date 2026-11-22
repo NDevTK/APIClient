@@ -248,8 +248,8 @@ void element_attr_value_free(JSContext *ctx, ElAttrValue *v);
  *
  * THE CACHE IS NOT READ AND THE CROSS-CHECK IS NOT ASSERTED, which is a decision rather than an omission.
  * `el->attr_id` is maintained namespace-correctly by this engine's own `dom_attr_attach` (see attr_list.c) and
- * on the PARSE path by lexbor's `lxb_dom_element_attr_append`, which keys it on the local name alone and runs
- * before `dom_attr_normalize_parsed` rewrites namespaces — so it is a derived fact with two writers, one of
+ * on the PARSE path by lexbor's `lxb_dom_element_attr_append`, which keys it on the local name alone and asks
+ * no namespace — so it is a derived fact with two writers, one of
  * them driven by a page's markup, and §4.9's key read directly is the rule rather than a copy of it. An assert
  * that the two agree would stand on a stranger's bytes, which §WHOSE-BYTES-STATE-THE-VALUE forbids: a document
  * could then abort this engine with markup. The §4.9 unset half is an `if` and carries no assert either,

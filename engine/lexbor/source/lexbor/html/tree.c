@@ -601,7 +601,11 @@ lxb_html_tree_append_attributes(lxb_html_tree_t *tree,
         }
 
         attr->node.local_name = token_attr->name->attr_id;
-        attr->node.ns = ns;
+        /* HTML §13.2.6.1 "Creating and inserting nodes": a token's attributes are in no namespace; only
+           §13.2.6.1's adjust foreign attributes (before_append_attr) moves the xlink, xml and xmlns families
+           out of it. `ns` is the element's. */
+        (void) ns;
+        attr->node.ns = LXB_NS__UNDEF;
 
         /* Fix for adjust MathML/SVG attributes */
         if (tree->before_append_attr != NULL) {
@@ -678,6 +682,8 @@ lxb_html_tree_adjust_mathml_attributes(lxb_html_tree_t *tree,
             return LXB_STATUS_ERROR;
         }
 
+        /* DOM §4.9.2 "Interface Attr": an attribute with a null prefix has its local name as its qualified name. */
+        attr->node.local_name = data->attr_id;
         attr->qualified_name = data->attr_id;
     }
 
@@ -712,6 +718,8 @@ lxb_html_tree_adjust_svg_attributes(lxb_html_tree_t *tree,
                 return LXB_STATUS_ERROR;
             }
 
+            /* DOM §4.9.2 "Interface Attr": an attribute with a null prefix has its local name as its qualified name. */
+            attr->node.local_name = data->attr_id;
             attr->qualified_name = data->attr_id;
 
             return LXB_STATUS_OK;

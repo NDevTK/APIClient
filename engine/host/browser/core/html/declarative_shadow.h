@@ -24,8 +24,8 @@ void declarative_shadow_install_template_members(JSContext *ctx, JSValueConst te
  * WHY IT IS AT THE PARSE BOUNDARY AND NOT IN TREE CONSTRUCTION. The step's effect — "attach a shadow root" —
  * writes the (element -> shadow root) association on the element's WRAPPER, because §3.7 makes that a per-flow
  * fact (shadow_root.c states why). A wrapper's prototype is its document's REALM's, and this engine installs a
- * document's realm AFTER its lexbor parse returns: the parse cannot mint one. So the step runs at the same seam
- * `dom_attr_normalize_parsed` runs at — on the tree the parse just built, before anything can read it — which
+ * document's realm AFTER its lexbor parse returns: the parse cannot mint one. So the step runs on the tree the
+ * parse just built, before anything can read it (a child navigable's scripts can: document_parsed's residual), which
  * is the seam this engine already treats as the end of tree construction. Nothing observes the difference: the
  * parse runs no page code (element.c's fragment machine states the same invariant), so there is no moment
  * between the two at which a page could see the `<template>` the standard never inserts. */

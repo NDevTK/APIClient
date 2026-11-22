@@ -105,8 +105,8 @@ void html_script_free(JSRuntime *rt);
    default of every FRAGMENT parse: "set the script element's already started to true (fragment case)". A
    DOCUMENT parse's scripts run, so it passes false.
    IT RUNS AT THE PARSE BOUNDARY rather than at each start tag because the tree builder is lexbor's and not
-   this engine's — the same boundary, and for the same reason, as dom_attr_normalize_parsed's namespace
-   correction, which is the statement immediately before it. That substitution is unobservable and is so
+   this engine's. That substitution is unobservable (except in a child navigable's load, whose scripts run during
+   its parse: core/dom/document.h's document_parsed residual) and is so
    because of something this engine asserts elsewhere: a parse runs NO page code, so nothing can look at a
    `script` element between the start tag that created it and the end of the parse that produced it. */
 void html_script_parsed(JSContext *ctx, lxb_dom_node_t *root, bool inert);

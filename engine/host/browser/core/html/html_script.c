@@ -565,8 +565,7 @@ void html_script_parsed(JSContext *ctx, lxb_dom_node_t *root, bool inert)
     lxb_dom_node_t *n = root, *content;
 
     if (!root) return;
-    /* AN ITERATIVE DESCENT, like dom_attr_normalize_parsed's over the same tree at the same moment: this is a
-       parse product, so its depth is the markup's, and a recursive walk would put the page's nesting on the C
+    /* AN ITERATIVE DESCENT: this is a parse product, so its depth is the markup's, and a recursive walk would put the page's nesting on the C
        stack — which §C-stack is the whole reason nothing in this engine does.
        IT ENTERS `<template>` CONTENTS, which the walk beside it does not have to. The parser puts a template's
        markup in its CONTENT FRAGMENT, and a `<script>` in there was created by THIS parse under the same Inert

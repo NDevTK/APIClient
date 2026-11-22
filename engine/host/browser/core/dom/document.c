@@ -5254,22 +5254,10 @@ void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
             if (cur) cur = cur->next;
         }
     }
-    /* HTML tree construction produces attributes in the null namespace; lexbor stamps them with the element's
-       namespace instead, and only here, on the tree the parse just built, are the two distinguishable. Only for a
-       tree an HTML parser built, decided by the Document's recorded §4.5 type: HTML §7.5.2 "Loading HTML documents"
-       and §7.5.4 "Loading text documents" create an HTML parser, so their trees carry §13.2.6.1's boundary; §7.5.3
-       "Loading XML documents" creates an XML parser, whose attribute namespaces are Namespaces in XML §6.2's
-       expansion, already computed from the bindings in scope. core/html/domparser.c makes the same split for
-       §8.5.1's two arms; the assertion inside the walk closes it, so a third route into it fires. Over an XML tree
-       it is not a no-op: an `id` or `class` attribute reaches the walk's DCHECK, because those are the element's
-       cached attribute slots and the walk re-interns the name they are keyed on. */
-    if (!document_is_xml_of(lxb_dom_interface_document(dom)))
-        dom_attr_normalize_parsed(lxb_dom_interface_node(dom));
     /* HTML §4.2.3 for the tree the parser built, first among these walks. A browser sets the frozen base URL as
        tree construction inserts the element, so a markup `<base href>` is in force before anything resolves a URL,
        and every walk below resolves one (§4.8.5's iframe `src`, §4.8.11.2's media `src`, the script inventory's
-       `<script src>`). After dom_attr_normalize_parsed, because the `href` this reads is an attribute in the null
-       namespace, which that call makes true. */
+       `<script src>`). */
     html_base_element_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.12.1.1's `force async`, "set to false by the HTML parser and the XML parser on script elements they
        insert". A lexbor parse has no per-token hook, so the stamp happens on the built tree, before the document's

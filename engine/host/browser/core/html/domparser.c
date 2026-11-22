@@ -248,7 +248,6 @@ static JSValue parse_html_from_a_string(JSContext *ctx, const char *url, const c
          to false by the HTML parser … on script elements they insert") and says nothing about a scripting
          mode, so the `<script>` that gets moved out carries the same flag it would have carried in any other
          document. */
-    dom_attr_normalize_parsed(root);
     html_script_parsed(ctx, root, /*inert*/false);
     html_style_element_parsed(ctx, root);
     media_element_parsed(ctx, root);
@@ -275,11 +274,6 @@ static JSValue parse_html_from_a_string(JSContext *ctx, const char *url, const c
  *
  * NONE OF THE HTML ARM'S PARSE-BOUNDARY SEAMS RUN HERE, and each is a different standard's answer rather than
  * one blanket "XML is different":
- *  - `dom_attr_normalize_parsed` must NOT run. It exists because HTML tree construction produces attributes in
- *    the null namespace while lexbor stamps each with its element's, and the difference is only knowable at
- *    the boundary (core/dom/attr_list.h). An XML attribute's namespace is Namespaces in XML §6.2's EXPANSION,
- *    computed from the bindings in scope and written straight through `dom_attr_write` — so there is nothing
- *    to correct, and running the correction would rewrite names the standard just decided.
  *  - The `<script>` stamps do not run because §8.5.1 names the reason itself: this parser has XML SCRIPTING
  *    SUPPORT DISABLED, so HTML §14.2's steps — the parser document, the force-async clear, the prepare at the
  *    end tag — are not owed for THIS entry. §7.5.3's loader is the entry that IS owed them, and

@@ -464,12 +464,6 @@ int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s, JSValu
                "a fragment parse produced nodes belonging to a document other than its context element's — "
                "FRAG_FRAGMENT links them into the fragment with no adopt, so their node document would be wrong "
                "for every flow that reads it");
-        /* The same parse boundary the document has: tree construction produces attributes in the NULL
-           namespace, and lexbor stamps every one it creates with the ELEMENT's instead. Corrected here,
-           before a single node of this fragment is moved into a tree anything can read — and ONCE. It was
-           written twice, on the same node under two comments saying the same thing in different words, so
-           every `el.innerHTML = markup` walked the whole parsed fragment's attributes twice. */
-        dom_attr_normalize_parsed(s->frag);
         /* HTML §13.2.6.4.4 'The "in head" insertion mode'`s `script` START TAG, whose three stamps this
            boundary applies to the tree the parse produced. TWO OF THEM ARE UNCONDITIONAL and one is not, and
            the section states each in its own sentence:
@@ -576,8 +570,7 @@ int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s, JSValu
                "FRAG_FRAGMENT links them into the fragment with no adopt, so their node document would be wrong "
                "for every flow that reads it");
         /* NONE OF THE HTML PARSE-BOUNDARY SEAMS RUN FOR THIS TREE, which is core/html/domparser.c's XML arm's
-           list and its reasons: dom_attr_normalize_parsed would rewrite namespaces Namespaces in XML §6.2
-           "Namespace Defaulting"'s expansion just decided, and §13.2.6.4.4's declarative-shadow conversion and §4.8.11.2's media walk
+           list and its reasons: §13.2.6.4.4's declarative-shadow conversion and §4.8.11.2's media walk
            are triggers stated over an HTML parser's stack of open elements. The one seam that DOES run is
            §14.2's already-started stamp, and it runs inside §14.4's own machine because that is the standard
            that owns it. */

@@ -4953,7 +4953,7 @@ MOVED into the shadow root, and the template element the standard never inserted
 effect is a write to the element's WRAPPER (17.1's step 15 — the association is per-flow, and §3.7
 makes a wrapper's prototype its document's REALM's). This engine installs a document's realm AFTER its
 lexbor parse returns, so during the parse there is no realm to mint one in. The step therefore runs
-where `dom_attr_normalize_parsed` already runs — on the tree the parse just built, before anything can
+where `html_script_parsed` already runs — on the tree the parse just built, before anything can
 read it — which is this engine's end of tree construction. There is no moment between the two at which
 a page could observe the `<template>`: the parse runs no page code, and `document_install` has not yet
 handed the document to anything.
