@@ -3435,7 +3435,7 @@ typedef struct JSConcolicHooks {
     /* The JS_LANG_TYPE_* set the unknown `v` may take on the running flow: its stated set narrowed by its type
        facet, every bit where neither states one. */
     unsigned (*lang_types)(JSValueConst v);
-    /* THE FIRST CHARACTER EVERY NON-EMPTY VALUE OF A URL COMPONENT'S GETTER BEGINS WITH, or 0 for none.
+    /* The first character every non-empty value of a URL component's getter begins with, or 0 for none.
        This is DOMAIN, not example: `location.hash` is either the empty string or `#` followed by the fragment
        — the getter's mint states that prefix — so a builtin can rule an outcome INFEASIBLE
        without knowing the value. §solver states the case it exists for: the leading `#` makes

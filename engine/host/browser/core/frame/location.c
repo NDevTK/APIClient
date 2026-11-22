@@ -354,9 +354,9 @@ static JSValue loc_of_address(JSContext *ctx, char *owned, const char *op)
     return derived;
 }
 
-/* THE COMPONENT PART OF THIS REALM'S ADDRESS, prefixed as §7.2.4 serializes it ("?x=1", "#frag") — the `search`
-   and `hash` getter steps, which differ from each other only in which component and which prefix: step 2 answers
-   the empty string where the component "is either null or the empty string". Owned by the caller. */
+/* The component part of this realm's address, prefixed as §7.2.4 serializes it ("?x=1", "#frag"): the `search`
+   and `hash` getter steps, which differ only in which component and which prefix. Step 2 answers the empty
+   string where the component "is either null or the empty string". Owned by the caller. */
 static char *loc_component(const UrlRecord *rec, bool want_query)
 {
     const char *part = want_query ? rec->query : rec->fragment;
