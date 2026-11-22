@@ -69,6 +69,7 @@
 #include "core/structured_clone.h"       /* §2.7's serialize — a peer's post crosses as the bytes IT produces */
 #include "core/frame/remote_object.h"
 #include "core/html/html_base_element.h"
+#include "core/html/html_preload_scanner.h"
 #include "core/html/html_iframe.h"
 #include "core/html/html_parse.h"   /* the ONE place a Document is parsed — that header owns the token bytes */
 #include "solver/reply_body.h"
@@ -53422,6 +53423,18 @@ int main(int argc, char **argv) {
        §13.2.4.5 ENABLED: this fixture's whole purpose is to run that document's scripts, so its parser takes
        the arm the production entry takes (core/html/html_parse.h). */
     html_parse_document(dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED, (const lxb_char_t *)doc, strlen(doc));
+    {
+        /* HTML §13.2.8's scan of the same markup answers the bundle id the parsed tree's walk does, which main.c
+           asserts of a served root; every fixture's markup is a case of it. */
+        HtmlPreloadScan *scan = html_preload_scan_begin((const lxb_char_t *)doc, strlen(doc));
+
+        while (!html_preload_scan_ended(scan)) html_preload_scan_step(scan);
+        DCHECK(html_preload_scan_bundle_id(scan) == document_bundle_id(dom),
+               "HTML §13.2.8's speculative scan of this fixture's markup saw a different set of script elements "
+               "than the parse put in its tree — build the tree builder rule it reached in "
+               "core/html/html_preload_scanner.c");
+        html_preload_scan_free(scan);
+    }
     g_body = lxb_dom_interface_element(lxb_html_document_body_element(dom));   /* the DOM sink's target element */
     {
         /* The navigable's name is NULL, unstated, as main.c roots a page the browser navigated to: each document

@@ -54,6 +54,11 @@ static int scr_ascii_ws(lxb_char_t c) {
 ScriptType script_block_type(lxb_dom_element_t *el) {
     size_t tyl = 0;
     const lxb_char_t *ty = lxb_dom_element_get_attribute(el, (const lxb_char_t *)"type", 4, &tyl);
+
+    return script_type_of(ty, tyl);
+}
+
+ScriptType script_type_of(const lxb_char_t *ty, size_t tyl) {
     char tb[128];
     size_t b = 0, e = tyl, k;
 
@@ -111,26 +116,28 @@ ScriptSchedule script_block_schedule(lxb_dom_element_t *el, ScriptType ty, bool 
     return SCRIPT_SCHED_PARSER_BLOCKING;
 }
 
-unsigned document_bundle_id(lxb_html_document_t *dom) {
-    struct scr_ctx c; dom_collect_scripts(dom, &c);
-    uint32_t bh = 2166136261u;
-    for (int i = 0; i < c.n; i++) {
-        lxb_dom_element_t *el = c.els[i];
-        size_t sl = 0;
+void bundle_id_begin(BundleId *b) {
+    b->h = 2166136261u;
+    b->at = 0;
+}
+
+void bundle_id_script(BundleId *b, bool has_src, const lxb_char_t *src, size_t sl, ScriptType ty) {
+    uint32_t bh = b->h;
+    int i = b->at++;
+
+    {
         /* THE SAME PRESENCE TEST document_exec_scripts MAKES, because identity is over the scripts that RUN: an
            element with a `src` attribute never runs its child text, so hashing that text would give a document
            the identity of a program it does not have. */
-        bool has_src = scr_has_attr(el, "src", 3);
-        const lxb_char_t *src = has_src ? lxb_dom_element_get_attribute(el, (const lxb_char_t *)"src", 3, &sl)
-                                        : NULL;
         if (has_src) {
             if (src && sl) {
                 for (size_t k = 0; k < sl; k++) { bh ^= src[k]; bh *= 16777619u; }   /* the src URL IS the id */
                 bh ^= '|'; bh *= 16777619u;
             }
-            continue;
+            b->h = bh;
+            return;
         }
-        if (!script_type_executes(script_block_type(el))) continue;   /* data block: not part of JS identity */
+        if (!script_type_executes(ty)) return;   /* data block: not part of JS identity */
         /* AN INLINE SCRIPT CONTRIBUTES ITS POSITION AND NEVER ITS BYTES, WHICH IS THE WHOLE OF WHAT THIS ID IS
            FOR AND IS THE OPPOSITE OF WHAT IT USED TO DO.
            WHAT THIS ID IS: half the CROSS-SESSION FRONTIER KEY and nothing else. extension/bridge.js says so in
@@ -194,8 +201,29 @@ unsigned document_bundle_id(lxb_html_document_t *dom) {
         bh ^= (unsigned char)((i >> 8) & 0xff); bh *= 16777619u;
         bh ^= '|'; bh *= 16777619u;
     }
+    b->h = bh;
+}
+
+unsigned bundle_id_value(const BundleId *b) {
+    return b->h ? b->h : 1;
+}
+
+unsigned document_bundle_id(lxb_html_document_t *dom) {
+    struct scr_ctx c; dom_collect_scripts(dom, &c);
+    BundleId b;
+
+    bundle_id_begin(&b);
+    for (int i = 0; i < c.n; i++) {
+        lxb_dom_element_t *el = c.els[i];
+        size_t sl = 0;
+        bool has_src = scr_has_attr(el, "src", 3);
+        const lxb_char_t *src = has_src ? lxb_dom_element_get_attribute(el, (const lxb_char_t *)"src", 3, &sl)
+                                        : NULL;
+
+        bundle_id_script(&b, has_src, src, sl, script_block_type(el));
+    }
     free(c.els);
-    return bh ? bh : 1;
+    return bundle_id_value(&b);
 }
 
 DocScripts document_exec_scripts(lxb_html_document_t *dom) {
