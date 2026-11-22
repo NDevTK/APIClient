@@ -8792,8 +8792,9 @@ const char *concolic_name_cstr(JSContext *ctx, JSValueConst v) {
 /* The atom and the shape answer two questions: the atom is the bytes the page holds (what an enumeration hands
    back and the inverse looks up), the shape is the @H provenance a report renders. keyname_atom names the
    atom by the value's identity, since a shape may render two identities alike. `root_whose` is a column because the re-mint cannot recover it: an empty mask beside a real root
-   fails concolic_alloc's pair assert, and UNSTATED would deny a provenance this row holds. */
-typedef struct { char *atom, *shape, *src, *root, *ident; unsigned root_whose; } KeyName;
+   fails concolic_alloc's pair assert, and UNSTATED would deny a provenance this row holds. `lead` and `cls` are a
+   URL component's facet (concolic_state_url_component), which the re-mint states again; 0 and NULL elsewhere. */
+typedef struct { char *atom, *shape, *src, *root, *ident; unsigned root_whose; uint8_t lead; UnitClass *cls; } KeyName;
 static KeyName *g_keynames; static int g_keynames_n, g_keynames_cap;
 static int *g_keynames_hash; static int g_keynames_hash_cap;   /* the index (atom -> idx+1) */
 
@@ -8835,9 +8836,10 @@ static void keyname_hash_rebuild(void) {
 static int keyname_str_same(const char *a, const char *b) { return a ? (b && !strcmp(a, b)) : !b; }
 #endif
 
+static UnitClass *uc_dup(const UnitClass *k);
 static void keyname_record(const char *atom, const char *shape, const char *src, const char *root,
                            unsigned root_whose,
-                           const char *ident)
+                           const char *ident, const Concolic *facet)
 {
     KeyName *e;
     int i = keyname_find(atom);
@@ -8893,6 +8895,8 @@ static void keyname_record(const char *atom, const char *shape, const char *src,
     e->root_whose = root_whose;   /* one fact with the root above — see the column */
     e->ident = ident ? reclaim_strdup(ident) : NULL;
     CHECK(!ident || e->ident, "concolic: OOM copying an unknown key's identity");
+    e->lead = facet ? facet->lead : 0;
+    e->cls = e->lead ? uc_dup(facet->hole_class[0]) : NULL;
     g_keynames_n++;
     if (g_keynames_hash_cap < g_keynames_n * 2) keyname_hash_rebuild();
     else keyname_hash_put(g_keynames_n - 1);
@@ -8984,7 +8988,8 @@ JSValue concolic_key_name_hook(JSContext *ctx, JSValueConst key) {
     atom = keyname_atom(ctx, key, sh ? sh : "{}", ident);
     /* What this trade costs is recorded as it is spent, the one place it can be undone. The atom is recorded,
        not the shape, because concolic_key_value_hook inverts by the bytes the page hands back. */
-    keyname_record(atom, sh ? sh : "{}", concolic_src_c(key), concolic_root_c(key), root_whose_of(key), ident);
+    keyname_record(atom, sh ? sh : "{}", concolic_src_c(key), concolic_root_c(key), root_whose_of(key), ident,
+                   kc && !kc->str_of && kc->lead ? kc : NULL);
     return JS_NewString(ctx, atom);
 }
 
@@ -8994,6 +8999,8 @@ JSValue concolic_key_value_hook(JSContext *ctx, JSValueConst name)
 {
     const char *s;
     char *ident;
+    JSValue r;
+    Concolic *rc;
     int i;
 
     if (!JS_IsString(name)) return JS_UNINITIALIZED;
@@ -9013,8 +9020,18 @@ JSValue concolic_key_value_hook(JSContext *ctx, JSValueConst name)
        a name restored while a substitution is installed for its source delivers the payload as the original
        read did, and otherwise re-mints the value the read produced. Example-free: which property the attacker
        names is exactly what is not known (concolic_key_read_hook states the same of the value it reads). */
-    return concolic_derived(ctx, g_keynames[i].shape, g_keynames[i].src, g_keynames[i].root,
-                            g_keynames[i].root_whose, ident, JS_UNDEFINED);
+    r = concolic_derived(ctx, g_keynames[i].shape, g_keynames[i].src, g_keynames[i].root,
+                         g_keynames[i].root_whose, ident, JS_UNDEFINED);
+    rc = g_keynames[i].lead && concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
+    if (rc) {
+        DCHECK(!rc->hole_span && !rc->hole_class && !rc->lead, "a re-minted key already states a domain");
+        if (!rc->ty) concolic_type_state(r, CTY_STRING);
+        rc->hole_class = reclaim_calloc(1, sizeof *rc->hole_class);
+        CHECK(rc->hole_class, "concolic: OOM restating a URL component's code-unit class");
+        rc->hole_class[0] = uc_dup(g_keynames[i].cls);
+        rc->lead = g_keynames[i].lead;
+    }
+    return r;
 }
 
 /* `obj[x]` with an unknown key. Nothing about x says which slot was meant, so the result is a concolic that
@@ -10181,6 +10198,7 @@ void concolic_free(void)
         free(g_keynames[i].atom);  free(g_keynames[i].shape);
         free(g_keynames[i].src);   free(g_keynames[i].root);
         free(g_keynames[i].ident);
+        free(g_keynames[i].cls);
     }
     free(g_keynames);      g_keynames = NULL;      g_keynames_n = g_keynames_cap = 0;
     free(g_keynames_hash); g_keynames_hash = NULL; g_keynames_hash_cap = 0;
