@@ -42,6 +42,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "solver/cow.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "core/encoding/encoding.h"
 #include "core/encoding/encoding_table.h"
@@ -254,7 +255,7 @@ static void decoder_finalizer(JSRuntime *rt, JSValue val)
 
     (void)id;
     JS_FreeValueRT(rt, rec->held);
-    free(rec);
+    c_free_record(rec);
 }
 
 static void decoder_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -1668,8 +1669,7 @@ static int js_dec_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj)) return -1;
-    rec = lexbor_calloc(1, sizeof *rec);
-    CHECK(rec, "encoding: OOM building a TextDecoder");
+    rec = c_alloc_record(sizeof *rec);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     decoder_init(&rec->dec, id, idl_dict_bool(ctx, options, "fatal"), idl_dict_bool(ctx, options, "ignoreBOM"));
     rec->held = JS_UNDEFINED;
     rec->held_example = 1u;
