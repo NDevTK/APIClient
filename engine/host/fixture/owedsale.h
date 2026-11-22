@@ -3,7 +3,8 @@
    read the fixture holds (`held.` ops, answered by test_forced.c's hostreq_answer_all only once the other arm
    has asked `/api/osdue`), so its register is in the scheduler's owed set. The other arm grows the heap under
    a small RAM share (its TF_DOCS row), so pressure sells the blocked arm, and a sold register leaves the owed
-   set, which is engine bookkeeping in no flow's world. The growing arm then reports its own arm.
+   set, which is engine bookkeeping in no flow's world. The growing arm then reports its own arm. Each arm's
+   last request has an address of its own, so a row reading `/api/osdone` reads one statement's records.
    One of test_forced.c's exploring documents. It ends with TF_CANVAS_INK, which test_forced.c defines before
    including it. */
 #ifndef ENGINE_HOST_FIXTURE_OWEDSALE_H
@@ -18,7 +19,7 @@ static const char HTML_OWEDSALE[] =
     "var _oscfg = { hold: state.osHold };"
     "if (_oscfg.hold) {"
     "  var osV = hostRead('held.os');"
-    "  fetch('/api/osdone?a=held&v=' + osV);"
+    "  fetch('/api/osheld?v=' + osV);"
     "} else {"
     "  var osGrow = [];"
     "  for (var i = 0; i < 800000; i++) osGrow.push({ i: i, s: 'v' + i });"
