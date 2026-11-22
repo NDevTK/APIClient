@@ -26,18 +26,6 @@
    it through, so the engine's public surface does not pull in the scheduler's private record. */
 struct Flow;
 
-/* Where a queued program lands in its flow's program sequence. The caller states it because it is a spec fact
- * about the operation that caused the program, never a scheduling preference; there is no default.
- *   DYN_POS_APPEND is the tail. Every task takes it, since a task queue is FIFO: a `javascript:` navigation
- * (HTML §7.4.2.2 "Beginning navigation") and a lazy chunk's reply. A document's own script sequence also takes
- * it, though it is not a task, because HTML §4.12.1.1 fixes its order. Each entry below states its TaskSource.
- *   DYN_POS_IMMEDIATE runs a program the running program caused before anything else the sequence holds: HTML
- * §4.12.1.1 "Processing model"'s "immediately execute the script element el, even if other scripts are already
- * executing", and ECMAScript §19.2.1.1 PerformEval, which returns its completion into the call expression.
- * Defaulting such a program to the tail would make an @S proof already fired wait on the flow draining the
- * rest of an unbounded sequence, so a kill, park or eviction would lose it. */
-typedef enum { DYN_POS_APPEND, DYN_POS_IMMEDIATE } DynPos;
-
 /* What kind of program a queued body is: one queue, since all are code the page caused to run (or the host asked
    to run). The kind decides whether the program may fail to compile and whether anything reads its completion.
    - DYN_PAGE_SCRIPT, DYN_JAVASCRIPT_URL: page programs.
@@ -66,7 +54,7 @@ typedef enum { DYN_PAGE_SCRIPT = 0, DYN_JAVASCRIPT_URL, DYN_CROSS_AGENT_OP,
    means "the document's" (an inline script's answer) and the compile then sets JS_EVAL_FLAG_INLINE_SCRIPT.
    `body_n` is the length: a decoded response may hold U+0000 (ECMAScript §11.1 "Source Text").
    The row is a classic script (no element behind it, HTML §8.1.4.4 "Calling scripts") on HTML §8.1.7.4's
-   networking task source, so it takes DYN_POS_APPEND.
+   networking task source, so it takes the tail.
    HTML §8.7 "Timers" string handlers are not queued here: core/timing/timer.c compiles and runs them inside the
    timer task on the firing flow's trampoline, which keeps the timer task source on one queue. */
 void engine_queue_fetched_script(uint32_t doc, const char *body, size_t body_n, const char *url);

@@ -2097,9 +2097,8 @@ const row = {
      to fix — the drain's granularity, or whatever is upstream of a flow ever reaching an empty stack — and no
      row of this census separated them". `canDeliver` at 0 beside a large `pendReady` is the second.
      `stackEmpty` IS NOT `live - framed` AND IS NOT DERIVED HERE, which is the part that looks derivable and is
-     not. The guard is `flow_stack_empty` and it is a CONJUNCTION: no live frame, AND the row at the cursor is
-     not a `DYN_POS_IMMEDIATE` one — §4.12.1.1 "Processing model"'s "immediately execute the script element",
-     which runs INSIDE the program that inserted it and so does not empty the stack either. `framed` answers the
+     not. The guard is `flow_stack_empty` and it is a CONJUNCTION: no live frame, AND no compile of the row in
+     progress (§8.1.4.3 parses inside the task that creates the script). `framed` answers the
      first half only, so `live - framed` is an UPPER BOUND and a reader who takes it for the count is reading a
      different question's answer. It is taken from the predicate the arm itself is guarded on.
      ALL FOUR ARE GAUGES AND ARE READ OFF THE SAME ENTRY AS EVERY OTHER COUNTER ON THIS ROW, so the containment

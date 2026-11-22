@@ -157,30 +157,9 @@ typedef enum {
     TASK_SOURCE_REMOTE_EVENT
 } TaskSource;
 
-/* IS §8.1.7.1's ORDERING RULE ABOUT THIS WORK ITEM? Only a task has a source, so only a task can have one in
-   two queues. The two non-task answers are not degrees of the same thing and neither is a hole: one says the
-   causing algorithm runs this in place, the other says no algorithm of the standard queued it. */
-static inline int task_source_is_task(TaskSource s)
-{
-    switch (s) {
-    case TASK_SOURCE_UNSTATED:
-    case TASK_SOURCE_NOT_A_TASK:
-    case TASK_SOURCE_UNNAMED_BY_ITS_STANDARD:
-        return 0;
-    default:
-        return 1;
-    }
-}
-
-/* MAY A WORK ITEM DECLARING THIS BE PUT ON A TASK QUEUE AT ALL — a DIFFERENT question from the one above, and
-   the two are split rather than merged because one value answers both and they are not the same answer.
-   `task_source_is_task` asks whether §8.1.7.1's ONE-SOURCE-ONE-QUEUE RULE is about this work item, which is a
-   question about the SOURCE; this asks whether the producer stated anything at all, which is a question about
-   the PRODUCER. A task whose standard names no source (CSP §5.5) and a fire the standard runs in place that
-   this engine queues anyway are both legitimate answers to the second and both `no` to the first — so a single
-   predicate would either refuse them, which is wrong, or admit the never-written sentinel, which is the whole
-   thing the sentinel exists to catch. Splitting them is §A-PREDICATE-THAT-ANSWERS-TWO-QUESTIONS's own cure:
-   one FACT, two QUESTIONS asked of it, rather than two bits that can disagree. */
+/* Did the producer state a source at all? A task whose standard names no source (CSP §5.5) and a fire the
+   standard runs in place that this engine queues anyway are both stated answers; only the never-written
+   sentinel is refused. */
 static inline int task_source_stated(TaskSource s)
 {
     return s != TASK_SOURCE_UNSTATED;

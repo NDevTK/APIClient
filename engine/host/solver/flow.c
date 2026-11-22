@@ -3179,28 +3179,16 @@ void flow_credit_pick(Flow *f) {
    the precondition of a checkpoint and of a task alike (§8.1.7.3 "Processing model" runs one task, then a
    checkpoint). `Flow::frame` is that stack (NULL between scripts, solver/flow.h), so a live frame answers no; so
    does a flow inside its row's compile (`Flow::in_compile`), since §8.1.4.3 Creating scripts runs ParseScript or ParseModule
-   inside the task that creates the script. The other half is the row at the cursor: §4.12.1.1 "Processing model"
-   ends "prepare the script element" with "Otherwise, immediately execute the script element el, even if other
-   scripts are already executing", so that program runs inside its inserter. Every other program the flow has left
-   is a task (the next <script>, a lazy chunk, a `javascript:` URL, a §8.7 Timers string handler, a peer's
-   operation).
+   inside the task that creates the script. Every program the flow has left in its sequence is a task (the next
+   <script>, a lazy chunk, a `javascript:` URL, a peer's operation): §4.12.1.1 "Processing model"'s "immediately
+   execute the script element el" queues no row, since its causing algorithm runs the program in place.
    One predicate for every consumer: the microtask checkpoint, the networking task source's arm in flow_step, the
    engine's reply-delivery arm, and the census. cold_census asks it directly (solver/cold.h's `stack_empty`):
    `flows - framed` answers only the first half and is an upper bound, so this count is what separates replies
    members cannot take from an arm not reached for another reason. */
 int flow_stack_empty(const Flow *f) {
-    int row;
-
     if (flow_frame(f)) return 0;
     if (f->in_compile) return 0;
-    row = f->script_i;
-    if (row < f->dyn_n) {
-        DCHECK(f->dyn_pos != NULL,
-               "a flow holds queued programs with no position column — the row the cursor names cannot say "
-               "whether it is a task or the synchronous tail of the program that queued it, and the microtask "
-               "checkpoint is placed against exactly that");
-        if (f->dyn_pos[row] == DYN_POS_IMMEDIATE) return 0;
-    }
     return 1;
 }
 
@@ -3566,7 +3554,7 @@ static void flow_sold_drop(JSContext *ctx, Flow *f) {
     concolic_pins_blob_free(f->pin_blob); f->pin_blob = NULL;
     source_cut_flow_cold(f);
     flow_rows_release(f);
-    f->script_i = 0; f->last_compiled = -1; f->imm_at = -1; f->imm_next = 0; f->in_compile = 0;
+    f->script_i = 0; f->last_compiled = -1; f->in_compile = 0;
 }
 
 /* A written stub never picked, released with the registry. */
@@ -3665,7 +3653,7 @@ void flow_rebuild_begin(Flow *f) {
     f->path_pinned = 0;
     f->path_peer_driven = 0; f->path_peer_pinned = 0;
     f->replies_taken = 0; f->replies_landed = 0; f->timers_at_step_end = -1;
-    f->spin_row = 0; f->last_compiled = -1; f->imm_at = -1; f->imm_next = 0;
+    f->spin_row = 0; f->last_compiled = -1;
     f->dispatch_due = 0; f->call_pos = 0; f->orphan_argc = 0;
     f->orphan_walk_gen = 0; f->orphan_memo_owed = 0; f->orphan_walk_read = 0;
     free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
@@ -3777,7 +3765,7 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
         source_cut_flow_cold(f);
         flow_rows_release(f);
         /* A stub stands at no row and in no row's compile: its replay starts the sequence again. */
-        f->script_i = 0; f->last_compiled = -1; f->imm_at = -1; f->imm_next = 0; f->in_compile = 0;
+        f->script_i = 0; f->last_compiled = -1; f->in_compile = 0;
     }
     f->pending = stand_ins;
 #if APICLIENT_DEV
@@ -3995,7 +3983,7 @@ void flow_rows_share(Flow *sib, Flow *parent) {
     sib->dyn = parent->dyn; sib->dyn_cand = parent->dyn_cand; sib->dyn_type = parent->dyn_type;
     sib->dyn_url = parent->dyn_url; sib->dyn_el = parent->dyn_el; sib->dyn_doc = parent->dyn_doc;
     sib->dyn_realm = parent->dyn_realm; sib->dyn_id = parent->dyn_id; sib->dyn_run = parent->dyn_run;
-    sib->dyn_token = parent->dyn_token; sib->dyn_pos = parent->dyn_pos;
+    sib->dyn_token = parent->dyn_token;
     sib->dyn_n = parent->dyn_n; sib->dyn_cap = parent->dyn_cap;
 }
 
@@ -4005,7 +3993,7 @@ static void flow_rows_unshare(Flow *f) {
     f->dyn_share->refs--;
     f->dyn_share = NULL;
     f->dyn = NULL; f->dyn_cand = NULL; f->dyn_type = NULL; f->dyn_url = NULL; f->dyn_el = NULL; f->dyn_doc = NULL;
-    f->dyn_realm = NULL; f->dyn_id = NULL; f->dyn_run = NULL; f->dyn_token = NULL; f->dyn_pos = NULL;
+    f->dyn_realm = NULL; f->dyn_id = NULL; f->dyn_run = NULL; f->dyn_token = NULL;
     f->dyn_n = f->dyn_cap = 0;
 }
 
@@ -4026,9 +4014,8 @@ void flow_rows_own(Flow *f) {
     f->dyn_id = reclaim_malloc((size_t)cap * sizeof *f->dyn_id);
     f->dyn_run = reclaim_malloc((size_t)cap * sizeof *f->dyn_run);
     f->dyn_token = reclaim_malloc((size_t)cap * sizeof *f->dyn_token);
-    f->dyn_pos = reclaim_malloc((size_t)cap);
     CHECK(f->dyn && f->dyn_cand && f->dyn_type && f->dyn_url && f->dyn_el && f->dyn_doc && f->dyn_realm &&
-          f->dyn_id && f->dyn_run && f->dyn_token && f->dyn_pos, "flow: OOM giving a member its own program rows");
+          f->dyn_id && f->dyn_run && f->dyn_token, "flow: OOM giving a member its own program rows");
     memcpy(f->dyn_cand, from.dyn_cand, (size_t)n);
     memcpy(f->dyn_type, from.dyn_type, (size_t)n);
     memcpy(f->dyn_el, from.dyn_el, (size_t)n * sizeof *f->dyn_el);
@@ -4036,7 +4023,6 @@ void flow_rows_own(Flow *f) {
     memcpy(f->dyn_realm, from.dyn_realm, (size_t)n * sizeof *f->dyn_realm);
     memcpy(f->dyn_id, from.dyn_id, (size_t)n * sizeof *f->dyn_id);
     memcpy(f->dyn_run, from.dyn_run, (size_t)n * sizeof *f->dyn_run);
-    memcpy(f->dyn_pos, from.dyn_pos, (size_t)n);
     for (int k = 0; k < n; k++) {
         f->dyn[k] = dyn_body_ref(from.dyn[k]);
         f->dyn_url[k] = from.dyn_url[k] ? reclaim_strdup(from.dyn_url[k]) : NULL;
@@ -4058,7 +4044,7 @@ size_t flow_rows_bytes(const Flow *f) {
     b = (size_t)f->dyn_cap * (sizeof *f->dyn + sizeof *f->dyn_cand + sizeof *f->dyn_type +
                                      sizeof *f->dyn_url + sizeof *f->dyn_el + sizeof *f->dyn_doc +
                                      sizeof *f->dyn_realm + sizeof *f->dyn_id + sizeof *f->dyn_run +
-                                     sizeof *f->dyn_token + sizeof *f->dyn_pos);
+                                     sizeof *f->dyn_token);
 
     DCHECK(f->dyn_n <= f->dyn_cap && (f->dyn_n == 0 || (f->dyn_url != NULL && f->dyn_token != NULL)),
            "a flow holds program rows past its table's capacity, or rows with no address or token column");
@@ -4108,7 +4094,7 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
         acc->rows += c_alloc_block(f->dyn) + c_alloc_block(f->dyn_cand) + c_alloc_block(f->dyn_type) +
                      c_alloc_block(f->dyn_url) + c_alloc_block(f->dyn_el) + c_alloc_block(f->dyn_doc) +
                      c_alloc_block(f->dyn_realm) + c_alloc_block(f->dyn_id) + c_alloc_block(f->dyn_run) +
-                     c_alloc_block(f->dyn_token) + c_alloc_block(f->dyn_pos);
+                     c_alloc_block(f->dyn_token);
         for (int k = 0; k < f->dyn_n; k++) acc->rows += c_alloc_block(f->dyn_url[k]) + c_alloc_block(f->dyn_token[k]);
     }
     acc->other += flow_strv_blocks(f->src_read, f->src_read_n) + flow_strv_blocks(f->cut_due, f->cut_due_n) +
@@ -4139,7 +4125,6 @@ static void flow_rows_release(Flow *f) {
     free(f->dyn_id); f->dyn_id = NULL;
     free(f->dyn_run); f->dyn_run = NULL;
     free(f->dyn_token); f->dyn_token = NULL;
-    free(f->dyn_pos); f->dyn_pos = NULL;
     f->dyn_n = f->dyn_cap = 0;
 }
 
@@ -4365,9 +4350,6 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->cand_src = NULL; f->cand_payload = NULL; f->fire = (FireTarget){ 0 };
     f->orphan_claim_fn = JS_UNDEFINED;
     f->last_compiled = -1;   /* nothing compiled yet; see the no-replay DCHECK at the compile site */
-    /* Nothing interposed yet; flow.h says why the pair is what says so and why -1 is a cursor no program can stand
-       at. */
-    f->imm_at = -1; f->imm_next = 0;
     f->spin_row = 0;
     f->replies_taken = 0;
     f->replies_landed = 0;
@@ -5161,10 +5143,8 @@ static int job_pick_index(JSValueConst q, int n) {
  * on both carriers (core/timing/task_source.h): within one source arrival order is queue order.
  *
  * The three refusals are each a rule of the standard:
- *   - `flow_stack_empty` is §8.1.4.4's "If the JavaScript execution context stack is now empty": a row at the
- *     cursor marked DYN_POS_IMMEDIATE is HTML §4.12.1.1 "Processing model"'s "immediately execute the script
- *     element el, even if other scripts are already executing", the synchronous tail of the program that queued
- *     it, so no task may begin in front of it.
+ *   - `flow_stack_empty` is §8.1.4.4's "If the JavaScript execution context stack is now empty": no task begins
+ *     while a script is running.
  *   - an outstanding microtask is the checkpoint's, and the checkpoint arm stands above this ladder; answering yes
  *     would put a task in front of it and fire the ladder's own assert one arm down.
  *   - an empty queue has nothing to compare.
@@ -8121,15 +8101,12 @@ void flow_wfq_census(WfqCensus *out) {
         if (f->visits == 0) out->vis_zero++;
         /* And how many hold no frame, taken here so it and `members` are one sample from one walk; it separates
            `jobs_ready`'s two zeroes. It is not the job arm's predicate: the split asks flow_stack_empty, which has a
-           second half (a row at the cursor marked DYN_POS_IMMEDIATE, HTML §8.1.4.4 "Calling scripts"' clean up after
-           running script step 3), while this row counts `frame == NULL`. The two are a containment, asserted per
+           second half (a compile in progress, `in_compile`), while this row counts `frame == NULL`. The two are a containment, asserted per
            member: the tail's asserts are over totals (`jobs_ready == 0 || mem_unframed > 0`) and cannot see a
            re-spelling of `mem_unframed`, while here the assert and the count read one expression, so a predicate
            that stops containing flow_stack_empty's population fires at the member that breaks it. One-sided by
-           design: a member holding no frame whose cursor names a DYN_POS_IMMEDIATE row is HTML §4.12.1.1
-           "Processing model"'s "Otherwise, immediately execute the script element el, even if other scripts are
-           already executing", inside `mem_unframed` and refused by flow_stack_empty, so `==` would fire on every
-           document that injects a script from a script. A design invariant whose operands live in two functions far
+           design: a member holding no frame inside its row's compile is inside `mem_unframed` and refused by
+           flow_stack_empty. A design invariant whose operands live in two functions far
            apart and are edited independently; its absence would show as `jobsReady` or `delivReady` above zero
            beside a `memUnframed` that no ready member is inside, which both tail asserts pass. */
         {
@@ -8147,7 +8124,7 @@ void flow_wfq_census(WfqCensus *out) {
            move. if/else-if/else, so the classes are disjoint and exhaustive. Asked through the arm's own guard:
            flow_run_one_job's two call sites are guarded on flow_checkpoint_due (`flow_job_microtask &&
            flow_stack_empty`) and the task arm, and flow_stack_empty is that sentence (a live frame or a
-           DYN_POS_IMMEDIATE row at the cursor), so an edit to the checkpoint's precondition reaches this census.
+           compile in progress), so an edit to the checkpoint's precondition reaches this census.
            `job_w_gap` is `w_top` minus the best weight a ready holder offers, both through flow_weight from one
            walk, so zero says the front of the order is one of these members. Three readings then take opposite
            work: the dispatch does not take them; it takes them and flow_step's ladder declines the job at an arm
@@ -8820,7 +8797,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
     DCHECK(f->dyn == NULL && f->dyn_cand == NULL && f->dyn_type == NULL && f->dyn_url == NULL &&
            f->dyn_el == NULL && f->dyn_doc == NULL && f->dyn_realm == NULL && f->dyn_id == NULL &&
            f->dyn_run == NULL &&
-           f->dyn_token == NULL && f->dyn_pos == NULL && f->dec_blob == NULL && f->pin_blob == NULL &&
+           f->dyn_token == NULL && f->dec_blob == NULL && f->pin_blob == NULL &&
            f->orphan_walk == NULL,
            "a flow was removed with its lazily-loaded chunk bodies, its suspended decision/pin blobs or an orphan "
            "take still attached — the flow's own allocations, freed by nothing else");
@@ -8957,17 +8934,6 @@ int flow_row_unstarted(const Flow *f, int k) {
     return k > f->last_compiled && k >= f->script_i;
 }
 
-/* How many of those rows lie strictly below `slot`: what an index recorded before the compaction comes down by. It
-   is asked of `imm_at`/`imm_next`, which may sit one past the last row (engine.c's interposition computes a base
-   of `script_i + 1` and CHECKs it against `dyn_n`), so the walk is bounded by both the slot and the column. */
-static int prog_removed_below(const Flow *f, int slot, uint32_t doc) {
-    int n = 0;
-
-    for (int k = 0; k < slot && k < f->dyn_n; k++)
-        if (prog_row_removed_by_destroy(f, k, doc)) n++;
-    return n;
-}
-
 /* See flow.h. The cursor and `last_compiled` are both read: `script_i` is the row the flow is at and
    `last_compiled` the highest row it has started, so between programs the cursor stands one past the last started
    row and during one it stands on it. A row is unstarted exactly when it is past both: past `last_compiled`
@@ -9027,7 +8993,7 @@ int flow_programs_remove_for_document(Flow *f, uint32_t doc) {
     DCHECK(lowest > f->last_compiled && lowest >= f->script_i,
            "§7.5.10 step 5's removal is about to take a row at or below this flow's cursor — `script_i` and "
            "`last_compiled` are absolute positions this walk does not repair; to reach those rows, bring the cursor "
-           "pair down here as `imm_at`/`imm_next` are");
+           "pair down here by the rows removed below it");
 
     /* The entries that name a row, first: engine_pending_docscript records the row's name on the register
        (PEND_SCRIPT_ROW) and flow_deliver_one_reply finds the row by it, the one structure outside this column that
@@ -9055,21 +9021,6 @@ int flow_programs_remove_for_document(Flow *f, uint32_t doc) {
                "an external document script's park names a row this flow does not hold — row names are carried by "
                "forks and compactions and retired only by this walk, so the park outlived its row");
         if (prog_row_removed_by_destroy(f, slot, doc)) { pending_remove(&f->pending, k); continue; }
-    }
-
-    /* The interposition witness is this flow's own, shared with nobody, so it is corrected arithmetically. `imm_at`
-       is the base slot a run of §4.12.1.1 "Processing model"'s immediate programs was computed against and
-       `imm_next` the slot the next one takes; both are absolute and at or above the cursor, as every removed row
-       is. A run whose base slot is itself removed has no run left (the witness tells a second interposition it
-       belongs behind the first, and the first is gone), so it returns to the "no run is open" pair rather than a
-       corrected number that would claim a run nothing stands in. */
-    if (f->imm_at >= 0) {
-        if (f->imm_at < f->dyn_n && prog_row_removed_by_destroy(f, f->imm_at, doc)) {
-            f->imm_at = f->imm_next = -1;
-        } else {
-            f->imm_next -= prog_removed_below(f, f->imm_next, doc);
-            f->imm_at   -= prog_removed_below(f, f->imm_at, doc);
-        }
     }
 
     /* And the columns, compacted in place. `w` never runs ahead of `k`, so the predicate is always asked about a
@@ -9106,7 +9057,6 @@ int flow_programs_remove_for_document(Flow *f, uint32_t doc) {
                destroy reorder a surviving row against this flow's own queue. */
             f->dyn_run[w]   = f->dyn_run[k];
             f->dyn_token[w] = f->dyn_token[k];
-            f->dyn_pos[w]   = f->dyn_pos[k];
         }
         w++;
     }

@@ -734,8 +734,7 @@ typedef struct Flow {
        COW delta. */
     int   script_i;        /* position in this flow's one program sequence: a row of `dyn`, on [0, dyn_n) */
     /* One sequence and one address space: the document's own scripts are seeded as rows of `dyn` at creation
-       (flow_set_seed_hook), so HTML §4.12.1.1's "immediately execute the script element" is expressible at
-       every position. A position may be a script whose source has not arrived (engine.c's DYN_SCRIPT_SRC row
+       (flow_set_seed_hook), and every row takes the tail (engine.c's engine_queue_into). A position may be a script whose source has not arrived (engine.c's DYN_SCRIPT_SRC row
        holding the address), and the flow stops at it, which gives every document §4.12.1.1's order rather than
        reply order; one host fetch answers every flow parked on the address (engine_provide).
        Stopping at a row does not start its fetch: §4.12.1.1 "Processing model" step 33 fetches when the element
@@ -745,19 +744,6 @@ typedef struct Flow {
        each program in its sequence once and a preempted flow resumes its suspended frame; recompiling would
        re-execute side effects against a delta that already holds them. */
     int   last_compiled;   /* -1 until the flow compiles its first program */
-    /* Where a run of interposed programs has reached, so a second interposition at one slot goes behind the
-     * first. HTML §4.12.1.1 "Processing model"'s "prepare the script element" ends "Otherwise, immediately
-     * execute the script element el, even if other scripts are already executing", so two elements one program
-     * prepares run in the order prepared; expressing "inside" as the slot after the cursor alone would reverse
-     * them (both compute one slot, and the second shifts the first down).
-     * The witness is the base slot, not the cursor: `script_i + 1` inside a program and `script_i` between
-     * programs, so the row and a job running before it have different bases and a stale pair is reused only by
-     * a program whose interpositions belong behind it. No invalidation site is needed.
-     * "Inside a program" is the frame's kind (JS_FlowIsProgram), not the slot being occupied: a call or a module
-     * clone is between programs and stands at the end of the sequence. A per-row column cannot replace this,
-     * since a row an ancestor interposed also carries DYN_POS_IMMEDIATE. A fork carries it. */
-    int   imm_at;          /* the base slot `imm_next` was computed from; -1 while no run is open */
-    int   imm_next;        /* the slot the next immediate row of that run takes */
     /* The `dyn_id` of the row whose HTML §13.2.7 step 5.1 spin of the event loop has run, so the row's own
        continuation is not spun again; 0 names no row. A fork carries it; a replay re-derives it. */
     uint64_t spin_row;
@@ -796,8 +782,8 @@ typedef struct Flow {
        which of them the row compiles in. A serial and not a pointer, because a freed realm's address can be a
        later realm's. A fork copies it; the compile asserts it against doc_realm's answer. */
     uint64_t *dyn_realm;
-    /* Each row's name: the one fact about a row that a shift cannot change. §4.12.1.1's immediate execution
-       interposes rows below the cursor and §7.5.10's destroy removes them, so anything outside this table names
+    /* Each row's name: the one fact about a row that a shift cannot change. §7.5.10's destroy removes rows
+       below others, so anything outside this table names
        a row by this id, never by position (flow_dyn_row_by_id searches by value). Minted from one global clock
        and never reused, because sibling arms mint independently and a register entry a fork shares
        (solver/pending.h) must resolve to the same row in each. A fork copies it. The park writes it as it
@@ -851,13 +837,6 @@ typedef struct Flow {
        A borrowed node pointer, which the park writes as the seal's name for the node (cold.c's 'l' record). A
        snapshot fork copies it, sound because the sibling holds a reference on the node's DOM segment. */
     lxb_dom_element_t **dyn_el;
-    /* Whether each row is a task or the synchronous tail of the program that caused it (a DynPos, engine.h). The
-       microtask checkpoint is placed against it: HTML §8.1.4.4 "Calling scripts" performs the checkpoint when
-       the execution context stack empties, and a DYN_POS_IMMEDIATE row (§4.12.1.1's "immediately execute")
-       runs inside its causing program, so that program's checkpoint falls after the row; every other row is a
-       task and the checkpoint falls before it. Position alone cannot say which: an immediate row and an
-       appended one both land at the cursor when the queue was empty. */
-    unsigned char *dyn_pos;
     /* Whether the columns above are shared: NULL while this flow owns them alone, else the count every flow
        naming the same columns holds one of (a fork's arm takes its parent's table this way, so a member that has
        not written its rows since its birth costs no row of its own). Every write to the table goes through
@@ -1244,7 +1223,7 @@ void flow_priced_restore(Flow *f, int nr, const char *const *rn, const int *ra, 
 /* Does this flow hold a task older than the row at its cursor? §8.1.7.3 step 2.1's choice, answered from the
    stamps. `row_seq` is the cursor row's `dyn_run` (its arrival as a runnable item, never its name); the caller
    passes it because only the caller has established that a row exists (`seq_compiles`). Answers 0 when no task
-   may begin: a DYN_POS_IMMEDIATE row at the cursor, an outstanding microtask, or an empty queue. */
+   may begin: a live frame or compile, an outstanding microtask, or an empty queue. */
 int flow_task_precedes(const Flow *f, uint64_t row_seq);
 /* The pick, which is HTML §8.1.7.3 "Processing model"'s microtask checkpoint and not a FIFO pop: the oldest
    microtask if there is one, else the oldest task. Removed from the queue and returned owned. */
@@ -1682,8 +1661,8 @@ typedef struct {
      * exhaustive (two booleans over every member):
      *   `jobs_owed`   host-owed mark, so flow_pick refuses it (out of the order's index): it waits on the host.
      *   `jobs_framed` fails flow_stack_empty (HTML §8.1.4.4 "Calling scripts", clean up after running script
-     *                 step 3), which every job arm of flow_step is under: a live frame or a DYN_POS_IMMEDIATE row
-     *                 at the cursor, not `frame` alone. It waits on the member completing its unit of work, which
+     *                 step 3), which every job arm of flow_step is under: a live frame or a compile in progress,
+     *                 not `frame` alone. It waits on the member completing its unit of work, which
      *                 is benign only while frames end.
      *   `jobs_ready`  neither: it waits on rank alone. Its zero is two states, which `mem_unframed` separates: no
      *                 unframed member (frames are not ending), or unframed members holding no jobs.
@@ -2498,8 +2477,8 @@ int   flow_row_unstarted(const Flow *f, int k);
  * (without running those tasks)", on the queue JS_DropJobsForContext cannot see: a document's scripts are rows
  * of the running flow's program sequence, and a row is a task (§8.1.4.4 "Calling scripts" runs it; §4.12.1.1
  * "Processing model" queues it). Returns how many rows went, which the count above answered just before.
- * The running flow's rows only, since another timeline has not destroyed the document. It repairs `imm_at` and
- * `imm_next`, which are absolute; `script_i` and `last_compiled` are unaffected (see the note in the body). The
+ * The running flow's rows only, since another timeline has not destroyed the document. `script_i` and
+ * `last_compiled` are unaffected (see the note in the body). The
  * pending register needs no repair, since entries name rows by `dyn_id`; the walk drops the entries whose rows
  * go (HTML §7.5.11 "Aborting a document load" step 2's "Cancel any instances of the fetch algorithm in the
  * context of document"). Not pure: it frees rows and mutates the register, so never call it inside a

@@ -39396,7 +39396,7 @@ static int fixture_have_answers(void) {
  * of the host's loop and engine_request_park is honoured at the top of the very next engine_sched_slice, so the
  * state the predicate reads IS the state the park will walk — there is no gap for the scheduler to work in. The
  * gap it needs would have to be INSIDE a slice, and a slice does not end there: flow_perform moves the token
- * onto a program's row and APPENDS that program (DYN_POS_APPEND), which leaves the flow RUNNABLE, so a member
+ * onto a program's row and APPENDS that program at the tail, which leaves the flow RUNNABLE, so a member
  * holding a started operation can never be part of a stall (engine_host_owes) and never reaches the exhausted
  * exit. Of the slice's exits only the work quantum can end one mid-operation, and it is not a thing this
  * fixture states — where the quantum lands is a function of every flow's path before it, so a row resting on

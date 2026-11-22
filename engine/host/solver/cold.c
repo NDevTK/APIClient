@@ -2230,11 +2230,11 @@ static uint32_t g_park_body_n, g_park_cut_n;
    realm's and the element's seal names (0 for none), the row's id and arrival stamp, its address (NULL inline). */
 typedef struct {
     uint32_t body, realm, el;
-    int cand, type, pos;
+    int cand, type;
     const char *doc, *url;
     uint64_t id, run;
 } ParkRow;
-typedef struct { int script_i, last_compiled, imm_at, imm_next, n; uint64_t spin_row; ParkRow *row; } ParkRows;
+typedef struct { int script_i, last_compiled, n; uint64_t spin_row; ParkRow *row; } ParkRows;
 
 static void park_put_hexn(ParkPut put, void *arg, const char *s, size_t n)
 {
@@ -2254,14 +2254,14 @@ static void park_put_name(ParkPut put, void *arg, const char *s)
 static void park_rows_render(ParkPut put, void *arg, const ParkRows *r)
 {
     char b[160];
-    int n = snprintf(b, sizeof b, "l%d,%d,%d,%d,%llu,%d", r->script_i, r->last_compiled, r->imm_at, r->imm_next,
-                     (unsigned long long)r->spin_row, r->n);
+    int n = snprintf(b, sizeof b, "l%d,%d,%llu,%d", r->script_i, r->last_compiled, (unsigned long long)r->spin_row,
+                     r->n);
 
     put(b, (size_t)n, arg);
     for (int i = 0; i < r->n; i++) {
         const ParkRow *w = &r->row[i];
 
-        n = snprintf(b, sizeof b, ",%u,%d,%d,%d,%u,%u,%llu,%llu", w->body, w->cand, w->type, w->pos, w->realm, w->el,
+        n = snprintf(b, sizeof b, ",%u,%d,%d,%u,%u,%llu,%llu", w->body, w->cand, w->type, w->realm, w->el,
                      (unsigned long long)w->id, (unsigned long long)w->run);
         put(b, (size_t)n, arg);
         park_put_name(put, arg, w->doc);
@@ -2345,7 +2345,7 @@ static void park_rows_shared(const Flow *f, ParkCrossKinds *k)
    cross-session name. */
 static void park_rec_rows(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
 {
-    ParkRows r = { f->script_i, f->last_compiled, f->imm_at, f->imm_next, f->dyn_n, f->spin_row, NULL };
+    ParkRows r = { f->script_i, f->last_compiled, f->dyn_n, f->spin_row, NULL };
     int gaps = 0;
 
     r.row = calloc((size_t)f->dyn_n, sizeof *r.row);
@@ -2359,7 +2359,6 @@ static void park_rec_rows(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
         DCHECK(w->body || !dyn_body_decoded(f->dyn[i]), "a member's decoded body was not written before its rows");
         w->cand = f->dyn_cand[i];
         w->type = f->dyn_type[i];
-        w->pos = f->dyn_pos[i];
         w->doc = f->dyn_doc[i] ? world_doc_name(f->dyn_doc[i]) : NULL;
         w->url = f->dyn_url[i];
         DCHECK(!w->url || *w->url, "a program row's address is empty");
@@ -4328,11 +4327,9 @@ static void park_rows_read(JSContext *ctx, const char *p, const char *end, const
 
     r.script_i = (int)park_field_i64(&q, end, 0, INT32_MAX);
     r.last_compiled = (int)park_next_i64(&q, end, -1, INT32_MAX);
-    r.imm_at = (int)park_next_i64(&q, end, -1, INT32_MAX);
-    r.imm_next = (int)park_next_i64(&q, end, 0, INT32_MAX);
     r.spin_row = (uint64_t)park_next_i64(&q, end, 0, INT64_MAX);
     r.n = (int)park_next_i64(&q, end, 1, end - p);
-    CHECK(r.script_i <= r.n && r.last_compiled < r.n && r.imm_at <= r.n + 1 && r.imm_next <= r.n + 1,
+    CHECK(r.script_i <= r.n && r.last_compiled < r.n,
           "cold: an 'l' record's cursor stands outside its rows");
     r.row = calloc((size_t)r.n, sizeof *r.row);
     names = calloc((size_t)r.n * 2, sizeof *names);
@@ -4350,7 +4347,6 @@ static void park_rows_read(JSContext *ctx, const char *p, const char *end, const
         row->body = (uint32_t)park_next_i64(&q, end, 1, in->n);
         row->cand = (int)park_next_i64(&q, end, 0, DYN_KIND_N - 1);
         row->type = (int)park_next_i64(&q, end, 0, SCRIPT_TYPE_SPECULATIONRULES);
-        row->pos = (int)park_next_i64(&q, end, DYN_POS_APPEND, DYN_POS_IMMEDIATE);
         realm = (uint32_t)park_next_i64(&q, end, 0, UINT32_MAX);
         el = (uint32_t)park_next_i64(&q, end, 0, UINT32_MAX);
         row->id = (uint64_t)park_next_i64(&q, end, 1, INT64_MAX);
@@ -4777,7 +4773,6 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
         f->dyn = reclaim_malloc((size_t)n * sizeof *f->dyn);
         f->dyn_cand = reclaim_malloc((size_t)n);
         f->dyn_type = reclaim_malloc((size_t)n);
-        f->dyn_pos = reclaim_malloc((size_t)n);
         f->dyn_url = reclaim_malloc((size_t)n * sizeof *f->dyn_url);
         f->dyn_el = reclaim_malloc((size_t)n * sizeof *f->dyn_el);
         f->dyn_doc = reclaim_malloc((size_t)n * sizeof *f->dyn_doc);
@@ -4785,7 +4780,7 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
         f->dyn_id = reclaim_malloc((size_t)n * sizeof *f->dyn_id);
         f->dyn_run = reclaim_malloc((size_t)n * sizeof *f->dyn_run);
         f->dyn_token = reclaim_malloc((size_t)n * sizeof *f->dyn_token);
-        CHECK(f->dyn && f->dyn_cand && f->dyn_type && f->dyn_pos && f->dyn_url && f->dyn_el && f->dyn_doc &&
+        CHECK(f->dyn && f->dyn_cand && f->dyn_type && f->dyn_url && f->dyn_el && f->dyn_doc &&
                   f->dyn_realm && f->dyn_id && f->dyn_run && f->dyn_token,
               "cold: OOM restoring a member's program rows");
         for (int k = 0; k < n; k++) {
@@ -4794,7 +4789,6 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
             f->dyn[k] = dyn_body_ref(m->row_body[k]);
             f->dyn_cand[k] = (unsigned char)r->cand;
             f->dyn_type[k] = (unsigned char)r->type;
-            f->dyn_pos[k] = (unsigned char)r->pos;
             f->dyn_url[k] = m->row_url[k];
             m->row_url[k] = NULL;
             f->dyn_el[k] = m->row_el[k];
@@ -4809,8 +4803,6 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
         f->dyn_n = f->dyn_cap = n;
         f->script_i = m->rows.script_i;
         f->last_compiled = m->rows.last_compiled;
-        f->imm_at = m->rows.imm_at;
-        f->imm_next = m->rows.imm_next;
         f->spin_row = m->rows.spin_row;
     }
     for (int k = 0; k < m->paid_n; k++)

@@ -1048,9 +1048,7 @@ static JSValue g_sess_proxy = JS_UNDEFINED;
 #define DYN_DOC_TOP_LEVEL UINT32_MAX
 /* The root document's script inventory: a seed, not a sequence. Every flow's programs are rows of its own dyn
    table, and this is only the template each flow of this document is seeded from when created;
-   engine_seed_scripts is its one reader. One address space is required by HTML §4.12.1.1, whose "immediately
-   execute the script element el, even if other scripts are already executing" puts a program `eval`ed or
-   injected from the second-to-last `<script>` at a slot between two document scripts.
+   engine_seed_scripts is its one reader.
    The address is resolved once, here: §4.12.1.1 encoding-parses `src` once per element, and both the fetch
    (§8.1.4.2) and a module's record identity must get that answer. Resolving per seed would ask again under
    whichever flow's delta is applied, so one timeline's `<base href>` would re-point another's bundle.
@@ -5334,15 +5332,15 @@ static DynBody *reply_source_body(JSContext *ctx, JSValueConst reply, ScriptType
    Declared rather than moved: the queue belongs beside the other queue entries, the delivery beside the
    register it scans. */
 static void engine_queue(uint32_t doc, const char *body, size_t body_n, DynKind kind, ScriptType stype,
-                         const char *url, TaskSource src, DynPos pos);
+                         const char *url, TaskSource src);
 /* …and the same entry for a row an element put there (engine_queue_el below). */
 static void engine_queue_el(uint32_t doc, const char *body, size_t body_n, DynKind kind, ScriptType stype,
-                            const char *url, TaskSource src, DynPos pos, lxb_dom_element_t *el,
+                            const char *url, TaskSource src, lxb_dom_element_t *el,
                             int parser_inserted);
 /* …and the one for a caller already holding the decoded text as a shared body, which is every reply that
    arrives as a program: the delivery adopts the decode and hands it over without a second copy. */
 static void engine_queue_el_body(uint32_t doc, DynBody *body, DynKind kind, ScriptType stype, const char *url,
-                                 TaskSource src, DynPos pos, lxb_dom_element_t *el, int parser_inserted);
+                                 TaskSource src, lxb_dom_element_t *el, int parser_inserted);
 
 /* HTML §13.2.7 "The end": the parse's own scripts run before step 5's list, and step 5 runs before the
    DOMContentLoaded task is queued, so a parser-inserted script row's bytes reach a document whose
@@ -5539,7 +5537,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                     CHECK(u != NULL, "engine: OOM reading a failed injected script's address off its park");
                     engine_queue_el((uint32_t)pending_get_int(p, PEND_DOC), u, strlen(u), DYN_SCRIPT_FAILED,
                                     (ScriptType)pending_get_int(p, PEND_SCRIPT_TYPE), NULL,
-                                    TASK_SOURCE_NETWORKING, DYN_POS_APPEND, el,
+                                    TASK_SOURCE_NETWORKING, el,
                                     /*parser_inserted*/0);   /* the fetch already happened and FAILED */
                     JS_FreeCString(ctx, u);
                     JS_FreeValue(ctx, uv);
@@ -5651,7 +5649,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                    algorithm fetches a resource, if the fetching occurs in a non-blocking fashion then the
                    processing of the resource once some or all of the resource is available is performed by a
                    task." */
-                engine_queue_el_body(doc, b, DYN_PAGE_SCRIPT, st, u, TASK_SOURCE_NETWORKING, DYN_POS_APPEND,
+                engine_queue_el_body(doc, b, DYN_PAGE_SCRIPT, st, u, TASK_SOURCE_NETWORKING,
                                      lxb_dom_interface_element(en), /*parser_inserted*/0);   /* the reply is here */
                 dyn_body_unref(b);
                 JS_FreeValue(ctx, ev);
@@ -6259,10 +6257,6 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
            "a flow was forked while its program was still being compiled — branches are taken by running bytecode, "
            "so the fork came from inside the compiler or the mark outlived its row's compile");
     DCHECK(!sib->in_compile, "a freshly built sibling already stands inside a compile");
-    /* Where the program it stands in has already interposed (flow.h): the arm inherits the parent's `dyn` rows
-       and so their interpositions; without this pair it would compute its next immediate slot as if none had
-       happened. A pair, because `imm_next` means nothing without the cursor it was computed against. */
-    sib->imm_at = parent->imm_at; sib->imm_next = parent->imm_next;
     sib->spin_row = parent->spin_row;
     sib->replies_taken = parent->replies_taken;
     sib->replies_landed = parent->replies_landed;
@@ -8634,8 +8628,7 @@ static void engine_pending_docscript(Flow *f, int at, int parser_inserted) {
     e = pending_push(&f->pending, FLOW_PENDING_DOCSCRIPT, flow_path_forced(f), flow_path_pinned(f), flow_path_driven(f),
                      parser_inserted, flow_work_seq_next());
     /* Which row this park is for, by name: the row's `dyn_id` rather than its position, which holds only while
-       the set is fixed (solver/flow.h), and this entry outlives §4.12.1.1's immediate interposition and
-       §7.5.10's removal. */
+       the set is fixed (solver/flow.h), and this entry outlives §7.5.10's removal. */
     pending_set_int(e, PEND_SCRIPT_ROW, (int64_t)f->dyn_id[at]);
     /* Which document asked: the row's, whose realm the program compiles in. */
     pending_set_int(e, PEND_DOC, (int)f->dyn_doc[at]);
@@ -8652,7 +8645,6 @@ static void engine_pending_docscript(Flow *f, int at, int parser_inserted) {
    - `doc`, whose program it is (the realm it compiles in), since a flow runs programs of several documents;
    - `f`, the owner: a program the page caused belongs to the flow that ran the code, a joined document's own
      scripts to every flow standing when it joined;
-   - `pos` (engine.h's DynPos), because the slot a caused program takes is a step of the causing operation;
    - `stype` (which of §8.1.4.4's two algorithms evaluates it; SCRIPT_TYPE_CLASSIC is §8.1.4.4's answer for every
      row that is not an element's) and `url` (the address its bytes came from; NULL for an inline row, whose base
      URL §4.12.1.1 takes from the document);
@@ -8663,7 +8655,7 @@ static void engine_pending_docscript(Flow *f, int at, int parser_inserted) {
      which grades the request with it. It is the caller's to state: core/html/html_script.h's slot is unstated
      for a loaded document's own markup, exactly the parser-inserted population. */
 static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind, ScriptType stype,
-                              const char *url, char *token, TaskSource src, DynPos pos,
+                              const char *url, char *token, TaskSource src,
                               lxb_dom_element_t *el, int parser_inserted) {
     int at;
     /* A program queued with no flow would be dropped: there is no global queue, so the caller names the flow whose
@@ -8712,13 +8704,6 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
     DCHECK(src != TASK_SOURCE_UNSTATED,
            "a program was queued without stating its task source, or that none put it there — HTML §8.1.7.1 orders "
            "one source's work across carriers");
-    /* A task takes the tail of its source's queue (§8.1.7.1). The one position that is not the tail is reached by
-       queuing nothing, §4.12.1.1's "immediately execute the script element el, even if other scripts are already
-       executing", so an immediate row naming a task source confuses running a program in place with queuing one. */
-    DCHECKF(!task_source_is_task(src) || pos == DYN_POS_APPEND,
-            "a queued program named the %s task source and asked to run immediately — a task takes the tail of its "
-            "source's queue, and only a program run in place by its causing algorithm takes another position",
-            task_source_name(src));
     /* A cross-agent operation's row answers a peer's synchronous read, which no algorithm of the standard
        queued, so a source would order it against the page's tasks. */
     DCHECKF((kind != DYN_CROSS_AGENT_OP && kind != DYN_CROSS_AGENT_REPLAY) || src == TASK_SOURCE_NOT_A_TASK,
@@ -8738,72 +8723,26 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
         f->dyn_id = realloc(f->dyn_id, (size_t)f->dyn_cap * sizeof(uint64_t));
         f->dyn_run = realloc(f->dyn_run, (size_t)f->dyn_cap * sizeof(uint64_t));
         f->dyn_token = realloc(f->dyn_token, (size_t)f->dyn_cap * sizeof(char *));
-        f->dyn_pos = realloc(f->dyn_pos, (size_t)f->dyn_cap);
         CHECK(f->dyn && f->dyn_cand && f->dyn_type && f->dyn_url && f->dyn_el && f->dyn_doc && f->dyn_realm &&
               f->dyn_id &&
-              f->dyn_run && f->dyn_token && f->dyn_pos,
+              f->dyn_run && f->dyn_token,
               "engine: OOM dynamic-script queue");
     }
+    /* Every row takes the tail. A task takes the tail of its source's queue (HTML §8.1.7.1 "Definitions"), a
+       document's own scripts take it in §4.12.1.1's order, and the one position that is not the tail, §4.12.1.1
+       "Processing model"'s "immediately execute the script element el", queues nothing: its causing algorithm
+       runs the program in place (core/dom/element.c's tree steps, core/html/document_write.c's paused write). */
     at = f->dyn_n;
-    if (pos == DYN_POS_IMMEDIATE) {
-        /* "Immediately" is relative to the running program, so it means nothing for another flow: the slot is the
-           one after the cursor of the flow that has the thread. */
-        DCHECK(f == flow_running(),
-               "a program was queued to run immediately into a flow that is not running — `immediately` names the "
-               "slot after the causing program, which is in the running flow");
-        /* The cursor itself when no program is running, the slot after it when one is. A script element inserted
-           from a `.then` reaction is at the cursor; one inserted from a running <script> is after it. A live frame
-           is not a live program: `frame` holds three kinds of base (JS_FlowIsProgram), and a call (a driven
-           orphan, a §8.1.4.4 step 8 report, a §6.10.1 task) or a clone of a module body is not a row, so for both
-           the slot is the cursor, matching the frameless parent of such an arm (an arm queuing at a different
-           slot from the timeline it continues would be a reorder). Those bases stand with the cursor at the end
-           of the sequence, so `script_i + 1` would be `dyn_n + 1` and fail the CHECK below on an ordinary page
-           (an SSR hydration shim's inline <script> from a module body). `flow_frame(f) &&` stays: JS_FlowIsProgram needs
-           a base to read. */
-        at = (flow_frame(f) && JS_FlowIsProgram((JSValue *)flow_frame(f))) ? f->script_i + 1 : f->script_i;
-        /* Behind what has already been interposed at that slot: two elements one program prepares run in the order
-           prepared (HTML §4.12.1.1's "immediately execute the script element" happens inside the causing
-           program), so `document.write("<script>a()</script><script>b()</script>")` and two `appendChild`s run
-           `a` then `b`. The witness is the base slot, not the cursor: a frameless job at cursor i and the framed
-           program at cursor i-1 share base i, correctly, since the job's script goes behind that program's; the
-           framed program at cursor i has base i+1 and starts a fresh run. No per-row column could do this (flow.h):
-           a row an ancestor interposed is DYN_POS_IMMEDIATE too. */
-        if (f->imm_at == at) at = f->imm_next;
-        else                 f->imm_at = at;
-        f->imm_next = at + 1;
-        /* The upper bound: the cursor names the row the flow is at, so the slot after it is at most one past the
-           last row. A CHECK because a larger index would memmove outside the arrays. */
-        CHECK(at <= f->dyn_n,
-              "a program's immediate slot is past the end of the flow's queue — the slot after the cursor is at most "
-              "one past the last row");
-        /* Rows may shift under an outstanding reply: the register names a row by `dyn_id` (solver/flow.h), which
-           survives every shift (§7.5.10's removal walk in flow.c is the twin). */
-    }
     /* The row must be somewhere this flow can still reach. A row below the cursor is never compiled (flow_step's
        ladder walks forward from `script_i`) and flow_programs_unstarted_for_document, which selects
        `k >= script_i`, does not count it, so §7.5.10 step 5 would remove nothing for it; the program would vanish
        silently. Asked of the flow being queued into, not the running one: engine_perform appends to every live
-       timeline, including flows that may never step again. It is a real check: the immediate arm derives `at`
-       from the cursor, while an append takes `dyn_n` and consults the cursor nowhere. */
+       timeline, including flows that may never step again. */
     DCHECKF(at >= f->script_i,
             "a program was queued into slot %d of a flow whose cursor stands at %d — the queue walks forward from "
             "the cursor, so this row would never run or be counted; find what advanced the cursor past `dyn_n` "
             "(ENGINE_LEAVE_ROW is the one place that can)",
             at, f->script_i);
-    if (at < f->dyn_n) {
-        size_t tail = (size_t)(f->dyn_n - at);
-        memmove(&f->dyn[at + 1],       &f->dyn[at],       tail * sizeof(DynBody *));
-        memmove(&f->dyn_cand[at + 1],  &f->dyn_cand[at],  tail);
-        memmove(&f->dyn_type[at + 1],  &f->dyn_type[at],  tail);
-        memmove(&f->dyn_url[at + 1],   &f->dyn_url[at],   tail * sizeof(char *));
-        memmove(&f->dyn_el[at + 1],    &f->dyn_el[at],    tail * sizeof(lxb_dom_element_t *));
-        memmove(&f->dyn_doc[at + 1],   &f->dyn_doc[at],   tail * sizeof(uint32_t));
-        memmove(&f->dyn_realm[at + 1], &f->dyn_realm[at], tail * sizeof(uint64_t));
-        memmove(&f->dyn_id[at + 1],    &f->dyn_id[at],    tail * sizeof(uint64_t));
-        memmove(&f->dyn_run[at + 1],   &f->dyn_run[at],   tail * sizeof(uint64_t));
-        memmove(&f->dyn_token[at + 1], &f->dyn_token[at], tail * sizeof(char *));
-        memmove(&f->dyn_pos[at + 1],   &f->dyn_pos[at],   tail);
-    }
     /* One reference, not one copy, so nothing here can fail for memory: a row costs a pointer whatever the
        program's size, and a document's bundle costs one buffer however many timelines run it. */
     f->dyn[at] = dyn_body_ref(body);
@@ -8825,20 +8764,15 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
 
         f->dyn_realm[at] = rr ? JS_GetContextSerial(rr) : 0;
     }
-    /* The row is named at creation and never again (the shift above carried every moved row's name), and the
-       name is also its arrival stamp (solver/flow.c's g_work_seq), so flow_step orders the row against this
-       flow's queued callbacks. It is taken when the row joins the sequence, not when its bytes were asked for.
-       An interposed row is therefore younger than rows below the cursor, which is never consulted: it is
-       DYN_POS_IMMEDIATE, so flow_stack_empty is false and no task may begin in front of it. */
+    /* The row is named at creation and never again (a removal that compacts the table carries each name), and
+       the name is also its arrival stamp (solver/flow.c's g_work_seq), so flow_step orders the row against this
+       flow's queued callbacks. It is taken when the row joins the sequence, not when its bytes were asked for. */
     f->dyn_id[at] = flow_work_seq_next();
     /* Its arrival as a runnable work item is the same instant for every kind but one, so it is assigned from
        `dyn_id` and the two are equal by construction. A DYN_SCRIPT_SRC row is not runnable until its bytes
        return; flow_deliver_one_reply re-mints this column at the two lines that take a row out of that kind. */
     f->dyn_run[at] = f->dyn_id[at];
     f->dyn_token[at] = token;   /* moved: one allocation from engine_perform to flow_answer_perform */
-    /* The position is kept, not consumed: flow_checkpoint_due reads it, because §4.12.1.1's immediate program ran
-       inside the causing program and §8.1.4.4's checkpoint is owed only once that program's stack empties. */
-    f->dyn_pos[at] = (unsigned char)pos;
     f->dyn_n++;
     /* The parser-inserted flag is carried for the fetch a row owes, and only an address row owes one, so `0` at every other entry is a statement about
        the row; a kind that grows a fetch later crashes here instead of being graded on a flag nobody set. */
@@ -8857,10 +8791,10 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
    releases its reference, as engine_queue_into's caller does, so one program queued in several places is paid
    for once. */
 static void engine_queue_el_body(uint32_t doc, DynBody *body, DynKind kind, ScriptType stype, const char *url,
-                                 TaskSource src, DynPos pos, lxb_dom_element_t *el, int parser_inserted) {
+                                 TaskSource src, lxb_dom_element_t *el, int parser_inserted) {
     Flow *f = flow_running();   /* the running flow owns the lazy chunk it loads */
     DCHECK(f != NULL, "a program was queued with no flow running");
-    engine_queue_into(f, doc, body, kind, stype, url, NULL, src, pos, el, parser_inserted);
+    engine_queue_into(f, doc, body, kind, stype, url, NULL, src, el, parser_inserted);
 }
 
 /* The row a caller holds as unshared bytes: a `javascript:` URL, an @S candidate, a cross-agent operation's
@@ -8869,7 +8803,7 @@ static void engine_queue_el_body(uint32_t doc, DynBody *body, DynKind kind, Scri
    `<script>`'s text is whatever the page assigned; none went through HTML §13.2.5.4 Script data state (which
    emits U+FFFD for a NUL), so each can hold one. */
 static void engine_queue_el(uint32_t doc, const char *body, size_t body_n, DynKind kind, ScriptType stype,
-                            const char *url, TaskSource src, DynPos pos, lxb_dom_element_t *el,
+                            const char *url, TaskSource src, lxb_dom_element_t *el,
                             int parser_inserted) {
     DynBody *b;
 
@@ -8877,7 +8811,7 @@ static void engine_queue_el(uint32_t doc, const char *body, size_t body_n, DynKi
                          "entry would be a slot the compile below dereferences");
     b = dyn_body_new(body, body_n);
     CHECK(b, "engine: OOM dynamic-script body");
-    engine_queue_el_body(doc, b, kind, stype, url, src, pos, el, parser_inserted);
+    engine_queue_el_body(doc, b, kind, stype, url, src, el, parser_inserted);
     dyn_body_unref(b);
 }
 
@@ -8886,10 +8820,10 @@ static void engine_queue_el(uint32_t doc, const char *body, size_t body_n, DynKi
    `currentScript` stays null while they run. A separate entry so a caller holding an element cannot pass none by
    omission. */
 static void engine_queue(uint32_t doc, const char *body, size_t body_n, DynKind kind, ScriptType stype,
-                         const char *url, TaskSource src, DynPos pos) {
+                         const char *url, TaskSource src) {
     /* No element, so no parser-inserted flag (§4.12.1.1 gives it to `script` elements); a statement about the
        row. */
-    engine_queue_el(doc, body, body_n, kind, stype, url, src, pos, NULL, /*parser_inserted*/0);
+    engine_queue_el(doc, body, body_n, kind, stype, url, src, NULL, /*parser_inserted*/0);
 }
 
 /* A document's script inventory appended as rows of one flow's sequence: the root document's seeding
@@ -8934,7 +8868,7 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
             /* The task is queued by the row's step, in this flow's own world, at the place the parser would
                have prepared the element. */
             engine_queue_into(f, doc, rows[i].body, DYN_SCRIPT_FAILED, rows[i].type, NULL, NULL,
-                              TASK_SOURCE_NOT_A_TASK, DYN_POS_APPEND, rows[i].el, /*parser_inserted*/0);
+                              TASK_SOURCE_NOT_A_TASK, rows[i].el, /*parser_inserted*/0);
             queued++;
             continue;
         }
@@ -8960,7 +8894,7 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
         if (rows[i].body) {
             /* No fetch is owed: the row's source text is in the table. */
             engine_queue_into(f, doc, rows[i].body, DYN_PAGE_SCRIPT, rows[i].type, rows[i].url,
-                              NULL, TASK_SOURCE_NOT_A_TASK, DYN_POS_APPEND, rows[i].el,
+                              NULL, TASK_SOURCE_NOT_A_TASK, rows[i].el,
                               /*parser_inserted*/0);
             queued++;
         } else {
@@ -8980,7 +8914,7 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
                on RootScript, written by both builders from what the host said. Absence shows as: a builder
                accepting an element for a row no parser produced grades that row's program load `observed`. */
             engine_queue_into(f, doc, addr, DYN_SCRIPT_SRC, rows[i].type, NULL, NULL,
-                              TASK_SOURCE_NOT_A_TASK, DYN_POS_APPEND, rows[i].el,
+                              TASK_SOURCE_NOT_A_TASK, rows[i].el,
                               /*parser_inserted*/rows[i].el != NULL);
             dyn_body_unref(addr);
             queued++;
@@ -9279,7 +9213,7 @@ void engine_note_net_prog_fetch_queued(void) { g_net_prog_fetch_queued++; }
 void engine_note_net_prog_xhr_ask(void)      { g_net_prog_xhr_asks++; }
 void engine_note_net_prog_xhr_queued(void)   { g_net_prog_xhr_queued++; }
 
-/* A program whose bytes came from a response: a task, so the tail is its position (engine.h's DynPos), and a
+/* A program whose bytes came from a response: a task, so the tail is its position (engine_queue_into), and a
    classic script, §8.1.4.4's answer for a program with no `<script>` behind it (engine_queue_element_script takes
    the element's type). §8.1.4.2 creates the script with the response's URL and §8.1.4.1 Scripts makes it the base
    URL ("the URL from which the script was obtained, for external scripts"), so the address is required: the
@@ -9296,8 +9230,7 @@ void engine_queue_fetched_script(uint32_t doc, const char *body, size_t body_n, 
     /* The total, raised at the one entry where a program from a response is born. Its row is a DYN_PAGE_SCRIPT like
        the document's own, so the kind cannot carry this; a caller is counted by calling, and engine_frontier_census compares the door arms against it. */
     g_net_prog_queued++;
-    engine_queue(doc, body, body_n, DYN_PAGE_SCRIPT, SCRIPT_TYPE_CLASSIC, url, TASK_SOURCE_NETWORKING,
-                 DYN_POS_APPEND);
+    engine_queue(doc, body, body_n, DYN_PAGE_SCRIPT, SCRIPT_TYPE_CLASSIC, url, TASK_SOURCE_NETWORKING);
 }
 
 /* The row a `<script>` element put there: the same position plus the element's type, since §4.12.1.1's "execute
@@ -9315,8 +9248,7 @@ void engine_queue_element_script(uint32_t doc, const char *body, size_t body_n, 
     DCHECK(el != NULL, "a `<script>` element's program was queued with no element — the element-less entry is "
                        "engine_queue_fetched_script");
     /* No fetch is owed, so no parser-inserted flag (engine_queue_into asserts only an address row carries one). */
-    engine_queue_el(doc, body, body_n, DYN_PAGE_SCRIPT, stype, NULL, TASK_SOURCE_NOT_A_TASK,
-                    DYN_POS_APPEND, el, /*parser_inserted*/0);
+    engine_queue_el(doc, body, body_n, DYN_PAGE_SCRIPT, stype, NULL, TASK_SOURCE_NOT_A_TASK, el, /*parser_inserted*/0);
 }
 
 /* The external sibling, at the same kind of position with only an address (DYN_SCRIPT_SRC). The caller resolved
@@ -9332,8 +9264,7 @@ void engine_queue_docscript_url(uint32_t doc, const char *url, ScriptType stype,
     /* Its length is its `strlen`: script_src_absolute serialized it (URL §4.5), through percent-encode sets
        containing U+0000 (URL §1.3), and flow_deliver_one_reply asserts the pair again where the body becomes a C
        string. */
-    engine_queue_el(doc, url, strlen(url), DYN_SCRIPT_SRC, stype, NULL, TASK_SOURCE_NOT_A_TASK,
-                    DYN_POS_APPEND, el, parser_inserted);
+    engine_queue_el(doc, url, strlen(url), DYN_SCRIPT_SRC, stype, NULL, TASK_SOURCE_NOT_A_TASK, el, parser_inserted);
 }
 
 int engine_running_javascript_url_holding(const char *s, size_t n) {
@@ -9358,7 +9289,7 @@ int engine_running_javascript_url_holding(const char *s, size_t n) {
 void engine_queue_javascript_url(uint32_t doc, const char *body, size_t body_n) {
     /* Classic: step 6 says "creating a classic script". */
     engine_queue(doc, body, body_n, DYN_JAVASCRIPT_URL, SCRIPT_TYPE_CLASSIC, NULL,
-                 TASK_SOURCE_NAVIGATION_AND_TRAVERSAL, DYN_POS_APPEND);
+                 TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
 }
 
 /* A host instrument's program, queued into every live timeline (engine.h). Nothing runs inside this call: it is
@@ -9395,7 +9326,7 @@ void engine_request_dump(const char *program) {
             continue;
         }
         engine_queue_into(f, DYN_DOC_TOP_LEVEL, b, DYN_VALUE_DUMP, SCRIPT_TYPE_CLASSIC,
-                          NULL, NULL, TASK_SOURCE_NOT_A_TASK, DYN_POS_APPEND, NULL,
+                          NULL, NULL, TASK_SOURCE_NOT_A_TASK, NULL,
                           /*parser_inserted*/0);   /* the host's own text, and no element */
         flow_clear_host_owed(f);
     }
@@ -9568,7 +9499,7 @@ static void flow_perform(JSContext *ctx, Flow *f)
         CHECK(prog != NULL, "engine: OOM making the body of a cross-agent operation's program");
         /* No element: this is the engine's own text, so the peer document's §3.1.7 `currentScript` stays null. */
         engine_queue_into(f, doc, prog, own ? DYN_CROSS_AGENT_OP : DYN_CROSS_AGENT_REPLAY, SCRIPT_TYPE_CLASSIC,
-                          NULL, own, TASK_SOURCE_NOT_A_TASK, DYN_POS_APPEND, NULL,
+                          NULL, own, TASK_SOURCE_NOT_A_TASK, NULL,
                           /*parser_inserted*/0);   /* a peer's operation, and no element */
         dyn_body_unref(prog);
     }
@@ -10197,8 +10128,8 @@ static int engine_enqueue_job(JSContext *ctx, JSJobFunc *fn, int argc, JSValueCo
     /* Which task source put it here (HTML §8.1.7.1's `source`), asserted at the one site that takes ownership of a
        queued callback, as engine_queue_into asserts it where rows are made, so each carrier states its source.
        Two-sided: a producer that never stated one reaches a task queue with the sentinel and fires here; a source
-       stated for a microtask is caught in js_enqueue, which knows which queue it uses. `task_source_is_task(src)` is
-       deliberately not asserted: this engine queues as tasks several fires its standard states as synchronous
+       stated for a microtask is caught in js_enqueue, which knows which queue it uses. That the source names a task
+       is deliberately not asserted: this engine queues as tasks several fires its standard states as synchronous
        steps of a running algorithm (core/events/event_target.h at `event_target_fire`), and each declares
        TASK_SOURCE_NOT_A_TASK, so that population is greppable at the JS_EnqueueCallTask call sites. */
     DCHECKF(!is_task || task_source_stated(src),
@@ -11535,8 +11466,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 return 0;
             }
             /* The flow's sequence, one table: every row is an HTML §4.12.1.1 position of some document of this agent,
-               inline or external, with a type and an address, so §4.12.1.1's immediate interposition has a position
-               (engine_queue_into). */
+               inline or external, with a type and an address. */
             if (f->script_i < f->dyn_n) {
                 DynBody *rb = f->dyn[f->script_i];
 
@@ -11569,8 +11499,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     {
                         /* Read outside the condition, under the dev guard: pending_ready reads the register's
                            `length`, which interns an atom. flow_stack_empty is the other half of the networking
-                           arm's conjunction; a DYN_SCRIPT_SRC row is queued DYN_POS_APPEND at both sites that
-                           create one, so an immediate row cannot be how this line was reached. */
+                           arm's conjunction, and a flow standing on a row holds no frame and is in no compile. */
                         int ready = flow_pending_ready(f);
                         int behind = ready && flow_task_precedes(f, flow_pending_ready_next_seq(f));
                         DCHECK(flow_stack_empty(f) && (!ready || behind || flow_reply_held(f)),
@@ -11740,10 +11669,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 }
                 /* What is left on the queue is a task (HTML §8.1.7.3 Processing model step 2, whose 2.3 takes "the
                  * first runnable task in taskQueue" and 2.6 performs its steps). The checkpoint above consumes every
-                 * microtask before any program and declines only for an immediate row (flow_stack_empty's second
-                 * half), which would have set `seq_compiles`. A DYN_SCRIPT_SRC row at the cursor (the other row a
-                 * flow can stand on without compiling) is queued DYN_POS_APPEND at both creating sites, so it is
-                 * never immediate, and the assert below holds.
+                 * microtask before any program, and a flow reaching this arm holds no frame, so the assert below
+                 * holds.
                  *
                  * The two queues partition by carrier (`dyn` holds programs, `jobs` C callbacks), while HTML §8.1.7.1
                  * Definitions partitions by source ("For each event loop, every task source must be associated with
@@ -11760,8 +11687,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
                  * A microtask is taken by the checkpoint arm above the sequence (on the holder's next step), a task
                  * only by this arm (on a step that starts no program); `jobsReadyTask`/`jobsReadyMicro` (flow.h's
                  * `jobs_ready_task`) say which arm declined a backlog, not what the order should be. The DCHECK
-                 * below catches the naive repair of hoisting this arm above the sequence, which would reach it with
-                 * an immediate row at the cursor holding a microtask; flow_task_precedes answers 0 under a non-empty
+                 * below catches the naive repair of hoisting this arm above the sequence, which would reach it
+                 * holding a microtask; flow_task_precedes answers 0 under a non-empty
                  * stack and under an outstanding microtask, so the arrival comparison keeps those states out of
                  * this arm. */
                 DCHECK(!flow_job_microtask(f),

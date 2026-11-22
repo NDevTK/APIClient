@@ -389,9 +389,8 @@ typedef struct {
      * flow ever reaching an empty stack — and no row of this census separated them.
      *
      * AND `framed` IS NOT THIS NUMBER, WHICH IS THE PART THAT LOOKS DERIVABLE AND IS NOT. The guard is
-     * flow_stack_empty (solver/flow.h), and that is a CONJUNCTION: no live frame, AND the row at the cursor is
-     * not a DYN_POS_IMMEDIATE one — §4.12.1.1 "Processing model"'s "immediately execute the script element",
-     * which runs INSIDE the program that inserted it and so does not empty the stack either. `framed` answers
+     * flow_stack_empty (solver/flow.h), and that is a CONJUNCTION: no live frame, AND no compile of the row in
+     * progress (§8.1.4.3 parses inside the task that creates the script). `framed` answers
      * the first half only, so `flows - framed` is an UPPER BOUND on `stack_empty` and a reader who takes it for
      * the count is reading a different question's answer. That is why this is asked through the predicate the
      * arm itself is guarded on rather than recomputed here.
