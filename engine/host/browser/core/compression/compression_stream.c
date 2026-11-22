@@ -376,8 +376,9 @@ static int js_cc_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     {
         CompressionStreamData *d = JS_GetOpaque(s->obj, g_cs_class);
         DCHECK(d != NULL, "a CompressionStream constructor lost its own object between two stages");
-        JS_FreeValue(ctx, d->transform);
-        d->transform = out;   /* step 5's "Set this's transform" */
+        /* A later stage than the record's mint, which a fork may have shared between arms: captured first. */
+        cow_capture_host_record(s->obj, d, &CS_REC);
+        cow_record_set(ctx, s->obj, d, &CS_REC, &d->transform, out);   /* step 5's "Set this's transform" */
     }
     STEP_GOTO(hdr->stage, CC_DONE, &s->phase, NULL);
     *presult = s->obj;
