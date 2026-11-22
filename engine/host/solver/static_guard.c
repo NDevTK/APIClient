@@ -444,8 +444,11 @@ StaticGuardMode static_guard_mode(void) { return g_sg_mode; }
 void static_guard_record_open(const void *p, size_t n) {
     uintptr_t lo, hi;
 
-    /* A record a component still allocates outside the arena is not guarded, so there is nothing to open. */
-    if (g_sg_state != SG_READY || !g_sg_step || !n || !sg_in_records((uintptr_t)p)) return;
+    /* A record a component still allocates outside the arena is not guarded, so there is nothing to open. The
+       arena's carved extent is asked now (c_alloc_record_size), not as the last protection read it: a record on a
+       page carved since is writable only until a re-arm inside the step protects that page too, and the re-arm
+       reopens what this list holds. */
+    if (g_sg_state != SG_READY || !g_sg_step || !n || !g_sg_rec_on || !c_alloc_record_size(p)) return;
     lo = (uintptr_t)p & ~(uintptr_t)(g_sg_page - 1);
     hi = ((uintptr_t)p + n + (uintptr_t)g_sg_page - 1) & ~(uintptr_t)(g_sg_page - 1);
     /* Kept for the rest of the step, also while no capture route is current, since arming re-protects the arena;
