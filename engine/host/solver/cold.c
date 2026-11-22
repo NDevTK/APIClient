@@ -1122,12 +1122,12 @@ static void park_doc_agrees(void)
                g_parked_census.cuts + g_parked_census.program_rows + g_parked_census.sources +
                g_parked_census.gapsets + g_parked_census.decisions + g_parked_census.paid +
                g_parked_census.replies + g_parked_census.chains + g_parked_census.trails +
-               g_parked_census.performed + g_parked_census.joins;
+               g_parked_census.performed + g_parked_census.joins + g_parked_census.declines;
 
     DCHECKF(g_park_recs == sum,
             "the park document holds %ld record(s) and its census accounts for %ld — g %ld, s %ld, f %ld, "
             "c %ld, w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, u %ld, "
-            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld. A record kind was written without counting itself, so every host "
+            "a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, D %ld. A record kind was written without counting itself, so every host "
             "that asks what this residue carries is told a kind that ran did not, and a census nobody can check "
             "is a census anybody can state",
             g_park_recs, sum, gen, g_parked_census.segs, g_parked_census.flows, g_parked_census.cands,
@@ -1138,7 +1138,7 @@ static void park_doc_agrees(void)
             g_parked_census.program_bodies, g_parked_census.cuts, g_parked_census.program_rows,
             g_parked_census.sources, g_parked_census.gapsets, g_parked_census.decisions, g_parked_census.paid,
             g_parked_census.replies, g_parked_census.chains, g_parked_census.trails, g_parked_census.performed,
-            g_parked_census.joins);
+            g_parked_census.joins, g_parked_census.declines);
 }
 
 /* EMIT `seg` AND EVERY UNEMITTED SEGMENT BELOW IT, base first, and answer its ordinal. Iterative and not
@@ -1280,7 +1280,8 @@ static void park_rows_put(char **buf, size_t *len, char kind, const char *a, con
 static int park_row_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 /* One flow's 'r' rows, sorted since their order carries nothing, then its 'm' rows in queue order, which the
-   reader keeps, then its 'M' and 'J' rows in take order and its 'Q' rows in queue order. malloc'd, the caller's. */
+   reader keeps, then its 'M' and 'J' rows in take order, its 'Q' rows in queue order and its 'D' rows in take order.
+   malloc'd, the caller's. */
 static char *park_rows_text(const Flow *f)
 {
     JSContext *qctx = pending_ctx();
@@ -1345,11 +1346,18 @@ static char *park_rows_text(const Flow *f)
         snprintf(due, sizeof due, "%lld", (long long)f->join_qdue[k]);
         park_rows_put(&out, &len, 'Q', world_doc_name(f->join_q[k]), due);
     }
+    for (k = 0; k < f->decl_log_n; k++) {
+        char at[24];
+
+        snprintf(at, sizeof at, "%lld", (long long)f->decl_slot[k]);
+        park_rows_put(&out, &len, 'D', at, f->decl_req[k]);
+        park_rows_put(&out, &len, 'D', at, f->decl_why[k]);
+    }
     return out;
 }
 
-/* Whether two parked flows write the same 'r', 'm', 'M', 'J' and 'Q' rows: the rest of what a recipe replays beside
-   its path. */
+/* Whether two parked flows write the same 'r', 'm', 'M', 'J', 'Q' and 'D' rows: the rest of what a recipe replays
+   beside its path. */
 static int park_rows_equal(const Flow *a, const Flow *b)
 {
     char *ta = park_rows_text(a), *tb = park_rows_text(b);
@@ -3276,6 +3284,19 @@ void cold_park_flow(Flow *f)
         park_str(due);
         park_hex(world_doc_name(f->join_q[k]));
         g_parked_census.joins++;
+    }
+    /* And the trusted zone's refusals its path took, in take order, as `D<park slot>,<request hex>,<reason hex>`
+       (flow.h's `decl_slot`): a replay answers the park at that slot with the reason. */
+    for (int k = 0; k < f->decl_log_n; k++) {
+        char at[24];
+
+        park_open_rec();
+        snprintf(at, sizeof at, "D%lld,", (long long)f->decl_slot[k]);
+        park_str(at);
+        park_hex(f->decl_req[k]);
+        park_str(",");
+        park_hex(f->decl_why[k]);
+        g_parked_census.declines++;
     }
     /* AND THE DOCUMENT STILL ADDS UP AFTER THE LAST RECORD THIS FLOW WROTE. park_open_rec asks BEFORE a
        record and so can never see one, and a host that calls only this primitive — a PARTIAL self-park under
@@ -5402,6 +5423,35 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             engine_join_rebuilt(last_flow, name, (int64_t)at, kind == 'J' && m.restores && *q == '1', kind == 'Q');
             free(name);
             c->joins++;
+        } else if (kind == 'D') {
+            /* A refusal the flow written before it took, which its replay answers at the park it names.
+               Named residual. Not covered: under another build the record is skipped, since a park slot is the
+               park's ordinal on the path the recording build ran. Next diff builds: the refusal named by its
+               request's identity and that request's ordinal among the path's parks of it. Absence shows as: a
+               member resumed under another build whose path took a refusal leaves it at decide.c's
+               dec_leave_path. */
+            const char *comma;
+            char *req, *why, *ep;
+            long long slot;
+
+            DCHECK(last_flow != NULL && m.f == last_flow,
+                   "a park document holds a refusal before any flow — a 'D' record belongs to the flow written "
+                   "immediately before it");
+            slot = strtoll(q, &ep, 10);
+            CHECK(ep > q && ep < end && *ep == ',' && slot > 0, "cold: a 'D' record does not state its park slot");
+            for (comma = ep + 1; comma < end && *comma != ','; comma++)
+                ;
+            CHECK(comma < end, "cold: a 'D' record does not state the refusal's reason after its request");
+            c->declines++;
+            if (!c->same_build) {
+                c->declines_skipped++;
+            } else {
+                req = park_unhex(ep + 1, comma);
+                why = park_unhex(comma + 1, end);
+                engine_decline_rebuilt(last_flow, (int64_t)slot, req, why);
+                free(req);
+                free(why);
+            }
         } else if (kind == 'k') {
             /* The counters the parked path had reached, for the flow written immediately before (park_rec_counters). */
             FlowPathCounters pc;
@@ -5967,10 +6017,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                     c->worlds + c->orphans + c->commits + c->delivers + c->counters + c->born + c->heapsegs +
                     c->heads + c->scripts + c->pin_segs + c->pin_blobs + c->registers + c->scalars + c->assumed +
                     c->program_bodies + c->cuts + c->program_rows + c->sources + c->gapsets + c->decisions +
-                    c->paid + c->replies + c->chains + c->trails + c->performed,
+                    c->paid + c->replies + c->chains + c->trails + c->performed + c->joins + c->declines,
             "the rebuild read %ld record(s) and its census accounts for %ld — s %ld, f %ld, c %ld "
             "(+%ld withdrawn), w %ld, o %ld, r %ld, m %ld, k %ld, b %ld, h %ld, p %ld, j %ld, q %ld, n %ld, e %ld, "
-            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld. A "
+            "u %ld, a %ld, y %ld, z %ld, l %ld, t %ld, i %ld, x %ld, P %ld, R %ld, W %ld, T %ld, M %ld, J+Q %ld, "
+            "D %ld. A "
             "record kind was parsed without counting itself, so every host asking which arms of this grammar ran "
             "is told a kind that ran did not, and a census nobody can check is a census anybody can state",
             recs,
@@ -5978,12 +6029,12 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                 c->delivers + c->counters + c->born + c->heapsegs + c->heads + c->scripts + c->pin_segs +
                 c->pin_blobs + c->registers + c->scalars + c->assumed + c->program_bodies + c->cuts +
                 c->program_rows + c->sources + c->gapsets + c->decisions + c->paid + c->replies + c->chains +
-                c->trails + c->performed,
+                c->trails + c->performed + c->joins + c->declines,
             c->segs, c->flows, c->cands, c->cands_withdrawn,
             c->worlds, c->orphans, c->commits, c->delivers, c->counters, c->born, c->heapsegs, c->heads,
             c->scripts, c->pin_segs, c->pin_blobs, c->registers, c->scalars, c->assumed, c->program_bodies, c->cuts,
             c->program_rows, c->sources, c->gapsets, c->decisions, c->paid, c->replies, c->chains, c->trails,
-            c->performed);
+            c->performed, c->joins, c->declines);
     DCHECK(c->replies == c->replies_identical + c->replies_differ + c->replies_skipped,
            "an 'R' record was counted with no outcome");
     DCHECK(c->decisions == c->decisions_identical + c->decisions_differ, "an 'x' record was counted with no outcome");

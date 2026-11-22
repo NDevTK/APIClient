@@ -745,6 +745,7 @@ typedef struct {
     long trails;      /* 'T': its reply trail (park_rec_trail), after its 'P', one per member that holds one */
     long performed;   /* 'M': each operation its path took (flow.h's `op_log`), after its 'm' records */
     long joins;       /* 'J' and 'Q': each join its path took, then each it is owed (flow.h's `join_log`), after 'M' */
+    long declines;    /* 'D': each refusal its path took (flow.h's `decl_slot`), after its 'J' and 'Q' records */
     long replies;     /* 'R': the reply records registers name (park_rec_reply), once per document */
 } ColdParked;
 void cold_parked(ColdParked *out);
@@ -1082,6 +1083,8 @@ typedef struct {
     long performed;
     /* The 'J' and 'Q' records, each appended to the joins of the flow before it. */
     long joins;
+    /* The 'D' records: under the same build each appended to the refusals of the flow before it, else skipped. */
+    long declines, declines_skipped;
     /* The 'R' records: under the same build, each added to this session's store and its reply written again
        identical to the record's bytes or not; skipped under another. `register_replies` counts the parks of the
        'e' records read that name one, each resolved to the record an 'R' rebuilt. */

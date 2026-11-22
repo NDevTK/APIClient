@@ -319,6 +319,130 @@ static void pending_mark_unaddressed(JSContext *ctx, JSValueConst e, JSValueCons
     pending_set(e, PEND_ADDRESS_URL, current);
 }
 
+/* The refusals a path took (flow.h's `decl_slot`, `decl_req`, `decl_why`). A park slot is the park's ordinal on its
+   path (pending_park_request), so a slot names one park of the path and a replay below its parked coordinate makes
+   that park again under the same slot. */
+
+/* The request a keyed park names, as `method url`. malloc'd, the caller's. */
+static char *decline_req_name(JSContext *ctx, JSValueConst e)
+{
+    JSValue mv = pending_get(e, PEND_METHOD), uv = pending_get(e, PEND_URL);
+    const char *m = JS_ToCString(ctx, mv), *u = JS_ToCString(ctx, uv);
+    char *out;
+
+    DCHECK(JS_IsString(mv) && JS_IsString(uv), "a refused park was named with no method or address on its record");
+    CHECK(m != NULL && u != NULL, "engine: OOM naming a refused park's request");
+    out = reclaim_malloc(strlen(m) + strlen(u) + 2);
+    CHECK(out != NULL, "engine: OOM naming a refused park's request");
+    sprintf(out, "%s %s", m, u);
+    JS_FreeCString(ctx, m); JS_FreeCString(ctx, u);
+    JS_FreeValue(ctx, mv); JS_FreeValue(ctx, uv);
+    return out;
+}
+
+/* The index of the logged refusal of park `slot` on `f`'s path, or -1. */
+static int decline_log_find(const Flow *f, int64_t slot)
+{
+    for (int i = 0; i < f->decl_log_n; i++)
+        if (f->decl_slot[i] == slot) return i;
+    return -1;
+}
+
+/* `f`'s path took the zone's refusal `why` of park `slot`, whose request is `req`. Copies both strings. */
+static void decline_log_push(Flow *f, int64_t slot, const char *req, const char *why)
+{
+    int n = f->decl_log_n + 1;
+    int64_t *s = reclaim_realloc(f->decl_slot, (size_t)n * sizeof *s);
+    char **r, **w;
+
+    DCHECKF(slot > 0 && decline_log_find(f, slot) < 0 && req != NULL && why != NULL && *why,
+            "a refusal of park slot %lld was logged twice, for no park, or with no request or reason — a slot "
+            "names one park of the path, and a refusal is logged once, where the path takes it", (long long)slot);
+    CHECK(s != NULL, "engine: OOM logging a refusal the path took");
+    f->decl_slot = s;
+    r = reclaim_realloc(f->decl_req, (size_t)n * sizeof *r);
+    CHECK(r != NULL, "engine: OOM logging a refusal the path took");
+    f->decl_req = r;
+    w = reclaim_realloc(f->decl_why, (size_t)n * sizeof *w);
+    CHECK(w != NULL, "engine: OOM logging a refusal the path took");
+    f->decl_why = w;
+    f->decl_slot[f->decl_log_n] = slot;
+    f->decl_req[f->decl_log_n] = strdup(req);
+    f->decl_why[f->decl_log_n] = strdup(why);
+    CHECK(f->decl_req[f->decl_log_n] != NULL && f->decl_why[f->decl_log_n] != NULL,
+          "engine: OOM logging a refusal the path took");
+    f->decl_log_n = n;
+}
+
+/* A fork's half: the arm's path took the refusals its parent's took. */
+static void decline_log_fork(Flow *sib, const Flow *parent)
+{
+    DCHECK(sib->decl_log_n == 0, "a fork's arm already held a log of refusals taken");
+    for (int i = 0; i < parent->decl_log_n; i++)
+        decline_log_push(sib, parent->decl_slot[i], parent->decl_req[i], parent->decl_why[i]);
+}
+
+/* See engine.h. */
+void engine_decline_rebuilt(Flow *f, int64_t slot, const char *req, const char *why)
+{
+    DCHECK(f != NULL, "a parked refusal names no flow");
+    decline_log_push(f, slot, req, why);
+}
+
+/* The park `e` just made on `f` is one its path made and the zone refused, when `f`'s log names its slot: the logged
+   reason answers it, so the re-made request is never shown to the zone and the refusal lands at the park's due
+   point, where the recorded one landed. A logged slot is at most the parked coordinate's park count, so only a
+   replay below that coordinate parks one again. */
+static void decline_log_answer(JSContext *ctx, Flow *f, JSValueConst e)
+{
+    int i = decline_log_find(f, pending_get_int(e, PEND_SLOT));
+    char *req;
+
+    if (i < 0) return;
+    DCHECKF(flow_in_prefix(f),
+            "a park at slot %lld, which this path's log of refusals names, was made by a flow not replaying below "
+            "its parked coordinate — slots only climb on a path, so the logged park is already behind it",
+            (long long)f->decl_slot[i]);
+    req = decline_req_name(ctx, e);
+    DCHECKF(!strcmp(req, f->decl_req[i]),
+            "a replay's park at slot %lld asks `%s` where its path's refused park asked `%s` — the replay below its "
+            "parked coordinate re-executes the recorded path, so the same slot names the same request",
+            (long long)f->decl_slot[i], req, f->decl_req[i]);
+    free(req);
+    pending_set(e, PEND_DECLINED, JS_NewString(ctx, f->decl_why[i]));
+}
+
+/* flow_decline_fork's half: `f`'s path takes the refusal on `e`, its reason `reason`. Only the zone's refusals are
+   inputs: a park whose address or method holds no bytes is the engine's own refusal (pending_park_request), which
+   a replay computes again, and a synchronous request's is keyed by its rendezvous (engine_provide's residual). A
+   replay re-takes a logged one. */
+static void decline_log_take(JSContext *ctx, Flow *f, JSValueConst e, JSValueConst reason)
+{
+    int64_t slot = pending_get_int(e, PEND_SLOT);
+    const char *why;
+    int i;
+
+    if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ ||
+        pending_get_int(e, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN ||
+        pending_get_int(e, PEND_METHOD_CLASS) == FETCH_METHOD_UNKNOWN)
+        return;
+    DCHECK(slot > 0, "a refused park of an address holds no park slot — every such park takes one at its door");
+    why = JS_ToCString(ctx, reason);
+    CHECK(why != NULL, "engine: OOM reading a refusal the path takes");
+    i = decline_log_find(f, slot);
+    if (i >= 0) {
+        DCHECKF(!strcmp(why, f->decl_why[i]),
+                "a replay took the refusal `%s` of park slot %lld, which its path's log answered with `%s`",
+                why, (long long)slot, f->decl_why[i]);
+    } else {
+        char *req = decline_req_name(ctx, e);
+
+        decline_log_push(f, slot, req, why);
+        free(req);
+    }
+    JS_FreeCString(ctx, why);
+}
+
 static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const FetchRequest *req)
 {
     JSValue reply = JS_UNDEFINED;
@@ -577,6 +701,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             }
         }
         engine_reply_owe(ctx, f, e);
+        decline_log_answer(ctx, f, e);
         free(up_url);
         return;
     /* §4.3 built the whole response inside this agent. It is the same reply record a host delivers and goes
@@ -4843,14 +4968,12 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
         JS_FreeValue(ctx, tok);
     }
     /* Named residual. Not covered: a streamed reply, a rendezvous answer other than a send's (engine_host_answer;
-       engine_host_reply records a send's) and a decline (engine_decline) leave no record, so a replay of a path
-       that took one would send or ask again. Next diff
-       builds: the streamed record at the body's end (solver/reply_body.c), then the other two. Absence shows
-       as: a returning member whose path took a streamed fetch lists that request to the host again; and a
-       returning waiting arm whose refusal lands after its recorded slot races a deadline against the request
-       in flight again, where its record asked nothing, and leaves its path there (`replayLeft`); a rebuilt
-       member whose re-sent request the zone now answers from another park's record leaves its path at
-       decide.c's dec_leave_path. */
+       engine_host_reply records a send's) and a rendezvous's refusal (engine_host_decline) leave no record, so a
+       replay of a path that took one would send or ask again; an address-keyed refusal is the path's own record
+       (flow.h's `decl_slot`). Next diff builds: the streamed record at the body's end (solver/reply_body.c), then
+       the other two. Absence shows as: a returning member whose path took a streamed fetch lists that request to
+       the host again; a rebuilt member whose path took a refused synchronous request leaves its path at decide.c's
+       dec_leave_path. */
     if (!reply_body_streamed(ctx, value)) {
         rec_id = reply_record_last_id() + 1;
         rec_askers_cap = 64;
@@ -6522,8 +6645,9 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     sib->perform_q = perform_q_fork(ctx, parent);
     /* And the operations the path took, which the arm's path took too; the arm owes what its parent owes. */
     perform_log_fork(sib, parent);
-    /* And the joined documents, owed or taken, by the same reading. */
+    /* And the joined documents, owed or taken, by the same reading, and the refusals the path took. */
     join_fork(sib, parent);
+    decline_log_fork(sib, parent);
     /* The arm now holds every question its parent held, queued or started, without engine_perform attaching it
        there; counted, so the park's holder count is bounded by attaches plus inheritances. Asked after both
        copies (the row tokens above, the queue on the line before). */
@@ -7190,8 +7314,11 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
         DCHECK(flow_fork_homes_open(ctx, f, 0),
                "a decline fork was performed while the suspension cannot be cloned — flow_decline_fork_at refuses "
                "that state");
+        /* The refusal is an input of the path from here, logged before any arm is assembled, so every arm's path
+           holds it. */
+        decline_log_take(ctx, f, e, reason);
         /* An unknown address's origin first: it decides whether the success arm below exists. */
-        cross = pending_get_int(e, PEND_ADDRESS) != FETCH_ADDRESS_UNKNOWN ? -1
+        cross =pending_get_int(e, PEND_ADDRESS) != FETCH_ADDRESS_UNKNOWN ? -1
               : !flow_unaddressed_same_origin(ctx, f, e, in_program, in_job);
         /* The waiting arm is completion 1 of a recorded choice, asked first; a flow whose recorded path chose
            it is that arm, and only a new choice mints it as a sibling. */

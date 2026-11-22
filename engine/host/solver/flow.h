@@ -937,6 +937,13 @@ typedef struct Flow {
     uint32_t *join_log;
     int64_t *join_at;
     int join_log_n, join_done;
+    /* The trusted zone's refusals this path took (engine.c's flow_decline_fork), in take order, each by the park
+       slot it answered, that park's request (`method url`) and the zone's reason: an input of the path. A park at a
+       logged slot is a replay's, answered with the logged reason (pending_park_request) and never shown to the zone.
+       The park writes them as 'D' records. Owned, copied at a fork, kept by a rebuild. */
+    int64_t *decl_slot;
+    char **decl_req, **decl_why;
+    int decl_log_n;
 
     /* Dev-only stamps for the assertion sub-linear ordering rests on: a member not holding the thread cannot
        change its own half of the order while the frontier generation stands still. flow_weight is the family's

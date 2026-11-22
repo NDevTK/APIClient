@@ -385,9 +385,8 @@ static void dec_leave_path(void) {
     DCHECK(flow_running() != NULL, "a flow's recorded path was left with no flow running");
     if (flow_in_prefix(flow_running()))
         DFAIL("a rebuilt member left its recorded path below its parked coordinate — an input of its path was "
-              "answered otherwise than in the recording (one such input is a refusal, which leaves no record, so "
-              "the trusted zone judges the re-sent request again: engine_provide's residual). Build: every input "
-              "of the path answered from the recipe at the replay's park, the refusal first");
+              "answered otherwise than in the recording (engine_provide's residual names the inputs a path keeps "
+              "no record of). Build: that input answered from the recipe at the replay's park");
     /* Counted before anything moves and above the `g_c == 0` arm, which returns: a flow whose first branch
        disagreed abandons its whole vector. `dec_total() - g_c >= 1` by the assert above, so
        `replayLeftArms >= replayLeft` holds of the printed numbers. */

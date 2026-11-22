@@ -801,6 +801,9 @@ void engine_perform_rebuilt(struct Flow *f, const char *record, int64_t at, bool
    due at reply clock `at` when `owed` (flow.h's `join_q`), else taken by its path at reply clock `at` (`join_log`),
    and `taken` when the member is restored and its parked run had laid it. Read in the order the park wrote them. */
 void engine_join_rebuilt(struct Flow *f, const char *name, int64_t at, bool taken, bool owed);
+/* A refusal the cold tier read off `f`'s recipe: its path took the trusted zone's refusal `why` of its park at slot
+   `slot`, whose request was `req` (`method url`; flow.h's `decl_slot`). Read in the order the park wrote them. */
+void engine_decline_rebuilt(struct Flow *f, int64_t slot, const char *req, const char *why);
 /* A candidate `f` standing on a route whose path took the operations `log` at the reply clocks `at` (`n` of them,
    its flow.h `op_log` and `op_at`): those past what `f` already holds (a cut arm holds its snapshot's, a prefix) are
    owed to its replay. */
