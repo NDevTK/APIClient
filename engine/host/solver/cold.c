@@ -700,6 +700,16 @@ static void park_rec_cand(const Flow *f, long id)
         park_str(",");
         free(dl);
     }
+    /* Its gates (flow_gates_text), `-` for none: fixed at its seed, so the rebuild delivers what the parked path
+       delivered whatever its search learned since. */
+    {
+        char *gt = flow_gates_text(f);
+
+        if (gt) park_hex(gt);
+        else park_str("-");
+        park_str(",");
+        free(gt);
+    }
     /* The re-fire the candidate is a member of (Flow.cand_refire) by its recipe digest and marker, `-` for none:
        both are hex and decimal digits, so the field needs no hex of its own. */
     if (f->cand_refire) {
@@ -5542,6 +5552,20 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
 
                     flow_deliveries_parse(fl, dl);
                     free(dl);
+                }
+                q = park_comma(q);
+            }
+            {
+                const char *gb;
+
+                for (gb = q; q < end && *q != ','; q++)
+                    ;
+                CHECK(q < end, "cold: a parked @S candidate has no payload after its gates");
+                if (!(q - gb == 1 && *gb == '-')) {
+                    char *gt = park_unhex(gb, q);
+
+                    flow_gates_parse(fl, gt);
+                    free(gt);
                 }
                 q = park_comma(q);
             }

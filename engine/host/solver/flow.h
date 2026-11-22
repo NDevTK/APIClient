@@ -213,8 +213,8 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
    reads. */
 typedef struct {
     const void *dec_blob, *perform_q, *deliver_q, *deliver_world_q, *fn, *agents, *dyn_token;
-    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *orphan_chain, *family, *acct;
-    int n_agents, dyn_n, cand_dn, orphan_chain_n;
+    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *cand_gsrc, *cand_gval, *orphan_chain, *family, *acct;
+    int n_agents, dyn_n, cand_dn, cand_gn, orphan_chain_n;
 } FlowParkReads;
 
 /* A sold member written for its return within the session (engine.c's sale): its private graph (its function,
@@ -359,6 +359,12 @@ typedef struct Flow {
        document posts at it (message_compose's composition), owned. Crosses the cold tier in the 'c' record. */
     char **cand_dsrc, **cand_dval;
     int cand_dn;
+    /* The gates a sink candidate delivers (solve.c's Cand `gate_src`/`gate_val`: each other attacker source its
+       search's path pinned, with the String it is delivered as), copied from its search at its seed and fixed
+       for its life, so every read of a source in its world answers one value; a gate the search learns later
+       belongs to the candidates seeded after it. Owned; crosses the cold tier in the 'c' record. */
+    char **cand_gsrc, **cand_gval;
+    int cand_gn;
     /* Per-flow because a candidate is preempted and resumed among other flows, so a global would record another
        flow's marker or leave the substitution live for the next one. They swap with the flow. */
     /* Neither crosses the cold tier. solve_flow_begin re-derives `cand_verifying` from `cand_src` at every
@@ -2180,6 +2186,12 @@ void  flow_deliveries_copy(Flow *dst, const Flow *src);
    `f`, which has none: the cold tier's field for them. */
 char *flow_deliveries_text(const Flow *f);
 void  flow_deliveries_parse(Flow *f, const char *text);
+/* The same four for a sink candidate's gates (`cand_gsrc`/`cand_gval`): add one (copied; one per source), copy
+   `src`'s onto `dst`, which has none, and the length-prefixed text and back. */
+void  flow_gate_add(Flow *f, const char *src, const char *val);
+void  flow_gates_copy(Flow *dst, const Flow *src);
+char *flow_gates_text(const Flow *f);
+void  flow_gates_parse(Flow *f, const char *text);
 /* Record that `f` was asked about the act `key` (consumed), whether it was, and release every such record. */
 void  flow_act_asked_push(Flow *f, char *key);
 bool  flow_act_asked(const Flow *f, const char *key);

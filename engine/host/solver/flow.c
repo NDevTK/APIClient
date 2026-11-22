@@ -1965,28 +1965,55 @@ static void user_act_append(Flow *f, char *act, int at, int attacker)
     f->user_act_at[f->user_acts_n++] = at;
 }
 
-void flow_delivery_add(Flow *f, const char *src, const char *val)
+/* One (source, value) pair appended to the parallel lists `*srcs`/`*vals` of `*n` entries, both copied: a
+   candidate's deliveries and its gates are each one such list. */
+static void pair_add(char ***srcs, char ***vals, int *n, const char *src, const char *val)
 {
     char **s, **v;
 
+    s = realloc(*srcs, (size_t)(*n + 1) * sizeof *s);
+    CHECK(s, "flow: OOM growing a candidate's deliveries");
+    *srcs = s;
+    v = realloc(*vals, (size_t)(*n + 1) * sizeof *v);
+    CHECK(v, "flow: OOM growing a candidate's deliveries");
+    *vals = v;
+    s[*n] = reclaim_strdup(src);
+    v[*n] = reclaim_strdup(val);
+    CHECK(s[*n] && v[*n], "flow: OOM copying a delivery");
+    (*n)++;
+}
+
+static const char *pair_of(char *const *srcs, char *const *vals, int n, const char *src)
+{
+    for (int i = 0; i < n; i++) if (!strcmp(srcs[i], src)) return vals[i];
+    return NULL;
+}
+
+/* The list as `<n>:<src><n>:<val>…`, malloc'd; NULL for none. */
+static char *pair_text(char *const *srcs, char *const *vals, int n)
+{
+    size_t len = 1, o = 0;
+    char *out;
+
+    if (n == 0) return NULL;
+    for (int i = 0; i < n; i++) len += strlen(srcs[i]) + strlen(vals[i]) + 42;
+    out = reclaim_malloc(len);
+    CHECK(out, "flow: OOM spelling a candidate's deliveries");
+    for (int i = 0; i < n; i++)
+        o += (size_t)snprintf(out + o, len - o, "%zu:%s%zu:%s", strlen(srcs[i]), srcs[i], strlen(vals[i]), vals[i]);
+    return out;
+}
+
+void flow_delivery_add(Flow *f, const char *src, const char *val)
+{
     DCHECK(src && *src && val && *val && !flow_delivery_of(f, src),
            "a delivery was added with no source or value, or at a source the candidate already delivers at");
-    s = realloc(f->cand_dsrc, (size_t)(f->cand_dn + 1) * sizeof *s);
-    CHECK(s, "flow: OOM growing a candidate's deliveries");
-    f->cand_dsrc = s;
-    v = realloc(f->cand_dval, (size_t)(f->cand_dn + 1) * sizeof *v);
-    CHECK(v, "flow: OOM growing a candidate's deliveries");
-    f->cand_dval = v;
-    f->cand_dsrc[f->cand_dn] = reclaim_strdup(src);
-    f->cand_dval[f->cand_dn] = reclaim_strdup(val);
-    CHECK(f->cand_dsrc[f->cand_dn] && f->cand_dval[f->cand_dn], "flow: OOM copying a delivery");
-    f->cand_dn++;
+    pair_add(&f->cand_dsrc, &f->cand_dval, &f->cand_dn, src, val);
 }
 
 const char *flow_delivery_of(const Flow *f, const char *src)
 {
-    for (int i = 0; i < f->cand_dn; i++) if (!strcmp(f->cand_dsrc[i], src)) return f->cand_dval[i];
-    return NULL;
+    return pair_of(f->cand_dsrc, f->cand_dval, f->cand_dn, src);
 }
 
 void flow_deliveries_copy(Flow *dst, const Flow *src)
@@ -1995,20 +2022,22 @@ void flow_deliveries_copy(Flow *dst, const Flow *src)
     for (int i = 0; i < src->cand_dn; i++) flow_delivery_add(dst, src->cand_dsrc[i], src->cand_dval[i]);
 }
 
-char *flow_deliveries_text(const Flow *f)
-{
-    size_t n = 1, o = 0;
-    char *out;
+char *flow_deliveries_text(const Flow *f) { return pair_text(f->cand_dsrc, f->cand_dval, f->cand_dn); }
 
-    if (f->cand_dn == 0) return NULL;
-    for (int i = 0; i < f->cand_dn; i++) n += strlen(f->cand_dsrc[i]) + strlen(f->cand_dval[i]) + 42;
-    out = reclaim_malloc(n);
-    CHECK(out, "flow: OOM spelling a candidate's deliveries");
-    for (int i = 0; i < f->cand_dn; i++)
-        o += (size_t)snprintf(out + o, n - o, "%zu:%s%zu:%s", strlen(f->cand_dsrc[i]), f->cand_dsrc[i],
-                              strlen(f->cand_dval[i]), f->cand_dval[i]);
-    return out;
+void flow_gate_add(Flow *f, const char *src, const char *val)
+{
+    DCHECK(src && *src && val && !pair_of(f->cand_gsrc, f->cand_gval, f->cand_gn, src),
+           "a gate was added with no source or value, or at a source the candidate already gates");
+    pair_add(&f->cand_gsrc, &f->cand_gval, &f->cand_gn, src, val);
 }
+
+void flow_gates_copy(Flow *dst, const Flow *src)
+{
+    DCHECK(dst->cand_gn == 0, "a candidate's gates were copied over ones it already had");
+    for (int i = 0; i < src->cand_gn; i++) flow_gate_add(dst, src->cand_gsrc[i], src->cand_gval[i]);
+}
+
+char *flow_gates_text(const Flow *f) { return pair_text(f->cand_gsrc, f->cand_gval, f->cand_gn); }
 
 /* One `<n>:<bytes>` field at `*p`, malloc'd; advances past it. The text is this engine's own (a park record
    it wrote), so a field that does not parse is a corrupt record. */
@@ -2037,6 +2066,20 @@ void flow_deliveries_parse(Flow *f, const char *text)
         char *src = delivery_field(&p), *val = delivery_field(&p);
 
         flow_delivery_add(f, src, val);
+        free(src);
+        free(val);
+    }
+}
+
+void flow_gates_parse(Flow *f, const char *text)
+{
+    const char *p = text;
+
+    DCHECK(f->cand_gn == 0 && text && *text, "parked gates were read onto a candidate that has some, or from nothing");
+    while (*p) {
+        char *src = delivery_field(&p), *val = delivery_field(&p);
+
+        flow_gate_add(f, src, val);
         free(src);
         free(val);
     }
@@ -3724,6 +3767,9 @@ static FlowParkReads flow_park_reads(const Flow *f) {
     r.cand_dsrc = f->cand_dsrc;
     r.cand_dval = f->cand_dval;
     r.cand_dn = f->cand_dn;
+    r.cand_gsrc = f->cand_gsrc;
+    r.cand_gval = f->cand_gval;
+    r.cand_gn = f->cand_gn;
     r.orphan_chain = f->orphan_chain;
     r.orphan_chain_n = f->orphan_chain_n;
     r.family = f->family;
@@ -4150,7 +4196,8 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
         }
     }
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
-                 flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn);
+                 flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn) +
+                 flow_strv_blocks(f->cand_gsrc, f->cand_gn) + flow_strv_blocks(f->cand_gval, f->cand_gn);
     if (f->dyn_n > 0) acc->table_holders++;
     if (!f->dyn_share || f->dyn_share->census_gen != g_rows_census_gen) {
         if (f->dyn_n > 0) acc->tables++;
@@ -8904,6 +8951,8 @@ void flow_remove(JSContext *ctx, Flow *f) {
         flow_paid_unref(f);
         for (int k = 0; k < f->cand_dn; k++) { free(f->cand_dsrc[k]); free(f->cand_dval[k]); }
         free(f->cand_dsrc); free(f->cand_dval);
+        for (int k = 0; k < f->cand_gn; k++) { free(f->cand_gsrc[k]); free(f->cand_gval[k]); }
+        free(f->cand_gsrc); free(f->cand_gval);
         for (int k = 0; k < f->orphan_chain_n; k++) free(f->orphan_acts[k]);
         free(f->orphan_acts);
         free(f->orphan_chain);

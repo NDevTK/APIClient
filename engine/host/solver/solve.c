@@ -1774,7 +1774,8 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     CHECK(r->sink && r->src && r->root && (!e->url_head || r->head), "solve: OOM composing a fired recipe");
     r->lead = e->lead;
     for (int i = 0; i < e->nsite; i++) recipe_add_write(r, e->site[i].frames, e->site[i].path);
-    for (int i = 0; i < e->ngate; i++) recipe_add_gate(r, e->gate_src[i], e->gate_val[i]);
+    /* The gates the fired candidate delivered, which its search may have outgrown since its seed. */
+    for (int i = 0; i < f->cand_gn; i++) recipe_add_gate(r, f->cand_gsrc[i], f->cand_gval[i]);
     for (int i = 0; i < e->nco; i++) recipe_add_cosource(r, e->co_src[i]);
     if (e->serve_url) recipe_add_serve(r, e->serve_method, e->serve_url, concolic_delivery_base(e->root));
     recipe_of_world(ctx, f, r);
@@ -3504,6 +3505,8 @@ static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *a
     f->cand_unserved = 1;
     fire_target_sink_set(&f->fire, sink_name(e->sink));
     CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
+    /* The gates its search holds now are the ones it delivers for its life (flow.h's `cand_gsrc`). */
+    for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
     flow_observed_class_moved(f);
     flow_seed(f);
     /* And the flow stands on the recorded path. It still re-runs the document from the baseline (the payload
@@ -3557,6 +3560,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         f->cand_unserved = 1;
         fire_target_sink_set(&f->fire, sink_name(e->sink));
         CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
+        for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
         flow_observed_class_moved(f);
         e->cut_seeded++;
         flow_priced_take_route(f, e->route_priced);
@@ -3747,9 +3751,16 @@ void solve_flow_begin(Flow *f) {
         root = rc ? rc->root : NULL;
         head = rc ? rc->url_head : NULL;
         lead = rc ? rc->lead : 0;
-        gsrc = rc ? rc->gate_src : NULL;
-        gval = rc ? rc->gate_val : NULL;
-        ngate = rc ? rc->ngate : 0;
+        /* Its own gates, fixed at its seed: the search's grow when a candidate fires under a pin it did not
+           deliver, and a candidate in flight reading the new gate from its next switch-in on would read one
+           source as two values in one world.
+           Named residual. Not covered: the search's lead and co-sources are read the same way at every switch-in,
+           and the lead is learned from a candidate's run. Next diff builds: the candidate's whole delivery fixed at
+           its seed as a recipe's `H`, `L`, `G` and `C` entries, as a re-fire's is. Absence shows as: a rebuilt
+           candidate's replay reaching a parked stand move at another coordinate after its search learned a lead. */
+        gsrc = f->cand_gsrc;
+        gval = f->cand_gval;
+        ngate = f->cand_gn;
         /* A re-fire's member is delivered as its recipe states, whatever its search has learned since. */
         if ((rf = refire_of(f))) {
             head = rf->r->head;
