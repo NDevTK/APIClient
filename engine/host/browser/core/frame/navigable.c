@@ -21,6 +21,7 @@
 #include "core/frame/session_history.h" /* §7.4.2.2 step 15's test — the arm THIS function must never serve */
 #include "core/fetch/headers.h"         /* the response's header list, as the field lines it crosses the ABI in */
 #include "core/dom/document.h"
+#include "solver/dom_cow.h"         /* dom_cow_note_created_document — a flow-made child tree is its delta's */
 #include "core/dom/node.h"           /* §7.3.1.3's container is an ELEMENT, and §7.1.4.2 wants its node document */
 #include "core/css/css_presentational_hints.h"   /* HTML §15.3.2's container frame element margins cross to a peer */
 #include "core/html/html_base_element.h"  /* §4.2.3 step 2's shape, which the rules below assert an element's
@@ -751,7 +752,8 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
                            about_base_url && *about_base_url ? about_base_url : NULL, is_iframe_srcdoc,
                            time_origin);
     CHECK(cctx != NULL, "the host's realm builder produced no realm for a same-origin child navigable");
-    document_own_active_tree(cctx, dom);   /* released with the realm, at its teardown's document_free */
+    /* One owner for the tree, decided as document_new decides it: the running flow's delta, or the realm. */
+    if (!dom_cow_note_created_document(dom)) document_own_active_tree(cctx, dom);
     /* §13.2.3.2's answer and §7.7's X-Frame-Options input onto the Document they are about, which the builder
        has just created; -1 is no response, whose encoding is DOM §4.5's utf-8 default already on the record. */
     if (encoding >= 0) document_set_encoding(cctx, encoding);

@@ -1725,6 +1725,8 @@ bool dom_cow_note_created(lxb_dom_node_t *node)
 void dom_cow_destroy_document(lxb_html_document_t *dom)
 {
     DCHECK(dom != NULL, "a document destroy was asked for no document");
+    /* A child navigable's Document whose realm the collector has not reached: its record destroys it. */
+    if (document_active_takes_tree(dom)) return;
     /* THE RECORD NAMES THE TREE, so it cannot outlive it — and it holds the document's wrapper and its
        DOMImplementation, which is one struct and two references per document any exploration arm ever built. */
     document_record_release(dom);

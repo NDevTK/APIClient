@@ -5128,6 +5128,16 @@ void document_own_active_tree(JSContext *ctx, lxb_html_document_t *dom)
     d->owned = 1;
 }
 
+bool document_active_takes_tree(lxb_html_document_t *dom)
+{
+    Document *d = doc_rec(lxb_dom_interface_document(dom));
+
+    if (!d || doc_of(d->realm) != d) return false;
+    DCHECK(!d->owned, "a realm's active record already destroys the tree a flow's delta made — a tree has one owner");
+    d->owned = 1;
+    return true;
+}
+
 /* The rest of what every document in this realm has, whoever owns its tree: the wrapper the identity map holds,
    and §4.5's `[SameObject] implementation`. Returns the wrapper, owned. */
 static JSValue doc_finish(JSContext *ctx, Document *d)

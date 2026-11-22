@@ -722,11 +722,16 @@ SandboxFlags document_active_sandbox_flags(JSContext *ctx);
 void document_free(JSContext *ctx);
 
 /* The realm's active Document's tree becomes its record's, destroyed by document_free: a child navigable's tree,
-   which core/frame/navigable.c's nav_create made for this realm alone. HTML §7.5.10 "Destroying documents" lets
-   the Document go (step 7, the navigable's document state set to null) and leaves the object reachable while
-   script can name it, so the tree is released when the collector proves the realm unreachable. A host-made root
-   or joined tree is not handed over: its host destroys it after the runtime. */
+   which core/frame/navigable.c's nav_create made for this realm alone with capture off. HTML §7.5.10 "Destroying
+   documents" lets the Document go (step 7, the navigable's document state set to null) and leaves the object
+   reachable while script can name it, so the tree is released when the collector proves the realm unreachable. A
+   host-made root or joined tree is not handed over: its host destroys it after the runtime. */
 void document_own_active_tree(JSContext *ctx, lxb_html_document_t *dom);
+/* The delta that made `dom` is going: true, and the realm's record now destroys the tree, when a live realm's
+   active record still names it, since the collector has not yet reached that realm and its record and marks read
+   the tree; false when no record names it, and the delta destroys it now. Every node a flow created in the tree
+   was claimed by that delta or a descendant of it, all released before this ask (solver/dom_cow.c). */
+bool document_active_takes_tree(lxb_html_document_t *dom);
 
 /* THE AGENT HALF — core/platform.h's third column. `document` is the ONE component with both halves, and the
    paragraph in that header about a JSContext in a signature is about the OTHER one. This releases what a C
