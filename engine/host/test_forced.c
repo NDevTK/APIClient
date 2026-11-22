@@ -36621,12 +36621,15 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
         { "s-park-ownwrites", s_park_nwit == 1 && s_quot_nwit == 1, "lhHost.innerHTML = location.hash", SESS_EXPLORE,
           .gate = "s-park-ran" },
         { "s-other-fired", st_other == S_FIRED, "lhOther.innerHTML", SESS_EXPLORE },
-        /* WHAT IT BUILDS FROM THEM IS DELIVERABLE OR WITHDRAWN. §13.2.5.1 "Data state" is left only through
-           `<` and the `lhQuoted` value only through `"`, both of which the fragment set holds. The derivation
-           builds before the delivery probe has measured, so it builds escapes, and every one it keeps after
-           the measurement carries no byte the source's declaration encodes — a kept one that does is a
-           regressed delivery table. Its premise is that something was built. */
-        { "s-park-keptdeliverable", s_park_built && s_park_kept == 0, "lhHost.innerHTML = location.hash",
+        /* What it builds from them is deliverable or withdrawn. §13.2.5.1 "Data state" is left only through
+           `<` and the `lhQuoted` value only through `"`, both of which the fragment set holds. A declared byte
+           awaits the delivery probe's measurement (solve_delivered_await), so every escape the search keeps
+           carries no byte the source's declaration encodes — a kept one that does is a regressed delivery
+           table. A search that builds nothing states why (`noBreakout: source-encodes`). */
+        { "s-park-keptdeliverable",
+          s_park_kept == 0 &&
+              (s_park_built || s_field(ss, "innerHTML", LOCATION_HASH_SRC, "\"noBreakout\":\"source-encodes\"")),
+          "lhHost.innerHTML = location.hash",
           SESS_EXPLORE, .gate = "s-park-ran" },
         /* AND THE POSITIVE SEARCH'S OWN STAGES, so a 0 on `s-attr` names one — and now names ONE. The three
            rows that stood here read `seen`, `ran` and `atsink`, and the middle one was computed from `tried`,
