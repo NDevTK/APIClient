@@ -33753,9 +33753,20 @@ TF_UNIT void probes_slotkeys(const char *js, Probe *tab, int *n) {
              "refused as a property");
     fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "brand", "TypeError"),
              "DOM §2.2: an Event getter over a Proxy did not throw a TypeError");
+    static char meta[512];
+    const char *mt_why = NULL; int mt_tt = 1;
+
+    fold_row(&mt_tt, &mt_why, !!strstr(js, "\"/api/slotkeysmeta\""),
+             "NOT REACHED: there is no /api/slotkeysmeta record at all, so the module script did not run");
+    if (param_values_other(js, "/api/slotkeysmeta", "k", "none", meta, sizeof meta) > 0)
+        fold_row(&mt_tt, &mt_why, 0, meta);
+    fold_row(&mt_tt, &mt_why, param_value_only(js, "/api/slotkeysmeta", "n", "0"),
+             "HTML §8.1.6.7.1 HostGetImportMetaProperties: import.meta or its resolve function lists a key "
+             "no specification defines");
     const Probe rows[] = {
         { "internal-slot-keys-unobservable", sk_tt, "/api/slotkeys", SESS_EXPLORE, sk_why },
         { "internal-slot-not-inherited", tr_tt, "/api/slotkeystrap", SESS_EXPLORE, tr_why },
+        { "import-meta-slot-keys-unobservable", mt_tt, "/api/slotkeysmeta", SESS_EXPLORE, mt_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

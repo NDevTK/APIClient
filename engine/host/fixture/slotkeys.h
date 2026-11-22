@@ -6,7 +6,7 @@
    page object carrying a unique symbol, a registered one and @@iterator answers 2. A second walk hands the engine
    objects whose prototype is a page's Proxy, a non-extensible element and a Proxy receiver: no trap may see a key
    that is not well-known (`trap`), the non-extensible element's listener fires (`frz`), and an Event getter over
-   the Proxy throws (`brand`). One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
+   the Proxy throws (`brand`). A module script walks import.meta and its resolve function. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
    TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_SLOTKEYS_H
 #define ENGINE_HOST_FIXTURE_SLOTKEYS_H
@@ -205,10 +205,17 @@ static const char HTML_SLOTKEYS[] =
     "  skTry(function () { function NT() {} NT.prototype = skTrap(CustomEvent.prototype); return Reflect.construct(CustomEvent, ['t', { detail: 1 }], NT).detail; });\n"
     "  skTry(function () { el = document.createElement('div'); Object.setPrototypeOf(el, skTrap(HTMLDivElement.prototype)); el.addEventListener('z', function () {}); return el.classList; });\n"
     "  skTry(function () { el = document.createElement('div'); Object.preventExtensions(el); el.addEventListener('q', function () { frz = 1; }); el.dispatchEvent(new Event('q')); return 0; });\n"
+    "  skTry(function () { EventTarget.prototype.addEventListener.call(skTrap({}), 'x', function () {}); return 0; });\n"
+    "  skTry(function () { return Object.getOwnPropertyDescriptor(Element.prototype, 'classList').get.call(skTrap({})); });\n"
     "  try { Object.getOwnPropertyDescriptor(Event.prototype, 'type').get.call(new Proxy({}, {})); } catch (e) { brand = e.name; }\n"
     "  fetch('/api/slotkeystrap?trap=' + skSeen.length + '&tk=' + (skSeen.length ? skSeen.join('-') : 'none') + '&frz=' + frz + '&brand=' + brand);\n"
     "}\n"
     "setTimeout(skTrapRun, 40);\n"
+    "</script>"
+    "<script type=module>\n"
+    "var skMeta = [];\n"
+    "skWalk(import.meta, 'meta', skMeta, null); skWalk(import.meta.resolve, 'resolve', skMeta, null);\n"
+    "fetch('/api/slotkeysmeta?n=' + skMeta.length + '&k=' + (skMeta.length ? skMeta.join('-') : 'none'));\n"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
