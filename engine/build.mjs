@@ -6084,6 +6084,11 @@ const WASM_ADDRESS_BYTES = 262144 * 65536;
 /* The wasm target, on every emcc compile and link: an object compiled for wasm32 cannot link into wasm64.
    `-m64` is clang's spelling, which emcc maps to MEMORY64=1 and prefers over the deprecated `-sMEMORY64`. */
 const WASM_TARGET = ["-m64"];
+/* Setjmp lowered to Wasm exception handling, on every compile and link. Emscripten's default lowering sends each
+   call in a function that calls setjmp through a JS `invoke_*` import, which JSPI wraps in WebAssembly.Suspending,
+   and V8 throws SuspendError for a Suspending import called on a stack no promising export holds, whatever it
+   returns; quickjs.c's fg_write would then run only under qjs_step. `link` refuses an artifact importing one. */
+const WASM_SJLJ = ["-sSUPPORT_LONGJMP=wasm"];
 const HOST = join(ENGINE, "host");
 const OUT = join(HOST, "out");
 const EXT_QJS = join(ENGINE, "..", "extension", "lib", "qjs");   // where bridge.js imports the engine from
@@ -8031,7 +8036,7 @@ const CFLAGS = [
      strcmp. This line used to read `-w -Werror=implicit-function-declaration`, which does NOT work: `-w`
      suppresses the diagnostic outright, so the -Werror= promotion has nothing left to promote. The quiet list
      is explicit for that reason, and the moment it went in the gate found three more missing includes. */
-  "-O1", ...QUIET_WARNINGS, ...WASM_TARGET,
+  "-O1", ...QUIET_WARNINGS, ...WASM_TARGET, ...WASM_SJLJ,
   "-D_GNU_SOURCE", "-DENABLE_DUMPS",
   /* `__FILE__` IS REPO-RELATIVE, AND THAT IS A CORRECTNESS FLAG AND NOT A TIDINESS ONE. Every source reaches
      the compiler by absolute path, so without this the string that bakes into an object — the one a DCHECK
@@ -8102,7 +8107,7 @@ const LDFLAGS_COMMON = [
      the growth flag alone is a cap. The forced multi-path frontier holds every flow's COW delta in RAM until
      the cold tier pages its tail out, so the ceiling is the address space WASM_ADDRESS_BYTES states. The
      sanitized target is not here: see `sanitize` above. */
-  ...WASM_TARGET, "-sALLOW_MEMORY_GROWTH=1", "-sMAXIMUM_MEMORY=" + WASM_ADDRESS_BYTES,
+  ...WASM_TARGET, ...WASM_SJLJ, "-sALLOW_MEMORY_GROWTH=1", "-sMAXIMUM_MEMORY=" + WASM_ADDRESS_BYTES,
   "-sSTACK_SIZE=8388608",
   /* INITIAL_HEAP, stated, so the initial memory is static data + stack + this heap and tracks the binary. Left
      unstated, emscripten (tools/link.py set_initial_memory) drops INITIAL_HEAP whenever MAXIMUM_MEMORY is given
@@ -8261,6 +8266,36 @@ function staticGuardScript(target, parts) {
     section({ name: "probe", inputs: [] }, "data", "", ".data", "    *(.cowguard_probe)\n"));
   return ["-Wl,-T," + path];
 }
+/* The field names of a wasm binary's import section (WebAssembly 3.0 §5.5.5 Import Section), in order. A
+   reference type spelled with a heap type (0x63, 0x64) is refused rather than skipped by guess. */
+function wasmImportNames(path) {
+  const b = readFileSync(path);
+  let i = 8;
+  const leb = () => { let v = 0, m = 1, x; do { x = b[i++]; v += (x & 0x7f) * m; m *= 128; } while (x & 0x80); return v; };
+  const name = () => { const n = leb(); const t = b.toString("utf8", i, i + n); i += n; return t; };
+  const limits = () => { const f = b[i++]; leb(); if (f & 1) leb(); };
+  const short = (t) => { if (t === 0x63 || t === 0x64) throw new Error("[build] " + path + " imports a typed reference"); };
+  if (b.readUInt32LE(0) !== 0x6d736100) throw new Error("[build] " + path + " is not a wasm binary");
+  while (i < b.length) {
+    const id = b[i++], size = leb(), end = i + size;
+    if (id !== 2) { i = end; continue; }
+    const names = [];
+    for (let n = leb(); n > 0; n--) {
+      name();
+      names.push(name());
+      const kind = b[i++];
+      if (kind === 0) leb();
+      else if (kind === 1) { short(b[i++]); limits(); }
+      else if (kind === 2) limits();
+      else if (kind === 3) { short(b[i++]); i++; }
+      else if (kind === 4) { i++; leb(); }
+      else throw new Error("[build] " + path + " has an import of unknown kind " + kind);
+    }
+    if (i !== end) throw new Error("[build] " + path + "'s import section did not parse to its stated size");
+    return names;
+  }
+  return [];
+}
 /* `entryObjs` is a LIST because one of the two programs takes two of them — see the note above LDFLAGS: the
    smoke program is a host of the `qjs_*` bodies now, and a parameter that could only ever name one would have
    to be worked around at the one call site that needs both. */
@@ -8271,6 +8306,13 @@ function link(what, entryObjs, ldflags, out) {
     console.error("[build] " + what + " LINK FAILED rc=" + l.status);
     return { label: what + " link", verdict: "FAILED rc=" + l.status, code: l.status || 1,
              kind: STAGE_KIND.DEFECT };
+  }
+  const trampolines = wasmImportNames(out.replace(/\.m?js$/, ".wasm")).filter((n) => n.startsWith("invoke_"));
+  if (trampolines.length) {
+    console.error("[build] " + what + " link imports " + trampolines.join(" ") + ": JS setjmp trampolines, each " +
+                  "a Suspending import under JSPI that throws on a stack no promising export holds (WASM_SJLJ)");
+    return { label: what + " link", verdict: "DEFECT — imports " + trampolines.length + " invoke_* trampoline(s)",
+             code: 1, kind: STAGE_KIND.DEFECT };
   }
   console.log("[build] OK -> " + out);
   return { label: what + " link", verdict: "PASS", code: 0, kind: null };
