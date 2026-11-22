@@ -1265,6 +1265,18 @@ typedef struct JSRecordField {
    process of this build, which the graph writes before the record; `resolve` answers the concrete layout a name
    rebuilds by, or NULL for none here, which refuses the record. A concrete layout has no variants of its own and
    the family's allocator. */
+/* A span of a record's plain bytes holding a process-local pointer or id, named in a cross-session graph by text
+   another process of this build reads back to the same target (JSRecordLayout.cross_names). `name` answers the
+   text in `*out`, malloc'd, or NULL for none held, and false for a target with no such name, which a survey
+   records as a `processLocal borrowed` gap; it allocates nothing in the runtime. `unname` stores the target a
+   rebuilt record's name (a string, or null) states, refusing with CHECK a name `name` could not have answered;
+   it runs in written order before any borrowed pointer resolves. A cross-session graph writes the names in place
+   of the span's bytes and of a process-local borrow at its offset; the in-session form writes the bytes. */
+typedef struct JSRecordCrossName {
+    uint16_t off, size;
+    bool (*name)(const void *rec, const void *field, char **out);
+    void (*unname)(JSContext *ctx, void *rec, void *field, JSValueConst name);
+} JSRecordCrossName;
 typedef struct JSRecordVariants {
     const JSRecordLayout *(*layout)(const void *rec);
     uint32_t (*name)(const JSRecordLayout *variant);
@@ -1290,6 +1302,10 @@ struct JSRecordLayout {
        rebuilt, once every record of the graph is resolved. It frees and marks nothing and allocates nothing on
        the JS heap. NULL for a class nothing indexes. A class's own layout only. */
     void (*index_owner)(JSValueConst owner, bool present);
+    /* The plain-byte spans a cross-session graph writes by name, in the order a read stores them; NULL for a
+       layout whose plain bytes name nothing process-local. */
+    const JSRecordCrossName *cross_names;
+    int n_cross_names;
 };
 
 /* The runtime's one copy of `s` (JS_REC_INTERNED), which lives until the runtime is freed; NULL on OOM. */

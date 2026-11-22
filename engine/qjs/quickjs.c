@@ -6377,6 +6377,13 @@ static size_t js_record_field_size(uint8_t kind)
 /* A layout field's shape, asserted where the layout is registered: in bounds, with the count an array or a
    conditional value needs, the sub-layout a record kind needs and the names a borrowed pointer needs, and an
    owner's reference only in a class's own layout (`top`). */
+/* The cross-session name a layout gives the span at `off` (JSRecordLayout.cross_names), NULL for none. */
+static const JSRecordCrossName *js_record_cross_name_at(const JSRecordLayout *l, uint16_t off)
+{
+    for (int i = 0; i < l->n_cross_names; i++)
+        if (l->cross_names[i].off == off) return &l->cross_names[i];
+    return NULL;
+}
 static void js_record_field_check(const JSRecordField *f, const JSRecordLayout *l, bool top)
 {
     bool array = f->kind == JS_REC_POD_ARRAY || f->kind == JS_REC_CSTR_ARRAY || f->kind == JS_REC_VALUE_ARRAY ||
@@ -6402,6 +6409,10 @@ static void js_record_field_check(const JSRecordField *f, const JSRecordLayout *
             "everything it owns come from one", (unsigned)f->off);
     for (int i = 0; f->sub && i < f->sub->n_fields; i++)
         js_record_field_check(&f->sub->fields[i], f->sub, false);
+    DCHECKF(f->kind != JS_REC_BORROWED || !f->borrow->process_local || !l->n_cross_names ||
+                js_record_cross_name_at(l, f->off),
+            "a record layout that names its plain bytes cross-session borrows a process-local target at offset %u "
+            "it gives no cross-session name", (unsigned)f->off);
 }
 
 /* Releases what a record laid out by `l` owns, leaving the record's own storage to the caller. Storage is
@@ -49349,7 +49360,8 @@ static void fg_props(FGWriter *w, FGBuf *out, JSObject *p, int from)
    with every owned slot zeroed, then its values, then each pointer field by its kind with the count it holds: a
    realm by the graph's realm table, a borrowed pointer by its layout's name for it, a derived state by whether it
    is present, since the read derives a present one again, and an owner's reference as nothing, since it is the
-   object the body belongs to. */
+   object the body belongs to. The cross-session form then writes each named span (JSRecordLayout.cross_names)
+   by its name, its bytes zeroed in the image. */
 static void fg_cstr(FGBuf *out, const char *c)
 {
     if (!c) { fg_u8(out, 'N'); return; }
@@ -49367,6 +49379,8 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
     for (int i = 0; img && i < l->n_val; i++) memset(img + l->val_off[i], 0, sizeof(JSValue));
     for (int i = 0; img && i < l->n_fields; i++)
         memset(img + l->fields[i].off, 0, js_record_field_size(l->fields[i].kind));
+    for (int i = 0; img && w->cross && i < l->n_cross_names; i++)
+        memset(img + l->cross_names[i].off, 0, l->cross_names[i].size);
     for (int i = 0; i < l->n_val; i++) fg_value(w, out, *(const JSValue *)(b + l->val_off[i]));
     for (int i = 0; i < l->n_fields; i++) {
         const JSRecordField *f = &l->fields[i];
@@ -49397,6 +49411,11 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
         if (f->kind == JS_REC_BORROWED) {
             uint32_t nm;
 
+            /* A cross name at its offset writes it after the fields (fg_record_cross_names). */
+            if (w->cross && f->borrow->process_local && js_record_cross_name_at(l, f->off)) {
+                fg_u8(out, 'N');
+                continue;
+            }
             if (w->cross && f->borrow->process_local) { fg_cross_gap(w, out, FG_PL_BORROWED); continue; }
             nm = f->borrow->name(rec, b + f->off);
 
@@ -49430,6 +49449,14 @@ static void fg_record(FGWriter *w, FGBuf *out, const void *rec, const JSRecordLa
                 DCHECKF(false, "flow graph: a record field of kind %d reached the array arm", (int)f->kind);
             }
         }
+    }
+    for (int i = 0; w->cross && i < l->n_cross_names; i++) {
+        const JSRecordCrossName *c = &l->cross_names[i];
+        char *nm = NULL;
+
+        if (!c->name(rec, b + c->off, &nm)) { fg_cross_gap(w, out, FG_PL_BORROWED); continue; }
+        fg_cstr(out, nm);
+        (free)(nm);
     }
 }
 
@@ -50976,6 +51003,16 @@ static void fg_rrecord_into(FGReader *r, void *rec, size_t sz, const JSRecordLay
         /* The count is read from the record's plain bytes, which are input, and every accessor trusts it. */
         CHECK(!counted || f->count(rec) == written[i],
               "flow graph: a rebuilt record's field holds another number of entries than its layout counts");
+    }
+    for (int i = 0; r->g->cross && i < l->n_cross_names; i++) {
+        const JSRecordCrossName *c = &l->cross_names[i];
+        char *nm = fg_rcstr(r, l);
+        JSValue v = nm ? JS_NewString(r->ctx, nm) : JS_NULL;
+
+        CHECK(!JS_IsException(v), "flow graph: OOM reading a record's cross-session name");
+        c->unname(r->ctx, rec, b + c->off, v);
+        JS_FreeValue(r->ctx, v);
+        if (nm) js_record_free(r->ctx->rt, l, nm);
     }
     if (l->valid) {
         r->checks = fg_room(r->checks, r->n_checks, &r->cap_checks, sizeof *r->checks);

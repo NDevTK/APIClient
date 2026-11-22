@@ -364,37 +364,44 @@ static bool proxy_name_realm(JSContext *ctx, const void *rec, const void *field,
    agent hosts other than the agent's record (its domain is that record's state, so a second record of the tuple
    would not see a later document.domain). Next diff builds: such an origin named by the document that minted
    it. Absence shows as: `heap state hostRec window_proxy.c:<capture line> unnamed` in the cross census. */
-static bool proxy_name_origin_of(JSContext *ctx, const ProxyData *p, const Origin *o, JSValue *out)
+static bool proxy_origin_text(const ProxyData *p, const Origin *o, const char **name)
 {
-    const char *name;
-
-    if (o == NULL) name = NULL;
-    else if (o == origin_agent()) name = "agent";
-    else if (!world_doc_hosted(p->doc) && !origin_is_opaque(o) && o == p->origin) name = origin_serialized(o);
+    if (o == NULL) *name = NULL;
+    else if (o == origin_agent()) *name = "agent";
+    else if (!world_doc_hosted(p->doc) && !origin_is_opaque(o) && o == p->origin) *name = origin_serialized(o);
     else return false;
-    if (out) *out = name ? JS_NewString(ctx, name) : JS_NULL;
     return true;
 }
-static bool proxy_name_origin(JSContext *ctx, const void *rec, const void *field, JSValue *out)
+static bool proxy_top_level_origin_text(const ProxyData *p, const Origin *o, const char **name)
 {
-    DCHECK(*(const Origin *const *)field != NULL, "a WindowProxy carries no origin");
-    return proxy_name_origin_of(ctx, rec, *(const Origin *const *)field, out);
-}
-static bool proxy_name_top_level_origin(JSContext *ctx, const void *rec, const void *field, JSValue *out)
-{
-    const ProxyData *p = rec;
-    const Origin *o = *(const Origin *const *)field;
-
     if (o != NULL && o == p->origin && o != origin_agent()) {
-        if (!proxy_name_origin_of(NULL, p, o, NULL)) return false;
-        if (out) *out = JS_NewString(ctx, "origin");
+        if (!proxy_origin_text(p, o, name)) return false;
+        *name = "origin";
         return true;
     }
     if (o != NULL && o != origin_agent() && !origin_is_opaque(o) && origin_effective_domain(o) == origin_host(o)) {
-        if (out) *out = JS_NewString(ctx, origin_serialized(o));
+        *name = origin_serialized(o);
         return true;
     }
-    return proxy_name_origin_of(ctx, p, o, out);
+    return proxy_origin_text(p, o, name);
+}
+static bool proxy_name_text(JSContext *ctx, bool named, const char *name, JSValue *out)
+{
+    if (named && out) *out = name ? JS_NewString(ctx, name) : JS_NULL;
+    return named;
+}
+static bool proxy_name_origin(JSContext *ctx, const void *rec, const void *field, JSValue *out)
+{
+    const char *name;
+
+    DCHECK(*(const Origin *const *)field != NULL, "a WindowProxy carries no origin");
+    return proxy_name_text(ctx, proxy_origin_text(rec, *(const Origin *const *)field, &name), name, out);
+}
+static bool proxy_name_top_level_origin(JSContext *ctx, const void *rec, const void *field, JSValue *out)
+{
+    const char *name;
+
+    return proxy_name_text(ctx, proxy_top_level_origin_text(rec, *(const Origin *const *)field, &name), name, out);
 }
 /* `doc` by its document name (solver/world.h's world_doc_name), which the creating history mints alike in every
    process; `creator` by its world's name (world_name), null for a navigable made outside any flow. */
@@ -465,7 +472,7 @@ static void proxy_unname_realm(JSContext *ctx, void *rec, void *field, JSValueCo
           "window proxy: a cross-session record's Window is the global object of no realm of this agent");
     *(JSContext **)field = r;
 }
-/* "agent", or a peer's tuple origin by the serialization proxy_name_origin_of handed. */
+/* "agent", or a peer's tuple origin by the serialization proxy_origin_text answered. */
 static const Origin *proxy_unname_origin_of(JSContext *ctx, const ProxyData *p, JSValueConst name)
 {
     const char *s;
@@ -4122,14 +4129,12 @@ void window_proxy_assert_surface_owned(JSContext *ctx, JSValueConst global)
 
 /* The record's layout (quickjs.h's JSRecordLayout), by which the runtime releases and marks it and a flow graph
    writes it: the seven values, the realm borrowed from `window`, every string as the runtime's interned copy, and
-   the two origins by the agent's handle. The rest is plain data; `doc` and `creator` are this instance's ids,
-   which only the in-session form carries: the origin, never NULL, is a cross-session write's gap. */
+   the two origins by the agent's handle. The rest is plain data, of which `doc` and `creator` are this instance's
+   ids: a cross-session graph writes them and the two origins by the names the delta's form gives them
+   (PROXY_GRAPH_NAMES), so an origin the cross-session form cannot name is that write's gap. */
 /* An origin by the agent's own handle for it (origin_id), which names the one record in this process and none
-   in another, so the in-session form reads it back as itself and a cross-session write records a processLocal
-   gap. An opaque origin is one record like any other, so identity, which §7.1.1 step 1 compares, survives.
-   Named residual. Not covered: a cross-session write of a proxy, whose origins have no name another process
-   resolves. Next diff builds: the cross-session form's names (proxy_name_origin_of's "agent" and tuple
-   serializations) as the borrow's names. Absence shows as: `processLocal borrowed` in the cross census. */
+   in another, so the in-session form reads it back as itself. An opaque origin is one record like any other, so
+   identity, which §7.1.1 step 1 compares, survives. */
 static uint32_t proxy_origin_borrow_name(const void *rec, const void *field)
 {
     const ProxyData *p = rec;
@@ -4169,6 +4174,59 @@ static const JSRecordField PROXY_FIELDS[] = {
 };
 #undef WP_INTERNED
 #undef WP_ORIGIN
+/* The graph's names for the spans PROXY_NAMES names by value, as text (quickjs.h's JSRecordCrossName): the same
+   names, read back by the same inverses. A copy is the C library's: the write runs mid-park, where a reclaiming
+   allocation could sell a flow. */
+static bool proxy_graph_text(const char *t, char **out)
+{
+    *out = t ? strdup(t) : NULL;
+    CHECK(!t || *out, "window proxy: OOM copying a cross-session name");
+    return true;
+}
+static bool proxy_graph_doc(const void *rec, const void *field, char **out)
+{
+    uint32_t doc;
+
+    (void)rec;
+    memcpy(&doc, field, sizeof doc);
+    DCHECK(doc != 0, "a WindowProxy names no active document");
+    return proxy_graph_text(world_doc_name(doc), out);
+}
+static bool proxy_graph_creator(const void *rec, const void *field, char **out)
+{
+    WorldId w;
+    char *name;
+
+    (void)rec;
+    memcpy(&w, field, sizeof w);
+    if (world_is_none(w)) { *out = NULL; return true; }
+    name = world_name(w);
+    proxy_graph_text(name, out);
+    free(name);
+    return true;
+}
+static bool proxy_graph_origin(const void *rec, const void *field, char **out)
+{
+    const char *t;
+
+    DCHECK(*(const Origin *const *)field != NULL, "a WindowProxy carries no origin");
+    return proxy_origin_text(rec, *(const Origin *const *)field, &t) && proxy_graph_text(t, out);
+}
+static bool proxy_graph_top_level_origin(const void *rec, const void *field, char **out)
+{
+    const char *t;
+
+    return proxy_top_level_origin_text(rec, *(const Origin *const *)field, &t) && proxy_graph_text(t, out);
+}
+/* `doc` before the origins, whose inverses read it, and `origin` before `top_level_origin`, whose inverse reads it. */
+#define WP_GRAPH(f, fn, un) { WP_OFF(f), (uint16_t)sizeof(((ProxyData *)0)->f), fn, un }
+static const JSRecordCrossName PROXY_GRAPH_NAMES[] = {
+    WP_GRAPH(doc, proxy_graph_doc, proxy_unname_doc),
+    WP_GRAPH(creator, proxy_graph_creator, proxy_unname_creator),
+    WP_GRAPH(origin, proxy_graph_origin, proxy_unname_origin),
+    WP_GRAPH(top_level_origin, proxy_graph_top_level_origin, proxy_unname_top_level_origin),
+};
+#undef WP_GRAPH
 /* A rebuilt record's plain bytes are input: a document, an origin, flags that are flags, and a realm exactly where
    a Window is held (the realm is borrowed from it). */
 static bool proxy_record_valid(const void *rec)
@@ -4183,7 +4241,8 @@ static bool proxy_record_valid(const void *rec)
 static const JSRecordLayout PROXY_LAYOUT = {
     .size = sizeof(ProxyData), .val_off = PROXY_VALS, .n_val = 7, .fields = PROXY_FIELDS,
     .n_fields = (int)(sizeof PROXY_FIELDS / sizeof PROXY_FIELDS[0]), .valid = proxy_record_valid,
-    .index_owner = proxy_index_owner,
+    .index_owner = proxy_index_owner, .cross_names = PROXY_GRAPH_NAMES,
+    .n_cross_names = (int)(sizeof PROXY_GRAPH_NAMES / sizeof PROXY_GRAPH_NAMES[0]),
 };
 
 void window_proxy_init(JSContext *ctx)
