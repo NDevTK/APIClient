@@ -7,9 +7,9 @@
    throws at once, so without the price the fresh arm outranks the one whose code site has been served and throws
    first. A few and not more: the example's own aging (FLOW_AGE_QUANTUM a quantum) carries it below the priced
    arm's floor within about eight, as below any member that has not run. That `envLO` is the example's arm (the
-   first Math.random() example of this document is below 0.5) is the row's premise, read off the grades. The
-   window.name branch's arms cost nothing and are rank-equal at the fork, which flow_fork_inherit asserts over the
-   whole weight. One of test_forced.c's exploring documents (TF_DOCS); it ends with TF_CANVAS_INK, which
+   example of a path's first Math.random() call, solver/concolic.c's SplitMix64 over call 1, is about 0.883) is
+   the row's premise, read off the grades. The window.name branch's arms cost nothing and are rank-equal at the
+   fork, which flow_fork_inherit asserts over the whole weight. One of test_forced.c's exploring documents (TF_DOCS); it ends with TF_CANVAS_INK, which
    test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_ENVARM_H
 #define ENGINE_HOST_FIXTURE_ENVARM_H
@@ -20,7 +20,7 @@
 static const char HTML_ENVARM[] =
     "<!doctype html><html><body>"
     "<script>"
-    "var envW = Math.random() < 0.5 ? 'envLO' : 'envHI';"
+    "var envW = Math.random() >= 0.5 ? 'envLO' : 'envHI';"
     "fetch('/api/envarm?w=' + envW);"
     "setTimeout(function () {"
     " if (envW === 'envLO') for (var envI = 0, envS = 0; envI < 50000; envI++) envS += envI;"
