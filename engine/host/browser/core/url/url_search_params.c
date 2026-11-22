@@ -17,6 +17,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/encoding/encoding.h"
 #include "core/url/url.h"
 #include "core/url/url_search_params.h"
 #include "core/idl_args.h"
@@ -37,7 +38,8 @@ typedef UrlEncodedList UspList;
 #define usp_list_free    url_encoded_list_free
 #define usp_list_append  url_encoded_list_append
 #define usp_parse        url_encoded_parse
-#define usp_serialize    url_encoded_serialize
+/* §6.2's serializations run §5.2's serializer with its default encoding, UTF-8. */
+#define usp_serialize(l, n) url_encoded_serialize((l), encoding_utf8(), (n))
 #define usp_strdup       url_encoded_strdup
 
 /* The class opaque. `owner` is the URL wrapper this belongs to, or JS_UNDEFINED — see the file comment.
