@@ -27777,6 +27777,42 @@ void *JS_CloneParkedFlowsOf(JSContext *ctx, void *parked)
     return js_parked_ring_detach(&ring);
 }
 
+static void js_reaction_park_resume(JSContext *ctx, void *opaque);
+static void js_reaction_park_free(JSContext *ctx, void *opaque);
+static void *js_reaction_park_clone(JSContext *ctx, void *opaque, JSAsyncFunctionState *clone);
+static void js_async_resume_park(JSContext *ctx, void *opaque);
+static void js_async_resume_park_free(JSContext *ctx, void *opaque);
+static void *js_async_resume_park_clone(JSContext *ctx, void *opaque, JSAsyncFunctionState *clone);
+/* See quickjs.h. The record is the one reaction_flow_step or js_async_function_resume_as_flow writes over a base of
+   that kind, and its handle the one that site's fork answers for a clone, so the arm is indistinguishable from a
+   park cloned out of the runtime (js_clone_parked_member). */
+void *JS_FlowParkArm(JSContext *ctx, void *parked, JSValue *clone)
+{
+    JSAsyncFunctionState *c = (JSAsyncFunctionState *)clone;
+    struct list_head *first = parked;
+
+    DCHECK(c != NULL && c->park_fn == NULL && (c->frame.cur_sp != NULL || c->tramp_top != NULL),
+           "a fork's arm was parked with no clone, a clone already parked, or one with no suspended frame");
+    if (c->base_kind == FLOW_BASE_STEP_ROOT)
+        flow_park_write(ctx, c, js_reaction_park_resume, js_reaction_park_free, js_reaction_park_clone,
+                        js_reaction_park_clone(ctx, NULL, c));
+    else if (c->base_kind == FLOW_BASE_ASYNC_CALL)
+        flow_park_write(ctx, c, js_async_resume_park, js_async_resume_park_free, js_async_resume_park_clone,
+                        js_async_resume_park_clone(ctx, NULL, c));
+    else
+        CHECK_FAIL("a job's branch forked a base kind no park site parks (a bytecode program runs as a frame, "
+                   "never as a job) — the arm would have no continuation to resume");
+    if (first == NULL) {
+        c->park_link.prev = c->park_link.next = &c->park_link;
+        return &c->park_link;
+    }
+    list_add_tail(&c->park_link, first);   /* before the ring's first member: its last */
+    return first;
+}
+bool JS_FlowIsRunningBase(const JSValue *flow)
+{
+    return flow != NULL && (const JSAsyncFunctionState *)flow == g_flow_base_gen;
+}
 /* Whether `b` is parked at a microtask checkpoint: its deepest anchor is a machine whose step_checkpoint_run request
    is outstanding. A machine is re-entered at its anchor, so the cursor stays 1 exactly until that resume. */
 static bool js_base_at_checkpoint(const JSAsyncFunctionState *b)

@@ -4139,6 +4139,13 @@ JS_EXTERN void     JS_FreeParkedFlows(void *parked);
 JS_EXTERN void    *JS_CloneParkedFlows(JSContext *ctx);
 /* The same for a set held off the runtime (a JS_TakeParkedFlows handle, left untouched). */
 JS_EXTERN void    *JS_CloneParkedFlowsOf(JSContext *ctx, void *parked);
+/* A branch fork's arm of a running job: `clone`, the fork's JS_FlowClone of the running base, parked on the record
+   that base's own park site writes (a promise reaction's call root, an async call's resume) and appended at the
+   tail of `parked` (a detached ring, or NULL), which is where the parent's preempt would park the job. Takes
+   `clone`; returns the ring. */
+JS_EXTERN void    *JS_FlowParkArm(JSContext *ctx, void *parked, JSValue *clone);
+/* Whether `flow` (NULL: none) is the base activation running on this thread, the one a branch fork clones. */
+JS_EXTERN bool     JS_FlowIsRunningBase(const JSValue *flow);
 /* Frame-snapshot fork: deep-copy a SUSPENDED flow into an INDEPENDENT clone that resumes from the same point.
    No fallback — an un-built frame shape (deep tramp chain / live closures) crashes loud. */
 JS_EXTERN JSValue *JS_FlowClone(JSContext *ctx, JSValue *flow);

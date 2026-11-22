@@ -3429,7 +3429,7 @@ static void flow_install_base(Flow *f, JSContext *realm, JSValue *base)
  * mapping crosses a park in the commitment record (flow.h) and is not carried across a re-run of the document.
  * `f` makes the delivery in this same step; at most one arm per delivery. A cross-agent operation is received by
  * the same rule (flow_perform): its arm is the timeline never asked. */
-static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone,
+static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone, void *parked,
                                      void *dec_blob, void *pin_blob, FlowPathMarks marks);
 static void engine_arm_rereaches(Flow *sib, const Flow *parent);
 /* What the step names itself (defined with the scheduler below). A refusal is a step that consumed a record and
@@ -3469,7 +3469,7 @@ static FlowCommitArm deliver_fork_arm(JSContext *ctx, Flow *f, const char *vec, 
            "a delivery-time fork was taken with page code on the stack — the arm re-enters its scheduler step, which "
            "is sound only between tasks");
     if (!mint) return FLOW_COMMIT_ARM_DELIVERY_FORK;
-    sib = engine_sibling_assemble(ctx, f, NULL, decide_fork_same_path(why), concolic_pins_suspend(),
+    sib = engine_sibling_assemble(ctx, f, NULL, NULL, decide_fork_same_path(why), concolic_pins_suspend(),
                                   flow_path_marks(f));
     engine_arm_rereaches(sib, f);
     /* The one thing that makes the arm a different timeline, written after assembly so the arm's inherited
@@ -6290,7 +6290,7 @@ int engine_prepare_fork(JSContext *ctx, void *dec_blob, void *pin_blob, const ch
             marks.assumed_slot = assumed_slot;
             marks.env_slot = env_slot;
             marks.priced_name = pname;
-            engine_arm_rereaches(engine_sibling_assemble(ctx, f, NULL, dec_blob, pin_blob, marks), f);
+            engine_arm_rereaches(engine_sibling_assemble(ctx, f, NULL, NULL, dec_blob, pin_blob, marks), f);
             return 0;
         }
         /* A C body mid-algorithm has neither: it is inside its own activation, with no machine state to snapshot
@@ -6570,7 +6570,7 @@ void engine_stand_at_decision(JSContext *ctx, int forked) {
     g_fork_stood = forked;
 }
 
-static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone, void *dec_blob,
+static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clone, void *parked, void *dec_blob,
                                      void *pin_blob, FlowPathMarks marks) {
     DCHECK(parent != NULL, "a sibling was assembled with no parent flow — every field below is copied from one");
     DCHECK(dec_blob != NULL, "a sibling was assembled with no decision state — every branch its parent took would be "
@@ -6609,7 +6609,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        page frame standing (between tasks, at a park) or for a flow not holding the thread leaves the parent where
        it stood. */
     if (g_fork_stood) {
-        DCHECK(parent == flow_running() && clone != NULL,
+        DCHECK(parent == flow_running() && (clone != NULL || parked != NULL),
                "a decision's stand was consumed by an assembly that is not its branch's fork of the running member");
         g_fork_stood = 0;
     } else {
@@ -6634,7 +6634,8 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        consuming its slot reach each move at one coordinate. An arm that re-reaches its ask from the top of a step
        is moved back to the step's opening by its caller (engine_arm_rereaches).
        A parent not holding the thread rests at its coordinate. */
-    DCHECK(JS_FlowForkRedispatchWork() == 0 || (parent == flow_running() && g_in_step > 0 && clone != NULL),
+    DCHECK(JS_FlowForkRedispatchWork() == 0 ||
+               (parent == flow_running() && g_in_step > 0 && (clone != NULL || parked != NULL)),
            "a fork whose clone resumes in front of a dispatched opcode was assembled outside the running parent's "
            "step, or with no clone");
     if (parent == flow_running() && g_in_step > 0) {
@@ -6869,6 +6870,9 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
         }
     }
 #endif
+    /* The suspension's other home, the parked continuations, beside the frame: both are the arm's from here. */
+    DCHECK(sib->parked == NULL, "a freshly assembled arm already holds parked continuations");
+    sib->parked = parked;
     flow_assembly_end(sib);   /* the sibling is fully assembled: it may be paged like any other member */
     DCHECK(g_genfork_n == 0,
            "a fork finished with generator-state swaps still stashed — the sibling's cloned gen_data was never "
@@ -6876,26 +6880,39 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     return sib;
 }
 
+static void flow_suspension_clone(JSContext *ctx, const Flow *f, int in_program, int in_job, JSValue **pclone,
+                                  void **pparked, const char *what);
 /* JSFlowControlHooks.fork: the branch's fork, the assembly above plus an arm to record. The handoff statics are
    drained before the assembly, so no decision blob is ever both filled and unconsumed. */
 static void engine_fork_finalize(JSContext *ctx, JSValue *clone) {
     Flow *parent = flow_running();
-    void *dec, *pins;
+    JSValue *frame = clone;
+    void *parked = NULL, *dec, *pins;
 
     DCHECK(parent != NULL && g_fork_dec != NULL, "engine_fork_finalize: fork without a running flow / prepared state");
-    /* A frameless parent is ordinary: a flow whose base is a module body or a job continuation holds no frame
-       (flow_step's module arm leaves the row once §8.1.4.4's run a module script Evaluate returns; a job runs
-       only under `!flow_frame(f)`), so the clone is an activation that is not a row's program. JS_FlowResume's
-       FLOW_BASE_ASYNC_CALL arm is that clone's home, and consumers ask JS_FlowIsProgram rather than
-       `!JS_FlowIsCall`, since `base_kind` has three values.
+    /* `clone` is of the running base. When that is the selected agent's frame, the frame is the whole suspension:
+       a frame resumes only once its flow's parks have. Otherwise the branch is in a job, which runs while the
+       flow holds no frame or holds one parked at a microtask checkpoint (HTML §8.1.4.4 clean up after running
+       script step 3: a parse task after its script, a dispatch between listeners), and parks beside it. The arm
+       is then that frame and those parks cloned, with the job's clone parked after them on its site's record
+       (JS_FlowParkArm): where the parent's own preempt would put the job, so the arm resumes it, then the
+       checkpoint.
        Unmade deliveries and unstarted operations are inherited, not refused: engine_route attaches to every
        live flow, including one suspended mid-frame, and the arm is that timeline continued, so it holds the
        message and the question too and answers under its own delta (engine_host_answer records the extra
        answers under one token). A started operation's token travels too: a branch inside the answering program
        is a real peer timeline. */
+    if (JS_FlowIsRunningBase(flow_frame(parent))) {
+        DCHECK(!JS_HasParkedFlow(JS_GetRuntime(ctx)),
+               "a flow's frame forked while parked continuations stand — the ladder resumes the parks first");
+    } else {
+        flow_suspension_clone(ctx, parent, flow_frame(parent) != NULL, JS_HasParkedFlow(JS_GetRuntime(ctx)), &frame,
+                              &parked, "a job's branch");
+        parked = JS_FlowParkArm(ctx, parked, clone);
+    }
     dec = g_fork_dec; g_fork_dec = NULL;
     pins = g_fork_pins; g_fork_pins = NULL;
-    engine_sibling_assemble(ctx, parent, clone, dec, pins, g_fork_marks);
+    engine_sibling_assemble(ctx, parent, frame, parked, dec, pins, g_fork_marks);
 }
 
 /* One arm per distinct answer: the asking side of a peer document with more than one timeline, and why
@@ -6998,19 +7015,13 @@ static void flow_answer_fork(JSContext *ctx, Flow *f, int i) {
 
         /* The arm is a clone of whichever home holds the suspension (the asserts above established exactly one). */
         flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a peer's second answer");
-        sib = engine_sibling_assemble(ctx, f, clone,
+        /* The arm's own continuation goes on the slot a switched-out flow keeps it in: its first switch-in hands
+           it to the pump, and flow_step's resume arm re-enters it before anything else, where it reads the answer
+           written below. */
+        sib = engine_sibling_assemble(ctx, f, clone, parked,
                                       decide_fork_same_path("(a peer's answer arrived — no predicate was "
                                                             "asked)"),
                                       concolic_pins_suspend(), flow_path_marks(f));
-        /* The arm's own continuation goes on the slot a switched-out flow keeps it in: its first switch-in hands
-           it to the pump, and flow_step's resume arm re-enters it before anything else, where it reads the answer
-           written below. The assembly takes a frame but not a park; a third caller needing a park would be the
-           reason to give it that parameter (orphan drives and branch arms carry none). */
-        DCHECK(sib->parked == NULL,
-               "a freshly assembled arm already holds parked continuations — the assembly builds a flow that "
-               "has never run, so a set on it came from somewhere that is not this fork and the write below "
-               "would drop it");
-        sib->parked = parked;
         /* The arm took this timeline, so this flow forecloses it. The standby this entry leaves inherits the row,
            and the row crosses the cold tier, so neither refuses less after a park. Pushed after the assembly, so
            the arm's inherited record does not foreclose its own answer. */
@@ -7103,12 +7114,10 @@ static void flow_answer_standby(JSContext *ctx, Flow *f, int i) {
         w = JS_ToCString(ctx, wv);
         CHECK(w != NULL, "engine: OOM reading the peer timeline a standby's parent takes");
         flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a peer answer's standby");
-        sib = engine_sibling_assemble(ctx, f, clone,
+        sib = engine_sibling_assemble(ctx, f, clone, parked,
                                       decide_fork_same_path("(a peer's answer is taken; its later timelines wait "
                                                             "— no predicate was asked)"),
                                       concolic_pins_suspend(), flow_path_marks(f));
-        DCHECK(sib->parked == NULL, "a freshly assembled standby already holds parked continuations");
-        sib->parked = parked;
         se = pending_answer_standby(sib->pending, i);
         JS_FreeValue(ctx, se);
         /* The parent takes `w`, so the standby is the far side of it. */
@@ -7140,12 +7149,10 @@ static void flow_leave_source_cut(JSContext *ctx, Flow *f) {
            "a flow parked at a read for a cut is suspended in neither home or in both — the cut clones the one call "
            "site the read is at");
     flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a source read's cut");
-    sib = engine_sibling_assemble(ctx, f, clone,
+    sib = engine_sibling_assemble(ctx, f, clone, parked,
                                   decide_fork_same_path("(an attacker source is about to be read for the first time "
                                                         "on this path — no predicate was asked)"),
                                   concolic_pins_suspend(), flow_path_marks(f));
-    DCHECK(sib->parked == NULL, "a freshly assembled cut already holds parked continuations");
-    sib->parked = parked;
     source_cut_leave(f, sib);
 }
 
@@ -7248,9 +7255,7 @@ static int flow_success_arm(JSContext *ctx, Flow *f, int i, int in_program, int 
         arm_flow = f;
     } else if (dblob != NULL) {
         flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a fetch's success arm");
-        sib = engine_sibling_assemble(ctx, f, clone, dblob, concolic_pins_suspend(), flow_path_marks(f));
-        DCHECK(sib->parked == NULL, "a freshly assembled arm already holds parked continuations");
-        sib->parked = parked;
+        sib = engine_sibling_assemble(ctx, f, clone, parked, dblob, concolic_pins_suspend(), flow_path_marks(f));
         arm_flow = sib;
     } else {
         JS_FreeValue(ctx, reply);
@@ -7329,7 +7334,6 @@ static int flow_unaddressed_same_origin(JSContext *ctx, Flow *f, JSValueConst e,
     JSValue cond = pending_get(e, PEND_SAME_ORIGIN);
     JSValue *clone;
     void *parked, *dec, *pins;
-    Flow *sib;
     int r;
 
     if (JS_IsBool(cond))
@@ -7347,9 +7351,7 @@ static int flow_unaddressed_same_origin(JSContext *ctx, Flow *f, JSValueConst e,
         flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "an unaddressed request's other origin");
         dec = g_fork_dec; g_fork_dec = NULL;
         pins = g_fork_pins; g_fork_pins = NULL;
-        sib = engine_sibling_assemble(ctx, f, clone, dec, pins, g_fork_marks);
-        DCHECK(sib->parked == NULL, "a freshly assembled arm already holds parked continuations");
-        sib->parked = parked;
+        engine_sibling_assemble(ctx, f, clone, parked, dec, pins, g_fork_marks);
     }
     return SOLVER_ARM(r);
 }
@@ -7418,7 +7420,7 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
         JSValue *clone;
         void *parked, *dblob;
         int in_program, in_job, kind, cross;
-        Flow *sib, *arm_flow;
+        Flow *arm_flow;
 
         DCHECK(pending_entry_decline_fork_owed(e),
                "a decline fork was performed over an entry flow_decline_fork_at did not name");
@@ -7479,12 +7481,8 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
             arm_flow = f;
         } else if (dblob != NULL) {
             flow_suspension_clone(ctx, f, in_program, in_job, &clone, &parked, "a declined request's waiting arm");
-            sib = engine_sibling_assemble(ctx, f, clone, dblob, concolic_pins_suspend(), flow_path_marks(f));
-            DCHECK(sib->parked == NULL,
-                   "a freshly assembled arm already holds parked continuations — the assembly builds a flow that "
-                   "has never run, so a set on it came from somewhere that is not this fork");
-            sib->parked = parked;
-            arm_flow = sib;
+            arm_flow = engine_sibling_assemble(ctx, f, clone, parked, dblob, concolic_pins_suspend(),
+                                               flow_path_marks(f));
         } else {
             arm_flow = NULL;
         }
@@ -8493,7 +8491,7 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
     recorded = decide_fork_arrival(why, orphan_member_key(hash, doc), &dblob);
     DCHECK(recorded == 0 && dblob != NULL,
            "a drive its record does not hold replayed an arm — decide_arrival_recorded reads the same run");
-    sib = engine_sibling_assemble(ctx, f, NULL, dblob, concolic_pins_suspend(), flow_path_marks(f));
+    sib = engine_sibling_assemble(ctx, f, NULL, NULL, dblob, concolic_pins_suspend(), flow_path_marks(f));
     sib->orphan = 1;
     flow_observed_class_moved(sib);
     /* The function it drives, flow.h's `fn`, so a walk of the frontier can say which functions are being driven.
@@ -8855,7 +8853,7 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
         Flow *sib;
 
         base = user_scroll_flow(ctx, target);
-        sib = engine_sibling_assemble(ctx, f, base, dblob, concolic_pins_suspend(), flow_path_marks(f));
+        sib = engine_sibling_assemble(ctx, f, base, NULL, dblob, concolic_pins_suspend(), flow_path_marks(f));
         flow_user_act_push(sib, act, at);
     } else {
         free(act);   /* a replay whose recorded path did not scroll */
@@ -8923,7 +8921,7 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
                "a flow inside a modelled close request is not graded driven — its requests would be graded the "
                "page's although no user sent the gesture");
     } else if (dblob != NULL) {   /* a new choice: this flow sends none, its sibling does */
-        Flow *sib = engine_sibling_assemble(ctx, f, close_request_flow(ctx, document), dblob,
+        Flow *sib = engine_sibling_assemble(ctx, f, close_request_flow(ctx, document), NULL, dblob,
                                             concolic_pins_suspend(), flow_path_marks(f));
 
         sib->close_req = 1;
@@ -8978,7 +8976,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
         flow_attacker_act_push(f, act, at);
         flow_install_base(f, ctx, open_again_flow(ctx));
     } else if (dblob != NULL) {   /* a new choice: this flow does not open it, its sibling does */
-        Flow *sib = engine_sibling_assemble(ctx, f, open_again_flow(ctx), dblob, concolic_pins_suspend(),
+        Flow *sib = engine_sibling_assemble(ctx, f, open_again_flow(ctx), NULL, dblob, concolic_pins_suspend(),
                                             flow_path_marks(f));
 
         flow_attacker_act_push(sib, act, at);
@@ -15967,9 +15965,8 @@ Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const stru
        stands inside one; the clone asserts it. */
     flow_suspension_clone(ctx, standby, in_program, in_job, &clone, &parked, "a candidate's arm off a snapshot");
     /* The arm continues the path a descendant of this instant froze, from where the snapshot stands. */
-    sib = engine_sibling_assemble(ctx, standby, clone, decide_blob_on_path(path), concolic_pins_suspend(),
+    sib = engine_sibling_assemble(ctx, standby, clone, parked, decide_blob_on_path(path), concolic_pins_suspend(),
                                   flow_path_marks(standby));
-    sib->parked = parked;
     {
         long path_len = 0;
 
