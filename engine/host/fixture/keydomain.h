@@ -5,7 +5,9 @@
    unknown key whose domain meets it (`window.name`), keeps both arms (kd-a4, kd-a5); a name spent on
    `location.hash`, empty or `#` and more (HTML §7.2.4's hash getter), is outside it (kd-a16). Read through
    `location.hash`, a key that is `#` alone or holds a unit the fragment percent-encode set takes is no member
-   (kd-a17, kd-a18) and `#x` is one (kd-b17). The objects are built by `new Object()` so no
+   (kd-a17, kd-a18) and `#x` is one (kd-b17). A write, `in` and `delete` through `kdKey` fork over the members
+   the base holds: `kd0.5` is overwritten, held and deleted in one world and not in another (kd-b19 to kd-b24),
+   and `zz`, outside the domain, is never written (kd-a25). The objects are built by `new Object()` so no
    published record is involved. The same holds of a Document and a WindowProxy, whose named properties are
    asked of the domain by a resting walk: no supported name or own key in it, so no hit arm (kd-a6, kd-a7, kd-a11);
    an `img` named in the domain keeps both (kd-a8, kd-a9), and so does a global whose name lies in it (kd-a10).
@@ -62,6 +64,13 @@ static const char HTML_KEYDOMAIN[] =
     "if (kdBare[location.hash] === 1) fetch('/api/kd-a17');"
     "if (kdBare[location.hash] === 2) fetch('/api/kd-b17');"
     "if (kdBare[location.hash] === 3) fetch('/api/kd-a18');"
+    "var kdW = new Object(); kdW['kd0.5'] = 'old'; kdW.zz = 'old'; kdW[kdKey] = 'new';"
+    "if (kdW['kd0.5'] === 'new') fetch('/api/kd-b19'); else fetch('/api/kd-b20');"
+    "if (kdW.zz === 'new') fetch('/api/kd-a25');"
+    "var kdIn = new Object(); kdIn['kd0.5'] = 1;"
+    "if (kdKey in kdIn) fetch('/api/kd-b21'); else fetch('/api/kd-b22');"
+    "var kdDel = new Object(); kdDel['kd0.5'] = 1; delete kdDel[kdKey];"
+    "if (kdDel['kd0.5'] === undefined) fetch('/api/kd-b23'); else fetch('/api/kd-b24');"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

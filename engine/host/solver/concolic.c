@@ -8937,21 +8937,28 @@ static const char *keyname_atom(JSContext *ctx, JSValueConst key, const char *sh
 
 /* The name an unknown key denotes: its shape (or the shape of the value it is the string form of) as a real
    string, stable per source, so every key-taking operation agrees (see the contract at JS_ToPropertyKeyInternal). */
+bool concolic_key_environment_hook(JSContext *ctx, JSValueConst key)
+{
+    (void)ctx;
+    DCHECK(concolic_is(key), "a key's environment was asked of a key that is not an unknown");
+    return concolic_root_whose_all(key, CONCOLIC_WHOSE_WORLD) && concolic_root_every(key, concolic_member_environment);
+}
+
 /* §7.1.21 ToPropertyKey ( arg ) of the example an environment unknown holds, or JS_UNINITIALIZED for any other
    key. No party sets a key every root member of which is an environment unknown (concolic_member_environment),
    so the running world is its example's until this flow takes an arm against it, and an element access through
    it is the real access at that key. A read is the fork over the base's keys (quickjs.c js_key_partition_read),
    whose arm at the example's key is the observed one. Owned.
-   Named residual. Not covered: the worlds where a write, `in`, `delete` or a key-taking builtin names another
-   member than the example's. Next diff builds: those operations as the read's partition over the base's keys.
-   Absence shows as: a page that writes through a Math.random() index reading back, at a literal index, only the
-   example's member's change. */
+   A write, `in` and `delete` are the same fork (concolic_key_environment_hook).
+   Named residual. Not covered: the worlds where a key-taking builtin (`hasOwnProperty`, Reflect's, Object's
+   descriptor members) names another member than the example's. Next diff builds: those builtins asking the
+   partition at their own step machine. Absence shows as: `o.hasOwnProperty(k)` through a Math.random() key
+   answering only the example's member. */
 static JSValue key_of_example(JSContext *ctx, JSValueConst key)
 {
     JSValue name;
 
-    if (!concolic_root_whose_all(key, CONCOLIC_WHOSE_WORLD) || !concolic_root_every(key, concolic_member_environment))
-        return JS_UNINITIALIZED;
+    if (!concolic_key_environment_hook(ctx, key)) return JS_UNINITIALIZED;
     if (concolic_example_state(key) != CONCOLIC_EX_HELD) return JS_UNINITIALIZED;
     name = concolic_example_string(ctx, key);
     return JS_IsUndefined(name) ? JS_UNINITIALIZED : name;
@@ -11884,6 +11891,7 @@ static JSConcolicHooks g_hooks = {
     .to_bool = concolic_tobool_hook,
     .key_read = concolic_key_read_hook,
     .key_owner = concolic_key_owner_hook,
+    .key_environment = concolic_key_environment_hook,
     .key_domain_stated = concolic_key_domain_stated,
     .key_domain_holds = concolic_key_domain_holds,
     .key_domain_missed = concolic_key_domain_missed,

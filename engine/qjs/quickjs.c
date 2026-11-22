@@ -28004,31 +28004,33 @@ static bool js_unknown_key_slot_owned(JSContext *ctx, JSValueConst obj, JSAtom n
     return js_same_value(ctx, a->u.array.u.values[0], owner) && js_same_value(ctx, a->u.array.u.values[1], stored);
 }
 
-/* §10.1.8.1 OrdinaryGet at an unknown key `sp[-1]` over the Object `sp[-2]` whose whole chain is ordinary: the
-   key is one of the String keys the chain holds, or none of them, so the read is the fork over that partition.
-   Each key, own before inherited and a shadowed one once, is asked as the comparison seam asks the page's own
-   `key === "k"`, so a later spelling of the same test is the same gate; a fork snapshots at the read's opcode
-   `op_pc` with both operands on the stack, and the sibling re-asks and reads its arm from its decision vector.
-   The equality is §7.1.21 ToPropertyKey's, over the key's String form; a key outside the key's stated String
-   domain is no member. Answers 1 with `sp[-1]` replaced by the key whose equality holds, for the ordinary [[Get]];
-   2 where every equality failed, a miss; 0 where a link's keys are not its storage (a Proxy, a class with exotic
-   methods); -1 on an exception.
+/* An operation at the unknown key `*keyp` over the Object `base` whose chain is ordinary (§10.1.8.1 OrdinaryGet,
+   §10.1.9.1 OrdinarySet, §10.1.7.1 OrdinaryHasProperty; §10.1.10.1 OrdinaryDelete's own keys where `own_only`):
+   the key is one of the String keys the chain holds, or none of them, so the operation is the fork over that
+   partition. Each key, own before inherited and a shadowed one once, is asked as the comparison seam asks the
+   page's own `key === "k"`, so a later spelling of the same test is the same gate; a fork snapshots at the
+   opcode `op_pc`, dispatched at work position `op_at`, with its operands on the stack below `sp`, and the
+   sibling re-asks and reads its arm from its decision vector. The equality is §7.1.21 ToPropertyKey's, over the
+   key's String form; a key outside the key's stated String domain is no member. Answers 1 with `*keyp` replaced
+   by the key whose equality holds, for the ordinary operation; 2 where every equality failed, a miss; 0 where a
+   link's keys are not its storage (a Proxy, a class with exotic methods); -1 on an exception.
    Named residual. Not covered: a chain with a Proxy or an exotic link, whose keys are page code or a walk.
    Next diff builds: the partition as a step machine over the keyed entry's GP_OWNKEYS. Absence shows as: a
    computed-key read on a DOM collection or a Proxy answering one unknown, or only the example's member, rather
    than an arm per key. */
-static int js_key_partition_read(JSContext *ctx, JSValue *sp, uint8_t *op_pc, uint64_t op_at, JSStackFrame *sf,
-                                 void *tf_top, JSAsyncFunctionState *gen_state)
+static int js_key_partition(JSContext *ctx, JSValueConst base, JSValue *keyp, bool own_only, JSValue *sp,
+                            uint8_t *op_pc, uint64_t op_at, JSStackFrame *sf, void *tf_top,
+                            JSAsyncFunctionState *gen_state)
 {
     JSAtom *keys = NULL;
     uint32_t n = 0, cap = 0;
-    bool domain = g_concolic.key_domain_stated(ctx, sp[-1]);
+    bool domain = g_concolic.key_domain_stated(ctx, *keyp);
     JSValue skey;
     int ret = 2;
 
-    DCHECK(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT && js_value_is_concolic(sp[-1]),
-           "the key partition was asked of a read that is not an unknown key over an Object");
-    for (JSObject *p = JS_VALUE_GET_OBJ(sp[-2]); p; p = p->shape->proto) {
+    DCHECK(JS_VALUE_GET_TAG(base) == JS_TAG_OBJECT && js_value_is_concolic(*keyp) && keyp < sp,
+           "the key partition was asked of an operation that is not an unknown key on the stack over an Object");
+    for (JSObject *p = JS_VALUE_GET_OBJ(base); p; p = own_only ? NULL : p->shape->proto) {
         JSPropertyEnum *tab;
         uint32_t len;
 
@@ -28049,7 +28051,7 @@ static int js_key_partition_read(JSContext *ctx, JSValue *sp, uint8_t *op_pc, ui
                     const char *b = JS_ToCStringLen(ctx, &blen, name);
 
                     if (!b) { JS_FreeValue(ctx, name); js_free_prop_enum(ctx, tab, len); ret = -1; goto done; }
-                    member = g_concolic.key_domain_holds(ctx, sp[-1], b, blen);
+                    member = g_concolic.key_domain_holds(ctx, *keyp, b, blen);
                     JS_FreeCString(ctx, b);
                 }
                 JS_FreeValue(ctx, minted);
@@ -28068,7 +28070,7 @@ static int js_key_partition_read(JSContext *ctx, JSValue *sp, uint8_t *op_pc, ui
         }
         js_free_prop_enum(ctx, tab, len);
     }
-    skey = g_concolic.to_str(ctx, sp[-1]);
+    skey = g_concolic.to_str(ctx, *keyp);
     if (JS_IsException(skey)) { ret = -1; goto done; }
     DCHECK(js_value_is_concolic(skey), "an unknown key's String form is not an unknown");
     for (uint32_t k = 0; k < n; k++) {
@@ -28099,8 +28101,8 @@ static int js_key_partition_read(JSContext *ctx, JSValue *sp, uint8_t *op_pc, ui
 
             JS_FreeValue(ctx, skey);
             if (JS_IsException(key)) { ret = -1; goto done; }
-            JS_FreeValue(ctx, sp[-1]);
-            sp[-1] = key;
+            JS_FreeValue(ctx, *keyp);
+            *keyp = key;
             ret = 1;
             goto done;
         }
@@ -28566,6 +28568,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     uint8_t agen_tail = 0;                              /* `return ag.next()`: the promise IS the caller's return */
     void *tramp_step_outer = NULL;                      /* non-NULL = the step about to be pushed delivers its result to this machine's step, not to the operand stack (read+reset in do_step_tramp) */
     uint8_t tramp_step_outer_kind = CONT_NONE;
+    /* The work position at the dispatch of an opcode whose unknown key js_key_partition forks over, which the
+       clone re-runs from. Function scope because the key's ToPrimitive resumes below the opcode's own block; an
+       unknown is its own primitive (do_toprim_step), so no opcode runs between the dispatch and the read. */
+    uint64_t key_op_at = 0;
     int tp_slot = 0;                                    /* do_toprim_tramp inputs. OPERAND mode: the operand's offset from sp, plus tp_op_byte and a tp_resume_at naming where to continue. MACHINE mode: tp_outer is set and the primitive is delivered to that step instead. */
     int tp_hint = HINT_NONE;
     const uint8_t *tp_op_byte = NULL;
@@ -43064,9 +43070,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
         CASE(OP_get_array_el):
             {
                 JSValue val;
-                /* The work position at this opcode's dispatch, which a key partition's clone re-runs from. */
-                const uint64_t el_at = js_flow_work_pos() - 1;
 
+                key_op_at = js_flow_work_pos() - 1;
                 js_get_value_base(ctx, sp[-2]);
 
                 /* fast path: regular/typed array element by int index */
@@ -43124,7 +43129,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 }
                 /* AN UNKNOWN KEY. `obj[x]` where x is unknown external input names no particular slot:
                    ToPropertyKey would have to stringify it, and that boundary owes C a real atom. Over an
-                   ordinary chain the read forks over the chain's keys (js_key_partition_read); elsewhere the
+                   ordinary chain the read forks over the chain's keys (js_key_partition); elsewhere the
                    operator answers a concolic derived from the base and the key's source, so a gate on it still
                    forks and a sink still solves for the key, example-free because which property was meant is
                    exactly what is not known, and @H never invents. */
@@ -43188,7 +43193,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     /* An Object base over an ordinary chain: the read is the fork over the chain's keys. */
                     if (JS_IsUninitialized(kv) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT) {
-                        int kp = js_key_partition_read(ctx, sp, pc - 1, el_at, sf, tf_top, gen_state);
+                        int kp = js_key_partition(ctx, sp[-2], &sp[-1], false, sp, pc - 1, key_op_at, sf, tf_top,
+                                                  gen_state);
 
                         if (kp != 0) JS_FreeValue(ctx, at_example);
                         if (kp < 0) goto exception;
@@ -43452,6 +43458,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 uint32_t idx;
                 JSObject *p;
 
+                key_op_at = js_flow_work_pos() - 1;
                 val = sp[-1];
                 if (likely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_INT)) {
                     idx = JS_VALUE_GET_INT(sp[-2]);
@@ -43535,6 +43542,12 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     }
                     goto exception;
                 }
+                /* A write through an environment unknown's key is the fork over the members its base holds: where
+                   the key is one, §10.1.9.1 OrdinarySet is that member's; where it is none, the key's own slot. */
+                if (g_concolic.is(sp[-2]) && JS_VALUE_GET_TAG(sp[-3]) == JS_TAG_OBJECT &&
+                    g_concolic.key_environment(ctx, sp[-2]) &&
+                    js_key_partition(ctx, sp[-3], &sp[-2], false, sp, pc - 1, key_op_at, sf, tf_top, gen_state) < 0)
+                    goto exception;
                 {
                     JSAtom katom = JS_ValueToAtom(ctx, sp[-2]);
                     if (unlikely(katom == JS_ATOM_NULL))
@@ -44492,6 +44505,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             BREAK;
 
         CASE(OP_in):
+            key_op_at = js_flow_work_pos() - 1;
             sf->cur_pc = pc;
             /* ToPropertyKey on the LEFT operand is the page's @@toPrimitive/valueOf/toString, and `in` was the one
                keyed operator that never joined key_toprim — both js_operator_in and the old proxy reshape reached
@@ -44525,6 +44539,10 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                 sp--;
                 BREAK;
             }
+            /* §10.1.7.1 OrdinaryHasProperty through an environment unknown's key: the fork over the chain's keys. */
+            if (g_concolic.is(sp[-2]) && g_concolic.key_environment(ctx, sp[-2]) &&
+                js_key_partition(ctx, sp[-1], &sp[-2], false, sp, pc - 1, key_op_at, sf, tf_top, gen_state) < 0)
+                goto exception;
             {
                 /* EVERY object, not just a Proxy. Narrowing to one was a recognizer selecting a C fallback:
                    js_operator_in walks the whole prototype chain with JS_HasProperty, so a trap anywhere ABOVE an
@@ -44592,6 +44610,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             }
             BREAK;
         CASE(OP_delete):
+            key_op_at = js_flow_work_pos() - 1;
             sf->cur_pc = pc;
             /* ToPropertyKey on the key operand is the page's code; js_operator_delete and the old proxy reshape
                both reached it through JS_ValueToAtom from C. */
@@ -44604,6 +44623,11 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                Reflect.deleteProperty issues. Step 6's strict-mode TypeError is the OPERATOR's and rides
                CONT_OP_KEYED. js_tramp_proxy_delete asked whether the trap had a bytecode body and dropped every
                other kind back to js_proxy_delete_property's JS_Call loop. */
+            /* §10.1.10.1 OrdinaryDelete through an environment unknown's key: the fork over the base's own keys. */
+            if (g_concolic.is(sp[-1]) && JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT &&
+                g_concolic.key_environment(ctx, sp[-1]) &&
+                js_key_partition(ctx, sp[-2], &sp[-1], true, sp, pc - 1, key_op_at, sf, tf_top, gen_state) < 0)
+                goto exception;
             if (unlikely(JS_VALUE_GET_TAG(sp[-2]) == JS_TAG_OBJECT
                          && JS_VALUE_GET_OBJ(sp[-2])->class_id == JS_CLASS_PROXY)) {
                 JSOpKeyed *ok;

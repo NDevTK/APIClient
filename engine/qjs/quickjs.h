@@ -3325,6 +3325,10 @@ typedef struct JSConcolicHooks {
        world (quickjs.c js_unknown_key_slot_note). JS_UNINITIALIZED where key_name already names that identity's
        own slot. */
     JSValue (*key_owner)(JSContext *ctx, JSValueConst key);
+    /* Whether every world of the unknown `key` names a key no party chose: an environment unknown, which
+       key_name answers by its example's key. A write, `in` and `delete` through it are the fork over the members
+       its base holds (quickjs.c js_key_partition), as a read through any unknown key is. */
+    bool (*key_environment)(JSContext *ctx, JSValueConst key);
     /* Whether the unknown `key` states a String key domain (its leading bytes before the first hole and a length
        bound), which lets an Object base's [[Get]] be decided over its chain's keys (GP_KEYDOMAIN). */
     bool (*key_domain_stated)(JSContext *ctx, JSValueConst key);
@@ -3548,7 +3552,8 @@ typedef struct JSConcolicHooks {
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
     X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
     X(import_namespace) X(has_property) X(to_str)                                                              \
-    X(builtin) X(predicate) X(match_literal) X(lead) X(own_key_mint) X(get_value_base) X(key_owner)
+    X(builtin) X(predicate) X(match_literal) X(lead) X(own_key_mint) X(get_value_base) X(key_owner)          \
+    X(key_environment)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */
 JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);

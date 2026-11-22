@@ -23092,6 +23092,17 @@ TF_UNIT void probes_keydomain(const char *js, Probe *tab, int *n) {
              "getter answers as \"\", or `#a b`, whose space the fragment percent-encode set takes");
     fold_row(&keep_tt, &keep_why, emitted_record_has(js, "/api/kd-b17", "\"door\":\"fetch\""),
              "a read through `location.hash` did not keep the arm where it is the key `#x`");
+    fold_row(&keep_tt, &keep_why,
+             emitted_record_has(js, "/api/kd-b19", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b20", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b21", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b22", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b23", "\"door\":\"fetch\"") &&
+                 emitted_record_has(js, "/api/kd-b24", "\"door\":\"fetch\""),
+             "a write, `in` or `delete` through the unknown key did not keep both the world where it is the member "
+             "`kd0.5` and the one where it is none (kd-b19 to kd-b24)");
+    fold_row(&miss_tt, &miss_why, !strstr(js, "\"/api/kd-a25\""),
+             "a /api/kd-a25 record exists: a write through the unknown key overwrote `zz`, outside its domain");
     const Probe rows[] = {
         { "keydomain-miss", miss_tt, "kdKey", SESS_EXPLORE, miss_why },
         { "keydomain-kept", keep_tt, "kdKey", SESS_EXPLORE, keep_why },
