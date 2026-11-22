@@ -508,7 +508,15 @@ retry:
     /* A private name keys an internal slot (JS_NewPrivateSymbol), which ECMAScript §6.1.7.2 says is "not
        inherited": the write lands in the receiver's own storage and never walks the prototype chain, which the
        page owns and where a Proxy's set trap would be handed the key. Extensibility governs properties, not
-       slots, so a non-extensible receiver holds one too. */
+       slots, so a non-extensible receiver holds one too. A Proxy has no slot but ECMAScript §10.5's
+       [[ProxyHandler]] and [[ProxyTarget]], and a trap handed the key could read every object's slot with it. */
+    if (unlikely(p == p1 && p->class_id == JS_CLASS_PROXY && JS_AtomGetKind(ctx, prop) == JS_ATOM_KIND_PRIVATE)) {
+        DFAIL("a host wrote an internal slot to a Proxy receiver: the member that wrote it ran no Web IDL §3.7 "
+              "implementation-check, so declare its receiver interface (idl_this_iface or "
+              "idl_install_accessor_this)");
+        JS_ThrowTypeError(ctx, "Illegal invocation: a Proxy implements no interface");
+        goto fail;
+    }
     if (unlikely(p == p1 && !p->is_exotic && JS_AtomGetKind(ctx, prop) == JS_ATOM_KIND_PRIVATE)) {
         pr = add_property(ctx, p, prop, JS_PROP_C_W_E);
         if (!pr)

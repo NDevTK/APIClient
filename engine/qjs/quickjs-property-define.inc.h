@@ -96,6 +96,14 @@ static int JS_CreateProperty(JSContext *ctx, JSObject *p,
         } else if (!(flags & JS_PROP_NO_EXOTIC)) {
             const JSClassExoticMethods *em = ctx->rt->class_array[p->class_id].exotic;
             if (em) {
+                /* A private name keys an internal slot, which a Proxy cannot hold (see JS_SetPropertyInternal2). */
+                if (p->class_id == JS_CLASS_PROXY && JS_AtomGetKind(ctx, prop) == JS_ATOM_KIND_PRIVATE) {
+                    DFAIL("a host defined an internal slot on a Proxy: the member that wrote it ran no Web IDL "
+                          "§3.7 implementation-check, so declare its receiver interface (idl_this_iface or "
+                          "idl_install_accessor_this)");
+                    JS_ThrowTypeError(ctx, "Illegal invocation: a Proxy implements no interface");
+                    return -1;
+                }
                 if (em->define_own_property) {
                     return em->define_own_property(ctx, JS_MKPTR(JS_TAG_OBJECT, p),
                                                    prop, val, getter, setter, flags);

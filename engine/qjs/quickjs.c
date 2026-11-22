@@ -35128,6 +35128,13 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     JSObject *po = JS_VALUE_GET_OBJ(gp_obj);
                     if (po->class_id == JS_CLASS_PROXY) {
                         JSProxyData *pd = JS_GetOpaque(gp_obj, JS_CLASS_PROXY);
+                        /* No trap is handed a private name: ECMAScript's private elements are read and written
+                           by PrivateGet and PrivateSet, which call no internal method, and a host's internal-slot
+                           key (JS_NewPrivateSymbol) handed to page code would read that slot on every object. */
+                        DCHECK(gp_op > GP_GETOWNPROP || gp_op == GP_OWNKEYS || gp_atom == JS_ATOM_NULL ||
+                               JS_AtomGetKind(ctx, gp_atom) != JS_ATOM_KIND_PRIVATE,
+                               "a keyed operation carried a private name to a Proxy's trap — a private name keys an "
+                               "internal slot, which a Proxy does not hold, so its requester must not route it here");
                         if (!gp_trapst || JS_IsUninitialized(gp_trapst->method)) {
                             /* GetMethod(handler, trap) has not run yet, and it is the PAGE'S CODE — the handler
                                may define the trap as an accessor, or be a Proxy itself. It is an ordinary [[Get]]
