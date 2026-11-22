@@ -45,6 +45,7 @@
 #include "core/idl_async_iter.h"
 #include "core/realm.h"
 #include "core/streams/stream_work.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
 #include "core/structured_clone.h"
 #include "core/agent_state.h"
@@ -114,7 +115,7 @@ static void stream_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, d->read_resolve);
     JS_FreeValueRT(rt, d->read_reject);
     JS_FreeValueRT(rt, d->controller);
-    js_free_rt(rt, d);
+    c_free_record(d);
 }
 
 /* The stream holds the page's chunks and its reader; the reader holds the stream. A real cycle, which is what
@@ -142,7 +143,7 @@ static void reader_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, r->closed);
     JS_FreeValueRT(rt, r->closed_funcs[0]);
     JS_FreeValueRT(rt, r->closed_funcs[1]);
-    js_free_rt(rt, r);
+    c_free_record(r);
 }
 
 static void reader_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -166,7 +167,7 @@ static void ctrl_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, c->cancel_fn);
     JS_FreeValueRT(rt, c->source);
     JS_FreeValueRT(rt, c->size_fn);
-    js_free_rt(rt, c);
+    c_free_record(c);
 }
 
 static void ctrl_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -381,8 +382,7 @@ static JSValue controller_new(JSContext *ctx, JSValueConst stream)
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj)) return obj;
-    c = js_mallocz(ctx, sizeof *c);
-    if (!c) { JS_FreeValue(ctx, obj); return JS_EXCEPTION; }
+    c = c_alloc_record(sizeof *c);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     c->pull_fn = c->cancel_fn = c->size_fn = c->source = JS_UNDEFINED;
     c->hwm = 1;                                  /* §4.2's default mark for a default-controller stream */
     c->stream = JS_DupValue(ctx, stream);
@@ -406,8 +406,7 @@ static JSValue readable_stream_empty(JSContext *ctx)
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj)) return obj;
-    d = js_mallocz(ctx, sizeof *d);
-    if (!d) { JS_FreeValue(ctx, obj); return JS_EXCEPTION; }
+    d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     d->stored_error = JS_UNDEFINED;
     d->reader = JS_UNDEFINED;
     d->controller = JS_UNDEFINED;
@@ -1385,8 +1384,7 @@ static int js_get_reader_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
             JS_FreeValue(ctx, proto);
         }
         if (JS_IsException(obj)) return -1;
-        rd = js_mallocz(ctx, sizeof *rd);
-        if (!rd) { JS_FreeValue(ctx, obj); return -1; }
+        rd = c_alloc_record(sizeof *rd);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
         rd->byob = (uint8_t)byob;
         rd->stream = JS_DupValue(ctx, stream_v);
         rd->closed = JS_NewPromiseCapability(ctx, rd->closed_funcs);
@@ -2480,7 +2478,7 @@ static void tee_finalizer(JSRuntime *rt, JSValue val)
         JS_FreeValueRT(rt, t->cancel_funcs[i]);
         JS_FreeValueRT(rt, t->reason[i]);
     }
-    js_free_rt(rt, t);
+    c_free_record(t);
 }
 
 static void tee_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -3590,8 +3588,7 @@ static int tee_call_run(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
 
         obj = JS_NewObjectClass(ctx, g_tee_class);
         if (JS_IsException(obj)) return -1;
-        t = js_mallocz(ctx, sizeof *t);
-        if (!t) { JS_FreeValue(ctx, obj); return -1; }
+        t = c_alloc_record(sizeof *t);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
         t->reader = t->cancel_promise = JS_UNDEFINED;
         for (i = 0; i < 2; i++)
             t->branch[i] = t->ctrl[i] = t->cancel_funcs[i] = t->reason[i] = JS_UNDEFINED;
