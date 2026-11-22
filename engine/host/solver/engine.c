@@ -14004,6 +14004,14 @@ static void flow_switch_out(JSContext *ctx, Flow *f) {   /* pause f: snapshot it
 static void engine_sale_restore(JSContext *ctx, Flow *f);
 static void engine_sale_rebuild(JSContext *ctx, Flow *f);
 static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply its delta + solver state */
+    /* What this flow was ranked on when the pick chose it: the pick compared it against every runnable member and
+       found none strictly better, so from here the value yield may fire only if one of these moves. Read before a
+       stub's install, since a rebuild re-stands the member (flow_rebuild_begin's site move), a rank change after
+       the pick. The hook's assertion reads them; nothing decides from them. */
+    g_ranked_gen = flow_frontier_gen(); g_ranked_val = flow_reward(f);   /* the reward term, the family's */
+    g_ranked_silence = flow_family_notch(f);  /* the aging term — see the assertion in preempt_hook */
+    g_ranked_opt_den = flow_optimism_den(f);   /* …and the optimism term's, which is a count and not a clock */
+    g_ranked_dist = flow_distance(f);          /* …and the fitness term's, which is a reading and not a payment */
     /* A stub's pick: a restoring one's kept records installed, a written one's bulk read back in place, an unwritten
        one rebuilt from its recipe. */
     if (flow_cold(f) && f->restore) cold_restore_install(ctx, f);
@@ -14059,13 +14067,6 @@ static void flow_switch_in(JSContext *ctx, Flow *f) {   /* resume/start f: apply
         concolic_pins_resume(f->pin_blob);   concolic_pins_blob_free(f->pin_blob); f->pin_blob = NULL;
     }
     flow_set_running(f);
-    /* What this flow was ranked on when it took the thread: the pick compared it against every runnable member and
-       found none strictly better, so from here the value yield may fire only if one of these moves. The hook's
-       assertion reads them; nothing decides from them. */
-    g_ranked_gen = flow_frontier_gen(); g_ranked_val = flow_reward(f);   /* the reward term, the family's */
-    g_ranked_silence = flow_family_notch(f);  /* the aging term — see the assertion in preempt_hook */
-    g_ranked_opt_den = flow_optimism_den(f);   /* …and the optimism term's, which is a count and not a clock */
-    g_ranked_dist = flow_distance(f);          /* …and the fitness term's, which is a reading and not a payment */
 }
 
 static void flow_finish(JSContext *ctx, Flow *f) {   /* f completed: tear down its interleaving state + remove */
