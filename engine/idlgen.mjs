@@ -558,7 +558,7 @@ const INTERFACES = {
   StaticRange:          "core/dom/abstract_range.c",
   Range:               ["core/dom/range.c", "core/dom/abstract_range.c"],
   /* SELECTION API §3. It inherits nothing, so its row names only its own file — the two members it shares
-     with DOM §5.5 (its stringifier and deleteFromDocument) are §5.5's WALK reached through a body declared
+     with DOM §5.6 (its stringifier and deleteFromDocument) are §5.6's WALK reached through a body declared
      here, not members installed by range.c on this prototype. */
   Selection:           "core/dom/selection.c",
   NodeList:            "core/dom/collections.c",

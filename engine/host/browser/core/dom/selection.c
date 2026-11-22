@@ -2,7 +2,7 @@
  * "Extensions to Window interface" (W3C, 11 June 2026; the editor's draft at w3c.github.io/selection-api
  * carries the identical interface).
  *
- * IT IS A COMPONENT OVER §5.5's LIVE RANGE AND HOLDS NO BOUNDARY POINTS OF ITS OWN. §2 gives a selection
+ * IT IS A COMPONENT OVER §5.6's LIVE RANGE AND HOLDS NO BOUNDARY POINTS OF ITS OWN. §2 gives a selection
  * exactly two pieces of state — "Each selection can be associated with a single range" and "Each selection has
  * a direction" — and every one of §3's twenty-two members is stated over those two. So this file is the
  * selection's state plus §3's algorithms; the tree work is core/dom/range.c's and is reached, never copied.
@@ -11,7 +11,7 @@
  * OMISSION. Its four clauses all say the same thing: on a replace-data, a split, a normalize and an
  * insert-or-remove, "the user agent must update the range associated with selection … as if it's a live
  * range". The range a selection holds IS one — every member below that mints a range mints it through
- * range_new_bp, which registers it with §5.5's live-range set, and `addRange` takes the page's own Range
+ * range_new_bp, which registers it with §5.6's live-range set, and `addRange` takes the page's own Range
  * object by reference. A selection holding its own detached pair of boundary points would need all four
  * clauses re-implemented here, and they would be a second answer to what a live range does.
  *
@@ -60,7 +60,7 @@ typedef struct Selection {
        the tree alive with it; a raw pointer here would be §4.5.1's DOMImplementation problem, which needs a
        detach at the record's release to stay honest. OWNED. */
     JSValue doc_obj;
-    /* §2's ASSOCIATED RANGE: a §5.5 Range object, or JS_NULL when the selection is EMPTY. Held BY REFERENCE
+    /* §2's ASSOCIATED RANGE: a §5.6 Range object, or JS_NULL when the selection is EMPTY. Held BY REFERENCE
        and never copied, which §3's addRange states outright ("Set this's range to range by a strong reference
        (not by making a copy)") and its note turns into an observable: `getSelection().getRangeAt(0) ===
        getSelection().getRangeAt(0)`, and a later `r.selectNode(b)` changing what the selection contains.
@@ -395,10 +395,10 @@ static JSValue js_sel_member(JSContext *ctx, JSValueConst this_val, int argc, JS
         DCHECK(rb != NULL, "addRange reached the body with something that is not a Range — the argument's "
                            "interface type is what brands it");
         /* STEP 1. "If the root of the range's boundary points are not the document associated with this,
-           abort these steps." A live range's two points always share a root (§5.5 maintains it), so the
+           abort these steps." A live range's two points always share a root (§5.6 maintains it), so the
            root of "the range's boundary points" is one node. */
         DCHECK(node_root(node_of(rb->start_node)) == node_root(node_of(rb->end_node)),
-               "a live range's two boundary points are in different trees — §5.5's setters move the other "
+               "a live range's two boundary points are in different trees — §5.6's setters move the other "
                "point precisely so that they cannot be");
         if (node_root(node_of(rb->start_node)) != sel_doc(s)) return JS_UNDEFINED;
         if (sel_reportable(s)) return JS_UNDEFINED;                                          /* STEP 2 */
@@ -464,7 +464,7 @@ static JSValue js_sel_member(JSContext *ctx, JSValueConst this_val, int argc, JS
         if (argc > 1 && JS_ToUint32(ctx, &off, argv[1]) < 0) return JS_EXCEPTION;
         sel_point(s, b, /*want_anchor*/true, &old_anchor_node, &old_anchor_off);              /* STEP 3 */
         /* STEP 5. "If node's root is not the same as the this's range's root" — the range's root is one node
-           because §5.5 keeps its two points in one tree, which addRange's own assertion above states. */
+           because §5.6 keeps its two points in one tree, which addRange's own assertion above states. */
         same_root = node_root(n) == node_root(node_of(b->start_node));
         if (!same_root) {
             sel_set_new_range(ctx, this_val, nodev, off, nodev, off);                              /* STEPS 4-5 */
@@ -499,7 +499,7 @@ static JSValue js_sel_member(JSContext *ctx, JSValueConst this_val, int argc, JS
            nodes of one document can sit in two different shadow trees and reach here, and §3 step 5 states
            the comparison with no case for it: the ordering that WOULD answer is over the composed tree, which
            DOM defines no position for. It is a CRASH and not an invented answer, because either arm of step 5
-           would build a range whose start is in one tree and whose end is in another — a §5.5 invariant
+           would build a range whose start is in one tree and whose end is in another — a §5.6 invariant
            violation that would then be silently carried by every member reading it. */
         if (node_root(anode) != node_root(fnode))
             DFAIL("Selection API §3 setBaseAndExtent step 5 was reached with its anchor and focus in two "
@@ -545,10 +545,10 @@ static JSValue js_sel_member(JSContext *ctx, JSValueConst this_val, int argc, JS
            give if it had one, and it is stated here rather than left to the assertion inside it. */
         if (node_root(rs) != node_root(n)) return JS_FALSE;
         DCHECK(node_root(rs) == node_root(re),
-               "a live range's two boundary points are in different trees — §5.5's setters move the other "
+               "a live range's two boundary points are in different trees — §5.6's setters move the other "
                "point precisely so that they cannot be");
         /* THE FIRST AND LAST BOUNDARY POINTS IN A NODE are (node, 0) and (node, node's length) — §5.2's own
-           pair, which is what §5.5's "contained in" is stated over too.
+           pair, which is what §5.6's "contained in" is stated over too.
            "BEFORE OR VISUALLY EQUIVALENT TO" IS §5.2's before-or-equal HERE, AND THAT IS NOT A SHORTCUT: the
            visual relaxation can only move a boundary point across content that RENDERS as nothing, and
            deciding that needs a layout this engine does not run. The DOM comparison is what every engine
@@ -661,7 +661,7 @@ static JSValue js_sel_composed_ranges(JSContext *ctx, JSValueConst this_val, int
 
 /* ---- §3's deleteFromDocument() and its stringifier -------------------------------------------------------- */
 
-/* BOTH ARE §5.5's OWN MACHINES WITH A DIFFERENT RECEIVER, and that is the standard's own construction:
+/* BOTH ARE §5.6's OWN MACHINES WITH A DIFFERENT RECEIVER, and that is the standard's own construction:
    deleteFromDocument "must invoke deleteContents() on this's range", and the stringifier returns the range's
    text. So the walk is core/dom/range.c's, exported for exactly these two members, and what lives here is the
    subject resolution — which has to run at EVERY step rather than once, because the record time-travels and a
@@ -717,10 +717,10 @@ static int sel_str_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
 /* No release for either: each machine's one buffer is its `visit`'s, discharged with the rest. */
 static const IdlStepDecl SELECTION_DELETE = {
     sel_del_step, sizeof(SelDelState), sel_del_visit, NULL,
-    "Selection API §3 deleteFromDocument(), over DOM §5.5's deleteContents steps", RANGE_DEL_STEPS };
+    "Selection API §3 deleteFromDocument(), over DOM §5.6's deleteContents steps", RANGE_DEL_STEPS };
 static const IdlStepDecl SELECTION_STRINGIFIER = {
     sel_str_step, sizeof(SelStrState), sel_str_visit, NULL,
-    "Selection API §3 stringifier, over DOM §5.5's stringification steps", RANGE_STR_STEPS };
+    "Selection API §3 stringifier, over DOM §5.6's stringification steps", RANGE_STR_STEPS };
 
 /* ---- §4.1 and §4.2's ENTRY POINTS ------------------------------------------------------------------------- */
 
@@ -830,12 +830,12 @@ void selection_init(JSContext *ctx)
     DCHECK(g_sel_class == 0, "selection_init ran twice — §3's interface and its member declarations are made "
                              "once per AGENT, and a second declaration re-mints the class every Selection of "
                              "the first agent is already branded with");
-    /* §3's `addRange(Range range)` and `removeRange(Range range)` brand against §5.5's CLASS, so that class has
+    /* §3's `addRange(Range range)` and `removeRange(Range range)` brand against §5.6's CLASS, so that class has
        to exist by this line. It does, because core/platform.c's list declares `element` (whose init declares
-       §5.5) before `document` (whose init reaches here) — asserted from this side rather than trusted, because
+       §5.6) before `document` (whose init reaches here) — asserted from this side rather than trusted, because
        a row moved in that list is a silent zero here and `idl_iface_brand(0)` is what would then be declared. */
     DCHECK(range_class_id() != 0,
-           "§3's Selection was declared before DOM §5.5's Range — `addRange` and `removeRange` brand their "
+           "§3's Selection was declared before DOM §5.6's Range — `addRange` and `removeRange` brand their "
            "argument against Range's class, and a brand against class 0 accepts nothing at all");
     JS_NewClassID(JS_GetRuntime(ctx), &g_sel_class);
     JS_NewClass(JS_GetRuntime(ctx), g_sel_class, &d);
@@ -843,7 +843,7 @@ void selection_init(JSContext *ctx)
     for (k = 0; k < SM_N; k++) g_id[k] = -1;
     g_id[SM_GET_RANGE_AT] = idl_method_id(ctx, ONE_ULONG, 1, js_sel_member, SM_GET_RANGE_AT);
     /* `undefined addRange(Range range)` / `undefined removeRange(Range range)` — the interface arm brands
-       against §5.5's class, so a StaticRange or a plain object is a TypeError before step 1. */
+       against §5.6's class, so a StaticRange or a plain object is a TypeError before step 1. */
     g_id[SM_ADD_RANGE] = idl_method_id(ctx, ONE_RANGE, 1, js_sel_member, SM_ADD_RANGE);
     idl_iface_brand(range_class_id());
     g_id[SM_REMOVE_RANGE] = idl_method_id(ctx, ONE_RANGE, 1, js_sel_member, SM_REMOVE_RANGE);

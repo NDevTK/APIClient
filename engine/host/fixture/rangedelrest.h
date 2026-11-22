@@ -1,6 +1,6 @@
 /* THE RANGE-DELETE-REST DOCUMENT: a `<div>` box holding a named `<img>` (display:none), an `<i>` with an id and
    100,000 empty `<i>` (test_forced.c's COLLREST_ITEMS, twice). The page forks on `location.hash`: the example's
-   arm selects the box with a Range and deletes its contents, whose DOM §5.5 deleteContents step 10 removes the
+   arm selects the box with a Range and deletes its contents, whose DOM §5.6 deleteContents step 10 removes the
    box with remove's walks of its 100,002 children, more work than a quantum, so the call rests inside itself;
    the other arm, which the scheduler can run while the first is parked mid-removal, reads the box in place and
    both names present. Each arm reports what it read.

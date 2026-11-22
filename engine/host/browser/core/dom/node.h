@@ -171,8 +171,8 @@ bool node_is_inclusive_ancestor(const lxb_dom_node_t *a, const lxb_dom_node_t *b
 uint32_t node_length(const lxb_dom_node_t *n);
 /* §4.2's "index" — how many siblings precede this node. */
 uint32_t node_index(const lxb_dom_node_t *n);
-/* §4.10's "REPLACE DATA" — the concept, with its own IndexSizeError and its own count clamp, and it runs §5.5's
-   live-range steps 8-11 on the way out. §5.5's content-moving members are stated over it by name; a second
+/* §4.10's "REPLACE DATA" — the concept, with its own IndexSizeError and its own count clamp, and it runs §5.6's
+   live-range steps 8-11 on the way out. §5.6's content-moving members are stated over it by name; a second
    splice written beside it is a second place for those steps to be forgotten. `offset` and `count` are in CODE
    UNITS, `data`/`data_len` are UTF-8 bytes. */
 JSValue node_cd_replace_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offset, uint32_t count,
@@ -181,7 +181,7 @@ JSValue node_cd_replace_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offset,
    length is in CODE UNITS and lexbor stores UTF-8, so every §5 algorithm that touches the bytes behind an
    offset goes through this one walk rather than growing a second that disagrees at a surrogate pair. */
 size_t node_cd_byte_of(const lxb_dom_node_t *n, uint32_t units);
-/* DOM §4.11 "split a Text node", as a step machine: §5.5's insertNode and §4.11's splitText are stated over it.
+/* DOM §4.11 "split a Text node", as a step machine: §5.6's insertNode and §4.11's splitText are stated over it.
    A member owes it a NodeSplitState, NODE_SPLIT_ALGO_STAGES at `base`, and a stage `after`; its insert block
    must forbid script (node_split_script_forbidden). */
 #define NODE_SPLIT_ALGO_STAGES(X, P, W) \
@@ -228,7 +228,7 @@ JSValue node_pi_create(JSContext *ctx, lxb_dom_document_t *document,
 JSValue node_pi_create_decided(JSContext *ctx, lxb_dom_document_t *document, const char *target, size_t tlen,
                                const char *data, size_t dlen, bool target_decided, bool data_decided);
 /* DOM §4.2.3 "ensure pre-insert validity", for pre-insert (node_insert.h's node_pre_insert_start), replace's step
-   1, replaceChildren's step 2 and §5.5's "insert a node into a live range" step 6. `exclude` is
+   1, replaceChildren's step 2 and §5.6's "insert a node into a live range" step 6. `exclude` is
    childrenToExclude: the standard's « » (NULL) or « child ». Returns false having thrown. */
 bool node_ensure_pre_insert_valid(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t *parent,
                                   lxb_dom_node_t *child, lxb_dom_node_t *exclude);
@@ -249,7 +249,7 @@ lxb_dom_node_t *node_template_content_host(const lxb_dom_node_t *n);
 
 /* DOM §4.4 "CLONE A NODE" — THE ALGORITHM, DELEGATABLE, so the one implementation is the one every caller runs.
  *
- * §5.5's extract and clone-the-contents are stated over it in six places ("let clone be a clone of
+ * §5.6's extract and clone-the-contents are stated over it in six places ("let clone be a clone of
  * originalStartNode", "a clone of contained child with subtree set to true"), and a caller that copies a node
  * itself instead is not a shortcut — it is a DIFFERENT algorithm with step 3 (the cloning steps HTML defines for
  * `input`, `textarea`, `script` and `template`) and step 6 (a clonable shadow root, which is cloned even when
@@ -263,7 +263,7 @@ lxb_dom_node_t *node_template_content_host(const lxb_dom_node_t *n);
  *
  * THIS IS THE `parent`-NULL FORM. §4.4's step 4 ("if parent is non-null, then append copy to parent") is what
  * the walk does for every DESCENDANT; both callers of the entry are stated over a null parent and append the
- * copy where their own steps say to — cloneNode returns it, §5.5 appends it to the fragment.
+ * copy where their own steps say to — cloneNode returns it, §5.6 appends it to the fragment.
  *
  * THE `document` ARGUMENT IS THE CALLER'S AND IT IS NOT DECORATION. §4.4 writes "To clone a node given a node
  * node and an optional document document (default node's node document)", and the two callers that take the
@@ -274,7 +274,7 @@ lxb_dom_node_t *node_template_content_host(const lxb_dom_node_t *n);
  * given (it interns the three names and every attribute into that document's own tables), so what was missing
  * was never the copy and always the ARGUMENT: the entry hardcoded the default, so a caller that named a
  * document had no way to say so and would have built the copy in the SOURCE's tables. NULL is the default and
- * is written at every site that takes it, so a reader of §5.5's four calls sees which argument they are
+ * is written at every site that takes it, so a reader of §5.6's four calls sees which argument they are
  * stated over rather than having to know that this entry has only one answer. */
 #define NODE_CLONE_ALGO_STAGES(X, P, W) \
     X(P##_ROOT,     W " → DOM §4.4 clone a node steps 1-2 (clone a single node: the root of the copy)") \

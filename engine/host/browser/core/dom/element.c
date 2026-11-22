@@ -2492,7 +2492,7 @@ void element_post_connection_record(lxb_dom_node_t *n)
    script2 » — and grouping them is therefore not an approximation, it is the batch the standard names, which
    is exactly what HTML §4.12.1.1 "Processing model"'s example needs (script1's post-connection steps must run
    AFTER script2's insertion steps, or script2 is not yet in the tree for script1 to find).
-   NAMED RESIDUAL — A MEMBER THAT PERFORMS TWO INSERTS GETS ONE BATCH, WHICH IS NARROWER THAN §4.2.3. DOM §5.5
+   NAMED RESIDUAL — A MEMBER THAT PERFORMS TWO INSERTS GETS ONE BATCH, WHICH IS NARROWER THAN §4.2.3. DOM §5.6
    Interface Range's `surroundContents` is the shape, and its steps say so: "Insert newParent into this. Append
    fragment to newParent." §4.2.3 gives those two inserts a staticNodeList each and this block gives them one.
    WHAT IS NOT COVERED, exactly: the first insert's post-connection steps run after the SECOND insert's
@@ -3573,7 +3573,7 @@ void element_free(JSRuntime *rt)
        a teardown whose safety rests on that is one edit away from a double free. */
     node_free(rt);
     /* EVERY HANDLE THIS ROW DECLARED, GIVEN BACK FROM THE ONE LIST THAT ALREADY NAMES THEM — this file's
-       recorded runtime, its NamedNodeMap slot key and its scratch list, plus §5.3's, §5.4's and §5.5's three
+       recorded runtime, its NamedNodeMap slot key and its scratch list, plus §5.3's, §5.5's and §5.6's three
        classes, §5.3's two-entry walk and its count, and the pool entries core/dom/abstract_range.c,
        core/dom/range.c and core/html/custom_elements.c declare under this row's name. See
        core/agent_state.h's agent_state_undo for why the enumerations that stood in those three releases were
@@ -3588,7 +3588,7 @@ void element_free(JSRuntime *rt)
        class ids and pool entries, valid in a runtime that is still alive here and read by nobody between
        their release and this line.
        LAST, AND THAT ORDER IS THE CONTRACT (core/agent_state.h). Two things above depend on it: the assert at
-       the top reads g_element_rt, and §5.5's live-range walk reaches its records through
+       the top reads g_element_rt, and §5.6's live-range walk reaches its records through
        abstract_range_of, which is a JS_GetOpaque over §5.3's walk — so a release that undid first would
        answer its own check and would empty that walk too early. It is called by this component rather than from core/platform.c's release column
        deliberately: a column that undid every component automatically would leave

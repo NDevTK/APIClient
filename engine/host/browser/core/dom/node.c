@@ -1040,7 +1040,7 @@ bool node_ensure_pre_insert_valid(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_
  * own would be the second copy of a check rather than the reuse it looks like: the two algorithms answer
  * different questions and only three of their eleven and six steps coincide.
  *
- * WHAT IT SHARES WITH `remove` IT SHARES BY CALL. Steps 9-10 are §5.5's live-range pre-remove steps and §6.1's
+ * WHAT IT SHARES WITH `remove` IT SHARES BY CALL. Steps 9-10 are §5.6's live-range pre-remove steps and §6.1's
  * NodeIterator pre-remove steps; steps 14-16 are §4.2.2's removal-side slot steps and steps 21-23 its
  * insertion-side ones — each is word-for-word the text its component already implements, so each is that
  * component's function and not a copy. What is NOT shared is remove's step 15 (the transient registered
@@ -1764,7 +1764,7 @@ static void pi_update_attributes_from_data(JSContext *ctx, lxb_dom_node_t *n);
    and the count clamp to drift, and the standard states them once for the same reason.
    WHAT IS NOT HERE, and is therefore honestly absent rather than half-done: step 4's characterData mutation
    record (MutationObserver is not built).
-   STEPS 8-11 ARE §5.5's AND ARE CALLED, NOT COPIED. They walk the live-range registry, which is range.c's, and
+   STEPS 8-11 ARE §5.6's AND ARE CALLED, NOT COPIED. They walk the live-range registry, which is range.c's, and
    the operands they need are exactly this algorithm's: the offset and the count AFTER step 3's clamp, and the
    replacement's length in CODE UNITS, never in bytes. That last one is why the call belongs here and not at
    each of the five members — `insertData(0, "é")` moves a boundary point by ONE, and a member handing over
@@ -1780,7 +1780,7 @@ static void pi_update_attributes_from_data(JSContext *ctx, lxb_dom_node_t *n);
    map is not required to survive (see the attribute-map component below).
    THE EXPORTED ENTRY SUPPLIES THE STANDARD'S OWN DEFAULT and the flag stays inside this file, which is what
    keeps this ONE algorithm rather than two: `node_cd_replace_data` is §4.10's four-operand form that every
-   §4.10 member and §5.5's extract are stated over, and nothing outside this component has a `true` to pass. */
+   §4.10 member and §5.6's extract are stated over, and nothing outside this component has a `true` to pass. */
 static JSValue cd_replace_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offset, uint32_t count,
                                const char *data, size_t data_len, bool pi_attrs_already_updated);
 
@@ -1816,7 +1816,7 @@ static JSValue cd_replace_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offse
     out[out_len] = 0;
     dom_cow_set_text(n, out, out_len);   /* the chokepoint: capture-then-mutate, per flow */
     free(out);
-    /* STEPS 8-11 — §5.5's, over the operands this algorithm settled on. */
+    /* STEPS 8-11 — §5.6's, over the operands this algorithm settled on. */
     range_replace_data_steps(ctx, n, offset, count, cd_units((const lxb_char_t *)data, data_len));
     /* STEP 12 — §4.13's "update attributes from data", for the one node kind that has attributes to update.
        The data these bytes just became is the map's definition again, which is exactly the state the map
@@ -2114,7 +2114,7 @@ static const IdlStepDecl CD_REPLACE_STEP = {
     js_cd_op, sizeof(CdIndexState), cd_index_visit, NULL, CD_REPLACE_ALGORITHM, CD_REPLACE_STEPS, 0, NULL
 };
 
-/* §4.11 "SPLIT A TEXT NODE" — the concept, exported because §5.5's `insertNode` is stated over it: a range
+/* §4.11 "SPLIT A TEXT NODE" — the concept, exported because §5.6's `insertNode` is stated over it: a range
    whose start node is a Text node splits that node at the start offset and inserts before the second half.
    IT IS NOT `substringData` FOLLOWED BY `insertBefore`. Two things make it its own algorithm: the new node is
    created on `node`'s NODE DOCUMENT (not the running realm's), and steps 7.2-7.5 move the live ranges across
@@ -2196,7 +2196,7 @@ const char *node_split_script_forbidden(int stage, int base)
    IT IS A STEP MACHINE FOR THE ONE REASON EVERY MEMBER OF THIS FAMILY IS: its offset can be unknown external
    input, and split a Text node step 2 ("If offset is greater than length, then throw an "IndexSizeError"
    DOMException") is a comparison over it whose two completions are both feasible. The split machine above takes
-   a number, because its other caller is DOM §5.5's `insertNode` over a range offset the engine itself computed
+   a number, because its other caller is DOM §5.6's `insertNode` over a range offset the engine itself computed
    — a value that was never unknown and has no fork to ask — and its step 7.1 insert rests per node. */
 #define CD_SPLIT_STAGES(X) \
     X(CD_SPLIT_OFFSET, CD_SPLIT_ALGORITHM " steps 1-6 (settling `offset`; the new node)") \
@@ -3403,7 +3403,7 @@ static const IdlStepDecl NODE_NORM_STEP = {
    is the document's own clone_interface, so a Text's data, a doctype's three names and every per-interface
    field are copied by the code the tree builder uses. What moves here is the WALK, node by node, exactly as
    §8.4's serialiser did.
-   IT IS THE ALGORITHM AND NOT THE MEMBER: cloneNode is two steps over it and §5.5's extract and
+   IT IS THE ALGORITHM AND NOT THE MEMBER: cloneNode is two steps over it and §5.6's extract and
    clone-the-contents are six more, so the state, the stage list and the body are all exported (node.h) and the
    member below is one caller of them. A second copier beside this one is a second answer to `what is a copy
    of this node`, missing step 3 and step 6.
@@ -3513,7 +3513,7 @@ lxb_dom_node_t *node_template_content_host(const lxb_dom_node_t *n)
    the root of the whole clone. The ascend that used to be a `while` inside one opcode is now one rest point per
    ancestor, because a page's tree is as deep as the page says and a loop bounded by "the depth already walked"
    is bounded by the page.
-   The stage LIST is node.h's, because §5.5 declares it inside its own block too; what is here is the MEMBER's
+   The stage LIST is node.h's, because §5.6 declares it inside its own block too; what is here is the MEMBER's
    two steps around it. */
 #define NODE_CLONE_STAGES(X) \
     X(CN_CHECK,  "DOM §4.4 cloneNode step 1 (a ShadowRoot receiver throws NotSupportedError)") \
@@ -4994,7 +4994,7 @@ static int g_w_equal = -1, g_w_pos = -1, g_w_append = -1, g_w_remove = -1, g_w_i
    "not a Node". The type answers that before the algorithm's step 1 and no body can forget it.
    THE BRAND IS THE NODE WRAPPER CLASS. node_wrap builds EVERY node kind with `g_node_class` and uses the
    claimed per-type class only to pick the PROTOTYPE, so one class id is exactly the granularity `Node` needs —
-   which is why `idl_iface_brand(node_class_id())` is what §4.2.6's moveBefore, §4.5's adoptNode and §5.5's
+   which is why `idl_iface_brand(node_class_id())` is what §4.2.6's moveBefore, §4.5's adoptNode and §5.6's
    Range members already brand against. */
 static void node_declare_walkers(JSContext *ctx)
 {

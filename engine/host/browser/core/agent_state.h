@@ -400,7 +400,7 @@ void agent_state_check_released(void);
  *     declared as agent state in core/dom/abstract_range.c, and abstract_range_of hands each of its ids to
  *     JS_GetOpaque on every getter, so zeroing them from abstract_range_free — reached from range_free, with
  *     a dozen more releases and node_free's wrapper walk still to run — answers NULL for every live range,
- *     which range_pre_remove of DOM §5.5 "Interface Range" DCHECKs against. That file and core/dom/range.c
+ *     which range_pre_remove of DOM §5.6 "Interface Range" DCHECKs against. That file and core/dom/range.c
  *     each record that abort in their own words as the reason the reset MOVED here.
  *     Building the clause would have re-introduced it. The tell it carried is the one to copy: it named a
  *     MECHANISM, and a mechanism is the half of a residual that is a guess about this tree.

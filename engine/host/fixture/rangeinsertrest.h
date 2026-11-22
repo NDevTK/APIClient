@@ -1,7 +1,7 @@
 /* THE RANGE-INSERT-REST DOCUMENT: a `<div>` box holding a named `<img>` (display:none), an `<i>` with an id and
    100,000 empty `<i>` (test_forced.c's COLLREST_ITEMS, twice), and an empty target `<p>` holding one Text node.
    The page forks on `location.hash`: the example's arm collapses a Range inside the Text node and inserts the box
-   there, whose DOM §5.5 "insert a node into a live range" splits the Text node (step 7), removes the box from the
+   there, whose DOM §5.6 "insert a node into a live range" splits the Text node (step 7), removes the box from the
    document (step 9) and pre-inserts it into the target (step 12), each with the walks of its 100,002 children,
    more work than a quantum, so the call rests inside itself; the other arm, which the scheduler can run while
    the first is parked mid-insert, reads the box in place and the target's one Text node. Each arm reports what

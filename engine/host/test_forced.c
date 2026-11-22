@@ -12916,7 +12916,7 @@ TF_UNIT void exposure_selftest(JSContext *ctx, const char *top_level_url)
            XMLDocument), §4.5.1 "Interface DOMImplementation", §4.7 "Interface DocumentFragment", §4.8
            "Interface ShadowRoot", §4.9.1 "Interface NamedNodeMap", §4.2.10.1 "Interface NodeList", §4.2.10.2
            "Interface HTMLCollection", §4.3.1 "Interface MutationObserver", §4.3.3 "Interface MutationRecord",
-           §5.3 "Interface AbstractRange", §5.4 "Interface StaticRange", §5.5 "Interface Range", §6.1
+           §5.3 "Interface AbstractRange", §5.5 "Interface StaticRange", §5.6 "Interface Range", §6.1
            "Interface NodeIterator", §6.2 "Interface TreeWalker", §6.3 "Interface NodeFilter" and §7.1
            "Interface DOMTokenList" are every one of them `[Exposed=Window]`, and so is the Selection API's
            Selection interface. A Window-only interface object is owed by exactly the realms a Document is
@@ -13008,8 +13008,8 @@ TF_UNIT void exposure_selftest(JSContext *ctx, const char *top_level_url)
         { "MutationObserver",  false, false },   /* DOM §4.3.1 */
         { "MutationRecord",    false, false },   /* DOM §4.3.3 */
         { "AbstractRange",     false, false },   /* DOM §5.3 */
-        { "StaticRange",       false, false },   /* DOM §5.4, minted nine lines from AbstractRange */
-        { "Range",             false, false },   /* DOM §5.5 */
+        { "StaticRange",       false, false },   /* DOM §5.5, minted nine lines from AbstractRange */
+        { "Range",             false, false },   /* DOM §5.6 */
         { "NodeIterator",      false, false },   /* DOM §6.1 */
         { "TreeWalker",        false, false },   /* DOM §6.2 */
         { "DOMTokenList",      false, false },   /* DOM §7.1 */
@@ -21116,7 +21116,7 @@ TF_UNIT void probes_rangerest(const char *js, Probe *tab, int *n) {
              "the extracting arm still found a removed element by name: the name index kept an entry the extraction "
              "took out of the document tree");
     fold_row(&tt, &why, param_value_is(js, "/api/rg-done", "k", "1"),
-             "DOM §5.5 extract step 15: the range is not collapsed after the extraction");
+             "DOM §5.6 extract step 15: the range is not collapsed after the extraction");
     fold_row(&tt, &why, gap >= 0, "the result document carries no `sliceOverrunGapWork`");
     fold_row(&tt, &why, gap >= 0 && gap < ENGINE_QUANTUM_WORK,
              "a turn held the thread for a quantum or more between two offers: an extractContents of 100,002 "
@@ -22359,10 +22359,10 @@ TF_UNIT void probes_rangeinsertrest(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no /api/ri-done?p=1&c=100002 record, so the insert did not finish with the box whole in "
              "the target");
     fold_row(&tt, &why, param_value_is(js, "/api/ri-done", "s", "ab-cd") && param_value_is(js, "/api/ri-done", "l", "3"),
-             "DOM §5.5 insert a node into a live range steps 7 and 12: the box is not between the two halves of the "
+             "DOM §5.6 insert a node into a live range steps 7 and 12: the box is not between the two halves of the "
              "split Text node");
     fold_row(&tt, &why, param_value_is(js, "/api/ri-done", "e", "1"),
-             "DOM §5.5 insert a node into a live range step 13: the collapsed range's end is not after the box");
+             "DOM §5.6 insert a node into a live range step 13: the collapsed range's end is not after the box");
     fold_row(&tt, &why, param_value_is(js, "/api/ri-done", "n", "1") && param_value_is(js, "/api/ri-done", "w", "1"),
              "the inserting arm did not find the box's named elements: the name index missed an element the insert "
              "put back in the document tree");
@@ -22400,7 +22400,7 @@ TF_UNIT void probes_rangedelrest(const char *js, Probe *tab, int *n) {
              "the deleting arm still found a removed element by name: the name index kept an entry the removal took "
              "out of the document tree");
     fold_row(&tt, &why, param_value_is(js, "/api/rd-done", "k", "1"),
-             "DOM §5.5 deleteContents step 8: the range is not collapsed after the deletion");
+             "DOM §5.6 deleteContents step 8: the range is not collapsed after the deletion");
     fold_row(&tt, &why, gap >= 0, "the result document carries no `sliceOverrunGapWork`");
     fold_row(&tt, &why, gap >= 0 && gap < ENGINE_QUANTUM_WORK,
              "a turn held the thread for a quantum or more between two offers: a deleteContents of 100,002 elements "

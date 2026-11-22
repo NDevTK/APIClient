@@ -3283,7 +3283,7 @@ outside §5, and the engine had two of them — insert's step 6 and the pre-remo
 `replace data` carried a comment saying its steps 8-11 were "honestly absent" and `split` did not
 exist at all. That is not a §5 gap: a page reading `range.startOffset` after `t.appendData("x")` got
 the *unadjusted* offset, and nothing in §5 could have told it so. This section is the step lists for
-all of them, plus §5.5's five content-moving members, which were absent for the stated reason that
+all of them, plus §5.6's five content-moving members, which were absent for the stated reason that
 `replace data` and `split` did not exist.
 
 **Network was available.** Read from the live standard on **2026-08-10**:
@@ -3309,7 +3309,7 @@ all of them, plus §5.5's five content-moving members, which were absent for the
    it took bytes from. Every other line is word for word the same, including the whole
    partial-containment rule.
 
-### 12.1 §5.5 "live range pre-remove steps", given a node `node`
+### 12.1 §5.6 "live range pre-remove steps", given a node `node`
 
 1. Let `parent` be `node`'s parent. —
 2. Assert: `parent` is non-null. — *(a DCHECK; `remove` is never reached for a parentless node)*
@@ -3384,7 +3384,7 @@ to move, because 7.2-7.3 already took every boundary point past the split point 
 is why the standard runs them before it. Step 5 names **`node`'s** node document, not the running
 realm's, so a split inside an adopted subtree keeps that subtree's document.
 
-### 12.5 §5.5 `deleteContents()`
+### 12.5 §5.6 `deleteContents()`
 
 1. If this is **collapsed**, return. —
 2. Let `originalStartNode`/`Offset`, `originalEndNode`/`Offset` be this's boundary points. —
@@ -3410,7 +3410,7 @@ the **common ancestor** — every contained node is a descendant of it — and a
 descendants are all contained with a contained parent, so the walk skips their subtrees rather than
 visiting them to discard them.
 
-### 12.6 §5.5 `extract` a live range / `clone the contents` of one
+### 12.6 §5.6 `extract` a live range / `clone the contents` of one
 
 1. Let `fragment` be a new DocumentFragment on **range's start node's node document**. —
 2. If range is collapsed, return `fragment`. —
@@ -3454,7 +3454,7 @@ algorithm is changing.
 the range that selects all of it, so it is one more frame — which is what keeps it preemptible and
 keeps the engine from growing a second recursive copier beside §4.4's.
 
-### 12.7 §5.5 `insert a node` into a live range
+### 12.7 §5.6 `insert a node` into a live range
 
 1. If range's start node is a **ProcessingInstruction** or **Comment**, is a **Text** node whose
    parent is null, or **is** `node`, throw **`HierarchyRequestError`**. —
@@ -3478,7 +3478,7 @@ keeps the engine from growing a second recursive copier beside §4.4's.
 steps have just left it. Step 6 is the **whole** of `ensure pre-insert validity` — DOM §4.2.3's
 eleven-step list, which the engine's other insertion sites carried only the ancestor half of.
 
-### 12.8 §5.5 `surroundContents(newParent)`
+### 12.8 §5.6 `surroundContents(newParent)`
 
 1. If a **non-Text** node is partially contained in this, throw **`InvalidStateError`**. —
 2. If `newParent` is a Document, DocumentType or DocumentFragment, throw
@@ -5129,7 +5129,7 @@ which is what the standard says happens and is not a should-never-happen.
   gives it one (step 5 of "clone a single node": "If node is a document, then set document to copy").
   `dom_implementation.c`'s `createDocument` is the other half — it is what "create a document that
   implements the same interfaces" already does for `DOMImplementation`.
-- **`Range.cloneContents()` clones no shadow root, and that is a SECOND `clone a node`.** DOM §5.5
+- **`Range.cloneContents()` clones no shadow root, and that is a SECOND `clone a node`.** DOM §5.6
   "Interface Range"'s "clone the contents" is **17 steps**, and the site is **step 14.1**: "Let clone be
   a clone of contained child **with subtree set to true**." (This entry used to cite "step 18", which
   is the number a FLAT `<li>` count produces — steps 4, 12, 13, 14, 15 and 16 each hold a nested list,
@@ -5137,7 +5137,7 @@ which is what the standard says happens and is not a should-never-happen.
   18 at all.) `range.c` runs its own copier for it — a walk with
   no step 3 and no step 6, so a `<template>` in a range already lost its content fragment and a
   clonable host now loses its shadow tree as well. It is not a missing feature but a missing ROUTE:
-  the one clone machine is `NODE_CLONE_STEP`, and §5.5's frame should seed it rather than re-walk the
+  the one clone machine is `NODE_CLONE_STEP`, and §5.6's frame should seed it rather than re-walk the
   subtree beside it. That conversion needs the machine reachable as a sub-machine of another member's
   frame, which is what makes it its own diff and not a paragraph of this one.
 - **`serializable`'s effect is BUILT** — `getHTML(options)` is HTML §8.5's, not §4.8's, and

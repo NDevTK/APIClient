@@ -1847,7 +1847,7 @@ static const IdlStepDecl DOC_ADOPT_STEP = {
  * registry." A clone defaults to node's own document; an import names the receiver.
  * It is a machine because `clone a node` is one: it rests at every node (core/dom/node.h's NODE_CLONE_ALGO_STAGES),
  * so this member declares that stage block, embeds NodeCloneState and hands node_clone_run its base, as cloneNode
- * and §5.5's extract do, keeping §4.4 step 3's cloning steps and step 6's clonable shadow root.
+ * and §5.6's extract do, keeping §4.4 step 3's cloning steps and step 6's clonable shadow root.
  * Two refusals, both NotSupportedError: step 1 refuses a document or a shadow root (cloneNode refuses only the
  * shadow root, since §4.4 defines a document's copy), and step 5.3 refuses a registry that is neither scoped nor
  * this document's. Every refusal is the spec's throw: the node, options and registry are page-supplied, and only
@@ -4777,7 +4777,7 @@ void document_init(JSContext *ctx)
     dom_implementation_init(ctx);  /* §4.5.1, which every document's record builds one of */
     /* Selection API §3, whose §2 state every document's record builds and whose §4.1 `getSelection` is installed from
        document_install_proto below, paired here. It follows element_init's row of core/platform.c's list, which
-       declares §5.5's class `addRange` brands against; selection_init asserts that. */
+       declares §5.6's class `addRange` brands against; selection_init asserts that. */
     selection_init(ctx);
     /* §6.2's visibility state is a document's, and page_visibility_install runs from document_install_proto below,
        so its declaration is paired here rather than in each host's init list. */
@@ -5539,7 +5539,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     node_filter_install(ctx, global);       /* §6.3 NodeFilter, the constants every traverser is read with */
     node_iterator_install(ctx, global);     /* §6.1 NodeIterator */
     tree_walker_install(ctx, global);       /* §6.2 TreeWalker */
-    range_install(ctx, global);             /* §5.3 AbstractRange, §5.4 StaticRange, §5.5 Range */
+    range_install(ctx, global);             /* §5.3 AbstractRange, §5.5 StaticRange, §5.6 Range */
     selection_install(ctx, global);         /* Selection API §3 Selection, its interface object */
     collections_install(ctx, global);       /* §4.2.10.1 Interface NodeList, §4.2.10.2 Interface HTMLCollection */
     mutation_observer_install(ctx, global); /* §4.3.1 MutationObserver, §4.3.3 MutationRecord */

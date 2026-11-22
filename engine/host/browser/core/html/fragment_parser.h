@@ -3,9 +3,9 @@
  * WHY IT IS A COMPONENT AND NOT A BLOCK INSIDE core/dom/element.c, WHERE IT WAS: the same sentence
  * core/dom/element.c already carries about §13.3's serialiser, one algorithm later. That file held the
  * SERIALISING walk until a second interface needed it, and the answer was a component (core/html/
- * fragment_serializer.c) rather than a second copy. §13.4's PARSE reached the same point the moment DOM §5.5's
- * `createContextualFragment` needed it: a Range is not an Element, so the machine could no longer be reached
- * through an Element member's magic, and the two ways out were to export a lexbor parser handle and a
+ * fragment_serializer.c) rather than a second copy. §13.4's PARSE reached the same point the moment HTML §8.5.8
+ * "The createContextualFragment() method" needed it: a Range is not an Element, so the machine could no longer
+ * be reached through an Element member's magic, and the two ways out were to export a lexbor parser handle and a
  * SanitizerWalk through core/dom/element.h — a header most of core/dom includes — or to put §13.4 where §13.4
  * belongs. One algorithm, one component; the six members that parse markup are declarations over it and hold
  * no parse of their own.

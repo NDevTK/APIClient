@@ -1,6 +1,6 @@
 /* THE RANGE-REST DOCUMENT: a `<div>` box holding a named `<img>` (display:none), an `<i>` with an id and 100,000
    empty `<i>` (test_forced.c's COLLREST_ITEMS, twice). The page forks on `location.hash`: the example's arm
-   selects the box with a Range and extracts it, whose DOM §5.5 extract step 18 appends the box to the fragment,
+   selects the box with a Range and extracts it, whose DOM §5.6 extract step 18 appends the box to the fragment,
    and that pre-insert's adopt removes it from the document with remove's walks of its 100,002 children, more
    work than a quantum, so the call rests inside itself; the other arm, which the scheduler can run while the
    first is parked mid-extract, reads the box in place and both names present. Each arm reports what it read.
