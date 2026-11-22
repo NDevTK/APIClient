@@ -1394,11 +1394,12 @@ const COLD_COUNTERS = ["hostAsked", "hostAnswered", "replyAsked", "replyAnswered
 
 /* The cross-session round trip (solver/metrics/cold.def): what this visit's parks wrote, by whether a same-build
    resume can restore a member without replay, and what a resume of an earlier visit's residue did, by which
-   build wrote it, how many members it restored and rebuilt, and the credits each population paid. A second
-   visit is read against the first's `parkCross*`: `restored` at most `parkCrossRestorable`. */
+   build wrote it, how many of its members crossed restored or replayed (`resumedRestored`, `resumedReplayed`),
+   what this session's own sales restored and rebuilt, and the credits each population paid. A second visit is
+   read against the first's `parkCross*`: `resumedRestored` at most `parkCrossRestorable`. */
 const COLD_CROSS = ["parkCrossUnstarted", "parkCrossRestorable", "parkCrossReplays", "parkCrossGaps",
                     "resumedSameBuild", "resumedBinaryDiffers", "resumedBaselineDiffers", "resumedRefused",
-                    "resumedFlows", "resumedCands", "restored", "rebuilt",
+                    "resumedFlows", "resumedCands", "resumedRestored", "resumedReplayed", "restored", "rebuilt",
                     "restoredCredits", "restoredCreditValue", "rebuiltCredits", "rebuiltCreditValue"];
 const COLD_ROWS = COLD_STEP_UNITS.concat(COLD_FRONTIER, COLD_SEED, COLD_COUNTERS, COLD_FORK_PINNED,
                                         COLD_ORPHAN_ORDER, COLD_CROSS);

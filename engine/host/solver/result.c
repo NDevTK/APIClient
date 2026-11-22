@@ -1761,6 +1761,11 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(resumed_binary_differs, resumed.binary_differs);
     METRIC_SET(resumed_baseline_differs, resumed.baseline_differs);
     METRIC_SET(resumed_same_build, resumed.same_build);
+    DCHECKF(resumed.restored <= resumed.flows + resumed.cands,
+            "the resumed residue restored %ld members of %ld landed — a restore installs a landed member",
+            resumed.restored, resumed.flows + resumed.cands);
+    METRIC_SET(resumed_restored, resumed.restored);
+    METRIC_SET(resumed_replayed, resumed.flows + resumed.cands - resumed.restored);
     {
         ColdParkCross cross;
         ColdParked parked;
