@@ -2451,6 +2451,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/childremoverest.h"
 #include "fixture/insertrecord.h"
 #include "fixture/parsecheckpoint.h"
+#include "fixture/callbackcheckpoint.h"
 #include "fixture/fragrest.h"
 #include "fixture/mixinrest.h"
 #include "fixture/adoptrest.h"
@@ -3365,6 +3366,7 @@ TF_DOCS[] = {
     { "childremoverest", HTML_CHILDREMOVEREST },
     { "insertrecord", HTML_INSERTRECORD },
     { "parsecheckpoint", HTML_PARSECHECKPOINT },
+    { "callbackcheckpoint", HTML_CALLBACKCHECKPOINT },
     { "fragrest", HTML_FRAGREST },
     { "mixinrest", HTML_MIXINREST },
     { "adoptrest", HTML_ADOPTREST },
@@ -20982,6 +20984,33 @@ TF_UNIT void probes_parsecheckpoint(const char *js, Probe *tab, int *n) {
     }
 }
 
+/* The rows of the `callbackcheckpoint` document (fixture/callbackcheckpoint.h): each second callback's log, every
+   value Chrome 153.0.8010.12's. */
+TF_UNIT void probes_callbackcheckpoint(const char *js, Probe *tab, int *n) {
+    static const struct { const char *row, *at, *quoted, *why; } R[] = {
+        { "cbckpt-raf", "/api/cbckpt-raf", "\"/api/cbckpt-raf\"",
+          "HTML §8.12 \"run the animation frame callbacks\" invokes each callback with \"report\", and Web IDL "
+          "§3.12's clean up performs a microtask checkpoint before the next callback (a.m.b, as Chrome logs)" },
+        { "cbckpt-ro", "/api/cbckpt-ro", "\"/api/cbckpt-ro\"",
+          "Resize Observer §3.4.5 step 2.4 invokes each observer's callback, and Web IDL §3.12's clean up performs "
+          "a microtask checkpoint before the next observer's (a.m.b, as Chrome logs)" },
+        { "cbckpt-io", "/api/cbckpt-io", "\"/api/cbckpt-io\"",
+          "Intersection Observer §3.2.5 step 3.5 invokes each observer's callback, and Web IDL §3.12's clean up "
+          "performs a microtask checkpoint before the next observer's (a.m.b, as Chrome logs)" },
+        { "cbckpt-po", "/api/cbckpt-po", "\"/api/cbckpt-po\"",
+          "Performance Timeline §5.3 step 3.3.9 invokes each observer's callback, and Web IDL §3.12's clean up "
+          "performs a microtask checkpoint before the next observer's (a.m.b, as Chrome logs)" },
+    };
+
+    for (int i = 0; i < (int)COUNTOF(R); i++) {
+        const char *why = NULL; int tt = 1;
+        fold_row(&tt, &why, !!strstr(js, R[i].quoted), "NOT REACHED: the second callback made no request");
+        fold_row(&tt, &why, param_value_is(js, R[i].at, "log", "a.m.b"), R[i].why);
+        const Probe row[] = { { R[i].row, tt, R[i].at, SESS_EXPLORE, why } };
+        probes_append(tab, n, row, 1);
+    }
+}
+
 /* The rows of the `insertrecord` document (fixture/insertrecord.h): one per member, each the records and children
    it leaves, every value Chrome 153.0.8010.12's. al and ib are where that differs from DOM §4.2.3 insert step 6
    as written (see node_insert.c). */
@@ -38593,6 +38622,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_childremoverest);
     PROBES_DOC(probes_insertrecord);
     PROBES_DOC(probes_parsecheckpoint);
+    PROBES_DOC(probes_callbackcheckpoint);
     PROBES_DOC(probes_fragrest);
     PROBES_DOC(probes_mixinrest);
     PROBES_DOC(probes_adoptrest);

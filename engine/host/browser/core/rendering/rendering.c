@@ -276,6 +276,7 @@ typedef struct JSUpdateRendering {
     ReportExceptionWork rep;
     JSValue   exc;          /* the exception being reported, taken off the context (owned) */
     uint8_t   reporting;    /* the report is in flight and must be resumed before the walk continues */
+    uint8_t   checkpointing;   /* a callback returned: its clean up's checkpoint is owed before the report */
     struct UrPaint *paint;  /* step 22's paint of docs[i] while it rests between offers (owned, a cache) */
 } JSUpdateRendering;
 
@@ -642,6 +643,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             JS_FreeValue(ctx, s->fn);
             s->fn = JS_UNDEFINED;
             s->k++;                      /* §8.12 Animation frames removed the callback before invoking it: on to the next */
+            s->checkpointing = 1;
         } else if (s->hdr.stage == UR_BROADCAST) {
             if (s->ro16 == UR16_DELIVER) {
                 /* AN ABRUPT COMPLETION HERE IS THIS ENGINE'S, NOT THE PAGE'S, for UR_FOCUS's reason below.
@@ -676,6 +678,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                 s->robc = JS_UNDEFINED;
                 resize_observer_broadcast_finish(doc_realm(ctx, s), s->ro);
                 s->ro++;
+                s->checkpointing = 1;
             }
         } else if (s->hdr.stage == UR_AUTO) {
             /* AN ABRUPT COMPLETION HERE IS THIS ENGINE'S, NOT THE PAGE'S, for UR_FOCUS's reason one arm down:
@@ -706,6 +709,15 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
         }
     }
 
+    /* Web IDL §3.12 "Invoking callback functions"' return step after an animation frame callback or a
+       ResizeObserver callback: clean up after running script, whose HTML §8.1.4.4 step 3 performs a microtask
+       checkpoint, and only then the report of a "report" exception. */
+    if (s->checkpointing) {
+        r = step_checkpoint_run(ctx, &s->hdr);
+        if (r) return r;
+        s->checkpointing = 0;
+    }
+
     /* §8.1.4.6, PERFORMED AND RESUMED. The report fires an `error` event, so it parks inside its own dispatch
        and this machine is re-entered with that dispatch's answer — which is why the flag is sticky and the
        resume is here rather than in the branch that set it. Reporting by RESUMING is the whole of what "report
@@ -731,7 +743,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
         /* The report's own record, zeroed before anything can throw — a step state arrives with the INTEGER 0
            in every JSValue slot, and the report's teardown frees exactly what it holds. */
         report_exception_work_start(&s->rep);
-        s->reporting = 0;
+        s->reporting = s->checkpointing = 0;
         /* Step 16.3's record, for the same reason and on the same terms: its ErrorEvent and its fire buffer
            are on the state before anything that can fail, so a teardown frees exactly what it holds. */
         resize_observer_loop_error_start(&s->roerr);
@@ -1077,6 +1089,10 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             JS_FreeValue(docctx, s->fn);
             s->fn = JS_UNDEFINED;
             s->k++;
+            s->checkpointing = 1;            /* a park here re-enters at the checkpoint above the report */
+            r = step_checkpoint_run(ctx, &s->hdr);
+            if (r) return r;
+            s->checkpointing = 0;
         }
     }
 
@@ -1199,6 +1215,10 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                     s->robc = JS_UNDEFINED;
                     resize_observer_broadcast_finish(docctx, s->ro);          /* step 2.5 */
                     s->ro++;
+                    s->checkpointing = 1;    /* a park here re-enters at the checkpoint above the report */
+                    r = step_checkpoint_run(ctx, &s->hdr);
+                    if (r) return r;
+                    s->checkpointing = 0;
                     continue;
                 }
                 {

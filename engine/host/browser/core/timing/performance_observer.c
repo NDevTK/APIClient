@@ -383,6 +383,7 @@ typedef struct {
     /* HAVE THE OWNED FIELDS BEEN PLACED YET — its own byte and not a JS_IsUndefined test, because a step state
        arrives zeroed and a ZEROED JSValue is the INTEGER 0, so every value on a fresh state reads as set. */
     uint8_t   started;
+    uint8_t   checkpointing;   /* a callback returned: its clean up's checkpoint is owed before the report */
     uint8_t   reporting;
     JSValue   exc;
     ReportExceptionWork rep;
@@ -426,7 +427,7 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         s->notify = s->cur = s->entry_list = s->cbopts = s->exc = JS_UNDEFINED;
         STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
         report_exception_work_start(&s->rep);
-        s->reporting = 0;
+        s->reporting = s->checkpointing = 0;
         s->started = 1;
         s->i = 0;
         list = po_reg_list(ctx);
@@ -440,6 +441,13 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
     for (;;) {
         JSValue ignored = JS_UNDEFINED, cbfn, ostate;
 
+        /* Web IDL §3.12 "Invoking callback functions"' return step cleans up after running script, whose HTML
+           §8.1.4.4 step 3 performs a microtask checkpoint, before a "report" exception is reported. */
+        if (s->checkpointing) {
+            r = step_checkpoint_run(ctx, &s->hdr);
+            if (r) return r;
+            s->checkpointing = 0;
+        }
         if (s->reporting) {
             r = report_exception_run(ctx, &s->rep, s->exc, cb_result, out_cb, out_argc);
             cb_result = JS_UNDEFINED;
@@ -560,6 +568,7 @@ static int js_po_notify_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         JS_FreeValue(ctx, s->entry_list);
         JS_FreeValue(ctx, s->cbopts);
         s->cur = s->entry_list = s->cbopts = JS_UNDEFINED;
+        s->checkpointing = 1;
     }
 }
 
