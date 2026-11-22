@@ -1552,6 +1552,30 @@ void session_history_set_active_entry_resource(JSContext *ctx, const char *resou
     JS_FreeValue(ctx, e);
 }
 
+void session_history_set_active_entry_post(JSContext *ctx, const uint8_t *body, size_t body_len,
+                                          const char *content_type)
+{
+    JSValue e = sh_active_entry(ctx), ds = JS_GetPropertyStr(ctx, e, SH_E_DOCSTATE), prior, pr;
+
+    DCHECK(content_type != NULL && *content_type && (body != NULL || body_len == 0),
+           "§7.4.1.2's POST resource was set with no request content-type or a length with no bytes — HTML "
+           "§4.10.22.3's Submit as entity body states both");
+    DCHECK(JS_IsObject(ds),
+           "a §7.4.1.1 entry answered for its DOCUMENT STATE with nothing — sh_entry_new gives every entry one");
+    prior = JS_GetPropertyStr(ctx, ds, SH_D_RESOURCE);
+    DCHECK(JS_IsNull(prior),
+           "§7.4.1.2's resource was written over a value that was already there — the load that built the entry's "
+           "Document is the one operation that states one");
+    JS_FreeValue(ctx, prior);
+    pr = JS_NewArray(ctx);
+    CHECK(!JS_IsException(pr), "session history: OOM keeping §7.4.1.2's POST resource");
+    JS_SetPropertyUint32(ctx, pr, 0, JS_NewArrayBufferCopy(ctx, body, body_len));
+    JS_SetPropertyUint32(ctx, pr, 1, JS_NewString(ctx, content_type));
+    JS_SetPropertyStr(ctx, ds, SH_D_RESOURCE, pr);
+    JS_FreeValue(ctx, ds);
+    JS_FreeValue(ctx, e);
+}
+
 void session_history_set_active_entry_request_referrer_policy(JSContext *ctx, const char *policy)
 {
     JSValue e = sh_active_entry(ctx), ds = JS_GetPropertyStr(ctx, e, SH_E_DOCSTATE);
@@ -1597,12 +1621,13 @@ JSValue session_history_active_entry_resource(JSContext *ctx)
     r = JS_GetPropertyStr(ctx, ds, SH_D_RESOURCE);
     JS_FreeValue(ctx, ds);
     JS_FreeValue(ctx, e);
-    /* THE TWO ARMS §7.4.1.2 ADMITS HERE, AND NOTHING ELSE. `undefined` would be the slot never written, which
-       sh_document_state_new makes impossible; anything else would be a writer outside this file. */
-    DCHECK(JS_IsString(r) || JS_IsNull(r),
-           "§7.4.1.2's resource held something that is neither a string nor the section's null — the field is "
-           "written at its initial value with the document state and by one setter in this file, and §7.4.5 "
-           "chooses between two whole constructors on which of the two it is");
+    /* The three arms §7.4.1.2 admits here (a string, a POST resource, null), and nothing else. `undefined` would
+       be the slot never written, which sh_document_state_new makes impossible; anything else would be a writer
+       outside this file. */
+    DCHECK(JS_IsString(r) || JS_IsNull(r) || JS_IsArray(r),
+           "§7.4.1.2's resource held something that is neither a string, a POST resource nor the section's null "
+           "— the field is written at its initial value with the document state and by two setters in this file, "
+           "and §7.4.5 chooses its constructor and its request on which it is");
     return r;
 }
 

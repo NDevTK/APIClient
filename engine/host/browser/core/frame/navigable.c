@@ -2036,6 +2036,19 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                   "entry");
             session_history_set_active_entry_resource(cctx, entry_resource);
             JS_FreeCString(ctx, entry_resource);
+        } else if (JS_IsArray(step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
+            /* §7.4.5 step 6's POST resource, which a reload of the entry re-sends. */
+            JSValueConst res = step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
+            JSValue pb = JS_GetPropertyUint32(ctx, res, 0), pt = JS_GetPropertyUint32(ctx, res, 1);
+            size_t blen = 0;
+            uint8_t *bytes = JS_GetArrayBuffer(ctx, &blen, pb);
+            const char *ctype = JS_ToCString(ctx, pt);
+
+            CHECK(ctype != NULL, "navigable: OOM taking §7.4.5's POST resource off the load job for its entry");
+            session_history_set_active_entry_post(cctx, bytes, blen, ctype);
+            JS_FreeCString(ctx, ctype);
+            JS_FreeValue(ctx, pt);
+            JS_FreeValue(ctx, pb);
         }
         /* …and §7.4.1.2's request referrer policy, the one this load fetched under, for a reload of the entry. */
         {
@@ -2923,7 +2936,7 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
        an EMPTY document where a browser re-shows the frame's markup — a wrong answer rather than a narrower
        one. session_history.h's document-state resource is that field; the write is at the load's own creation
        stage, where the entry first exists.
-       IT IS `JS_NULL` FOR EVERY OTHER DESTINATION and the SLOT is what says so, never the string's length: an
+       A POST-populated entry holds its POST resource, every other `JS_NULL`; the SLOT says so, not the length: an
        `about:blank` reload has no resource and takes §7.4.5's other arm, while `<iframe srcdoc="">` has a real
        empty one. The PAIRING of a resource with the one address that may carry it stays navigable_load_enqueue's
        own assert — the one place every load converges — and this call hands it the entry's URL and the entry's
@@ -2945,6 +2958,18 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
     {
         JSValue entry_resource = session_history_active_entry_resource(ctx);
         const char *resource = JS_IsString(entry_resource) ? JS_ToCString(ctx, entry_resource) : NULL;
+        /* HTML §7.4.5 "Populating a session history entry" step 6: an entry populated by a POST resource is
+           re-populated by a POST of the same body and content-type. */
+        JSValue post_body = JS_UNDEFINED, post_type = JS_UNDEFINED;
+        PostResource post = { NULL, 0, NULL };
+
+        if (JS_IsArray(entry_resource)) {
+            post_body = JS_GetPropertyUint32(ctx, entry_resource, 0);
+            post_type = JS_GetPropertyUint32(ctx, entry_resource, 1);
+            post.body = JS_GetArrayBuffer(ctx, &post.body_len, post_body);
+            post.content_type = JS_ToCString(ctx, post_type);
+            CHECK(post.content_type != NULL, "navigable: OOM taking §7.4.1.2's POST resource off the entry");
+        }
         /* §7.4.3's reload re-populates the entry under its document state's request referrer policy.
            Known interop divergence, kept to the spec: for `frames[0].location.reload()` of a
            `referrerpolicy="origin"` child, Chrome 148 sends the child's own full URL as Referer, where this
@@ -2957,12 +2982,15 @@ static void nav_reload_enqueue(JSContext *ctx, const char *addr)
         navigable_load_enqueue(ctx, proxy, addr, origin_agent(),
                                serialized_policy_container_of(document_policy(ctx)),
                                strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                               resource, /*post*/ NULL,
+                               resource, post.content_type ? &post : NULL,
                                engine_provenance_of_running_path(),
                                engine_driven_token(engine_driven_of_running_path()),
                                engine_navigation_pinned_token(), entry_policy);
         free(entry_policy);
         if (resource) JS_FreeCString(ctx, resource);
+        if (post.content_type) JS_FreeCString(ctx, post.content_type);
+        JS_FreeValue(ctx, post_type);
+        JS_FreeValue(ctx, post_body);
         JS_FreeValue(ctx, entry_resource);
     }
 }

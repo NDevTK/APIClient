@@ -364,6 +364,12 @@ uint32_t session_history_active_entry_step(JSContext *ctx);
  * or JS_NULL, and the SLOT is the question: an empty string is `<iframe srcdoc="">`, which is a real
  * destination, and the null is the absence that sends §7.4.5 to its other constructor. */
 void    session_history_set_active_entry_resource(JSContext *ctx, const char *resource);
+/* The same field's POST resource arm, the request body and request content-type of the load that populated the
+   entry, copied into the entry as the load job carries it ([ArrayBuffer body, string content-type]); a reload
+   re-populates with it (§7.4.5 step 6). Same contract as the string setter; `body` may be NULL for no bytes. */
+void    session_history_set_active_entry_post(JSContext *ctx, const uint8_t *body, size_t body_len,
+                                              const char *content_type);
+/* The field: an OWNED string, a [body, content-type] Array for a POST resource, or JS_NULL. */
 JSValue session_history_active_entry_resource(JSContext *ctx);
 
 /* §7.4.1.2's request referrer policy of the active entry's document state, "initially the default referrer
