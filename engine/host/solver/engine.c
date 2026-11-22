@@ -15422,9 +15422,11 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
     }
     DCHECKF(sold > 0 || at_floor, "a pressure batch above its target (live %zu, target %llu) sold nothing and met "
             "no floor", c_alloc_live(), (unsigned long long)g_pressure_target);
-    /* The slice is kept only by a batch that lowered the live bytes, and a kept slice runs no flow, so the slices an
-       episode keeps end; a batch whose sales were all withdrawn leaves the slice to the flows as before. */
-    if (at_floor || (uint64_t)c_alloc_live() <= g_pressure_target || (uint64_t)c_alloc_live() >= g_pressure_batch_live)
+    /* The slice is kept only by a batch that sold a member, and a kept slice runs no flow, so the slices an episode
+       keeps end with the resident members; a batch whose sales were all withdrawn leaves the slice to the flows.
+       What a sale frees is read after the collections it owes, not here: its stub's bytes are allocated before
+       its release, and the cycles it leaves are the collector's. */
+    if (at_floor || (uint64_t)c_alloc_live() <= g_pressure_target || g_reclaim_sales == sales_before)
         return false;
     g_pressure_slices++;
     return true;
