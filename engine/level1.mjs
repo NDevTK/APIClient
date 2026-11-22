@@ -1088,7 +1088,8 @@ async function mintDrive(minted, slices) {
     coepEndpoint: '', coepReportOnly: 'unsafe-none', coepReportOnlyEndpoint: '', referrerPolicy: '', parent: 'p.x.',
     containerPolicy: 'null', ancestorOrigins: 'https://a.test', frameOwner: '-,-', sandboxFlags: 'none',
     provenance: 'derived',
-    group: 'creator', driven: 'undriven', pinned: 'unpinned', opener: 'N', clock: '0', policy: '', policyReportOnly: '' }, o);
+    group: 'creator', driven: 'undriven', pinned: 'unpinned', opener: 'N', clock: '0', method: 'GET', contentType: '',
+    body: '-', policy: '', policyReportOnly: '' }, o);
   const provision = (op, o) => tableRecord(NN.provision, { op, document: 'gap-doc.2-0123456789abcdef',
     address: 'https://b.test/n', origin: 'https://b.test', provenance: 'derived', driven: 'undriven',
     pinned: 'unpinned', issuer: 'gap-doc', opener: 'N', held: '-', clock: '0', method: 'GET', contentType: '',
@@ -1112,7 +1113,9 @@ async function mintDrive(minted, slices) {
     ['post world', ['windowproxy.post', 'b-doc', 'gap-doc', 'derived,undriven,unpinned', 'x', 'y', '0'], 'world'],
     ['post marks', ['windowproxy.post', 'b-doc', 'gap-doc:1:2', 'observed,undriven,unpinned', 'x', 'y', '0'], 'marks'],
     ['post clock', ['windowproxy.post', 'b-doc', 'gap-doc:1:2', 'derived,undriven,unpinned', 'x', 'y', '-1'], 'clock'],
-    ['create clock', create({ clock: '07' }), 'clock'], ['swap clock', provision('navigable.swap', { clock: '' }), 'clock'],
+    ['create clock', create({ clock: '07' }), 'clock'],
+    ['create POST', create({ method: 'POST', contentType: 'text/plain', body: 'YT0x' }), null],
+    ['create GET with a body', create({ body: 'YT0x' }), 'request'], ['swap clock', provision('navigable.swap', { clock: '' }), 'clock'],
     ['remoteop.answer', ['remoteop.answer', 'op1', 'w', 'm', 'c\twith a tab'], null],
     ['answer timeline', ['remoteop.answer', 'op1', '', 'm', 'c'], 'timeline'],
     ['fetch.cancel', ['fetch.cancel', '7'], null], ['cancel id', ['fetch.cancel', '07'], 'rendezvous'],

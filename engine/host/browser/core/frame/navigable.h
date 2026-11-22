@@ -451,9 +451,11 @@ typedef enum {
    new browsing context group at `url` (navigable_create) and owes no navigate; `url` is read only for it.
    Answers the chosen navigable's WindowProxy (owned), JS_NULL when step 8's sandboxed auxiliary navigation
    option creates nothing, or JS_UNDEFINED when a noopener destination does not parse. */
+/* `post` is the POST resource a noopener destination's create navigates with (§4.10.22.3's entity body), or
+   NULL; it is read only when `*out_at_destination` is set. */
 JSValue navigable_open(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
                        lxb_dom_node_t *source_element, WindowType *out_window_type, bool *out_at_destination,
-                       const char *referrer_policy);
+                       const PostResource *post, const char *referrer_policy);
 void navigable_free(JSContext *ctx);
 
 /* HOW MANY CHILD REALMS ARE LIVE — the working set child_document's OOM `CHECK` names, asked of the only
@@ -678,9 +680,11 @@ int navigable_realm_ref_sites(NavigableRealmRefSite *out, int cap, long *release
    and no content, so navigating to it produces the Document the navigable already holds — and a srcdoc
    destination is the one `about:` URL that HAS content, which is why the guard reads this argument and not
    just the scheme. */
+/* `post` is the POST resource the create's own navigate to `url` carries (navigable_navigate's), or NULL. */
 JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool is_child,
                          const WindowFeatures *feat, SandboxFlags iframe_sandbox_flags,
-                         JSValueConst container, const char *document_resource, const char *referrer_policy);
+                         JSValueConst container, const char *document_resource, const PostResource *post,
+                         const char *referrer_policy);
 
 /* THE NAVIGABLE AN INSTANCE IS ROOTED IN — the one navigable_create above did NOT make, because it was made in
  * another instance or by the browser itself — together with HTML §7.1.4.2 "Embedder policy checks" for the

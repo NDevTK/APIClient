@@ -1808,8 +1808,12 @@ async function main() {
       /* The provenance is what the navigation is evidence of, the drive mark whose act it is and the witness
          mark whether its path chose one. The default fires the page's own `unpinned` child, as it fires the
          page's `fetch()`, and every other grade waits on `--explore`. */
+      /* With the create's own POST resource (HTML §7.4.5 step 6), a noopener form submission's. */
+      const createRequest = documentRequestOf(f[C.method], f[C.contentType], f[C.body]);
+      if (typeof createRequest === 'string')
+        throw new Error(`a navigable.create notice states ${createRequest}: ${record}`);
       const loaded = await navigate(f[C.address], e.docUrl, `navigable.create ${f[C.child]}`, f[C.provenance],
-                                    f[C.driven], f[C.pinned], creatorDoc, DOCUMENT_GET);
+                                    f[C.driven], f[C.pinned], creatorDoc, createRequest);
       if (loaded.declined) { refuseCreate(e, f[C.child], loaded.declined); return; }
       /* THE CHILD'S PRINCIPAL IS THE ORIGIN OF THE URL THIS ZONE FETCHED, derived here and never read off the
          notice even though the notice carries one: SECURITY.md draws the line at this exact record — a NAME

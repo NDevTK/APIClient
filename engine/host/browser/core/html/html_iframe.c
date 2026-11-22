@@ -408,7 +408,7 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
        half; they are one step of one algorithm and both are written here. */
     /* §4.8.5's navigate an iframe or frame takes the element's `referrerpolicy` state, which §7.1.6's iframe
        element referrer policy answers for an `iframe`. */
-    proxy = navigable_create(ctx, src, name, true, NULL, iframe_flags, wrap, resource,
+    proxy = navigable_create(ctx, src, name, true, NULL, iframe_flags, wrap, resource, /*post*/ NULL,
                              iframe_element_referrer_policy(wrap));
     /* §4.8.5 has no "did not parse" branch the way §7.4 does: an `<iframe src="::">` still has a navigable,
        holding the initial about:blank it was created with.
@@ -417,6 +417,7 @@ void iframe_create_navigable(JSContext *ctx, JSValueConst wrap)
        here would ride an `about:blank` address, which the enqueue asserts against by name. */
     if (JS_IsUndefined(proxy))
         proxy = navigable_create(ctx, NULL, name, true, NULL, iframe_flags, wrap, /*documentResource*/ NULL,
+                                 /*post*/ NULL,
                                  iframe_element_referrer_policy(wrap));
     free(resource);
     free(src);

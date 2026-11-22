@@ -3459,8 +3459,12 @@ static char *nav_notice_base64(const char *text)
 
 JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool is_child,
                          const WindowFeatures *feat, SandboxFlags iframe_sandbox_flags,
-                         JSValueConst container, const char *document_resource, const char *referrer_policy)
+                         JSValueConst container, const char *document_resource, const PostResource *post,
+                         const char *referrer_policy)
 {
+    DCHECK(post == NULL || (url != NULL && document_resource == NULL),
+           "a navigable was created with a POST resource and no destination to navigate with it, or beside a "
+           "srcdoc resource — §7.4.2.2's documentResource is one of the two arms or null");
     const PolicyContainer *creator_container = document_policy(ctx);
     /* §7.1.7's CLONE OF THE CREATOR'S CONTAINER, in the form it travels — the ONE value this whole function
        hands on, to the local navigable's WindowProxy, to §7.4 step 14's load, and across the notice that
@@ -3601,7 +3605,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
            "the target's active document, which a navigable created this way does not have yet. Create it "
            "holding its initial about:blank and navigate it (navigable_navigate's scheme branch)");
     /* Before the agent split, so a same-origin and a cross-origin destination are one row kind. */
-    navigable_record_destination(ctx, addr, /*post*/ NULL, prov, drives);
+    navigable_record_destination(ctx, addr, post, prov, drives);
     /* MINTED FROM THE CREATOR, not from the instance root: this agent holds one realm per same-origin
        document, and naming every child "<root>.…" would collide the moment two realms both created one. */
     child = world_mint_doc(document_doc(ctx));
@@ -3778,7 +3782,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
                than recomputed: one operation, one answer. */
             navigable_load_enqueue(ctx, proxy, addr, origin, creator_policy,
                                    strncmp(addr, "about:", 6) == 0 ? document_base_url(ctx) : NULL,
-                                   document_resource, /*post*/ NULL, provenance, driven, pinned,
+                                   document_resource, post, provenance, driven, pinned,
                                    referrer_policy);
     } else {
         /* AND A SRCDOC FRAME CAN REACH THIS ARM, WHICH IS A CAPABILITY AND NOT A CONTRADICTION. §7.3.2.1's
@@ -4101,8 +4105,16 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         char *policy_b64 = nav_notice_base64(creator_policy.csp);
         char *policy_report_only_b64 = nav_notice_base64(creator_policy.csp_report_only);
         char clock[ENGINE_CLOCK_TOKEN_CAP];
+        /* HTML §7.4.5 step 6's POST resource of the create's own navigate, for the zone's load of `addr`. */
+        char *post_b64 = NULL;
 
         engine_notice_clock(clock);
+        if (post) {
+            post_b64 = lexbor_malloc(JS_Base64EncodedSize(post->body_len) + 1);
+            CHECK(post_b64 != NULL, "navigable: OOM encoding a create's POST resource for the zone");
+            post_b64[JS_Base64Encode(post_b64, JS_Base64EncodedSize(post->body_len) + 1, post->body,
+                                     post->body_len)] = '\0';
+        }
         /* Placed by navigable_notice.h's table, so no index here is written by hand; a field the table
            declares and this list omits is NULL, which engine_notice_build refuses. */
         const char *const fields[NAVIGABLE_CREATE_N] = {
@@ -4129,6 +4141,9 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
             [NAVIGABLE_CREATE_PINNED] = pinned,   /* read by the zone's `witness` row */
             [NAVIGABLE_CREATE_OPENER] = opener_id,
             [NAVIGABLE_CREATE_CLOCK] = clock,
+            [NAVIGABLE_CREATE_METHOD] = post ? "POST" : "GET",
+            [NAVIGABLE_CREATE_CONTENT_TYPE] = post ? post->content_type : "",
+            [NAVIGABLE_CREATE_BODY] = post ? post_b64 : "-",
             [NAVIGABLE_CREATE_POLICY] = policy_b64,
             [NAVIGABLE_CREATE_POLICY_REPORT_ONLY] = policy_report_only_b64,
         };
@@ -4144,6 +4159,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         free(op);
         free(policy_b64);
         free(policy_report_only_b64);
+        free(post_b64);
         free(parent_id);
         free(opener_id);
         free(container_policy);
@@ -4411,7 +4427,7 @@ void navigable_root_opener(JSContext *ctx, JSValueConst proxy, const char *opene
  * diff nobody can check. */
 JSValue navigable_open(JSContext *ctx, const char *url, const char *target, const WindowFeatures *feat,
                        lxb_dom_node_t *source_element, WindowType *out_window_type, bool *out_at_destination,
-                       const char *referrer_policy)
+                       const PostResource *post, const char *referrer_policy)
 {
     const char *name = target ? target : "";
     const bool noopener = feat && feat->noopener;
@@ -4581,7 +4597,8 @@ JSValue navigable_open(JSContext *ctx, const char *url, const char *target, cons
        states why), which is created at its destination and owes no navigate. */
     *out_at_destination = feat && feat->noopener;
     return navigable_create(ctx, *out_at_destination ? url : NULL, target_name_is(name, "_blank") ? NULL : name,
-                            false, feat, 0, JS_NULL, /*documentResource*/ NULL, referrer_policy);
+                            false, feat, 0, JS_NULL, /*documentResource*/ NULL, *out_at_destination ? post : NULL,
+                            referrer_policy);
 }
 
 /* URL §4.1's "matches about:blank": scheme `about`, a path of the single string `blank`, empty username and
@@ -4767,7 +4784,7 @@ static int js_win_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     /* §7.2.2.1: "Let referrerPolicy be the empty string. If noreferrer is true, then set noopener to true and
        set referrerPolicy to \"no-referrer\"." Both navigates of the window open steps take it. */
     s->result = navigable_open(ctx, url, (target && *target) ? target : "_blank", &feat, NULL, &window_type,
-                               &at_destination, feat.noreferrer ? "no-referrer" : "");
+                               &at_destination, /*post*/ NULL, feat.noreferrer ? "no-referrer" : "");
     if (features) JS_FreeCString(ctx, features);
     DCHECK(!JS_IsUndefined(s->result), "§7.3.1.7's rules answered no navigable and no null for a URL step 4 "
                                        "already parsed");

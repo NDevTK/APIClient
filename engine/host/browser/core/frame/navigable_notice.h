@@ -40,6 +40,9 @@
     X(PINNED, pinned, TOKEN)                   /* the witness mark (PENDING_PINNED_*) */                         \
     X(OPENER, opener, TOKEN)                   /* HTML §7.2.2.4's opener (remote_object.h), or `N` */            \
     X(CLOCK, clock, TOKEN)                     /* the creating flow's reply clock (engine_notice_clock) */       \
+    X(METHOD, method, TOKEN)                   /* §7.4.5 step 6: `GET`, or `POST` with a POST resource */        \
+    X(CONTENT_TYPE, contentType, TOKEN)        /* a POST resource's request content-type, else empty */         \
+    X(BODY, body, TOKEN)                       /* its request body as RFC 4648 §4 base64, else `-` */           \
     X(POLICY, policy, BASE64)                  /* the creator's CSP list's enforce policies (CSP §2.2) */        \
     X(POLICY_REPORT_ONLY, policyReportOnly, BASE64) /* …and its report policies */
 

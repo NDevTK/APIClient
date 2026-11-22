@@ -1861,7 +1861,9 @@ static void submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *pa
     bool at_destination = false, unknown = form_data_holds_unknown(s->entry_list);
     size_t tlen = 0;
     const char *tv = form_element_target(ctx, s->submitter, node_of(form), &tlen);   /* steps 18-20 */
-    char *target, *url;
+    char *target, *url, *body = NULL, *mime = NULL;
+    size_t body_n = 0;
+    PostResource post;
     JSValue nav;
 
     target = lexbor_malloc(tlen + 1);
@@ -1872,28 +1874,28 @@ static void submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *pa
     CHECK(unknown || url != NULL, "form: OOM serializing a submission's action URL");
     feat.noopener = hyperlink_element_noopener(ctx, form, target, tlen);            /* step 21 */
     feat.noreferrer = hyperlink_link_types_include(ctx, form, "noreferrer");
+    /* Step 26's Submit as entity body, encoded before step 22 chooses the navigable: a noopener one is created
+       at its destination (navigable_open) and navigates there with this resource. The encoding runs no script,
+       so its place is unobservable. */
+    if (!unknown && method == FORM_METHOD_POST) {
+        body = submit_entity_body(ctx, s, enctype, &body_n, &mime);
+        post = (PostResource){ (const uint8_t *)body, body_n, mime };
+    }
     nav = navigable_open(ctx, url, target, &feat, node_of(form), &window_type, &at_destination,
-                         feat.noreferrer ? "no-referrer" : "");                       /* step 22 */
+                         body ? &post : NULL, feat.noreferrer ? "no-referrer" : "");   /* step 22 */
     free(target);
     if (!window_proxy_is(nav)) {                                                       /* step 23 */
         JS_FreeValue(ctx, nav);
         free(url);
+        free(body);
+        free(mime);
         return;
     }
     if (unknown) {
         submit_record_unnavigated(ctx, parsed, method, enctype, NULL, 0);
     } else if (method == FORM_METHOD_POST) {
-        size_t body_n = 0;
-        char *mime = NULL, *body = submit_entity_body(ctx, s, enctype, &body_n, &mime);
-
-        if (at_destination) {
-            DFAIL("a form submits as entity body into a noopener traversable, which navigable_create makes at its "
-                  "destination with a GET. Build the POST resource on navigable_create's folded navigate and on "
-                  "its `navigable.create` notice");
-            submit_record_unnavigated(ctx, parsed, method, enctype, body, body_n);
-        } else {
-            submit_plan_navigation(ctx, form, nav, url, body, body_n, mime);
-        }
+        /* A noopener destination's create already navigated with the resource. */
+        if (!at_destination) submit_plan_navigation(ctx, form, nav, url, body, body_n, mime);
         free(body);
         free(mime);
     } else if (!at_destination) {

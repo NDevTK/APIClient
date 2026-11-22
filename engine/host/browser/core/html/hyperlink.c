@@ -529,7 +529,8 @@ static int link_run_activation(JSContext *ctx, JSValueConst el, JSValueConst ev,
        otherwise the current state of the `referrerpolicy` attribute. */
     referrer_policy = feat.noreferrer ? "no-referrer"
                                       : referrer_policy_attribute_keyword(lxb_dom_interface_element(node_of(el)));
-    r = navigable_open(ctx, href, target, &feat, node_of(el), &window_type, &at_destination, referrer_policy);
+    r = navigable_open(ctx, href, target, &feat, node_of(el), &window_type, &at_destination, /*post*/ NULL,
+                       referrer_policy);
     /* §4.6.5 STEP 11: "Navigate targetNavigable to urlString using subject's node document, with referrerPolicy
        set to subject's hyperlink referrer policy, userInvolvement set to userInvolvement, and sourceElement set
        to subject." THE NUMBER WAS 9 HERE AND 11 EIGHT LINES ABOVE, IN ONE FUNCTION. Step 9 is "let urlString be

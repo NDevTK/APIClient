@@ -5509,6 +5509,8 @@ function noticeRefusal(f) {
     case "navigable.create":
       return parts(C.parts, true) || noticeName(f[C.child], "child") || noticeName(f[C.creator], "creator") ||
              noticeClock(f[C.clock]) ||
+             (documentPostOf(f[C.method], f[C.contentType], f[C.body]) !== undefined ? null
+               : "states the request `" + f[C.method] + "`, which is neither a GET nor a POST resource") ||
              noticeUrl(f[C.address], "address") || noticeName(f[C.topLevelUrl], "top-level creation URL") ||
              noticeWord(f[C.group], ["creator", "new"], "group") ||
              noticeArrival(f[C.provenance], f[C.driven], f[C.pinned]) || noticeSandbox(f[C.sandboxFlags]) ||
@@ -5665,7 +5667,10 @@ async function hostNotice(eng, line) {
     /* The provenance is the engine's word for what this navigation is evidence of, beside its drive mark and
        witness mark; navigationLoad and the chokepoint decide on them, and this arm passes them through. */
     const loaded = await eng.fetchedDocument(f[C.address], f[C.provenance], f[C.driven], f[C.pinned],
-                                             DOCUMENT_REQUEST_UNSTATED, docRecordOpaque(_childDoc), _creatorDoc);
+                                             /* With the create's POST resource (noticeRefusal read it). */
+                                             { ...DOCUMENT_REQUEST_UNSTATED,
+                                               post: documentPostOf(f[C.method], f[C.contentType], f[C.body]) },
+                                             docRecordOpaque(_childDoc), _creatorDoc);
     /* A declined load provisions nothing, as engine/trusted.mjs's create arm does: the creating engine's
        navigable keeps the `about:blank` it was created holding, which is what §7.3.1.3 shows while nothing
        commits. A notice has no rendezvous, so no failure arm is forked for it.

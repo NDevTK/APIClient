@@ -304,7 +304,8 @@ fetch skips the browser's own CORS, so `safeFetch` runs Fetch §4.1 "Main fetch"
   method, content-type and body beside its address: `GET` with none, or a form's POST resource (HTML §4.10.22.3
   "Form submission algorithm"'s Submit as entity body) as `POST`, its request content-type and its body in
   base64. A top-level navigation to another origin, which the destination's instance loads from the
-  `navigable.navigate` notice, states the same three fields there. The zones read them as input
+  `navigable.navigate` notice, and a noopener traversable's create (`navigable.create`, a form posted into it)
+  state the same three fields there. The zones read them as input
   (`documentPostOf` in `bridge.js`, `documentRequestOf` in `engine/trusted.mjs`): a GET stating a content-type
   or body, or a POST missing either, is refused. A POST
   navigation is judged by the signal table as a `fetch()` POST is, with its Content-Type a header list entry

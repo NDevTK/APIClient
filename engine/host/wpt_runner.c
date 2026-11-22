@@ -1782,6 +1782,9 @@ static void wpt_route_notice(JSContext *ctx, char *line, const char *from_origin
             f[nf++] = q + 1;
         }
     if (nf == 1 + NAVIGABLE_CREATE_N && !strcmp(f[0], "navigable.create")) {
+        DCHECK(strcmp(WPT_CREATE(METHOD), "POST") != 0,
+               "a navigable was created navigating with a POST resource, and this host's child loads its address "
+               "by GET. Hand the record's content-type and body to wpt_spawn_child's load");
         /* The fields are navigable_notice.h's create table. The provenance and the two marks are the child's
            arrival (solver/engine.h's engine_set_arrival); this runner decides no fetch from them, since it
            fetches only from wptserve with no cookie jar, and it keys nothing on the group. The token asserts
