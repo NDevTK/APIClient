@@ -2085,6 +2085,56 @@ void flow_gates_parse(Flow *f, const char *text)
     }
 }
 
+void flow_cosource_add(Flow *f, const char *src)
+{
+    char **grown;
+
+    DCHECK(src && *src, "a co-source was added with no source");
+    for (int i = 0; i < f->cand_con; i++)
+        DCHECK(strcmp(f->cand_co[i], src), "a co-source was added that the candidate already reads");
+    grown = realloc(f->cand_co, (size_t)(f->cand_con + 1) * sizeof *grown);
+    CHECK(grown, "flow: OOM growing a candidate's co-sources");
+    f->cand_co = grown;
+    f->cand_co[f->cand_con] = reclaim_strdup(src);
+    CHECK(f->cand_co[f->cand_con], "flow: OOM copying a co-source");
+    f->cand_con++;
+}
+
+void flow_cosources_copy(Flow *dst, const Flow *src)
+{
+    DCHECK(dst->cand_con == 0, "a candidate's co-sources were copied over ones it already had");
+    for (int i = 0; i < src->cand_con; i++) flow_cosource_add(dst, src->cand_co[i]);
+    dst->cand_lead = src->cand_lead;
+}
+
+char *flow_cosources_text(const Flow *f)
+{
+    size_t len = 1, o = 0;
+    char *out;
+
+    if (f->cand_con == 0) return NULL;
+    for (int i = 0; i < f->cand_con; i++) len += strlen(f->cand_co[i]) + 21;
+    out = reclaim_malloc(len);
+    CHECK(out, "flow: OOM spelling a candidate's co-sources");
+    for (int i = 0; i < f->cand_con; i++)
+        o += (size_t)snprintf(out + o, len - o, "%zu:%s", strlen(f->cand_co[i]), f->cand_co[i]);
+    return out;
+}
+
+void flow_cosources_parse(Flow *f, const char *text)
+{
+    const char *p = text;
+
+    DCHECK(f->cand_con == 0 && text && *text,
+           "parked co-sources were read onto a candidate that has some, or from nothing");
+    while (*p) {
+        char *src = delivery_field(&p);
+
+        flow_cosource_add(f, src);
+        free(src);
+    }
+}
+
 void flow_user_act_push(Flow *f, char *act, int at) { user_act_append(f, act, at, 0); }
 void flow_attacker_act_push(Flow *f, char *act, int at) { user_act_append(f, act, at, 1); }
 
@@ -3770,6 +3820,9 @@ static FlowParkReads flow_park_reads(const Flow *f) {
     r.cand_gsrc = f->cand_gsrc;
     r.cand_gval = f->cand_gval;
     r.cand_gn = f->cand_gn;
+    r.cand_co = f->cand_co;
+    r.cand_con = f->cand_con;
+    r.cand_lead = f->cand_lead;
     r.orphan_chain = f->orphan_chain;
     r.orphan_chain_n = f->orphan_chain_n;
     r.family = f->family;
@@ -4198,7 +4251,8 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
     }
     acc->cand += c_alloc_block(f->cand_src) + c_alloc_block(f->cand_payload) +
                  flow_strv_blocks(f->cand_dsrc, f->cand_dn) + flow_strv_blocks(f->cand_dval, f->cand_dn) +
-                 flow_strv_blocks(f->cand_gsrc, f->cand_gn) + flow_strv_blocks(f->cand_gval, f->cand_gn);
+                 flow_strv_blocks(f->cand_gsrc, f->cand_gn) + flow_strv_blocks(f->cand_gval, f->cand_gn) +
+                 flow_strv_blocks(f->cand_co, f->cand_con);
     if (f->dyn_n > 0) acc->table_holders++;
     if (!f->dyn_share || f->dyn_share->census_gen != g_rows_census_gen) {
         if (f->dyn_n > 0) acc->tables++;
@@ -8954,6 +9008,8 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->cand_dsrc); free(f->cand_dval);
         for (int k = 0; k < f->cand_gn; k++) { free(f->cand_gsrc[k]); free(f->cand_gval[k]); }
         free(f->cand_gsrc); free(f->cand_gval);
+        for (int k = 0; k < f->cand_con; k++) free(f->cand_co[k]);
+        free(f->cand_co);
         for (int k = 0; k < f->orphan_chain_n; k++) free(f->orphan_acts[k]);
         free(f->orphan_acts);
         free(f->orphan_chain);

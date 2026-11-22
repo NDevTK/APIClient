@@ -710,6 +710,18 @@ static void park_rec_cand(const Flow *f, long id)
         park_str(",");
         free(gt);
     }
+    /* Its lead in decimal and its co-sources (flow_cosources_text), `-` for none, fixed at its seed as its gates
+       are. */
+    {
+        char lead[24], *ct = flow_cosources_text(f);
+
+        snprintf(lead, sizeof lead, "%d,", f->cand_lead);
+        park_str(lead);
+        if (ct) park_hex(ct);
+        else park_str("-");
+        park_str(",");
+        free(ct);
+    }
     /* The re-fire the candidate is a member of (Flow.cand_refire) by its recipe digest and marker, `-` for none:
        both are hex and decimal digits, so the field needs no hex of its own. */
     if (f->cand_refire) {
@@ -5579,6 +5591,26 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
 
                     flow_gates_parse(fl, gt);
                     free(gt);
+                }
+                q = park_comma(q);
+            }
+            {
+                const char *cb;
+                char *ep;
+                long lead = strtol(q, &ep, 10);
+
+                CHECK(ep > q && ep < end && *ep == ',' && lead >= 0 && lead <= INT32_MAX,
+                      "cold: a parked @S candidate states no lead after its gates");
+                fl->cand_lead = (int)lead;
+                q = ep + 1;
+                for (cb = q; q < end && *q != ','; q++)
+                    ;
+                CHECK(q < end, "cold: a parked @S candidate has no payload after its co-sources");
+                if (!(q - cb == 1 && *cb == '-')) {
+                    char *ct = park_unhex(cb, q);
+
+                    flow_cosources_parse(fl, ct);
+                    free(ct);
                 }
                 q = park_comma(q);
             }

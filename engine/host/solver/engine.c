@@ -6431,6 +6431,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
         fire_target_copy(&sib->fire, &parent->fire);
         flow_deliveries_copy(sib, parent);
         flow_gates_copy(sib, parent);
+        flow_cosources_copy(sib, parent);
         sib->cand_eval_owned = parent->cand_eval_owned;
         sib->cand_at_write = parent->cand_at_write;
         sib->cand_markup_exec = parent->cand_markup_exec;
@@ -6475,6 +6476,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
        new one is visible, and this checks they arrived. */
     DCHECK(!!sib->cand_src == !!parent->cand_src && !!sib->cand_payload == !!parent->cand_payload &&
            sib->fire.kind == parent->fire.kind && sib->cand_dn == parent->cand_dn && sib->cand_gn == parent->cand_gn &&
+           sib->cand_con == parent->cand_con && sib->cand_lead == parent->cand_lead &&
            sib->cand_resumed == parent->cand_resumed && sib->cand_refire == parent->cand_refire &&
            sib->cand_refire_left == parent->cand_refire_left,
            "an arm of an @S candidate session left the fork without the substitution or its provenance — both are "

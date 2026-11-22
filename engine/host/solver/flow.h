@@ -213,8 +213,9 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
    reads. */
 typedef struct {
     const void *dec_blob, *perform_q, *deliver_q, *deliver_world_q, *fn, *agents, *dyn_token;
-    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *cand_gsrc, *cand_gval, *orphan_chain, *family, *acct;
-    int n_agents, dyn_n, cand_dn, cand_gn, orphan_chain_n;
+    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *cand_gsrc, *cand_gval, *cand_co, *orphan_chain;
+    const void *family, *acct;
+    int n_agents, dyn_n, cand_dn, cand_gn, cand_lead, cand_con, orphan_chain_n;
 } FlowParkReads;
 
 /* A sold member written for its return within the session (engine.c's sale): its private graph (its function,
@@ -365,6 +366,12 @@ typedef struct Flow {
        belongs to the candidates seeded after it. Owned; crosses the cold tier in the 'c' record. */
     char **cand_gsrc, **cand_gval;
     int cand_gn;
+    /* The filler units delivered before its payload and the co-sources it reads as its world holds them (solve.c's
+       Cand `lead` and `co_src`), copied from its search at its seed and fixed for its life as its gates are. Owned;
+       crosses the cold tier in the 'c' record. */
+    int cand_lead;
+    char **cand_co;
+    int cand_con;
     /* Per-flow because a candidate is preempted and resumed among other flows, so a global would record another
        flow's marker or leave the substitution live for the next one. They swap with the flow. */
     /* Neither crosses the cold tier. solve_flow_begin re-derives `cand_verifying` from `cand_src` at every
@@ -2195,6 +2202,11 @@ void  flow_gate_add(Flow *f, const char *src, const char *val);
 void  flow_gates_copy(Flow *dst, const Flow *src);
 char *flow_gates_text(const Flow *f);
 void  flow_gates_parse(Flow *f, const char *text);
+/* The same four for its co-sources (`cand_co`), each `<n>:<src>` in the text; and its lead, set with them. */
+void  flow_cosource_add(Flow *f, const char *src);
+void  flow_cosources_copy(Flow *dst, const Flow *src);
+char *flow_cosources_text(const Flow *f);
+void  flow_cosources_parse(Flow *f, const char *text);
 /* Record that `f` was asked about the act `key` (consumed), whether it was, and release every such record. */
 void  flow_act_asked_push(Flow *f, char *key);
 bool  flow_act_asked(const Flow *f, const char *key);

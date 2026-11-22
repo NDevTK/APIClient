@@ -1779,11 +1779,11 @@ static void fired_recipe(JSContext *ctx, const Cand *e, Finding *fd)
     r->chain = concolic_source_chain(e->root);
     r->head = e->url_head ? reclaim_strdup(e->url_head) : NULL;
     CHECK(r->sink && r->src && r->root && (!e->url_head || r->head), "solve: OOM composing a fired recipe");
-    r->lead = e->lead;
+    r->lead = f->cand_lead;
     for (int i = 0; i < e->nsite; i++) recipe_add_write(r, e->site[i].frames, e->site[i].path);
     /* The gates the fired candidate delivered, which its search may have outgrown since its seed. */
     for (int i = 0; i < f->cand_gn; i++) recipe_add_gate(r, f->cand_gsrc[i], f->cand_gval[i]);
-    for (int i = 0; i < e->nco; i++) recipe_add_cosource(r, e->co_src[i]);
+    for (int i = 0; i < f->cand_con; i++) recipe_add_cosource(r, f->cand_co[i]);
     if (e->serve_url) recipe_add_serve(r, e->serve_method, e->serve_url, concolic_delivery_base(e->root));
     recipe_of_world(ctx, f, r);
     fd->recipe = recipe_write(r, &fd->recipe_len);
@@ -1798,6 +1798,8 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
        is long since concrete. Both checks are CHECK because both pointers are dereferenced below in release. */
     Cand *twin = search_of(source, cls);
     CHECK(twin != NULL, "an @S finding was recorded for a sink that was never detected as pending");
+    /* The lead the PoC states is the one the firing flow delivered (solve_flow_begin), fixed at its seed. */
+    CHECK(flow_running() != NULL, "an @S finding was recorded with no flow switched in");
     if (g_first_fire_work < 0) g_first_fire_work = engine_work_retired();
     /* Both doors into g_pending state the root (detection off the value, a cold resume off the park record), so
        a NULL here names a third door. */
@@ -1847,7 +1849,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     *f = (Finding){
         .cls = cls,
         .source = reclaim_strdup(source ? source : "?"),
-        .poc = concolic_candidate_poc(twin->root, poc, twin->url_head, twin->lead),   /* named-access markup, URL head, lead */
+        .poc = concolic_candidate_poc(twin->root, poc, twin->url_head, flow_running()->cand_lead),   /* markup, head, lead */
         .root = reclaim_strdup(twin->root),
         .acts = acts,
         .under_act = under_act,
@@ -2365,9 +2367,9 @@ static void breakout_arrived(Cand *e) {
    one that changes nothing leaves the search where it stood. One measurement per search, so a derivation that
    removes by content rather than by position costs one re-seed.
    Named residual. Not covered: a search rebuilt from a park record, which begins with no lead, so candidates
-   resumed with it deliver without one until a run measures it again. Next diff builds: the lead on the
-   candidate's park record. Absence shows as: a resumed search whose `survivedAt` is above 0 while the session
-   that parked it had fired or arrived whole. */
+   seeded from it after a resume deliver without one until a run measures it again (a resumed candidate delivers
+   the lead its 'c' record carries). Next diff builds: the search's lead on its park record. Absence shows as: a
+   resumed search whose `survivedAt` is above 0 while the session that parked it had fired or arrived whole. */
 static void search_learn_lead(Cand *e, int units) {
     DCHECK(units > 0, "a lead of no units was learned — the caller measured a head the page removed");
     if (e->lead_tried) return;
@@ -3499,6 +3501,17 @@ static const char *cut_refusal(const Cand *e, const char *dl) {
             (f)->family == (e)->route_acct ? "the route's" : "another", flow_assumed(f), flow_against_env(f),     \
             flow_priced_route_assumed((e)->route_priced), flow_priced_route_env((e)->route_priced))
 
+/* A sink candidate `f` of `e`, just seeded, takes the delivery its search holds now as its own for its life: the
+   gates, the lead and the co-sources (flow.h's `cand_gsrc`, `cand_lead`, `cand_co`). */
+static void cand_delivery_fix(Flow *f, const Cand *e)
+{
+    DCHECK(f->cand_gn == 0 && f->cand_con == 0 && f->cand_lead == 0,
+           "a candidate's delivery was fixed over one it already holds");
+    for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
+    for (int i = 0; i < e->nco; i++) flow_cosource_add(f, e->co_src[i]);
+    f->cand_lead = e->lead;
+}
+
 static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *acct, const uint64_t *chain,
                                 const uint32_t *chain_doc, int chain_n, const char *payload) {
     Flow *f;
@@ -3512,8 +3525,9 @@ static Flow *seed_from_baseline(JSContext *ctx, Cand *e, void *path, FlowAcct *a
     f->cand_unserved = 1;
     fire_target_sink_set(&f->fire, sink_name(e->sink));
     CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
-    /* The gates its search holds now are the ones it delivers for its life (flow.h's `cand_gsrc`). */
-    for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
+    /* The gates, lead and co-sources its search holds now are the ones it delivers for its life (flow.h's
+       `cand_gsrc`, `cand_lead`). */
+    cand_delivery_fix(f, e);
     flow_observed_class_moved(f);
     flow_seed(f);
     /* And the flow stands on the recorded path. It still re-runs the document from the baseline (the payload
@@ -3567,7 +3581,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
         f->cand_unserved = 1;
         fire_target_sink_set(&f->fire, sink_name(e->sink));
         CHECK(f->cand_src && f->cand_payload, "solve: OOM seeding a candidate flow");
-        for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
+        cand_delivery_fix(f, e);
         flow_observed_class_moved(f);
         e->cut_seeded++;
         flow_priced_take_route(f, e->route_priced);
@@ -3757,14 +3771,10 @@ void solve_flow_begin(Flow *f) {
         DCHECK(rc != NULL && rc->root != NULL, "a candidate flow was switched in whose search holds no root");
         root = rc ? rc->root : NULL;
         head = rc ? rc->url_head : NULL;
-        lead = rc ? rc->lead : 0;
-        /* Its own gates, fixed at its seed: the search's grow when a candidate fires under a pin it did not
-           deliver, and a candidate in flight reading the new gate from its next switch-in on would read one
-           source as two values in one world.
-           Named residual. Not covered: the search's lead and co-sources are read the same way at every switch-in,
-           and the lead is learned from a candidate's run. Next diff builds: the candidate's whole delivery fixed at
-           its seed as a recipe's `H`, `L`, `G` and `C` entries, as a re-fire's is. Absence shows as: a rebuilt
-           candidate's replay reaching a parked stand move at another coordinate after its search learned a lead. */
+        /* Its own gates, lead and co-sources, fixed at its seed: the search's grow as its candidates run (a fire
+           under a pin it did not deliver, a lead learned from a run), and a candidate in flight reading them anew
+           at its next switch-in would read one source as two values in one world. */
+        lead = f->cand_lead;
         gsrc = f->cand_gsrc;
         gval = f->cand_gval;
         ngate = f->cand_gn;
@@ -3785,7 +3795,7 @@ void solve_flow_begin(Flow *f) {
     concolic_set_deliveries(f ? f->cand_dsrc : NULL, f ? f->cand_dval : NULL, f ? f->cand_dn : 0);
     concolic_set_gates(gsrc, gval, ghead, ngate);
     if (rf) concolic_set_cosources(rf->co, rf->r->ncosrc);
-    else concolic_set_cosources(rc ? rc->co_src : NULL, rc ? rc->nco : 0);
+    else concolic_set_cosources(rc ? f->cand_co : NULL, rc ? f->cand_con : 0);
     endpoint_suppress(f && f->cand_src ? 1 : 0);
     /* A witness verification substitutes and suppresses like a sink candidate and is no search's: its sinks
        take the exploration arm, which detect_sink then declines. */
