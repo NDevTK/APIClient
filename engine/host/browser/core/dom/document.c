@@ -10,6 +10,7 @@
 #include "core/animation/animatable.h"
 #include "core/animation/animation_timeline.h"
 #include "solver/dom_cow.h"   /* dom_cow_note_created — a created node belongs to the flow's delta */
+#include "solver/c_alloc.h"   /* c_alloc_record: the address is a component record block */
 #include "solver/cow.h"       /* cow_capture_host_record: a Document's address is per-flow state that owns a
                                  value, so it goes through the record arm, not the byte one */
 #include "quickjs.h"
@@ -194,8 +195,9 @@ typedef struct Document {
        creator: two opaque origins serialize alike and are not same origin. */
     JSValue              ancestor_origins;          /* §7.2.4's DOMStringList — [SameObject], UNDEFINED with no browsing context */
     JSValue              ancestor_origin_strings;   /* the internal list, as an Array of serialized origins */
-    /* The document's address (see DocAddress): bytes and value are one field and one capture. */
-    DocAddress           addr;
+    /* The document's address (see DocAddress): bytes and value are one capture, and a component record block of
+       its own (c_alloc_record), so the record guard sees a write that skips the capture. */
+    DocAddress          *addr;
     /* HTML §8.1.3.1 "Environments"' creation URL of this Document's environment: the address its navigation
        answered, which pushState, replaceState and a fragment navigation leave as it was. Interned with the address
        (one of `addrs`), written once by document_install, NULL for a document with no browsing context. */
@@ -327,7 +329,7 @@ static Document *doc_here_at(JSContext *ctx, const char *at_file, int at_line)
  * an allocated string this record owns. An address is never freed on a change, which makes the pointer a legal COW
  * field: a flow that ran `history.pushState(s, "", "/b")` captured the old pointer as its baseline, and a context
  * switch writes it back, so the old string stays reachable from this list for the record's life (the capture's
- * target `&d->addr` is inside the record, so it is valid only that long too). The value beside it is counted, since
+ * target `d->addr` is freed with the record, so it is valid only that long too). The value beside it is counted, since
  * solver/cow.h's record arm dups it.
  * The record's life bounds the list: one string per distinct address, freed once each by doc_rec_release. Distinct
  * matters because §4.2.3 re-freezes a base URL on every situation that could change the first base element, so the
@@ -379,7 +381,7 @@ static void doc_addrs_free(Document *d)
     int i;
 
     DCHECK(d->n_addrs <= d->cap_addrs, "a Document's address list counts more entries than it has room for");
-    DCHECK(d->addr.bytes == NULL || doc_addr_owned(d, d->addr.bytes),
+    DCHECK(d->addr->bytes == NULL || doc_addr_owned(d, d->addr->bytes),
            "a Document's ADDRESS was not one this record interned — the release is about to free the list and "
            "not this pointer, so the field named storage with a second owner or no owner at all");
     DCHECK(d->base.frozen == NULL || doc_addr_owned(d, d->base.frozen),
@@ -396,7 +398,7 @@ static void doc_addrs_free(Document *d)
     free(d->addrs);
     d->addrs = NULL;
     d->n_addrs = d->cap_addrs = 0;
-    d->addr.bytes = d->base.frozen = d->base.about = NULL;
+    d->base.frozen = d->base.about = NULL;
 }
 
 /* ---- The record's counted references: one list, two consumers --------------------------------------------- */
@@ -422,7 +424,7 @@ static void doc_rec_refs(Document *d, DocRefFn *fn, void *arg)
     /* The address's value, the counted half of DocAddress. The COW record arm dups it into a parked flow's delta, so
        a value this list forgot would be over-released at the record's death while a delta names it. DOC_ADDR_VALS
        is the same statement for the delta. */
-    fn(d->realm, &d->addr.value, arg);
+    fn(d->realm, &d->addr->value, arg);
 }
 
 static void doc_ref_release(JSContext *ctx, JSValue *pv, void *arg)
@@ -2086,7 +2088,7 @@ const char *document_fallback_base_url_of(const lxb_dom_document_t *dom)
         bool about;
 
         url_record_init(&u);
-        CHECK(url_parse(&u, d->addr.bytes, strlen(d->addr.bytes), NULL),
+        CHECK(url_parse(&u, d->addr->bytes, strlen(d->addr->bytes), NULL),
               "a document's own address is not a URL — §2.4.3 asks whether it MATCHES about:blank, which is a "
               "question about a URL record, and this record's address never parsed");
         /* HTML §2.4.1's match relation, the about:blank one only. A document created at about:blank whose address
@@ -2096,7 +2098,7 @@ const char *document_fallback_base_url_of(const lxb_dom_document_t *dom)
         url_record_free(&u);
         if (about) return d->base.about;
     }
-    return d->addr.bytes;   /* step 3: "return document's URL" */
+    return d->addr->bytes;   /* step 3: "return document's URL" */
 }
 
 /* §2.4.3's document base URL of one Document: what DOM §4.4's `baseURI`, HTML §2.4.2's parse-a-URL and §8.1.5.1's API
@@ -2126,7 +2128,7 @@ const char *document_base_url(JSContext *ctx)
     /* HTML §10.2.6.2 Script settings for workers: a worker's API base URL is its global scope's url. */
     if (!doc_of(ctx)) return worker_env_of(ctx)->url;
     d = doc_here(ctx);
-    DCHECK(d->addr.bytes[0] != '\0', "this realm's API base URL was read before its document was installed");
+    DCHECK(d->addr->bytes[0] != '\0', "this realm's API base URL was read before its document was installed");
     return document_base_url_of(lxb_dom_interface_document(d->dom));
 }
 
@@ -2138,8 +2140,8 @@ const char *document_url(JSContext *ctx)
 {
     Document *d = doc_here(ctx);
 
-    DCHECK(d->addr.bytes[0] != '\0', "this realm's document address was read before its document was installed");
-    return d->addr.bytes;
+    DCHECK(d->addr->bytes[0] != '\0', "this realm's document address was read before its document was installed");
+    return d->addr->bytes;
 }
 
 const char *document_creation_url(JSContext *ctx)
@@ -2391,9 +2393,9 @@ static void doc_addr_assert_agrees(JSContext *ctx, const Document *d)
     int same = 0;
 
     APICLIENT_UNPRICED_BLOCK {
-        const char *ex = document_address_example(ctx, d->addr.value);
+        const char *ex = document_address_example(ctx, d->addr->value);
 
-        same = strcmp(ex, d->addr.bytes) == 0;
+        same = strcmp(ex, d->addr->bytes) == 0;
         JS_FreeCString(ctx, ex);
     }
     DCHECK(same,
@@ -2432,19 +2434,19 @@ void document_set_url(JSContext *ctx, JSValue address)
            "a Document's URL was set before its `document` object existed — the object is what owns the "
            "storage the flow's delta captures, so there would be nothing to keep the address alive for a "
            "parked flow");
-    cow_capture_host_record(d->doc_obj, &d->addr, &DOC_ADDR_REC);
-    d->addr.bytes = doc_addr_intern(d, url);
+    cow_capture_host_record(d->doc_obj, d->addr, &DOC_ADDR_REC);
+    d->addr->bytes = doc_addr_intern(d, url);
     /* Published before the old value is released: doc_rec_refs walks this slot for the collector, and releasing a
        concolic address runs that class's finalizer, which may allocate (and an allocation may collect), so freeing
        first would let the walk decref a freed object. */
     {
-        JSValue prev = d->addr.value;
+        JSValue prev = d->addr->value;
 
-        d->addr.value = address;                   /* consumed */
+        d->addr->value = address;                   /* consumed */
         JS_FreeValue(ctx, prev);
     }
     JS_FreeCString(ctx, url);
-    DCHECK(doc_addr_owned(d, d->addr.bytes),
+    DCHECK(doc_addr_owned(d, d->addr->bytes),
            "a Document's address is not one this record interned — the delta captured the POINTER, so the "
            "field may only ever name storage this record owns and releases");
     doc_addr_assert_agrees(ctx, d);
@@ -2456,12 +2458,12 @@ JSValue document_url_value(JSContext *ctx)
 {
     Document *d = doc_here(ctx);
 
-    DCHECK(!JS_IsUndefined(d->addr.value),
+    DCHECK(!JS_IsUndefined(d->addr->value),
            "a Document's address was read as a value and the record holds none — doc_rec_new writes a string "
            "at the record's birth and document_set_url writes one at every change, so an absent value is a "
            "record some other path built, and a reader defaulting past it would report a COMPUTED address as "
            "a concrete fact");
-    return JS_DupValue(ctx, d->addr.value);
+    return JS_DupValue(ctx, d->addr->value);
 }
 
 /* HTML §3.1.5's current document readiness, the internal slot, not the member: `readyState` is a readonly accessor
@@ -3206,12 +3208,12 @@ static JSValue js_doc_strings(JSContext *ctx, JSValueConst this_val, int magic)
        fragment are the attacker's: it answers what §7.2.4's href getter answers, the same serialization with
        those components as their sources. A Document with no browsing context has no such components. */
     case 0:
-        DCHECK(!JS_IsUndefined(d->addr.value),
+        DCHECK(!JS_IsUndefined(d->addr->value),
                "§4.5's `URL` was read off a record holding no address value — doc_rec_new writes one at the "
                "record's birth, so this is a record some other path built and the member would report a "
                "COMPUTED address as `undefined` rather than as the address it is");
         if (d == doc_of(ctx)) return location_address_value(ctx);
-        return JS_DupValue(ctx, d->addr.value);
+        return JS_DupValue(ctx, d->addr->value);
     case 1:
         return JS_NewString(ctx, d->content_type);
     case 2:
@@ -4849,6 +4851,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
            "invisible edge and is uncollectable for the life of the runtime");
     d = lexbor_calloc(1, sizeof *d);
     CHECK(d != NULL, "document: OOM naming a document");
+    d->addr = c_alloc_record(sizeof *d->addr);
     d->realm = ctx;
     d->dom = dom;
     d->doc_obj = JS_UNDEFINED;
@@ -4864,14 +4867,14 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
     d->ancestor_origin_strings = JS_UNDEFINED;
     /* The address's value is UNDEFINED first: a zeroed JSValue is the integer 0 (JS_TAG_INT is 0), which
        doc_rec_refs or document_url_value's assert would read as a real value. */
-    d->addr.value = JS_UNDEFINED;
+    d->addr->value = JS_UNDEFINED;
     /* The record's first address. A NULL one is stored as the empty string, which readers test for. Its value is a
        plain string: a Document is created from a response, so its address is a concrete fact and `concolic_is` is
        false for it. A Document whose address the run computed acquires it through document_set_url (HTML §7.4.4 step
        8). */
-    d->addr.bytes = doc_addr_intern(d, url ? url : "");
-    d->addr.value = JS_NewString(ctx, url ? url : "");
-    CHECK(!JS_IsException(d->addr.value), "document: OOM naming a document's address");
+    d->addr->bytes = doc_addr_intern(d, url ? url : "");
+    d->addr->value = JS_NewString(ctx, url ? url : "");
+    CHECK(!JS_IsException(d->addr->value), "document: OOM naming a document's address");
     doc_addr_assert_agrees(ctx, d);
     /* HTML §7.4's about base URL, written at the record's birth: §7.5.1 "Shared document creation infrastructure"'s
        create-and-initialize-a-Document-object gives it as one row of the table that gives the address, beside `URL`,
@@ -4929,6 +4932,7 @@ static void doc_rec_release(Document *d)
     dom_implementation_detach(ctx, d->impl);
     doc_rec_refs(d, doc_ref_release, NULL);   /* the one list; see doc_rec_refs */
     doc_addrs_free(d);   /* every address this record held; see doc_addr_intern */
+    c_free_record(d->addr);
     policy_container_free(d->policy);   /* malloc'd, so the GC walk would never have named it */
     /* Permissions Policy §9.5's policies, malloc'd too and released beside the container. NULL for a Document with
        no browsing context. */
@@ -5086,7 +5090,7 @@ const char *document_url_of(const lxb_dom_document_t *dom)
 
     DCHECK(d != NULL, "a document's ADDRESS was read in a document with no record — a tree that came from "
                       "neither document_install nor document_new has none");
-    return d->addr.bytes;
+    return d->addr->bytes;
 }
 
 char *document_referrer_source(JSContext *ctx)
@@ -5275,7 +5279,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
        `xml` there is DOM §4.5's type. */
     d = doc_rec_new(ctx, dom, url, DOCUMENT_IFACE_DOCUMENT, kind, about_base_url, is_iframe_srcdoc);
     d->doc = doc_id;
-    d->creation = d->addr.bytes;
+    d->creation = d->addr->bytes;
     /* CSP §2.2's self-origin becomes a record here, where a document's facts stop being bytes a host stated and
        become the types the algorithms are written over. origin_parse is core/url/origin.h's transport for this:
        "null" states an opaque origin and mints one, which is what a sandboxed document's `'self'` is measured
