@@ -96,7 +96,8 @@
    fresh allocations call reclaim_* directly. A free path keeps the C library, since a sale there would re-enter the
    release walking it, and so does the park document's block, which the session's park writes mid-walk.
    Named residual. Not covered: the solver's realloc sites other than world.c's document and minted-world tables (a sale
-   writes the second's rows in place and never grows it), whose buffer may belong to a flow a sale releases, or to a
+   writes the second's rows in place and never grows it) and flow.c's program tables (the running flow's through the
+   edge, another member's plain), whose buffer may belong to a flow a sale releases, or to a
    registry a sale grows (world.c's dead-world list). Next diff converts them file by file, each after checking its
    pointer belongs to the running flow or to a registry no sale writes. Absence shows as an OOM CHECK at a solver
    realloc while the census's `members` is above one. */

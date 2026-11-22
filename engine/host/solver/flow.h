@@ -2507,6 +2507,9 @@ void  flow_rows_share(Flow *sib, Flow *parent);
 /* Gives `f` columns of its own before it writes its program table: a copy of a shared table's rows (each body
    referenced, each address and token copied), or nothing where it owns them already. */
 void  flow_rows_own(Flow *f);
+/* Room for one more row in the program table `f` owns (after flow_rows_own): every column at twice its capacity,
+   allocated before any is published. */
+void  flow_rows_room(Flow *f);
 
 /* What a member holds by itself in the C heap, in c_alloc_live's unit (solver/c_alloc.h's c_alloc_block): its
  * Flow, its agents' array, its fork-tree node while it owns one (with the node's code-site ledger), its paid

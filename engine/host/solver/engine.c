@@ -8702,23 +8702,7 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
             "synchronous read, which no task queue holds",
             task_source_name(src));
     flow_rows_own(f);
-    if (f->dyn_n >= f->dyn_cap) {
-        f->dyn_cap = f->dyn_cap ? f->dyn_cap * 2 : 8;
-        f->dyn = realloc(f->dyn, (size_t)f->dyn_cap * sizeof(DynBody *));
-        f->dyn_cand = realloc(f->dyn_cand, (size_t)f->dyn_cap);
-        f->dyn_type = realloc(f->dyn_type, (size_t)f->dyn_cap);
-        f->dyn_url = realloc(f->dyn_url, (size_t)f->dyn_cap * sizeof(char *));
-        f->dyn_el = realloc(f->dyn_el, (size_t)f->dyn_cap * sizeof(lxb_dom_element_t *));
-        f->dyn_doc = realloc(f->dyn_doc, (size_t)f->dyn_cap * sizeof(uint32_t));
-        f->dyn_realm = realloc(f->dyn_realm, (size_t)f->dyn_cap * sizeof(uint64_t));
-        f->dyn_id = realloc(f->dyn_id, (size_t)f->dyn_cap * sizeof(uint64_t));
-        f->dyn_run = realloc(f->dyn_run, (size_t)f->dyn_cap * sizeof(uint64_t));
-        f->dyn_token = realloc(f->dyn_token, (size_t)f->dyn_cap * sizeof(char *));
-        CHECK(f->dyn && f->dyn_cand && f->dyn_type && f->dyn_url && f->dyn_el && f->dyn_doc && f->dyn_realm &&
-              f->dyn_id &&
-              f->dyn_run && f->dyn_token,
-              "engine: OOM dynamic-script queue");
-    }
+    flow_rows_room(f);
     /* Every row takes the tail. A task takes the tail of its source's queue (HTML §8.1.7.1 "Definitions"), a
        document's own scripts take it in §4.12.1.1's order, and the one position that is not the tail, §4.12.1.1
        "Processing model"'s "immediately execute the script element el", queues nothing: its causing algorithm

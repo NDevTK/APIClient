@@ -3998,41 +3998,88 @@ static void flow_rows_unshare(Flow *f) {
     f->dyn_n = f->dyn_cap = 0;
 }
 
+/* A program table's columns at one capacity, allocated together before any is published. */
+typedef struct FlowRowsCols {
+    DynBody **dyn; unsigned char *cand, *type; char **url, **token; lxb_dom_element_t **el;
+    uint32_t *doc; uint64_t *realm, *id, *run;
+} FlowRowsCols;
+
+/* Columns of `cap` rows for `f`, copying its first `n` rows' scalars and pointers. Through the refusal edge only
+   when `f` is the running flow, which no sale takes (engine_reclaim_tail): a sale an ask for another member ran
+   could release that member, and with it the table being copied. */
+static void flow_rows_cols(const Flow *f, int cap, int n, FlowRowsCols *c) {
+    const int edge = f == flow_running();
+    void *(*al)(size_t) = edge ? reclaim_malloc : malloc;
+
+    DCHECK(cap > 0 && n >= 0 && n <= cap && n <= f->dyn_n, "a program table was copied to a capacity below its rows");
+    c->dyn = al((size_t)cap * sizeof *c->dyn);
+    c->cand = al((size_t)cap);
+    c->type = al((size_t)cap);
+    c->url = al((size_t)cap * sizeof *c->url);
+    c->el = al((size_t)cap * sizeof *c->el);
+    c->doc = al((size_t)cap * sizeof *c->doc);
+    c->realm = al((size_t)cap * sizeof *c->realm);
+    c->id = al((size_t)cap * sizeof *c->id);
+    c->run = al((size_t)cap * sizeof *c->run);
+    c->token = al((size_t)cap * sizeof *c->token);
+    CHECK(c->dyn && c->cand && c->type && c->url && c->el && c->doc && c->realm && c->id && c->run && c->token,
+          edge ? "flow: OOM allocating a member's program rows with nothing left to sell"
+               : "flow: OOM allocating the program rows of a member that is not running, which asks no sale");
+    if (!n) return;
+    memcpy(c->dyn, f->dyn, (size_t)n * sizeof *c->dyn);
+    memcpy(c->cand, f->dyn_cand, (size_t)n);
+    memcpy(c->type, f->dyn_type, (size_t)n);
+    memcpy(c->url, f->dyn_url, (size_t)n * sizeof *c->url);
+    memcpy(c->el, f->dyn_el, (size_t)n * sizeof *c->el);
+    memcpy(c->doc, f->dyn_doc, (size_t)n * sizeof *c->doc);
+    memcpy(c->realm, f->dyn_realm, (size_t)n * sizeof *c->realm);
+    memcpy(c->id, f->dyn_id, (size_t)n * sizeof *c->id);
+    memcpy(c->run, f->dyn_run, (size_t)n * sizeof *c->run);
+    memcpy(c->token, f->dyn_token, (size_t)n * sizeof *c->token);
+}
+
+static void flow_rows_publish(Flow *f, const FlowRowsCols *c, int cap) {
+    f->dyn = c->dyn; f->dyn_cand = c->cand; f->dyn_type = c->type; f->dyn_url = c->url; f->dyn_el = c->el;
+    f->dyn_doc = c->doc; f->dyn_realm = c->realm; f->dyn_id = c->id; f->dyn_run = c->run; f->dyn_token = c->token;
+    f->dyn_cap = cap;
+}
+
+static void flow_rows_free_cols(Flow *f) {
+    free(f->dyn); free(f->dyn_cand); free(f->dyn_type); free(f->dyn_url); free(f->dyn_el); free(f->dyn_doc);
+    free(f->dyn_realm); free(f->dyn_id); free(f->dyn_run); free(f->dyn_token);
+}
+
 void flow_rows_own(Flow *f) {
-    const Flow from = *f;
+    FlowRowsCols c;
     int n = f->dyn_n, cap = f->dyn_cap;
 
     if (!f->dyn_share) return;
     if (f->dyn_share->refs == 1) { free(f->dyn_share); f->dyn_share = NULL; return; }
-    flow_rows_unshare(f);
-    f->dyn = reclaim_malloc((size_t)cap * sizeof *f->dyn);
-    f->dyn_cand = reclaim_malloc((size_t)cap);
-    f->dyn_type = reclaim_malloc((size_t)cap);
-    f->dyn_url = reclaim_malloc((size_t)cap * sizeof *f->dyn_url);
-    f->dyn_el = reclaim_malloc((size_t)cap * sizeof *f->dyn_el);
-    f->dyn_doc = reclaim_malloc((size_t)cap * sizeof *f->dyn_doc);
-    f->dyn_realm = reclaim_malloc((size_t)cap * sizeof *f->dyn_realm);
-    f->dyn_id = reclaim_malloc((size_t)cap * sizeof *f->dyn_id);
-    f->dyn_run = reclaim_malloc((size_t)cap * sizeof *f->dyn_run);
-    f->dyn_token = reclaim_malloc((size_t)cap * sizeof *f->dyn_token);
-    CHECK(f->dyn && f->dyn_cand && f->dyn_type && f->dyn_url && f->dyn_el && f->dyn_doc && f->dyn_realm &&
-          f->dyn_id && f->dyn_run && f->dyn_token, "flow: OOM giving a member its own program rows");
-    memcpy(f->dyn_cand, from.dyn_cand, (size_t)n);
-    memcpy(f->dyn_type, from.dyn_type, (size_t)n);
-    memcpy(f->dyn_el, from.dyn_el, (size_t)n * sizeof *f->dyn_el);
-    memcpy(f->dyn_doc, from.dyn_doc, (size_t)n * sizeof *f->dyn_doc);
-    memcpy(f->dyn_realm, from.dyn_realm, (size_t)n * sizeof *f->dyn_realm);
-    memcpy(f->dyn_id, from.dyn_id, (size_t)n * sizeof *f->dyn_id);
-    memcpy(f->dyn_run, from.dyn_run, (size_t)n * sizeof *f->dyn_run);
+    /* The copy is made while `f` still names the shared columns, so they are what it reads. */
+    flow_rows_cols(f, cap, n, &c);
     for (int k = 0; k < n; k++) {
-        f->dyn[k] = dyn_body_ref(from.dyn[k]);
-        f->dyn_url[k] = from.dyn_url[k] ? reclaim_strdup(from.dyn_url[k]) : NULL;
-        f->dyn_token[k] = from.dyn_token[k] ? reclaim_strdup(from.dyn_token[k]) : NULL;
-        CHECK((!from.dyn_url[k] || f->dyn_url[k]) && (!from.dyn_token[k] || f->dyn_token[k]),
-              "flow: OOM copying a program row's address or token");
+        char *u = f->dyn_url[k], *t = f->dyn_token[k];
+
+        c.url[k] = u ? (f == flow_running() ? reclaim_strdup(u) : strdup(u)) : NULL;
+        c.token[k] = t ? (f == flow_running() ? reclaim_strdup(t) : strdup(t)) : NULL;
+        CHECK((!u || c.url[k]) && (!t || c.token[k]), "flow: OOM copying a program row's address or token");
+        dyn_body_ref(c.dyn[k]);
     }
+    flow_rows_unshare(f);
+    flow_rows_publish(f, &c, cap);
     f->dyn_n = n;
-    f->dyn_cap = cap;
+}
+
+void flow_rows_room(Flow *f) {
+    FlowRowsCols c;
+    int cap;
+
+    DCHECK(f->dyn_share == NULL, "a shared program table was grown in place — flow_rows_own gives the writer its own");
+    if (f->dyn_n < f->dyn_cap) return;
+    cap = f->dyn_cap ? f->dyn_cap * 2 : 8;
+    flow_rows_cols(f, cap, f->dyn_n, &c);
+    flow_rows_free_cols(f);
+    flow_rows_publish(f, &c, cap);
 }
 
 size_t flow_rows_bytes(const Flow *f) {
