@@ -11,7 +11,7 @@
    file. This used to be a bare JS_NewCFunction with no declaration at all — the only component in PLATFORM
    whose declare column was NULL — and its body read `options.transfer` with JS_GetPropertyStr from C. */
 void structured_clone_init(JSContext *ctx);
-/* THE INSTALL IS NOT DECLARED HERE AND THAT IS THE POINT, not an omission. §2.7.11 declares the member on
+/* The install is not declared here and that is the point, not an omission. §2.7.11 declares the member on
    `partial interface mixin WindowOrWorkerGlobalScope`, so Web IDL §3.7.3 "Interface prototype object" decides
    which of TWO objects it lands on, and the answer differs per REALM — which means no caller outside this file
    can be handed the target. The install is therefore a per-realm intrinsic this file registers at
@@ -170,7 +170,7 @@ void structured_register_serializable(const StructuredSerializable *s);
  * `memory` does not hold it, so it reaches the writer as what it is — a platform object, which §2.7 does not
  * serialize. */
 /* A SECOND ARRAY AND NOT A SECOND KIND OF HOLDER, AND THE REASON IS A WRONG DIAGNOSIS RATHER THAN TIDINESS.
- * `holders` answers WHAT THE PAGE TRANSFERRED: §2.7.8's step 2 validates the page's list against
+ * `holders` answers what the page transferred: §2.7.8's step 2 validates the page's list against
  * `transferable_of`, and the routing edge refuses a non-empty one with a message naming a MessagePort handle
  * and an ArrayBuffer's bytes as what to build. A CONCOLIC is neither -- §Solver makes it a primitive that
  * STANDS FOR unknown external input -- so riding `holders` would have made a page posting `location.hash`
@@ -180,7 +180,7 @@ void structured_register_serializable(const StructuredSerializable *s);
  * is assembled at read: the `holders` first, the `symbols` after them. */
 typedef struct { StructuredData data; JSValue holders; JSValue symbols; } StructuredWithTransfer;
 /* `transfer` is the MATERIALIZED list — IDL_SEQUENCE_OBJECT's Array. Returns 0, or -1 with a throw live.
-   JS_UNDEFINED IS §2.7.5 StructuredSerialize ( value ), AND IT IS THE SAME ALGORITHM RATHER THAN A SHORTCUT
+   JS_UNDEFINED is §2.7.5 StructuredSerialize ( value ), and it is the same algorithm rather than a shortcut
    THROUGH THIS ONE. §2.7.8's own steps over an absent list are: step 1's `memory` stays empty, its two loops
    iterate nothing, and step 3 is `? StructuredSerializeInternal(value, false, memory)` — which with an empty
    memory is §2.7.5's whole body, since §2.7.5 is `return StructuredSerializeInternal(value, false)` and
@@ -204,7 +204,7 @@ int  structured_serialize_transfer(JSContext *ctx, JSValueConst v, JSValueConst 
 uint32_t structured_transfer_len(JSContext *ctx, JSValueConst arr);
 /* Answers the deserialized message; `*pvalues` receives the RESOLUTION ARRAY (owned).
    IT IS NOT THE [[TransferredValues]] LIST, WHICH IS WHAT THIS SENTENCE USED TO SAY, AND THE RETIRED WORDING
-   IS KEPT BECAUSE A READER WHO RE-DERIVES IT FROM §2.7.9's OWN NAME FOR THE LIST WILL WRITE IT AGAIN. It
+   is kept because a reader who re-derives it from §2.7.9's own name for the list will write it again. It
    read: "`*pvalues` receives the [[TransferredValues]] as an Array (owned), which is what a MessageEvent's
    `ports` is built from". The array holds the holders' receiving-steps results at 0..n-1 AND THE REBUILT
    CONCOLIC TRIPLES at n..n+ns-1, under ONE numbering, because the WRITER used one: core/structured_clone.c's
@@ -224,7 +224,7 @@ uint32_t structured_transfer_len(JSContext *ctx, JSValueConst arr);
    core/events/message_event.c's `message_event_ports_of`, which is keyed on the class and not on the
    numbering, and is why the two `ports` callers were never wrong about a rebuilt triple. */
 JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTransfer *in, JSValue *pvalues);
-/* HOW MANY OF A RESOLUTION ARRAY'S ENTRIES WERE MOVED BY §2.7.9 STEP 2's TRANSFER-RECEIVING STEPS — the
+/* How many of a resolution array's entries were moved by §2.7.9 step 2's transfer-receiving steps — the
    OTHER question that array answers, and the one a caller means when it asks whether anything was
    transferred. `in` is the SAME record the array was deserialized from, so both operands of the
    subtraction are named at the call rather than one of them recalled: §AN-ASSERT-NAMES-BOTH-OPERANDS.

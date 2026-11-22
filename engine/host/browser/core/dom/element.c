@@ -820,7 +820,7 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         }
         el = n->type == LXB_DOM_NODE_TYPE_ELEMENT ? lxb_dom_interface_element(n) : NULL;
         if (magic == ELEMENT_SET_OUTER_HTML) {
-            /* §8.5.6 steps 3-4, WHICH ARE TWO DIFFERENT ANSWERS and were one. A null parent RETURNS — the
+            /* §8.5.6 steps 3-4, which are two different answers and were one. A null parent returns — the
                spec's own reason is that there would be no way to obtain a reference to the nodes created —
                and only a DOCUMENT parent throws. Collapsing them into "not an element parent → throw" made
                `document.createElement("b").outerHTML = "<i>"` a NoModificationAllowedError, which is a throw
@@ -1077,7 +1077,7 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
            derived from the HTML §13.2.5 tokenization state and the insertion mode the tainted bytes land in —
            so a context that is `<html>` where a browser's is `body` derives the breakout for a document a
            browser never builds, and derives it CONFIDENTLY.
-           THE FIRST ARM IS LOAD-BEARING AND IS NOT §8.5.8's. §8.5.8 step 6 opens "If element is null", whose
+           The first arm is load-bearing and is not §8.5.8's. §8.5.8 step 6 opens "If element is null", whose
            `element` is by construction null-or-Element; step 4 here opens "If context is NOT AN ELEMENT",
            because step 3 can hand it a DocumentFragment — an element inside a fragment, whose parent is
            neither null nor a Document and so passes the throw above. That node was being cast to an element

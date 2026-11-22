@@ -537,7 +537,7 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
     size_t own_len;
 
     JS_FreeValue(ctx, holders);
-    /* A TRANSFER DOES NOT CROSS AN INSTANCE YET, AND A DROPPED ONE IS WORSE THAN A THROW. §2.7.8 has already
+    /* A transfer does not cross an instance yet, and a dropped one is worse than a throw. §2.7.8 has already
        DETACHED every object in the transfer list by the time this runs — the page no longer has its port or its
        buffer — so sending the bytes without the holders delivers a message whose `ports` is empty and destroys
        the transferables with nothing to say so. What is missing is named rather than approximated: a holder is

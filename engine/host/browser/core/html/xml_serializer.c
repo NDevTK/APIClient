@@ -14,7 +14,7 @@
  * is an unfortunate historical artifact. If we were designing this functionality today it would be a
  * standalone function." Which is exactly what §5.2.1 is here, with this wrapper around it.
  *
- * THE OBJECT CARRIES NO STATE, AND THAT IS THE STANDARD RATHER THAN AN OMISSION. §8.5.9's constructor steps do
+ * The object carries no state, and that is the standard rather than an omission. §8.5.9's constructor steps do
  * nothing and its one member reads only its argument, so unlike core/html/domparser.c — whose §8.5.1 step 2
  * has to answer out of the DOMParser's OWN relevant global — there is no fact for the object to hold. It
  * therefore has no record, no finalizer and no gc_mark, which is also why core/agent_state.h's finalizer

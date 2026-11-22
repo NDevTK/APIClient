@@ -1041,7 +1041,7 @@ JS_EXTERN JSValueConst JS_StepClosureDataOf(JSContext *ctx, JSValueConst fn, int
 #define JS_STEP_SUSPEND 25
 /* A host machine's suspension on `rec` (JS_NewSuspension): returns JS_STEP_SUSPEND, which the machine returns. */
 JS_EXTERN int step_suspend_run(JSContext *ctx, JSStepHdr *h, JSValueConst rec);
-/* "THE STACK UNDER ME MAY BE EMPTY: PERFORM A MICROTASK CHECKPOINT." HTML §8.1.4.4 "Calling scripts", clean up
+/* "The stack under me may be empty: perform a microtask checkpoint." HTML §8.1.4.4 "Calling scripts", clean up
    after running script step 3, asked by a host machine where a callback it invoked has returned: the driver parks
    the flow at the machine, the host runs the microtasks as its own jobs (no drain), and the machine is re-entered
    at the same stage with JS_UNDEFINED once the microtask queue is empty. */

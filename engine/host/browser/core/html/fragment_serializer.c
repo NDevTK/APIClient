@@ -1,7 +1,7 @@
-/* HTML §8.5.5 The innerHTML property's FRAGMENT SERIALIZING ALGORITHM STEPS, and the §13.3 Serializing HTML
+/* HTML §8.5.5 The innerHTML property's fragment serializing algorithm steps, and the §13.3 Serializing HTML
  * fragments walk that is one of its two arms — as ONE machine, for every member that is either.
  *
- * WHAT THE MEMBERS ACTUALLY REACH, WHICH IS NOT THE SAME ALGORITHM FOR ALL OF THEM. §8.5.5's steps are three
+ * What the members actually reach, which is not the same algorithm for all of them. §8.5.5's steps are three
  * sentences and the middle one is a fork: "Let context document be node's node document. If context document
  * is an HTML document, return the result of HTML fragment serialization algorithm with node, false, and « ».
  * Return the XML serialization of node given require well-formed." §8.5.5's innerHTML getter (on Element and
@@ -391,7 +391,7 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                                    "neither an Element nor a ShadowRoot");
             return JS_STEP_ABRUPT;
         }
-        /* HTML §8.5.5 The innerHTML property's FRAGMENT SERIALIZING ALGORITHM STEPS 1-2, ASKED FOR EVERY
+        /* HTML §8.5.5 The innerHTML property's fragment serializing algorithm steps 1-2, asked for every
            MEMBER THAT RUNS THEM AND FOR NO OTHER — and asked HERE, before §13.3 step 1, because §13.3 is
            step 2's RESULT and not the algorithm the members reach.
 

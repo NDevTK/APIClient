@@ -12634,7 +12634,7 @@ TF_UNIT void exposure_selftest(JSContext *ctx, const char *top_level_url)
         /* Fetch §5.3 "Body mixin" — a MIXIN that BOTH `Request` and `Response` include, so no Web IDL §3.8
            property reference exists for it anywhere */
         { "Body",                             false, false },
-        /* HTML §2.7.11 "Structured cloning API"'s MEMBER, WHICH TOOK THE SAME MOVE AS `fetch` — and the
+        /* HTML §2.7.11 "Structured cloning API"'s member, which took the same move as `fetch` — and the
            pair is what makes either of them legible, which is why this row sits here and not with the HTML
            groups above. Both are members HTML §8.2 "The WindowOrWorkerGlobalScope mixin" brings into
            `WorkerGlobalScope` as well as into `Window`; both had their install in core/platform.c's

@@ -756,7 +756,7 @@ static int JS_WriteModule(BCWriterState *s, JSValueConst obj)
     return -1;
 }
 
-/* HasOwnProperty FOR AN ARRAY'S INDEX, reaching no user code — the gate HTML §2.7.4
+/* HasOwnProperty for an array's index, reaching no user code — the gate HTML §2.7.4
    StructuredSerializeInternal ( value, forStorage [ , memory ] ) puts in front of its element read, and the one
    thing that decides whether the read below is an operation the standard performs at all.
    IT IS EXACT RATHER THAN CONSERVATIVE, and the two representations are why it is written out. A FAST array
@@ -1164,7 +1164,7 @@ static int bcw_step_value(BCWriterState *s, JSValueConst obj)
                 if (is_typed_array(p->class_id) || p->class_id == JS_CLASS_DATAVIEW) {
                     ret = JS_WriteTypedArray(s, obj);
                 } else {
-                    /* HTML §2.7.4 STEPS 19 AND 20, IN THAT ORDER AND IN THIS PLACE. Steps 7-18 are the
+                    /* HTML §2.7.4 steps 19 and 20, in that order and in this place. Steps 7-18 are the
                        JavaScript-specification arms above; what reaches here is what none of them took, which
                        is step 19's "Otherwise, if value is a platform object that is a serializable object:"
                        followed by step 20's "Otherwise, if value is a platform object, then throw a
@@ -1195,7 +1195,7 @@ static int bcw_step_value(BCWriterState *s, JSValueConst obj)
                             bc_put_u8(s, BC_TAG_SERIALIZABLE);
                             bc_put_leb128(s, (uint32_t)nlen);
                             dbuf_put(&s->dbuf, (const uint8_t *)iface, nlen);
-                            /* THE SUB-SERIALIZATION IS ONE MORE ITEM ON THIS WRITER'S OWN STACK. HTML §2.7.4
+                            /* The sub-serialization is one more item on this writer's own stack. HTML §2.7.4
                                step 26 defines it as "an operation which takes as input a value subValue, and
                                returns StructuredSerializeInternal(subValue, forStorage, memory)" — the same
                                walk under the same `memory` — so a nested JS_WriteObject would be a second

@@ -162,7 +162,7 @@ static int js_chan_deliver_step(JSContext *ctx, void *st, JSValue cb_result, JSV
         s->fphase = 0;
         if (!c || c->closed)
             return JS_STEP_DONE;
-        /* THE WHOLE §2.7.8 RECORD, REASSEMBLED FROM THE TASK'S OWN ARGUMENTS AND BORROWED THROUGHOUT. The
+        /* The whole §2.7.8 record, reassembled from the task's own arguments and borrowed throughout. The
            bytes belong to the ArrayBuffer and the triples to the argument list, so nothing here goes through
            structured_with_transfer_free -- which would be a double free of both. `holders` is JS_UNDEFINED
            because §9.5's `postMessage(any message)` declares no `transfer` member at all, which is the
@@ -177,8 +177,8 @@ static int js_chan_deliver_step(JSContext *ctx, void *st, JSValue cb_result, JSV
            two independent deliveries rather than one shared object graph. */
         rctx = c->realm;
         DCHECK(rctx != NULL, "a broadcast reached a channel without the realm it was constructed in");
-        /* §2.7.9's SECOND HALF IS WHAT MAKES `new BroadcastChannel(n).postMessage(location.hash)` DELIVER AN
-           UNKNOWN RATHER THAN BEING REFUSED. A concolic is §2.7.4's primitive arm, so the write interned its
+        /* §2.7.9's second half is what makes `new BroadcastChannel(n).postMessage(location.hash)` deliver an
+           unknown rather than being refused. A concolic is §2.7.4's primitive arm, so the write interned its
            triple and the record carries it; this read rebuilds it through concolic_new, keyed on the SOURCE
            IDENTITY every constraint the sending flow narrowed is filed under. Delivering the example alone
            would DECIDE a `e.data === 'adminpanel'` the sender forked. The [[TransferredValues]] it answers with
@@ -277,7 +277,7 @@ static JSValue js_chan_post(JSContext *ctx, JSValueConst this_val, int argc, JSV
     if (c->closed)
         return JS_ThrowDOMException(ctx, "InvalidStateError", "the channel is closed");
     /* §9.5's postMessage step 3, "let serialized be StructuredSerialize(message)" — performed through the
-       §2.7.8 entry WITH NO TRANSFER LIST, which is the SAME algorithm and not a wider one. §9.5 declares no
+       §2.7.8 entry with no transfer list, which is the same algorithm and not a wider one. §9.5 declares no
        `transfer` member, so JS_UNDEFINED is passed rather than an empty Array, and §2.7.8 over an absent list
        reduces step by step to §2.7.5's whole body (structured_clone.h states the reduction).
        WHY NOT THE PLAIN ENTRY, WHICH IS WHAT THIS LINE USED TO BE: the RECORD. A bare StructuredData carries

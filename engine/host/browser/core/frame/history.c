@@ -348,7 +348,7 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
        [[ArrayBufferData]] is shared and which "cannot be serialized for storage". This engine has no
        SharedArrayBuffer at all (core/structured_clone.c states it: "a SharedArrayBuffer is a different class,
        so it is not transferable here"), so the two variants coincide and this IS the ForStorage one. */
-    /* THE PAIR ENTRY, AND IT IS §2.7.5 ITSELF RATHER THAN A SHORTCUT THROUGH §2.7.8. structured_clone.h states
+    /* The pair entry, and it is §2.7.5 itself rather than a shortcut through §2.7.8. structured_clone.h states
        the identity: with no transfer list, §2.7.8's step 1 memory stays empty, its two loops iterate nothing,
        and its step 3 is `? StructuredSerializeInternal(value, false, memory)` -- which over an empty memory IS
        §2.7.5's whole body, since §2.7.5 is `return StructuredSerializeInternal(value, false)` and §2.7.4's

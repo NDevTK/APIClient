@@ -55,7 +55,7 @@
  * parse is independent by construction. The old `in_parse` re-entry DCHECK is gone with it: it asserted that a
  * parse never overlaps, which is now exactly what this machine is built to allow.
  *
- * THE PARSER IS A CACHE OVER THE MARKUP. HTML §8.5.5's fragment parsing algorithm runs to completion inside the
+ * The parser is a cache over the markup. HTML §8.5.5's fragment parsing algorithm runs to completion inside the
  * one task that called the setter, and §13.4 runs no page code and builds into a tree no other flow reaches, so
  * nothing can tell a parse part-way through from one not started: the parser and its position are a function
  * of `html` alone. A fork sheds them (JSStepVisit's `cache`) and the copy feeds the same markup again from its
@@ -89,7 +89,7 @@ static void frag_parse_cache_destroy(JSContext *ctx, void *p)
 void fragment_parse_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     FragmentParse *s = st;
-    /* §8.5.6 STEP 5's / §8.5.7 STEP 4's / §8.5.8 STEP 6's CREATED PARSE CONTEXT, DECLARED. It is an element
+    /* §8.5.6 step 5's / §8.5.7 step 4's / §8.5.8 step 6's created parse context, declared. It is an element
        this machine made that is in NO tree, so it is a flow-private tree of exactly one node and nothing but
        this machine can ever free it — which is why it used to be freed by `release`, and why that was the
        second list: a field the declaration does not name is a field the fork cannot copy, so a sibling arm
@@ -197,7 +197,7 @@ void fragment_parse_release(JSContext *ctx, void *st)
        through its own entry for the reason the fork asks it its own question: what it holds is its to name.
        Idempotent and inert for an HTML parse, whose `xf` is all-zero. */
     xml_fragment_release(&s->xf);
-    /* §8.5.6 step 5's / §8.5.8 step 6's `body` IS NOT FREED HERE ANY MORE — it is declared, so the ONE list
+    /* §8.5.6 step 5's / §8.5.8 step 6's `body` is not freed here any more — it is declared, so the one list
        destroys it after this returns. Freeing it here as well is the second list, and the teardown's own
        fingerprint bracket around this call is what now measures that rather than trusting it. */
     /* Whatever of the parse is left. Once FRAG_FRAGMENT has emptied the root this is NULL; a member torn down
@@ -243,7 +243,7 @@ void fragment_parse_begin(JSContext *ctx, FragmentParse *s, lxb_dom_element_t *c
            "scriptingMode is either Inert or Fragment\", and §13.4 \"Parsing HTML fragments\" step 1 asserts it "
            "again — Normal and Disabled belong to a DOCUMENT parse and there is no member that may ask for one "
            "here");
-    /* HTML §8.5.5 "The innerHTML property"'s FRAGMENT PARSING ALGORITHM STEPS STEP 2 — "If target's node
+    /* HTML §8.5.5 "The innerHTML property"'s fragment parsing algorithm steps step 2 — "If target's node
        document is an XML document, then return the result of invoking the XML fragment parsing algorithm given
        target and markup." IT IS ASKED HERE, at the ONE point all six members converge on, and not at any of
        them: a dispatch deciding WHICH PARSER a set of bytes gets that some entries ask and others do not is

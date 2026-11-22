@@ -1767,7 +1767,7 @@ static const IdlStepDecl RANGE_SURROUND = { rs_step, sizeof(RsState), rs_visit, 
  * only a fidelity one: a
  * bundle that builds DOM this way ships code whose execution the engine would otherwise never reach.
  *
- * THE SINK IS REAL AND IS REPORTED AS ONE. HTML §8.5.8's own note is "This method performs no sanitization to
+ * The sink is real and is reported as one. HTML §8.5.8's own note is "This method performs no sanitization to
  * remove potentially-dangerous elements and attributes like script or event handler content attributes", so
  * this joins innerHTML and insertAdjacentHTML on solve_html_sink — and it is the STRONGEST of the three,
  * because the breakout does not need an `onerror` to fire: a `<script>` in the markup executes on insertion.

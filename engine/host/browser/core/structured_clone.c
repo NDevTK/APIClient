@@ -24,7 +24,7 @@
  * function across; leaving it off makes the engine's writer fail on the same values the standard refuses. The
  * refusal is then RE-REPORTED as the DOMException the standard names, because a page catches it by `.name`.
  *
- * TRANSFERRING IS HERE TOO, AND IT IS THE SAME WRITER AGAIN. §2.7.8's ArrayBuffer arm has to move
+ * Transferring is here too, and it is the same writer again. §2.7.8's ArrayBuffer arm has to move
  * [[ArrayBufferData]], [[ArrayBufferByteLength]] and — for a resizable one — [[ArrayBufferMaxByteLength]] into
  * a realm-independent holder, and the engine's own writer encodes those three and the spans describing the
  * bytes (BC_TAG_ARRAY_BUFFER_SPANS), the spans' unknowns resolved through the record's numbering. So the
@@ -45,7 +45,7 @@
 #include "solver/concolic.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
-/* ---- HTML §2.7.4's `memory`, AND THE TWO THINGS THAT SEED IT ------------------------------------------------
+/* ---- HTML §2.7.4's `memory`, and the two things that seed it ------------------------------------------------
  *
  * THESE THREE NUMBERS WERE §2.7.1, §2.7.1 AND §2.7.2 AND WERE A RETIRED EDITION'S, which is recorded rather
  * than quietly corrected because the cluster agreed with itself and so no sibling-diff could see it: the map
@@ -89,10 +89,10 @@ typedef struct {
 } SCWriteMemory;
 
 typedef struct {
-    /* THE WHOLE NUMBERING THIS READER RESOLVES AGAINST. On the TRANSFER path that is §2.7.9's
+    /* The whole numbering this reader resolves against. On the transfer path that is §2.7.9's
        [[TransferredValues]] FOLLOWED BY the rebuilt triples, in one array, because the writer used one
        numbering — structured_deserialize_transfer states the mechanism at the loop that fills it.
-       THE FIELD DOC THAT STOOD HERE READ "§2.7.9's [[TransferredValues]] — the first n of that same
+       The field doc that stood here read "§2.7.9's [[TransferredValues]] — the first n of that same
        numbering", which is true of the same-turn clone path (where `n` is 0 and this array is empty) and
        false of the transfer path. It is kept because a reader who re-derives it from the TYPE NAME will write
        it again, and because reading it that way is what made `holders` below look redundant: if this array
@@ -101,7 +101,7 @@ typedef struct {
     /* THE BOUNDARY INTO `leaves` AND NOTHING ELSE: an index below it is answered from `values` and one at or
        above it from `leaves`. On the transfer path `leaves` is absent and this is the whole length. */
     uint32_t     n;
-    /* …AND HOW MANY OF `values` ARE §2.7.9 HOLDERS, which is a DIFFERENT number and was the same one. A
+    /* …and how many of `values` are §2.7.9 holders, which is a different number and was the same one. A
        holder's transfer-receiving steps always produce an OBJECT; a rebuilt triple is an object exactly where
        the receiving flow has determined NOTHING about its source, because a pin or an @S substitution makes
        the one mint answer a plain value — so an assert that reads `n` for this question accuses every
@@ -155,7 +155,7 @@ static int sc_memory_index(JSContext *ctx, void *opaque, JSValueConst obj)
         return (int)(m->n + cn);
     }
     if (JS_IsUndefined(m->leaves)) {
-        /* WHAT IS LEFT HERE IS A §2.7.5 CALLER WHOSE CARRIER IS ONE ArrayBuffer WITH NO SECOND SLOT BESIDE IT.
+        /* What is left here is a §2.7.5 caller whose carrier is one ArrayBuffer with no second slot beside it.
            That is the PROPERTY; the arm used to name three INPUTS instead -- `a history entry, a broadcast, an
            ArrayBuffer's byte record` -- and an enumeration of inputs is verified against the PIPELINE rather
            than against the algorithm, which this one had not been. It is kept in its own words because a
@@ -397,7 +397,7 @@ JSValue structured_clone(JSContext *ctx, JSValueConst v)
 
 /* ---- §2.7.2's transferables ---------------------------------------------------------------------------------
  *
- * A DATA HOLDER IS A TWO-ELEMENT ARRAY: §2.7.8's [[Type]] and the registering component's own record. The type
+ * A data holder is a two-element array: §2.7.8's [[Type]] and the registering component's own record. The type
  * is what makes a SECOND transferable possible at all — §2.7.9's first act is "let interfaceName be
  * transferDataHolder.[[Type]]", and a holder that named nothing forced the deserializer to guess, which is why
  * there could only ever have been one. */
@@ -415,7 +415,7 @@ enum { TH_TYPE = 0, TH_DATA, TH_N };
    sink it reaches in the receiving realm opens no search. */
 enum { SY_SHAPE = 0, SY_SRC, SY_EXAMPLE, SY_ROOT, SY_N };
 
-/* THE JS-SPEC ARM, FIRST, because §2.7.8 asks it first: an [[ArrayBufferData]] slot decides the ArrayBuffer
+/* The JS-spec arm, first, because §2.7.8 asks it first: an [[ArrayBufferData]] slot decides the ArrayBuffer
    branch and everything else is "a platform object that is a transferable object". SharedArrayBuffer is a
    different class here, so JS_IsArrayBuffer is false for one and it falls out of the registry as
    non-transferable — the DataCloneError §2.7.8's IsSharedArrayBuffer test also gives it. */
@@ -688,7 +688,7 @@ int structured_serialize_transfer(JSContext *ctx, JSValueConst v, JSValueConst t
            "reading the page's object again here would run its iterator a second time");
     n = structured_transfer_len(ctx, transfer);
 
-    /* §2.7.8 STEP 2, BEFORE THE MESSAGE IS SERIALIZED: every entry must be transferable and must appear once.
+    /* §2.7.8 step 2, before the message is serialized: every entry must be transferable and must appear once.
        The standard's own reason is stated in its note — "transferable is not transferred yet as transferring
        has side effects and StructuredSerializeInternal needs to be able to throw first" — so a page that
        catches either of these errors still holds everything it named. */
@@ -1142,7 +1142,7 @@ static JSValue js_structured_clone(JSContext *ctx, JSValueConst this_val, int ar
    which is why the id is a file static and the install below only names it. */
 static int g_id_clone = -1;
 
-/* HTML §2.7.11 "Structured cloning API"'s `structuredClone`, ON THE OBJECT WEB IDL §3.7.3 PUTS IT ON — a
+/* HTML §2.7.11 "Structured cloning API"'s `structuredClone`, on the object Web IDL §3.7.3 puts it on — a
    PER-REALM intrinsic, because the member is declared on a mixin whose two including interfaces are not the
    same kind of object and only one of the two realms has a Document at all.
    §2.7.11 declares it on `partial interface mixin WindowOrWorkerGlobalScope`, and Web IDL §2.3 "Interface

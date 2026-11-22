@@ -175,7 +175,7 @@ typedef struct {
  * (§5.2.1.1), and BOTH answers have a consumer, so the shape is a question the caller answers rather than a
  * property of the node.
  *
- * WHERE THE SECOND ANSWER COMES FROM, AND WHERE THE STANDARD IS AGAINST ITSELF. HTML §8.5.5 The innerHTML
+ * Where the second answer comes from, and where the standard is against itself. HTML §8.5.5 The innerHTML
  * property's fragment serializing algorithm steps read, in full: "Let context document be node's node
  * document. If context document is an HTML document, return the result of HTML fragment serialization
  * algorithm with node, false, and « ». Return the XML serialization of node given require well-formed." The

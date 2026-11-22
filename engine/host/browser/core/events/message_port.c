@@ -553,7 +553,7 @@ static JSValue js_port_post(JSContext *ctx, JSValueConst this_val, int argc, JSV
        under the page's getters. IDL_SEQUENCE_OBJECT_OR_DICT performs it on the tramp now, so what arrives here
        is one of exactly two ENGINE-BUILT values: §3.2.21's materialized Array, or the converted
        StructuredSerializeOptions. Asking which is reading an arm off a value this engine made.
-       IT IS MATERIALIZED ONCE for the reason it always was: the three questions below and §2.7.8's two loops
+       It is materialized once for the reason it always was: the three questions below and §2.7.8's two loops
        are five walks of one list, and a page-supplied one can answer each of them differently.
        AND UNKNOWN EXTERNAL INPUT DOES NOT CROSS THIS POSITION, WHICH IS WHY THERE IS NO THIRD STATE TO READ
        BACK AND NO CRASH HERE SAYING SO. Step 4 removes neither entry, so the whole decision is step 12's

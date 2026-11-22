@@ -1423,7 +1423,7 @@ static void sh_restore_history_object_state(JSContext *ctx, JSValueConst entry)
     state = structured_deserialize_transfer(ctx, &d, &values);
     /* THE OUT-PARAMETER IS OWNED WHATEVER IT HOLDS, so it is freed below on every arm. */
     /* NOTHING WAS MOVED, AND THE ARRAY IS NOT THEREFORE EMPTY — THE RETIRED ASSERT IS KEPT BELOW THE
-       VERDICT BECAUSE A READER WHO RE-DERIVES IT FROM "§2.7.9 CALLS THIS THE [[TransferredValues]]" WILL
+       verdict because a reader who re-derives it from "§2.7.9 calls this the [[TransferredValues]]" will
        WRITE IT AGAIN. It read `structured_transfer_len(ctx, values) == 0`, and its message was exactly right
        about HOLDERS and silent about SYMBOLS: core/structured_clone.c appends one entry per rebuilt triple to
        the same array the holders filled, under ONE numbering its writer chose so a reference in the body

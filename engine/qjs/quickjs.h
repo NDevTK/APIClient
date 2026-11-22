@@ -4551,7 +4551,7 @@ JS_EXTERN JSContext *JS_GetPendingJobContext(JSRuntime *rt);
 JS_EXTERN int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx);
 
 
-/* HTML §2.7.8's `memory`, SEEDED WITH THE TRANSFER LIST — the one fact a serializer cannot derive from the
+/* HTML §2.7.8's `memory`, seeded with the transfer list — the one fact a serializer cannot derive from the
  * graph it is walking, because it is a fact about the CALL and not about the value.
  *
  * HTML §2.7.8 step 1 puts every entry of transferList into `memory` before StructuredSerializeInternal runs,
@@ -4570,7 +4570,7 @@ JS_EXTERN int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx);
  * same turn (a same-agent delivery) each carry their own, and neither can see the other's. A hook installed on
  * the runtime would instead be one map answering for every serialization the agent ever performs.
  *
- * THE TWO HALVES SHARE ONE NUMBERING, and it is the transfer list's. §2.7.8 appends one data holder per list
+ * The two halves share one numbering, and it is the transfer list's. §2.7.8 appends one data holder per list
  * entry in list order; §2.7.9 appends one value per data holder in holder order. So the writer answers an index
  * into the transfer list and the reader resolves that same index against [[TransferredValues]]. */
 typedef struct JSTransferWriteHook {
@@ -4596,7 +4596,7 @@ typedef struct JSTransferReadHook {
  * its class dispatch falls through to a refusal, which is HTML §2.7.4 step 20's answer for a platform object
  * that is NOT serializable and a wrong answer for one that is.
  *
- * THE WIRE CARRIES AN IDENTIFIER AND THEN ONE SUB-VALUE. HTML §2.7.4 StructuredSerializeInternal ( value,
+ * The wire carries an identifier and then one sub-value. HTML §2.7.4 StructuredSerializeInternal ( value,
  * forStorage [ , memory ] ) step 19 is "Otherwise, if value is a platform object that is a serializable
  * object:", whose sub-steps are "Let typeString be the identifier of the primary interface of value", "Set
  * serialized to { [[Type]]: typeString }" and "Set deep to true"; its step 26's THIRD arm then performs "the
@@ -4606,7 +4606,7 @@ typedef struct JSTransferReadHook {
  * one value `serialize` answers is pushed on this writer's own work stack rather than handed to a nested
  * JS_WriteObject, which would open a second object_list and neither terminate a cycle nor preserve `===`.
  *
- * THE READER CREATES BEFORE IT FILLS, AND THAT IS HTML §2.7.7's OWN ORDER RATHER THAN A PREFERENCE. Step 22
+ * The reader creates before it fills, and that is HTML §2.7.7's own order rather than a preference. Step 22
  * is "Otherwise:" — "Let interfaceName be serialized.[[Type]]", "If the interface identified by interfaceName
  * is not exposed in targetRealm, then throw a \"DataCloneError\" DOMException", "Set value to a new instance
  * of the interface identified by interfaceName, created in targetRealm", "Set deep to true". Step 23 is "Set
