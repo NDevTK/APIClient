@@ -18,6 +18,7 @@
 #include "core/css/css_math_value.h"
 #include "core/css/css_namespace.h"
 #include "core/css/css_property_id.h"
+#include "core/fonts/installed_font.h"
 #include "core/css/css_numeric_value.h"
 #include "core/css/css_unit_value.h"
 #include "core/css/media_query_list.h"
@@ -301,6 +302,7 @@ static void d_animation_frame(JSContext *c, const PlatformAgent *a) { (void)a; a
 static void d_idle_callback(JSContext *c, const PlatformAgent *a) { (void)a; idle_callback_init(c); }
 static void d_page_reveal(JSContext *c, const PlatformAgent *a) { (void)a; page_reveal_init(c); }
 static void d_css_property_id(JSContext *c, const PlatformAgent *a) { (void)c; (void)a; css_property_id_init(); }
+static void d_installed_font(JSContext *c, const PlatformAgent *a) { (void)c; (void)a; installed_font_init(); }
 static void d_css_length(JSContext *c, const PlatformAgent *a) { (void)a; css_length_init(c); }
 static void d_css_math(JSContext *c, const PlatformAgent *a) { (void)a; css_math_init(c); }
 static void d_viewport(JSContext *c, const PlatformAgent *a) { (void)a; viewport_init(c); }
@@ -717,6 +719,8 @@ static const PlatformComponent PLATFORM[] = {
     { "hr_time",             d_hr_time,             NULL,        r_hr_time },
     /* css_property_id.h's name index over its immutable row table, built here so no flow writes it. */
     { "css_property_id",     d_css_property_id,     NULL,        NULL },
+    /* installed_font.h's faces, read from the binary's own bytes here so no flow writes them. */
+    { "installed_font",      d_installed_font,      NULL,        NULL },
     /* ECMAScript §21.4.1.24 SystemTimeZoneIdentifier ( ): Date's local time is the pinned zone, answered by the
        Intl host, before any realm runs script. It holds no agent state, so it releases nothing. */
     { "system_time_zone",    d_system_time_zone,    NULL,        NULL },
