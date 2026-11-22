@@ -53024,6 +53024,37 @@ TF_UNIT void second_agent_selftest(const char *origin)
     printf("@A2OK\n");
 }
 
+#if !(defined(__EMSCRIPTEN__) || defined(__SANITIZE_ADDRESS__) || \
+      (defined(__has_feature) && __has_feature(address_sanitizer)))
+/* The main thread's stack is mapped to its whole RLIMIT_STACK extent before the ceiling arms. Linux grows the stack's
+   mapping at a fault below it, and a ceiling ram_limit.c has lowered to what is mapped refuses that growth with a
+   SIGSEGV, which no refusal edge sees; mapped here, the stack's pages are data the ceiling already counts, as the
+   wasm vehicle's stack is a fixed region of its linear memory. One write at the new bottom extends the mapping. */
+static __attribute__((noinline)) void native_stack_extend(size_t n) {
+    volatile char pad[n];
+    pad[0] = 0;
+}
+/* Not inlined, so the depth it measures at its own frame is the stack its caller has used. */
+static __attribute__((noinline)) void native_stack_map(void) {
+    enum { MARGIN = 64 * 1024 };   /* the extending frame's own overhead, below the measured depth */
+    struct rlimit rl;
+    char line[512];
+    uintptr_t lo, hi, top = 0, here = (uintptr_t)__builtin_frame_address(0);
+    FILE *maps = fopen("/proc/self/maps", "r");
+
+    CHECK(getrlimit(RLIMIT_STACK, &rl) == 0 && maps != NULL, "the native host could not read its stack's limit or "
+                                                             "mappings");
+    CHECK(rl.rlim_cur != RLIM_INFINITY, "the native host's stack has no size limit, so no whole extent can be mapped "
+                                        "before the address-space ceiling arms");
+    while (fgets(line, sizeof line, maps))
+        if (strstr(line, "[stack]") && sscanf(line, "%lx-%lx", &lo, &hi) == 2) top = hi;
+    fclose(maps);
+    CHECK(top > here && rl.rlim_cur > top - here + MARGIN, "the native host's stack mapping does not hold the "
+                                                           "running frame, or its limit leaves no room past it");
+    native_stack_extend(rl.rlim_cur - (top - here) - MARGIN);
+}
+#endif
+
 /* The RAM floor engine_reclaim_tail sells the frontier's tail at is an allocation that fails, and a 64-bit host
    under overcommit never fails one: a memory cgroup kills the process instead, with the tail unsold. So this
    host refuses where the shipped vehicle does: its wasm64 address space (build.mjs's WASM_ADDRESS_BYTES, its
@@ -53038,6 +53069,8 @@ static void native_ceiling_arm(void) {
 #else
     struct rlimit rl;
     uint64_t ceiling = ENGINE_WASM_ADDRESS_BYTES;
+
+    native_stack_map();
     CHECK(getrlimit(RLIMIT_AS, &rl) == 0, "the native host could not read its address-space limit");
     if (rl.rlim_max != RLIM_INFINITY && rl.rlim_max < ceiling) ceiling = rl.rlim_max;
     if (rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < ceiling) return;
