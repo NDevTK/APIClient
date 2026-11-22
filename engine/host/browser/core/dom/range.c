@@ -46,6 +46,8 @@
 #include "solver/c_alloc.h"
 #include "solver/cow.h"
 #include "solver/dom_cow.h"
+#include "solver/flow.h"           /* flow_running_continues: a live range is its creating timeline's */
+#include "solver/static_guard.h"   /* STATIC_REGISTRY */
 #include "solver/metrics.h"
 #include "solver/rest_unit.h"
 #include "solver/solve.h"
@@ -53,30 +55,42 @@
 
 static JSClassID g_range_class;
 
-/* The agent's live ranges: borrowed, each removed by its own finalizer. A walker passes over a row a standing
-   collection's verdict frees (JS_GCCondemned): its finalizer is about to take the row out, and until then its
-   record may name objects already torn down. */
-static JSValueConst *g_live;
-static int g_live_n, g_live_cap, g_live_closed;
+/* The agent's live ranges: borrowed, each removed by its own finalizer, each row with the timeline that created
+   it. A registry read only through range_live_row_here: a walker passes over a range a sibling timeline made
+   (absent in the asking one) and a row a standing collection's verdict frees (JS_GCCondemned), whose finalizer is
+   about to take the row out and whose record may name objects already torn down.
+   Named residual. Not covered: no two-arm fixture yet fails on a leak of a sibling's range into a mutation walk.
+   Next diff builds: a document creating a Range in one arm and mutating its container in the other. Absence shows
+   as: a range's offsets in one arm moving with a mutation only its sibling performed. */
+typedef struct { JSValueConst obj; WorldId creator; } RangeLiveRow;
+STATIC_REGISTRY static RangeLiveRow *g_live;
+STATIC_REGISTRY static int g_live_n, g_live_cap;
+static int g_live_closed;
+
+/* Whether live row `i` is a range of the asking timeline that no standing collection is about to free. */
+static bool range_live_row_here(JSContext *ctx, int i)
+{
+    return !JS_GCCondemned(JS_GetRuntime(ctx), g_live[i].obj) && flow_running_continues(g_live[i].creator);
+}
 
 static void range_register(JSValueConst obj)
 {
     if (g_live_n == g_live_cap) {
         int want = g_live_cap ? g_live_cap * 2 : 8;
-        JSValueConst *a = lexbor_realloc(g_live, sizeof(*a) * (size_t)want);
+        RangeLiveRow *a = lexbor_realloc(g_live, sizeof(*a) * (size_t)want);
         CHECK(a != NULL, "the live-range list could not grow — a dropped entry is a range §4.2.3 silently "
                          "stops keeping up to date, which is the one thing that makes it LIVE");
         g_live = a;
         g_live_cap = want;
     }
-    g_live[g_live_n++] = obj;
+    g_live[g_live_n++] = (RangeLiveRow){ obj, flow_running_world() };
 }
 
 static void range_unregister(JSValueConst obj)
 {
     int i;
     for (i = 0; i < g_live_n; i++)
-        if (JS_VALUE_GET_PTR(g_live[i]) == JS_VALUE_GET_PTR(obj)) {
+        if (JS_VALUE_GET_PTR(g_live[i].obj) == JS_VALUE_GET_PTR(obj)) {
             g_live[i] = g_live[--g_live_n];
             return;
         }
@@ -232,10 +246,10 @@ void range_pre_remove(JSContext *ctx, lxb_dom_node_t *node)
     index = node_index(node);
     pw = node_wrap(ctx, parent);
     for (i = 0; i < g_live_n; i++) {
-        if (JS_GCCondemned(JS_GetRuntime(ctx), g_live[i])) continue;
+        if (!range_live_row_here(ctx, i)) continue;
         /* Read through abstract_range_of; each adjustment below writes through abstract_range_of_for_write, which
            puts the record in the running flow's delta and keeps one flow's adjustment from its siblings. */
-        const RangeBounds *b = abstract_range_of(g_live[i]);
+        const RangeBounds *b = abstract_range_of(g_live[i].obj);
         lxb_dom_node_t *sn, *en;
 
         DCHECK(b != NULL, "the live-range list holds something that is not a range");
@@ -243,15 +257,15 @@ void range_pre_remove(JSContext *ctx, lxb_dom_node_t *node)
         en = bounds_end(b);
         DCHECK(sn != NULL && en != NULL, "a live range's boundary point is not a node");
         /* STEPS 4-5: a boundary point INSIDE the subtree being removed collapses onto the removal site. */
-        if (node_is_inclusive_ancestor(node, sn)) bounds_set_start(ctx, g_live[i], pw, index);
-        if (node_is_inclusive_ancestor(node, en)) bounds_set_end(ctx, g_live[i], pw, index);
+        if (node_is_inclusive_ancestor(node, sn)) bounds_set_start(ctx, g_live[i].obj, pw, index);
+        if (node_is_inclusive_ancestor(node, en)) bounds_set_end(ctx, g_live[i].obj, pw, index);
         /* STEPS 6-7: a boundary point in the PARENT past the removed child moves back by one. Re-read, because
            steps 4-5 may have just moved it here — and the standard runs the four in this order for that
            reason. `>` and not `>=`: an offset EQUAL to the index already points at the removal site. */
         sn = bounds_start(b);
         en = bounds_end(b);
-        if (sn == parent && b->start_off > index) abstract_range_of_for_write(g_live[i])->start_off--;
-        if (en == parent && b->end_off > index)   abstract_range_of_for_write(g_live[i])->end_off--;
+        if (sn == parent && b->start_off > index) abstract_range_of_for_write(g_live[i].obj)->start_off--;
+        if (en == parent && b->end_off > index)   abstract_range_of_for_write(g_live[i].obj)->end_off--;
     }
     JS_FreeValue(ctx, pw);
 }
@@ -268,14 +282,14 @@ void range_did_insert(JSContext *ctx, lxb_dom_node_t *node)
     if (!parent) return;
     index = node_index(node);
     for (i = 0; i < g_live_n; i++) {
-        if (JS_GCCondemned(JS_GetRuntime(ctx), g_live[i])) continue;
-        const RangeBounds *b = abstract_range_of(g_live[i]);
+        if (!range_live_row_here(ctx, i)) continue;
+        const RangeBounds *b = abstract_range_of(g_live[i].obj);
         DCHECK(b != NULL, "the live-range list holds something that is not a range");
         /* §4.2.3 insert step 5, stated against the REFERENCE child's index — which, once the node is in, is the
            inserted node's own. An offset EQUAL to it stays: it names the point immediately before the new node,
            which is where the boundary was. */
-        if (bounds_start(b) == parent && b->start_off > index) abstract_range_of_for_write(g_live[i])->start_off++;
-        if (bounds_end(b) == parent && b->end_off > index)     abstract_range_of_for_write(g_live[i])->end_off++;
+        if (bounds_start(b) == parent && b->start_off > index) abstract_range_of_for_write(g_live[i].obj)->start_off++;
+        if (bounds_end(b) == parent && b->end_off > index)     abstract_range_of_for_write(g_live[i].obj)->end_off++;
     }
 }
 
@@ -290,12 +304,12 @@ void range_insert_steps(JSContext *ctx, lxb_dom_node_t *parent, lxb_dom_node_t *
     if (!g_live_n) return;
     index = node_index(child);
     for (i = 0; i < g_live_n; i++) {
-        if (JS_GCCondemned(JS_GetRuntime(ctx), g_live[i])) continue;
-        const RangeBounds *b = abstract_range_of(g_live[i]);
+        if (!range_live_row_here(ctx, i)) continue;
+        const RangeBounds *b = abstract_range_of(g_live[i].obj);
 
         DCHECK(b != NULL, "the live-range list holds something that is not a range");
-        if (bounds_start(b) == parent && b->start_off > index) abstract_range_of_for_write(g_live[i])->start_off += count;   /* STEP 5.1 */
-        if (bounds_end(b) == parent && b->end_off > index)     abstract_range_of_for_write(g_live[i])->end_off += count;     /* STEP 5.2 */
+        if (bounds_start(b) == parent && b->start_off > index) abstract_range_of_for_write(g_live[i].obj)->start_off += count;   /* STEP 5.1 */
+        if (bounds_end(b) == parent && b->end_off > index)     abstract_range_of_for_write(g_live[i].obj)->end_off += count;     /* STEP 5.2 */
     }
 }
 
@@ -313,19 +327,19 @@ void range_replace_data_steps(JSContext *ctx, lxb_dom_node_t *node, uint32_t off
     (void)ctx;
     DCHECK(node != NULL, "§4.10's live-range steps ran for no node");
     for (i = 0; i < g_live_n; i++) {
-        if (JS_GCCondemned(JS_GetRuntime(ctx), g_live[i])) continue;
+        if (!range_live_row_here(ctx, i)) continue;
         /* Read through abstract_range_of; each adjustment below writes through abstract_range_of_for_write, which
            puts the record in the running flow's delta and keeps one flow's adjustment from its siblings. */
-        const RangeBounds *b = abstract_range_of(g_live[i]);
+        const RangeBounds *b = abstract_range_of(g_live[i].obj);
 
         DCHECK(b != NULL, "the live-range list holds something that is not a range");
         if (bounds_start(b) == node) {
-            if (b->start_off > offset && b->start_off <= end) abstract_range_of_for_write(g_live[i])->start_off = offset;       /* STEP 8  */
-            else if (b->start_off > end)                      abstract_range_of_for_write(g_live[i])->start_off += data_units - count;  /* 10 */
+            if (b->start_off > offset && b->start_off <= end) abstract_range_of_for_write(g_live[i].obj)->start_off = offset;       /* STEP 8  */
+            else if (b->start_off > end)                      abstract_range_of_for_write(g_live[i].obj)->start_off += data_units - count;  /* 10 */
         }
         if (bounds_end(b) == node) {
-            if (b->end_off > offset && b->end_off <= end)     abstract_range_of_for_write(g_live[i])->end_off = offset;         /* STEP 9  */
-            else if (b->end_off > end)                        abstract_range_of_for_write(g_live[i])->end_off += data_units - count;    /* 11 */
+            if (b->end_off > offset && b->end_off <= end)     abstract_range_of_for_write(g_live[i].obj)->end_off = offset;         /* STEP 9  */
+            else if (b->end_off > end)                        abstract_range_of_for_write(g_live[i].obj)->end_off += data_units - count;    /* 11 */
         }
     }
 }
@@ -350,20 +364,20 @@ void range_split_text_steps(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_node_t
     idx = node_index(node);
     nw = node_wrap(ctx, new_node);
     for (i = 0; i < g_live_n; i++) {
-        if (JS_GCCondemned(JS_GetRuntime(ctx), g_live[i])) continue;
-        const RangeBounds *b = abstract_range_of(g_live[i]);
+        if (!range_live_row_here(ctx, i)) continue;
+        const RangeBounds *b = abstract_range_of(g_live[i].obj);
 
         DCHECK(b != NULL, "the live-range list holds something that is not a range");
         /* STEPS 7.2-7.3: a boundary point PAST the split point belongs to the new node now. */
         if (bounds_start(b) == node && b->start_off > offset)
-            bounds_set_start(ctx, g_live[i], nw, b->start_off - offset);
+            bounds_set_start(ctx, g_live[i].obj, nw, b->start_off - offset);
         if (bounds_end(b) == node && b->end_off > offset)
-            bounds_set_end(ctx, g_live[i], nw, b->end_off - offset);
+            bounds_set_end(ctx, g_live[i].obj, nw, b->end_off - offset);
         /* STEPS 7.4-7.5. Re-read: 7.2 may have just moved the boundary point onto `new_node`, which is not
            `parent`, so the two tests are disjoint — but reading a stale pointer here is the bug that shape
            invites, and the standard runs the four in this order for exactly that reason. */
-        if (bounds_start(b) == parent && b->start_off == idx + 1) abstract_range_of_for_write(g_live[i])->start_off++;
-        if (bounds_end(b) == parent && b->end_off == idx + 1)     abstract_range_of_for_write(g_live[i])->end_off++;
+        if (bounds_start(b) == parent && b->start_off == idx + 1) abstract_range_of_for_write(g_live[i].obj)->start_off++;
+        if (bounds_end(b) == parent && b->end_off == idx + 1)     abstract_range_of_for_write(g_live[i].obj)->end_off++;
     }
     JS_FreeValue(ctx, nw);
 }
@@ -388,20 +402,20 @@ void range_normalize_absorb_steps(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_
     idx = node_index(sib);
     nw = node_wrap(ctx, node);
     for (i = 0; i < g_live_n; i++) {
-        if (JS_GCCondemned(JS_GetRuntime(ctx), g_live[i])) continue;
-        const RangeBounds *b = abstract_range_of(g_live[i]);
+        if (!range_live_row_here(ctx, i)) continue;
+        const RangeBounds *b = abstract_range_of(g_live[i].obj);
 
         DCHECK(b != NULL, "the live-range list holds something that is not a range");
         /* STEPS 6.1-6.2: a boundary point INSIDE the absorbed sibling lands at the same character of the
            node that absorbed it. */
-        if (bounds_start(b) == sib) bounds_set_start(ctx, g_live[i], nw, b->start_off + length);
-        if (bounds_end(b) == sib)   bounds_set_end(ctx, g_live[i], nw, b->end_off + length);
+        if (bounds_start(b) == sib) bounds_set_start(ctx, g_live[i].obj, nw, b->start_off + length);
+        if (bounds_end(b) == sib)   bounds_set_end(ctx, g_live[i].obj, nw, b->end_off + length);
         /* STEPS 6.3-6.4: a boundary point in the PARENT naming the sibling's own position lands at the seam.
            Re-read for the reason §5.5's LIVE RANGE pre-remove steps re-read: 6.1 may have just moved it. The
            standard's term is "live range pre-remove steps" and §5.5 is where it defines them; the unqualified
            "pre-remove" is §4.2.3 "Mutation algorithms"' OWN operation, which is a different algorithm. */
-        if (bounds_start(b) == parent && b->start_off == idx) bounds_set_start(ctx, g_live[i], nw, length);
-        if (bounds_end(b) == parent && b->end_off == idx)     bounds_set_end(ctx, g_live[i], nw, length);
+        if (bounds_start(b) == parent && b->start_off == idx) bounds_set_start(ctx, g_live[i].obj, nw, length);
+        if (bounds_end(b) == parent && b->end_off == idx)     bounds_set_end(ctx, g_live[i].obj, nw, length);
     }
     JS_FreeValue(ctx, nw);
 }
