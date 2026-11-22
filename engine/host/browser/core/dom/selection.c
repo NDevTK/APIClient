@@ -48,8 +48,8 @@
 #include "core/dom/shadow_root.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
-#include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* §2's DIRECTION. Three states, and the standard names all three. */
 enum { SEL_DIRECTIONLESS = 0, SEL_FORWARDS = 1, SEL_BACKWARDS = 2 };
@@ -139,7 +139,7 @@ static void sel_finalizer(JSRuntime *rt, JSValue val)
                       "not this file");
     for (i = 0; i < sizeof(SEL_VALS) / sizeof(SEL_VALS[0]); i++)
         JS_FreeValueRT(rt, *(JSValue *)((char *)s + SEL_VALS[i]));
-    free(s);
+    c_free_record(s);
 }
 
 static void sel_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -776,8 +776,7 @@ JSValue selection_new(JSContext *ctx, JSValueConst doc)
        what makes the two collector entries' `DCHECK(s != NULL)` sound rather than hopeful. A calloc between
        them could not trigger a collection (it is not a JS allocation) but it is one more line for someone to
        put a failing call into, and the ordering costs nothing. */
-    s = lexbor_calloc(1, sizeof(*s));
-    CHECK(s != NULL, "the Selection record allocation failed");
+    s = c_alloc_record(sizeof *s);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     s->doc_obj = JS_DupValue(ctx, doc);
     s->range = JS_NULL;   /* §2: "The selection must be initially empty." */
     /* §2 names a direction's INITIAL value only for a selection the USER created ("If the first indicated
