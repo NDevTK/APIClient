@@ -7927,6 +7927,10 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
                "none, and the act is read from the body handed over");
         f->orphan_acts[f->orphan_claim_at] = engine_listener_act_of(ctx, f->orphan_claim_fn);
         g_orphans_driven++;
+        /* The drive stands at its body before its call is built, as a minted drive stands there at its mint and
+           builds the call at its first dispatch (engine_drive_dispatch): the build's work is the drive's own,
+           on the same side of the move in both. */
+        engine_stand_running(f, FLOW_SITE_DRIVE, hash);
         base = engine_orphan_call(ctx, f->orphan_claim_fn, f->orphan_argc, hash,
                                   orphan_chain_position(f, f->orphan_claim_at), f->orphan_acts[f->orphan_claim_at]);
         /* This flow is the drive, so the person types in its own timeline now. */
@@ -8387,7 +8391,6 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
                    "a replay's claim holds another body than the act its record's drive took");
             unit = engine_orphan_unit(engine_orphan_resume(ctx, f, 0));
             DCHECK(unit == STEP_UNIT_ORPHAN_RESUME, "a replay met its drive's recorded act and built no call");
-            engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
         }
         free(act);
         JS_FreeValue(ctx, fn);
@@ -11826,7 +11829,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
                     return 0;
                 }
                 if ((orphan_step = engine_act_drive_resume(ctx, f)) != 0) {
-                    engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
                     g_step_unit = engine_orphan_unit(orphan_step);
                     return 0;
                 }
@@ -11929,8 +11931,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                act's is engine_act_drive_resume's, below the acts. */
             else if ((gate = engine_outstanding_runs_page_code(ctx, f, seq_awaits)) == GATE_NONE &&
                      !engine_drive_is_act(ctx, f) && (orphan_step = engine_orphan_resume(ctx, f, 1)) != 0) {
-                /* A drive building its own call stands at its body, as a seeded drive does. */
-                engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
+                /* A drive building its own call stood at its body first (engine_orphan_resume). */
                 g_step_unit = engine_orphan_unit(orphan_step); return 0; }
             /* The acts another party performs (engine_acts_offer), offered at this task boundary before the clock
                moves and above the seed, which a bundle's uncalled functions keep busy for thousands of passes at one
@@ -11940,7 +11941,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 g_step_unit = act_unit; return 0; }
             /* A replayed act's drive, ungated as the acts are and after them (engine_act_drive_resume). */
             else if ((orphan_step = engine_act_drive_resume(ctx, f)) != 0) {
-                engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
                 g_step_unit = engine_orphan_unit(orphan_step); return 0; }
             /* The seed, behind the gate's answer: the act rungs between answered none having only read. */
             else if (gate == GATE_NONE && (orphan_step = engine_orphan_seed(ctx, f)) != 0) {
@@ -12065,7 +12065,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
                the recorded seed, and the call is built here, leaving the path. */
             else if (gate == GATE_NONE && (orphan_step = engine_orphan_resume(ctx, f, 0)) != 0) {
                 DCHECK(orphan_step == ORPHAN_STEP_RESUMED, "a held drive's call reported another orphan outcome");
-                engine_stand_running(f, FLOW_SITE_DRIVE, f->orphan_hash);
                 g_step_unit = STEP_UNIT_ORPHAN_RESUME_HELD; return 0; }
             else {
                 /* A flow may not finish holding work. Every arm above has offered its queue a turn, so a job still
