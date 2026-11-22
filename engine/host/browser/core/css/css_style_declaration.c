@@ -143,7 +143,7 @@
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 #include "solver/rest_unit.h"
-#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
+#include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION, STATIC_REGISTRY */
 
 /* TWO PRIVATE KEYS, BOTH SYMBOLS, AND THEY ARE TWO BECAUSE A SLOT IS A BRAND. `g_decl_key` hangs a block's own
    §6.6 record off the block; `g_inline_key` hangs CSSOM §7.1's [SameObject] block off the ELEMENT's wrapper. One key
@@ -1480,9 +1480,13 @@ typedef struct {
 } CssdSheetParse;
 
 /* Indexed by the sheet's position in CSSOM §6.2's list — a POSITION and not an identity, so two documents in
-   one agent share slots and a mismatch there costs a re-parse and never a wrong answer. */
-static CssdSheetParse *g_sheet_parse;
-static uint32_t        g_sheet_parse_n;
+   one agent share slots and a mismatch there costs a re-parse and never a wrong answer.
+   A registry whose members are the same in every world: a slot is the parse of its own copied text, every read
+   compares that key, and a flow is charged its paid units (flow_running_paid), never what the slot happens to
+   hold, so another flow's replacement turns a hit into a re-parse at the same charge. cssparsetwin's
+   css-parse-twin-equal row fails when the charge leaks across arms. */
+STATIC_REGISTRY static CssdSheetParse *g_sheet_parse;
+STATIC_REGISTRY static uint32_t        g_sheet_parse_n;
 
 static void cssd_sheet_parse_drop(CssdSheetParse *e)
 {
