@@ -107,7 +107,7 @@ static int     g_ready;
    structural rather than a policy: this component holds nothing, the promise holds a marker, and the marker
    dies with the promise. It costs nothing in fidelity because membership is only ever ASKED with the promise in
    hand: §8.1.6.4's handle arm is the sole reader, and "is p in global g's set" is exactly "does p carry g's
-   marker". THE MARKER IS A PER-REALM TOKEN OBJECT (g_marker_slot), never the realm's `rejectionhandled` driver:
+   marker". The marker is a per-realm token object (g_marker_slot), never the realm's `rejectionhandled` driver:
    the stamp is page-visible, and the driver is a host task's steps no page may call or queue. A promise enters
    at most one set (it rejects once, so it is appended to one global's about-to-be-notified list), which is why
    a single-valued stamp is a set membership and not a lossy one.

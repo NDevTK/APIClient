@@ -1048,7 +1048,7 @@ static void idb_transaction_cleanup(JSContext *ctx)
  * been started. Until the transaction is started the implementation must not execute these requests; however,
  * the implementation must keep track of the requests and their order."
  *
- * SO THE QUEUE IS THE REQUESTS, HELD ON THE TRANSACTION — not a queue of transactions and not a gate asked per
+ * So the queue is the requests, held on the transaction — not a queue of transactions and not a gate asked per
  * operation. §5.6 Asynchronously executing a request hands over its operands where the request is placed,
  * because that is what makes them the right ones; the transaction then decides whether the request's task may
  * be EXECUTED, and mints and queues every held one in placement order when it starts. Nothing polls, because §2.7.2's

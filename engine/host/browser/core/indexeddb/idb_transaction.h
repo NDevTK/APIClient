@@ -31,26 +31,18 @@ void idb_transaction_free(JSRuntime *rt);
    except "versionchange", whose start is §5.7 Upgrading a database's step 6, the line below. */
 JSValue idb_transaction_new(JSContext *ctx, JSValueConst connection, JSValue scope, int mode, int durability);
 
-/* §2.7.1 TRANSACTION LIFECYCLE's START, and §2.7 Transactions' "until the transaction is started the
+/* §2.7.1 Transaction lifecycle's start, and §2.7 Transactions' "until the transaction is started the
  * implementation must not execute these requests; however, the implementation must keep track of the requests
  * and their order."
- *
- * THE HOLD IS WHY THERE IS NO SECOND QUEUE AND NO GATE ASKED PER OPERATION. §5.6 Asynchronously executing a
- * request mints its task the moment the request is placed — that is what carries its operands with it — but a
- * transaction that has not started is not allowed to EXECUTE it, so the task is held on the transaction and
- * released, in placement order, into the ONE task queue when the start runs. Nothing polls: §2.7.2's
- * constraints are stated over the earlier transactions that "are not finished", so the only event that can
- * change the answer is a transaction LEAVING the live set, and the one line that performs that removal asks
- * again for every transaction still waiting. A gate the request task asked before performing its operation
- * would instead have to re-queue itself, which is a poll wearing the queue's clothes and would spin for as long
- * as the page holds the earlier transaction open.
- *
- * `idb_transaction_start` is §5.7 step 6's line, exported for the upgrade transaction alone — every other
- * transaction reaches it through the database task the creation queued. It asserts §2.7.2 rather than
- * believing it, which is where §5.1 Opening a database connection step 10's wait for every connection to close
- * gets checked. `idb_transaction_queue_request_task` is the one door §5.6's task goes through, so there is no
- * call site left that could queue one without asking; `req` and `operation` are BORROWED, and the transaction
- * holds them rather than the task, which is minted when it is queued. */
+ * A request placed before the start is held on the transaction as its operands, in placement order, and its §5.6
+ * task is minted and queued on the one task queue when the start runs: no second queue, no gate asked per
+ * operation (a gate would re-queue itself, a poll). Nothing polls either: §2.7.2's constraints are stated over the
+ * earlier transactions that "are not finished", and the one line that removes a transaction from the live set
+ * asks again for every one waiting.
+ * `idb_transaction_start` is §5.7 step 6's line, exported for the upgrade transaction alone; it asserts §2.7.2,
+ * which is where §5.1 step 10's wait for every connection to close gets checked.
+ * `idb_transaction_queue_request_task` is the one door §5.6's task goes through; `req` and `operation` are
+ * borrowed. */
 void idb_transaction_start(JSContext *ctx, JSValueConst tx);
 bool idb_transaction_started(JSContext *ctx, JSValueConst tx);
 void idb_transaction_queue_request_task(JSContext *ctx, JSValueConst tx, JSValueConst req, JSValueConst operation);
