@@ -89208,8 +89208,8 @@ static void js_reaction_park_resume(JSContext *ctx, void *opaque)
    clone lives in, dup'd the derived promise's capability onto it (both arms settle the SAME promise, whose
    settlement the COW delta captures per timeline) and handed ownership to whoever takes the base. That owner
    is the arm's park, and its disposer is the release.
-   THIS IS THE SITE THE CROSS-INSTANCE READ REACHES: a `.then` handler is a job, and a synchronous cross-instance
-   read inside one parks HERE — so an answer per peer
+   This is the site the cross-instance read reaches: a `.then` handler is a job, and a synchronous cross-instance
+   read inside one parks here — so an answer per peer
    timeline is an arm per peer timeline, and each needs this. */
 static void *js_reaction_park_clone(JSContext *ctx, void *opaque, JSAsyncFunctionState *clone)
 {
