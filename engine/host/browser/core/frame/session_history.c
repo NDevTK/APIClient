@@ -2530,21 +2530,10 @@ void session_history_install_document(JSContext *ctx)
                "a realm is installed once, so a non-empty list means a second document reached this install");
         JS_SetPropertyUint32(ctx, entries, 0, entry);   /* CONSUMES entry */
         JS_FreeValue(ctx, entries);
-        /* §7.2.6.4's INITIALIZE THE NAVIGATION API ENTRIES FOR A NEW DOCUMENT, run HERE because this call is
-           where this engine's collapsed populate-and-activate happens (see the header). §7.4.6.2 step 6.5 is
-           where the standard runs it, and that step is unreachable in this build for the reason
-           sh_update_document_for_history_step states: a Document that reaches §7.4.6.2 already has a latest
-           entry, so documentIsNew is false there and this is the only place it can be true.
-           It goes AFTER the entry is in the list, because §7.4.1.4's get-session-history-entries-for-the-
-           navigation-API reads that list and §7.2.6.4 step 5 then looks the initial entry up inside it. */
-        {
-            JSValue for_nav = session_history_entries_for_navigation_api(ctx);
-            JSValue active = sh_active_entry(ctx);
-
-            navigation_initialize_entries(ctx, for_nav, active);
-            JS_FreeValue(ctx, active);
-            JS_FreeValue(ctx, for_nav);
-        }
+        /* A Document its navigable presents from creation (the boot document) is active now; a navigated one is
+           presented by the navigation that built it, which runs this after window_proxy_navigate. */
+        if (window_proxy_doc(document_window_proxy(ctx)) == document_doc(ctx))
+            session_history_new_document_activated(ctx);
     } else {
         /* A CHILD NAVIGABLE GETS NO ENTRY LIST AND NO NAVIGATION API ENTRIES, for the one reason above: its
            §7.4.1 entries live in a nested history nothing builds, and §7.4.1.4's walk over them is what
@@ -2554,6 +2543,24 @@ void session_history_install_document(JSContext *ctx)
         JS_FreeValue(ctx, entry);
     }
     JS_FreeValue(ctx, rec);
+}
+
+void session_history_new_document_activated(JSContext *ctx)
+{
+    JSValue for_nav, active;
+
+    DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)) &&
+               window_proxy_doc(document_window_proxy(ctx)) == document_doc(ctx),
+           "§7.4.6.2's new-document arm ran for a Document that is not the active document of a top-level "
+           "traversable — a child navigable's entries are a nested history nothing builds, and a Document its "
+           "navigable does not yet present has entries and events disabled, so §7.2.6.4 would leave it at −1");
+    /* After the entry is in the list: §7.4.1.4's get-session-history-entries-for-the-navigation-API reads that
+       list, and §7.2.6.4 step 5 looks the initial entry up inside it. */
+    for_nav = session_history_entries_for_navigation_api(ctx);
+    active = sh_active_entry(ctx);
+    navigation_initialize_entries(ctx, for_nav, active);
+    JS_FreeValue(ctx, active);
+    JS_FreeValue(ctx, for_nav);
 }
 
 void session_history_init(JSContext *ctx)

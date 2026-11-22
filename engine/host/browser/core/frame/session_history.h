@@ -79,6 +79,12 @@ void session_history_free(void);
  * shape this engine builds a document in: the fetch already happened, the Document is installed, and the entry
  * that describes it is created and made active. */
 void session_history_install_document(JSContext *ctx);
+/* HTML §7.4.6.2 "Updating the document" step 7.5.3, the arm where documentIsNew is true: initialize the navigation
+ * API entries for a new document, given the traversable's entries and the active one. Runs once the Document is
+ * its top-level traversable's active document (asserted): session_history_install_document for a Document its
+ * navigable presents from creation, and the navigation that built it, after it presents it, for the rest. Not
+ * reached through sh_update_document_for_history_step, whose Documents already have a latest entry. */
+void session_history_new_document_activated(JSContext *ctx);
 
 /* HTML §7.4.4's URL AND HISTORY UPDATE STEPS, given this realm's Document and a new URL — IN TWO HALVES,
  * because step 11 runs the page's code.

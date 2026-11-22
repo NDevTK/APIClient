@@ -776,9 +776,13 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
     /* §7.4.6.2's update the document, with §7.5.1's opener policy row (§7.4.5's responseCOOP): the navigable
        presents the Document before its parse begins, which is what makes the document's name resolve to this
        realm (solver/engine.c's doc_realm) for every program the parse prepares. */
-    if (navigates)
+    if (navigates) {
         window_proxy_navigate(ctx, nav_proxy, cctx, doc, url, top_level_url, top_level_origin, origin,
                               opener_policy);
+        /* …whose step 7.5.3 initializes a top-level Document's navigation API entries now that the navigable
+           presents it: at the install it was not yet active, so its entries and events were disabled. */
+        if (window_proxy_is_top_level(nav_proxy)) session_history_new_document_activated(cctx);
+    }
     *out_dom = dom;
     *out_entity = NULL;
     *out_load = child_document_open(dom, body ? decoded : NULL, decoded_len, computed_type, encoding);
