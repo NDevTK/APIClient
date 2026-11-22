@@ -245,6 +245,12 @@ static void sg_segv(int sig, siginfo_t *si, void *uc_) {
     char obj[256], fn[160], stack[512];
 
     int rec = sg_in_records(a);
+    /* A guarded page is read-only only while the guard is armed (sg_protect, and a census step's re-protect), so
+       a protection fault on one while disarmed is the guard's own state gone wrong, not the program's write. */
+    CHECKF(g_sg_armed || si->si_code != SEGV_ACCERR || (!rec && !sg_in_range(a)),
+           "static guard: a write to the guarded %s byte 0x%lx faulted at pc 0x%lx while the guard is disarmed, "
+           "so a page the guard protected was left read-only past its arming (census step pages %d)",
+           rec ? "record" : "static", (unsigned long)a, (unsigned long)(pc - g_sg_bias), g_sg_step_n);
     if (!g_sg_armed || si->si_code != SEGV_ACCERR || (!rec && !sg_in_range(a))) {
         signal(sig, SIG_DFL);   /* not a guarded write: the instruction re-faults into the default action */
         return;
