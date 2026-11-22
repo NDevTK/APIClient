@@ -5,9 +5,10 @@
    symbols, and every own string key of an instance that no IDL member puts there. `ctl` is the walk's control: a
    page object carrying a unique symbol, a registered one and @@iterator answers 2. A second walk hands the engine
    objects whose prototype is a page's Proxy, a non-extensible element and a Proxy receiver: no trap may see a key
-   that is not well-known (`trap`), the non-extensible element's listener fires (`frz`), and an Event getter over
-   the Proxy throws (`brand`). A module script walks import.meta and its resolve function. One of test_forced.c's exploring documents (its TF_DOCS table). It ends with
-   TF_CANVAS_INK, which test_forced.c defines before including it. */
+   that is not well-known (`trap`), the non-extensible element's listener fires (`frz`), an Event getter over
+   the Proxy throws (`brand`), and addEventListener and the classList getter refuse a Proxy receiver (`rcv`).
+   A module script walks import.meta and its resolve function. One of test_forced.c's exploring documents (its
+   TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_SLOTKEYS_H
 #define ENGINE_HOST_FIXTURE_SLOTKEYS_H
 #ifndef TF_CANVAS_INK
@@ -199,15 +200,15 @@ static const char HTML_SLOTKEYS[] =
     "  });\n"
     "}\n"
     "function skTrapRun() {\n"
-    "  var frz = 0, brand = 'none', el, ev;\n"
+    "  var frz = 0, brand = 'none', rcv = [], el, ev;\n"
     "  skTry(function () { function NT() {} NT.prototype = skTrap(MouseEvent.prototype); ev = Reflect.construct(MouseEvent, ['t'], NT); return ev.type; });\n"
     "  skTry(function () { function NT() {} NT.prototype = skTrap(CustomEvent.prototype); return Reflect.construct(CustomEvent, ['t', { detail: 1 }], NT).detail; });\n"
     "  skTry(function () { el = document.createElement('div'); Object.setPrototypeOf(el, skTrap(HTMLDivElement.prototype)); el.addEventListener('z', function () {}); return el.classList; });\n"
     "  skTry(function () { el = document.createElement('div'); Object.preventExtensions(el); el.addEventListener('q', function () { frz = 1; }); el.dispatchEvent(new Event('q')); return 0; });\n"
-    "  skTry(function () { EventTarget.prototype.addEventListener.call(skTrap({}), 'x', function () {}); return 0; });\n"
-    "  skTry(function () { return Object.getOwnPropertyDescriptor(Element.prototype, 'classList').get.call(skTrap({})); });\n"
+    "  try { EventTarget.prototype.addEventListener.call(skTrap({}), 'x', function () {}); rcv.push('none'); } catch (e) { rcv.push(e.name); }\n"
+    "  try { Object.getOwnPropertyDescriptor(Element.prototype, 'classList').get.call(skTrap({})); rcv.push('none'); } catch (e) { rcv.push(e.name); }\n"
     "  try { Object.getOwnPropertyDescriptor(Event.prototype, 'type').get.call(new Proxy({}, {})); } catch (e) { brand = e.name; }\n"
-    "  fetch('/api/slotkeystrap?trap=' + skSeen.length + '&tk=' + (skSeen.length ? skSeen.join('-') : 'none') + '&frz=' + frz + '&brand=' + brand);\n"
+    "  fetch('/api/slotkeystrap?trap=' + skSeen.length + '&tk=' + (skSeen.length ? skSeen.join('-') : 'none') + '&frz=' + frz + '&brand=' + brand + '&rcv=' + rcv.join('-'));\n"
     "}\n"
     "setTimeout(skTrapRun, 40);\n"
     "</script>"

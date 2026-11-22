@@ -34,6 +34,7 @@
 #include "core/realm.h"
 #include "core/idl_indexed.h"
 #include "core/dom/node.h"
+#include "core/dom/element.h"   /* element_is: the receiver Element's two reflections brand */
 #include "core/dom/dom_token_list.h"
 #include "core/html/supported_tokens.h"   /* §7.1: "Specifications may define supported tokens …" — HTML's */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -1134,7 +1135,10 @@ static JSValue js_el_token_list(JSContext *ctx, JSValueConst this_val, int magic
     return list;
 }
 
-void dom_token_list_install_reflection(JSContext *ctx, JSValueConst proto, const char *member)
+/* `this_is` and `iface` are the receiver interface §3.7.6's getter brands against (idl_install_accessor_this),
+   or NULL for a reflection installed with no receiver test. */
+static void token_list_install(JSContext *ctx, JSValueConst proto, const char *member, IdlThisIs this_is,
+                               const char *iface)
 {
     int i;
 
@@ -1154,11 +1158,20 @@ void dom_token_list_install_reflection(JSContext *ctx, JSValueConst proto, const
             DCHECK(g_put_forwards_id[i] >= 0,
                    "a token-list reflection was installed before dom_token_list_init declared its "
                    "[PutForwards=value] setter — §3.7.6's 4.5.8 branch is the member's whole write half");
-            idl_install_accessor(ctx, proto, member, js_el_token_list, i, g_put_forwards_id[i]);
+            if (this_is)
+                idl_install_accessor_this(ctx, proto, member, js_el_token_list, i, g_put_forwards_id[i], this_is,
+                                          iface);
+            else
+                idl_install_accessor(ctx, proto, member, js_el_token_list, i, g_put_forwards_id[i]);
             return;
         }
     DFAIL("an interface asked for a token-list reflection §7.1 does not name — the member name and the content "
           "attribute it views come from one list, and a name outside it has no attribute to be a view over");
+}
+
+void dom_token_list_install_reflection(JSContext *ctx, JSValueConst proto, const char *member)
+{
+    token_list_install(ctx, proto, member, NULL, NULL);
 }
 
 void dom_token_list_init(JSContext *ctx)
@@ -1298,8 +1311,8 @@ void dom_token_list_install_element(JSContext *ctx, JSValueConst element_proto)
 {
     DCHECK(g_ready, "an Element token-list reflection was installed before dom_token_list_init built its "
                     "prototype");
-    dom_token_list_install_reflection(ctx, element_proto, "classList");
-    dom_token_list_install_reflection(ctx, element_proto, "part");
+    token_list_install(ctx, element_proto, "classList", element_is, "Element");
+    token_list_install(ctx, element_proto, "part", element_is, "Element");
 }
 
 void dom_token_list_free(JSRuntime *rt)

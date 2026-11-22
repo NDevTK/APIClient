@@ -33753,6 +33753,9 @@ TF_UNIT void probes_slotkeys(const char *js, Probe *tab, int *n) {
              "refused as a property");
     fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "brand", "TypeError"),
              "DOM §2.2: an Event getter over a Proxy did not throw a TypeError");
+    fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "rcv", "TypeError-TypeError"),
+             "Web IDL §3.7 Interfaces: addEventListener or the classList getter did not refuse a Proxy "
+             "receiver, which implements no interface, with a TypeError");
     static char meta[512];
     const char *mt_why = NULL; int mt_tt = 1;
 

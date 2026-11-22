@@ -1215,6 +1215,17 @@ static int ael_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueC
         s->capture = 0;
         s->once = 0;
         s->passive = -1;
+        /* Web IDL §3.7 Interfaces' implementation-check step 3 for the receivers it can decide here: a Proxy is
+           no platform object, so it implements no interface, and the listener map is an internal slot it cannot
+           hold. Named residual: a non-Proxy object that implements no EventTarget is not refused, and
+           registers a listener map. The next diff builds an EventTarget brand declared with idl_this_iface and
+           deletes this test. Its absence shows as `EventTarget.prototype.addEventListener.call({}, "x", f)`
+           returning undefined where a browser throws a TypeError. */
+        if (JS_IsProxy(hdr->this_val)) {
+            JS_ThrowTypeError(ctx, "'%s' called on an object that does not implement interface EventTarget",
+                              magic == 0 ? "addEventListener" : "removeEventListener");
+            return -1;
+        }
         /* WEB IDL CONVERTS EVERY ARGUMENT, IN ORDER, BEFORE THE ALGORITHM RUNS — so the shape of this machine
            is "finish the conversions, THEN run §2.7", and the two halves are not interleavable. §2.7's
            `callback` is an `EventListener?`, which is a CALLBACK INTERFACE and not a function type: ANY object
