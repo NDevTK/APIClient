@@ -3851,6 +3851,8 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     /* BOTH ARE JUMPED PAST. The re-entry gotos land after these are assigned on the straight path, so they are
        initialised at their declaration rather than left for a `goto` to read. */
     JSValue fn = JS_UNDEFINED, ignored = JS_UNDEFINED;
+    /* Whether the listener this pass reaches clean_up for was invoked; only a failed handler compile was not. */
+    int invoked = 1;
     int r;
 
     if (s->hdr.stage == DISPATCH_INIT) {
@@ -4206,6 +4208,8 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
 
             /* §2.9: stopImmediatePropagation ends the walk between listeners, which is the only place it can
                be observed — the flag was set by a listener that has already returned. */
+            if (s->hdr.ckpt_phase)
+                goto clean_up;       /* re-entered at the microtask checkpoint after the last listener */
             if (s->reporting)
                 goto report_throw;   /* re-entered inside the REPORT of what the last listener threw */
             /* RE-ENTERED INSIDE §8.1.8.1 STEP 3'S COMPILE, and this is tested BEFORE the call-phase arm below
@@ -4408,6 +4412,7 @@ compile_handler:
                            is what a browser does with a handler it could not produce, and is the only arm
                            that does not silently drop a slot the page can see is registered. */
                         DCHECK(s->ehc.stage == 0, "an abrupt §8.1.8.1 step 3 compile left its record in flight");
+                        invoked = 0;
                         goto listener_threw;
                     }
                     JS_FreeValue(ctx, s->lcb);
@@ -4417,13 +4422,6 @@ compile_handler:
                 goto resume_listener;
             }
 resolve_operation:
-            /* Named residual. Not covered: HTML §8.1.4.4 "Calling scripts"' clean up after running script step 3,
-               "If the JavaScript execution context stack is now empty, perform a microtask checkpoint", after a
-               listener this machine called from a task returns: the machine's own frame keeps the flow's stack
-               non-empty, so the checkpoint waits for the whole task. Next diff builds: the driver's checkpoint
-               when the stack under a returning callback holds only host step frames. How its absence would show:
-               a microtask a listener queued running after a later listener, or after a later event the same task
-               dispatches in place. */
             /* §2.9 "inner invoke" step 2.11 is "CALL A USER OBJECT'S OPERATION with listener's callback and
                `handleEvent`", and Web IDL §3.11 "Callback interfaces" step 10 is what that means for a callback
                INTERFACE: a callable callback is itself the operation and keeps the given `this`; a NON-callable
@@ -4497,13 +4495,6 @@ resume_listener:
             cb_result = JS_UNDEFINED;
             if (r > 0) return r;         /* parked ON THIS LISTENER; the resume comes back to it */
 listener_returned:
-            if (s->in_passive) {
-                event_set_in_passive(ctx, s->ev, false);
-                s->in_passive = 0;
-            }
-            dispatch_restore_current_event(ctx, s);
-            JS_FreeValue(ctx, s->lcb);
-            s->lcb = JS_UNDEFINED;
             /* §2.9 "inner invoke" step 2.11: "If this throws an exception exception: report exception". THE
                WALK DOES NOT UNWIND — the next listener runs, the remaining path items run, and dispatchEvent
                still answers !canceled. This machine therefore DECLARES catches_abrupt, so a throwing listener
@@ -4512,20 +4503,36 @@ listener_returned:
             if (JS_IsException(ignored)) {
                 ignored = JS_UNDEFINED;
 listener_threw:
-                /* Reached from the operation lookup as well, which has not run the cleanup above — both are
-                   idempotent, which is why one label serves both arrivals. */
-                if (s->in_passive) { event_set_in_passive(ctx, s->ev, false); s->in_passive = 0; }
-                dispatch_restore_current_event(ctx, s);
-                JS_FreeValue(ctx, s->lcb);
-                s->lcb = JS_UNDEFINED;
-                /* §2.9 "inner invoke" step 2.11's OTHER half: "set legacyOutputDidListenersThrowFlag". It is
-                   an output of the dispatch and it survives it — see event.h. Indexed Database §5.9/§5.10
-                   read it to decide whether the transaction rolls back. */
+                /* Reached from the operation lookup and the handler's compile as well. §2.9 "inner invoke" step
+                   2.11's OTHER half: "set legacyOutputDidListenersThrowFlag". It is an output of the dispatch and it
+                   survives it — see event.h. Indexed Database §5.9/§5.10 read it to decide whether the transaction
+                   rolls back. The completion leaves the runtime here, before the checkpoint can park the flow. */
                 event_set_listeners_threw(ctx, s->ev, true);
                 s->exc = JS_GetException(ctx);
                 s->reporting = 1;
             }
             JS_FreeValue(ctx, ignored);  /* §2.9: a listener's return value is discarded */
+            ignored = JS_UNDEFINED;
+clean_up:
+            /* Web IDL §3.11 call a user object's operation ends in HTML §8.1.4.4 "Calling scripts"' clean up after
+               running script, whose step 3 performs a microtask checkpoint when the execution context stack is now
+               empty: inside step 2.11, so before steps 2.12-2.13 put the passive flag and the Window's current event
+               back and before the report. A handler whose compile failed was never invoked.
+               Named residual. Not covered: an event handler's HTML §8.1.8.1 step 6 (its return value) runs inside
+               event_handler_run, before this checkpoint, where Web IDL's invoke performs the checkpoint first.
+               Next diff builds: the request inside event_handler_run between its invoke and step 6. Absence shows
+               as: a microtask a `return false` handler queued reading defaultPrevented as true. */
+            if (invoked) {
+                r = step_checkpoint_run(ctx, &s->hdr);
+                if (r > 0) return r;   /* parked at the checkpoint; the resume comes back here */
+            }
+            if (s->in_passive) {
+                event_set_in_passive(ctx, s->ev, false);
+                s->in_passive = 0;
+            }
+            dispatch_restore_current_event(ctx, s);
+            JS_FreeValue(ctx, s->lcb);
+            s->lcb = JS_UNDEFINED;
 report_throw:
             if (s->reporting) {
                 r = report_exception_run(ctx, &s->rep, s->exc, cb_result, out_cb, out_argc);
@@ -4812,9 +4819,11 @@ int event_target_fire_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_ca
     return 0;
 }
 
+/* The engine's own door is minted only by event_target_dispatcher_new and never reaches page code, so its frame is
+   no execution context (host_steps). */
 static const JSTrampStepDef js_dispatch_pair_def = {
     sizeof(JSDispatchState), js_dispatch_step, js_dispatch_fini, DISPATCH_PAIR, .catches_abrupt = 1, .visit = js_dispatch_visit,
-    .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1
+    .algorithm = "DOM §2.9 dispatch", .steps = DISPATCH_STEPS, .plain_rest = 1, .host_steps = 1
 };
 
 /* §2.7's INTERFACE PROTOTYPE OBJECT, FOR ONE REALM — built at the end of the file because the dispatch machine

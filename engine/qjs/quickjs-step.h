@@ -409,6 +409,16 @@ typedef struct JSTrampStepDef {
        the machine as those bytes and its declared fields. 0 = not audited: the graph records the machine as a
        gap (`stepField views`). */
     uint8_t plain_rest;
+    /* 1 where the machine is a host algorithm's own steps and never an ECMAScript function object page code can
+       reach: a task's callee the host mints, or a request one of those makes (the engine's §2.9 dispatcher). Its
+       frame is therefore no JavaScript execution context, which is what step_checkpoint_run asks of the chain
+       under a returning callback. js_enqueue_call refuses one as a microtask's callee, so a checkpoint is never
+       asked from inside one.
+       Named residual. Not covered: task callees that fire events in place but do not declare this, under which a
+       returning listener sees a non-empty stack. Next diff builds: the declaration on each internally minted
+       task callee JS_EnqueueCallTask is handed. Absence shows as: a microtask a listener of such a task's event
+       queued running after a later listener of the same task. */
+    uint8_t host_steps;
 } JSTrampStepDef;
 
 enum { JS_SEARCH_RESULT_NONE = 0, JS_SEARCH_RESULT_FIRST = 1, JS_SEARCH_RESULT_LAST = 2 };
@@ -710,6 +720,9 @@ typedef struct JSStepHdr {
     /* an ARGUMENT COERCION is outstanding, so an abrupt completion here owes the iterator helpers'
        IfAbruptCloseIterator, which their `onerror` reads. */
     uint8_t coercing;
+    /* step_checkpoint_run's own cursor: 1 from the checkpoint request until the machine is re-entered after it,
+       so a parked chain whose deepest anchor holds 1 is one parked at a microtask checkpoint (JS_FlowAtCheckpoint). */
+    uint8_t ckpt_phase;
     /* An OPCODE-driven machine whose operation yields NOTHING — an object spread mutates its target in place, the
        way a property write does. The DONE path otherwise always leaves exactly one value on the operand stack, and
        an opcode's COMPILED stack has no slot for it (unlike a call site, whose callee slot is the result slot). */
@@ -1028,6 +1041,16 @@ JS_EXTERN JSValueConst JS_StepClosureDataOf(JSContext *ctx, JSValueConst fn, int
 #define JS_STEP_SUSPEND 25
 /* A host machine's suspension on `rec` (JS_NewSuspension): returns JS_STEP_SUSPEND, which the machine returns. */
 JS_EXTERN int step_suspend_run(JSContext *ctx, JSStepHdr *h, JSValueConst rec);
+/* "THE STACK UNDER ME MAY BE EMPTY: PERFORM A MICROTASK CHECKPOINT." HTML §8.1.4.4 "Calling scripts", clean up
+   after running script step 3, asked by a host machine where a callback it invoked has returned: the driver parks
+   the flow at the machine, the host runs the microtasks as its own jobs (no drain), and the machine is re-entered
+   at the same stage with JS_UNDEFINED once the microtask queue is empty. */
+#define JS_STEP_CHECKPOINT 26
+/* That request, made only where it is due: every machine from `h` down its requester chain declares host_steps,
+   the bottom one is its flow base's call root, the base is outermost, and the host's checkpoint_due hook answers
+   that a microtask is queued. Returns JS_STEP_CHECKPOINT (the caller returns it) or 0 when there is nothing to
+   perform or it has been performed; the cursor is the header's `ckpt_phase`. */
+JS_EXTERN int step_checkpoint_run(JSContext *ctx, JSStepHdr *h);
 
 /* The machine's own arguments, borrowed. Out-of-range reads undefined, which is what the IDL's optional
    arguments mean at this level. */

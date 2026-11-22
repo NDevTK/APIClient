@@ -27763,6 +27763,47 @@ void *JS_CloneParkedFlowsOf(JSContext *ctx, void *parked)
     return js_parked_ring_detach(&ring);
 }
 
+/* Whether `b` is parked at a microtask checkpoint: its deepest anchor is a machine whose step_checkpoint_run request
+   is outstanding. A machine is re-entered at its anchor, so the cursor stays 1 exactly until that resume. */
+static bool js_base_at_checkpoint(const JSAsyncFunctionState *b)
+{
+    const TrampFrame *t = b->tramp_top;
+
+    return t != NULL && t->cont_kind == CONT_STEP_YIELD && ((const JSStepHdr *)t->cont_state)->ckpt_phase != 0;
+}
+
+/* The member the pump resumes next: the oldest that is not at a microtask checkpoint, else the oldest. Every member
+   parked after a checkpoint park is part of that checkpoint (a microtask job, which runs only while the checkpoint
+   park waits), so it completes before the checkpoint does; and there is at most one checkpoint park, since its
+   request is made only by a task's steps and a task cannot begin during a checkpoint. */
+static JSAsyncFunctionState *js_parked_flow_next(JSRuntime *rt)
+{
+    struct list_head *el;
+    JSAsyncFunctionState *first = list_entry(rt->parked_flows.next, JSAsyncFunctionState, park_link);
+    int at = 0;
+
+    list_for_each(el, &rt->parked_flows) {
+        JSAsyncFunctionState *b = list_entry(el, JSAsyncFunctionState, park_link);
+
+        if (!js_base_at_checkpoint(b)) return b;
+        at++;
+    }
+    DCHECK(at == 1, "more than one parked continuation stands at a microtask checkpoint — a checkpoint is asked only "
+                    "by a task's steps (JSTrampStepDef.host_steps), and no task begins while one is performed");
+    return first;
+}
+
+bool JS_FlowAtCheckpoint(JSValue *flow)
+{
+    DCHECK(flow != NULL, "JS_FlowAtCheckpoint was asked of no flow");
+    return js_base_at_checkpoint((const JSAsyncFunctionState *)flow);
+}
+
+bool JS_ParkedFlowsAtCheckpoint(JSRuntime *rt)
+{
+    return !list_empty(&rt->parked_flows) && js_base_at_checkpoint(js_parked_flow_next(rt));
+}
+
 /* One parked continuation per call, oldest first, and the caller's `while` drains the rest: two continuations
    parked in one step resume in the order they suspended, which is the order they would have completed had no
    preempt fired. The scheduler pumps it once per step for every flow it switches in (engine/host/solver/engine.c's
@@ -27779,7 +27820,7 @@ bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres) {
                          "completion — the caller must take it, exactly as JS_FlowResume's caller must");
     *pres = JS_UNDEFINED;
     if (list_empty(&rt->parked_flows)) return false;
-    base = list_entry(rt->parked_flows.next, JSAsyncFunctionState, park_link);
+    base = js_parked_flow_next(rt);
     /* THE RECORD IS THE BASE'S, SO IT IS READ OFF THE BASE THE QUEUE NAMED — never off a second copy. The old
        slot could disagree with the flow it belonged to and nothing could tell; here the link and the record
        are one allocation, and a member whose record is empty is a base that was queued by something other
@@ -32643,6 +32684,17 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     tramp_cap_ctor = cb[0];
                     tramp_cap_outer = stt; tramp_cap_kind = CONT_STEP;
                     goto do_promise_cap_tramp;
+                }
+                if (st == JS_STEP_CHECKPOINT) {
+                    /* CHECKPOINT: step_checkpoint_run found the execution context stack under the machine empty and
+                       a microtask queued, so the flow parks here and the host runs its microtasks as jobs before it
+                       resumes this anchor (JS_FlowAtCheckpoint). */
+                    DCHECK(gen_state != NULL && gen_state == g_flow_base_gen && h->ckpt_phase == 1,
+                           "a microtask checkpoint was requested outside a flow base, or by a machine whose "
+                           "checkpoint cursor is not raised — only step_checkpoint_run returns this code, and only "
+                           "for the running machine of an outermost call root");
+                    ret_val = JS_UNDEFINED;
+                    goto do_step_park;
                 }
                 if (st == JS_STEP_SUSPEND) {
                     /* SUSPEND: the machine's agent waits on an event another agent or the host causes, so the
@@ -52483,6 +52535,41 @@ const char *JS_FlowScriptForbidden(JSContext *ctx, JSValue *flow)
 const char *JS_ParkedFlowsScriptForbidden(JSContext *ctx)
 {
     return parked_flows_answer(ctx, true);
+}
+
+/* HTML §8.1.4.4 "Calling scripts", clean up after running script step 3's condition, asked of the running machine
+   `h` a callback has just returned to: "If the JavaScript execution context stack is now empty". It is when no heap
+   frame is live under `h` (g_step_chain), every machine from `h` down its requester chain is a host algorithm's own
+   steps (JSTrampStepDef.host_steps), the bottom one is its flow base's call root, and that base is outermost: a
+   call root nested under another activation on the C stack has that activation's contexts beneath it. */
+static bool js_context_stack_empty_under(JSRuntime *rt, const JSStepHdr *h)
+{
+    const JSAsyncFunctionState *base = g_flow_base_gen;
+
+    if (base == NULL || g_step_chain != NULL) return false;
+    for (;;) {
+        if (!h->def->host_steps) return false;
+        if (h->outer_kind != CONT_STEP) break;
+        h = h->outer;
+        DCHECK(h != NULL, "a machine's requester is recorded as a machine and names none");
+    }
+    return h->outer_kind == CONT_NONE && base->base_kind == FLOW_BASE_STEP_ROOT &&
+           rt->current_stack_frame == &base->frame && base->frame.prev_frame == NULL;
+}
+
+int step_checkpoint_run(JSContext *ctx, JSStepHdr *h)
+{
+    DCHECK(h != NULL && h == g_step_running,
+           "a microtask checkpoint was asked for a machine that is not the one running — the condition is about the "
+           "stack under the machine whose callback returned");
+    if (h->ckpt_phase) {
+        h->ckpt_phase = 0;   /* re-entered at its anchor: the checkpoint has been performed */
+        return 0;
+    }
+    if (g_flow_control.checkpoint_due == NULL || !js_context_stack_empty_under(ctx->rt, h)) return 0;
+    if (!g_flow_control.checkpoint_due(ctx)) return 0;
+    h->ckpt_phase = 1;
+    return JS_STEP_CHECKPOINT;
 }
 
 
@@ -91563,6 +91650,10 @@ static JSTaskHandle js_enqueue_call(JSContext *ctx, JSValueConst func, int argc,
     int i, r;
 
     DCHECK(argc >= 0, "JS_EnqueueCallJob with a negative argument count");
+    DCHECK(is_task || tramp_step_def_of(func) == NULL || !tramp_step_def_of(func)->host_steps,
+           "a host algorithm's steps were queued as a MICROTASK's callee — JSTrampStepDef.host_steps declares a task's "
+           "steps, whose returning callbacks ask for a microtask checkpoint, and a checkpoint performed from inside "
+           "one would reenter the checkpoint the microtask runs in");
     if (argc + 1 > (int)countof(stack)) {
         args = js_malloc(ctx, sizeof(*args) * (size_t)(argc + 1));
         /* CHECK, not a throw: this function is void, so an OOM it "reported" went to a context nobody was

@@ -2587,7 +2587,8 @@ static const JSTrampStepDef doc_ready_def = {
     sizeof(DocReadyRun), doc_ready_step, NULL, 0,
     .visit = doc_ready_visit,
     .algorithm = "HTML §3.1.5 \"Reporting document loading status\" update the current document readiness",
-    .steps = doc_ready_steps
+    .steps = doc_ready_steps,
+    .host_steps = 1   /* the call root document_readiness_run mints for §13.2.7 step 4 */
 };
 
 static int g_doc_ready_stepid = -1;
@@ -3006,7 +3007,8 @@ static const JSTrampStepDef doc_load_def = {
     sizeof(DocLoadRun), doc_load_step, NULL, 0,
     .visit = doc_load_visit,
     .algorithm = "HTML §13.2.7 \"The end\" step 11's task",
-    .steps = doc_load_steps
+    .steps = doc_load_steps,
+    .host_steps = 1   /* a task's callee document_load_task_queue mints */
 };
 
 static int g_doc_load_stepid = -1;

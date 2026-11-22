@@ -2445,6 +2445,10 @@ typedef struct JSFlowControlHooks {
        the heap's growth owes, which the embedder's collector steps run unbilled. 0 retires none. The conversion is
        the host's (core/timing/thread_work.h states it). */
     uint32_t birth_units_per_ki;
+    /* Is a microtask queued on the running flow's event loop: the work HTML §8.1.7.3 "perform a microtask
+       checkpoint" step 3 loops over, asked by step_checkpoint_run once the execution context stack under a
+       returning callback is empty. NULL declines (no event loop: no checkpoint is asked). */
+    int (*checkpoint_due)(JSContext *ctx);
 } JSFlowControlHooks;
 JS_EXTERN void JS_SetFlowControlHooks(const JSFlowControlHooks *hooks);
 /* Re-arm the budget's dispatch countdown to a whole period: the scheduler calls it where a slice opens, so the
@@ -4342,6 +4346,13 @@ JS_EXTERN const char *JS_ParkedFlowsOfUnforkable(void *parked);
 /* The same walk asking JSTrampStepDef.script_forbidden: why the page's code must not run on this flow now. */
 JS_EXTERN const char *JS_FlowScriptForbidden(JSContext *ctx, JSValue *flow);
 JS_EXTERN const char *JS_ParkedFlowsScriptForbidden(JSContext *ctx);
+/* Whether a suspended flow is parked at a microtask checkpoint (JS_STEP_CHECKPOINT): its deepest anchor is a
+   machine whose checkpoint request is outstanding. The host runs the flow's microtasks as jobs while it is, and
+   resumes it once none is queued. JS_ParkedFlowsAtCheckpoint answers it of the runtime's parked set: non-empty and
+   every member at a checkpoint, so that its next resume is the checkpoint's. JS_ResumeParkedFlow resumes a member
+   that is not at a checkpoint first, since such a member parked inside the checkpoint. */
+JS_EXTERN bool JS_FlowAtCheckpoint(JSValue *flow);
+JS_EXTERN bool JS_ParkedFlowsAtCheckpoint(JSRuntime *rt);
 /* ECMA-262 §9.6 Agents' Agent Record. JS_NewAgentRecord is HTML §8.1.2.1's create an agent, given canBlock; the
    record is owned by `rt` and freed with it. A realm names its agent once, before it runs code
    (realm.[[AgentSignifier]]), and the surrounding agent of a step is the current realm's. */

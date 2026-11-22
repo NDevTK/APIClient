@@ -11048,11 +11048,19 @@ static int flow_step_agent(JSContext *ctx, Flow *f) {
     JSRuntime *rt = JS_GetRuntime(ctx);
     JSValue cv = JS_UNDEFINED, evaluation = JS_UNDEFINED;
     int program_done = 0, program_ran = 1;
+    /* A continuation parked at a microtask checkpoint waits for the agent's microtasks, as in flow_next_unit_pass. */
+    const int at_ckpt = flow_job_microtask(f) > 0 &&
+                        (JS_HasParkedFlow(rt) ? JS_ParkedFlowsAtCheckpoint(rt)
+                                              : a->frame != NULL && JS_FlowAtCheckpoint(a->frame));
 
     DCHECK(f->cur_agent != 0 && a->realm != NULL, "the agent step ran for the window agent or an agent with no realm");
-    if (JS_HasParkedFlow(rt)) {
+    if (JS_HasParkedFlow(rt) && !at_ckpt) {
         g_step_unit = STEP_UNIT_AGENT_RESUME_PARKED;
         JS_ResumeParkedFlow(rt, &cv);
+    } else if (at_ckpt) {
+        g_step_unit = STEP_UNIT_AGENT_RUN_JOB;
+        flow_run_one_job(a->realm, f);
+        return 0;
     } else if (!JS_IsUndefined(a->program) && a->program_module) {
         /* A module worker's root: "run the module script", evaluated in the agent's realm on its own turn. The
            evaluation promise settles through the module bodies' own continuations. Its parse rests where the
@@ -11261,8 +11269,18 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
     else if ((nu.index = flow_answer_standby_at(f)) >= 0) nu.arm = NEXT_LEAVE_STANDBY;
     else if ((nu.index = flow_decline_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_DECLINED;
     else if ((nu.index = flow_reply_success_fork_at(ctx, f)) >= 0) nu.arm = NEXT_FORK_REPLY_SUCCESS;
-    else if (JS_HasParkedFlow(JS_GetRuntime(ctx))) nu.arm = NEXT_RESUME_PARKED;
-    else if (flow_frame(f)) nu.arm = NEXT_RESUME_PROGRAM;
+    /* A continuation parked at a microtask checkpoint (JS_STEP_CHECKPOINT: HTML §8.1.4.4 clean up after running
+       script step 3 inside a task) is resumed once its microtasks have run; until then they are the next unit, and
+       nothing a task would begin can be. */
+    else if (JS_HasParkedFlow(JS_GetRuntime(ctx)))
+        nu.arm = JS_ParkedFlowsAtCheckpoint(JS_GetRuntime(ctx)) && flow_job_microtask(f) ? NEXT_MICROTASK
+                                                                                         : NEXT_RESUME_PARKED;
+    else if (flow_frame(f))
+        nu.arm = JS_FlowAtCheckpoint(flow_frame(f)) && flow_job_microtask(f) ? NEXT_MICROTASK : NEXT_RESUME_PROGRAM;
+    if (nu.arm == NEXT_MICROTASK) {
+        if (flow_job_next_site(f, &nu.site)) nu.site_kind = FLOW_SITE_CODE;
+        return nu;
+    }
     /* A fork rung or a resumption continues the unit the member is in, so it names no site: the member keeps its
        stand, which its path moves (the fork, its rests) and where a step ended does not. */
     if (nu.arm != NEXT_IDLE) return nu;
@@ -11511,6 +11529,37 @@ static int flow_step(JSContext *ctx, Flow *f) {
                   "JS_ResumeParkedFlow ask one queue");
             return 0;
         }
+        /* The microtask checkpoint: HTML §8.1.4.4 Calling scripts' clean up after running script step 3, after a
+           task (flow_checkpoint_due, before the next program and not after the last one) or inside one while its
+           continuation waits parked at JS_STEP_CHECKPOINT (flow_next_unit_pass). Either way it belongs to the task
+           in progress, so nothing the sequence holds may run in front of it; everything below is a task. A job can
+           park (reaction_flow_step parks a step machine suspended on a synchronous host request), so a blocked flow
+           reports OWED rather than progress: reporting progress would resume and re-park it for ever without the
+           host being asked. */
+        if (nu.arm == NEXT_MICROTASK) {
+            /* The step is named after its task, and the checkpoint is not one: a step that delivered a reply
+               and then drained the reactions it enqueued did one unit, §8.1.7.3 step 2's iteration, and renaming
+               it `microtask-checkpoint` would leave `deliver-one-reply` counting only deliveries whose turn the
+               policy cut short. A step that runs microtasks and no task is named for them. */
+            if (!turn_task_done) g_step_unit = STEP_UNIT_MICROTASK;
+            /* A job runs the page's code beside, not inside, whatever the parked set and the frame hold, so none
+               of it may stand in an operation that forbids script — the resume below takes a parked chain first,
+               and a chain parked at a checkpoint asked for this. */
+            DCHECKF(JS_ParkedFlowsScriptForbidden(ctx) == NULL,
+                    "a microtask checkpoint ran while a parked continuation forbids script: %s",
+                    JS_ParkedFlowsScriptForbidden(ctx));
+            engine_stand_unit(f, &nu);
+            flow_run_one_job(ctx, f);
+            if (flow_blocked(f)) return FLOW_STEP_OWED;
+            /* The checkpoint is a loop: §8.1.7.3 Processing model's perform a microtask checkpoint runs "While
+               the event loop's microtask queue is not empty", so one job is a sub-step, not a unit the event
+               loop rests at. Offering here and continuing is that `While`; the offer is the scheduler's
+               (turn_continues), so the flow still yields when outranked, out of quantum or blocked, and a
+               refusal leaves the state a return always left, with the checkpoint arm taking the next job on the
+               next pick. */
+            if (turn_continues()) continue;
+            return 0;
+        }
         /* Which row this flow had started before this step, read before the block that may start another and
            consumed at the resume below. A reading of the one field the compile writes: `last_compiled` is written at
            one line and strictly increasing (the no-replay DCHECK there), so "it moved" means "this step compiled".
@@ -11585,35 +11634,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
                agent's flow is suspended at it, and it becomes one of this flow's programs. */
             if (nu.arm == NEXT_CROSS_AGENT_OP) {
                 g_step_unit = STEP_UNIT_CROSS_AGENT_OP; flow_perform(ctx, f); return 0; }
-            /* The microtask checkpoint, before the next program and not after the last one: HTML §8.1.4.4 Calling
-               scripts' clean up after running script step 3, decided by flow_checkpoint_due. The checkpoint belongs
-               to the program that just finished, so nothing the sequence holds may run in front of it; everything
-               below is a task. A job can park (reaction_flow_step parks a step machine suspended on a synchronous
-               host request), so a blocked flow reports OWED rather than progress: reporting progress would resume
-               and re-park it for ever without the host being asked. */
-            if (nu.arm == NEXT_MICROTASK) {
-                /* The step is named after its task, and the checkpoint is not one: a step that delivered a reply
-                   and then drained the reactions it enqueued did one unit, §8.1.7.3 step 2's iteration, and renaming
-                   it `microtask-checkpoint` would leave `deliver-one-reply` counting only deliveries whose turn the
-                   policy cut short. A step that runs microtasks and no task is named for them. */
-                if (!turn_task_done) g_step_unit = STEP_UNIT_MICROTASK;
-                /* A job runs the page's code beside, not inside, whatever the parked set holds, so none of it
-                   may stand in an operation that forbids script — the resume above takes a parked chain first. */
-                DCHECKF(JS_ParkedFlowsScriptForbidden(ctx) == NULL,
-                        "a microtask checkpoint ran while a parked continuation forbids script: %s",
-                        JS_ParkedFlowsScriptForbidden(ctx));
-                engine_stand_unit(f, &nu);
-                flow_run_one_job(ctx, f);
-                if (flow_blocked(f)) return FLOW_STEP_OWED;
-                /* The checkpoint is a loop: §8.1.7.3 Processing model's perform a microtask checkpoint runs "While
-                   the event loop's microtask queue is not empty", so one job is a sub-step, not a unit the event
-                   loop rests at. Offering here and continuing is that `While`; the offer is the scheduler's
-                   (turn_continues), so the flow still yields when outranked, out of quantum or blocked, and a
-                   refusal leaves the state a return always left, with the checkpoint arm taking the next job on the
-                   next pick. */
-                if (turn_continues()) continue;
-                return 0;
-            }
             /* One iteration of §8.1.7.3 Processing model step 2 ends here: the task is done (2.6) and the
                checkpoint above has drained (2.8), so the next task is the next iteration and the next step. This
                return keeps the continuation from becoming a drain: one task per call of flow_step. */
@@ -13612,6 +13632,21 @@ static int engine_budget_hook(void)
     quantum_step_turn_point(QUANTUM_TURN_DISPATCH, ENGINE_QUANTUM_ASK_EVERY);
     return engine_quantum_spent();
 }
+/* HTML §8.1.7.3 "perform a microtask checkpoint" has work: a microtask is queued on the running flow. Asked by
+   step_checkpoint_run once the stack under a returning callback is empty. Step 1's reentrancy guard cannot be
+   reached: only a task's steps ask, and while a checkpoint is performed only microtasks run, which is what the
+   assert states. */
+static int engine_checkpoint_due_hook(JSContext *ctx)
+{
+    const Flow *f = flow_running();
+
+    DCHECK(f != NULL, "a microtask checkpoint was asked with no flow switched in");
+    DCHECK(!JS_ParkedFlowsAtCheckpoint(JS_GetRuntime(ctx)) && (flow_frame(f) == NULL ||
+                                                               !JS_FlowAtCheckpoint(flow_frame(f))),
+           "a microtask checkpoint was asked while this flow performs one — only a task's steps ask, and a microtask "
+           "runs only while the checkpoint's park waits, so a microtask's callee declared host_steps");
+    return flow_job_microtask(f) > 0;
+}
 static const JSFlowControlHooks FC_EXPLORE = { .branch = engine_branch_hook, .outcome = engine_outcome_hook,
                                                .outcome_settled = solver_outcome_settled,
                                                .fork = engine_fork_finalize, .preempt = preempt_hook,
@@ -13620,7 +13655,8 @@ static const JSFlowControlHooks FC_EXPLORE = { .branch = engine_branch_hook, .ou
                                                .work = engine_work_hook,
                                                .parse_units_per_byte = THREAD_WORK_UNITS_PER_BYTE_SCRIPT,
                                                .stand = engine_stand_rest,
-                                               .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS };
+                                               .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS,
+                                               .checkpoint_due = engine_checkpoint_due_hook };
 static const JSFlowControlHooks FC_VERIFY  = { .preempt = preempt_hook,      /* candidate re-fire: no fork, still preemptible */
                                                .budget = engine_budget_hook, /* and the same slice: a candidate
                                                                                 holds the thread as any flow does */
@@ -13631,7 +13667,8 @@ static const JSFlowControlHooks FC_VERIFY  = { .preempt = preempt_hook,      /* 
                                                                                 one the explore run saw */
                                                .parse_units_per_byte = THREAD_WORK_UNITS_PER_BYTE_SCRIPT,
                                                .stand = engine_stand_rest,
-                                               .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS };
+                                               .birth_units_per_ki = THREAD_WORK_UNITS_PER_KI_BIRTHS,
+                                               .checkpoint_due = engine_checkpoint_due_hook };
 static const JSFlowControlHooks FC_OFF     = { 0 };
 
 /* The wall clock, which times nothing the scheduler decides on: the cooperative slice and the WFQ's aging charge
