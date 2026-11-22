@@ -7625,15 +7625,16 @@ static JSValue engine_attacker_drop_event(JSContext *ctx, uint64_t hash, int pos
    targets, keyed by target and type. Absence shows as: a click listener that reads what a pointerdown or focus
    listener set, or the click's detail, reaching the value no person's click gives it. */
 static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
-    JSValue view, target = listener_act_target(ctx, fn, &view), ev, dispatcher, *base;
+    JSContext *realm = JS_GetFunctionRealm(ctx, fn);   /* the listener's document, where its act was read */
+    JSValue view, target = listener_act_target(realm, fn, &view), ev, dispatcher, *base;
     JSValueConst argv[3];
 
     DCHECK(JS_IsObject(target),
            "a click act's listener is held by no node of the world its call is built in — the act was read from "
            "that world's registrations");
-    ev = pointer_event_new_synthetic(ctx, "click", view, false);
+    ev = pointer_event_new_synthetic(realm, "click", view, false);
     CHECK(!JS_IsException(ev), "engine: OOM building a person's click");
-    dispatcher = event_target_dispatcher_new(ctx);
+    dispatcher = event_target_dispatcher_new(realm);
     argv[0] = target;
     argv[1] = ev;
     argv[2] = JS_UNDEFINED;   /* §2.9's targetOverride: none */
@@ -7756,9 +7757,20 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
 #define ORPHAN_SEED_WHY  "(a function the page never called was driven — no predicate was asked)"
 #define LISTENER_ACT_WHY "(a person or the attacker acted on a listener's target — no predicate was asked)"
 
-/* Whether `fn` is a listener some act runs in the running flow's world (core/events/listener_act.h). */
+/* The act that runs `fn` as a listener in the running flow's world (core/events/listener_act.h), malloc'd, or NULL:
+   read in the body's own realm, since a listener of another document of this agent is held by that document's
+   tree and Window. */
+static char *engine_listener_act_of(JSContext *ctx, JSValueConst fn) {
+    JSContext *realm = JS_GetFunctionRealm(ctx, fn);
+
+    DCHECK(realm != NULL, "a drive's body has no realm — a take and a route hand over bytecode functions, never a "
+                          "revoked proxy");
+    return listener_act_of(realm, fn);
+}
+
+/* Whether `fn` is a listener some act runs in the running flow's world. */
 static bool engine_is_listener(JSContext *ctx, JSValueConst fn) {
-    char *act = listener_act_of(ctx, fn);
+    char *act = engine_listener_act_of(ctx, fn);
 
     free(act);
     return act != NULL;
@@ -7858,7 +7870,7 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
         DCHECK(f->orphan_acts[f->orphan_claim_at] == NULL,
                "a resumed drive's member already states an act before its call was built — the rebuild records "
                "none, and the act is read from the body handed over");
-        f->orphan_acts[f->orphan_claim_at] = listener_act_of(ctx, f->orphan_claim_fn);
+        f->orphan_acts[f->orphan_claim_at] = engine_listener_act_of(ctx, f->orphan_claim_fn);
         g_orphans_driven++;
         base = engine_orphan_call(ctx, f->orphan_claim_fn, f->orphan_argc, hash,
                                   orphan_chain_position(f, f->orphan_claim_at), f->orphan_acts[f->orphan_claim_at]);
