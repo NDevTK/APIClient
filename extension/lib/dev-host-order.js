@@ -32,8 +32,7 @@ function devHostOrderSection(order) {
   const n = (k) => String(order[k]);
   const rows = [devResidentOrder(order, n), devNonResidentOrder(order, n)];
   if ("cands" in order) {
-    rows.push(`left the order: ${n("exclLive")} parked residue(s) whose address a live or waiting document ` +
-      `holds (that weight is carried by the instance instead), ${n("exclHeld")} whose key an instance ` +
+    rows.push(`left the order: ${n("exclHeld")} parked residue(s) whose key an instance ` +
       `already holds, ${n("exclStranded")} whose re-derivation stopped answering, ${n("exclCrashed")} whose ` +
       `resume aborted this engine, ${n("exclResting")} resting on refusals under this engine and egress ` +
       `policy, ${n("exclSub")} waiting ` +

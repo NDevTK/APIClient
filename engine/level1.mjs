@@ -367,19 +367,19 @@ console.log('[level1] ── the discriminator: which tie is this ──');
 
 console.log('[level1] ── the weight that leaves the order ──');
 
-/* AN EXCLUSION MOVES A ROW'S WEIGHT; IT DOES NOT DELETE IT. A parked entry and the document that holds its
-   address are ONE work item, so the row leaves this order and the item standing for it must carry what it was
-   worth. Each exclusion row is driven at least once here: a row nobody has ever produced is a row nobody
-   knows works, and every one of them is a place a weight can leave the order in silence. */
+/* A parked residue is resumed only by an instance named by its root, which only its rehydration is, so a
+   document at its address, waiting or live, is another work item: the row stays in the cold order beside it,
+   and the waiting document still ranks by its address's history. Each exclusion row is driven at least once
+   here: a row nobody has ever produced is a row nobody knows works. */
 {
-  const held = row('k1', 'https://a.test/', 9, 3 * PT);
-  const P = pop({ waiting: [job('https://a.test/')], idx: idxOf(held) });
+  const parked = row('k1', 'https://a.test/', 9, 3 * PT);
+  const P = pop({ waiting: [job('https://a.test/')], resident: [eng('https://a.test/', 'k2')], idx: idxOf(parked) });
   const cen = B._bestCandidate(P).census;
-  must(cen.exclLive === 1 && kindPop(cen, 'cold') === 0,
-       'a residue whose address a waiting document holds leaves the cold order', cen);
-  must(kindWMax(cen, 'doc') === keyOf(P, 'https://a.test/', held).siteW,
-       'and the document that excluded it carries exactly the weight that left', cen);
-  console.log('[level1]   exclLive         ' + JSON.stringify(cen));
+  must(!('exclLive' in cen) && kindPop(cen, 'cold') === 1 && kindPop(cen, 'doc') === 1,
+       'a residue whose address a waiting and a live document hold stays a cold candidate beside them', cen);
+  must(kindWMax(cen, 'doc') === keyOf(P, 'https://a.test/', parked).siteW,
+       'and the waiting document ranks by what this profile has spent and learned at its address', cen);
+  console.log('[level1]   same address     ' + JSON.stringify(cen));
 }
 {
   const r1 = row('k1', 'https://a.test/', 4, 2 * PT);

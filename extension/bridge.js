@@ -2421,9 +2421,8 @@ function frontierRow(e) {
          "a cold-tier entry carries no key — it is the name the pool holds this item under while it ranks it, " +
          "and an entry the ranking cannot name is one it can neither admit nor exclude from being admitted twice");
   DCHECK(typeof e.sourceUrl === "string" && e.sourceUrl !== "",
-         "a cold-tier entry carries no document address — the pool excludes a parked item whose document a " +
-         "LIVE tab already holds, and an item with no address is one it would rehydrate into a second " +
-         "instance beside the tab that is already running it");
+         "a cold-tier entry carries no document address — its rehydration loads the document there and the " +
+         "Level-1 order ranks it within that address's site, so an item with no address has neither");
   /* The principal and the session state are the rest of the entry's document identity (documentIdentityOf). */
   DCHECK(typeof e.origin === "string" && typeof e.credentialed === "boolean",
          "a cold-tier entry does not state its principal and whether its load carried the session (" +
@@ -2594,8 +2593,8 @@ function _loadingCount() {
    it, the next round re-asks, and hot engines keep being stepped meanwhile.
    Named residual: a `loading` seat holds admission for as long as its load takes, so a body a remote party
    never ends closes admission for the session. Next diff builds a seat that does not hold admission: a cold
-   seat carries its frontier key so `_bestCandidate` excludes its row, a seed seat carries its address into the
-   walk's `live` set, and hostSchedule's wait arm becomes releasable by an arrival. Absence shows as
+   seat carries its frontier key so `_bestCandidate` excludes its row, a seed seat carries its identity into
+   `_frontierMembers`, and hostSchedule's wait arm becomes releasable by an arrival. Absence shows as
    rendererPoolProbe reporting `loadingSeats` of 1 or more with `waiting` climbing and `reservations.seeded`
    and `rehydrated` frozen, while the Level-1 census is still written every round with `loading` of 1 or
    more, no `cands` and `atFloor: 0`. */
@@ -2615,11 +2614,9 @@ function _atRamFloor() {
 /* The one Level-1 candidate order: the highest-value work item with no instance, whatever its kind. A waiting
    document and a parked frontier compete in the same order (cold-tail resume is the same admission step), so
    a residue parked long ago competes on value while browsing continues.
-   A waiting document ranks as unserved (weight 1.0): its key's bundle half comes from the engine's scan, so
-   the host cannot yet know which residue it will resume and attributes none. engineRoot's frontierGet picks
-   the residue up once the engine answers. An address a live document holds is not also a cold candidate,
-   since the tab's engine resumes that residue itself; the exclusion is by address because the live half's key
-   is not yet known, and exact because the address is in the key. */
+   A residue is resumed only by an instance named by its root (frontierKeyOf), which only its rehydration is,
+   so a row stays a candidate while a document at its address is live or waiting; it leaves the order only
+   while an instance holds its key. */
 /* The kinds of work item with no instance, declared once so that the walk below, `_candRanked`'s counting,
    `_level1Record`'s accounting assert and admission's dispatch on `kind` cannot disagree about the set. `kind`
    is the pick's tag, `pop` the population row, `wMax` its extremum (names already on the wire to the popup).
@@ -2666,7 +2663,7 @@ const CAND_SPREAD = [
    `_candRanked` attaches each on the first member. */
 function _candCensus() {
   const cen = { cands: 0, candUnserved: 0, candSiteUnserved: 0, exclSub: 0, exclSeedLive: 0, exclSeedParked: 0,
-                exclLive: 0, exclHeld: 0, exclStranded: 0, exclCrashed: 0, exclResting: 0 };
+                exclHeld: 0, exclStranded: 0, exclCrashed: 0, exclResting: 0 };
   for (const k of CAND_KINDS) cen[k.pop] = 0;
   return cen;
 }
@@ -2763,8 +2760,8 @@ function _candPopulationCheck(pop) {
      order (every excluded item becomes a candidate) rather than empty it. */
   DCHECK(CAND_SHAPES.list(pop.resident),
          "the Level-1 candidate order was asked with no resident set — it is what a candidate is excluded BY, " +
-         "so without it a parked frontier whose page a tab already holds is rehydrated beside that tab and " +
-         "`exclLive` reports that nothing left the order");
+         "so without it a residue an instance already holds by key is rehydrated into a second instance and " +
+         "`exclHeld` reports that nothing left the order");
   for (const k of CAND_KINDS)
     DCHECK(CAND_SHAPES[k.shape](pop[k.from]),
            "the Level-1 candidate order was asked without the `" + k.from + "` half of its population, or " +
@@ -2779,13 +2776,11 @@ function _candPopulationCheck(pop) {
    and hands the map in. */
 /* It answers the pick and the reading together, because a `max` cannot say what it was taken over: a frozen
    rank or a row dropped from the order is visible only in the spread (`candWMax` against `candWMin`) and the
-   exclusions (`exclLive`). Counts are present whenever the walk ran; weights only over a non-empty population,
+   exclusions (`excl*`). Counts are present whenever the walk ran; weights only over a non-empty population,
    the same rule solver/result.c's `_wfq` states for `members`. */
 function _bestCandidate(pop) {
   _candPopulationCheck(pop);
   const { resident, waiting, seeds, idx } = pop;
-  const live = new Set();
-  for (const e of resident) if (e.msg && e.msg.sourceUrl) live.add(e.msg.sourceUrl);
   /* What the store already knows about the waiting addresses, which is the rank a waiting document is
      entitled to. The key's bundle half is the engine's, so the host cannot know which residue a visit resumes,
      but every row carries its `sourceUrl`: "this address has been served C units of work for F of novel value" is
@@ -2812,8 +2807,7 @@ function _bestCandidate(pop) {
     /* A sub-frame never roots a cluster (its embedder names it, see admit), so it is not a candidate; it keeps
        its place in `_waiting`. It is counted, so "every waiting document is a sub-frame" is told from "the
        order found nothing". */
-    if (job.msg.frameId && _isRealOrigin(job.msg.origin)) { live.add(job.msg.sourceUrl); cen.exclSub++; continue; }
-    live.add(job.msg.sourceUrl);
+    if (job.msg.frameId && _isRealOrigin(job.msg.origin)) { cen.exclSub++; continue; }
     /* An address with no rows has never been served, which is what `LEVEL1_UNSERVED` states. */
     const known = byAddress.get(job.msg.sourceUrl);
     const key = _candRanked(cen, "doc", job.msg.sourceUrl, known !== undefined ? known : LEVEL1_UNSERVED, tree);
@@ -2833,21 +2827,11 @@ function _bestCandidate(pop) {
   /* The egress policy, read once per walk and only if a resting row asks. */
   let policyNow = null;
   for (const row of idx.values()) {
-    if (live.has(row.sourceUrl)) {
-      /* The exclusion moves the row's weight, it does not delete it: a parked entry and the tab holding its
-         address are one work item (the tab's engine resumes the residue), so a waiting document at that address
-         must have been ranked by the row's history. A row excluded because a live instance holds its address is
-         carried by that engine's `engineKey` instead (its stored account plus its own service). */
-      DCHECK(!waitingAddrs.has(row.sourceUrl) || byAddress.has(row.sourceUrl),
-             "a parked residue was taken out of the Level-1 order because a waiting document holds its " +
-             "address, and that document was not ranked by it — the row's weight has left the order with " +
-             "nothing carrying it, so a productive frontier is admitted as if it had never found anything");
-      cen.exclLive++;
-      continue;
-    }
     if (resident.some((p) => p.fkey === row.key)) { cen.exclHeld++; continue; }
-    /* A stranded residue has no bytes to build an instance over, so it is not a candidate; its recipes remain
-       and the next visit resumes them through engineRoot's frontierGet. */
+    /* A stranded residue has no bytes to build an instance over, so it is not a candidate; its recipes remain.
+       Named residual. Not covered: no instance resumes a stranded residue, since a visit to its address is
+       named by its own root. Next diff builds: a visit's load of the address hands the stranded entry its
+       document back. Absence shows as: `exclStranded` rows that never leave the census. */
     if (row.stranded) { cen.exclStranded++; continue; }
     /* A residue whose resume aborted this engine is the finding, recorded on the entry; re-running it unchanged
        would abort the same program at the same place. A new engine is a change, so the row returns with it. */
