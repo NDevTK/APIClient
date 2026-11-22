@@ -2237,9 +2237,18 @@ typedef struct {
     TreeStepEntry    e[];
 } TreeStepBuf;
 
-static TreeStepEntry *g_ts;
-static int g_ts_cap;
+/* The recorder's scratch, which a member's take empties inside the activation that recorded it, so all three
+   are at rest (NULL, 0, 0) at every step boundary and the guard asserts it; the take gives the block back. */
+STATIC_ACTIVATION static TreeStepEntry *g_ts;
+STATIC_ACTIVATION static int g_ts_cap;
 STATIC_ACTIVATION static int g_ts_n;
+
+static void tree_steps_scratch_release(void)
+{
+    free(g_ts);
+    g_ts = NULL;
+    g_ts_n = g_ts_cap = 0;
+}
 
 /* HTML §2.1.4 DOM trees — "THE MOVING STEPS FOR THE HTML STANDARD, given movedNode, isSubtreeRoot, and
  * oldAncestor", registered on DOM §4.2.3's moving-steps list (core/dom/node.h). TWO STEPS.
@@ -2525,7 +2534,7 @@ static void *element_tree_steps_take(JSContext *ctx)
     b->list = NULL;
     b->list_n = b->list_cap = 0;
     memcpy(b->e, g_ts, sizeof *b->e * (size_t)g_ts_n);
-    g_ts_n = 0;
+    tree_steps_scratch_release();
     return b;
 }
 
@@ -2546,7 +2555,7 @@ static void *element_tree_steps_take_more(JSContext *ctx, void *vb)
                      "and a custom element never upgrades, silently");
     memcpy(b->e + b->n, g_ts, sizeof *b->e * (size_t)g_ts_n);
     b->n += g_ts_n;
-    g_ts_n = 0;
+    tree_steps_scratch_release();
     return b;
 }
 
@@ -3534,9 +3543,7 @@ void element_free(JSRuntime *rt)
     DCHECK(g_ts_n == 0, "the agent is being torn down with tree steps still recorded — an inserted <script> "
                         "never ran and a custom element never upgraded, and the mutation that recorded them "
                         "was not inside a declared member");
-    free(g_ts);
-    g_ts = NULL;
-    g_ts_n = g_ts_cap = 0;
+    tree_steps_scratch_release();
     /* Pointer Events 4 §4's `partial interface Element`, BEFORE element_view_free because element_init runs
        the two the other way round. Its slot is declared under this row, so the undo below is what resets it
        and this call is the claim that entitles the undo to — see core/events/pointer_capture.c. */
