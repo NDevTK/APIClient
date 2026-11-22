@@ -188,8 +188,9 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
     const int line_feed = idl_step_magic(hdr) == DW_WRITELN;
     lxb_dom_document_t *dom;
 
-    /* Only the nested script's run asks for anything, so every other stage is entered with no completion. */
-    if (hdr->stage != DW_ST_RUN) {
+    /* Only the nested script's run and §8.4.1 step 18's dispatch ask for anything, so every other stage is entered
+       with no completion. */
+    if (hdr->stage != DW_ST_RUN && hdr->stage != DW_OPEN_READINESS) {
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
     }
@@ -319,7 +320,7 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
     STEP_JUMP(DW_ST_INSERT);
 
     DOCUMENT_OPEN_ALGO_STAGES(JS_STEP_STAGE_ARM, DW_OPEN, "")
-    return document_open_run(ctx, hdr, &s->open, hdr->this_val, DW_OPEN_ERASE);
+    return document_open_run(ctx, hdr, &s->open, hdr->this_val, DW_OPEN_ERASE, cb_result, out_cb, out_argc);
 
     STEP_ARM(DW_ST_INSERT);
     if (!(dom = dw_receiver(ctx, hdr->this_val))) return JS_STEP_ABRUPT;
@@ -479,8 +480,12 @@ static int dopen_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     DocumentOpenState *s = st;
     lxb_dom_document_t *dom;
 
-    (void)argv; (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
+    (void)argv;
+    /* Only §8.4.1 step 18's dispatch asks for anything. */
+    if (hdr->stage != DOPEN_ALGO_READINESS) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
     *presult = JS_UNDEFINED;
     STEP_DISPATCH(DOPEN_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
 
@@ -506,7 +511,7 @@ static int dopen_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     return JS_STEP_YIELD;
 
     DOCUMENT_OPEN_ALGO_STAGES(JS_STEP_STAGE_ARM, DOPEN_ALGO, "")
-    return document_open_run(ctx, hdr, s, hdr->this_val, DOPEN_ALGO_ERASE);
+    return document_open_run(ctx, hdr, s, hdr->this_val, DOPEN_ALGO_ERASE, cb_result, out_cb, out_argc);
 
     STEP_ARM(DOPEN_DONE);
     /* "Return document": the receiver, which is what the page compares against its own `document`. */

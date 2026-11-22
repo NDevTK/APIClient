@@ -52,6 +52,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/dom/node_replace.h"
+#include "core/events/event_target.h"   /* EventFireCb: step 18's `readystatechange` */
 #include "core/html/html_script.h"   /* ScriptImmediate: the script a paused write hands back */
 
 /* Declared ONCE PER AGENT, from document_write_init — the Symbol the script-created-parser record lives under.
@@ -73,21 +74,28 @@ void document_open_free(JSRuntime *rt);
                     "the relevant global object)") \
     NODE_REPLACE_ALL_ALGO_STAGES(X, P##_RA, W " → HTML §8.4.1 document open steps step 11 (replace all with " \
                                             "null within document)") \
-    X(P##_PARSER, W " → HTML §8.4.1 document open steps steps 12-18 (the URL; is initial about:blank; " \
-                    "no-quirks mode; the script-created parser and its insertion point; the readiness)")
+    X(P##_PARSER, W " → HTML §8.4.1 document open steps steps 12-17 (the URL; is initial about:blank; " \
+                    "no-quirks mode; the script-created parser and its insertion point)") \
+    X(P##_READINESS, W " → HTML §8.4.1 document open steps step 18 (update the current document readiness of " \
+                       "document to \"loading\")")
 enum { DOCUMENT_OPEN_ALGO_STAGES(JS_STEP_STAGE_ENUM, DOCUMENT_OPEN_PHASE, "") DOCUMENT_OPEN_PHASE_N };
 typedef struct DocumentOpenState {
     lxb_dom_document_t *dom;
     lxb_dom_node_t *cursor;   /* step 9's walk */
     NodeReplaceAllState ra;   /* step 11 */
     int after;
+    uint8_t fphase;           /* step 18's dispatch phase, held across a suspension */
+    JSValue ev;               /* step 18's `readystatechange` (owned), or JS_UNDEFINED */
+    EventFireCb cb;           /* step 18's dispatch request buffer */
 } DocumentOpenState;
 /* Steps 3-8, then step 9 started with the caller's next entry at `base`; where step 5 returns document, the
    machine stands at `after` with nothing opened. The caller ran steps 1-2 (asserted). `s` is zeroed. */
 void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, JSValueConst doc_obj,
                          lxb_dom_document_t *dom, int base, int after);
-/* One stage; JS_STEP_YIELD at every rest, with hdr->stage at `after` once step 18 is done. Cannot throw. */
-int document_open_run(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, JSValueConst doc_obj, int base);
+/* One stage; JS_STEP_YIELD at every rest, with hdr->stage at `after` once step 18 is done, or step 18's
+   dispatch request (return it; `in` is its answer and is consumed). -1 having thrown. */
+int document_open_run(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, JSValueConst doc_obj, int base,
+                      JSValue in, JSValue **out_cb, int *out_argc);
 void document_open_visit(JSContext *ctx, DocumentOpenState *s, JSStepVisit *v);
 const char *document_open_script_forbidden(int stage, int base);
 

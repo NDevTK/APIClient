@@ -202,6 +202,12 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
     memset(s, 0, sizeof *s);
     s->dom = dom;
     s->after = after;
+    s->ev = JS_UNDEFINED;
+    {
+        int k;
+
+        STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
+    }
 
     /* STEPS 1 AND 2 — the XML throw and the throw-on-dynamic-markup-insertion counter — ARE THE CALLER'S here,
        and they are asserted rather than restated. Every entry into these steps in this engine is §8.4.3 step
@@ -302,7 +308,7 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
     hdr->stage = base + DOCUMENT_OPEN_PHASE_ERASE;
 }
 
-/* HTML §8.4.1 document open steps 12-18, with what step 11 leaves this engine to put right: the selection and
+/* HTML §8.4.1 document open steps 12-17, with what step 11 leaves this engine to put right: the selection and
    the parser's head element pointer both name nodes that have just left the tree. */
 static void document_open_finish(JSContext *ctx, JSValueConst doc_obj, lxb_dom_document_t *dom)
 {
@@ -406,22 +412,17 @@ static void document_open_finish(JSContext *ctx, JSValueConst doc_obj, lxb_dom_d
           "there is no state to return to and a page whose `document.write` silently did nothing would be "
           "reported on as a blank document it never built");
     open_stream_record_write(ctx, doc_obj, (lxb_html_parser_t *)dom->parser);   /* the open's own write */
-
-    /* STEP 18 — "Update the current document readiness of document to 'loading'", whose note is why it is last:
-       the `readystatechange` it fires "is actually unobservable to author code, because of the previous step
-       which erased all event listeners and handlers that could observe it". A Document with no realm has
-       nowhere to hold §3.1.5's readiness in this engine (core/dom/document.c keeps it in the realm's own
-       baseline record) and answers "complete" from `document_readiness_of`; that is wrong for a Document that
-       now has a parser, and it is the storage's gap rather than this step's. */
-    if (realm != NULL) document_set_readiness_loading(realm);
 }
 
-int document_open_run(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, JSValueConst doc_obj, int base)
+int document_open_run(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, JSValueConst doc_obj, int base,
+                      JSValue in, JSValue **out_cb, int *out_argc)
 {
     lxb_dom_node_t *dnode = lxb_dom_interface_node(s->dom);
     int phase = hdr->stage - base;
 
     DCHECK(s->dom != NULL, "HTML §8.4.1's document open steps were resumed before they were started");
+    DCHECK(phase == DOCUMENT_OPEN_PHASE_READINESS || JS_IsUndefined(in),
+           "HTML §8.4.1's document open steps were handed an answer at a stage that asked for none");
     if (phase >= DOCUMENT_OPEN_PHASE_RA_RM_RANGES &&
         phase < DOCUMENT_OPEN_PHASE_RA_RM_RANGES + NODE_REPLACE_ALL_PHASE_N)
         return node_replace_all_run(ctx, hdr, &s->ra, base + DOCUMENT_OPEN_PHASE_RA_RM_RANGES);
@@ -451,10 +452,30 @@ int document_open_run(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, JSVa
                                base + DOCUMENT_OPEN_PHASE_PARSER);
         return JS_STEP_YIELD;
 
-    case DOCUMENT_OPEN_PHASE_PARSER:                                           /* STEPS 12-18 */
+    case DOCUMENT_OPEN_PHASE_PARSER:                                           /* STEPS 12-17 */
         document_open_finish(ctx, doc_obj, s->dom);
-        hdr->stage = s->after;
+        STEP_GOTO(hdr->stage, base + DOCUMENT_OPEN_PHASE_READINESS, &s->fphase, NULL);
         return JS_STEP_YIELD;
+
+    case DOCUMENT_OPEN_PHASE_READINESS: {                                      /* STEP 18 */
+        /* "Update the current document readiness of document to 'loading'": its `readystatechange` "is actually
+           unobservable to author code, because of the previous step which erased all event listeners and
+           handlers that could observe it". A Document with no realm has nowhere to hold §3.1.5's readiness here
+           (core/dom/document.c keeps it in the realm's own baseline record) and answers "complete" from
+           document_readiness_of, which is the storage's gap rather than this step's. */
+        JSContext *realm = document_active_realm_of(dnode);
+
+        if (realm != NULL) {
+            int r = document_readiness_loading_run(realm, &s->fphase, STEP_CB(s->cb), &s->ev, in, out_cb,
+                                                   out_argc);
+
+            if (r != 0) return r;
+        } else {
+            JS_FreeValue(ctx, in);
+        }
+        STEP_GOTO(hdr->stage, s->after, &s->fphase, NULL);
+        return JS_STEP_YIELD;
+    }
 
     default:
         DFAILF("HTML §8.4.1's document open steps were resumed at phase %d, outside the block their caller "
@@ -465,13 +486,18 @@ int document_open_run(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, JSVa
 
 void document_open_visit(JSContext *ctx, DocumentOpenState *s, JSStepVisit *v)
 {
+    int k;
+
     node_replace_all_visit(ctx, &s->ra, v);
+    v->val(ctx, &s->ev);
+    STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
 }
 
+/* Step 18's dispatch is a request, and it comes after the stream is open, so its stage is outside the span. */
 const char *document_open_script_forbidden(int stage, int base)
 {
-    if (stage < base || stage >= base + DOCUMENT_OPEN_PHASE_N) return NULL;
-    return "HTML §8.4.1's document open steps run no script between step 9 and step 18: a listener that ran "
+    if (stage < base || stage >= base + DOCUMENT_OPEN_PHASE_READINESS) return NULL;
+    return "HTML §8.4.1's document open steps run no script between step 9 and step 17: a listener that ran "
            "there would observe a document with half its listeners erased or no parser";
 }
 

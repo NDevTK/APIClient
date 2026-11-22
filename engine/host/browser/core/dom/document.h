@@ -226,10 +226,12 @@ bool document_active_parser_was_aborted(JSContext *ctx);
    caller has performed, or its load's task will perform, steps 3 and 8 over the parser itself. */
 void document_active_parser_abort(JSContext *ctx);
 
-/* HTML §8.4.1 "Opening the input stream" step 18's readiness transition, and ONLY that one — see the body for
-   why the entry is named after its algorithm rather than being a general setter. Its caller is
-   core/html/document_open.c. */
-void document_set_readiness_loading(JSContext *ctx);
+/* HTML §8.4.1 "Opening the input stream" step 18's readiness transition, and only that one (see the body), as a
+   sub-sequence of the caller's machine, which owns `fphase`, `cb` and `*ev` (JS_UNDEFINED on the first leg): §3.1.5's
+   `readystatechange` is dispatched in place. Returns the step code to return while parked (> 0), 0 when done, -1
+   having thrown; `in` is consumed. Its caller is core/html/document_open.c. */
+int document_readiness_loading_run(JSContext *realm, uint8_t *fphase, JSValue *cb, int cb_cap, JSValue *ev,
+                                   JSValue in, JSValue **out_cb, int *out_argc);
 
 /* HTML §7.5.9's PAGE SHOWING for THIS realm's Document — "initially false", set true by §13.2.7's "the end"
    when it fires `pageshow`, and read-then-cleared by §7.5.9 step 9, which fires `pagehide` only if it is true.

@@ -2507,9 +2507,9 @@ static bool document_ready_write(JSContext *ctx, int stage)
 
 /* §3.1.5's update for a caller that is not a step machine, steps 1 to 4.
    Named residual. Not covered: step 4 is synchronous, and this enqueues it (event_target_fire queues a task),
-   so a `readystatechange` listener of §8.4.1 step 18 and of abort a parser's steps 7 and 9 (§7.5.11) runs after
-   tasks queued before it. Next diff builds: those callers as step machines running doc_ready_update_run, as
-   §13.2.7 steps 4 and 11.1 do. How its absence would show: a task queued before the readiness moved running
+   so a `readystatechange` listener of abort a parser's steps 7 and 9 (§7.5.11) runs after tasks queued before
+   it. Next diff builds: §7.5.11's callers as step machines running doc_ready_update_run, as §13.2.7 steps 4 and
+   11.1 and §8.4.1 step 18 do. How its absence would show: a task queued before the readiness moved running
    before that `readystatechange` listener. */
 static void document_set_ready(JSContext *ctx, int stage)
 {
@@ -2626,13 +2626,15 @@ static JSValue *document_readiness_run(JSContext *realm, int stage)
 /* HTML §8.4.1 "Opening the input stream" step 18, "Update the current document readiness of document to 'loading'",
  * the one readiness transition another algorithm may ask for. A named entry, not a general setter: every other move
  * belongs to §13.2.7 "The end" and the lifecycle below, and §8.4.1 is the single case where a finished Document goes
- * back to loading. The `readystatechange` it fires is unobservable here, since §8.4.1 step 10 erased every listener
- * and handler. */
-void document_set_readiness_loading(JSContext *ctx)
+ * back to loading, so the reopened stream reaches §13.2.7's two tasks again. */
+int document_readiness_loading_run(JSContext *realm, uint8_t *fphase, JSValue *cb, int cb_cap, JSValue *ev,
+                                   JSValue in, JSValue **out_cb, int *out_argc)
 {
-    document_set_ready(ctx, 0);
-    document_set_dcl_queued(ctx, false);   /* the reopened stream reaches §13.2.7 again */
-    ready_flag_set(ctx, "load", false);
+    if (*fphase == 0) {
+        document_set_dcl_queued(realm, false);
+        ready_flag_set(realm, "load", false);
+    }
+    return doc_ready_update_run(realm, fphase, cb, cb_cap, ev, 0, in, out_cb, out_argc);
 }
 
 /* See document.h. It is its own fact because §13.2.7 step 4 makes the readiness "interactive" before step 7 runs
