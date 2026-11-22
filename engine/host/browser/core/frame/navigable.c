@@ -453,8 +453,8 @@ static bool child_address(JSContext *ctx, const char *url, SandboxFlags sandbox_
    and its address is all the default policy lets this run learn of it. `prov` and `driven` are the running
    path's, read once by the caller for this row and for the load, so a forked arm's destination is `forced` and
    the page's own unforked code's is `derived`. `about:` destinations fetch nothing (js_nav_load_step asks the
-   same scheme test) and are not addresses. The method is GET because neither caller has a POST arm: a form
-   submission records its own request (core/html/html_form.c) and never reaches §7.4.2.2. */
+   same scheme test) and are not addresses. The method is GET because no caller has a POST arm: a form's entity-body
+   submission records its own request (core/html/html_form.c's submit_navigate_http) and never reaches §7.4.2.2. */
 static void navigable_record_destination(JSContext *ctx, const char *addr, int prov, int driven)
 {
     JSValue v;

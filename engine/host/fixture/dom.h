@@ -568,10 +568,10 @@ static const char HTML_DOM[] =
     " catch (e) { pcr += (e && e.name === 'NotFoundError') ? 'n' : ((e instanceof TypeError) ? 'T' : 'W'); }"
     "} else { pcr += '-'; }"
     "fetch('/api/pcreach?v=pc' + pcr);"
-    /* §4.10 FORMS — a submission is a REQUEST the page's own code composes, and submit() DERIVES it without
-       sending anything, which is the rule for a state-mutating request. The value a field carries is the
-       endpoint's example value, and when it is an ATTACKER SOURCE the finding says so rather than inventing
-       one — which is why the value STATE holds a JSValue and not bytes. */
+    /* §4.10 FORMS — a submission plans a navigation, and the request it makes is on the @H surface. A field
+       holding unknown input gives the destination no bytes, so that submission is recorded and navigates
+       nothing, and the record names where the value came from rather than inventing one. The submission that
+       does navigate targets a named frame, so this document is not replaced before the rows below run. */
     "var fq = document.createElement('form'); fq.action = '/api/search';"
     "var fi = document.createElement('input'); fi.name = 'q'; fq.appendChild(fi); fi.value = state.q;"
     "var fd = document.createElement('input'); fd.name = 'off'; fd.setAttribute('disabled',''); fq.appendChild(fd);"
@@ -587,7 +587,8 @@ static const char HTML_DOM[] =
        never makes. Only an ABSENCE can prove that half. */
     "var fr = document.createElement('form'); fr.action = '/api/never'; document.body.appendChild(fr);"
     "fr.addEventListener('submit', function(e){ e.preventDefault(); }); fr.requestSubmit();"
-    "var fo = document.createElement('form'); fo.action = '/api/didsubmit';"
+    "var fof = document.createElement('iframe'); fof.name = 'fosub'; document.body.appendChild(fof);"
+    "var fo = document.createElement('form'); fo.action = '/api/didsubmit'; fo.target = 'fosub';"
     "var foi = document.createElement('input'); foi.name = 'ok'; fo.appendChild(foi);"
     "document.body.appendChild(fo); foi.value = 'rs'; fo.requestSubmit();"
     /* Web IDL §3.7.6 Attributes: an enumeration attribute's setter ignores a string outside the enumeration —

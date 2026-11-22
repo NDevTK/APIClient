@@ -156,15 +156,18 @@ static const char HTML_FORMS[] =
     /* …AND THE SAME TWO STEPS AS AN ENTRY LIST, which is the half a member read cannot state. §4.10.22.4 step
        5.6 emits one entry per option whose selectedness is true and that is not disabled, so step 1's answer IS
        `sc=a` for a select nothing selected, and step 2's is `sd=b` ALONE for one where the factory made both
-       options selected. `submit()` DERIVES the request without sending it, and a form must be CONNECTED to submit — which is why these two are appended where the
-       `/api/lfareset` select is not. An option with no `value` attribute submits its collected text, which is
-       what makes `a` and `b` readable as values at all. */
+       options selected. A form must be CONNECTED to submit, which is why these two are appended where the
+       `/api/lfareset` select is not, and each submits into a named frame of its own, because §4.10.22.3 plans a
+       navigation and a `_self` one would replace this document before the rows below run. An option with no
+       `value` attribute submits its collected text, which is what makes `a` and `b` readable as values at all. */
     "if (typeof Option !== 'undefined') {"
-    " var lsf = document.createElement('form'); lsf.action = '/api/lfasel1';"
+    " ['lfaf1', 'lfaf2'].forEach(function (n) { var f = document.createElement('iframe'); f.name = n;"
+    "   document.body.appendChild(f); });"
+    " var lsf = document.createElement('form'); lsf.action = '/api/lfasel1'; lsf.target = 'lfaf1';"
     " var ls1 = document.createElement('select'); ls1.name = 'sc';"
     " ls1.appendChild(new Option('a')); ls1.appendChild(new Option('b'));"
     " lsf.appendChild(ls1); document.body.appendChild(lsf); lsf.submit();"
-    " var lsg = document.createElement('form'); lsg.action = '/api/lfasel2';"
+    " var lsg = document.createElement('form'); lsg.action = '/api/lfasel2'; lsg.target = 'lfaf2';"
     " var ls2 = document.createElement('select'); ls2.name = 'sd';"
     " ls2.appendChild(new Option('a', 'a', true, true));"
     " ls2.appendChild(new Option('b', 'b', true, true));"

@@ -38,6 +38,8 @@
 #include "core/events/event.h"
 #include "core/events/event_target.h"
 #include "core/frame/navigable.h"
+#include "core/frame/window_features.h"
+#include "core/frame/window_proxy.h"
 #include "core/html/close_watcher.h"
 #include "core/html/constraint_validation.h"
 #include "core/html/custom_elements.h"
@@ -48,6 +50,7 @@
 #include "core/html/html_dialog.h"
 #include "core/html/html_form.h"
 #include "core/html/html_form_named.h"
+#include "core/html/hyperlink.h"   /* §4.6.5's get an element's noopener, which step 21 runs */
 #include "core/html/html_option.h"   /* §4.10.10's SELECTEDNESS, which §4.10.7's algorithm below is the writer of */
 #include "core/html/input_picker.h"
 #include "core/html/input_value.h"
@@ -859,16 +862,11 @@ static JSValue js_form_length(JSContext *ctx, JSValueConst this_val, int magic)
  * preventDefault is doing its own fetch, and recording the form's request anyway is a finding the page never
  * makes.
  *
- * THE REQUEST IS DERIVED AND NEVER SENT. A submission mutates server state by construction, and this engine's
- * rule for such a request is that its values come from the forced-exec path rather than from firing it. So an
- * `http`/`https` action ends at endpoint_record, and steps 18-25 (target, noopener, target navigable, history
- * handling) are the operands of a NAVIGATION that consequently does not happen for it.
- *
- * EVERY OTHER SCHEME NAVIGATES, AND NONE OF THEM IS AN ENDPOINT — which is why step 26's table is written out
- * below as a table rather than left as a chain of scheme comparisons. Recording an endpoint for a `mailto:` or
- * a `data:` submission would put a request the form never makes onto the @H surface, which is worse than a
- * crash; and a `javascript:` action is not a request at all but a code-execution SINK, since navigating to one
- * EXECUTES it in this document. */
+ * AN `http`/`https` ACTION PLANS A NAVIGATION, and the navigation's fetch is judged by the egress rule every
+ * request is: the page's own submission on its unforced run is sent, one on a forced path is recorded and not
+ * sent. Recording an endpoint for a `mailto:` or a `data:` submission would put a request the form never makes
+ * onto the @H surface; a `javascript:` action is a code-execution SINK, since navigating to one executes it in
+ * this document. */
 
 /* ONE ENTRY's value as display text: a concolic contributes its SHAPE, exactly as a concolic URL does when it
    reaches endpoint_record — so `input.value = location.hash` submits as `q={location.hash}` and the finding
@@ -1252,18 +1250,19 @@ static void fb_text_plain(JSContext *ctx, FormBuf *b, JSValueConst entries)
     }
 }
 
-/* An http/https submission, as far as this engine goes: DERIVE the request and record it. It is the ONE place
-   step 26's plan-to-navigate is not performed, because a submission mutates server state by construction and
-   this engine never fires one. The entries are already in the URL's query by the time this runs — see the two
-   cells below for why the POST cell puts them there too. */
-static void form_record_request(JSContext *ctx, UrlRecord *action, int method, int enctype)
+/* The request an http(s) submission's planned navigation would make, put on the @H surface where this run cannot
+   make it (submit_navigate_http names the two cases). The entries are in the URL's query: a concolic entry
+   contributes its shape (fb_value), so the record states where the value came from, which bytes could not. */
+static void submit_record_unnavigated(JSContext *ctx, UrlRecord *action, int method, int enctype)
 {
     EndpointHeader ct;
     char *serialized;
     JSValue url;
 
     serialized = url_serialize(action, /*exclude_fragment*/ false);
-    url = JS_NewString(ctx, serialized ? serialized : "");
+    CHECK(serialized != NULL, "form: OOM serializing a submission's action URL");
+    url = JS_NewString(ctx, serialized);
+    CHECK(!JS_IsException(url), "form: OOM recording a submission's action URL");
     if (method == FORM_METHOD_POST) {
         ct.name = "Content-Type";
         ct.value = form_enctype_mime(enctype);
@@ -1274,6 +1273,109 @@ static void form_record_request(JSContext *ctx, UrlRecord *action, int method, i
     }
     JS_FreeValue(ctx, url);
     free(serialized);
+}
+
+/* ---- §4.10.22.3's PLANNED NAVIGATION ---------------------------------------------------------------------------
+ *
+ * "Each form element has a planned navigation, which is either null or a task." Held as an own slot on the form's
+ * wrapper under a Symbol this file minted, holding the queued task's handle; an undefined slot is null. A slot
+ * written as a property write is captured by the COW delta, so each flow has its own, as its task queue is. */
+static JSValue g_planned_key = JS_UNDEFINED;
+static JSAtom  g_atom_planned = JS_ATOM_NULL;
+static int     g_plan_stepid = -1;
+
+static void form_planned_set(JSContext *ctx, JSValueConst form, JSValue v)
+{
+    DCHECK(g_atom_planned != JS_ATOM_NULL, "a planned navigation was written before html_form_declare minted its key");
+    JS_DefinePropertyValue(ctx, (JSValue)form, g_atom_planned, v, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+}
+
+/* The queued task's steps, plan to navigate step 4: "Set the form's planned navigation to null. Navigate
+   targetNavigable to url using the form element's node document, with historyHandling …, referrerPolicy set to
+   referrerPolicy …". Arguments: the form, targetNavigable's WindowProxy, the serialized url, referrerPolicy.
+   Named residual. Not covered: step 4.2's historyHandling (steps 24-25), userInvolvement, sourceElement,
+   documentResource and formDataEntryList, which navigable_navigate does not take. Next diff builds: those
+   operands on §7.4.2.2's navigate, the POST resource first (submit_navigate_http). Absence shows as: a
+   submission made before its document completely loaded adding a session history entry where it replaces one. */
+#define PLAN_STAGES(X) \
+    X(PLAN_NAVIGATE, "HTML §4.10.22.3 Form submission algorithm, plan to navigate step 4 (the queued element " \
+                     "task: set the form's planned navigation to null and navigate targetNavigable to url)")
+enum { PLAN_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const plan_steps[] = { PLAN_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr hdr;   /* FIRST — the driver writes the def and the operand bounds through it */
+} PlanTask;
+
+static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    PlanTask *s = stp;
+    JSValueConst form = step_arg(&s->hdr, 0), target = step_arg(&s->hdr, 1);
+    const char *url, *refpol;
+    JSValue r;
+
+    (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);
+    DCHECK(window_proxy_is(target) && JS_IsString(step_arg(&s->hdr, 2)) && JS_IsString(step_arg(&s->hdr, 3)),
+           "a form's planned navigation was queued without targetNavigable, its url or its referrer policy — "
+           "submit_plan_navigation writes all four arguments");
+    form_planned_set(ctx, form, JS_UNDEFINED);                                  /* step 4.1 */
+    url = JS_ToCString(ctx, step_arg(&s->hdr, 2));
+    refpol = JS_ToCString(ctx, step_arg(&s->hdr, 3));
+    CHECK(url != NULL && refpol != NULL, "form: OOM reading a planned navigation's url");
+    r = navigable_navigate(ctx, target, url, /*documentResource*/ NULL, refpol);   /* step 4.2 */
+    JS_FreeCString(ctx, refpol);
+    JS_FreeCString(ctx, url);
+    /* The url is the serialization of a parse, so §7.4's SyntaxError arm cannot answer it. */
+    DCHECK(window_proxy_is(r), "a form's planned navigation to a serialized URL was answered as unparsable");
+    JS_FreeValue(ctx, r);
+    return JS_STEP_DONE;
+}
+
+static const JSTrampStepDef plan_def = {
+    sizeof(PlanTask), plan_step, NULL, 0,
+    .algorithm = "HTML §4.10.22.3 Form submission algorithm — plan to navigate's queued element task",
+    .steps = plan_steps
+};
+
+/* PLAN TO NAVIGATE, steps 1-5, for a url with no POST resource: the referrer policy, the replacement of a planned
+   navigation still queued, and the element task on the DOM manipulation task source. `form` is the form's
+   wrapper, `target` targetNavigable's WindowProxy (borrowed), `url` the serialized parsed action. */
+static void submit_plan_navigation(JSContext *ctx, JSValueConst form, JSValueConst target, const char *url)
+{
+    JSValueConst argv[4];
+    JSValue fn, planned, urlv, refv;
+    JSTaskHandle handle;
+    uint64_t h;
+
+    DCHECK(g_plan_stepid >= 0, "a planned navigation was queued before html_form_declare registered its task");
+    /* Steps 1-2: the empty string, or "no-referrer" when the form's link types include `noreferrer`. */
+    refv = JS_NewString(ctx, hyperlink_link_types_include(ctx, form, "noreferrer") ? "no-referrer" : "");
+    /* Step 3: a planned navigation still standing is removed from its task queue. The removal answers 0 when
+       that task has already run, which is the standard's own no-op. */
+    if (JS_GetOwnSlot(ctx, &planned, form, g_atom_planned) > 0) {
+        if (!JS_IsUndefined(planned)) {
+            DCHECK(JS_IsBigInt(planned), "a form's planned navigation slot holds something that is not a task "
+                                         "handle — form_planned_set writes a handle or undefined");
+            JS_ToBigUint64(ctx, &h, planned);
+            JS_RemoveQueuedTask(JS_GetRuntime(ctx), (JSTaskHandle)h);
+        }
+        JS_FreeValue(ctx, planned);
+    }
+    /* Step 4. The callee is minted in the form's realm, which is the element task's document. */
+    fn = JS_NewCFunction2(ctx, NULL, "plannedNavigation", 4, JS_CFUNC_step, g_plan_stepid);
+    urlv = JS_NewString(ctx, url);
+    CHECK(!JS_IsException(fn) && !JS_IsException(urlv) && !JS_IsException(refv),
+          "form: OOM queueing a planned navigation");
+    argv[0] = form;
+    argv[1] = target;
+    argv[2] = urlv;
+    argv[3] = refv;
+    handle = JS_EnqueueCallTask(ctx, fn, 4, argv, TASK_SOURCE_DOM_MANIPULATION);
+    form_planned_set(ctx, form, JS_NewBigUint64(ctx, (uint64_t)handle));        /* step 5 */
+    JS_FreeValue(ctx, refv);
+    JS_FreeValue(ctx, urlv);
+    JS_FreeValue(ctx, fn);
 }
 
 /* §4.10.22.3's HAND-OFF TO EXTERNAL SOFTWARE — §7.4.2.3.4's navigate step for a URL "handled using a mechanism that
@@ -1609,6 +1711,68 @@ static void submit_run_cell(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed,
     free(b.s);
 }
 
+/* Whether an entry list holds a value with no bytes: a concolic entry, which fb_value writes as its shape. */
+static bool submit_entries_hold_unknown(JSValueConst entries)
+{
+    int i, n = form_data_entry_count(entries);
+
+    for (i = 0; i < n; i++)
+        if (concolic_is(form_data_entry_value(entries, i))) return true;
+    return false;
+}
+
+/* Steps 18-23 and plan to navigate for an http(s) action, after step 26's cell has written the entries into
+   `parsed`. Steps 18-20 are form_element_target, step 21 is §4.6.5's get an element's noopener over the form, and
+   step 22 is §7.3.1.7's rules (navigable_open), which do not read the url; step 23 returns when they choose no
+   navigable. A noopener traversable is created at its destination by step 22 (navigable.h) and owes no navigate.
+   Named residual. Not covered: a destination holding an unknown entry, which has no bytes for §7.4.2.2 to fetch,
+   so the run records the request and navigates nothing. Next diff builds: a navigation whose destination is
+   concolic, the same landing hyperlink.c's §4.6.5 step 11 residual names. Absence shows as: the document a
+   submission of unknown input would load contributing no @H endpoint or sink of its own. */
+static void submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed, int method, int enctype)
+{
+    JSValueConst form = s->hdr.this_val;
+    WindowFeatures feat = { false, false, false };
+    WindowType window_type;
+    bool at_destination = false, unknown = submit_entries_hold_unknown(s->entry_list);
+    size_t tlen = 0;
+    const char *tv = form_element_target(ctx, s->submitter, node_of(form), &tlen);   /* steps 18-20 */
+    char *target, *url;
+    JSValue nav;
+
+    target = lexbor_malloc(tlen + 1);
+    CHECK(target != NULL, "form: OOM copying a submission's target");
+    memcpy(target, tv ? tv : "", tlen);
+    target[tlen] = '\0';
+    url = unknown ? NULL : url_serialize(parsed, /*exclude_fragment*/ false);
+    CHECK(unknown || url != NULL, "form: OOM serializing a submission's action URL");
+    feat.noopener = hyperlink_element_noopener(ctx, form, target, tlen);            /* step 21 */
+    feat.noreferrer = hyperlink_link_types_include(ctx, form, "noreferrer");
+    nav = navigable_open(ctx, url, target, &feat, node_of(form), &window_type, &at_destination,
+                         feat.noreferrer ? "no-referrer" : "");                       /* step 22 */
+    free(target);
+    if (!window_proxy_is(nav)) {                                                       /* step 23 */
+        JS_FreeValue(ctx, nav);
+        free(url);
+        return;
+    }
+    if (unknown) {
+        submit_record_unnavigated(ctx, parsed, method, enctype);
+    } else if (method == FORM_METHOD_POST) {
+        DFAIL("a form submits as entity body — §4.10.22.3 plans to navigate given a POST resource whose request "
+              "body is the encoded entry list and whose request content-type is the enctype's MIME type, and "
+              "navigable_navigate carries only the string arm of §7.4.2.2's documentResource. Build the POST "
+              "resource arm: on navigable_navigate, the document-load job and the `document.fetch` record (method, "
+              "Content-Type and body), in engine/trusted.mjs and extension/bridge.js, and in the reply record's "
+              "identity");
+        submit_record_unnavigated(ctx, parsed, method, enctype);
+    } else if (!at_destination) {
+        submit_plan_navigation(ctx, form, nav, url);
+    }
+    JS_FreeValue(ctx, nav);
+    free(url);
+}
+
 /* §4.10.22.3's PLAN TO NAVIGATE, which every cell ends in, dispatched on the scheme that chose the row. */
 static void submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord *parsed, int method,
                                     int enctype)
@@ -1618,10 +1782,8 @@ static void submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord 
     const char *target;
     char *serialized;
 
-    /* http/https: the ONE case in which the planned navigation is not performed — it is a REQUEST, and this
-       engine derives it from the forced-exec path instead of firing it (see this section's header). */
     if (strcmp(scheme, "http") == 0 || strcmp(scheme, "https") == 0) {
-        form_record_request(ctx, parsed, method, enctype);
+        submit_navigate_http(ctx, s, parsed, method, enctype);
         return;
     }
     /* `mailto:` and `ftp:` are HANDLED EXTERNALLY, so §7.4.2.3.4's navigate hands the URL off and the navigable
@@ -1637,12 +1799,8 @@ static void submit_plan_to_navigate(JSContext *ctx, JSSubmitState *s, UrlRecord 
         form_hand_off_to_external(ctx, parsed);
         return;
     }
-    /* Everything below NAVIGATES a navigable, and §4.10.22.3 steps 18-23 are what say WHICH — formTarget, get
-       an element's target, get an element's noopener, the rules for choosing a navigable, and the return when
-       they answer null. This engine does not run them as a sequence, because until now no row needed a
-       navigable at all: the recording rows derive a request and the two hand-offs affect none. `_self` and the
-       empty string are the one target whose chosen navigable is the form's own, which is this document, so
-       that is the case the rows below can act in and the rest is named as the work it is. */
+    /* The rows below navigate this document's own navigable: `_self` and the empty string are the target the
+       `javascript:` row can act in, and the rest is named as the work it is. */
     target = form_element_target(ctx, s->submitter, node_of(s->hdr.this_val), &tlen);   /* steps 18-20 */
     if (strcmp(scheme, "javascript") == 0) {
         if (!form_target_is_self(target, tlen))
@@ -3007,6 +3165,10 @@ void html_form_declare(JSContext *ctx)
     CHECK(!JS_IsException(g_firing_key), "the firing-submission-events slot key allocation failed");
     g_atom_firing = JS_ValueToAtom(ctx, g_firing_key);
     CHECK(g_atom_firing != JS_ATOM_NULL, "the firing-submission-events slot key could not be interned");
+    g_planned_key = JS_NewSymbol(ctx, "plannedNavigation", false);
+    CHECK(!JS_IsException(g_planned_key), "the planned-navigation slot key allocation failed");
+    g_atom_planned = JS_ValueToAtom(ctx, g_planned_key);
+    CHECK(g_atom_planned != JS_ATOM_NULL, "the planned-navigation slot key could not be interned");
     /* §4.10.22.10's SubmitEvent, which step 5.6 fires; §4.10.22.11's FormDataEvent, which §4.10.22.4 step 7
        fires; and §4.10.22.4's own per-form flag key — declared from here because all three are §4.10's and
        this file is §4.10's declaration point. */
@@ -3048,6 +3210,7 @@ void html_form_declare(JSContext *ctx)
        is one because §4.10.22.4's `formdata` event is the page's code and it runs on that path too. */
     g_id_submit = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_submit_def);
     g_id_reqsubmit = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_reqsubmit_def);
+    g_plan_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &plan_def);
     /* §4.10.5.4's `value` takes a DOMString like the others, and input_value.c decides what its four modes do
        with it — including the File Upload state's throw, which reaches the page because a setter's exception
        propagates out of the args machine like any other. */
@@ -3116,4 +3279,9 @@ void html_form_free(JSRuntime *rt)
     g_atom_firing = JS_ATOM_NULL;
     JS_FreeValueRT(rt, g_firing_key);
     g_firing_key = JS_UNDEFINED;
+    JS_FreeAtomRT(rt, g_atom_planned);
+    g_atom_planned = JS_ATOM_NULL;
+    JS_FreeValueRT(rt, g_planned_key);
+    g_planned_key = JS_UNDEFINED;
+    g_plan_stepid = -1;
 }
