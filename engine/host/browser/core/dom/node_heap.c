@@ -72,6 +72,8 @@ void node_heap_attach(lxb_dom_document_t *doc)
     g_documents++;
 }
 
+size_t node_heap_documents(void) { return g_documents; }
+
 void node_heap_detach(lxb_dom_document_t *doc)
 {
     DCHECK(doc != NULL, "no document gave up its claim on the agent's DOM heap");

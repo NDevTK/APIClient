@@ -66,6 +66,11 @@ void node_heap_attach(lxb_dom_document_t *doc);
    struct free without also freeing the agent's heap out from under every other document. */
 void node_heap_detach(lxb_dom_document_t *doc);
 
+/* The documents holding a claim: each dom_document_create made and dom_document_destroy has not destroyed. Every
+   document has one owner (its host, its realm's record or a flow's delta), so a host asserts zero after its last
+   destroy, and a document whose owner never ran its destroy holds the agent's heap for the rest of the run. */
+size_t node_heap_documents(void);
+
 /* THE INVARIANT THE ABOVE ESTABLISHES, as a predicate rather than a comment — the arena half's twin of
  * name_intern.h's `dom_names_owned_by`: a node whose node document is `doc` holds no byte belonging to any
  * other document's arenas. It is EXACTLY checkable, because `lexbor_mraw_t` can answer whether a pointer is

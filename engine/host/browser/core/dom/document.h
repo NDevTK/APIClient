@@ -721,6 +721,13 @@ SandboxFlags document_active_sandbox_flags(JSContext *ctx);
    document_agent_free, which is why the two halves may run in either order. */
 void document_free(JSContext *ctx);
 
+/* The realm's active Document's tree becomes its record's, destroyed by document_free: a child navigable's tree,
+   which core/frame/navigable.c's nav_create made for this realm alone. HTML §7.5.10 "Destroying documents" lets
+   the Document go (step 7, the navigable's document state set to null) and leaves the object reachable while
+   script can name it, so the tree is released when the collector proves the realm unreachable. A host-made root
+   or joined tree is not handed over: its host destroys it after the runtime. */
+void document_own_active_tree(JSContext *ctx, lxb_html_document_t *dom);
+
 /* THE AGENT HALF — core/platform.h's third column. `document` is the ONE component with both halves, and the
    paragraph in that header about a JSContext in a signature is about the OTHER one. This releases what a C
    static holds for the whole agent: §4.5's class, its fifteen member declarations, the two realm-value slot

@@ -751,6 +751,7 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
                            about_base_url && *about_base_url ? about_base_url : NULL, is_iframe_srcdoc,
                            time_origin);
     CHECK(cctx != NULL, "the host's realm builder produced no realm for a same-origin child navigable");
+    document_own_active_tree(cctx, dom);   /* released with the realm, at its teardown's document_free */
     /* §13.2.3.2's answer and §7.7's X-Frame-Options input onto the Document they are about, which the builder
        has just created; -1 is no response, whose encoding is DOM §4.5's utf-8 default already on the record. */
     if (encoding >= 0) document_set_encoding(cctx, encoding);

@@ -27,6 +27,7 @@
 #include "browser/core/fetch/request.h"
 #include "browser/core/url/url.h"
 #include "browser/core/url/origin.h"   /* §7.1.1's same origin: the one check that decides what may join this agent */
+#include "browser/core/dom/node_heap.h"   /* node_heap_documents — the teardown asks that every document was destroyed */
 #include "browser/core/frame/window_proxy.h"
 #include "browser/core/frame/remote_location.h"
 #include "browser/core/events/broadcast_channel.h"
@@ -1929,6 +1930,10 @@ QJS_EXPORT void qjs_teardown(void)
     g_joined_n = g_joined_cap = 0;
     dom_document_destroy(g_dom);
     g_dom = NULL;
+    DCHECKF(node_heap_documents() == 0,
+            "%zu document(s) outlived the agent's teardown — the realms, the flows, the joined documents and the "
+            "root are gone, so each is a document whose owner (a child navigable's realm record, a realm's "
+            "baseline chain, a flow's delta) never ran its destroy", node_heap_documents());
     free(g_root_decoded);   /* after its Document, whose open stream borrows it */
     g_root_decoded = NULL;
     /* The last answer, this file's allocation, freed after the arrays above because it is the one host allocation

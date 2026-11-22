@@ -153,7 +153,7 @@ typedef struct Document {
     JSContext           *realm;    /* the realm this document belongs to — every document has exactly one */
     uint32_t             doc;      /* this document's handle in the world registry; its name is what crosses */
     lxb_html_document_t *dom;
-    int                  owned;    /* this record destroys `dom`: true for a document the page created */
+    int                  owned;    /* this record destroys `dom`: a baseline creation, or a child navigable's tree */
     PolicyContainer     *policy;    /* owned; NULL for a document with no browsing context */
     /* Permissions Policy §9.5's permissions policy for the navigable this Document was created in: owned, NULL for
        a document with no browsing context (HTML §4.8.5's step 1). Separate from the container, which holds §7.1.7's
@@ -5116,6 +5116,16 @@ static void doc_realm_owns(JSContext *ctx, Document *d)
     d->owned = 1;
     d->next_created = active->next_created;
     active->next_created = d;
+}
+
+void document_own_active_tree(JSContext *ctx, lxb_html_document_t *dom)
+{
+    Document *d = doc_of(ctx);
+
+    DCHECK(d != NULL && d->dom == dom && !d->owned,
+           "a realm was handed a tree that is not its active document's, or one its record already destroys — a "
+           "tree has one owner");
+    d->owned = 1;
 }
 
 /* The rest of what every document in this realm has, whoever owns its tree: the wrapper the identity map holds,

@@ -128,6 +128,7 @@
 #include "core/rendering/rendering.h"
 #include "core/html/trusted_types.h"
 #include "core/dom/node.h"
+#include "core/dom/node_heap.h"   /* node_heap_documents — the teardown asks that every document was destroyed */
 #include "core/dom/named_walk.h"
 #include "core/timing/thread_work.h"
 #include "core/dom/element.h"
@@ -8676,6 +8677,8 @@ TF_UNIT void html_scripting_flag_selftest(void)
           "text arm only when scripting mode is not Disabled, so with it Disabled this markup is a TREE. The "
           "two arms answering alike is a parser that does not read §13.2.4.5's flag at all, which every "
           "assertion above would still pass for");
+    dom_document_destroy(off);
+    dom_document_destroy(on);
 }
 
 TF_UNIT void csp_element_matching_selftest(void)
@@ -54357,6 +54360,10 @@ int main(int argc, char **argv) {
        here the frontier's deltas are released, the realm's record has been released (and cleared this tree's
        back pointer on its way out), and the runtime is gone. */
     dom_document_destroy(dom);
+    DCHECKF(node_heap_documents() == 0,
+            "%zu document(s) outlived the agent's teardown — the realm, the flows and the root are gone, so each "
+            "is a document whose owner (a child navigable's realm record, the realm's baseline chain, a flow's "
+            "delta) never ran its destroy", node_heap_documents());
     /* AND THEN A SECOND AGENT, AFTER EVERY LINE ABOVE AND NOT BEFORE THEM.
        THIS CALL STOOD ABOVE `idl_args_pool_free`, AND THE REASON GIVEN WAS THAT THE DECLARE COLUMN IT RUNS
        ALLOCATES OUT OF THAT POOL. That is right about the ALLOCATION and wrong about the LIFETIME, and it is
