@@ -3430,6 +3430,16 @@ void window_proxy_state_peer_parent(JSValueConst proxy, const char *identity)
     p->peer_parent = proxy_intern(identity);
 }
 
+bool window_proxy_parent_is_peer(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "something that is not a WindowProxy was asked whether its parent is a peer's");
+    DCHECK(p->peer_parent != NULL || !window_proxy_is(p->parent) || !window_proxy_is_remote(p->parent),
+           "a navigable holds a peer's navigable as its parent that no host stated — only a rooting states one");
+    return p->peer_parent != NULL;
+}
+
 const char *window_proxy_peer_parent(JSValueConst proxy)
 {
     const ProxyData *p = proxy_of(proxy);

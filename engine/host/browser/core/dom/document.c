@@ -4161,7 +4161,7 @@ static JSValue doc_compose_ancestor_origins(JSContext *ctx, JSValueConst parent_
  * 12.1's comparison needs the parent's origin record, which a serialization cannot carry. */
 static void doc_create_ancestor_origins(JSContext *ctx, Document *d, JSValueConst nav_proxy)
 {
-    JSValue parent_nav, container, out;
+    JSValue parent_nav = JS_UNDEFINED, container, out;
 
     /* A document with no browsing context has neither list: §7.2.4's first step finds no relevant Document and
        returns the Location's own empty list. UNDEFINED says so; an empty list would claim this Document is at the
@@ -4169,11 +4169,15 @@ static void doc_create_ancestor_origins(JSContext *ctx, Document *d, JSValueCons
     if (!window_proxy_is(nav_proxy)) return;
     /* Steps 2-3: "let parentDoc be document's container document; if parentDoc is null, then return output." A
        top-level traversable has no container, and its list is empty. */
-    parent_nav = window_proxy_parent_navigable(ctx, nav_proxy);
-    if (!window_proxy_is(parent_nav)) {
+    /* The peer arm is asked of the stated parent: the install runs on the baseline, which holds no timeline's proxy
+       for a peer's navigable (window_proxy_parent_is_peer). */
+    const bool peer_parent = window_proxy_parent_is_peer(nav_proxy);
+
+    if (!peer_parent) parent_nav = window_proxy_parent_navigable(ctx, nav_proxy);
+    if (!peer_parent && !window_proxy_is(parent_nav)) {
         out = JS_NewArray(ctx);
         CHECK(!JS_IsException(out), "§3.1.3's ancestor origins list could not be allocated");
-    } else if (window_proxy_is_remote(parent_nav)) {
+    } else if (peer_parent) {
         const char *carried = window_proxy_remote_ancestor_origins(nav_proxy);
 
         DCHECK(carried != NULL,
@@ -4479,11 +4483,8 @@ static PermissionsPolicy *document_create_permissions_policy(JSContext *ctx, JSV
     PermissionsPolicy *policy;
 
     if (!JS_IsObject(container)) {
-        JSValue parent = window_proxy_parent_navigable(ctx, nav_proxy);
-        bool remote_parent = window_proxy_is(parent) && window_proxy_is_remote(parent);
-
-        JS_FreeValue(ctx, parent);
-        if (remote_parent) {
+        /* Asked of the stated parent, for doc_create_ancestor_origins' reason. */
+        if (window_proxy_parent_is_peer(nav_proxy)) {
             const char *carried = window_proxy_remote_container(nav_proxy);
 
             DCHECK(carried != NULL,

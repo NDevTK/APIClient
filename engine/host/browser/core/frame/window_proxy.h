@@ -700,6 +700,8 @@ JSValue window_proxy_parent_navigable(JSContext *ctx, JSValueConst proxy);
    navigable's identity record (core/frame/remote_object.h), kept as text because each timeline mints its own proxy
    for a peer's navigable. Stated once, at rooting, before any timeline takes the navigable. */
 void window_proxy_state_peer_parent(JSValueConst proxy, const char *identity);
+/* Whether its §7.3.1.3 parent is a peer's navigable, in every timeline, the baseline included: the statement. */
+bool window_proxy_parent_is_peer(JSValueConst proxy);
 /* That identity, or NULL for a navigable with no stated peer parent. Borrowed (interned). */
 const char *window_proxy_peer_parent(JSValueConst proxy);
 /* The asking timeline takes it: `parent` (borrowed) is that timeline's proxy for the stated navigable, written into
