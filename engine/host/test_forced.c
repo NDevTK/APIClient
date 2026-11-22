@@ -28120,8 +28120,10 @@ TF_UNIT void probes_tuplegate(const char *js, Probe *tab, int *n) {
              "the fragment sink behind the `m` tuple did not fire: its delivery did not compose the query its "
              "path's facets need");
     fold_row(&fr_tt, &fr_why,
-             has_on && s_field(js, "innerHTML", on_src, "{\"source\":\"location.search\",\"equals\":\"?m=on&\""),
-             "the PoC does not state the query `?m=on&` its path's tuple facet and value facet compose");
+             has_on && s_field(js, "innerHTML", on_src,
+                               "{\"source\":\"" LOCATION_QUERY_SRC "\",\"equals\":\"m=on&\",\"delivery\":\"address\","
+                               "\"deliveryPrefix\":\"?\"}"),
+             "the PoC does not state the query component `m=on&` its path's tuple facet and value facet compose");
     fold_row(&ng_tt, &ng_why, !(has_ng && s_stage(js, "innerHTML", ng_src) == S_FIRED),
              "the fragment sink behind an `n` value beginning with both `a` and `b` fired, which no query "
              "delivers");
