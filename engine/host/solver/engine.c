@@ -2443,7 +2443,7 @@ static void engine_retract_span(JSContext *ctx, Flow *only)
                flow, written outside any flow's delta, and a delta that captured it would restore the entries
                when a sibling switched in. */
             cow_engine_write_begin();
-            JS_SetPropertyStr(ctx, f->perform_q, "length", JS_NewInt32(ctx, 0));
+            flow_queue_shrink(ctx, &f->perform_q, 0);
             cow_engine_write_end();
             DCHECK(flow_perform_pending(f) == 0,
                    "a flow's operation queue survived the retraction that emptied it — the park is about to "
@@ -3590,6 +3590,7 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
  * writes it outside any flow's delta (engine_perform walks every flow), and a delta that captured it would
  * truncate an entry away when a sibling switched in. */
 static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const char *token) {
+    const int at = flow_perform_pending(f);
     JSValue e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e), "engine: OOM allocating a cross-agent operation record — a dropped record is a "
                               "peer's flow suspended at the read that asked, for the rest of its process");
@@ -3601,7 +3602,7 @@ static void perform_q_push(JSContext *ctx, Flow *f, const char *record, const ch
         f->perform_q = JS_NewArray(ctx);
         CHECK(!JS_IsException(f->perform_q), "engine: OOM allocating a flow's operation queue");
     }
-    JS_SetPropertyUint32(ctx, f->perform_q, (uint32_t)flow_perform_pending(f), e);
+    JS_SetPropertyUint32(ctx, f->perform_q, (uint32_t)at, e);
     cow_engine_write_end();
 }
 
@@ -3619,7 +3620,7 @@ static JSValue perform_q_take(JSContext *ctx, Flow *f) {
     cow_engine_write_begin();
     for (i = 1; i < n; i++)
         JS_SetPropertyUint32(ctx, f->perform_q, (uint32_t)(i - 1), JS_GetPropertyUint32(ctx, f->perform_q, (uint32_t)i));
-    JS_SetPropertyStr(ctx, f->perform_q, "length", JS_NewInt32(ctx, n - 1));
+    flow_queue_shrink(ctx, &f->perform_q, n - 1);
     cow_engine_write_end();
     return e;
 }

@@ -4650,26 +4650,48 @@ Flow *flow_add(JSContext *ctx, JSValueConst fn, WorldId parent) {
    classification can be counted when the reply-side ones cannot. */
 int flow_blocked(const Flow *f) { return pending_blocked(f->pending); }
 
-/* The delivery queue's length (flow.h). Same context and tag assert as the operation queue, because it is the same
-   shape: an Array this engine appends to and nothing outside it touches. */
-int flow_deliver_pending(const Flow *f) {
+/* The length of one of a flow's engine queues (its jobs, `deliver_q`, `perform_q`): 0 for JS_UNDEFINED, which is
+   the empty queue's one representation (flow_queue_shrink). `what` names the queue for the asserts. */
+static int engine_queue_len(JSValueConst q, const char *what) {
     JSValue v;
     int n;
 
-    if (!JS_IsObject(f->deliver_q)) return 0;
-    v = JS_GetPropertyStr(pending_ctx(), f->deliver_q, "length");
-    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_INT,
-           "a flow's delivery queue has no small-integer length — it is the engine's own Array and nothing "
-           "outside it appends");
+    if (!JS_IsObject(q)) return 0;
+    v = JS_GetPropertyStr(pending_ctx(), q, "length");
+    DCHECKF(JS_VALUE_GET_TAG(v) == JS_TAG_INT,
+            "a flow's %s has no small-integer length — it is the engine's own Array and nothing outside its push "
+            "appends", what);
     n = JS_VALUE_GET_INT(v);
     JS_FreeValue(pending_ctx(), v);
+    DCHECKF(n > 0, "a flow's %s stands as an empty Array — an emptied queue is released to JS_UNDEFINED "
+                   "(flow_queue_shrink), so the Array's mint is a function of the path", what);
     return n;
+}
+
+/* An emptied queue holds no Array because a fork hands an empty queue on as JS_UNDEFINED and the next push mints
+   one, a birth on the running flow's clock (quickjs.c's js_flow_birth_retire): an empty Array left standing would
+   make that birth depend on whether the flow forked since its queue emptied, which a replay of the path does not. */
+void flow_queue_shrink(JSContext *ctx, JSValue *q, int n) {
+    DCHECK(q != NULL && JS_IsObject(*q) && n >= 0,
+           "a flow's queue was shrunk with no Array standing, or to a negative length");
+    JS_SetPropertyStr(ctx, *q, "length", JS_NewInt32(ctx, n));
+    if (n == 0) {
+        JS_FreeValue(ctx, *q);
+        *q = JS_UNDEFINED;
+    }
+}
+
+/* The delivery queue's length (flow.h). Same context and tag assert as the operation queue, because it is the same
+   shape: an Array this engine appends to and nothing outside it touches. */
+int flow_deliver_pending(const Flow *f) {
+    return engine_queue_len(f->deliver_q, "delivery queue");
 }
 
 /* The unmade-delivery FIFO (flow.h has the shape, and why all three mutators live beside the field). An entry is an
    immutable three-element [record, senderOrigin, due] Array, so append, take-from-the-front and fork are the whole
    of it. */
 void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *sender_origin, int64_t due) {
+    const int at = flow_deliver_pending(f);
     JSValue e;
 
     DCHECK(record != NULL && *record, "a routed delivery was queued with no record");
@@ -4689,7 +4711,7 @@ void flow_deliver_push(JSContext *ctx, Flow *f, const char *record, const char *
         f->deliver_q = JS_NewArray(ctx);
         CHECK(!JS_IsException(f->deliver_q), "flow: OOM allocating a flow's delivery queue");
     }
-    JS_SetPropertyUint32(ctx, f->deliver_q, (uint32_t)flow_deliver_pending(f), e);
+    JS_SetPropertyUint32(ctx, f->deliver_q, (uint32_t)at, e);
     cow_engine_write_end();
 }
 
@@ -4708,7 +4730,7 @@ JSValue flow_deliver_take(JSContext *ctx, Flow *f) {
     for (i = 1; i < n; i++)
         JS_SetPropertyUint32(ctx, f->deliver_q, (uint32_t)(i - 1),
                              JS_GetPropertyUint32(ctx, f->deliver_q, (uint32_t)i));
-    JS_SetPropertyStr(ctx, f->deliver_q, "length", JS_NewInt32(ctx, n - 1));
+    flow_queue_shrink(ctx, &f->deliver_q, n - 1);
     cow_engine_write_end();
     return e;
 }
@@ -4983,20 +5005,8 @@ static int job_is_external(JSValueConst e) {
     return ext;
 }
 
-/* One agent's queue: its length, JS_UNDEFINED being the empty queue no enqueue has minted yet. */
-static int job_queue_len(JSValueConst q) {
-    JSValue v;
-    int n;
-
-    if (!JS_IsObject(q)) return 0;
-    v = JS_GetPropertyStr(pending_ctx(), q, "length");
-    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_INT,
-           "a flow's job queue has no small-integer length — it is the engine's own Array and nothing outside "
-           "flow_job_push appends");
-    n = JS_VALUE_GET_INT(v);
-    JS_FreeValue(pending_ctx(), v);
-    return n;
-}
+/* One agent's queue: its length. */
+static int job_queue_len(JSValueConst q) { return engine_queue_len(q, "job queue"); }
 
 /* The queue of the agent the scheduler selected, which is the one a step drains. */
 static JSValue *job_queue_running(const Flow *f) {
@@ -5168,12 +5178,12 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
     JS_SetPropertyUint32(ctx, e, JOB_SEQ, JS_NewInt64(ctx, (int64_t)(seq ? seq : flow_work_seq_next())));
     for (i = 0; i < argc; i++)
         JS_SetPropertyUint32(ctx, e, (uint32_t)(JOB_HDR + i), JS_DupValue(ctx, argv[i]));
+    at = job_queue_len(*q);
     if (!JS_IsObject(*q)) {
         JS_FreeValue(ctx, *q);
         *q = JS_NewArray(ctx);
         CHECK(!JS_IsException(*q), "flow: OOM allocating a flow's job queue");
     }
-    at = job_queue_len(*q);
     /* An earlier arrival goes in front of the entries stamped after it, shifting them up by one, so the queue stays
        in stamp order; job_pick_index still takes a microtask before any task. */
     while (seq && at > 0) {
@@ -5295,7 +5305,7 @@ JSValue flow_job_take(JSContext *ctx, Flow *f) {
     cow_engine_write_begin();
     for (i = pick + 1; i < n; i++)
         JS_SetPropertyUint32(ctx, *q, (uint32_t)(i - 1), JS_GetPropertyUint32(ctx, *q, (uint32_t)i));
-    JS_SetPropertyStr(ctx, *q, "length", JS_NewInt32(ctx, n - 1));
+    flow_queue_shrink(ctx, q, n - 1);
     cow_engine_write_end();
     return e;
 }
@@ -5367,7 +5377,7 @@ int flow_job_drop_realm(JSContext *ctx, Flow *f, JSContext *realm) {
         if (mine) { JS_FreeValue(ctx, e); continue; }
         JS_SetPropertyUint32(ctx, *q, (uint32_t)keep++, e);
     }
-    JS_SetPropertyStr(ctx, *q, "length", JS_NewInt32(ctx, keep));
+    flow_queue_shrink(ctx, q, keep);
     cow_engine_write_end();
     JS_FreeValue(ctx, global);
     return n - keep;
@@ -5414,7 +5424,7 @@ int flow_job_remove(Flow *f, JSTaskHandle handle) {
             }
             JS_SetPropertyUint32(ctx, *q, (uint32_t)keep++, e);
         }
-        JS_SetPropertyStr(ctx, *q, "length", JS_NewInt32(ctx, keep));
+        flow_queue_shrink(ctx, q, keep);
         cow_engine_write_end();
     }
     DCHECK(found <= 1,
@@ -5491,7 +5501,7 @@ int flow_job_retract_external(JSContext *ctx, Flow *f) {
             }
             JS_SetPropertyUint32(ctx, *jq, (uint32_t)keep++, e);
         }
-        JS_SetPropertyStr(ctx, *jq, "length", JS_NewInt32(ctx, keep));
+        flow_queue_shrink(ctx, jq, keep);
     }
     if (back) {
         for (i = 0; i < d; i++) JS_SetPropertyUint32(ctx, q, (uint32_t)(back + i), flow_deliver_entry(f, i));
@@ -5509,17 +5519,7 @@ int flow_job_retract_external(JSContext *ctx, Flow *f) {
 /* The operation queue's length (flow.h). The context is the pending register's, for that file's reason: the
    callers that matter (the scheduler's pick, the teardown asserts) hold a Flow and nothing else. */
 int flow_perform_pending(const Flow *f) {
-    JSValue v;
-    int n;
-
-    if (!JS_IsObject(f->perform_q)) return 0;
-    v = JS_GetPropertyStr(pending_ctx(), f->perform_q, "length");
-    DCHECK(JS_VALUE_GET_TAG(v) == JS_TAG_INT,
-           "a flow's operation queue has no small-integer length — it is the engine's own Array and nothing "
-           "outside it appends");
-    n = JS_VALUE_GET_INT(v);
-    JS_FreeValue(pending_ctx(), v);
-    return n;
+    return engine_queue_len(f->perform_q, "operation queue");
 }
 
 /* And whether it owes an answer at all (flow.h). Scanned rather than counted: both halves live in structures this

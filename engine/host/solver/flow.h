@@ -1092,6 +1092,11 @@ int flow_blocked(const Flow *f);
    half, so the members that can take a task are not `flows - framed`. */
 int flow_stack_empty(const Flow *f);
 
+/* Writes a take or a removal's new length `n` to one of a flow's engine queues (an agent's jobs, `deliver_q`,
+   `perform_q`), inside the caller's engine write bracket; at 0 the Array is released and `*q` holds JS_UNDEFINED,
+   the empty queue's one representation. */
+void flow_queue_shrink(JSContext *ctx, JSValue *q, int n);
+
 /* How many routed cross-document deliveries this flow holds: the length of `deliver_q`, with one reader of the
    queue's shape. 0 for an untouched flow's JS_UNDEFINED. */
 int flow_deliver_pending(const Flow *f);
