@@ -43,6 +43,7 @@
 #include "core/idl_args.h"
 #include "core/layout/layout_job.h"
 #include "core/realm.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
 #include "solver/dom_cow.h"
 #include "solver/metrics.h"
@@ -130,7 +131,7 @@ static void range_finalizer(JSRuntime *rt, JSValue val)
     range_unregister(val);
     range_live_drop();
     range_bounds_release(rt, b);
-    free(b);
+    c_free_record(b);
 }
 
 static void range_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -416,8 +417,7 @@ static JSValue range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSVa
     obj = JS_NewObjectProtoClass(ctx, proto, g_range_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) return obj;
-    b = lexbor_calloc(1, sizeof(*b));
-    CHECK(b != NULL, "the Range record allocation failed");
+    b = c_alloc_record(sizeof *b);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     b->start_node = JS_DupValue(ctx, snode);
     b->end_node = JS_DupValue(ctx, enode);
     b->start_off = soff;

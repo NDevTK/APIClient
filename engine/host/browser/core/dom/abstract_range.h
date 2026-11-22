@@ -30,6 +30,8 @@ typedef struct RangeBounds {
 /* The per-flow COW capture list for a record that IS a RangeBounds — the same list the finalizer frees. */
 extern const CowRecord RANGE_BOUNDS_REC;
 
+/* Releases the two nodes for a finalizer that frees `b` next; writes nothing into `b`, which a finalizer running
+   inside a step has not opened (solver/c_alloc.h). */
 void range_bounds_release(JSRuntime *rt, RangeBounds *b);
 void range_bounds_mark(JSRuntime *rt, RangeBounds *b, JS_MarkFunc *mark_func);
 

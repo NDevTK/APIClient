@@ -10,8 +10,8 @@
 #include "core/dom/node.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
-#include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 static const uint16_t RANGE_BOUNDS_OFF[] = { (uint16_t)offsetof(RangeBounds, start_node),
                                              (uint16_t)offsetof(RangeBounds, end_node) };
@@ -21,8 +21,6 @@ void range_bounds_release(JSRuntime *rt, RangeBounds *b)
 {
     JS_FreeValueRT(rt, b->start_node);
     JS_FreeValueRT(rt, b->end_node);
-    b->start_node = JS_UNDEFINED;
-    b->end_node = JS_UNDEFINED;
 }
 
 void range_bounds_mark(JSRuntime *rt, RangeBounds *b, JS_MarkFunc *mark_func)
@@ -184,7 +182,7 @@ static void static_range_finalizer(JSRuntime *rt, JSValue val)
     DCHECK(b != NULL, "a StaticRange was finalized with no bounds record — both of §5.4's mints set the record "
                       "with nothing in between that could collect, so this object was built somewhere else");
     range_bounds_release(rt, b);
-    free(b);
+    c_free_record(b);
 }
 
 static void static_range_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -214,8 +212,7 @@ JSValue static_range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSVa
     obj = JS_NewObjectProtoClass(ctx, proto, g_static_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) return obj;
-    b = lexbor_calloc(1, sizeof(*b));
-    CHECK(b != NULL, "the StaticRange record allocation failed");
+    b = c_alloc_record(sizeof *b);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     b->start_node = JS_DupValue(ctx, snode);
     b->end_node = JS_DupValue(ctx, enode);
     b->start_off = soff;
@@ -310,8 +307,7 @@ static JSValue js_static_range_ctor(JSContext *ctx, JSValueConst this_val, int a
     obj = JS_NewObjectProtoClass(ctx, proto, g_static_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) { JS_FreeValue(ctx, sc); JS_FreeValue(ctx, ec); return obj; }
-    b = lexbor_calloc(1, sizeof(*b));
-    CHECK(b != NULL, "the StaticRange record allocation failed");
+    b = c_alloc_record(sizeof *b);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     /* STEP 2. A static range is exactly what it was constructed with — it never tracks the tree, which is the
        whole of what makes it different from §5.5's. */
     b->start_node = sc;
