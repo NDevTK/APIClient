@@ -80,6 +80,7 @@
 #include "core/xhr/progress_event.h"
 #include "core/xhr/xml_http_request.h"
 #include "core/timing/timer.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
 #include "solver/cow.h"
@@ -417,7 +418,7 @@ static void xhr_finalizer(JSRuntime *rt, JSValue val)
     if (!d) return;
     for (i = 0; i < sizeof(XHR_VALS) / sizeof(XHR_VALS[0]); i++)
         JS_FreeValueRT(rt, *(JSValue *)((char *)d + XHR_VALS[i]));
-    free(d);
+    c_free_record(d);
 }
 
 static void xhr_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -3933,11 +3934,10 @@ static int js_xhr_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     upload = JS_NewObjectProtoClass(ctx, proto, g_upload_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(upload)) { JS_FreeValue(ctx, obj); return -1; }
-    d = lexbor_calloc(1, sizeof *d);
-    CHECK(d != NULL, "XMLHttpRequest: OOM building an XMLHttpRequest");
+    d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     /* INITIALIZATION, NOT A WRITE — so this is the one place the twelve are assigned directly rather than
-       through xhr_set. The record is calloc'd and unreachable until JS_SetOpaque below, so no slot holds a
-       value to release and no collector can walk one; xhr_set here would free whatever calloc's zeroes decode
+       through xhr_set. The record is zeroed and unreachable until JS_SetOpaque below, so no slot holds a
+       value to release and no collector can walk one; xhr_set here would free whatever the zeroes decode
        to. Every assignment AFTER this function is a write and goes through xhr_set. */
     d->upload = upload;
     d->method = d->url = d->url_src = d->request_body = d->request_body_root = d->override_mime =
