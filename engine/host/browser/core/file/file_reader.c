@@ -74,6 +74,7 @@
 #include "core/file/blob.h"
 #include "core/file/file_reader.h"
 #include "core/xhr/progress_event.h"   /* §6.4.1 Event Summary: every event of §6 IS a ProgressEvent */
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -130,7 +131,7 @@ static FileReaderData *fr_of_for_write(JSValueConst v)
    the defect. The record and its layout are bound HERE rather than at each call, so no site can pass a slot
    from one record with the layout of another. Every write of `result` and `error` below goes through it; the
    CONSTRUCTOR does not, and that is the one honest exception: before JS_SetOpaque the record is unreachable by
-   the collector and its calloc'd slots hold no value to release.
+   the collector and its zeroed slots hold no value to release.
    THE ADDRESS PASSES THROUGH: the asserts inside are about the SLOT, so they must name the WRITE and not this
    line — see cow.h's THE SITE TRAVELS WITH THE OPERATION. */
 static void fr_set_at(JSContext *ctx, JSValueConst owner, FileReaderData *d, JSValue *slot, JSValue v,
@@ -161,7 +162,7 @@ static void fr_finalizer(JSRuntime *rt, JSValue val)
     if (!d) return;
     for (i = 0; i < sizeof(FR_VALS) / sizeof(FR_VALS[0]); i++)
         JS_FreeValueRT(rt, *(JSValue *)((char *)d + FR_VALS[i]));
-    free(d);
+    c_free_record(d);
 }
 
 static void fr_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -778,9 +779,8 @@ static JSValue js_fr_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj))
         return obj;
-    d = lexbor_calloc(1, sizeof *d);
-    CHECK(d != NULL, "FileReader: OOM building a FileReader");
-    /* §6.2's three initial values, stated rather than left to calloc: a zeroed JSValue is the NUMBER 0. */
+    d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
+    /* §6.2's three initial values, stated rather than left to the zeroed block: a zeroed JSValue is the NUMBER 0. */
     d->state = FR_EMPTY;
     d->result = JS_NULL;
     d->error = JS_NULL;
