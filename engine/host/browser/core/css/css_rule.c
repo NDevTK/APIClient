@@ -47,6 +47,7 @@
 #include "core/realm.h"
 #include "core/timing/thread_work.h"   /* a sheet's rule objects are charged as the rules built */
 #include "core/rendering/visual_update.h"   /* a rule write is a visible effect HTML §8.1.7.3 asks about */
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
 #include "solver/reclaim.h"
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
@@ -590,7 +591,7 @@ static void rule_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, r->container_conditions);
     JS_FreeValueRT(rt, r->font_family);
     JS_FreeValueRT(rt, r->feature_maps);
-    free(r);
+    c_free_record(r);
 }
 
 static void rule_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -782,8 +783,7 @@ static JSValue rule_new(JSContext *ctx, int proto_slot, uint16_t type, JSValueCo
     obj = JS_NewObjectProtoClass(ctx, proto, g_rule_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) return obj;
-    r = lexbor_calloc(1, sizeof(*r));
-    CHECK(r != NULL, "the CSS rule record allocation failed");
+    r = c_alloc_record(sizeof *r);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     r->type = type;
     r->parent_style_sheet = JS_DupValue(ctx, parent_style_sheet);
     r->parent_rule = JS_DupValue(ctx, parent_rule);
