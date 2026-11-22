@@ -874,8 +874,8 @@ void engine_set_document_done_hook(int (*fn)(JSContext *ctx, struct DocumentLoad
 
 /* The browser layer's §13.2.7 step 3, see engine.h. */
 static int (*g_parse_end_due)(JSContext *ctx);
-static void (*g_parse_end_step)(JSContext *ctx);
-void engine_set_parse_end_hooks(int (*due)(JSContext *ctx), void (*step)(JSContext *ctx))
+static JSValue *(*g_parse_end_step)(JSContext *ctx, JSContext **realm);
+void engine_set_parse_end_hooks(int (*due)(JSContext *ctx), JSValue *(*step)(JSContext *ctx, JSContext **realm))
 {
     DCHECK((due == NULL) == (step == NULL), "§13.2.7 step 3's read and perform were claimed apart");
     DCHECK(due == NULL || g_parse_end_due == NULL,
@@ -11585,13 +11585,19 @@ static int flow_step(JSContext *ctx, Flow *f) {
             /* HTML §13.2.7 "The end" step 3, "Update the current document readiness to 'interactive'", in the
                parser's own task: the program that held the last parse position has left the stack and its
                checkpoint has drained, and nothing else of this flow may start first, because step 5's spin is
-               where the event loop runs again. The update fires `readystatechange`, whose reactions are this
-               turn's checkpoint. */
+               where the event loop runs again. The update is a call installed here and resumed on this flow's
+               next step, which takes a live frame before anything else, so its `readystatechange` listener runs
+               inside step 3. */
             if (nu.arm == NEXT_PARSE_END) {
-                g_parse_end_step(ctx);
+                JSContext *realm = NULL;
+                JSValue *base;
+
+                DCHECK(flow_frame(f) == NULL, "§13.2.7 step 3 was due with a frame live — it is asked only of an "
+                                              "empty execution context stack");
+                base = g_parse_end_step(ctx, &realm);
+                DCHECK(base != NULL && realm != NULL, "§13.2.7 step 3 answered no call or no realm to run it in");
+                flow_install_base(f, realm, base);
                 g_step_unit = STEP_UNIT_PARSE_END;
-                turn_task_done = 1;
-                if (turn_continues()) continue;
                 return 0;
             }
             /* The networking task source: a rung of this ladder, not its floor. Fetch §2 Infrastructure's queue a

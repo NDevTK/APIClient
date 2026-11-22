@@ -2478,35 +2478,122 @@ static const char *const DOC_READINESS[3] = { "loading", "interactive", "complet
 static int document_readiness(JSContext *ctx);
 static void document_set_dcl_queued(JSContext *ctx, bool on);
 
-/* HTML §3.1.5's update the current document readiness, all four steps. Step 1 ("if document's current document
-   readiness equals readinessValue, then return") stops a `readystatechange` for an unchanged readiness, and makes
-   step 4 reachable only where there is a document (a realm's record starts at "loading" before its Document
-   exists). Step 4 fires `readystatechange` at the document (§3.1.1 declares `onreadystatechange`). Step 3's load
-   timing info is absent: its fields belong to Navigation Timing's `PerformanceNavigationTiming`, which this build
-   lacks.
-   Named residual. Not covered: step 4 is a bare fire, and §13.2.7 "The end" step 9 runs step 9.1's readiness update
-   and step 9.5's `load` fire in one queued task, so a `readystatechange` listener cannot suspend this transition.
-   Next diff builds: document_done_stage as a step machine, so the fire is event_target_fire_run's shape. How its
-   absence would show: a `readystatechange` listener that awaits or loops past a quantum. */
-static void document_set_ready(JSContext *ctx, int stage)
+/* HTML §3.1.5 "Reporting document loading status"' update the current document readiness, steps 1 to 3: false
+   when step 1 returns because the readiness already equals `stage` (a realm's record starts at "loading" before
+   its Document exists, so step 4 is reachable only where there is a document). Step 3's load timing info is
+   absent: its fields belong to Navigation Timing's `PerformanceNavigationTiming`, which this build lacks. */
+static bool document_ready_write(JSContext *ctx, int stage)
 {
-    Document *d = doc_here(ctx);
     JSValue rec;
 
     DCHECK(stage >= 0 && stage <= 2, "a document readiness HTML does not define");
-    if (document_readiness(ctx) == stage) return;                                 /* step 1 */
+    if (document_readiness(ctx) == stage) return false;                           /* step 1 */
     rec = realm_value_get(ctx, g_ready_slot);
     DCHECK(JS_IsObject(rec), "a realm answered for its document readiness with no record");
     JS_SetPropertyStr(ctx, rec, "stage", JS_NewInt32(ctx, stage));                /* step 2 */
     JS_FreeValue(ctx, rec);
-    DCHECK(JS_IsObject(d->doc_obj),
+    DCHECK(JS_IsObject(doc_here(ctx)->doc_obj),
            "a document's readiness moved before its `document` object existed — §3.1.5 step 4 fires "
            "`readystatechange` AT the document, so there would be no target for the event the page listens for");
-    /* No task source: §3.1.5's step 4 is a bare "fire an event named readystatechange at document", a synchronous
-       step of whichever algorithm moved the readiness, so it states the positive no-source answer. */
-    event_target_fire(ctx, d->doc_obj,                                            /* step 4 */
+    return true;
+}
+
+/* §3.1.5's update for a caller that is not a step machine, steps 1 to 4.
+   Named residual. Not covered: step 4 is synchronous, and this enqueues it (event_target_fire queues a task),
+   so a `readystatechange` listener of §8.4.1 step 18, abort a parser's steps 7 and 9 (§7.5.11) and §13.2.7
+   step 9.1 runs after tasks queued before it. Next diff builds: those three callers as step machines running
+   document_readiness_run's machine, as §13.2.7 step 3 does. How its absence would show: a task queued before
+   the readiness moved running before that `readystatechange` listener. */
+static void document_set_ready(JSContext *ctx, int stage)
+{
+    if (!document_ready_write(ctx, stage)) return;
+    event_target_fire(ctx, doc_here(ctx)->doc_obj,                                /* step 4 */
                       event_new(ctx, "readystatechange", /*bubbles*/ false, /*cancelable*/ false),
                       JS_UNDEFINED, TASK_SOURCE_NOT_A_TASK);
+}
+
+/* §3.1.5's update as a machine: steps 1 to 3 at entry, then step 4's "fire an event named readystatechange at
+   document" dispatched in place (event_target_fire_run), so its listener runs inside the algorithm that moved
+   the readiness. Arguments: the Document object, and the readiness value as an integer. */
+#define DOC_READY_STAGES(X) \
+    X(DOC_READY_FIRE, "HTML §3.1.5 \"Reporting document loading status\" update the current document readiness")
+enum { DOC_READY_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const doc_ready_steps[] = { DOC_READY_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSStepHdr   hdr;       /* first — the driver writes the def and the operand bounds through it */
+    uint8_t     fphase;    /* the dispatch's own phase, held across a suspension */
+    uint8_t     started;
+    JSValue     ev;        /* the `readystatechange` being dispatched (owned) */
+    EventFireCb cb;        /* §2.9's dispatch request buffer */
+} DocReadyRun;
+
+static void doc_ready_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    DocReadyRun *s = st;
+    int k;
+
+    if (!s->started) return;   /* the zeroed state owns nothing before its first step */
+    v->val(ctx, &s->ev);
+    STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
+}
+
+static int doc_ready_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    DocReadyRun *s = st;
+    JSValueConst doc = step_arg(&s->hdr, 0);
+    int r;
+
+    STEP_DISPATCH(DOC_READY_STAGES, s->hdr.stage, s->hdr.def->algorithm, JS_STEP_ABRUPT);
+
+    STEP_ARM(DOC_READY_FIRE);
+        if (!s->started) {
+            int32_t stage = -1;
+            int k;
+
+            s->started = 1;
+            s->fphase = 0;
+            s->ev = JS_UNDEFINED;
+            STEP_CB_FOREACH(s->cb, k) s->cb[k] = JS_UNDEFINED;
+            DCHECK(JS_IsSameValue(ctx, doc, doc_here(ctx)->doc_obj) && JS_IsNumber(step_arg(&s->hdr, 1)),
+                   "§3.1.5's machine was called with a target that is not its realm's Document, or no readiness");
+            JS_ToInt32(ctx, &stage, step_arg(&s->hdr, 1));
+            if (!document_ready_write(ctx, stage)) return JS_STEP_DONE;           /* steps 1-3 */
+            s->ev = event_new(ctx, "readystatechange", /*bubbles*/ false, /*cancelable*/ false);
+            if (JS_IsException(s->ev)) { s->ev = JS_UNDEFINED; return JS_STEP_ABRUPT; }
+        }
+        r = event_target_fire_run(ctx, &s->fphase, STEP_CB(s->cb), doc, s->ev, JS_UNDEFINED, cb_result,  /* step 4 */
+                                  NULL, out_cb, out_argc);
+        if (r > 0) return r;   /* parked inside the dispatch: a listener is the page's code */
+        JS_FreeValue(ctx, s->ev);
+        s->ev = JS_UNDEFINED;
+        return r < 0 ? JS_STEP_ABRUPT : JS_STEP_DONE;
+}
+
+static const JSTrampStepDef doc_ready_def = {
+    sizeof(DocReadyRun), doc_ready_step, NULL, 0,
+    .visit = doc_ready_visit,
+    .algorithm = "HTML §3.1.5 \"Reporting document loading status\" update the current document readiness",
+    .steps = doc_ready_steps
+};
+
+static int g_doc_ready_stepid = -1;
+
+/* A call of §3.1.5's machine over `realm`'s Document moving to `stage`, as a preemptible base (owned). */
+static JSValue *document_readiness_run(JSContext *realm, int stage)
+{
+    JSValue fn, argv[2];
+    JSValue *base;
+
+    DCHECK(g_doc_ready_stepid >= 0, "§3.1.5's machine was called before document_init registered it");
+    fn = JS_NewCFunction2(realm, NULL, "updateReadiness", 2, JS_CFUNC_step, g_doc_ready_stepid);
+    CHECK(!JS_IsException(fn), "§3.1.5: the readiness update's callee could not be allocated");
+    argv[0] = doc_here(realm)->doc_obj;
+    argv[1] = JS_NewInt32(realm, stage);
+    base = JS_FlowNewCall(realm, fn, JS_UNDEFINED, 2, (JSValueConst *)argv, false);
+    JS_FreeValue(realm, fn);
+    CHECK(base != NULL, "§3.1.5: the readiness update's frame could not be allocated");
+    return base;
 }
 
 /* HTML §8.4.1 "Opening the input stream" step 18, "Update the current document readiness of document to 'loading'",
@@ -2931,13 +3018,14 @@ int document_parse_end_due(JSContext *ctx)
 
 /* See document.h. Steps 1, 2 and 4 have nothing to do here: there is no speculative parser, and lexbor's close
    already set the insertion point to undefined and popped the stack of open elements. */
-void document_parse_end_step(JSContext *ctx)
+JSValue *document_parse_end_step(JSContext *ctx, JSContext **realm)
 {
-    JSContext *realm = document_parse_end_owed(ctx);
+    JSContext *owed = document_parse_end_owed(ctx);
 
-    DCHECK(realm != NULL, "§13.2.7 step 3 was performed with no document owing it — the scheduler asks "
-                          "document_parse_end_due and performs only on its yes");
-    document_set_ready(realm, 1);   /* step 3, which fires `readystatechange` (§3.1.5 step 4) */
+    DCHECK(owed != NULL, "§13.2.7 step 3 was performed with no document owing it — the scheduler asks "
+                         "document_parse_end_due and performs only on its yes");
+    *realm = owed;
+    return document_readiness_run(owed, 1);   /* step 3, whose §3.1.5 step 4 fires `readystatechange` */
 }
 
 int document_lifecycle_step(JSContext *ctx, DocumentLoadWalk **rest)
@@ -4589,6 +4677,10 @@ void document_init(JSContext *ctx)
        and given back once at document_agent_free (the setter asserts both). */
     engine_set_document_done_hook(document_lifecycle_step);
     engine_set_parse_end_hooks(document_parse_end_due, document_parse_end_step);   /* §13.2.7 step 3 */
+    DCHECK(g_doc_ready_stepid < 0, "§3.1.5's readiness machine was registered twice in one agent");
+    g_doc_ready_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &doc_ready_def);
+    CHECK(g_doc_ready_stepid >= 0, "§3.1.5's readiness machine could not be registered with this runtime");
+    agent_state_id("document", &g_doc_ready_stepid, "§3.1.5's readiness update machine");
     agent_state_ptr("document", &g_document_rt,
                     "the runtime §4.5's interface and its ten sub-components declared into, and the latch");
     agent_state_class("document", &g_document_class, "§4.5's interface prototype slot and brand");

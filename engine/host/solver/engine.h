@@ -193,9 +193,10 @@ struct DocumentLoadWalk;
 void engine_set_document_done_hook(int (*fn)(JSContext *ctx, struct DocumentLoadWalk **rest));
 /* HTML §13.2.7 "The end" step 3 (core/dom/document.c's document_parse_end_step), asked above the sequence once the
    execution context stack and the microtask queue are empty: it runs in the parser's own task, before step 5's
-   spin. `due` reads whether a document owes it and writes nothing; `step` performs it and is asked only on that
-   yes. One claimant at a time (asserted); NULL releases the slot. */
-void engine_set_parse_end_hooks(int (*due)(JSContext *ctx), void (*step)(JSContext *ctx));
+   spin. `due` reads whether a document owes it and writes nothing; `step` is asked only on that yes and returns
+   the step as a call base over the realm it writes to `*realm`, which the flow installs and runs next. One
+   claimant at a time (asserted); NULL releases the slot. */
+void engine_set_parse_end_hooks(int (*due)(JSContext *ctx), JSValue *(*step)(JSContext *ctx, JSContext **realm));
 /* HTML §13.2.7 "The end", asked of document `doc` in the running flow. The first is true while the document owes
    a script DOMContentLoaded waits for (step 5's list, and the parse's own scripts before it); the second while
    it owes any script `load` waits for, adding step 7's two as-soon-as-possible lists. */
