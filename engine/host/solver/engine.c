@@ -1476,7 +1476,65 @@ static int host_op_is_send(const char *op) {
     return !strncmp(op, "xhr.send\t", 9) || !strncmp(op, "document.fetch\t", 15);
 }
 
-uint32_t engine_host_request(JSContext *ctx, const char *op) {
+static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k);
+static void host_send_key_free(ReplyRecordKey *k);
+static JSValue host_request_entry_of(JSContext *ctx, Flow *f, uint32_t req, int *slot);
+
+/* The reply record `f`'s path took for its send rendezvous `e`, whose op is `op`, stamped on `e`, or 0: the
+   rendezvous half of reply_trail_recorded. The credentials mode is in the comparison, since a send's record
+   states its own. */
+static uint64_t host_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, const char *op) {
+    ReplyRecordKey k, here;
+    uint64_t id;
+
+    if (!f->resume_armed) return 0;
+    id = reply_trail_record_of(f->trail, pending_get_int(e, PEND_SLOT));
+    if (!id) return 0;
+    DCHECKF(flow_in_prefix(f),
+            "a send at slot %lld, which this path's trail answers, was made by a flow not replaying below its parked "
+            "coordinate — slots only climb on a path, so the answered send is already behind it",
+            (long long)pending_get_int(e, PEND_SLOT));
+    reply_record_key(reply_record_by_id(id), &k);
+    host_send_key(ctx, op, &here);
+    DCHECKF(!strcmp(k.method, here.method) && !strcmp(k.url, here.url) && !strcmp(k.mode, here.mode) &&
+                !strcmp(k.referrer_policy, here.referrer_policy) && !strcmp(k.referrer, here.referrer) &&
+                !strcmp(k.credentials, here.credentials) && k.has_body == here.has_body &&
+                !memcmp(k.body_digest, here.body_digest, sizeof k.body_digest),
+            "a replay's send at slot %lld asks `%s %s` where its path's send was answered by record %llu for `%s %s` "
+            "(or the two differ in mode, referrer, credentials or body) — the replay below its parked coordinate "
+            "re-executes the recorded path, so the same slot makes the same request",
+            (long long)pending_get_int(e, PEND_SLOT), here.method, here.url, (unsigned long long)id, k.method, k.url);
+    host_send_key_free(&here);
+    pending_set_int(e, PEND_REPLY_ID, (int64_t)id);
+    return id;
+}
+
+/* Answers the running flow's rendezvous `req` from the record host_trail_recorded stamped on it, if it holds one,
+   as the zone's answer is written (host_answer): a send's answer is the network's, so its completion is normal and
+   it names no timeline. A record of a null body is the network error, which a send's taker reads as one. Returns
+   whether it answered. */
+static int host_trail_serve(JSContext *ctx, uint32_t req) {
+    Flow *f = flow_running();
+    JSValue e = host_request_entry_of(ctx, f, req, NULL);
+    uint64_t id;
+
+    DCHECK(!JS_IsUndefined(e), "a rendezvous is not on its flow's register after the ask");
+    id = (uint64_t)pending_get_int(e, PEND_REPLY_ID);
+    if (!id || pending_get_int(e, PEND_HAVE_VALUE)) {
+        JS_FreeValue(ctx, e);
+        return 0;
+    }
+    pending_set(e, PEND_VALUE, reply_record_reply(ctx, reply_record_by_id(id)));
+    pending_set(e, PEND_COMPLETION, JS_NewInt32(ctx, ENGINE_COMPLETION_NORMAL));
+    pending_set(e, PEND_ANSWER_WORLD, JS_NULL);
+    pending_set(e, PEND_ANSWER_MARKS, JS_NULL);
+    reply_arrived(f, e);
+    JS_FreeValue(ctx, e);
+    return 1;
+}
+
+/* The ask half of engine_host_request: the rendezvous on the running flow's register, named `op`, and its id. */
+static uint32_t host_request_ask(JSContext *ctx, const char *op) {
     Flow *f = flow_running();
     JSValue e;
     uint32_t id;
@@ -1502,6 +1560,7 @@ uint32_t engine_host_request(JSContext *ctx, const char *op) {
        branch fork moves one and not the other. */
     pending_set_int(e, PEND_REQ, id);
     pending_set_int(e, PEND_REQ_HOST, id);
+    if (host_op_is_send(op)) (void)host_trail_recorded(ctx, f, e, op);
     JS_FreeValue(ctx, e);
     /* The machine's name is unique on its own register: engine_host_answered and engine_host_take search this
        flow only and return the first match, so two HOSTREQs under one name would hand one machine the other's
@@ -1522,15 +1581,23 @@ uint32_t engine_host_request(JSContext *ctx, const char *op) {
                            "unique", id, dups);
     }
 #endif
+    return id;
+}
+
+uint32_t engine_host_request(JSContext *ctx, const char *op) {
+    Flow *f = flow_running();
+    uint32_t id = host_request_ask(ctx, op);
+    int served = host_trail_serve(ctx, id);
+
     /* The request is what makes the flow blocked. Every caller returns JS_STEP_YIELD, which the driver re-enters
        immediately and asks nothing of (quickjs.c's arm for it), so the yield is a park only because
        preempt_hook's clause (0) sees this entry on the register. A pending kind without pending_blocked's
        agreement would turn every cross-instance read into a flow that burns the thread until the host answers,
        and the host is asked only between steps, so the answer could never arrive. Asserted here, where the
        blocking is claimed. */
-    DCHECK(flow_blocked(f), "a synchronous host request left its flow runnable — the caller returns JS_STEP_YIELD "
-                            "and re-enters at once, so an unblocked flow would spin on a question answered only "
-                            "between steps");
+    DCHECK(served || flow_blocked(f),
+           "a synchronous host request left its flow runnable — the caller returns JS_STEP_YIELD and re-enters at "
+           "once, so an unblocked flow would spin on a question answered only between steps");
     return id;
 }
 
@@ -1563,13 +1630,14 @@ static uint32_t host_request_make_async(JSContext *ctx, uint32_t id, JSValueCons
     engine_reply_owe(ctx, f, e);
     pending_mark_async(f->pending, e);
     JS_FreeValue(ctx, e);
+    (void)host_trail_serve(ctx, id);
     DCHECK(!flow_blocked(f), "an async host rendezvous left its flow blocked — the flow is meant to run on while "
                              "the zone fetches");
     return id;
 }
 
 uint32_t engine_host_request_async(JSContext *ctx, const char *op, JSValueConst deliver) {
-    return host_request_make_async(ctx, engine_host_request(ctx, op), deliver);
+    return host_request_make_async(ctx, host_request_ask(ctx, op), deliver);
 }
 
 /* Has the host answered `req`? The asking machine's re-entry read. The value is borrowed: it stays on the register
@@ -1987,22 +2055,14 @@ static char *send_record_str(JSContext *ctx, JSValueConst q, const char *k) {
     return out;
 }
 
-/* The answer `value` to send entry `p`, recorded in the reply store under the request's identity, read off the
-   entry's op as the engine wrote it, and stamped on the entry beside the park slot its ask took, so
-   engine_trail_arrivals rows it on its flow's trail. A record whose body is null is the network error (XHR §3.5.6
-   "The send() method" leaves the response one) and is recorded as JS_NULL, as engine_provide records one. */
-static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, const char *how,
-                              const char *reach, JSValueConst value) {
-    JSValue q = JS_NULL, bv = JS_NULL, rb;
+/* The identity of the network send rendezvous `op` names, read off the op as the engine wrote it, into `k`, whose
+   six strings are malloc'd and the caller's (host_send_key_free). */
+static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
+    JSValue q = JS_NULL, bv = JS_NULL;
     char *method, *mode, *policy, *referrer, *url, *cred;
     const char *b64 = NULL;
     size_t b64_n = 0;
-    ReplyRecordKey k = { 0 };
-    uint64_t id;
 
-    DCHECK(pending_get_int(p, PEND_SLOT) > 0 && pending_get_int(p, PEND_REPLY_ID) == 0,
-           "a send's answer is recorded on an entry with no park slot, or one already recorded — engine_host_request "
-           "counts the slot and a send is answered once");
     if (!strncmp(op, "document.fetch\t", 15)) {
         /* HTML §7.4.5's request, named by the fields the load job's op states: `navigate` mode with credentials
            `include`, its referrer `client`, the op's referrer policy (the fifth field), its method (the sixth),
@@ -2038,12 +2098,13 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
         url = send_record_str(ctx, q, "url"); cred = send_record_str(ctx, q, "credentials");
         bv = JS_GetPropertyStr(ctx, q, "body");
     }
-    k = (ReplyRecordKey){ method, mode, policy, referrer, url, cred, 0, { 0 } };
+    *k = (ReplyRecordKey){ method, mode, policy, referrer, url, cred, 0, { 0 } };
     if (!JS_IsNull(bv)) {
         DCHECK(JS_IsString(bv), "an xhr.send record's body is neither null nor base64 text");
         b64 = JS_ToCStringLen(ctx, &b64_n, bv);
         CHECK(b64 != NULL, "engine: OOM reading a send record's body");
     }
+    reply_record_key_body(k, NULL, 0);
     if (b64) {
         size_t n;
         uint8_t *bytes = reclaim_malloc(JS_Base64DecodedMax(b64_n) + 1);
@@ -2052,11 +2113,33 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
         CHECK(bytes != NULL, "engine: OOM reading a send record's body");
         n = JS_Base64Decode(bytes, JS_Base64DecodedMax(b64_n) + 1, b64, b64_n, &err);
         DCHECK(!err, "a send record's body is not RFC 4648 §4 base64 — xhr_request_op and the load job encode it");
-        reply_record_key_body(&k, bytes, n);
+        reply_record_key_body(k, bytes, n);
         free(bytes);
         if (!JS_IsNull(bv)) JS_FreeCString(ctx, b64);
     }
     JS_FreeValue(ctx, bv);
+    JS_FreeValue(ctx, q);
+}
+
+static void host_send_key_free(ReplyRecordKey *k) {
+    free((char *)k->method); free((char *)k->mode); free((char *)k->referrer_policy); free((char *)k->referrer);
+    free((char *)k->url); free((char *)k->credentials);
+}
+
+/* The answer `value` to send entry `p`, recorded in the reply store under the request's identity (host_send_key),
+   and stamped on the entry beside the park slot its ask took, so engine_trail_arrivals rows it on its flow's
+   trail. A record whose body is null is the network error (XHR §3.5.6 "The send() method" leaves the response
+   one) and is recorded as JS_NULL, as engine_provide records one. */
+static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, const char *how,
+                              const char *reach, JSValueConst value) {
+    JSValue rb;
+    ReplyRecordKey k;
+    uint64_t id;
+
+    DCHECK(pending_get_int(p, PEND_SLOT) > 0 && pending_get_int(p, PEND_REPLY_ID) == 0,
+           "a send's answer is recorded on an entry with no park slot, or one already recorded — engine_host_request "
+           "counts the slot and a send is answered once");
+    host_send_key(ctx, op, &k);
     rb = JS_IsObject(value) ? JS_GetPropertyStr(ctx, value, "body") : JS_NULL;
     if (!JS_IsNull(rb) && !JS_IsUndefined(rb)) {
         JSValue ul = JS_GetPropertyStr(ctx, value, "urlList");
@@ -2070,8 +2153,7 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
                           reply_how_of_token(how), JS_IsNull(rb) || JS_IsUndefined(rb) ? JS_NULL : value);
     pending_set_int(p, PEND_REPLY_ID, (int64_t)id);
     JS_FreeValue(ctx, rb);
-    JS_FreeValue(ctx, q);
-    free(method); free(mode); free(policy); free(referrer); free(url); free(cred);
+    host_send_key_free(&k);
 }
 
 /* Whether `value`, answering rendezvous `op`, is a document load's `peer` decision. It hands the asker no response:
