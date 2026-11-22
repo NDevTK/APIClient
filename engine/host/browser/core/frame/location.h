@@ -17,11 +17,19 @@
 #define LOCATION_HASH_SHAPE   "{" LOCATION_HASH_SRC "}"
 #define LOCATION_SEARCH_SRC   "location.search"
 #define LOCATION_SEARCH_SHAPE "{" LOCATION_SEARCH_SRC "}"
+/* The two components those getters are transforms of (URL §4.1 "URL representation": a URL's query and fragment
+   are each null or an ASCII string), declared as the base rows a delivery lands on. `location.search` and
+   `location.hash` are rows derived from them, so a record keeps naming the getter the page read while the
+   attacker's act is the URL serializer over the component. */
+#define LOCATION_QUERY_SRC     "url.query"
+#define LOCATION_QUERY_SHAPE   "{" LOCATION_QUERY_SRC "}"
+#define LOCATION_FRAGMENT_SRC  "url.fragment"
+#define LOCATION_FRAGMENT_SHAPE "{" LOCATION_FRAGMENT_SRC "}"
 
-/* The address an attacker opens for a document at `address` to read `src` (one of the two sources above) as
-   `read`, its §7.2.4 getter's answer with the prefix: URL §4.5's serialization of `address` with that
-   component replaced. Owned. Asserts that URL §4.4's parse of the result reads the component back as `read`,
-   so the address carries exactly what the engine's delivery answered. */
+/* The address an attacker opens for a document at `address` so that its `src` component (one of the two base
+   rows above) is `read`: URL §4.5's serialization of `address` with that component replaced by the string `read`,
+   the empty one included (`/p?`). Owned. Asserts that URL §4.4's parse of the result reads the component back as
+   `read`, so the address carries exactly what the engine's delivery answered. */
 char *location_attack_address(const char *address, const char *src, const char *read);
 
 /* Declared ONCE PER AGENT: the two attacker SOURCES this component owns and how a browser delivers each (a

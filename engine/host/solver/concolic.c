@@ -3305,15 +3305,18 @@ int concolic_src_determined(const char *src) {
    claimant's release then takes the property with the row. */
 /* A derived row carries `parent`, the declared row whose bytes carry its value, and one transform from its own
    value to its parent's: `key` (with `serialize`) for a tuple of an application/x-www-form-urlencoded list,
-   `path` for an element reached by named access over unknown markup, or `json` for the member at that path of
-   a JSON text ("" for the whole value). A row whose payload is the component's own bytes has none of them. A
+   `path` for an element reached by named access over unknown markup, `json` for the member at that path of
+   a JSON text ("" for the whole value), or `getter` for a getter whose answer its component owner computes from
+   the parent's read (a payload is solved as the component's bytes, so the transform is the identity). A row whose payload is the component's own bytes has none of them. A
    candidate walks the chain to its base (concolic_set_candidate). */
 typedef struct { const char *component; char *src; char *encode; char prefix; SourceDeliverKind deliver;
                  int principal; char *key; char *parent; char *(*serialize)(const char *s, size_t n);
-                 char *path; char *json; char *event; }
+                 char *path; char *json; char *event; int getter; }
         SourceDelivery;
 static SourceDelivery *g_srcs;
 static int g_srcs_n, g_srcs_cap;
+/* The operation concolic_new_component_serialized keeps its component read under. */
+#define COMPONENT_SERIALIZED_OP "URL §4.5 component"
 /* The precondition rows (concolic.h): a second array beside the delivery rows rather than a column of them,
    because every delivery reader (the encode set, the prefix, the carrier, concolic_deliver) matches a row by
    source and would otherwise read a precondition as a mechanism. Same claimant and give-back as g_srcs.
@@ -3570,6 +3573,7 @@ void concolic_declare_source(const char *component, const char *src, const char 
     g_srcs[g_srcs_n].path = NULL;
     g_srcs[g_srcs_n].json = NULL;
     g_srcs[g_srcs_n].event = NULL;
+    g_srcs[g_srcs_n].getter = 0;
     CHECK(g_srcs[g_srcs_n].src && g_srcs[g_srcs_n].encode, "concolic: OOM declaring a source's delivery");
     g_srcs_n++;
 }
@@ -4104,8 +4108,9 @@ static void cand_observe_delivery(Flow *f)
     flow_mark_pinned_value();
 }
 
-/* `payload` as the page reads it after the browser carried it: `at`'s prefix (a referrer's whole attacker page),
-   then each byte percent-encoded where `encode` names it or the carrier serializes it into a URL. Owned; its
+/* `payload` as the page reads it after the browser carried it: a referrer's whole attacker page, then each byte
+   percent-encoded where `encode` names it or the carrier serializes it into a URL. An address row's read is its
+   component (URL §4.1), which carries no delimiter; the getters that add one are their owner's transforms. Owned; its
    length in `*len`. */
 static char *deliver_bytes(const SourceDelivery *at, const char *encode, CarrierKind carrier, const char *payload,
                            size_t *len)
@@ -4117,8 +4122,6 @@ static char *deliver_bytes(const SourceDelivery *at, const char *encode, Carrier
     n = strlen(payload);
     out = reclaim_malloc(n * 3 + 2 + strlen(concolic_attacker_page()) + 1);
     CHECK(out != NULL, "concolic: OOM delivering a candidate");
-    /* HTML §7.2.4's search and hash getters answer "" for an empty component, so an empty payload has no prefix. */
-    if (at && at->prefix && *payload) out[o++] = at->prefix;
     /* A referrer is the attacker page's whole URL, its address before the payload included. */
     if (at && at->deliver == SRC_DELIVER_REFERRING_ADDRESS) {
         o = strlen(concolic_attacker_page());
@@ -4233,7 +4236,10 @@ static char *row_transform(int row, const char *bytes)
 {
     char *out = NULL;
 
-    if (g_srcs[row].key) {
+    if (g_srcs[row].getter) {
+        out = reclaim_strdup(bytes);
+        CHECK(out != NULL, "concolic: OOM carrying a candidate to a getter's component");
+    } else if (g_srcs[row].key) {
         char *v = g_srcs[row].serialize(bytes, strlen(bytes));
         size_t n;
 
@@ -4442,12 +4448,21 @@ static char *tuple_value(int base, const SubFacet *t)
    carry as `name=value&` (tuple_value). With a `root` the payload rides this base, so a tuple the delivery
    itself carries is left out (tuple_delivered); with none, nothing else rides it and every held tuple is
    composed here. NULL where the facets admit no such value; "" where they admit the empty one. */
+/* The row whose reads the page compares for base row `row`: the getter row its component owner derives from it
+   (whose answer begins with the component's delimiter, as `pre` in head_tokens says), else `row` itself. */
+static int facet_row(int row)
+{
+    for (int i = 0; i < g_srcs_n; i++)
+        if (g_srcs[i].getter && !strcmp(g_srcs[i].parent, g_srcs[row].src)) return i;
+    return row;
+}
+
 static char *base_head(int row, const char *root)
 {
     int n = 0, nt = 0;
     const SubFacet *fs, *ts;
     char pre = g_srcs[row].prefix, *ident, *out;
-    const char *f[1] = { g_srcs[row].src };
+    const char *f[1] = { g_srcs[facet_row(row)].src };
     HeadBuf h = { reclaim_malloc(64), 0, 64 };
 
     CHECK(h.b, "concolic: OOM composing a URL component");
@@ -4491,7 +4506,7 @@ static char *base_head(int row, const char *root)
 /* Whether the running flow filed any facet on base row `row`'s own read or on its list's tuples. */
 static int base_faceted(int row)
 {
-    const char *f[1] = { g_srcs[row].src };
+    const char *f[1] = { g_srcs[facet_row(row)].src };
     char *ident = concolic_ident_compose("s", f, 1);
     int n = 0, nt = 0;
 
@@ -4642,8 +4657,11 @@ int concolic_path_gates(const char *root,
         if (own) continue;
         c = cons_lookup(g_srcs[i].src);
         if (!c || !c->val) continue;
-        /* URL §5.1's parse yields no tuple for a name the list does not carry, which `get` answers null. */
-        if (g_srcs[i].key && c->valkind == (signed char)CONCOLIC_LIT_NULL) continue;
+        /* URL §5.1's parse yields no tuple for a name the list does not carry, which `get` answers null; a null
+           component (URL §4.1) is one the reproduction's address leaves absent, as the observed one is. */
+        if ((g_srcs[i].key || (g_srcs[i].deliver == SRC_DELIVER_ADDRESS && !g_srcs[i].parent)) &&
+            c->valkind == (signed char)CONCOLIC_LIT_NULL)
+            continue;
         found++;
         if (cb) cb(ud, g_srcs[i].src, c->val, gate_composable(i, c) && gate_beside(i, own_row));
     }
@@ -4665,16 +4683,15 @@ int concolic_path_heads(const char *root,
 
     for (int i = 0; i < g_srcs_n; i++) {
         const Cons *c;
-        char *head, *val = NULL;
+        char *val;
 
         if (i == own || !cobase_row(i) || !base_faceted(i)) continue;
         c = cons_lookup(g_srcs[i].src);
         if (c && c->val) continue;   /* a whole pin, a gate concolic_path_gates hands out */
-        if ((head = base_head(i, NULL)) != NULL) {
-            val = g_srcs[i].prefix ? shapef("%c%s", g_srcs[i].prefix, head) : reclaim_strdup(head);
-            CHECK(val != NULL, "concolic: OOM composing a base's head as a gate");
-            free(head);
-        }
+        c = cons_lookup(g_srcs[facet_row(i)].src);
+        if (c && c->val) continue;   /* …or one on the getter row the page compared */
+        /* A base row's gate is its component's bytes, which base_head answers. */
+        val = base_head(i, NULL);
         found++;
         if (cb) cb(ud, g_srcs[i].src, val, val != NULL);
         free(val);
@@ -4694,9 +4711,9 @@ char *concolic_gate_beside(const char *own, const char *src, const char *payload
         (g_srcs[row].deliver != SRC_DELIVER_ADDRESS && g_srcs[row].deliver != SRC_DELIVER_NAVIGABLE_NAME) ||
         !gate_beside(row, own_row))
         return NULL;
-    /* A keyed row's read is its tuple's value; a whole component's is the component, prefix included, which
-       concolic_set_gates takes off again. */
-    val = g_srcs[row].key || !g_srcs[row].prefix ? reclaim_strdup(payload) : shapef("%c%s", g_srcs[row].prefix, payload);
+    /* A keyed row's read is its tuple's value and a base row's its component; a getter row's is the getter's
+       answer, delimiter included, which concolic_set_gates takes off again. */
+    val = !g_srcs[row].getter ? reclaim_strdup(payload) : shapef("%c%s", g_srcs[row].prefix, payload);
     CHECK(val != NULL, "concolic: OOM composing a gate's value");
     return val;
 }
@@ -4771,9 +4788,10 @@ void concolic_set_gates(char *const *srcs, char *const *vals, char *const *heads
                 base = row_chain_walk(srcs[i], &bytes, 0);
                 CHECK(bytes != NULL, "concolic: OOM composing a gate's tuple");
             } else {
-                /* The component's value without its prefix, which the base's transform puts back. */
-                base = row;
-                bytes = reclaim_strdup(g_srcs[row].prefix && v[0] == g_srcs[row].prefix ? v + 1 : v);
+                /* A gate on a getter's row is the getter's answer, and its component is that answer without the
+                   delimiter the getter put before it (HTML §7.2.4's search and hash getters step 2). */
+                base = row_base(row);
+                bytes = reclaim_strdup(g_srcs[row].getter && v[0] == g_srcs[row].prefix ? v + 1 : v);
                 CHECK(bytes != NULL, "concolic: OOM composing a gate's component");
             }
             DCHECK(base >= 0 && !g_srcs[base].parent, "a gate's chain ends at no base row");
@@ -4882,9 +4900,8 @@ int concolic_delivered_each(void (*cb)(void *ud, const char *src, const char *ki
     return found;
 }
 
-/* A gated base's read: the composed bytes through the base's own transform. URL §6.1 URL class's search and
-   hash getters "return the empty string" for an empty component, so an empty one carries no prefix. These
-   are bytes this engine chose, as a further delivery's are. */
+/* A gated base's read: the composed bytes through the base's own transform. These are bytes this engine chose,
+   as a further delivery's are. */
 static JSValue gate_read(JSContext *ctx, int k)
 {
     int row = src_row(g_gbase_src[k], strlen(g_gbase_src[k]));
@@ -8171,8 +8188,13 @@ int concolic_kept_operands(JSValueConst v, const char *op, const JSValue **out)
 static const char *component_read(JSValueConst v, char *prefix)
 {
     const Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+    const JSValue *ops;
     int row;
 
+    /* URL §4.5's step 6 or 7 over the component's read (concolic_new_component_serialized) is that component's
+       whole read in a serialization, its delimiter included. */
+    if (c && concolic_kept_operands(v, COMPONENT_SERIALIZED_OP, &ops) == 1)
+        c = JS_GetOpaque(ops[0], g_concolic_class);
     if (!c || !c->src_self || !c->root || strcmp(c->root, CSRC(c))) return NULL;
     row = src_row(c->root, strlen(c->root));
     if (row < 0 || g_srcs[row].parent || g_srcs[row].deliver != SRC_DELIVER_ADDRESS) return NULL;
@@ -8279,6 +8301,19 @@ void concolic_declare_named_source(const char *src, const char *parent, const ch
     CHECK(g_srcs[g_srcs_n - 1].parent && g_srcs[g_srcs_n - 1].path, "concolic: OOM declaring a named-access row");
 }
 
+void concolic_declare_getter_source(const char *component, const char *src, const char *parent)
+{
+    int prow = src_row(parent, strlen(parent));
+
+    DCHECK(prow >= 0 && !g_srcs[prow].parent && g_srcs[prow].component == component,
+           "a getter row names a parent that is not a base row its own component declared");
+    if (prow < 0) return;
+    concolic_declare_source(component, src, g_srcs[prow].encode, g_srcs[prow].prefix, g_srcs[prow].deliver);
+    g_srcs[g_srcs_n - 1].parent = reclaim_strdup(parent);
+    g_srcs[g_srcs_n - 1].getter = 1;
+    CHECK(g_srcs[g_srcs_n - 1].parent, "concolic: OOM declaring a getter row");
+}
+
 /* A page-supplied name as one segment of a row's identity: bytes outside [A-Za-z0-9_-] percent-encoded, so no
    name can spell the joint separator or a brace. Owned. */
 static char *row_segment(const char *name)
@@ -8304,7 +8339,8 @@ char *concolic_source_chain(const char *root)
     char *out = NULL;
     size_t len = 0;
 
-    while (row >= 0 && g_srcs[row].parent) {
+    /* A getter row and its component are declared by their owner at its init, so the chain stops there. */
+    while (row >= 0 && g_srcs[row].parent && !g_srcs[row].getter) {
         const char *kind = g_srcs[row].key ? "k" : g_srcs[row].json ? "j" : "n";
         const char *param = g_srcs[row].key ? g_srcs[row].key : g_srcs[row].json ? g_srcs[row].json : g_srcs[row].path;
         size_t add = strlen(g_srcs[row].src) + strlen(g_srcs[row].parent) + strlen(param) + 6;
@@ -8536,9 +8572,11 @@ static int tuple_base_row(JSValueConst list)
     row = root_declared_row(root);
     own = row >= 0 && psrc && !strcmp(psrc, g_srcs[row].src);
     if (row < 0 || !psrc || g_srcs[row].deliver != SRC_DELIVER_ADDRESS || (own && g_srcs[row].prefix != '?') ||
-        (!own && g_srcs[row].parent))
+        (!own && g_srcs[row].parent && !g_srcs[row].getter))
         return -1;
-    return row;
+    /* A getter's answer is its component's bytes behind the `?` §6.2's constructor strips, so the tuples ride
+       the component. */
+    return row_base(row);
 }
 
 /* The tuples the running flow's path holds a base row's list to carry or not to (concolic_tuple_facet), keyed by
@@ -8616,6 +8654,35 @@ JSValue concolic_new_urlencoded_value(JSContext *ctx, const char *op, JSValueCon
     r = concolic_derived(ctx, src, src, src, root_whose_or_unstated(derived_root_whose(ops, 2)), ident, example);
     for (i = 0; i < 2; i++) free((char *)fields[i]);
     free(src);
+    return r;
+}
+
+JSValue concolic_new_getter_read(JSContext *ctx, const char *shape, const char *src, unsigned types,
+                                 JSValueConst component, JSValue example)
+{
+    int row = src_row(src, strlen(src));
+    const char *csrc = concolic_src_c(component);
+
+    DCHECKF(row >= 0 && g_srcs[row].getter && csrc && !strcmp(csrc, g_srcs[row].parent),
+            "the getter row `%s` was read over `%s`, which is not the component it is declared over", src,
+            csrc ? csrc : "(no src)");
+    return concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, types, example);
+}
+
+JSValue concolic_getter_pin(JSContext *ctx, const char *src)
+{
+    int row = src_row(src, strlen(src));
+
+    DCHECKF(row >= 0 && g_srcs[row].getter, "a getter's pin was asked of `%s`, which is no getter row", src);
+    return pin_of(ctx, src);
+}
+
+JSValue concolic_new_component_serialized(JSContext *ctx, JSValueConst component, JSValue example)
+{
+    JSValue r = concolic_new_derived_kept(ctx, COMPONENT_SERIALIZED_OP, &component, 1, example);
+
+    DCHECK(concolic_is(r) && component_read(r, &(char){ 0 }) != NULL,
+           "a component's serialization was minted over a value that is not a declared address component's read");
     return r;
 }
 
@@ -10453,9 +10520,16 @@ static JSValue source_mint(JSContext *ctx, const char *shape, const char *src, c
             const char *b;
             int wrote;
 
+            /* An absent component (URL §4.1's null query or fragment) is what the reproduction's address
+               leaves it at too. */
+            if (JS_IsNull(example)) {
+                wrote = concolic_pin_store(src, src, CONCOLIC_LIT_NULL, "null", JS_CONCOLIC_EQ_STRICT);
+                DCHECK(wrote, "a co-source's strict null pin wrote nothing");
+                return pin_of(ctx, src);
+            }
             DCHECK(JS_IsString(example),
-                   "a co-source's read carries an example that is not a String — cobase_row admits address "
-                   "components and the navigable's name only, whose getters answer Strings");
+                   "a co-source's read carries an example that is neither null nor a String — cobase_row admits "
+                   "address components and the navigable's name only, which are null or Strings");
             b = JS_ToCStringLen(ctx, &len, example);
             CHECK(b != NULL, "concolic: OOM reading a co-source's bytes");
             DCHECK(strlen(b) == len, "a co-source's bytes hold a NUL, which a pin's spelling cannot carry");

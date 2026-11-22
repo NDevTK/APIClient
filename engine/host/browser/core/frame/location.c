@@ -8,9 +8,10 @@
  * is NOT among them: it is exactly what a router does change, so it answers concretely for an address a
  * response was fetched from and as a DERIVATION for one the bundle computed. See loc_of_address.
  *
- * The other half is ATTACKER INPUT and is CONCOLIC: `search` and `hash` are whatever the attacker puts in the
- * URL they get someone to click, so they are domain-carrying, they must never force a branch, and they are the
- * @S sources a breakout is solved for. They are NOT the same source: the browser percent-encodes them by
+ * The other half is ATTACKER INPUT and is CONCOLIC: the address's query and fragment (URL §4.1, each null or a
+ * string) are whatever the attacker puts in the URL they get someone to click, so they are domain-carrying, and
+ * `search`, `hash` and `href` are transforms of them, the @S sources a breakout is solved for and delivered
+ * through. They are NOT the same source: the browser percent-encodes them by
  * DIFFERENT sets (verified on Chrome — both encode `< > "` and space; the FRAGMENT additionally encodes
  * backtick and NOT `'`, the special-scheme QUERY encodes `'` and NOT backtick), so a candidate that breaks out
  * through one may be dead through the other and they carry separate identities.
@@ -404,29 +405,26 @@ static char *loc_address_scheme(JSContext *ctx)
 
 char *location_attack_address(const char *address, const char *src, const char *read)
 {
-    bool query = !strcmp(src, LOCATION_SEARCH_SRC);
+    bool query = !strcmp(src, LOCATION_QUERY_SRC);
     char **part, *out;
     UrlRecord rec, back;
 
-    DCHECKF(query || !strcmp(src, LOCATION_HASH_SRC), "an attack address was asked for `%s`, which is not a "
-            "source this component declares", src);
-    DCHECKF(read[0] == '\0' || read[0] == (query ? '?' : '#'), "the delivered read `%s` of `%s` does not begin "
-            "with its component's prefix", read, src);
+    DCHECKF(query || !strcmp(src, LOCATION_FRAGMENT_SRC), "an attack address was asked for `%s`, which is not a "
+            "component this file declares", src);
     CHECK(url_parse(&rec, address, strlen(address), NULL), "an attack address is built on no URL");
     part = query ? &rec.query : &rec.fragment;
     free(*part);
-    /* §7.2.4's search and hash getters answer "" for a null component and for an empty one alike. */
-    *part = read[0] ? reclaim_strdup(read + 1) : NULL;
-    CHECK(!read[0] || *part, "location: OOM composing an attack address");
+    *part = reclaim_strdup(read);
+    CHECK(*part, "location: OOM composing an attack address");
     out = url_serialize(&rec, /*exclude_fragment*/ false);
     CHECK(out, "location: OOM serializing an attack address");
     CHECK(url_parse(&back, out, strlen(out), NULL), "an attack address does not parse back");
     {
         const char *got = query ? back.query : back.fragment;
 
-        DCHECKF(read[0] ? got && !strcmp(got, read + 1) : !got || !*got,
+        DCHECKF(got && !strcmp(got, read),
                 "the attack address `%s` reads `%s` back as `%s` where the engine's delivery answered `%s` — "
-                "the source's declared percent-encode set and URL §4.4's parse disagree", out, src,
+                "the component's declared percent-encode set and URL §4.4's parse disagree", out, src,
                 got ? got : "(null)", read);
     }
     url_record_free(&back);
@@ -434,26 +432,92 @@ char *location_attack_address(const char *address, const char *src, const char *
     return out;
 }
 
-/* THE TWO ATTACKER SOURCES, carrying the example the address actually has: the document was loaded from it, so
-   its query and fragment are observed facts, and the value stays concolic so a branch on it still forks. MINTED
-   PER READ, never once at the install: a candidate run substitutes a source with a breakout at mint time, so a
-   source minted once could never receive one. Both getters return a USVString (§7.2.4), so each mint is a
-   String in every world, and its domain is the getter's: empty, or the prefix and units the component's
-   percent-encode set leaves (URL §4.4's query and fragment states; an http(s) address's query is special). */
-static JSValue loc_source(JSContext *ctx, const UrlRecord *rec, bool want_query)
+/* THE TWO ATTACKER SOURCES are this address's query and fragment (URL §4.1: each null or a string), read as the
+   base rows a delivery lands on. The document was loaded from the address, so its component is an observed
+   fact and the example; the value stays concolic so the getters derived from it keep forking. MINTED PER READ,
+   never once at the install: a candidate run substitutes the component at its mint, so a source minted once
+   could never receive one. A delivery answers a string, which is what an attacker-produced navigation spells
+   (an empty one is `?` or `#` with nothing after it). Its domain is the units the component's percent-encode
+   set leaves (URL §4.4's query and fragment states; an http(s) address's query is special), stated on the
+   getters' rows, which are what a page compares. */
+static JSValue loc_component_read(JSContext *ctx, const UrlRecord *rec, bool want_query)
 {
-    uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
-    JSValue v;
+    const char *part = want_query ? rec->query : rec->fragment;
+    JSValue ex, pin;
 
     DCHECK(loc_attacker_addressed(ctx, rec->scheme),
            "an attacker URL source was minted for a Location whose address no attacker navigation produces");
-    v = want_query
-        ? concolic_source_wrap(ctx, LOCATION_SEARCH_SHAPE, LOCATION_SEARCH_SRC,
-                               idl_member_types("Location", "search"), loc_string(ctx, loc_component(rec, true)))
-        : concolic_source_wrap(ctx, LOCATION_HASH_SHAPE, LOCATION_HASH_SRC,
-                               idl_member_types("Location", "hash"), loc_string(ctx, loc_component(rec, false)));
+    /* A path that pinned the search or hash getter determined the component: the getter's answer without its
+       delimiter, or for "" the observed component where §7.2.4's step 2 maps it to "" too (null or empty).
+       A delivery is the attacker's bytes and is never shadowed by a pin (concolic_derived's order). */
+    pin = concolic_src_delivering(want_query ? LOCATION_QUERY_SRC : LOCATION_FRAGMENT_SRC)
+              ? JS_UNINITIALIZED
+              : concolic_getter_pin(ctx, want_query ? LOCATION_SEARCH_SRC : LOCATION_HASH_SRC);
+    if (!JS_IsUninitialized(pin)) {
+        const char *b = JS_IsString(pin) ? JS_ToCString(ctx, pin) : NULL;
+
+        DCHECK(b != NULL, "a search or hash getter was pinned to something that is not a String");
+        DCHECK(!*b || b[0] == (want_query ? '?' : '#'),
+               "a search or hash getter was pinned to a non-empty String its delimiter does not begin");
+        ex = *b ? JS_NewString(ctx, b + 1) : part && !*part ? JS_NewString(ctx, "") : JS_NULL;
+        JS_FreeCString(ctx, b);
+        JS_FreeValue(ctx, pin);
+        CHECK(!JS_IsException(ex), "location: OOM spelling a pinned component");
+        return ex;
+    }
+    ex = part ? JS_NewString(ctx, part) : JS_NULL;
+    CHECK(!JS_IsException(ex), "location: OOM spelling a component's example");
+    return want_query ? concolic_source_wrap(ctx, LOCATION_QUERY_SHAPE, LOCATION_QUERY_SRC,
+                                             CONCOLIC_TYF_NULL | CONCOLIC_TYF_STRING, ex)
+                      : concolic_source_wrap(ctx, LOCATION_FRAGMENT_SHAPE, LOCATION_FRAGMENT_SRC,
+                                             CONCOLIC_TYF_NULL | CONCOLIC_TYF_STRING, ex);
+}
+
+/* `component` (null or a String; borrowed) as `delim` and its units, or "" for null, owned: §7.2.4's search and
+   hash getters step 2 where `empty_is_absent` ("if this's url's query is either null or the empty string, return
+   the empty string"), URL §4.5 "URL serializing" steps 6 and 7 where not. */
+static char *loc_component_string(JSContext *ctx, JSValueConst component, char delim, bool empty_is_absent)
+{
+    const char *b;
+    char lead[2] = { delim, 0 }, *out;
+
+    if (JS_IsNull(component)) return loc_concat("", "");
+    DCHECK(JS_IsString(component), "an address component's value is neither null nor a String");
+    b = JS_ToCString(ctx, component);
+    CHECK(b != NULL, "location: OOM reading an address component");
+    out = empty_is_absent && !*b ? loc_concat("", "") : loc_concat(lead, b);
+    JS_FreeCString(ctx, b);
+    return out;
+}
+
+/* §7.2.4's search or hash getter over the attacker's component: the getter's transform of the component read,
+   as the read of the derived row `location.search` or `location.hash`, whose example is the transform of the
+   component's example. A delivered component (a candidate's bytes) is a String, and the getter answers its
+   transform concretely. */
+static JSValue loc_source(JSContext *ctx, const UrlRecord *rec, bool want_query)
+{
+    uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
+    JSValue part = loc_component_read(ctx, rec, want_query), ex, v;
+    char delim = want_query ? '?' : '#';
+
+    if (!concolic_is(part)) {
+        v = loc_string(ctx, loc_component_string(ctx, part, delim, true));
+        JS_FreeValue(ctx, part);
+        return v;
+    }
+    {
+        JSValue pe = concolic_example(ctx, part);
+
+        ex = concolic_example_present(part) ? loc_string(ctx, loc_component_string(ctx, pe, delim, true))
+                                            : JS_UNDEFINED;
+        JS_FreeValue(ctx, pe);
+    }
+    v = concolic_new_getter_read(ctx, want_query ? LOCATION_SEARCH_SHAPE : LOCATION_HASH_SHAPE,
+                                 want_query ? LOCATION_SEARCH_SRC : LOCATION_HASH_SRC,
+                                 idl_member_types("Location", want_query ? "search" : "hash"), part, ex);
+    JS_FreeValue(ctx, part);
     if (concolic_is(v))
-        concolic_state_url_component(ctx, v, want_query ? '?' : '#', pairs,
+        concolic_state_url_component(ctx, v, delim, pairs,
                                      url_component_units(want_query ? URL_SET_SPECIAL_QUERY : URL_SET_FRAGMENT,
                                                          pairs));
     return v;
@@ -467,18 +531,45 @@ static JSValue loc_search_or_hash(JSContext *ctx, const UrlRecord *rec, bool wan
     return loc_of_address(ctx, loc_component(rec, want_query), want_query ? "search" : "hash");
 }
 
+/* URL §4.5 "URL serializing"'s step 6 or 7 over the attacker's component: "?" or "#" and the component where it
+   is non-null, else nothing, as a derivation kept over the component read (concolic_component_reads names it
+   as that component's whole read). Consumes `part`.
+   Named residual. Not covered: the derivation's lead facet (it begins with `delim` or is empty), which
+   concolic_state_url_component states only for a non-empty body. Next diff builds: the facet with an empty body
+   admitted. Absence shows as: an href branch over the presence of `?` forking an arm the component's domain
+   rules out. */
+static JSValue loc_serialized_component(JSContext *ctx, JSValue part, char delim)
+{
+    JSValue ex = JS_UNDEFINED, v;
+
+    if (!concolic_is(part)) {
+        v = loc_string(ctx, loc_component_string(ctx, part, delim, false));
+        JS_FreeValue(ctx, part);
+        return v;
+    }
+    if (concolic_example_present(part)) {
+        JSValue pe = concolic_example(ctx, part);
+
+        ex = loc_string(ctx, loc_component_string(ctx, pe, delim, false));
+        JS_FreeValue(ctx, pe);
+    }
+    v = concolic_new_component_serialized(ctx, part, ex);
+    JS_FreeValue(ctx, part);
+    return v;
+}
+
 /* §7.2.4's href getter: URL §4.5 "URL serializing" of this Location's url, which §7.2.4's stringifier and
    DOM §4.5's `URL` (location_address_value) also answer. Its steps 6 and 7 append the query and the fragment,
-   and those are the attacker's components, so the serialization is the concatenation of the address without
-   them and the two sources above: `new URL(location.href).searchParams.get(k)` reaches the same unknown that
-   `new URLSearchParams(location.search).get(k)` does, and a candidate delivered at either mint arrives
-   through it. Where both mints hold the observed components as examples, the example is the serialization
-   itself, asserted, unless this path took an arm against the composition's own example (the false arm of
-   `location.href === '<this address>'`), which leaves it none. An address no attacker navigation produces,
-   and a computed one (a route the page pushed), derive through loc_of_address. `rec` is borrowed. */
+   and those are the attacker's components, so the serialization is the address without them followed by each
+   component's serialization (loc_serialized_component): `new URL(location.href).searchParams.get(k)` reaches
+   the same component that `new URLSearchParams(location.search).get(k)` does, and a candidate delivered at it
+   arrives through both. Where the components hold their observed values as examples, the example is the
+   serialization itself, asserted, unless this path took an arm against the composition's own example (the
+   false arm of `location.href === '<this address>'`), which leaves it none. An address no attacker navigation
+   produces, and a computed one (a route the page pushed), derive through loc_of_address. `rec` is borrowed. */
 static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
 {
-    char *query = rec->query, *prefix;
+    char *query = rec->query, *fragment = rec->fragment, *prefix;
     JSValue addr, q, h, v;
     int observed;
 
@@ -491,16 +582,20 @@ static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
     }
     JS_FreeValue(ctx, addr);
     rec->query = NULL;
+    rec->fragment = NULL;
     prefix = url_serialize(rec, /*exclude_fragment*/ true);
     rec->query = query;
-    q = loc_source(ctx, rec, true);
-    h = loc_source(ctx, rec, false);
+    rec->fragment = fragment;
+    q = loc_component_read(ctx, rec, true);
+    h = loc_component_read(ctx, rec, false);
     /* A candidate run answers a mint with the delivered bytes, the attacker's address rather than this one (a
        verification's unknown carries them as its example), and a world whose path the observed component
        contradicts holds no example of it. */
     observed = concolic_is(q) && concolic_is(h) && concolic_example_present(q) && concolic_example_present(h) &&
-               !concolic_src_delivering(LOCATION_SEARCH_SRC) && !concolic_src_delivering(LOCATION_HASH_SRC);
-    v = concolic_string_concat(ctx, concolic_string_concat(ctx, loc_string(ctx, prefix), q), h);
+               !concolic_src_delivering(LOCATION_QUERY_SRC) && !concolic_src_delivering(LOCATION_FRAGMENT_SRC);
+    v = concolic_string_concat(ctx, concolic_string_concat(ctx, loc_string(ctx, prefix),
+                                                           loc_serialized_component(ctx, q, '?')),
+                               loc_serialized_component(ctx, h, '#'));
 #if APICLIENT_DEV
     APICLIENT_UNPRICED_BLOCK
     if (observed && !(concolic_is(v) && concolic_example_state(v) == CONCOLIC_EX_CONTRADICTED)) {
@@ -510,10 +605,8 @@ static JSValue loc_href(JSContext *ctx, UrlRecord *rec)
 
         DCHECKF(want && got && !strcmp(want, got),
                 "§7.2.4's href over the address `%s` composed the example `%s` out of its query and fragment "
-                "sources — the example is URL §4.5's serialization, so the composition and the serializer "
-                "disagree about steps 6 and 7. A query or fragment empty but present is a mark the search and "
-                "hash getters answer as \"\", so the composition needs that mark as an unknown of its own",
-                want ? want : "(null)", got ? got : "(none)");
+                "components — the example is URL §4.5's serialization, so the composition and the serializer "
+                "disagree about steps 6 and 7", want ? want : "(null)", got ? got : "(none)");
         if (got) JS_FreeCString(ctx, got);
         JS_FreeValue(ctx, ex);
         free(want);
@@ -590,7 +683,7 @@ static void loc_get_visit(JSContext *ctx, void *st, JSStepVisit *v) { (void)ctx;
 static int loc_get_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                         JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
-    static const char *const SRCS[] = { LOCATION_SEARCH_SRC, LOCATION_HASH_SRC };
+    static const char *const SRCS[] = { LOCATION_QUERY_SRC, LOCATION_FRAGMENT_SRC };
     int magic = idl_step_magic(hdr);
 
     (void)st; (void)argc; (void)argv; (void)out_cb; (void)out_argc;
@@ -1621,8 +1714,12 @@ void location_init(JSContext *ctx)
     /* BOTH ARE CARRIED IN THE VICTIM'S OWN ADDRESS, which is what makes them the two single-navigation sources
        — the attacker writes one URL and the victim's load of it is the whole PoC. The component each rides is
        the `prefix` already declared, so the reproduction needs nothing this line does not already say. */
-    concolic_declare_source(LOC_COMPONENT, LOCATION_HASH_SRC, " \"<>`", '#', SRC_DELIVER_ADDRESS);
-    concolic_declare_source(LOC_COMPONENT, LOCATION_SEARCH_SRC, " \"#<>'", '?', SRC_DELIVER_ADDRESS);
+    concolic_declare_source(LOC_COMPONENT, LOCATION_FRAGMENT_SRC, " \"<>`", '#', SRC_DELIVER_ADDRESS);
+    concolic_declare_source(LOC_COMPONENT, LOCATION_QUERY_SRC, " \"#<>'", '?', SRC_DELIVER_ADDRESS);
+    /* §7.2.4's search and hash getters, the rows a page's comparisons and records name, each the transform of
+       its component read (loc_source); a candidate solved at one is delivered at its component. */
+    concolic_declare_getter_source(LOC_COMPONENT, LOCATION_HASH_SRC, LOCATION_FRAGMENT_SRC);
+    concolic_declare_getter_source(LOC_COMPONENT, LOCATION_SEARCH_SRC, LOCATION_QUERY_SRC);
 
     JS_NewClassID(JS_GetRuntime(ctx), &g_loc_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_loc_class, &d) == 0,

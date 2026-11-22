@@ -1274,6 +1274,24 @@ JSValue     concolic_new_urlencoded_value(JSContext *ctx, const char *op, JSValu
 /* The component that claims keyed rows and its URL §5.2 tuple-value serializer, which a candidate's delivery
    runs; registered once per agent, cleared with NULL, NULL at the claimant's release. */
 void        concolic_set_tuple_serializer(const char *component, char *(*serialize)(const char *s, size_t n));
+/* Declare the getter row `src` over the base row `parent` its own `component` declared: a getter whose answer that
+   component computes from the parent's read (HTML §7.2.4's search over URL §4.1's query). A candidate solved at
+   the row is delivered at the parent, its payload being the component's bytes, and the row inherits the parent's
+   encode set, delimiter and mechanism. Given back with the component's other rows. */
+void        concolic_declare_getter_source(const char *component, const char *src, const char *parent);
+/* The getter row `src`'s read (shape `{src}`, `types` its getter's), whose example the caller computed from the
+   unknown read `component` of the row's parent: a source read of the row, so a pin, a facet and a record name it
+   as they name any source. Borrowed `component`, consumed `example`. */
+JSValue     concolic_new_getter_read(JSContext *ctx, const char *shape, const char *src, unsigned types,
+                                     JSValueConst component, JSValue example);
+/* The value the running flow pinned the getter row `src` to (concretize-on-pin), or JS_UNINITIALIZED for none:
+   the component owner answers its component's read with the pin's preimage under the getter, so every getter over
+   that component agrees with the pinned one. Owned. */
+JSValue     concolic_getter_pin(JSContext *ctx, const char *src);
+/* URL §4.5 "URL serializing"'s step 6 or 7 over the unknown read `component` of a declared address component:
+   a derivation that concolic_component_reads names as that component's whole read. Borrowed `component`,
+   consumed `example` (the step run on the component's example). */
+JSValue     concolic_new_component_serialized(JSContext *ctx, JSValueConst component, JSValue example);
 /* Declare the keyed row `src`: the tuple named `key` (serialized) in the declared component `parent`. A row is a
    derivation of its root's identity, its parent and its key, so a cold-resumed candidate re-declares it from
    those before it is installed; declaring an existing row is a no-op. */
