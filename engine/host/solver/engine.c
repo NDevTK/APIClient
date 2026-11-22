@@ -10293,7 +10293,8 @@ void engine_work_settle(JSContext *ctx) {
 
 /* Brings `f`'s reply trail up to the newest record: a row for every park a record filled on its register since
    it last ran, in arrival order, at the coordinate it rests at (solver/reply_record.h). Called at a step's
-   entry: a host's reply arrives between steps, so the flow has not moved since any of them. */
+   entry, since a host's reply arrives between steps and the flow has not moved since any of them, and on an
+   unwritten stub's stand-ins at its rebuild. */
 static void engine_trail_arrivals(Flow *f) {
     uint64_t last = reply_record_last_id();
     struct { uint64_t id; int64_t slot; } *rows = NULL;
@@ -15514,8 +15515,9 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
    Named residual. Not covered: a kept ancestor nearer than the baseline, a held standby on the stub's path. Next
    diff builds: the rebuild forked off that standby (engine_cut_arm's door). Absence shows as: `prefixWorkLife`
    growing by each rebuilt member's whole path from the baseline.
-   Named residual. Not covered: a request the path made after its seed loses its last naming here, and once
-   the zone's answer has reached no flow it is asked again when the replay reaches it. Next diff builds: the stand-ins held on the member until its replay meets
+   Named residual. Not covered: a request still unanswered here loses its last naming with its stand-in, so an
+   answer arriving before the replay makes its park again reaches no flow and the replay asks again (an answer a
+   stand-in took is rowed on the trail). Next diff builds: the stand-ins held on the member until its replay meets
    its recorded coordinate. Absence shows as: a rebuilt member's request sent a second time. */
 /* The messages a rebuilt stub's history delivered (source_cut_rebuild_hold), queued on it again ahead of the ones
    it had not delivered, in delivery order: HTML §9.3.3 Posting messages queues each on the posted message task
@@ -15564,6 +15566,9 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     DCHECK(f->started == (path != NULL) && !f->paged,
            "an unwritten stub's recorded path and its start mark disagree, or its recipe is already in the park "
            "document — a stub that ran stands on its chain, and the park writes a member once");
+    /* What its stand-ins were answered while it was cold is a reply its recorded path took: rowed on its trail at
+       its parked coordinate before they go, so its replay's park is answered from the record. */
+    if (!JS_IsUndefined(stand_ins)) engine_trail_arrivals(f);
     f->pending = JS_UNDEFINED;
     flow_rebuild_begin(f);
     /* A peer's message is the one input the replay's own code does not re-cause: the stub receives again each one
