@@ -445,7 +445,8 @@ static const JSTrampStepDef js_window_deliver_def = {
     sizeof(WmDeliverTask), js_window_deliver_step, NULL, 0,
     .visit = js_window_deliver_visit,
     .algorithm = "HTML §9.3.3 the posted message task source delivery task",
-    .steps = WM_DELIVER_STEPS
+    .steps = WM_DELIVER_STEPS,
+    .host_steps = 1   /* g_deliver_fn is only ever a queued task's callee */
 };
 
 /* The routed post's index record (solver/post_index.h): every path at which the message holds one of this

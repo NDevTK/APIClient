@@ -485,7 +485,8 @@ static const JSTrampStepDef js_port_deliver_def = {
     sizeof(PortDeliverTask), js_port_deliver_step, NULL, 0,
     .visit = js_port_deliver_visit,
     .algorithm = "HTML §9.4.4 the port message queue delivery task",
-    .steps = PORT_DELIVER_STEPS
+    .steps = PORT_DELIVER_STEPS,
+    .host_steps = 1   /* g_deliver_fn is only ever a queued task's callee */
 };
 
 /* Enqueue one delivery task for `port`. One task per message, so a queue enabled with three messages in it
