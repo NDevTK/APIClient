@@ -5239,7 +5239,7 @@ static const char REPLY_ARRIVES[] = "(a reply arrives)";
    reach the end of. A read. */
 static int flow_reply_held(const Flow *f) {
     DCHECK(flow_running() == f, "a reply's hold was read while another flow's decision state was loaded");
-    return f->replies_landed == f->replies_taken && decide_arrival_ahead(REPLY_ARRIVES, f->replies_taken + 1);
+    return f->replies_landed == f->pc.replies_taken && decide_arrival_ahead(REPLY_ARRIVES, f->pc.replies_taken + 1);
 }
 
 /* The page write program park `e` was made at (pending_park_request). */
@@ -5449,10 +5449,10 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
         JSValue pv;
         int kind;
 
-        DCHECK(f->replies_landed == f->replies_taken + 1,
+        DCHECK(f->replies_landed == f->pc.replies_taken + 1,
                "a reply was delivered whose arrival this timeline has not recorded — the delivery arm lands it "
                "(decide_arrival_landed) before its race and its delivery");
-        f->replies_taken++;
+        f->pc.replies_taken++;
         /* No entry is delivered while a settle of this register is still parked: its reactions are not queued
            yet (27.5.1.4 FulfillPromise step 7), and anything delivered first would enqueue ahead of them. Both
            homes of a park are asked (on the Flow while switched out, in the runtime's FIFO while switched in), as
@@ -6272,7 +6272,6 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
            "so the fork came from inside the compiler or the mark outlived its row's compile");
     DCHECK(!sib->in_compile, "a freshly built sibling already stands inside a compile");
     sib->spin_row = parent->spin_row;
-    sib->replies_taken = parent->replies_taken;
     sib->replies_landed = parent->replies_landed;
     sib->timers_at_step_end = parent->timers_at_step_end;
     sib->unit_seq = parent->unit_seq;
@@ -6292,7 +6291,7 @@ static Flow *engine_sibling_assemble(JSContext *ctx, Flow *parent, JSValue *clon
     sib->pin_blob = pin_blob;
     sib->born_work = sib->pc.path_work;
     decide_blob_stats(dec_blob, &sib->born_dec, NULL);
-    sib->born_replies = sib->replies_taken;
+    sib->born_replies = sib->pc.replies_taken;
     /* The @S substitution travels too: the sibling resumes the same candidate session from the fork point, in a
        heap where the payload was already read, into the other arm. Without `cand_src` solve_flow_begin (which
        installs the running flow's substitution unconditionally) would re-read the source as an ordinary concolic
@@ -11509,8 +11508,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
             /* The arrival lands first, once: its slot is where a replay takes this reply, and the race's
                questions over it follow the slot. */
             if ((nu.arm == NEXT_DEADLINE_RACE || nu.arm == NEXT_DELIVER_REPLY) &&
-                f->replies_landed == f->replies_taken) {
-                decide_arrival_landed(REPLY_ARRIVES, f->replies_taken + 1);
+                f->replies_landed == f->pc.replies_taken) {
+                decide_arrival_landed(REPLY_ARRIVES, f->pc.replies_taken + 1);
                 f->replies_landed++;
             }
             if (nu.arm == NEXT_DEADLINE_RACE) {
@@ -14252,6 +14251,7 @@ static void engine_owners_walk(EngineOwners *w) {
 
         long before = w->heads.entries + w->heads.pod + w->heads.rec, head, dec_n = 0, recipe;
         int64_t rework;
+        const FlowPathCounters *reached;
 
         const void *dom = f == flow_running() ? dom_buf_current(NULL, NULL) : f->dom;
 
@@ -14274,13 +14274,14 @@ static void engine_owners_walk(EngineOwners *w) {
                                  : s ? (long)(s->g_n + s->head_n + (size_t)s->track_n) : 0;
         /* A rebuilt member replaying below its recorded coordinate has reached that coordinate already: its path
            counters restart at the rebuild, its birth does not. */
-        rework = (flow_in_prefix(f) ? f->resume_pc.path_work : f->pc.path_work) - f->born_work;
+        reached = flow_in_prefix(f) ? &f->resume_pc : &f->pc;
+        rework = reached->path_work - f->born_work;
         DCHECKF(head >= 0 && f->born < FLOW_BORN_N && rework >= 0 && dec_n >= f->born_dec &&
-                f->replies_taken >= f->born_replies, "a member's snapshot measured %ld bytes, its birth is %d, or "
-                "its path ran backwards since birth (work %lld, decisions %ld from %ld, replies %u from %u)", head,
-                (int)f->born, (long long)rework, dec_n, f->born_dec, f->replies_taken, f->born_replies);
+                reached->replies_taken >= f->born_replies, "a member's snapshot measured %ld bytes, its birth is %d, "
+                "or its path ran backwards since birth (work %lld, decisions %ld from %ld, replies %u from %u)", head,
+                (int)f->born, (long long)rework, dec_n, f->born_dec, reached->replies_taken, f->born_replies);
         recipe = (dec_n - f->born_dec) * decide_slot_bytes() +
-                 (long)(f->replies_taken - f->born_replies) * ENGINE_REPLY_DIGEST_BYTES;
+                 (long)(reached->replies_taken - f->born_replies) * ENGINE_REPLY_DIGEST_BYTES;
         w->members_n++;
         w->rework += rework;
         engine_member_bucket(&w->snap_bits[engine_bit_length(head)], head, recipe);

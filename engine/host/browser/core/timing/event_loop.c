@@ -510,7 +510,7 @@ static int el_deadline_before_next_arrival(JSContext *ctx, JSValueConst when, co
     JSValue arrival, example = JS_UNDEFINED;
     int first;
 
-    snprintf(src, sizeof src, "%s, number %u", EL_ARRIVAL, (unsigned)f->replies_taken + 1);
+    snprintf(src, sizeof src, "%s, number %u", EL_ARRIVAL, (unsigned)f->pc.replies_taken + 1);
     snprintf(shape, sizeof shape, "{%s}", src);   /* a source's shape is its provenance in braces */
     if (answered || due > 0) {
         JSValue now = event_loop_now(ctx);

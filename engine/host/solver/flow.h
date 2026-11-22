@@ -182,10 +182,12 @@ typedef struct FlowAgent {
    reply_skip: the work an idle flow's reply clock moved to reach its next due point, or with an event loop jump
      to a deadline (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
    birth_share: the path's births' share of the collector work not yet a whole unit, in 1024ths (quickjs.h's
-     JS_FlowBirthShareRead); the interpreter holds it while the flow is switched in. */
+     JS_FlowBirthShareRead); the interpreter holds it while the flow is switched in.
+   replies_taken: the replies the timeline has taken (flow_deliver_one_reply), the ordinal of the next arrival,
+     which names the unknown a timer's deadline is raced against (event_loop_deadline_first). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
-    X(int64_t, stand_moves) X(int64_t, reply_skip) X(int64_t, birth_share)
+    X(int64_t, stand_moves) X(int64_t, reply_skip) X(int64_t, birth_share) X(uint32_t, replies_taken)
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #undef FLOW_PATH_COUNTER_FIELD
@@ -201,7 +203,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(unsigned char, owed, 0, 1) X(int, paint_owed, 0, 1) X(int, delivery_contradicted, 0, 1) \
     X(int, cand_measured, 0, 1) X(int, path_forced, 0, 1) X(int, forced_by, 0, FLOW_FORCED_BY_N - 1) \
     X(int, path_pinned, 0, 1) \
-    X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) X(uint32_t, replies_taken, 0, UINT32_MAX) \
+    X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) \
     X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
     X(uint64_t, agents[0].work, 0, INT64_MAX) X(int, route_reads_lo, 0, INT32_MAX) \
     X(int, route_reads_hi, 0, INT32_MAX) X(int, route_slots_end, 0, INT32_MAX)
@@ -748,11 +750,7 @@ typedef struct Flow {
     /* The `dyn_id` of the row whose HTML §13.2.7 step 5.1 spin of the event loop has run, so the row's own
        continuation is not spun again; 0 names no row. A fork carries it; a replay re-derives it. */
     uint64_t spin_row;
-    /* How many replies this timeline has taken (flow_deliver_one_reply): the ordinal of the next arrival, which
-       names the unknown a timer's deadline is raced against (event_loop_deadline_first). A fork carries it; a
-       replay re-derives it. */
-    uint32_t replies_taken;
-    /* How many arrivals this timeline has recorded as landed (decide_arrival_landed): `replies_taken`, or one
+    /* How many arrivals this timeline has recorded as landed (decide_arrival_landed): `pc.replies_taken`, or one
        more while the next reply has landed and a deadline its race put first runs before the delivery. A fork
        carries it; a replay re-derives it. */
     uint32_t replies_landed;
@@ -987,7 +985,8 @@ typedef struct Flow {
        chain's length and its replies taken. What it ran since is `born_work` short of its coordinate, re-derived
        by re-executing from its parent's segment, and the inputs that re-execution reads are the decisions and
        replies since. Observations for the census; no weight term reads them. Written at the assembly; a replay
-       that leaves its recorded path below the birth lowers `born_dec` to the cut (flow_born_cut). */
+       that leaves its recorded path below the birth lowers `born_dec` and `born_replies` to the cut
+       (flow_born_cut). */
     int64_t born_work;
     long born_dec;
     uint32_t born_replies;
@@ -2268,7 +2267,7 @@ void  flow_note_env_slot(int slot, const char *name);
 void  flow_priced_truncate(int c);
 /* The running flow's decision chain now ends at slot `c` (decide.c's dec_leave_path): a replay that left its
    recorded path below the member's birth shares only `c` slots with its parent, so its birth coordinate's
-   decision count (Flow::born_dec) is lowered to `c`. */
+   decision count (Flow::born_dec) is lowered to `c`, and its reply count to the replies the replay has taken. */
 void  flow_born_cut(int c);
 /* An owned copy of a flow's priced decisions at one instant: its reads' names in order and its slot lists, names
    interned (flow_priced_name). A search freezes its route's with the path (solve.c's cand_learn_path). */

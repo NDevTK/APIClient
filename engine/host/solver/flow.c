@@ -2807,7 +2807,9 @@ void flow_born_cut(int c) {
     Flow *f = g_running;
 
     DCHECK(f != NULL && c >= 0, "a birth coordinate was cut with no flow running or below slot 0");
-    if (f->born_dec > c) f->born_dec = c;
+    if (f->born_dec <= c) return;
+    f->born_dec = c;
+    if (f->born_replies > f->pc.replies_taken) f->born_replies = f->pc.replies_taken;
 }
 
 struct FlowPricedRoute {
@@ -3651,7 +3653,7 @@ void flow_rebuild_begin(Flow *f) {
     f->delivery_contradicted = 0; f->cand_measured = 0; f->path_forced = 0; f->forced_by = 0;
     f->path_pinned = 0;
     f->path_peer_driven = 0; f->path_peer_pinned = 0;
-    f->replies_taken = 0; f->replies_landed = 0; f->timers_at_step_end = -1;
+    f->replies_landed = 0; f->timers_at_step_end = -1;
     f->spin_row = 0; f->last_compiled = -1;
     f->dispatch_due = 0; f->call_pos = 0; f->orphan_argc = 0;
     f->orphan_walk_gen = 0; f->orphan_memo_owed = 0; f->orphan_walk_read = 0;
@@ -4417,7 +4419,6 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->orphan_claim_fn = JS_UNDEFINED;
     f->last_compiled = -1;   /* nothing compiled yet; see the no-replay DCHECK at the compile site */
     f->spin_row = 0;
-    f->replies_taken = 0;
     f->replies_landed = 0;
     f->timers_at_step_end = -1;
     f->world = w;
