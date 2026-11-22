@@ -1218,7 +1218,7 @@ static void flow_agent_switch(JSContext *ctx, Flow *f, int i)
    AN AGENT STANDING THERE KEEPS THE THREAD until the operation ends, so no agent off the forking chain is ever
    inside one: a fork of the flow clones every other agent's base and parks (flow_agents_fork), and that clone
    cannot wait the way a rung on the forking chain does. Each operation ends within its own agent's work, bounded
-   by its input: HTML §8.5.4's fragment parse at its placement (FRAG_DONE), its XML half at the end of the parse,
+   by its input: HTML §8.5.5's fragment parse at its placement (FRAG_DONE), its XML half at the end of the parse,
    a §7.4 step 14 text or XML document load at the end of the decoded entity (an HTML load is forkable at every
    item); js_idl_args_unforkable only forwards.
    Named residual. Not covered: those three are engine passes over page-grown input held as atomic sections,

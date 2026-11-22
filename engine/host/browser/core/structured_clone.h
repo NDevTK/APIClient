@@ -5,13 +5,13 @@
 
 #include "quickjs.h"
 
-/* §2.7.10's `structuredClone` global. The DECLARATION is the agent's — `structuredClone(any value, optional
+/* §2.7.11's `structuredClone` global. The DECLARATION is the agent's — `structuredClone(any value, optional
    StructuredSerializeOptions options = {})` names a dictionary whose `transfer` member is a `sequence<object>`,
    and every part of reading one is the page's code, so it is converted by the one IDL machine and not by this
    file. This used to be a bare JS_NewCFunction with no declaration at all — the only component in PLATFORM
    whose declare column was NULL — and its body read `options.transfer` with JS_GetPropertyStr from C. */
 void structured_clone_init(JSContext *ctx);
-/* THE INSTALL IS NOT DECLARED HERE AND THAT IS THE POINT, not an omission. §2.7.10 declares the member on
+/* THE INSTALL IS NOT DECLARED HERE AND THAT IS THE POINT, not an omission. §2.7.11 declares the member on
    `partial interface mixin WindowOrWorkerGlobalScope`, so Web IDL §3.7.3 "Interface prototype object" decides
    which of TWO objects it lands on, and the answer differs per REALM — which means no caller outside this file
    can be handed the target. The install is therefore a per-realm intrinsic this file registers at
@@ -19,7 +19,7 @@ void structured_clone_init(JSContext *ctx);
    core/timing/performance.c register theirs, and core/platform.c's row keeps only its DECLARE and RELEASE
    halves. A re-exported `structured_clone_install(ctx, global)` would be an install whose caller has already
    decided the object, which is the question §3.7.3 exists to ask. */
-/* Agent teardown — core/platform.h's release column. It gives back §2.7.10's pool entry and the registry of
+/* Agent teardown — core/platform.h's release column. It gives back §2.7.11's pool entry and the registry of
    transferable interfaces below, which is the AGENT's: a count carried into a second agent is a platform that
    reports interfaces registered by a runtime that no longer exists. */
 void structured_clone_free(JSRuntime *rt);
@@ -30,7 +30,7 @@ void structured_clone_free(JSRuntime *rt);
    DOMException live for a value §2.7 refuses (a function, a Proxy, a Promise, a Symbol, a platform object).
    THE LAST ENTRY IS THE ONES WITH NO ROW, WHICH IS THE STANDARD'S ANSWER AND NOT THIS ENGINE'S: HTML §2.7.1
    "Serializable objects" says a platform object IS serializable "if their primary interface is decorated with
-   the [Serializable] IDL extended attribute", and HTML §2.7.3 step 20 refuses only the ones that are not. A
+   the [Serializable] IDL extended attribute", and HTML §2.7.4 step 20 refuses only the ones that are not. A
    registered interface takes step 19 instead — see the §2.7.1 block below. THIS SENTENCE USED TO READ THAT
    EVERY platform object is refused because §2.7.1 had no arm in this engine at all, and it is rewritten rather
    than dropped because a reader who finds the seam and re-derives the old reason will re-add the refusal to
@@ -58,7 +58,7 @@ void structured_data_free(JSContext *ctx, StructuredData *d);
  * object in the target realm out of that holder. The interface that owns them registers them here, because the
  * serializer must not know what a MessagePort is any more than it knows what a Response is.
  *
- * `type` IS §2.7.7's `interfaceName`, and it is the dataHolder's [[Type]] — the field §2.7.8 chooses the
+ * `type` IS §2.7.8's `interfaceName`, and it is the dataHolder's [[Type]] — the field §2.7.9 chooses the
  * receiving steps BY. It is not decoration: with it absent there could only ever be ONE transferable in the
  * whole engine, because a holder arriving at the other end named nothing and the deserializer had to guess.
  *
@@ -69,7 +69,7 @@ void structured_data_free(JSContext *ctx, StructuredData *d);
    `symbols` as data, and reads them back through it. Opaque; a holder that serializes nothing ignores it. */
 typedef struct StructuredRecordSymbols StructuredRecordSymbols;
 typedef struct {
-    const char *type;                                      /* §2.7.7's interfaceName = dataHolder.[[Type]] */
+    const char *type;                                      /* §2.7.8's interfaceName = dataHolder.[[Type]] */
     bool    (*is)(JSValueConst v);
     /* the holder, or JS_EXCEPTION with a throw live */
     JSValue (*out)(JSContext *ctx, JSValueConst v, StructuredRecordSymbols *symbols);
@@ -87,22 +87,22 @@ void structured_register_transferable(const StructuredTransferable *t);
  * as a transferable's two algorithms are, and this file knows what a CryptoKey is no more than it knows what a
  * MessagePort is.
  *
- * `name` IS HTML §2.7.3 step 19's "the identifier of the primary interface of value", and it is the key at
- * BOTH ends: step 19 writes it as serialized.[[Type]] and HTML §2.7.6 step 22 reads it back as "Let
+ * `name` IS HTML §2.7.4 step 19's "the identifier of the primary interface of value", and it is the key at
+ * BOTH ends: step 19 writes it as serialized.[[Type]] and HTML §2.7.7 step 22 reads it back as "Let
  * interfaceName be serialized.[[Type]]" and chooses by it. IT IS NEVER A ROW INDEX, and that is not a style
  * preference — these bytes outlive the turn (a history entry, a broadcast, a routed message, the IDB cold
  * tier), so an ordinal would name a different interface the moment a registrant is added, which is one park
  * away rather than one release away.
  *
  * `out` IS THE SERIALIZATION STEPS AND `create`/`fill` ARE THE DESERIALIZATION ONES, SPLIT IN TWO BECAUSE
- * §2.7.6 SPLITS THEM. Step 22 creates the instance, step 23 is "Set memory[serialized] to value", and only
+ * §2.7.7 SPLITS THEM. Step 22 creates the instance, step 23 is "Set memory[serialized] to value", and only
  * step 24 performs the deserialization steps — so the instance is in the reference map BEFORE any sub-value is
  * read, and HTML §2.7.1 says the steps receive a value that "will be a newly-created instance of the platform
  * object type in question, with none of its internal data set up; setting that up is the job of these steps".
  * A row is therefore TWO operations and not one.
  *
  * THE HOLDER IS ONE JS VALUE OF THE ROW'S OWN CHOOSING, WHICH IS THIS ENGINE'S CHOICE AND NOT A SPEC COUNT.
- * §2.7.3 step 26's third arm lets an interface's steps write as many fields of `serialized` as it likes and
+ * §2.7.4 step 26's third arm lets an interface's steps write as many fields of `serialized` as it likes and
  * perform a sub-serialization for each; a row here answers with ONE value, and a row with several fields puts
  * them in a record the same walk reaches. That is what keeps it a SUB-serialization: the holder rides the
  * writer's own work stack under the ONE `memory`, so a cycle through a platform object terminates and a graph
@@ -116,27 +116,27 @@ void structured_register_transferable(const StructuredTransferable *t);
  * "DataCloneError" the standard names, which is a refusal and not an assert, because an assert on page input
  * is a page-held abort switch. */
 typedef struct {
-    const char *name;                                  /* §2.7.3 step 19's identifier of the primary interface */
+    const char *name;                                  /* §2.7.4 step 19's identifier of the primary interface */
     bool    (*is)(JSContext *ctx, JSValueConst v);     /* step 19's "a platform object that is a serializable
                                                           object", for THIS interface */
     JSValue (*out)(JSContext *ctx, JSValueConst v);    /* the serialization steps, as one holder; or
                                                           JS_EXCEPTION with a throw live */
-    JSValue (*create)(JSContext *ctx);                 /* §2.7.6 step 22's new instance, no data set up */
+    JSValue (*create)(JSContext *ctx);                 /* §2.7.7 step 22's new instance, no data set up */
     int     (*fill)(JSContext *ctx, JSValueConst v, JSValueConst holder);  /* the deserialization steps */
 } StructuredSerializable;
 void structured_register_serializable(const StructuredSerializable *s);
 
-/* NAMED RESIDUAL — narrower than §2.7.6 and CORRECT for what it does, so there is nothing here to crash on.
+/* NAMED RESIDUAL — narrower than §2.7.7 and CORRECT for what it does, so there is nothing here to crash on.
  * WHAT IS NOT COVERED: a record whose bytes this agent did not write. Every refusal the READER can make —
  * this seam's unknown interface name, a Symbol tag, a transfer reference with no map — is turned into an abort
  * by structured_deserialize's DFAIL, on the argument that a graph the writer produced and the reader refused
  * is the two halves disagreeing. That argument holds for every caller this file has today and stops holding
  * the day a ROUTED message carries a body: those bytes were written by another instance, which SECURITY.md
- * grades as attacker-controlled, and §2.7.6 step 22's own answer for an interface the realm does not expose is
+ * grades as attacker-controlled, and §2.7.7 step 22's own answer for an interface the realm does not expose is
  * a "DataCloneError" rather than a crash.
  * WHAT THE NEXT DIFF BUILDS: a reader refusal this file can tell apart from a format disagreement — one
  * channel out of JS_ReadObject4 that says WHICH of the two it was — after which structured_deserialize
- * re-reports the first as the DOMException §2.7.6 names and keeps the DFAIL for the second.
+ * re-reports the first as the DOMException §2.7.7 names and keeps the DFAIL for the second.
  * HOW ITS ABSENCE WOULD SHOW: an abort in a delivery task, naming the writer/reader disagreement, on a
  * message a peer instance composed — observable as the engine dying on a document it did not itself
  * serialize. It is not shown by any row of a run that only ever clones in one agent. */
@@ -150,16 +150,16 @@ void structured_register_serializable(const StructuredSerializable *s);
  *
  * SO EVERY `transfer` PARAMETER BELOW IS AN ENGINE-BUILT ARRAY, and that is what the DCHECKs assert. It has to
  * be materialized once for a reason that is not tidiness: §9.4.4's post message steps read the list three
- * times (does it contain the source port, does it contain the target port) before §2.7.7's two loops read it
+ * times (does it contain the source port, does it contain the target port) before §2.7.8's two loops read it
  * twice more, and against a page-supplied object each of those five reads is a trap that can answer
  * DIFFERENTLY — a list read per question is a list that can be five different lists. */
 
-/* §2.7.7's StructuredSerializeWithTransfer and §2.7.8's StructuredDeserializeWithTransfer.
+/* §2.7.8's StructuredSerializeWithTransfer and §2.7.9's StructuredDeserializeWithTransfer.
  *
  * `memory` IS SEEDED WITH THE TRANSFER LIST, which is what makes these two more than "serialize, then move the
  * named objects separately". A transferable REACHED FROM INSIDE the message body is neither cloned nor refused:
- * HTML §2.7.3's step 2 finds it in `memory` and writes its dataHolder, and HTML §2.7.6's step 2 finds that
- * holder in §2.7.8's `memory` and answers with the object the transfer-receiving steps built — THE SAME object as the
+ * HTML §2.7.4's step 2 finds it in `memory` and writes its dataHolder, and HTML §2.7.7's step 2 finds that
+ * holder in §2.7.9's `memory` and answers with the object the transfer-receiving steps built — THE SAME object as the
  * matching entry of [[TransferredValues]], never a copy. So `port.postMessage({p: other}, [other])` delivers a
  * message whose `p` is the moved port, and `event.ports[0] === event.data.p`.
  * The seam is a PAIR OF HOOKS passed as parameters of the one serialization — JSTransferWriteHook answering an
@@ -170,7 +170,7 @@ void structured_register_serializable(const StructuredSerializable *s);
  * `memory` does not hold it, so it reaches the writer as what it is — a platform object, which §2.7 does not
  * serialize. */
 /* A SECOND ARRAY AND NOT A SECOND KIND OF HOLDER, AND THE REASON IS A WRONG DIAGNOSIS RATHER THAN TIDINESS.
- * `holders` answers WHAT THE PAGE TRANSFERRED: §2.7.7's step 2 validates the page's list against
+ * `holders` answers WHAT THE PAGE TRANSFERRED: §2.7.8's step 2 validates the page's list against
  * `transferable_of`, and the routing edge refuses a non-empty one with a message naming a MessagePort handle
  * and an ArrayBuffer's bytes as what to build. A CONCOLIC is neither -- §Solver makes it a primitive that
  * STANDS FOR unknown external input -- so riding `holders` would have made a page posting `location.hash`
@@ -180,15 +180,15 @@ void structured_register_serializable(const StructuredSerializable *s);
  * is assembled at read: the `holders` first, the `symbols` after them. */
 typedef struct { StructuredData data; JSValue holders; JSValue symbols; } StructuredWithTransfer;
 /* `transfer` is the MATERIALIZED list — IDL_SEQUENCE_OBJECT's Array. Returns 0, or -1 with a throw live.
-   JS_UNDEFINED IS §2.7.4 StructuredSerialize ( value ), AND IT IS THE SAME ALGORITHM RATHER THAN A SHORTCUT
-   THROUGH THIS ONE. §2.7.7's own steps over an absent list are: step 1's `memory` stays empty, its two loops
+   JS_UNDEFINED IS §2.7.5 StructuredSerialize ( value ), AND IT IS THE SAME ALGORITHM RATHER THAN A SHORTCUT
+   THROUGH THIS ONE. §2.7.8's own steps over an absent list are: step 1's `memory` stays empty, its two loops
    iterate nothing, and step 3 is `? StructuredSerializeInternal(value, false, memory)` — which with an empty
-   memory is §2.7.4's whole body, since §2.7.4 is `return StructuredSerializeInternal(value, false)` and
-   §2.7.3's first step is `if memory was not supplied, let memory be an empty map`. So the two coincide
+   memory is §2.7.5's whole body, since §2.7.5 is `return StructuredSerializeInternal(value, false)` and
+   §2.7.4's first step is `if memory was not supplied, let memory be an empty map`. So the two coincide
    EXACTLY for a caller with no transfer list, and `holders` is then left JS_UNDEFINED, which is the spelling
    structured_transfer_len already declares for a record carrying no transfer.
    IT IS NOT AN EMPTY ARRAY, and the difference is a positive statement rather than tidiness: §9.5's
-   `postMessage(any message)` has no `transfer` member AT ALL, where §9.4.4's and §2.7.10's have one that
+   `postMessage(any message)` has no `transfer` member AT ALL, where §9.4.4's and §2.7.11's have one that
    defaults to `[]`. An empty Array says the page named nothing; JS_UNDEFINED says the algorithm has nowhere
    for it to be named.
    WHY A CALLER WITH NO TRANSFER LIST WOULD COME HERE RATHER THAN TO structured_serialize: THE RECORD. The
@@ -204,7 +204,7 @@ int  structured_serialize_transfer(JSContext *ctx, JSValueConst v, JSValueConst 
 uint32_t structured_transfer_len(JSContext *ctx, JSValueConst arr);
 /* Answers the deserialized message; `*pvalues` receives the RESOLUTION ARRAY (owned).
    IT IS NOT THE [[TransferredValues]] LIST, WHICH IS WHAT THIS SENTENCE USED TO SAY, AND THE RETIRED WORDING
-   IS KEPT BECAUSE A READER WHO RE-DERIVES IT FROM §2.7.8's OWN NAME FOR THE LIST WILL WRITE IT AGAIN. It
+   IS KEPT BECAUSE A READER WHO RE-DERIVES IT FROM §2.7.9's OWN NAME FOR THE LIST WILL WRITE IT AGAIN. It
    read: "`*pvalues` receives the [[TransferredValues]] as an Array (owned), which is what a MessageEvent's
    `ports` is built from". The array holds the holders' receiving-steps results at 0..n-1 AND THE REBUILT
    CONCOLIC TRIPLES at n..n+ns-1, under ONE numbering, because the WRITER used one: core/structured_clone.c's
@@ -224,7 +224,7 @@ uint32_t structured_transfer_len(JSContext *ctx, JSValueConst arr);
    core/events/message_event.c's `message_event_ports_of`, which is keyed on the class and not on the
    numbering, and is why the two `ports` callers were never wrong about a rebuilt triple. */
 JSValue structured_deserialize_transfer(JSContext *ctx, const StructuredWithTransfer *in, JSValue *pvalues);
-/* HOW MANY OF A RESOLUTION ARRAY'S ENTRIES WERE MOVED BY §2.7.8 STEP 2's TRANSFER-RECEIVING STEPS — the
+/* HOW MANY OF A RESOLUTION ARRAY'S ENTRIES WERE MOVED BY §2.7.9 STEP 2's TRANSFER-RECEIVING STEPS — the
    OTHER question that array answers, and the one a caller means when it asks whether anything was
    transferred. `in` is the SAME record the array was deserialized from, so both operands of the
    subtraction are named at the call rather than one of them recalled: §AN-ASSERT-NAMES-BOTH-OPERANDS.

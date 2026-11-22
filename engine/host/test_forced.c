@@ -12634,7 +12634,7 @@ TF_UNIT void exposure_selftest(JSContext *ctx, const char *top_level_url)
         /* Fetch §5.3 "Body mixin" — a MIXIN that BOTH `Request` and `Response` include, so no Web IDL §3.8
            property reference exists for it anywhere */
         { "Body",                             false, false },
-        /* HTML §2.7.10 "Structured cloning API"'s MEMBER, WHICH TOOK THE SAME MOVE AS `fetch` — and the
+        /* HTML §2.7.11 "Structured cloning API"'s MEMBER, WHICH TOOK THE SAME MOVE AS `fetch` — and the
            pair is what makes either of them legible, which is why this row sits here and not with the HTML
            groups above. Both are members HTML §8.2 "The WindowOrWorkerGlobalScope mixin" brings into
            `WorkerGlobalScope` as well as into `Window`; both had their install in core/platform.c's
@@ -13105,7 +13105,7 @@ TF_UNIT void exposure_selftest(JSContext *ctx, const char *top_level_url)
         { "FormDataEvent",         false, false },  /* HTML §4.10.22.11 "The FormDataEvent interface" */
         { "MediaError",            false, false },  /* HTML §4.8.11.1 "Error codes" */
         { "TimeRanges",            false, false },  /* HTML §4.8.11.14 "Time ranges" */
-        { "XMLSerializer",         false, false },  /* HTML §8.5.8 "The XMLSerializer interface" */
+        { "XMLSerializer",         false, false },  /* HTML §8.5.9 "The XMLSerializer interface" */
         /* Web IDL §3.7.2 "Legacy factory functions", placed by §3.8's step 3.2 rather than its step 3.1.3 —
            HTML §4.8.3 "The img element", §4.8.9 "The audio element" and §4.10.10 "The option element" declare
            them on interfaces that are `[Exposed=Window]`, so step 1 never reaches those interfaces in a worker
@@ -19342,7 +19342,7 @@ TF_UNIT void probes_agentatomic(const char *js, Probe *tab, int *n) {
              "NOT REACHED: no arm whose worker matched a fragment literal finished, so no arm of the worker's "
              "forks reached the report");
     fold_row(&aa_tt, &aa_why, param_value_is(js, "/api/aadone", "n", "100000"),
-             "HTML §8.5.4: no arm's fragment parse produced the 100000 paragraphs it was given");
+             "HTML §8.5.5: no arm's fragment parse produced the 100000 paragraphs it was given");
     fold_row(&aa_tt, &aa_why, !param_value_is(js, "/api/aadone", "n", "-1"),
              "an arm reported before its fragment parse finished");
     const Probe rows[] = {
@@ -19385,7 +19385,7 @@ TF_UNIT void probes_worker(const char *js, Probe *tab, int *n) {
              "no undriven /api/wkpdf?len=4&sum=255: the transferred ArrayBuffer did not reach the worker with its "
              "four bytes, or the worker's result did not come back");
     fold_row(&pdf, &pdf_why, param_undriven_count(js, "/api/wkpdf", "det", "true") > 0,
-             "/api/wkpdf reports the page's buffer still attached after postMessage(buf, [buf]) — HTML §2.7.6's "
+             "/api/wkpdf reports the page's buffer still attached after postMessage(buf, [buf]) — HTML §2.7.8's "
              "transfer steps detach the transferred ArrayBuffer");
     fold_row(&mod, &mod_why, param_undriven_count(js, "/api/wkmod", "v", "s42") > 0,
              "no undriven /api/wkmod?v=s42: the module worker's root did not run with its static import "
@@ -20964,11 +20964,11 @@ TF_UNIT void probes_insertrecord(const char *js, Probe *tab, int *n) {
         { "insertrecord-insertadjacent", "ia", "p_ax_r_pa_n0~p_atk_r_p0_na_ctk.a.x",
           "DOM §4.9 insertAdjacentElement and insertAdjacentText: each is one pre-insert, one record" },
         { "insertrecord-innerhtml", "ih", "p_ax.y_ra.b_p0_n0_cx.y",
-          "HTML §8.5.4 innerHTML setter step 5: replace all with the fragment queues one record naming both lists" },
+          "HTML §8.5.5 innerHTML setter step 5: replace all with the fragment queues one record naming both lists" },
         { "insertrecord-outerhtml", "oh", "p_ax.y_rb_pa_nc_ca.x.y.c",
-          "HTML §8.5.5 outerHTML setter step 7: replace queues one record naming the fragment's children and this" },
+          "HTML §8.5.6 outerHTML setter step 7: replace queues one record naming the fragment's children and this" },
         { "insertrecord-insertadjacenthtml", "ah", "p_ax.y_r_pa_n0~p_atk_r_p0_na_ctk.a.x.y",
-          "HTML §8.5.6 insertAdjacentHTML step 6: each insert of the fragment queues one record on parent" },
+          "HTML §8.5.7 insertAdjacentHTML step 6: each insert of the fragment queues one record on parent" },
     };
     int i;
 
@@ -32767,7 +32767,7 @@ TF_UNIT void probes_fileparse_worker(const char *js, Probe *tab, int *n) {
              "NOT REACHED: there is no /api/fpw-posted record, so the page never constructed its Worker and posted "
              "the file's buffer to it");
     fold_row(&wp_tt, &wp_why, param_undriven_count(js, "/api/fpw-posted", "det", "true") > 0,
-             "the page's buffer is still attached after postMessage(buf, [buf]) — HTML §2.7.7's transfer steps "
+             "the page's buffer is still attached after postMessage(buf, [buf]) — HTML §2.7.8's transfer steps "
              "detach it");
     const char *wr_why = NULL; int wr_tt = 1;
     fold_row(&wr_tt, &wr_why, !!strstr(js, "\"/api/fpw-worker\""),

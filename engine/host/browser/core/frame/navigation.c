@@ -689,8 +689,8 @@ static int js_nav_update_current_entry(JSContext *ctx, JSStepHdr *hdr, void *sta
            `required any state` — the member is required, so the declaration has already refused a dictionary
            without it and this read cannot be absent. */
         st_v = idl_dict_get(ctx, argv[0], "state");
-        /* THE PAIR ENTRY, AND WITH NO TRANSFER LIST IT IS §2.7.4 ITSELF. structured_clone.h states the
-           identity: over an empty memory §2.7.7's step 3 IS §2.7.4's whole body. What it buys is the `symbols`
+        /* THE PAIR ENTRY, AND WITH NO TRANSFER LIST IT IS §2.7.5 ITSELF. structured_clone.h states the
+           identity: over an empty memory §2.7.8's step 3 IS §2.7.5's whole body. What it buys is the `symbols`
            table, without which a CONCOLIC reached from inside `state` has nothing to ride and that file's write
            hook refuses it by name -- which made `navigation.updateCurrentEntry({state: location.hash})` a dev
            abort where a browser stores a string. JS_UNDEFINED rather than an empty Array because

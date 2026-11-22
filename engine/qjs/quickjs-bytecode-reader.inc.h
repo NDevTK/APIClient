@@ -27,7 +27,7 @@ typedef struct BCReaderState {
     JSObject **objects;
     int objects_count;
     int objects_size;
-    /* HTML §2.7.8's `memory`, the [[TransferredValues]] its transfer-receiving steps built before this read
+    /* HTML §2.7.9's `memory`, the [[TransferredValues]] its transfer-receiving steps built before this read
        began, or NULL for a read that is not a StructuredDeserializeWithTransfer. A stream naming a transferred
        value is refused outright without it — the tag has no meaning a reader may invent. */
     const JSTransferReadHook *transfer;
@@ -1132,7 +1132,7 @@ static JSValue JS_ReadObjectValue(BCReaderState *s)
     return JS_UNDEFINED;
 }
 
-/* HTML §2.7.6 STEPS 22 AND 23 — and the SPLIT between them and step 24 is the whole of why this is a frame.
+/* HTML §2.7.7 STEPS 22 AND 23 — and the SPLIT between them and step 24 is the whole of why this is a frame.
    Step 22 creates the instance, step 23 is "Set memory[serialized] to value", and only step 24 reads what the
    serialization steps wrote. So the object is in the reference list BEFORE its sub-value, which is what makes
    a graph reaching one platform object twice come back as ONE object — and it is NOT BC_TAG_TYPED_ARRAY's
@@ -1325,7 +1325,7 @@ static JSValue bcr_read_one(BCReaderState *s)
     case BC_TAG_TRANSFER_REFERENCE:
         {
             uint32_t val;
-            /* HTML §2.7.2 STEP 2 against §2.7.8's seeded `memory`. The answer is the object the receiving steps
+            /* HTML §2.7.2 STEP 2 against §2.7.9's seeded `memory`. The answer is the object the receiving steps
                ALREADY built and appended to [[TransferredValues]] — the same object, which is what makes a
                moved port inside a message the port the receiver also gets in `ports`. */
             if (!s->transfer)
@@ -1508,7 +1508,7 @@ static JSValue JS_ReadObjectRec(BCReaderState *s)
                     continue;
                 }
                 if (f->kind == BCR_SERIALIZABLE) {
-                    /* HTML §2.7.6 STEP 24's LAST ARM: "Perform the appropriate deserialization steps for the
+                    /* HTML §2.7.7 STEP 24's LAST ARM: "Perform the appropriate deserialization steps for the
                        interface identified by serialized.[[Type]], given serialized, value, and targetRealm."
                        `result` is the sub-deserialization of the one value the serialization steps wrote —
                        "a specialization of StructuredDeserialize to be consistent within this invocation",

@@ -18,13 +18,13 @@ void    element_free(JSRuntime *rt);
    CONTEXT element the markup is parsed in, and in whether §13.4's `allowDeclarativeShadowRoots` is true (which
    is what makes `<template shadowrootmode>` inside the markup a real shadow root, and which only the two
    `Unsafe` members pass). ShadowRoot's two are declared HERE rather than in a second machine beside it,
-   because §8.5.4's and §8.5.2's steps for a ShadowRoot receiver are the same algorithm over a different
+   because §8.5.5's and §8.5.2's steps for a ShadowRoot receiver are the same algorithm over a different
    target — the difference the standard states is §13.4 step 2's "otherwise target's host". */
 enum {
-    ELEMENT_SET_INNER_HTML = 0,   /* §8.5.4's innerHTML setter, on Element */
-    ELEMENT_SET_OUTER_HTML,       /* §8.5.5's outerHTML setter */
+    ELEMENT_SET_INNER_HTML = 0,   /* §8.5.5's innerHTML setter, on Element */
+    ELEMENT_SET_OUTER_HTML,       /* §8.5.6's outerHTML setter */
     ELEMENT_SET_HTML_UNSAFE,      /* §8.5.2's setHTMLUnsafe, on Element */
-    SHADOW_ROOT_SET_INNER_HTML,   /* §8.5.4's innerHTML setter, on ShadowRoot */
+    SHADOW_ROOT_SET_INNER_HTML,   /* §8.5.5's innerHTML setter, on ShadowRoot */
     SHADOW_ROOT_SET_HTML_UNSAFE,  /* §8.5.2's setHTMLUnsafe, on ShadowRoot */
     /* §8.5.2's `setHTML` — the SAFE member — on the same two interfaces. It is the same machine and not a
        sixth algorithm: §8.6.4 set and filter HTML's `set and filter HTML` is what all four of these are, and `safe` is the one

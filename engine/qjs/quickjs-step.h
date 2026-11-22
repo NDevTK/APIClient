@@ -365,7 +365,7 @@ typedef struct JSTrampStepDef {
     const char *(*unforkable)(const void *state);
     /* WHY THE PAGE'S CODE MUST NOT RUN WHILE THIS MACHINE STANDS IN THE STATE IT IS IN NOW, or NULL — Blink's
        ScriptForbiddenScope, asked of the state. A machine inside an operation its standard runs no script in
-       (HTML §8.5.4's fragment parse and placement) answers, and the driver's request check refuses every
+       (HTML §8.5.5's fragment parse and placement) answers, and the driver's request check refuses every
        request it makes while it does, so the precondition the decline fork's wait relies on fails where it
        breaks. NULL for a machine whose every stage may call the page. */
     const char *(*script_forbidden)(const void *state);

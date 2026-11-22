@@ -113,7 +113,7 @@ lxb_html_parser_t *html_parse_new_parser(void);
  *     execution, and §8.4.3's step 9 test turns on it.
  *   - WRITE is §8.4.3 "document.write()" step 11's "have the HTML parser process string, one code point at a
  *     time, processing resulting tokens as they are emitted". It is the DOCUMENT's parser and not a fragment
- *     parse, which is the whole difference between this sink and §8.5.4's innerHTML: the tokens go through
+ *     parse, which is the whole difference between this sink and §8.5.5's innerHTML: the tokens go through
  *     §13.2.6 tree construction in the mode the parse is standing in, so a written `script` element reaches
  *     §13.2.6.4.8 'The "text" insertion mode' — "An end tag whose tag name is `script` … prepare the script
  *     element script" — and the written script RUNS. That is the section this file's token-done wrapper

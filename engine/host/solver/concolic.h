@@ -53,7 +53,7 @@ void concolic_bound_selftest(void);
  *
  * `UNSTATED` IS A POSITIVE STATEMENT AND NOT A HOLE, exactly as a NULL `concolic_ident_c` is: it says NO MINT
  * ON THIS VALUE'S PROVENANCE COULD SAY. TWO PRODUCERS REACH IT and they are one fact rather than two sharing
- * a bit: a value REBUILT from a record that does not carry the statement (core/structured_clone.c's §2.7.8
+ * a bit: a value REBUILT from a record that does not carry the statement (core/structured_clone.c's §2.7.9
  * rebuild), and a DERIVATION NONE OF WHOSE OPERANDS CARRIED A ROOT, which becomes its own root and so has
  * one with nothing behind it to speak for. In both the answer is the same: nothing anywhere has stated whose
  * this unknown is. Neither is asserted to be a non-empty population.

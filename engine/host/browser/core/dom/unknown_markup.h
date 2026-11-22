@@ -1,6 +1,6 @@
 /* The regions of a document whose children are the parse of unknown markup.
  *
- * A fragment sink (HTML §8.5.4 innerHTML and its siblings over HTML §13.4 "Parsing HTML fragments") handed an
+ * A fragment sink (HTML §8.5.5 innerHTML and its siblings over HTML §13.4 "Parsing HTML fragments") handed an
  * unknown string parses its example, or nothing, into the target (fragment_markup_cstr). The resulting children
  * are one world of that markup; the region record says so, so a reader whose answer depends on what the markup
  * holds (HTML §7.2.2.3 "Named access on the Window object") asks the markup rather than the example's tree.

@@ -7693,7 +7693,7 @@ static JSValue engine_attacker_message_event(JSContext *ctx, uint64_t hash, int 
     engine_attacker_post_sources(hash, pos, dsrc, osrc, sizeof dsrc);
     snprintf(dshape, sizeof dshape, "{%s}", dsrc);
     snprintf(oshape, sizeof oshape, "{%s}", osrc);
-    /* A message's data crossed HTML §2.7.3 StructuredSerializeInternal, which throws for a Symbol and for a
+    /* A message's data crossed HTML §2.7.4 StructuredSerializeInternal, which throws for a Symbol and for a
        callable; MessageEvent's origin is a USVString. */
     data = concolic_new(ctx, dshape, dsrc, CONCOLIC_WHOSE_WORLD,
                         CONCOLIC_TYF_ALL & ~(CONCOLIC_TYF_SYMBOL | CONCOLIC_TYF_FUNCTION), JS_UNDEFINED);

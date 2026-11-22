@@ -35,7 +35,7 @@
  * can distinguish from a measurement, and the fork the read should have produced would be silently gone.
  *
  * SO THE CONCOLIC ARM IS IN THE CLONE AND NOT HERE. core/structured_clone.c seeds §2.7.1's `memory` with the
- * concolic itself: a concolic stands for a PRIMITIVE (§2.7.3's first arm) and a primitive is its own copy, so
+ * concolic itself: a concolic stands for a PRIMITIVE (§2.7.4's first arm) and a primitive is its own copy, so
  * what comes back is the SAME symbol rather than a second one about which the flow's narrowing says nothing.
  * This file then needs no arm of its own — it stores what the clone gives it, and the taint rides the value
  * through §6.1 and back out of §6.2 because it rides the value everywhere else.

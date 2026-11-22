@@ -1,20 +1,20 @@
-/* HTML §8.5.8 — the `XMLSerializer` interface.
+/* HTML §8.5.9 — the `XMLSerializer` interface.
  *
  * WHAT IT IS. Two members over one algorithm that lives somewhere else entirely: `new XMLSerializer()`, whose
  * "constructor steps are to do nothing", and `serializeToString(root)`, whose method steps are one sentence —
  * "Return the XML serialization of root given false". That algorithm is DOM Parsing and Serialization §5.2.1
- * XML Serialization and it is core/xml/xml_serialize.h's, for the reason that header gives: HTML §8.5.4 The
+ * XML Serialization and it is core/xml/xml_serialize.h's, for the reason that header gives: HTML §8.5.5 The
  * innerHTML property's fragment serializing algorithm steps reach the same algorithm with require well-formed
  * TRUE, so a copy owned by this member would be the second transcription of it.
  *
  * SO THIS FILE IS THE INTERFACE AND NOTHING ELSE, and that is the whole of its job: the class a receiver is
  * branded against, the constructor, the per-realm prototype, and the one member declared against §5.2.1's
- * machine. HTML §8.5.8's own note says why the interface is shaped this way at all — "The design of
+ * machine. HTML §8.5.9's own note says why the interface is shaped this way at all — "The design of
  * XMLSerializer, as a class that needs to be constructed and then have its serializeToString() method called,
  * is an unfortunate historical artifact. If we were designing this functionality today it would be a
  * standalone function." Which is exactly what §5.2.1 is here, with this wrapper around it.
  *
- * THE OBJECT CARRIES NO STATE, AND THAT IS THE STANDARD RATHER THAN AN OMISSION. §8.5.8's constructor steps do
+ * THE OBJECT CARRIES NO STATE, AND THAT IS THE STANDARD RATHER THAN AN OMISSION. §8.5.9's constructor steps do
  * nothing and its one member reads only its argument, so unlike core/html/domparser.c — whose §8.5.1 step 2
  * has to answer out of the DOMParser's OWN relevant global — there is no fact for the object to hold. It
  * therefore has no record, no finalizer and no gc_mark, which is also why core/agent_state.h's finalizer
@@ -48,15 +48,15 @@ static JSClassID g_class;
 static int       g_ready;
 static int       g_id_ctor = -1, g_id_serialize = -1;
 
-/* WHERE §8.5.8's ONE MEMBER RESTS. Its own two stages bracket §5.2.1's, which are expanded here with this
+/* WHERE §8.5.9's ONE MEMBER RESTS. Its own two stages bracket §5.2.1's, which are expanded here with this
    member's own leading text — stage identity is the LABEL, so a second consumer of the same algorithm names
    its own standard's step in front of §5.2.1's and the two never resolve to each other on a resume. */
 #define XMLSER_STAGES(X) \
-    X(XMLSER_ENTER,  "HTML §8.5.8 The XMLSerializer interface serializeToString(root): the Web IDL §3.7.7 " \
+    X(XMLSER_ENTER,  "HTML §8.5.9 The XMLSerializer interface serializeToString(root): the Web IDL §3.7.7 " \
                      "Operations brand check on the receiver, and the entry into DOM Parsing and " \
                      "Serialization §5.2.1 XML Serialization's steps 1-4") \
-    XML_SERIALIZE_ALGO_STAGES(X, XMLSER, "HTML §8.5.8 The XMLSerializer interface serializeToString(root)") \
-    X(XMLSER_RETURN, "HTML §8.5.8 The XMLSerializer interface serializeToString(root): return the XML " \
+    XML_SERIALIZE_ALGO_STAGES(X, XMLSER, "HTML §8.5.9 The XMLSerializer interface serializeToString(root)") \
+    X(XMLSER_RETURN, "HTML §8.5.9 The XMLSerializer interface serializeToString(root): return the XML " \
                      "serialization of root given false")
 enum { IDL_STEP_STAGE_BASE(XMLSER_STAGES) XMLSER_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const XMLSER_STEPS[] = { XMLSER_STAGES(JS_STEP_STAGE_LABEL) NULL };
@@ -96,18 +96,18 @@ static int js_xml_serializer_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
             JS_ThrowTypeError(ctx, "this is not an XMLSerializer");
             return JS_STEP_ABRUPT;
         }
-        DCHECK(argc >= 1, "§8.5.8's serializeToString was reached with no argument — `Node root` is REQUIRED, "
+        DCHECK(argc >= 1, "§8.5.9's serializeToString was reached with no argument — `Node root` is REQUIRED, "
                           "and Web IDL §3.6's arity check in the declaration is what throws for a call that "
                           "omits it, before this body runs");
         /* `Node root` — Web IDL §3.2.15's brand is the DECLARATION's (idl_iface_brand), so what arrives here
            is a node wrapper and never the page's own object. */
         n = node_of(argv[0]);
-        DCHECK(n != NULL, "§8.5.8's serializeToString was reached with an argument that is not a Node — the "
+        DCHECK(n != NULL, "§8.5.9's serializeToString was reached with an argument that is not a Node — the "
                           "declared interface type is what refuses everything else, before step 1");
         /* "Return the XML serialization of ROOT given FALSE." Both arguments are this member's own answer and
            the other consumer's differs in both: the node is `root` ITSELF, so an Element's start and end tags
-           are part of the string (XML_SERIALIZE_NODE), where HTML §8.5.4 The innerHTML property's fragment
-           serializing algorithm steps serialize a node's CHILDREN; and the flag is false, where §8.5.4's
+           are part of the string (XML_SERIALIZE_NODE), where HTML §8.5.5 The innerHTML property's fragment
+           serializing algorithm steps serialize a node's CHILDREN; and the flag is false, where §8.5.5's
            getters pass true. */
         xml_serialize_start(ctx, hdr, s, n, XML_SERIALIZE_NODE, /*require_well_formed*/false,
                             XMLSER_DISPATCH, XMLSER_RETURN);
@@ -139,7 +139,7 @@ static void js_xml_serializer_visit(JSContext *ctx, void *st, JSStepVisit *v)
 static const IdlStepDecl XML_SERIALIZER_STEP = {
     /* No release: every allocation is xml_serialize_visit_state's, and the teardown discharges that one list. */
     js_xml_serializer_step, sizeof(XmlSerializeState), js_xml_serializer_visit, NULL,
-    "HTML §8.5.8 XMLSerializer.serializeToString (over DOM Parsing and Serialization §5.2.1's XML "
+    "HTML §8.5.9 XMLSerializer.serializeToString (over DOM Parsing and Serialization §5.2.1's XML "
     "serialization algorithm)",
     XMLSER_STEPS
 };
@@ -147,7 +147,7 @@ static const IdlStepDecl XML_SERIALIZER_STEP = {
 void xml_serializer_init(JSContext *ctx)
 {
     JSClassDef d = { "XMLSerializer", NULL, NULL };
-    /* §8.5.8: `DOMString serializeToString(Node root)`. One required argument of an INTERFACE type, so
+    /* §8.5.9: `DOMString serializeToString(Node root)`. One required argument of an INTERFACE type, so
        `serializeToString(null)` and `serializeToString("<a/>")` are TypeErrors thrown by the conversion — the
        algorithm's own "Anything else: throw a TypeError" arm is what the type is standing in for. */
     static const IdlArgType ONE_NODE[1] = { IDL_INTERFACE };
@@ -162,10 +162,10 @@ void xml_serializer_init(JSContext *ctx)
     idl_iface_brand(node_class_id());
     g_ready = 1;
     /* WHAT THIS COMPONENT HOLDS FOR THE AGENT, DECLARED — core/agent_state.h. */
-    agent_state_class("xml_serializer", &g_class, "HTML §8.5.8's XMLSerializer class");
-    agent_state_flag("xml_serializer", &g_ready, "HTML §8.5.8's declaration latch");
-    agent_state_id("xml_serializer", &g_id_ctor, "HTML §8.5.8's XMLSerializer constructor declaration");
-    agent_state_id("xml_serializer", &g_id_serialize, "HTML §8.5.8's serializeToString declaration");
+    agent_state_class("xml_serializer", &g_class, "HTML §8.5.9's XMLSerializer class");
+    agent_state_flag("xml_serializer", &g_ready, "HTML §8.5.9's declaration latch");
+    agent_state_id("xml_serializer", &g_id_ctor, "HTML §8.5.9's XMLSerializer constructor declaration");
+    agent_state_id("xml_serializer", &g_id_serialize, "HTML §8.5.9's serializeToString declaration");
     realm_declare_intrinsic(xml_serializer_install_proto);
 }
 
@@ -174,7 +174,7 @@ void xml_serializer_init(JSContext *ctx)
    re-registering anything. */
 void xml_serializer_free(void)
 {
-    DCHECK(g_ready, "§8.5.8's XMLSerializer was released in an agent that never declared it");
+    DCHECK(g_ready, "§8.5.9's XMLSerializer was released in an agent that never declared it");
     g_id_ctor = g_id_serialize = -1;
     g_ready = 0;
     g_class = 0;

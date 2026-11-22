@@ -342,7 +342,7 @@ static lxb_html_token_t *html_parse_token_done(lxb_html_tokenizer_t *tkz, lxb_ht
        WHICH MODE A FRAGMENT PARSE TAKES IS THE MEMBER'S TO SAY, AND TWO OF THEM SAY FRAGMENT. This comment
        used to claim there was exactly one such site and that `createContextualFragment` was not it, quoting a
        last step — "the fragment parsing algorithm steps with element and compliantString" — that the standard
-       no longer has. HTML §8.5.7 "The createContextualFragment() method" step 7 reads "Return the result of
+       no longer has. HTML §8.5.8 "The createContextualFragment() method" step 7 reads "Return the result of
        invoking the fragment parsing algorithm steps with element, compliantString, and Fragment", and
        §13.2.4.5 names the member outright in its own definition of the mode: "Fragment — Scripts are executed
        as soon as they are inserted into the document as part of a the HTML fragment parsing algorithm,

@@ -1,12 +1,12 @@
-/* HTML §8.5.4 The innerHTML property's FRAGMENT SERIALIZING ALGORITHM STEPS, and the §13.3 Serializing HTML
+/* HTML §8.5.5 The innerHTML property's FRAGMENT SERIALIZING ALGORITHM STEPS, and the §13.3 Serializing HTML
  * fragments walk that is one of its two arms — as ONE machine, for every member that is either.
  *
- * WHAT THE MEMBERS ACTUALLY REACH, WHICH IS NOT THE SAME ALGORITHM FOR ALL OF THEM. §8.5.4's steps are three
+ * WHAT THE MEMBERS ACTUALLY REACH, WHICH IS NOT THE SAME ALGORITHM FOR ALL OF THEM. §8.5.5's steps are three
  * sentences and the middle one is a fork: "Let context document be node's node document. If context document
  * is an HTML document, return the result of HTML fragment serialization algorithm with node, false, and « ».
- * Return the XML serialization of node given require well-formed." §8.5.4's innerHTML getter (on Element and
- * on ShadowRoot) and §8.5.5 The outerHTML property's outerHTML getter run those steps, so each of them is
- * TWO walks over one document type test. §8.5.3 HTML serialization methods' getHTML(options) does not: its
+ * Return the XML serialization of node given require well-formed." §8.5.5's innerHTML getter (on Element and
+ * on ShadowRoot) and §8.5.6 The outerHTML property's outerHTML getter run those steps, so each of them is
+ * TWO walks over one document type test. §8.5.4 HTML serialization methods' getHTML(options) does not: its
  * method steps "are to return the result of HTML fragment serialization algorithm with this,
  * options["serializableShadowRoots"], and options["shadowRoots"]" — §13.3 directly, with no document test in
  * front of it, so `getHTML` on an XHTML document answers the HTML serialization and that is the standard
@@ -14,7 +14,7 @@
  * document alone, and why a magic this file does not name aborts instead of picking one silently.
  *
  * THE SECOND WALK IS NOT WRITTEN HERE. Step 3's algorithm is DOM Parsing and Serialization §5.2.1 XML
- * Serialization, which is core/xml/xml_serialize.h's embeddable machine — the same one HTML §8.5.8 The
+ * Serialization, which is core/xml/xml_serialize.h's embeddable machine — the same one HTML §8.5.9 The
  * XMLSerializer interface's `serializeToString(root)` reaches with require well-formed false. Its state is a
  * field of this one and its stages are expanded into this file's stage block with this member's own words in
  * front of them, so the two consumers park at labels that cannot resolve to each other on a cross-session
@@ -22,7 +22,7 @@
  * about namespace prefixes, with one of them reachable only from a member nobody was testing.
  *
  * WHY IT IS A COMPONENT AND NOT A BLOCK OF element.c. §13.3 is the algorithm behind FOUR members across TWO
- * interfaces — §8.5.4's innerHTML getter on Element and on ShadowRoot, §8.5.5's outerHTML getter, and §8.5.3's
+ * interfaces — §8.5.5's innerHTML getter on Element and on ShadowRoot, §8.5.6's outerHTML getter, and §8.5.4's
  * getHTML on both — and the ONLY thing that differs between them is where the walk starts and what the two
  * shadow-root options are. Written once per interface it becomes two walks that disagree about `<template>`,
  * about void elements and about which shadow roots are emitted; the one that lived in element.c was already
@@ -71,14 +71,14 @@
 
 #include "check.h"
 #include "quickjs.h"
-#include "core/dom/document.h"        /* DOM §4.5's type — §8.5.4 step 2's whole condition */
+#include "core/dom/document.h"        /* DOM §4.5's type — §8.5.5 step 2's whole condition */
 #include "core/dom/node.h"
 #include "core/dom/shadow_root.h"
 #include "core/html/custom_elements.h"  /* §13.3 step 4.2.9's two registry reads — the record is that file's */
 #include "core/html/fragment_serializer.h"
 #include "core/loader/data_block.h"   /* HTML §4.12.1: §13.3 over a data block's children IS its text */
 #include "core/idl_args.h"
-#include "core/xml/xml_serialize.h"   /* §8.5.4 step 3's algorithm, embedded rather than re-transcribed */
+#include "core/xml/xml_serialize.h"   /* §8.5.5 step 3's algorithm, embedded rather than re-transcribed */
 
 static int g_ready;
 static int g_id_get_html = -1;
@@ -96,10 +96,10 @@ typedef struct { lxb_dom_node_t *node; lxb_dom_node_t *limit; uint8_t kind; } Se
    is of the page's size and a flow parked in it must be able to say which of the algorithm's steps it is at
    in the next session as in this one. */
 #define FRAGSER_STAGES(X) \
-    X(FRAGSER_SETUP,  "HTML §8.5.4 The innerHTML property's fragment serializing algorithm steps 1-2 (the " \
+    X(FRAGSER_SETUP,  "HTML §8.5.5 The innerHTML property's fragment serializing algorithm steps 1-2 (the " \
                       "context document, and the dispatch on whether it is an HTML document) — reached from " \
-                      "§8.5.4's innerHTML getter and §8.5.5 The outerHTML property's outerHTML getter, and " \
-                      "SKIPPED by §8.5.3 HTML serialization methods' getHTML(options), whose method steps " \
+                      "§8.5.5's innerHTML getter and §8.5.6 The outerHTML property's outerHTML getter, and " \
+                      "SKIPPED by §8.5.4 HTML serialization methods' getHTML(options), whose method steps " \
                       "invoke §13.3 Serializing HTML fragments directly with its two GetHTMLOptions members") \
     X(FRAGSER_SHADOW, "HTML §13.3 step 4 (a shadow host's `<template shadowrootmode>` start tag, and the " \
                       "descent into the shadow root this algorithm recurses over)") \
@@ -113,14 +113,14 @@ typedef struct { lxb_dom_node_t *node; lxb_dom_node_t *limit; uint8_t kind; } Se
                       "so the element it belongs to is closed; a shadow level appends \"</template>\" and " \
                       "the host's own children follow)") \
     XML_SERIALIZE_ALGO_STAGES(X, FRAGSER_XML, \
-                      "HTML §8.5.4 The innerHTML property's fragment serializing algorithm steps step 3") \
-    X(FRAGSER_XML_DONE, "HTML §8.5.4 The innerHTML property's fragment serializing algorithm steps step 3: " \
+                      "HTML §8.5.5 The innerHTML property's fragment serializing algorithm steps step 3") \
+    X(FRAGSER_XML_DONE, "HTML §8.5.5 The innerHTML property's fragment serializing algorithm steps step 3: " \
                       "return the XML serialization of node given require well-formed")
 enum { IDL_STEP_STAGE_BASE(FRAGSER_STAGES) FRAGSER_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const FRAGSER_STEPS[] = { FRAGSER_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    /* §13.3's `the node` when the OUTPUT is its children — NULL for §8.5.5's outerHTML, whose output is the
+    /* §13.3's `the node` when the OUTPUT is its children — NULL for §8.5.6's outerHTML, whose output is the
        node itself and whose enclosing level is therefore a fictional parent with exactly one child. It is what
        tells FRAGSER_ENTER not to push a level for the top: the top node's own tags are not part of the output,
        and an exhausted stack IS the end of the walk. */
@@ -136,7 +136,7 @@ typedef struct {
        runs none of the page's code. JS_UNDEFINED is « », which is what §8.5's `= []` default means. */
     bool            serializable_shadow_roots;
     JSValue         shadow_roots;
-    /* §8.5.4 STEP 3's MACHINE, EMBEDDED. The other arm of the one dispatch, and it is DOM Parsing and
+    /* §8.5.5 STEP 3's MACHINE, EMBEDDED. The other arm of the one dispatch, and it is DOM Parsing and
        Serialization §5.2.1 XML Serialization's own state rather than anything of this file's — see
        core/xml/xml_serialize.h. Zeroed with the rest of this state, so a run that takes step 2's HTML arm
        carries it untouched and js_frag_ser_visit's chain into it copies and discharges nothing. */
@@ -383,7 +383,7 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         /* WEB IDL §3.7.6 Attributes' BRAND CHECK for the accessor and §3.7.7 Operations' for the method, and
            it is a THROW: a page reaches an accessor or a method off the
            prototype with `.call` on anything it likes, so what the receiver is is the PAGE's input and not
-           this engine's invariant. §8.5.5's outerHTML is declared on Element alone; the other two are declared
+           this engine's invariant. §8.5.6's outerHTML is declared on Element alone; the other two are declared
            on Element and on ShadowRoot, which is a DocumentFragment and not an element. */
         if (!n || (n->type != LXB_DOM_NODE_TYPE_ELEMENT &&
                    (magic == FRAGMENT_SERIALIZE_SELF || !shadow_root_is(n)))) {
@@ -391,14 +391,14 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
                                    "neither an Element nor a ShadowRoot");
             return JS_STEP_ABRUPT;
         }
-        /* HTML §8.5.4 The innerHTML property's FRAGMENT SERIALIZING ALGORITHM STEPS 1-2, ASKED FOR EVERY
+        /* HTML §8.5.5 The innerHTML property's FRAGMENT SERIALIZING ALGORITHM STEPS 1-2, ASKED FOR EVERY
            MEMBER THAT RUNS THEM AND FOR NO OTHER — and asked HERE, before §13.3 step 1, because §13.3 is
            step 2's RESULT and not the algorithm the members reach.
 
            Step 1 is "let context document be node's node document" and step 2 is "if context document is an
            HTML document" — DOM §4.5 Interface Document's type, which document_is_xml_of answers as its own
            fact and never as a compare against a content-type string. The switch is over the MAGIC because
-           §8.5.3's getHTML reaches §13.3 with no §8.5.4 in front of it, so "which arm" is a property of the
+           §8.5.4's getHTML reaches §13.3 with no §8.5.5 in front of it, so "which arm" is a property of the
            member and not of the document; a magic declared later against this machine has no default here and
            aborts, rather than inheriting whichever arm happened to be the fall-through. */
         switch (magic) {
@@ -407,19 +407,19 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             lxb_dom_document_t *context_document = n->owner_document;   /* step 1 */
 
             DCHECK(context_document != NULL,
-                   "§8.5.4's fragment serializing algorithm step 1 found no node document — every node the DOM "
+                   "§8.5.5's fragment serializing algorithm step 1 found no node document — every node the DOM "
                    "creates has one, so a node reaching here without one was built outside the DOM's own "
                    "creation steps and its §4.5 type cannot be asked");
             if (document_is_xml_of(context_document)) {
                 /* Step 3: "return the XML serialization of node given require well-formed", and this is the
                    consumer that passes TRUE — so an ill-formed subtree throws §5.2.1 step 5's
-                   "InvalidStateError" here where §8.5.8's serializeToString returns a string.
+                   "InvalidStateError" here where §8.5.9's serializeToString returns a string.
 
-                   WHICH NODE, for §8.5.5: step 1 of its getter is "let element be a fictional node whose only
+                   WHICH NODE, for §8.5.6: step 1 of its getter is "let element be a fictional node whose only
                    child is this", and a fictional node has no interface for §5.2.1 step 5 to dispatch on. What
                    it does have is exactly one child, so its serialization is §5.2.1.6 XML serializing a
                    DocumentFragment node's concatenation over that one child — which is the XML serialization
-                   of `this` itself, entered on the node. §8.5.4's own getters hand over the CHILDREN entry for
+                   of `this` itself, entered on the node. §8.5.5's own getters hand over the CHILDREN entry for
                    the reason core/xml/xml_serialize.h's XmlSerializeEntry gives. */
                 xml_serialize_start(ctx, hdr, &s->xml, n,
                                     magic == FRAGMENT_SERIALIZE_SELF ? XML_SERIALIZE_NODE
@@ -430,13 +430,13 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             /* Step 2: "the HTML fragment serialization algorithm with node, FALSE, and « »" — the two
                arguments are pinned by the standard, and a zeroed state already holds both. */
             DCHECK(!s->serializable_shadow_roots && JS_IsUndefined(s->shadow_roots),
-                   "§8.5.4 step 2 states §13.3's serializableShadowRoots and shadowRoots as false and « », and "
-                   "this state carries something else — only §8.5.3's getHTML may set them");
+                   "§8.5.5 step 2 states §13.3's serializableShadowRoots and shadowRoots as false and « », and "
+                   "this state carries something else — only §8.5.4's getHTML may set them");
             break;
         }
         case FRAGMENT_SERIALIZE_GET_HTML: {
-            /* §8.5.3: the method steps are §13.3 DIRECTLY, so there is no context document to ask about and an
-               XHTML document's `getHTML` answers the HTML serialization. Both of §8.5.3's members arrive as
+            /* §8.5.4: the method steps are §13.3 DIRECTLY, so there is no context document to ask about and an
+               XHTML document's `getHTML` answers the HTML serialization. Both of §8.5.4's members arrive as
                the declaration converted them: the iterator protocol behind `shadowRoots` ran during the
                DICTIONARY's conversion, in the order Web IDL §3.2.17 reads it, and what is here is its result. */
             JSValueConst options = argc > 0 ? argv[0] : JS_UNDEFINED;
@@ -446,9 +446,9 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             break;
         }
         default:
-            DFAIL("a member declared against this machine reached §8.5.4's fragment serializing algorithm "
-                  "steps with a magic this file does not name — whether a member runs §8.5.4's document "
-                  "dispatch or §8.5.3's direct invocation of §13.3 is a fact about that member, and there is "
+            DFAIL("a member declared against this machine reached §8.5.5's fragment serializing algorithm "
+                  "steps with a magic this file does not name — whether a member runs §8.5.5's document "
+                  "dispatch or §8.5.4's direct invocation of §13.3 is a fact about that member, and there is "
                   "no arm it can be given by default");
             /* The REFUSAL is the release build's too, for STEP_DISPATCH's reason: DFAIL compiles out, and a
                default that merely aborted in dev would in release fall straight into §13.3 — the arm this
@@ -457,7 +457,7 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             return JS_STEP_ABRUPT;
         }
         if (magic == FRAGMENT_SERIALIZE_SELF) {
-            /* §8.5.5's getter serializes THIS element as the only child of a fictional parent. A NULL `limit`
+            /* §8.5.6's getter serializes THIS element as the only child of a fictional parent. A NULL `limit`
                IS that parent: the level holds one node, so FRAGSER_CLOSE ends the walk there instead of
                stepping to the element's real next sibling — which it did, and `a.outerHTML` on an element with
                a following sibling returned that sibling's markup too. */
@@ -542,7 +542,7 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         ser_close(ctx, s, s->cur);
         if (!s->limit) {
             DCHECK(s->sp == 0 && magic == FRAGMENT_SERIALIZE_SELF,
-                   "a level with no container appeared inside the walk — only §8.5.5's fictional parent has "
+                   "a level with no container appeared inside the walk — only §8.5.6's fictional parent has "
                    "none, and it holds exactly one node");
             goto html_walk_done;
         }
@@ -573,7 +573,7 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         return JS_STEP_YIELD;
     }
 
-    /* §8.5.4 STEP 3's OWN STAGES, every one of them named so that a stage added to XML_SERIALIZE_ALGO_STAGES
+    /* §8.5.5 STEP 3's OWN STAGES, every one of them named so that a stage added to XML_SERIALIZE_ALGO_STAGES
        does not compile until it has an arm here — the same reason core/html/xml_serializer.c names §5.2.1's
        eight and core/dom/node.c names `clone a node`'s six. */
     STEP_ARM(FRAGSER_XML_DISPATCH);
@@ -587,7 +587,7 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
     return xml_serialize_run(ctx, hdr, &s->xml, FRAGSER_XML_DISPATCH);
 
     STEP_ARM(FRAGSER_XML_DONE);
-    /* §8.5.4 step 3's value. NOT handed to data_block_wrap_text: that door is open because §13.3 appends a
+    /* §8.5.5 step 3's value. NOT handed to data_block_wrap_text: that door is open because §13.3 appends a
        character-data child's value LITERALLY under a `script` parent, and DOM Parsing and Serialization
        §5.2.1.5 XML serializing a Text node has no raw-text concept at all — it escapes "&", "<" and ">"
        unconditionally — so this string is a TRANSFORM of the block's child text content rather than that
@@ -604,14 +604,14 @@ static int js_frag_ser_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
 
 html_walk_done:
     DCHECK(s->xml.cur == NULL && s->xml.out == NULL,
-           "§13.3's walk finished on a run that had already entered §8.5.4 step 3's XML serialization — the "
+           "§13.3's walk finished on a run that had already entered §8.5.5 step 3's XML serialization — the "
            "two are the arms of ONE dispatch and exactly one of them runs, so a state carrying both means a "
            "resume crossed from one arm into the other");
     /* …AND THE THIRD DOOR OUT OF A §4.12.1 The script element DATA BLOCK. §13.3 Serializing HTML fragments appends a
        character-data child's value LITERALLY when its parent is a `script` element, so the serialization of a data block's CHILDREN is
-       that block's child text content byte for byte — the same value §8.5.4 The innerHTML property's own
+       that block's child text content byte for byte — the same value §8.5.5 The innerHTML property's own
        consumers parse, reached by a third spelling. `s->top` is the node whose children were serialized and is
-       NULL for §8.5.5 The outerHTML property, whose output is the element's own tags AROUND that text and is
+       NULL for §8.5.6 The outerHTML property, whose output is the element's own tags AROUND that text and is
        therefore not it (core/loader/data_block.h). */
     *presult = JS_NewStringLen(ctx, s->out ? s->out : "", s->out_len);
     if (s->top)
@@ -629,7 +629,7 @@ static void js_frag_ser_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->buf(ctx, (void **)&s->out, s->out_cap);
     v->buf(ctx, (void **)&s->stack, sizeof(SerLevel) * (size_t)s->scap);
     v->val(ctx, &s->shadow_roots);
-    /* §8.5.4 step 3's ALLOCATIONS, declared by the algorithm that owns them. Chained UNCONDITIONALLY rather
+    /* §8.5.5 step 3's ALLOCATIONS, declared by the algorithm that owns them. Chained UNCONDITIONALLY rather
        than behind a "did this run take the XML arm" test: a zeroed XmlSerializeState holds a NULL in every
        slot and both consumers of this list — the fork's copy and the teardown's free — are no-ops on one, so
        a guard would be a second statement of which arm ran with nothing to keep it true. */
@@ -640,9 +640,9 @@ static const IdlStepDecl FRAGMENT_SERIALIZER_STEP = {
     /* No release: the accumulator, the level stack, `shadow_roots` and §5.2.1's own allocations are all
        js_frag_ser_visit's, and the teardown discharges that one list. */
     js_frag_ser_step, sizeof(FragSerState), js_frag_ser_visit, NULL,
-    "HTML §8.5.4 the fragment serializing algorithm steps, over HTML §13.3's HTML fragment serialization "
-    "algorithm and DOM Parsing and Serialization §5.2.1's XML serialization algorithm (§8.5.3 getHTML, "
-    "§8.5.4 innerHTML getter, §8.5.5 outerHTML getter)",
+    "HTML §8.5.5 the fragment serializing algorithm steps, over HTML §13.3's HTML fragment serialization "
+    "algorithm and DOM Parsing and Serialization §5.2.1's XML serialization algorithm (§8.5.4 getHTML, "
+    "§8.5.5 innerHTML getter, §8.5.6 outerHTML getter)",
     FRAGSER_STEPS
 };
 
@@ -666,11 +666,11 @@ static const IdlArgType ONE_DICT[1] = { IDL_DICT };
 
 void fragment_serializer_init(JSContext *ctx)
 {
-    DCHECK(!g_ready, "fragment_serializer_init ran twice — §8.5.3's member is declared once per AGENT");
+    DCHECK(!g_ready, "fragment_serializer_init ran twice — §8.5.4's member is declared once per AGENT");
     g_id_get_html = idl_method_id_step(ctx, ONE_DICT, 1, GET_HTML_OPTIONS,
                                        (int)(sizeof(GET_HTML_OPTIONS) / sizeof(GET_HTML_OPTIONS[0])),
                                        &FRAGMENT_SERIALIZER_STEP, FRAGMENT_SERIALIZE_GET_HTML);
-    idl_optional_from(0);   /* §8.5.3: `getHTML(optional GetHTMLOptions options = {})` */
+    idl_optional_from(0);   /* §8.5.4: `getHTML(optional GetHTMLOptions options = {})` */
     /* `sequence<ShadowRoot>`'s ELEMENT TYPE. Every node wrapper is one class, so the class says "a Node" and
        the narrowing says which kind — `getHTML({shadowRoots: [document.body]})` is a TypeError, thrown by the
        type rather than by anything this file tests. */
@@ -681,7 +681,7 @@ void fragment_serializer_init(JSContext *ctx)
 
 void fragment_serializer_install_get_html(JSContext *ctx, JSValueConst proto)
 {
-    DCHECK(g_ready, "§8.5.3's getHTML was installed before fragment_serializer_init ran");
+    DCHECK(g_ready, "§8.5.4's getHTML was installed before fragment_serializer_init ran");
     idl_install_method(ctx, proto, "getHTML", g_id_get_html);
 }
 

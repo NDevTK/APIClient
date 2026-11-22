@@ -2,7 +2,7 @@
    pre-insert, replace and replace all, as each member that reaches them queues them: appendChild and insertBefore
    of a node (al, ib) and of a DocumentFragment (fr, fi, fe), ParentNode's append and prepend and ChildNode's
    before, after and replaceWith (ap, pp, bf, af, rw), replaceChildren (rc), replaceChild of a node, of a sibling
-   and of a fragment (rp, rs, rf), insertAdjacentElement/Text (ia), and HTML §8.5.4-§8.5.6's innerHTML,
+   and of a fragment (rp, rs, rf), insertAdjacentElement/Text (ia), and HTML §8.5.5-§8.5.7's innerHTML,
    outerHTML and insertAdjacentHTML (ih, oh, ah). Each value lists the records, then the children (`_c`).
    Chrome 153.0.8010.12 (Playwright) answers every value test_forced.c's rows expect. In al and ib it reports the
    node's previous sibling after adopt's removal, where DOM §4.2.3 insert step 6 as written names the node

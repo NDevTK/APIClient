@@ -1,6 +1,6 @@
 /* THE HTML-REST DOCUMENT: an empty target `<div>` and markup for a `<div>` holding a named `<img>` (display:none),
    an `<i>` with an id and 100,000 empty `<i>`. The page forks on `location.hash`: the example's arm sets the
-   target's innerHTML, whose HTML §8.5.4 step 5 replace all inserts the parsed box with insert step 7's walks of
+   target's innerHTML, whose HTML §8.5.5 step 5 replace all inserts the parsed box with insert step 7's walks of
    its 100,002 children, more work than a quantum, so the setter rests inside itself; the other arm, which the
    scheduler can run while the first is parked mid-setter, reads the target empty and both names absent. Each arm
    reports what it read.

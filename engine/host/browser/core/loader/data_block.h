@@ -42,7 +42,7 @@
  * using the type attribute, and the contents of the script element must conform to the requirements defined
  * for the format used" — so what the author's own code reads is DOM §4.11 Interface Text's "child text
  * content" of that element, and it reaches it three ways: DOM §4.4 Interface Node's `textContent`; DOM §4.10
- * Interface CharacterData's `data` and §4.4's `nodeValue` on the child Text node; and HTML §8.5.4 The
+ * Interface CharacterData's `data` and §4.4's `nodeValue` on the child Text node; and HTML §8.5.5 The
  * innerHTML property, whose §13.3 Serializing HTML fragments appends a Text node's data LITERALLY when its
  * parent is a `script` element, which makes that serialization the same bytes. One question asked at all
  * three, never an `if` at one: an entry that skips it does not report a missing capability, it reports a

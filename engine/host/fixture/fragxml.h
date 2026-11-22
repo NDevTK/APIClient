@@ -1,5 +1,5 @@
 /* THE XML FRAGMENT FORK DOCUMENT: a flow whose fork arrives while HTML §14.4's XML fragment parse is part-way
-   through. The setter's target belongs to an XML document, so HTML §8.5.4's fragment parsing algorithm steps
+   through. The setter's target belongs to an XML document, so HTML §8.5.5's fragment parsing algorithm steps
    step 2 sends the markup to §14.4, whose machine takes one parse item per step; fifty thousand elements keep it
    parsing when the fixture's zone refuses `/api/cold/held.js` (test_forced.c's reply arm) and
    flow_decline_fork asks for a fork. Both arms finish the parse. One of test_forced.c's exploring documents (its

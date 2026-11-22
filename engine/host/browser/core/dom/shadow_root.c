@@ -928,7 +928,7 @@ void shadow_root_init(JSContext *ctx)
                                      (int)(sizeof(SHADOW_ROOT_INIT) / sizeof(SHADOW_ROOT_INIT[0])),
                                      &SR_ATTACH_DECL, 0);
     /* HTML §8.5's THREE MARKUP MEMBERS ON THIS INTERFACE, and each is the SAME algorithm Element's is — which
-       is why not one of them is implemented here. §8.5.4's `innerHTML` getter is §13.3's serializer with the
+       is why not one of them is implemented here. §8.5.5's `innerHTML` getter is §13.3's serializer with the
        shadow options false and « » (the component that owns §13.3); its setter and §8.5.2's `setHTMLUnsafe`
        are §13.4's fragment parse, whose §13.4 step 2 says the context element is "target's HOST" when the
        target is not an element — one line of difference, expressed as a magic on element.c's one parse machine

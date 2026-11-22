@@ -160,7 +160,7 @@ JSValue message_event_ports_of(JSContext *ctx, JSValueConst transferred)
        on it. `structured_deserialize_transfer` writes ONE array under ONE numbering: the holders'
        receiving-steps results at 0..n-1 AND the REBUILT CONCOLIC TRIPLES at n..n+ns-1, because the writer
        numbered them together so a reference in the message body resolves without the reader knowing which
-       kind it was. A page that posts unknown external input therefore puts an entry in here that §2.7.8
+       kind it was. A page that posts unknown external input therefore puts an entry in here that §2.7.9
        never transferred.
        `message_port_is` IS WHY THAT COSTS NOTHING, and it is the reason this walk was never wrong about one:
        the filter is keyed on the CLASS and not on the numbering, so a rebuilt triple is excluded BY

@@ -181,7 +181,7 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       which is a different statement from "passes". */
                    "dom", "dom/abort", "dom/collections", "dom/events", "dom/lists", "dom/nodes",
                    "dom/observable", "dom/ranges", "dom/traversal",
-                   /* HTML §8.5.4 "The innerHTML property" / §8.5.5 "The outerHTML property" — innerHTML,
+                   /* HTML §8.5.5 "The innerHTML property" / §8.5.6 "The outerHTML property" — innerHTML,
                       outerHTML, insertAdjacentHTML and §13.4 "Parsing HTML fragments", which element.c
                       implements and which SPEC_STEPS.md §4 is the conversion target for.
                       THIS ROW HAS NOW BEEN WRONG TWICE, EACH TIME BY OUTLIVING THE ABSENCE IT DESCRIBED. First
@@ -194,9 +194,9 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       SO THE ROW STOPS NAMING WHICH CAPABILITY IS MISSING, because that is the sentence that
                       keeps going stale, and names instead what the directory IS — which does not change. It is
                       FOUR subjects that fail in four different places: §8.5.1's DOMParser over five
-                      DOMParserSupportedTypes; §8.5.8's XMLSerializer, which is DOM Parsing and Serialization
+                      DOMParserSupportedTypes; §8.5.9's XMLSerializer, which is DOM Parsing and Serialization
                       §3.2.1's XML serialization algorithm and NOT §13.3's, so it fails where a namespace
-                      prefix map or an empty-element tag does; the §8.5.4/§8.5.5/§8.5.6 markup members over
+                      prefix map or an empty-element tag does; the §8.5.5/§8.5.6/§8.5.7 markup members over
                       documents served as `application/xhtml+xml`, which reach HTML §7.5.3 "Loading XML
                       documents" and not the HTML parser; and `tentative/`, which is the WICG
                       declarative-partial-updates proposal
@@ -587,7 +587,7 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       refinements over subjects that fail in different places: opening-the-input-stream is
                       §8.4.1's document-replacing arm, document-write is §8.4.3's parser feed, html-unsafe-
                       methods is `setHTMLUnsafe`/`parseHTMLUnsafe`, and the innerHTML/outerHTML pair is the
-                      §8.5.4 serializer reached through a different member. One row for all of them would be one
+                      §8.5.5 serializer reached through a different member. One row for all of them would be one
                       number in which none of them is visible.
                       NOTHING IS PREDICTED ABOUT WHAT THEY SCORE. Not one of these files has ever run in this
                       tree. What each abort NAMES is the work queue, and it is read off the run — expect the

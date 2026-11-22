@@ -31,7 +31,7 @@ static const char HTML_MESSAGING[] =
     "window.postMessage(location.hash.slice(1), '*');"
     /* AND THE SAME ASSERTION OVER §9.5's BUS, WHICH IS A DIFFERENT CARRIER AND THEREFORE A DIFFERENT CLAIM.
        §9.3.3's post rides StructuredSerializeWithTransfer, so its record always had a second array to carry a
-       triple; §9.5's rode §2.7.4, whose out-parameter is BYTES AND NOTHING BESIDE THEM, and a concolic reached
+       triple; §9.5's rode §2.7.5, whose out-parameter is BYTES AND NOTHING BESIDE THEM, and a concolic reached
        from inside the message was refused BY NAME — so `postMessage(location.hash)` on a channel ABORTED THE
        INSTANCE where a real browser delivers a string, and every row of this document went dark with it. The
        two rows cannot be folded into the window ones for that reason: one record carried a triple and the

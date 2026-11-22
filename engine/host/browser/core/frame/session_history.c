@@ -58,7 +58,7 @@ static JSClassID g_slot = JS_INVALID_CLASS_ID;
    structured_serialize_transfer answers as `symbols`, and concolic_new rebuilds it where the bytes are read.
    JS_UNDEFINED IS A POSITIVE STATEMENT AND NOT A HOLE: it says the bytes were produced by an algorithm with no
    symbol slot at all -- structured_serialize, the plain entry -- which is the truth for every initial value,
-   since §7.4.1.1's two are StructuredSerializeForStorage of a PRIMITIVE and §2.7.3's first arm cannot reach a
+   since §7.4.1.1's two are StructuredSerializeForStorage of a PRIMITIVE and §2.7.4's first arm cannot reach a
    concolic from one. structured_transfer_len already declares JS_UNDEFINED as an empty list, so the reader
    needs no second spelling for it. An EMPTY ARRAY would say the serializer looked and found none, which is a
    different fact and is what a `symbols` from the pair entry carries. */
@@ -1423,7 +1423,7 @@ static void sh_restore_history_object_state(JSContext *ctx, JSValueConst entry)
     state = structured_deserialize_transfer(ctx, &d, &values);
     /* THE OUT-PARAMETER IS OWNED WHATEVER IT HOLDS, so it is freed below on every arm. */
     /* NOTHING WAS MOVED, AND THE ARRAY IS NOT THEREFORE EMPTY — THE RETIRED ASSERT IS KEPT BELOW THE
-       VERDICT BECAUSE A READER WHO RE-DERIVES IT FROM "§2.7.8 CALLS THIS THE [[TransferredValues]]" WILL
+       VERDICT BECAUSE A READER WHO RE-DERIVES IT FROM "§2.7.9 CALLS THIS THE [[TransferredValues]]" WILL
        WRITE IT AGAIN. It read `structured_transfer_len(ctx, values) == 0`, and its message was exactly right
        about HOLDERS and silent about SYMBOLS: core/structured_clone.c appends one entry per rebuilt triple to
        the same array the holders filled, under ONE numbering its writer chose so a reference in the body
@@ -2022,7 +2022,7 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
                                 "navigate event");
             /* JS_UNDEFINED, AND IT IS DECIDED RATHER THAN DEFAULTED: these bytes are
                StructuredSerializeForStorage(null) from sh_serialize_primitive, which goes through the PLAIN
-               entry and has no `symbols` field for a concolic to ride -- and §2.7.3's first arm cannot reach one
+               entry and has no `symbols` field for a concolic to ride -- and §2.7.4's first arm cannot reach one
                from a primitive anyway, so there is nothing for this slot to carry. */
             /* THE NAVIGATION API STATE IS THE ACTIVE ENTRY'S HERE, so its table is the active entry's too --
                 one value, both halves from one place, for the reason §7.4.4's inherit branch gives. */

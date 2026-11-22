@@ -956,7 +956,7 @@ void worker_global_scope_free(JSRuntime *rt)
  *     answers for the component that owns the member; an empty answer means the conversion is a COLUMN MOVE
  *     (register the intrinsic, route the install through idl_global_member_target, delete the per-document
  *     thunk AND the row's install entry) and not a one-line edit. core/structured_clone.c is the worked
- *     example and HTML §2.7.10 "Structured cloning API"'s `structuredClone` is the first member to take it.
+ *     example and HTML §2.7.11 "Structured cloning API"'s `structuredClone` is the first member to take it.
  *     AND THE MOVE IS NOT AVAILABLE TO EVERY MEMBER EITHER, WHICH IS THE SECOND HALF THE SENTENCE HID: it is
  *     available exactly where the member's value is computable in a realm that has no Document. `fetch` has
  *     taken the move: its client is the worker's environment record (core/dom/document.c answers the base URL,

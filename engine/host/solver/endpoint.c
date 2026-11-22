@@ -905,7 +905,7 @@ static char *url_display(JSContext *ctx, JSValueConst url) {
  * page's choice. Provenance threading is asserted at `concolic_alloc`.
  *
  * The class is as good as what the mints stated, and one path loses the statement: a value somebody outside this
- * engine supplied whose whose-mask was lost reads `EPA_UNKNOWN_UNPROVEN`, an under-claim. The real path is §2.7.8
+ * engine supplied whose whose-mask was lost reads `EPA_UNKNOWN_UNPROVEN`, an under-claim. The real path is §2.7.9
  * StructuredDeserialize's rebuild, which has the shape and source but mints CONCOLIC_WHOSE_UNSTATED; the gap is
  * owned by core/structured_clone.c's named residual at that mint, and this line reads the fix for free. Guessing
  * WORLD here instead would class a rebuilt orphan argument `unknown`.

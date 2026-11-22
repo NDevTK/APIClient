@@ -20,8 +20,8 @@
  *
  * IT IS AN EMBEDDABLE ALGORITHM AND NOT A MEMBER, for the reason DOM §4.4's `clone a node` is one
  * (core/dom/node.h): §5.2.1 has TWO consumers in the standards and they are in different specifications.
- * HTML §8.5.8 The XMLSerializer interface's `serializeToString(root)` is "return the XML serialization of root
- * given false"; HTML §8.5.4 The innerHTML property's fragment serializing algorithm steps are "if context
+ * HTML §8.5.9 The XMLSerializer interface's `serializeToString(root)` is "return the XML serialization of root
+ * given false"; HTML §8.5.5 The innerHTML property's fragment serializing algorithm steps are "if context
  * document is an HTML document, return the result of HTML fragment serialization algorithm ...; return the XML
  * serialization of node given require well-formed", reached with require well-formed TRUE from the innerHTML
  * and outerHTML getters. A member that owned the walk privately would be a second transcription of §5.2.1 the
@@ -175,7 +175,7 @@ typedef struct {
  * (§5.2.1.1), and BOTH answers have a consumer, so the shape is a question the caller answers rather than a
  * property of the node.
  *
- * WHERE THE SECOND ANSWER COMES FROM, AND WHERE THE STANDARD IS AGAINST ITSELF. HTML §8.5.4 The innerHTML
+ * WHERE THE SECOND ANSWER COMES FROM, AND WHERE THE STANDARD IS AGAINST ITSELF. HTML §8.5.5 The innerHTML
  * property's fragment serializing algorithm steps read, in full: "Let context document be node's node
  * document. If context document is an HTML document, return the result of HTML fragment serialization
  * algorithm with node, false, and « ». Return the XML serialization of node given require well-formed." The
@@ -192,7 +192,7 @@ typedef struct {
  * child's own entry produces and what a `div` wrapper would have absorbed. So the XML arm is children-only for
  * an Element too, which is also §5.2.1's own answer for the ShadowRoot the same getter is declared on. That is
  * the entry below, and it is stated as a caller's argument rather than buried as a special case so that the
- * consumer which genuinely wants the node itself — HTML §8.5.8 The XMLSerializer interface's
+ * consumer which genuinely wants the node itself — HTML §8.5.9 The XMLSerializer interface's
  * `serializeToString(root)`, "return the XML serialization of root given false" — keeps saying so. */
 typedef enum {
     /* §5.2.1 step 5's dispatch on `node`'s own interface: an Element's answer carries its own tags. */

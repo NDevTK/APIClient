@@ -977,7 +977,7 @@ static const PlatformComponent PLATFORM[] = {
        so no document half. After `event`, whose CloseEvent its closed task fires. */
     { "web_socket",          d_web_socket,          NULL,        r_web_socket },
     { "event_source",        d_event_source,        NULL,        r_event_source },
-    /* HTML §2.7.10 "Structured cloning API"'s member has no install column because of Web IDL §3.7.3 "Interface
+    /* HTML §2.7.11 "Structured cloning API"'s member has no install column because of Web IDL §3.7.3 "Interface
        prototype object": it is declared on a mixin both `WorkerGlobalScope` and `Window` include, so the object it
        lands on differs per realm, and this column (whose DCHECK below refuses a realm whose §3.3.8 [Global] names
        are not `Window`) could serve only one. The component registers a per-realm intrinsic, as `crypto`,
@@ -1155,7 +1155,7 @@ static const PlatformComponent PLATFORM[] = {
        core/dom/document.h's `document_new`, so it is declared against the component that owns Documents. Its
        install puts an interface object on the global, and its prototype chains to Object.prototype. */
     { "domparser",           d_domparser,           NULL,        r_domparser },
-    /* HTML §8.5.8's XMLSerializer, after `element`: its declaration brands `serializeToString(Node root)` against
+    /* HTML §8.5.9's XMLSerializer, after `element`: its declaration brands `serializeToString(Node root)` against
        the Node class, which element_init creates (through node_init). DOM Parsing and Serialization §5.2.1 "XML
        Serialization" walks the tree it is handed, so it does not depend on `document`. Its prototype chains to
        Object.prototype. */
@@ -1368,7 +1368,7 @@ static const struct { const char *name, *component; IdlExposure exposure; } PLAT
     { "TrustedTypePolicy",     "trusted_types" },
     { "TrustedTypePolicyFactory", "trusted_types" },
     { "trustedTypes",          "trusted_types" },
-    /* HTML §8.5.8 "The XMLSerializer interface", `[Exposed=Window]`, unconditional. A missing install decides
+    /* HTML §8.5.9 "The XMLSerializer interface", `[Exposed=Window]`, unconditional. A missing install decides
        `if (window.XMLSerializer)` with no fork, and `new XMLSerializer()` is a ReferenceError. */
     { "XMLSerializer",         "xml_serializer" },
     /* File System Access §3's three factories, whose partial interface is `[SecureContext]`: Window members rather

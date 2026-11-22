@@ -675,7 +675,7 @@ static JSValue js_el_get_tag(JSContext *ctx, JSValueConst this_val, int magic)
 
 /* §13.3's FRAGMENT SERIALISER — innerHTML's and outerHTML's getters — IS core/html/fragment_serializer.c, and
    is not here. It was: this file held the walk, and the moment ShadowRoot needed the SAME algorithm (its own
-   `innerHTML` getter, and §8.5.3's `getHTML` on both interfaces) a second copy of it was what a second
+   `innerHTML` getter, and §8.5.4's `getHTML` on both interfaces) a second copy of it was what a second
    installation would have grown. One algorithm, one component, four members — the magics are the component's
    FRAGMENT_SERIALIZE_* and the declarations below are what name them. */
 
@@ -705,8 +705,8 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
 {
     FragmentParse *s = st;
     int magic = idl_step_magic(hdr);
-    /* §8.6.4 set and filter HTML's `safe`, and which members are `set and filter HTML` AT ALL — §8.5.4's innerHTML setter and
-       §8.5.5's outerHTML setter are not, so they parse and place without ever consulting a configuration. */
+    /* §8.6.4 set and filter HTML's `safe`, and which members are `set and filter HTML` AT ALL — §8.5.5's innerHTML setter and
+       §8.5.6's outerHTML setter are not, so they parse and place without ever consulting a configuration. */
     bool safe = magic == ELEMENT_SET_HTML || magic == SHADOW_ROOT_SET_HTML;
     bool unsafe = magic == ELEMENT_SET_HTML_UNSAFE || magic == SHADOW_ROOT_SET_HTML_UNSAFE;
     bool filtered = safe || unsafe;
@@ -741,7 +741,7 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         hdr->stage = FRAG_START;
     }
     if (hdr->stage == FRAG_TRUSTED) {
-        /* §8.5.4 / §8.5.5 / §8.5.2 step 1. It runs BEFORE the element and its parent are looked at, which is
+        /* §8.5.5 / §8.5.6 / §8.5.2 step 1. It runs BEFORE the element and its parent are looked at, which is
            the order the standard writes and the order that decides what a page under a trusted-types policy
            sees: the throw comes from step 1, not from step 4's parse, so
            `document.createElement("b").outerHTML = s` throws the TypeError rather than returning at step 3's
@@ -757,8 +757,8 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         JSValueConst val = s->compliant;
         const char *html;
         /* §8.6.4 set and filter HTML STEP 5, "Let scriptingMode be Inert" — which is also the answer for the
-           two members that are not `set and filter HTML` at all: §8.5.4's innerHTML setter and §8.5.5's
-           outerHTML setter invoke the fragment parsing algorithm steps with no scriptingMode, and HTML §8.5.4
+           two members that are not `set and filter HTML` at all: §8.5.5's innerHTML setter and §8.5.6's
+           outerHTML setter invoke the fragment parsing algorithm steps with no scriptingMode, and HTML §8.5.5
            gives that argument the default Inert. Only step 6 below moves it. */
         FragScriptingMode scripting = FRAG_SCRIPTING_INERT;
 
@@ -820,7 +820,7 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
         }
         el = n->type == LXB_DOM_NODE_TYPE_ELEMENT ? lxb_dom_interface_element(n) : NULL;
         if (magic == ELEMENT_SET_OUTER_HTML) {
-            /* §8.5.5 steps 3-4, WHICH ARE TWO DIFFERENT ANSWERS and were one. A null parent RETURNS — the
+            /* §8.5.6 steps 3-4, WHICH ARE TWO DIFFERENT ANSWERS and were one. A null parent RETURNS — the
                spec's own reason is that there would be no way to obtain a reference to the nodes created —
                and only a DOCUMENT parent throws. Collapsing them into "not an element parent → throw" made
                `document.createElement("b").outerHTML = "<i>"` a NoModificationAllowedError, which is a throw
@@ -831,7 +831,7 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
                                      "outerHTML on an element whose parent is a Document");
                 return JS_STEP_ABRUPT;
             }
-            /* §8.5.5 STEP 5: a DocumentFragment parent is not a parse context — the fragment parsing
+            /* §8.5.6 STEP 5: a DocumentFragment parent is not a parse context — the fragment parsing
                algorithm reads the context element's local name to pick the tokenizer state and to reset the
                insertion mode, and a fragment has neither. The standard says to parse against a freshly
                created HTML `body` element instead, which is what makes
@@ -846,7 +846,7 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
                 s->own_context = document_create_element_html(n->owner_document, "body", 4);
             } else {
                 DCHECK(n->parent->type == LXB_DOM_NODE_TYPE_ELEMENT,
-                       "§8.5.5 step 2 gave outerHTML a parent that is neither a Document (step 4's throw), a "
+                       "§8.5.6 step 2 gave outerHTML a parent that is neither a Document (step 4's throw), a "
                        "DocumentFragment (step 5's body) nor an Element — DOM §4.2.3 admits no fourth kind of "
                        "parent, so this is a tree this engine built and the standard cannot describe");
             }
@@ -866,7 +866,7 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
             else unknown_markup_forget(ctx, region);
         }
         if (magic == ELEMENT_SET_OUTER_HTML) {
-            /* §8.5.5 step 6: parsed in the PARENT's context, because that is where it lives — or in step 5's
+            /* §8.5.6 step 6: parsed in the PARENT's context, because that is where it lives — or in step 5's
                `body` when the parent is a fragment. Step 7 still replaces `this` within THIS'S parent, which
                is the real one either way: step 5 reassigns the local, not the tree. */
             fragment_parse_begin(ctx, s, s->own_context ? s->own_context : lxb_dom_interface_element(n->parent),
@@ -877,7 +877,7 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
                host's children would be, and it REPLACES the shadow root's children. */
             fragment_parse_begin(ctx, s, shadow_root_host(n), n, FRAG_INTO_REPLACE_ALL, html, filtered, scripting);
         } else {
-            /* §8.5.4 step 2.2 / §8.5.2 setHTMLUnsafe step 2: a <template>'s children are NOT what these
+            /* §8.5.5 step 2.2 / §8.5.2 setHTMLUnsafe step 2: a <template>'s children are NOT what these
                replace — its TEMPLATE CONTENTS are, which is a separate tree reached through the element. The
                parse context stays the element, because the tree builder's "in template" insertion mode is what
                decides whether a <tr> survives; only the target of the replacement moves. Without this a page
@@ -894,7 +894,7 @@ static int js_el_set_html(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JS
             /* §8.6.4 set and filter HTML step 7 invokes the fragment parsing algorithm with allowDeclarativeShadowRoots TRUE for
                ALL FOUR of its members — a `<template shadowrootmode>` a SAFE member parses becomes a real
                shadow root and is then sanitized like any other tree, which is what step 1.5.6 walks into.
-               §8.5.4's innerHTML setter is not one of them and passes false. */
+               §8.5.5's innerHTML setter is not one of them and passes false. */
             fragment_parse_begin(ctx, s, el, target, FRAG_INTO_REPLACE_ALL, html, filtered, scripting);
         }
         /* Measured in Chrome for Testing 155.0.8059.84 (scratchpad svg2-probe/svg2-svgprobe.cjs): setHTML, and
@@ -916,7 +916,7 @@ static const char *const EL_SET_HTML_STEPS[] = {
 
 static const IdlStepDecl EL_SET_HTML_STEP = { js_el_set_html, sizeof(FragmentParse),
                                               fragment_parse_visit, fragment_parse_release,
-                                              "HTML §8.5.4/§8.5.5 innerHTML/outerHTML setter, §8.5.2 "
+                                              "HTML §8.5.5/§8.5.6 innerHTML/outerHTML setter, §8.5.2 "
                                               "setHTMLUnsafe (over §8.6.4 set and filter HTML's set and filter HTML)",
                                               EL_SET_HTML_STEPS, .unforkable = fragment_parse_unforkable,
                                               .script_forbidden = fragment_parse_script_forbidden };
@@ -988,7 +988,7 @@ int element_declare_set_html(JSContext *ctx, int magic)
 /* §4.9's ADJACENT POSITION, shared by the three members that take one. The four names, ASCII
    case-insensitively; anything else is a SyntaxError, not a quiet no-op. Returns false having thrown.
    THE POSITION IS ALL THIS ANSWERS. It used to also reject an outside position whose parent is not an ELEMENT,
-   with a NoModificationAllowedError — which is HTML §8.5.6 "The insertAdjacentHTML() method"'s rule applied to
+   with a NoModificationAllowedError — which is HTML §8.5.7 "The insertAdjacentHTML() method"'s rule applied to
    all three members, and DOM §4.9's "insert adjacent" has no such step: for "beforebegin" and "afterend" it
    RETURNS NULL when the parent is null, and otherwise PRE-INSERTS, which is what makes
    `document.documentElement.insertAdjacentText("beforebegin", "x")` a §4.2.3 HierarchyRequestError rather than
@@ -1027,7 +1027,7 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
     *presult = JS_UNDEFINED;
 
     if (hdr->stage == FRAG_TRUSTED) {
-        /* §8.5.6 step 1 — before step 2's position parse, which is the order the standard writes: a document
+        /* §8.5.7 step 1 — before step 2's position parse, which is the order the standard writes: a document
            under a trusted-types policy throws the TypeError for `insertAdjacentHTML("nonsense", s)` rather
            than the SyntaxError the position would have produced. */
         s->compliant = trusted_types_compliant_string(ctx, TRUSTED_TYPE_HTML, argc > 1 ? argv[1] : JS_UNDEFINED,
@@ -1046,7 +1046,7 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
                                         "its declared arguments — its declaration states idl_this_iface(element_is) and §3.6's arity");
         n = lxb_dom_interface_node(el);
         if (!adjacent_where(ctx, argv[0], &where, &outside)) return JS_STEP_ABRUPT;
-        /* HTML §8.5.6 "The insertAdjacentHTML() method" step 3: for the two outside positions the context is
+        /* HTML §8.5.7 "The insertAdjacentHTML() method" step 3: for the two outside positions the context is
            this's parent, and "if context is null or a Document, throw a NoModificationAllowedError". NOT "is
            not an Element", which is what this used to ask through adjacent_where — an element inside a
            DocumentFragment has a parent that is neither, and its insertAdjacentHTML must work. */
@@ -1056,7 +1056,7 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
             return JS_STEP_ABRUPT;
         }
         context = outside ? n->parent : n;                          /* step 3's answer, still a NODE */
-        /* HTML §8.5.6 STEP 4, VERBATIM: "If context is not an Element or all of the following are true:
+        /* HTML §8.5.7 STEP 4, VERBATIM: "If context is not an Element or all of the following are true:
            context's node document is an HTML document; context's local name is "html"; and context's namespace
            is the HTML namespace, then set context to the result of creating an element given this's node
            document, "body", and the HTML namespace."
@@ -1077,7 +1077,7 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
            derived from the HTML §13.2.5 tokenization state and the insertion mode the tainted bytes land in —
            so a context that is `<html>` where a browser's is `body` derives the breakout for a document a
            browser never builds, and derives it CONFIDENTLY.
-           THE FIRST ARM IS LOAD-BEARING AND IS NOT §8.5.7's. §8.5.7 step 6 opens "If element is null", whose
+           THE FIRST ARM IS LOAD-BEARING AND IS NOT §8.5.8's. §8.5.8 step 6 opens "If element is null", whose
            `element` is by construction null-or-Element; step 4 here opens "If context is NOT AN ELEMENT",
            because step 3 can hand it a DocumentFragment — an element inside a fragment, whose parent is
            neither null nor a Document and so passes the throw above. That node was being cast to an element
@@ -1089,12 +1089,12 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
             /* "…given THIS'S node document", never the context's: the two are the same document here, and the
                standard names this's because that is the one it can guarantee. The element is in no tree, so
                the machine owns it and fragment_parse_release destroys it on the completed and the throw path
-               alike — the same field, and the same reason, as §8.5.5 step 5's and §8.5.7 step 6's. */
+               alike — the same field, and the same reason, as §8.5.6 step 5's and §8.5.8 step 6's. */
             s->own_context = document_create_element_html(n->owner_document, "body", 4);
             context = lxb_dom_interface_node(s->own_context);
         }
         DCHECK(context->type == LXB_DOM_NODE_TYPE_ELEMENT,
-               "HTML §8.5.6 \"The insertAdjacentHTML() method\" step 4 left a context that is not an Element — "
+               "HTML §8.5.7 \"The insertAdjacentHTML() method\" step 4 left a context that is not an Element — "
                "its first arm is \"if context is not an Element\", so after step 4 the context is either the "
                "Element step 3 resolved or the `body` step 4 created, and HTML §13.4 \"Parsing HTML fragments\" "
                "step 2 reads the context element's local name and namespace to choose the tokenizer state");
@@ -1109,10 +1109,10 @@ static int js_el_insert_adjacent_html(JSContext *ctx, JSStepHdr *hdr, void *st, 
            by the tree builder and the page would find nothing it inserted. STEP 6 still places around `this`
            in `this`'s real parent, which is why the anchor is `n` whatever step 4 did: step 4 reassigns the
            local, not the tree. */
-        /* §8.5.6 step 5 invokes the fragment parsing algorithm with the two-argument spelling, whose
+        /* §8.5.7 step 5 invokes the fragment parsing algorithm with the two-argument spelling, whose
            `allowDeclarativeShadowRoots` default is FALSE — a `<template shadowrootmode>` inserted this way
            stays a template, exactly as it does through innerHTML. */
-        /* §8.5.6 invokes the fragment parsing algorithm steps with no scriptingMode, so HTML §8.5.4's default
+        /* §8.5.7 invokes the fragment parsing algorithm steps with no scriptingMode, so HTML §8.5.5's default
            INERT applies — an `insertAdjacentHTML`'d `<script>` is marked already started and does not run. */
         fragment_parse_begin(ctx, s, lxb_dom_interface_element(context), n, where, html,
                              /*allow_declarative*/ false, FRAG_SCRIPTING_INERT);
@@ -1129,7 +1129,7 @@ static const char *const EL_ADJACENT_HTML_STEPS[] = {
 
 static const IdlStepDecl EL_ADJACENT_HTML_STEP = {
     js_el_insert_adjacent_html, sizeof(FragmentParse), fragment_parse_visit, fragment_parse_release,
-    "HTML §8.5.6 Element.insertAdjacentHTML", EL_ADJACENT_HTML_STEPS, .unforkable = fragment_parse_unforkable,
+    "HTML §8.5.7 Element.insertAdjacentHTML", EL_ADJACENT_HTML_STEPS, .unforkable = fragment_parse_unforkable,
     .script_forbidden = fragment_parse_script_forbidden
 };
 

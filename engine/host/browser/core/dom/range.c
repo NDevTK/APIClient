@@ -37,7 +37,7 @@
 #include "core/dom/range.h"
 #include "core/geometry/dom_rect.h"
 #include "core/geometry/dom_rect_list.h"
-#include "core/html/fragment_parser.h"   /* HTML §13.4's parse — HTML §8.5.7 is a sixth declaration over it */
+#include "core/html/fragment_parser.h"   /* HTML §13.4's parse — HTML §8.5.8 is a sixth declaration over it */
 #include "core/html/trusted_type.h"
 #include "core/html/trusted_types.h"
 #include "core/idl_args.h"
@@ -1741,12 +1741,12 @@ static const IdlStepDecl RANGE_SURROUND = { rs_step, sizeof(RsState), rs_visit, 
                                             "DOM §5.5 Range.surroundContents(newParent)", RS_STEPS,
                                             .script_forbidden = rs_script_forbidden };
 
-/* ---- HTML §8.5.7 "The createContextualFragment() method" -------------------------------------------------
+/* ---- HTML §8.5.8 "The createContextualFragment() method" -------------------------------------------------
  *
  * `partial interface Range { [CEReactions, NewObject] DocumentFragment
- *  createContextualFragment((TrustedHTML or DOMString) string); };` — HTML §8.5.7, NOT "DOM Parsing and
+ *  createContextualFragment((TrustedHTML or DOMString) string); };` — HTML §8.5.8, NOT "DOM Parsing and
  * Serialization". That specification has been merged into HTML and survives only as a stub with an issue
- * tracker, which HTML §8.5.7's own first paragraph is the link to; a reader holding it is holding a document
+ * tracker, which HTML §8.5.8's own first paragraph is the link to; a reader holding it is holding a document
  * that no longer defines this member.
  *
  * WHAT MAKES IT "CONTEXTUAL" is steps 2-6, and they are the whole of what this file adds to the shared
@@ -1754,7 +1754,7 @@ static const IdlStepDecl RANGE_SURROUND = { rs_step, sizeof(RsState), rs_visit, 
  * RANGE'S START NODE, so `<tr>` inside a `<table>` context survives and the same string parsed bare does not.
  * Dropping the context — parsing against `body` always, or against the document element — is the one
  * implementation mistake that leaves every other assertion in the WPT file passing, so the context is resolved
- * here and handed to fragment_parse_begin as `context`, which is the same argument HTML §8.5.4 "The innerHTML
+ * here and handed to fragment_parse_begin as `context`, which is the same argument HTML §8.5.5 "The innerHTML
  * property"'s setter hands it.
  *
  * ITS SCRIPTS RUN, AND THAT IS THE MEMBER'S DEFINING PROPERTY rather than a detail. §13.2.4.5 "Other parsing
@@ -1767,7 +1767,7 @@ static const IdlStepDecl RANGE_SURROUND = { rs_step, sizeof(RsState), rs_visit, 
  * only a fidelity one: a
  * bundle that builds DOM this way ships code whose execution the engine would otherwise never reach.
  *
- * THE SINK IS REAL AND IS REPORTED AS ONE. HTML §8.5.7's own note is "This method performs no sanitization to
+ * THE SINK IS REAL AND IS REPORTED AS ONE. HTML §8.5.8's own note is "This method performs no sanitization to
  * remove potentially-dangerous elements and attributes like script or event handler content attributes", so
  * this joins innerHTML and insertAdjacentHTML on solve_html_sink — and it is the STRONGEST of the three,
  * because the breakout does not need an `onerror` to fire: a `<script>` in the markup executes on insertion.
@@ -1806,7 +1806,7 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
 
         node = bounds_start(b);                                         /* STEP 2 */
         DCHECK(node != NULL,
-               "HTML §8.5.7 \"The createContextualFragment() method\" step 2 read a Range's start node and "
+               "HTML §8.5.8 \"The createContextualFragment() method\" step 2 read a Range's start node and "
                "found none — §5.5 gives every live range two "
                "boundary points at construction and every setter replaces rather than clears one, so a null "
                "here is a range this engine built and DOM §5.5 cannot describe");
@@ -1840,7 +1840,7 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
            `document.documentElement` must come back as one `<span>` and not as a document skeleton.
            The `body` is in NO TREE and nothing else will ever free it, so the machine owns it: it goes on
            `own_context`, which fragment_parse_release destroys on the completed path and the throw path
-           alike — the same field, and the same reason, as HTML §8.5.5 "The outerHTML property" step 5's. */
+           alike — the same field, and the same reason, as HTML §8.5.6 "The outerHTML property" step 5's. */
         if (el == NULL ||
             (!document_is_xml_of(lxb_dom_interface_node(el)->owner_document) &&
              lxb_dom_interface_node(el)->ns == LXB_NS_HTML &&
@@ -1853,7 +1853,7 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
             el = s->own_context;
         }
         DCHECK(lxb_dom_interface_node(el)->owner_document == doc,
-               "HTML §8.5.7's context element belongs to a document other than the range's — steps 4 and 5 "
+               "HTML §8.5.8's context element belongs to a document other than the range's — steps 4 and 5 "
                "take the start node or its parent and step 6 creates in this's node document, so all three are "
                "one document, and HTML §13.4 step 16 creates the returned fragment in it");
         /* THE SINK, BEFORE THE PARSE and whatever the value turns out to be — see the header above. */
@@ -1862,7 +1862,7 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
         if (!html) return JS_STEP_ABRUPT;
         /* STEP 7 — "Return the result of invoking the fragment parsing algorithm steps with element,
            compliantString, and Fragment." THREE arguments, and the third is the one this member exists to
-           pass. `allowDeclarativeShadowRoots` is not among them, so HTML §8.5.4's fragment parsing algorithm
+           pass. `allowDeclarativeShadowRoots` is not among them, so HTML §8.5.5's fragment parsing algorithm
            steps hand HTML §13.4 the literal `false`: a `<template shadowrootmode>` in this markup stays a
            template, exactly as it does through innerHTML. */
         fragment_parse_begin(ctx, s, el, NULL, FRAG_INTO_RETURN, html, /*allow_declarative*/ false,
@@ -1883,7 +1883,7 @@ static const char *const RANGE_CONTEXTUAL_FRAGMENT_STEPS[] = { FRAG_STAGES(JS_ST
    sanitizer stages are past the end of what it declares. */
 static const IdlStepDecl RANGE_CONTEXTUAL_FRAGMENT = {
     js_range_contextual_fragment, sizeof(FragmentParse), fragment_parse_visit, fragment_parse_release,
-    "HTML §8.5.7 Range.createContextualFragment(string)", RANGE_CONTEXTUAL_FRAGMENT_STEPS,
+    "HTML §8.5.8 Range.createContextualFragment(string)", RANGE_CONTEXTUAL_FRAGMENT_STEPS,
     .unforkable = fragment_parse_unforkable, .script_forbidden = fragment_parse_script_forbidden
 };
 
@@ -2238,12 +2238,12 @@ void range_init(JSContext *ctx)
     g_id_surround = idl_method_id_step(ctx, ONE_NODE, 1, NULL, 0, &RANGE_SURROUND, 0);
     idl_this_iface(range_is, "Range");
     idl_iface_brand(node_class_id());
-    /* HTML §8.5.7's `partial interface Range` — `[CEReactions, NewObject] DocumentFragment
+    /* HTML §8.5.8's `partial interface Range` — `[CEReactions, NewObject] DocumentFragment
        createContextualFragment((TrustedHTML or DOMString) string)`. ONE REQUIRED argument, so no
        idl_optional_from: Web IDL §3.6 throws a TypeError before any conversion when a call passes fewer
        arguments than a member has required ones, which is what makes `range.createContextualFragment()` a
        TypeError rather than a parse of nothing.
-       The union's DOMString arm carries no [LegacyNullToEmptyString] (unlike §8.5.4 innerHTML's), so
+       The union's DOMString arm carries no [LegacyNullToEmptyString] (unlike §8.5.5 innerHTML's), so
        `createContextualFragment(null)` parses the four characters `null` and `(undefined)` the nine characters
        `undefined`.
        `[CEReactions]` needs no statement here: core/idl_args.c wraps EVERY member in HTML §4.13.6's element
@@ -2286,7 +2286,7 @@ void range_init(JSContext *ctx)
     agent_state_id("element", &g_id_bounding_rect,
                    "CSSOM VIEW §9 Extensions to the Range Interface's getBoundingClientRect declaration");
     agent_state_id("element", &g_id_contextual_fragment,
-                   "HTML §8.5.7 The createContextualFragment() method's step-machine declaration");
+                   "HTML §8.5.8 The createContextualFragment() method's step-machine declaration");
     agent_state_id("element", &g_id_ctor, "DOM §5.5 Interface Range's constructor declaration");
     realm_declare_intrinsic(range_install_proto);
 }

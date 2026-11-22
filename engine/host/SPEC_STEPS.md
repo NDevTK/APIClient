@@ -734,7 +734,7 @@ steps, `ensure pre-insert validity`, or `adopt`.)
 
 ---
 
-## 4. HTML §2.6.1 reflected IDL attributes, and HTML §8.5.4/§8.5.5 `innerHTML`/`outerHTML`
+## 4. HTML §2.6.1 reflected IDL attributes, and HTML §8.5.5/§8.5.6 `innerHTML`/`outerHTML`
 
 ### 4.0 Two corrections to the brief, stated rather than picked silently
 
@@ -742,9 +742,9 @@ steps, `ensure pre-insert validity`, or `adopt`.)
   "Common DOM interfaces"), not §3.2.2. HTML §3.2.2 is "Elements in the DOM". §2.6.2 is "Using
   reflect via IDL extended attributes" and §2.6.3 is "Using reflect in specifications".
 - **`innerHTML`/`outerHTML` are no longer in "DOM Parsing and Serialization".** That specification
-  has been **merged into HTML**: `innerHTML` is **HTML §8.5.4 "The `innerHTML` property"**,
-  `outerHTML` is **§8.5.5**, `insertAdjacentHTML()` is **§8.5.6**, `createContextualFragment()` is
-  **§8.5.7**, `DOMParser` is **§8.5.1**, `XMLSerializer` is **§8.5.8** — all under §8.5 "DOM parsing
+  has been **merged into HTML**: `innerHTML` is **HTML §8.5.5 "The `innerHTML` property"**,
+  `outerHTML` is **§8.5.6**, `insertAdjacentHTML()` is **§8.5.7**, `createContextualFragment()` is
+  **§8.5.8**, `DOMParser` is **§8.5.1**, `XMLSerializer` is **§8.5.9** — all under §8.5 "DOM parsing
   and serialization APIs". The old spec still exists as a stub with an issue tracker; HTML links to
   it only for the outstanding-issues note. If a reader is holding the DOM Parsing spec, they are
   holding a document that no longer defines these.
@@ -784,7 +784,7 @@ the `[CEReactions]` invoke on the reflected attribute's setter.** DOM §4.9's `i
 `[SameObject, PutForwards=value]` — a write to `el.classList` forwards to
 `el.classList.value = …`, which is `DOMTokenList`'s `[CEReactions]` value setter.
 
-### 4.2 `innerHTML` — HTML §8.5.4
+### 4.2 `innerHTML` — HTML §8.5.5
 
 IDL: `[CEReactions] attribute (TrustedHTML or [LegacyNullToEmptyString] DOMString) innerHTML;`
 on both `Element` and `ShadowRoot`.
@@ -792,7 +792,7 @@ on both `Element` and `ShadowRoot`.
 **Getter** (Element and ShadowRoot alike): "return the result of running **fragment serializing
 algorithm steps** with this and true."
 
-`fragment serializing algorithm steps(node, require well-formed)` — HTML §8.5.4:
+`fragment serializing algorithm steps(node, require well-formed)` — HTML §8.5.5:
 1. `context document` ← node's node document. —
 2. If it is an **HTML document** → return the **HTML fragment serialization algorithm** (HTML §13.3)
    with node, false, « ». — **(walk)**, no user code
@@ -825,7 +825,7 @@ Prologue: the union `(TrustedHTML or [LegacyNullToEmptyString] DOMString)` — a
 takes the platform-object arm; anything else takes the string arm, where `[LegacyNullToEmptyString]`
 turns `null` into `""` **before** ToString, and everything else is **`[S]`** ToString.
 
-### 4.3 `outerHTML` — HTML §8.5.5
+### 4.3 `outerHTML` — HTML §8.5.6
 
 **Getter**: 1. let `element` be a **fictional node whose only child is this**; 2. return the fragment
 serializing algorithm steps with element and true. — **(walk)**, no user code.
@@ -847,9 +847,9 @@ serializing algorithm steps with element and true. — **(walk)**, no user code.
 
 Epilogue: **`[S]`** the `[CEReactions]` invoke.
 
-### 4.4 The fragment parsing algorithm — HTML §8.5.4 wrapper + HTML §13.4
+### 4.4 The fragment parsing algorithm — HTML §8.5.5 wrapper + HTML §13.4
 
-`fragment parsing algorithm steps(target, markup, scriptingMode = Inert)` — HTML §8.5.4:
+`fragment parsing algorithm steps(target, markup, scriptingMode = Inert)` — HTML §8.5.5:
 1. Assert scriptingMode is Inert or Fragment. —
 2. If target's node document is an **XML document** → **XML fragment parsing algorithm**. —
 3. Return the **HTML fragment parsing algorithm** given target, markup, **false**
@@ -1376,7 +1376,7 @@ as the four distinct shapes they delegate to, already listed.)
 | 1 | Document: `createElement`, `createElementNS`, `getElementById`, ParentNode lookups | DOM §4.5, §4.2.4, §4.2.6, §4.9 (`create an element`), HTML §4.13.5/§4.13.6 | **18** | `createElement` passes `synchronousCustomElements = true`, so the author's constructor runs **inside** it; `getElementById` is §4.2.4, not §4.5; HTML §8.1.4.6 "Runtime script errors"' "report an exception" fires an `error` event |
 | 2 | Element attributes: `setAttribute`, `setAttributeNS`, `getAttribute`, `removeAttribute`, attribute change steps | DOM §4.9, HTML §4.13.6, Trusted Types §3.5/§3.7 | **13** | `setAttribute` **step 3** runs the page's Trusted Types default policy; `handle attribute changes` runs **zero** author code — `attributeChangedCallback` is enqueued there and invoked by the `[CEReactions]` wrapper; `setAttribute` and `setAttributeNS` put the Trusted Types call at **different step positions** |
 | 3 | Mutation algorithms: pre-insert, insert, append, replace, remove, move | DOM §4.2.3, §4.3.2, §4.5 (adopt), HTML §4.12.1.1 | **8** | `insert` **step 9** (children changed steps) and **step 12** (post-connection steps) both execute scripts; the **insertion steps, moving steps and removing steps may not**; every custom-element callback in this algorithm is enqueued, never called |
-| 4 | Reflection + `innerHTML`/`outerHTML` + fragment parsing | HTML §2.6.1, §8.5.4, §8.5.5, §13.4 | **11** | reflection is §2.6.1 not §3.2.2; `innerHTML` is HTML §8.5.4 (DOM Parsing was merged into HTML); the setter's **step 1** is Trusted Types; the fragment parse defaults to **`Inert`**, so no `<script>` runs — but custom element constructors still can; `outerHTML` parses with **`parent`** as context, not `this` |
+| 4 | Reflection + `innerHTML`/`outerHTML` + fragment parsing | HTML §2.6.1, §8.5.5, §8.5.6, §13.4 | **11** | reflection is §2.6.1 not §3.2.2; `innerHTML` is HTML §8.5.5 (DOM Parsing was merged into HTML); the setter's **step 1** is Trusted Types; the fragment parse defaults to **`Inert`**, so no `<script>` runs — but custom element constructors still can; `outerHTML` parses with **`parent`** as context, not `this` |
 | 5 | Event loop: microtask checkpoint + task processing model | HTML §8.1.7.1–§8.1.7.3, §8.1.4.4 | **7** | a task queue is a **set** and the model takes the first **runnable** task; the microtask queue is not a task queue; there are **two** checkpoints (processing-model step 2.8, and `clean up after running script` step 3 when the JS stack empties); step 4 of the checkpoint only **queues** `unhandledrejection` |
 | 6 | Update the rendering | HTML §8.1.7.3 (**not** §14.3 — §15 is Rendering and holds no such algorithm) | **17** | step **11** performs a **full microtask checkpoint** inside itself; step **16** is a `while (true)` around style+layout that re-enters after every ResizeObserver callback; step **19** (IntersectionObserver) runs **no** callbacks — they are a later task; step **14** snapshots the rAF handles before invoking |
 | 7 | Web IDL conversions: `DOMString`, `USVString`, `sequence<T>`, `record<K,V>` (+ the unions that select them) | Web IDL §3.2.10, §3.2.12, §3.2.21, §3.2.21.1, §3.2.23, §3.2.25 | **14** | the `record` operation order — `ownKeys`, then per key `getOwnPropertyDescriptor`, **then** `get` — is observable; the enumerable check is not an optimization; a `sequence` element conversion is author code **per element**, inside the iteration |
@@ -4811,7 +4811,7 @@ the shadow-including root, "find a slot" and the event path all ask it from plac
 - Every rule the standard states over a `DocumentFragment` reaches a shadow root through ONE
   predicate (`node_is_document_fragment`), not a `||` at each of the ten sites that compared the
   type: §4.2.3's fragment-contributes-its-children insert, ParentNode's receiver set, `textContent`'s
-  two cases, §8.5.5's `outerHTML` context element, and five of §5's boundary-point checks.
+  two cases, §8.5.6's `outerHTML` context element, and five of §5's boundary-point checks.
 - **`isConnected` is stated over the SHADOW-INCLUDING root** (§4.4), and this engine's read of it was
   the plain root with a comment that said "shadow-including" — a comment asserting an invariant the
   code did not implement. A node inside a shadow tree roots at the shadow root, which is never a

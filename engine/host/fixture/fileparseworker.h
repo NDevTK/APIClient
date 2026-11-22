@@ -26,7 +26,7 @@ static const char HTML_FILEPARSE_WORKER[] =
     TF_CANVAS_INK
     "</body></html>";
 
-/* THE SAME FILE POSTED BY COPY: no transfer list, so §2.7.3 StructuredSerializeInternal's ArrayBuffer arm
+/* THE SAME FILE POSTED BY COPY: no transfer list, so §2.7.4 StructuredSerializeInternal's ArrayBuffer arm
    copies the bytes and the page's buffer stays attached. The worker (the same TF_SERVED script) must see the
    same provenance either way. */
 static const char HTML_FILEPARSE_WORKER_COPY[] =

@@ -1,7 +1,7 @@
 /* THE ATOMIC-AGENT DOCUMENT: a dedicated worker forks its flow while the page parses a page-sized fragment. The
    page posts its URL's fragment, an attacker source, to the worker, and the worker compares it against one
    literal per job, with a stretch of work between, so each comparison forks the flow, the page's agent included
-   (flow_agents_fork). The page meanwhile sets 100000 paragraphs as a fragment's innerHTML, HTML §8.5.4's
+   (flow_agents_fork). The page meanwhile sets 100000 paragraphs as a fragment's innerHTML, HTML §8.5.5's
    fragment parse, which rests over many quanta and which a fork may not clone mid-parse
    (fragment_parse_unforkable). The page's agent keeps the thread until the parse ends (flow_agent_atomic), so
    every fork lands outside it, and each arm reports the parsed count beside the literal its worker matched.

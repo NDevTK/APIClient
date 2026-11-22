@@ -31,7 +31,7 @@ static const char HTML_WORKER[] =
     "};"
     "wkPapa.postMessage({ input: 'a,b\\n1,2', id: 7 });"
     /* /api/wkpdf: pdf.js's shape. The page transfers the document's bytes to its parser worker, which reads
-       them and posts its result back; the transfer detaches the page's buffer (HTML §2.7.6 transfer steps). */
+       them and posts its result back; the transfer detaches the page's buffer (HTML §2.7.7 transfer steps). */
     "var wkPdf = new Worker(URL.createObjectURL(new Blob(["
     " 'self.addEventListener(\"message\", function(e) {'"
     " + ' var b = new Uint8Array(e.data), s = 0;'"

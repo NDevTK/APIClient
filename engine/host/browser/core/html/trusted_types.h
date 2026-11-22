@@ -1,7 +1,7 @@
 /* Trusted Types' sink half and its two CSP questions. See trusted_types.c.
  *
- * Every HTML and script sink starts by calling "get trusted type compliant string": HTML §8.5.4's innerHTML
- * setter step 1, §8.5.5's outerHTML setter step 1, §8.5.6's insertAdjacentHTML step 1. A sink that skips it
+ * Every HTML and script sink starts by calling "get trusted type compliant string": HTML §8.5.5's innerHTML
+ * setter step 1, §8.5.6's outerHTML setter step 1, §8.5.7's insertAdjacentHTML step 1. A sink that skips it
  * answers differently from a browser for every document carrying a `require-trusted-types-for` policy.
  *
  * Here: §3.5 Get Trusted Type compliant string (what a markup sink calls), §3.9 Get Trusted Type compliant

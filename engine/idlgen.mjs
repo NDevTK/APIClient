@@ -653,7 +653,7 @@ const INTERFACES = {
   /* HTML §8.5's two DOM-parsing-and-serialization interfaces. Neither inherits anything, so each names only
      the file that INSTALLS its members — which for XMLSerializer is not where its algorithm lives: DOM Parsing
      and Serialization §3.2.1's XML serialization is core/xml/xml_serialize.c, embedded by this member the way
-     core/dom/node.c's `clone a node` is embedded by its callers, because HTML §8.5.4's fragment serializing
+     core/dom/node.c's `clone a node` is embedded by its callers, because HTML §8.5.5's fragment serializing
      algorithm steps reach the same algorithm with require well-formed TRUE. The row is a CROSS-CHECK over
      where members LAND, so it names the interface file alone and the algorithm file appears in no row at
      all. */

@@ -24,7 +24,7 @@
 #include "core/html/fragment_parser.h"
 #include "core/dom/attr_list.h"
 #include "core/dom/node.h"
-#include "core/dom/document.h"       /* §8.5.4's fragment parsing algorithm steps step 2 asks the DOCUMENT */
+#include "core/dom/document.h"       /* §8.5.5's fragment parsing algorithm steps step 2 asks the DOCUMENT */
 #include "core/html/declarative_shadow.h"
 #include "solver/concolic.h"
 #include "core/html/html_parse.h"    /* the ONE place an HTML parser is made — that header owns the token bytes */
@@ -55,7 +55,7 @@
  * parse is independent by construction. The old `in_parse` re-entry DCHECK is gone with it: it asserted that a
  * parse never overlaps, which is now exactly what this machine is built to allow.
  *
- * THE PARSER IS A CACHE OVER THE MARKUP. HTML §8.5.4's fragment parsing algorithm runs to completion inside the
+ * THE PARSER IS A CACHE OVER THE MARKUP. HTML §8.5.5's fragment parsing algorithm runs to completion inside the
  * one task that called the setter, and §13.4 runs no page code and builds into a tree no other flow reaches, so
  * nothing can tell a parse part-way through from one not started: the parser and its position are a function
  * of `html` alone. A fork sheds them (JSStepVisit's `cache`) and the copy feeds the same markup again from its
@@ -89,7 +89,7 @@ static void frag_parse_cache_destroy(JSContext *ctx, void *p)
 void fragment_parse_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     FragmentParse *s = st;
-    /* §8.5.5 STEP 5's / §8.5.6 STEP 4's / §8.5.7 STEP 6's CREATED PARSE CONTEXT, DECLARED. It is an element
+    /* §8.5.6 STEP 5's / §8.5.7 STEP 4's / §8.5.8 STEP 6's CREATED PARSE CONTEXT, DECLARED. It is an element
        this machine made that is in NO tree, so it is a flow-private tree of exactly one node and nothing but
        this machine can ever free it — which is why it used to be freed by `release`, and why that was the
        second list: a field the declaration does not name is a field the fork cannot copy, so a sibling arm
@@ -134,7 +134,7 @@ void fragment_parse_visit(JSContext *ctx, void *st, JSStepVisit *v)
 
 /* WHY A FORK WAITS: from the end of the feed until FRAG_FRAGMENT has emptied it, this machine owns the tree the
    parse produced (`frag`, with the sanitizer walk's cursors inside it). It is not copied, because no fork needs
-   it: HTML §8.5.4's setter and the members beside it run as one operation in one task, and until FRAG_SVG_LOAD
+   it: HTML §8.5.5's setter and the members beside it run as one operation in one task, and until FRAG_SVG_LOAD
    nothing runs the page's code — §4.2.3's insertion and removal steps enqueue custom element reactions, which run at the
    member's [CEReactions] epilogue after this machine returns, and queue mutation records; the post-connection and
    children changed steps, which do run it (a Fragment-mode script under setHTMLUnsafe's runScripts, a `script`
@@ -152,7 +152,7 @@ const char *fragment_parse_unforkable(const void *st)
     if (why != NULL)
         return why;
     if (s->frag != NULL)
-        return "a fragment parse is between its parse and its fragment, inside HTML §8.5.4's one operation, "
+        return "a fragment parse is between its parse and its fragment, inside HTML §8.5.5's one operation, "
                "and this machine owns the tree the parse produced — a fork waits for FRAG_DONE (the ladder asks "
                "flow_agent_atomic before any fork rung); a clone that reached this answer is a clone that did "
                "not go through flow_suspension_clone or flow_agents_fork, or page code that ran inside the "
@@ -172,7 +172,7 @@ const char *fragment_parse_script_forbidden(int stage, const void *st)
         return why;
     if (stage == FRAG_FEED || stage == FRAG_XML || stage == FRAG_FRAGMENT ||
         (stage >= SAN_CHILD && stage <= SAN_POP))
-        return "HTML §8.5.4's fragment parse and placement run no page code between FRAG_START and FRAG_DONE "
+        return "HTML §8.5.5's fragment parse and placement run no page code between FRAG_START and FRAG_DONE "
                "(§13.2.6.1's willExecuteScript is false under a fragment context, and DOM §4.2.3 insert runs the "
                "post-connection steps only after every node is inserted), and the decline fork's wait relies on "
                "it — so the page's code reached from here ran inside the operation";
@@ -197,7 +197,7 @@ void fragment_parse_release(JSContext *ctx, void *st)
        through its own entry for the reason the fork asks it its own question: what it holds is its to name.
        Idempotent and inert for an HTML parse, whose `xf` is all-zero. */
     xml_fragment_release(&s->xf);
-    /* §8.5.5 step 5's / §8.5.7 step 6's `body` IS NOT FREED HERE ANY MORE — it is declared, so the ONE list
+    /* §8.5.6 step 5's / §8.5.8 step 6's `body` IS NOT FREED HERE ANY MORE — it is declared, so the ONE list
        destroys it after this returns. Freeing it here as well is the second list, and the teardown's own
        fingerprint bracket around this call is what now measures that rather than trusting it. */
     /* Whatever of the parse is left. Once FRAG_FRAGMENT has emptied the root this is NULL; a member torn down
@@ -239,11 +239,11 @@ void fragment_parse_begin(JSContext *ctx, FragmentParse *s, lxb_dom_element_t *c
            "a fragment parse was begun with a placement fragment_parser.h does not list, or with an anchor that "
            "disagrees with it: only FRAG_INTO_RETURN places nothing and has no anchor");
     DCHECK(scripting == FRAG_SCRIPTING_INERT || scripting == FRAG_SCRIPTING_FRAGMENT,
-           "HTML §8.5.4 \"The innerHTML property\"'s fragment parsing algorithm steps step 1 is \"Assert: "
+           "HTML §8.5.5 \"The innerHTML property\"'s fragment parsing algorithm steps step 1 is \"Assert: "
            "scriptingMode is either Inert or Fragment\", and §13.4 \"Parsing HTML fragments\" step 1 asserts it "
            "again — Normal and Disabled belong to a DOCUMENT parse and there is no member that may ask for one "
            "here");
-    /* HTML §8.5.4 "The innerHTML property"'s FRAGMENT PARSING ALGORITHM STEPS STEP 2 — "If target's node
+    /* HTML §8.5.5 "The innerHTML property"'s FRAGMENT PARSING ALGORITHM STEPS STEP 2 — "If target's node
        document is an XML document, then return the result of invoking the XML fragment parsing algorithm given
        target and markup." IT IS ASKED HERE, at the ONE point all six members converge on, and not at any of
        them: a dispatch deciding WHICH PARSER a set of bytes gets that some entries ask and others do not is
@@ -291,7 +291,7 @@ void fragment_parse_placement(FragmentParse *s, JSStepHdr *hdr)
 }
 
 /* The member's DOM §4.2.3 algorithm over the filled fragment, which resumes at FRAG_DONE. Returns false having
-   thrown: §8.5.6's append is a pre-insert, and §8.5.5's replace runs replace step 1's validity. */
+   thrown: §8.5.7's append is a pre-insert, and §8.5.6's replace runs replace step 1's validity. */
 static bool fragment_place_start(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s)
 {
     lxb_dom_node_t *a = s->anchor;
@@ -325,7 +325,7 @@ static bool fragment_place_start(JSContext *ctx, JSStepHdr *hdr, FragmentParse *
 }
 
 /* The node the parsed nodes are placed around, or for FRAG_INTO_RETURN, which places nothing, the context
-   element, whose node document HTML §8.5.7 step 6 creates the fragment in. */
+   element, whose node document HTML §8.5.8 step 6 creates the fragment in. */
 static lxb_dom_node_t *fragment_target(const FragmentParse *s)
 {
     return s->anchor ? s->anchor : lxb_dom_interface_node(s->context);
@@ -376,7 +376,7 @@ int fragment_parse_step(JSContext *ctx, JSStepHdr *hdr, FragmentParse *s, JSValu
         return node_replace_run(ctx, hdr, &s->rp, FRAG_RP_RM_RANGES);
     switch (st) {
     case FRAG_FEED:
-        /* HTML §8.5.4's fragment parsing algorithm steps STEP 2, acted on. The answer was taken at
+        /* HTML §8.5.5's fragment parsing algorithm steps STEP 2, acted on. The answer was taken at
            fragment_parse_begin — the one point every member converges on — and this is the one place it is
            acted on, so no member and no other stage asks which parser its bytes get. §14.4 steps 3-4 open the
            parse in the same call that routes to it, because neither can suspend. */

@@ -128,13 +128,13 @@ typedef enum BCTagEnum {
     BC_TAG_MAP,
     BC_TAG_SET,
     BC_TAG_SYMBOL,
-    /* HTML §2.7.7: a value the CALL named in its transfer list, reached from inside the message body. It
+    /* HTML §2.7.8: a value the CALL named in its transfer list, reached from inside the message body. It
        carries the index of its data holder and nothing else, because the holder's contents do not exist yet —
-       §2.7.7 serializes the body at step 3 and only runs the transfer steps at step 5. Readable only by a read
+       §2.7.8 serializes the body at step 3 and only runs the transfer steps at step 5. Readable only by a read
        given the map that resolves it (JSTransferReadHook); every other read refuses the tag. */
     BC_TAG_TRANSFER_REFERENCE,
     /* HTML §2.7.1: a platform object whose "primary interface is decorated with the [Serializable] IDL
-       extended attribute". It carries HTML §2.7.3 step 19's "the identifier of the primary interface of
+       extended attribute". It carries HTML §2.7.4 step 19's "the identifier of the primary interface of
        value" and then ONE sub-value, which is that interface's serialization steps performed as a
        sub-serialization — the same walk under the same `memory`, so a cycle through a platform object
        terminates and a graph reaching one twice comes back as one object. Readable only by a read given the
@@ -218,12 +218,12 @@ typedef struct BCWriterState {
     int idx_to_atom_size;
     /* list of referenced objects (used if allow_reference = true) */
     JSObjectList object_list;
-    /* HTML §2.7.7's seeded `memory`, or NULL for a write that is not a StructuredSerializeWithTransfer. It is
+    /* HTML §2.7.8's seeded `memory`, or NULL for a write that is not a StructuredSerializeWithTransfer. It is
        consulted BEFORE object_list, because §2.7.1 consults `memory` before it does anything else — and because
        a transferable must not take a reference slot the reader will not fill. */
     const JSTransferWriteHook *transfer;
     /* HTML §2.7.1's serializable seam, or NULL for a write that has none — under which every platform object
-       takes HTML §2.7.3 step 20's refusal, which is the right answer for a write that cannot ask. */
+       takes HTML §2.7.4 step 20's refusal, which is the right answer for a write that cannot ask. */
     const JSSerializableWriteHook *serializable;
     /* THE SERIALISER'S WORK STACK. The writer was a nine-function recursion whose depth the WRITTEN GRAPH
        picks — a nested array through JS_WriteObject threw between depth 5000 and 20000, measured — and the
@@ -756,7 +756,7 @@ static int JS_WriteModule(BCWriterState *s, JSValueConst obj)
     return -1;
 }
 
-/* HasOwnProperty FOR AN ARRAY'S INDEX, reaching no user code — the gate HTML §2.7.3
+/* HasOwnProperty FOR AN ARRAY'S INDEX, reaching no user code — the gate HTML §2.7.4
    StructuredSerializeInternal ( value, forStorage [ , memory ] ) puts in front of its element read, and the one
    thing that decides whether the read below is an operation the standard performs at all.
    IT IS EXACT RATHER THAN CONSERVATIVE, and the two representations are why it is written out. A FAST array
@@ -775,7 +775,7 @@ static bool bcw_array_has_own_index(JSContext *ctx, JSValueConst arr, uint32_t i
     int r;
 
     DCHECK(JS_VALUE_GET_TAG(arr) == JS_TAG_OBJECT && p->class_id == JS_CLASS_ARRAY,
-           "the bytecode writer's element gate was handed something that is not an Array — §2.7.3's Array arm "
+           "the bytecode writer's element gate was handed something that is not an Array — §2.7.4's Array arm "
            "is reached through JS_WriteObjectTag's class dispatch, which sends every other class elsewhere, and "
            "OrdinaryGetOwnProperty is only the right question because the receiver is an Array exotic object");
     if (p->fast_array)
@@ -1079,12 +1079,12 @@ static int bcw_step_value(BCWriterState *s, JSValueConst obj)
             JSObject *p = JS_VALUE_GET_OBJ(obj);
             int ret, idx;
 
-            /* HTML §2.7.3 STEP 2, "If memory[value] exists, then return memory[value]" — asked FIRST, which is
+            /* HTML §2.7.4 STEP 2, "If memory[value] exists, then return memory[value]" — asked FIRST, which is
                where the standard asks it. THE NUMBER WAS §2.7.1 AND WAS A RETIRED EDITION'S: `memory` is
                StructuredSerializeInternal's, and §2.7.1 is "Serializable objects", which is the seam the
                default arm below now asks. A value the call put in its transfer list is not cloned here and not
                refused below: it is written as the index of its data holder, and the reader turns that back into
-               the object §2.7.8's transfer-receiving steps built. Reached twice, it writes the same index
+               the object §2.7.9's transfer-receiving steps built. Reached twice, it writes the same index
                twice and comes back as one object, which is the identity `memory` exists to preserve. */
             if (s->transfer) {
                 int ti = s->transfer->index_of(s->ctx, s->transfer->opaque, obj);
@@ -1164,7 +1164,7 @@ static int bcw_step_value(BCWriterState *s, JSValueConst obj)
                 if (is_typed_array(p->class_id) || p->class_id == JS_CLASS_DATAVIEW) {
                     ret = JS_WriteTypedArray(s, obj);
                 } else {
-                    /* HTML §2.7.3 STEPS 19 AND 20, IN THAT ORDER AND IN THIS PLACE. Steps 7-18 are the
+                    /* HTML §2.7.4 STEPS 19 AND 20, IN THAT ORDER AND IN THIS PLACE. Steps 7-18 are the
                        JavaScript-specification arms above; what reaches here is what none of them took, which
                        is step 19's "Otherwise, if value is a platform object that is a serializable object:"
                        followed by step 20's "Otherwise, if value is a platform object, then throw a
@@ -1190,12 +1190,12 @@ static int bcw_step_value(BCWriterState *s, JSValueConst obj)
                         } else {
                             DCHECK(nlen > 0 && nlen <= BC_SERIALIZABLE_NAME_MAX,
                                    "a serializable interface answered an identifier this stream cannot carry "
-                                   "— HTML §2.7.6 step 22 chooses the deserialization steps BY that name, so "
+                                   "— HTML §2.7.7 step 22 chooses the deserialization steps BY that name, so "
                                    "a name the reader cannot read back is a record no realm can resolve");
                             bc_put_u8(s, BC_TAG_SERIALIZABLE);
                             bc_put_leb128(s, (uint32_t)nlen);
                             dbuf_put(&s->dbuf, (const uint8_t *)iface, nlen);
-                            /* THE SUB-SERIALIZATION IS ONE MORE ITEM ON THIS WRITER'S OWN STACK. HTML §2.7.3
+                            /* THE SUB-SERIALIZATION IS ONE MORE ITEM ON THIS WRITER'S OWN STACK. HTML §2.7.4
                                step 26 defines it as "an operation which takes as input a value subValue, and
                                returns StructuredSerializeInternal(subValue, forStorage, memory)" — the same
                                walk under the same `memory` — so a nested JS_WriteObject would be a second
@@ -1221,7 +1221,7 @@ static int bcw_step_value(BCWriterState *s, JSValueConst obj)
     case JS_TAG_SYMBOL:
         {
             JSAtomStruct *p = JS_VALUE_GET_PTR(obj);
-            /* HTML §2.7.3 "StructuredSerializeInternal ( value, forStorage [ , memory ] )" step 5, "If value is
+            /* HTML §2.7.4 "StructuredSerializeInternal ( value, forStorage [ , memory ] )" step 5, "If value is
                a Symbol, then throw a \"DataCloneError\" DOMException" — asked HERE because step 5 is a step of
                the RECURSIVE algorithm, which step 26 re-enters for every nested value. It was asked once, at
                the top level, by the caller in core/structured_clone.c, whose own comment gave the reason as
@@ -1309,7 +1309,7 @@ static int JS_WriteObjectRec(BCWriterState *s, JSValueConst obj)
                 uint32_t idx = it.i++;
                 if (bcw_push(s, it))            /* the cursor, advanced */
                     goto fail;
-                /* HTML §2.7.3 StructuredSerializeInternal ( value, forStorage [ , memory ] ), the deep arm the
+                /* HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ), the deep arm the
                    Array case falls into: "for each key in ! EnumerableOwnProperties(value, key): If !
                    HasOwnProperty(value, key) is true: Let inputValue be ? value.[[Get]](key, value)". THE GATE
                    IS THE FIRST HALF OF THAT SENTENCE AND THIS WALK DID NOT HAVE IT — it read every index in
@@ -1327,13 +1327,13 @@ static int JS_WriteObjectRec(BCWriterState *s, JSValueConst obj)
                     if (JS_IsException(val))
                         goto fail;
                 } else {
-                    /* RESIDUAL — narrower than §2.7.3 and CORRECT for what it does, so there is nothing here to
+                    /* RESIDUAL — narrower than §2.7.4 and CORRECT for what it does, so there is nothing here to
                        crash on. WHAT IS NOT COVERED: the standard appends NOTHING for a non-own index, so the
                        deserialised array has a HOLE there; this writes `undefined`, because the wire format is
                        positional — JS_WriteArray emits `length` and then exactly `length` values, and the
                        reader (BC_TAG_ARRAY -> BCR_ARRAY) reconstructs by that count, so skipping a slot would
                        desynchronise it and read the next element's bytes as this one's. WHAT THE NEXT DIFF
-                       BUILDS: §2.7.3's own shape, which is a [[Length]] beside a List of {[[Key]], [[Value]]}
+                       BUILDS: §2.7.4's own shape, which is a [[Length]] beside a List of {[[Key]], [[Value]]}
                        records — the writer emits a count of PRESENT entries with each key, the reader
                        CreateDataProperty's at that key, and both the hole and an array's non-index own
                        enumerable keys (`a.foo = 1`, which EnumerableOwnProperties covers and this arm cannot
@@ -1493,7 +1493,7 @@ uint8_t *JS_WriteObject4(JSContext *ctx, size_t *psize, JSValueConst obj,
     DynBuf *d;
 
     DCHECK(!transfer || transfer->index_of != NULL,
-           "a transfer map was supplied to the writer without the function that answers it — HTML §2.7.7's "
+           "a transfer map was supplied to the writer without the function that answers it — HTML §2.7.8's "
            "`memory` IS that lookup, so a map that cannot be asked is not a seeded memory at all");
     DCHECK(!serializable || (serializable->interface_of != NULL && serializable->serialize != NULL),
            "HTML §2.7.1's serializable seam was supplied without both of its halves — step 19 names the "

@@ -348,15 +348,15 @@ static int js_hist_push_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int
        [[ArrayBufferData]] is shared and which "cannot be serialized for storage". This engine has no
        SharedArrayBuffer at all (core/structured_clone.c states it: "a SharedArrayBuffer is a different class,
        so it is not transferable here"), so the two variants coincide and this IS the ForStorage one. */
-    /* THE PAIR ENTRY, AND IT IS §2.7.4 ITSELF RATHER THAN A SHORTCUT THROUGH §2.7.7. structured_clone.h states
-       the identity: with no transfer list, §2.7.7's step 1 memory stays empty, its two loops iterate nothing,
+    /* THE PAIR ENTRY, AND IT IS §2.7.5 ITSELF RATHER THAN A SHORTCUT THROUGH §2.7.8. structured_clone.h states
+       the identity: with no transfer list, §2.7.8's step 1 memory stays empty, its two loops iterate nothing,
        and its step 3 is `? StructuredSerializeInternal(value, false, memory)` -- which over an empty memory IS
-       §2.7.4's whole body, since §2.7.4 is `return StructuredSerializeInternal(value, false)` and §2.7.3's
+       §2.7.5's whole body, since §2.7.5 is `return StructuredSerializeInternal(value, false)` and §2.7.4's
        first step supplies the empty map. So the two coincide EXACTLY here and nothing about the algorithm
        changes; what changes is the RECORD, which now has a second slot.
        JS_UNDEFINED AND NOT AN EMPTY ARRAY for the transfer list, which is a positive statement: §7.2.5's
        `pushState(any data, DOMString unused, optional USVString url)` has no `transfer` member AT ALL, where
-       §2.7.10's `structuredClone` has one defaulting to `[]`. An empty Array would say the page named nothing;
+       §2.7.11's `structuredClone` has one defaulting to `[]`. An empty Array would say the page named nothing;
        JS_UNDEFINED says the algorithm has nowhere for it to be named.
        THIS IS WHAT THE WRITE HOOK WAS REFUSING. With the plain entry there is no `symbols` field, so a CONCOLIC
        reached from inside `data` had nothing to ride and sc_memory_index aborted by name -- which made

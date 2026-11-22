@@ -9,12 +9,12 @@
    options, and the three magics differ in nothing else: where the walk starts, and whether the caller was
    allowed to state the options at all. */
 enum {
-    /* §8.5.4's innerHTML getter, on Element and on ShadowRoot: the node's CHILDREN, and — §8.5.4's own words —
+    /* §8.5.5's innerHTML getter, on Element and on ShadowRoot: the node's CHILDREN, and — §8.5.5's own words —
        "HTML fragment serialization algorithm with node, FALSE, and « »", so no shadow root is ever emitted. */
     FRAGMENT_SERIALIZE_CHILDREN = 0,
-    /* §8.5.5's outerHTML getter: the element ITSELF, as the only child of a fictional parent. */
+    /* §8.5.6's outerHTML getter: the element ITSELF, as the only child of a fictional parent. */
     FRAGMENT_SERIALIZE_SELF,
-    /* §8.5.3's getHTML(options): the node's children, with the two GetHTMLOptions the caller passed. */
+    /* §8.5.4's getHTML(options): the node's children, with the two GetHTMLOptions the caller passed. */
     FRAGMENT_SERIALIZE_GET_HTML,
 };
 
@@ -26,7 +26,7 @@ void fragment_serializer_free(void);
    another walk, and a private copy beside this one is how two members start disagreeing about `<template>`. */
 const IdlStepDecl *fragment_serializer_decl(void);
 
-/* §8.5.3's `DOMString getHTML(optional GetHTMLOptions options = {})`. The IDL declares the SAME operation on
+/* §8.5.4's `DOMString getHTML(optional GetHTMLOptions options = {})`. The IDL declares the SAME operation on
    Element and on ShadowRoot, so it is one declaration installed on both prototypes. */
 void fragment_serializer_install_get_html(JSContext *ctx, JSValueConst proto);
 

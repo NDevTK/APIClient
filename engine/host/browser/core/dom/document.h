@@ -560,9 +560,9 @@ void document_define_unforgeables(JSContext *rctx, JSValueConst instance);
 bool document_unforgeable_name(JSContext *rctx, JSAtom prop);
 
 /* DOM §4.9 "Interface Element"'s "CREATE AN ELEMENT" WITH THE HTML NAMESPACE NAMED — the shape four standards
-   sentences spell out in full rather than deriving: HTML §8.5.5 "The outerHTML property" setter step 5 ("set
+   sentences spell out in full rather than deriving: HTML §8.5.6 "The outerHTML property" setter step 5 ("set
    parent to the result of creating an element given this's node document, "body", and the HTML namespace"),
-   HTML §8.5.6 "The insertAdjacentHTML() method" step 4 and HTML §8.5.7 "The createContextualFragment() method"
+   HTML §8.5.7 "The insertAdjacentHTML() method" step 4 and HTML §8.5.8 "The createContextualFragment() method"
    step 6 (both "then set context to the result of creating an element given this's node document, "body", and
    the HTML namespace"), and DOM §4.5.1's createHTMLDocument.
 

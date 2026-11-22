@@ -43,7 +43,7 @@
  * WHAT IS NOT BUILT, AND IS A CRASH RATHER THAN A WRONG ANSWER. A post whose target proxy names another
  * instance travels — the message, its origin, and the SENDING FLOW'S WORLD, because two arms of a fork post two
  * different messages and the receiver must not merge them into one timeline — but its TRANSFER LIST does not.
- * §2.7.7 has detached the transferables by the time the notice is built, and a holder is a live JS value of
+ * §2.7.8 has detached the transferables by the time the notice is built, and a holder is a live JS value of
  * this instance, so sending the bytes alone would destroy them silently. window_message_send_remote aborts
  * there instead, naming the holder each kind needs. */
 #include <stdlib.h>
@@ -349,7 +349,7 @@ static int js_window_deliver_step(JSContext *ctx, void *st, JSValue cb_result, J
                 shape = lexbor_malloc(strlen(name) + 3);
                 CHECK(shape != NULL, "window message: OOM composing a delivery's data-source shape");
                 sprintf(shape, "{%s}", name);
-                /* HTML §2.7.3 StructuredSerializeInternal throws for a Symbol and for a callable, so a
+                /* HTML §2.7.4 StructuredSerializeInternal throws for a Symbol and for a callable, so a
                    message's data is neither. */
                 data = concolic_source_wrap(tctx, shape, name,
                                             CONCOLIC_TYF_ALL & ~(CONCOLIC_TYF_SYMBOL | CONCOLIC_TYF_FUNCTION), data);
@@ -537,7 +537,7 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
     size_t own_len;
 
     JS_FreeValue(ctx, holders);
-    /* A TRANSFER DOES NOT CROSS AN INSTANCE YET, AND A DROPPED ONE IS WORSE THAN A THROW. §2.7.7 has already
+    /* A TRANSFER DOES NOT CROSS AN INSTANCE YET, AND A DROPPED ONE IS WORSE THAN A THROW. §2.7.8 has already
        DETACHED every object in the transfer list by the time this runs — the page no longer has its port or its
        buffer — so sending the bytes without the holders delivers a message whose `ports` is empty and destroys
        the transferables with nothing to say so. What is missing is named rather than approximated: a holder is

@@ -1,7 +1,7 @@
 /* HTML §14.4 "Parsing XML fragments" — THE XML FRAGMENT PARSING ALGORITHM, as one step machine. See
  * core/html/xml_fragment.c.
  *
- * WHO REACHES IT, AND WHY IT IS NOT A BRANCH INSIDE THE HTML ONE. HTML §8.5.4 "The innerHTML property"'s
+ * WHO REACHES IT, AND WHY IT IS NOT A BRANCH INSIDE THE HTML ONE. HTML §8.5.5 "The innerHTML property"'s
  * fragment parsing algorithm steps step 2 is "If target's node document is an XML document, then return the
  * result of invoking the XML fragment parsing algorithm given target and markup" — one dispatch, asked at the
  * one point every member that parses markup converges on, so `el.innerHTML =` in an XHTML document, an

@@ -1,6 +1,6 @@
 /* THE HTML-CLEAR-REST DOCUMENT: a `<div>` box whose one child is a `<div>` holding a named `<img>` (display:none),
    an `<i>` with an id and 100,000 empty `<i>` (test_forced.c's COLLREST_ITEMS, twice). The page forks on
-   `location.hash`: the example's arm sets the box's innerHTML, whose HTML §8.5.4 step 5 replace all removes the
+   `location.hash`: the example's arm sets the box's innerHTML, whose HTML §8.5.5 step 5 replace all removes the
    inner div with remove's walks of its 100,002 children, more work than a quantum, so the setter rests inside
    itself; the other arm, which the scheduler can run while the first is parked mid-setter, reads the inner div in
    place with its children and both names present. Each arm reports what it read.

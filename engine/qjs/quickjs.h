@@ -2066,7 +2066,7 @@ JS_EXTERN JSValue JS_NewUint8Array(JSContext *ctx, uint8_t *buf, size_t len,
 /* returns -1 if not a typed array otherwise return a JSTypedArrayEnum value */
 JS_EXTERN int JS_GetTypedArrayType(JSValueConst obj);
 JS_EXTERN JSValue JS_NewUint8ArrayCopy(JSContext *ctx, const uint8_t *buf, size_t len);
-/* A new SharedArrayBuffer in `ctx`'s realm over the Shared Data Block `sab` views, as HTML §2.7.4
+/* A new SharedArrayBuffer in `ctx`'s realm over the Shared Data Block `sab` views, as HTML §2.7.5
    StructuredDeserialize builds one in its target realm; both must be of one runtime, which one agent cluster's
    agents are. */
 JS_EXTERN JSValue JS_NewSharedArrayBufferView(JSContext *ctx, JSValueConst sab);
@@ -4551,17 +4551,17 @@ JS_EXTERN JSContext *JS_GetPendingJobContext(JSRuntime *rt);
 JS_EXTERN int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx);
 
 
-/* HTML §2.7.7's `memory`, SEEDED WITH THE TRANSFER LIST — the one fact a serializer cannot derive from the
+/* HTML §2.7.8's `memory`, SEEDED WITH THE TRANSFER LIST — the one fact a serializer cannot derive from the
  * graph it is walking, because it is a fact about the CALL and not about the value.
  *
- * HTML §2.7.7 step 1 puts every entry of transferList into `memory` before StructuredSerializeInternal runs,
- * and HTML §2.7.3's step 2 is "If memory[value] exists, then return memory[value]" — so a transferable REACHED
- * FROM INSIDE the message body serializes as its data holder rather than being cloned or refused. HTML §2.7.8
+ * HTML §2.7.8 step 1 puts every entry of transferList into `memory` before StructuredSerializeInternal runs,
+ * and HTML §2.7.4's step 2 is "If memory[value] exists, then return memory[value]" — so a transferable REACHED
+ * FROM INSIDE the message body serializes as its data holder rather than being cloned or refused. HTML §2.7.9
  * is the mirror: it fills `memory` with the objects its transfer-receiving steps built and only then
- * deserializes, and HTML §2.7.6's step 2 reads that map, so such a reference comes back as THE SAME OBJECT as
+ * deserializes, and HTML §2.7.7's step 2 reads that map, so such a reference comes back as THE SAME OBJECT as
  * the corresponding entry of [[TransferredValues]] — not a copy of it.
  * THOSE TWO NUMBERS WERE §2.7.1 AND §2.7.2 AND WERE A RETIRED EDITION'S — `memory` belongs to
- * StructuredSerializeInternal, which is §2.7.3, and §2.7.1 is "Serializable objects". They were invisible while
+ * StructuredSerializeInternal, which is §2.7.4, and §2.7.1 is "Serializable objects". They were invisible while
  * this banner named no standard, and the diff that added HTML anchors here is what moved them into the judged
  * population: writing a standard's name at ONE site re-decides every bare number in the file. That identity is the whole point: it is what makes
  * `port.postMessage({p: other}, [other])` deliver a message whose `p` IS the moved port.
@@ -4570,8 +4570,8 @@ JS_EXTERN int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx);
  * same turn (a same-agent delivery) each carry their own, and neither can see the other's. A hook installed on
  * the runtime would instead be one map answering for every serialization the agent ever performs.
  *
- * THE TWO HALVES SHARE ONE NUMBERING, and it is the transfer list's. §2.7.7 appends one data holder per list
- * entry in list order; §2.7.8 appends one value per data holder in holder order. So the writer answers an index
+ * THE TWO HALVES SHARE ONE NUMBERING, and it is the transfer list's. §2.7.8 appends one data holder per list
+ * entry in list order; §2.7.9 appends one value per data holder in holder order. So the writer answers an index
  * into the transfer list and the reader resolves that same index against [[TransferredValues]]. */
 typedef struct JSTransferWriteHook {
     /* The index of `obj` in the transfer list, or -1 when it is not in it. Called for objects only. */
@@ -4593,10 +4593,10 @@ typedef struct JSTransferReadHook {
  * derive and must not guess. HTML §2.7.1 "Serializable objects" makes the property one of an INTERFACE —
  * "Platform objects can be serializable objects if their primary interface is decorated with the
  * [Serializable] IDL extended attribute" — and the writer below knows only CLASSES. Without these two hooks
- * its class dispatch falls through to a refusal, which is HTML §2.7.3 step 20's answer for a platform object
+ * its class dispatch falls through to a refusal, which is HTML §2.7.4 step 20's answer for a platform object
  * that is NOT serializable and a wrong answer for one that is.
  *
- * THE WIRE CARRIES AN IDENTIFIER AND THEN ONE SUB-VALUE. HTML §2.7.3 StructuredSerializeInternal ( value,
+ * THE WIRE CARRIES AN IDENTIFIER AND THEN ONE SUB-VALUE. HTML §2.7.4 StructuredSerializeInternal ( value,
  * forStorage [ , memory ] ) step 19 is "Otherwise, if value is a platform object that is a serializable
  * object:", whose sub-steps are "Let typeString be the identifier of the primary interface of value", "Set
  * serialized to { [[Type]]: typeString }" and "Set deep to true"; its step 26's THIRD arm then performs "the
@@ -4606,7 +4606,7 @@ typedef struct JSTransferReadHook {
  * one value `serialize` answers is pushed on this writer's own work stack rather than handed to a nested
  * JS_WriteObject, which would open a second object_list and neither terminate a cycle nor preserve `===`.
  *
- * THE READER CREATES BEFORE IT FILLS, AND THAT IS HTML §2.7.6's OWN ORDER RATHER THAN A PREFERENCE. Step 22
+ * THE READER CREATES BEFORE IT FILLS, AND THAT IS HTML §2.7.7's OWN ORDER RATHER THAN A PREFERENCE. Step 22
  * is "Otherwise:" — "Let interfaceName be serialized.[[Type]]", "If the interface identified by interfaceName
  * is not exposed in targetRealm, then throw a \"DataCloneError\" DOMException", "Set value to a new instance
  * of the interface identified by interfaceName, created in targetRealm", "Set deep to true". Step 23 is "Set
@@ -4618,11 +4618,11 @@ typedef struct JSTransferReadHook {
  * be a newly-created instance of the platform object type in question, with none of its internal data set up;
  * setting that up is the job of these steps". A serializable CAN exist first, so a row is TWO operations. */
 typedef struct JSSerializableWriteHook {
-    /* HTML §2.7.3 step 19's "the identifier of the primary interface of value", or NULL when `obj` is not a
+    /* HTML §2.7.4 step 19's "the identifier of the primary interface of value", or NULL when `obj` is not a
        serializable platform object — in which case step 20's refusal stands. Called for objects no JavaScript
        arm of the walk took. */
     const char *(*interface_of)(JSContext *ctx, void *opaque, JSValueConst obj);
-    /* HTML §2.7.3 step 26's third arm, as ONE owned value the writer then sub-serializes, or JS_EXCEPTION
+    /* HTML §2.7.4 step 26's third arm, as ONE owned value the writer then sub-serializes, or JS_EXCEPTION
        with a throw live. ONE value rather than a Record of fields is this embedding's choice and not the
        standard's count: a host that has several fields to write puts them in a holder the same walk reaches. */
     JSValue (*serialize)(JSContext *ctx, void *opaque, JSValueConst obj);
@@ -4630,11 +4630,11 @@ typedef struct JSSerializableWriteHook {
 } JSSerializableWriteHook;
 
 typedef struct JSSerializableReadHook {
-    /* HTML §2.7.6 step 22's "a new instance of the interface identified by interfaceName, created in
+    /* HTML §2.7.7 step 22's "a new instance of the interface identified by interfaceName, created in
        targetRealm", with none of its internal data set up — or JS_EXCEPTION, which is that step's own
        refusal for an interface the target realm does not expose. */
     JSValue (*create)(JSContext *ctx, void *opaque, const char *name);
-    /* HTML §2.7.6 step 24's last arm, given the instance `create` answered and the sub-deserialization of the
+    /* HTML §2.7.7 step 24's last arm, given the instance `create` answered and the sub-deserialization of the
        one value the write produced. 0, or -1 with a throw live. */
     int (*deserialize)(JSContext *ctx, void *opaque, JSValueConst value, JSValueConst sub);
     void *opaque;
@@ -4647,7 +4647,7 @@ typedef struct JSSerializableReadHook {
 #define JS_WRITE_OBJ_STRIP_SOURCE  (1 << 4) /* do not write source code information */
 #define JS_WRITE_OBJ_STRIP_DEBUG   (1 << 5) /* do not write debug information */
 JS_EXTERN uint8_t *JS_WriteObject(JSContext *ctx, size_t *psize, JSValueConst obj, int flags);
-/* ... and with §2.7.7's seeded `memory`. NULL is an unseeded one, which is every write that is not a
+/* ... and with §2.7.8's seeded `memory`. NULL is an unseeded one, which is every write that is not a
    StructuredSerializeWithTransfer. */
 JS_EXTERN uint8_t *JS_WriteObject3(JSContext *ctx, size_t *psize, JSValueConst obj,
                                    int flags, const JSTransferWriteHook *transfer);
@@ -4667,7 +4667,7 @@ JS_EXTERN uint8_t *JS_WriteObject4(JSContext *ctx, size_t *psize, JSValueConst o
 #define JS_READ_OBJ_ROM_DATA  (0)      /* avoid duplicating 'buf' data (obsolete, broken by ICs) */
 #define JS_READ_OBJ_REFERENCE (1 << 3) /* allow object references */
 JS_EXTERN JSValue JS_ReadObject(JSContext *ctx, const uint8_t *buf, size_t buf_len, int flags);
-/* ... and with §2.7.8's `memory`, the [[TransferredValues]] its transfer-receiving steps have already built. */
+/* ... and with §2.7.9's `memory`, the [[TransferredValues]] its transfer-receiving steps have already built. */
 JS_EXTERN JSValue JS_ReadObject3(JSContext *ctx, const uint8_t *buf, size_t buf_len,
                                  int flags, const JSTransferReadHook *transfer);
 /* ... and with HTML §2.7.1's serializable seam. A stream naming a serialized platform object is refused
