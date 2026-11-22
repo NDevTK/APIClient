@@ -35,9 +35,9 @@
 #include "core/events/message_event.h"
 #include "core/url/origin.h"
 #include "core/events/broadcast_channel.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"   /* an unknown NAME denotes its SHAPE — see concolic_name_cstr */
 #include "solver/cow.h"
-#include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* THE NAME IS AN ATOM, WHICH IS THE IDENTITY §9.5 MATCHES ON. It was a JSValue string compared by POINTER,
    with a comment claiming the interning made that immune to a page handing back an equal-but-distinct string.
@@ -96,7 +96,7 @@ static void chan_finalizer(JSRuntime *rt, JSValue val)
     (void)id;
     if (!c) return;
     JS_FreeAtomRT(rt, c->name);
-    free(c);
+    c_free_record(c);
 }
 
 static int registry_len(JSContext *ctx, uint32_t *pn)
@@ -391,8 +391,7 @@ static int js_bc_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj)) return -1;
-    c = lexbor_calloc(1, sizeof *c);
-    CHECK(c != NULL, "broadcast channel: OOM building a BroadcastChannel");
+    c = c_alloc_record(sizeof *c);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     c->realm = ctx;   /* §9.5's relevant realm, taken where the channel is constructed */
     /* STEP 1, "Set this's channel name to name" — AND AN UNKNOWN NAME IS A KEY QUESTION, NEVER A COERCION.
        `DOMString` is core/idl_args.h's idl_concolic_rule DEFAULT, IDL_CONCOLIC_CROSSES, so unknown external
@@ -420,7 +419,7 @@ static int js_bc_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
        shape carries neither, so the unknown arm can afford the C string the known arm cannot. */
     if (concolic_is(argv[0])) {
         const char *shape = concolic_name_cstr(ctx, argv[0]);
-        if (!shape) { free(c); JS_FreeValue(ctx, obj); return -1; }
+        if (!shape) { c_free_record(c); JS_FreeValue(ctx, obj); return -1; }
         c->name = JS_NewAtom(ctx, shape);
         JS_FreeCString(ctx, shape);
     } else {
@@ -431,7 +430,7 @@ static int js_bc_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
                "installed from a mint that never ran that declaration");
         c->name = JS_ValueToAtom(ctx, argv[0]);
     }
-    if (c->name == JS_ATOM_NULL) { free(c); JS_FreeValue(ctx, obj); return -1; }
+    if (c->name == JS_ATOM_NULL) { c_free_record(c); JS_FreeValue(ctx, obj); return -1; }
     JS_SetOpaque(obj, c);
     /* CREATION ORDER is the delivery order §9.5 states, so the registry is appended to and never reordered. */
     if (!registry_len(ctx, &n)) { JS_FreeValue(ctx, obj); return -1; }
