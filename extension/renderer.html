@@ -91,13 +91,11 @@
      (the harness `diag` capture, and an ASan report's alloc/free stacks) without teeing every @H line with it. */
   function drain() { var o = out; out = []; return o; }
 
-  /* A RETAINED STRING: a NUL-terminated pointer that lives for the renderer's lifetime, which is this frame's —
-     the module is destroyed wholesale with the document, so a free list here would be a list nothing could ever
-     read. WHICH parameters take it is not this function's to know and not a count kept here: `mojom.js`
-     declares `retained` per parameter, `mojo.js`'s abiPlacement reads it, and `callAbi` calls this where the
-     answer is yes. The sentence that stood here named FIVE pointers `qjs_init`/`qjs_join` keep, four of which
-     the entries measurably copy at their own sinks — a hand-kept count of an ownership fact, which is exactly
-     what a per-parameter declaration exists to stop being written down twice. */
+  /* A STRING ON THE HEAP: a NUL-terminated block in linear memory. A retained one lives for the renderer's
+     lifetime, which is this frame's — the module is destroyed wholesale with the document, so a free list here
+     would be a list nothing could ever read; `callAbi` frees a transient one when its call returns. WHICH
+     parameters are retained is not this function's to know: `mojom.js` declares `retained` per parameter and
+     `mojo.js`'s abiPlacement reads it. */
   function retainString(s) {
     var n = M.lengthBytesUTF8(s) + 1, p = M._malloc(n);
     CHECK(p !== 0, "OOM placing an ABI string argument in the renderer's linear memory");
@@ -221,10 +219,11 @@
     for (i = 0; i < m.params.length; i++) {
       pl = self.mojo.abiPlacement(m.params[i]);
       if (pl.form === "string") {
-        /* RETAINED IS A POINTER THIS FRAME MINTS AND NEVER FREES; transient is emscripten's own copy, which it
-           frees when the call returns. The declaration decides which, because only the C entry knows. */
-        if (pl.retained) { types.push("number"); vals.push(retainString(args[i])); }
-        else             { types.push("string"); vals.push(args[i]); }
+        /* A heap block this frame mints, never emscripten's transient copy, which is placed on the module's
+           stack (STACK_SIZE) and which a page-grown string such as a parked residue outgrows. A retained one is
+           never freed; a transient one is freed when the call returns. Only the C entry knows which. */
+        types.push("number"); vals.push(retainString(args[i]));
+        if (!pl.retained) transient.push(vals[vals.length - 1]);
         continue;
       }
       if (pl.form === "bytes") {
