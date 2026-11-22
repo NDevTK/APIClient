@@ -437,20 +437,31 @@ static JSValue js_load_script(JSContext *ctx, JSValueConst this_val, int argc, J
     return JS_UNDEFINED;
 }
 
-/* The fixture document's <body>, mutated by the DOM sink below so a DOM write is per-flow TIME-TRAVEL state:
-   two forked flows write the same attribute differently and each reads back ITS OWN value. */
-static lxb_dom_element_t *g_body = NULL;
+/* The fixture's root Document, whose <body> the DOM sink below mutates so a DOM write is per-flow time-travel
+   state: two forked flows write the same attribute differently and each reads back its own value. */
+static lxb_html_document_t *g_root_dom;
+
+/* That Document's body element (HTML §3.1.7 "DOM tree accessors"' body) in the running flow's tree, asked at each
+   call: each flow's tree is its own, so a body element kept across calls can name a node that is not in the
+   running flow's tree. NULL while that tree has none, as `document.body` is null then. */
+static lxb_dom_element_t *tf_body(void)
+{
+    DCHECK(g_root_dom != NULL, "a fixture probe asked for the root document's body before main created it");
+    return lxb_dom_interface_element(document_body_of(lxb_dom_interface_node(g_root_dom)));
+}
 
 /* the DOM WRITE host-edge (setBodyAttr stands in for el.setAttribute): capture the baseline into the running
    flow's DOM delta (dom_attr_capture), THEN mutate the shared Lexbor tree — so the write reverts on context-
    switch and the document a flow sees is per-flow. */
 static JSValue js_set_body_attr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    lxb_dom_element_t *body = tf_body();
+
     (void)this_val;
-    if (argc < 2 || !g_body) return JS_UNDEFINED;
+    if (argc < 2 || !body) return JS_UNDEFINED;
     const char *name = JS_ToCString(ctx, argv[0]);
     const char *val = JS_ToCString(ctx, argv[1]);
     /* mutate ONLY through the chokepoint — capture-then-mutate atomically, never raw Lexbor + separate capture */
-    if (name && val) dom_cow_set_attribute(g_body, name, val, strlen(val), JS_UNDEFINED);
+    if (name && val) dom_cow_set_attribute(body, name, val, strlen(val), JS_UNDEFINED);
     if (name) JS_FreeCString(ctx, name);
     if (val) JS_FreeCString(ctx, val);
     return JS_UNDEFINED;
@@ -607,13 +618,15 @@ static JSValue js_wasm_instance_memory(JSContext *ctx, JSValueConst this_val, in
 /* the DOM READ host-edge (getBodyAttr stands in for el.getAttribute): reads the CURRENT flow's view of the
    attribute — the swap makes this per-flow. */
 static JSValue js_get_body_attr(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    lxb_dom_element_t *body = tf_body();
+
     (void)this_val;
-    if (argc < 1 || !g_body) return JS_NULL;
+    if (argc < 1 || !body) return JS_NULL;
     const char *name = JS_ToCString(ctx, argv[0]);
     JSValue r = JS_NULL;
     if (name) {
         size_t vl = 0;
-        const lxb_char_t *v = lxb_dom_element_get_attribute(g_body, (const lxb_char_t *)name, strlen(name), &vl);
+        const lxb_char_t *v = lxb_dom_element_get_attribute(body, (const lxb_char_t *)name, strlen(name), &vl);
         r = v ? JS_NewStringLen(ctx, (const char *)v, vl) : JS_NULL;
         JS_FreeCString(ctx, name);
     }
@@ -655,13 +668,13 @@ static int js_append_child(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     {
         const char *mark;
         lxb_dom_document_t *doc;
-        lxb_dom_element_t *span;
+        lxb_dom_element_t *span, *body = tf_body();
 
         s->nodes_js = JS_UNDEFINED;
-        if (argc < 1 || !g_body) return JS_STEP_DONE;
+        if (argc < 1 || !body) return JS_STEP_DONE;
         mark = JS_ToCString(ctx, argv[0]);
         if (!mark) return JS_STEP_ABRUPT;
-        doc = lxb_dom_interface_node(g_body)->owner_document;
+        doc = lxb_dom_interface_node(body)->owner_document;
         /* The HTML namespace, named: see core/dom/document.h's document_create_element_html. */
         span = document_create_element_html(doc, "span", 4);
         CHECK(span != NULL, "the fixture's appendChild could not create its span");
@@ -669,7 +682,7 @@ static int js_append_child(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
                                       (const lxb_char_t *)mark, strlen(mark));
         JS_FreeCString(ctx, mark);
         dom_cow_note_created(lxb_dom_interface_node(span));   /* this flow made it: the delta owns it */
-        if (!node_pre_insert_start(ctx, hdr, s, lxb_dom_interface_node(span), lxb_dom_interface_node(g_body), NULL,
+        if (!node_pre_insert_start(ctx, hdr, s, lxb_dom_interface_node(span), lxb_dom_interface_node(body), NULL,
                                    TF_APPEND_IN_TAKE, TF_APPEND_DONE))
             return JS_STEP_ABRUPT;
         return JS_STEP_YIELD;
@@ -733,9 +746,11 @@ static JSValue js_child_realm_count(JSContext *ctx, JSValueConst this_val, int a
 
 /* the DOM READ host-edge: the LAST child's data-mark — the CURRENT flow's view of the tree (per-flow). */
 static JSValue js_last_child_mark(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+    lxb_dom_element_t *body = tf_body();
+
     (void)this_val; (void)argc; (void)argv;
-    if (!g_body) return JS_NULL;
-    lxb_dom_node_t *last = lxb_dom_node_last_child(lxb_dom_interface_node(g_body));
+    if (!body) return JS_NULL;
+    lxb_dom_node_t *last = lxb_dom_node_last_child(lxb_dom_interface_node(body));
     if (!last) return JS_NULL;
     size_t vl = 0;
     const lxb_char_t *v = lxb_dom_element_get_attribute(lxb_dom_interface_element(last),
@@ -53650,7 +53665,7 @@ int main(int argc, char **argv) {
                "core/html/html_preload_scanner.c");
         html_preload_scan_free(scan);
     }
-    g_body = lxb_dom_interface_element(lxb_html_document_body_element(dom));   /* the DOM sink's target element */
+    g_root_dom = dom;   /* the DOM sink's document, whose body each call resolves in its flow's tree */
     {
         /* The navigable's name is NULL, unstated, as main.c roots a page the browser navigated to: each document
            stands in for a page served at TF_TOP_URL, whose name whoever navigated or embedded it set. */
