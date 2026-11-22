@@ -1420,14 +1420,15 @@ JSValue fetch_reply_new(JSContext *ctx, int status, const char *status_text, con
 /* A reply no server sent, of filtered type `type`, with the URL list `url_list` (taken): no body for JS_UNDEFINED
    (an opaque reply), an unknown body for a concolic, or the bytes of a String a candidate re-fire substituted.
    `body` is consumed. */
-static JSValue fetch_reply_forced(JSContext *ctx, JSValue url_list, const char *type, JSValue body)
+static JSValue fetch_reply_forced_with(JSContext *ctx, JSValue url_list, const char *type, JSValue body,
+                                       const HeaderList *headers, const char *computed_type)
 {
     JSValue o;
 
     if (JS_IsUndefined(body)) {
-        o = fetch_reply_with_list(ctx, 200, "", NULL, "", 0, url_list, "", type);
+        o = fetch_reply_with_list(ctx, 200, "", headers, "", 0, url_list, computed_type, type);
     } else if (concolic_is(body)) {
-        o = fetch_reply_with_list(ctx, 200, "", NULL, "", 0, url_list, "", type);
+        o = fetch_reply_with_list(ctx, 200, "", headers, "", 0, url_list, computed_type, type);
         /* Whatever bytes a server sends, text() makes a String of them. */
         concolic_mark_json_value(body);
         CHECK(JS_DefinePropertyValueStr(ctx, o, "unknownBody", body, JS_PROP_C_W_E) >= 0,
@@ -1439,13 +1440,19 @@ static JSValue fetch_reply_forced(JSContext *ctx, JSValue url_list, const char *
         DCHECK(JS_IsString(body), "an unknown reply body's source answered neither an unknown nor bytes");
         bs = JS_ToCStringLen(ctx, &bl, body);
         CHECK(bs != NULL, "fetch: OOM reading a candidate's reply body");
-        o = fetch_reply_with_list(ctx, 200, "", NULL, bs, bl, url_list, "", type);
+        o = fetch_reply_with_list(ctx, 200, "", headers, bs, bl, url_list, computed_type, type);
         JS_FreeCString(ctx, bs);
         JS_FreeValue(ctx, body);
     }
     CHECK(JS_DefinePropertyValueStr(ctx, o, "unobserved", JS_TRUE, JS_PROP_C_W_E) >= 0,
           "fetch: a reply record refused its unobserved mark");
     return o;
+}
+
+/* The same, with no header list: a reply no server answered states no header. */
+static JSValue fetch_reply_forced(JSContext *ctx, JSValue url_list, const char *type, JSValue body)
+{
+    return fetch_reply_forced_with(ctx, url_list, type, body, NULL, "");
 }
 
 JSValue fetch_reply_unknown(JSContext *ctx, const char *url, const char *mode)
@@ -1583,6 +1590,7 @@ JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char 
 {
     FetchMode m = fetch_mode_of_token(mode);
     const char *list[1] = { url };
+    HeaderList hl = { 0 };
     JSValue o;
 
     DCHECK(src != NULL && *src && url != NULL && *url, "the attacker's server answered with no source or no URL");
@@ -1591,8 +1599,16 @@ JSValue fetch_reply_attacker_served(JSContext *ctx, const char *url, const char 
         return JS_NULL;
     DCHECK(m == FETCH_MODE_NO_CORS || m == FETCH_MODE_CORS,
            "a request reached the attacker's server in a mode §4.1 step 12 does not answer over HTTP(S)");
-    o = fetch_reply_forced(ctx, response_url_list(ctx, list, 1), m == FETCH_MODE_CORS ? "cors" : "opaque",
-                           fetch_reply_attacker_body(ctx, src));
+    /* The reply the serve contract states (extension/lib/attacker-site.js's ATTACKER_SITE_SERVE_PATH): 200 with
+       the act's bytes and `Content-Type: text/javascript`, which a module script's JavaScript MIME type test
+       reads. Its CORS headers pass Fetch §4.10 for every request, which the "cors" type states; an opaque
+       filtered response's header list is « » (Fetch §2.2.6 Responses). The computed type stays empty: it is
+       the trusted zone's sniff, which no serve act passes, and the program queue that reads it learns the
+       app's own chunks, so it must not run the attacker's bytes as code the page never runs. */
+    if (m == FETCH_MODE_CORS) header_list_append(&hl, "content-type", "text/javascript");
+    o = fetch_reply_forced_with(ctx, response_url_list(ctx, list, 1), m == FETCH_MODE_CORS ? "cors" : "opaque",
+                                fetch_reply_attacker_body(ctx, src), &hl, "");
+    header_list_free(&hl);
     CHECK(JS_DefinePropertyValueStr(ctx, o, "attackerServed", JS_TRUE, JS_PROP_C_W_E) >= 0,
           "fetch: a reply record refused its attacker-served mark");
     return o;
