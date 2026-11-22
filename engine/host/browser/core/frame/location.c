@@ -516,7 +516,7 @@ static JSValue loc_source(JSContext *ctx, const UrlRecord *rec, bool want_query)
                                  idl_member_types("Location", want_query ? "search" : "hash"), part, ex);
     JS_FreeValue(ctx, part);
     if (concolic_is(v))
-        concolic_state_url_component(ctx, v, delim, pairs,
+        concolic_state_url_component(ctx, v, delim, false, pairs,
                                      url_component_units(want_query ? URL_SET_SPECIAL_QUERY : URL_SET_FRAGMENT,
                                                          pairs));
     return v;
@@ -532,13 +532,12 @@ static JSValue loc_search_or_hash(JSContext *ctx, const UrlRecord *rec, bool wan
 
 /* URL §4.5 "URL serializing"'s step 6 or 7 over the attacker's component: "?" or "#" and the component where it
    is non-null, else nothing, as a derivation kept over the component read (concolic_component_reads names it
-   as that component's whole read). Consumes `part`.
-   Named residual. Not covered: the derivation's lead facet (it begins with `delim` or is empty), which
-   concolic_state_url_component states only for a non-empty body. Next diff builds: the facet with an empty body
-   admitted. Absence shows as: an href branch over the presence of `?` forking an arm the component's domain
-   rules out. */
+   as that component's whole read). Its domain is empty, or `delim` followed by zero or more units the
+   component's state leaves (URL §4.4's special-query and fragment states, as loc_source states the getter's).
+   Consumes `part`. */
 static JSValue loc_serialized_component(JSContext *ctx, JSValue part, char delim)
 {
+    uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
     JSValue ex = JS_UNDEFINED, v;
 
     if (!concolic_is(part)) {
@@ -554,6 +553,8 @@ static JSValue loc_serialized_component(JSContext *ctx, JSValue part, char delim
     }
     v = concolic_new_component_serialized(ctx, part, ex);
     JS_FreeValue(ctx, part);
+    concolic_state_url_component(ctx, v, delim, true, pairs,
+                                 url_component_units(delim == '?' ? URL_SET_SPECIAL_QUERY : URL_SET_FRAGMENT, pairs));
     return v;
 }
 

@@ -285,8 +285,10 @@ typedef struct {
     uint8_t module_namespace;
     /* The unit every value of a URL component's getter begins with unless it is empty, the value then holding at
        least one unit more (HTML §7.2.4's and URL §6.1's search and hash getters answer "" for an empty
-       component). Written with its class by concolic_state_url_component; 0 states nothing. */
+       component), or, where `lead_bare`, at least none (URL §4.5's steps 6 and 7 write the delimiter before an
+       empty component). Written with its class by concolic_state_url_component; 0 states nothing. */
     uint8_t lead;
+    uint8_t lead_bare;
 } Concolic;
 
 /* The value's injection identity, wherever the record keeps it. */
@@ -8859,9 +8861,15 @@ const char *concolic_name_cstr(JSContext *ctx, JSValueConst v) {
 /* The atom and the shape answer two questions: the atom is the bytes the page holds (what an enumeration hands
    back and the inverse looks up), the shape is the @H provenance a report renders. keyname_atom names the
    atom by the value's identity, since a shape may render two identities alike. `root_whose` is a column because the re-mint cannot recover it: an empty mask beside a real root
-   fails concolic_alloc's pair assert, and UNSTATED would deny a provenance this row holds. `lead` and `cls` are a
-   URL component's facet (concolic_state_url_component), which the re-mint states again; 0 and NULL elsewhere. */
-typedef struct { char *atom, *shape, *src, *root, *ident; unsigned root_whose; uint8_t lead; UnitClass *cls; } KeyName;
+   fails concolic_alloc's pair assert, and UNSTATED would deny a provenance this row holds. `lead`, `lead_bare` and
+   `cls` are a URL component's facet (concolic_state_url_component), which the re-mint states again; 0 and NULL
+   elsewhere. */
+typedef struct {
+    char *atom, *shape, *src, *root, *ident;
+    unsigned root_whose;
+    uint8_t lead, lead_bare;
+    UnitClass *cls;
+} KeyName;
 static KeyName *g_keynames; static int g_keynames_n, g_keynames_cap;
 static int *g_keynames_hash; static int g_keynames_hash_cap;   /* the index (atom -> idx+1) */
 
@@ -8963,6 +8971,7 @@ static void keyname_record(const char *atom, const char *shape, const char *src,
     e->ident = ident ? reclaim_strdup(ident) : NULL;
     CHECK(!ident || e->ident, "concolic: OOM copying an unknown key's identity");
     e->lead = facet ? facet->lead : 0;
+    e->lead_bare = facet ? facet->lead_bare : 0;
     e->cls = e->lead ? uc_dup(facet->hole_class[0]) : NULL;
     g_keynames_n++;
     if (g_keynames_hash_cap < g_keynames_n * 2) keyname_hash_rebuild();
@@ -9097,6 +9106,7 @@ JSValue concolic_key_value_hook(JSContext *ctx, JSValueConst name)
         CHECK(rc->hole_class, "concolic: OOM restating a URL component's code-unit class");
         rc->hole_class[0] = uc_dup(g_keynames[i].cls);
         rc->lead = g_keynames[i].lead;
+        rc->lead_bare = g_keynames[i].lead_bare;
     }
     return r;
 }
@@ -11276,8 +11286,9 @@ static int strings_differ_by_length(JSValueConst a, JSValueConst b)
 
 /* Whether `a` and `b`, Strings in every world, differ in every world because one states a lead
    (concolic_state_url_component) and the other is none of its values: a concrete String that is not empty and
-   does not begin with the lead or is the lead alone, or an unknown never empty whose page-written first unit is
-   another, or whose class holds no unit equal to the lead. §7.2.11 SameValueNonNumber step 4 is then false. */
+   does not begin with the lead or is the lead alone where the domain wants a unit after it, or an unknown never
+   empty whose page-written first unit is another, or whose class holds no unit equal to the lead. §7.2.11
+   SameValueNonNumber step 4 is then false. */
 static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b)
 {
     for (int side = 0; side < 2; side++) {
@@ -11294,7 +11305,7 @@ static int strings_differ_by_lead(JSContext *ctx, JSValueConst a, JSValueConst b
             if (!JS_IsString(ov)) continue;
             t = JS_ToCStringLen(ctx, &tn, ov);
             CHECK(t != NULL, "concolic: OOM reading a String compared with a URL component");
-            differ = tn > 0 && ((unsigned char)t[0] != u->lead || tn == 1);
+            differ = tn > 0 && ((unsigned char)t[0] != u->lead || (tn == 1 && !u->lead_bare));
             JS_FreeCString(ctx, t);
             if (differ) return 1;
             continue;
@@ -11626,7 +11637,8 @@ void concolic_string_class(JSContext *ctx, JSValueConst r, const uint32_t *pairs
 #endif
 }
 
-void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, const uint32_t *pairs, int n)
+void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, bool bare, const uint32_t *pairs,
+                                  int n)
 {
     Concolic *c = concolic_is(v) ? JS_GetOpaque(v, g_concolic_class) : NULL;
     UnitBits *b;
@@ -11643,6 +11655,7 @@ void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, con
     c->hole_class[0] = uc_of_bits(b);
     free(b);
     c->lead = (uint8_t)lead;
+    c->lead_bare = bare;
 #if APICLIENT_DEV
     APICLIENT_UNPRICED_BLOCK
     if (concolic_example_present(v)) {
@@ -11650,9 +11663,9 @@ void concolic_state_url_component(JSContext *ctx, JSValueConst v, char lead, con
         size_t tn = 0;
         const char *e = JS_IsString(ex) ? JS_ToCStringLen(ctx, &tn, ex) : NULL;
 
-        DCHECKF(e && (tn == 0 || (tn >= 2 && e[0] == lead && uc_holds_all(c->hole_class[0], e, tn))),
-                "a URL component's example `%s` is neither empty nor `%c` and units its percent-encode set "
-                "leaves", e ? e : "(not a String)", lead);
+        DCHECKF(e && (tn == 0 || (tn >= (bare ? 1u : 2u) && e[0] == lead && uc_holds_all(c->hole_class[0], e, tn))),
+                "a URL component's example `%s` is neither empty nor `%c` and %s units its percent-encode set "
+                "leaves", e ? e : "(not a String)", lead, bare ? "zero or more" : "one or more");
         if (e) JS_FreeCString(ctx, e);
         JS_FreeValue(ctx, ex);
     }

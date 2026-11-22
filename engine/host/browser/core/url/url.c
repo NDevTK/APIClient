@@ -2118,7 +2118,7 @@ JSValue url_member_unknown(JSContext *ctx, JSValueConst unknown, int member)
         uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
 
         DCHECK(concolic_is(r), "an unknown URL record's component derived a known value");
-        concolic_state_url_component(ctx, r, member == URL_HASH ? '#' : '?', pairs,
+        concolic_state_url_component(ctx, r, member == URL_HASH ? '#' : '?', false, pairs,
                                      url_component_units(member == URL_HASH ? URL_SET_FRAGMENT : URL_SET_QUERY, pairs));
     }
     return r;
