@@ -75,14 +75,11 @@ void world_registry_free(JSContext *ctx);
  *
  * THE DEFECT IT CLOSES. `serial` counts from 1 in every session, while the document NAME is stable across a
  * park BY REQUIREMENT — routing keys on it (SECURITY.md: the engine NAMES its own child documents, the
- * offscreen ROUTES them). The host keeps the root's name: it records the name of the instance that parked and
- * names the instance resuming that residue by it (cold_resume CHECKs the residue's statement of it), and every
- * other name nests under the root, so it follows. So without a third coordinate an instance that parks its frontier and comes back
- * would hand a surviving peer the very names it handed it before; world_segment would find the entry those
- * names already own, and the resumed flow would be answered inside the timeline of a flow that no longer
- * exists. The ancestry would match too, so neither side could tell. The only thing between that and silence
- * was engine.c's empty-delta assert, which fires only if the ended session happened to WRITE through that
- * world.
+ * offscreen ROUTES them). The host keeps the root's: it names the instance resuming a residue by its parked
+ * instance's name (cold_resume CHECKs it), and every other name nests under the root. So without a third
+ * coordinate a resumed instance would hand a surviving peer the very names it handed it before; world_segment
+ * would find the entry those names already own, and the resumed flow would be answered inside the timeline of
+ * a flow that no longer exists, with matching ancestry, so neither side could tell.
  *
  * WHY A GENERATION AND NOT A PARK-TIME NOTICE. A notice makes a peer FORGET a segment; it cannot make a NAME
  * unresolvable, and names outlive it — a vector already on the wire, a reference proxy the peer's page still
@@ -93,11 +90,10 @@ void world_registry_free(JSContext *ctx);
  * — and that is world_session_gone below, announced INSIDE the park step because the flows themselves are
  * released by the teardown that follows, after the host has drained its last notices.
  *
- * WHERE IT COMES FROM. A park is the ONLY thing that makes a document name outlive a session: a document
- * loaded afresh is named by a name the host mints unique across sessions (the browser's documentId for that
- * load, or a fresh token), so a fresh instance's generation-0 names can collide with nothing. So the
- * generation rides the RESIDUE — cold.c writes this
- * session's into the park document and a resumed session mints one above it. Nothing else has to cross. */
+ * Where it comes from. A park is the only thing that makes a document name outlive a session: the host names
+ * a fresh load uniquely across sessions (its browser documentId, or a fresh token), so its generation-0 names
+ * collide with nothing. So the generation rides the residue — cold.c writes this session's into the park
+ * document and a resumed session mints one above it. */
 uint32_t world_session(void);
 void     world_session_resume(uint32_t prev);
 

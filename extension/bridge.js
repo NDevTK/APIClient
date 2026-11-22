@@ -2030,16 +2030,13 @@ async function frontierLookup(key, sourceUrl) {
                        credential state): a different document, which resumes none of them.
      `unread`        — this key is stored and the get did not answer it; the only defect of the six.
      `hit`           — the key answered and the session resumes from it.
-     `crashed`       — the key answered with a residue whose resume aborted this engine: the session boots
-                       fresh instead, since re-running it unchanged repeats the abort (frontierRecordCrash).
-     `other-root`    — the key answered with a residue parked by an instance of another name (or of none, by
-                       an older build): its records name documents under that root, so only an instance named
-                       by it resumes them, and this session boots fresh.
-   `others` is the evidence beside the word, not entailed by it (a hit can have older deploys' residues
-   parked beside it). It is `null` on the two arms that counted nothing. */
+     `crashed`       — a residue whose resume aborted this engine: boots fresh (frontierRecordCrash).
+     `other-root`    — a residue parked by an instance of another name (or none): its records name documents
+                       under that root, so only an instance named by it resumes them; boots fresh.
+   `others` is the evidence beside the word (a hit can have older deploys' residues beside it), `null` on the
+   two arms that counted nothing. */
 const COLD_LOOKUP = ["hit", "crashed", "other-root", "unvisited", "other-bundle", "other-identity", "unread",
-                     "not-asked",
-                     "unreadable"];
+                     "not-asked", "unreadable"];
 function coldLookupOf(fkey, look, docId) {
   if (look === null) return { state: "not-asked", others: null };
   if (look.keys === null) return { state: "unreadable", others: null };
