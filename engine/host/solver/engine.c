@@ -3426,18 +3426,22 @@ static void deliver_take_marks(Flow *f, EngineArrival m)
    where its frozen path delivered it (source_cut_delivery_ready), which that path did at or past the due point. */
 static int flow_deliver_head_ready(JSContext *ctx, const Flow *f)
 {
-    JSValue entry, rv;
-    const char *record;
+    JSValue entry, rv, ov;
+    const char *record, *origin;
     int ready;
 
     if (!f->hold_on) return flow_deliver_due(f, 0) <= engine_reply_clock(f);
     entry = flow_deliver_entry(f, 0);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
+    ov = JS_GetPropertyUint32(ctx, entry, 1);
     record = JS_ToCString(ctx, rv);
-    CHECK(record != NULL, "engine: OOM reading a routed delivery's record to ask whether it is due");
-    ready = source_cut_delivery_ready(f, record);
+    origin = JS_ToCString(ctx, ov);
+    CHECK(record != NULL && origin != NULL, "engine: OOM reading a routed delivery's record to ask whether it is due");
+    ready = source_cut_delivery_ready(f, record, origin);
     JS_FreeCString(ctx, record);
+    JS_FreeCString(ctx, origin);
     JS_FreeValue(ctx, rv);
+    JS_FreeValue(ctx, ov);
     JS_FreeValue(ctx, entry);
     return ready;
 }

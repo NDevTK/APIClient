@@ -38,25 +38,26 @@ int  source_cut_due(const Flow *f);
 void source_cut_leave(Flow *f, Flow *standby);
 
 /* The routed record `record`, stamped with the sender origin `origin` and due at `due` on the running flow's reply
-   clock, was delivered on that flow at its current decision cursor (engine.c's flow_deliver, at the take). */
+   clock, was delivered on that flow (engine.c's flow_deliver, at the take): its log holds it with its occurrence,
+   and the take lands an arrival slot named by the three (decide_arrival_landed), where a replay delivers it again. */
 void source_cut_note_delivery(const char *record, const char *origin, int64_t due);
 /* A frozen copy of `f`'s delivery log, taken with a search's route (solve.c's cand_learn_path); owned by the
    caller, freed with source_cut_log_free. */
 struct SourceCutLog *source_cut_log_freeze(const Flow *f);
 void source_cut_log_free(struct SourceCutLog *log);
 /* An arm of `standby` on a frozen path of `path_len` decisions whose log is `log`: the arm holds each routed
-   record the path delivered after the snapshot until its replay reaches the cursor the path delivered it at, and
-   any other until the replay has walked the whole path. */
+   record the path delivered after the snapshot until its replay reaches the arrival slot the path's take landed,
+   and any other until the replay has walked the whole path. */
 void source_cut_hold_install(Flow *arm, const Flow *standby, const struct SourceCutLog *log, int path_len);
 /* A stub about to be rebuilt by re-executing its recorded path of `path_len` decisions from the baseline: the
    messages its history delivered come from no code the replay runs, so they are returned for the caller to queue
    again ahead of the stub's undelivered ones, in delivery order, and each is held until the replay reaches the
-   cursor its history delivered it at; any other waits until the replay has walked the whole path. The stub keeps
+   arrival slot its history's take landed; any other waits until the replay has walked the whole path. The stub keeps
    no log, which its replay writes again as it delivers. Answers NULL, and changes nothing, for a stub whose
    history delivered none; the caller owns and frees the log. */
 struct SourceCutLog *source_cut_rebuild_hold(Flow *f, int path_len);
-/* Whether the running flow `f` may deliver `record`, the head of its delivery queue, now. */
-int  source_cut_delivery_ready(const Flow *f, const char *record);
+/* Whether the running flow `f` may deliver `record` from `origin`, the head of its delivery queue, now. */
+int  source_cut_delivery_ready(const Flow *f, const char *record, const char *origin);
 
 /* A fork's half (engine_sibling_assemble): `sib` inherits `parent`'s read sources, and its references to the
    lineage's cuts when it can still open a search. */
@@ -84,13 +85,14 @@ Flow *source_cut_standby(const SourceCut *c);
 Flow *source_cut_next_shed(int all, const Flow *keep);
 
 /* The cold tier's reads (cold.c's 'z' and 't' records): a cut's serial, unique for the process's life, whether a
-   search has held it, and its sources (borrowed); a log's entries in delivery order, each with its sender origin, due point and cursor. */
+   search has held it, and its sources (borrowed); a log's entries in delivery order, each with its sender origin,
+   due point and occurrence. */
 uint64_t source_cut_serial(const SourceCut *c);
 int source_cut_served(const SourceCut *c);
 int source_cut_srcs(const SourceCut *c, char *const **srcs);
 int source_cut_log_n(const struct SourceCutLog *l);
 const char *source_cut_log_rec(const struct SourceCutLog *l, int i);
-int source_cut_log_cur(const struct SourceCutLog *l, int i);
+int source_cut_log_occ(const struct SourceCutLog *l, int i);
 const char *source_cut_log_org(const struct SourceCutLog *l, int i);
 int64_t source_cut_log_due(const struct SourceCutLog *l, int i);
 
@@ -100,8 +102,8 @@ int64_t source_cut_log_due(const struct SourceCutLog *l, int i);
 SourceCut *source_cut_rebuilt(char *const *srcs, int n, int served);
 void source_cut_restore(Flow *f, char *const *read, int nr, SourceCut *const *cuts, int nc, char *const *due, int nd,
                         const char *const *log, const char *const *log_org, const int64_t *log_due,
-                        const int *log_cur, int nl, int hold_on, int hold_end, const char *const *held,
-                        const char *const *held_org, const int64_t *held_due, const int *held_cur, int nh);
+                        const int *log_occ, int nl, int hold_on, int hold_end, const char *const *held,
+                        const char *const *held_org, const int64_t *held_due, const int *held_occ, int nh);
 
 /* An arm was forked off a standby for a candidate (engine_cut_arm). */
 void source_cut_count_arm(void);

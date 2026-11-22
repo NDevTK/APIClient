@@ -457,12 +457,12 @@ typedef struct Flow {
     struct SourceCut **cuts; int cuts_n;
     char **cut_due; int cut_due_n;
     struct SourceCut *standby_of;
-    /* The routed records this flow's history delivered, each with its sender origin, its due point and the
-       decision cursor it was delivered at, owned; a fork copies it, and the cold tier writes it with the member.
-       On an arm of a snapshot, `hold` is the part of a frozen path's log after the snapshot, and on a stub rebuilt
-       by re-execution the history's whole log (source_cut_rebuild_hold): the deliveries wait for the cursor each
-       was delivered at (source_cut_delivery_ready), and `hold_end` is that path's length; owned, `hold_on` 0 on
-       every other flow. */
+    /* The routed records this flow's history delivered, each with its sender origin, its due point and its
+       occurrence (the same record from the same origin delivered before it), owned; a fork copies it, and the cold
+       tier writes it with the member. On an arm of a snapshot, `hold` is the part of a frozen path's log after the
+       snapshot, and on a stub rebuilt by re-execution the history's whole log (source_cut_rebuild_hold): each
+       delivery waits for the arrival slot its take landed, named by the three (source_cut_delivery_ready), and
+       `hold_end` is that path's length; owned, `hold_on` 0 on every other flow. */
     struct SourceCutLog *deliv_log;
     struct SourceCutLog *hold;
     int hold_end, hold_on;

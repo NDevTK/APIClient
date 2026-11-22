@@ -2308,7 +2308,7 @@ static void park_cut_render(ParkPut put, void *arg, int served, int n, char *con
 }
 
 /* A member's sources: `t<read>,<cuts>,<due>,<log>,<hold_on>,<hold_end>,<held>`, then each read source, each cut's
-   ordinal, each source a read is parked to cut before, each delivery as `<cursor>,<due>,<record hex>,<origin hex>`,
+   ordinal, each source a read is parked to cut before, each delivery as `<occurrence>,<due>,<record hex>,<origin hex>`,
    each held one. */
 typedef struct {
     int nr, nc, nd, nl, hold_on, hold_end, nh;
@@ -2316,7 +2316,7 @@ typedef struct {
     const uint32_t *cut;
     const char *const *log, *const *held, *const *log_org, *const *held_org;
     const int64_t *log_at, *held_at;
-    const int *log_cur, *held_cur;
+    const int *log_occ, *held_occ;
 } ParkSources;
 static void park_sources_render(ParkPut put, void *arg, const ParkSources *s)
 {
@@ -2328,13 +2328,13 @@ static void park_sources_render(ParkPut put, void *arg, const ParkSources *s)
     for (int i = 0; i < s->nc; i++) park_put_num(put, arg, s->cut[i]);
     for (int i = 0; i < s->nd; i++) park_put_hex(put, arg, s->due[i]);
     for (int i = 0; i < s->nl; i++) {
-        park_put_num(put, arg, s->log_cur[i]);
+        park_put_num(put, arg, s->log_occ[i]);
         park_put_num(put, arg, s->log_at[i]);
         park_put_hex(put, arg, s->log[i]);
         park_put_hex(put, arg, s->log_org[i]);
     }
     for (int i = 0; i < s->nh; i++) {
-        park_put_num(put, arg, s->held_cur[i]);
+        park_put_num(put, arg, s->held_occ[i]);
         park_put_num(put, arg, s->held_at[i]);
         park_put_hex(put, arg, s->held[i]);
         park_put_hex(put, arg, s->held_org[i]);
@@ -2428,10 +2428,10 @@ static void park_rec_sources(const Flow *f)
     const char **log = calloc((size_t)(nl + nh) + 1, sizeof *log);
     const char **org = calloc((size_t)(nl + nh) + 1, sizeof *org);
     int64_t *at = calloc((size_t)(nl + nh) + 1, sizeof *at);
-    int *cur = calloc((size_t)(nl + nh) + 1, sizeof *cur);
+    int *occ = calloc((size_t)(nl + nh) + 1, sizeof *occ);
     ParkSources s;
 
-    CHECK(cut && log && org && at && cur, "cold: OOM writing a member's sources");
+    CHECK(cut && log && org && at && occ, "cold: OOM writing a member's sources");
     DCHECK(f->hold_on || (f->hold == NULL && f->hold_end == 0), "a member holds no delivery hold and a hold's log");
     for (int i = 0; i < f->cuts_n; i++) {
         cut[i] = park_map_get(&g_park_cuts, PARK_SERIAL_KEY(source_cut_serial(f->cuts[i])));
@@ -2443,12 +2443,12 @@ static void park_rec_sources(const Flow *f)
         log[i] = source_cut_log_rec(l, i < nl ? i : i - nl);
         org[i] = source_cut_log_org(l, i < nl ? i : i - nl);
         at[i] = source_cut_log_due(l, i < nl ? i : i - nl);
-        cur[i] = source_cut_log_cur(l, i < nl ? i : i - nl);
+        occ[i] = source_cut_log_occ(l, i < nl ? i : i - nl);
     }
     for (int i = 0; i < nl + nh; i++)
-        DCHECK(*log[i] && *org[i] && cur[i] >= 0, "a delivery log entry has no record, sender origin or cursor");
+        DCHECK(*log[i] && *org[i] && occ[i] >= 0, "a delivery log entry has no record, sender origin or occurrence");
     s = (ParkSources){ f->src_read_n, f->cuts_n, f->cut_due_n, nl, f->hold_on, f->hold_end, nh, f->src_read,
-                       f->cut_due, cut, log, log + nl, org, org + nl, at, at + nl, cur, cur + nl };
+                       f->cut_due, cut, log, log + nl, org, org + nl, at, at + nl, occ, occ + nl };
     park_open_rec();
     park_sources_render(park_put_doc, NULL, &s);
     g_parked_census.sources++;
@@ -2456,7 +2456,7 @@ static void park_rec_sources(const Flow *f)
     free(log);
     free(org);
     free(at);
-    free(cur);
+    free(occ);
 }
 
 /* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts,
@@ -3788,7 +3788,7 @@ typedef struct {
     int64_t *trail_slot, *trail_work;
     uint64_t *trail_id, trail_seen;
     bool sources;
-    int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end, *src_cur;
+    int src_nr, src_nc, src_nd, src_nl, src_nh, hold_on, hold_end, *src_occ;
     char **src_read, **src_due, **src_text, **src_org;
     int64_t *src_at;
     struct SourceCut **src_cut;
@@ -3817,7 +3817,7 @@ static void park_member_free(JSContext *ctx, ParkMember *m)
     park_strs_free(m->src_text, m->src_nl + m->src_nh);
     park_strs_free(m->src_org, m->src_nl + m->src_nh);
     free(m->src_at);
-    free(m->src_cur); free(m->src_cut);
+    free(m->src_occ); free(m->src_cut);
     memset(m, 0, sizeof *m);
     m->reg = JS_UNDEFINED;
 }
@@ -4466,7 +4466,7 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     char **read, **due, **text, **org;
     uint32_t *cut;
     int64_t *at;
-    int *cur;
+    int *occ;
     ParkBuf w = { 0 };
 
     s.nr = (int)park_field_i64(&q, end, 0, end - p);
@@ -4482,14 +4482,14 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     text = calloc((size_t)(s.nl + s.nh) + 1, sizeof *text);
     org = calloc((size_t)(s.nl + s.nh) + 1, sizeof *org);
     cut = calloc((size_t)s.nc + 1, sizeof *cut);
-    cur = calloc((size_t)(s.nl + s.nh) + 1, sizeof *cur);
+    occ = calloc((size_t)(s.nl + s.nh) + 1, sizeof *occ);
     at = calloc((size_t)(s.nl + s.nh) + 1, sizeof *at);
-    CHECK(read && due && text && org && cut && cur && at, "cold: OOM reading a member's sources");
+    CHECK(read && due && text && org && cut && occ && at, "cold: OOM reading a member's sources");
     for (int i = 0; i < s.nr; i++) read[i] = park_next_text(&q, end, false);
     for (int i = 0; i < s.nc; i++) cut[i] = (uint32_t)park_next_i64(&q, end, 1, in->cuts);
     for (int i = 0; i < s.nd; i++) due[i] = park_next_text(&q, end, false);
     for (int i = 0; i < s.nl + s.nh; i++) {
-        cur[i] = (int)park_next_i64(&q, end, 0, INT32_MAX);
+        occ[i] = (int)park_next_i64(&q, end, 0, INT32_MAX);
         at[i] = park_next_i64(&q, end, 0, INT64_MAX);
         text[i] = park_next_text(&q, end, false);
         org[i] = park_next_text(&q, end, false);
@@ -4500,7 +4500,7 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     s.log = (const char *const *)text; s.held = (const char *const *)text + s.nl;
     s.log_org = (const char *const *)org; s.held_org = (const char *const *)org + s.nl;
     s.log_at = at; s.held_at = at + s.nl;
-    s.log_cur = cur; s.held_cur = cur + s.nl;
+    s.log_occ = occ; s.held_occ = occ + s.nl;
     park_sources_render(park_put_buf, &w, &s);
     {
         long same = 0, differ = 0;
@@ -4514,7 +4514,7 @@ static void park_sources_read(const char *p, const char *end, const ParkRowsIn *
     m->sources = true;
     m->src_nr = s.nr; m->src_nc = s.nc; m->src_nd = s.nd; m->src_nl = s.nl; m->src_nh = s.nh;
     m->hold_on = s.hold_on; m->hold_end = s.hold_end;
-    m->src_read = read; m->src_due = due; m->src_text = text; m->src_org = org; m->src_at = at; m->src_cur = cur;
+    m->src_read = read; m->src_due = due; m->src_text = text; m->src_org = org; m->src_at = at; m->src_occ = occ;
     m->src_cut = calloc((size_t)s.nc + 1, sizeof *m->src_cut);
     CHECK(m->src_cut != NULL, "cold: OOM holding a member's cuts");
     for (int i = 0; i < s.nc; i++) m->src_cut[i] = in->cut[cut[i] - 1];
@@ -4890,10 +4890,10 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
     f->trail_seen = m->trail_seen;
     if (m->sources)
         source_cut_restore(f, m->src_read, m->src_nr, m->src_cut, m->src_nc, m->src_due, m->src_nd,
-                           (const char *const *)m->src_text, (const char *const *)m->src_org, m->src_at, m->src_cur,
+                           (const char *const *)m->src_text, (const char *const *)m->src_org, m->src_at, m->src_occ,
                            m->src_nl, m->hold_on, m->hold_end, (const char *const *)m->src_text + m->src_nl,
                            (const char *const *)m->src_org + m->src_nl, m->src_at + m->src_nl,
-                           m->src_cur + m->src_nl, m->src_nh);
+                           m->src_occ + m->src_nl, m->src_nh);
     flow_work_seq_past(stamp);
     flow_resume_arm(f, &m->pc, true);
     f->pc = m->pc;
@@ -4928,10 +4928,10 @@ static void park_member_end(JSContext *ctx, ParkMember *m, const ParkReplies *pr
            (engine.c's engine_sale_rebuild). */
         if (m->sources)
             source_cut_restore(m->f, NULL, 0, NULL, 0, NULL, 0, (const char *const *)m->src_text,
-                               (const char *const *)m->src_org, m->src_at, m->src_cur, m->src_nl, m->hold_on,
+                               (const char *const *)m->src_org, m->src_at, m->src_occ, m->src_nl, m->hold_on,
                                m->hold_end, (const char *const *)m->src_text + m->src_nl,
                                (const char *const *)m->src_org + m->src_nl, m->src_at + m->src_nl,
-                               m->src_cur + m->src_nl, m->src_nh);
+                               m->src_occ + m->src_nl, m->src_nh);
         park_member_free(ctx, m);
     }
 }
