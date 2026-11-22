@@ -27153,8 +27153,9 @@ static void js_hook_install_check(const char *hook)
             "%s was called while a flow's code stands: an engine-wide hook is one value for every flow of the "
             "thread, so install it at the host's bring-up or teardown, outside any flow", hook);
 }
-/* A fork's assembly is on the C stack (JSFlowControlHooks.fork): the host builds the arm's records, which are no
-   flow's births, as a fork's clone is no flow's work (js_flow_birth_retire). */
+/* A fork's assembly is on the C stack (JSFlowControlHooks.fork, or the clone JS_FlowClone takes for it): the
+   host builds the arm's records, which are no flow's births, as a fork's clone is no flow's work
+   (js_flow_birth_retire). */
 static _Thread_local int g_flow_fork_depth;
 
 /* The yield request: the engine's one suspend-point mechanism, polled at every dispatch (V8's StackGuard
@@ -52461,7 +52462,21 @@ void JS_FlowGraphFreeHeldOut(JSContext *ctx, JSFlowGraph *g, JSFlowGraphHeldRead
     (free)(g->anchors); (free)(g->bytes.b); (free)(g);
 }
 
+static JSValue *js_flow_clone_activation(JSContext *ctx, JSValue *flow);
+/* A clone is a fork's assembly wherever it is taken, before the fork's hook (a branch, an outcome or a step
+   machine's fork) or inside it (another agent's base, a parked member): its births, an async frame's fresh
+   promise among them, are no flow's work, since a replay taking the same arm with no fork makes none of them
+   (js_flow_birth_retire). */
 JSValue *JS_FlowClone(JSContext *ctx, JSValue *flow) {
+    JSValue *cl;
+
+    g_flow_fork_depth++;
+    cl = js_flow_clone_activation(ctx, flow);
+    g_flow_fork_depth--;
+    return cl;
+}
+
+static JSValue *js_flow_clone_activation(JSContext *ctx, JSValue *flow) {
     JSAsyncFunctionState *s = (JSAsyncFunctionState *)flow;
     JSStackFrame *sf = &s->frame;
     /* A flow is SUSPENDED iff a base frame saved cur_sp OR a deep chain is stashed in tramp_top. The two are
