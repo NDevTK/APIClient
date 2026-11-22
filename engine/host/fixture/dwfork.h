@@ -26,13 +26,13 @@ static const char HTML_DWFORK[] =
     "<script>"
     /* HTML §13.2.6.4.8 'The "text" insertion mode': a written inline script executes at its end tag, inside the
        write, with the insertion point just before the next input character. So it sees the `p` written before
-       it and not the one after, and it runs before the writing program's next statement: Chrome's order is
-       `seen-nolater-after`. */
+       it and not the one after, and it runs before the writing program's next statement: `seen-nolater-after`.
+       It reads the tree's shape rather than looking an id up, so the row asserts the order alone. */
     "var dwo = []; window.dwmark = function (x) { dwo.push(x); };"
     "var dnf = document.createElement('iframe'); document.body.appendChild(dnf);"
     "var dnd = dnf.contentDocument; dnd.open();"
-    "dnd.write('<p id=x></p><script>parent.dwmark(document.getElementById(\"x\") ? \"seen\" : \"unseen\");"
-    " parent.dwmark(document.getElementById(\"y\") ? \"later\" : \"nolater\")<\\/script><p id=y></p>');"
+    "dnd.write('<p></p><script>var b = document.body; parent.dwmark(b.firstChild.localName === \"p\" ? \"seen\" :"
+    " \"unseen\"); parent.dwmark(b.lastChild.localName === \"p\" ? \"later\" : \"nolater\")<\\/script><p></p>');"
     "dwo.push('after'); dnd.close();"
     "fetch('/api/dwnest?v=' + dwo.join('-'));"
     "</script>"
