@@ -14,6 +14,7 @@
 #include "core/agent_state.h"
 #include "core/idl_args.h"
 #include "core/idl_async_iter.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -117,7 +118,7 @@ static const CowRecord AIT_REC = { sizeof(IdlAsyncIter), AIT_VALS, (int)(sizeof 
    up: a digit beside an enumeration is the half nobody sums, and `git grep -l platform_agent_free -- '*.c'`
    answers the question a number here would go stale about.
    The loop then fell off its end and the finalizer returned having freed NOTHING: §3.7.10.1's target, its
-   ongoing promise, the component's own state and the js_mallocz'd record, for every iterator a page still held.
+   ongoing promise, the component's own state and the record, for every iterator a page still held.
    THE gc_mark HALF WAS THE WORSE ONE, for the reason core/agent_state.h gives — an unmarked child keeps the
    internal reference gc_decref subtracts, so gc_scan reads it as rooted from outside the heap and the whole
    graph behind the target is never collected at all, silently.
@@ -145,7 +146,7 @@ static void idl_async_iter_finalizer(JSRuntime *rt, JSValue val)
         JS_FreeValueRT(rt, it->target);
         JS_FreeValueRT(rt, it->ongoing);
         JS_FreeValueRT(rt, it->state);
-        js_free_rt(rt, it);
+        c_free_record(it);
     }
 }
 
@@ -188,7 +189,7 @@ static IdlAsyncIter *ait_of_for_write(JSValueConst v)
    promise whose reaction records hold the page's own functions, and a finalizer reached that way is the page's
    platform code, which may allocate — which is why steps 8.5.1 and 8.7.1's `= JS_NULL` comes here too.
    js_idl_async_make's mint does not come here, and that is the one honest exception: it fills the record before
-   JS_SetOpaque, where the collector cannot reach it and its js_mallocz'd slots hold no value to release. The
+   JS_SetOpaque, where the collector cannot reach it and its zeroed slots hold no value to release. The
    initialization steps' write to `state` does not either, for the reason stated where they are run. */
 /* THE ADDRESS PASSES THROUGH: the asserts inside are about the SLOT, so they must name the WRITE and not this
    line — see cow.h's THE SITE TRAVELS WITH THE OPERATION. */
@@ -689,8 +690,7 @@ static int js_idl_async_make(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         obj = JS_NewObjectProtoClass(ctx, proto, f->class_id);
         JS_FreeValue(ctx, proto);
         if (JS_IsException(obj)) return -1;
-        it = js_mallocz(ctx, sizeof *it);
-        if (!it) { JS_FreeValue(ctx, obj); return -1; }
+        it = c_alloc_record(sizeof *it);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
         /* step 3.1.5: "a newly created default asynchronous iterator object ... with idlObject as its target,
            ... as its kind, and is finished set to false". The record is COMPLETE before it is attached. */
         it->target = JS_DupValue(ctx, hdr->this_val);
