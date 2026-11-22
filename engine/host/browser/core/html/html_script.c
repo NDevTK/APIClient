@@ -305,6 +305,19 @@ static bool script_force_async(JSContext *ctx, const lxb_dom_node_t *n)
 /* Write it. Unlike `already started` this writes BOTH values: false is the interesting one (§4.12.1.1's three
    writers all clear it) and true has to be expressible because §4.12.1.1 sets it back on an element whose
    preparation returned early, so a writer that could only clear would make that step unstatable. */
+/* Whether anything has written the element's `force async`: the parser's stamp at the door, or §4.12.1.1. */
+static bool script_force_async_stated(JSContext *ctx, const lxb_dom_node_t *n)
+{
+    JSValueConst wrap = node_wrap_peek(n);
+    JSValue v;
+    int r;
+
+    if (!JS_IsObject(wrap)) return false;
+    r = JS_GetOwnSlot(ctx, &v, wrap, g_atom_force_async);
+    if (r > 0) JS_FreeValue(ctx, v);
+    return r > 0;
+}
+
 static void script_set_force_async(JSContext *ctx, lxb_dom_node_t *n, bool on)
 {
     JSValue wrap;
@@ -569,8 +582,9 @@ void html_script_parsed(JSContext *ctx, lxb_dom_node_t *root, bool inert)
                elements they insert" — EVERY parse, not only the inert one, which is why this walk is no longer
                the Inert marking alone. Without it a parsed `<script>` kept the boolean's initial TRUE and its
                `async` getter answered true for markup that has no `async` attribute; the ordered-list branch of
-               §4.12.1.1 would be unreachable for it too. */
-            script_set_force_async(ctx, n, false);
+               §4.12.1.1 would be unreachable for it too. An element the door already stamped is left alone:
+               §4.12.1.1 has run over it since and may have set the flag back to true. */
+            if (!script_force_async_stated(ctx, n)) script_set_force_async(ctx, n, false);
             /* …and §13.2.4.5's INERT mode's own stamp, which is the FRAGMENT parse's alone. */
             if (inert) script_set_already_started(ctx, n);
         }
@@ -1112,6 +1126,10 @@ void html_script_parser_inserted(lxb_dom_node_t *script)
        step 18's: there is no wrapper to write the flag on, and nothing can read it either. */
     ctx = document_realm_of(script);
     if (!ctx) return;
+    /* §13.2.6.4.4 'The "in head" insertion mode' sets the element's force async to false at its creation (HTML
+       §14.2 states the same of the XML parser). Stamped here, the first moment the element's realm is in hand:
+       between its start tag and this end tag the tokenizer is in script data and no script can read it. */
+    script_set_force_async(ctx, script, false);
     {
     ScriptImmediate imm;
     /* "PREPARE THE SCRIPT ELEMENT SCRIPT", and it is PARSER-INSERTED — §13.2.6.4.4 'The "in head" insertion
