@@ -1040,7 +1040,7 @@ bool node_ensure_pre_insert_valid(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_
  * own would be the second copy of a check rather than the reuse it looks like: the two algorithms answer
  * different questions and only three of their eleven and six steps coincide.
  *
- * WHAT IT SHARES WITH `remove` IT SHARES BY CALL. Steps 9-10 are §5.6's live-range pre-remove steps and §6.1's
+ * What it shares with `remove` it shares by call. Steps 9-10 are §5.6's live-range pre-remove steps and §6.1's
  * NodeIterator pre-remove steps; steps 14-16 are §4.2.2's removal-side slot steps and steps 21-23 its
  * insertion-side ones — each is word-for-word the text its component already implements, so each is that
  * component's function and not a copy. What is NOT shared is remove's step 15 (the transient registered
@@ -1764,7 +1764,7 @@ static void pi_update_attributes_from_data(JSContext *ctx, lxb_dom_node_t *n);
    and the count clamp to drift, and the standard states them once for the same reason.
    WHAT IS NOT HERE, and is therefore honestly absent rather than half-done: step 4's characterData mutation
    record (MutationObserver is not built).
-   STEPS 8-11 ARE §5.6's AND ARE CALLED, NOT COPIED. They walk the live-range registry, which is range.c's, and
+   Steps 8-11 are §5.6's and are called, not copied. They walk the live-range registry, which is range.c's, and
    the operands they need are exactly this algorithm's: the offset and the count AFTER step 3's clamp, and the
    replacement's length in CODE UNITS, never in bytes. That last one is why the call belongs here and not at
    each of the five members — `insertData(0, "é")` moves a boundary point by ONE, and a member handing over
@@ -3403,7 +3403,7 @@ static const IdlStepDecl NODE_NORM_STEP = {
    is the document's own clone_interface, so a Text's data, a doctype's three names and every per-interface
    field are copied by the code the tree builder uses. What moves here is the WALK, node by node, exactly as
    §8.4's serialiser did.
-   IT IS THE ALGORITHM AND NOT THE MEMBER: cloneNode is two steps over it and §5.6's extract and
+   It is the algorithm and not the member: cloneNode is two steps over it and §5.6's extract and
    clone-the-contents are six more, so the state, the stage list and the body are all exported (node.h) and the
    member below is one caller of them. A second copier beside this one is a second answer to `what is a copy
    of this node`, missing step 3 and step 6.

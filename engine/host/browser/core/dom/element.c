@@ -2492,7 +2492,7 @@ void element_post_connection_record(lxb_dom_node_t *n)
    script2 » — and grouping them is therefore not an approximation, it is the batch the standard names, which
    is exactly what HTML §4.12.1.1 "Processing model"'s example needs (script1's post-connection steps must run
    AFTER script2's insertion steps, or script2 is not yet in the tree for script1 to find).
-   NAMED RESIDUAL — A MEMBER THAT PERFORMS TWO INSERTS GETS ONE BATCH, WHICH IS NARROWER THAN §4.2.3. DOM §5.6
+   Named residual — a member that performs two inserts gets one batch, which is narrower than §4.2.3. DOM §5.6
    Interface Range's `surroundContents` is the shape, and its steps say so: "Insert newParent into this. Append
    fragment to newParent." §4.2.3 gives those two inserts a staticNodeList each and this block gives them one.
    WHAT IS NOT COVERED, exactly: the first insert's post-connection steps run after the SECOND insert's

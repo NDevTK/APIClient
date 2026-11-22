@@ -2,7 +2,7 @@
  * "Extensions to Window interface" (W3C, 11 June 2026; the editor's draft at w3c.github.io/selection-api
  * carries the identical interface).
  *
- * IT IS A COMPONENT OVER §5.6's LIVE RANGE AND HOLDS NO BOUNDARY POINTS OF ITS OWN. §2 gives a selection
+ * It is a component over §5.6's live range and holds no boundary points of its own. §2 gives a selection
  * exactly two pieces of state — "Each selection can be associated with a single range" and "Each selection has
  * a direction" — and every one of §3's twenty-two members is stated over those two. So this file is the
  * selection's state plus §3's algorithms; the tree work is core/dom/range.c's and is reached, never copied.
@@ -661,7 +661,7 @@ static JSValue js_sel_composed_ranges(JSContext *ctx, JSValueConst this_val, int
 
 /* ---- §3's deleteFromDocument() and its stringifier -------------------------------------------------------- */
 
-/* BOTH ARE §5.6's OWN MACHINES WITH A DIFFERENT RECEIVER, and that is the standard's own construction:
+/* Both are §5.6's own machines with a different receiver, and that is the standard's own construction:
    deleteFromDocument "must invoke deleteContents() on this's range", and the stringifier returns the range's
    text. So the walk is core/dom/range.c's, exported for exactly these two members, and what lives here is the
    subject resolution — which has to run at EVERY step rather than once, because the record time-travels and a
