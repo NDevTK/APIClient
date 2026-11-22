@@ -2216,10 +2216,12 @@ void flow_resume_stand(long *armed, long *met, long *left) {
 /* A rebuilt member reaches its parked stand series' move count: it stands where its parked path stood when the
    digests are equal and its next move (at `coord`, -1 at departure) is past the parked coordinate. Engine work is a
    function of the path, so a member replayed by re-execution and one restored from its counters both reach the
-   parked series move for move; a difference is a charge that read state other flows wrote. Counted in both builds
-   (`standMet`, `standLeft`) and asserted in a dev build. Asked once, on the way past the parked point. */
+   parked series move for move, and their work series with it; a difference is a charge that read state other flows
+   wrote. Counted in both builds (`standMet`, `standLeft`) and asserted in a dev build. Asked once, on the way past
+   the parked point. */
 static void flow_resume_meet(Flow *f, int64_t coord) {
-    bool same = f->pc.stand_digest == f->resume_pc.stand_digest && (coord < 0 || coord >= f->resume_pc.framed_work);
+    bool same = f->pc.stand_digest == f->resume_pc.stand_digest && f->pc.work_digest == f->resume_pc.work_digest &&
+                (coord < 0 || coord >= f->resume_pc.framed_work);
 
     f->resume_met = 1;
     if (same) g_resume_met++; else g_resume_left++;
@@ -2230,23 +2232,33 @@ static void flow_resume_meet(Flow *f, int64_t coord) {
             f->resume_restored ? "restored" : "replayed", (long long)f->pc.stand_moves,
             (unsigned long long)f->pc.stand_digest, (long long)f->pc.framed_work,
             (unsigned long long)f->resume_pc.stand_digest, (long long)f->resume_pc.framed_work);
+    DCHECKF(f->pc.work_digest == f->resume_pc.work_digest,
+            "a member the cold tier rebuilt (%s) reached its parked stand series' %lld moves on that series with a "
+            "different work series (digest %llx, parked %llx, at path work %lld against the park's %lld) — its "
+            "rebuild ran frameless work or a birth on the other side of one of those moves than its parked path did",
+            f->resume_restored ? "restored" : "replayed", (long long)f->pc.stand_moves,
+            (unsigned long long)f->pc.work_digest, (unsigned long long)f->resume_pc.work_digest,
+            (long long)f->pc.path_work, (long long)f->resume_pc.path_work);
     DCHECKF(coord < 0 || coord >= f->resume_pc.framed_work,
             "a rebuilt member's %s path made a move at framed work %lld, before the parked coordinate %lld, that "
             "its parked path had not made — the two series share the parked one's moves and no other below it",
             f->resume_restored ? "restored" : "replayed", (long long)coord, (long long)f->resume_pc.framed_work);
 }
 
-void flow_stand_at(Flow *f, int kind, uint64_t key, int64_t coord) {
+void flow_stand_at(Flow *f, int kind, uint64_t key, int64_t coord, int64_t path, uint32_t births) {
     DCHECK(f != NULL && f->family != NULL && f->at != NULL &&
                kind >= FLOW_SITE_CODE && kind <= FLOW_SITE_COMPILE,
            "a code site was stood at by a flow outside the frontier, or with a kind the ledger does not name");
-    DCHECKF(coord >= f->pc.framed_work,
-            "a member was stood at a code site at coordinate %lld, behind its own framed work %lld — the coordinate "
-            "is the member's framed work at the move", (long long)coord, (long long)f->pc.framed_work);
+    DCHECKF(coord >= f->pc.framed_work && path - coord >= f->pc.path_work - f->pc.framed_work && births < 1024,
+            "a member was stood at a code site at coordinate %lld and path work %lld, behind its own framed work "
+            "%lld or its frameless work %lld, or with a birth share %u past a unit — both are the member's own "
+            "counters at the move", (long long)coord, (long long)path, (long long)f->pc.framed_work,
+            (long long)(f->pc.path_work - f->pc.framed_work), births);
     if (f->at->code->kind != kind || f->at->code->key != key) {
         if (f->resume_armed && !f->resume_met && f->pc.stand_moves == f->resume_pc.stand_moves)
             flow_resume_meet(f, coord);
         f->pc.stand_digest = stand_fold(stand_fold(stand_fold(f->pc.stand_digest, (uint64_t)coord), (uint64_t)kind), key);
+        f->pc.work_digest = stand_fold(stand_fold(f->pc.work_digest, (uint64_t)path), births);
         f->pc.stand_moves++;
     }
     flow_site_move(f, flow_site_for(f, kind, key));
@@ -3644,7 +3656,8 @@ void flow_rebuild_begin(Flow *f) {
     /* Every field a replay re-derives, at flow_new's value (cold.c's 'u' record lists the scalars among them). */
     f->n_agents = 1; f->cur_agent = 0; f->agents[0].work = 0;
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
-                                .stand_digest = 14695981039346656037ULL, .stand_moves = 0, .reply_skip = 0 };
+                                .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
+                                .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
     f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
     f->visits = 0; f->park_slots = 0; f->unit_seq = 0; f->step_unit = STEP_UNIT_NONE;
     reply_trail_release(f->trail); f->trail = NULL; f->trail_seen = 0;
@@ -4393,7 +4406,8 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->val = 0.0; f->work = 0; f->work_gen = 0; f->visits = 0; f->orphan_seen = 0;
     f->park_slots = 0; f->trail = NULL; f->trail_seen = 0;
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
-                                .stand_digest = 14695981039346656037ULL, .stand_moves = 0, .reply_skip = 0 };
+                                .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
+                                .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
     f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
     /* And the dispatch count, which nothing else writes to zero: a member arrives never-chosen and the number only
        rises. */

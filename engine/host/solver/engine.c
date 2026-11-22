@@ -6103,12 +6103,15 @@ void engine_reply_wait(Flow *f, int64_t work) {
     f->pc.reply_skip += work;
 }
 
+/* What the open step has retired with its compile left out: the path's coordinate. */
+static int64_t engine_step_ran(void) {
+    return g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
+           - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile);
+}
 /* What the open step has retired under a page frame, its compile and frameless work left out: the stand's clock,
    which a fork's arm takes at the branch. */
 static int64_t engine_step_framed(void) {
-    return g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
-           - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile)
-           - ((int64_t)JS_FlowFramelessWorkLife() - g_step_open_frameless);
+    return engine_step_ran() - ((int64_t)JS_FlowFramelessWorkLife() - g_step_open_frameless);
 }
 /* Banks to the site the running member stands at all the work its open step has retired and not yet banked to a
    site or an act site, before the member moves off it, as the step's closing charge reads it (flow_age_running).
@@ -6128,7 +6131,8 @@ static void engine_bank_step(Flow *f) {
    and before it forks, so every arm the act mints stands at the act and reads one count. */
 static void engine_stand_running(Flow *f, int kind, uint64_t key) {
     engine_bank_step(f);
-    flow_stand_at(f, kind, key, f->pc.framed_work + engine_step_framed());
+    flow_stand_at(f, kind, key, f->pc.framed_work + engine_step_framed(), f->pc.path_work + engine_step_ran(),
+                  JS_FlowBirthShareRead());
 }
 
 /* JSFlowControlHooks.stand: the running member has given a quantum of service since its last rest, so it stands at
@@ -8123,7 +8127,7 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
         char loc[17];
         const char *fields[1] = { loc };
         snprintf(loc, sizeof loc, "%016llx", (unsigned long long)hash);
-        flow_stand_at(sib, FLOW_SITE_DRIVE, hash, sib->pc.framed_work);
+        flow_stand_at(sib, FLOW_SITE_DRIVE, hash, sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
         flow_set_orphan_seen(sib, (int64_t)novelty_drive_note(novelty_id(NOVELTY_DRIVE, fields, 1), sib->visits));
     }
     /* Where it enters the queue, asserted at the one entry that manufactures its own work: a drive entering at

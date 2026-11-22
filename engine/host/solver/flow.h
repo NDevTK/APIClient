@@ -178,6 +178,8 @@ typedef struct FlowAgent {
    stand_next: the `framed_work` of the next re-read of the code it executes, every ENGINE_QUANTUM_WORK (engine_stand_rest).
    stand_digest, stand_moves: the stand series, a digest folded at every move to a different code site over the
      move's `framed_work` coordinate and the site's identity, and the number of such moves (flow_stand_at).
+   work_digest: the work series, folded at the same moves over the path's `path_work` and `birth_share` there, so
+     frameless work or a birth that ran on the other side of a move than the parked path ran it leaves it.
    reply_skip: the work an idle flow's reply clock moved to reach its next due point, or with an event loop jump
      to a deadline (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
    birth_share: the path's births' share of the collector work not yet a whole unit, in 1024ths (quickjs.h's
@@ -186,7 +188,7 @@ typedef struct FlowAgent {
      timer's deadline is raced against (event_loop_deadline_first). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
-    X(int64_t, stand_moves) X(int64_t, reply_skip) X(int64_t, birth_share) X(uint32_t, replies_taken)
+    X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, birth_share) X(uint32_t, replies_taken)
 #define FLOW_PATH_COUNTER_FIELD(type, name) type name;
 typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
 #undef FLOW_PATH_COUNTER_FIELD
@@ -2128,12 +2130,13 @@ void  flow_set_orphan_seen(Flow *f, int64_t seen);
    forces named by its rung's step unit (solver/step_unit.h), or a program's compile, by its content digest. Moves
    it to its class at that code site in its family
    and raises a rank change; a move to a different code site is folded into the stand series at `coord`, the
-   member's `framed_work` at the move (the running member's includes its open step's). */
+   member's `framed_work` at the move (the running member's includes its open step's), and into the work series
+   at `path` and `births`, its `path_work` and `birth_share` there. */
 #define FLOW_SITE_CODE  1
 #define FLOW_SITE_DRIVE 2
 #define FLOW_SITE_ACT   3
 #define FLOW_SITE_COMPILE 4
-void  flow_stand_at(Flow *f, int kind, uint64_t key, int64_t coord);
+void  flow_stand_at(Flow *f, int kind, uint64_t key, int64_t coord, int64_t path, uint32_t births);
 /* The stand series over every member this instance has held, departed and live: the sum of their digests and of
    their move counts. Both are functions of the members' paths, so two runs of one document whose slices end at
    different points read the same pair. */
