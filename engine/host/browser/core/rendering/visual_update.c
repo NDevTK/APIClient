@@ -95,7 +95,6 @@ void visual_update_install_proto(JSContext *ctx)
        COW delta rather than private to it. */
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "a document's pending-visual-update record could not be allocated");
-    JS_MarkEnginePrivate(rec);   /* held in the realm's slot, reached by no page code */
     JS_SetProperty(ctx, rec, g_atom_pending, JS_FALSE);
     realm_value_set(ctx, g_slot, rec);
 }

@@ -1,5 +1,4 @@
 /* CSS Animations' CSSAnimation objects. See css_animations.h. */
-#include "solver/cow.h"   /* the private key a write under which no page code observes */
 #include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -630,7 +629,6 @@ void css_animations_init(JSContext *ctx)
     }
     g_key = JS_NewSymbol(ctx, "cssAnimations", false);
     CHECK(!JS_IsException(g_key), "the CSS animations key could not be allocated");
-    cow_declare_private_key(ctx, &g_key);
     agent_state_ptr("animation", &g_rt, "the runtime CSS Animations Level 2 §6.1 was declared in");
     agent_state_class("animation", &g_class, "CSS Animations Level 2 §6.1 CSSAnimation's prototype slot");
     agent_state_value("animation", &g_key, "the private key an element's CSS animations live under");

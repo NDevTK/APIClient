@@ -281,7 +281,6 @@ void page_reveal_install_proto(JSContext *ctx)
        sibling would read a `has been revealed` nobody wrote. */
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "§7.4.6.3's record could not be allocated");
-    JS_MarkEnginePrivate(rec);   /* held in the realm's slot, reached by no page code */
     JS_SetProperty(ctx, rec, g_atom_revealed, JS_FALSE);
     realm_value_set(ctx, g_slot, rec);
 }

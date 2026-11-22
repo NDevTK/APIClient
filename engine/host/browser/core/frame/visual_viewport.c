@@ -340,7 +340,6 @@ static void visual_viewport_install(JSContext *ctx)
 
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "visual viewport: OOM building a realm's §13.1 step 2 record");
-    JS_MarkEnginePrivate(rec);   /* held in the realm's slot, reached by no page code */
     JS_SetPropertyStr(ctx, rec, VV_RESIZE_RAN, JS_FALSE);
     JS_SetPropertyStr(ctx, rec, VV_RESIZE_SCALE, JS_NewFloat64(ctx, 0.0));
     JS_SetPropertyStr(ctx, rec, VV_RESIZE_W, JS_NewFloat64(ctx, 0.0));

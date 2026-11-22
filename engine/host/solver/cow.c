@@ -738,52 +738,6 @@ void cow_set_current(CowDelta *d) {
    asking which flow is running, and flow_running() is the authority for that. */
 CowDelta *cow_current(void) { return g_current; }
 
-/* Writes a flow made that page code can reach: counted at every capture door before its shared-state and
-   once-per-slot filters, since a write to a flow-local object or to a slot this delta already holds is as visible
-   to the page as the first. Its owner decides: an engine-private platform record (JS_IsEnginePrivate) is none;
-   a closure cell and a module record, which name no owner, are the page's. The scheduler's own bookkeeping
-   (cow_hooks_off) and a teardown write nothing. */
-static uint64_t g_page_writes;
-
-static void cow_note_write(JSValueConst owner)
-{
-    if (cow_hooks_off() || g_releasing || !g_current) return;
-    if (JS_IsObject(owner) && JS_IsEnginePrivate(owner)) return;
-    g_page_writes++;
-}
-
-uint64_t cow_page_writes(void) { return g_page_writes; }
-
-/* The engine-private keys (cow_declare_private_key): a property under one is the engine's own record on a page
-   object, which page code holds no key to read. Each names the component's agent slot holding the Symbol and the
-   atom it is, borrowed from that Symbol: an entry whose slot no longer holds a Symbol (its agent ended) matches
-   nothing. */
-static struct { const JSValue *slot; JSAtom atom; } g_private_keys[8];
-static int g_private_keys_n;
-
-void cow_declare_private_key(JSContext *ctx, const JSValue *slot)
-{
-    int i;
-
-    DCHECK(slot != NULL && JS_IsSymbol(*slot),
-           "an engine-private key was declared that is no Symbol, which page code could spell");
-    for (i = 0; i < g_private_keys_n && g_private_keys[i].slot != slot; i++) {}
-    CHECK(i < (int)(sizeof g_private_keys / sizeof g_private_keys[0]),
-          "cow: more engine-private keys declared than the table holds");
-    g_private_keys[i].slot = slot;
-    g_private_keys[i].atom = JS_ValueToAtom(ctx, *slot);
-    JS_FreeAtom(ctx, g_private_keys[i].atom);   /* the Symbol in the slot keeps it */
-    if (i == g_private_keys_n) g_private_keys_n++;
-}
-
-/* A property write's door: the owner's question, then the key's. */
-static void cow_note_key_write(JSValueConst owner, JSAtom atom)
-{
-    for (int i = 0; i < g_private_keys_n; i++)
-        if (g_private_keys[i].atom == atom && JS_IsSymbol(*g_private_keys[i].slot)) return;
-    cow_note_write(owner);
-}
-
 /* HOW MANY ENTRIES OF THE RUNNING DELTA NAME THIS VALUE — the PARTITION a refcount assert needs and cannot
    compose for itself. A `JS_ValueRefCount(v) == N` that fails states a COUNT over a population nobody has
    split, and this engine has exactly three doors a surprise holder can come through: a per-flow COW delta, a
@@ -1225,7 +1179,6 @@ const char *cow_composing_capture_row(uint32_t i, long *n)
 uint32_t cow_composing_capture_rows(void) { return g_composing_cap; }
 
 void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
-    cow_note_key_write(obj, atom);
     COW_REFUSE_RELEASE_WRITE("a property slot");
     COW_CHECK_COMPILE_STINT(obj, "a property slot");
     if (cow_hooks_off() || !g_current) return;
@@ -1282,7 +1235,6 @@ void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
    capture uses. The flow-private skip is still applied (a post-fork private array — e.g. a per-flow accumulator
    built after the fork — is not captured). */
 void cow_capture_arr_append(JSContext *ctx, JSValueConst obj, JSAtom atom) {
-    cow_note_write(obj);
     COW_REFUSE_RELEASE_WRITE("an array element");
     COW_CHECK_COMPILE_STINT(obj, "an array element");
     if (cow_hooks_off() || !g_current) return;
@@ -1305,7 +1257,6 @@ void cow_capture_arr_append(JSContext *ctx, JSValueConst obj, JSAtom atom) {
    built after the fork) are skipped. base = key, cur = value for a STRONG collection; a weak one holds a cell and
    leaves both UNDEFINED, for the reason the CowEntry comment gives. Unapply deletes, apply re-adds. */
 void cow_capture_map_add(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst val) {
-    cow_note_write(obj);
     COW_CHECK_COMPILE_STINT(obj, "a collection entry");
     if (cow_hooks_off() || !g_current) return;
     CowDelta *d = g_current;
@@ -1337,7 +1288,6 @@ void cow_capture_map_add(JSContext *ctx, JSValueConst obj, JSValueConst key, JSV
    COW_MAP_DELETE (base=key, map_old=old), those three fields being where a STRONG collection's operands live; a
    weak one holds them in a cell instead. Flow-private collections are skipped. */
 void cow_capture_map_mutate(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValueConst old_val, JSValueConst val, int op, int pos) {
-    cow_note_write(obj);
     COW_CHECK_COMPILE_STINT(obj, "a collection entry");
     if (cow_hooks_off() || !g_current) return;
     CowDelta *d = g_current;
@@ -1376,7 +1326,6 @@ void cow_capture_map_mutate(JSContext *ctx, JSValueConst obj, JSValueConst key, 
    arm is lost rather than isolated. Flow-private promises (created after the fork) are skipped by the same
    generational test as every other capture — nothing else can observe them. */
 void cow_capture_async_state(JSContext *ctx, JSValueConst obj) {
-    cow_note_write(obj);
     COW_CHECK_COMPILE_STINT(obj, "the settlement");
     CowDelta *d = cow_state_ask(COW_STATE_ASYNC);
     if (!d) return;
@@ -1648,7 +1597,6 @@ void cow_capture_agen_isolate(JSContext *ctx, JSValueConst agobj, void *base_ad,
 }
 
 void cow_capture_module_eval(JSContext *ctx, void *mod) {
-    cow_note_write(JS_UNDEFINED);
     CowDelta *d;
     COW_REFUSE_COMPILE_STINT("a module record's evaluation state");
     /* A SILENT `if (bad) return` PAST THIS HOOK IS THE LEAK IT EXISTS TO PREVENT, which is why this is an
@@ -1688,7 +1636,6 @@ void cow_capture_module_eval(JSContext *ctx, void *mod) {
    whatever now occupies them. The flow-private skip is the same generational test every other capture uses. */
 void cow_capture_host_state_at(JSContext *ctx, JSValueConst owner, void *p, size_t n,
                                const char *file, int line) {
-    cow_note_write(owner);
     CowDelta *d = cow_state_ask(COW_STATE_HOST);
     if (!d) return;
     DCHECKF(p != NULL && n > 0,
@@ -1730,7 +1677,6 @@ void cow_capture_host_state_at(JSContext *ctx, JSValueConst owner, void *p, size
    then resize, or resize then write) decides nothing now: whichever comes first takes the baseline, and the
    baseline it takes describes the whole storage either way. */
 void cow_capture_body_mark(JSContext *ctx, JSValueConst body, uint8_t *mark) {
-    cow_note_write(body);
     COW_REFUSE_COMPILE_STINT("a body's entered mark");
     CowDelta *d = cow_state_ask(COW_STATE_BODY);
     if (!d) return;
@@ -1751,7 +1697,6 @@ void cow_capture_body_mark(JSContext *ctx, JSValueConst body, uint8_t *mark) {
 }
 
 void cow_capture_buffer(JSContext *ctx, JSValueConst abuf) {
-    cow_note_write(abuf);
     COW_CHECK_COMPILE_STINT(abuf, "the storage");
     CowDelta *d = cow_state_ask(COW_STATE_BUFFER);
     if (!d) return;
@@ -1783,7 +1728,6 @@ void cow_capture_buffer(JSContext *ctx, JSValueConst abuf) {
    field, because the three fields are one object and the flow that reached one may write any of them; the
    dedup is therefore what makes six mutation sites cost one entry. */
 void cow_capture_obj_state(JSContext *ctx, JSValueConst obj) {
-    cow_note_write(obj);
     COW_CHECK_COMPILE_STINT(obj, "the own state");
     CowDelta *d = cow_state_ask(COW_STATE_OBJECT);
     if (!d) return;
@@ -1817,7 +1761,6 @@ void cow_capture_obj_state(JSContext *ctx, JSValueConst obj) {
    BASELINE object, which never takes the generational skip and never sees a short head. The case the argument
    did not cover is a long-lived flow that has not forked recently, and it is the ordinary one. */
 void cow_capture_iter_state(JSContext *ctx, JSValueConst obj) {
-    cow_note_write(obj);
     COW_CHECK_COMPILE_STINT(obj, "the iteration state");
     CowDelta *d = cow_state_ask(COW_STATE_ITER);
     if (!d) return;
@@ -1911,7 +1854,6 @@ const CowHostRecSite *cow_host_rec_sites(void) {
 
 void cow_capture_host_record_at(JSValueConst owner, void *p, const CowRecord *rec,
                                 const char *file, int line, CowHostRecSite *site) {
-    cow_note_write(owner);
     JSContext *ctx = g_cow_ctx;
     CowDelta *d;
 
@@ -2045,7 +1987,6 @@ void cow_record_set_at(JSContext *ctx, JSValueConst owner, void *p, const CowRec
 }
 
 void cow_capture_varref(JSContext *ctx, void *vref) {
-    cow_note_write(JS_UNDEFINED);
     COW_REFUSE_RELEASE_WRITE("a closure cell");
     COW_REFUSE_COMPILE_STINT("a closure cell");
     if (cow_hooks_off() || !g_current || !vref) return;
