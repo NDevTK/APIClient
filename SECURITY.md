@@ -303,8 +303,10 @@ fetch skips the browser's own CORS, so `safeFetch` runs Fetch §4.1 "Main fetch"
 - A document load the engine asks (`document.fetch`, `core/frame/navigable.c`) states HTML §7.4.5 step 6's
   method, content-type and body beside its address: `GET` with none, or a form's POST resource (HTML §4.10.22.3
   "Form submission algorithm"'s Submit as entity body) as `POST`, its request content-type and its body in
-  base64. The zones read it as input (`documentFetchOf` in `bridge.js`, `documentRequestOf` in
-  `engine/trusted.mjs`): a GET stating a content-type or body, or a POST missing either, is refused. A POST
+  base64. A top-level navigation to another origin, which the destination's instance loads from the
+  `navigable.navigate` notice, states the same three fields there. The zones read them as input
+  (`documentPostOf` in `bridge.js`, `documentRequestOf` in `engine/trusted.mjs`): a GET stating a content-type
+  or body, or a POST missing either, is refused. A POST
   navigation is judged by the signal table as a `fetch()` POST is, with its Content-Type a header list entry
   and its body class `concrete`. It carries the session where a GET load of the same address would
   (`navigationCredentialed`): Fetch §4.6 "HTTP-network-or-cache fetch" decides credentials by the credentials

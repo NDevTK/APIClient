@@ -1215,9 +1215,14 @@ async function main() {
      under the record's own words. */
   async function provisionLoad(e, f, what, fromDoc) {
     const P = NAVIGABLE_NOTICE.provision;
+    /* The record's request for `-` (HTML §7.4.5 step 6's POST resource included); `-` for a held one. */
+    const request = f[P.held] === '-' ? documentRequestOf(f[P.method], f[P.contentType], f[P.body])
+      : f[P.method] === '-' && f[P.contentType] === '' && f[P.body] === '-' ? null
+      : 'a request restated for a held response';
+    if (typeof request === 'string')
+      throw new Error(`${what} states ${request}: \`${f[P.method]}\` for the held response \`${f[P.held]}\``);
     if (f[P.held] === '-')
-      return navigate(f[P.address], e.docUrl, what, f[P.provenance], f[P.driven], f[P.pinned], fromDoc,
-                      DOCUMENT_GET);
+      return navigate(f[P.address], e.docUrl, what, f[P.provenance], f[P.driven], f[P.pinned], fromDoc, request);
     const h = e.held.get(f[P.held]);
     if (!h || (h.address !== f[P.address] && h.loaded.url !== f[P.address]))
       return { declined: `${what} — it names the held response \`${f[P.held]}\`, which this zone holds for ` +

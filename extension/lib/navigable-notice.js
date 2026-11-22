@@ -70,7 +70,10 @@ var NAVIGABLE_NOTICE = Object.freeze({
     opener: 8,
     held: 9,
     clock: 10,
-    parts: 11,
+    method: 11,
+    contentType: 12,
+    body: 13,
+    parts: 14,
     encoding: Object.freeze({
       document: "token",
       address: "token",
@@ -82,6 +85,9 @@ var NAVIGABLE_NOTICE = Object.freeze({
       opener: "token",
       held: "token",
       clock: "token",
+      method: "token",
+      contentType: "token",
+      body: "token",
     }),
   }),
   open: Object.freeze({

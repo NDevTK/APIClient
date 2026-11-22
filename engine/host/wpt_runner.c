@@ -1856,6 +1856,10 @@ static void wpt_route_notice(JSContext *ctx, char *line, const char *from_origin
        provenance and both marks are its arrival. */
     if (nf == 1 + NAVIGABLE_PROVISION_N && !strcmp(f[0], "navigable.navigate")) {
         char arrival[64];
+
+        DCHECK(strcmp(WPT_PROVISION(METHOD), "POST") != 0,
+               "a POST navigation was sent into a peer, and this host's child loads its address by GET. Hand the "
+               "record's content-type and body to wpt_spawn_child's load, as the zones' provision load sends them");
         CHECK(snprintf(arrival, sizeof arrival, "%s,%s,%s", WPT_PROVISION(PROVENANCE), WPT_PROVISION(DRIVEN),
                        WPT_PROVISION(PINNED)) < (int)sizeof arrival,
               "wpt: a provisioning record's three marks did not fit an arrival word");

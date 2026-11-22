@@ -56,7 +56,10 @@
     X(ISSUER, issuer, TOKEN)                   /* HTML §7.4.2.2's sourceDocument, by its world name */         \
     X(OPENER, opener, TOKEN)                   /* the engine's claim of §7.2.2.4's opener (remote_object.h), or `N` */ \
     X(HELD, held, TOKEN)                       /* the zone's token for the response it holds for this load, or `-` */ \
-    X(CLOCK, clock, TOKEN)                     /* the issuing flow's reply clock (engine_notice_clock) */
+    X(CLOCK, clock, TOKEN)                     /* the issuing flow's reply clock (engine_notice_clock) */       \
+    X(METHOD, method, TOKEN)                   /* for HELD `-`: §7.4.5 step 6's `GET` or `POST`; else `-` */      \
+    X(CONTENT_TYPE, contentType, TOKEN)        /* a POST resource's request content-type, else empty */         \
+    X(BODY, body, TOKEN)                       /* its request body as RFC 4648 §4 base64, else `-` */
 
 /* `navigable.open`: an auxiliary navigable this agent created and holds (HTML §7.3.1.7 step 8), so the zone has
    its own record of it before any navigation of it reaches a peer: who created it, under which record (the

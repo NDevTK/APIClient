@@ -537,7 +537,8 @@ static void navigable_announce_open(JSContext *ctx, uint32_t child, JSValueConst
    zone derives those rather than being sent them. */
 static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char *url, const Origin *origin,
                                  SandboxFlags final_sandbox_flags, const char *provenance, const char *driven,
-                                 const char *pinned, const char *issuer, const char *held)
+                                 const char *pinned, const char *issuer, const char *held, const char *method,
+                                 const char *content_type, const char *body)
 {
     uint32_t incoming;
     char *op;
@@ -586,6 +587,9 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char 
             [NAVIGABLE_PROVISION_OPENER] = opener_id,
             [NAVIGABLE_PROVISION_HELD] = held,
             [NAVIGABLE_PROVISION_CLOCK] = clock,
+            [NAVIGABLE_PROVISION_METHOD] = method,
+            [NAVIGABLE_PROVISION_CONTENT_TYPE] = content_type,
+            [NAVIGABLE_PROVISION_BODY] = body,
         };
 
         op = engine_notice_build("navigable.navigate", fields, NAVIGABLE_PROVISION_N);
@@ -1105,6 +1109,32 @@ static void nav_check_embedder_policy_adherence(JSContext *ctx, JSValueConst pro
    instance, with the job's own provenance, marks and sourceDocument and the sandboxing `flags` known here.
    `held` is the zone's token for the response it already fetched for this load, or `-` when the zone is to
    load `addr` for the destination's instance; either way under the zone's own record. */
+/* HTML §7.4.5 step 6's POST resource of the load job `s`, as the records that carry it state it: `*ctype` its
+   request content-type and `*b64` its request body as RFC 4648 §4 base64, or both NULL for a job with none. The
+   caller frees `*ctype` with JS_FreeCString and `*b64` with free. */
+static void nav_post_resource(JSContext *ctx, const NavLoadState *s, const char **ctype, char **b64)
+{
+    JSValueConst res = step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
+    JSValue pb, pt;
+    size_t blen = 0;
+    uint8_t *bytes;
+
+    *ctype = NULL;
+    *b64 = NULL;
+    if (!JS_IsArray(res)) return;
+    pb = JS_GetPropertyUint32(ctx, res, 0);
+    pt = JS_GetPropertyUint32(ctx, res, 1);
+    bytes = JS_GetArrayBuffer(ctx, &blen, pb);
+    DCHECK(bytes != NULL || blen == 0, "a POST resource's body is not the ArrayBuffer the enqueue wrote");
+    DCHECK(JS_IsString(pt), "a POST resource's content-type is not the string the enqueue wrote");
+    *ctype = JS_ToCString(ctx, pt);
+    *b64 = lexbor_malloc(JS_Base64EncodedSize(blen) + 1);
+    CHECK(*ctype != NULL && *b64 != NULL, "navigable: OOM taking §7.4.5's POST resource off the load job");
+    (*b64)[JS_Base64Encode(*b64, JS_Base64EncodedSize(blen) + 1, bytes, blen)] = '\0';
+    JS_FreeValue(ctx, pt);
+    JS_FreeValue(ctx, pb);
+}
+
 static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy, const char *addr,
                              const Origin *origin, SandboxFlags flags, const char *held)
 {
@@ -1120,7 +1150,17 @@ static void nav_load_to_peer(JSContext *ctx, NavLoadState *s, JSValueConst proxy
            "peer is not built: the record naming the address with §7.1.7's container, §8.1.3.1's pair, §7.3.1.3's "
            "parent and §9.5's container answer, the nested form of window_proxy_navigate_to_peer, and its host "
            "route");
-    nav_navigate_to_peer(ctx, proxy, addr, origin, flags, prov, drv, pin, iss, held);
+    /* The request the zone makes for `-`, §7.4.5 step 6's POST resource included; a held response's load is the
+       zone's own record, so its record restates no request. */
+    const char *ctype = NULL;
+    char *b64 = NULL;
+
+    if (!strcmp(held, "-")) nav_post_resource(ctx, s, &ctype, &b64);
+    nav_navigate_to_peer(ctx, proxy, addr, origin, flags, prov, drv, pin, iss, held,
+                         strcmp(held, "-") ? "-" : ctype ? "POST" : "GET", ctype ? ctype : "",
+                         strcmp(held, "-") || !b64 ? "-" : b64);
+    free(b64);
+    if (ctype) JS_FreeCString(ctx, ctype);
     JS_FreeCString(ctx, iss);
     JS_FreeCString(ctx, pin);
     JS_FreeCString(ctx, drv);
@@ -1349,15 +1389,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         DCHECK(req_origin != NULL, "a document load's address does not parse — navigable_navigate serialized it "
                                    "from a parse, so the job and that parse disagree");
         if (!child_in_this_agent(req_origin)) {
-            /* The release arm loads nothing, so the navigable keeps its document as for §7.4.5's `return null`. */
-            if (JS_IsArray(step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
-                DFAIL("a POST resource's navigation (HTML §7.4.5 \"Populating a session history entry\" step 6) "
-                      "requests another origin, whose instance loads it from the `navigable.navigate` notice, and "
-                      "that notice carries no method, content-type or body. Build the POST resource on the notice "
-                      "and on the zones' provision load, as the `document.fetch` record carries it");
-                JS_FreeCString(ctx, addr);
-                return JS_STEP_DONE;
-            }
             nav_load_to_peer(ctx, s, proxy, addr, req_origin, window_proxy_creation_sandbox_flags(proxy), "-");
             JS_FreeCString(ctx, addr);
             return JS_STEP_DONE;
@@ -1376,26 +1407,12 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         const char *pin = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PINNED));
         char *dest = nav_request_destination(ctx, proxy);
         char *refpol = nav_request_referrer_policy(ctx, s);
-        JSValueConst res = step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
         const char *ctype = NULL;
         char *b64 = NULL;
         char *op;
 
         CHECK(prov != NULL && drv != NULL && pin != NULL, "navigable: OOM taking §7.4.5's provenance off the load job");
-        if (JS_IsArray(res)) {                                                         /* §7.4.5 step 6 */
-            JSValue pb = JS_GetPropertyUint32(ctx, res, 0), pt = JS_GetPropertyUint32(ctx, res, 1);
-            size_t blen = 0;
-            uint8_t *bytes = JS_GetArrayBuffer(ctx, &blen, pb);
-
-            DCHECK(bytes != NULL || blen == 0, "a POST resource's body is not the ArrayBuffer the enqueue wrote");
-            DCHECK(JS_IsString(pt), "a POST resource's content-type is not the string the enqueue wrote");
-            ctype = JS_ToCString(ctx, pt);
-            b64 = lexbor_malloc(JS_Base64EncodedSize(blen) + 1);
-            CHECK(ctype != NULL && b64 != NULL, "navigable: OOM taking §7.4.5's POST resource off the load job");
-            b64[JS_Base64Encode(b64, JS_Base64EncodedSize(blen) + 1, bytes, blen)] = '\0';
-            JS_FreeValue(ctx, pt);
-            JS_FreeValue(ctx, pb);
-        }
+        nav_post_resource(ctx, s, &ctype, &b64);                                       /* §7.4.5 step 6 */
         op = lexbor_malloc(strlen(addr) + strlen(prov) + strlen(drv) + strlen(pin) + strlen(dest) + strlen(refpol) +
                            (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 40);
         CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");

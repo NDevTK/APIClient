@@ -5525,7 +5525,11 @@ function noticeRefusal(f) {
     case "navigable.swap": case "navigable.navigate":
       return parts(P.parts, false) || noticeName(f[P.document], "document") || noticeName(f[P.address], "address") ||
              noticeArrival(f[P.provenance], f[P.driven], f[P.pinned]) || noticeName(f[P.issuer], "issuer") ||
-             noticeClock(f[P.clock]);
+             noticeClock(f[P.clock]) ||
+             ((f[P.held] === "-" ? documentPostOf(f[P.method], f[P.contentType], f[P.body]) !== undefined
+                                 : f[P.method] === "-" && f[P.contentType] === "" && f[P.body] === "-")
+               ? null : "states the request `" + f[P.method] + "` for the held response `" + f[P.held] + "`, " +
+                        "which is neither a GET or POST resource for `-` nor `-` for a held one");
     case ROUTE_SEED_NOTICE:
       /* `observed` is unreachable for a declaration: HTML §7.4.4 is reached only by running the page's code. */
       return parts(6, true) || noticeUrl(f[1], "address") ||
@@ -6372,10 +6376,7 @@ function documentFetchOf(args) {
   }
   f.push(args.slice(at));
   const [provenance, driven, pinned, destination, referrerPolicy, method, contentType, body, url] = f;
-  const post = method === "GET" && contentType === "" && body === "-" ? null
-    : method === "POST" && contentType !== "" && body !== "-" && _BASE64.test(body)
-      ? { contentType, body: Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) }
-      : undefined;
+  const post = documentPostOf(method, contentType, body);
   const why = (provenance !== PROVENANCE_OBSERVED && provenance !== PROVENANCE_DERIVED && provenance !== PROVENANCE_FORCED)
       ? "provenance `" + provenance + "`"
     : (driven !== DRIVEN_YES && driven !== DRIVEN_NO) ? "drive mark `" + driven + "`"
@@ -6386,6 +6387,15 @@ function documentFetchOf(args) {
     : url === "" ? "empty address" : null;
   if (why !== null) return "a document.fetch request carries the " + why + " this zone does not speak: `" + args + "`";
   return { provenance, driven, pinned, destination, referrerPolicy, post, url };
+}
+/* HTML §7.4.5 step 6's POST resource as a record's method, content-type and body fields state it (`GET`, "" and
+   `-`, or `POST`, its request content-type and its body as base64): null for a GET, {contentType, body} for a
+   POST, undefined for fields that are neither. */
+function documentPostOf(method, contentType, body) {
+  return method === "GET" && contentType === "" && body === "-" ? null
+    : method === "POST" && contentType !== "" && body !== "-" && _BASE64.test(body)
+      ? { contentType, body: Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) }
+      : undefined;
 }
 /* The document load's delivery, named so the answer is handed over against the id it was fetched under. */
 let _nextHeld = 0;
@@ -6438,9 +6448,12 @@ async function engineDeliverDocument(eng, id, r, address, reach) {
    of its redirect chain (the address asked for, or the response's URL), or for `-` a load of the address under
    the record's own words. Null is a refusal of the instance, by name. */
 async function engineProvisionLoad(eng, line, f, P, docRecord, issuerDoc) {
+  /* A top-level traversable's request, with the record's POST resource (noticeRefusal has read its fields). */
   if (f[P.held] === "-")
     return eng.fetchedDocument(f[P.address], f[P.provenance], f[P.driven], f[P.pinned],
-                               DOCUMENT_REQUEST_UNSTATED, docRecordOpaque(docRecord), issuerDoc);
+                               { destination: "document", referrerPolicy: null,
+                                 post: documentPostOf(f[P.method], f[P.contentType], f[P.body]) },
+                               docRecordOpaque(docRecord), issuerDoc);
   const h = eng.held.get(f[P.held]);
   if (!h || (h.address !== f[P.address] && h.loaded.url !== f[P.address])) {
     engineRefuseNotice(eng, line, "names the held response `" + f[P.held] + "`, which this zone holds for no " +

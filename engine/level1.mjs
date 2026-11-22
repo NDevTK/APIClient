@@ -1091,7 +1091,8 @@ async function mintDrive(minted, slices) {
     group: 'creator', driven: 'undriven', pinned: 'unpinned', opener: 'N', clock: '0', policy: '', policyReportOnly: '' }, o);
   const provision = (op, o) => tableRecord(NN.provision, { op, document: 'gap-doc.2-0123456789abcdef',
     address: 'https://b.test/n', origin: 'https://b.test', provenance: 'derived', driven: 'undriven',
-    pinned: 'unpinned', issuer: 'gap-doc', opener: 'N', held: '-', clock: '0' }, o);
+    pinned: 'unpinned', issuer: 'gap-doc', opener: 'N', held: '-', clock: '0', method: 'GET', contentType: '',
+    body: '-' }, o);
   const notices = [
     ['navigable.create', create(), null], ['create sandbox set', create({ sandboxFlags: 'sandboxed nothing flag' }), 'sandboxing'],
     ['create repeated flag', create({ sandboxFlags: 'sandboxed forms browsing context flag,sandboxed forms browsing context flag' }), 'sandboxing'],
@@ -1101,6 +1102,10 @@ async function mintDrive(minted, slices) {
     ['navigable.swap', provision('navigable.swap'), null], ['swap witness mark', provision('navigable.swap', { pinned: 'x' }), 'witness'],
     ['navigable.navigate', provision('navigable.navigate'), null],
     ['navigate issuer', provision('navigable.navigate', { issuer: '' }), 'issuer'],
+    ['navigate POST', provision('navigable.navigate', { method: 'POST', contentType: 'text/plain', body: 'YT0x' }), null],
+    ['navigate POST no body', provision('navigable.navigate', { method: 'POST', contentType: 'text/plain' }), 'request'],
+    ['held navigate restating GET', provision('navigable.navigate', { held: 'h1' }), 'request'],
+    ['held navigate', provision('navigable.navigate', { held: 'h1', method: '-' }), null],
     ['document.seed', ['document.seed', 'https://a.test/r', 'derived', 'undriven', 'unpinned', 'gap-doc'], null],
     ['seed observed', ['document.seed', 'https://a.test/r', 'observed', 'undriven', 'unpinned', 'gap-doc'], 'provenance'],
     ['windowproxy.post', ['windowproxy.post', 'b-doc', 'gap-doc:1:2', 'derived,undriven,unpinned', 'x', 'y', '0'], null],

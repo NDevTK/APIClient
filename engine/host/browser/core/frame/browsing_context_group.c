@@ -127,6 +127,10 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, const char 
         /* The response the zone holds for this load, which it builds the swapped-to Document from. */
         [NAVIGABLE_PROVISION_HELD] = held,
         [NAVIGABLE_PROVISION_CLOCK] = clock,
+        /* The held response's load is the zone's own record, so no request is restated. */
+        [NAVIGABLE_PROVISION_METHOD] = "-",
+        [NAVIGABLE_PROVISION_CONTENT_TYPE] = "",
+        [NAVIGABLE_PROVISION_BODY] = "-",
     };
 
     DCHECK(issuer != NULL && *issuer, "§7.1.3.2's swap was reached with no sourceDocument — the load job carries "
