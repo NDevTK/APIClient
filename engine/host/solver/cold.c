@@ -2694,12 +2694,15 @@ static void park_rec_gaps(const ParkCrossKinds *k)
 
 /* The rest of a started member's gap set, into `k` after the kinds its writers found: the parts of its delta, DOM,
    frames, agents and flow record with no cross-session writer, and its values' graph. `slots` is whether its heap
-   slots were written. */
+   slots were written. A stub other than a restoring one holds no state in a form this park writes (a written one's
+   is its sale's bytes, an unwritten one's is gone), so it is the gap `stub written` or `stub unwritten` and its
+   recipe replays it. */
 static void park_member_gaps(Flow *f, ParkCrossKinds *k, bool slots)
 {
     JSContext *ctx = pending_ctx();
 
     DCHECK(f->started, "an unstarted member's gap set was surveyed — its record is `i-` and names no part");
+    if (flow_cold(f) && f->restore == NULL) park_cross_kind(k, f->sold ? "stub written" : "stub unwritten");
     if (f->delta) {
         CowSerialCensus c;
         long states = 0;

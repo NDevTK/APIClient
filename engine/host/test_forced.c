@@ -15993,11 +15993,16 @@ static int s_stage(const char *js, const char *sink, const char *src) {
  * ASKED ONLY OF A DERIVING CLASS. `witnessed` is emitted where the search holds a probe, so a single-context
  * class (SINK_URL states its two written-down vectors at detection and runs no probe at all) has no such field,
  * and a 0 read for one would say "the probe never arrived" about a search that has none. s_num aborts there by
- * name rather than defaulting, which is what keeps that a routing question and not a silent zero. */
+ * name rather than defaulting, which is what keeps that a routing question and not a silent zero. A deriving search
+ * that has pushed no probe yet (one the cold tier rebuilt and no pick has run) emits `probes:0` and no `witnessed`,
+ * as solve.c decides both on cand_probes, so it has witnessed nothing. */
+static int s_nwit(const char *js, const char *sink, const char *src) {
+    return s_num(js, sink, src, "probes") > 0 ? s_num(js, sink, src, "witnessed") : 0;
+}
 static int s_witnessed(const char *js, const char *sink, const char *src, int stage) {
     if (stage == S_FIRED)  return 1;
     if (stage == S_UNSEEN) return 0;
-    return s_num(js, sink, src, "witnessed") > 0;
+    return s_nwit(js, sink, src) > 0;
 }
 static int s_derived(const char *js, const char *sink, const char *src, int stage) {
     if (stage == S_FIRED)  return 1;
@@ -36416,9 +36421,9 @@ TF_UNIT void probes_hashsinks_statesinks(const char *js, Probe *tab, int *n) {
        `witnessed`; any other stage reads -1, which the row below does not accept. */
     int st_other      = s_stage(ss, "innerHTML", "{state}.other");
     int s_park_nwit   = st_lpark >= S_SEEN && st_lpark < S_FIRED
-                            ? s_num(ss, "innerHTML", LOCATION_HASH_SRC, "witnessed") : -1;
+                            ? s_nwit(ss, "innerHTML", LOCATION_HASH_SRC) : -1;
     int s_quot_nwit   = st_attr >= S_SEEN && st_attr < S_FIRED
-                            ? s_num(ss, "innerHTML", ATTR_SRC, "witnessed") : -1;
+                            ? s_nwit(ss, "innerHTML", ATTR_SRC) : -1;
     int s_park_kept   = st_lpark >= S_SEEN && st_lpark < S_FIRED
                             ? s_kept_undeliverable(ss, "innerHTML", LOCATION_HASH_SRC) : -1;
     int s_attr_wit    = s_witnessed(ss, "innerHTML", ATTR_SRC,            st_attr);
