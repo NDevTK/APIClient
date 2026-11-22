@@ -170,7 +170,7 @@ static PermissionConstraintFn PF_CONSTRAINT_FN[PF_N];
 
 /* ---- the agent's state ------------------------------------------------------------------------------------
  *
- * TWO THINGS, BOTH OF THEM THE AGENT'S. §3.2's store is the user agent's by the standard's own words; the
+ * Two things, both of them the agent's. §3.2's store is the user agent's by the standard's own words; the
  * per-feature sources are the user's decisions about this ORIGIN, which is what an instance is (SECURITY.md).
  *
  * THE STORE AND THE SOURCES ARE JS OBJECTS, so the per-flow COW delta captures a write to either with no new
@@ -189,7 +189,7 @@ static JSRuntime *g_rt;
    (core/url/origin.h) and it is the top-level one, which is permission delegation and the standard says so:
    "Most powerful features grant permission to the top-level origin and delegate access to the requesting
    document via Permissions Policy."
- * §5.1 STEP 5, GENERATED WHERE THE STANDARD GENERATES IT — at the read, from the environment doing the
+ * §5.1 step 5's key is generated where the standard generates it — at the read, from the environment doing the
  * reading. It reads §8.1.3.1's TOP-LEVEL ORIGIN, which is a FIELD OF THE ENVIRONMENT and not a derivation of
  * its top-level creation URL; HTML says exactly that at the field ("This is distinct from the top-level
  * creation URL's origin when sandboxing, workers, and worklets are involved"), and this component used to run
