@@ -9,9 +9,9 @@
  * Every one of those lands in a C record behind a class opaque where no property hook can see it, so one arm of a fork
  * retargeting a rule would have retargeted it for its sibling and for every flow the frontier resumes afterwards. A
  * read goes through `rule_of`, which answers a const record and captures nothing; every write goes through `rule_set`,
- * which captures through `rule_for_write` before it publishes. RULE_VALS is the same list rule_finalizer frees and
- * rule_gc_mark marks — read the three
- * together, because a field added to one and not the others is exactly the bug the layout exists to prevent. */
+ * which captures through `rule_for_write` before it publishes. RULE_VALS is the class's record layout too, so the
+ * runtime frees and marks the record by it and a cross-session graph writes a rule by it: a field added to the record
+ * and not to the list is the bug the one layout prevents. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -338,8 +338,17 @@ static const uint16_t RULE_VALS[] = {
     (uint16_t)offsetof(CssRuleData, font_family),
     (uint16_t)offsetof(CssRuleData, feature_maps),
 };
-static const CowRecord RULE_REC = { sizeof(CssRuleData), RULE_VALS,
-                                    (int)(sizeof(RULE_VALS) / sizeof(RULE_VALS[0])) };
+/* The type is the record's only plain field, so a rebuilt record is valid when it is one of the enum's rows. */
+static bool rule_record_valid(const void *rec)
+{
+    uint16_t t = ((const CssRuleData *)rec)->type;
+
+    return (t >= RULE_TYPE_STYLE && t <= RULE_TYPE_FONT_FEATURE_VALUES && t != 2 && t != 11 && t != 13) ||
+           (t >= RULE_TYPE_UNNUMBERED && t <= RULE_TYPE_STARTING_STYLE);
+}
+static const CowRecord RULE_REC = { .size = sizeof(CssRuleData), .val_off = RULE_VALS,
+                                    .n_val = (int)(sizeof(RULE_VALS) / sizeof(RULE_VALS[0])),
+                                    .valid = rule_record_valid, .allocator = &c_record_allocator };
 
 /* The read accessor: the flow's view of the record, captured by nothing. */
 static const CssRuleData *rule_of(JSValueConst v)
@@ -361,7 +370,7 @@ static CssRuleData *rule_for_write(JSValueConst v)
    look identical to the ones that bite: js_trigger_gc has exactly one caller, JS_NewObjectFromShape, so an
    OBJECT allocation is a collection and a string allocation is not. The refills that build an object —
    media_list_new, the three *_array builders, and the `style` factory — therefore run the collector with this
-   record's slot naming freed storage, and rule_gc_mark walks that slot and decrefs a JSObject already back on
+   record's slot naming freed storage, and the layout's mark walks that slot and decrefs a JSObject already back on
    the allocator's free list. A run of adjacent frees is the same hazard arriving the other way: the second
    release may run a finalizer that allocates, and the first slot has not been rewritten yet.
    Routing ALL of them rather than the object-valued ones is the point — which slot is a string today is not a
@@ -375,7 +384,7 @@ static CssRuleData *rule_for_write(JSValueConst v)
    whatever it is handed: its three asserts are all about the SLOT (inside the record, named by the layout) and
    none is about the value. So `rule_set(ctx, owner, f, JS_NewString(ctx, …))` written bare PUBLISHES the
    failure into the record, and that is a different failure from an allocation that gets propagated. The record
-   OUTLIVES THE FRAME: the COW delta captures it, rule_gc_mark walks it, rule_finalizer frees it, and every
+   OUTLIVES THE FRAME: the COW delta captures it, the runtime marks and frees it by its layout, and every
    later serialization reads it. `rule_text_copy` then answers NULL for the field — the same NULL it answers for
    a record whose field was never a string — so the fault surfaces at a READER, in another function, as a
    record defect, which is what it is not.
@@ -451,8 +460,8 @@ lxb_dom_document_t *css_rule_node_document(JSValueConst rule)
    time an array arrives there the mint has already failed in silence: `JS_SetPropertyUint32` takes ownership
    of whatever it is handed and STORES it, so a failed `JS_NewString` becomes an ELEMENT, the builder then
    freezes the array with the failure value in place, and `rule_set` is handed a perfectly good Array. From
-   there the record OUTLIVES THE FRAME exactly as it does above — the COW delta captures it, rule_gc_mark walks
-   it, rule_finalizer frees it — and every later read of the collection meets an exception tag where the string
+   there the record OUTLIVES THE FRAME exactly as it does above — the COW delta captures it, the runtime marks
+   and frees it by its layout — and every later read of the collection meets an exception tag where the string
    the list is declared to hold belongs, in another function, with nothing pending to say why. `container_part`
    and its DCHECK are that reader, and they would report a record whose creator filled it wrong.
    THE STORE'S OWN STATUS IS THE SECOND HALF AND IS THE SAME FAILURE ARRIVING ONE STEP LATER. The publish
@@ -545,86 +554,6 @@ bool css_rule_is_import(JSValueConst v)
     DCHECK(r != NULL, "CSSOM §6.1.2's step 3 asked whether something that is not a CSS rule is an @import rule "
                       "— the list it walks is one css_rule_build_sheet filled, and nothing else goes into one");
     return r->type == RULE_TYPE_IMPORT;
-}
-
-/* NEITHER OF THESE TWO READS THE CLASS ID, AND THAT IS THE PRICE OF DECLARING IT. The collector runs after
-   core/platform.c's release column — every host's teardown is platform_agent_free(), JS_RunGC, JS_FreeRuntime
-   — so by the time either of these is reached `g_rule_class` is back at JS_INVALID_CLASS_ID and
-   `JS_GetOpaque(val, 0)` answers NULL for every live rule. THE TWO FAILURES ARE NOT ALIKE: the finalizer
-   would leak the record and its twenty-one owned values for every rule a sheet parsed; the mark is worse,
-   because an unmarked child keeps the internal reference gc_decref exists to subtract, so gc_scan reads it
-   as rooted from OUTSIDE the heap and it is never collected at all. The id is not needed — the collector
-   dispatched here THROUGH the class, so it is a fact these already have.
-   STILL NOT THE ACCESSOR, for the reason that stood here and is unchanged: a capture during collection would
-   dup values on an object being torn down. JS_GetAnyOpaque reaches the record without either.
-   THE EXOTIC HOOKS BELOW KEEP THEIR JS_GetOpaque and must: rule_indexed_decl runs on an own-property miss
-   during PAGE EXECUTION, which is before the release column and not after it. See core/agent_state.h's
-   closing paragraph. */
-static void rule_finalizer(JSRuntime *rt, JSValue val)
-{
-    JSClassID id = 0;
-    CssRuleData *r = JS_GetAnyOpaque(val, &id);
-
-    (void)id;
-
-    if (!r) return;
-    JS_FreeValueRT(rt, r->parent_style_sheet);
-    JS_FreeValueRT(rt, r->parent_rule);
-    JS_FreeValueRT(rt, r->selector_text);
-    JS_FreeValueRT(rt, r->block_text);
-    JS_FreeValueRT(rt, r->style);
-    JS_FreeValueRT(rt, r->child_rules);
-    JS_FreeValueRT(rt, r->rule_list);
-    JS_FreeValueRT(rt, r->media);
-    JS_FreeValueRT(rt, r->href);
-    JS_FreeValueRT(rt, r->layer_name);
-    JS_FreeValueRT(rt, r->supports_text);
-    JS_FreeValueRT(rt, r->namespace_uri);
-    JS_FreeValueRT(rt, r->prefix);
-    JS_FreeValueRT(rt, r->at_name);
-    JS_FreeValueRT(rt, r->keyframes_name);
-    JS_FreeValueRT(rt, r->layer_names);
-    JS_FreeValueRT(rt, r->property_names);
-    JS_FreeValueRT(rt, r->property_syntax);
-    JS_FreeValueRT(rt, r->property_inherits);
-    JS_FreeValueRT(rt, r->property_initial_value);
-    JS_FreeValueRT(rt, r->container_conditions);
-    JS_FreeValueRT(rt, r->font_family);
-    JS_FreeValueRT(rt, r->feature_maps);
-    c_free_record(r);
-}
-
-static void rule_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
-{
-    JSClassID id = 0;
-    const CssRuleData *r = JS_GetAnyOpaque(val, &id);
-
-    (void)id;
-
-    if (!r) return;
-    JS_MarkValue(rt, r->parent_style_sheet, mark_func);
-    JS_MarkValue(rt, r->parent_rule, mark_func);
-    JS_MarkValue(rt, r->selector_text, mark_func);
-    JS_MarkValue(rt, r->block_text, mark_func);
-    JS_MarkValue(rt, r->style, mark_func);
-    JS_MarkValue(rt, r->child_rules, mark_func);
-    JS_MarkValue(rt, r->rule_list, mark_func);
-    JS_MarkValue(rt, r->media, mark_func);
-    JS_MarkValue(rt, r->href, mark_func);
-    JS_MarkValue(rt, r->layer_name, mark_func);
-    JS_MarkValue(rt, r->supports_text, mark_func);
-    JS_MarkValue(rt, r->namespace_uri, mark_func);
-    JS_MarkValue(rt, r->prefix, mark_func);
-    JS_MarkValue(rt, r->at_name, mark_func);
-    JS_MarkValue(rt, r->keyframes_name, mark_func);
-    JS_MarkValue(rt, r->layer_names, mark_func);
-    JS_MarkValue(rt, r->property_names, mark_func);
-    JS_MarkValue(rt, r->property_syntax, mark_func);
-    JS_MarkValue(rt, r->property_inherits, mark_func);
-    JS_MarkValue(rt, r->property_initial_value, mark_func);
-    JS_MarkValue(rt, r->container_conditions, mark_func);
-    JS_MarkValue(rt, r->font_family, mark_func);
-    JS_MarkValue(rt, r->feature_maps, mark_func);
 }
 
 /* ---- CSSOM §6.4's CSS RULE LIST, as INFRA's list operations over an Array ----------------------------------------
@@ -5288,7 +5217,7 @@ void css_rule_init(JSContext *ctx)
     /* THE EXOTIC IS CSS Animations §6.3.3's INDEXED PROPERTY GETTER, and it is on the class every rule shares
        because a CSSKeyframesRule is a rule. It answers nothing for every other type — see rule_indexed_decl —
        so what a CSSStyleRule gains is one NULL-decl call per own-property miss and no behaviour at all. */
-    JSClassDef d = { "CSSRule", rule_finalizer, rule_gc_mark, NULL, &g_rule_exotic };
+    JSClassDef d = { "CSSRule", .exotic = &g_rule_exotic, .record = &RULE_REC };
 
     if (g_rule_class) return;   /* one AGENT, one class and one set of pool entries */
     JS_NewClassID(JS_GetRuntime(ctx), &g_rule_class);

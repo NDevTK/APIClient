@@ -7,8 +7,9 @@
  * disabled that sheet for its sibling, and for every flow the frontier resumes afterwards. A read goes through
  * `sheet_of`, which answers a const record and captures nothing; a write holds the pointer `sheet_for_write`
  * answers after it captures, so a write through the read pointer does not compile. `SHEET_VALS` names the record's
- * owned JSValues and is the SAME list `sheet_finalizer` frees and `sheet_gc_mark` marks — read the three together,
- * because a field added to one and not the others is exactly the bug the layout exists to prevent.
+ * owned JSValues, and the class's record layout is the same list, so the runtime frees and marks them by it and a
+ * cross-session graph writes the sheet by it: a field added to the record and not to the list is the bug the one
+ * layout prevents.
  *
  * THE TITLE IS READ LIVE OFF THE OWNER NODE WHILE THERE IS ONE, AND FROZEN WHEN THERE IS NOT. §6.1 says the
  * title is "specified when created", and then that when it is specified to an ATTRIBUTE of the owner node it
@@ -95,7 +96,7 @@ static int       g_id_replace_sync = -1;         /* §6.1.2's `undefined replace
 static int       g_id_add_rule = -1, g_id_remove_rule = -1;
 static int       g_id_ctor = -1;                 /* §6.1's `constructor(optional CSSStyleSheetInit options)` */
 
-/* WHAT THE RECORD OWNS. One list, three readers: the COW layout below, the finalizer, and the gc_mark. */
+/* WHAT THE RECORD OWNS. One list, read by the capture, by the runtime's release and mark, and by a flow graph. */
 static const uint16_t SHEET_VALS[] = {
     (uint16_t)offsetof(CssStyleSheetData, owner_node),
     (uint16_t)offsetof(CssStyleSheetData, parent_style_sheet),
@@ -106,7 +107,16 @@ static const uint16_t SHEET_VALS[] = {
     (uint16_t)offsetof(CssStyleSheetData, rule_list),
     (uint16_t)offsetof(CssStyleSheetData, media),
 };
-static const CowRecord SHEET_REC = { sizeof(CssStyleSheetData), SHEET_VALS, 8 };
+/* The two flags are the record's only plain bytes, so a rebuilt record is valid when each is a bool. */
+static bool sheet_record_valid(const void *rec)
+{
+    const CssStyleSheetData *s = rec;
+    const uint8_t *d = (const uint8_t *)&s->disabled, *c = (const uint8_t *)&s->constructed;
+
+    return *d <= 1 && *c <= 1;
+}
+static const CowRecord SHEET_REC = { .size = sizeof(CssStyleSheetData), .val_off = SHEET_VALS, .n_val = 8,
+                                     .valid = sheet_record_valid, .allocator = &c_record_allocator };
 
 /* The read accessor: the flow's view of the record, captured by nothing. */
 static const CssStyleSheetData *sheet_of(JSValueConst v)
@@ -151,7 +161,7 @@ lxb_dom_document_t *css_style_sheet_node_document(JSValueConst sheet)
    than the ordinary pair: it freed THREE slots and then assigned all three, so between the first free and its
    assignment sat two more JS_FreeValues, each able to run a host finalizer — the page's platform code, which
    may allocate — and an allocation IS a collection (js_trigger_gc has exactly one caller,
-   JS_NewObjectFromShape) that reaches this record through sheet_gc_mark and decrefs a JSObject already back on
+   JS_NewObjectFromShape) that reaches this record through its layout's mark and decrefs a JSObject already back on
    the allocator's free list. Giving `owner_node` back is exactly that: it can drop the last reference to an
    element wrapper. Routing each write through one operation is what makes the window impossible rather than a
    property of how the three lines happen to be grouped.
@@ -208,54 +218,6 @@ bool css_style_sheet_is(JSValueConst v)
 {
     DCHECK(g_sheet_class != 0, "a value was asked whether it is a CSSStyleSheet before the interface existed");
     return JS_GetOpaque(v, g_sheet_class) != NULL;
-}
-
-/* NEITHER OF THESE TWO READS THE CLASS ID, AND THAT IS THE PRICE OF DECLARING IT. The collector runs after
-   core/platform.c's release column — every host's teardown is platform_agent_free(), JS_RunGC, JS_FreeRuntime
-   — so by the time either of these is reached `g_sheet_class` is back at JS_INVALID_CLASS_ID and
-   `JS_GetOpaque(val, 0)` answers NULL for every live sheet. THE TWO FAILURES ARE NOT ALIKE: the finalizer
-   would leak the record and its eight owned values for every sheet a page built; the mark is worse, because
-   an unmarked child keeps the internal reference gc_decref exists to subtract, so gc_scan reads it as rooted
-   from OUTSIDE the heap and it is never collected at all. The id is not needed — the collector dispatched
-   here THROUGH the class, so it is a fact these already have.
-   STILL NOT THE ACCESSOR, for the reason that stood here and is unchanged: a capture during collection would
-   dup values on an object being torn down. JS_GetAnyOpaque is what reaches the record without either.
-   See core/agent_state.h's closing paragraph. */
-static void sheet_finalizer(JSRuntime *rt, JSValue val)
-{
-    JSClassID id = 0;
-    CssStyleSheetData *s = JS_GetAnyOpaque(val, &id);
-
-    (void)id;
-
-    if (!s) return;
-    JS_FreeValueRT(rt, s->owner_node);
-    JS_FreeValueRT(rt, s->parent_style_sheet);
-    JS_FreeValueRT(rt, s->owner_rule);
-    JS_FreeValueRT(rt, s->location);
-    JS_FreeValueRT(rt, s->title);
-    JS_FreeValueRT(rt, s->rules);
-    JS_FreeValueRT(rt, s->rule_list);
-    JS_FreeValueRT(rt, s->media);
-    c_free_record(s);
-}
-
-static void sheet_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
-{
-    JSClassID id = 0;
-    CssStyleSheetData *s = JS_GetAnyOpaque(val, &id);
-
-    (void)id;
-
-    if (!s) return;
-    JS_MarkValue(rt, s->owner_node, mark_func);
-    JS_MarkValue(rt, s->parent_style_sheet, mark_func);
-    JS_MarkValue(rt, s->owner_rule, mark_func);
-    JS_MarkValue(rt, s->location, mark_func);
-    JS_MarkValue(rt, s->title, mark_func);
-    JS_MarkValue(rt, s->rules, mark_func);
-    JS_MarkValue(rt, s->rule_list, mark_func);
-    JS_MarkValue(rt, s->media, mark_func);
 }
 
 /* ---- §6.1's TITLE ---------------------------------------------------------------------------------------- */
@@ -511,7 +473,7 @@ static JSValue sheet_mint(JSContext *ctx, JSValueConst owner_node, JSValueConst 
        every medium: that is what an absent `media` content attribute specifies and what §6.1.2's
        `(MediaList or DOMString) media = ""` default specifies, so the two creators agree without either of
        them saying so. It is minted BEFORE JS_SetOpaque like every other slot — the record is unreachable by
-       the collector until then, so this allocation cannot reach sheet_gc_mark through a half-built record. */
+       the collector until then, so this allocation cannot reach the layout's mark through a half-built record. */
     s->media = media_list_new(ctx, media_text, obj);
     CHECK(!JS_IsException(s->media), "a CSS style sheet's media list could not be allocated");
     /* §6.1: the disabled flag is "either set or unset. Unset by default". §6.2's create specifies no value for
@@ -1185,7 +1147,7 @@ static JSValue js_css_style_sheet_ctor(JSContext *ctx, JSValueConst this_val, in
 
 void css_style_sheet_init(JSContext *ctx)
 {
-    JSClassDef d = { "CSSStyleSheet", sheet_finalizer, sheet_gc_mark };
+    JSClassDef d = { "CSSStyleSheet", .record = &SHEET_REC };
     /* THE TWO HALVES NO LONGER SHARE A SPELLING, AND THE ARGUMENT THAT THEY SHOULD IS RETIRED RATHER THAN
        WRONG. It read: one sentence, because "a second copy of the same sentence on the next line is a fact
        kept in step by whoever remembers" — which holds while both halves want a DESCRIPTION. The realm half
