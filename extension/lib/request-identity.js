@@ -231,43 +231,44 @@ async function thirdPartyCookiesBlocked(facts) {
 }
 
 /* RFC 6265bis §5.8.3 "Retrieval Algorithm": on a cross-site request (`sameSite` false) a cookie whose
-   same-site-flag is not "None" is excluded, unless the request is a top-level navigation and the flag is Lax
-   or Default (every navigation this zone sends is a GET, a safe method). This extension's third-party-cookie
-   setting may exclude the unpartitioned cookies too. So the unpartitioned cookies that survive plus the
+   same-site-flag is not "None" is excluded, unless the flag is Lax or Default, the request "uses a 'safe'
+   method" (`method`, RFC 9110 §9.2.1), and it is a top-level navigation. A redirect hop asks with the hop's
+   own method. This extension's third-party-cookie setting may exclude the unpartitioned cookies too. So the unpartitioned cookies that survive plus the
    request's partition's, merged by path length, as {sent, excluded: [{name, rule}]}.
    Not covered: the creation-time order between the two lists (chrome.cookies states no creation time, so each
    list keeps its own order). Its absence shows as a Cookie header whose order differs from the page's own. */
-async function _identityCookies(url, facts) {
+async function _identityCookies(url, facts, method) {
   const all = await swRpc("cookies.getAll", { url });
   const blocked = await thirdPartyCookiesBlocked(facts);
-  const laxAllowed = (c) => facts.topLevelNavigation && (c.sameSite === "lax" || c.sameSite === "unspecified");
+  const laxAllowed = (c) => facts.topLevelNavigation && httpSafeMethod(method) &&
+    (c.sameSite === "lax" || c.sameSite === "unspecified");
   const sameSiteKept = (c) => facts.sameSite || c.sameSite === "no_restriction" || laxAllowed(c);
   const excluded = all.filter((c) => blocked !== null || !sameSiteKept(c)).map((c) => ({ name: c.name,
     rule: blocked !== null ? blocked
-      : "SameSite " + c.sameSite + " on a cross-site request that is not a top-level navigation's Lax exception " +
-        "(RFC 6265bis §5.8.3)" }));
+      : "SameSite " + c.sameSite + " on a cross-site request that is not a safe-method top-level navigation's " +
+        "Lax exception (RFC 6265bis §5.8.3)" }));
   const sent = all.filter((c) => blocked === null && sameSiteKept(c))
     .concat(await _partitionedCookies(url, facts.partitionKey))
     .map((c, i) => ({ c, i })).sort((a, b) => (b.c.path.length - a.c.path.length) || (a.i - b.i)).map((x) => x.c);
   return { sent, excluded };
 }
 
-/* The cookies a document of this identity sends with `url`, as {cookie}: the Cookie value the send sets, or
-   null. */
-async function cookieHeaderFor(identityFacts, url) {
+/* The cookies a document of this identity sends with a `method` request to `url`, as {cookie}: the Cookie
+   value the send sets, or null. */
+async function cookieHeaderFor(identityFacts, url, method) {
   if (cookieArmFor(identityFacts, url).arm === "none") return { cookie: null };
-  const { sent } = await _identityCookies(url, identityFacts);
+  const { sent } = await _identityCookies(url, identityFacts, method);
   if (sent.length === 0) return { cookie: null };
   return { cookie: sent.map((c) => (c.name !== "" ? c.name + "=" : "") + c.value).join("; ") };
 }
 
 /* The cookie names, never values, a send as this identity carries, as {arm, names, excluded: [{name, rule}]},
    from what cookieHeaderFor reads. */
-async function cookieNamesFor(identityFacts, url) {
+async function cookieNamesFor(identityFacts, url, method) {
   const arm = cookieArmFor(identityFacts, url);
   const pk = identityFacts.partitionKey;
   if (arm.arm === "listed") {
-    const { sent, excluded } = await _identityCookies(url, identityFacts);
+    const { sent, excluded } = await _identityCookies(url, identityFacts, method);
     return { arm: arm.arm, names: sent.map((c) => c.name), excluded };
   }
   const all = (await swRpc("cookies.getAll", { url })).concat(await _partitionedCookies(url, pk));

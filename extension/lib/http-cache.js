@@ -328,8 +328,14 @@ function _httpCacheTarget(url) {
   u.hash = "";
   return u.href;
 }
-/* RFC 9110 §9.2.1 "Safe Methods". */
+/* RFC 9110 §9.2.1 "Safe Methods". The one spelling of the set: RFC 6265bis §5.8.3's SameSite exception
+   (lib/request-identity.js) and the chokepoint's credentialed-send CHECK (lib/safe-fetch.js) ask it too. */
 var _HTTP_SAFE_METHODS = ["GET", "HEAD", "OPTIONS", "TRACE"];
+function httpSafeMethod(method) {
+  CHECK(typeof method === "string" && method !== "", "a request's method was asked whether it is safe as " +
+        JSON.stringify(method) + ", which is no method");
+  return _HTTP_SAFE_METHODS.indexOf(method) >= 0;
+}
 
 /* Fetch §4.6: "If httpRequest's method is unsafe and forwardResponse's status is in the range 200 to 399,
    inclusive, invalidate appropriate stored responses in httpCache" — RFC 9111 §4.4 "Invalidating Stored
@@ -337,7 +343,7 @@ var _HTTP_SAFE_METHODS = ["GET", "HEAD", "OPTIONS", "TRACE"];
    the "no-store" mode invalidates too. */
 function httpCacheInvalidate(cache, method, url, status) {
   var target = _httpCacheTarget(url);
-  if (_HTTP_SAFE_METHODS.indexOf(method) < 0 && status >= 200 && status <= 399 && cache.entries.delete(target))
+  if (!httpSafeMethod(method) && status >= 200 && status <= 399 && cache.entries.delete(target))
     _httpCacheMarkDirty(cache, target);
 }
 /* A response's header fields as this cache stores them: lowercased, with no Set-Cookie, since a reply's

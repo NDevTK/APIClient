@@ -923,7 +923,7 @@ async function operatorIdentityPreview(sender, tabId, documentId, url, method, r
   const sent = { origin: stated.origin !== null ? stated.origin.header : origin,
                  referer: stated.referer !== null ? stated.referer : facts.referrer };
   const statedRefusal = safeFetchStatedRefusal(stated);
-  const cookies = await cookieNamesFor(facts, url);
+  const cookies = await cookieNamesFor(facts, url, method);
   const speaking = stated.origin !== null && stated.origin.header !== null ? stated.origin.header : who.frame.origin;
   const key = (k) => ({ topLevelSite: k.topLevelSite, hasCrossSiteAncestor: k.hasCrossSiteAncestor });
   const preview = {

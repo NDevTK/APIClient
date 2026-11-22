@@ -3,8 +3,8 @@
    goes through `safeFetch`, so its security invariants live in one auditable place:
      • cookies omitted by default; in credentialed mode the reply passes this file's own SOP/CORS, because a
        host-permission fetch bypasses the browser's;
-     • a non-GET only as the page's own act on its unforced run, never credentialed, never by a grant
-       (the `method` row);
+     • a non-GET only as the page's own act on its unforced run, never by a grant (the `method` row), and
+       credentialed only where that act is a document load that carries the session;
      • a destructive-path deny list on credentialed requests not graded `observed` (`_destructiveToken`);
      • http(s) only and no userinfo, so a crafted URL cannot read local or extension resources;
      • origin-relative SSRF on the initial and the landed URL: a public page may not reach the person's private
@@ -759,17 +759,15 @@ function _refuseUnreadOptions(opts) {
            "file reads (" + _SAFEFETCH_OPTIONS.join(", ") + ")");
   }
 }
-/* Whether the person's session pays for this request, and the one option that may not ride along with it.
+/* Whether the person's session pays for this request, and what may not ride along with it.
    `credentialed` is this zone's own literal; nothing on the wire states it. It scopes the deny list and the
-   credentialed SOP. `opts.headers` is the one option whose values come from the untrusted zone: the bundle's
-   own list on the XHR path, which on an uncredentialed GET confers nothing the page lacks.
-   Together they are a different question. A credentialed request is a GET (`_safeFetchJudged` CHECKs it),
-   and a header list is another route to a verb: with `X-Http-Method-Override` (a convention
-   `lib/discovery.js` uses) a server reads this GET as the header's verb. So a credentialed request may not
-   state a header list, a CHECK because with it compiled out that request goes out with cookies and untrusted
-   header values. It may assert because the decision to ask for cookies is a trusted-zone literal at every
-   call site. If it refuses someone, what is owed is a statement of whose header list it is, carried from the
-   site that knows, not an exemption.
+   credentialed SOP. `opts.headers` holds values from the untrusted zone: the bundle's own list on the XHR
+   path, a POST navigation's Content-Type. A header list is a route to a verb (`X-Http-Method-Override`, a
+   convention `lib/discovery.js` uses, makes a server read a request as the header's verb), so a credentialed
+   request states only Fetch §2.2.2 "Headers"' CORS-safelisted request-headers, which any document attaches to
+   a request without the server's consent. A CHECK, because with it compiled out that request goes out with
+   cookies and an untrusted verb route. It may assert because the decision to ask for cookies is a
+   trusted-zone literal at every call site.
    `credentials` is a separate fact: Fetch §2.2.5's credentials mode, named by the algorithm that created the
    request and carried on the pending line. It can only narrow what this zone was already willing to do. */
 function _credentialedOf(opts) {
@@ -789,18 +787,13 @@ function _credentialedOf(opts) {
          "origin on");
   var credentialed = !!opts.credentialed;
   var mode = opts.credentials;
-  CHECK(!(credentialed && opts.headers),
-        "safeFetch was asked for a CREDENTIALED request that also states a header list — these are two " +
-        "populations arriving through one parameter and only one of them has been decided. The header list " +
-        "on the XHR path is the analysed BUNDLE's own, which is within the model while the request is " +
-        "uncredentialed (a header on a request the page can already make itself confers nothing) and is a " +
-        "different question the moment the person's cookies pay for it: a credentialed request is a GET " +
-        "here, and a header list is the other route to a verb — " +
-        "`X-Http-Method-Override` is a convention this project's own code sends, and a server honouring it " +
-        "reads this GET as whatever the header names, which puts a state-mutating verb back on a " +
-        "cookie-bearing request past the place this file closed it. State " +
-        "whose header list it is at the site that knows, the way `provenance` is stated, or send it " +
-        "uncredentialed");
+  CHECK(!credentialed || !opts.headers || _corsUnsafeRequestHeaderNames(opts.headers).length === 0,
+        "safeFetch was asked for a CREDENTIALED request whose header list holds the Fetch §2.2.2 CORS-unsafe " +
+        "request-header names " + JSON.stringify(credentialed && opts.headers ?
+                                                  _corsUnsafeRequestHeaderNames(opts.headers) : []) +
+        " — the list's values are the untrusted zone's, and a header outside the safelist is a route to a " +
+        "verb (`X-Http-Method-Override`) on a request the person's cookies pay for. State whose header list " +
+        "it is at the site that knows, the way `provenance` is stated, or send it uncredentialed");
   /* The second input is the request's own: `credentialed` is this zone's willingness to spend the session,
      `credentials` is the mode the creating algorithm stated, and the answer is their conjunction, since the
      zone cannot know an element's mode and the engine cannot know whether this person wants their session
@@ -1796,7 +1789,7 @@ async function _speakAsRequest(identity, urlList, method, mode, destination, cre
   CHECK(!!identity.client && typeof identity.client.docKey === "string",
         "a request speaks as facts with no document key — a speak-as rule is scoped to one document's sends");
   var facts = credentialed ? identity : Object.assign({}, identity, { credentials: "omit" });
-  var cookie = await cookieHeaderFor(facts, urlList[urlList.length - 1]);
+  var cookie = await cookieHeaderFor(facts, urlList[urlList.length - 1], method);
   return { facts: facts, headers: speakAsHeaders(facts, method, mode, destination, urlList, cookie) };
 }
 /* A request that speaks as an identity (lib/request-identity.js's identityFor answer) runs `send(speak)`, where
@@ -2153,7 +2146,7 @@ async function _readBody(resp, sink, gated, onRead) {
   return out;
 }
 /* @security-contract  ENFORCEMENT POINT (the single network chokepoint)
-   Guarantees: a non-GET only where a default arm admitted it, and never credentialed; http(s) only; no userinfo; cookies omitted unless `opts.credentialed`, and then the
+   Guarantees: a non-GET only where a default arm admitted it, and credentialed only there; http(s) only; no userinfo; cookies omitted unless `opts.credentialed`, and then the
    reply passes SOP/CORS (same-origin with `opts.pageOrigin`, else exact-origin ACAO and ACAC `true`); the
    origin-relative SSRF rule; the destructive-path deny list on credentialed non-`observed` requests; the
    egress policy's firing walk; CORB for script-like destinations; for a page's request, Fetch §4.1 "Main
@@ -2205,14 +2198,14 @@ async function _safeFetchJudged(url, opts, egress) {
   var address = _addressOf(opts);
   /* Fetch §2.2.5 "Requests"' method and body, as §4.5 "HTTP-redirect fetch" changes them. */
   var _method = _methodOf(opts), _body = _bodyOf(opts), _bodyClass = _bodyClassOf(opts);
-  /* Derived once, above every gate it scopes; `_credentialedOf` also refuses a header list on a
-     cookie-bearing request. */
+  CHECK(opts.headers === undefined || _headerListIs(opts.headers),
+        "safeFetch was handed a header list that is not `[name, value, class]` entries — the CORS-unsafe " +
+        "request-header names are computed over it and each value's class is judged, and a list this zone " +
+        "cannot read would be sent unjudged. The class is the engine's word for the value's bytes, or " +
+        "`concrete` for a list this zone composed");
+  /* Derived once, above every gate it scopes; `_credentialedOf` also refuses a CORS-unsafe header list on
+     a cookie-bearing request. */
   var credentialed = _credentialedOf(opts);
-  /* RFC 9110 §9.2.1 "Safe Methods": the person's session is spent only on a safe request. The page's own
-     non-GET leaves uncredentialed. */
-  CHECK(!credentialed || _method === "GET",
-        "safeFetch was asked for a credentialed " + _method + " — a request carrying the person's cookies is " +
-        "a GET, and a caller composing another verb states `credentialed: false`");
   /* A credentialed request speaks as a document: `_speakAs` sets that document's Cookie and the zone's fetch
      omits credentials. One with no identity would go out with this extension's own jar, whose partition is
      the extension's, and its reply's Set-Cookie would be stored there and in the person's jar. */
@@ -2240,11 +2233,6 @@ async function _safeFetchJudged(url, opts, egress) {
         "safeFetch was asked for a `cors` request the analysed page made without its use-CORS-preflight flag " +
         "(Fetch §2.2.5 \"Requests\") — §4.1 \"Main fetch\" preflights a request with the flag set whatever " +
         "its method and headers, so an unstated flag would decide by silence whether the server is asked first");
-  CHECK(opts.headers === undefined || _headerListIs(opts.headers),
-        "safeFetch was handed a header list that is not `[name, value, class]` entries — the CORS-unsafe " +
-        "request-header names are computed over it and each value's class is judged, and a list this zone " +
-        "cannot read would be sent unjudged. The class is the engine's word for the value's bytes, or " +
-        "`concrete` for a list this zone composed");
   var _pageOrigin = typeof opts.pageOrigin === "string" ? opts.pageOrigin : "";
   var parsed;
   try { parsed = new URL(String(url)); }
@@ -2466,10 +2454,10 @@ async function _safeFetchJudged(url, opts, egress) {
       var init = { method: _method, credentials: "omit", redirect: "manual" };
       if (_body !== null) init.body = _body;
       /* The caller's header list. On the XHR path it is the analysed bundle's own list, which is within the
-         model for the request this file issues (an uncredentialed GET whose forbidden header names the
-         browser strips) and is refused on a cookie-bearing one by `_credentialedOf`. This file never adds
-         auth headers; cookies, in credentialed mode, are the identity's (`_speakAs`) and are gated by the
-         SOP/CORS check. The cache mode's fields (httpCacheModeHeaders) and a stale entry's validators
+         model for the request this file issues (an uncredentialed request whose forbidden header names the
+         browser strips); `_credentialedOf` refuses a CORS-unsafe one on a cookie-bearing request. This file
+         never adds auth headers; cookies, in credentialed mode, are the identity's (`_speakAs`) and are gated
+         by the SOP/CORS check. The cache mode's fields (httpCacheModeHeaders) and a stale entry's validators
          (httpCacheValidators) are appended after the preflight decision, as §4.6 appends them to its own copy
          of the request. */
       var _sentList = _cache === null ? _headerList
@@ -2480,6 +2468,13 @@ async function _safeFetchJudged(url, opts, egress) {
       /* Fetch §4.1 "Main fetch": the preflight (§4.8) and then the request, as one send. A request with an
          identity speaks as it (`_speakAs`); a preflight failure is a network error and the request is never
          sent. */
+      /* RFC 9110 §9.2.1 "Safe Methods": the person's session pays for an unsafe method only on the page's own
+         act on its unforced run, which a default arm admits; the `method` row admits no grant to one. */
+      CHECK(!_cookies || httpSafeMethod(_method) || _served ||
+            (_decision.admittedBy !== null && _decision.admittedBy.kind === "default"),
+            "safeFetch was about to send a credentialed " + _method + " that no default arm admitted — only the " +
+            "page's own act on its unforced run spends the person's session on an unsafe method, and the " +
+            "`method` row's non-GET values are default-only");
       _sent = await _speakAs(_identity, _urlList, _method, mode, destination, _cookies,
                              _decision.admittedBy !== null && _decision.admittedBy.kind === "default",
                              _preflight ? _unsafeNames : null, null, init, async function (speak) {

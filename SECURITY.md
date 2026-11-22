@@ -202,7 +202,7 @@ Which extension context can open a connection at all is enforced by CSP in all b
 | closed option set: an option `safeFetch` does not read (`as`, …) is refused, not dropped | `_refuseUnreadOptions` (DCHECK) | throws in dev; in release the option is dropped |
 | facts every caller must state | `_destinationOf`, `_provenanceOf`, `_docOf`, `_pinnedOf`, `_actorOf`, `_credentialedOf`, `_addressOf`, `_methodOf`, `_bodyOf`, `_bodyClassOf`, and each header list entry's class (`_headerListIs`) (CHECK) | throws in dev and release |
 | a URL the URL Standard §6.1 "URL class" constructor refuses is no request, as in a browser | `safeFetch`, `safeFetchOperator` | `bad-url`, graded `network` |
-| the method is the caller's statement and a gating signal: a non-GET leaves only where a default arm admits it, and never credentialed | `_methodOf`, the `method` row (default-only), `_safeFetchJudged` (CHECK: a credentialed request is a GET); an XMLHttpRequest's method, body and body class reach `safeFetch` as a fetch()'s do | `blocked-signal:method=<VERB>` |
+| the method is the caller's statement and a gating signal: a non-GET leaves only where a default arm admits it, and credentialed only there | `_methodOf`, the `method` row (default-only), the send's CHECK that a credentialed unsafe method (RFC 9110 §9.2.1) was admitted by a default arm; an XMLHttpRequest's method, body and body class reach `safeFetch` as a fetch()'s do | `blocked-signal:method=<VERB>` |
 | http(s) only | `safeFetch` | `blocked-scheme:<scheme>` |
 | no userinfo in the URL | `safeFetch` | `blocked-url-credentials` |
 | Fetch §4.5 "HTTP-redirect fetch"'s network errors: a `Location` that does not parse, a non-HTTP(S) location, a 21st redirect, credentials in a location a `cors` request may not follow | `_followRedirect` | `redirect-location-failure`, `blocked-scheme:<scheme>`, `redirect-count:20`, `blocked-url-credentials`, graded `network` |
@@ -306,8 +306,14 @@ fetch skips the browser's own CORS, so `safeFetch` runs Fetch §4.1 "Main fetch"
   base64. The zones read it as input (`documentFetchOf` in `bridge.js`, `documentRequestOf` in
   `engine/trusted.mjs`): a GET stating a content-type or body, or a POST missing either, is refused. A POST
   navigation is judged by the signal table as a `fetch()` POST is, with its Content-Type a header list entry
-  and its body class `concrete`, and it loads uncredentialed, since a credentialed request is a GET with no
-  header list; a browser's form POST carries the cookies its SameSite rules allow. The engine keys the reply
+  and its body class `concrete`. It carries the session where a GET load of the same address would
+  (`navigationCredentialed`): Fetch §4.6 "HTTP-network-or-cache fetch" decides credentials by the credentials
+  mode and response tainting, not the method, and the method only narrows which cookies are sent (RFC 6265bis
+  §5.8.3 "Retrieval Algorithm": a cross-site request carries a Lax or Default cookie only on a top-level
+  navigation with a safe method). A forced or tool-composed POST is never sent, since the `method` row's
+  non-GET values are default-only, so the session is spent on an unsafe method only for the page's own act on
+  its unforced run. That act is the page's second visit when `content.js` seeded it: the person's browser
+  already sent the POST once, and the zone sends it again with the same cookies. The engine keys the reply
   by method and body as well as address (`host_reply_record`), so a re-fire answers a POST from its own record.
 - Every document the person visits is seeded by `content.js`, so the extension repeats each same-origin page
   load with the person's cookies. That is a second GET of a page the person already loaded (a single-use URL
@@ -315,8 +321,10 @@ fetch skips the browser's own CORS, so `safeFetch` runs Fetch §4.1 "Main fetch"
 - `credentialed` here means cookies and nothing wider. It does not strip an `Authorization` header (on the
   fetch() and XHR paths `opts.headers` is the bundle's own list), authority carried in the URL, or the lineage of an address
   computed from a credentialed reply. Those are separate egress signals.
-- A credentialed request may not state a header list (`_credentialedOf`, a `CHECK`), because a header such as
-  `X-Http-Method-Override` is a route to a verb other than GET.
+- A credentialed request states only Fetch §2.2.2 "Headers"' CORS-safelisted request-headers (`_credentialedOf`,
+  a `CHECK`), because a header such as `X-Http-Method-Override` is a route to another verb, while a safelisted
+  header is one any document attaches to a request without the server's consent. A POST navigation's
+  Content-Type is safelisted for each of the three form encodings.
 - The principal is per call, never a global, because the zone interleaves many renderers. It is the asking
   document's record's IP address space, Local Network Access §3.5 "Integration with HTML"'s policy container
   field, set once when the zone provisions the document (`safeFetchDocumentAddressSpace`): a document created
@@ -992,7 +1000,7 @@ Each residual states what is not covered, what would close it, and how its absen
 | A localhost page's analysis lends its origin to a public page's fetch | mitigated: the principal is per call, never a global |
 | A page sandboxes its own iframe to read the embedder's credentialed API | mitigated: the credentialed-read principal is the requesting frame's `MessageSender.origin`, opaque-unique, and an opaque origin is same-origin with nothing |
 | A seeded page's server redirects the cookie-bearing document load to another origin | mitigated: the credentialed SOP reads the landed origin (`blocked-cors-credentialed:`), and `bridge.js` refuses to seat a cross-origin response (`cross-origin-redirect:`) |
-| The analyzer's own credentialed GET ends the person's session or destroys a resource | mitigated as a floor: a credentialed request is a GET, and `_destructiveToken` refuses a listed path token before the request and before each redirect hop is sent, for any credentialed request that is not `observed`; an unmatched path is not thereby safe |
+| The analyzer's own credentialed GET ends the person's session or destroys a resource | mitigated as a floor: a credentialed unsafe method is only the page's own act on its unforced run, and `_destructiveToken` refuses a listed path token before the request and before each redirect hop is sent, for any credentialed request that is not `observed`; an unmatched path is not thereby safe |
 | A compromised renderer forges an operator's reply | not a threat: an operator send is the offscreen document's own fetch and never passes through the renderer |
 | A compromised extension page sends as an observed frame | residual: the operator tier trusts every extension document, which can also state any `Origin` and `Referer`; the pages' Trusted Types policy and CSP bound it |
 | A compromised renderer drives the socket, port or window send relays | not a threat: it cannot reach them, and the channel is the page's own |

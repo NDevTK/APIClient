@@ -199,7 +199,7 @@ function zoneSend(off, spec) {
     const id = s.engine ? await engineIdentity(s.engine.origin, s.engine.docUrl, "probe:" + s.engine.docUrl)
       : await frameIdentity(s.tabId, s.documentId);
     const facts = await identityFor(id, { url: s.url, requestInit: s.requestInit }, s.documentPolicy);
-    const c = await cookieHeaderFor(facts, s.url);
+    const c = await cookieHeaderFor(facts, s.url, s.method);
     const mode = s.requestInit.mode === null ? "cors" : s.requestInit.mode;
     const speak = (headers) => ({ docKey: id.docKey, origin: facts.origin, stated: null, headers });
     const own = speakAsHeaders(facts, s.method, mode, "", [s.url], c);

@@ -3298,10 +3298,10 @@ async function navigationLoad(u, base, principalOrigin, provenance, fromDoc,
     return { url: abs, headers: d.headers, bytes: d.body, unavailable: null, declined: null, setCookies: [],
              egress: [], credentialed: false, reply: navigationReplyRecord(d), how: "answered-locally" };
   }
-  /* A POST navigation loads uncredentialed: a credentialed request is a GET and states no header list
-     (safe-fetch.js's `_credentialedOf`), where a browser's form POST carries the cookies its SameSite allows. */
-  const speaker = post === null && navigationCredentialed(abs, principalOrigin, readerOpaque) ? await speakerOf()
-    : null;
+  /* Whether the load carries the session reads neither the method nor the body: Fetch §4.6
+     "HTTP-network-or-cache fetch" includes credentials by the credentials mode and the response tainting, and
+     RFC 6265bis §5.8.3's SameSite exception reads the method per cookie (lib/request-identity.js). */
+  const speaker = navigationCredentialed(abs, principalOrigin, readerOpaque) ? await speakerOf() : null;
   const credentialed = speaker !== null;
   /* The request as the speaker's client composed it, where the speaker knows it (a sub-frame seed). */
   DCHECK(speaker === null || speaker.request === null ||
