@@ -94,8 +94,9 @@ typedef struct PendRequestKey {
    the node outlives every record that named it (see `answered` below), so it cannot borrow a register's
    bytes. */
 void pending_index_key(JSValueConst rec, const PendRequestKey *k);
-/* Whether `rec` is keyed under a pair the zone has been shown since the pair last had no member: its request
-   is in flight at the zone, which keeps one send per pair while the pair is listed. */
+/* Whether `rec` is keyed under a pair the zone has been shown since the pair last had no member, or one awaited
+   from an earlier session's send (pending_index_await): its request is in flight at the zone, which keeps one
+   send per pair while the pair is listed and keeps a parked instance's sends for the instance that resumes it. */
 int pending_index_in_flight(JSValueConst rec);
 /* `rec`, keyed, was in flight at the zone when an earlier session parked it: its pair is awaited from that
    send (engine_pending_awaits) and never listed to be sent, until the pair next has no member. */

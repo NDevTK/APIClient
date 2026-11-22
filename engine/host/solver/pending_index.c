@@ -425,7 +425,7 @@ void pending_index_key(JSValueConst rec, const PendRequestKey *k)
 int pending_index_in_flight(JSValueConst rec)
 {
     PendIndexMember *m = pend_member(rec);
-    return m != NULL && m->node != NULL && m->node->n_lines > 0;
+    return m != NULL && m->node != NULL && (m->node->n_lines > 0 || m->node->awaited);
 }
 
 void pending_index_await(JSValueConst rec)
