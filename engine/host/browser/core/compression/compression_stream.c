@@ -26,6 +26,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/streams/transform_stream.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include <lexbor/core/base.h>
@@ -63,7 +64,7 @@ static void cs_finalizer(JSRuntime *rt, JSValue val)
     if (!d) return;
     JS_FreeValueRT(rt, d->transform);
     JS_FreeValueRT(rt, d->held);
-    free(d);
+    c_free_record(d);
 }
 
 /* The object holds its TransformStream, whose controller holds the algorithm closures, which hold the object. */
@@ -349,8 +350,7 @@ static int js_cc_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
         }
         if (JS_IsException(s->obj)) { s->obj = JS_UNDEFINED; return -1; }
         /* The record is complete before it is attached, so a finalizer after a failure below frees only it. */
-        d = lexbor_calloc(1, sizeof *d);
-        CHECK(d, "compression: OOM building a CompressionStream");
+        d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
         d->transform = d->held = JS_UNDEFINED;
         d->format = (uint8_t)format;   /* step 2 */
         d->held_example = 1;
