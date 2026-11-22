@@ -324,13 +324,17 @@ static void sg_init(void) {
     dl_iterate_phdr(sg_phdr_cb, &ph);
     g_sg_bias = ph.bias;
     sg_load_symbols(ph.relro_lo, ph.relro_hi);
-    /* `abort` or `census`, optionally `:` and a comma list of the components to arm (all of them by default). */
+    /* `abort` (also when unset), `census` or `off`, optionally `:` and a comma list of the components to arm (all
+       of them by default). */
     const char *mode = getenv("APICLIENT_STATIC_GUARD");
     const char *parts = mode ? strchr(mode, ':') : NULL;
     size_t mlen = mode ? (parts ? (size_t)(parts - mode) : strlen(mode)) : 0;
-    CHECK(!mode || (mlen == 6 && !strncmp(mode, "census", 6)) || (mlen == 5 && !strncmp(mode, "abort", 5)),
-          "APICLIENT_STATIC_GUARD takes `census` or `abort`, then optionally `:browser,qjs,lexbor,record`");
-    g_sg_mode = !mode ? STATIC_GUARD_OFF : mlen == 6 ? STATIC_GUARD_CENSUS : STATIC_GUARD_ABORT;
+    CHECK(!mode || (mlen == 6 && !strncmp(mode, "census", 6)) || (mlen == 5 && !strncmp(mode, "abort", 5)) ||
+          (mlen == 3 && !strncmp(mode, "off", 3)),
+          "APICLIENT_STATIC_GUARD takes `abort`, `census` or `off`, then optionally "
+          "`:browser,qjs,lexbor,record`");
+    g_sg_mode = !mode ? STATIC_GUARD_ABORT : mlen == 6 ? STATIC_GUARD_CENSUS : mlen == 3 ? STATIC_GUARD_OFF
+                                                                                       : STATIC_GUARD_ABORT;
     for (int k = 0; k < SG_PARTS; k++) {
         size_t n = strlen(SG_PART_NAME[k]);
         const char *at = parts;

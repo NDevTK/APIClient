@@ -5,12 +5,10 @@
  * a step is open (engine.c, flow_step through its end-of-checkpoint hook) with a capture route current (cow.c).
  * engine/host/solver is outside: its statics are the scheduler's session state, shared by design.
  *
- * `APICLIENT_STATIC_GUARD` picks the mode, `abort` (a DFAIL naming the static and its writer) or `census` (the
- * write stepped through, one `@COWSTATIC` line per static and writing instruction), optionally followed by
- * `:browser,qjs,lexbor,record` to arm only those; unset protects nothing and still asserts the link's coverage.
- * Named residual. Not covered: a dev run without the variable traps nothing. Next diff builds: `abort` as the
- * default once a census of the native fixture set has no rows. Absence shows as: `@COWSTATIC` rows in a census
- * run of a fixture document. */
+ * `APICLIENT_STATIC_GUARD` picks the mode, `abort` (a DFAIL naming the static and its writer, and the mode when
+ * the variable is unset), `census` (the write stepped through, one `@COWSTATIC` line per static and writing
+ * instruction) or `off` (nothing protected, the link's coverage still asserted), optionally followed by
+ * `:browser,qjs,lexbor,record` to arm only those. */
 /* Component records allocated by c_alloc_record (solver/c_alloc.h) are guarded beside the statics, as the part
  * `record`: the arena is read-only while a step is open, and cow_capture_host_record (or the record's creation in
  * that step) opens a record's pages to the running flow until the step closes.
