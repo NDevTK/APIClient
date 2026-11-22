@@ -2156,8 +2156,10 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     case DOCUMENT_PARSE_FILLED:
         return JS_STEP_YIELD;
     case DOCUMENT_PARSE_PAUSED:
+        /* The paused script runs in this entry: the parse task holds its source text until the run's first leg
+           compiles it (core/html/html_script.c), so no rest point may stand between the pause and the run. */
         STEP_GOTO(s->hdr.stage, NAV_LOAD_RUN, NULL);
-        return JS_STEP_YIELD;
+        STEP_JUMP(NAV_LOAD_RUN);
     case DOCUMENT_PARSE_ENDED:
     case DOCUMENT_PARSE_ABORTED:
         break;
