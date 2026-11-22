@@ -2239,7 +2239,7 @@ static int g_nav_load_stepid = -1;
  * cannot happen, and quickjs.c states the same rule at the queues themselves.
  * IT IS ALSO WHAT MAKES A DOCUMENT'S OWN MARKUP WORK. §4.8.5's insertion steps run for every `<iframe>` in the
  * INITIAL MARKUP — at document install, before this agent's frontier is seeded — so this call happens with no
- * flow to own the callback. A TASK queued with no owner is BASELINE work that the first flow adopts
+ * flow to own the callback. A TASK queued with no owner is BASELINE work that the session adopts when it opens
  * (quickjs.c's baseline_call_list); a MICROTASK queued with no owner is a should-never-happen, because a
  * microtask is queued by running script. Queueing this one as a microtask therefore did not merely mis-order
  * it: it put §7.4 step 14's load on quickjs's global list, which this engine never drains, so every page whose

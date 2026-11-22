@@ -736,34 +736,18 @@ struct JSRuntime {
        this engine picks — it is what the event loop IS — so it lives in the queue rather than in each pump. */
     struct list_head job_list;  /* the MICROTASK queue; list of JSJobEntry.link */
     struct list_head task_list; /* the TASK queues, in the one order a task source's tasks are picked */
-    /* THE WORK THE BASELINE QUEUED, WAITING FOR THE FIRST FLOW WHOSE HOST OWNS THE QUEUES — the two queues
-       above answer "what does the event loop run next", and this one answers a question that exists before
-       there is an event loop at all.
-       A DOCUMENT IS CREATED BEFORE ITS AGENT HAS A FRONTIER. HTML §4.8.5's insertion steps run for every
-       <iframe> in a document's INITIAL MARKUP, so installing the document queues §7.4 step 14's navigation —
-       and in this engine the document is installed by qjs_init while the frontier is seeded by qjs_begin, so
-       at that instant there is no flow to own the callback and no scheduler to hand it to. It went on
-       `job_list`, which this engine never drains (the scheduler IS the job pump — CLAUDE.md §scheduler), so
-       every <iframe src> in a page's own markup was a work item nobody would ever run. The scheduler asserted
-       exactly that at the top of its session (engine/host/solver/engine.c), which is why an iframe-bearing page
-       ABORTED rather than merely losing its frames.
-       SO IT IS HELD HERE AND ADOPTED, which is §Boot's own sentence: the baseline is pre-boot state and boot is
-       the forking FIRST FLOW, so work the baseline queued is that flow's. js_adopt_baseline_calls hands the
-       whole list to the enqueue hook at the one point a flow is EXECUTING, in arrival order, and the entries
-       become ordinary members of the ONE frontier's per-flow queues. Nothing runs from this list: it is a
-       handover, not a second pump.
-       IT IS NOT `JS_IsJobPending`, DELIBERATELY. That predicate answers "does the runtime hold a job for an
-       embedder's JS_ExecutePendingJob to run", and these are not that — no embedder may run them, because the
-       callback belongs to a flow's timeline and there is no flow yet. An entry still here when the runtime is
-       freed IS a dropped work item, and that is where it crashes.
-       EITHER QUEUE'S ENTRIES REACH IT, and each says which it belongs to (JSJobEntry::is_task), because
-       ownerlessness is a property of WHEN the user agent queued the callback and not of which queue it named —
-       js_enqueue_platform_call carries the counterexample that made the task-only version wrong. */
+    /* The callbacks the user agent queued before any agent had a frontier (js_enqueue_platform_call): HTML
+       §4.8.5's insertion steps queue §7.4 step 14's navigation for an initial-markup <iframe src>, and §4.8.11.2
+       a media element's await-a-stable-state microtask, while qjs_init creates the Document and before
+       qjs_begin seeds the scheduler, so no flow owns them yet. Nothing runs from this list. A host that owns the
+       queues adopts it when it opens its session (JS_AdoptBaselineCalls); an entry still here when the runtime
+       is freed is a dropped work item, and JS_FreeRuntime crashes on it. Either queue's entries arrive here,
+       each with its own kind (JSJobEntry::is_task). Not JS_IsJobPending's: no embedder may run these. */
     struct list_head baseline_call_list; /* list of JSJobEntry.link, both queues' entries in arrival order */
-    /* THE SAME ENTRIES ONCE ADOPTED, kept for every other timeline minted from the baseline: the first executing
-       flow took them, and a later from-baseline flow (an @S candidate) holds the same pre-boot state and so owes
-       the same work. Not a queue: nothing runs from here and no removal walks it. The host hands copies to each
-       such flow (JS_BaselineCallsEach) and releases the list when its session ends (JS_ReleaseBaselineCalls). */
+    /* The same entries once adopted: the host's record of the work every timeline it mints from the baseline
+       owes, since each holds the same pre-boot state. Not a queue: nothing runs from here and no removal walks
+       it. The host hands copies to each such timeline (JS_BaselineCallsEach) and releases the list when its
+       session ends (JS_ReleaseBaselineCalls). */
     struct list_head baseline_adopted_list;
     /* THE NEXT NAME TO ISSUE — see JSTaskHandle in quickjs.h. ONE counter for the whole runtime, so a handle is
        unique across both queues, the baseline list AND whatever the enqueue hook's owner is holding; that
@@ -2296,16 +2280,16 @@ typedef struct JSJobEntry {
     int argc;
     /* WHICH OF HTML 8.1.7'S TWO QUEUES THIS ENTRY BELONGS TO. On `job_list`/`task_list` the list it is on is
        already the answer; on `baseline_call_list` there is no such list to read it off, and the adoption has to
-       hand the scheduler the same flag js_enqueue would have — so a task the user agent queued before the
+       hand the host the same flag js_enqueue would have — so a task the user agent queued before the
        frontier existed does not arrive as a microtask and run inside the first checkpoint it meets. */
     bool is_task;
     /* AND WHICH TASK SOURCE PUT IT THERE — HTML §8.1.7.1's `source`, carried for the same reason `is_task` is
-       and lost in the same place without it: `baseline_call_list` hands the entry to the enqueue hook LATER,
+       and lost in the same place without it: `baseline_call_list` hands the entry to the host later,
        and a source the entry does not hold is one the handover cannot state. JS_TASK_SOURCE_UNSTATED for a
        microtask, which has no source. This file never reads the value — see JSTaskSource. */
     JSTaskSource source;
     /* THIS ENTRY'S NAME — the same one the enqueue answered its caller and the same one the enqueue hook was
-       offered, so an entry that starts on the baseline list and is later adopted by a flow keeps it. Without
+       offered, so an entry that starts on the baseline list and is later adopted by a host keeps it. Without
        that, a tracker holding a handle across the handover would name nothing the instant the frontier began. */
     JSTaskHandle handle;
     JSValue argv[];
@@ -4678,7 +4662,7 @@ static int js_enqueue(JSContext *ctx, JSJobFunc *job_func, int argc, JSValueCons
  * this engine never drains — the scheduler's own first line aborted on it.
  *
  * SO AN UNOWNED PLATFORM CALLBACK IS BASELINE WORK, whichever queue it named. It waits on baseline_call_list
- * (see the field) until the first flow executes and adopts it, carrying `is_task` with it so the queue the
+ * (see the field) until a session's open adopts it, carrying `is_task` with it so the queue the
  * enqueue named is the queue it arrives on and no ordering changes.
  *
  * `g_job_enqueue_hook` IS NOT A DISCRIMINATOR HERE AND IS NOT ASKED AS ONE — it is asked FIRST, which is a
@@ -4705,77 +4689,20 @@ static int js_enqueue_platform_call(JSContext *ctx, JSJobFunc *job_func, int arg
     return 0;
 }
 
-/* HAND THE BASELINE'S QUEUED WORK TO THE SCHEDULER — the other half of baseline_call_list, run at the one
- * point in this engine where a flow is EXECUTING and therefore the one point where there is a member of the
- * frontier to own a callback. §Boot: the baseline is pre-boot state and boot is the forking FIRST FLOW, so the
- * work the baseline queued is that flow's work.
- *
- * IN ARRIVAL ORDER, and each entry says which queue it belongs to, so a navigation task the parser queued does
- * not arrive as a microtask and §8.1.7.3's await-a-stable-state microtask does not arrive as a task. That flag
- * is the whole of what the queue kind means here — there is nothing left to assert about it, because BOTH
- * kinds can be ownerless (js_enqueue_platform_call names the counterexample that proves the second). An entry
- * the hook DECLINES stays on the list — declining is not dropping, and the next flow to execute asks again.
- *
- * A RUNTIME HOLDING NO HOOK AT ALL IS THE SAME ANSWER, AND THIS USED TO ABORT ON IT. The retired assert read
- * `a flow is executing over a runtime that holds BASELINE callbacks and no scheduler owns the queues … they
- * would be dropped`, justified by `the hook is being asked from inside a running flow and that is the one
- * thing it needs`. BOTH HALVES ARE FALSE OF THIS TREE. A FLOW IS NOT A SCHEDULER: JS_FlowNew/JS_FlowResume
- * are a public API, and the hosts that drive flows with no queue owner do it ON PURPOSE — run-test262.c,
- * which has no solver at all, and test_forced.c's baseline selftests, which run before their agent exists.
- * THE LIST IS THE CLAIM AND NO NUMBER STANDS BESIDE IT. The commit that landed this paragraph wrote
- * `three hosts` over a list of TWO — a count contradicting its own enumeration, in one sentence, with both
- * halves in front of its author. The third would have been wpt_runner.c, and it is not one: it calls
- * engine_sched_begin, so it owns its queues. DERIVE the set rather than remembering it — `git grep -l
- * JS_FlowNew` less every file that reaches `engine_sched_begin` — and where a number is wanted, it is that
- * command's answer and not this sentence's.
- * RETIREMENT: this record goes when no sentence here carries a count of hosts at all. AND THEY ARE
- * NOT DROPPED: the line below leaves them where they are, and whether one was ever adopted is decidable in
- * exactly ONE place. Three sites already said which place, and the assert disagreed with all of them —
- * JS_IsJobPending (`the invariant that the callback is not LOST is asserted where it is decidable, at
- * JS_FreeRuntime`), the field (`An entry still here when the runtime is freed IS a dropped work item, and
- * that is where it crashes`) and quickjs.h (`It is never dropped`). This call site can only ever answer
- * `not yet`, which is a fact about ORDER and never about correctness.
- * MEASURED: a baseline probe queued a platform callback through JS_EnqueueCallTask, the next baseline probe
- * to drive a flow aborted here, and the session that would have adopted the entry was still hundreds of
- * lines away. Four observations, two revisions, two targets, byte-identical message — so it is reached on
- * every run of every host and was never a thread-storage effect of the hook's storage class either.
- * WHICH PRODUCER IS NOT ESTABLISHED AND IS DELIBERATELY NOT NAMED HERE. The fixture opens several baseline
- * doors into this list between its agent and its first probe, and none of them print, so no log separates
- * them; HTML §6.12 "The popover attribute"'s queue a popover toggle event task is one the fixture certainly
- * opens, and an IndexedDB request event and a §7.4 navigation are others. The assert was wrong about EVERY
- * one of them, which is why the repair did not need the answer — and naming one on the strength of that
- * would be a mechanism inferred where a list was measured.
- * RETIREMENT: this record goes when no host here can drive a flow without owning the queues — that is, when
- * JS_FlowResume is unreachable from a host that installs no enqueue hook. */
-static void js_adopt_baseline_calls(JSRuntime *rt)
+/* The host's adoption of the baseline's queued work (quickjs.h), in arrival order. Nothing is handed to the
+   enqueue hook: each entry keeps its queue kind, source and handle on the adopted list, and the host gives every
+   timeline it mints from the baseline its own copy (JS_BaselineCallsEach). */
+int JS_AdoptBaselineCalls(JSRuntime *rt)
 {
     struct list_head *el, *el1;
+    int n = 0;
 
-    if (likely(list_empty(&rt->baseline_call_list)))
-        return;
-    /* NO OWNER YET: leave them where they are rather than hand them to nothing. Not a fallback by §C-stack's
-       test — delete the thing it selects against and the question is still owed, because an adoption with
-       nowhere to put the entries has to do something. They are not lost, the next flow asks again, and a
-       runtime torn down still holding one is what JS_FreeRuntime crashes on. */
-    if (!g_job_enqueue_hook)
-        return;
     list_for_each_safe(el, el1, &rt->baseline_call_list) {
-        JSJobEntry *e = list_entry(el, JSJobEntry, link);
-        int taken;
-
-        /* THE ENTRY'S OWN HANDLE CROSSES THE HANDOVER, not a fresh one: whatever queued this callback may
-           already have stored the name in a tracker, and re-naming it here would silently break the one thing
-           the name is for. */
-        taken = g_job_enqueue_hook(e->ctx, e->job_func, e->argc, vc(e->argv), e->is_task, e->source, e->handle);
-        DCHECK(taken,
-               "the scheduler DECLINED a callback the baseline queued while a flow was executing — the only "
-               "reason it declines is that no flow is running, and one is, so the adoption is being made from "
-               "somewhere that is not inside a flow");
-        if (!taken)
-            return;
-        list_del(&e->link);
-        list_add_tail(&e->link, &rt->baseline_adopted_list);
+        list_del(el);
+        list_add_tail(el, &rt->baseline_adopted_list);
+        n++;
     }
+    return n;
 }
 
 int JS_BaselineCallsEach(JSRuntime *rt, JSBaselineCallVisit visit, void *ud)
@@ -5209,19 +5136,11 @@ void JS_FreeRuntime(JSRuntime *rt)
         js_job_entry_free(rt, e);
     }
     init_list_head(&rt->task_list);
-    /* A BASELINE CALLBACK STILL HERE IS A WORK ITEM NOBODY EVER RAN, and this is the only place that can say
-       so: the list is not JS_IsJobPending's, so no host asks about it. There are TWO adoption points and
-       between them they cover a flow that runs a program (JS_FlowResume) and a flow that never compiles one
-       (JS_ResumeParkedFlow, pumped once per step) — the scriptless `<iframe src>` document that used to reach
-       this line is adopted at the second.
-       WHAT SURVIVES TO HERE IS A RUNTIME NO OWNER EVER RAN A FLOW OVER — which is NOT the narrower sentence
-       that stood here, `a runtime torn down without a single flow having been STEPPED at all`. That one was
-       true only while js_adopt_baseline_calls aborted on a hook-less adoption, and it went false with that
-       assert: a host may step any number of flows owning no queues (run-test262.c, test_forced.c's baseline
-       selftests), and each asks there and is told `not yet`. So the adoption point reports nothing and this
-       is the invariant: the callback is dropped, and the only thing that can say so is this. */
+    /* A baseline callback still here is a work item nobody ran, and only this line can say so: the list is not
+       JS_IsJobPending's. A host that steps flows owning no queues (run-test262.c, test_forced.c's baseline
+       selftests) adopts nothing, and only a session's open (JS_AdoptBaselineCalls) takes the list. */
     DCHECK(list_empty(&rt->baseline_call_list),
-           "the runtime was freed still holding callbacks the BASELINE queued — nothing adopted them, so the "
+           "the runtime was freed still holding callbacks the baseline queued — no session adopted them, so the "
            "work they name (an initial-markup <iframe src>'s navigation, a platform task queued while the "
            "Document was being created) was never run and never reported");
     list_for_each_safe(el, el1, &rt->baseline_call_list) {
@@ -27815,21 +27734,10 @@ void *JS_CloneParkedFlowsOf(JSContext *ctx, void *parked)
     return js_parked_ring_detach(&ring);
 }
 
-/* THE STEP-BOUNDARY ADOPTION POINT — the second half of baseline_call_list, and the half that does not need
-   the flow to have a PROGRAM. JS_FlowResume was the only adoption point, and it is reached only by a flow with
-   bytecode to run: a document whose initial markup carries an `<iframe src>` and NO `<script>` at all seeds a
-   boot flow that never compiles anything, so §7.4 step 14's navigation was adopted by nobody and the child
-   document was never fetched, parsed or run — the case JS_FreeRuntime's assert names.
-   IT IS THIS FUNCTION BECAUSE OF WHO CALLS IT: the scheduler pumps ONE parked continuation PER STEP for every
-   flow it switches in, before it asks whether that flow has a program (engine/host/solver/engine.c's
-   flow_step), so this line runs with a flow switched in and running — which is the one thing the adoption
-   needs and the one thing the session's first line does not have. Asked before the queue is read, so a step
-   that finds nothing parked still adopts; ordinarily a no-op, one list_empty on a list that is empty for the
-   whole of every session after the first flow's first step.
-   ONE PER CALL, OLDEST FIRST, and the caller's `while` is what drains the rest — the loop quickjs.h documents
-   was already the contract when only one park could exist, so a queue changes what the loop ITERATES over and
-   not the loop. Oldest first is ordering-transparency itself: two continuations parked in one step resume in
-   the order they suspended, which is the order they would have completed had no preempt fired. */
+/* One parked continuation per call, oldest first, and the caller's `while` drains the rest: two continuations
+   parked in one step resume in the order they suspended, which is the order they would have completed had no
+   preempt fired. The scheduler pumps it once per step for every flow it switches in (engine/host/solver/engine.c's
+   flow_step), before it asks whether that flow has a program. */
 bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres) {
     JSAsyncFunctionState *base;
     JSFlowParkFn *fn;
@@ -27841,7 +27749,6 @@ bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres) {
     DCHECK(pres != NULL, "JS_ResumeParkedFlow: the completion of a parked continuation is part of the "
                          "completion — the caller must take it, exactly as JS_FlowResume's caller must");
     *pres = JS_UNDEFINED;
-    js_adopt_baseline_calls(rt);
     if (list_empty(&rt->parked_flows)) return false;
     base = list_entry(rt->parked_flows.next, JSAsyncFunctionState, park_link);
     /* THE RECORD IS THE BASE'S, SO IT IS READ OFF THE BASE THE QUEUE NAMED — never off a second copy. The old
@@ -46587,13 +46494,6 @@ int JS_FlowResume(JSContext *ctx, JSValue *flow, JSValue *pres) {
            "before this flow and was never taken there. Take it where it is produced: a program's through "
            "JS_FlowResume's own `pres`, a job's at the job, a parked continuation's through "
            "JS_ResumeParkedFlow's `pres`");
-    /* THE BASELINE'S QUEUED WORK BECOMES THIS FLOW'S — see baseline_call_list. This is the ONE line in the
-       engine at which a flow is executing and the scheduler owns the queues, which are the two things a
-       platform callback queued before the frontier existed has been waiting for. It is here rather than at the
-       session's start because the scheduler has no flow SWITCHED IN there: it seeds one and returns, and the
-       hook it installs answers "no flow is running" until the first step. Ordinarily a no-op — one
-       list_empty on a list that is empty for the whole of every session after the first program starts. */
-    js_adopt_baseline_calls(ctx->rt);
     /* NESTED resume: a host API that evaluates a program synchronously while a flow is already running
        ($262.evalScript, and any embedder JS_Eval from a C builtin) starts a SECOND flow from inside the outer
        flow's C stack. Without this restore the inner flow's base would stay installed after it finishes, and

@@ -9050,13 +9050,10 @@ void engine_set_arrival(EngineArrival a) {
 static void seed_baseline_call(void *ud, JSContext *ctx, JSJobFunc *fn, int argc, JSValueConst *argv,
                                bool is_task, JSTaskSource source, JSTaskHandle handle);
 
-/* A timeline minted from the baseline stands on the state the first timeline started from, so it owes what that
-   one was handed: the root's programs, the callbacks the baseline queued before any flow existed (adopted by the
-   first executing flow, js_adopt_baseline_calls), and every document joined to the agent since, in that order.
-   Named residual. Not covered: a timeline seeded before the first one executed (a cold-resumed flow rebuilt at
-   the session's start), which takes no baseline callback, since the adoption hands the originals to whichever
-   flow executes first. Next diff builds: the adoption made a host step taken at each from-baseline flow's first
-   switch-in. Absence shows as: a resumed session's timeline in which an initial-markup frame never loads. */
+/* A timeline minted from the baseline stands on the pre-boot state, so it owes what that state queued: the root's
+   programs, the callbacks the baseline queued before any flow existed (adopted when the session opened, so every
+   such timeline, the boot flow among them, takes the same list whenever it is seeded), and every document joined
+   to the agent since, in that order. */
 static void engine_seed_root_flow(Flow *f) {
     DCHECK(g_sess_live, "a flow was seeded with the root document's programs outside a live session — the table "
                         "exists only while a session is open");
@@ -15596,7 +15593,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     /* The document install's own work is the first flow's. §4.8.5's insertion steps run for an <iframe src> in
        the initial markup when the host installs the document, before this session exists, and queue §7.4 step
        14's navigation through JS_EnqueueCallTask; with no enqueue hook installed that is quickjs's baseline list,
-       which the first executing flow adopts (js_adopt_baseline_calls), so the frame loads in the boot timeline.
+       which this session adopts before it seeds the frontier, so the frame loads in every from-baseline timeline.
        What this asserts is the other population: a job on quickjs's own job or task list, which only a raw
        JS_EnqueueJob before the hook can put there and nothing in this engine drains. */
     DCHECK(!JS_IsJobPending(JS_GetRuntime(ctx)),
@@ -15768,6 +15765,9 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        builds: each parked member entering the frontier as a written stub of its record, read back when a pick
        reaches it as a sold member is (engine_sale_restore), after one pass over the records members share.
        Absence shows as: a resumed session's first step returning long after its qjs_begin on a large residue. */
+    /* The pre-boot callbacks become the session's before any timeline is minted, so every seed hands one list
+       (engine_seed_root_flow) and none depends on which flow happened to run first. */
+    (void)JS_AdoptBaselineCalls(JS_GetRuntime(ctx));
     if (solve_refires_owed())
         (void)solve_seed_candidates(ctx);
     else if (!(recipes && *recipes && cold_resume(ctx, recipes)))
@@ -15790,6 +15790,14 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
     cow_set_ctx(ctx);                       /* …and the heap delta needs one for the component records it captures */
     JS_SetFlowControlHooks(forking ? &FC_EXPLORE : &FC_VERIFY);   /* preempt always on; fork only when exploring */
     JS_SetJobEnqueueHook(engine_enqueue_job);   /* async as flow: reactions route to the enqueuing flow's queue */
+    {
+        int late = JS_AdoptBaselineCalls(JS_GetRuntime(ctx));
+
+        DCHECKF(late == 0,
+                "%d platform callback(s) were queued with no owner while the frontier was being seeded — the seeds "
+                "took the baseline's list before them, so no timeline seeded so far holds them; queue them from "
+                "inside the flow they belong to", late);
+    }
     JS_SetJobDropHook(engine_drop_jobs);        /* …and §7.5.10 step 5 takes them back off it */
     JS_SetJobRemoveHook(engine_remove_job);     /* …and a toggle task tracker takes one back off, by name */
     /* And an inherited drive is handed its body the moment that body exists: engine_orphan_born is a second

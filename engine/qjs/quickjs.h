@@ -2212,7 +2212,7 @@ typedef int JSTaskSource;
    PARALLEL is to await a stable state, the user agent must QUEUE A MICROTASK". §4.8.11.5 step 4 is such an
    await and §4.8.11.2 invokes it IMMEDIATELY for a `<video src>` in a document's initial markup, so the user
    agent queues that microtask while it is still creating the Document. Such a callback is BASELINE work and
-   waits on the runtime for the first flow whose host OWNS the queues to adopt it, like the task below. */
+   waits on the runtime until a host that owns the queues adopts it (JS_AdoptBaselineCalls), like the task below. */
 JS_EXTERN JSTaskHandle JS_EnqueueCallJob(JSContext *ctx, JSValueConst func, int argc, JSValueConst *argv);
 /* THE SAME, ON A TASK SOURCE rather than the microtask queue — HTML 8.1.7's other half. A platform edge that
    the spec words as "queue a task" (8.7 "Timers"'s timer task source, a queued event fire, a delivered reply) uses this
@@ -2221,11 +2221,10 @@ JS_EXTERN JSTaskHandle JS_EnqueueCallJob(JSContext *ctx, JSValueConst func, int 
    IT MAY ALSO BE CALLED BEFORE THERE IS A FRONTIER: the user agent queues a task whenever it likes, including
    while it is CREATING a Document — HTML §4.8.5's insertion steps for an `<iframe src>` in a page's initial
    markup queue §7.4 step 14's navigation, and in this engine that happens at qjs_init, before the scheduler is
-   seeded. Such a task is BASELINE work and waits on the runtime for the first flow WHOSE HOST OWNS THE
-   QUEUES (JS_SetJobEnqueueHook) to adopt it (`baseline_call_list` in quickjs.c). A flow driven by a host that
-   installs no hook asks and is told `not yet` — that is ORDER and not loss, which is why the adoption point
-   reports nothing and JS_FreeRuntime aborts on a runtime freed still holding one. It is never dropped
-   silently, and no embedder pump ever runs it — the callback belongs to a flow's timeline.
+   seeded. Such a task is BASELINE work and waits on the runtime until a host that owns the queues adopts it
+   when it opens its session (JS_AdoptBaselineCalls; `baseline_call_list` in quickjs.c). JS_FreeRuntime aborts
+   on a runtime freed still holding one, and no embedder pump ever runs it: the callback belongs to the
+   timelines the host mints from the baseline.
    ANSWERS THE TASK'S HANDLE, which is what a §4.11.4-shaped task tracker stores: the caller keeps it, and hands
    it to JS_RemoveQueuedTask when the next transition must take this task back off the queue.
    `source` IS §8.1.7.1's OWN FIELD AND IS THE CALLER'S TO STATE — see JSTaskSource. It is a PARAMETER and not
@@ -4484,12 +4483,15 @@ JS_EXTERN void JS_SetJobDropHook(JSJobDropHook h);
    can assert that a second call finds none. */
 JS_EXTERN int JS_DropJobsForContext(JSContext *ctx);
 
-/* The callbacks the baseline queued before any flow existed, once the first executing flow adopted them, each
-   handed to `visit` in arrival order with the fields the enqueue hook was given; answers how many. A host hands
-   copies to every later timeline minted from the baseline, which holds the same pre-boot state. The arguments
+/* The callbacks the baseline queued before any flow existed. JS_AdoptBaselineCalls moves every one still waiting
+   onto the adopted list and answers how many; a host that owns the queues calls it when it opens its session,
+   before it mints a timeline, and nothing is handed to the enqueue hook. JS_BaselineCallsEach hands each adopted
+   one to `visit` in arrival order with the fields the enqueue hook would be given and answers how many: the host
+   gives a copy to every timeline it mints from the baseline, which holds the same pre-boot state. The arguments
    are borrowed. JS_ReleaseBaselineCalls gives the list back; it must run while every entry's realm is alive. */
 typedef void (*JSBaselineCallVisit)(void *ud, JSContext *ctx, JSJobFunc *job_func, int argc, JSValueConst *argv,
                                     bool is_task, JSTaskSource source, JSTaskHandle handle);
+JS_EXTERN int JS_AdoptBaselineCalls(JSRuntime *rt);
 JS_EXTERN int JS_BaselineCallsEach(JSRuntime *rt, JSBaselineCallVisit visit, void *ud);
 JS_EXTERN void JS_ReleaseBaselineCalls(JSRuntime *rt);
 
