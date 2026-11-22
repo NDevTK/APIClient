@@ -152,7 +152,11 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
         s->parse.pepoch = o->epoch;
     }
     html_script_exec_init(&s->parse.exec);
-    document_load_parser_stand(ctx, true);
+    /* The parser stands from the baseline open (document_parse_task_new), so a timeline that has not reached its
+       parse yet reads its Document mid-parse; only §7.5.11 lowers it before this arm's first fill. */
+    DCHECK(document_load_parser_standing(ctx) || document_active_parser_was_aborted(ctx),
+           "a timeline adopted a document's baseline open with no load parser standing and none aborted — the "
+           "open raised it on the baseline, and only §13.2.7 and §7.5.11 lower it");
     STEP_GOTO(s->hdr.stage, ROOT_PARSE_FILL, NULL);
     STEP_JUMP(ROOT_PARSE_FILL);
 
@@ -226,6 +230,7 @@ JSValue document_parse_task_new(JSContext *ctx, lxb_html_document_t *dom, Docume
     o = &g_opens[g_opens_n++];
     *o = (BaselineOpen){ ctx, dom, load, JS_UNDEFINED, 0 };
     document_load_arm_open(ctx, load, &o->snap, &o->epoch);
+    document_load_parser_stand(ctx, true);   /* the baseline's write: every timeline starts mid-parse */
     if (g_parse_stepid < 0) {
         g_parse_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_root_parse_def);
         CHECK(g_parse_stepid >= 0, "the document parse task could not be registered with this runtime");

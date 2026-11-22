@@ -50,7 +50,8 @@ const char *document_parse_task_unforkable(const DocumentParseTask *t);
 
 /* A host-loaded document's parse: the root before the session, or a document joined to the agent during it. The
    host created `dom`, gave it its realm `ctx` and navigable, and opened `load` over it with no flow switched in,
-   so the open is the baseline's; `load` and the decode it borrows are kept until document_parse_task_free_all.
+   so the open is the baseline's, and so is the Document's standing load parser (core/dom/document.h's
+   document_load_parser_stand); `load` and the decode it borrows are kept until document_parse_task_free_all.
    Returns the networking task (owned) that parses `dom`, which the host states to the engine for every timeline
    (solver/engine.h's engine_set_root_parse_task and engine_join_document_parse); each starts its own arm at the
    open. */

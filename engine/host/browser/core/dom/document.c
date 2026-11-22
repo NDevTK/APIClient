@@ -64,7 +64,7 @@
 #include "core/dom/document_domain.h"
 #include "core/dom/document_metadata.h"
 #include "core/html/document_write.h"   /* §8.4's three members drive the parser, not the tree; see its header */
-#include "core/html/html_parse.h"       /* §13.2.7's premise: the lifecycle advances when the parse has ended */
+#include "core/html/document_open.h"   /* §13.2.7's premise: a script-created parser stands per timeline */
 #include "solver/world.h"
 #include "core/frame/location.h"      /* §4.5's URL of the active Document is §7.2.4's href */
 #include "core/frame/window_proxy.h"
@@ -3102,16 +3102,18 @@ static bool document_load_event_delayed(JSContext *ctx, JSValueConst docs, uint3
  * §13.2.7 step 10 (document_load_event_delayed) is the wait, asked per document in pass two. One document per call,
  * because this is a work item on the one frontier and each stage queues a task the loop runs before the next
  * stage. Returns 1 when it advanced one, 0 when every document of this agent is complete. */
-/* §13.2.7 "The end"'s premise, asked of one document: "Once the user agent stops parsing the document, the user
- * agent must run the following steps." The readiness does not answer it: §8.4.1 "Opening the input stream" sets the
- * readiness back to "loading" and opens an input stream only §8.4.2's `close()` ends. §13.2.3.5's insertion point
- * is "the parse has not ended" (§13.2.7 step 3 makes it undefined), so this asks the parser. A realm with no Document
- * record cannot be mid-parse. */
+/* §13.2.7 "The end"'s premise, asked of one document in the running timeline: "Once the user agent stops parsing
+ * the document, the user agent must run the following steps." The readiness does not answer it: §8.4.1 "Opening the
+ * input stream" sets the readiness back to "loading" and opens an input stream only §8.4.2's `close()` ends. The
+ * parse has not stopped while either parser stands: the load's (core/loader/document_parse_task.h, raised at the
+ * open and lowered at §13.2.7) or §8.4.1's script-created one. Both are this timeline's records; lexbor's parser
+ * state is not, since it holds whichever arm wrote last. A realm with no Document record cannot be mid-parse. */
 static bool document_parse_ended(JSContext *realm)
 {
     const Document *d = doc_of(realm);
 
-    return d == NULL || !html_parse_insertion_point_defined(lxb_dom_interface_document(d->dom));
+    return d == NULL ||
+           (!document_load_parser_standing(realm) && !document_open_stream_standing(realm, d->doc_obj));
 }
 
 /* The first document of this agent, in tree order, whose parse has ended with its readiness still "loading" and
