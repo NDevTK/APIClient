@@ -2136,6 +2136,26 @@ async function frontierPut(key, entry) {
     await frontierResidency();
   } catch (e) { RETHROW_FATAL(e); frontierFail("write", e); }
 }
+/* A visit's document handed back to every stranded residue of the same document (address, identity and bundle)
+   under another root: the visit's load is the re-derivation that failed, so the entry holds its bytes and the
+   response they came from again, and is a cold candidate once more (frontierRederive's success arm, reached by
+   the visit's own load). `keys` are the stored keys for this address, `html` and `msg` the visit's document. */
+async function frontierUnstrand(fkey, keys, html, msg) {
+  const own = frontierKeyParts(fkey);
+  for (const k of keys) {
+    const kp = frontierKeyParts(k);
+    if (k === fkey || kp === null || kp.document !== own.document) continue;
+    const e = await frontierGet(k);
+    if (!e || e.stranded !== true) continue;
+    CHECK(e.origin === msg.origin && e.sourceUrl === msg.sourceUrl,
+          "a stranded residue keyed under this visit's document records another principal or address (" +
+          e.origin + " " + e.sourceUrl + ") — frontierKeyOf names both, so the store and its key have parted");
+    const back = Object.assign({}, e, { html: html, code: "", responseHeaders: msg.responseHeaders });
+    delete back.shed;
+    delete back.stranded;
+    await frontierPut(k, back);
+  }
+}
 /* Record on the stored entry `prior` that resuming it aborted this engine with the root line `why`. The recipes,
    document and account are kept: the residue is evidence, and a later engine may run it. */
 async function frontierRecordCrash(prior, why) {
@@ -2827,10 +2847,8 @@ function _bestCandidate(pop) {
   let policyNow = null;
   for (const row of idx.values()) {
     if (resident.some((p) => p.fkey === row.key)) { cen.exclHeld++; continue; }
-    /* A stranded residue has no bytes to build an instance over, so it is not a candidate; its recipes remain.
-       Named residual. Not covered: no instance resumes a stranded residue, since a visit to its address is
-       named by its own root. Next diff builds: a visit's load of the address hands the stranded entry its
-       document back. Absence shows as: `exclStranded` rows that never leave the census. */
+    /* A stranded residue has no bytes to build an instance over, so it is not a candidate until a visit's load
+       of its document hands them back (frontierUnstrand); its recipes remain. */
     if (row.stranded) { cen.exclStranded++; continue; }
     /* A residue whose resume aborted this engine is the finding, recorded on the entry; re-running it unchanged
        would abort the same program at the same place. A new engine is a change, so the row returns with it. */
@@ -3816,6 +3834,7 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
      and, in the same transaction, the keys stored for this address. The three fields are written here, at the
      one moment the answer exists. */
   const _look = persist ? await frontierLookup(fkey, msg.sourceUrl) : null;
+  if (_look && _look.keys) await frontierUnstrand(fkey, _look.keys, html, msg);
   if (_look && _look.entry) await programDigest();
   const _cl = coldLookupOf(fkey, _look);
   eng._coldLookup = _cl.state; eng._coldOther = _cl.others; eng._bundleId = _bid;
