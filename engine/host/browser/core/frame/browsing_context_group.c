@@ -105,6 +105,9 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, const char 
        the navigable's CURRENT document, which is the one the swap supersedes, so the name is unique by the same
        induction every other document name here rests on. */
     swapped = world_mint_doc(window_proxy_doc(proxy));
+    char clock[ENGINE_CLOCK_TOKEN_CAP];
+
+    engine_notice_clock(clock);
     /* The provision record (navigable_notice.h). It has no creator and no policy field, because §7.3.2.3 creates
        this browsing context "with null, null, and group": there is no creator to clone a policy container from
        and none to inherit an opener policy from. It has no top-level creation URL either, since the swapped-to
@@ -123,6 +126,7 @@ void browsing_context_group_swap(JSContext *ctx, JSValueConst proxy, const char 
         [NAVIGABLE_PROVISION_OPENER] = "N",
         /* The response the zone holds for this load, which it builds the swapped-to Document from. */
         [NAVIGABLE_PROVISION_HELD] = held,
+        [NAVIGABLE_PROVISION_CLOCK] = clock,
     };
 
     DCHECK(issuer != NULL && *issuer, "§7.1.3.2's swap was reached with no sourceDocument — the load job carries "

@@ -807,8 +807,9 @@ included. The mark can only narrow `actor`, never widen it, and a `page` caller 
 - The engine names the child documents it creates; the offscreen routes them. Identity may be minted by the
   untrusted side because it is only a name, but routing and the origin stamped on a delivered message are the
   trusted zone's alone: a cross-document message is an emission (`windowproxy.post`, carrying the target, the
-  sender's world, the target origin and the serialized bytes, from `window_message.c`), and the offscreen
-  stamps it with `stampOrigin(eng.origin)` after a `CHECK` that the sending instance has a recorded principal.
+  sender's world, the target origin and the serialized bytes, from `window_message.c`, then the posting flow's
+  reply clock, which the zone reads and does not route), and the offscreen stamps it with
+  `stampOrigin(eng.origin)` after a `CHECK` that the sending instance has a recorded principal.
   A forgeable `event.origin` would defeat every origin check in every bundle the engine analyses.
 - Cross-instance state crosses as serialized, typed text, never a live value, and a synchronous cross-instance
   read is a suspend point. The cross-origin `WindowProxy` member list is declared beside the `Window` member

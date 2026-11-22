@@ -528,7 +528,7 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
     const char *want_s = NULL;
     uint8_t *bytes;
     size_t blen = 0, b64_cap, n;
-    char *head, *op, *b64;
+    char *head, *op, *b64, *notice;
     JSValue holders = JS_GetPropertyUint32(ctx, entry, PQ_HOLDERS);
     uint32_t nheld = structured_transfer_len(ctx, holders);
     JSValue syms = JS_GetPropertyUint32(ctx, entry, PQ_SYMBOLS);
@@ -551,7 +551,8 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
            "destroyed and the delivered event's `ports` would be empty. Build the cross-instance holder: a "
            "remote-port handle for a MessagePort, a base64 field for an ArrayBuffer");
     (void)nheld;   /* the count is the assert's, and the assert is compiled out of a release build */
-    DCHECK(f != NULL, "a cross-instance post was made outside a flow — there would be no world to carry");
+    CHECK(f != NULL, "a cross-instance post was made outside a flow — there would be no world to carry and no "
+                     "point on a path to place its arrival by");
     bytes = JS_GetArrayBuffer(ctx, &blen, buf);
     DCHECK(bytes != NULL, "a queued window message held something that is not the bytes it stored");
     own_bytes = bytes;
@@ -615,7 +616,20 @@ static void window_message_send_remote(JSContext *ctx, JSValueConst target, JSVa
         JS_FreeValue(ctx, source);
     }
     JS_FreeValue(ctx, syms);
-    engine_host_notify(ctx, op);
+    /* The notice is the record and then the posting flow's reply clock (engine.h's engine_reply_clock), the point
+       on its path the post was made at, which the zone places the receiver's due point by. The clock is the
+       zone's transport field and is not routed: the record's text names the receiver's source
+       (window_message_record_id), and a source name may not move with the work a path took to reach it. */
+    {
+        char clock[ENGINE_CLOCK_TOKEN_CAP];
+
+        engine_notice_clock(clock);
+        notice = lexbor_malloc(strlen(op) + sizeof clock + 2);
+        CHECK(notice != NULL, "window message: OOM building the cross-instance post notice");
+        snprintf(notice, strlen(op) + sizeof clock + 2, "%s\t%s", op, clock);
+    }
+    engine_host_notify(ctx, notice);
+    free(notice);
     free(head);
     free(op);
     free(b64);

@@ -567,8 +567,10 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char 
            claim; the zone provisions the peer's opener from its own record of who created the navigable. */
         JSValue opener = window_proxy_opener_navigable(ctx, proxy);
         char *opener_id = remote_object_encode(ctx, window_proxy_is(opener) ? opener : JS_NULL);
+        char clock[ENGINE_CLOCK_TOKEN_CAP];
 
         CHECK(opener_id != NULL, "navigable: OOM naming a navigated navigable's §7.2.2.4 opener for the zone");
+        engine_notice_clock(clock);
         /* The peer will hold a WindowProxy for an opener this agent hosts, so this document may not run its
            timelines out before the peer reads or posts to it (the create arm's rule for the same link). */
         if (window_proxy_is(opener) && !window_proxy_is_remote(opener)) engine_set_referenced(1);
@@ -583,6 +585,7 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char 
             [NAVIGABLE_PROVISION_ISSUER] = issuer,
             [NAVIGABLE_PROVISION_OPENER] = opener_id,
             [NAVIGABLE_PROVISION_HELD] = held,
+            [NAVIGABLE_PROVISION_CLOCK] = clock,
         };
 
         op = engine_notice_build("navigable.navigate", fields, NAVIGABLE_PROVISION_N);
@@ -4080,6 +4083,9 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
         /* CSP §2.2's list, its enforce and its report policies as the creator's container holds them. */
         char *policy_b64 = nav_notice_base64(creator_policy.csp);
         char *policy_report_only_b64 = nav_notice_base64(creator_policy.csp_report_only);
+        char clock[ENGINE_CLOCK_TOKEN_CAP];
+
+        engine_notice_clock(clock);
         /* Placed by navigable_notice.h's table, so no index here is written by hand; a field the table
            declares and this list omits is NULL, which engine_notice_build refuses. */
         const char *const fields[NAVIGABLE_CREATE_N] = {
@@ -4105,6 +4111,7 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
             [NAVIGABLE_CREATE_DRIVEN] = driven,   /* read by the zone's `actor` row */
             [NAVIGABLE_CREATE_PINNED] = pinned,   /* read by the zone's `witness` row */
             [NAVIGABLE_CREATE_OPENER] = opener_id,
+            [NAVIGABLE_CREATE_CLOCK] = clock,
             [NAVIGABLE_CREATE_POLICY] = policy_b64,
             [NAVIGABLE_CREATE_POLICY_REPORT_ONLY] = policy_report_only_b64,
         };

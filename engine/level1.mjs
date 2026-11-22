@@ -1088,10 +1088,10 @@ async function mintDrive(minted, slices) {
     coepEndpoint: '', coepReportOnly: 'unsafe-none', coepReportOnlyEndpoint: '', referrerPolicy: '', parent: 'p.x.',
     containerPolicy: 'null', ancestorOrigins: 'https://a.test', frameOwner: '-,-', sandboxFlags: 'none',
     provenance: 'derived',
-    group: 'creator', driven: 'undriven', pinned: 'unpinned', opener: 'N', policy: '', policyReportOnly: '' }, o);
+    group: 'creator', driven: 'undriven', pinned: 'unpinned', opener: 'N', clock: '0', policy: '', policyReportOnly: '' }, o);
   const provision = (op, o) => tableRecord(NN.provision, { op, document: 'gap-doc.2-0123456789abcdef',
     address: 'https://b.test/n', origin: 'https://b.test', provenance: 'derived', driven: 'undriven',
-    pinned: 'unpinned', issuer: 'gap-doc', opener: 'N', held: '-' }, o);
+    pinned: 'unpinned', issuer: 'gap-doc', opener: 'N', held: '-', clock: '0' }, o);
   const notices = [
     ['navigable.create', create(), null], ['create sandbox set', create({ sandboxFlags: 'sandboxed nothing flag' }), 'sandboxing'],
     ['create repeated flag', create({ sandboxFlags: 'sandboxed forms browsing context flag,sandboxed forms browsing context flag' }), 'sandboxing'],
@@ -1103,9 +1103,11 @@ async function mintDrive(minted, slices) {
     ['navigate issuer', provision('navigable.navigate', { issuer: '' }), 'issuer'],
     ['document.seed', ['document.seed', 'https://a.test/r', 'derived', 'undriven', 'unpinned', 'gap-doc'], null],
     ['seed observed', ['document.seed', 'https://a.test/r', 'observed', 'undriven', 'unpinned', 'gap-doc'], 'provenance'],
-    ['windowproxy.post', ['windowproxy.post', 'b-doc', 'gap-doc:1:2', 'derived,undriven,unpinned', 'x', 'y'], null],
-    ['post world', ['windowproxy.post', 'b-doc', 'gap-doc', 'derived,undriven,unpinned', 'x', 'y'], 'world'],
-    ['post marks', ['windowproxy.post', 'b-doc', 'gap-doc:1:2', 'observed,undriven,unpinned', 'x', 'y'], 'marks'],
+    ['windowproxy.post', ['windowproxy.post', 'b-doc', 'gap-doc:1:2', 'derived,undriven,unpinned', 'x', 'y', '0'], null],
+    ['post world', ['windowproxy.post', 'b-doc', 'gap-doc', 'derived,undriven,unpinned', 'x', 'y', '0'], 'world'],
+    ['post marks', ['windowproxy.post', 'b-doc', 'gap-doc:1:2', 'observed,undriven,unpinned', 'x', 'y', '0'], 'marks'],
+    ['post clock', ['windowproxy.post', 'b-doc', 'gap-doc:1:2', 'derived,undriven,unpinned', 'x', 'y', '-1'], 'clock'],
+    ['create clock', create({ clock: '07' }), 'clock'], ['swap clock', provision('navigable.swap', { clock: '' }), 'clock'],
     ['remoteop.answer', ['remoteop.answer', 'op1', 'w', 'm', 'c\twith a tab'], null],
     ['answer timeline', ['remoteop.answer', 'op1', '', 'm', 'c'], 'timeline'],
     ['fetch.cancel', ['fetch.cancel', '7'], null], ['cancel id', ['fetch.cancel', '07'], 'rendezvous'],
@@ -1162,7 +1164,7 @@ async function mintDrive(minted, slices) {
       let threw = null;
       try {
         if (via === 'host request') await ops.serviceFetch(e, false);
-        else await ZONE.hostNotice(e, 'windowproxy.post\t' + target + '\tgap-doc:1:2\tderived,undriven,unpinned\tx\ty');
+        else await ZONE.hostNotice(e, 'windowproxy.post\t' + target + '\tgap-doc:1:2\tderived,undriven,unpinned\tx\ty\t0');
       } catch (x) { threw = x; }
       pool.splice(pool.indexOf(e), 1);
       provisioned.delete(target);
@@ -1210,7 +1212,7 @@ async function mintDrive(minted, slices) {
                      records: new Map([['gap-doc', ZONE.docRecord('observed', 'undriven', 'unpinned', 'none', 'public')]]) });
     pool.push(target);
     let threw = null;
-    try { await ZONE.hostNotice(e, 'windowproxy.post\tboot-doc\tgap-doc:1:2\tderived,undriven,unpinned\tx\ty'); }
+    try { await ZONE.hostNotice(e, 'windowproxy.post\tboot-doc\tgap-doc:1:2\tderived,undriven,unpinned\tx\ty\t0'); }
     catch (x) { threw = x; }
     pool.splice(pool.indexOf(target), 1);
     must(threw === null && routed === 0 && !e._crashed, 'a post whose target\'s boot fails is delivered to no one',

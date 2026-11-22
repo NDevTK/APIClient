@@ -1741,6 +1741,7 @@ async function main() {
     if (f[0] === 'navigable.create') {
       /* The count is the table's (noticegen.mjs reads navigable_notice.h), so it moves with the record. */
       if (f.length !== C.parts || (f[C.group] !== 'creator' && f[C.group] !== 'new') ||
+          ZONE.replyClockField(f[C.clock]) === null ||
           (f[C.driven] !== 'driven' && f[C.driven] !== 'undriven') ||
           (f[C.pinned] !== 'pinned' && f[C.pinned] !== 'unpinned'))
         throw new Error(`a navigable.create notice was short of its fields: ${record} — navigable.c writes the ` +
@@ -1855,7 +1856,7 @@ async function main() {
        `(browsing context group, origin)` and a swap changes the first half. */
     if (f[0] === 'navigable.swap') {
       if (f.length !== P.parts || !f[P.document] || !f[P.address] || !f[P.provenance] || !f[P.driven] ||
-          !f[P.pinned] || !f[P.issuer] || !f[P.held])
+          !f[P.pinned] || !f[P.issuer] || !f[P.held] || ZONE.replyClockField(f[P.clock]) === null)
         throw new Error(`a navigable.swap notice was short of its fields: ${record} — the provenance is what the ` +
                         'navigation that caused the swap is EVIDENCE OF, taken off that navigation\'s own ' +
                         'load job (core/frame/browsing_context_group.c), and the load below is decided from it');
@@ -1895,7 +1896,7 @@ async function main() {
        emitting instance's proxy names this document, so its timelines may not run out under a read. */
     if (f[0] === 'navigable.navigate') {
       if (f.length !== P.parts || !f[P.document] || !f[P.address] || !f[P.provenance] || !f[P.driven] ||
-          !f[P.pinned] || !f[P.issuer] || !f[P.opener] || !f[P.held])
+          !f[P.pinned] || !f[P.issuer] || !f[P.opener] || !f[P.held] || ZONE.replyClockField(f[P.clock]) === null)
         throw new Error(`a navigable.navigate notice was short of its fields: ${record} — the engine writes the ` +
                         'new document\'s name, the address, the origin it computed, the navigation\'s ' +
                         'provenance, its drive mark, its witness mark and its issuing document ' +
@@ -2016,10 +2017,13 @@ async function main() {
                         creator: null, group: newGroup(), referenced: 0, opener: null });
       return;
     }
-    /* `windowproxy.post <target doc> <world> <marks> <target origin> <base64>` — §9.4.4 across instances, relayed
-       WHOLE with the sender's origin BESIDE the record rather than spliced into it. */
+    /* `windowproxy.post <target doc> <world> <marks> <target origin> <base64> <clock>` — §9.4.4 across instances,
+       the record before the posting flow's clock relayed WHOLE with the sender's origin BESIDE it rather than
+       spliced into it. */
     if (f[0] === 'windowproxy.post') {
-      if (f.length < 6) throw new Error(`a windowproxy.post notice was short of its fields: ${record}`);
+      const post = ZONE.replyPostNotice(record);
+      if (f.length !== 7 || post.clock === null)
+        throw new Error(`a windowproxy.post notice is not its seven fields ending in a clock: ${record}`);
       const go = () => {
         const t = holderOf(f[1]);
         if (!t && unmade.has(f[1])) {
@@ -2042,7 +2046,7 @@ async function main() {
                                `policy refuses on \`${refusal}\`, as it would a fetch with the same signals`));
           return true;
         }
-        crossSend(e, t, ['route', stampOrigin(e.origin), b64(record)].join('\t'));
+        crossSend(e, t, ['route', stampOrigin(e.origin), b64(post.record)].join('\t'));
         flush();
         return true;
       };

@@ -703,7 +703,12 @@ async function drainNotices(e) {
                                     `${f[P.provenance]},${f[P.driven]},${f[P.pinned]}`, '', '', '', undefined,
                                     undefined, undefined, undefined, undefined, 'u', f[P.opener]));
     }
-    else if (f[0] === 'windowproxy.post') posts.push({ doc: f[1], world: f[2], record: n, origin: e.origin });
+    /* The routed record is the notice before its last field, the posting flow's clock (engine_notice_clock). */
+    else if (f[0] === 'windowproxy.post') {
+      if (f.length !== 7 || !/^(0|[1-9][0-9]*)$/.test(f[6]))
+        fail(`a windowproxy.post notice is not its seven fields ending in a clock: ${n}`);
+      posts.push({ doc: f[1], world: f[2], record: n.slice(0, n.lastIndexOf('\t')), origin: e.origin });
+    }
     /* A COMPLETION THIS INSTANCE PRODUCED for an operation it was asked to perform, naming the token this zone
        minted. Held rather than delivered here: the asker is another instance and this loop is inside its step. */
     /* THE WORLD IS FIELD 3, THE ANSWERING TIMELINE'S MARKS FIELD 4, AND THE COMPLETION IS THE REMAINDER, and the

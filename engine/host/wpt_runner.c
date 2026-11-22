@@ -1867,10 +1867,15 @@ static void wpt_route_notice(JSContext *ctx, char *line, const char *from_origin
         free(whole);
         return;
     }
-    /* `windowproxy.post <target doc> <world> <marks> <target origin> <base64>`: §9.4.4 across instances. The
-       origin is stamped here by the zone that knows who sent it; the engine may not name its own sender
-       (SECURITY.md), so the notice carries none. */
-    if (nf == 6 && !strcmp(f[0], "windowproxy.post")) {
+    /* `windowproxy.post <target doc> <world> <marks> <target origin> <base64> <clock>`: §9.4.4 across instances.
+       The origin is stamped here by the zone that knows who sent it; the engine may not name its own sender
+       (SECURITY.md), so the notice carries none. The routed record is the notice before the posting flow's
+       clock, which this host places nothing by: a WPT run delivers each post as it is routed. */
+    if (nf == 7 && !strcmp(f[0], "windowproxy.post")) {
+        DCHECK(*f[6] != '\0' && strspn(f[6], "0123456789") == strlen(f[6]),
+               "a windowproxy.post notice ends in a clock that is not a count — engine_notice_clock writes a "
+               "decimal reply clock");
+        *strrchr(whole, '\t') = '\0';
         wpt_route_post(ctx, f[1], whole, from_origin);
         free(whole);
         return;

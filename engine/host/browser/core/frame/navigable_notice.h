@@ -39,6 +39,7 @@
     X(DRIVEN, driven, TOKEN)                   /* the drive mark (PENDING_DRIVEN_*) */                           \
     X(PINNED, pinned, TOKEN)                   /* the witness mark (PENDING_PINNED_*) */                         \
     X(OPENER, opener, TOKEN)                   /* HTML §7.2.2.4's opener (remote_object.h), or `N` */            \
+    X(CLOCK, clock, TOKEN)                     /* the creating flow's reply clock (engine_notice_clock) */       \
     X(POLICY, policy, BASE64)                  /* the creator's CSP list's enforce policies (CSP §2.2) */        \
     X(POLICY_REPORT_ONLY, policyReportOnly, BASE64) /* …and its report policies */
 
@@ -54,7 +55,8 @@
     X(PINNED, pinned, TOKEN)                   /* the witness mark (PENDING_PINNED_*) */                         \
     X(ISSUER, issuer, TOKEN)                   /* HTML §7.4.2.2's sourceDocument, by its world name */         \
     X(OPENER, opener, TOKEN)                   /* the engine's claim of §7.2.2.4's opener (remote_object.h), or `N` */ \
-    X(HELD, held, TOKEN)                       /* the zone's token for the response it holds for this load, or `-` */
+    X(HELD, held, TOKEN)                       /* the zone's token for the response it holds for this load, or `-` */ \
+    X(CLOCK, clock, TOKEN)                     /* the issuing flow's reply clock (engine_notice_clock) */
 
 /* `navigable.open`: an auxiliary navigable this agent created and holds (HTML §7.3.1.7 step 8), so the zone has
    its own record of it before any navigation of it reaches a peer: who created it, under which record (the

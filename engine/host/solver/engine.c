@@ -6076,6 +6076,14 @@ int64_t engine_reply_due(const Flow *f) {
     return engine_reply_clock(f) + ENGINE_REPLY_LATENCY_WORK;
 }
 
+void engine_notice_clock(char buf[ENGINE_CLOCK_TOKEN_CAP]) {
+    const Flow *f = flow_running();
+
+    CHECK(f != NULL, "a notice was asked for its emitting flow's clock with no flow running — a peer record is "
+                     "emitted by a flow's step, and its due point is placed on that flow's path");
+    snprintf(buf, ENGINE_CLOCK_TOKEN_CAP, "%lld", (long long)engine_reply_clock(f));
+}
+
 void engine_reply_wait(Flow *f, int64_t work) {
     DCHECKF(f != NULL && f == flow_running() && work > 0,
             "a reply clock was moved %lld units on a flow that is not running — a wait is the running flow's "

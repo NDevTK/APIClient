@@ -5442,15 +5442,18 @@ const PINNED_NO = "unpinned";
    handed the page a WindowProxy for it; this provisions (or joins) an instance under that name, loading the
    child's document through the safeFetch chokepoint.
    `navigable.swap` and `navigable.navigate`, that header's provision record — see those arms.
-   `windowproxy.post <target> <world> <marks> <targetOrigin> <base64>` — routed verbatim to the instance holding
-   <target>, with this engine's origin stamped on it: the untrusted engine may not state its own origin, since
-   a forgeable event.origin defeats every origin check in every bundle. */
+   `windowproxy.post <target> <world> <marks> <targetOrigin> <base64> <clock>` — the record before the clock is
+   routed verbatim to the instance holding <target>, with this engine's origin stamped on it: the untrusted
+   engine may not state its own origin, since a forgeable event.origin defeats every origin check in every
+   bundle. The clock is the posting flow's (replyPostNotice). */
 /* The shapes a notice's fields take, one checker per shape, each answering null or what breaks it. */
 const noticeName = (v, name) => (typeof v === "string" && v !== "" ? null : "carries no " + name);
 const noticeWord = (v, words, name) =>
   (words.indexOf(v) >= 0 ? null : "states the " + name + " `" + v + "`, none of " + words.join(", "));
 const noticeUrl = (v, name) => (typeof v === "string" && URL.canParse(v) ? null : "states the " + name + " `" + v +
                                                                                  "`, which is not a URL");
+/* engine_notice_clock's field, the emitting flow's reply clock (lib/reply-schedule.js's replyClockField). */
+const noticeClock = (v) => (replyClockField(v) !== null ? null : "states the clock `" + v + "`, which is not a count");
 /* engine_record_head's marks word, `<provenance>,<drive mark>,<witness mark>`, which safe-fetch.js's
    cross-document rule reads. */
 function noticeMarks(m, name) {
@@ -5499,6 +5502,7 @@ function noticeRefusal(f) {
   switch (f[0]) {
     case "navigable.create":
       return parts(C.parts, true) || noticeName(f[C.child], "child") || noticeName(f[C.creator], "creator") ||
+             noticeClock(f[C.clock]) ||
              noticeUrl(f[C.address], "address") || noticeName(f[C.topLevelUrl], "top-level creation URL") ||
              noticeWord(f[C.group], ["creator", "new"], "group") ||
              noticeArrival(f[C.provenance], f[C.driven], f[C.pinned]) || noticeSandbox(f[C.sandboxFlags]) ||
@@ -5514,7 +5518,8 @@ function noticeRefusal(f) {
              tokenOf("policy") || tokenOf("policyReportOnly");
     case "navigable.swap": case "navigable.navigate":
       return parts(P.parts, false) || noticeName(f[P.document], "document") || noticeName(f[P.address], "address") ||
-             noticeArrival(f[P.provenance], f[P.driven], f[P.pinned]) || noticeName(f[P.issuer], "issuer");
+             noticeArrival(f[P.provenance], f[P.driven], f[P.pinned]) || noticeName(f[P.issuer], "issuer") ||
+             noticeClock(f[P.clock]);
     case ROUTE_SEED_NOTICE:
       /* `observed` is unreachable for a declaration: HTML §7.4.4 is reached only by running the page's code. */
       return parts(6, true) || noticeUrl(f[1], "address") ||
@@ -5522,8 +5527,8 @@ function noticeRefusal(f) {
              noticeWord(f[3], [DRIVEN_YES, DRIVEN_NO], "drive mark") ||
              noticeWord(f[4], [PINNED_YES, PINNED_NO], "witness mark") || noticeName(f[5], "declaring document");
     case "windowproxy.post":
-      return parts(6, false) || noticeName(f[1], "target document") || noticeWorld(f[2], "world") ||
-             noticeMarks(f[3], "marks");
+      return parts(7, true) || noticeName(f[1], "target document") || noticeWorld(f[2], "world") ||
+             noticeMarks(f[3], "marks") || noticeClock(f[6]);
     case "remoteop.answer":
       /* The completion is the remainder and may contain a tab; this zone relays it unread. */
       return parts(5, false) || noticeName(f[1], "rendezvous token") || noticeName(f[2], "timeline") ||
@@ -6084,7 +6089,7 @@ async function hostNotice(eng, line) {
       engineCountRefusal(eng, "blocked-signal:" + _postRefusal);
       return;
     }
-    await target.r.renderer.route({ record: line, senderOrigin: stampOrigin(eng.origin) });
+    await target.r.renderer.route({ record: replyPostNotice(line).record, senderOrigin: stampOrigin(eng.origin) });
     return;
   }
   /* `remoteop.answer <token> <world> <marks> <completion>` — a completion this instance produced for an

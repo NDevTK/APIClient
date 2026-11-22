@@ -588,6 +588,10 @@ struct Flow;
 int64_t engine_reply_clock(const struct Flow *f);
 int64_t engine_reply_due(const struct Flow *f);
 void engine_reply_wait(struct Flow *f, int64_t work);
+/* The running flow's reply clock as the decimal a notice states it in, the point on the emitting path a peer's
+   due point is placed by. ENGINE_CLOCK_TOKEN_CAP holds any int64_t. CHECKs that a flow is running. */
+#define ENGINE_CLOCK_TOKEN_CAP 24
+void engine_notice_clock(char buf[ENGINE_CLOCK_TOKEN_CAP]);
 
 /* The disk tier a written stub's bytes and a frozen heap segment's entries move to at the RAM floor and are read
    back from within the session (engine.c's engine_reclaim_tail, engine_sale_restore, cow.c's chain fill): a file

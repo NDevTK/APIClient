@@ -66,6 +66,21 @@ function replyClockDue(clock) {
   return replyClockNow(clock) + PEER_RECORD_LATENCY_WORK;
 }
 
+/* A notice's clock field (solver/engine.h's engine_notice_clock): the emitting flow's reply clock, a decimal
+   count. Answers the count, or null when the field is not one; the engine is untrusted, so a caller refuses the
+   instance on null. */
+function replyClockField(v) {
+  return typeof v === "string" && /^(0|[1-9][0-9]*)$/.test(v) && Number.isSafeInteger(Number(v)) ? Number(v) : null;
+}
+
+/* A `windowproxy.post` notice taken apart: `record`, the routed record (the notice up to its last TAB, the text
+   the receiving engine names the message's sources by), and `clock`, the posting flow's reply clock that
+   follows it, or null when that field is not a count. */
+function replyPostNotice(line) {
+  var t = line.lastIndexOf("\t");
+  return { record: line.slice(0, t), clock: replyClockField(line.slice(t + 1)) };
+}
+
 /* The next issue ordinal, the tie-break between equal due points. */
 function replyClockOrdinal(clock) {
   return ++clock.ordinal;
