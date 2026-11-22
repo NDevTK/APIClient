@@ -1465,7 +1465,8 @@ static int tf_replytwice_pay(JSContext *ctx) {
    when the request was first shown, a request whose answer is owed is not worked again when a later bill shows
    it, and the answer is written at a later read. `/api/dkey`'s first line states `forced` and is refused, the
    refusal written at the payment whose bill first shows the pair with an unforced vector; `/api/dkrev`'s first
-   line is answered, the reply written at the payment after the one that answered `/api/dkrev-pre`. */
+   line is answered, the reply written once `/api/dkrev-pre` has been answered and an assumed arm's park has
+   joined the pair (tf_dkrev_joined), whichever slice runs that arm. */
 #define TF_DK_URL "https://x.test/api/dkey"
 #define TF_DKREV_URL "https://x.test/api/dkrev"
 #define TF_DKREV_PRE_URL "https://x.test/api/dkrev-pre"
@@ -1525,6 +1526,28 @@ static int tf_dk_hold(const char *abs, const char *line, const char *provenance)
         return 1;
     }
     return 0;
+}
+
+/* Whether a park on a forced path has joined the pair the owed `/api/dkrev` line names: the assumed arm, parked
+   behind `/api/dkrev-pre`, beside the own run's park whose send is in flight. */
+static int tf_dkrev_joined(const char *line) {
+    const char *f[15];
+    char *one = strdup(line);
+    PendIndexNode *node;
+    int joined = 0;
+
+    CHECK(one != NULL, "the fixture could not read the line it owes a reply for");
+    engine_pending_split(one, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8], &f[9], &f[10],
+                         &f[11], &f[12], &f[13], &f[14]);
+    node = pending_index_find(&(PendRequestKey){ f[0], f[7], f[8], f[9], f[10], f[11], f[14] });
+    for (int i = 0, n = node ? pending_index_node_count(node) : 0; i < n && !joined; i++) {
+        JSValue pe = pending_index_node_member(node, i);
+
+        joined = pending_get_int(pe, PEND_PROV) == PROV_FORCED;
+        JS_FreeValue(pending_ctx(), pe);
+    }
+    free(one);
+    return joined;
 }
 
 /* The provider's statement of what it holds (engine_set_provider). */
@@ -1607,7 +1630,7 @@ static int tf_dk_pay(JSContext *ctx) {
         g_tf_dk.refused = NULL;
         g_tf_dk.refusal_due = 0;
     }
-    if (g_tf_dk.replied && g_tf_dk.rev_pre_at >= 0 && g_tf_payments > g_tf_dk.rev_pre_at) {
+    if (g_tf_dk.replied && g_tf_dk.rev_pre_at >= 0 && tf_dkrev_joined(g_tf_dk.replied)) {
         static const char rbody[] = "{\"region\":\"us-west-2\"}";
         const char *const list[1] = { TF_DKREV_URL };
         const char *f[15];
