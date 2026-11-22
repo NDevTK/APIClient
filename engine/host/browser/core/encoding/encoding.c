@@ -1164,7 +1164,7 @@ static int js_decoder_decode_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
                "converts for every call however few arguments the page passed — so the machine hands this body "
                "exactly two, and a different count means encoding_init's argument list changed under it");
 
-        /* WITHOUT THE CAPTURE ABOVE two arms of a fork would drive ONE half-read sequence, across two `stream:
+        /* Without the capture above two arms of a fork would drive one half-read sequence, across two `stream:
            true` calls and inside one, since the machine rests between items. */
 
         /* Step 2: "Set this's do not flush to options["stream"]." */

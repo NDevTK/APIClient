@@ -3,7 +3,7 @@
 #include "core/fonts/installed_font.h"
 #include "core/fonts/installed_font_data.h"
 
-/* THE FACES, READ ONCE PER PROCESS, BEFORE ANY FLOW. A module static is right here because each fact is a property
+/* The faces, read once per process, before any flow. A module static is right here because each fact is a property
    of the binary and not of any document: the bytes are `const` arrays in the image and the structs hold only
    offsets into those bytes, so there is no per-realm object and nothing for a COW delta to capture. A page's own
    `@font-face` bytes belong to its document and never live here. installed_font_init reads every face from
