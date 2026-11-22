@@ -1295,8 +1295,9 @@ static void form_planned_set(JSContext *ctx, JSValueConst form, JSValue v)
    referrerPolicy …". Arguments: the form, targetNavigable's WindowProxy, the serialized url, referrerPolicy.
    Named residual. Not covered: step 4.2's historyHandling (steps 24-25), userInvolvement, sourceElement,
    documentResource and formDataEntryList, which navigable_navigate does not take. Next diff builds: those
-   operands on §7.4.2.2's navigate, the POST resource first (submit_navigate_http). Absence shows as: a
-   submission made before its document completely loaded adding a session history entry where it replaces one. */
+   operands on HTML §7.4.2.2 "Beginning navigation"'s navigate, the POST resource first (submit_navigate_http).
+   Absence shows as: a submission made before its document completely loaded adding a session history entry
+   where it replaces one. */
 #define PLAN_STAGES(X) \
     X(PLAN_NAVIGATE, "HTML §4.10.22.3 Form submission algorithm, plan to navigate step 4 (the queued element " \
                      "task: set the form's planned navigation to null and navigate targetNavigable to url)")
@@ -1326,7 +1327,8 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
     r = navigable_navigate(ctx, target, url, /*documentResource*/ NULL, refpol);   /* step 4.2 */
     JS_FreeCString(ctx, refpol);
     JS_FreeCString(ctx, url);
-    /* The url is the serialization of a parse, so §7.4's SyntaxError arm cannot answer it. */
+    /* The url is the serialization of a parse, so HTML §7.4 "Navigation and session history"'s SyntaxError arm
+       cannot answer it. */
     DCHECK(window_proxy_is(r), "a form's planned navigation to a serialized URL was answered as unparsable");
     JS_FreeValue(ctx, r);
     return JS_STEP_DONE;
@@ -1767,7 +1769,8 @@ static void submit_navigate_http(JSContext *ctx, JSSubmitState *s, UrlRecord *pa
     } else if (method == FORM_METHOD_POST) {
         DFAIL("a form submits as entity body — §4.10.22.3 plans to navigate given a POST resource whose request "
               "body is the encoded entry list and whose request content-type is the enctype's MIME type, and "
-              "navigable_navigate carries only the string arm of §7.4.2.2's documentResource. Build the POST "
+              "navigable_navigate carries only the string arm of HTML §7.4.2.2 \"Beginning navigation\"'s "
+              "documentResource. Build the POST "
               "resource arm: on navigable_navigate, the document-load job and the `document.fetch` record (method, "
               "Content-Type and body), in engine/trusted.mjs and extension/bridge.js, and in the reply record's "
               "identity");
