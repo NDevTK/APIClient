@@ -87,11 +87,12 @@ void node_insert_visit(JSContext *ctx, NodeInsertState *s, JSStepVisit *v);
 /* Why the page's code must not run at `stage`, or NULL: every stage of the block at `base`. */
 const char *node_insert_script_forbidden(int stage, int base);
 
-/* DOM §4.2.3 insert step 7.7's insertion steps and step 12's post-connection steps for `node` and its inclusive
-   descendants, which a parser has just linked into a shared tree: HTML §13.2.6.1 "Creating and inserting nodes"'
-   "Insert element into targetParent before referenceChild" is DOM's insert, and HTML §14.2 "Parsing XML documents"
-   acts "as if elements and attributes were individually appended". Runs nothing when node is not connected, as
-   step 7.7 does here, and neither the `<meta>` nor the post-connection steps while the node document has no realm.
+/* DOM §4.2.3 insert step 7.7's insertion steps, step 8's tree mutation record and step 12's post-connection steps
+   for `node` and its inclusive descendants, which a parser has just linked into a shared tree: HTML §13.2.6.1
+   "Creating and inserting nodes"' "Insert element into targetParent before referenceChild" is DOM's insert, and HTML
+   §14.2 "Parsing XML documents" acts "as if elements and attributes were individually appended". Steps 7.7 and 12
+   run nothing when node is not connected, and neither the record, the `<meta>` nor the post-connection steps run
+   while the node document has no realm.
    Named residual. Not covered: every insertion and post-connection step but those of HTML §4.2.3 "The base
    element", HTML §4.2.5.3 "Pragma directives" and HTML §4.2.5.1 "Standard metadata names" (`<meta>`), HTML §4.11.4
    "The dialog element", and HTML §4.8.5 "The iframe element". Next diff builds: core/dom/document.h's document_parsed walks as these steps. How

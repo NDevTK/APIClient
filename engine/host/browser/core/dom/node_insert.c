@@ -284,14 +284,15 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
 {
     lxb_dom_node_t *n;
     JSContext *ctx;
+    bool connected;
 
     DCHECK(node != NULL && node->parent != NULL,
            "a parser's insert reached its insertion steps with no node, or before linking it into a parent");
-    if (!node_is_connected(node)) return;
     /* A Document a host parses before its realm exists has no record to enforce a policy on and no realm to run
        the post-connection steps in; core/dom/document.h's document_parsed_unstepped runs those after the parse. */
     ctx = document_realm_of(node);
-    for (n = node; n; n = node_next_in(n, node)) {                              /* STEP 7.7 */
+    connected = node_is_connected(node);
+    for (n = node; connected && n; n = node_next_in(n, node)) {                 /* STEP 7.7 */
         html_base_element_insertion_steps(n);
         if (ctx && n->type == LXB_DOM_NODE_TYPE_ELEMENT) {
             /* HTML §4.2.5.3 "Pragma directives"' content security policy state, then HTML §4.2.5.1's `referrer`,
@@ -309,9 +310,14 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
         }
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
     }
+    /* STEP 8, which HTML §13.2.6.1's inserts reach with suppressObservers false: "queue a tree mutation record for
+       parent with nodes, « », previousSibling, and child". The node is linked, so step 6's previousSibling is its
+       previous sibling and the reference child its next sibling. */
+    if (!ctx) return;
+    mutation_observer_insertion_record(ctx, node, node->parent, node->prev, node->next);
     /* STEP 12, after every node's insertion steps. A parser's `script` is parser-inserted, so its post-connection
        steps return at their step 1 and its end tag prepares it instead (core/html/html_script.h). */
-    if (!ctx) return;
+    if (!connected) return;
     for (n = node; n; n = node_next_in(n, node)) {
         iframe_post_connection_steps(ctx, n);
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
