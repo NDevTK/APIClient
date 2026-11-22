@@ -1,7 +1,7 @@
-/* RANGE — DOM §5.5, the LIVE range.
+/* RANGE — DOM §5.6, the LIVE range.
  *
  * WHAT MAKES IT LIVE IS THAT THE TREE MOVES ITS BOUNDARY POINTS, and that is the whole difference between this
- * and §5.4's StaticRange: the two carry the identical pair of boundary points (RangeBounds, in
+ * and §5.5's StaticRange: the two carry the identical pair of boundary points (RangeBounds, in
  * abstract_range.c) and the identical five getters, and a Range additionally REGISTERS itself so that §4.2.3's
  * insert and remove can adjust it. Those adjustments are the standard's own algorithms — the "live range
  * pre-remove steps" and insert's step 5 — and they run from the DOM's one mutation chokepoint, so a tree write
@@ -12,7 +12,7 @@
  * capture in abstract_range_of is what makes a shared registry answer per flow — a removal performed by one
  * flow moves the boundary points on THAT flow's timeline and a sibling's range is untouched.
  *
- * EVERY MEMBER §5.5 DECLARES IS HERE, the five that MOVE CONTENT included. This paragraph used to say those
+ * EVERY MEMBER §5.6 DECLARES IS HERE, the five that MOVE CONTENT included. This paragraph used to say those
  * five were absent because §4.10 "Interface CharacterData"'s "replace data" and §4.11 "Interface Text"'s
  * "split a Text node" did not exist; both exist, all five are
  * installed below, and the prose outlived the absence it described — which is worse than no prose, because it
@@ -126,7 +126,7 @@ static void range_live_drop(void)
  * JS_GetAnyOpaque, because the collector dispatched here THROUGH the class — the id is a fact it already has
  * and must not look up. It is NOT compared against `g_range_class` either: that is the guaranteed-false `@WHY`
  * agent_state.h records for remote_object.c. `range_is` keeps the class test, because that one is Web IDL
- * §3.7.6 "Attributes"' and Web IDL §3.7.7 "Operations"' BRAND — §5.5 declares both member kinds — and runs
+ * §3.7.6 "Attributes"' and Web IDL §3.7.7 "Operations"' BRAND — §5.6 declares both member kinds — and runs
  * while the agent is live. (This named `range_here`, the getter-side wrapper that has since been deleted for
  * the install form that states the interface; the predicate it routed to is the one that was ever meant.) */
 static void range_finalizer(JSRuntime *rt, JSValue val)
@@ -138,7 +138,7 @@ static void range_finalizer(JSRuntime *rt, JSValue val)
     /* NOT `if (!b) return;`. range_new builds the record and JS_SetOpaques it with nothing between that can
        throw, so there is no window in which an object of this class exists without one. */
     DCHECK(b != NULL, "a Range was finalized with no bounds record — range_new mints the object and sets its "
-                      "record with nothing in between, so an object of §5.5's class without one was built "
+                      "record with nothing in between, so an object of §5.6's class without one was built "
                       "somewhere that is not this component's one mint");
     range_unregister(val);
     range_live_drop();
@@ -169,7 +169,7 @@ static void range_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_fun
    IDL_DOMSTRING, so a body test lets `Range.prototype.setStart.call({}, node, {valueOf(){ … }})` run the
    PAGE'S OWN CODE and throw afterwards, where a browser throws with none of it having run.
 
-   BRAND-CHECKED AGAINST §5.5's OWN CLASS — NOT against AbstractRange's list, because a StaticRange has none of
+   BRAND-CHECKED AGAINST §5.6's OWN CLASS — NOT against AbstractRange's list, because a StaticRange has none of
    these members and `Range.prototype.setStart.call(staticRange)` must be a TypeError rather than a live edit of
    an object the spec says never moves.
 
@@ -178,7 +178,7 @@ static void range_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_fun
    throw), so a receiver this admits has a record in EVERY build. The declaration is therefore the guard that
    survives release; the DCHECK below it asserts only that the declaration was made, so nothing here promotes a
    dev-only check into a release dereference. That sentence used to name `range_here`, the getter-side wrapper
-   this file kept while §5.5's one attribute had no way to state its interface; it is deleted and the reason
+   this file kept while §5.6's one attribute had no way to state its interface; it is deleted and the reason
    is the same one — ONE ANSWER TO ONE QUESTION — now that idl_install_accessor_this reaches this predicate
    for an attribute exactly as idl_this_iface reaches it for an operation. */
 static bool range_is(JSValueConst v)
@@ -186,7 +186,7 @@ static bool range_is(JSValueConst v)
     return JS_GetOpaque(v, g_range_class) != NULL;
 }
 
-/* THE RECORD FOR A RECEIVER Web IDL §3.7 "Interfaces" HAS ALREADY ADMITTED — every §5.5 OPERATION, whose
+/* THE RECORD FOR A RECEIVER Web IDL §3.7 "Interfaces" HAS ALREADY ADMITTED — every §5.6 OPERATION, whose
    declaration states the interface above. Reaching a body means idl_implementation_check ran and passed, so the
    only condition left for this to fire on is a member installed WITHOUT its brand, which is this engine's own
    routing being wrong and not a fact about page input. */
@@ -194,7 +194,7 @@ static const RangeBounds *range_receiver(JSValueConst v)
 {
     const RangeBounds *b = JS_GetOpaque(v, g_range_class);
 
-    DCHECK(b != NULL, "a §5.5 member reached its body on a receiver that is not a Range — its declaration "
+    DCHECK(b != NULL, "a §5.6 member reached its body on a receiver that is not a Range — its declaration "
                       "states Web IDL §3.7 Interfaces' implementation check, at idl_this_iface for an "
                       "operation and at idl_install_accessor_this for an attribute, so reaching the body "
                       "means neither door's check ran for it");
@@ -204,7 +204,7 @@ static const RangeBounds *range_receiver(JSValueConst v)
 static lxb_dom_node_t *bounds_start(const RangeBounds *b) { return node_of(b->start_node); }
 static lxb_dom_node_t *bounds_end(const RangeBounds *b)   { return node_of(b->end_node); }
 
-/* §5.5: "The root of a live range is the root of its start node." */
+/* §5.6: "The root of a live range is the root of its start node." */
 static lxb_dom_node_t *range_root(const RangeBounds *b)
 {
     lxb_dom_node_t *n = bounds_start(b);
@@ -229,7 +229,7 @@ static void bounds_set_end(JSContext *ctx, JSValueConst owner, JSValueConst node
     b->end_off = off;
 }
 
-/* ---- §5.5's LIVE-RANGE MUTATION ALGORITHMS -------------------------------------------------------------- */
+/* ---- §5.6's LIVE-RANGE MUTATION ALGORITHMS -------------------------------------------------------------- */
 
 void range_pre_remove(JSContext *ctx, lxb_dom_node_t *node)
 {
@@ -240,7 +240,7 @@ void range_pre_remove(JSContext *ctx, lxb_dom_node_t *node)
 
     if (!g_live_n || !node) return;
     parent = node->parent;
-    if (!parent) return;   /* §5.5 asserts a parent; a removal of an already-detached node reaches nothing */
+    if (!parent) return;   /* §5.6 asserts a parent; a removal of an already-detached node reaches nothing */
     index = node_index(node);
     pw = node_wrap(ctx, parent);
     for (i = 0; i < g_live_n; i++) {
@@ -312,7 +312,7 @@ void range_insert_steps(JSContext *ctx, lxb_dom_node_t *parent, lxb_dom_node_t *
 }
 
 /* §4.10 "replace data" STEPS 8-11. The splice itself is §4.10's — what the boundary points do about it is
-   §5.5's, which is why this is a call from there rather than a second copy of the registry walk there.
+   §5.6's, which is why this is a call from there rather than a second copy of the registry walk there.
    STEPS 8-9 AND 10-11 CANNOT INTERFERE, and that is why they read as four independent passes in one loop: 8
    only ever writes `offset`, which is never greater than `offset + count`, so a boundary point 8 moved can
    never satisfy 10's test. Writing them as an if/else would be a different algorithm. */
@@ -409,8 +409,8 @@ void range_normalize_absorb_steps(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_
         if (bounds_start(b) == sib) bounds_set_start(ctx, g_live[i].obj, nw, b->start_off + length);
         if (bounds_end(b) == sib)   bounds_set_end(ctx, g_live[i].obj, nw, b->end_off + length);
         /* STEPS 6.3-6.4: a boundary point in the PARENT naming the sibling's own position lands at the seam.
-           Re-read for the reason §5.5's LIVE RANGE pre-remove steps re-read: 6.1 may have just moved it. The
-           standard's term is "live range pre-remove steps" and §5.5 is where it defines them; the unqualified
+           Re-read for the reason §5.6's LIVE RANGE pre-remove steps re-read: 6.1 may have just moved it. The
+           standard's term is "live range pre-remove steps" and §5.6 is where it defines them; the unqualified
            "pre-remove" is §4.2.3 "Mutation algorithms"' OWN operation, which is a different algorithm. */
         if (bounds_start(b) == parent && b->start_off == idx) bounds_set_start(ctx, g_live[i].obj, nw, length);
         if (bounds_end(b) == parent && b->end_off == idx)     bounds_set_end(ctx, g_live[i].obj, nw, length);
@@ -418,7 +418,7 @@ void range_normalize_absorb_steps(JSContext *ctx, lxb_dom_node_t *node, lxb_dom_
     JS_FreeValue(ctx, nw);
 }
 
-/* ---- §5.5's MEMBERS ------------------------------------------------------------------------------------- */
+/* ---- §5.6's MEMBERS ------------------------------------------------------------------------------------- */
 
 static JSValue range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSValueConst enode, uint32_t eoff)
 {
@@ -454,15 +454,15 @@ JSValue range_new_bp(JSContext *ctx, JSValueConst snode, uint32_t soff, JSValueC
            "a live range was asked for across two trees — §5.2's position is undefined between them, so every "
            "caller that mints a range decides which point is first and cannot have done so here");
     DCHECK(boundary_position(sn, soff, en, eoff) != BP_AFTER,
-           "a live range was asked for with its start AFTER its end — §5.5's invariant is that it never is, "
-           "and every §5.5 setter maintains it by moving the other point; a caller stating two points states "
+           "a live range was asked for with its start AFTER its end — §5.6's invariant is that it never is, "
+           "and every §5.6 setter maintains it by moving the other point; a caller stating two points states "
            "them in order");
     return range_new(ctx, snode, soff, enode, eoff);
 }
 
 JSClassID range_class_id(void) { return g_range_class; }
 
-/* `new Range()` — §5.5: "set this's start and end to (current global object's associated Document, 0)". */
+/* `new Range()` — §5.6: "set this's start and end to (current global object's associated Document, 0)". */
 static JSValue js_range_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSValueConst *argv, int magic)
 {
     JSValueConst doc = document_object(ctx);
@@ -472,7 +472,7 @@ static JSValue js_range_ctor(JSContext *ctx, JSValueConst new_target, int argc, 
     return range_new(ctx, doc, 0, doc, 0);
 }
 
-/* §5.5's "set the start or end of a range to a boundary point". magic 0 = start, 1 = end. */
+/* §5.6's "set the start or end of a range to a boundary point". magic 0 = start, 1 = end. */
 static int range_set_bp(JSContext *ctx, JSValueConst owner, const RangeBounds *b, JSValueConst nodev, uint32_t off, int is_end)
 {
     lxb_dom_node_t *n = node_of(nodev);
@@ -502,29 +502,29 @@ static int range_set_bp(JSContext *ctx, JSValueConst owner, const RangeBounds *b
     return 0;
 }
 
-/* §5.5's fifteen plain operations, each paired with the sentence its own pool entry is reported by. The enum
-   below and the declaration loop in range_init are two readings of this ONE list, so a member §5.5 gains cannot
+/* §5.6's fifteen plain operations, each paired with the sentence its own pool entry is reported by. The enum
+   below and the declaration loop in range_init are two readings of this ONE list, so a member §5.6 gains cannot
    acquire a pool entry whose forgotten release is then named after a neighbour — which is core/agent_state.h's
-   whole complaint about one shared `what` for many slots. ORDER IS LOAD-BEARING and is §5.5's own IDL order:
+   whole complaint about one shared `what` for many slots. ORDER IS LOAD-BEARING and is §5.6's own IDL order:
    the four relative setters are reached by js_range_member and declared by range_init as the one contiguous
    run R_SET_START_BEFORE..R_SET_END_AFTER, so a member inserted into the middle of it would silently widen
    both. */
 #define RANGE_OPERATIONS(X)                                                                          \
-    X(R_SET_START,        "DOM §5.5's setStart declaration")                                          \
-    X(R_SET_END,          "DOM §5.5's setEnd declaration")                                            \
-    X(R_SET_START_BEFORE, "DOM §5.5's setStartBefore declaration")                                    \
-    X(R_SET_START_AFTER,  "DOM §5.5's setStartAfter declaration")                                     \
-    X(R_SET_END_BEFORE,   "DOM §5.5's setEndBefore declaration")                                      \
-    X(R_SET_END_AFTER,    "DOM §5.5's setEndAfter declaration")                                       \
-    X(R_COLLAPSE,         "DOM §5.5's collapse declaration")                                          \
-    X(R_SELECT_NODE,      "DOM §5.5's selectNode declaration")                                        \
-    X(R_SELECT_CONTENTS,  "DOM §5.5's selectNodeContents declaration")                                \
-    X(R_CLONE,            "DOM §5.5's cloneRange declaration")                                        \
-    X(R_DETACH,           "DOM §5.5's detach declaration")                                            \
-    X(R_COMPARE_BP,       "DOM §5.5's compareBoundaryPoints declaration")                             \
-    X(R_IS_POINT_IN,      "DOM §5.5's isPointInRange declaration")                                    \
-    X(R_COMPARE_POINT,    "DOM §5.5's comparePoint declaration")                                      \
-    X(R_INTERSECTS,       "DOM §5.5's intersectsNode declaration")
+    X(R_SET_START,        "DOM §5.6's setStart declaration")                                          \
+    X(R_SET_END,          "DOM §5.6's setEnd declaration")                                            \
+    X(R_SET_START_BEFORE, "DOM §5.6's setStartBefore declaration")                                    \
+    X(R_SET_START_AFTER,  "DOM §5.6's setStartAfter declaration")                                     \
+    X(R_SET_END_BEFORE,   "DOM §5.6's setEndBefore declaration")                                      \
+    X(R_SET_END_AFTER,    "DOM §5.6's setEndAfter declaration")                                       \
+    X(R_COLLAPSE,         "DOM §5.6's collapse declaration")                                          \
+    X(R_SELECT_NODE,      "DOM §5.6's selectNode declaration")                                        \
+    X(R_SELECT_CONTENTS,  "DOM §5.6's selectNodeContents declaration")                                \
+    X(R_CLONE,            "DOM §5.6's cloneRange declaration")                                        \
+    X(R_DETACH,           "DOM §5.6's detach declaration")                                            \
+    X(R_COMPARE_BP,       "DOM §5.6's compareBoundaryPoints declaration")                             \
+    X(R_IS_POINT_IN,      "DOM §5.6's isPointInRange declaration")                                    \
+    X(R_COMPARE_POINT,    "DOM §5.6's comparePoint declaration")                                      \
+    X(R_INTERSECTS,       "DOM §5.6's intersectsNode declaration")
 enum {
 #define X(m, w) m,
     RANGE_OPERATIONS(X)
@@ -568,13 +568,13 @@ static JSValue js_range_member(JSContext *ctx, JSValueConst this_val, int argc, 
     }
 
     case R_COLLAPSE:
-        /* §5.5: `collapse(optional boolean toStart = false)` — to the START means the END moves. */
+        /* §5.6: `collapse(optional boolean toStart = false)` — to the START means the END moves. */
         if (argc > 0 && JS_ToBool(ctx, argv[0])) bounds_set_end(ctx, this_val, b->start_node, b->start_off);
         else                                     bounds_set_start(ctx, this_val, b->end_node, b->end_off);
         return JS_UNDEFINED;
 
     case R_SELECT_NODE:
-        /* §5.5 "select a node". It sets both boundary points DIRECTLY rather than through "set the start", so
+        /* §5.6 "select a node". It sets both boundary points DIRECTLY rather than through "set the start", so
            the doctype check is on the node's PARENT type and there is none. */
         n = node_of(nodev);
         DCHECK(n != NULL, "selectNode reached the body with something that is not a node");
@@ -603,7 +603,7 @@ static JSValue js_range_member(JSContext *ctx, JSValueConst this_val, int argc, 
         return range_new(ctx, b->start_node, b->start_off, b->end_node, b->end_off);
 
     case R_DETACH:
-        /* §5.5: "The detach() method steps are to do nothing." The functionality was REMOVED from the standard
+        /* §5.6: "The detach() method steps are to do nothing." The functionality was REMOVED from the standard
            and the member kept for compatibility — the spec's own text, not a stub, and the brand check above is
            what keeps it from being a no-op on anything at all. */
         return JS_UNDEFINED;
@@ -617,7 +617,7 @@ static JSValue js_range_member(JSContext *ctx, JSValueConst this_val, int argc, 
         if (argc > 0 && JS_ToUint32(ctx, &how, argv[0]) < 0) return JS_EXCEPTION;
         if (how > 3)                                                          /* STEP 1 */
             return JS_ThrowDOMException(ctx, "NotSupportedError",
-                                        "the comparison is not one of §5.5's four constants");
+                                        "the comparison is not one of §5.6's four constants");
         src = JS_GetOpaque(argc > 1 ? argv[1] : JS_UNDEFINED, g_range_class);
         DCHECK(src != NULL, "compareBoundaryPoints reached the body with something that is not a Range");
         if (range_root(b) != range_root(src))                                 /* STEP 2 */
@@ -653,7 +653,7 @@ static JSValue js_range_member(JSContext *ctx, JSValueConst this_val, int argc, 
         return magic == R_IS_POINT_IN ? JS_TRUE : JS_NewInt32(ctx, 0);
 
     default:
-        DCHECK(magic == R_INTERSECTS, "a Range member ran with a magic §5.5 does not declare");
+        DCHECK(magic == R_INTERSECTS, "a Range member ran with a magic §5.6 does not declare");
         n = node_of(nodev);
         DCHECK(n != NULL, "intersectsNode reached the body with something that is not a node");
         if (node_root(n) != range_root(b)) return JS_FALSE;
@@ -665,7 +665,7 @@ static JSValue js_range_member(JSContext *ctx, JSValueConst this_val, int argc, 
     }
 }
 
-/* §5.5 "get the common ancestor of a live range" — the concept, over a pair of boundary points rather than
+/* §5.6 "get the common ancestor of a live range" — the concept, over a pair of boundary points rather than
    over a Range object, because every content-moving member below asks it of a SUBRANGE that is not one. */
 static lxb_dom_node_t *common_ancestor(lxb_dom_node_t *start, lxb_dom_node_t *end)
 {
@@ -674,13 +674,13 @@ static lxb_dom_node_t *common_ancestor(lxb_dom_node_t *start, lxb_dom_node_t *en
     DCHECK(start != NULL && end != NULL, "a live range's boundary point is not a node");
     while (!node_is_inclusive_ancestor(container, end)) {
         container = container->parent;
-        DCHECK(container != NULL, "§5.5's common ancestor walked past the root — the two boundary points would "
+        DCHECK(container != NULL, "§5.6's common ancestor walked past the root — the two boundary points would "
                                   "have to be in different trees, which every setter prevents");
     }
     return container;
 }
 
-/* §5.5's commonAncestorContainer. No page code, one walk up. */
+/* §5.6's commonAncestorContainer. No page code, one walk up. */
 static JSValue js_range_common_ancestor(JSContext *ctx, JSValueConst this_val, int magic)
 {
     const RangeBounds *b = range_receiver(this_val);
@@ -694,16 +694,16 @@ static JSValue js_range_common_ancestor(JSContext *ctx, JSValueConst this_val, i
     return node_wrap(ctx, common_ancestor(bounds_start(b), bounds_end(b)));
 }
 
-/* ---- §5.5's STRINGIFIER --------------------------------------------------------------------------------- */
+/* ---- §5.6's STRINGIFIER --------------------------------------------------------------------------------- */
 
 /* IT IS A MACHINE BECAUSE IT WALKS THE PAGE'S TREE. No line of the page's code can run inside it, which is not
    what makes a C body safe to leave un-parkable — being O(1) is, and a range can span a document. It yields
    once per node, which is where a sibling flow overtakes it. */
 #define RSTR_STAGES(X) \
-    X(RSTR_HEAD, "DOM §5.5 stringification steps 1-3 (the empty string, the both-ends-in-one-Text answer, and " \
+    X(RSTR_HEAD, "DOM §5.6 stringification steps 1-3 (the empty string, the both-ends-in-one-Text answer, and " \
                  "the start Text node's tail)") \
-    X(RSTR_WALK, "DOM §5.5 stringification step 4 (the data of every contained Text node, one node per step)") \
-    X(RSTR_TAIL, "DOM §5.5 stringification steps 5-6 (the end Text node's head, and the result)")
+    X(RSTR_WALK, "DOM §5.6 stringification step 4 (the data of every contained Text node, one node per step)") \
+    X(RSTR_TAIL, "DOM §5.6 stringification steps 5-6 (the end Text node's head, and the result)")
 enum { IDL_STEP_STAGE_BASE(RSTR_STAGES) RSTR_STAGES(JS_STEP_STAGE_ENUM) };
 const char *const RANGE_STR_STEPS[] = { RSTR_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -755,18 +755,18 @@ static void text_slice(const lxb_dom_node_t *n, uint32_t from, uint32_t to, cons
     *len = b - a;
 }
 
-/* §5.5's "contained in": the node's root is the range's, (node, 0) is after the start, and (node, length) is
-   before the end. Stated over the four raw values rather than over a Range, because §5.5's extract asks it of
+/* §5.6's "contained in": the node's root is the range's, (node, 0) is after the start, and (node, length) is
+   before the end. Stated over the four raw values rather than over a Range, because §5.6's extract asks it of
    a SUBRANGE that is never a Range object. */
 static bool bp_contains(lxb_dom_node_t *sn, uint32_t so, lxb_dom_node_t *en, uint32_t eo, lxb_dom_node_t *n)
 {
-    DCHECK(node_root(n) == node_root(sn), "§5.5's `contained in` was asked about a node in another tree — every "
+    DCHECK(node_root(n) == node_root(sn), "§5.6's `contained in` was asked about a node in another tree — every "
                                           "caller reaches it through the common ancestor, which is in this one");
     return boundary_position(n, 0, sn, so) == BP_AFTER &&
            boundary_position(n, node_length(n), en, eo) == BP_BEFORE;
 }
 
-/* §5.5's "partially contained in": an inclusive ancestor of the range's start node but NOT of its end node, or
+/* §5.6's "partially contained in": an inclusive ancestor of the range's start node but NOT of its end node, or
    the other way round. */
 static bool bp_partially_contains(lxb_dom_node_t *sn, lxb_dom_node_t *en, lxb_dom_node_t *n)
 {
@@ -784,7 +784,7 @@ int range_str_step(JSContext *ctx, JSStepHdr *hdr, RangeStrState *s, const Range
     const char *p;
     size_t len;
 
-    DCHECK(b != NULL, "§5.5's stringification stepped with no bounds — the caller resolves the subject before "
+    DCHECK(b != NULL, "§5.6's stringification stepped with no bounds — the caller resolves the subject before "
                       "every step and an unresolvable one is its own abrupt, not this machine's");
     sn = bounds_start(b);
     en = bounds_end(b);
@@ -826,7 +826,7 @@ int range_str_step(JSContext *ctx, JSStepHdr *hdr, RangeStrState *s, const Range
         return JS_STEP_YIELD;
     }
 
-    DCHECK(hdr->stage == RSTR_TAIL, "the Range stringifier resumed into a stage §5.5 does not have");
+    DCHECK(hdr->stage == RSTR_TAIL, "the Range stringifier resumed into a stage §5.6 does not have");
     if (node_is_text(en)) {                                                  /* STEP 5 */
         text_slice(en, 0, b->end_off, &p, &len);
         rstr_append(ctx, s, p, len);
@@ -835,7 +835,7 @@ int range_str_step(JSContext *ctx, JSStepHdr *hdr, RangeStrState *s, const Range
     return JS_STEP_DONE;
 }
 
-/* §5.5's OWN member: the subject is the receiver. */
+/* §5.6's OWN member: the subject is the receiver. */
 static int js_range_to_string(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                               JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -848,9 +848,9 @@ static int js_range_to_string(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
 
 /* No release: the accumulator is range_str_visit's and the teardown discharges that one list. */
 static const IdlStepDecl RANGE_TO_STRING = { js_range_to_string, sizeof(RangeStrState), range_str_visit, NULL,
-                                             "DOM §5.5 Range stringification behavior", RANGE_STR_STEPS };
+                                             "DOM §5.6 Range stringification behavior", RANGE_STR_STEPS };
 
-/* ---- §5.5's CONTENT-MOVING MEMBERS ----------------------------------------------------------------------
+/* ---- §5.6's CONTENT-MOVING MEMBERS ----------------------------------------------------------------------
  *
  * `deleteContents`, `extractContents`, `cloneContents`, `insertNode` and `surroundContents`. They were ABSENT,
  * and the reason recorded for that — that §4.10's "replace data" and §4.11's "split" did not exist — is no
@@ -870,15 +870,15 @@ static const IdlStepDecl RANGE_TO_STRING = { js_range_to_string, sizeof(RangeStr
  * boundary node and the common ancestor, and that depth is the PAGE's — a C recursion there is an unbounded C
  * stack in an engine whose whole point is that the C stack is flat. */
 
-/* §5.5's "creating a document fragment given range's start node's node document". Flow-private until the page
+/* §5.6's "creating a document fragment given range's start node's node document". Flow-private until the page
    is handed it, exactly like a clone. */
 static lxb_dom_node_t *range_new_fragment(lxb_dom_node_t *of)
 {
     lxb_dom_document_fragment_t *f;
 
-    DCHECK(of != NULL, "§5.5 asked for a fragment on no document");
+    DCHECK(of != NULL, "§5.6 asked for a fragment on no document");
     f = lxb_dom_document_fragment_interface_create(of->owner_document);
-    CHECK(f != NULL, "§5.5: the Lexbor fragment allocation failed — handing the page a null it cannot tell "
+    CHECK(f != NULL, "§5.6: the Lexbor fragment allocation failed — handing the page a null it cannot tell "
                      "from a fragment it never asked for is not an option");
     dom_cow_note_created(lxb_dom_interface_node(f));
     return lxb_dom_interface_node(f);
@@ -900,11 +900,11 @@ static void range_delete_data(JSContext *ctx, lxb_dom_node_t *n, uint32_t offset
 {
     JSValue r = node_cd_replace_data(ctx, n, offset, count, "", 0);
 
-    DCHECK(!JS_IsException(r), "§5.5 handed §4.10 an offset past the node it had just measured");
+    DCHECK(!JS_IsException(r), "§5.6 handed §4.10 an offset past the node it had just measured");
     JS_FreeValue(ctx, r);
 }
 
-/* §5.5 extract steps 12-14 / deleteContents steps 5-7 — WHERE THE RANGE LANDS. Written once because the two
+/* §5.6 extract steps 12-14 / deleteContents steps 5-7 — WHERE THE RANGE LANDS. Written once because the two
    algorithms state it identically, down to the note explaining why referenceNode's parent cannot be null. */
 static void range_collapse_point(lxb_dom_node_t *sn, lxb_dom_node_t *en, uint32_t so,
                                  lxb_dom_node_t **new_node, uint32_t *new_off)
@@ -918,7 +918,7 @@ static void range_collapse_point(lxb_dom_node_t *sn, lxb_dom_node_t *en, uint32_
         lxb_dom_node_t *ref = sn;
         while (ref->parent && !node_is_inclusive_ancestor(ref->parent, en))
             ref = ref->parent;
-        DCHECK(ref->parent != NULL, "§5.5's collapse point walked to a parentless node — it would be the "
+        DCHECK(ref->parent != NULL, "§5.6's collapse point walked to a parentless node — it would be the "
                                     "range's root, and a root is an inclusive ancestor of the end node, so "
                                     "the loop above cannot have reached it");
         *new_node = ref->parent;
@@ -936,50 +936,50 @@ static void range_collapse_point(lxb_dom_node_t *sn, lxb_dom_node_t *en, uint32_
    the algorithm's own stage block is declared here, inside this member's, and node.c's body runs in it — the
    same delegation surroundContents' step 3 makes for `extract`, and for the same reason. */
 #define RX_STAGES(X) \
-    X(RX_ENTER,     "DOM §5.5 extract steps 1-4.1 / clone the contents steps 1-4.1 (the fragment, the collapsed " \
+    X(RX_ENTER,     "DOM §5.6 extract steps 1-4.1 / clone the contents steps 1-4.1 (the fragment, the collapsed " \
                     "range, and — both ends in one CharacterData node — a clone of the start node)") \
-    X(RX_ENTER_CLONED, "DOM §5.5 extract steps 4.2-4.3 / clone the contents steps 4.2-4.3 (the clone's data; " \
+    X(RX_ENTER_CLONED, "DOM §5.6 extract steps 4.2-4.3 / clone the contents steps 4.2-4.3 (the clone's data; " \
                     "append it to fragment)") \
-    X(RX_ENTER_APPENDED, "DOM §5.5 extract steps 4.4-4.5 / clone the contents step 4.4 (extracting, emptying " \
+    X(RX_ENTER_APPENDED, "DOM §5.6 extract steps 4.4-4.5 / clone the contents step 4.4 (extracting, emptying " \
                     "what it took; return fragment)") \
-    X(RX_LOCATE,    "DOM §5.5 extract steps 5-15 / clone the contents steps 5-11 (the common ancestor, the two " \
+    X(RX_LOCATE,    "DOM §5.6 extract steps 5-15 / clone the contents steps 5-11 (the common ancestor, the two " \
                     "partially contained children, the contained children, the doctype check — and, extracting " \
                     "only, where the range lands)") \
-    X(RX_FIRST,     "DOM §5.5 extract steps 16.1 and 17.1 / clone the contents steps 12.1 and 13.1 (a clone of " \
+    X(RX_FIRST,     "DOM §5.6 extract steps 16.1 and 17.1 / clone the contents steps 12.1 and 13.1 (a clone of " \
                     "the first partially contained child)") \
-    X(RX_FIRST_CLONED, "DOM §5.5 extract steps 16.2-16.3 and 17.2 / clone the contents steps 12.2-12.3 and " \
+    X(RX_FIRST_CLONED, "DOM §5.6 extract steps 16.2-16.3 and 17.2 / clone the contents steps 12.2-12.3 and " \
                     "13.2 (the clone's data; append the clone to fragment)") \
-    X(RX_FIRST_APPENDED, "DOM §5.5 extract steps 16.4 and 17.3-17.4 / clone the contents steps 13.3-13.4 " \
+    X(RX_FIRST_APPENDED, "DOM §5.6 extract steps 16.4 and 17.3-17.4 / clone the contents steps 13.3-13.4 " \
                     "(extracting, emptying what it took; or the subrange whose fragment the clone receives)") \
-    X(RX_CONTAINED, "DOM §5.5 extract step 18 / clone the contents step 14.1 (one contained child per step: " \
+    X(RX_CONTAINED, "DOM §5.6 extract step 18 / clone the contents step 14.1 (one contained child per step: " \
                     "extract APPENDS it, clone the contents clones it with subtree set to true)") \
-    X(RX_CONTAINED_CLONED, "DOM §5.5 clone the contents step 14.2 (append the cloned contained child to " \
+    X(RX_CONTAINED_CLONED, "DOM §5.6 clone the contents step 14.2 (append the cloned contained child to " \
                     "fragment)") \
-    X(RX_LAST,      "DOM §5.5 extract steps 19.1 and 20.1 / clone the contents steps 15.1 and 16.1 (a clone of " \
+    X(RX_LAST,      "DOM §5.6 extract steps 19.1 and 20.1 / clone the contents steps 15.1 and 16.1 (a clone of " \
                     "the last partially contained child)") \
-    X(RX_LAST_CLONED, "DOM §5.5 extract steps 19.2-19.3 and 20.2 / clone the contents steps 15.2-15.3 and " \
+    X(RX_LAST_CLONED, "DOM §5.6 extract steps 19.2-19.3 and 20.2 / clone the contents steps 15.2-15.3 and " \
                     "16.2 (the clone's data; append the clone to fragment)") \
-    X(RX_LAST_APPENDED, "DOM §5.5 extract steps 19.4 and 20.3-20.4 / clone the contents steps 16.3-16.4 " \
+    X(RX_LAST_APPENDED, "DOM §5.6 extract steps 19.4 and 20.3-20.4 / clone the contents steps 16.3-16.4 " \
                     "(extracting, emptying what it took; or the subrange whose fragment the clone receives)") \
-    X(RX_LEAVE,     "DOM §5.5 extract step 21 / clone the contents step 17 (return fragment — a subrange's " \
+    X(RX_LEAVE,     "DOM §5.6 extract step 21 / clone the contents step 17 (return fragment — a subrange's " \
                     "fragment is appended to its clone on the way out)") \
-    X(RX_LEFT,      "DOM §5.5 extract steps 17.5 and 20.5 / clone the contents steps 13.5 and 16.5 (subfragment " \
+    X(RX_LEFT,      "DOM §5.6 extract steps 17.5 and 20.5 / clone the contents steps 13.5 and 16.5 (subfragment " \
                     "is appended to clone: the parent range resumes)") \
-    NODE_INSERT_ALGO_STAGES(X, RX_IN, "DOM §5.5 extract / clone the contents: append to fragment or clone → " \
+    NODE_INSERT_ALGO_STAGES(X, RX_IN, "DOM §5.6 extract / clone the contents: append to fragment or clone → " \
                     "DOM §4.2.3 pre-insert step 4") \
-    NODE_CLONE_ALGO_STAGES(X, RX_CLONE, "DOM §5.5 extract / clone the contents: `a clone of` a boundary node " \
+    NODE_CLONE_ALGO_STAGES(X, RX_CLONE, "DOM §5.6 extract / clone the contents: `a clone of` a boundary node " \
                     "or a contained child")
-/* DOM §5.5 "insert a node into a live range", as a step machine insertNode and surroundContents' step 5 run:
+/* DOM §5.6 "insert a node into a live range", as a step machine insertNode and surroundContents' step 5 run:
    step 7's split, step 9's removal and step 12's pre-insert are each the DOM machine for that algorithm. */
 #define RANGE_INSERT_ALGO_STAGES(X, P, W) \
-    NODE_SPLIT_ALGO_STAGES(X, P##_SP, W " → DOM §5.5 insert a node into a live range step 7") \
-    X(P##_SPLIT, W " → DOM §5.5 insert a node into a live range steps 8-9 (node is referenceNode; node's parent)") \
-    NODE_REMOVE_ALGO_STAGES(X, P##_RM, W " → DOM §5.5 insert a node into a live range step 9") \
-    X(P##_LOCATE, W " → DOM §5.5 insert a node into a live range steps 10-12 (newOffset; pre-insert node into " \
+    NODE_SPLIT_ALGO_STAGES(X, P##_SP, W " → DOM §5.6 insert a node into a live range step 7") \
+    X(P##_SPLIT, W " → DOM §5.6 insert a node into a live range steps 8-9 (node is referenceNode; node's parent)") \
+    NODE_REMOVE_ALGO_STAGES(X, P##_RM, W " → DOM §5.6 insert a node into a live range step 9") \
+    X(P##_LOCATE, W " → DOM §5.6 insert a node into a live range steps 10-12 (newOffset; pre-insert node into " \
                   "parent before referenceNode)") \
-    NODE_INSERT_ALGO_STAGES(X, P##_IN, W " → DOM §5.5 insert a node into a live range step 12 → DOM §4.2.3 " \
+    NODE_INSERT_ALGO_STAGES(X, P##_IN, W " → DOM §5.6 insert a node into a live range step 12 → DOM §4.2.3 " \
                             "pre-insert step 4") \
-    X(P##_END, W " → DOM §5.5 insert a node into a live range step 13 (a collapsed range's end)")
+    X(P##_END, W " → DOM §5.6 insert a node into a live range step 13 (a collapsed range's end)")
 enum { RANGE_INSERT_ALGO_STAGES(JS_STEP_STAGE_ENUM, RI_PHASE, "") RI_PHASE_N };
 typedef struct RangeInsertState {
     lxb_dom_node_t *node, *parent, *ref;   /* step 5's parent, steps 2-4's referenceNode */
@@ -997,34 +997,34 @@ typedef struct RangeInsertState {
    extraction body is therefore written against a BASE: `hdr->stage - base` is its phase, and the two callers
    pass the base of the block they declared. */
 #define RS_STAGES(X) \
-    X(RS_CHECK,   "DOM §5.5 surroundContents steps 1-2 (the partially contained non-Text node, and what " \
+    X(RS_CHECK,   "DOM §5.6 surroundContents steps 1-2 (the partially contained non-Text node, and what " \
                   "newParent may be)") \
-    X(RS_X_ENTER,     "DOM §5.5 surroundContents step 3 → extract steps 1-4.1") \
-    X(RS_X_ENTER_CLONED, "DOM §5.5 surroundContents step 3 → extract steps 4.2-4.3") \
-    X(RS_X_ENTER_APPENDED, "DOM §5.5 surroundContents step 3 → extract steps 4.4-4.5") \
-    X(RS_X_LOCATE,    "DOM §5.5 surroundContents step 3 → extract steps 5-15") \
-    X(RS_X_FIRST,     "DOM §5.5 surroundContents step 3 → extract steps 16.1 and 17.1") \
-    X(RS_X_FIRST_CLONED, "DOM §5.5 surroundContents step 3 → extract steps 16.2-16.3 and 17.2") \
-    X(RS_X_FIRST_APPENDED, "DOM §5.5 surroundContents step 3 → extract steps 16.4 and 17.3-17.4") \
-    X(RS_X_CONTAINED, "DOM §5.5 surroundContents step 3 → extract step 18, one contained child per step") \
-    X(RS_X_CONTAINED_CLONED, "DOM §5.5 surroundContents step 3 → extract step 18 (an extraction MOVES a " \
+    X(RS_X_ENTER,     "DOM §5.6 surroundContents step 3 → extract steps 1-4.1") \
+    X(RS_X_ENTER_CLONED, "DOM §5.6 surroundContents step 3 → extract steps 4.2-4.3") \
+    X(RS_X_ENTER_APPENDED, "DOM §5.6 surroundContents step 3 → extract steps 4.4-4.5") \
+    X(RS_X_LOCATE,    "DOM §5.6 surroundContents step 3 → extract steps 5-15") \
+    X(RS_X_FIRST,     "DOM §5.6 surroundContents step 3 → extract steps 16.1 and 17.1") \
+    X(RS_X_FIRST_CLONED, "DOM §5.6 surroundContents step 3 → extract steps 16.2-16.3 and 17.2") \
+    X(RS_X_FIRST_APPENDED, "DOM §5.6 surroundContents step 3 → extract steps 16.4 and 17.3-17.4") \
+    X(RS_X_CONTAINED, "DOM §5.6 surroundContents step 3 → extract step 18, one contained child per step") \
+    X(RS_X_CONTAINED_CLONED, "DOM §5.6 surroundContents step 3 → extract step 18 (an extraction MOVES a " \
                   "contained child, so this stage is the one its clone-the-contents twin rests at)") \
-    X(RS_X_LAST,      "DOM §5.5 surroundContents step 3 → extract steps 19.1 and 20.1") \
-    X(RS_X_LAST_CLONED, "DOM §5.5 surroundContents step 3 → extract steps 19.2-19.3 and 20.2") \
-    X(RS_X_LAST_APPENDED, "DOM §5.5 surroundContents step 3 → extract steps 19.4 and 20.3-20.4") \
-    X(RS_X_LEAVE,     "DOM §5.5 surroundContents step 3 → extract step 21") \
-    X(RS_X_LEFT,      "DOM §5.5 surroundContents step 3 → extract steps 17.5 and 20.5") \
-    NODE_INSERT_ALGO_STAGES(X, RS_X_IN, "DOM §5.5 surroundContents step 3 → extract: append → DOM §4.2.3 " \
+    X(RS_X_LAST,      "DOM §5.6 surroundContents step 3 → extract steps 19.1 and 20.1") \
+    X(RS_X_LAST_CLONED, "DOM §5.6 surroundContents step 3 → extract steps 19.2-19.3 and 20.2") \
+    X(RS_X_LAST_APPENDED, "DOM §5.6 surroundContents step 3 → extract steps 19.4 and 20.3-20.4") \
+    X(RS_X_LEAVE,     "DOM §5.6 surroundContents step 3 → extract step 21") \
+    X(RS_X_LEFT,      "DOM §5.6 surroundContents step 3 → extract steps 17.5 and 20.5") \
+    NODE_INSERT_ALGO_STAGES(X, RS_X_IN, "DOM §5.6 surroundContents step 3 → extract: append → DOM §4.2.3 " \
                   "pre-insert step 4") \
-    NODE_CLONE_ALGO_STAGES(X, RS_X_CLONE, "DOM §5.5 surroundContents step 3 → extract: `a clone of` a " \
+    NODE_CLONE_ALGO_STAGES(X, RS_X_CLONE, "DOM §5.6 surroundContents step 3 → extract: `a clone of` a " \
                   "partially contained boundary node") \
-    X(RS_EMPTY,   "DOM §5.5 surroundContents step 4 (if newParent has children, replace all with null within it)") \
-    NODE_REPLACE_ALL_ALGO_STAGES(X, RS_RA, "DOM §5.5 surroundContents step 4") \
-    X(RS_INSERT,  "DOM §5.5 surroundContents step 5 (insert newParent into this)") \
-    RANGE_INSERT_ALGO_STAGES(X, RS_RI, "DOM §5.5 surroundContents step 5") \
-    X(RS_APPEND,  "DOM §5.5 surroundContents step 6 (append fragment to newParent)") \
-    NODE_INSERT_ALGO_STAGES(X, RS_IN, "DOM §5.5 surroundContents step 6 → DOM §4.2.3 pre-insert step 4") \
-    X(RS_SELECT,  "DOM §5.5 surroundContents step 7 (select newParent within this)")
+    X(RS_EMPTY,   "DOM §5.6 surroundContents step 4 (if newParent has children, replace all with null within it)") \
+    NODE_REPLACE_ALL_ALGO_STAGES(X, RS_RA, "DOM §5.6 surroundContents step 4") \
+    X(RS_INSERT,  "DOM §5.6 surroundContents step 5 (insert newParent into this)") \
+    RANGE_INSERT_ALGO_STAGES(X, RS_RI, "DOM §5.6 surroundContents step 5") \
+    X(RS_APPEND,  "DOM §5.6 surroundContents step 6 (append fragment to newParent)") \
+    NODE_INSERT_ALGO_STAGES(X, RS_IN, "DOM §5.6 surroundContents step 6 → DOM §4.2.3 pre-insert step 4") \
+    X(RS_SELECT,  "DOM §5.6 surroundContents step 7 (select newParent within this)")
 /* TWO ENUMS, EACH BASED AT IDL_STEP_FIRST, because each is a DECLARATION's own stage block and `steps[0]` is
    the stage a member is entered at. Numbering surroundContents' block after the extraction's would leave its
    first stage naming the extraction's first step, which is a label that lies about where a parked flow is. */
@@ -1044,7 +1044,7 @@ static const char *const RX_STEPS[] = { RX_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 /* WHICH OF THE TWO ALGORITHMS ONE BODY IS RUNNING. Spelled in full because §4.4's own algorithm now
    declares stages in this member's block: `RX_CLONE_ROOT` is a step of `clone a node` and this is a
-   member of §5.5, and one prefix for both would read as if the two were related. */
+   member of §5.6, and one prefix for both would read as if the two were related. */
 enum { RX_EXTRACT = 0, RX_CLONE_CONTENTS };
 
 /* ONE LEVEL OF THE SPEC'S RECURSION. Its boundary points are the four values step 3 snapshots, not a live
@@ -1099,7 +1099,7 @@ static RxFrame *rx_push(JSContext *ctx, RxState *s)
     if (s->sp == s->cap) {
         int want = s->cap ? s->cap * 2 : 4;
         RxFrame *a = js_realloc(ctx, s->f, sizeof(RxFrame) * (size_t)want);
-        CHECK(a != NULL, "§5.5's extract could not grow its frame stack — the spine between a boundary point "
+        CHECK(a != NULL, "§5.6's extract could not grow its frame stack — the spine between a boundary point "
                          "and the common ancestor is the page's depth, and dropping a level would silently "
                          "extract part of a subtree");
         s->f = a;
@@ -1115,7 +1115,7 @@ static void rx_contained_add(JSContext *ctx, RxFrame *f, lxb_dom_node_t *n)
     if (f->nc == f->ccap) {
         int want = f->ccap ? f->ccap * 2 : 8;
         lxb_dom_node_t **a = js_realloc(ctx, f->contained, sizeof(*a) * (size_t)want);
-        CHECK(a != NULL, "§5.5's extract could not grow its contained-children list");
+        CHECK(a != NULL, "§5.6's extract could not grow its contained-children list");
         f->contained = a;
         f->ccap = want;
     }
@@ -1127,7 +1127,7 @@ static void rx_contained_add(JSContext *ctx, RxFrame *f, lxb_dom_node_t *n)
    it took bytes from. Everything else is one algorithm. */
 /* `base` is where this caller's copy of the stage block starts; the phase is the offset into it. */
 #define RXS(x) (base + ((x) - RX_ENTER))
-/* §5.5's "append node to parent": DOM §4.2.3 pre-insert, in this caller's insert block, resuming at `after`. */
+/* §5.6's "append node to parent": DOM §4.2.3 pre-insert, in this caller's insert block, resuming at `after`. */
 static int rx_append(JSContext *ctx, JSStepHdr *hdr, RxState *s, lxb_dom_node_t *node, lxb_dom_node_t *parent,
                      int base, int after)
 {
@@ -1156,7 +1156,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
        the clone's are node.c's. The algorithm points the stage back at the site that started it. */
     if (hdr->stage >= RXS(RX_CLONE_ROOT)) {
         DCHECK(hdr->stage <= RXS(RX_CLONE_LEAVE),
-               "§5.5 resumed past the stage block it declared for `clone a node` — the algorithm's six stages "
+               "§5.6 resumed past the stage block it declared for `clone a node` — the algorithm's six stages "
                "are the LAST of this member's, so there is nothing above them to resume into");
         return node_clone_run(ctx, hdr, &s->nc, RXS(RX_CLONE_ROOT));
     }
@@ -1171,7 +1171,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
         if (f->sn == f->en && f->so == f->eo) { hdr->stage = RXS(RX_LEAVE); return JS_STEP_YIELD; }   /* STEP 2 */
         if (f->sn == f->en && node_is_chardata(f->sn)) {                      /* STEP 4.1 */
             /* NULL IS §4.4's `document` DEFAULT AT ALL FOUR OF THIS FILE'S CLONES — "node's node document".
-               §5.5's steps say "a clone of originalStartNode" and "a clone of contained child with subtree set
+               §5.6's steps say "a clone of originalStartNode" and "a clone of contained child with subtree set
                to true" and name no document, so every copy an extraction makes belongs to the tree the range
                is over; §4.5's importNode is the one member that names one. */
             node_clone_start(hdr, &s->nc, f->sn, NULL, false, RXS(RX_CLONE_ROOT), RXS(RX_ENTER_CLONED));
@@ -1236,7 +1236,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
 
     case RX_FIRST_CLONED:
         if (node_is_chardata(f->first_pcc)) {                                 /* STEPS 16.2-16.3 */
-            DCHECK(f->first_pcc == f->sn, "§5.5's note says a CharacterData first partially contained child IS "
+            DCHECK(f->first_pcc == f->sn, "§5.6's note says a CharacterData first partially contained child IS "
                                           "the original start node, and this one is not");
             range_clone_data(s->nc.copy, f->sn, f->so, node_length(f->sn));
         }
@@ -1293,7 +1293,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
 
     case RX_LAST_CLONED:
         if (node_is_chardata(f->last_pcc)) {                                  /* STEPS 19.2-19.3 */
-            DCHECK(f->last_pcc == f->en, "§5.5's note says a CharacterData last partially contained child IS "
+            DCHECK(f->last_pcc == f->en, "§5.6's note says a CharacterData last partially contained child IS "
                                          "the original end node, and this one is not");
             range_clone_data(s->nc.copy, f->en, 0, f->eo);
         }
@@ -1329,7 +1329,7 @@ static int rx_run(JSContext *ctx, JSStepHdr *hdr, RxState *s, int move, int base
         return rx_append(ctx, hdr, s, f->frag, f->into, base, RXS(RX_LEFT));
 
     default:
-        DCHECK(hdr->stage == RXS(RX_LEFT), "§5.5's extract resumed into a stage it does not have");
+        DCHECK(hdr->stage == RXS(RX_LEFT), "§5.6's extract resumed into a stage it does not have");
         hdr->stage = f->after;
         js_free(ctx, f->contained);   /* the allocator rx_contained_add grew it with, and the one v->buf uses */
         f->contained = NULL;
@@ -1359,7 +1359,7 @@ static const char *rx_script_forbidden(int stage, const void *st)
 /* No release: the frame stack, each frame's contained-children list and the clone's own level stack are all
    rx_visit's, and the teardown discharges that one list. */
 static const IdlStepDecl RANGE_EXTRACT = { rx_step, sizeof(RxState), rx_visit, NULL,
-                                           "DOM §5.5 extract a live range / clone the contents of a live range",
+                                           "DOM §5.6 extract a live range / clone the contents of a live range",
                                            RX_STEPS, .script_forbidden = rx_script_forbidden };
 
 /* ---- deleteContents ------------------------------------------------------------------------------------- */
@@ -1369,14 +1369,14 @@ static const IdlStepDecl RANGE_EXTRACT = { rx_step, sizeof(RxState), rx_visit, N
    the spine extract descends is exactly what that omission rule replaces. Writing it as extract-and-discard
    would build a fragment the page never sees and clone nodes nobody reads. */
 #define RD_STAGES(X) \
-    X(RD_ENTER,   "DOM §5.5 deleteContents steps 1-3 (the collapsed range and the both-ends-in-one-" \
+    X(RD_ENTER,   "DOM §5.6 deleteContents steps 1-3 (the collapsed range and the both-ends-in-one-" \
                   "CharacterData-node case)") \
-    X(RD_COLLECT, "DOM §5.5 deleteContents step 4 (the nodes contained in the range whose parent is not, one " \
+    X(RD_COLLECT, "DOM §5.6 deleteContents step 4 (the nodes contained in the range whose parent is not, one " \
                   "node per step)") \
-    X(RD_PLACE,   "DOM §5.5 deleteContents steps 5-9 (where the range lands, and the start node's tail)") \
-    X(RD_REMOVE,  "DOM §5.5 deleteContents step 10 (the next collected node to remove)") \
-    NODE_REMOVE_ALGO_STAGES(X, RD_RM, "DOM §5.5 deleteContents step 10") \
-    X(RD_TAIL,    "DOM §5.5 deleteContents step 11 (the end node's head)")
+    X(RD_PLACE,   "DOM §5.6 deleteContents steps 5-9 (where the range lands, and the start node's tail)") \
+    X(RD_REMOVE,  "DOM §5.6 deleteContents step 10 (the next collected node to remove)") \
+    NODE_REMOVE_ALGO_STAGES(X, RD_RM, "DOM §5.6 deleteContents step 10") \
+    X(RD_TAIL,    "DOM §5.6 deleteContents step 11 (the end node's head)")
 enum { IDL_STEP_STAGE_BASE(RD_STAGES) RD_STAGES(JS_STEP_STAGE_ENUM) };
 const char *const RANGE_DEL_STEPS[] = { RD_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -1391,7 +1391,7 @@ void range_del_visit(JSContext *ctx, void *st, JSStepVisit *v)
 int range_del_step(JSContext *ctx, JSStepHdr *hdr, RangeDelState *s, JSValueConst range, const RangeBounds *b,
                    JSValue *presult)
 {
-    DCHECK(b != NULL, "§5.5's deleteContents stepped with no bounds — the caller resolves the subject before "
+    DCHECK(b != NULL, "§5.6's deleteContents stepped with no bounds — the caller resolves the subject before "
                       "every step and an unresolvable one is its own abrupt, not this machine's");
 
     if (hdr->stage >= RD_RM_RANGES && hdr->stage < RD_RM_RANGES + NODE_REMOVE_PHASE_N)
@@ -1422,7 +1422,7 @@ int range_del_step(JSContext *ctx, JSStepHdr *hdr, RangeDelState *s, JSValueCons
             if (s->n == s->cap) {
                 int want = s->cap ? s->cap * 2 : 8;
                 lxb_dom_node_t **a = js_realloc(ctx, s->list, sizeof(*a) * (size_t)want);
-                CHECK(a != NULL, "§5.5's deleteContents could not grow its removal list — a dropped entry is a "
+                CHECK(a != NULL, "§5.6's deleteContents could not grow its removal list — a dropped entry is a "
                                  "node the page asked to delete and still has");
                 s->list = a;
                 s->cap = want;
@@ -1458,7 +1458,7 @@ int range_del_step(JSContext *ctx, JSStepHdr *hdr, RangeDelState *s, JSValueCons
         return JS_STEP_YIELD;
 
     default:
-        DCHECK(hdr->stage == RD_TAIL, "§5.5's deleteContents resumed into a stage it does not have");
+        DCHECK(hdr->stage == RD_TAIL, "§5.6's deleteContents resumed into a stage it does not have");
         if (node_is_chardata(s->en))                                                         /* STEP 11 */
             range_delete_data(ctx, s->en, 0, s->eo);
         *presult = JS_UNDEFINED;
@@ -1466,7 +1466,7 @@ int range_del_step(JSContext *ctx, JSStepHdr *hdr, RangeDelState *s, JSValueCons
     }
 }
 
-/* §5.5's OWN member: the subject is the receiver. */
+/* §5.6's OWN member: the subject is the receiver. */
 static int rd_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
                    JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
 {
@@ -1480,7 +1480,7 @@ static int rd_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
 
 /* No release: the removal list is range_del_visit's, discharged with the rest. */
 static const IdlStepDecl RANGE_DELETE = { rd_step, sizeof(RdState), range_del_visit, NULL,
-                                          "DOM §5.5 Range.deleteContents()", RANGE_DEL_STEPS };
+                                          "DOM §5.6 Range.deleteContents()", RANGE_DEL_STEPS };
 
 /* ---- insertNode ----------------------------------------------------------------------------------------- */
 
@@ -1559,7 +1559,7 @@ static int range_insert_run(JSContext *ctx, JSStepHdr *hdr, RangeInsertState *s,
         return JS_STEP_YIELD;
 
     default:
-        DFAILF("DOM §5.5 insert a node into a live range resumed at phase %d, outside its block", phase);
+        DFAILF("DOM §5.6 insert a node into a live range resumed at phase %d, outside its block", phase);
         return JS_STEP_ABRUPT;
     }
 }
@@ -1577,11 +1577,11 @@ static const char *range_insert_script_forbidden(int stage, int base)
     return why ? why : node_insert_script_forbidden(stage, base + RI_PHASE_IN_TAKE);
 }
 
-/* §5.5 `[CEReactions] undefined insertNode(Node node)`: insert node into this. */
+/* §5.6 `[CEReactions] undefined insertNode(Node node)`: insert node into this. */
 #define RIN_STAGES(X) \
-    X(RIN_START,  "DOM §5.5 insertNode → insert a node into a live range steps 1-7") \
-    RANGE_INSERT_ALGO_STAGES(X, RIN, "DOM §5.5 insertNode") \
-    X(RIN_RETURN, "DOM §5.5 insertNode (return)")
+    X(RIN_START,  "DOM §5.6 insertNode → insert a node into a live range steps 1-7") \
+    RANGE_INSERT_ALGO_STAGES(X, RIN, "DOM §5.6 insertNode") \
+    X(RIN_RETURN, "DOM §5.6 insertNode (return)")
 enum { IDL_STEP_STAGE_BASE(RIN_STAGES) RIN_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const RIN_STEPS[] = { RIN_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -1613,7 +1613,7 @@ static int rin_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueC
 }
 
 static const IdlStepDecl RANGE_INSERT = { rin_step, sizeof(RangeInsertState), rin_visit, NULL,
-                                          "DOM §5.5 Range.insertNode(node)", RIN_STEPS,
+                                          "DOM §5.6 Range.insertNode(node)", RIN_STEPS,
                                           .script_forbidden = rin_script_forbidden };
 
 /* ---- surroundContents ----------------------------------------------------------------------------------- */
@@ -1690,7 +1690,7 @@ static int rs_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
         int r = rx_run(ctx, hdr, &s->rx, 1, RS_X_ENTER, &sub);
         if (r != JS_STEP_DONE) return r;
         s->frag = node_of(sub);
-        DCHECK(s->frag != NULL, "§5.5's extraction produced something that is not a fragment");
+        DCHECK(s->frag != NULL, "§5.6's extraction produced something that is not a fragment");
         JS_FreeValue(ctx, sub);
         hdr->stage = RS_EMPTY;
         return JS_STEP_YIELD;
@@ -1712,11 +1712,11 @@ static int rs_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
     if (hdr->stage == RS_APPEND)                                                               /* STEP 6 */
         return node_pre_insert_start(ctx, hdr, &s->in, s->frag, np, NULL, RS_IN_TAKE, RS_SELECT) ? JS_STEP_YIELD
                                                                                                : JS_STEP_ABRUPT;
-    DCHECK(hdr->stage == RS_SELECT, "§5.5's surroundContents resumed into a stage it does not have");
+    DCHECK(hdr->stage == RS_SELECT, "§5.6's surroundContents resumed into a stage it does not have");
     {                                                                                          /* STEP 7 */
         JSValue pw;
         uint32_t i = node_index(np);
-        DCHECK(np->parent != NULL, "§5.5 step 5 has just inserted newParent, so it has a parent");
+        DCHECK(np->parent != NULL, "§5.6 step 5 has just inserted newParent, so it has a parent");
         pw = node_wrap(ctx, np->parent);
         bounds_set_start(ctx, hdr->this_val, pw, i);
         bounds_set_end(ctx, hdr->this_val, pw, i + 1);
@@ -1738,7 +1738,7 @@ static const char *rs_script_forbidden(int stage, const void *st)
 }
 
 static const IdlStepDecl RANGE_SURROUND = { rs_step, sizeof(RsState), rs_visit, NULL,
-                                            "DOM §5.5 Range.surroundContents(newParent)", RS_STEPS,
+                                            "DOM §5.6 Range.surroundContents(newParent)", RS_STEPS,
                                             .script_forbidden = rs_script_forbidden };
 
 /* ---- HTML §8.5.8 "The createContextualFragment() method" -------------------------------------------------
@@ -1807,9 +1807,9 @@ static int js_range_contextual_fragment(JSContext *ctx, JSStepHdr *hdr, void *st
         node = bounds_start(b);                                         /* STEP 2 */
         DCHECK(node != NULL,
                "HTML §8.5.8 \"The createContextualFragment() method\" step 2 read a Range's start node and "
-               "found none — §5.5 gives every live range two "
+               "found none — §5.6 gives every live range two "
                "boundary points at construction and every setter replaces rather than clears one, so a null "
-               "here is a range this engine built and DOM §5.5 cannot describe");
+               "here is a range this engine built and DOM §5.6 cannot describe");
         doc = node->owner_document;
         /* STEPS 3, 4 AND 5. `element` starts null; an Element start node IS the context, and a Text or a
            Comment contributes its PARENT ELEMENT — DOM §4.4's "parent element" is the parent if it is an
@@ -1901,14 +1901,14 @@ static const IdlStepDecl RANGE_CONTEXTUAL_FRAGMENT = {
  *
  * THE PARENT CLAUSE IS WHAT MAKES THE LIST A COVER RATHER THAN A PILE: an element whose parent is also
  * selected is already inside its parent's border area, so including it again would double-count it. "Selected
- * by the range" is DOM §5.5's CONTAINED IN, which `range_contains` above already decides.
+ * by the range" is DOM §5.6's CONTAINED IN, which `range_contains` above already decides.
  *
  * The text rule's bounds "are computed using font metrics; thus, for horizontal writing, the vertical dimension
  * of each box is determined by the font ascent and descent, and the horizontal dimension by the text advance
  * width", which are CSS 2.2 §9.4.2's line boxes' own measurements, so core/dom/element_view.h answers them from
  * core/layout/line_box.h as it answers an element's. */
 
-/* CSSOM View §9 "Extensions to the Range Interface"'s "the range is not in the document" — DOM §5.5 makes a
+/* CSSOM View §9 "Extensions to the Range Interface"'s "the range is not in the document" — DOM §5.6 makes a
    live range's root "the root of its start node", so a range whose nodes hang off a DocumentFragment or a
    detached subtree has a root that is not a Document and every user agent answers it with an empty list. The
    per-ELEMENT questions (is it being rendered, does it generate a box) are CSSOM View §6 "Extensions to the
@@ -1921,7 +1921,7 @@ static bool range_in_document(const RangeBounds *b)
 /* CSSOM View §9 "Extensions to the Range Interface"'s TEXT rule's own condition — "for each Text node
    SELECTED OR PARTIALLY SELECTED by the range (INCLUDING WHEN THE BOUNDARY-POINTS ARE IDENTICAL)". The
    parenthesis is a third case and not a restatement: a collapsed range inside a Text node contains it under
-   neither of DOM §5.5's two predicates (a node is not contained in a range whose boundary points are both
+   neither of DOM §5.6's two predicates (a node is not contained in a range whose boundary points are both
    inside it, and it is not partially contained either, since it is an inclusive ancestor of BOTH boundary
    nodes), and CSSOM View §9 still says a rectangle is included for it — which is what makes a collapsed
    range's `getBoundingClientRect` a caret position in every user agent. */
@@ -1954,7 +1954,7 @@ static size_t range_rect_members(const RangeBounds *b, RangeMember **out)
 
     *out = NULL;
     if (!range_in_document(b)) return 0;
-    /* The walk is over the common ancestor and not the document: DOM §5.5's "contained in" places both of a
+    /* The walk is over the common ancestor and not the document: DOM §5.6's "contained in" places both of a
        contained node's boundary points inside the range, so no node outside `commonAncestorContainer` can be
        contained or partially contained. */
     root = common_ancestor(sn, en);
@@ -2140,7 +2140,7 @@ static const IdlStepDecl RANGE_RECTS_STEP = {
 
 /* ---- DECLARATION AND INSTALL ---------------------------------------------------------------------------- */
 
-/* DOM §5.5 Interface Range's four comparison constants, on both the interface object and the prototype —
+/* DOM §5.6 Interface Range's four comparison constants, on both the interface object and the prototype —
    which is where Web IDL §3.7.5 Constants puts an interface's constants, and the two targets are why one table
    is installed twice below. Web IDL §3.7.4 Named properties object is the number that stood here, and it
    resolves, so nothing reported it: a correct number under no title is the one shape an audit cannot see.
@@ -2174,7 +2174,7 @@ void range_init(JSContext *ctx)
        the next `_init` instead of being declared — which is exactly what would have caught the release that
        set the flag and never put it back. */
     DCHECK(g_live == NULL && g_live_n == 0 && g_live_cap == 0 && !g_live_closed,
-           "§5.5's live-range list is not where a fresh process would have left it — a previous agent in this "
+           "§5.6's live-range list is not where a fresh process would have left it — a previous agent in this "
            "process released this component and its last Range's finalizer never wound the list back, so this "
            "agent opens with a list that is already closed and an array it does not own");
     abstract_range_init(ctx);
@@ -2227,7 +2227,7 @@ void range_init(JSContext *ctx)
     idl_iface_brand(node_class_id());
     g_id_to_string = idl_method_id_step(ctx, NULL, 0, NULL, 0, &RANGE_TO_STRING, 0);
     idl_this_iface(range_is, "Range");
-    /* §5.5's five content-moving members. The three that take no argument declare none; surroundContents takes
+    /* §5.6's five content-moving members. The three that take no argument declare none; surroundContents takes
        a `Node newParent`, whose interface arm brands it before step 1 runs. */
     g_id_delete = idl_method_id_step(ctx, NULL, 0, NULL, 0, &RANGE_DELETE, 0);
     idl_this_iface(range_is, "Range");
@@ -2270,24 +2270,24 @@ void range_init(JSContext *ctx)
        row's release column, so `element` is the name whose pairing this declaration is the inverse of. Beside
        core/dom/selection.c's seventeen, which name `document` for the same reason.
        AND THE STANDARD IS NAMED IN EACH `what`, because these are read out of a report headed `element`, where
-       a bare §5.5 would be no standard at all. */
+       a bare §5.6 would be no standard at all. */
     agent_state_class("element", &g_range_class,
-                      "DOM §5.5's Range class, and this component's declaration latch");
+                      "DOM §5.6's Range class, and this component's declaration latch");
     for (k = 0; k < R_MEMBER_N; k++) agent_state_id("element", &g_id[k], R_WHAT[k]);
-    agent_state_id("element", &g_id_to_string, "DOM §5.5's stringifier step-machine declaration");
-    agent_state_id("element", &g_id_delete, "DOM §5.5's deleteContents step-machine declaration");
-    agent_state_id("element", &g_id_extract, "DOM §5.5's extractContents step-machine declaration");
+    agent_state_id("element", &g_id_to_string, "DOM §5.6's stringifier step-machine declaration");
+    agent_state_id("element", &g_id_delete, "DOM §5.6's deleteContents step-machine declaration");
+    agent_state_id("element", &g_id_extract, "DOM §5.6's extractContents step-machine declaration");
     agent_state_id("element", &g_id_clone_contents,
-                   "DOM §5.5's cloneContents step-machine declaration");
-    agent_state_id("element", &g_id_surround, "DOM §5.5's surroundContents step-machine declaration");
-    agent_state_id("element", &g_id_insert, "DOM §5.5's insertNode step-machine declaration");
+                   "DOM §5.6's cloneContents step-machine declaration");
+    agent_state_id("element", &g_id_surround, "DOM §5.6's surroundContents step-machine declaration");
+    agent_state_id("element", &g_id_insert, "DOM §5.6's insertNode step-machine declaration");
     agent_state_id("element", &g_id_client_rects,
                    "CSSOM VIEW §9 Extensions to the Range Interface's getClientRects declaration");
     agent_state_id("element", &g_id_bounding_rect,
                    "CSSOM VIEW §9 Extensions to the Range Interface's getBoundingClientRect declaration");
     agent_state_id("element", &g_id_contextual_fragment,
                    "HTML §8.5.8 The createContextualFragment() method's step-machine declaration");
-    agent_state_id("element", &g_id_ctor, "DOM §5.5 Interface Range's constructor declaration");
+    agent_state_id("element", &g_id_ctor, "DOM §5.6 Interface Range's constructor declaration");
     realm_declare_intrinsic(range_install_proto);
 }
 
@@ -2361,7 +2361,7 @@ void range_install(JSContext *ctx, JSValueConst global)
    frees the array. A list that is already empty is freed at once, which is the ordinary case. */
 void range_free(JSRuntime *rt)
 {
-    DCHECK(g_range_class != 0, "§5.5's Range was released in an agent that never declared it");
+    DCHECK(g_range_class != 0, "§5.6's Range was released in an agent that never declared it");
     g_live_closed = 1;
     range_live_drop();
     /* And the slots are not enumerated here any more. They are declared under `element` — this is
@@ -2375,7 +2375,7 @@ void range_free(JSRuntime *rt)
        return before re-registering it — and the pool entries still go back to -1 because the pool they index
        is the agent's. Only WHEN moves, and it moves LATER, which is the safe direction here: nothing between
        this line and element_free's last reads any of them, both collector entries reach their record through
-       JS_GetAnyOpaque rather than through g_range_class, and §5.5's live-range walk keeps answering until
+       JS_GetAnyOpaque rather than through g_range_class, and §5.6's live-range walk keeps answering until
        then.
        `g_live_closed` IS NOT AMONG THEM and stays here: it is the one slot whose value at the release column
        must be 1, so it is not declared to core/agent_state.h at all and range_live_drop's last finalizer is

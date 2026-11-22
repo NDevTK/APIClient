@@ -1,4 +1,4 @@
-/* DOM §5.2 boundary points, §5.3 AbstractRange, §5.4 StaticRange. See abstract_range.h. */
+/* DOM §5.2 boundary points, §5.3 AbstractRange, §5.5 StaticRange. See abstract_range.h. */
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
@@ -95,7 +95,7 @@ int boundary_position(lxb_dom_node_t *a, uint32_t ao, lxb_dom_node_t *b, uint32_
 
 /* ---- §5.3's GETTERS, OVER EITHER INTERFACE -------------------------------------------------------------- */
 
-/* The classes whose instances carry a RangeBounds. Two: §5.4's and §5.5's. */
+/* The classes whose instances carry a RangeBounds. Two: §5.5's and §5.6's. */
 #define ABSTRACT_RANGE_CLASSES 2
 static JSClassID g_bounds_classes[ABSTRACT_RANGE_CLASSES];
 static int g_bounds_class_n;
@@ -159,7 +159,7 @@ static JSValue js_abstract_range_get(JSContext *ctx, JSValueConst this_val, int 
     }
 }
 
-/* ---- §5.4 StaticRange ----------------------------------------------------------------------------------- */
+/* ---- §5.5 StaticRange ----------------------------------------------------------------------------------- */
 
 static JSClassID g_abstract_class, g_static_class;
 static int g_id_static_ctor = -1;
@@ -178,8 +178,8 @@ static void static_range_finalizer(JSRuntime *rt, JSValue val)
     (void)id;
     /* NOT `if (!b) return;`. Both mints — static_range_new and js_static_range_ctor — allocate the record and
        JS_SetOpaque it with nothing in between that allocates in the JS heap, so there is no window in which an
-       object of §5.4's class exists without one. */
-    DCHECK(b != NULL, "a StaticRange was finalized with no bounds record — both of §5.4's mints set the record "
+       object of §5.5's class exists without one. */
+    DCHECK(b != NULL, "a StaticRange was finalized with no bounds record — both of §5.5's mints set the record "
                       "with nothing in between that could collect, so this object was built somewhere else");
     range_bounds_release(rt, b);
     c_free_record(b);
@@ -203,11 +203,11 @@ JSValue static_range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSVa
     RangeBounds *b;
 
     DCHECK(!JS_IsNull(proto), "a StaticRange was built in a realm with no StaticRange.prototype");
-    DCHECK(sn != NULL && en != NULL, "§5.4 was asked for a static range at a boundary point that is not a node");
+    DCHECK(sn != NULL && en != NULL, "§5.5 was asked for a static range at a boundary point that is not a node");
     /* STEP 1, as the assertion it is for a caller that did not get its nodes from the page. */
     DCHECK(sn->type != LXB_DOM_NODE_TYPE_DOCUMENT_TYPE && sn->type != LXB_DOM_NODE_TYPE_ATTRIBUTE &&
            en->type != LXB_DOM_NODE_TYPE_DOCUMENT_TYPE && en->type != LXB_DOM_NODE_TYPE_ATTRIBUTE,
-           "§5.4 step 1 refuses a DocumentType or an Attr as a boundary point, and this caller states points "
+           "§5.5 step 1 refuses a DocumentType or an Attr as a boundary point, and this caller states points "
            "the tree gave it — so reaching here means an algorithm walked into one");
     obj = JS_NewObjectProtoClass(ctx, proto, g_static_class);
     JS_FreeValue(ctx, proto);
@@ -223,12 +223,12 @@ JSValue static_range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSVa
 
 /* THE OFFSET A `StaticRangeInit` CARRIES, REFUSED WHERE IT IS UNKNOWN — a MACRO so the abort stamps the
    member's own line, for the reason IDL_DCHECK_MEMBER is one.
-   DOM §5.4 Interface StaticRange BRANCHES ON NEITHER OFFSET. Its constructor has two steps, and the second is
+   DOM §5.5 Interface StaticRange BRANCHES ON NEITHER OFFSET. Its constructor has two steps, and the second is
    a pure set: "Set this’s start to (init["startContainer"], init["startOffset"]) and end to
    (init["endContainer"], init["endOffset"])". So an unknown `startOffset` is not a value this body needs a
    NUMBER for — it is a value this body should STORE, and a page that later reads `.startOffset` and branches
    on it should fork there. That makes this a CARRY, and the only thing stopping it is that RangeBounds spells
-   its two offsets `uint32_t` because §5.5's live-range adjustment steps do arithmetic on them.
+   its two offsets `uint32_t` because §5.6's live-range adjustment steps do arithmetic on them.
    WITHOUT THE REFUSAL THE COERCION ANSWERS FOR THE MEMBER AND NAMES NO SITE. Web IDL §3.2.17 Dictionary
    types' member loop rewrites a CONCOLIC member's declared type to IDL_ANY before its arm is asked — which is
    what idl_args.h's idl_concolic_rule says for every type it answers IDL_CONCOLIC_CROSSES for, and an
@@ -240,24 +240,24 @@ JSValue static_range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSVa
    floor and run past. Refusing here names the member and this file:line; testing the conversion's result is
    what stops a release build placing a zero nothing computed and returning a StaticRange with a live
    exception on the context.
-   WHAT THE NEXT DIFF BUILDS: RangeBounds holding `start_off`/`end_off` as JSValues, with §5.5's adjustment
+   WHAT THE NEXT DIFF BUILDS: RangeBounds holding `start_off`/`end_off` as JSValues, with §5.6's adjustment
    steps and §5.3's `collapsed` (which compares the two) asking for the number they need at their own sites.
-   A StaticRange never joins the live-range list — range_register is range.c's own and only §5.5's
+   A StaticRange never joins the live-range list — range_register is range.c's own and only §5.6's
    constructor reaches it — so the arithmetic and the carry do not meet on one object.
    HOW ITS ABSENCE SHOWS: this abort, on any page that builds a StaticRange out of a value it did not itself
    compute. */
 #define SR_OFFSET_IS_CARRIED(v, member)                                                                       \
     DCHECKF(!concolic_is(v),                                                                                  \
-            "StaticRangeInit's `%s` — declared `required unsigned long %s` by DOM §5.4 Interface StaticRange " \
+            "StaticRangeInit's `%s` — declared `required unsigned long %s` by DOM §5.5 Interface StaticRange " \
             "— reached its body as UNKNOWN EXTERNAL INPUT, which Web IDL §3.2.17 Dictionary types' member "    \
-            "loop CROSSED as itself before any type arm was asked. §5.4's constructor branches on it nowhere: "\
+            "loop CROSSED as itself before any type arm was asked. §5.5's constructor branches on it nowhere: "\
             "its step 2 SETS the boundary point and nothing more, so this member is owed a CARRY and not a "   \
             "number. This refusal is the INTERMEDIATE state and drops a world the run could have explored — "  \
-            "build the carry (RangeBounds holding its two offsets as JSValues, §5.5's adjustment steps and "   \
+            "build the carry (RangeBounds holding its two offsets as JSValues, §5.6's adjustment steps and "   \
             "§5.3's `collapsed` comparison each asking for the number at their own site), never a coercion "   \
             "here and never a weakening of this assert", (member), (member))
 
-/* `new StaticRange(init)` — §5.4. */
+/* `new StaticRange(init)` — §5.5. */
 static JSValue js_static_range_ctor(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv,
                                     int magic)
 {
@@ -277,9 +277,9 @@ static JSValue js_static_range_ctor(JSContext *ctx, JSValueConst this_val, int a
        and REQUIRED, so the only shapes that reach here are a branded node and an unknown the §3.2.17 member
        loop crossed past the brand arm — everything else is §3.2.15's TypeError before this body is entered. */
     IDL_DCHECK_MEMBER(sn != NULL, sc, "startContainer",
-                      "`required Node startContainer` by DOM §5.4 Interface StaticRange");
+                      "`required Node startContainer` by DOM §5.5 Interface StaticRange");
     IDL_DCHECK_MEMBER(en != NULL, ec, "endContainer",
-                      "`required Node endContainer` by DOM §5.4 Interface StaticRange");
+                      "`required Node endContainer` by DOM §5.5 Interface StaticRange");
     /* STEP 1. A doctype or an Attr cannot be a boundary point's node. */
     if (sn->type == LXB_DOM_NODE_TYPE_DOCUMENT_TYPE || sn->type == LXB_DOM_NODE_TYPE_ATTRIBUTE ||
         en->type == LXB_DOM_NODE_TYPE_DOCUMENT_TYPE || en->type == LXB_DOM_NODE_TYPE_ATTRIBUTE) {
@@ -309,7 +309,7 @@ static JSValue js_static_range_ctor(JSContext *ctx, JSValueConst this_val, int a
     if (JS_IsException(obj)) { JS_FreeValue(ctx, sc); JS_FreeValue(ctx, ec); return obj; }
     b = c_alloc_record(sizeof *b);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     /* STEP 2. A static range is exactly what it was constructed with — it never tracks the tree, which is the
-       whole of what makes it different from §5.5's. */
+       whole of what makes it different from §5.6's. */
     b->start_node = sc;
     b->end_node = ec;
     b->start_off = so;
@@ -318,7 +318,7 @@ static JSValue js_static_range_ctor(JSContext *ctx, JSValueConst this_val, int a
     return obj;
 }
 
-/* §5.4's `StaticRangeInit`, in LEXICOGRAPHIC order — Web IDL §3.2.17 reads a dictionary's members that way and the page
+/* §5.5's `StaticRangeInit`, in LEXICOGRAPHIC order — Web IDL §3.2.17 reads a dictionary's members that way and the page
    observes which getter runs first. All four are `required`, which is part of the type. */
 static const IdlDictMember STATIC_RANGE_INIT[] = {
     { "endContainer",   IDL_INTERFACE,      true },
@@ -352,14 +352,14 @@ void abstract_range_init(JSContext *ctx)
        reaches — so `element` is the row whose release column these are the inverse of, one level further down
        than core/dom/range.c's own twenty-four.
        §5.3's WALK IS DECLARED AS SLOTS TOO, and it is the one a reader would leave out. `g_bounds_classes` is
-       not a cache: it is where §5.4's and §5.5's classes ANSWER FROM, and a stale entry is a class id from a
+       not a cache: it is where §5.5's and §5.6's classes ANSWER FROM, and a stale entry is a class id from a
        dead runtime that abstract_range_of hands to JS_GetOpaque on every getter of the next agent — which
        either answers NULL for a real range or answers a record out of whatever class inherited that number.
        The count beside it is what makes a second claim of the SAME class read as a third interface. */
     agent_state_class("element", &g_abstract_class, "DOM §5.3's AbstractRange class");
     agent_state_class("element", &g_static_class,
-                      "DOM §5.4's StaticRange class, and this component's declaration latch");
-    agent_state_id("element", &g_id_static_ctor, "DOM §5.4's StaticRange constructor declaration");
+                      "DOM §5.5's StaticRange class, and this component's declaration latch");
+    agent_state_id("element", &g_id_static_ctor, "DOM §5.5's StaticRange constructor declaration");
     for (k = 0; k < ABSTRACT_RANGE_CLASSES; k++)
         agent_state_class("element", &g_bounds_classes[k], ABSTRACT_RANGE_CLASS_WHAT[k]);
     agent_state_flag("element", &g_bounds_class_n,
@@ -423,7 +423,7 @@ void abstract_range_install(JSContext *ctx, JSValueConst global)
 void abstract_range_free(JSRuntime *rt)
 {
     (void)rt;   /* the prototypes are the REALMS' — released with their contexts */
-    DCHECK(g_static_class != 0, "§5.4's StaticRange was released in an agent that never declared it");
+    DCHECK(g_static_class != 0, "§5.5's StaticRange was released in an agent that never declared it");
     /* THE SIX SLOTS ARE NOT GIVEN BACK HERE ANY MORE, and this release frees nothing, so it is now the assert
        above and that fact. They are declared under `element` — this is a sub-component of that row, reached
        from range_free and so from element_free — and element_free's last line undoes the whole row from the
@@ -436,7 +436,7 @@ void abstract_range_free(JSRuntime *rt)
        component's latch, so a carried id would make the next abstract_range_init return before re-registering
        EITHER class. What moves is only WHEN, and it moves LATER: §5.3's walk is now emptied after
        element_free's cascade rather than in the middle of it, which is the direction that matters, because
-       every entry in it is an id abstract_range_of hands to JS_GetOpaque on every getter and §5.5's
+       every entry in it is an id abstract_range_of hands to JS_GetOpaque on every getter and §5.6's
        range_pre_remove DCHECKs that the record it gets back is not NULL. Emptying it here left that walk
        answering NULL for every live range while element_free still had a dozen releases and node_free's
        wrapper walk to run — a guaranteed false `@WHY` for any range still live at teardown, which range.c's

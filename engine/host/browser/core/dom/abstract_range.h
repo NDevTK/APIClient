@@ -1,13 +1,13 @@
-/* DOM §5.2 BOUNDARY POINTS, §5.3 AbstractRange AND §5.4 StaticRange.
+/* DOM §5.2 BOUNDARY POINTS, §5.3 AbstractRange AND §5.5 StaticRange.
  *
  * WHAT IS SHARED IS A PAIR OF BOUNDARY POINTS AND ONE COMPARISON, and both live here because §5 states them
  * once. A range — live or static — IS "two boundary points", §5.3's five getters read exactly those, and every
- * one of §5.5's own algorithms is phrased in terms of §5.2's "position of (nodeA, offsetA) relative to (nodeB,
+ * one of §5.6's own algorithms is phrased in terms of §5.2's "position of (nodeA, offsetA) relative to (nodeB,
  * offsetB)". Written twice, a Range and a StaticRange would answer `collapsed` by two rules.
  *
- * NOTHING IN §5.2, §5.3 OR §5.4 CAN RUN THE PAGE'S CODE once its Web IDL arguments are converted — the
- * comparison is a tree walk and the getters read one slot — so these are ordinary C. §5.5's members that walk a
- * subtree are §5.5's problem and live in range.c. */
+ * NOTHING IN §5.2, §5.3 OR §5.5 CAN RUN THE PAGE'S CODE once its Web IDL arguments are converted — the
+ * comparison is a tree walk and the getters read one slot — so these are ordinary C. §5.6's members that walk a
+ * subtree are §5.6's problem and live in range.c. */
 #ifndef ENGINE_HOST_BROWSER_CORE_DOM_ABSTRACT_RANGE_H
 #define ENGINE_HOST_BROWSER_CORE_DOM_ABSTRACT_RANGE_H
 
@@ -19,7 +19,7 @@
 #include "solver/cow.h"
 
 /* §5.3: "A range has two associated boundary points — a start and an end", and a boundary point is "a node and
-   an offset". This IS the whole state of both §5.4's StaticRange and §5.5's Range, which is why one struct and
+   an offset". This IS the whole state of both §5.5's StaticRange and §5.6's Range, which is why one struct and
    one COW record serve both. */
 typedef struct RangeBounds {
     JSValue  start_node;   /* the start boundary point's node (a wrapper; OWNED) */
@@ -52,7 +52,7 @@ const RangeBounds *abstract_range_of(JSValueConst v);
    flow's `setStart` invisible to a sibling. */
 RangeBounds *abstract_range_of_for_write(JSValueConst v);
 
-/* §5.4's "a new StaticRange" REACHED FROM C, with its four boundary-point components already decided. §5.4's
+/* §5.5's "a new StaticRange" REACHED FROM C, with its four boundary-point components already decided. §5.5's
    own constructor is `new StaticRange(init)` and runs a dictionary conversion before it gets here; an
    algorithm of another standard that says "a new StaticRange whose start node is …" — Selection API §3's
    `getComposedRanges()` step 6 is the first — has no dictionary and must not build one to be read back.
@@ -62,9 +62,9 @@ RangeBounds *abstract_range_of_for_write(JSValueConst v);
 JSValue static_range_new(JSContext *ctx, JSValueConst snode, uint32_t soff, JSValueConst enode, uint32_t eoff);
 
 void abstract_range_init(JSContext *ctx);
-/* §5.3's and §5.4's INTERFACE PROTOTYPE OBJECTS for one realm — declared into core/realm.h's list. */
+/* §5.3's and §5.5's INTERFACE PROTOTYPE OBJECTS for one realm — declared into core/realm.h's list. */
 void abstract_range_install_protos(JSContext *ctx);
-/* AbstractRange.prototype — the base §5.5's Range.prototype chains to. OWNED. */
+/* AbstractRange.prototype — the base §5.6's Range.prototype chains to. OWNED. */
 JSValue abstract_range_proto(JSContext *ctx);
 void abstract_range_install(JSContext *ctx, JSValueConst global);
 void abstract_range_free(JSRuntime *rt);
