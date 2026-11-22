@@ -1465,8 +1465,8 @@ static int tf_replytwice_pay(JSContext *ctx) {
    when the request was first shown, a request whose answer is owed is not worked again when a later bill shows
    it, and the answer is written at a later read. `/api/dkey`'s first line states `forced` and is refused, the
    refusal written at the payment whose bill first shows the pair with an unforced vector; `/api/dkrev`'s first
-   line is answered, the reply written once a member that waited on `/api/dkrev-pre` parks on `/api/dkrev`
-   (tf_dkrev_joined), whichever slice runs that member. */
+   line is answered, the reply written once the members that waited on `/api/dkrev-pre` park on `/api/dkrev`
+   (tf_dkrev_joined), whichever slices run them. */
 #define TF_DK_URL "https://x.test/api/dkey"
 #define TF_DKREV_URL "https://x.test/api/dkrev"
 #define TF_DKREV_PRE_URL "https://x.test/api/dkrev-pre"
@@ -1544,7 +1544,8 @@ static int tf_dk_parked_on(const Flow *f, const char *url) {
     return hit;
 }
 
-/* The members parked on /api/dkrev-pre when it was answered: the assumed arm, which parks on /api/dkrev next. */
+/* The members parked on /api/dkrev-pre when it was answered: the assumed arm's timelines, which park on /api/dkrev
+   next (the /api/dkey listener's fork makes several). */
 static struct { const Flow *f[16]; int n; } g_tf_dkrev_pre;
 
 static void tf_dkrev_pre_note(void) {
@@ -1555,14 +1556,18 @@ static void tf_dkrev_pre_note(void) {
         }
 }
 
-/* Whether a member that waited on /api/dkrev-pre now parks on /api/dkrev beside the own run's park in flight. */
+/* Whether every member that waited on /api/dkrev-pre and is still a member now parks on /api/dkrev beside the own
+   run's park in flight, so the one reply fills them all. A member out of residence is not yet known to. */
 static int tf_dkrev_joined(void) {
+    int joined = 0;
+
     for (int i = 0; flow_at(i); i++)
-        for (int k = 0; k < g_tf_dkrev_pre.n; k++)
-            if (flow_at(i) == g_tf_dkrev_pre.f[k] && !flow_cold(flow_at(i)) &&
-                tf_dk_parked_on(flow_at(i), TF_DKREV_URL))
-                return 1;
-    return 0;
+        for (int k = 0; k < g_tf_dkrev_pre.n; k++) {
+            if (flow_at(i) != g_tf_dkrev_pre.f[k]) continue;
+            if (flow_cold(flow_at(i)) || !tf_dk_parked_on(flow_at(i), TF_DKREV_URL)) return 0;
+            joined = 1;
+        }
+    return joined;
 }
 
 /* The provider's statement of what it holds (engine_set_provider). */
