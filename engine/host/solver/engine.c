@@ -412,6 +412,73 @@ static void decline_log_answer(JSContext *ctx, Flow *f, JSValueConst e)
     pending_set(e, PEND_DECLINED, JS_NewString(ctx, f->decl_why[i]));
 }
 
+/* Whether the park field `field` of `e` holds the string `want`. */
+static int park_field_is(JSContext *ctx, JSValueConst e, int field, const char *want)
+{
+    JSValue v = pending_get(e, field);
+    const char *s = JS_ToCString(ctx, v);
+    int is;
+
+    DCHECK(JS_IsString(v), "a park's request field was compared before the park wrote it");
+    CHECK(s != NULL, "engine: OOM reading a park's request field");
+    is = !strcmp(s, want);
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, v);
+    return is;
+}
+
+/* The reply record `f`'s path took for the park `e`, which is about to state the address `url` and the method
+   `method`, or 0. A member re-executing below its parked coordinate re-makes its path's parks at their slots, and
+   its trail's row of a slot names the record that answered that park, so the record answers it and the park is
+   never keyed (pending.c's pend_index_sync): the zone is not asked again and the store gains no record. Stamps the
+   record's id on `e`. Only a rebuilt or resumed member (`resume_armed`) holds rows its replay re-makes. */
+static uint64_t reply_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, const char *method, const char *url)
+{
+    ReplyRecordKey k, here = { 0 };
+    JSValue bv;
+    size_t bn = 0;
+    const uint8_t *bp;
+    uint64_t id;
+
+    if (!f->resume_armed) return 0;
+    id = reply_trail_record_of(f->trail, pending_get_int(e, PEND_SLOT));
+    if (!id) return 0;
+    DCHECKF(flow_in_prefix(f),
+            "a park at slot %lld, which this path's trail answers, was made by a flow not replaying below its parked "
+            "coordinate — slots only climb on a path, so the answered park is already behind it",
+            (long long)pending_get_int(e, PEND_SLOT));
+    reply_record_key(reply_record_by_id(id), &k);
+    bv = pending_get(e, PEND_BODY);
+    bp = JS_IsNull(bv) ? NULL : JS_GetArrayBuffer(ctx, &bn, bv);
+    if (!JS_IsNull(bv) && bp == NULL) bp = (const uint8_t *)"";
+    reply_record_key_body(&here, bp, bn);
+    JS_FreeValue(ctx, bv);
+    /* The credentials mode is left out: the record folds it over the parks of its line (engine_provide). */
+    DCHECKF(!strcmp(k.method, method) && !strcmp(k.url, url) && park_field_is(ctx, e, PEND_MODE, k.mode) &&
+                park_field_is(ctx, e, PEND_REFERRER_POLICY, k.referrer_policy) &&
+                park_field_is(ctx, e, PEND_REFERRER, k.referrer) && here.has_body == k.has_body &&
+                !memcmp(here.body_digest, k.body_digest, sizeof k.body_digest),
+            "a replay's park at slot %lld asks `%s %s` where its path's park was answered by record %llu for `%s %s` "
+            "(or the two differ in mode, referrer or body) — the replay below its parked coordinate re-executes the "
+            "recorded path, so the same slot makes the same request",
+            (long long)pending_get_int(e, PEND_SLOT), method, url, (unsigned long long)id, k.method, k.url);
+    pending_set_int(e, PEND_REPLY_ID, (int64_t)id);
+    return id;
+}
+
+static void reply_arrived(Flow *f, JSValueConst e);
+
+/* Answers the park `e` from the record `id` reply_trail_recorded stamped: the recorded reply lands at the park's
+   due point, where the recorded one landed. */
+static void reply_trail_answer(JSContext *ctx, Flow *f, JSValueConst e, uint64_t id)
+{
+    DCHECK(id != 0 && (uint64_t)pending_get_int(e, PEND_REPLY_ID) == id,
+           "a park was answered from a record reply_trail_recorded did not stamp on it");
+    engine_reply_owe(ctx, f, e);
+    pending_set(e, PEND_VALUE, reply_record_reply(ctx, reply_record_by_id(id)));
+    reply_arrived(f, e);
+}
+
 /* flow_decline_fork's half: `f`'s path takes the refusal on `e`, its reason `reason`. Only the zone's refusals are
    inputs: a park whose address or method holds no bytes is the engine's own refusal (pending_park_request), which
    a replay computes again, and a synchronous request's is keyed by its rendezvous (engine_provide's residual). A
@@ -454,6 +521,8 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
     FetchRequest sf;
     /* The park's kind, read once for the program gate and the @H door. */
     int pkind;
+    /* The reply record a replay's recorded path took for this park, 0 for none (reply_trail_recorded). */
+    uint64_t recorded;
 
     /* Method and URL are the request's identity and the park's key: the join lists the pair and engine_provide
        delivers against it (engine.h). Fetch §2.2.5 Requests: "Unless stated otherwise it is `GET`", so every
@@ -605,6 +674,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             req->body ? "a" : "no", (int)req->body_class);
     if (req->body) pending_set_bytes(e, PEND_BODY, req->body, req->body_len);
     pending_set_int(e, PEND_BODY_CLASS, (int)req->body_class);
+    recorded = reply_trail_recorded(ctx, f, e, req->method, use_url);
     pending_set(e, PEND_URL, JS_NewString(ctx, use_url));
     pending_set(e, PEND_METHOD, JS_NewString(ctx, req->method));
     /* Named residual. Not covered: the method's class reaches no host — the pending line carries no class word
@@ -671,6 +741,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        `<img src="http://…">` on an https page that a browser upgrades and loads, and answer a network error
        under a key naming the upgraded address. */
     if (fetch_main_blocked(ctx, use_url, req->destination, req->metadata, req->mode)) {
+        DCHECK(!recorded, "a replay's park its path's record answered was blocked by §4.1 step 7");
         pending_set(e, PEND_VALUE, JS_NULL);
         pending_set(e, PEND_HAVE_VALUE, JS_TRUE);
         free(up_url);
@@ -690,6 +761,11 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        engine here, past §4.1's upgrade and blocking steps, which is the point a request fire reads. */
     case SCHEME_FETCH_NETWORK:
         request_observe_park(ctx, &sf);
+        if (recorded) {
+            reply_trail_answer(ctx, f, e, recorded);
+            free(up_url);
+            return;
+        }
         /* A request to the attacker's site that the running world's serve act answers (solver/recipe.h's `S`):
            the attacker's server is that act, executed here as a recorded reply is, so nothing is sent. A host
            the attacker does not own is never asked, so no act answers for another party. */
@@ -719,6 +795,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
         break;
     }
     free(up_url);
+    DCHECK(!recorded, "a replay's park its path's record answered was answered inside the engine");
     /* Last: `haveValue` takes the record out of the frontier's outstanding set (solver/pending.c's
        pend_index_sync), so the address and method must already be on it, or the host is offered a request
        nobody is waiting for. */
@@ -10221,6 +10298,7 @@ static void engine_trail_arrivals(Flow *f) {
     uint64_t last = reply_record_last_id();
     struct { uint64_t id; int64_t slot; } *rows = NULL;
     int n = 0, cap = 0;
+    int64_t arrive_at;
 
     DCHECK(f->trail_seen <= last, "a flow's reply trail is ahead of the store that issues its ids");
     if (f->trail_seen == last) return;
@@ -10256,7 +10334,16 @@ static void engine_trail_arrivals(Flow *f) {
         }
         JS_FreeValue(pending_ctx(), e);
     }
-    for (int i = 0; i < n; i++) f->trail = reply_trail_push(f->trail, rows[i].slot, rows[i].id, f->pc.path_work);
+    /* A record arriving while a replay is below its parked coordinate answers a park its recorded path had not been
+       answered on by that coordinate, so on that path it arrives there at the earliest. */
+    arrive_at = flow_in_prefix(f) ? f->resume_pc.path_work : f->pc.path_work;
+    for (int i = 0; i < n; i++) {
+        DCHECKF(reply_trail_record_of(f->trail, rows[i].slot) == 0,
+                "the park of slot %lld took reply record %llu and its path's trail already names a record for it — "
+                "a park takes one answer, and a replay's park is answered from its trail",
+                (long long)rows[i].slot, (unsigned long long)rows[i].id);
+        f->trail = reply_trail_push(f->trail, rows[i].slot, rows[i].id, arrive_at);
+    }
     free(rows);
     f->trail_seen = last;
 }

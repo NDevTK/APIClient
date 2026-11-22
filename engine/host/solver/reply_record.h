@@ -93,6 +93,9 @@ void reply_trail_release(ReplyTrailRow *head);
 /* Whether the chain `head` holds the row (`slot`, `id`). Ids do not fall along a chain, so the walk ends at the
    first older row. */
 int reply_trail_holds(const ReplyTrailRow *head, int64_t slot, uint64_t id);
+/* The id of the record the chain `head` names for the park `slot`, 0 when no row names it. A park takes one
+   record, so the first row of the slot is its only one. */
+uint64_t reply_trail_record_of(const ReplyTrailRow *head, int64_t slot);
 const ReplyTrailRow *reply_trail_up(const ReplyTrailRow *row);
 int64_t  reply_trail_slot(const ReplyTrailRow *row);
 uint64_t reply_trail_id(const ReplyTrailRow *row);

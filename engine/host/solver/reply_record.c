@@ -299,6 +299,13 @@ int reply_trail_holds(const ReplyTrailRow *head, int64_t slot, uint64_t id) {
     return 0;
 }
 
+uint64_t reply_trail_record_of(const ReplyTrailRow *head, int64_t slot) {
+    DCHECK(slot > 0, "a trail was asked about no park — a park's ordinal on its path starts at 1");
+    for (const ReplyTrailRow *r = head; r; r = r->up)
+        if (r->slot == slot) return r->id;
+    return 0;
+}
+
 const ReplyTrailRow *reply_trail_up(const ReplyTrailRow *row) { return row->up; }
 int64_t  reply_trail_slot(const ReplyTrailRow *row)           { return row->slot; }
 uint64_t reply_trail_id(const ReplyTrailRow *row)             { return row->id; }

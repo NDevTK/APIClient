@@ -3841,7 +3841,7 @@ void flow_restore_end(Flow *f) {
 static int64_t g_cold_departed;
 
 /* An unwritten stub's rebuild. A from-baseline member's path-derived fields are flow_new's; a stub keeps its
-   recipe (decision chain, deliveries, commitments, drive chain, candidate), its account and its world, so the
+   recipe (decision chain, deliveries, commitments, drive chain, candidate, reply trail), its account and its world, so the
    replay continues the member it was. Its path counters restart and the replay is armed with the ones the path
    had reached, or with the ones an unfinished earlier replay was still re-deriving. */
 static long g_rebuilt, g_resume_stubs, g_resume_stubs_rebuilt;
@@ -3873,7 +3873,8 @@ void flow_rebuild_begin(Flow *f) {
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
     f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
     f->visits = 0; f->park_slots = 0; f->unit_seq = 0; f->step_unit = STEP_UNIT_NONE;
-    reply_trail_release(f->trail); f->trail = NULL; f->trail_seen = 0;
+    /* The reply trail is kept: it is the recipe's record of the replies the path took, and the replay's parks are
+       answered from it (engine.c's reply_trail_recorded). */
     f->op_done = 0;   /* the replay re-performs every operation its path took */
     f->join_done = 0;   /* and re-takes every join, where its path took it */
     f->in_compile = 0; f->reporting = 0; f->close_req = 0; f->close_req_asked = 0; f->persist_wrote = 0;

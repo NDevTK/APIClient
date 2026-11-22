@@ -1031,6 +1031,9 @@ static void pend_index_sync(JSValueConst e, int field)
        read the flow as FINISHED and tear its whole timeline down, which is why `pending_entry_host_owed` exists and why
        the assert below stands on the field this arm does not touch. */
     if (field == PEND_DECLINED) {
+        DCHECK(!pending_get_int(e, PEND_REPLY_ID),
+               "a park its path's reply record answers (engine.c's reply_trail_recorded) was refused — the replay "
+               "re-makes the recorded request, which the zone answered");
         DCHECK(pending_entry_declined(e),
                "the frontier's outstanding set was told about a `declined` write that is not a REFUSAL — the "
                "field's one writer is engine_decline and it writes the zone's own words, so a write leaving "
@@ -1066,6 +1069,9 @@ static void pend_index_sync(JSValueConst e, int field)
         return;
     }
     if (pending_get_int(e, PEND_HAVE_VALUE)) { pending_index_answered(e); return; }
+    /* A park its path's reply record answers (engine.c's reply_trail_recorded) is no request: it is never keyed,
+       so the zone is not shown it and the reply door does not count it asked. */
+    if (pending_get_int(e, PEND_REPLY_ID)) return;
     /* A REQUEST'S IDENTITY IS WRITTEN ONCE, AT THE PARK, and the set is keyed on it — so a second write of
        either half would leave this index answering for an address that is no longer on the record, and the
        flow parked on the new one would wait for the rest of the session. Asserted here rather than trusted,
