@@ -1332,8 +1332,14 @@ static int plan_step(JSContext *ctx, void *stp, JSValue cb_result, JSValue **out
     return JS_STEP_DONE;
 }
 
+/* The task's state owns nothing: its four operands are the call's arguments, held by the driver. */
+static void plan_visit(JSContext *ctx, void *stp, JSStepVisit *v)
+{
+    (void)ctx; (void)stp; (void)v;
+}
+
 static const JSTrampStepDef plan_def = {
-    sizeof(PlanTask), plan_step, NULL, 0,
+    sizeof(PlanTask), plan_step, NULL, 0, .visit = plan_visit,
     .algorithm = "HTML §4.10.22.3 Form submission algorithm — plan to navigate's queued element task",
     .steps = plan_steps
 };
