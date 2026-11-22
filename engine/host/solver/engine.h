@@ -416,7 +416,7 @@ void engine_set_provider_host_holds(int (*holds)(const char *record));
    (JS_FlowNew) and completes with a value, a module is linked and evaluated (JS_FlowEvalModuleRecord) and completes
    with a promise, and the body cannot say which (top-level `await`).
    `bodies[i]` and `srcs[i]` are two independent items, source text and the HTML §8.1.4.1 "Scripts" base URL; an
-   already-fetched external entry passes both, and an entry with neither is refused. The rows are a host's
+   already-fetched external entry passes both, and an entry with no source text is refused. The rows are a host's
    synthesized program list, run in its own order with §3.1.7's `currentScript` null: a document's own scripts
    run as its parse task reaches them (engine_set_root_parse_task), and a session has rows or a parse task, not
    both. The arrays are borrowed for the life of the session. One session at a time (asserted). */

@@ -1189,14 +1189,14 @@ static JSTaskHandle g_root_parse_handle;
    whichever flow's delta is applied, so one timeline's `<base href>` would re-point another's bundle.
    `body` and `url` are independent (HTML §8.1.4.1 Scripts: the base URL is "the URL from which the script was
    obtained, for external scripts, or the document base URL of the containing document, for inline scripts").
-   `body` is NULL until a reply carries the source, which parks a flow on the row; `url` is NULL for a `<script>`
-   without an address. Both set is an external script whose response the host already handed over; dropping its
+   `body` is always set (engine_sched_begin asserts it); `url` is NULL for a `<script>` without an address. Both
+   set is an external script whose response the host already handed over; dropping its
    address would compile it under the document's name, which for a module is the module map key. The rows are a
    host's synthesized program list, which no `script` element produced (wpt_runner.c's script arm): a document's
    own scripts run as its parse task reaches them. The strings are owned: built in engine_sched_begin, freed in
    engine_session_close. */
 typedef struct RootScript {
-    /* This row's source text, or NULL while the flow is still owed it. One buffer for the session, because the
+    /* This row's source text. One buffer for the session, because the
        table is read by every base flow (engine_seed_root_flow is the seed hook: the boot flow, each cold-resumed
        replay, each @S candidate session) and a document's own bundle is the largest program this engine holds. */
     DynBody *body;
@@ -1222,9 +1222,9 @@ static int g_joins_n;
    callbacks so a row and a job of one flow compare by when they were queued. */
 static int g_root_n;
 /* The seed's partition of `g_root_n`: rows that already have their source text (an inline `<script>`, or an
-   external one whose response the host handed over) and rows that do not, which the seed turns into
-   DYN_SCRIPT_SRC rows that park the flow on the reply door (or a park with no row, for an as-soon-as-possible
-   member). `rootProgramsAwaitedAtSeed` is the reply-door openings the document owes for its own bundle: a run
+   external one whose response the host handed over) and rows that do not, which is 0 by construction, since
+   engine_sched_begin refuses a row with no source text. `rootProgramsAwaitedAtSeed` is the reply-door openings the
+   document owes for its own bundle: a run
    whose `replyAsked` equals it issued no page `fetch()`, XHR or dynamic `import()` and learned nothing.
    The converse does not hold: `replyAsked` also counts openings the markup named that are not program rows
    (a `<link>` stylesheet), so the inequality alone is not evidence of learning. Subtract the markup doors
@@ -9213,11 +9213,10 @@ static void engine_queue(uint32_t doc, const char *body, size_t body_n, DynKind 
 }
 
 /* The root's program list appended as rows of one flow's sequence, at the root document's seeding
-   (flow_set_seed_hook), in the list's order: a row whose source text is here is a program queued in place, one
-   still owed its bytes is a DYN_SCRIPT_SRC row in place holding its address and stopping the flow there. Which
-   shape a row takes is asked of its body, not its address: HTML §8.1.4.1 Scripts gives a script source text and a
-   base URL independently, so a host that already holds a script's bytes hands over both and the row is a program
-   at its own address. */
+   (flow_set_seed_hook), in the list's order: each row is a program queued in place, at its own address when it has
+   one (HTML §8.1.4.1 Scripts gives a script source text and a base URL independently). Every row carries its source
+   text (engine_sched_begin asserts it), so a seed parks no request: it runs while no member holds the thread, and a
+   due point is owed on the running flow's clock (engine_reply_owe). */
 static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, int n) {
     int i, queued = 0, base;
 
@@ -9229,9 +9228,6 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
         DCHECK(script_type_is_sequenced(rows[i].type),
                "a script table holds a row of a type no sequence holds — §4.12.1.1's null type and a set of "
                "speculation rules are ignored or registered elsewhere, so engine_sched_begin refuses both");
-        DCHECK(rows[i].body != NULL || rows[i].url != NULL,
-               "a script table row holds neither source text nor an address, so it would park the flow on "
-               "nothing for the rest of the session");
         /* The position a row is queued at is the position it is addressed at: `queued` counts the rows this
            seed has given a slot, in §4.12.1.1's order, and the cursor indexes the same table. Asserted per
            row. */
@@ -9243,31 +9239,16 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
            is null, that section's answer for a document not executing a script element.
            A program row with an address keeps it in the address column (§8.1.4.2: "creating a classic script given
            sourceText, settingsObject, response's URL, …"), so flow_dyn_url answers it at the compile and a module
-           is keyed by its response URL. A row with only an address is the DYN_SCRIPT_SRC shape, whose body is its
-           URL until flow_deliver_one_reply takes it across. The program row references the table's body; the
-           address row makes a small body of its own, released here once engine_queue_into has its reference.
-           No task source at either position: a document's own scripts are run by the parse that reached them
+           is keyed by its response URL. The row references the table's body.
+           No task source: a document's own scripts are run by the parse that reached them
            (§8.1.7.1 Definitions: "The HTML parser tokenizing one or more bytes, and then processing any resulting
            tokens, is typically a task"), in the list's order. */
-        if (rows[i].body) {
-            /* No fetch is owed: the row's source text is in the table. */
-            engine_queue_into(f, doc, rows[i].body, DYN_PAGE_SCRIPT, rows[i].type, rows[i].url,
-                              NULL, TASK_SOURCE_NOT_A_TASK, /*el*/NULL, /*parser_inserted*/0);
-            queued++;
-        } else {
-            /* An address is the one body whose length is its `strlen`: script_src_absolute serializes a URL record
-               (URL §4.5 URL serializing), whose components went through percent-encode sets containing U+0000 (URL
-               §1.3 Percent-encoded bytes' C0 control percent-encode set, "C0 controls and all code points greater
-               than U+007E", is contained in every other set there), so a NUL is `%00`. flow_deliver_one_reply
-               asserts it at the read that depends on it. */
-            DynBody *addr = dyn_body_new(rows[i].url, strlen(rows[i].url));
-            CHECK(addr, "engine: OOM seeding an external script's address as its row's body");
-            /* Not parser-inserted: no parser placed an element for it. */
-            engine_queue_into(f, doc, addr, DYN_SCRIPT_SRC, rows[i].type, NULL, NULL,
-                              TASK_SOURCE_NOT_A_TASK, /*el*/NULL, /*parser_inserted*/0);
-            dyn_body_unref(addr);
-            queued++;
-        }
+        DCHECK(rows[i].body != NULL,
+               "a seed reached a program row with no source text — engine_sched_begin refuses one, so the table "
+               "was written outside it");
+        engine_queue_into(f, doc, rows[i].body, DYN_PAGE_SCRIPT, rows[i].type, rows[i].url,
+                          NULL, TASK_SOURCE_NOT_A_TASK, /*el*/NULL, /*parser_inserted*/0);
+        queued++;
     }
 }
 
@@ -16303,12 +16284,12 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
           "engine: OOM building the root document's script table — every flow of this document is seeded from "
           "it, so without it the document's own bundle would silently not run in any timeline");
     for (int i = 0; i < n; i++) {
-        /* A row is something, asserted at the row. The two columns are independent facts about one script (see
-           RootScript), so the impossible row is one that is neither, which would park the flow on nothing for the
-           rest of the session. Both is the shape of a script whose bytes the host already holds. */
-        DCHECK(bodies[i] != NULL || srcs[i] != NULL,
-               "a row of the root document's program list holds neither source text nor an address, a row the "
-               "seed would park a flow on and never fill");
+        /* A row is a program, asserted at the row: its address is optional (see RootScript), its source text is
+           not. Both is the shape of a script whose bytes the host already holds. */
+        DCHECK(bodies[i] != NULL,
+               "a row of the root document's program list holds no source text — a document's own external "
+               "scripts are fetched by its parse task at their end tags, and a seed runs with no member holding "
+               "the thread, so it has no clock to owe a reply's due point on");
         DCHECK(script_type_is_sequenced(types[i]),
                "a row of the root document's program list holds a type no sequence holds — a set of speculation "
                "rules is registered rather than run and §4.12.1.1's null type runs nothing at all");
@@ -16321,17 +16302,14 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
                    "a synthesized program list carries an address the URL parser refuses — the host built that "
                    "address itself, and no element stands behind the row to fire §4.12.1.1's `error` at");
         }
-        if (bodies[i]) {
-            /* Copied rather than borrowed: this table outlives the call and is read whenever a flow of this document
-               is created, throughout the session, while the host's columns are freed by whoever built them. Once,
-               not per flow: the copy is the shared body every timeline of this document references
-               (solver/dyn_body.h), so the bundle is in this instance once however many flows the frontier grows.
-               Its length is its `strlen`: the seam crosses as `char **`, so a host hands over C strings. */
-            g_root_scripts[g_root_n].body = dyn_body_new(bodies[i], strlen(bodies[i]));
-            CHECK(g_root_scripts[g_root_n].body,
-                  "engine: OOM copying a program of the root document into its seed table");
-        }
-        if (g_root_scripts[g_root_n].body) g_root_n_held++; else g_root_n_awaited++;
+        /* Copied rather than borrowed: this table outlives the call and is read whenever a flow of this document
+           is created, throughout the session, while the host's columns are freed by whoever built them. Once, not
+           per flow: the copy is the shared body every timeline of this document references (solver/dyn_body.h),
+           so the bundle is in this instance once however many flows the frontier grows. Its length is its
+           `strlen`: the seam crosses as `char **`, so a host hands over C strings. */
+        g_root_scripts[g_root_n].body = dyn_body_new(bodies[i], strlen(bodies[i]));
+        CHECK(g_root_scripts[g_root_n].body, "engine: OOM copying a program of the root document into its seed table");
+        g_root_n_held++;
         g_root_n++;
     }
     /* Every flow of this document is seeded from it, installed before the frontier is seeded below, because the
