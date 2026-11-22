@@ -1,7 +1,7 @@
 /* HTML §8.1.8.1 Event handlers — THE EVENT HANDLER PROCESSING ALGORITHM. See event_handler.c.
  *
  * AN EVENT HANDLER IS NOT A LISTENER, AND THIS FILE IS THE WHOLE OF THE DIFFERENCE. §8.1.7 registers ONE
- * ordinary listener the first time `el.onfoo` is set, and DOM §2.9 "inner invoke" step 2.11 invokes it — but
+ * ordinary listener the first time `el.onfoo` is set, and DOM §2.9 "inner invoke" step 2.13 invokes it — but
  * what it invokes is not the page's function. It is "a callback that TYPE-CHECKS and RUNS the steps of the event
  * handler processing algorithm", and those steps differ from a listener's in two observable ways:
  *

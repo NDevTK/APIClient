@@ -3018,19 +3018,23 @@ event was dispatched at and an item from the host outward reports the host, from
    4. If phase is `"bubbling"` and listener's capture is true, continue. —
    5. If listener's **once** is true, **remove an event listener** given event's currentTarget and
       listener. — *(BEFORE the call, so a re-entrant dispatch cannot see it)*
-   6. Let global be the listener callback's associated realm's global object. —
-   7-8. Save the global's **current event** and set it to event — and set it only when the path
-      item's **invocation-target-in-shadow-tree** is false. — *(ABSENT: HTML's `window.event` does
-      not exist here, which is the whole reason §11.8 does not carry that field)*
-   9. If listener's **passive** is true, set event's **in passive listener flag**. —
-   10. Record timing info. — *(no scriptable result headless)*
-   11. **Call a user object's operation** with listener's callback, `"handleEvent"`, « event », and
+   6. Let targetGlobal be currentTarget's node document's relevant global object if currentTarget
+      is a node, otherwise currentTarget's relevant global object. —
+   7. Let listenerGlobal be the listener callback's associated realm's global object. —
+   8. If targetGlobal or listenerGlobal is a Window whose associated Document is **not fully
+      active**, continue. —
+   9-10. Save listenerGlobal's **current event** and set it to event — and set it only when the path
+      item's **invocation-target-in-shadow-tree** is false. —
+   11. If listener's **passive** is true, set event's **in passive listener flag**. —
+   12. Record timing info. — *(no scriptable result headless)*
+   13. **Call a user object's operation** with listener's callback, `"handleEvent"`, « event », and
        event's currentTarget. **If this throws, REPORT the exception** and continue. — **[S]**
-   12. Unset the in passive listener flag. —
-   13. Restore the global's current event. —
+   14. Unset the in passive listener flag. —
+   15. Restore listenerGlobal's current event. —
+   16. If event's stop immediate propagation flag is set, break. —
 3. Return found. —
 
-**Step 11 is TWO suspension points, not one** — Web IDL §3.11 "Callback interfaces", whose "call a user object's operation" it is (§3.12 "Invoking callback functions" is the sibling algorithm for a callback FUNCTION and has no `opName` to look up):
+**Step 13 is TWO suspension points, not one** — Web IDL §3.11 "Callback interfaces", whose "call a user object's operation" it is (§3.12 "Invoking callback functions" is the sibling algorithm for a callback FUNCTION and has no `opName` to look up):
 
 - 9. Let X be O.
 - 10. **If IsCallable(O) is false:**
@@ -3047,7 +3051,7 @@ that requires a callable listener at registration time drops the registration si
 requires it at invocation time drops the call silently. Both are wrong in the same place: the
 callback type is a callback INTERFACE — Web IDL §2.4 "Callback interfaces" is the construct, and DOM §2.7 "Interface EventTarget" is where `callback interface EventListener` is declared — not a function.
 
-**And step 2.11's "report" is a THIRD suspension point.** HTML §8.1.4.6 "report an exception":
+**And step 2.13's "report" is a THIRD suspension point.** HTML §8.1.4.6 "report an exception":
 
 1. Let notHandled be true.
 2. Let errorInfo be the result of **extracting error information** from exception — `error` is the
@@ -3124,9 +3128,9 @@ hop the walk just made.
 
 **This engine builds five of the seven.** `relatedTarget` and `touch target list` are the retargeted
 forms of two Event fields that do not exist here (§11.11), and `invocation-target-in-shadow-tree`
-has exactly one reader — inner invoke step 2.7.2, which suppresses HTML's `window.event` — and there
-is no `window.event` here either. A field with no producer and a field with no reader are both
-absent by name rather than carried as always-false state.
+has exactly one reader — inner invoke step 2.10.2, which suppresses DOM §2.3's `window.event`. A
+field with no producer and a field with no reader are both absent by name rather than carried as
+always-false state.
 
 ### 11.9 §2.9 step 6.9's loop body — the ten sub-steps that are shadow DOM's whole effect on dispatch
 
@@ -3260,12 +3264,8 @@ What is still absent, by name, is smaller, and it is these:
   What lands is the class-id check beside the type comparison, in the one place step 6.4 is decided.
 - **`invocation-target-in-shadow-tree`** — the one of §2.9's seven event-path item fields
   `event_path.c` does not carry (it says so in its own header, by name), whose only reader is inner
-  invoke **step 2.8.2**'s `window.event` suppression. That number stood as **2.7.2** here and in
-  `event_path.h`, and it is the drift CLAUDE.md describes, caught by the step checker: inner invoke's
-  step 2.7 is "Let currentEvent be undefined" and holds NO list, so 2.7.2 does not exist; 2.8 is
-  "If global is a Window object:" and holds the two sub-items, of which 2.8.2 is the one that reads
-  the flag. Every number BEFORE 2.8 is unaffected, which is why sampling the cluster's head would
-  have confirmed it.
+  invoke **step 2.10.2**'s `window.event` suppression: inner invoke's step 2.10 is "If
+  listenerGlobal is a Window object:" and holds the two sub-items, of which 2.10.2 reads the flag.
 
 **§2.9's legacy target override flag came OFF this list.** The entry used to pair it with the
 standard's own note — the flag is only used by HTML and only when target is a `Window` — and conclude

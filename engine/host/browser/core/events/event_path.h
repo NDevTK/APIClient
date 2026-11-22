@@ -35,16 +35,9 @@ JSValue event_path_new(JSContext *ctx);
    list FROM THE ITEM at every entry, so a listener outside a shadow tree reads the host where one inside reads
    the node. `touch_targets` is JS_NULL for the EMPTY LIST — the same state one allocation cheaper, and the
    spelling the event's own touch target list uses.
-   ALL SEVEN OF THE STANDARD'S ITEM FIELDS ARE HERE. `invocation_target_in_shadow_tree` was the one that was
-   not, and the residual that recorded its absence named its only reader exactly right — DOM §2.9 "Dispatching
-   events"' inner invoke step 2.8.2 — while getting the OWNER of the member that step suppresses wrong: it is
-   DOM §2.3 "Legacy extensions to the Window interface"' `event`, not HTML's, and @webref/idl carries that one
-   line in `dom.idl` and in no other. The step number was the half that had already been repaired once, from
-   2.7.2, and it was right: step 2.7 is "Let currentEvent be undefined" and holds no list, while step 2.8 is
-   "If global is a Window object:" and holds the two sub-steps — 2.8.1 saves the current event, 2.8.2 is the
-   one that reads this flag. The mis-attribution is recorded rather than merely deleted, because a reader who
-   re-derives it will look for the attribute in the wrong standard, and it is one `grep` of the harvested IDL
-   away from being checked either way. */
+   All seven of the standard's item fields are here. `invocation_target_in_shadow_tree`'s only reader is DOM
+   §2.9 "Dispatching events"' inner invoke step 2.10.2, and the member it suppresses is DOM §2.3 "Legacy
+   extensions to the Window interface"' `event`, not HTML's: @webref/idl carries that line in `dom.idl` alone. */
 void event_path_append(JSContext *ctx, JSValueConst path, JSValueConst invocation_target,
                        bool invocation_target_in_shadow_tree, JSValueConst shadow_adjusted_target,
                        JSValueConst related_target, JSValueConst touch_targets, bool root_of_closed_tree,
@@ -62,7 +55,7 @@ JSValue event_path_shadow_adjusted_target(JSContext *ctx, JSValueConst item);
 JSValue event_path_related_target(JSContext *ctx, JSValueConst item);
 JSValue event_path_touch_targets(JSContext *ctx, JSValueConst item);
 /* §2.9's "Let invocationTargetInShadowTree be pathItem's invocation-target-in-shadow-tree", which `invoke`
-   reads once per path item and hands to inner invoke — where step 2.8.2 is its ONE reader and DOM §2.3's
+   reads once per path item and hands to inner invoke — where step 2.10.2 is its ONE reader and DOM §2.3's
    `event` is what it decides. It is the field that makes a listener inside a shadow tree read `window.event`
    as undefined while the host's listener reads the event, which is the standard's own note that the attribute
    "is inaccurate for events dispatched in shadow trees". */

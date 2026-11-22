@@ -29,7 +29,7 @@
 #include "core/realm.h"
 #include "solver/concolic.h"   /* §2.7's flattening decides C booleans out of values the page may not know */
 #include "core/dom/abort.h"
-#include "core/events/current_event.h"  /* DOM §2.3's `event`, which inner invoke steps 2.8/2.13 write */
+#include "core/events/current_event.h"  /* DOM §2.3's `event`, which inner invoke steps 2.10/2.15 write */
 #include "core/events/event.h"
 #include "core/events/event_handler.h"
 #include "core/events/event_path.h"
@@ -2799,7 +2799,7 @@ compile:
         return r;   /* parked parsing or evaluating the program; the resume jumps back to `compile` */
     if (r < 0) {
         /* THE ABRUPT ARM IS A THROW OUT OF THE GETTER AND NOT A NULL, and that is the one place this algorithm
-           differs from the dispatch walk's use of the same sub-algorithm. §2.9 "inner invoke" step 2.11 gives
+           differs from the dispatch walk's use of the same sub-algorithm. §2.9 "inner invoke" step 2.13 gives
            the walk somewhere to put an exception — REPORT it and carry on down the listener list — because a
            dispatch has more listeners to run. A getter has no such step: Web IDL §3.7.6's attribute getter is
            `Return ? ...`, so an abrupt completion PROPAGATES to the page's own `el.onclick` expression, which
@@ -3341,8 +3341,8 @@ typedef struct JSDispatchState {
        invoke for every listener on it. It lives on the STATE and not in a local for the same reason `in_passive`
        does: the listener list is walked across suspensions, and the item it was read from is freed at step 7. */
     uint8_t   in_shadow_tree;
-    /* §2.9 "inner invoke" step 2.7's `currentEvent`, held across the call. Step 2.8.1 saves the Window's
-       current event into it and step 2.13 puts that back, so it is per LISTENER rather than per dispatch —
+    /* §2.9 "inner invoke" step 2.9's `currentEvent`, held across the call. Step 2.10.1 saves the Window's
+       current event into it and step 2.15 puts that back, so it is per LISTENER rather than per dispatch —
        and a listener can park, so the saved value has to survive the suspension exactly as `in_passive` does.
        It is OWNED and js_dispatch_visit names it: a JSValue on this state is dup'd by a fork and released by
        tramp_step_state_free_1, and a field missing from that one declaration is a value the fork never dups. */
@@ -3352,9 +3352,9 @@ typedef struct JSDispatchState {
        `lphase` says a read is outstanding. Two markers rather than one because a listener can suspend TWICE: on
        its operation lookup and then on the call. */
     uint8_t   lphase;
-    /* §2.9 "inner invoke" step 2.11's "IF THIS THROWS AN EXCEPTION, REPORT IT" — the walk does not unwind, it
-       REPORTS and continues, and reporting fires an `error` event at the global, which runs the page's code.
-       So the exception survives on the state and the report is a sub-request with its own work record.
+    /* §2.9 "inner invoke" step 2.13's "If this throws an exception", then 2.13.1's report — the walk does not
+       unwind, it reports and continues, and reporting fires an `error` event at the global, which runs the
+       page's code. So the exception survives on the state and the report is a sub-request with its own work record.
        `reporting` is its resume marker, the third this walk needs: a listener can suspend on its operation
        lookup, on its own body, and on the report of what its body threw. */
     uint8_t   reporting;
@@ -3489,14 +3489,14 @@ static bool dispatch_is_window(JSContext *ctx, JSValueConst t)
     return g_tree != NULL && g_tree->is_window(ctx, t);
 }
 
-/* §2.9 "inner invoke" step 2.6's `global`, and step 2.8's question about it, asked as ONE predicate because the
-   two steps that USE it here — 2.8 and 2.13 — ask nothing else of it than whether this realm has a Window for
-   the current event to live on. A realm's global is not worth a field on the state when `ctx` names it at every
-   resume, and taking it fresh is what keeps the two sides of the save/restore reading one thing.
-   STEP 2.10 ASKS THE SAME QUESTION AND IS NOT BUILT: "If global is a Window object, then record timing info for
-   event listener given event and listener" is Long Animation Frames', and this engine has no such timing, so
-   the step has no work here rather than a caller of this predicate.
-   WHICH realm this is, and which one the standard asks for, is the named residual at step 2.8; that gap is
+/* §2.9 "inner invoke" step 2.7's `listenerGlobal`, and step 2.10's question about it, asked as ONE predicate
+   because the two steps that USE it here — 2.10 and 2.15 — ask nothing else of it than whether this realm has a
+   Window for the current event to live on. A realm's global is not worth a field on the state when `ctx` names
+   it at every resume, and taking it fresh is what keeps the two sides of the save/restore reading one thing.
+   Step 2.12 asks the same question and is not built: "If listenerGlobal is a Window object, then record timing
+   info for event listener given event and listener" is Long Animation Frames', and this engine has no such
+   timing, so the step has no work here rather than a caller of this predicate.
+   WHICH realm this is, and which one the standard asks for, is the named residual at step 2.10; that gap is
    about the CALLBACK's realm and not about this reading of THIS realm's global. */
 static bool dispatch_global_is_window(JSContext *ctx)
 {
@@ -3507,22 +3507,51 @@ static bool dispatch_global_is_window(JSContext *ctx)
     return w;
 }
 
-/* §2.9 "inner invoke" step 2.13: "If global is a Window object, then set global's current event to
-   currentEvent." It is a FUNCTION and not a line because the walk leaves a listener at TWO labels — the
+/* §2.9 "inner invoke" step 2.15: "If listenerGlobal is a Window object, then set listenerGlobal's current event
+   to currentEvent." It is a FUNCTION and not a line because the walk leaves a listener at TWO labels — the
    ordinary return and the throw — and both must perform it: a listener that throws is reported and the walk
-   carries on, so a step 2.13 written only on the returning path would leave the thrower's event standing as
+   carries on, so a step 2.15 written only on the returning path would leave the thrower's event standing as
    `window.event` for every listener after it and for the rest of the page's turn.
    IT IS IDEMPOTENT, which is what lets the throwing path run it after the returning path already has: the
-   saved value is not consumed, so a second call writes the same value. The next listener's step 2.8.1 frees it
+   saved value is not consumed, so a second call writes the same value. The next listener's step 2.10.1 frees it
    and saves its own.
-   THIS ENGINE PERFORMS STEP 2.11.1's REPORT AFTER 2.12 AND 2.13 RATHER THAN BEFORE, which is pre-existing and
-   is unobservable for this member: the report fires an `error` event, and that dispatch's own steps 2.8.1 and
-   2.13 save and restore around each of ITS listeners, so an `onerror` handler reads the ErrorEvent either
+   This engine performs step 2.13.1's report after 2.14 and 2.15 rather than before, which is pre-existing and
+   is unobservable for this member: the report fires an `error` event, and that dispatch's own steps 2.10.1 and
+   2.15 save and restore around each of ITS listeners, so an `onerror` handler reads the ErrorEvent either
    way. Nothing runs between the throw and that dispatch. */
 static void dispatch_restore_current_event(JSContext *ctx, JSDispatchState *s)
 {
     if (dispatch_global_is_window(ctx))
         current_event_set(ctx, s->cur_event_saved);
+}
+
+/* §2.9 "inner invoke" steps 2.6-2.8: "If targetGlobal or listenerGlobal is a Window object whose associated
+   Document is not fully active, then continue." Each global is asked as the realm it is the global of.
+   Step 2.7's listenerGlobal is Web IDL §3.1 "JavaScript environment"'s associated realm, which that section
+   defines only for a platform object and a non-exotic function object (the [[Realm]] slot, which
+   JS_GetFunctionRealm's step 1 reads and cannot throw on). A callback interface's object and an exotic
+   function (bound, wrapped, a callable proxy) are associated with no realm, and a handler slot's callback is the
+   one HTML §8.1.8.1 "Event handlers"' activate an event handler creates without naming a realm, so for those
+   `callback` is JS_UNDEFINED and step 2.8 asks targetGlobal alone.
+   Named residual: a target that is not a node (a Window, an XMLHttpRequest, a MessagePort) answers step 2.6's
+   second arm with the dispatching realm, not its own relevant realm. Next diff builds a platform object's
+   relevant realm, read off the object. Its absence shows as a listener on a non-node target of a detached
+   document running when another realm's dispatchEvent is called on that target. */
+static bool dispatch_listener_global_inactive(JSContext *ctx, JSValueConst current_target, JSValueConst callback)
+{
+    JSContext *target_realm, *listener_realm = NULL;
+
+    if (g_tree == NULL) return false;
+    target_realm = g_tree->node_document_realm(current_target);
+    if (target_realm == NULL) target_realm = ctx;
+    if (JS_IsFunction(ctx, callback) && !JS_IsProxy(callback) &&
+        JS_GetClassID(callback) != JS_CLASS_BOUND_FUNCTION && JS_GetClassID(callback) != JS_CLASS_WRAPPED_FUNCTION) {
+        listener_realm = JS_GetFunctionRealm(ctx, callback);
+        DCHECK(listener_realm != NULL,
+               "a non-exotic function's [[Realm]] read threw — GetFunctionRealm throws only at a revoked proxy");
+    }
+    return g_tree->global_not_fully_active(target_realm) ||
+           (listener_realm != NULL && g_tree->global_not_fully_active(listener_realm));
 }
 
 static bool dispatch_is_slot(JSContext *ctx, JSValueConst t)
@@ -3788,7 +3817,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         cb_result = JS_UNDEFINED;
         s->path = s->type = s->lcb = s->exc = s->cur = s->act = s->arr = s->ev = s->result = JS_UNDEFINED;
         s->tgt = s->slottable = s->click_el = JS_UNDEFINED;
-        /* §2.9 "inner invoke" step 2.7: "Let currentEvent be undefined." */
+        /* §2.9 "inner invoke" step 2.9: "Let currentEvent be undefined." */
         s->cur_event_saved = JS_UNDEFINED;
         {
             int k;
@@ -4209,7 +4238,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                 if (t) JS_FreeCString(ctx, t);
                 /* NULL AND NOT-CALLABLE ARE DIFFERENT ANSWERS HERE. Step 3's null is this skip; a non-callable
                    OBJECT is a handler the page assigned and Web IDL kept, and its TypeError belongs to §3.12's
-                   invoke inside the algorithm — where §2.9 inner invoke step 2.11 reports it and the walk
+                   invoke inside the algorithm — where §2.9 inner invoke step 2.13 reports it and the walk
                    carries on, which is what a browser does and what skipping it silently would not. */
                 if (!JS_IsObject(fn)) {
                     JS_FreeValue(ctx, fn);
@@ -4232,16 +4261,24 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                 const char *t = event_type_cstr(ctx, s->type);
                 if (t) { listener_remove_record(ctx, s->cur, t, rec); JS_FreeCString(ctx, t); }
             }
-            /* §2.9 "inner invoke" steps 2.6 and 2.8: "Let global be listener callback's associated realm's
-               global object", then "If global is a Window object:" — 2.8.1 "Set currentEvent to global's
-               current event", 2.8.2 "If invocationTargetInShadowTree is false, then set global's current event
-               to event". DOM §2.3's `event` is the one member that reads what these write.
-               STEP 2.8.2's CONDITION IS THE WHOLE OF WHY THE PATH CARRIES THAT FLAG, and it is observable:
+            /* §2.9 "inner invoke" step 2.8, after the once removal and before anything step 2.10 saves. */
+            if (dispatch_listener_global_inactive(ctx, s->cur, s->eh_index >= 0 ? JS_UNDEFINED : fn)) {
+                JS_FreeValue(ctx, fn);
+                JS_FreeValue(ctx, rec);
+                s->i++;
+                continue;
+            }
+            /* §2.9 "inner invoke" steps 2.7 and 2.10: "Let listenerGlobal be listener callback's associated
+               realm's global object", then "If listenerGlobal is a Window object:" — 2.10.1 "Set currentEvent to
+               listenerGlobal's current event", 2.10.2 "If invocationTargetInShadowTree is false, then set
+               listenerGlobal's current event to event". DOM §2.3's `event` is the one member that reads what
+               these write.
+               Step 2.10.2's condition is the whole of why the path carries that flag, and it is observable:
                measured on Chrome 148.0.7778.167, a listener on a node INSIDE a shadow tree reads
                `window.event` as undefined while the shadow HOST's listener and an ancestor's read the event —
                which is §2.3's own note that this attribute "is inaccurate for events dispatched in shadow
                trees", rather than a subtlety of the standard's prose.
-               NAMED RESIDUAL — CORRECT for a same-realm listener callback, NARROWER than step 2.6.
+               NAMED RESIDUAL — CORRECT for a same-realm listener callback, NARROWER than step 2.7.
                  NOT COVERED: a callback whose associated realm is not the realm this dispatch is running in.
                    `ctx` here is the dispatching realm, and the standard asks for the CALLBACK's — which for a
                    same-origin pair of documents is a real difference, since they are one agent and one heap and
@@ -4249,47 +4286,31 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                  WHAT THE NEXT DIFF BUILDS: the SAVE AND THE RESTORE READING ONE GLOBAL, chosen once per
                    listener. `JS_GetFunctionRealm` is no longer the missing piece — it is exported and declared
                    in quickjs.h — and taking the realm is not the work. Two things are. (a) WHICH OBJECT is the
-                   listener callback at step 2.6: this save runs BEFORE `compile_handler:` below, and for a slot
+                   listener callback at step 2.7: this save runs BEFORE `compile_handler:` below, and for a slot
                    whose HTML §8.1.8.1 "Event handlers" step 3 compile is still owed `s->lcb` is then the RAW
-                   UNCOMPILED HANDLER, which is not a function and has no realm to ask for — so step 2.6 is
+                   UNCOMPILED HANDLER, which is not a function and has no realm to ask for — so step 2.7 is
                    being asked of a value the callback is not yet. (b) WHERE THE ANSWER LIVES: that compile
                    PARKS, and step 3.12 REPLACES `s->lcb` with the compiled function, so a realm re-derived at
-                   step 2.13's restore names a different object than the one step 2.8 saved from. The realm
+                   step 2.15's restore names a different object than the one step 2.10 saved from. The realm
                    therefore has to be decided once and carried on the state, and (a) has to be settled first
                    because it decides what it is a realm OF. Moving the save past the compile is OBSERVABLE and
                    is what `event-global-set-before-handleEvent-lookup` is about, so it is a spec question and
                    not a reordering to make quietly.
-                 AND THE CLAUSE THIS REPLACES WAS WRONG IN THE WAY A NEXT-DIFF CLAUSE USUALLY IS — recorded here
-                   because the next reader would otherwise build what it named. It said the export WAS the work,
-                   and called this residual and core/html/custom_elements.c's `ONE piece of work` whose lander
-                   would retire both — shown in backticks because it is this tree's retired prose and not a
-                   standard's, which is the one thing that keeps the quotation channel from judging it against
-                   whichever standard the line last named. The export landed WITH that file's conversion and did
-                   not retire this one, because the two consumers do not want the same operation.
-                   HTML §3.2.3 "HTML element constructors" step 11.1 — which that clause miscited as
-                   HTML §4.13.3, a section titled "Core concepts" that holds no such step — writes
-                   `? GetFunctionRealm(NewTarget)` in the standard's own words, so there the walk IS the step.
-                   THIS site wants Web IDL's ASSOCIATED
-                   REALM, which Web IDL §3.1 "JavaScript environment" defines only "for non-exotic function
-                   objects (i.e. not callable proxies, and not bound functions)", as "the value of the function
-                   object's [[Realm]] internal slot" — that is ECMAScript §7.3.24 "GetFunctionRealm ( func )"
-                   step 1 alone, and for the two exotic kinds its steps 2 and 3 walk a population that
-                   Web IDL declines to associate at all. So the export answers this site's question for every
-                   callback the standard defines an answer for, and the bound/Proxy walk here is a CHOICE to
-                   be stated rather than a step being performed.
+                   Which realm a callback is associated with, and the choice for the kinds Web IDL associates
+                   with none, is dispatch_listener_global_inactive's reading.
                  HOW ITS ABSENCE SHOWS: a listener function minted in one same-origin realm and dispatched at a
                    target in another reads the current event out of the DISPATCHING Window rather than its own,
                    so the callback's own `window.event` stays at whatever that realm last set — undefined, for
                    a realm not dispatching — where a browser has it name the event being handled.
-               STEP 2.7's `currentEvent` is the state's `cur_event_saved`, initialised to undefined with the
-               state; this is the SAVE, and step 2.13 below is the restore. */
+               STEP 2.9's `currentEvent` is the state's `cur_event_saved`, initialised to undefined with the
+               state; this is the SAVE, and step 2.15 below is the restore. */
             if (dispatch_global_is_window(ctx)) {
                 JS_FreeValue(ctx, s->cur_event_saved);
                 s->cur_event_saved = current_event_get(ctx);
                 if (!s->in_shadow_tree)
                     current_event_set(ctx, s->ev);
             }
-            /* §2.9 "inner invoke" step 2.9: a PASSIVE listener raises the event's in-passive listener flag for
+            /* §2.9 "inner invoke" step 2.11: a PASSIVE listener raises the event's in-passive listener flag for
                the duration of the call, which is what makes its preventDefault() do nothing. */
             s->in_passive = rec_flag(ctx, rec, "passive");
             if (s->in_passive)
@@ -4333,7 +4354,7 @@ compile_handler:
                     cb_result = JS_UNDEFINED;
                     if (r > 0) return r;   /* parked evaluating the program; the resume comes back here */
                     if (r < 0) {
-                        /* The compile was abrupt. §2.9 "inner invoke" step 2.11's arm is the same one a
+                        /* The compile was abrupt. §2.9 "inner invoke" step 2.13's arm is the same one a
                            listener's own throw takes — REPORT it and carry on down the listener list — which
                            is what a browser does with a handler it could not produce, and is the only arm
                            that does not silently drop a slot the page can see is registered. */
@@ -4348,8 +4369,8 @@ compile_handler:
                 goto resume_listener;
             }
 resolve_operation:
-            /* §2.9 "inner invoke" step 2.11 is "CALL A USER OBJECT'S OPERATION with listener's callback and
-               `handleEvent`", and Web IDL §3.11 "Callback interfaces" step 10 is what that means for a callback
+            /* §2.9 "inner invoke" step 2.13 is "Call a user object's operation with listener's callback,
+               "handleEvent"", and Web IDL §3.11 "Callback interfaces" step 10 is what that means for a callback
                INTERFACE: a callable callback is itself the operation and keeps the given `this`; a NON-callable
                one has `handleEvent`
                READ OFF IT — per invocation, so a page that swaps the method between two dispatches gets both —
@@ -4372,7 +4393,7 @@ resolve_operation:
                 if (r < 0) {
                     /* Web IDL §3.11 step 10.2: an ABRUPT Get is RETURNED as it stands. The read reports it here
                        because this machine's definition declares catches_abrupt, and §2.9 "inner invoke" step
-                       2.11 says what to do with it — REPORT it and carry on down the listener list, never
+                       2.13 says what to do with it — REPORT it and carry on down the listener list, never
                        unwind the dispatch. `EventListener-handleEvent`'s "rethrows errors when getting
                        handleEvent" is exactly this listener. */
                     goto listener_threw;
@@ -4392,7 +4413,7 @@ resolve_operation:
                 if (r > 0) return r;
                 goto listener_returned;
             }
-            /* §2.9 "inner invoke" step 2.11: the listener is called with `this` = currentTarget and the event as
+            /* §2.9 "inner invoke" step 2.13: the listener is called with `this` = currentTarget and the event as
                its one argument. A CALL REQUEST, so the listener is ordinary preemptible page code and this
                machine parks — which is the whole reason the engine's own firing can share this walk. */
 resume_listener:
@@ -4409,7 +4430,7 @@ resume_listener:
                 cb_result = JS_UNDEFINED;
                 if (r > 0) return r;     /* parked in the handler's body, its coercion, or its step 6 fork */
                 if (r < 0) {
-                    /* §8.1.8.1 step 5 invokes with "rethrow", and §2.9 inner invoke step 2.11 is where that
+                    /* §8.1.8.1 step 5 invokes with "rethrow", and §2.9 inner invoke step 2.13 is where that
                        lands: report it and carry on down the listener list, exactly as for a listener. */
                     goto listener_threw;
                 }
@@ -4421,7 +4442,7 @@ resume_listener:
             cb_result = JS_UNDEFINED;
             if (r > 0) return r;         /* parked ON THIS LISTENER; the resume comes back to it */
 listener_returned:
-            /* §2.9 "inner invoke" step 2.11: "If this throws an exception exception: report exception". THE
+            /* §2.9 "inner invoke" step 2.13: "If this throws an exception exception: report exception". THE
                WALK DOES NOT UNWIND — the next listener runs, the remaining path items run, and dispatchEvent
                still answers !canceled. This machine therefore DECLARES catches_abrupt, so a throwing listener
                arrives as a value here instead of tearing the dispatch down; without it, one page's throw
@@ -4430,7 +4451,7 @@ listener_returned:
                 ignored = JS_UNDEFINED;
 listener_threw:
                 /* Reached from the operation lookup and the handler's compile as well. §2.9 "inner invoke" step
-                   2.11's OTHER half: "set legacyOutputDidListenersThrowFlag". It is an output of the dispatch and it
+                   2.13's OTHER half: "set legacyOutputDidListenersThrowFlag". It is an output of the dispatch and it
                    survives it — see event.h. Indexed Database §5.9/§5.10 read it to decide whether the transaction
                    rolls back. The completion leaves the runtime here, before the checkpoint can park the flow. */
                 event_set_listeners_threw(ctx, s->ev, true);
@@ -4442,7 +4463,7 @@ listener_threw:
 clean_up:
             /* Web IDL §3.11 call a user object's operation ends in HTML §8.1.4.4 "Calling scripts"' clean up after
                running script, whose step 3 performs a microtask checkpoint when the execution context stack is now
-               empty: inside DOM §2.9 "inner invoke" step 2.11, so before that algorithm's steps 2.12-2.13 put the
+               empty: inside DOM §2.9 "inner invoke" step 2.13, so before that algorithm's steps 2.14-2.15 put the
                passive flag and the Window's current event back and before the report. A handler whose compile
                failed was never invoked, and an event handler that completed normally has had its checkpoint inside
                event_handler_run, before HTML §8.1.8.1 step 6. */
@@ -4552,7 +4573,7 @@ report_throw:
             /* "invoke" step 9: "Let invocationTargetInShadowTree be pathItem's invocation-target-in-shadow-
                tree." Read HERE, off the item, because step 10 hands it to inner invoke and the item is freed on
                the next line — and step 11.3's LEGACY re-invoke passes the same value, so it must outlive the
-               first call too. Its one reader is inner invoke step 2.8.2, which decides DOM §2.3's `event`. */
+               first call too. Its one reader is inner invoke step 2.10.2, which decides DOM §2.3's `event`. */
             s->in_shadow_tree = event_path_invocation_target_in_shadow_tree(ctx, item);
             JS_FreeValue(ctx, item);
             event_set_current(ctx, s->ev, s->cur);

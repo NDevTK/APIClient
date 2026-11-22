@@ -134,7 +134,7 @@ static bool item_flag(JSContext *ctx, JSValueConst item, const char *field)
     DCHECK(JS_IsObject(item), "an event path item's flag was read off something that is not an item");
     v = JS_GetPropertyStr(ctx, item, field);
     DCHECK(JS_IsBool(v), "an event path item's boolean field is not a boolean — composedPath counts hidden "
-                         "levels with the closed-tree pair, and §2.9's inner invoke step 2.8.2 decides DOM "
+                         "levels with the closed-tree pair, and §2.9's inner invoke step 2.10.2 decides DOM "
                          "§2.3's `event` with the shadow-tree one; a missing field would read as false and "
                          "both of those answer WRONGLY in the exposing direction");
     b = JS_ToBool(ctx, v);

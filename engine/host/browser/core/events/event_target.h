@@ -75,6 +75,11 @@ typedef struct EventTargetTree {
     bool    (*is_assigned_slottable)(JSContext *ctx, JSValueConst target);
     bool    (*is_shadow_including_inclusive_ancestor)(JSContext *ctx, JSValueConst a, JSValueConst b);
     JSValue (*shadow_host)(JSContext *ctx, JSValueConst shadow_root);
+    /* Inner invoke step 2.8's two facts: the realm whose global is a node's node document's relevant global
+       object (step 2.6's first arm; NULL for a non-node), and core/dom/document.h's
+       document_global_not_fully_active. */
+    JSContext *(*node_document_realm)(JSValueConst target);
+    bool    (*global_not_fully_active)(JSContext *realm);
 } EventTargetTree;
 /* ONE CLAIMANT, AND NULL GIVES IT BACK. The slot is this component's state and the walk is another component's
    code, so the claimant releases it at ITS release — which core/platform.c's reverse-declaration order runs

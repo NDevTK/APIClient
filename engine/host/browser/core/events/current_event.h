@@ -16,8 +16,8 @@ void current_event_install(JSContext *ctx, JSValueConst global);
    caller frees. `ctx` names the Window, because a per-realm fact is answered per realm. */
 JSValue current_event_get(JSContext *ctx);
 
-/* …and the write. DOM §2.9 "Dispatching events"' inner invoke performs it twice — step 2.8.2 sets it to the
-   event being dispatched, step 2.13 puts back what step 2.8.1 saved — and NOTHING ELSE in this engine may:
+/* …and the write. DOM §2.9 "Dispatching events"' inner invoke performs it twice — step 2.10.2 sets it to the
+   event being dispatched, step 2.15 puts back what step 2.10.1 saved — and NOTHING ELSE in this engine may:
    the value a page reads from `window.event` is a fact about a dispatch that is running, so a second writer
    would be a second answer to one question. `v` is BORROWED; the record takes its own reference. */
 void current_event_set(JSContext *ctx, JSValueConst v);

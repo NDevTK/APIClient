@@ -13148,7 +13148,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
             /* The report itself completing abruptly is this engine's defect, asked first because a report frame is
                a call root and so is a driven orphan's: the orphan arm below would read it as the exploration
                surface and swallow an engine bug. Nothing the page writes reaches here: DOM §2.9's inner invoke step
-               2.11 catches a listener's throw and reports it (event_target.c declares catches_abrupt for that), and
+               2.13 catches a listener's throw and reports it (event_target.c declares catches_abrupt for that), and
                HTML §8.1.4.6 step 6's error reporting mode stops the report of a report. So what completed abruptly
                is a step of §8.1.4.6 itself. */
             else if (JS_IsException(cv) && f->reporting) {
@@ -13172,7 +13172,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                life, and the frame completing here is the close request's task, not that drive's call, so the orphan
                arm would swallow the throw. Nothing the page writes reaches here: HTML §6.10.2 "Close watcher
                infrastructure" says a watcher's cancel action and close action each "can never throw an exception",
-               and DOM §2.9's inner invoke step 2.11 catches a listener's throw. So what completed abruptly is a step
+               and DOM §2.9's inner invoke step 2.13 catches a listener's throw. So what completed abruptly is a step
                of §6.10.1 or §6.10.2 itself. */
             else if (JS_IsException(cv) && f->close_req) {
                 JSValue e = JS_GetException(ctx);

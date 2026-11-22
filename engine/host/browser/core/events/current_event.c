@@ -15,7 +15,7 @@
  * ALGORITHM WRITES ITS OBSERVABLES: install an interface whose behaviour lives in a subsystem this engine does
  * not have and `if (window.X)` flips true, the bundle abandons a fallback that was working, and the branch it
  * takes instead cannot complete. This member's single observable is written by DOM §2.9 "Dispatching events"'
- * inner invoke — steps 2.8.1, 2.8.2 and 2.13 — which is an algorithm core/events/event_target.c already runs
+ * inner invoke — steps 2.10.1, 2.10.2 and 2.15 — which is an algorithm core/events/event_target.c already runs
  * in full, so there is no subsystem behind it to be missing.
  *
  * AND ITS FALSE ARM WAS NOT A FEATURE GUARD, WHICH IS WORTH SAYING BECAUSE IT IS THE OPPOSITE HAZARD. The
@@ -55,7 +55,7 @@
  * [Replaceable]'s own setter, and both are what idl_install_replaceable already performs. §3.7.6 and not
  * §3.8 "Platform objects implementing interfaces", which is where the property REFERENCE to an interface
  * object goes; this member is an attribute, and §3.7.6 is the section that places one. The shadow readings
- * are §2.9's step 2.8.2 arm and are why that step's condition is not decoration: they are the standard's own
+ * are §2.9's step 2.10.2 arm and are why that step's condition is not decoration: they are the standard's own
  * note that this attribute "is inaccurate for events dispatched in shadow trees", made observable. */
 #include <stdbool.h>
 
@@ -109,8 +109,8 @@ void current_event_set(JSContext *ctx, JSValueConst v)
     JSValue rec = current_event_record(ctx);
 
     DCHECK(JS_IsObject(v) || JS_IsUndefined(v),
-           "DOM §2.9's inner invoke set a current event that is neither an Event nor undefined — step 2.8.2 "
-           "sets it to the event being dispatched and step 2.13 puts back the undefined-or-Event step 2.8.1 "
+           "DOM §2.9's inner invoke set a current event that is neither an Event nor undefined — step 2.10.2 "
+           "sets it to the event being dispatched and step 2.15 puts back the undefined-or-Event step 2.10.1 "
            "saved, and neither can produce anything else");
     JS_SetPropertyStr(ctx, rec, CURRENT_EVENT_FIELD, JS_DupValue(ctx, v));
     JS_FreeValue(ctx, rec);

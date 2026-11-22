@@ -617,10 +617,25 @@ static JSValue node_event_shadow_host(JSContext *ctx, JSValueConst target)
     return node_shadow_host_wrap(ctx, n);
 }
 
+/* DOM §2.9 inner invoke step 2.6's first arm: a node's targetGlobal is its node document's relevant global object,
+   the global of the realm whose record that Document is (document_realm_of). Every node a dispatch reaches has a
+   node document with a record; a solver scratch parse's nodes are never dispatched at. */
+static JSContext *node_event_document_realm(JSValueConst target)
+{
+    lxb_dom_node_t *n = node_of(target);
+    JSContext *realm;
+
+    if (!n) return NULL;
+    realm = document_realm_of(n);
+    DCHECK(realm != NULL, "an event was dispatched at a node whose node document has no realm");
+    return realm;
+}
+
 static const EventTargetTree NODE_EVENT_TREE = {
     node_get_parent, node_default_passive_target, node_event_root, node_event_shadow_root_mode,
     node_event_is_window, node_event_is_slot, node_event_is_assigned_slottable,
-    node_event_is_shadow_including_inclusive_ancestor, node_event_shadow_host
+    node_event_is_shadow_including_inclusive_ancestor, node_event_shadow_host,
+    node_event_document_realm, document_global_not_fully_active
 };
 
 /* §4.2.3's CHILDREN CHANGED STEPS — see node.h for why they are their own list. Fired from the three callers

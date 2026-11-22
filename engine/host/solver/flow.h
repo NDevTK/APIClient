@@ -662,7 +662,7 @@ typedef struct Flow {
     int   reporting;
     /* Is this flow's live frame a modelled close request's task (HTML §6.10.1 "Close requests")? Asked for
      * `reporting`'s reason: the frame is a call root, so JS_FlowIsCall cannot tell it from an orphan's call or a
-     * report. Its throw is an engine defect (a close action never throws, and DOM §2.9's inner invoke step 2.11
+     * report. Its throw is an engine defect (a close action never throws, and DOM §2.9's inner invoke step 2.13
      * catches a listener's), and its normal completion is a value that has to be read.
      * Carried by a fork; not cold-tier state (a replay re-reaches its own exhaustion). */
     int   close_req;

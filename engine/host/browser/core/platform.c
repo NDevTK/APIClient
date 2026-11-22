@@ -904,7 +904,7 @@ static const PlatformComponent PLATFORM[] = {
        DOM's, not HTML §7.2.2's (@webref/idl carries `[Replaceable] readonly attribute (Event or undefined) event`
        in `dom.idl` only). It follows `event` because the value it holds is an Event, though its install builds
        only §2.3's initial `undefined`. Its one writer is DOM §2.9's inner invoke (core/events/event_target.c steps
-       2.8.1, 2.8.2 and 2.13). */
+       2.10.1, 2.10.2 and 2.15). */
     { "current_event",       d_current_event,       i_current_event, r_current_event },
     /* §4.2's IDBVersionChangeEvent, here rather than beside the other Indexed Database rows because its prototype
        chains to Event.prototype, which the row above builds. §5.1's machinery follows it, because §5.1 fires three

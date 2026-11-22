@@ -255,6 +255,10 @@ JSValueConst document_window_proxy(JSContext *ctx);
    reason a detached iframe's Observable pushes nothing. See the definition for why it is a walk and not a
    flag. */
 bool document_fully_active(JSContext *ctx);
+/* Whether `realm`'s global object is "a Window object whose associated Document is not fully active", the phrase
+   DOM §2.9 "Dispatching events"' inner invoke step 2.8 asks of two globals. A realm with no Document (a worker
+   global, or an agent's first realm with no navigable) answers false: its global is no Window with a Document. */
+bool document_global_not_fully_active(JSContext *realm);
 
 /* Whether this realm's code still has a live owner: a Document realm's is its Document being fully active (HTML
    §7.3.3), and a dedicated worker realm's is its owner's own answer, HTML §10.2.3 "The worker's lifetime"'s

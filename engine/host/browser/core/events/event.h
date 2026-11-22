@@ -189,7 +189,7 @@ JSValue event_path_first_invocation_target(JSContext *ctx, JSValueConst ev);
 bool    event_dispatch_flag(JSContext *ctx, JSValueConst ev);
 void    event_set_dispatch_flag(JSContext *ctx, JSValueConst ev, bool on);
 
-/* §2.9's legacyOutputDidListenersThrowFlag — "inner invoke" step 2.11 sets it when a listener throws, and it
+/* §2.9's legacyOutputDidListenersThrowFlag — "inner invoke" step 2.13 sets it when a listener throws, and it
  * is an OUTPUT of the dispatch rather than a state of the event.
  *
  * IT LIVES ON THE EVENT because that is the only thing the two sides share. The spec passes it as an optional

@@ -4607,6 +4607,12 @@ bool document_fully_active(JSContext *ctx)
     return ok;
 }
 
+bool document_global_not_fully_active(JSContext *realm)
+{
+    DCHECK(realm != NULL, "a realm's global was asked whether its Document is fully active with no realm named");
+    return doc_of(realm) != NULL && !document_fully_active(realm);
+}
+
 uint32_t document_doc(JSContext *ctx) { return doc_here(ctx)->doc; }
 
 /* A dedicated worker realm's environment record, which stands where a Window realm's Document does for the two

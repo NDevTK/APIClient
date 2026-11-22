@@ -2546,6 +2546,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/svglocalname.h"
 #include "fixture/typefacet.h"
 #include "fixture/windowthis.h"
+#include "fixture/listenerglobal.h"
 #include "fixture/slotkeys.h"
 #include "fixture/intl.h"
 #include "fixture/contchain.h"
@@ -3513,6 +3514,7 @@ TF_DOCS[] = {
     { "svglocalname", HTML_SVGLOCALNAME },
     { "typefacet", HTML_TYPEFACET },
     { "windowthis", HTML_WINDOWTHIS },
+    { "listenerglobal", HTML_LISTENERGLOBAL },
     { "slotkeys", HTML_SLOTKEYS },
     { "intl", HTML_INTL },
     { "contchain", HTML_CONTCHAIN },
@@ -33692,6 +33694,21 @@ TF_UNIT void probes_typefacet(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `listenerglobal` document (fixture/listenerglobal.h). */
+TF_UNIT void probes_listenerglobal(const char *js, Probe *tab, int *n) {
+    const char *lg_why = NULL; int lg_tt = 1;
+    fold_row(&lg_tt, &lg_why, !!strstr(js, "\"/api/lglobal\""),
+             "NOT REACHED: there is no /api/lglobal record at all — the script threw before its fetch");
+    fold_row(&lg_tt, &lg_why, param_value_only(js, "/api/lglobal", "v", "lg.main"),
+             "DOM §2.9 Dispatching events (inner invoke step 2.8): the log is not `lg.main` — a listener whose "
+             "realm's Document, or whose target's node document's, is no longer fully active ran, or the attached "
+             "child's listener or this realm's did not");
+    const Probe rows[] = {
+        { "listener-global-fully-active", lg_tt, "/api/lglobal", SESS_EXPLORE, lg_why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `windowthis` document (fixture/windowthis.h). */
 TF_UNIT void probes_windowthis(const char *js, Probe *tab, int *n) {
     static const struct { const char *p, *why; } ONE[] = {
@@ -38871,6 +38888,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_svglocalname);
     PROBES_DOC(probes_typefacet);
     PROBES_DOC(probes_windowthis);
+    PROBES_DOC(probes_listenerglobal);
     PROBES_DOC(probes_slotkeys);
     PROBES_DOC(probes_intl);
     PROBES_DOC(probes_custommedia);
