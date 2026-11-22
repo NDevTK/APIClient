@@ -1209,6 +1209,9 @@ JSValue fetch_reply_body(JSContext *ctx, JSValueConst reply)
         JS_FreeAtom(ctx, body_atom);
         DCHECK(own >= 0, "a reply record's own body slot threw on a read — the record is a plain object this engine "
                          "built, whose own slots are data");
+        DCHECK(JS_IsImmutableArrayBuffer(b) == 1,
+               "a reply record's body is not the reply body store's immutable buffer — fetch_reply_set_body and "
+               "fetch_reply_with_list are its two writers and both take it from reply_bytes_intern");
         return b;
     }
 }
@@ -1308,13 +1311,11 @@ static JSValue fetch_reply_with_list(JSContext *ctx, int status, const char *sta
     v = JS_NewString(ctx, status_text ? status_text : "");
     CHECK(!JS_IsException(v), "fetch: OOM allocating a reply's status message");
     CHECK(JS_DefinePropertyValueStr(ctx, o, "statusText", v, JS_PROP_C_W_E) >= 0, "fetch: a reply record refused its status message");
-    /* §2.2.5's BODY, AS THE BYTE SEQUENCE IT IS. This was `JS_NewStringLen`, and that call is a DECODE — the
-       lenient UTF-8 one cutils.h describes (`encoding errors are converted as 0xFFFD and use a single byte`),
-       run by the record's BUILDER on bytes no standard had looked at yet. So every C host destroyed the
-       evidence HTML §8.1.4.2's classic decode exists to read, a step before the extension's own `resp.text()`
-       did: a `charset=windows-1252` script's 0x92 reached script_fetch.c as C2 92 at best and as EF BF BD when
-       the byte stood alone. The record carries bytes now and each consumer runs its own standard's decode. */
-    v = JS_NewArrayBufferCopy(ctx, (const uint8_t *)(body ? body : ""), body_len);
+    /* §2.2.5's body, as the byte sequence it is: never a string, whose construction is a decode no standard asked
+       for, so each consumer runs its own standard's decode. It is the store's immutable buffer for these bytes
+       (solver/reply_bytes.h), the kind fetch_reply_set_body writes, so a reader holding it in place
+       (solver/dyn_body.h) reads one kind whichever builder made the record. */
+    v = reply_bytes_intern(ctx, (const uint8_t *)body, body_len);
     CHECK(!JS_IsException(v), "fetch: OOM allocating a reply's body — a body that silently became empty is a "
                               "page reading a successful response with nothing in it");
     CHECK(JS_DefinePropertyValueStr(ctx, o, "body", v, JS_PROP_C_W_E) >= 0, "fetch: a reply record refused its body");
