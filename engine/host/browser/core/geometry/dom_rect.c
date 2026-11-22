@@ -38,9 +38,9 @@
 #include "core/geometry/dom_rect.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
-#include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* §3's four internal member variables. "Internal member variables must not be exposed in any way", which is
    what keeps them behind the class opaque rather than on an own slot the page could reach. */
@@ -159,7 +159,7 @@ static void dr_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, b->y);
     JS_FreeValueRT(rt, b->width);
     JS_FreeValueRT(rt, b->height);
-    free(b);
+    c_free_record(b);
 }
 
 static void dr_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -210,8 +210,7 @@ static JSValue dr_alloc(JSContext *ctx, int which, JSValue x, JSValue y, JSValue
     obj = JS_NewObjectProtoClass(ctx, proto, cls);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "a DOMRect could not be allocated");
-    b = lexbor_calloc(1, sizeof(*b));
-    CHECK(b != NULL, "the DOMRect record allocation failed");
+    b = c_alloc_record(sizeof *b);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     /* Step 2 — "set rect's variables x coordinate to x, y coordinate to y, width dimension to width and height
        dimension to height". Every owned field is placed before anything that can fail. */
     b->x = x;
