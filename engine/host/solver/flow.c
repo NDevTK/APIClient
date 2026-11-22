@@ -2803,6 +2803,13 @@ void flow_priced_truncate(int c) {
     if (a || e || w < k) flow_priced_moved(f);
 }
 
+void flow_born_cut(int c) {
+    Flow *f = g_running;
+
+    DCHECK(f != NULL && c >= 0, "a birth coordinate was cut with no flow running or below slot 0");
+    if (f->born_dec > c) f->born_dec = c;
+}
+
 struct FlowPricedRoute {
     const char **rn; int *ra; int nr;
     int *sl; const char **sn; int ns;

@@ -2064,12 +2064,15 @@ QJS_EXPORT int qjs_host_decline(unsigned req, const char *reason)
    (`qjs_host_notices`), routed here because this instance holds the document it names; `sender_origin` is that
    instance's serialized origin, which only the trusted zone may state (SECURITY.md), since an engine-supplied
    origin would defeat every `event.origin` check. The delivery becomes a flow on the one frontier, ordered,
-   preemptible and parkable; nothing runs inside this call. */
+   preemptible and parkable; nothing runs inside this call. Its allocations, one queue entry per timeline, sell at
+   rest when refused (engine_rest_arm): memory decides where a timeline lives, never whether the message lands. */
 QJS_EXPORT void qjs_route(const char *record, const char *sender_origin)
 {
     DCHECK(g_begun, "a record was routed to an engine whose frontier was never seeded — there is no scheduler to "
                     "run the delivery, so it would be dropped");
+    engine_rest_arm();
     engine_route(g_ctx, record, sender_origin);
+    engine_rest_disarm();
 }
 
 /* The third record on that line, which seeds nothing: a peer saying one of its worlds is gone, so the COW segment

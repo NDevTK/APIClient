@@ -3233,7 +3233,7 @@ static void routed_rec_arrived(const char *record) {
     if (r == NULL) {
         if (g_routed_recs_n == g_routed_recs_cap) {
             int cap = g_routed_recs_cap ? g_routed_recs_cap * 2 : 16;
-            RoutedRec *g = realloc(g_routed_recs, (size_t)cap * sizeof *g);
+            RoutedRec *g = reclaim_realloc(g_routed_recs, (size_t)cap * sizeof *g);
             CHECK(g != NULL, "engine: OOM recording that a peer's message arrived — the ledger this feeds is "
                              "the only statement that every routed record reached a timeline, so a record "
                              "missing from it is a loss that reports as a clean run");

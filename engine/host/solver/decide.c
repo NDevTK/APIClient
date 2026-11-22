@@ -385,6 +385,7 @@ static void dec_leave_path(void) {
     g_replay_left++;
     g_replay_left_arms += dec_total() - g_c;
     flow_priced_truncate(g_c);   /* the slots above the cursor are no longer this flow's */
+    flow_born_cut(g_c);
     dec_cut_at_cursor();
 }
 

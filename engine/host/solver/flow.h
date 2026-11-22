@@ -983,7 +983,8 @@ typedef struct Flow {
     /* The path at this member's birth, its parent's at the branch: its coordinate (`pc.path_work`), its decision
        chain's length and its replies taken. What it ran since is `born_work` short of its coordinate, re-derived
        by re-executing from its parent's segment, and the inputs that re-execution reads are the decisions and
-       replies since. Observations for the census; no weight term reads them. Written once, at the assembly. */
+       replies since. Observations for the census; no weight term reads them. Written at the assembly; a replay
+       that leaves its recorded path below the birth lowers `born_dec` to the cut (flow_born_cut). */
     int64_t born_work;
     long born_dec;
     uint32_t born_replies;
@@ -2260,6 +2261,10 @@ void  flow_note_env_slot(int slot, const char *name);
 /* The running flow's decision vector now ends at slot `c` (decide.c's dec_leave_path): its assumed and env slots
    at or above go, and so do the route's reads awaiting its replay that the route took past slot `c`. */
 void  flow_priced_truncate(int c);
+/* The running flow's decision chain now ends at slot `c` (decide.c's dec_leave_path): a replay that left its
+   recorded path below the member's birth shares only `c` slots with its parent, so its birth coordinate's
+   decision count (Flow::born_dec) is lowered to `c`. */
+void  flow_born_cut(int c);
 /* An owned copy of a flow's priced decisions at one instant: its reads' names in order and its slot lists, names
    interned (flow_priced_name). A search freezes its route's with the path (solve.c's cand_learn_path). */
 typedef struct FlowPricedRoute FlowPricedRoute;
