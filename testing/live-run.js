@@ -1392,8 +1392,16 @@ const COLD_COUNTERS = ["hostAsked", "hostAnswered", "replyAsked", "replyAnswered
   "epAddressClass",
   "epWitnessClass"];
 
+/* The cross-session round trip (solver/metrics/cold.def): what this visit's parks wrote, by whether a same-build
+   resume can restore a member without replay, and what a resume of an earlier visit's residue did, by which
+   build wrote it, how many members it restored and rebuilt, and the credits each population paid. A second
+   visit is read against the first's `parkCross*`: `restored` at most `parkCrossRestorable`. */
+const COLD_CROSS = ["parkCrossUnstarted", "parkCrossRestorable", "parkCrossReplays", "parkCrossGaps",
+                    "resumedSameBuild", "resumedBinaryDiffers", "resumedBaselineDiffers", "resumedRefused",
+                    "resumedFlows", "resumedCands", "restored", "rebuilt",
+                    "restoredCredits", "restoredCreditValue", "rebuiltCredits", "rebuiltCreditValue"];
 const COLD_ROWS = COLD_STEP_UNITS.concat(COLD_FRONTIER, COLD_SEED, COLD_COUNTERS, COLD_FORK_PINNED,
-                                        COLD_ORPHAN_ORDER);
+                                        COLD_ORPHAN_ORDER, COLD_CROSS);
 /* WHAT ASKING THE ORDER COST — READ OFF THE `wfq` OBJECT, WHICH IS THE COMPOSER THAT PUBLISHES IT.
    These twelve were first added to COLD_COUNTERS, which reads `r.cold`, and a 180 s drive of a real page
    read `null` for every one of them while `kindsOf` and `requireWhole` both PASSED — the first asks
@@ -2480,6 +2488,11 @@ async function main() {
         sinkTainted: spread(rs, first("sinkTainted")),
         sinkNeedsSender: spread(rs, first("sinkNeedsSender")),
         park: spread(rs, first("park")),
+        /* The cross-session pair per run, off the frontier census: restorable/replaying parked, then restored/
+           rebuilt resumed. A sequence, for `cold`'s reason. */
+        cross: rs.map((r) => r.frontier.map((f) => [f.parkCrossRestorable, f.parkCrossReplays, f.restored,
+                                                     f.rebuilt].map((v) => v === null ? "-" : v).join("/"))
+                                     .join("|") || "no-row"),
         storeEndpointsDelta: spread(rs, (r) => r.storeEndpointsDelta),
       }));
     }

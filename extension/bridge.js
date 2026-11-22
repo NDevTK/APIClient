@@ -1361,10 +1361,13 @@ async function prefWriteOutcome(write) {
   catch (e) { RETHROW_FATAL(e); return String((e && e.name) || "Error") + ": " + String((e && e.message) || e); }
 }
 /* ─── The product's known identities, persisted (lib/novelty-set.js holds the set) ─────────────────────
-   Restored once, before the first instance is handed its partition, so a session's first engine is judged
-   against every earlier session; written back whenever a result grows a partition. The write is "relaxed":
-   a lost write costs a later session one point per identity it re-finds, and the next result rewrites it. */
+   Restored once, before the first instance is handed its partition and before the first stored Level-1 account
+   is indexed (frontierIndex), so a session's first engine is judged against every earlier session and a stored
+   account is read against the product it was credited at. Written back whenever a result grows a partition,
+   "relaxed", and with every cold-tier write (frontierWrite), so a stored account never commits ahead of the
+   product it names. */
 let _noveltyRestored = null;
+let _noveltyRestoreSettled = false;
 function noveltyReady() {
   if (_noveltyRestored === null) _noveltyRestored = (async () => {
     try {
@@ -1375,16 +1378,22 @@ function noveltyReady() {
       });
       for (const rec of recs) noveltyRestore(rec);
     } catch (e) { RETHROW_FATAL(e); frontierFail("novelty read", e); }
+    _noveltyRestoreSettled = true;
   })();
   return _noveltyRestored;
+}
+/* The partitions that grew, put into a readwrite transaction's `novelty` store. Taken when the transaction is
+   created, so transactions over the store commit the product in the order it grew (IndexedDB 3 §2.7.2
+   "Transaction scheduling" starts overlapping readwrite transactions in creation order). */
+function noveltyPutDirty(store) {
+  for (const rec of noveltyTakeDirty()) store.put(rec, rec.partition);
 }
 let _noveltySaveTimer = null;
 function noveltyPersistSoon() {
   if (_noveltySaveTimer !== null) return;
   _noveltySaveTimer = setTimeout(() => {
     _noveltySaveTimer = null;
-    const recs = noveltyTakeDirty();
-    idbWrite("novelty", "relaxed", (s) => { for (const rec of recs) s.put(rec, rec.partition); })
+    idbWrite("novelty", "relaxed", noveltyPutDirty)
       .catch((e) => { RETHROW_FATAL(e); frontierFail("novelty write", e); });
   }, 2000);
 }
@@ -2060,7 +2069,9 @@ function frontierWrite(key, entry, value) {
   const doc = keep && entry.doc !== undefined ? entry.doc : null;
   DCHECK((doc === null) === (value === undefined),
          "a cold-tier write names a document digest without its bytes, or bytes without a digest");
-  return idbWriteStores(["frontier", "bodies"], "default", (st) => {
+  return idbWriteStores(["frontier", "bodies", "novelty"], "default", (st) => {
+    /* The entry's account is credited at a product size (level1Credit); the product commits with it. */
+    noveltyPutDirty(st.novelty);
     const g = st.frontier.get(key);
     g.onsuccess = () => {
       const old = g.result && g.result.doc !== undefined ? g.result.doc : null;
@@ -2366,6 +2377,10 @@ function frontierCrashedHere(e) {
   return e.crash.program === _programDigest;
 }
 function frontierRow(e) {
+  DCHECK(_noveltyRestoreSettled,
+         "a stored Level-1 account (at product size " + String(e.at) + ") entered the ranking view before the " +
+         "persisted product was restored — frontierIndex awaits noveltyReady, and every other caller moves a " +
+         "built index");
   DCHECK(typeof e.key === "string" && e.key !== "",
          "a cold-tier entry carries no key — it is the name the pool holds this item under while it ranks it, " +
          "and an entry the ranking cannot name is one it can neither admit nor exclude from being admitted twice");
@@ -2391,6 +2406,9 @@ function frontierRow(e) {
 }
 async function frontierIndex() {
   if (_frontierIndexBuilt) return _frontierIndex;
+  /* Every stored account is held at the product size it was credited at, which level1At reads against the
+     restored product. */
+  await noveltyReady();
   await programDigest();
   const all = await frontierAll();
   /* Rows restored from an earlier session name hosts this session has not asked. */
