@@ -1035,9 +1035,10 @@ async function main() {
      go and an early release would have this zone fetch the same address twice for one park.
      A pair returns to the bill only as a FRESH park: the join lists only unanswered records, and engine_provide
      fills every record of the pair, so none survives its answer. A key must not be a permanent memo either, or a
-     fresh park would never be worked. A park dropped unanswered (its flow sold at the RAM floor, retired or
-     released) is withdrawn with `fetch.cancel`, which takes the key and its owed answer back, so an answer is
-     written only while a park awaits it; engine_provide asserts that. */
+     fresh park would never be worked. A park is handed to this zone at the park and stays outstanding in the
+     engine until its answer or refusal, whatever becomes of the flows that parked, so an answer is written
+     only for a request the engine was shown to owe; engine_provide asserts that. A rendezvous's answer is taken
+     back by `fetch.cancel`. */
   const track = (e, key, work) => {
     busy++;
     const done = work.then((v) => v, raise).then(() => { busy--; retryHeld(); flush(); });
@@ -1336,7 +1337,7 @@ async function main() {
      refusal is §3.5.6's network error, an answer with no body, so the page's XHR runs its error steps. */
   const workXhr = async (e, id, doc, record, send) => {
     /* Every answer leaves through here into the send's owed entry, so a cancelled send's never reaches the
-       engine (`fetch.cancel`). */
+       engine (`fetch.cancel` naming its rendezvous). */
     const settle = (rec) => {
       if (send.cancelled) return;
       answerOwed(send.entry, rec);
@@ -1395,12 +1396,9 @@ async function main() {
     const abs = new URL(url, e.docUrl).href;
     /* Every answer this function has leaves through one door into the send's owed entry: a method refusal,
        the two shapes of a firing refusal, and the reply. The key is released when a read writes the entry
-       (`payRound`), because the pair is still owed while its answer is only produced. A cancelled send's
-       answer never reaches the engine: no flow is owed it (`fetch.cancel`). */
-    const settle = (rec) => {
-      if (send.cancelled) return;
-      answerOwed(send.entry, rec);
-    };
+       (`payRound`), because the pair is still owed while its answer is only produced. A park is never
+       withdrawn, so this send is answered whatever the engine's flows have done since. */
+    const settle = (rec) => answerOwed(send.entry, rec);
     /* THE PRODUCER'S VOCABULARY, CHECKED BEFORE IT IS ACTED ON. solver/engine.h declares exactly two initiator
        tokens and exactly three provenance tokens, and an unknown one would be routed by whichever arm of the
        tests below happened to be written as the else — which is the defaulted-field defect landing on a
@@ -1490,10 +1488,7 @@ async function main() {
       entry.reach = doc.reach;
     }
     const streamed = entry.stream !== null;
-    /* A send the engine cancelled mid-body throws out of safeFetch's body read; nobody is owed that answer. */
-    let raw;
-    try {
-      raw = await ZONE.safeFetch(abs, { pageOrigin: e.origin, method, body: content.body, destination, mode,
+    const raw = await ZONE.safeFetch(abs, { pageOrigin: e.origin, method, body: content.body, destination, mode,
                                         headers: content.headers.length ? content.headers : undefined,
                                         ...(content.body === null ? {} : { bodyClass: content.bodyClass }),
                                         provenance, pinned, driven, address, credentials, useCorsPreflight: false,
@@ -1506,10 +1501,6 @@ async function main() {
                                         identity: await ZONE.pageRequestIdentity(stampOrigin(e.origin), e.docUrl, 'engine:' + e.docId, abs,
                                                                            credentials, mode,
                                                                            referrerPolicy, referrer) });
-    } catch (err) {
-      if (send.cancelled) return;
-      throw err;
-    }
     sayEgress(e.tag, method, raw);
     /* A REFUSAL THIS ZONE'S OWN POLICY MADE IS A DECLINE AND NOT A NETWORK ERROR, and the difference is what
        the flow does next. A `provide` of `null` is Fetch §5.6's network error: the page's request RESUMES down
@@ -1574,8 +1565,8 @@ async function main() {
       /* The engine's half is engine_provide's assert over a pair with no outstanding park. */
       if (i.owed.get(x.key) !== x)
         throw new Error(`instance [${i.tag}] was about to be written \`${x.key}\`, which it is no longer owed — ` +
-                        'a `fetch.cancel` takes an owed answer back with its key, so every answer written is ' +
-                        'one a park still awaits');
+                        'a `fetch.cancel` takes a rendezvous\'s owed answer back with its key, and a park\'s is ' +
+                        'released only by its write');
       if (x.stream !== null) {
         let last = false;
         while (!last && ZONE.replyStreamLanded(x)) {
@@ -2196,17 +2187,15 @@ async function main() {
       parkedWorlds.push(f[1]);
       return;
     }
-    /* `fetch.cancel <identity>` — no flow is owed this request any more: a park's seven-field identity, sent when the
-       pair's last outstanding park leaves unanswered (solver/engine.c's engine_pending_withdrawn), or a rendezvous id (engine_host_terminate), the two keys
-       its answer would be written under. Fetch §2 Infrastructure makes an aborted and a terminated controller
-       both canceled, so both are one act here. The send ends through its signal and its key is released, so its
-       answer is never written and a later park of the same key is worked anew. A key with no send was cancelled
-       before this zone was shown it. A rendezvous may be withdrawn after its answer was written, which the
-       engine refuses as naming no register; a park is cancelled only while no answer has reached it. */
+    /* `fetch.cancel <id>` — no flow is owed this rendezvous any more (solver/engine.c's engine_host_withdraw and
+       engine_host_terminate), the key its answer would be written under. Fetch §2 Infrastructure makes an
+       aborted and a terminated controller both canceled, so both are one act here. The send ends through its
+       signal and its key is released, so its answer is never written. A key with no send was cancelled before
+       this zone was shown it. A park is never withdrawn: its request was handed to this zone at the park. */
     if (f[0] === 'fetch.cancel') {
-      if (f.length !== 8 && !(f.length === 2 && /^[1-9][0-9]*$/.test(f[1])))
-        throw new Error(`a fetch.cancel notice names neither a rendezvous id nor a park's seven fields: ${record}`);
-      const key = f.length === 2 ? `req:${f[1]}` : fetchKey(f.slice(1));
+      if (f.length !== 2 || !/^[1-9][0-9]*$/.test(f[1]))
+        throw new Error(`a fetch.cancel notice names no rendezvous id: ${record}`);
+      const key = `req:${f[1]}`;
       const send = e.sends.get(key);
       if (send === undefined) return;
       if (e.owed.get(key) !== send.entry)
@@ -2493,7 +2482,7 @@ async function main() {
          the answer was composed, so working it a second time would fetch one address twice for one park. Once
          the write goes out the key is released and the next announcement is a FRESH park (see `track`). */
       if (e.answered.has(key)) return;
-      const send = { controller: new AbortController(), cancelled: false, entry: owe(e, key) };
+      const send = { controller: new AbortController(), entry: owe(e, key) };
       e.sends.set(key, send);
       /* The pending line this send is worked from, verbatim: a refusal answers it (declineRequest). */
       const judged = f.slice(1, 16).join('\t');

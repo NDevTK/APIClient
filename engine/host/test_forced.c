@@ -754,7 +754,7 @@ static JSValue js_last_child_mark(JSContext *ctx, JSValueConst this_val, int arg
    TF_SERVED below, which is the whole of what this host serves as anything other than JSON. */
 static int hostreq_answer_all(JSContext *ctx);   /* the SYNCHRONOUS half — see the machine below */
 static void tf_notices_drain(void);
-static int tf_cancelled(const char *path);
+static int tf_shown(const char *path);
 
 /* THE PEER THIS FIXTURE STANDS IN FOR — declared here and defined beside the park moment it belongs to, which
    is the one thing that decides when the question is asked.
@@ -1369,8 +1369,8 @@ static int tf_seen_address(const char *prefix, const char *address) {
 }
 
 /* The zone's latency, modelled for one address. engine/trusted.mjs owes an answer from the bill that showed it
-   and writes it at a later read, unless a `fetch.cancel` takes it back first; this fixture answers every other
-   address at the payment that shows it. `/api/replytwice`'s first park is answered at once and a later one is
+   and writes it at a later read, a request it was shown being its to answer whatever the engine's flows do
+   since; this fixture answers every other address at the payment that shows it. `/api/replytwice`'s first park is answered at once and a later one is
    owed until the payment that answers the growing arm's last request (`/api/replytwice-other-done`), after
    which nothing runs; so the owed answer is for a fresh park of a pair already answered, owed across the
    growth. */
@@ -1381,10 +1381,9 @@ static struct {
     int held;         /* parks whose answer was owed rather than written at once */
     int owed_at;      /* the payment that showed the owed park, or -1 */
     int due;          /* the payment that answered TF_REPLYTWICE_DUE, or -1 */
-    int cancels;      /* `fetch.cancel` notices naming the pair when the answer became owed */
-    int withdrawn;    /* owed answers a `fetch.cancel` took back */
+    int owed_filled;  /* records the owed answer filled when it was written */
     char *pair[7];    /* the identity the owed answer is written under, in PendRequestKey's order */
-} g_tf_r2 = { 0, 0, -1, -1, 0, 0, { NULL } };
+} g_tf_r2 = { 0, 0, -1, -1, 0, { NULL } };
 static int g_tf_payments;
 
 /* Whether the bill's line for `abs` is held as an owed answer rather than answered now. */
@@ -1393,7 +1392,6 @@ static int tf_replytwice_hold(const char *abs, const char *const pair[7]) {
     if (g_tf_r2.owed_at >= 0) return 1;
     g_tf_r2.owed_at = g_tf_payments;
     g_tf_r2.held++;
-    g_tf_r2.cancels = tf_cancelled("/api/replytwice");
     for (int k = 0; k < 7; k++) {
         g_tf_r2.pair[k] = strdup(pair[k]);
         CHECK(g_tf_r2.pair[k] != NULL, "the fixture could not record the request it owes an answer for");
@@ -1427,15 +1425,13 @@ static int tf_replytwice_holds(const char *line) {
 #define TF_REPLY_HOW   REPLY_HOW_TOKEN_SENT
 #define TF_REPLY_REACH PENDING_PROVENANCE_OBSERVED
 
-/* Writes the owed answer once it is due, or drops it when a `fetch.cancel` named the pair since. The
-   answer is written whether or not the pair is on this payment's bill: a zone writes what it owes. */
+/* Writes the owed answer once it is due, whether or not the pair is on this payment's bill: a zone writes
+   what it owes. */
 static int tf_replytwice_pay(JSContext *ctx) {
     int filled = 0;
 
     if (g_tf_r2.owed_at < 0) return 0;
-    if (tf_cancelled("/api/replytwice") > g_tf_r2.cancels) {
-        g_tf_r2.withdrawn++;
-    } else if (g_tf_r2.due >= 0) {
+    if (g_tf_r2.due >= 0) {
         static const char rbody[] = "{\"region\":\"us-west-2\"}";
         const char *const list[1] = { TF_REPLYTWICE_URL };
         HeaderList eh = { 0 };
@@ -1452,6 +1448,7 @@ static int tf_replytwice_pay(JSContext *ctx) {
         }
         JS_FreeValue(ctx, reply);
         g_tf_r2.answered++;
+        g_tf_r2.owed_filled += filled;
     } else {
         return 0;
     }
@@ -11573,25 +11570,22 @@ static int tf_xhr_declined(const char *op, size_t len) {
     return at_url && !is_get;
 }
 
-/* The last field of every `fetch.cancel` notice the engine sent, in arrival order: a park's address
-   (solver/engine.c's engine_pending_withdrawn) or a rendezvous id (engine_host_terminate). */
+/* The id of every `fetch.cancel` notice the engine sent, in arrival order (engine_host_withdraw and
+   engine_host_terminate): a park is never withdrawn, since its request was handed to the zone at the park. */
 static char **g_tf_cancel;
 static int g_tf_cancel_n;
 
 static void tf_cancel_record(const char *rec, size_t len)
 {
-    const char *url = rec + len;
-    int tabs = 0;
+    const char *id = rec + strlen("fetch.cancel\t");
+    size_t n = (size_t)(rec + len - id);
 
-    while (url > rec && url[-1] != '\t') url--;
-    for (const char *q = rec; q < rec + len; q++) tabs += *q == '\t';
-    DCHECK((tabs == 7 || tabs == 1) && url < rec + len,
-           "a fetch.cancel notice is neither `fetch.cancel<TAB>METHOD<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>"
-           "HEADERS<TAB>BODY<TAB>URL` nor `fetch.cancel<TAB><id>` — the engine names a request by the key its "
-           "answer is delivered under");
+    DCHECK(n > 0 && strspn(id, "0123456789") >= n,
+           "a fetch.cancel notice is not `fetch.cancel<TAB><id>` — the engine withdraws only a rendezvous, by "
+           "the id its answer is delivered under");
     g_tf_cancel = realloc(g_tf_cancel, (size_t)(g_tf_cancel_n + 1) * sizeof *g_tf_cancel);
     CHECK(g_tf_cancel != NULL, "the fixture could not record a fetch.cancel notice");
-    g_tf_cancel[g_tf_cancel_n] = strndup(url, (size_t)(rec + len - url));
+    g_tf_cancel[g_tf_cancel_n] = strndup(id, n);
     CHECK(g_tf_cancel[g_tf_cancel_n] != NULL, "the fixture could not record a fetch.cancel notice");
     g_tf_cancel_n++;
 }
@@ -11612,22 +11606,22 @@ static void tf_cancel_ids(int *n, int *distinct)
     }
 }
 
-/* How many `fetch.cancel` notices named an address ending in `path`. */
-static int tf_cancelled(const char *path)
+/* How many distinct pending lines this host was shown for an address ending in `path`. */
+static int tf_shown(const char *path)
 {
     size_t pl = strlen(path);
     int c = 0;
 
-    for (int i = 0; i < g_tf_cancel_n; i++) {
-        size_t ul = strlen(g_tf_cancel[i]);
-        c += ul >= pl && !strcmp(g_tf_cancel[i] + ul - pl, path);
+    for (int i = 0; i < g_tf_seen_n; i++) {
+        size_t ul = strlen(g_tf_seen[i].url);
+        c += ul >= pl && !strcmp(g_tf_seen[i].url + ul - pl, path);
     }
     return c;
 }
 
 /* The engine's one-way notices, drained whole. The zone reads them before the bill and the payment that follow
-   them (engine/trusted.mjs reads each line as it arrives), so a `fetch.cancel` takes back an owed answer before
-   any payment could write it; fixture_provide drains here first for that order. */
+   them (engine/trusted.mjs reads each line as it arrives), so a `fetch.cancel` takes back a rendezvous's owed
+   answer before any payment could write it; fixture_provide drains here first for that order. */
 static void tf_notices_drain(void)
 {
     const char *nz;
@@ -14721,7 +14715,7 @@ static struct {
     int n;
     char *kept[TF_COLD_LATE_CAP], *kept_abs[TF_COLD_LATE_CAP];   /* a resume's: the park session's, owned */
     int kept_n;
-    long shown, paid, resent, kept_served, cancelled;
+    long shown, paid, resent, kept_served;
 } g_tf_late;
 
 static int tf_cold_late_hold(const char *abs, const char *line) {
@@ -14815,10 +14809,9 @@ static int tf_cold_late_awaits(JSContext *ctx) {
 }
 
 /* The park session's sends still held at its end, kept beside the store at `<path>.zone`, one `<abs><TAB><line>`
-   per line: the replies land after the park, and the zone keeps them for the instance that resumes it. A send
-   the engine withdrew (`fetch.cancel`) is not kept. */
+   per line: the replies land after the park, and the zone keeps them for the instance that resumes it. */
 static void tf_cold_late_store(const char *path) {
-    char at[4096], cancel[512];
+    char at[4096];
     FILE *f;
     int closed;
 
@@ -14827,10 +14820,6 @@ static void tf_cold_late_store(const char *path) {
     CHECK(f, "this host could not open its record of the sends its parked instance left in flight");
     tf_notices_drain();
     for (int i = 0; i < g_tf_late.n; i++) {
-        const char *q = strstr(g_tf_late.abs[i], "/api/cold/inflight");
-
-        CHECK(q && snprintf(cancel, sizeof cancel, "%s", q) < (int)sizeof cancel, "an in-flight URL is too long");
-        if (tf_cancelled(cancel)) { g_tf_late.cancelled++; continue; }
         CHECK(fprintf(f, "%s\t%s\n", g_tf_late.abs[i], g_tf_late.line[i]) > 0, "this host could not keep a send");
     }
     closed = fclose(f);
@@ -34010,9 +33999,9 @@ TF_UNIT void probes_gcsale(const char *js, Probe *tab, int *n) {
 }
 
 /* The rows of the `replytwice` document. RAM pressure sells the one arm parked on a fresh park of a pair the
-   zone answered once, while the zone still owes that park's answer: the drop of the pair's last park withdraws
-   the request (`fetch.cancel`), so the owed answer is taken back and never written for a request nobody is
-   parked on. Ladder: the answer was owed, pressure sold a flow, and the cancel took the answer back. */
+   zone answered once, while the zone still owes that park's answer: the request was handed to the zone at the
+   park, so the sale does not take it back, and the owed answer is written onto the records still keyed under
+   the pair. Ladder: the answer was owed, pressure sold a flow, and the owed answer filled a record. */
 TF_UNIT void probes_replytwice(const char *js, Probe *tab, int *n) {
     const char *r2_why = NULL;
     int r2_tt = 1;
@@ -34021,10 +34010,9 @@ TF_UNIT void probes_replytwice(const char *js, Probe *tab, int *n) {
              "the holder arm never parked again on the pair and nothing was owed");
     fold_row(&r2_tt, &r2_why, tf_census_row(js, "_cold", "soldFlows") >= 1,
              "the answer was owed and RAM pressure sold no flow, so the holder's park was never dropped");
-    fold_row(&r2_tt, &r2_why, g_tf_r2.withdrawn >= 1,
-             "pressure sold a flow and no fetch.cancel took the owed answer back: either the holder was not the "
-             "flow sold before its answer fell due (it was answered instead), or the drop of the pair's last "
-             "park told the zone nothing");
+    fold_row(&r2_tt, &r2_why, g_tf_r2.owed_filled >= 1,
+             "pressure sold a flow and the owed answer filled no record: the sale took back a request the zone "
+             "was handed, or the answer never fell due");
     const Probe rows[] = {
         { "reply-twice", r2_tt, "/api/replytwice", SESS_EXPLORE, r2_why },
     };
@@ -35429,21 +35417,17 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
                                         param_value_only(js, "/api/apteedab", "clone", "read"),
              "an abort over a response unread since its clone did not error that response alone — its own "
              "branch must reject with an AbortError (`own`) and the clone's branch must read (`clone`)");
-    /* Fetch §5.6 step 11's "abort controller", as the engine's cancel edge: an aborted park still owed a reply
-       tells the host to end its send, and a park whose reply already arrived tells it nothing. The document
-       forks before this statement runs, so each flow issues its own record and cancels it: one notice per
-       flow, at least one. */
+    /* Fetch §5.6 "Fetch methods"' abort steps, as the engine's cancel edge: §4.1 "Main fetch" runs in parallel
+       from the call, so a fetch aborted in the task that made it was still handed to the zone, which answers it,
+       and the answer reaches no flow that aborted. */
     const char *apcancel_why = NULL;
     int apcancel_tt = 1;
     fold_row(&apcancel_tt, &apcancel_why, param_value_only(js, "/api/apcancelled", "v", "AbortError"),
              "NOT REACHED or wrong: a fetch whose signal was aborted while its reply was owed did not reject "
              "with an AbortError");
-    fold_row(&apcancel_tt, &apcancel_why, tf_cancelled("/api/apcancel") >= 1,
-             "an aborted park still owed its reply sent no `fetch.cancel` notice — the host would go on with a "
-             "send no flow is owed (solver/engine.c's engine_pending_fetch_cancel)");
-    fold_row(&apcancel_tt, &apcancel_why, tf_cancelled("/api/apread") == 0 && tf_cancelled("/api/apunread") == 0,
-             "a park whose reply had already arrived sent a `fetch.cancel` notice — its send is over, and the "
-             "host would be told to end a request it already answered");
+    fold_row(&apcancel_tt, &apcancel_why, tf_shown("/api/apcancel") >= 1,
+             "a fetch aborted in the task that made it was never shown to the zone — the abort took back a request "
+             "the call had already handed over (solver/pending_index.c's pending_index_unref)");
     /* XHR §3.5.6's asynchronous send() fetches in parallel: a zero-delay timer queued after it runs before
        its `load`. */
     const char *xatimer_why = NULL;
@@ -54017,8 +54001,8 @@ int main(int argc, char **argv) {
     /* The zone's in-flight request: lines shown, held at the session's end, answered after the moment, sent. */
     if (cold_doc)
         printf("@COLDZONE {\"inflightShown\":%ld,\"inflightHeld\":%d,\"inflightPaid\":%ld,\"inflightResent\":%ld,"
-               "\"inflightCancelled\":%ld,\"inflightKept\":%d,\"inflightKeptServed\":%ld}\n",
-               g_tf_late.shown, g_tf_late.n, g_tf_late.paid, g_tf_late.resent, g_tf_late.cancelled, g_tf_late.kept_n,
+               "\"inflightKept\":%d,\"inflightKeptServed\":%ld}\n",
+               g_tf_late.shown, g_tf_late.n, g_tf_late.paid, g_tf_late.resent, g_tf_late.kept_n,
                g_tf_late.kept_served);
     if (cold_doc) {
         printf("@COLDLINEAGE {\"tagged\":%d,\"lineages\":[", lineage_count());

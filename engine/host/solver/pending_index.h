@@ -32,8 +32,8 @@
  *
  * IT IS NOT A BOUND AND IT DROPS NOTHING (§NO BOUNDS). Membership is the SAME predicate the walks computed for
  * themselves — an entry that carries an address, is not a synchronous host request, and has no value yet — and
- * a record leaves only when that predicate stops holding: it is answered, the trusted zone REFUSES it, or the
- * last register naming it is gone. Nothing is deduped by identity, nothing is capped, nothing is forgotten;
+ * a keyed record leaves only when it is answered, the trusted zone REFUSES it, or the session ends: a request
+ * is handed to the zone at its park, so the registers letting go of it do not take it back. Nothing is deduped by identity, nothing is capped, nothing is forgotten;
  * this changes how the set is LOOKED UP and never what is in it.
  * THE REFUSAL EXIT IS NOT A DROP AND TAKES NO WORK AWAY (§NO BOUNDS), which is worth saying because it is the
  * one exit that removes a record no reply has answered. This set is "which requests can the host still be
@@ -64,11 +64,12 @@ int  pending_index_tracked(JSValueConst rec);
 /* HAS IT AN ADDRESS THE HOST CAN BE SHOWN — tracked AND keyed under its PendRequestKey. */
 int  pending_index_keyed(JSValueConst rec);
 
-/* ANOTHER REGISTER NAMES IT — one call per shared record at a fork. */
+/* ANOTHER REGISTER NAMES IT — one call per shared record at a fork, or a restored register naming a keyed record
+   no register named while its flow was away. */
 void pending_index_ref(JSValueConst rec);
-/* ONE FEWER. At zero the record has been dropped by every register, and it leaves the set: without this a
-   flow SOLD to the cold tier while still owed a reply would leave its request in the join for ever, and the
-   host would fetch an address no flow is parked on. That is the resurrection hazard, closed at its origin. */
+/* ONE FEWER. At zero an unkeyed record leaves the set; a keyed one stays until its answer, which then reaches
+   no flow, because the zone was handed the request at its park (Fetch §4.1 "Main fetch" runs in parallel from
+   the call) and an abort, a sale or a retirement does not un-send it. */
 void pending_index_unref(JSValueConst rec);
 
 /* A request's identity in the outstanding set: Fetch §2.2.5's method, mode, referrer policy, referrer, header
@@ -186,7 +187,7 @@ int          pending_index_node_awaited(const PendIndexNode *n);
 /* THE PAIR A REPLY ANSWERS, or NULL for one this frontier never parked on. */
 PendIndexNode *pending_index_find(const PendRequestKey *k);
 /* How many of this pair's records have been answered, across every park of it. A lifetime count: it cannot say
-   whether the host answered one park twice, because a fresh park of an answered pair can be withdrawn before its
+   whether the host answered one park twice, because a fresh park of an answered pair can be refused before its
    reply. engine_provide prints it beside a reply for an empty pair, as evidence and never as the test. */
 long pending_index_node_answered(const PendIndexNode *n);
 

@@ -1151,7 +1151,7 @@ static int wpt_request_finish(JSContext *ctx, WptRequest *r)
 
     DCHECK(ctx != NULL, "a reply completed for a flow before this host had a realm to deliver it into — only "
                         "the pre-session loads run without one, and none of them is delivered");
-    /* A cancelled send's reply never reaches the engine: no flow is owed it (engine_pending_fetch_cancel). Its
+    /* A cancelled rendezvous's reply never reaches the engine: no flow is owed it (engine_host_withdraw). Its
        request record is released here, as an answered one's is below. */
     if (r->cancelled) {
         for (i = 0; i < g_owed_n; i++)
@@ -1235,8 +1235,8 @@ static int wpt_request_finish(JSContext *ctx, WptRequest *r)
                                    r->body_key, r->url };
 
             filled = engine_provide(ctx, &key, REPLY_HOW_TOKEN_SENT, PENDING_PROVENANCE_OBSERVED, reply);
-            /* A reply for a pair no flow is parked on is asserted by engine_provide; a park dropped before its
-               reply was withdrawn with `fetch.cancel`, which marks this request cancelled above. */
+            /* A reply for a pair with no outstanding park is asserted by engine_provide; a park dropped before
+               its reply stays outstanding, its request having been handed over, and the reply reaches no flow. */
             /* The request record this answered, released only now: it holds the body and headers of the question,
                and a second flow parking the same pair before the answer landed is what its DCHECK catches. */
             for (i = 0; i < g_owed_n; i++)
@@ -1896,35 +1896,24 @@ static void wpt_route_notice(JSContext *ctx, char *line, const char *from_origin
        Only `world.parked` is park-only: engine_notify_worlds_parked's one caller is inside the park (engine.c),
        so one outside a park is a park this host did not ask for. engine_notify_worlds_gone is also called by
        solver/flow.c's flow_release whenever a flow leaves the frontier, which is ordinary traffic. */
-    /* `fetch.cancel <identity>`: no flow is owed this request any more. The identity is a park's
-       `<method> <mode> <referrer policy> <referrer> <headers> <body> <url>` (engine_pending_withdrawn) or a rendezvous id
-       (engine_host_terminate), the key its reply would be delivered under. A send already on a connection
+    /* `fetch.cancel <id>`: no flow is owed this rendezvous any more (engine_host_withdraw, engine_host_terminate);
+       a park is never withdrawn, since its request was handed over at the park. A send already on a connection
        finishes its bytes, since an HTTP/1.1 exchange ends only with its message or its connection, and is
-       marked so its reply reaches nobody (wpt_request_finish releases a park's record). A park never sent has
-       its record released here. */
-    if ((nf == 8 || nf == 2) && !strcmp(f[0], "fetch.cancel")) {
-        int i, sent = 0;
-        uint32_t id = 0;
+       marked so its reply reaches nobody. */
+    if (nf == 2 && !strcmp(f[0], "fetch.cancel")) {
+        char *endp;
+        unsigned long v = strtoul(f[1], &endp, 10);
+        uint32_t id;
+        int i;
 
-        if (nf == 2) {
-            char *endp;
-            unsigned long v = strtoul(f[1], &endp, 10);
-            DCHECK(*f[1] && *endp == '\0' && v != 0 && v <= UINT32_MAX,
-                   "a fetch.cancel notice's rendezvous id is not a number — engine_host_terminate writes the id "
-                   "engine_host_requests listed");
-            id = (uint32_t)v;
-        }
+        DCHECK(*f[1] && *endp == '\0' && v != 0 && v <= UINT32_MAX,
+               "a fetch.cancel notice's rendezvous id is not a number — engine_host_terminate writes the id "
+               "engine_host_requests listed");
+        id = (uint32_t)v;
         for (i = 0; i < g_inflight_n; i++) {
             WptRequest *r = &g_inflight[i];
-            int named = nf == 2
-                ? r->deliver != WPT_DELIVER_FETCH && r->deliver != WPT_DELIVER_SYNC && r->id == id
-                : r->deliver == WPT_DELIVER_FETCH && !strcmp(r->method, f[1]) && !strcmp(r->mode, f[2]) &&
-                  !strcmp(r->referrer_policy, f[3]) && !strcmp(r->referrer, f[4]) &&
-                  !strcmp(r->headers_key, f[5]) && !strcmp(r->body_key, f[6]) && !strcmp(r->url, f[7]);
-            if (named && !r->cancelled) { r->cancelled = 1; sent = 1; }
+            if (r->deliver != WPT_DELIVER_FETCH && r->deliver != WPT_DELIVER_SYNC && r->id == id) r->cancelled = 1;
         }
-        for (i = 0; nf == 8 && !sent && i < g_owed_n; i++)
-            if (!strcmp(g_owed[i].url, f[7]) && !strcmp(g_owed[i].method, f[1])) { wpt_owed_forget(i); break; }
         free(whole);
         return;
     }

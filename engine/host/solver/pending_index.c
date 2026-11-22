@@ -1,7 +1,6 @@
 /* The frontier's outstanding requests — see pending_index.h. */
 #include "solver/pending_index.h"
 #include "solver/pending.h"   /* the session's context; this file allocates no realm state of its own */
-#include "solver/engine.h"    /* engine_pending_withdrawn: the drop that empties a pair withdraws its request */
 #include "check.h"
 
 #include <stdlib.h>
@@ -121,15 +120,12 @@ static PendIndexNode    *g_nodes_tail;  /* appended in creation order, so the jo
  * instant, in exactly one of four states, and each of the four is credited at the ONE line that puts it there:
  *   ANSWERED     `pending_index_answered` — a reply reached the register.
  *   DECLINED     `pending_index_declined` — the trusted zone refused to make the request.
- *   DROPPED      `pending_index_unref`'s last naming — the flow that held it DEPARTED owing this reply
- *                (finished, or SOLD to the cold tier, which `pending_free`'s own comment states is a designed
- *                state and not a loss), so no reply can ever settle it.
+ *   DROPPED      `pending_index_reset` — the session ended before the zone answered a request it was handed.
  *   OUTSTANDING  still keyed — `g_keyed_n`, the one GAUGE here, and the only one of the four that means the
  *                host still owes something.
- * THE PROOF THAT THOSE ARE THE ONLY FOUR IS BY INSPECTION AND IS ONE LINE LONG: `pend_untrack` has exactly
- * three callers and they are the first three above, `pend_unkey` is the only line a record leaves a pair on,
- * and `pending_index_reset` DCHECKs the set is EMPTY before it runs — so the gauge is 0 across a reset and the
- * three lifetime totals may be left standing there exactly as the first two already are.
+ * THE PROOF THAT THOSE ARE THE ONLY FOUR IS BY INSPECTION: `pend_unkey` is the only line a record leaves a
+ * pair on, and its callers are the first three ends above (through `pend_untrack`) and the reset, so the gauge
+ * is 0 across a reset and the three lifetime totals may be left standing there exactly as the first two are.
  * THE KINDS ARE STATED BECAUSE THEY DIFFER (CLAUDE.md §A-GAUGE-AND-A-LIFETIME-COUNTER): `asked`, `answered`,
  * `declined` and `dropped` are LIFETIME and may be differenced; `keyed` is a GAUGE, may FALL, and a reader who
  * differences it is reading a level as a rate. The identity is therefore an assertion about ONE INSTANT and is
@@ -346,8 +342,11 @@ void pending_index_ref(JSValueConst rec)
 {
     PendIndexMember *m = pend_member(rec);
     if (!m) return;   /* answered, synchronous, or already dropped by every register — see pending_index.h */
-    DCHECK(m->namers > 0, "a record with no register naming it was inherited by a fork — it should have left "
-                          "this index at the drop that took its last namer");
+    /* A keyed record no register names is a request the zone holds; a restored register naming it again is its
+       flow coming back to the reply it awaits. An unkeyed one leaves at its last naming, so it is never here. */
+    DCHECK(m->namers > 0 || m->node != NULL,
+           "a record with no register naming it was inherited by a fork before it was keyed — an unkeyed record "
+           "leaves this index at the drop that took its last namer");
     m->namers++;
 }
 
@@ -358,27 +357,11 @@ void pending_index_unref(JSValueConst rec)
     DCHECK(m->namers > 0, "a register gave back a naming of a record it does not hold — the count is one per "
                           "register slot, so this is a second free of one slot or a drop of a record that "
                           "was never on this register");
-    if (--m->namers == 0) {
-        PendIndexNode *n = m->node;
-
-        /* THE FOURTH END: THE LAST FLOW NAMING THIS RECORD IS GONE AND NO REPLY CAN EVER SETTLE IT. A record
-           reaches this line when the register holding it was released — a flow that FINISHED, or one the pager
-           SOLD to the cold tier, the designed case `pending_free` names. It is neither a payment nor a refusal, and until
-           this row existed it was the third thing hiding inside `asked - answered`: a gap that means the host
-           still owes something and a gap that means the ASKER LEFT are opposite findings, and only one of them
-           is about the reply door at all. Guarded on the pair because an UNKEYED record never entered
-           `asked`. */
-        if (n) g_dropped_total++;
-        pend_untrack(m);
-        /* The pair's last outstanding park left unanswered, so no reply for it can be delivered: the zone is told
-           to take back the answer it owes. A pair still holding a park goes on being owed for that park. */
-        if (n && n->n_mem == 0) {
-            PendRequestKey k;
-
-            pending_index_node_key(n, &k);
-            engine_pending_withdrawn(&k);
-        }
-    }
+    /* Fetch §4.1 "Main fetch" runs in parallel from the call, so a keyed record is a request handed to the zone
+       at its park, and no register letting go of it (an abort, a sale, a retirement) takes it back: it stays
+       keyed, is listed, and leaves when the zone answers or refuses it, the answer reaching no flow. An unkeyed
+       record was never a request and leaves at its last naming. */
+    if (--m->namers == 0 && m->node == NULL) pend_untrack(m);
 }
 
 void pending_index_key(JSValueConst rec, const PendRequestKey *k)
@@ -659,19 +642,18 @@ void pending_index_reset(JSContext *ctx)
        never paid at all. Clearing them here would clear the numerator and the denominator at a moment that
        means nothing to either, and would reset them to a state a resumed frontier is not in. */
 
-    /* EVERY REGISTER IS GONE BY HERE, SO EVERY NAMING IS TOO — flow_registry_free releases each flow's register
-       before it reaches this line, and each release gives back one naming per entry. A member still standing is
-       therefore a register that was freed without giving its namings back, which is the ONE way the count can
-       be wrong in the direction that matters: it would have kept a request in the host's list for ever. */
-    DCHECK(g_rec_n == 0,
-           "the frontier's outstanding-request index still names records after every register was released — a "
-           "naming was taken at a fork or a push and never given back, so this index was holding requests no "
-           "flow was parked on and the host was being shown them every slice");
+    /* Every register is gone by here (flow_registry_free releases each before this line), so every naming is
+       too, and what remains is the requests the zone was handed and has not answered: they end unanswered
+       with the session, the dropped end. A member still named is a register freed without giving its
+       namings back, which would have kept a flow's request out of every end. */
     for (i = 0; i < g_rec_buckets; i++)
         while (g_by_rec[i]) {
             PendIndexMember *m = g_by_rec[i];
+            DCHECK(m->namers == 0 && m->node != NULL,
+                   "the frontier's outstanding-request index still has a naming after every register was released "
+                   "— a naming was taken at a fork or a push and never given back");
             g_by_rec[i] = m->hnext;
-            if (m->node) pend_unkey(m);
+            if (m->node) { g_dropped_total++; pend_unkey(m); }
             JS_FreeValue(ctx, m->rec);
             free(m);
         }

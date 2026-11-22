@@ -1810,13 +1810,15 @@ QJS_EXPORT void qjs_teardown(void)
        the host owes what qjs_pending told it, unless the frontier was paged out, since a parked recipe replays the
        code that issued the request and re-makes it in the resuming session. A DONE that closes over live members
        writes them down first (engine_sched_slice's close), so stepping to DONE is one of the two exits that park.
-       Named residual: the predicate asks the host question and means the flow one. Not covered: a teardown by a
+       It asks the flows (engine_host_owes), since a request the zone was handed stays listed after every flow
+       let go of it, and its answer is owed to nobody.
+       Named residual. Not covered: a teardown by a
        host that neither parked nor stepped to DONE, when every live member is parked on a refusal, since
-       `engine_pending_fetches` skips refused entries and the assert passes. Next diff builds: the pair asked over
+       engine_host_owes skips refused entries and the assert passes. Next diff builds: the pair asked over
        the frontier (a flow still holding a snapshot), which solver/engine.h can answer. How its absence would
        show: a `_park` document naming fewer flows than the census reported live at the last step, with both
        asserts silent. */
-    DCHECK(engine_frontier_paged() || *engine_pending_fetches() == '\0',
+    DCHECK(engine_frontier_paged() || !engine_host_owes(),
            "qjs_teardown with replies still owed — every flow parked on one is dropped with its continuation. "
            "Provide them, step to DONE, or park the frontier, before ending the session");
     DCHECK(engine_frontier_paged() || *engine_host_requests() == '\0',
@@ -1982,7 +1984,7 @@ QJS_EXPORT void qjs_provide(const char *method, const char *mode, const char *re
     {
         JSValue v = engine_reply_record(g_ctx, reply, (const uint8_t *)body, (size_t)body_len);
         /* A reply for a pair with no outstanding park is asserted by engine_provide: the zone answers only what
-           it owes, and a park dropped unanswered was withdrawn with `fetch.cancel`. */
+           it was handed, and a handed request stays outstanding until its answer or refusal. */
         (void)engine_provide(g_ctx, &key, how, reach, v);
         JS_FreeValue(g_ctx, v);
     }

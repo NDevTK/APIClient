@@ -1,7 +1,8 @@
 /* THE REPLY-TWICE DOCUMENT: the page fetches an address and is answered; then one arm of a fork parks on the
    same address again while the other arm grows the heap until RAM pressure sells the parked arm (the document
    is served with a small share, its TF_DOCS row). The fixture owes the second park's answer until the growth
-   ends (test_forced.c's tf_replytwice_hold), so the sale drops the pair's last park while the zone owes it.
+   ends (test_forced.c's tf_replytwice_hold), so the sale lets go of the pair's last park while the zone owes
+   it, and the request stays with the zone.
    One of test_forced.c's exploring documents. It ends with TF_CANVAS_INK, which test_forced.c defines before
    including it. */
 #ifndef ENGINE_HOST_FIXTURE_REPLYTWICE_H

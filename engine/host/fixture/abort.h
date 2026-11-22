@@ -161,7 +161,7 @@ static const char HTML_ABORT[] =
     "};"
     "</script>"
     /* A request aborted while its reply is still owed: the abort runs on the line after the call, before the
-       host can answer, so the engine tells the host to end the send, and the page sees an AbortError. */
+       host can answer; the request was handed to the zone at the call, and the page sees an AbortError. */
     "<script>"
     "(async function () {"
     " var c3 = new AbortController(), p3 = fetch('/api/apcancel', { signal: c3.signal }); c3.abort();"

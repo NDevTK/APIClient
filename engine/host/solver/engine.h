@@ -539,16 +539,9 @@ const char *engine_park_why(void);
 void engine_pending_fetch_url(JSContext *ctx, JSValueConst resolve, JSValueConst value,
                               const FetchRequest *req);
 /* Abort that park (core/fetch/fetch.h's FetchProvider `cancel`): the running flow's still-owed entry whose
-   resolve is `deliver` leaves its register, and once no live flow owes the request the host is told with a
-   `fetch.cancel` notice keyed like engine_provide. A park already answered, or absent, is left as it is. */
+   resolve is `deliver` leaves its register. The request stays with the zone, which was handed it at the park,
+   and its reply reaches no flow that let go of it. A park already answered, or absent, is left as it is. */
 void engine_pending_fetch_cancel(JSContext *ctx, JSValueConst deliver);
-/* The last outstanding park on the request `k` left the frontier unanswered: an abort, or its flow released
-   (sold at the RAM floor, retired, finished). Fetch §2 Infrastructure's terminate, told to the zone as
-   `fetch.cancel<TAB>METHOD<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>URL`, so the answer
-   it owes is taken back and never written for a request no flow awaits. Called by the outstanding set
-   (solver/pending_index.c) at the drop that empties the pair; nothing outside a live session, whose teardown
-   releases every flow. */
-void engine_pending_withdrawn(const PendRequestKey *k);
 /* The same park for an import's module fetch (HTML §8.1.6.7.3 HostLoadImportedModule's fetch a single imported
    module script), issued only for a module map entry the map does not hold: the delivery calls `settle`, the
    entry's processResponseConsumeBody (core/loader/module_map.h), with the reply record or a failure's null. */
@@ -655,8 +648,8 @@ uint32_t engine_host_request_async(JSContext *ctx, const char *op, JSValueConst 
    has landed but not been delivered is dropped with the entry. Returns 1 if an entry was withdrawn. */
 int      engine_host_withdraw(JSContext *ctx, uint32_t req);
 /* Cancel the register entry at `slot` of `f` (Fetch §2 Infrastructure: its controller is canceled): it leaves
-   the register with any answer already on it, and while it is still owed the zone is told `fetch.cancel`,
-   naming a park by its pair once no live flow owes that request and an async rendezvous by its host name.
+   the register with any answer already on it. A park's request stays with the zone, which was handed it at
+   the park; an async rendezvous still owed is told to the zone as `fetch.cancel<TAB><host name>`.
    A blocking rendezvous cannot be cancelled here (asserted): its flow runs no code that could ask. */
 void     engine_cancel_entry(JSContext *ctx, struct Flow *f, int slot);
 /* Whether request `req` has been answered. `*out` is borrowed, so a machine re-entered before it is ready to

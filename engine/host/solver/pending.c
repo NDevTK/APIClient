@@ -1508,12 +1508,11 @@ void pending_remove(JSValue *reg, int i)
 
 void pending_free(JSContext *ctx, JSValue *reg)
 {
-    /* THE NAMINGS GO BACK BEFORE THE REGISTER DOES, AND THAT IS THE HALF THE INDEX CANNOT DERIVE. A flow SOLD
-       to the cold tier is released while it is still owed replies, so without this line the request it was
-       parked on would stay in the set the host is shown for the rest of the session, and the zone would fetch
-       an address no flow is parked on. The drop of a pair's last park withdraws the request
-       (engine_pending_withdrawn). A record several arms share survives here on their namings, which is why
-       this is a count and not a delete. */
+    /* The namings go back before the register does, which is the half the index cannot derive: a flow sold to
+       the cold tier or retired is released while still owed replies, and the index keeps an unkeyed record
+       only while a register names it. A keyed request stays with the zone until its answer
+       (pending_index_unref). A record several arms share survives here on their namings, which is why this is
+       a count and not a delete. */
     int n = pend_len(*reg), i;
 #if APICLIENT_DEV
     /* THE COUNT AUDITED AGAINST THE ENTRIES, AT A SITE THAT ALREADY WALKS THEM. This and the fork below are

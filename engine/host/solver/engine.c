@@ -635,13 +635,14 @@ void engine_pending_fetch_url(JSContext *ctx, JSValueConst resolve, JSValueConst
     JS_FreeValue(ctx, e);
 }
 
-/* Fetch §2 Infrastructure's "abort a fetch controller", for §5.6 step 11's abort steps: the running flow stops
-   waiting on the park `deliver` names, and the trusted zone is told to end the send once no live flow still
-   owes that request. Records are shared across forks, so a sibling that did not abort keeps the record in the
-   outstanding set and the send goes on for it. A park that already holds its reply is left to deliver, since
-   processResponse returns at locallyAborted; a park the zone declined was never sent. The notice is
-   `fetch.cancel<TAB>METHOD<TAB>MODE<TAB>REFERRER_POLICY<TAB>REFERRER<TAB>HEADERS<TAB>BODY<TAB>URL`, the key
-   engine_provide reads. */
+/* Fetch §2 Infrastructure's "abort a fetch controller", for §5.6 "Fetch methods"' abort steps: the running flow
+   stops waiting on the park `deliver` names. The request was handed to the zone at the park (§4.1 "Main fetch"
+   runs in parallel from the call), so it stays in the outstanding set and its reply, when it comes, reaches no
+   flow that aborted. A park that already holds its reply is left to deliver, since processResponse returns at
+   locallyAborted.
+   Named residual. Not covered: §4.7 "HTTP-network fetch"'s abort, where the user agent closes the connection;
+   the zone reads the reply to its end. Next diff builds: a terminate notice the zone acts on once the request
+   is transmitted. Absence shows as: a server that sees an aborted request's response body read whole. */
 static void pending_cancel_kind(JSContext *ctx, JSValueConst deliver, int kind) {
     Flow *f = flow_running();
     int i, n;
@@ -1199,8 +1200,8 @@ static uint32_t mint_req(void)
 
 /* The synchronous requests sold flows took with them, reported rather than spent: one request may still be owed N
  * answers by N peer timelines. It is stated in engine_host_answer's abort and on the @COLD census line, and
- * decides nothing. A sold flow's unanswered fetch parks leave no debt either: its stub's stand-ins keep them
- * listed (pending_stand_ins), so the reply arrives and nothing is withdrawn. */
+ * decides nothing. A sold flow's unanswered fetch parks leave no debt either: a keyed request stays listed until
+ * its answer, and its stub's stand-ins carry that answer to the restored member (pending_stand_ins). */
 static long g_paged_reqs;
 
 /* Flows this instance has sold. `live < flows` is equally the signature of flows finishing, and `_park`'s record
@@ -1619,24 +1620,13 @@ void engine_cancel_entry(JSContext *ctx, Flow *f, int slot) {
            "a blocking rendezvous was cancelled — its flow is blocked and runs no code that could cancel it; "
            "its teardown is engine_host_terminate");
     JS_FreeValue(ctx, e);
-    /* A park's removal gives back this register's naming; when that was the pair's last outstanding park, the
-       outstanding set withdraws the request (engine_pending_withdrawn). */
+    /* A park's removal gives back this register's naming; the request stays with the zone, which was handed it
+       at the park, and its reply reaches no flow that let go of it (pending_index_unref). */
     pending_remove(&f->pending, slot);
     if (rendezvous) {
         g_host_terminated++;
         if (owed && g_sess_live) host_cancel_notify(ctx, host);
     }
-}
-
-/* See engine.h. */
-void engine_pending_withdrawn(const PendRequestKey *k) {
-    const char *fv[7] = { k->method, k->mode, k->referrer_policy, k->referrer, k->headers, k->body, k->url };
-    char *rec;
-
-    if (!g_sess_live) return;
-    rec = engine_notice_build("fetch.cancel", fv, 7);
-    engine_host_notify(g_sess_ctx, rec);
-    free(rec);
 }
 
 /* A flow leaving the frontier unfinished (the pager's sale, a retirement) takes its async sends with it, and
@@ -1703,8 +1693,8 @@ void engine_host_terminate(JSContext *ctx, uint32_t req) {
     }
     g_host_terminated++;
     /* The zone is asked to stop the transfer, which only it can do: `fetch.cancel<TAB><id>`, the notice an
-       aborted park sends (engine_pending_fetch_cancel), naming the request by the key its answer would come
-       back under. Fetch §2 Infrastructure makes a terminated and an aborted controller both canceled, and the
+       aborted asynchronous send gives (engine_host_withdraw), naming the request by the key its answer would
+       come back under. Fetch §2 Infrastructure makes a terminated and an aborted controller both canceled, and the
        error abort records is the page's, never the zone's, so the zone owes both one act. A one-way notice:
        the engine's withdrawal is already complete, and a transfer that lands anyway is refused at
        engine_host_answer's ENGINE_ANSWER_HOST arm. Sent whether or not a register held the id, since the
@@ -4714,14 +4704,14 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
        dropped. */
     node = pending_index_find(key);
     m = node ? pending_index_node_count(node) : 0;
-    /* The zone answers only what it owes: a park leaves the outstanding set when it is answered, refused or
-       withdrawn (`fetch.cancel`, engine_pending_withdrawn), so a reply with no member to fill is an answer the
-       zone wrote after one of those, or for a request it was never shown. `answered` counts this pair's earlier
+    /* The zone answers only what it owes: a keyed record leaves the outstanding set when it is answered or
+       refused, whether or not a flow still names it, so a reply with no member to fill is an answer the zone
+       wrote after one of those, or for a request it was never shown. `answered` counts this pair's earlier
        answers across every park of it, so it is evidence for the message, never the discriminator. Release
        writes nothing for it: no body source is opened and nothing is learned from a reply no park asked for. */
     if (m == 0) {
         DFAILF("a reply was provided for a request with no outstanding park — every park on this pair was "
-               "answered (%ld time(s)), refused or withdrawn by `fetch.cancel` before it, or none was made, so "
+               "answered (%ld time(s)) or refused before it, or none was made, so "
                "the zone wrote an answer it did not owe. request=%s %s %s",
                node ? pending_index_node_answered(node) : 0L, method, mode, url);
         return 0;
@@ -5099,12 +5089,12 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
     /* The members whose registers hold a refused record have a failure arm to fork, and no other has anything new. */
     if (marked) flow_wake_owed_holding(&refused);
     pend_recs_free(ctx, &refused);
-    /* Nobody is parked on it, engine_provide's assert for refusals: every park on the pair was answered, refused
-       or withdrawn (`fetch.cancel`) before it, or none was made. A refusal that absorbs none of the parks
+    /* Nobody is parked on it, engine_provide's assert for refusals: every park on the pair was answered or
+       refused before it, or none was made. A refusal that absorbs none of the parks
        outstanding is not this: the parks it judged left and others joined while it was owed. */
     if (matched == 0)
         DFAILF("a refusal was recorded for a request with no outstanding park — every park on this pair was "
-               "answered, refused or withdrawn by `fetch.cancel` before it, or none was made. request=%s %s "
+               "answered or refused before it, or none was made. request=%s %s "
                "reason=%s", method, url, reason);
     free(one);
     return marked;
@@ -15002,9 +14992,9 @@ static void engine_sale_restore(JSContext *ctx, Flow *f) {
    Named residual. Not covered: a kept ancestor nearer than the baseline, a held standby on the stub's path. Next
    diff builds: the rebuild forked off that standby (engine_cut_arm's door). Absence shows as: `prefixWorkLife`
    growing by each rebuilt member's whole path from the baseline.
-   Named residual. Not covered: a request the path made after its seed loses its last naming here and is asked
-   again when the replay reaches it. Next diff builds: the stand-ins held on the member until its replay meets
-   its recorded coordinate. Absence shows as: a rebuilt member's request withdrawn and then sent again. */
+   Named residual. Not covered: a request the path made after its seed loses its last naming here, and once
+   the zone's answer has reached no flow it is asked again when the replay reaches it. Next diff builds: the stand-ins held on the member until its replay meets
+   its recorded coordinate. Absence shows as: a rebuilt member's request sent a second time. */
 /* The messages a rebuilt stub's history delivered (source_cut_rebuild_hold), queued on it again ahead of the ones
    it had not delivered, in delivery order: HTML §9.3.3 Posting messages queues each on the posted message task
    source, whose order §8.1.7.1 Definitions keeps. Each arrives on the ledger as a peer's message does
@@ -15146,8 +15136,8 @@ static int engine_sale_release(Flow *tail) {
     sale_vals_free(&vals);
     free(head);
     flow_sale_begin(tail);
-    /* The stand-ins before the bulk release frees the register, so no pair loses its last naming and no
-       `fetch.cancel` is sent for a request the stub still owes its replay. */
+    /* The stand-ins before the bulk release frees the register, so each park the stub still owes its replay is
+       named by a register that is restored with it. */
     stand_ins = pending_stand_ins(tail->pending);
     /* What the release leaves counted is where a cycle the member alone held now is: the scope notes it, above
        the generation the member last forked at, and owes a collection over that neighbourhood (quickjs.h). */

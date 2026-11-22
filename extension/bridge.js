@@ -3943,7 +3943,7 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
            "engineIssueLines states it for every line it issues");
     DCHECK(signal instanceof AbortSignal,
            "a pending request reached the fetch relay with no abort signal — engineIssue owns one per send, and " +
-           "a `fetch.cancel` notice ends the send through it");
+           "the instance's retirement ends the send through it");
     DCHECK(pinned === "pinned" || pinned === "unpinned",
            "a pending request reached the fetch relay carrying no witness mark — solver/engine.h states " +
            "`pinned` or `unpinned` on every line of the pending join, and the chokepoint reads it WITH the " +
@@ -4780,7 +4780,8 @@ function engineIssue(eng, key, start, deliver, pair, reach) {
          "streamed head is provided under");
   if (eng._inflight.has(key)) return;
   /* The record enters the map before the call suspends, so the next round, re-listing the same request,
-     sees it in flight. `controller` ends the send when the engine says no flow is owed it (engineCancel).
+     sees it in flight. `controller` ends the send when the engine says no flow is owed its rendezvous
+     (engineCancel), or when the instance retires.
      `ordinal` is its place in the order a round hands landed answers over in. */
   /* A `fetch()` park (`pair`) is streamed: its head and each body record are records the engine takes as they
      land (engineDeliverStreamRecord), under the `stream` token minted here. */
@@ -4820,13 +4821,13 @@ function inflightKey(identity) {
 }
 /* Fetch §2 Infrastructure's "abort a fetch controller" or "terminate", on the zone's side: the two are one act
    here, since both leave the controller canceled and an abort's error is the page's. The engine's
-   `fetch.cancel` notice says no flow is owed the request (solver/engine.c's engine_pending_withdrawn for a
-   park, engine_host_terminate for a rendezvous). The send ends through its signal, which aborts the wire's
-   platform fetch (lib/wire.js), and it leaves the in-flight set, so a reply that
-   landed meanwhile is never delivered and a later request of the same key is issued anew. A key not in flight
-   was cancelled before any round issued it. */
-function engineCancel(eng, identity) {
-  const key = inflightKey(identity);
+   `fetch.cancel` notice says no flow is owed the rendezvous `id` (solver/engine.c's engine_host_withdraw and
+   engine_host_terminate); a park is never withdrawn, since its request was handed to this zone at the park.
+   The send ends through its signal, which aborts the wire's platform fetch (lib/wire.js), and it leaves the
+   in-flight set, so a reply that landed meanwhile is never delivered and a later request of the same key is
+   issued anew. A key not in flight was cancelled before any round issued it. */
+function engineCancel(eng, id) {
+  const key = inflightKey([id]);
   const rec = eng._inflight.get(key);
   if (rec === undefined) return;
   rec.cancelled = true;
@@ -5546,10 +5547,7 @@ function noticeRefusal(f) {
       return parts(5, false) || noticeName(f[1], "rendezvous token") || noticeName(f[2], "timeline") ||
              noticeName(f[3], "marks");
     case "fetch.cancel":
-      return (f.length === 2 ? /^[1-9][0-9]*$/.test(f[1])
-                             : f.length === 8 && f[1] !== "" && f[2] !== "" && f[4] !== "" &&
-                               _PENDING_DIGEST_WORD.test(f[5]) && _PENDING_DIGEST_WORD.test(f[6]) && f[7] !== "")
-        ? null : "names neither a rendezvous id nor a park's seven-field identity";
+      return f.length === 2 && /^[1-9][0-9]*$/.test(f[1]) ? null : "names no rendezvous id";
     case "world.gone": case "world.parked":
       return parts(2, false) || noticeName(f[1], "world");
     case "navigable.committed":
@@ -6145,10 +6143,9 @@ async function hostNotice(eng, line) {
      since releasing an unheld world is a no-op, and only this zone knows the other instances. A booting
      instance is skipped because both delivery branches wait for `_readyP`, so it holds no foreign world
      (qjs_world_gone asserts the frontier was seeded). */
-  /* `fetch.cancel <identity>` — no flow is owed this request any more; the identity is a park's seven fields
-     or a rendezvous id (inflightKey). */
+  /* `fetch.cancel <id>` — no flow is owed this rendezvous any more (inflightKey). */
   if (f[0] === "fetch.cancel") {
-    engineCancel(eng, f.slice(1));
+    engineCancel(eng, f[1]);
     return;
   }
   /* `navigable.committed <held>` — the engine built the Document of the load this zone holds `held` for in its

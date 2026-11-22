@@ -9220,8 +9220,8 @@ int flow_fetches_for_document(const Flow *f, uint32_t doc) {
 /* See flow.h. The register is walked backwards because the cancel's removal is a swap-remove. A cancelled
    entry's record survives for any sibling register that names it (pending_index_unref), and a reply already
    received for it is discarded with it, which is step 2's "discarding any further data received from the
-   network". Step 2's "Cancel any instances of the fetch algorithm" is engine_cancel_entry, which tells the zone
-   to end a send no flow is owed any more. */
+   network". Step 2's "Cancel any instances of the fetch algorithm" is engine_cancel_entry: a request already
+   handed to the zone at its park is not taken back, and its reply reaches no flow that let go of it. */
 void flow_abort_document_load(Flow *f, uint32_t doc) {
     DCHECK(f != NULL && doc != 0, "§7.5.11 was run for no flow or for the NONE document");
     flow_programs_remove_for_document(f, doc);
