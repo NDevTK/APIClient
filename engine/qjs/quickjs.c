@@ -6356,6 +6356,12 @@ static void js_record_free(JSRuntime *rt, const JSRecordLayout *l, void *p)
 {
     if (l->runtime_memory) js_free_rt(rt, p); else (free)(p);
 }
+/* Frees a record laid out by `l` itself, whose storage is the layout's allocator's where it names one. */
+static void js_record_free_self(JSRuntime *rt, const JSRecordLayout *l, void *p)
+{
+    DCHECK(!l->allocator || !l->runtime_memory, "a record layout names both a host allocator and runtime memory");
+    if (l->allocator) l->allocator->release(p); else js_record_free(rt, l, p);
+}
 static void js_record_release(JSRuntime *rt, void *rec, const JSRecordLayout *l)
 {
     uint8_t *b = rec;
@@ -6399,12 +6405,12 @@ static void js_record_release(JSRuntime *rt, void *rec, const JSRecordLayout *l)
         case JS_REC_PTR_ARRAY:
             for (n = ptr ? f->count(rec) : 0; n > 0; n--) {
                 void *e = ((void **)ptr)[n - 1];
-                if (e) { js_record_release(rt, e, f->sub); js_record_free(rt, f->sub, e); }
+                if (e) { js_record_release(rt, e, f->sub); js_record_free_self(rt, f->sub, e); }
             }
             break;
         case JS_REC_RECORD:
-            if (ptr) js_record_release(rt, ptr, f->sub);
-            break;
+            if (ptr) { js_record_release(rt, ptr, f->sub); js_record_free_self(rt, f->sub, ptr); }
+            continue;
         }
         js_record_free(rt, l, ptr);
     }
@@ -6497,7 +6503,8 @@ static const JSRecordLayout *js_record_concrete(const JSRecordLayout *l, const v
 
     if (!l->variants) return l;
     v = l->variants->layout(rec);
-    DCHECK(v != NULL && v->variants == NULL && v->runtime_memory == l->runtime_memory && v->size >= l->size,
+    DCHECK(v != NULL && v->variants == NULL && v->runtime_memory == l->runtime_memory &&
+               v->allocator == l->allocator && v->size >= l->size,
            "a record family answered no concrete layout, one with variants of its own, one from another allocator, "
            "or one shorter than the family's header");
     return v;
@@ -10589,7 +10596,7 @@ static void free_object(JSRuntime *rt, JSObject *p)
         if (rt->class_array[p->class_id].record->index_owner)
             rt->class_array[p->class_id].record->index_owner(JS_MKPTR(JS_TAG_OBJECT, p), false);
         js_record_release(rt, p->u.opaque, l);
-        js_record_free(rt, l, p->u.opaque);
+        js_record_free_self(rt, l, p->u.opaque);
     }
 
     /* fail safe */
@@ -51014,7 +51021,7 @@ static void *fg_rrecord(FGReader *r, const JSRecordLayout *l)
     void *rec;
 
     CHECK(sz >= l->size, "flow graph: a flexible record is shorter than its fixed header");
-    rec = fg_ralloc(r, l, sz);
+    rec = l->allocator ? l->allocator->alloc(sz) : fg_ralloc(r, l, sz);
     CHECK(rec != NULL, "flow graph: OOM rebuilding a record");
     fg_rrecord_into(r, rec, sz, l);
     DCHECK(!l->self_size || l->self_size(rec) == sz,

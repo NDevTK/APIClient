@@ -7,6 +7,7 @@
 #include "check.h"
 #include "core/agent_state.h"
 #include "solver/cow.h"
+#include "solver/c_alloc.h"   /* the record arena the memory and its chunks are blocks of */
 
 /* The per-flow part of the instance: §4.2.9's byte length, in pages. */
 typedef struct {
@@ -65,7 +66,7 @@ static void *chunk_at(JSValueConst owner, uint32_t place)
 static const CowRecordCross SIZE_CROSS = { "wasm memory size", size_place, .at = size_at };
 static const CowRecordCross CHUNK_CROSS = { "wasm memory chunk", chunk_place, .at = chunk_at };
 static const CowRecord SIZE_REC = { sizeof(WasmMemorySize), NULL, 0, .host = &SIZE_CROSS };
-static const CowRecord CHUNK_REC = { WASM_MEMORY_CHUNK, NULL, 0, .host = &CHUNK_CROSS };
+static const CowRecord CHUNK_REC = { WASM_MEMORY_CHUNK, NULL, 0, .host = &CHUNK_CROSS, .allocator = &c_record_allocator };
 
 /* The object's record, by which the runtime frees it and the flow graph writes it by content: the chunk array,
    whose elements are chunks laid out as CHUNK_REC. */
@@ -76,14 +77,15 @@ static uint32_t memory_cap(const void *rec)
 static const JSRecordField MEMORY_FIELDS[] = {
     { offsetof(WasmLinearMemory, chunks), JS_REC_PTR_ARRAY, 0, memory_cap, &CHUNK_REC },
 };
-static const JSRecordLayout MEMORY_LAYOUT = { sizeof(WasmLinearMemory), NULL, 0, MEMORY_FIELDS, 1 };
+static const JSRecordLayout MEMORY_LAYOUT = { sizeof(WasmLinearMemory), NULL, 0, MEMORY_FIELDS, 1,
+                                              .allocator = &c_record_allocator };
 
 /* The one record no object owns yet: wasm_memory_new's refusal. */
 static void memory_release(WasmLinearMemory *m)
 {
-    for (size_t i = 0; i < m->cap_chunks; i++) free(m->chunks[i]);
+    for (size_t i = 0; i < m->cap_chunks; i++) c_free_record(m->chunks[i]);
     free(m->chunks);
-    free(m);
+    c_free_record(m);
 }
 
 /* Chunk slots for the first `pages` pages, shared by every flow, each NULL until its first store. False where the
@@ -114,8 +116,7 @@ JSValue wasm_memory_new(JSContext *ctx, const WasmLimits *type)
     DCHECK(g_class != 0, "a WebAssembly memory was allocated before wasm_memory_init declared its class");
     DCHECK(type != NULL && (!type->has_max || type->min <= type->max),
            "a WebAssembly memory was allocated from a type validation refuses (§3.2.12's limits)");
-    m = calloc(1, sizeof *m);
-    CHECK(m != NULL, "a WebAssembly memory instance could not be allocated: out of memory");
+    m = c_alloc_record(sizeof *m);
     if (type->min > SIZE_MAX / WASM_PAGE_SIZE || !reserve(m, type->min)) {
         memory_release(m);
         return JS_NULL;
@@ -202,8 +203,7 @@ bool wasm_memory_store(JSValueConst mem, uint64_t addr, size_t n, const uint8_t 
         if (chunk == NULL) {
             /* Zeros, which is what every flow reads there, so it is shared storage and only the capture below
                is the flow's. */
-            chunk = calloc(1, WASM_MEMORY_CHUNK);
-            CHECK(chunk != NULL, "a WebAssembly memory chunk could not be allocated: out of memory");
+            chunk = c_alloc_record(WASM_MEMORY_CHUNK);
             m->chunks[at / WASM_MEMORY_CHUNK] = chunk;
         }
         cow_capture_host_record(mem, chunk, &CHUNK_REC);

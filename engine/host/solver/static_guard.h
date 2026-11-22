@@ -12,13 +12,12 @@
 /* Component records allocated by c_alloc_record (solver/c_alloc.h) are guarded beside the statics, as the part
  * `record`: the arena is read-only while a step is open, and cow_capture_host_record (or the record's creation in
  * that step) opens a record's pages to the running flow until the step closes.
- * Named residual. Not covered: the records quickjs allocates and frees for a class with a JSRecordLayout
- * (window_proxy.c's ProxyData, wasm's store, linear memory and reference vector: js_record_free and the flow
- * graph reader's fg_ralloc), document.c's DocAddress (a member of the calloc'd Document, not a block of its own),
- * a write to a record sharing a page another record opened in the same step, and a write into malloc'd tables
- * reached through a static (a lexbor hash). Next diff builds: a layout's record allocator, so quickjs makes and
- * frees those records through c_alloc_record. Absence shows as: a sibling arm reading a component record field
- * its own timeline never wrote, in a document whose census names no `part=record` row. */
+ * A record quickjs frees by its layout is in the arena when the layout names c_record_allocator (solver/c_alloc.h).
+ * Named residual. Not covered: a write to a record sharing a page another record opened in the same step, and a
+ * write into malloc'd tables reached through a static (a lexbor hash). Next diff builds: opening a record's own
+ * extent rather than its pages, the fault checking the address against the opened extents. Absence shows as: a
+ * sibling arm reading a component record field its own timeline never wrote, in a document whose census names no
+ * `part=record` row. */
 #ifndef ENGINE_HOST_SOLVER_STATIC_GUARD_H
 #define ENGINE_HOST_SOLVER_STATIC_GUARD_H
 

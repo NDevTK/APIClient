@@ -11,6 +11,7 @@
 #include "core/wasm/module_record.h"
 #include "core/wasm/reference_vector.h"
 #include "solver/cow.h"
+#include "solver/c_alloc.h"   /* the record arena the store and its list chunks are blocks of */
 
 static JSClassID g_class;
 static WasmTypeRegistry g_registry;
@@ -121,14 +122,20 @@ static const uint16_t ELEM_CHUNK_VALS[] = { R64(ELEM_VAL) };
 static const uint16_t VALUE_CHUNK_VALS[] = { R64(VALUE_VAL) };
 static const uint16_t TYPES_CHUNK_VALS[] = { R64(TYPES_VAL) };
 static const JSRecordField TYPES_CHUNK_FIELDS[] = { R64(TYPES_FIELD) };
-static const JSRecordLayout FUNC_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmFuncInstance), NULL, 0 };
-static const JSRecordLayout GLOBAL_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmGlobalInstance), NULL, 0 };
-static const JSRecordLayout TABLE_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmTableInstance), TABLE_CHUNK_VALS, 64 };
-static const JSRecordLayout VALUE_CHUNK = { WASM_LIST_CHUNK * sizeof(JSValue), VALUE_CHUNK_VALS, 64 };
-static const JSRecordLayout ELEM_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmElemInstance), ELEM_CHUNK_VALS, 64 };
-static const JSRecordLayout DATA_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmDataInstance), NULL, 0 };
+static const JSRecordLayout FUNC_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmFuncInstance), NULL, 0,
+                                           .allocator = &c_record_allocator };
+static const JSRecordLayout GLOBAL_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmGlobalInstance), NULL, 0,
+                                           .allocator = &c_record_allocator };
+static const JSRecordLayout TABLE_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmTableInstance), TABLE_CHUNK_VALS, 64,
+                                           .allocator = &c_record_allocator };
+static const JSRecordLayout VALUE_CHUNK = { WASM_LIST_CHUNK * sizeof(JSValue), VALUE_CHUNK_VALS, 64,
+                                           .allocator = &c_record_allocator };
+static const JSRecordLayout ELEM_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmElemInstance), ELEM_CHUNK_VALS, 64,
+                                           .allocator = &c_record_allocator };
+static const JSRecordLayout DATA_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmDataInstance), NULL, 0,
+                                           .allocator = &c_record_allocator };
 static const JSRecordLayout TYPES_CHUNK = { WASM_LIST_CHUNK * sizeof(WasmTypeSpace), TYPES_CHUNK_VALS, 64,
-                                            TYPES_CHUNK_FIELDS, 64 };
+                                            TYPES_CHUNK_FIELDS, 64, .allocator = &c_record_allocator };
 #define LIST_CAP(l) \
     static uint32_t l##_cap(const void *rec) { return (uint32_t)((const WasmStore *)rec)->l.cap_chunks; }
 LIST_CAP(funcs) LIST_CAP(globals) LIST_CAP(tables) LIST_CAP(mems) LIST_CAP(elems) LIST_CAP(datas)
@@ -171,7 +178,8 @@ static bool store_valid(const void *rec)
     return true;
 }
 static const JSRecordLayout STORE_LAYOUT = { sizeof(WasmStore), NULL, 0, STORE_FIELDS,
-                                             (int)(sizeof STORE_FIELDS / sizeof *STORE_FIELDS), .valid = store_valid };
+                                             (int)(sizeof STORE_FIELDS / sizeof *STORE_FIELDS), .valid = store_valid,
+                                             .allocator = &c_record_allocator };
 
 /* Entry `i` of `l`, of `size` bytes, which must exist. */
 static void *list_at(const WasmList *l, size_t i, size_t size, const char *what)
@@ -202,8 +210,7 @@ static void *list_append(WasmStore *s, WasmList *l, const CowRecord *rec)
             l->chunks = grown;
             l->cap_chunks = cap;
         }
-        l->chunks[l->n_chunks] = calloc(WASM_LIST_CHUNK, size);
-        CHECK(l->chunks[l->n_chunks] != NULL, "a WebAssembly store list could not grow: out of memory");
+        l->chunks[l->n_chunks] = c_alloc_record(WASM_LIST_CHUNK * size);
         l->n_chunks++;
     }
     e = l->chunks[l->n / WASM_LIST_CHUNK] + (l->n % WASM_LIST_CHUNK) * size;
@@ -364,8 +371,7 @@ WasmStore *wasm_store_new(JSContext *ctx)
 
     DCHECK(ctx != NULL && g_class != 0, "a WebAssembly store was made before wasm_store_class_init declared its "
            "class");
-    s = calloc(1, sizeof *s);
-    CHECK(s != NULL, "a WebAssembly store could not be allocated: out of memory");
+    s = c_alloc_record(sizeof *s);
     s->ctx = ctx;
     s->owner = JS_NewObjectProtoClass(ctx, JS_NULL, g_class);
     CHECK(!JS_IsException(s->owner), "a WebAssembly store's owner object could not be allocated: out of memory");

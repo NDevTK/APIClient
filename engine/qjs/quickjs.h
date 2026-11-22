@@ -1211,8 +1211,15 @@ typedef struct JSClassExoticMethods {
    slots; `fields` names the owned pointers, each by its kind. A count is a function of the record, because a
    record states some of its lengths through other fields (a pair array is twice its count). The record and every
    pointer it owns come from one allocator: the C allocator (free()), or the runtime's (js_free_rt) where
-   `runtime_memory` says so. */
+   `runtime_memory` says so; a layout naming an `allocator` takes the record itself from that one instead. */
 typedef struct JSRecordLayout JSRecordLayout;
+/* A host's own allocator for the records of a layout (JSRecordLayout.allocator): `alloc` answers a zeroed block of
+   `n` bytes and never NULL, `release` takes one back. Only the record itself comes from it; the blocks its fields own
+   stay the C allocator's. */
+typedef struct JSRecordAllocator {
+    void *(*alloc)(size_t n);
+    void (*release)(void *p);
+} JSRecordAllocator;
 typedef enum JSRecordKind {
     JS_REC_CSTR,          /* char *: an owned NUL-terminated string, or NULL */
     JS_REC_POD_ARRAY,     /* an owned array of `count` elements of `elem_size` plain bytes, or NULL */
@@ -1306,6 +1313,9 @@ struct JSRecordLayout {
        layout whose plain bytes name nothing process-local. */
     const JSRecordCrossName *cross_names;
     int n_cross_names;
+    /* Where the record itself is allocated and freed, NULL for the allocator `runtime_memory` names. Not with
+       `runtime_memory`. */
+    const JSRecordAllocator *allocator;
 };
 
 /* The runtime's one copy of `s` (JS_REC_INTERNED), which lives until the runtime is freed; NULL on OOM. */

@@ -8,6 +8,7 @@
 #include "check.h"
 #include "core/agent_state.h"
 #include "solver/cow.h"
+#include "solver/c_alloc.h"   /* the record arena the vector and its chunks are blocks of */
 
 /* The per-flow part: the length. */
 typedef struct {
@@ -62,7 +63,8 @@ static void *chunk_at(JSValueConst owner, uint32_t place)
 static const CowRecordCross LENGTH_CROSS = { "wasm refs length", length_place, .at = length_at };
 static const CowRecordCross CHUNK_CROSS = { "wasm refs chunk", chunk_place, .at = chunk_at };
 static const CowRecord LENGTH_REC = { sizeof(WasmRefsLength), NULL, 0, .host = &LENGTH_CROSS };
-static const CowRecord CHUNK_REC = { WASM_REFS_CHUNK * sizeof(WasmValue), NULL, 0, .host = &CHUNK_CROSS };
+static const CowRecord CHUNK_REC = { WASM_REFS_CHUNK * sizeof(WasmValue), NULL, 0, .host = &CHUNK_CROSS,
+                                     .allocator = &c_record_allocator };
 
 /* The object's record, by which the runtime frees it and the flow graph writes it by content: the chunk array,
    whose elements are chunks laid out as CHUNK_REC. */
@@ -73,15 +75,16 @@ static uint32_t refs_cap(const void *rec)
 static const JSRecordField REFS_FIELDS[] = {
     { offsetof(WasmRefs, chunks), JS_REC_PTR_ARRAY, 0, refs_cap, &CHUNK_REC },
 };
-static const JSRecordLayout REFS_LAYOUT = { sizeof(WasmRefs), NULL, 0, REFS_FIELDS, 1 };
+static const JSRecordLayout REFS_LAYOUT = { sizeof(WasmRefs), NULL, 0, REFS_FIELDS, 1,
+                                            .allocator = &c_record_allocator };
 
 static void refs_release(WasmRefs *r)
 {
     size_t i;
 
-    for (i = 0; i < r->n_chunks; i++) free(r->chunks[i]);
+    for (i = 0; i < r->n_chunks; i++) c_free_record(r->chunks[i]);
     free(r->chunks);
-    free(r);
+    c_free_record(r);
 }
 
 /* Zeroed chunks, shared by every flow, for the first `n` elements; false where they cannot be allocated. */
@@ -102,8 +105,7 @@ static bool reserve(WasmRefs *r, uint64_t n)
         r->cap_chunks = cap;
     }
     while (r->n_chunks < want) {
-        r->chunks[r->n_chunks] = calloc(WASM_REFS_CHUNK, sizeof(WasmValue));
-        if (r->chunks[r->n_chunks] == NULL) return false;
+        r->chunks[r->n_chunks] = c_alloc_record(WASM_REFS_CHUNK * sizeof(WasmValue));
         r->n_chunks++;
     }
     return true;
@@ -115,8 +117,7 @@ JSValue wasm_refs_new(JSContext *ctx, uint64_t n)
     JSValue obj;
 
     DCHECK(g_class != 0, "a WebAssembly reference vector was made before wasm_refs_init declared its class");
-    r = calloc(1, sizeof *r);
-    CHECK(r != NULL, "a WebAssembly reference vector could not be allocated: out of memory");
+    r = c_alloc_record(sizeof *r);
     if (n > SIZE_MAX / sizeof(WasmValue) || !reserve(r, n)) {
         refs_release(r);
         return JS_NULL;

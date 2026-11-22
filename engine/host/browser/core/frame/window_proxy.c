@@ -29,6 +29,7 @@
 #include "core/frame/window_proxy.h"
 #include "core/storage/storage_shed.h"
 #include "solver/cow.h"
+#include "solver/c_alloc.h"   /* the record arena a WindowProxy's record is a block of */
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
 #include "solver/world.h"
@@ -1170,8 +1171,7 @@ JSValue window_proxy_new(JSContext *ctx, uint32_t doc, const char *url, const Or
        forget. */
     obj = JS_NewObjectClass(ctx, g_proxy_class);
     if (JS_IsException(obj)) { JS_FreeValue(ctx, created); return obj; }
-    p = lexbor_calloc(1, sizeof *p);
-    CHECK(p != NULL, "window proxy: OOM building a WindowProxy");
+    p = c_alloc_record(sizeof *p);
     /* §7.3's is created by web content: this mint is §7.4's create a new navigable, whose top-level form is
        `window.open()` (see the field). */
     p->created_by_web_content = 1;
@@ -1396,8 +1396,7 @@ static JSValue window_proxy_new_remote(JSContext *ctx, uint32_t doc, const Origi
            "which carries the live Window");
     obj = JS_NewObjectClass(ctx, g_proxy_class);
     if (JS_IsException(obj)) return obj;
-    p = lexbor_calloc(1, sizeof *p);
-    CHECK(p != NULL, "window proxy: OOM building a remote WindowProxy");
+    p = c_alloc_record(sizeof *p);
     p->window = JS_UNDEFINED;   /* it lives in another instance; there is nothing local to hold */
     p->name_val = JS_UNDEFINED;
     p->session_shed = JS_UNDEFINED;
@@ -4239,6 +4238,7 @@ static const JSRecordLayout PROXY_LAYOUT = {
     .n_fields = (int)(sizeof PROXY_FIELDS / sizeof PROXY_FIELDS[0]), .valid = proxy_record_valid,
     .index_owner = proxy_index_owner, .cross_names = PROXY_GRAPH_NAMES,
     .n_cross_names = (int)(sizeof PROXY_GRAPH_NAMES / sizeof PROXY_GRAPH_NAMES[0]),
+    .allocator = &c_record_allocator,
 };
 
 void window_proxy_init(JSContext *ctx)

@@ -14,6 +14,7 @@
 
 #include "check.h"
 #include "solver/c_alloc.h"
+#include "quickjs.h"   /* JSRecordAllocator, which c_record_allocator is */
 #include "solver/paged.h"   /* BUCKET_PAGE_BYTES: the block a composition at rest asks for */
 #include "solver/static_guard.h"   /* static_guard_record_open: a fresh record is its creator's */
 
@@ -314,7 +315,9 @@ size_t c_alloc_live(void)
 
 size_t c_alloc_block(const void *p)
 {
-    return p ? c_alloc_chunk(p) : 0;
+    size_t rec = c_alloc_record_size(p);   /* an arena record carries no allocator header */
+
+    return rec ? rec : p ? c_alloc_chunk(p) : 0;
 }
 
 int c_alloc_span_measured(void) { return 1; }
@@ -571,3 +574,5 @@ int c_alloc_record_arena(uintptr_t *lo, uintptr_t *hi) { *lo = *hi = 0; return 0
 size_t c_alloc_record_size(const void *p) { (void)p; return 0; }
 
 #endif
+
+const JSRecordAllocator c_record_allocator = { c_alloc_record, c_free_record };

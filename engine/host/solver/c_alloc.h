@@ -70,6 +70,10 @@ void  c_free_record(void *p);
 int   c_alloc_record_arena(uintptr_t *lo, uintptr_t *hi);
 /* The block size of the arena record holding `p`, 0 when no handed-out arena page holds it. */
 size_t c_alloc_record_size(const void *p);
+/* c_alloc_record and c_free_record as a quickjs record layout's allocator (quickjs.h's JSRecordAllocator), for a
+   component record the runtime frees and the flow graph reader rebuilds. */
+struct JSRecordAllocator;
+extern const struct JSRecordAllocator c_record_allocator;
 
 typedef struct CAllocCensus {
     size_t    arena;
