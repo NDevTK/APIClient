@@ -8,10 +8,9 @@
  * is NOT among them: it is exactly what a router does change, so it answers concretely for an address a
  * response was fetched from and as a DERIVATION for one the bundle computed. See loc_of_address.
  *
- * The other half is ATTACKER INPUT and is CONCOLIC: the address's query and fragment (URL §4.1, each null or a
- * string) are whatever the attacker puts in the URL they get someone to click, so they are domain-carrying, and
- * `search`, `hash` and `href` are transforms of them, the @S sources a breakout is solved for and delivered
- * through. They are NOT the same source: the browser percent-encodes them by
+ * The other half is ATTACKER INPUT and is CONCOLIC: the query and fragment (URL §4.1, each null or a string) are
+ * what the attacker puts in the URL they get someone to click, so they are domain-carrying, `search`, `hash` and
+ * `href` are transforms of them, and they are the @S sources. They are NOT the same source: the browser percent-encodes them by
  * DIFFERENT sets (verified on Chrome — both encode `< > "` and space; the FRAGMENT additionally encodes
  * backtick and NOT `'`, the special-scheme QUERY encodes `'` and NOT backtick), so a candidate that breaks out
  * through one may be dead through the other and they carry separate identities.
@@ -432,9 +431,9 @@ char *location_attack_address(const char *address, const char *src, const char *
     return out;
 }
 
-/* THE TWO ATTACKER SOURCES are this address's query and fragment (URL §4.1: each null or a string), read as the
+/* The two attacker sources are this address's query and fragment (URL §4.1: each null or a string), read as the
    base rows a delivery lands on. The document was loaded from the address, so its component is an observed
-   fact and the example; the value stays concolic so the getters derived from it keep forking. MINTED PER READ,
+   fact and the example; the value stays concolic so the getters derived from it keep forking. Minted per read,
    never once at the install: a candidate run substitutes the component at its mint, so a source minted once
    could never receive one. A delivery answers a string, which is what an attacker-produced navigation spells
    (an empty one is `?` or `#` with nothing after it). Its domain is the units the component's percent-encode

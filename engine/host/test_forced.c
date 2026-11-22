@@ -28490,13 +28490,13 @@ static int sr_fired(const char *js, const char *token, int exact) {
 
 /* The rows of the `srcreach` and `srcreachneg` documents (fixture/srcreach.h). A row of the first is answered when
    its value arm ran and an @S markup record's source identity holds the token its derivation spells, or is
-   exactly that token where `exact` is set. The two address reads whose list joins both address sources
-   (`href`, `document.URL`) derive under the first source's identity, so they share one record, and the
-   fragment's element of `String(location)` is a slice of its piece, whose identity is the fragment's own. */
+   exactly that token where `exact` is set. The two address reads that serialize both components (`href`,
+   `document.URL`) derive under the query's identity, so they share one record, and the fragment's element of
+   `String(location)` is a slice of its piece, the fragment's serialization, whose identity is the fragment's. */
 TF_UNIT void probes_srcreach(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *arm, *token; int exact; } SR[] = {
         { "sr1-search-params", "/api/sr1-arm", "{location.search}[sra]", 1 },
-        { "sr2-url-href", "/api/sr2-arm", LOCATION_SEARCH_SRC, 1 },
+        { "sr2-url-href", "/api/sr2-arm", LOCATION_QUERY_SRC, 1 },
         { "sr3-hash-params", "/api/sr3-arm", "{location.hash}.slice(1)[src]", 1 },
         { "sr4-hash-decode", "/api/sr4-arm", "{location.hash}.slice(1)", 1 },
         { "sr5-hash-match", "/api/sr5-arm", "{location.hash}.match(", 0 },
@@ -28509,12 +28509,12 @@ TF_UNIT void probes_srcreach(const char *js, Probe *tab, int *n) {
         { "sr12-message", "/api/sr12-arm", "}.srk", 0 },
         { "sr13-split", "/api/sr13-arm", "{location.search}.substring(1).split(", 0 },
         { "sr14-object", "/api/sr14-arm", "{location.search}[srm]", 1 },
-        { "sr15-document-url", "/api/sr15-arm", LOCATION_SEARCH_SRC, 1 },
+        { "sr15-document-url", "/api/sr15-arm", LOCATION_QUERY_SRC, 1 },
         { "sr16-url-parts", "/api/sr16-arm", "[sro]", 0 },
         { "sr17-template", "/api/sr17-arm", "{location.search}[srp]", 1 },
         { "sr18-window-name", "/api/sr18-arm", "window.name", 1 },
         { "sr19-referrer", "/api/sr19-arm", "document.referrer", 1 },
-        { "sr20-location-string", "/api/sr20-arm", LOCATION_HASH_SRC, 1 },
+        { "sr20-location-string", "/api/sr20-arm", LOCATION_FRAGMENT_SRC, 1 },
     };
     static char why[COUNTOF(SR)][160];
     Probe rows[COUNTOF(SR) + 4];
@@ -28548,7 +28548,7 @@ TF_UNIT void probes_srcreach(const char *js, Probe *tab, int *n) {
     {
         int f4 = sr_fired(js, "{location.hash}.slice(1)", 1);
         int f5 = sr_fired(js, "{location.hash}.match(", 0), f6 = sr_fired(js, "RegExp.exec({location.hash}, ", 0);
-        int f20 = sr_fired(js, LOCATION_HASH_SRC, 1);
+        int f20 = sr_fired(js, LOCATION_FRAGMENT_SRC, 1);
         const char *fo_why = NULL; int fo_tt = 1;
 
         fold_row(&fo_tt, &fo_why, f4 >= 0, "NOT REACHED: no markup @S record is keyed `{location.hash}.slice(1)`");
