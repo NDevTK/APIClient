@@ -505,6 +505,18 @@ retry:
         }
     }
 
+    /* A private name keys an internal slot (JS_NewPrivateSymbol), which ECMAScript §6.1.7.2 says is "not
+       inherited": the write lands in the receiver's own storage and never walks the prototype chain, which the
+       page owns and where a Proxy's set trap would be handed the key. Extensibility governs properties, not
+       slots, so a non-extensible receiver holds one too. */
+    if (unlikely(p == p1 && !p->is_exotic && JS_AtomGetKind(ctx, prop) == JS_ATOM_KIND_PRIVATE)) {
+        pr = add_property(ctx, p, prop, JS_PROP_C_W_E);
+        if (!pr)
+            goto fail;
+        pr->u.value = val;
+        return true;
+    }
+
     for(;;) {
         if (p1->is_exotic) {
             if (p1->fast_array) {

@@ -1903,7 +1903,8 @@ JS_EXTERN int JS_GetOwnSlotDesc(JSContext *ctx, JSPropertyDescriptor *pd, JSValu
 JS_EXTERN bool JS_ClassComposesOwnProperty(JSContext *ctx, JSValueConst obj);
 /* Its VALUE projection, for a component reading a slot IT created (an idl_slots record, a listener map, a key
    path's next step). An accessor is refused on this side — a component's own internal slot is one nothing else
-   can define, so an accessor there says the read landed on an object that is not the one it named.
+   can define, so an accessor there says the read landed on an object that is not the one it named. A Proxy
+   holds no slot under a private name (JS_NewPrivateSymbol) and answers 0 for one.
    1 = own data property (*pval owned), 0 = absent, -1 = threw. */
 JS_EXTERN int JS_GetOwnSlot(JSContext *ctx, JSValue *pval, JSValueConst obj, JSAtom prop);
 /* [[GetOwnProperty]] — the INTERNAL METHOD, performed from C by a class that stands in for another object.

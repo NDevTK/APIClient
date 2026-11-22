@@ -33738,8 +33738,24 @@ TF_UNIT void probes_slotkeys(const char *js, Probe *tab, int *n) {
         fold_row(&sk_tt, &sk_why, 0, leaks);
     fold_row(&sk_tt, &sk_why, param_value_only(js, "/api/slotkeys", "n", "0"),
              "ECMAScript §6.1.7.2: a platform object lists a key that is no property its interface defines");
+    static char seen[1024];
+    const char *tr_why = NULL; int tr_tt = 1;
+
+    fold_row(&tr_tt, &tr_why, !!strstr(js, "\"/api/slotkeystrap\""),
+             "NOT REACHED: there is no /api/slotkeystrap record at all, so the document aborted before its fetch");
+    if (param_values_other(js, "/api/slotkeystrap", "tk", "none", seen, sizeof seen) > 0)
+        fold_row(&tr_tt, &tr_why, 0, seen);
+    fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "trap", "0"),
+             "ECMAScript §6.1.7.2: an internal slot is not inherited, and a slot write walked a prototype chain "
+             "into a page's Proxy");
+    fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "frz", "1"),
+             "DOM §2.7: a listener added to a non-extensible element did not fire, so its listener list was "
+             "refused as a property");
+    fold_row(&tr_tt, &tr_why, param_value_only(js, "/api/slotkeystrap", "brand", "TypeError"),
+             "DOM §2.2: an Event getter over a Proxy did not throw a TypeError");
     const Probe rows[] = {
         { "internal-slot-keys-unobservable", sk_tt, "/api/slotkeys", SESS_EXPLORE, sk_why },
+        { "internal-slot-not-inherited", tr_tt, "/api/slotkeystrap", SESS_EXPLORE, tr_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }

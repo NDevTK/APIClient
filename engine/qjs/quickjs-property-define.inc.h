@@ -100,16 +100,19 @@ static int JS_CreateProperty(JSContext *ctx, JSObject *p,
                     return em->define_own_property(ctx, JS_MKPTR(JS_TAG_OBJECT, p),
                                                    prop, val, getter, setter, flags);
                 }
-                ret = JS_IsExtensible(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
-                if (ret < 0)
-                    return -1;
-                if (!ret)
-                    goto not_extensible;
+                if (JS_AtomGetKind(ctx, prop) != JS_ATOM_KIND_PRIVATE) {
+                    ret = JS_IsExtensible(ctx, JS_MKPTR(JS_TAG_OBJECT, p));
+                    if (ret < 0)
+                        return -1;
+                    if (!ret)
+                        goto not_extensible;
+                }
             }
         }
     }
 
-    if (!p->extensible && !(flags & JS_PROP_MATERIALIZE)) {
+    /* A private name keys an internal slot, which extensibility does not govern (see JS_SetPropertyInternal2). */
+    if (!p->extensible && !(flags & JS_PROP_MATERIALIZE) && JS_AtomGetKind(ctx, prop) != JS_ATOM_KIND_PRIVATE) {
     not_extensible:
         return JS_ThrowTypeErrorOrFalse(ctx, flags, "object is not extensible");
     }

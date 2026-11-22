@@ -527,6 +527,13 @@ int JS_GetOwnSlot(JSContext *ctx, JSValue *pval, JSValueConst obj, JSAtom prop)
     int has;
 
     *pval = JS_UNDEFINED;
+    /* A private name is a component's internal-slot key, and ECMAScript §10.5 Proxy Object Internal Methods and
+       Internal Slots gives a Proxy [[ProxyHandler]] and [[ProxyTarget]] only, so a brand check over a page's Proxy
+       answers that the slot is absent. A string key keeps the descriptor read's Proxy assert: its callers read
+       StructuredDeserialize's output. */
+    if (JS_VALUE_GET_TAG(obj) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(obj)->class_id == JS_CLASS_PROXY &&
+        JS_AtomGetKind(ctx, prop) == JS_ATOM_KIND_PRIVATE)
+        return 0;
     has = JS_GetOwnSlotDesc(ctx, &pd, obj, prop);
     if (has <= 0)
         return has;
