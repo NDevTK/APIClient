@@ -46,6 +46,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/rendering/visual_update.h"   /* a sheet write is a visible effect HTML §8.1.7.3 asks about */
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"   /* §6.1 step 12 asserts what it cannot parse */
 #include "solver/cow.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -236,7 +237,7 @@ static void sheet_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, s->rules);
     JS_FreeValueRT(rt, s->rule_list);
     JS_FreeValueRT(rt, s->media);
-    free(s);
+    c_free_record(s);
 }
 
 static void sheet_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -491,8 +492,7 @@ static JSValue sheet_mint(JSContext *ctx, JSValueConst owner_node, JSValueConst 
     obj = JS_NewObjectProtoClass(ctx, proto, g_sheet_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) return obj;
-    s = lexbor_calloc(1, sizeof(*s));
-    CHECK(s != NULL, "the CSS style sheet record allocation failed");
+    s = c_alloc_record(sizeof *s);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     s->owner_node = JS_DupValue(ctx, owner_node);
     s->parent_style_sheet = JS_DupValue(ctx, parent_style_sheet);
     s->owner_rule = JS_DupValue(ctx, owner_rule);
