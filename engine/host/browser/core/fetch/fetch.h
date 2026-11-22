@@ -627,7 +627,9 @@ FetchReplyType fetch_reply_type(JSContext *ctx, JSValueConst reply);
 /* WRITE the body onto a record whose other fields arrived as JSON. The bytes cross beside that text rather
    than inside it, because JSON cannot say a byte sequence: `JSON.stringify` on a Uint8Array answers
    `{"0":72,…}`, a plausible record carrying a body that is not the body. Asserts the record did NOT already
-   carry one — a producer still sending a decoded string is the defect this edge exists to make impossible. */
+   carry one — a producer still sending a decoded string is the defect this edge exists to make impossible.
+   `bytes` is borrowed; the body is an immutable ArrayBuffer shared with every record of the same bytes, so no
+   reader may write it (solver/reply_bytes.h). */
 void fetch_reply_set_body(JSContext *ctx, JSValueConst reply, const uint8_t *bytes, size_t n);
 
 /* READ it: the record's body VALUE, a reference the caller frees. A network error (the JSON `null`) has no

@@ -5289,38 +5289,29 @@ static char *reply_source_text(JSContext *ctx, JSValueConst reply, ScriptType st
     return src;
 }
 
-/* The same §8.1.4.2 step for a `<script src>` row: a body over a copy of the reply's bytes whose decode (the
-   algorithm reply_source_text picks, with the classic arm's encoding computed here) runs at the row before its
-   compile, in stints (row_decode), so a reply of any size is decoded with rests between them. Answers a body
-   with one reference, NULL when nothing was left to sell for the copy. The copy asks the refusal edge
-   (solver/reclaim.h): it is made for the running flow, whose reply value `bv` holds the bytes it reads. */
+/* The same §8.1.4.2 step for a `<script src>` row: a body over the reply's bytes, read in place from the record's
+   immutable buffer (solver/reply_bytes.h), whose decode (the algorithm reply_source_text picks, with the classic
+   arm's encoding computed here) runs at the row before its compile, in stints (row_decode), so a reply of any size
+   is decoded with rests between them. Answers a body with one reference, NULL when nothing was left to sell for
+   its record. */
 static DynBody *reply_source_body(JSContext *ctx, JSValueConst reply, ScriptType stype, JSContext *doc_ctx)
 {
     JSValue bv = fetch_reply_body(ctx, reply);
-    size_t body_len = 0;
-    const uint8_t *body = fetch_body_bytes(ctx, bv, &body_len);
-    char *bytes = reclaim_malloc(body_len ? body_len : 1);
-    DynBody *b = NULL;
 
-    DCHECK(body != NULL || body_len == 0, "a reply's body bytes are a null pointer with a length");
-    if (bytes != NULL) {
-        if (body_len) memcpy(bytes, body, body_len);
-        if (stype == SCRIPT_TYPE_MODULE) {
-            b = dyn_body_adopt_reply(bytes, body_len, ENC_HOOK_UTF8_DECODE, 0);
-        } else {
-            HeaderList hl = { 0 };
-            char *content_type;
+    if (stype == SCRIPT_TYPE_MODULE) return dyn_body_read_reply(JS_GetRuntime(ctx), bv, ENC_HOOK_UTF8_DECODE, 0);
+    {
+        HeaderList hl = { 0 };
+        char *content_type;
+        DynBody *b;
 
-            fetch_reply_header_list(ctx, reply, &hl);
-            content_type = header_list_get(&hl, "content-type");   /* NULL is Fetch's "values is null" = failure */
-            b = dyn_body_adopt_reply(bytes, body_len, ENC_HOOK_DECODE,
-                                     script_fetch_classic_encoding(content_type, document_encoding(doc_ctx)));
-            free(content_type);
-            header_list_free(&hl);
-        }
+        fetch_reply_header_list(ctx, reply, &hl);
+        content_type = header_list_get(&hl, "content-type");   /* NULL is Fetch's "values is null" = failure */
+        b = dyn_body_read_reply(JS_GetRuntime(ctx), bv, ENC_HOOK_DECODE,
+                                script_fetch_classic_encoding(content_type, document_encoding(doc_ctx)));
+        free(content_type);
+        header_list_free(&hl);
+        return b;
     }
-    JS_FreeValue(ctx, bv);
-    return b;
 }
 
 /* The program queue carries `len` bytes, NUL or not: a body keeps its decode's `(text, len)`, the row keeps the

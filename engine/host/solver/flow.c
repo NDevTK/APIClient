@@ -4,6 +4,7 @@
 #include "solver/flow.h"
 #include "solver/reply_body.h"   /* the open body sources released at teardown */
 #include "solver/reply_record.h" /* a flow's reply trail, and the store released at teardown */
+#include "solver/reply_bytes.h"  /* the reply body store, released beside it */
 #include "solver/engine.h"     /* ENGINE_QUANTUM_WORK: the scheduler's slice is this file's service quantum */
 #include "solver/cow.h"        /* a survivor's heap COW delta */
 #include "solver/dom_cow.h"    /* …and its DOM delta head + shared base segment */
@@ -4252,8 +4253,9 @@ void flow_registry_free(JSContext *ctx) {
        down and bring another up per file, so an atom left here is a handle into a freed table the next session's
        first push would write through. The open body sources go first: they hold pending records. */
     reply_body_reset(ctx);
-    /* And the reply records, after the flows whose trails name them. */
+    /* And the reply records, after the flows whose trails name them, then the bodies they shared. */
     reply_record_reset(ctx);
+    reply_bytes_reset(ctx);
     pending_free_ctx(ctx);
 }
 

@@ -56,7 +56,8 @@ typedef struct ReplyKeyNode {
 
 /* Named residual. Not covered: a record's reply stays resident for the life of the instance (the cold tier's 'R'
    record crosses it to another session, solver/cold.c). Next diff builds: the store's relocation of a record's
-   bytes under RAM pressure. Absence shows as: instance memory that grows with the bytes of every reply answered. */
+   bytes under RAM pressure. Absence shows as: instance memory that grows with the bytes of every distinct reply
+   body answered (solver/reply_bytes.h shares a body's bytes between records). */
 struct ReplyRecord {
     uint64_t id;
     ReplyKeyNode *key;

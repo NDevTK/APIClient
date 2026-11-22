@@ -27,6 +27,7 @@
 #include "solver/endpoint.h"
 #include "solver/engine.h"     /* the ONE composition of what a request this running code builds is evidence of */
 #include "solver/multipart_batch.h"
+#include "solver/reply_bytes.h"   /* a reply body is stored once by content */
 #include "core/agent_state.h"
 #include "core/fetch/fetch.h"
 #include "core/fetch/integrity_policy.h"
@@ -1164,9 +1165,11 @@ void fetch_reply_set_body(JSContext *ctx, JSValueConst reply, const uint8_t *byt
         JS_FreeValue(ctx, had);
     }
 #endif
-    /* Every caller funds this copy at rest (solver/engine.h's engine_rest_arm), and a refusal at the floor stops in
-       JS_ThrowOutOfMemory, so what reaches the CHECK is a body past the instance's whole limit. */
-    v = JS_NewArrayBufferCopy(ctx, bytes ? bytes : (const uint8_t *)"", n);
+    /* The body is the store's immutable buffer for these bytes (solver/reply_bytes.h), shared by every record whose
+       body is the same sequence. Every caller funds a first copy at rest (solver/engine.h's engine_rest_arm), and a
+       refusal at the floor stops in JS_ThrowOutOfMemory, so what reaches the CHECK is a body past the instance's
+       whole limit. */
+    v = reply_bytes_intern(ctx, bytes, n);
     CHECK(!JS_IsException(v), "fetch: a delivered reply's body is larger than the instance's whole memory limit, "
                               "which no relocation can fund — the flow parked on it would resume reading a "
                               "successful response with nothing in it");
@@ -1184,8 +1187,14 @@ JSValue fetch_reply_body(JSContext *ctx, JSValueConst reply)
     /* A NETWORK ERROR HAS NO BODY, and the empty byte sequence is what its readers measure: a script that did
        not load runs nothing, and a reader of a reply that never arrived reads zero bytes. The fetch kind never
        reaches here — it rejects on the same value, in the delivery machine. */
-    if (!JS_IsObject(reply))
-        return JS_NewArrayBufferCopy(ctx, (const uint8_t *)"", 0);
+    if (!JS_IsObject(reply)) {
+        /* Immutable like every record's body, so a reader holding it in place (solver/dyn_body.h) reads one kind. */
+        JSValue none = JS_NewArrayBufferCopy(ctx, (const uint8_t *)"", 0);
+
+        if (!JS_IsException(none))
+            CHECK(JS_SetImmutableArrayBuffer(none, true) == 0, "fetch: a network error's empty body is no buffer");
+        return none;
+    }
     {
         /* The record's own slot, which fetch_reply_set_body defines: a [[Get]] would walk to the page's
            Object.prototype and run a getter there. */

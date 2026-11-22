@@ -19,7 +19,7 @@ struct DynBody {
        become a fixpoint or a seen-set gating work. `own_decode` is written once at creation from WHICH ENTRY
        made the body and is a fact about the buffer's provenance rather than about any flow. */
     char   parsed;      /* some flow of this process has finished parsing these bytes */
-    char   own_decode;  /* the body came from `dyn_body_adopt_reply` — one flow's own reply */
+    char   own_decode;  /* the body came from `dyn_body_read_reply` — one flow's own reply */
     uint64_t digest;    /* FNV-1a 64 over `text[0 .. len)`, taken at the wrap; the bytes never change after it */
     /* THE PARSE OF `text`, AND THE KEY IT WAS COMPILED UNDER — see dyn_body.h for the whole contract. Unlike
        the two census bytes above, this IS read to decide something: whether a timeline reaching these bytes
@@ -49,11 +49,14 @@ struct DynBody {
     uint32_t   marks_n, marks_cap;
     uint64_t   done, at;
     char       ended, failed;
-    /* The decode a reply's body owes before it has text (dyn_body_adopt_reply): the reply's bytes (`raw`,
-       `raw_n`, owned) and the run reading them (`run`, owned). All three are NULL/0 once the decode has ended,
-       which is when `text`, `len` and `digest` are written; `run` is the predicate. */
-    char        *raw;
+    /* The decode a reply's body owes before it has text (dyn_body_read_reply): the reply's bytes (`raw`,
+       `raw_n`), the storage of the immutable buffer `raw_hold` this body holds a reference on through `raw_rt`, and
+       the run reading them (`run`, owned). All are NULL/0/undefined once the decode has ended, which is when
+       `text`, `len` and `digest` are written; `run` is the predicate. */
+    const char  *raw;
     size_t       raw_n;
+    JSValue      raw_hold;
+    JSRuntime   *raw_rt;
     EncHookRun  *run;
     uint64_t     decode_read;   /* the bytes the ended decode read, its record's end */
 };
@@ -113,6 +116,8 @@ static DynBody *dyn_body_wrap(char *text, size_t len, int own_decode)
     b->ended = b->failed = 0;
     b->raw = NULL;
     b->raw_n = 0;
+    b->raw_hold = JS_UNDEFINED;
+    b->raw_rt = NULL;
     b->run = NULL;
     b->decode_read = 0;
     g_dyn_body_bytes += (long)len + 1;
@@ -140,20 +145,35 @@ DynBody *dyn_body_new(const char *text, size_t len)
     return dyn_body_wrap(copy, len, /*own_decode*/0);
 }
 
-DynBody *dyn_body_adopt_reply(char *bytes, size_t n, EncHook hook, int fallback_encoding)
+/* Gives back the reply buffer an ended or abandoned decode read. */
+static void dyn_body_raw_release(DynBody *b)
+{
+    if (b->raw_rt != NULL) JS_FreeValueRT(b->raw_rt, b->raw_hold);
+    b->raw_hold = JS_UNDEFINED;
+    b->raw_rt = NULL;
+    b->raw = NULL;
+    b->raw_n = 0;
+}
+
+DynBody *dyn_body_read_reply(JSRuntime *rt, JSValue held, EncHook hook, int fallback_encoding)
 {
     char *none = (char *)reclaim_malloc(1);
+    uint32_t n = 0;
+    const uint8_t *bytes = JS_GetBufferBytes(held, &n);
     DynBody *b;
 
-    DCHECK(bytes != NULL, "a reply's body was adopted from no bytes — an empty reply is an empty sequence");
-    if (!none) { free(bytes); return NULL; }
+    DCHECK(rt != NULL && JS_IsImmutableArrayBuffer(held) == 1,
+           "a reply's body was read in place from something that is not an immutable ArrayBuffer — only a buffer "
+           "nothing can write keeps its bytes for the whole of a decode in stints (solver/reply_bytes.h)");
+    if (!none) { JS_FreeValueRT(rt, held); return NULL; }
     none[0] = '\0';
     b = dyn_body_wrap(none, 0, /*own_decode*/1);
-    if (!b) { free(bytes); return NULL; }
-    b->raw = bytes;
+    if (!b) { JS_FreeValueRT(rt, held); return NULL; }
+    b->raw = bytes ? (const char *)bytes : "";
     b->raw_n = n;
-    b->run = encoding_hook_run_new(hook, fallback_encoding, bytes, n);
-    g_dyn_body_bytes += (long)n;
+    b->raw_hold = held;
+    b->raw_rt = rt;
+    b->run = encoding_hook_run_new(hook, fallback_encoding, b->raw, n);
     return b;
 }
 
@@ -180,10 +200,8 @@ int dyn_body_decode_stint(DynBody *b, size_t max)
     b->decode_read = encoding_hook_run_read(b->run);
     text = encoding_hook_run_take(b->run, &n);
     b->run = NULL;
-    g_dyn_body_bytes -= (long)b->raw_n + (long)b->len + 1;
-    free(b->raw);
-    b->raw = NULL;
-    b->raw_n = 0;
+    g_dyn_body_bytes -= (long)b->len + 1;
+    dyn_body_raw_release(b);
     free(b->text);
     b->text = text;
     b->len = n;
@@ -258,7 +276,7 @@ void dyn_body_unref(DynBody *b)
         JS_FlowCompileDrop(b->compile_realm, &b->compile);
         dyn_body_compile_key_release(b);
     }
-    g_dyn_body_bytes -= (long)b->len + 1 + (long)b->raw_n;
+    g_dyn_body_bytes -= (long)b->len + 1;
     g_dyn_body_live--;
     DCHECK(g_dyn_body_bytes >= 0 && g_dyn_body_live >= 0,
            "the program-text census went negative — every body adds its bytes once when it is made and "
@@ -266,7 +284,7 @@ void dyn_body_unref(DynBody *b)
            "something that is not this file");
     free(b->marks);
     encoding_hook_run_free(b->run);
-    free(b->raw);
+    dyn_body_raw_release(b);
     free(b->text);
     free(b);
 }

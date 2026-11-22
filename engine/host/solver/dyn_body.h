@@ -41,8 +41,8 @@
  *
  * THE OWNERSHIP CONTRACT, in one sentence each:
  *   - `dyn_body_new`  makes a body from text it COPIES; the caller owns the one reference it gets back.
- *   - `dyn_body_adopt_reply` makes a body from a reply's malloc'd bytes it TAKES; it consumes them on every
- *     path, including failure, so a caller never frees what it handed over.
+ *   - `dyn_body_read_reply` makes a body over a reply's immutable buffer whose reference it TAKES; it consumes
+ *     it on every path, including failure, so a caller never frees what it handed over.
  *   - `dyn_body_ref`   takes one more reference and answers the same body.
  *   - `dyn_body_unref` gives one back; the text is freed when the last one is.
  * A holder of a reference may read the text for as long as it holds it, and may never write it. */
@@ -77,12 +77,13 @@ typedef struct DynBody DynBody;
    callers CHECK, because a program that cannot be stored is a program the sequence silently would not run. */
 DynBody *dyn_body_new(const char *text, size_t len);
 
-/* One body over a script reply's undecoded `bytes[0 .. n)`, which this call owns from here on (freed on failure,
-   NULL answered), to be decoded by `hook` (core/encoding/encoding.h; `fallback_encoding` for ENC_HOOK_DECODE)
-   in stints at the row before its compile, so a reply of any size is decoded with rests between stints. Until
-   the decode ends the body has no text: text, length and digest assert it. */
-DynBody *dyn_body_adopt_reply(char *bytes, size_t n, EncHook hook, int fallback_encoding);
-/* Whether the body has its text: every entry but dyn_body_adopt_reply makes one that has. */
+/* One body over a script reply's undecoded bytes, the storage of the immutable ArrayBuffer `held`, read in place
+   and decoded by `hook` (core/encoding/encoding.h; `fallback_encoding` for ENC_HOOK_DECODE) in stints at the row
+   before its compile, so a reply of any size is decoded with rests between stints. Takes over the reference
+   `held` is, released through `rt` when the decode ends, with the body, or on failure (NULL answered). Until the
+   decode ends the body has no text: text, length and digest assert it. */
+DynBody *dyn_body_read_reply(JSRuntime *rt, JSValue held, EncHook hook, int fallback_encoding);
+/* Whether the body has its text: every entry but dyn_body_read_reply makes one that has. */
 int dyn_body_decoded(const DynBody *b);
 /* The decode's record: the reply bytes read by the furthest stint any world ran (all of them once decoded).
    Stints end at multiples of their unit, so a world paying the record pays it in the same pieces. */
@@ -129,7 +130,7 @@ uint64_t dyn_body_digest(const DynBody *b);
    holding the same program: the seed table's body, which every flow of a document references, and a fork's
    inherited column, which references its parent's.
    IT IS A FLOOR AND THE ROW BESIDE IT IS WHAT SAYS BY HOW MUCH. A reply is decoded PER DELIVERY, so two arms
-   parked on one external row each adopt their own buffer for the same chunk and a repeat between them is
+   parked on one external row each make their own body over the same chunk and a repeat between them is
    invisible here; `dyn_body_is_own_decode` is that population, so a reader has a floor and a bound instead of
    a floor and a sentence. It is also a floor across a park: a cold-resumed flow's rows are rebuilt, so its
    first parse of bytes some earlier session parsed reads as a first.
@@ -142,9 +143,9 @@ uint64_t dyn_body_digest(const DynBody *b);
    read the bit and then forgot to set it would report every later parse of those bytes as a first. */
 int dyn_body_note_parsed(DynBody *b);
 /* WHETHER THIS BUFFER WAS DECODED FOR ONE FLOW'S OWN DELIVERY — the population in which the answer above
-   CANNOT be observed, published so the floor has a bound. `dyn_body_adopt_reply`'s two callers are both a
-   reply arriving into ONE flow, which adopts the response's bytes for that timeline; a sibling parked on the same
-   row takes its own delivery and adopts a SECOND buffer over the same bytes. So a repeat within
+   CANNOT be observed, published so the floor has a bound. `dyn_body_read_reply`'s two callers are both a
+   reply arriving into ONE flow, which reads the response's bytes for that timeline; a sibling parked on the same
+   row takes its own delivery and makes a SECOND body over the same bytes. So a repeat within
    this population is real and unobservable, and a count of parses of such bodies is how much of the total a
    reader must treat as unmeasured rather than as measured-zero. `dyn_body_new`'s bodies are a COPY the caller
    made and may be referenced by many rows, which is where the answer above has its force. */
