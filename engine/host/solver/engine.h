@@ -31,8 +31,7 @@ struct Flow;
    - DYN_PAGE_SCRIPT, DYN_JAVASCRIPT_URL: page programs.
    - DYN_CROSS_AGENT_OP: the engine's own text (a compile failure is this engine's bug); its completion is the answer
      a peer's flow is parked on. DYN_CROSS_AGENT_REPLAY: that program re-performed by a replay from its path's record
-     (flow.h's `op_log`); its completion answers nobody, since the recording run answered the peer or handed the
-     question back with no re-ask (a re-asked one runs as DYN_CROSS_AGENT_OP under the re-ask's token).
+     (flow.h's `op_log`); it answers nobody, the recording run having answered the peer (or handed it back unasked).
    - DYN_SCRIPT_SRC: an external script's address, holding its program's position (HTML §4.12.1.1's order; §13.2.6.4.8
      The "text" insertion mode blocks on a parser-blocking script); the flow waits at it, and the reply replaces the
      address with source text and the kind with DYN_PAGE_SCRIPT (flow_deliver_one_reply).
