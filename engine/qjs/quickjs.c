@@ -4476,12 +4476,16 @@ void JS_FreeAgentSlot(JSRuntime *rt, int slot)
    `hooks OFF` at the end of its test lands between another thread's `preempt != NULL` check and its CALL through
    that same pointer, so the interpreter jumps to address 0 at a loop back-edge. Single-threaded these are just
    globals. */
+/* An engine-wide hook is installed once per thread, at a host's bring-up or teardown and never while a flow runs:
+   it is one value every flow of the thread reads, so a flow's install would answer its siblings too, and no COW
+   delta holds it. Each JS_Set*Hook(s) asserts it through this check, defined beside g_flow_base_gen. */
+static void js_hook_install_check(const char *hook);
 static _Thread_local JSJobEnqueueHook g_job_enqueue_hook = NULL;
-void JS_SetJobEnqueueHook(JSJobEnqueueHook h) { g_job_enqueue_hook = h; }
+void JS_SetJobEnqueueHook(JSJobEnqueueHook h) { js_hook_install_check("JS_SetJobEnqueueHook"); g_job_enqueue_hook = h; }
 static _Thread_local JSJobDropHook g_job_drop_hook = NULL;
-void JS_SetJobDropHook(JSJobDropHook h) { g_job_drop_hook = h; }
+void JS_SetJobDropHook(JSJobDropHook h) { js_hook_install_check("JS_SetJobDropHook"); g_job_drop_hook = h; }
 static _Thread_local JSJobRemoveHook g_job_remove_hook = NULL;
-void JS_SetJobRemoveHook(JSJobRemoveHook h) { g_job_remove_hook = h; }
+void JS_SetJobRemoveHook(JSJobRemoveHook h) { js_hook_install_check("JS_SetJobRemoveHook"); g_job_remove_hook = h; }
 
 /* forced-exec CONCOLIC-VALUE hooks (see JSConcolicHooks in quickjs.h): .add propagates a concolic value through
    a concatenation — 13.15.3's `+` (js_add_slow) or 22.1.3.5's String.prototype.concat, which the caller names
@@ -8872,7 +8876,11 @@ static _Thread_local bool g_compile_stint;
 static _Thread_local uint32_t g_compile_stint_gen;
 static _Thread_local JSCompileStintFunc *g_compile_stint_hook;
 
-void JS_SetCompileStintHook(JSCompileStintFunc *fn) { g_compile_stint_hook = fn; }
+void JS_SetCompileStintHook(JSCompileStintFunc *fn)
+{
+    js_hook_install_check("JS_SetCompileStintHook");
+    g_compile_stint_hook = fn;
+}
 int JS_FlowInCompileStint(void) { return g_compile_stint; }
 
 static void js_compile_stint_open(void)
@@ -27179,6 +27187,13 @@ static _Thread_local JSFlowControlHooks g_flow_control = { 0 };
    global would race across threads (test A's base vs test B's, spuriously firing s != base). Per-thread makes each
    test's base its own; single-threaded it is just a global. */
 static _Thread_local JSAsyncFunctionState *g_flow_base_gen = NULL;
+
+static void js_hook_install_check(const char *hook)
+{
+    DCHECKF(g_flow_base_gen == NULL,
+            "%s was called while a flow runs: an engine-wide hook is one value for every flow of the thread, so "
+            "install it at the host's bring-up or teardown, outside any flow", hook);
+}
 /* A fork's assembly is on the C stack (JSFlowControlHooks.fork): the host builds the arm's records, which are no
    flow's births, as a fork's clone is no flow's work (js_flow_birth_retire). */
 static _Thread_local int g_flow_fork_depth;
@@ -28118,11 +28133,16 @@ void JS_SetFlowGen(uint32_t gen) { g_flow_gen = gen; }
    flow-base conjunct exists to prevent. */
 void JS_SetFlowControlHooks(const JSFlowControlHooks *h)
 {
+    js_hook_install_check("JS_SetFlowControlHooks");
     g_flow_control = *h;
     flow_budget_arm();
 }
 void JS_FlowBudgetArm(void) { flow_budget_arm(); }
-void JS_SetTimeTravelHooks(const JSTimeTravelHooks *h) { g_time_travel = *h; }
+void JS_SetTimeTravelHooks(const JSTimeTravelHooks *h)
+{
+    js_hook_install_check("JS_SetTimeTravelHooks");
+    g_time_travel = *h;
+}
 void JS_SetConcolicHooks(const JSConcolicHooks *h)
 {
 #define JS_CONCOLIC_CHECK_REQUIRED(m)                                                                        \
@@ -28133,6 +28153,7 @@ void JS_SetConcolicHooks(const JSConcolicHooks *h)
           "a JSConcolicHooks table with an .is was installed without ." #m "; a table that calls a value "  \
           "unknown carries every member of JS_CONCOLIC_ASKED_OF_ANY_VALUE and JS_CONCOLIC_ASKED_OF_AN_UNKNOWN");
 #define JS_CONCOLIC_FILL(m) if (!g_concolic.m) g_concolic.m = js_concolic_none_##m;
+    js_hook_install_check("JS_SetConcolicHooks");
     JS_CONCOLIC_REQUIRED(JS_CONCOLIC_CHECK_REQUIRED)
     JS_CONCOLIC_ASKED_OF_ANY_VALUE(JS_CONCOLIC_CHECK_WITH_IS)
     JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(JS_CONCOLIC_CHECK_WITH_IS)
@@ -28143,7 +28164,11 @@ void JS_SetConcolicHooks(const JSConcolicHooks *h)
 #undef JS_CONCOLIC_CHECK_WITH_IS
 #undef JS_CONCOLIC_FILL
 }
-void JS_SetEvalSinkHook(JSEvalSinkFunc *cb) { g_eval_sink = cb; }
+void JS_SetEvalSinkHook(JSEvalSinkFunc *cb)
+{
+    js_hook_install_check("JS_SetEvalSinkHook");
+    g_eval_sink = cb;
+}
 
 void JS_SetHostEnsureCanCompileStrings(JSContext *realm, JSValueConst hook)
 {
@@ -65860,7 +65885,11 @@ int JS_FlowCompileOffer(void)
 }
 
 static _Thread_local JSCompileMarkFunc *g_compile_mark_hook;
-void JS_SetCompileMarkHook(JSCompileMarkFunc *fn) { g_compile_mark_hook = fn; }
+void JS_SetCompileMarkHook(JSCompileMarkFunc *fn)
+{
+    js_hook_install_check("JS_SetCompileMarkHook");
+    g_compile_mark_hook = fn;
+}
 
 /* The compile's own work so far, from its start. */
 static uint64_t js_compile_progress(const JSParseState *s)
