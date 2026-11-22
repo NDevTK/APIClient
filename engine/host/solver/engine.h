@@ -416,6 +416,10 @@ void engine_set_provider_host_holds(int (*holds)(const char *record));
    null. `sched[i]` is entry i's §4.12.1.1 schedule, required whenever `els` is given (asserted) and NULL for a
    synthesized list, which runs in its own order. The arrays are borrowed for the life of the session. One
    session at a time (asserted). */
+/* The root document's parse (core/loader/document_parse_task.h): a call task, queued at creation into every
+   timeline engine_sched_begin's seed mints from the baseline, in place of a script inventory. Stated before the
+   session; the session's end releases it. */
+void engine_set_root_parse_task(JSContext *ctx, JSValueConst fn);
 void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const ScriptType *types,
                         const ScriptSchedule *sched, lxb_dom_element_t **els, int n, int forking,
                         const char *recipes);

@@ -839,14 +839,13 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
        engine computed and there is nothing here for a DCHECK to stand on. §4.2.3's other half is the
        violation report, which this engine emits for no caller of this check; that is a gap the check itself
        owns rather than this site.
-       Named residual. Not covered: the inline `<script>` elements of a root or joined document,
-       which is parsed before it has a realm (main.c), so `html_script_parser_inserted`'s door returns at its
-       realm test and core/loader/document_scripts.c's inventory runs those rows instead. A child navigable's
-       markup reaches this line: its Document has its realm before its parse (core/frame/navigable.c). Next diff
-       builds: the root's and the joined document's parse inside the boot flow, after which this check
-       governs their markup with nothing here to change. Absence shows as: a top-level document under
-       `script-src 'self'` runs its own inline `<script>` programs and their endpoints reach the @H surface,
-       while a byte-identical program the page inserts is refused at this line. */
+       Named residual. Not covered: the inline `<script>` elements of a document parsed before it has a realm
+       (main.c's non-HTML roots and joined documents, test_forced.c, wpt_runner.c), whose rows
+       core/loader/document_scripts.c's inventory runs instead. A child navigable's markup and main.c's HTML root
+       reach this line: each Document has its realm before its parse. Next diff builds: those documents parsed
+       inside their timelines, after which this check governs their markup with nothing here to change. Absence
+       shows as: such a document under `script-src 'self'` runs its own inline `<script>` programs, while a
+       byte-identical program the page inserts is refused at this line. */
     if (!has_src) {
         size_t csp_n = 0;
         char *csp_text = dom_child_text_content(n, &csp_n);

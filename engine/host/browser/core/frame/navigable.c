@@ -30,6 +30,7 @@
 #include "core/loader/document_load_decode.h"  /* §13.2.3.2: WHICH DECODER a navigated response's bytes need */
 #include "core/loader/document_load_type.h"  /* §7.4.5: a response's COMPUTED TYPE, and which document it loads as */
 #include "core/loader/document_load.h"       /* §7.4.5's load-a-document: the §7.5 subsection that arm runs */
+#include "core/loader/document_parse_task.h"   /* and §7.5.2's fill of its parser, a rest unit per entry */
 #include "core/loader/cookie_jar.h"          /* the agent's jar, which a navigation response's Set-Cookie writes */
 #include "core/storage/storage_shed.h"   /* §7.3.1.2's legacy-clone of an opener's traversable's storage shed */
 #include "quickjs-step.h"            /* §7.4 step 14's load is a step machine on the one frontier */
@@ -877,15 +878,11 @@ JSContext *navigable_realm(JSContext *ctx, uint32_t doc, const char *url, const 
 typedef struct {
     JSStepHdr hdr;
     uint32_t  req;   /* the host-owed response, 0 before it is asked for */
-    /* §7.5's load filling the Document §7.5.1 created at the response, and what it reads: NULL before the
+    /* The decoded response every arm's parse reads, and this arm's parse of the Document §7.5.1 created at the
+       response (core/loader/document_parse_task.h), whose realm owns it. The parse's load is NULL before the
        response and after §13.2.7, and NULL throughout for a destination with no response. */
-    DocumentLoad *load;
     NavEntity *entity;
-    lxb_html_document_t *dom;   /* that Document; its realm owns it */
-    /* This arm's record of the HTML parser it shares with a fork's siblings (core/html/html_parser_snapshot.h). */
-    JSValue psnap;
-    uint64_t pepoch;
-    ScriptExec exec;            /* the script the parser paused at, executing (NAV_LOAD_RUN) */
+    DocumentParseTask parse;
 } NavLoadState;
 
 /* WHERE THIS MACHINE RESTS. It is §7.4 step 14's load as a JOB, and it rests in TWO places because the
@@ -1310,6 +1307,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
 
     /* Only the paused script's run asks for anything, so every other stage is entered with no completion. */
     if (s->hdr.stage != NAV_LOAD_RUN) {
+        DCHECK(!JS_IsException(cb_result), "§7.4 step 14's load was handed a throw in a stage that asked for nothing");
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
     }
@@ -2003,6 +2001,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
            time origin is the moment the Document is created, later than the fetch began. Next diff builds: the
            load's fetch-start moment, read when the fetch is asked and carried on the job as a JS value. Absence
            shows as: a navigated document's performance.timeOrigin later than its own navigation's fetch. */
+        lxb_html_document_t *created_dom = NULL;
+        DocumentLoad *created_load = NULL;
         JSContext *cctx = nav_create(ctx, doc, dest_url, tlu, origin, tlo, response_coop.value,
                                      /*navigates*/true, (const char *)body, body_len, &response_headers,
                                      computed_defined ? &computed : NULL,
@@ -2020,7 +2020,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                                         with the address and with the about base URL, read here off the slot
                                         the job carried rather than off the address it produced. */
                                      /*is_iframe_srcdoc*/ resource != NULL, proxy, JS_UNDEFINED,
-                                     &s->dom, &s->load, &s->entity);
+                                     &created_dom, &created_load, &s->entity);
 
         /* HTML §7.4.1.2 "Document state"'s resource onto the entry the realm builder has just minted, which
            §7.4.5 reads and §7.4.2.2 states before anything is populated; here the entry exists only once the
@@ -2059,12 +2059,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             session_history_set_active_entry_request_referrer_policy(cctx, entry_policy);
             JS_FreeCString(ctx, entry_policy);
         }
-        if (s->load) {
-            s->psnap = JS_UNDEFINED;
-            s->pepoch = 0;
-            html_script_exec_init(&s->exec);
-            document_load_arm_open(ctx, s->load, &s->psnap, &s->pepoch);
-        }
+        if (created_load) document_parse_task_open(ctx, &s->parse, created_dom, created_load);
     }
     opener_policy_free(&response_coop);
     embedder_policy_free(&response_ep);
@@ -2120,7 +2115,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        below a rest point at all: the creation record is the only thing left alive, the host register has been
        taken and cleared, and a flow parked here holds no borrowed string and no unanswered request. A load
        that SWAPPED browsing context groups creates no Document in this heap and has no creation to finish. */
-    if (s->load == NULL)
+    if (s->parse.load == NULL)
         return JS_STEP_DONE;
     /* The transfer is made in this same entry and is not itself a rest point; the rest point is inside the arm, at
        each item, so a response yields after its first item. A destination with no response (§7.4's `about:blank`)
@@ -2133,7 +2128,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        after a `script` end tag whose preparation owes an immediate execution, and that script runs in the next
        stage before the bytes after it are tokenized. */
     STEP_ARM(NAV_LOAD_CREATE);
-    DCHECK(s->load != NULL && s->dom != NULL,
+    DCHECK(s->parse.load != NULL,
            "§7.4 step 14's load resumed at its fill with no load — the fetch stage transfers here only after "
            "nav_create has opened one");
     /* The fetch stage took and cleared the host register before it transferred; a load still naming one would
@@ -2141,40 +2136,25 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     DCHECK(s->req == 0,
            "§7.4 step 14's load reached its fill still holding a host register — the fetch stage takes and clears "
            "that id before it transfers, and a flow carrying one is parked on a rendezvous nothing will read");
-    if (!document_load_ended(s->load)) {
-        ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
-
-        document_load_step_to_script(ctx, s->load, &s->psnap, &s->pepoch, &imm);
-        if (!imm.text) return JS_STEP_YIELD;
-        html_script_exec_begin(&s->exec, &imm);
+    switch (document_parse_task_fill(ctx, &s->parse)) {
+    case DOCUMENT_PARSE_FILLED:
+        return JS_STEP_YIELD;
+    case DOCUMENT_PARSE_PAUSED:
         STEP_GOTO(s->hdr.stage, NAV_LOAD_RUN, NULL);
         return JS_STEP_YIELD;
+    case DOCUMENT_PARSE_ENDED:
+        break;
     }
-    /* §13.2.7 "The end"'s EOF, then HTML §13.2.6's steps for the elements the parse inserted that tree
-       construction does not run at insertion (core/dom/document.h's document_parsed). The scripts the parse
-       prepared that wait for it are rows of this flow's sequence behind this job, so §13.2.7's "execute the
-       deferred scripts" runs the document's list of scripts that will execute when the document has finished
-       parsing in the order their preparation queued them (core/html/html_script.c's ordered destination). */
-    {
-        lxb_status_t st = document_load_finish_arm(ctx, s->load, &s->psnap, &s->pepoch);
-
-        s->load = NULL;
-        CHECK(st == LXB_STATUS_OK, "a child navigable's Document did not parse");
-        document_parsed(document_realm_of(lxb_dom_interface_node(s->dom)), s->dom);
-        if (--s->entity->refs == 0) nav_entity_destroy(ctx, s->entity);
-        s->entity = NULL;
-    }
+    /* The deferred scripts the parse prepared are rows of this flow's sequence behind this job, so §13.2.7's
+       "execute the deferred scripts" runs them in the order their preparation queued them. */
+    if (--s->entity->refs == 0) nav_entity_destroy(ctx, s->entity);
+    s->entity = NULL;
     return JS_STEP_DONE;
 
     STEP_ARM(NAV_LOAD_RUN);
     {
-        JSContext *dctx = document_realm_of(lxb_dom_interface_node(s->exec.el));
-        int r;
+        int r = document_parse_task_run(&s->parse, cb_result, out_cb, out_argc);
 
-        DCHECK(dctx != NULL && s->load != NULL,
-               "the script a load's parse paused at has no realm, or the load is gone — the door that paused the "
-               "parse prepared the script in that realm, and the load ends only after its fill");
-        r = html_script_exec_run(dctx, &s->exec, cb_result, out_cb, out_argc);
         if (r) return r;
         STEP_GOTO(s->hdr.stage, NAV_LOAD_CREATE, NULL);
         return JS_STEP_YIELD;
@@ -2189,11 +2169,9 @@ static void js_nav_load_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     NavLoadState *s = st;
 
-    if (!s->load) return;
-    v->tree(ctx, (void **)&s->load, NULL, 0, &document_load_step_ops);
+    if (!s->parse.load) return;
     v->shared(ctx, (void **)&s->entity, &s->entity->refs, nav_entity_destroy);
-    v->val(ctx, &s->psnap);
-    html_script_exec_visit(ctx, &s->exec, v);
+    document_parse_task_visit(ctx, &s->parse, v);
 }
 
 /* The flow driving this load is gone, abandoned mid-parse, or unwound by a throw. What the visit declares is
@@ -2204,7 +2182,7 @@ static JSValue js_nav_load_fini(JSContext *ctx, void *st, bool take_result)
     NavLoadState *s = st;
 
     (void)take_result;
-    if (s->load) html_script_exec_release(ctx, &s->exec);
+    document_parse_task_fini(ctx, &s->parse);
     return JS_UNDEFINED;
 }
 
@@ -2214,10 +2192,11 @@ static const char *js_nav_load_unforkable(const void *st)
 {
     const NavLoadState *s = st;
 
-    return s->load ? document_load_unforkable(s->load) : NULL;
+    return document_parse_task_unforkable(&s->parse);
 }
 
 static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_load_step, js_nav_load_fini, 0,
+                                                .onerror = document_parse_task_unwound,
                                                 .visit = js_nav_load_visit,
                                                 .algorithm = NAV_LOAD_ALGORITHM,
                                                 .steps = NAV_LOAD_STEPS,

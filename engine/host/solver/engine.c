@@ -1044,6 +1044,10 @@ static uint32_t g_sess_doc;
    timeline, such as a fresh open of the page, gives the navigable another active document there, so a row about
    "the page" names the navigable and resolves to its active document when it runs (DYN_DOC_TOP_LEVEL). */
 static JSValue g_sess_proxy = JS_UNDEFINED;
+/* The root document's parse task (core/loader/document_parse_task.h), owned until the session ends, and the one
+   handle every timeline's copy of it carries; undefined for a root whose host built its tree. */
+static JSValue g_root_parse_task = JS_UNDEFINED;
+static JSTaskHandle g_root_parse_handle;
 /* A row document meaning the active document of g_sess_proxy's navigable in the timeline running the row. */
 #define DYN_DOC_TOP_LEVEL UINT32_MAX
 /* The root document's script inventory: a seed, not a sequence. Every flow's programs are rows of its own dyn
@@ -9059,12 +9063,16 @@ void engine_set_arrival(EngineArrival a) {
    and an @S candidate alike. */
 static void seed_baseline_call(void *ud, JSContext *ctx, JSJobFunc *fn, int argc, JSValueConst *argv,
                                bool is_task, JSTaskSource source, JSTaskHandle handle);
+static void seed_root_parse_task(Flow *f);
 
 /* A timeline minted from the baseline stands on the pre-boot state, so it owes what that state queued: the root's
-   programs, the callbacks the baseline queued before any flow existed (adopted when the session opened, so every
-   such timeline, the boot flow among them, takes the same list whenever it is seeded), and every document joined
-   to the agent since, in that order. */
+   programs or its parse task, the callbacks the baseline queued before any flow existed (adopted when the session
+   opened, so every such timeline, the boot flow among them, takes the same list whenever it is seeded), and every
+   document joined to the agent since, in that order. */
 static void engine_seed_root_flow(Flow *f) {
+    DCHECK(JS_IsUndefined(g_root_parse_task) || g_root_n == 0,
+           "the root document was given both a script inventory and a parse task — its scripts run from one or "
+           "the other, and both would run each program twice");
     DCHECK(g_sess_live, "a flow was seeded with the root document's programs outside a live session — the table "
                         "exists only while a session is open");
     DCHECKF(f != flow_running() && f->dyn_n == 0 && f->script_i == 0,
@@ -9073,6 +9081,7 @@ static void engine_seed_root_flow(Flow *f) {
             f->dyn_n);
     flow_take_peer_marks(f, arrival_marks(g_arrival));
     engine_seed_scripts(f, g_sess_doc, g_root_scripts, g_root_n);
+    if (!JS_IsUndefined(g_root_parse_task)) seed_root_parse_task(f);
     JS_BaselineCallsEach(JS_GetRuntime(g_sess_ctx), seed_baseline_call, f);
     for (int j = 0; j < g_joins_n; j++) {
         flow_take_peer_marks(f, arrival_marks(g_joins[j].arrival));
@@ -10221,6 +10230,13 @@ static void seed_baseline_call(void *ud, JSContext *ctx, JSJobFunc *fn, int argc
             "an adopted baseline task states no task source (is_task=%d)", (int)is_task);
     g_jobs_q++;
     flow_job_push(ctx, f, fn, argc, argv, is_task, handle);
+}
+
+/* The root's parse task into a timeline being seeded (engine_set_root_parse_task). */
+static void seed_root_parse_task(Flow *f) {
+    DCHECK(f != NULL && f != flow_running(), "the root's parse task was handed to no flow, or to the running one");
+    g_jobs_q++;
+    flow_job_push(g_sess_ctx, f, JS_CallTaskJob(), 1, &g_root_parse_task, /*task*/ 1, g_root_parse_handle);
 }
 
 /* The third part of that ownership (installed as JS_SetJobRemoveHook): HTML §4.11.4 The dialog element's "Remove
@@ -13454,6 +13470,8 @@ static void engine_session_close(void) {
     document_name_index_verify_all();
     JS_FreeValue(g_sess_ctx, g_sess_proxy);
     g_sess_proxy = JS_UNDEFINED;
+    JS_FreeValue(g_sess_ctx, g_root_parse_task);
+    g_root_parse_task = JS_UNDEFINED;
 #if APICLIENT_DEV
     /* The heap walk the census leaves out, once, at rest: its breakdown printed and the running counts checked. */
     {
@@ -15603,6 +15621,15 @@ static uint64_t engine_baseline_seal(JSContext *ctx) {
         n = n == root ? NULL : n->next;
     }
     return h;
+}
+
+void engine_set_root_parse_task(JSContext *ctx, JSValueConst fn) {
+    DCHECK(!g_sess_live && JS_IsUndefined(g_root_parse_task),
+           "the root's parse task was stated during a session, or twice — every timeline of the session is seeded "
+           "with it, so it is stated before the session begins and once");
+    DCHECK(JS_IsFunction(ctx, fn), "the root's parse task is not a function");
+    g_root_parse_task = JS_DupValue(ctx, fn);
+    g_root_parse_handle = JS_NewTaskHandle(JS_GetRuntime(ctx));
 }
 
 void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const ScriptType *types,

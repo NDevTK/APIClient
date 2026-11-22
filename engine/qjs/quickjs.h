@@ -4494,6 +4494,10 @@ typedef void (*JSBaselineCallVisit)(void *ud, JSContext *ctx, JSJobFunc *job_fun
 JS_EXTERN int JS_AdoptBaselineCalls(JSRuntime *rt);
 JS_EXTERN int JS_BaselineCallsEach(JSRuntime *rt, JSBaselineCallVisit visit, void *ud);
 JS_EXTERN void JS_ReleaseBaselineCalls(JSRuntime *rt);
+/* The job JS_EnqueueCallTask queues (argv[0] is the callee, the rest its arguments) and a task handle, for a host
+   that hands one call task to each timeline it seeds itself rather than through the enqueue hook. */
+JS_EXTERN JSJobFunc *JS_CallTaskJob(void);
+JS_EXTERN JSTaskHandle JS_NewTaskHandle(JSRuntime *rt);
 
 /* THE SAME OWNERSHIP SEAM, BY NAME INSTEAD OF BY REALM — the hook a host that TOOK a job answers when ONE job
    is to be taken back off its queue. It never fights JS_DropJobsForContext: that one removes by document and

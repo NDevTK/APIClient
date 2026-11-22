@@ -88,6 +88,7 @@
 #include "browser/core/timing/timer.h"
 #include "browser/core/loader/document_scripts.h"
 #include "browser/core/html/html_preload_scanner.h"   /* §13.2.8: the root's bundle id before its parse */
+#include "browser/core/loader/document_parse_task.h"   /* §7.5.2: the root's parse, a task of every timeline */
 #include "browser/core/dom/node_interface.h"   /* the one place a Document is made; see that header */
 #include "solver/absent.h"
 #include "solver/concolic.h"
@@ -114,8 +115,10 @@
  * a registry: a same-origin child document is a second realm (engine_child_realm, whose realms the agent owns in
  * navigable.c), and a cross-origin one is a second instance. */
 static lxb_html_document_t *g_dom;
-static DocScripts           g_scripts;
+static DocScripts           g_scripts;   /* a non-HTML root's inventory; an HTML root's scripts run at insertion */
 static unsigned             g_bundle_id;
+/* An HTML root's decode, which every timeline's parse of it reads (core/loader/document_parse_task.h). */
+static char                *g_root_decoded;
 static JSRuntime           *g_rt;
 static JSContext           *g_ctx;
 static int                  g_begun;
@@ -316,8 +319,17 @@ static char *qjs_own(const char *s)
     return c;
 }
 
+static DocumentLoad *engine_load_open(QjsPendingDocument *p);
+
+/* An HTML root is created and decoded here, its HTML §13.2.8 scan begun for the bundle id qjs_load fills, and its
+   load opened at the install for every timeline to parse (qjs_init_install). Any other document's load begins
+   here and qjs_load fills it on the host's own time.
+   Named residual. Not covered: an XML or text root, and a joined document, whose tree is built before any flow
+   and whose scripts run from document_exec_scripts' inventory. Next diff builds: those arms given the HTML arm's
+   per-arm record (document_load_unforkable names them) and the joined load queued as the root's is. Absence
+   shows as: a script of such a document seeing elements that follow it in the markup. */
 static void engine_parse_begin(QjsPendingDocument *p, const char *html, size_t html_n,
-                               const HeaderList *response_headers)
+                               const HeaderList *response_headers, bool is_root)
 {
     /* No default for a missing document: an empty-page analysis reads exactly like a page with no endpoints and
        no sinks. Both entries CHECK the pointer, so this asserts. A zero length is legitimate: an empty response
@@ -348,10 +360,22 @@ static void engine_parse_begin(QjsPendingDocument *p, const char *html, size_t h
        come after the load (core/html/html_parse.h says why the flag is a parameter). The parser is given the
        decode, never the response's bytes (§13.2.3.1 "Parsing with a known character encoding"), with the
        encoding beside it so the loader can refuse a caller that determined none. */
-    p->load = document_load_begin(p->dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED, &p->computed,
-                                  p->encoding, (const lxb_char_t *)p->decoded, p->decoded_n);
-    if (p->load == NULL)
+    if (is_root && document_load_type_of(&p->computed) == DOC_LOAD_HTML) {
+        p->scan = html_preload_scan_begin((const lxb_char_t *)p->decoded, p->decoded_n);
+        return;
+    }
+    p->load = engine_load_open(p);
+}
+
+/* The §7.5 load of `p`'s Document over its decode. */
+static DocumentLoad *engine_load_open(QjsPendingDocument *p)
+{
+    DocumentLoad *load = document_load_begin(p->dom, DOM_PARSE_ROOT_SHARED, HTML_SCRIPTING_ENABLED, &p->computed,
+                                             p->encoding, (const lxb_char_t *)p->decoded, p->decoded_n);
+
+    if (load == NULL)
         CHECK_FAIL("the document parse failed — the DOM is the ground truth every flow reads");
+    return load;
 }
 
 static lxb_html_document_t *engine_parse_finish(QjsPendingDocument *p, DocumentKind *out_kind, int *out_encoding)
@@ -668,12 +692,8 @@ QJS_EXPORT int qjs_init(const char *html, unsigned html_len, const char *url, co
                                 inherited_referrer_policy, parent_navigable, opener_navigable, container_policy,
                                 ancestor_origins, frame_owner, creation_flags, np);
     g_pending->origin = origin;   /* taken */
-    engine_parse_begin(g_pending, html, html_len, &response_headers);
+    engine_parse_begin(g_pending, html, html_len, &response_headers, /*is_root*/ true);
     header_list_free(&response_headers);
-    /* HTML §13.2.8's speculative parser over the same decode, for the frontier key qjs_bundle_id answers. The HTML
-       arm only: an XML or text root's id is still the tree walk's (document_scripts.h). */
-    if (document_load_type_of(&g_pending->computed) == DOC_LOAD_HTML)
-        g_pending->scan = html_preload_scan_begin((const lxb_char_t *)g_pending->decoded, g_pending->decoded_n);
     return 0;
 }
 
@@ -690,6 +710,9 @@ static bool qjs_load_fill(QjsPendingDocument *p)
     DCHECK(!quantum_slice_open() && cow_current() == NULL && JS_FlowGen() == 0,
            "a document's load was filled while a flow's slice, capture route or stamp was up — the load is the "
            "host's own time, between two qjs_step returns, and its §13.2.6 writes are the baseline's");
+    DCHECK((p->scan == NULL) != (p->load == NULL),
+           "a pending document holds both a speculative scan and a load, or neither — an HTML root is scanned and "
+           "parsed by its timelines, every other document is loaded here");
     thread_work_census(&c);
     start = c.charged_units;
     while (p->scan && !html_preload_scan_ended(p->scan)) {
@@ -697,7 +720,7 @@ static bool qjs_load_fill(QjsPendingDocument *p)
         thread_work_census(&c);
         if (c.charged_units - start >= (uint64_t)ENGINE_QUANTUM_WORK) return true;
     }
-    while (!document_load_ended(p->load)) {
+    while (p->load && !document_load_ended(p->load)) {
         before = c.charged_units;
         document_load_step(p->load);
         thread_work_census(&c);
@@ -714,21 +737,25 @@ static void qjs_init_install(QjsPendingDocument *p)
     NavigationParams *np = &p->np;
     DocumentKind root_kind;
     int root_encoding;
+    bool timelines_parse;
 
-    g_dom = engine_parse_finish(p, &root_kind, &root_encoding);
-    /* Identity and script inventory from the DOM's own executable scripts: a concatenation of them cannot
-       represent per-<script> scope and would shift with an inline script the page did not ship. */
-    g_bundle_id = document_bundle_id(g_dom);
-    if (p->scan) {
-        DCHECK(html_preload_scan_bundle_id(p->scan) == g_bundle_id,
-               "HTML §13.2.8's speculative scan of the root's bytes saw a different set of script elements than "
-               "the parse put in its tree — build the tree builder rule the document reached in "
-               "core/html/html_preload_scanner.c");
+    /* Identity from the document's own executable scripts: a concatenation of them cannot represent
+       per-<script> scope and would shift with an inline script the page did not ship. An HTML root's comes from
+       HTML §13.2.8's scan of its bytes and its tree is built by its timelines; any other root's tree is built
+       here, and its id and inventory come from that tree. */
+    timelines_parse = p->scan != NULL;
+    if (timelines_parse) {
+        g_dom = p->dom;
+        root_kind = document_load_kind(&p->computed);
+        root_encoding = p->encoding;
         g_bundle_id = html_preload_scan_bundle_id(p->scan);
         html_preload_scan_free(p->scan);
         p->scan = NULL;
+    } else {
+        g_dom = engine_parse_finish(p, &root_kind, &root_encoding);
+        g_bundle_id = document_bundle_id(g_dom);
+        g_scripts = document_exec_scripts(g_dom);
     }
-    g_scripts   = document_exec_scripts(g_dom);
 
     /* The web-platform surface, installed on the baseline before any flow runs, so these globals are pre-flow
        state and never land in a delta. What is not built is absent, and the page's own throw names it. */
@@ -795,10 +822,21 @@ static void qjs_init_install(QjsPendingDocument *p)
         document_set_encoding(g_ctx, root_encoding);
         /* …and HTML §7.7's input from the same response. */
         document_state_x_frame_options(g_ctx, np->x_frame_options, np->n_x_frame_options);
-        /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
-        html_base_element_parsed(g_ctx, lxb_dom_interface_node(g_dom));
-        /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
-        document_parsed(g_ctx, g_dom);
+        if (timelines_parse) {
+            /* HTML §7.5.2's parser, created over the Document that now has its realm, encoding and navigable:
+               its scripts run at their end tags and its inserts run their insertion steps. The open is the
+               baseline's; the parse is the networking task every timeline takes. The decode lives as long as
+               the agent, since a timeline minted later parses it again. */
+            document_parse_task_enqueue_root(g_ctx, g_dom, engine_load_open(p));
+            g_root_decoded = p->decoded;
+            p->decoded = NULL;
+            mime_type_free(&p->computed);
+        } else {
+            /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
+            html_base_element_parsed(g_ctx, lxb_dom_interface_node(g_dom));
+            /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
+            document_parsed(g_ctx, g_dom);
+        }
         /* §7.4.1.2's request referrer policy of the root's entry: the trusted zone's load of this document
            states none (bridge.js's DOCUMENT_REQUEST_UNSTATED), which is §7.4.2.2's default, the empty string. */
         session_history_set_active_entry_request_referrer_policy(g_ctx, "");
@@ -942,7 +980,7 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
                         opener_navigable, container_policy, ancestor_origins, frame_owner, creation_flags, np);
     p->doc = doc;
     p->arrival = qjs_own(arrival);
-    engine_parse_begin(p, html, html_len, &response_headers);
+    engine_parse_begin(p, html, html_len, &response_headers, /*is_root*/ false);
     header_list_free(&response_headers);
     /* RESIDUAL — a joined document's load is filled inside this call. Not covered: the yield at the work
        quantum the root's load takes through qjs_load. Next diff: the joined load as the frontier's own work,
@@ -1816,6 +1854,7 @@ QJS_EXPORT void qjs_teardown(void)
        per-realm half reads no static of core/dom/document.c, which asserts it at its release. */
     realm_intrinsics_free();   /* the declarations are the agent's; each realm's prototypes went with it */
     navigable_free(g_ctx);
+    document_parse_task_root_free(g_ctx);
     /* The solver's own release list, one call in solver/engine.h, as the platform's is. */
     solver_agent_free(g_ctx);
     /* After the frontier, because a flow parked inside an IDL member reads this pool at its teardown;
@@ -1845,6 +1884,8 @@ QJS_EXPORT void qjs_teardown(void)
     g_joined_n = g_joined_cap = 0;
     dom_document_destroy(g_dom);
     g_dom = NULL;
+    free(g_root_decoded);   /* after its Document, whose open stream borrows it */
+    g_root_decoded = NULL;
     /* The last answer, this file's allocation, freed after the arrays above because it is the one host allocation
        that outlives the context it was composed from; the host reads qjs_result before teardown. */
     json_buf_free(&g_result);

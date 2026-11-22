@@ -1,0 +1,211 @@
+/* See document_parse_task.h. */
+#include "core/loader/document_parse_task.h"
+
+#include <string.h>
+
+#include "check.h"
+#include "core/dom/document.h"
+#include "solver/engine.h"   /* every timeline minted from the baseline is seeded with the root's parse */
+
+void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_document_t *dom, DocumentLoad *load)
+{
+    DCHECK(t != NULL && dom != NULL && load != NULL, "a parse task was opened with no Document or no load");
+    t->load = load;
+    t->dom = dom;
+    t->psnap = JS_UNDEFINED;
+    t->pepoch = 0;
+    html_script_exec_init(&t->exec);
+    document_load_arm_open(ctx, load, &t->psnap, &t->pepoch);
+}
+
+DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t)
+{
+    lxb_status_t st;
+
+    DCHECK(t != NULL && t->load != NULL && t->dom != NULL,
+           "a parse task was filled with no load — §13.2.7 ends it, and nothing fills it after");
+    DCHECK(!html_script_exec_owed(&t->exec),
+           "a parse task was filled while the script it paused at is still owed — §13.2.6.4.8 runs that script "
+           "with the insertion point before the next input character, so no byte is tokenized until it returns");
+    if (!document_load_ended(t->load)) {
+        ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
+
+        document_load_step_to_script(ctx, t->load, &t->psnap, &t->pepoch, &imm);
+        if (imm.text) {
+            html_script_exec_begin(&t->exec, &imm);
+            return DOCUMENT_PARSE_PAUSED;
+        }
+        if (!document_load_ended(t->load)) return DOCUMENT_PARSE_FILLED;
+    }
+    /* §13.2.7 "The end"'s EOF, in the item that filled the last byte, then HTML §13.2.6's steps for the elements
+       the parse inserted that tree construction does not run at insertion (core/dom/document.h). The scripts the
+       parse prepared that wait for it are rows of this flow's sequence behind this task. */
+    st = document_load_finish_arm(ctx, t->load, &t->psnap, &t->pepoch);
+    t->load = NULL;
+    CHECK(st == LXB_STATUS_OK, "a Document's §7.5 load did not parse");
+    document_parsed(document_realm_of(lxb_dom_interface_node(t->dom)), t->dom);
+    return DOCUMENT_PARSE_ENDED;
+}
+
+int document_parse_task_run(DocumentParseTask *t, JSValue in, JSValue **out_cb, int *out_argc)
+{
+    JSContext *dctx;
+
+    DCHECK(t != NULL && t->load != NULL && html_script_exec_owed(&t->exec),
+           "a parse task ran a script with no load or no script owed — only a paused fill begins one");
+    dctx = document_realm_of(lxb_dom_interface_node(t->exec.el));
+    DCHECK(dctx != NULL, "the script a parse paused at has no realm — the fill prepared it in that realm");
+    return html_script_exec_run(dctx, &t->exec, in, out_cb, out_argc);
+}
+
+void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit *v)
+{
+    if (!t->load) return;
+    v->tree(ctx, (void **)&t->load, NULL, 0, &document_load_step_ops);
+    v->val(ctx, &t->psnap);
+    html_script_exec_visit(ctx, &t->exec, v);
+}
+
+void document_parse_task_fini(JSContext *ctx, DocumentParseTask *t)
+{
+    if (t->load) html_script_exec_release(ctx, &t->exec);
+}
+
+void document_parse_task_unwound(JSContext *ctx, void *st)
+{
+    (void)ctx; (void)st;
+    DFAIL("an HTML parse task was unwound by an abrupt completion: a script the parse paused at threw, and the "
+          "throw left html_script_exec_run's run instead of reaching its report arm (HTML §8.1.4.4 step 8, "
+          "rethrow errors false), so every element after the script is lost. Deliver the program's throw to "
+          "that arm; declaring catches_abrupt on the driver also hands it every other abrupt and breaks cownav "
+          "and refireframe");
+}
+
+const char *document_parse_task_unforkable(const DocumentParseTask *t)
+{
+    return t->load ? document_load_unforkable(t->load) : NULL;
+}
+
+/* The root's open, taken on the baseline: the arm every timeline starts from. One root per agent (main.c). */
+static struct {
+    lxb_html_document_t *dom;
+    DocumentLoad        *load;
+    JSValue              snap;
+    uint64_t             epoch;
+} g_root;
+static int g_root_stepid = -1;
+
+typedef struct {
+    JSStepHdr         hdr;
+    DocumentParseTask parse;
+} RootParseState;
+
+#define ROOT_PARSE_ALGORITHM "HTML §7.5.2 \"Loading HTML documents\"'s parse of the root document"
+#define ROOT_PARSE_STAGES(X) \
+    X(ROOT_PARSE_ADOPT, "this timeline's arm of the open the host made on the baseline") \
+    X(ROOT_PARSE_FILL, "HTML §7.5.2: fill the parser's input byte stream, one rest unit per entry, then §13.2.7") \
+    X(ROOT_PARSE_RUN, "HTML §13.2.6.4.8 'The \"text\" insertion mode' (immediately execute the script element " \
+                      "the parser paused after)")
+enum { ROOT_PARSE_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const ROOT_PARSE_STEPS[] = { ROOT_PARSE_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
+{
+    RootParseState *s = st;
+    int r;
+
+    if (s->hdr.stage != ROOT_PARSE_RUN) {
+        DCHECK(!JS_IsException(cb_result), "the root's parse was handed a throw in a stage that asked for nothing");
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+    }
+    STEP_DISPATCH(ROOT_PARSE_STAGES, s->hdr.stage, ROOT_PARSE_ALGORITHM, JS_STEP_ABRUPT);
+
+    STEP_ARM(ROOT_PARSE_ADOPT);
+    DCHECK(g_root.load != NULL, "the root's parse task ran with no baseline open — the host queues it at the open");
+    s->parse.load = document_load_step_ops.clone(ctx, g_root.load, NULL, 0);
+    s->parse.dom = g_root.dom;
+    s->parse.psnap = JS_DupValue(ctx, g_root.snap);
+    s->parse.pepoch = g_root.epoch;
+    html_script_exec_init(&s->parse.exec);
+    STEP_GOTO(s->hdr.stage, ROOT_PARSE_FILL, NULL);
+    STEP_JUMP(ROOT_PARSE_FILL);
+
+    STEP_ARM(ROOT_PARSE_FILL);
+    switch (document_parse_task_fill(ctx, &s->parse)) {
+    case DOCUMENT_PARSE_FILLED:
+        return JS_STEP_YIELD;
+    case DOCUMENT_PARSE_PAUSED:
+        STEP_GOTO(s->hdr.stage, ROOT_PARSE_RUN, NULL);
+        return JS_STEP_YIELD;
+    case DOCUMENT_PARSE_ENDED:
+        break;
+    }
+    return JS_STEP_DONE;
+
+    STEP_ARM(ROOT_PARSE_RUN);
+    r = document_parse_task_run(&s->parse, cb_result, out_cb, out_argc);
+    if (r) return r;
+    STEP_GOTO(s->hdr.stage, ROOT_PARSE_FILL, NULL);
+    return JS_STEP_YIELD;
+}
+
+static void js_root_parse_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    document_parse_task_visit(ctx, &((RootParseState *)st)->parse, v);
+}
+
+static JSValue js_root_parse_fini(JSContext *ctx, void *st, bool take_result)
+{
+    (void)take_result;
+    document_parse_task_fini(ctx, &((RootParseState *)st)->parse);
+    return JS_UNDEFINED;
+}
+
+static const char *js_root_parse_unforkable(const void *st)
+{
+    return document_parse_task_unforkable(&((const RootParseState *)st)->parse);
+}
+
+static const JSTrampStepDef js_root_parse_def = { sizeof(RootParseState), js_root_parse_step, js_root_parse_fini, 0,
+                                                  .onerror = document_parse_task_unwound,
+                                                  .visit = js_root_parse_visit,
+                                                  .algorithm = ROOT_PARSE_ALGORITHM,
+                                                  .steps = ROOT_PARSE_STEPS,
+                                                  .unforkable = js_root_parse_unforkable };
+
+void document_parse_task_enqueue_root(JSContext *ctx, lxb_html_document_t *dom, DocumentLoad *load)
+{
+    JSValue fn;
+
+    DCHECK(dom != NULL && load != NULL, "the root's parse was queued with no Document or no load");
+    DCHECK(g_root.dom == NULL, "a second root document's parse was queued — an instance roots one document");
+    DCHECK(document_realm_of(lxb_dom_interface_node(dom)) == ctx,
+           "the root's parse was queued from a realm that is not its Document's — the task runs in the realm that "
+           "defined it, and §13.2.6.4.8's scripts run in the Document's");
+    DCHECK(document_load_unforkable(load) == NULL,
+           "the root's parse was queued over a load with no per-arm halves — every timeline takes its own arm of "
+           "the baseline open, and only the HTML arm has them");
+    g_root.dom = dom;
+    g_root.load = load;
+    g_root.snap = JS_UNDEFINED;
+    g_root.epoch = 0;
+    document_load_arm_open(ctx, load, &g_root.snap, &g_root.epoch);
+    if (g_root_stepid < 0) {
+        g_root_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_root_parse_def);
+        CHECK(g_root_stepid >= 0, "the root document's parse task could not be registered with this runtime");
+    }
+    fn = JS_NewCFunction2(ctx, NULL, "parse", 0, JS_CFUNC_step, g_root_stepid);
+    CHECK(!JS_IsException(fn), "the root document's parse task's callee could not be allocated");
+    engine_set_root_parse_task(ctx, fn);   /* §7.5.2's networking task, in every timeline */
+    JS_FreeValue(ctx, fn);
+}
+
+void document_parse_task_root_free(JSContext *ctx)
+{
+    if (g_root.load == NULL) return;   /* a root of another §7.5 type was parsed by its host */
+    document_load_step_ops.destroy(ctx, g_root.load);
+    JS_FreeValue(ctx, g_root.snap);
+    memset(&g_root, 0, sizeof g_root);
+    g_root_stepid = -1;   /* an index into this runtime's step table, which goes with it */
+}

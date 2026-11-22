@@ -91293,6 +91293,16 @@ static JSValue host_call_job(JSContext *ctx, int argc, JSValueConst *argv)
     return reaction_flow_step(ctx, rf);
 }
 
+JSJobFunc *JS_CallTaskJob(void)
+{
+    return host_call_job;
+}
+
+JSTaskHandle JS_NewTaskHandle(JSRuntime *rt)
+{
+    return js_task_handle_new(rt);
+}
+
 /* Answers the queued callback's HANDLE, which is the caller's only way to speak about it afterwards — see
    JSTaskHandle. It is allocated here, before the routing below, so that the name does not depend on which of the
    three destinations the callback lands in. */

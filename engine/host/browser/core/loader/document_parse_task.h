@@ -1,0 +1,59 @@
+/* HTML §7.5.2 "Loading HTML documents"' parse as a flow's task: "Each task that the networking task source places
+ * on the task queue while fetching runs must then fill the parser's input byte stream with the fetched bytes,
+ * cause the HTML parser to perform the appropriate processing of the input stream, and flush pending text."
+ *
+ * One fill is one rest unit of a §7.4.5 load (core/loader/document_load.h). A fill stops after a `script` end
+ * tag whose preparation owes §13.2.6.4.8's immediate execution, and the driver runs that script before the next
+ * fill. The last fill and §13.2.7 "The end"'s EOF are one item, so no arm rests between them holding a token the
+ * input ended inside. The two drivers are core/frame/navigable.c's §7.4 step 14 job, which opens the load at the
+ * response, and the root job below, whose load the host opened on the pre-boot baseline. */
+#ifndef ENGINE_HOST_BROWSER_CORE_LOADER_DOCUMENT_PARSE_TASK_H
+#define ENGINE_HOST_BROWSER_CORE_LOADER_DOCUMENT_PARSE_TASK_H
+
+#include <stdint.h>
+
+#include <lexbor/html/html.h>
+
+#include "quickjs.h"
+#include "quickjs-step.h"
+#include "core/html/html_script.h"
+#include "core/loader/document_load.h"
+
+/* One arm's parse: its position in the load, its record of the shared parser (core/html/html_parser_snapshot.h)
+   and the script it paused at. `load` is NULL once §13.2.7 has run. */
+typedef struct {
+    DocumentLoad        *load;
+    lxb_html_document_t *dom;
+    JSValue              psnap;
+    uint64_t             pepoch;
+    ScriptExec           exec;
+} DocumentParseTask;
+
+typedef enum {
+    DOCUMENT_PARSE_FILLED,   /* a unit was filled and bytes remain */
+    DOCUMENT_PARSE_PAUSED,   /* a script is owed: document_parse_task_run until it answers 0 */
+    DOCUMENT_PARSE_ENDED     /* §13.2.7 ran, then document_parsed */
+} DocumentParseFill;
+
+/* Takes `load`, opened over `dom` by the caller, and records this arm's open. */
+void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_document_t *dom, DocumentLoad *load);
+DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t);
+/* html_script_exec_run's contract, in the paused script's realm. */
+int document_parse_task_run(DocumentParseTask *t, JSValue in, JSValue **out_cb, int *out_argc);
+/* What the arm owns while its load stands, for the driver's visit; nothing once it has ended. */
+void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit *v);
+void document_parse_task_fini(JSContext *ctx, DocumentParseTask *t);
+const char *document_parse_task_unforkable(const DocumentParseTask *t);
+/* A driver's `onerror`: the parse continues after a script's throw, so an abrupt end of the task is a defect. */
+void document_parse_task_unwound(JSContext *ctx, void *st);
+
+/* The root document's parse. The host created `dom`, gave it its realm and navigable, and opened `load` over it
+   with no flow switched in, so the open is the baseline's; `load` and the decode it borrows are kept until
+   document_parse_task_root_free. The networking task that parses `dom` is stated to the engine, which queues it
+   into every timeline minted from the baseline (solver/engine.h's engine_set_root_parse_task); each starts its
+   own arm at the open. */
+void document_parse_task_enqueue_root(JSContext *ctx, lxb_html_document_t *dom, DocumentLoad *load);
+/* The agent's end: the root's baseline arm is released. The stream it left open ends with its Document. */
+void document_parse_task_root_free(JSContext *ctx);
+
+#endif /* ENGINE_HOST_BROWSER_CORE_LOADER_DOCUMENT_PARSE_TASK_H */
