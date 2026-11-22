@@ -1386,7 +1386,7 @@ function noveltyReady() {
    created, so transactions over the store commit the product in the order it grew (IndexedDB 3 §2.7.2
    "Transaction scheduling" starts overlapping readwrite transactions in creation order). */
 function noveltyPutDirty(store) {
-  for (const rec of noveltyTakeDirty()) store.put(rec, rec.partition);
+  for (const rec of noveltyTakeDirty()) store.put(rec, [rec.partition, rec.spelling]);
 }
 let _noveltySaveTimer = null;
 function noveltyPersistSoon() {
@@ -1408,8 +1408,8 @@ function noveltyTake(eng, result) {
 /* What `eng` is owed of its partition, handed now; called at its boot before Init and before each step, so
    it is serialized with the instance's other calls. */
 async function noveltyHand(eng) {
-  const text = noveltyOwed(eng.origin, eng._novelty, eng._noveltyCounted);
-  if (text !== null) await eng.r.renderer.noveltyLearn({ text });
+  for (const text of noveltyOwed(eng.origin, eng._novelty, eng._noveltyCounted))
+    await eng.r.renderer.noveltyLearn({ text });
 }
 /* ─── The per-origin exploration widening, persisted ──────────────────────────────────────────────────
    The decision lives in lib/safe-fetch.js (the table, what a widening means, the refusal). This file holds
@@ -3648,7 +3648,7 @@ function engineReserve(cluster, docId, msg, referenced) {
                 _epoch: self.frontierEpoch(), r: null, _readyP: null,
                 /* How much of its partition of the product's known identities this instance has been handed
                    (lib/novelty-set.js's noveltyOwed advances it). */
-                _novelty: { spelling: null, n: 0 },
+                _novelty: new Map(),
                 /* …and the drive counts it last reported, so a repeated result adds each drive once. */
                 _noveltyCounted: new Map(),
                 /* Egress asked and refused, per rule, declared here so a run that refused nothing still carries

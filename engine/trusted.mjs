@@ -360,8 +360,7 @@ const ABSENT = '-';
    `abi_novelty`), written only into a round or a provisioning this zone is already writing: the record pays
    nothing, so it must never be the whole of a round a stalled child reads. */
 function noveltyHand(e) {
-  const text = ZONE.noveltyOwed(e.origin, e.novelty, e.noveltyCounted);
-  if (text !== null) e.say(`novelty\t${b64(text)}`);
+  for (const text of ZONE.noveltyOwed(e.origin, e.novelty, e.noveltyCounted)) e.say(`novelty\t${b64(text)}`);
 }
 /* Referrer Policy §3 "Referrer Policies", the empty string included. */
 const REFERRER_POLICIES = ['', 'no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin',
@@ -942,7 +941,7 @@ async function main() {
       stalled: false, live: true, result: null, results: 0, quantum: null,
       /* How much of this cluster's partition of the product's known identities the child has been handed
          (extension/lib/novelty-set.js's noveltyOwed advances it). */
-      novelty: { spelling: null, n: 0 }, noveltyCounted: new Map(),
+      novelty: new Map(), noveltyCounted: new Map(),
       /* WHAT THE FRONTIER LOOKED LIKE WHILE THIS INSTANCE WAS STILL RUNNING — see `onLine`'s census arm. The
          COUNT is the load-bearing member and not the numbers: a killed run's result document does not exist,
          so the only thing that separates a run that explored thousands of worlds from one wedged on a single

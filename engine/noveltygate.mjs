@@ -12,7 +12,7 @@
  * `/static/bundle.js?v=2` give C's identities; F-changed: one appended comment gives none. G-twice: a script
  * compiled twice drives one identity twice, the second lowered by the first. Z-own: the zone hands an instance
  * its partition less its own drives; Z-grew: two of its results between handovers hand each drive once, at the
- * total. Exit 0 when every row holds, 1 when one fails, 3 when none fails and a row's witness was not reached. */
+ * total; Z-spell: another spelling's result keeps both sets. Exit 0 when every row holds, 1 when one fails, 3 when none fails and a row's witness was not reached. */
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
@@ -34,6 +34,12 @@ const ZONE = (() => {
   return sb;
 })();
 
+/* The one set text a fresh handover of `origin` holds: these rows write one spelling. */
+const owed = (origin, counted) => {
+  const texts = ZONE.noveltyOwed(origin, new Map(), counted);
+  if (texts.length > 1) throw new Error(`a one-spelling partition handed ${texts.length} set texts`);
+  return texts.length ? texts[0] : null;
+};
 const ORIGIN = 'https://app.test';
 const DOC_A = `<!doctype html><script>
 fetch('/api/users', { headers: { 'x-api-key': 'k' } }).catch(function () {});
@@ -149,7 +155,7 @@ const a = A._novelty, aEp = kindOf(a, 'endpoint');
 row('A', aEp.asks > 0 && aEp.paid === aEp.asks && aEp.knownUnpaid === 0 && a.known === 0 && a.scope === ORIGIN,
     census(a));
 ZONE.noveltyAbsorb(ORIGIN, a, new Map());
-const known = ZONE.noveltyOwed(ORIGIN, { spelling: null, n: 0 }, new Map());
+const known = owed(ORIGIN, new Map());
 
 const B0 = await run('b-alone', ORIGIN + '/b', DOC_B, null, null);
 const b0 = B0._novelty, b0Ep = kindOf(b0, 'endpoint');
@@ -204,7 +210,7 @@ const C = await run('c', SHOP + '/c', DOC_C, null, null);
 const cDrives = new Set(dlist(C).map((d) => d.identity));
 row('C', dlist(C).length > 0 && dlist(C).every((d) => d.seen === 0) && hasEndpoint(C, '/api/shared'), dcensus(C));
 ZONE.noveltyAbsorb(SHOP, C._novelty, new Map());
-const shopKnown = ZONE.noveltyOwed(SHOP, { spelling: null, n: 0 }, new Map());
+const shopKnown = owed(SHOP, new Map());
 {
   const D0 = await run('d-alone', SHOP + '/d', DOC_D, null, null);
   row('D-alone', dlist(D0).every((d) => d.seen === 0), dcensus(D0));
@@ -256,8 +262,8 @@ const shopKnown = ZONE.noveltyOwed(SHOP, { spelling: null, n: 0 }, new Map());
      fresh instance of the partition is handed every one. */
   const OWN = 'https://own.test', mine = new Map();
   ZONE.noveltyAbsorb(OWN, C._novelty, mine);
-  const back = ZONE.noveltyOwed(OWN, { spelling: null, n: 0 }, mine);
-  const fresh = ZONE.noveltyOwed(OWN, { spelling: null, n: 0 }, new Map());
+  const back = owed(OWN, mine);
+  const fresh = owed(OWN, new Map());
   const drives = (t) => t === null ? 0 : t.split('\n').filter((l) => l.startsWith('drive ')).length;
   row('Z-own', drives(back) === 0 && drives(fresh) === cDrives.size && cDrives.size > 0,
       `${drives(back)} drive line(s) handed back to the reporter, ${drives(fresh)} to a fresh instance`);
@@ -270,14 +276,32 @@ const shopKnown = ZONE.noveltyOwed(SHOP, { spelling: null, n: 0 }, new Map());
     /^drive [0-9a-f]{32} \d+$/.test(l) ? l.replace(/\d+$/, (n) => String(2 * Number(n))) : l) };
   ZONE.noveltyAbsorb(GREW, C._novelty, mine);
   ZONE.noveltyAbsorb(GREW, twice, mine);
-  const back = ZONE.noveltyOwed(GREW, { spelling: null, n: 0 }, mine);
-  const fresh = ZONE.noveltyOwed(GREW, { spelling: null, n: 0 }, new Map());
+  const back = owed(GREW, mine);
+  const fresh = owed(GREW, new Map());
   const lines = (t) => t === null ? [] : t.split('\n').filter((l) => l.startsWith('drive '));
   const want = twice.identities.filter((l) => l.startsWith('drive ')).sort();
   row('Z-grew', lines(back).length === 0 && JSON.stringify(lines(fresh).sort()) === JSON.stringify(want) &&
       want.length > 0,
       `${lines(back).length} drive line(s) handed back to the reporter, ${lines(fresh).length} of ` +
       `${want.length} to a fresh instance`);
+}
+{
+  /* A result under another spelling joins its own set: the product does not shrink, a fresh instance is handed
+     both sets, and restoring the persisted records over themselves changes nothing. */
+  const SPELL = 'https://spell.test';
+  ZONE.noveltyAbsorb(SPELL, a, new Map());
+  const before = ZONE.noveltyProductSize();
+  const other = { spelling: a.spelling + '-next', identities: [...linesOf(a, 'endpoint')].map((l) =>
+    l.replace(/[0-9a-f]{32}$/, (h) => h.split('').reverse().join(''))) };
+  ZONE.noveltyAbsorb(SPELL, other, new Map());
+  const after = ZONE.noveltyProductSize();
+  const texts = ZONE.noveltyOwed(SPELL, new Map(), new Map());
+  const recs = ZONE.noveltyTakeDirty().filter((r) => r.partition === SPELL);
+  for (const r of recs) ZONE.noveltyRestore(r);
+  const again = ZONE.noveltyProductSize();
+  row('Z-spell', after === before + other.identities.length && other.identities.length > 0 &&
+      texts.length === 2 && recs.length === 2 && again === after,
+      `product ${before} -> ${after} -> ${again} after restore; ${texts.length} set text(s), ${recs.length} record(s)`);
 }
 console.log(failed ? `${failed} row(s) FAILED` : unreached ? `${unreached} row(s) NOT REACHED` : 'every row holds');
 process.exit(failed ? 1 : unreached ? 3 : 0);
