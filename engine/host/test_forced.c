@@ -20960,7 +20960,7 @@ TF_UNIT void probes_childremoverest(const char *js, Probe *tab, int *n) {
 }
 
 /* The rows of the `parsecheckpoint` document (fixture/parsecheckpoint.h): what the second script of each page
-   logged, every value Chrome 153.0.8010.12's. */
+   logged on the page's own run, every value Chrome 153.0.8010.12's. */
 TF_UNIT void probes_parsecheckpoint(const char *js, Probe *tab, int *n) {
     /* `key` is in the root document: the XML page is its iframe's, served at `/xmlcheckpoint`. */
     static const struct { const char *row, *at, *quoted, *key, *why; } R[] = {
@@ -20978,14 +20978,15 @@ TF_UNIT void probes_parsecheckpoint(const char *js, Probe *tab, int *n) {
         const char *why = NULL; int tt = 1;
         fold_row(&tt, &why, !!strstr(js, R[i].quoted),
                  "NOT REACHED: the page's second script made no request, so it never ran");
-        fold_row(&tt, &why, param_value_is(js, R[i].at, "log", "p1.mo2"), R[i].why);
+        fold_row(&tt, &why, param_value_only_undriven(js, R[i].at, "log", "p1.mo2"), R[i].why);
         const Probe row[] = { { R[i].row, tt, R[i].key, SESS_EXPLORE, why } };
         probes_append(tab, n, row, 1);
     }
 }
 
-/* The rows of the `callbackcheckpoint` document (fixture/callbackcheckpoint.h): each second callback's log, every
-   value Chrome 153.0.8010.12's. */
+/* The rows of the `callbackcheckpoint` document (fixture/callbackcheckpoint.h): each second callback's log on the
+   page's own run, every value Chrome 153.0.8010.12's. A driven record (an orphan drive of either callback) states
+   what a callback computes and not the order the task ran them in, so it answers nothing here. */
 TF_UNIT void probes_callbackcheckpoint(const char *js, Probe *tab, int *n) {
     /* `key` is the second callback's call, which the document spells literally. */
     static const struct { const char *row, *at, *quoted, *key, *why; } R[] = {
@@ -21006,7 +21007,7 @@ TF_UNIT void probes_callbackcheckpoint(const char *js, Probe *tab, int *n) {
     for (int i = 0; i < (int)COUNTOF(R); i++) {
         const char *why = NULL; int tt = 1;
         fold_row(&tt, &why, !!strstr(js, R[i].quoted), "NOT REACHED: the second callback made no request");
-        fold_row(&tt, &why, param_value_is(js, R[i].at, "log", "a.m.b"), R[i].why);
+        fold_row(&tt, &why, param_value_only_undriven(js, R[i].at, "log", "a.m.b"), R[i].why);
         const Probe row[] = { { R[i].row, tt, R[i].key, SESS_EXPLORE, why } };
         probes_append(tab, n, row, 1);
     }
