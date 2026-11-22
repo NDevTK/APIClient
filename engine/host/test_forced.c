@@ -20989,16 +20989,16 @@ TF_UNIT void probes_parsecheckpoint(const char *js, Probe *tab, int *n) {
 TF_UNIT void probes_callbackcheckpoint(const char *js, Probe *tab, int *n) {
     /* `key` is the second callback's call, which the document spells literally. */
     static const struct { const char *row, *at, *quoted, *key, *why; } R[] = {
-        { "cbckpt-raf", "/api/cbckpt-raf", "\"/api/cbckpt-raf\"", "cbB('raf')",
+        { "cbckpt-raf", "/api/cbckpt-raf", "\"/api/cbckpt-raf\"", "ckptSecond('raf')",
           "HTML §8.12 \"run the animation frame callbacks\" invokes each callback with \"report\", and Web IDL "
           "§3.12's clean up performs a microtask checkpoint before the next callback (a.m.b, as Chrome logs)" },
-        { "cbckpt-ro", "/api/cbckpt-ro", "\"/api/cbckpt-ro\"", "cbB('ro')",
+        { "cbckpt-ro", "/api/cbckpt-ro", "\"/api/cbckpt-ro\"", "ckptSecond('ro')",
           "Resize Observer §3.4.5 step 2.4 invokes each observer's callback, and Web IDL §3.12's clean up performs "
           "a microtask checkpoint before the next observer's (a.m.b, as Chrome logs)" },
-        { "cbckpt-io", "/api/cbckpt-io", "\"/api/cbckpt-io\"", "cbB('io')",
+        { "cbckpt-io", "/api/cbckpt-io", "\"/api/cbckpt-io\"", "ckptSecond('io')",
           "Intersection Observer §3.2.5 step 3.5 invokes each observer's callback, and Web IDL §3.12's clean up "
           "performs a microtask checkpoint before the next observer's (a.m.b, as Chrome logs)" },
-        { "cbckpt-po", "/api/cbckpt-po", "\"/api/cbckpt-po\"", "cbB('po')",
+        { "cbckpt-po", "/api/cbckpt-po", "\"/api/cbckpt-po\"", "ckptSecond('po')",
           "Performance Timeline §5.3 step 3.3.9 invokes each observer's callback, and Web IDL §3.12's clean up "
           "performs a microtask checkpoint before the next observer's (a.m.b, as Chrome logs)" },
     };
