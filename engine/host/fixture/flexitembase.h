@@ -1,4 +1,4 @@
-/* THE FLEX ITEM BASELINE DOCUMENT (`flexitembase`): css-flexbox-1 §9.4 step 8.1 over a baseline-sharing group whose
+/* The flex item baseline document (`flexitembase`): css-flexbox-1 §9.4 step 8.1 over a baseline-sharing group whose
    first member is itself a flex container, figma's `align-items: baseline` row around a `display: flex` button
    group. In each container `#n` is a flex container 7px of padding over a 20px line box, whose baseline
    css-align-3 §9.1 takes from css-flexbox-1 §8.5 (its startmost item's first line box), and `#b` a block 15px of
