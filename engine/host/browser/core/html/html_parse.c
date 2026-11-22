@@ -322,10 +322,11 @@ static lxb_html_token_t *html_parse_token_done(lxb_html_tokenizer_t *tkz, lxb_ht
             (token->tag_id == LXB_TAG__END_OF_FILE || (token->type & LXB_HTML_TOKEN_TYPE_CLOSE)))
             script_node = cur;
     }
-    /* §13.2.6.4.8, an end tag whose tag name is "script", step 1: "If the active speculative HTML parser is null
-       and the JavaScript execution context stack is empty, then perform a microtask checkpoint", before the pop.
-       A load's driver performs it, so the tokenizer stops before this token's tree construction and the run
-       hands the token back to it once the checkpoint has run (html_parse_script_end_resume). */
+    /* HTML §13.2.6.4.8 'The "text" insertion mode', an end tag whose tag name is "script", step 1: "If the active
+       speculative HTML parser is null and the JavaScript execution context stack is empty, then perform a
+       microtask checkpoint", before the pop. A load's driver performs it, so the tokenizer stops before this
+       token's tree construction and the run hands the token back once the checkpoint has run
+       (html_parse_script_end_resume). */
     if (script_node != NULL && token->tag_id != LXB_TAG__END_OF_FILE &&
         g_checkpointing == lxb_dom_interface_document(tree->document)) {
         DCHECK(!lxb_html_tree_is_fragment(tree) && !g_stopped_at_script_end,

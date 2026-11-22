@@ -1,4 +1,4 @@
-/* THE CALLBACK CHECKPOINT DOCUMENT. Web IDL §3.12 "Invoking callback functions"' return step cleans up after
+/* The callback checkpoint document. Web IDL §3.12 "Invoking callback functions"' return step cleans up after
    running script, and HTML §8.1.4.4's clean up step 3 performs a microtask checkpoint when the execution context
    stack is empty, which it is under a task's steps. So inside one task, a microtask the first of two callbacks
    queues runs before the second callback: for two animation frame callbacks (HTML §8.12 "run the animation frame

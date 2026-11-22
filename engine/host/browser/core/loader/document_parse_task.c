@@ -46,7 +46,7 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
         ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
 
         /* "Perform a microtask checkpoint", then prepare: HTML §13.2.6.4.8's step 1 for a "script" end tag, whose
-           condition (the execution context stack is empty) step_checkpoint_run asks, and §14.2's end-tag step. It
+           condition (the execution context stack is empty) step_checkpoint_run asks, and HTML §14.2's end-tag step. It
            runs what the parse's own inserts queued since the last checkpoint (a MutationObserver's notify), and
            the fill re-entered after it takes the step that prepares. */
         if (document_load_at_script_end(t->load) && step_checkpoint_run(ctx, hdr) != 0)

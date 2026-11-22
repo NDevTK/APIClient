@@ -77,7 +77,7 @@ enum { XML_LOAD_PARSE = 0,   /* REST_UNIT_XML_CONSTRUCTS items of core/xml/xml_p
    element's end tag — "the user agent must perform a microtask checkpoint, and then prepare the script
    element" — with the checkpoint FIRST, so between them the load is standing at a position that has to be
    expressible. It holds the element whose end tag the parse has just read and whose preparation is still owed.
-   IT IS A BORROWED NODE OF THE TREE THIS LOAD IS BUILDING. Between the step that sets it and the step that
+   It is a borrowed node of the tree this load is building. Between the step that sets it and the step that
    consumes it only the driver's checkpoint runs, in this flow, and a microtask that removes the element leaves
    it allocated (a node is freed with the delta that created it); no phase that removes nodes (XML_LOAD_DISCARD)
    can be reached while it is non-NULL — asserted at both transitions. */

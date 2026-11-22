@@ -310,9 +310,9 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
         }
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
     }
-    /* STEP 8, which HTML §13.2.6.1's inserts reach with suppressObservers false: "queue a tree mutation record for
-       parent with nodes, « », previousSibling, and child". The node is linked, so step 6's previousSibling is its
-       previous sibling and the reference child its next sibling. */
+    /* DOM §4.2.3 insert step 8: "queue a tree mutation record for parent with nodes, « », previousSibling, and
+       child", reached with suppressObservers false by HTML §13.2.6.1's inserts. The node is linked, so step 6's
+       previousSibling is its previous sibling and the reference child its next sibling. */
     if (!ctx) return;
     mutation_observer_insertion_record(ctx, node, node->parent, node->prev, node->next);
     /* STEP 12, after every node's insertion steps. A parser's `script` is parser-inserted, so its post-connection

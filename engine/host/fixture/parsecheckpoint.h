@@ -1,4 +1,4 @@
-/* THE PARSE CHECKPOINT DOCUMENT. HTML §13.2.6.4.8 'The "text" insertion mode', an end tag whose tag name is
+/* The parse checkpoint document. HTML §13.2.6.4.8 'The "text" insertion mode', an end tag whose tag name is
    "script", step 1 ("perform a microtask checkpoint") and HTML §14.2 "Parsing XML documents" ("perform a microtask
    checkpoint, and then prepare the script element"): the first script registers a MutationObserver on the body
    and queues a promise reaction; the parser then inserts a `p` and the second `script`, and the second script
