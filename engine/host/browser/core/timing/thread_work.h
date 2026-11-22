@@ -28,8 +28,8 @@
    the calibration box, so 6 units per KiB. A key is the predicate's spelling and grows with the path that built
    it, which is why an ask is priced by its bytes and not per call. */
 #define THREAD_WORK_UNITS_PER_KIB_CONSTRAINT 6
-/* The orphan take walks the running timeline's lists of function objects (quickjs.c's JS_OrphanWalkStep), so it is
-   priced per 1024 entries and lists read. The `orphanrest` fixture (2211ec3e, dev, load ~5.5) read 3,000,234 in
+/* The orphan take walks the running timeline's lists of function objects (quickjs.c's JS_OrphanWalkStep) in an
+   analysis span, so this rate sets only how often the walk offers the host its turn, per 1024 entries and lists. The `orphanrest` fixture (2211ec3e, dev, load ~5.5) read 3,000,234 in
    107,231 us of its stints' spans (twOrphanWalkUs), 35.7 ns each, against 137.6 ns a unit of stepUs over stepWork
    with the spans and the charged units taken out, so 266 units. A placeholder: one fixture's uniform closures,
    until the same reading from a real site whose walks run. */
@@ -101,13 +101,14 @@ typedef enum {
     THREAD_WORK_CSS_PARSE,      /* bytes a style sheet parse tokenized (core/css/css_style_declaration.c) */
     THREAD_WORK_XML_PARSE,      /* bytes an XML parse step consumed (core/xml/xml_parse.c's xml_parse_step) */
     THREAD_WORK_CONSTRAINT,     /* a path-constraint key asked (solver/concolic.c's cons_ask_charge) */
-    THREAD_WORK_ORPHAN_WALK,    /* entries and lists an orphan take read (solver/engine.c's engine_orphan_seed) */
+    THREAD_WORK_ORPHAN_WALK,    /* entries and lists an orphan take read (solver/engine.c's engine_orphan_take),
+                                   in an analysis span */
     THREAD_WORK_INTL,           /* an Intl host question's bytes (core/intl/intl_host.h) */
     THREAD_WORK_LAYOUT_BOX,     /* a §9.4.1 question body run, charged per question answered (layout_job.c) */
     THREAD_WORK_LAYOUT_LINE,    /* a line box fill or intrinsic run's items taken (layout_job.c's spends) */
     THREAD_WORK_SELECTOR_MATCH, /* style rules tested by one element's author match (css_style_declaration.c) */
-    THREAD_WORK_DOM_WALK,       /* nodes a tree walk visited (core/dom/named_walk.c, collections.c), and the
-                                   listener entries a listener act walk read (core/events/listener_act.c) */
+    THREAD_WORK_DOM_WALK,       /* nodes a tree walk visited (core/dom/named_walk.c, collections.c); a listener
+                                   act walk's (core/events/listener_act.c) runs in an analysis span */
     THREAD_WORK_CSSOM_BUILD,    /* rule text a style sheet's CSSOM build made objects of (core/css/css_rule.c) */
     THREAD_WORK_STYLE_ASK,      /* a match the cascade record served (core/css/css_cascade_pass.c) */
     THREAD_WORK_N

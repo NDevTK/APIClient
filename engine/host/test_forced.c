@@ -22870,8 +22870,8 @@ TF_UNIT void probes_decrest(const char *js, Probe *tab, int *n) {
    end 256 fork edges deep and an orphan drive ran, and no ancestry question the document asked took more chain
    steps than 3 ceil(log2(D + 1)), D the deepest world minted (world.h's WorldAncestryCensus). A question that
    walks the parent chain costs the distance to the root, so the orphan take's walk over closures built along a
-   deep lineage costs entries times depth, charged as entries. orphan-walk-charged: every entry an orphan walk
-   visited is one the running timeline can see, the input the walk is charged by. */
+   deep lineage costs entries times depth, counted as entries. orphan-walk-charged: every entry an orphan walk
+   visited is one the running timeline can see, the input the walk's host turns are counted in. */
 TF_UNIT void probes_orphandeep(const char *js, Probe *tab, int *n) {
     const char *why = NULL;
     int tt = 1;
@@ -22908,7 +22908,7 @@ TF_UNIT void probes_orphandeep(const char *js, Probe *tab, int *n) {
              "the result document carries no `_orphanWalkEntries` or `_orphanWalkVisible`, or no walk visited one");
     fold_row(&ct, &cwhy, entries > 0 && entries == visible,
              "the orphan walk visited index entries the running timeline cannot see: they are other timelines' "
-             "closures, whose number is the schedule's, so the walk's thread cost is not the input it is charged");
+             "closures, whose number is the schedule's, so the walk's thread cost is not the input it counts");
     const Probe row[] = { { "orphan-deep-ancestry", tt, "odDeep", SESS_EXPLORE, why },
                           { "orphan-walk-charged", ct, "odDeep", SESS_EXPLORE, cwhy } };
     probes_append(tab, n, row, 2);
@@ -22917,10 +22917,8 @@ TF_UNIT void probes_orphandeep(const char *js, Probe *tab, int *n) {
 /* The row of the `orphanrest` document (fixture/orphanrest.h): the boot program's answer and the preferred drive
    reached their records, a walk that ran to the end of its lists read the ORPHANREST_N closures, and no turn of
    the document retired a quantum with no suspend point (`sliceOverrunSeamless`) or held the thread for one between
-   two offers (`sliceOverrunGapWork`), so the orphan walk rested inside the list. */
-_Static_assert((uint64_t)ORPHANREST_N * THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES / 1024 >= (uint64_t)(2 * ENGINE_QUANTUM_WORK),
-               "fixture/orphanrest.h's closures charge under two quanta of orphan-walk work at the walk's rate, so "
-               "orphan-walk-rest would read green with no rest inside the walk: raise ORPHANREST_N");
+   two offers (`sliceOverrunGapWork`). The walk runs in an analysis span and retires nothing, so the two slice rows
+   read the boot program's own work. */
 TF_UNIT void probes_orphanrest(const char *js, Probe *tab, int *n) {
     const char *why = NULL, *at = strstr(js, "\"sliceOverrunGapWork\":");
     const char *fat = strstr(js, "\"_orphanWalksFull\":"), *eat = strstr(js, "\"_orphanWalkEntries\":");

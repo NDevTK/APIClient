@@ -337,10 +337,9 @@ typedef struct Flow {
     /* An observation no term reads: one plus the ladder rung (engine.c's NextArm) flow_next_unit answered at this
        member's last step end, 0 before its first. A fork's arm is born with it at 0. */
     int next_arm1;
-    /* The part of the running step's work already charged to sites it moved off (flow_site_bank_running), and its
-       frameless part already charged to act sites (flow_act_bank_running), which flow_age_running leaves out of the
-       site the step ends at. Zero between steps. */
-    int64_t site_banked, act_banked;
+    /* The part of the running step's work already charged to sites it moved off (flow_site_bank_running), which
+       flow_age_running leaves out of the site the step ends at. Zero between steps. */
+    int64_t site_banked;
 
     /* Interleaving state, kept while this flow is paused so the scheduler can run another flow and come back. A
        flow is preempted mid-execution (cooperative quantum) and resumed byte-identically; its COW delta,
@@ -520,15 +519,11 @@ typedef struct Flow {
        is set (the call still to build). */
     int orphan_argc;
     /* The orphan take this flow rests inside (quickjs.h's JS_OrphanWalkNew), owned, NULL when none is open, with the
-       function-object generation it began at and the entries and lists its stints have read. Rebuilt by the next
+       function-object generation it began at. Rebuilt by the next
        ask rather than copied, so an arm and a cold rebuild start none; released with the bulk (flow.c's
        flow_release_bulk). */
     JSOrphanWalk *orphan_walk;
     uint32_t orphan_walk_gen;
-    /* What a memo answer this flow rests inside still owes, in the walk's entries and lists (engine.c's
-       engine_orphan_memo_pay); 0 when none. Not copied to an arm. */
-    uint64_t orphan_memo_owed;
-    uint64_t orphan_walk_read;
     /* The listener act walk this flow rests inside (core/events/listener_act.h), owned, NULL when none is open:
        one resting between two stints, which flow_step resumes before anything else, or a done one recording that
        its realm's acts answered none at this boundary, which engine.c's engine_acts_offer consumes. Not copied to
@@ -1589,10 +1584,9 @@ typedef struct {
     int64_t br_empty_work; /* lifetime work: received by buckets still taken and holding none */
     int64_t br_retired_work; /* lifetime work received by buckets whose subtree has wholly departed */
     int64_t charged_work; /* lifetime work the scheduler has charged at all — the identity's total */
-    /* Lifetime: three shares of `charged_work`, a compile's (the script tokenizer and codegen), the part that ran
-       with no page frame standing, and the part of that banked mid-step to act sites, and the work charged to code
-       sites, which is all of it. */
-    int64_t compile_work, frameless_work, act_work, site_work;
+    /* Lifetime: two shares of `charged_work`, a compile's (the script tokenizer and codegen) and the part that ran
+       with no page frame standing, and the work charged to code sites, which is all of it. */
+    int64_t compile_work, frameless_work, site_work;
     /* Gauge: how deep in the fork tree the deepest live member sits (0 at a root). It ranks nothing; it says
        whether the fork tree is a star (a root walk is O(1) amortised) or a chain (quadratic). Real bundles read
        a star, but the binding cost of a per-node bucket is retention, which depth cannot see (FlowAcct `up`). */
@@ -2345,16 +2339,11 @@ int64_t flow_compile_work_lifetime(void);
 /* Lifetime: the work charged to compile sites (FLOW_SITE_COMPILE), every row compile's work among it. */
 int64_t flow_compile_site_work_lifetime(void);
 int64_t flow_frameless_work_lifetime(void);
-int64_t flow_act_work_lifetime(void);
 int64_t flow_charged_work_lifetime(void);
 /* Charge the running flow's site, mid-step, for the `us` units its step ran from there before the member moves to
    another site (a fork stands it at the decision). flow_age_running charges the step's remainder to the site the
    member stands at when the step ends; the aging halves are charged there whole. */
 void  flow_site_bank_running(int64_t us);
-/* Charge the act site `act` (FLOW_SITE_ACT) of the running flow's family, mid-step, for `us` frameless units the
-   act retired, whichever unit the step then closes as: an orphan walk that finds nothing falls through to the
-   next rung. flow_age_running leaves them out of the step's own charge. */
-void  flow_act_bank_running(uint64_t act, int64_t us);
 
 /* The forked sibling takes over its parent's account: both rank terms at the instant of the branch, and the fork
    edge that sends the work the arm burns to its family. Without it an arm would read zero reward and

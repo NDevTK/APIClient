@@ -452,12 +452,10 @@ static long g_acct_live;
    folding every bucket, before a second registry comes up. Microseconds received, never reset, unlike the members'
    turns. */
 static int64_t g_charged_work = 0;
-/* The work charged to code sites (flow_code_charge), which is all of that total, and three shares of it: a
-   compile's, the part that ran with no page frame standing, and the part of that banked mid-step to act sites:
-   lifetime. */
+/* The work charged to code sites (flow_code_charge), which is all of that total, and two shares of it: a
+   compile's and the part that ran with no page frame standing: lifetime. */
 static int64_t g_compile_work = 0;
 static int64_t g_frameless_work = 0;
-static int64_t g_act_work = 0;
 static int64_t g_site_work = 0;
 /* And the share of the code sites' work charged at compile sites (FLOW_SITE_COMPILE), which holds every row
    compile's (engine.c's engine_stand_entry asserts it). */
@@ -466,7 +464,6 @@ int64_t flow_site_work_lifetime(void) { return g_site_work; }
 int64_t flow_compile_site_work_lifetime(void) { return g_compile_site_work; }
 int64_t flow_compile_work_lifetime(void) { return g_compile_work; }
 int64_t flow_frameless_work_lifetime(void) { return g_frameless_work; }
-int64_t flow_act_work_lifetime(void) { return g_act_work; }
 int64_t flow_charged_work_lifetime(void) { return g_charged_work; }
 /* The work of re-execution steps below a rebuilt member's recorded coordinate, outside every total above, and the
    share of it run standing at compile sites (flow_prefix_charge): lifetime. */
@@ -2152,16 +2149,6 @@ void flow_site_bank_running(int64_t us) {
     else flow_code_charge(g_running->at->code, us);
 }
 
-void flow_act_bank_running(uint64_t act, int64_t us) {
-    DCHECK(g_running != NULL && g_running->family != NULL && act != 0 && us >= 0,
-           "frameless work was banked to an act site with no flow running, for no act, or as a negative amount");
-    if (us == 0) return;
-    g_running->act_banked += us;
-    if (flow_in_prefix(g_running)) { flow_prefix_charge(NULL, us); return; }
-    g_act_work += us;
-    flow_code_charge(flow_code_of(g_running->family, FLOW_SITE_ACT, act), us);
-}
-
 /* The class `f` belongs in at code site (`kind`, `key`): its own drive count and priced decisions beside it. */
 static FlowSite *flow_site_for(Flow *f, int kind, uint64_t key) {
     return flow_site_of(f->family, kind, key, f->orphan_seen, flow_priced(f));
@@ -2982,15 +2969,13 @@ int flow_age_running(int64_t us, int64_t compile, int64_t frameless) {
        split at the coordinate. Absence shows as: a rebuilt member's charged work short of its departure's
        `path_work` less its recorded one by under one quantum. */
     if (flow_in_prefix(g_running)) {
-        DCHECKF(g_running->site_banked >= 0 && g_running->act_banked >= 0 &&
-                    g_running->site_banked + g_running->act_banked <= us,
-                "a re-execution step banked %lld units to sites and %lld to act sites of the %lld it ran",
-                (long long)g_running->site_banked, (long long)g_running->act_banked, (long long)us);
+        DCHECKF(g_running->site_banked >= 0 && g_running->site_banked <= us,
+                "a re-execution step banked %lld units to sites of the %lld it ran",
+                (long long)g_running->site_banked, (long long)us);
         g_running->pc.path_work += ran;
         g_running->pc.framed_work += ran - frameless;
-        flow_prefix_charge(g_running->at->code, us - g_running->site_banked - g_running->act_banked);
+        flow_prefix_charge(g_running->at->code, us - g_running->site_banked);
         g_running->site_banked = 0;
-        g_running->act_banked = 0;
         return 0;
     }
     /* The account both halves land on, asserted before either reads it: the own half is read over the account's
@@ -3053,28 +3038,23 @@ int flow_age_running(int64_t us, int64_t compile, int64_t frameless) {
     /* And the site the member stands at: Level 2's UCB count is the service its code site has received, in pulls of
        one quantum (Level 1's unit, a real number). Any charge reprices the site, which re-ranks every member
        standing there at once, so the site is re-filed and the order told. Service is all the step's work less what
-       it banked mid-step to sites it moved off and to act sites; the stand's clock is its framed part. */
+       it banked mid-step to sites it moved off; the stand's clock is its framed part. */
     const int64_t framed = ran - frameless;
     g_running->pc.framed_work += framed;
-    DCHECKF(g_running->site_banked >= 0 && g_running->act_banked >= 0 && g_running->act_banked <= frameless &&
-                g_running->site_banked + g_running->act_banked <= us,
-            "a step banked %lld units to sites it moved off and %lld to act sites, and ended having charged %lld, "
-            "%lld of them with no page frame — the banks read the counters the step's charge is a difference of",
-            (long long)g_running->site_banked, (long long)g_running->act_banked, (long long)us,
-            (long long)frameless);
-    const int64_t served = us - g_running->act_banked;
-    if (served - g_running->site_banked > 0) {
+    DCHECKF(g_running->site_banked >= 0 && g_running->site_banked <= us,
+            "a step banked %lld units to sites it moved off and ended having charged %lld — the bank reads the "
+            "counters the step's charge is a difference of", (long long)g_running->site_banked, (long long)us);
+    if (us - g_running->site_banked > 0) {
         FlowSite *st = g_running->at;
         DCHECK(st != NULL && st->fam == g_running->family,
                "the running flow stands at no site, or at one in another family's ledger — flow_new, the fork and "
                "flow_stand_at keep `at` in the member's own family");
-        flow_code_charge(st->code, served - g_running->site_banked);
+        flow_code_charge(st->code, us - g_running->site_banked);
     }
     /* The units went to the turn, to the family's work and to the sites the member stood at. This is the only site
        that adds to the turn or the family's work, so a charge reaching `work` and missing `fam_work` would make a
        turn outgrow the family's work. */
     g_running->site_banked = 0;
-    g_running->act_banked = 0;
     DCHECK_AGING_ONE_WINDOW(g_running, "a slice of the thread was charged to this flow and its family");
     /* And the charge moves the member's turn, an operand of its tuple in the order's index, so it is re-keyed; the
        family's half is read per family at the query and needs nothing here. */
@@ -3671,7 +3651,7 @@ void flow_rebuild_begin(Flow *f) {
     f->replies_landed = 0; f->timers_at_step_end = -1;
     f->spin_row = 0; f->last_compiled = -1;
     f->dispatch_due = 0; f->call_pos = 0; f->orphan_argc = 0;
-    f->orphan_walk_gen = 0; f->orphan_memo_owed = 0; f->orphan_walk_read = 0;
+    f->orphan_walk_gen = 0;
     free(f->assumed_slots); free(f->assumed_slot_names); free(f->assumed_read_names); free(f->assumed_read_at);
     free(f->env_slots); free(f->env_slot_names);
     f->assumed_reads = 0; f->assumed_read_names = NULL; f->assumed_read_at = NULL;
@@ -7995,7 +7975,6 @@ void flow_wfq_census(WfqCensus *out) {
     out->charged_work = g_charged_work;
     out->compile_work = g_compile_work;
     out->frameless_work = g_frameless_work;
-    out->act_work = g_act_work;
     out->site_work = g_site_work;
     /* A fresh mark for this scan, past zero, so a node minted since the last census (calloc'd to 0) reads as
        unmarked. The bucket walk shares this generation value with a mark of its own (`branch_gen`), because a root
@@ -8803,7 +8782,7 @@ void flow_wfq_census(WfqCensus *out) {
     DCHECK(out->br_held_work + out->br_empty_work == out->br_work_sum,
            "the work of live and empty branch buckets does not sum to the time attributed to buckets — "
            "branch_take raises the two in the two arms of one condition");
-    DCHECKF(out->site_work - (g_running ? g_running->site_banked + g_running->act_banked : 0) == out->charged_work &&
+    DCHECKF(out->site_work - (g_running ? g_running->site_banked : 0) == out->charged_work &&
                 out->compile_work + out->frameless_work <= out->charged_work,
             "the work charged to code sites (%lld, less what the open step banked) is not the work charged (%lld), or "
             "its compile (%lld) and frameless (%lld) shares exceed it — a charge left a share on the family alone, "

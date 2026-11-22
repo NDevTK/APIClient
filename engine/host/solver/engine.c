@@ -6130,16 +6130,16 @@ static void engine_arm_rereaches(Flow *sib, const Flow *parent) {
     sib->pc.birth_share = g_step_open_share;
 }
 /* Banks to the site the running member stands at all the work its open step has retired and not yet banked to a
-   site or an act site, before the member moves off it, as the step's closing charge reads it (flow_age_running).
+   site, before the member moves off it, as the step's closing charge reads it (flow_age_running).
    The rest of the step is charged at its end to wherever the member then stands. */
 static void engine_bank_step(Flow *f) {
     int64_t done = g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work;
 
-    DCHECKF(f == flow_running() && g_in_step > 0 && done >= f->site_banked + f->act_banked,
+    DCHECKF(f == flow_running() && g_in_step > 0 && done >= f->site_banked,
             "a member was moved off its site mid-step while not running or outside a step, or the work its step has "
-            "retired (%lld) fell below what it already banked to sites (%lld) and act sites (%lld) — all three read "
-            "the step's work counter", (long long)done, (long long)f->site_banked, (long long)f->act_banked);
-    flow_site_bank_running(done - f->site_banked - f->act_banked);
+            "retired (%lld) fell below what it already banked to sites (%lld) — both read the step's work counter",
+            (long long)done, (long long)f->site_banked);
+    flow_site_bank_running(done - f->site_banked);
 }
 
 /* The running member stands at the site of an act the engine forces (solver/flow.h's FLOW_SITE_ACT, keyed by the
@@ -7335,18 +7335,6 @@ long engine_orphan_scripts(void) {
 static uint32_t g_orphan_gen_seen;
 static WorldId  g_orphan_gen_world;
 static int      g_orphan_gen_valid;
-/* …and the entries and lists that walk read, which a memo answer is priced at: the walk it stands for reads them. */
-static uint64_t g_orphan_gen_visible;
-
-/* Charges an orphan ask its walk's price, the index entries and timeline lists it read, as the seed's act (the
-   walk is the act whatever it finds, so its work is FLOW_SITE_ACT's even when the step falls through to a rung of the
-   page's own loop). */
-static void engine_orphan_walk_charge(uint64_t visible) {
-    const uint64_t frameless0 = JS_FlowFramelessWorkLife();
-
-    thread_work_charge(THREAD_WORK_ORPHAN_WALK, visible);
-    flow_act_bank_running(STEP_UNIT_ORPHAN_SEED, (int64_t)(JS_FlowFramelessWorkLife() - frameless0));
-}
 /* What each ask did. engine_orphan_seed has exits past `g_orphan_asks++` beyond the four solver/step_unit.h names a
    take ends in (`seed-one-orphan-flow`, `hand-a-parked-drive-its-function`,
    `retire-an-orphan-of-a-destroyed-document`, `leave-a-listener-to-its-act`), so the residue would be
@@ -7888,8 +7876,8 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
      * world holds in the member's document, looked up where the replay stands, as the recording flow's rung found
      * it.
      * Named residual. Not covered: this lookup walks the document to its end inside the step. Next diff builds:
-     * the lookup on a resting ListenerActWalk, as engine_listener_act's ask is. Absence shows as: a replayed
-     * listener drive's step overrunning its quantum at `resume-a-parked-orphan-drive` on a document of many nodes. */
+     * the lookup on a resting ListenerActWalk, as engine_listener_act's ask is. Absence shows as: the CPU of a
+     * replayed listener drive's step at `resume-a-parked-orphan-drive` growing with its document's node count. */
     if (f->orphan_want && JS_IsUndefined(f->orphan_claim_fn) && orphan_member_repeats(f, f->orphan_claim_at)) {
         ListenerBody k = { ctx, f->orphan_chain[f->orphan_claim_at] };
         JSContext *realm = window_proxy_realm_of_document(f->orphan_chain_doc[f->orphan_claim_at]);
@@ -7966,7 +7954,6 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
  * (engine_sibling_assemble over decide_fork_arrival), and a non-forking session must gain none from inside itself,
  * which the fork seam asserts for every other door. */
 static int engine_orphan_take(JSContext *ctx, Flow *f);
-static int engine_orphan_memo_pay(JSContext *ctx, Flow *f);
 static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int argc, int n);
 
 static int engine_orphan_seed(JSContext *ctx, Flow *f) {
@@ -7978,7 +7965,6 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     }
     /* A take this flow rests inside continues: it is one ask, whatever the flow ran since its last stint. */
     if (f->orphan_walk) return engine_orphan_take(ctx, f);
-    if (f->orphan_memo_owed) return engine_orphan_memo_pay(ctx, f);
 
     /* A flow ran out of work and asked whether the page shipped code it never ran: counted here, before the memo,
        because a flow that reaches the memo has asked, and counting past it would make this a fact about the memo.
@@ -7989,8 +7975,7 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
     g_orphan_asks++;
     if (g_orphan_gen_valid && gen == g_orphan_gen_seen && world_eq(f->world, g_orphan_gen_world)) {
         g_orphan_asks_memo++;
-        f->orphan_memo_owed = g_orphan_gen_visible;
-        return engine_orphan_memo_pay(ctx, f);
+        return 0;
     }
     /* Named residual. An empty walk is not "this bundle ships no uncalled code": the take can hand over only a
        body with a live function object of its own (JS_OrphanWalkStep walks the runtime's function objects,
@@ -8019,27 +8004,25 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
        so a closure built while the walk rested moves the next ask past it. */
     f->orphan_walk = JS_OrphanWalkNew(ctx);
     f->orphan_walk_gen = gen;
-    f->orphan_walk_read = 0;
     return engine_orphan_take(ctx, f);
 }
 
-/* Whether this flow's orphan take is parked between two stints (engine_orphan_take, engine_orphan_memo_pay): the
-   seed rung's work in progress at this boundary, which only that rung resumes. */
-static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != NULL || f->orphan_memo_owed > 0; }
+/* Whether this flow's orphan take is parked between two stints (engine_orphan_take): the seed rung's work in
+   progress at this boundary, which only that rung resumes. */
+static bool engine_orphan_take_parked(const Flow *f) { return f->orphan_walk != NULL; }
 
 /* The walk of an orphan take, in stints of REST_UNIT_ORPHAN_ENTRIES entries and lists (quickjs.h's
-   JS_OrphanWalkStep), each charged as it ends, with a suspend point offered after every stint the take does not end
-   in: answers ORPHAN_STEP_RESTED when the policy took the thread, otherwise the seed's outcome (engine_orphan_seed_
-   taken), 0 for an empty walk.
-   The walk is priced by what it reads, which is a function of this path: the timeline lists of this world's chain
-   (one per world it descends from, and the baseline's) and the entries on them, the closures this timeline can see.
-   A memo answer is priced as the walk it stands for, so whether the slot still held this member's walk moves
-   nothing.
+   JS_OrphanWalkStep), with a suspend point offered after every stint the take does not end in: answers
+   ORPHAN_STEP_RESTED when the policy took the thread, otherwise the seed's outcome (engine_orphan_seed_taken), 0 for
+   an empty walk.
+   The walk is the scheduler's search for code to drive, not the page's path, so each stint runs in an analysis
+   span and retires nothing on the flow's clock, as a memo answer retires nothing: a member the cold tier rebuilt is
+   handed its body by a route and never walks, and the two must reach its moves at the same path work. Its charge
+   still offers the host its turn.
    Named residual. Not covered: a dead closure of this timeline the collector has not freed is still seen, and a
    walk that exits early on a preferred candidate stops where the runtime-wide take counts place it. Next diff
    builds: the index pruned at a closure's death on this path, and the per-script quota as this path's takes.
-   Absence shows as: a member of a drained document retiring a few units more or less at a slice twin, at a step
-   that asked for an orphan. */
+   Absence shows as: two slice twins of one member of a drained document taking different bodies at one ask. */
 static int engine_orphan_take(JSContext *ctx, Flow *f) {
     OrphanTake t = { JS_UNDEFINED, 0, 0 };
     const uint64_t unit = rest_unit_items(REST_UNIT_ORPHAN_ENTRIES);
@@ -8049,14 +8032,14 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
     for (;;) {
         uint64_t read = 0;
         ThreadWorkSpan span;
+        ThreadWorkAnalysis search;
 
+        thread_work_analysis_begin(&search);
         thread_work_begin(&span);
-        rest_unit_begin(REST_UNIT_ORPHAN_ENTRIES);
         took = JS_OrphanWalkStep(ctx, f->orphan_walk, unit, &read, engine_orphan_record, &t);
         thread_work_end(&span, THREAD_WORK_ORPHAN_WALK, read);
-        engine_orphan_walk_charge(read);
-        rest_unit_end();
-        f->orphan_walk_read += read;
+        thread_work_charge(THREAD_WORK_ORPHAN_WALK, read);
+        thread_work_analysis_end(&search);
         if (took >= 0) break;
         if (JS_FlowCompileOffer()) return ORPHAN_STEP_RESTED;
     }
@@ -8064,30 +8047,11 @@ static int engine_orphan_take(JSContext *ctx, Flow *f) {
     f->orphan_walk = NULL;
     if (!took) {
         g_orphan_gen_seen = f->orphan_walk_gen; g_orphan_gen_world = f->world; g_orphan_gen_valid = 1;
-        g_orphan_gen_visible = f->orphan_walk_read;
         g_orphan_asks_empty++;
         DCHECK(JS_IsUndefined(t.fn), "an orphan take that reported nothing still left a function on the record");
         return 0;
     }
     return engine_orphan_seed_taken(ctx, f, t.fn, t.argc, t.n);
-}
-
-/* A memo answer, priced as the walk it stands for (`orphan_memo_owed` entries and lists), paid in the walk's
-   stints with the walk's suspend point after each, so the answer holds the thread no longer than the walk would:
-   answers ORPHAN_STEP_RESTED when the policy took the thread, otherwise 0, the empty walk's answer. */
-static int engine_orphan_memo_pay(JSContext *ctx, Flow *f) {
-    const uint64_t unit = rest_unit_items(REST_UNIT_ORPHAN_ENTRIES);
-
-    DCHECK(flow_running() == f && f->orphan_memo_owed > 0 && f->orphan_walk == NULL,
-           "a memo answer was paid outside its flow, with nothing owed, or beside a take");
-    for (;;) {
-        const uint64_t piece = f->orphan_memo_owed < unit ? f->orphan_memo_owed : unit;
-
-        engine_orphan_walk_charge(piece);
-        f->orphan_memo_owed -= piece;
-        if (!f->orphan_memo_owed) return 0;
-        if (JS_FlowCompileOffer()) return ORPHAN_STEP_RESTED;
-    }
 }
 
 /* Mints the drive of `fn` (body locator `hash`, `argc` formals) beside the frameless running flow `f`: a frameless
@@ -8343,10 +8307,12 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
  * the other arm keeps this flow's work. Returns the step unit of what was done, STEP_UNIT_NONE when every act was
  * asked. A click is dispatched along its path (engine_act_click_call) and asked once per target, whichever of its
  * click listeners the walk meets first; every other act calls its one listener and is asked per listener.
- * The walk rests in stints of REST_UNIT_DOM_NODES nodes (STEP_UNIT_LISTENER_ACT_RESTED), resumed by flow_step first.
+ * The walk rests in stints of REST_UNIT_DOM_NODES nodes (STEP_UNIT_LISTENER_ACT_RESTED), resumed by flow_step first;
+ * it is the scheduler's search and retires no work on the flow's clock (core/events/listener_act.h).
  * Named residual. Not covered: the walk re-reads the whole document at every ask. Next diff builds: an index of
- * the registrations in the walk's order, read from where the world's last ask stopped. Absence shows as: a large
- * document's `twDomWalkInput` growing by its node count at every task boundary. */
+ * the registrations in the walk's order, read from where the world's last ask stopped. Absence shows as: the CPU
+ * of a large document's `act-on-a-listener-target` and walk-rest steps growing with its node count at every task
+ * boundary. */
 static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     ActSkip skip = { ctx, f };
     JSValue fn = JS_UNDEFINED;
@@ -8370,19 +8336,14 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
         return STEP_UNIT_NONE;
     }
     {
-        /* The walk's charge, banked to the act's site as the orphan walk's is to the seed's. */
-        const uint64_t frameless0 = JS_FlowFramelessWorkLife();
         const uint64_t unit = rest_unit_items(REST_UNIT_DOM_NODES);
         int found = 0;
 
         if (f->act_walk == NULL) f->act_walk = listener_act_walk_new(ctx);
         while (f->act_walk) {
-            rest_unit_begin(REST_UNIT_DOM_NODES);
             found = listener_act_walk_step(f->act_walk, unit, listener_act_asked, &skip, &fn, &dispatched, &act);
-            rest_unit_end();
             if (found >= 0 || JS_FlowCompileOffer()) break;
         }
-        flow_act_bank_running(STEP_UNIT_LISTENER_ACT, (int64_t)(JS_FlowFramelessWorkLife() - frameless0));
         if (found < 0) return STEP_UNIT_LISTENER_ACT_RESTED;
         /* A walk that found an act is spent; one that found none stays, done, as this boundary's answer for
            this document (engine_acts_offer). */
@@ -8725,19 +8686,11 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
 }
 
 /* Whether the member `f` waits to be is the drive of a listener act: a listener's later event, or a body handed
-   over that a listener list holds. The lookup is the scheduler's reading of the member's record, inside an analysis
-   span: a member the cold tier rebuilt waits for its drive from the baseline on, where its parked path asked
-   nothing until the act minted it, so the walk's charge would be no function of the path. */
+   over that a listener list holds. */
 static bool engine_drive_is_act(JSContext *ctx, const Flow *f) {
-    ThreadWorkAnalysis span;
-    bool act;
-
     if (!f->orphan_want) return false;
-    if (JS_IsUndefined(f->orphan_claim_fn)) return orphan_member_repeats(f, f->orphan_claim_at) != 0;
-    thread_work_analysis_begin(&span);
-    act = engine_is_listener(ctx, f->orphan_claim_fn);
-    thread_work_analysis_end(&span);
-    return act;
+    return JS_IsUndefined(f->orphan_claim_fn) ? orphan_member_repeats(f, f->orphan_claim_at) != 0
+                                              : engine_is_listener(ctx, f->orphan_claim_fn);
 }
 
 /* A drive of a listener act whose record holds no slot of its act (a replay off its recorded path) builds its call
@@ -18106,7 +18059,7 @@ void solver_agent_free(JSContext *ctx)
     /* And the ask's partition with it: the parts sum to `g_orphan_asks`, so a summand a second session kept would
        break the equality at its first census. */
     g_orphan_asks_memo = 0; g_orphan_asks_empty = 0; g_orphan_asks_took = 0;
-    g_orphan_gen_seen = 0; g_orphan_gen_world = WORLD_NONE; g_orphan_gen_valid = 0; g_orphan_gen_visible = 0;
+    g_orphan_gen_seen = 0; g_orphan_gen_world = WORLD_NONE; g_orphan_gen_valid = 0;
     /* And the round trip's three numbers, for the same reason: what an inherited drive did with its recipe is a
        fact about one session's residue, and the latch about one frontier's members; kept, they would report the
        first session's round trip and skip the routing walk on a frontier just rebuilt with claims in it. */

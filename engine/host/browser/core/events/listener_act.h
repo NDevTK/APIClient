@@ -1,5 +1,6 @@
 /* Which user act runs a function as an event listener — the act a PoC verified under an engine drive of that
-   listener must state for a browser to reproduce it. See listener_act.c. */
+   listener must state for a browser to reproduce it. Every entry is the tool's reading of the registrations and
+   retires no work on the running flow's clock. See listener_act.c. */
 #ifndef ENGINE_HOST_BROWSER_CORE_EVENTS_LISTENER_ACT_H
 #define ENGINE_HOST_BROWSER_CORE_EVENTS_LISTENER_ACT_H
 
@@ -30,8 +31,8 @@ char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn,
                         void *arg, JSValue *fn, char **key);
 
 /* listener_act_next's search as a walk that rests: opened over this realm's document (NULL when the realm has
-   none), stepped `nodes` nodes at a time, each stint charged as THREAD_WORK_DOM_WALK by the nodes and listener
-   entries it read. A step answers -1 when nodes are left to read, otherwise 1 with the act, its listener and key
+   none), stepped `nodes` nodes at a time, each stint in an analysis span of its own, since none may stay open
+   across a rest, offering the host its turn by the nodes and listener entries it read. A step answers -1 when nodes are left to read, otherwise 1 with the act, its listener and key
    handed over as listener_act_next hands them, or 0 with none; the walk is then done and steps no more. The
    walk holds a reference to each listener it met and a pointer to the next node, so its caller steps it again
    before the flow runs anything else (solver/engine.c's flow_step), and every stint reads one tree. */

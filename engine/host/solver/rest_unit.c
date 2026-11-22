@@ -104,9 +104,8 @@
 #define REST_UNIT_DECODE_BYTES_N   16384u
 
 /* Entries and lists an orphan take reads per rest point, 16384. The floor is the cost of asking, which a few
-   thousand candidate tests amortize. The ceiling is bound (2): at the orphan walk's rate 16384 charge
-   16 * THREAD_WORK_UNITS_PER_KI_ORPHAN_ENTRIES units, a small part of the quantum, and an entry's cost does not
-   depend on the document. */
+   thousand candidate tests amortize. The walk retires no work (an analysis span), so bound (2) holds for any unit,
+   and an entry's cost does not depend on the document. */
 #define REST_UNIT_ORPHAN_ENTRIES_N   16384u
 
 /* Nodes a scheduler walk of the document reads per rest point, 4096. The floor is the cost of asking. The

@@ -126,11 +126,13 @@ typedef enum {
        a decoder, charged as core/timing/thread_work.h's decode by the same input. */
     REST_UNIT_DECODE_BYTES,
     /* One index entry or timeline list an orphan take reads (quickjs.h's JS_OrphanWalkStep), which
-       solver/engine.c's take reads in stints of this many. Cost: a candidate test and a take-count read, charged as
-       core/timing/thread_work.h's orphan walk by the same input. */
+       solver/engine.c's take reads in stints of this many. Cost: a candidate test and a take-count read, in an
+       analysis span that retires no work, so bound (2) holds for any unit and no bracket measures it. */
     REST_UNIT_ORPHAN_ENTRIES,
-    /* One node a tree walk of the scheduler's own reads (core/events/listener_act.h's ListenerActWalk), which
-       solver/engine.c reads in stints of this many. Cost: a wrapper peek and its listener entries, charged as
+    /* One node a tree walk reads in stints of this many: the scheduler's listener act walk
+       (core/events/listener_act.h's ListenerActWalk, solver/engine.c), whose stints run in an analysis span that
+       retires no work, and a document load task's svg walk (core/dom/document.h's DocumentLoadWalk). Cost: a
+       wrapper peek and its listener entries or its element test, the svg walk's charged as
        core/timing/thread_work.h's DOM walk by the same input. */
     REST_UNIT_DOM_NODES
 } RestUnitKind;

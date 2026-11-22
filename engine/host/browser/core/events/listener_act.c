@@ -121,7 +121,7 @@ static char *locator_by_path(lxb_dom_node_t *el)
     return out;
 }
 
-char *listener_act_target_locator(JSContext *ctx, lxb_dom_node_t *n)
+static char *target_locator_read(JSContext *ctx, lxb_dom_node_t *n)
 {
     lxb_dom_document_t *d = document_associated(ctx);
     char *loc;
@@ -200,7 +200,7 @@ static lxb_dom_node_t *listener_holder(JSContext *ctx, JSValueConst fn, char **t
     return u;
 }
 
-JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn)
+static JSValueConst typed_control_read(JSContext *ctx, JSValueConst fn)
 {
     char *type;
     lxb_dom_node_t *u = listener_holder(ctx, fn, &type);
@@ -295,7 +295,7 @@ static char *window_act(JSContext *ctx, JSValueConst fn, const char *type)
     return act;
 }
 
-char *listener_act_of(JSContext *ctx, JSValueConst fn)
+static char *act_of_read(JSContext *ctx, JSValueConst fn)
 {
     lxb_dom_document_t *d = document_associated(ctx);
     lxb_dom_node_t *doc, *u;
@@ -318,7 +318,7 @@ char *listener_act_of(JSContext *ctx, JSValueConst fn)
     return NULL;
 }
 
-JSValue listener_act_target(JSContext *ctx, JSValueConst fn, JSValue *view)
+static JSValue target_read(JSContext *ctx, JSValueConst fn, JSValue *view)
 {
     lxb_dom_document_t *d = document_associated(ctx);
     lxb_dom_node_t *u;
@@ -409,9 +409,9 @@ JSContext *listener_act_walk_realm(const ListenerActWalk *w) { return w->ctx; }
 
 bool listener_act_walk_done(const ListenerActWalk *w) { return w->done; }
 
-int listener_act_walk_step(ListenerActWalk *w, uint64_t nodes,
-                           bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key), void *arg,
-                           JSValue *fn, char **key, char **act)
+static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
+                          bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key), void *arg,
+                          JSValue *fn, char **key, char **act)
 {
     bool found = false;
     JSValueConst win;
@@ -466,8 +466,8 @@ void listener_act_walk_free(ListenerActWalk *w)
     free(w);
 }
 
-char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key),
-                        void *arg, JSValue *fn, char **key)
+static char *act_next_read(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key),
+                           void *arg, JSValue *fn, char **key)
 {
     ListenerActWalk *w = listener_act_walk_new(ctx);
     char *act = NULL;
@@ -480,4 +480,78 @@ char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn,
     while (listener_act_walk_step(w, UINT64_MAX, skip, arg, fn, key, &act) < 0) {}
     listener_act_walk_free(w);
     return act;
+}
+
+/* The entries. Each is the tool reading the registrations to state an act, which a browser handed the person's
+   act never does, so it runs in an analysis span (core/timing/thread_work.h) and retires nothing on the running
+   flow's clock: the scheduler asks it on a member's behalf, and a member the cold tier rebuilt asks it at other
+   boundaries than its parked path did. Its walks' charges still offer the host its turn. */
+char *listener_act_of(JSContext *ctx, JSValueConst fn)
+{
+    ThreadWorkAnalysis span;
+    char *act;
+
+    thread_work_analysis_begin(&span);
+    act = act_of_read(ctx, fn);
+    thread_work_analysis_end(&span);
+    return act;
+}
+
+char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key),
+                        void *arg, JSValue *fn, char **key)
+{
+    ThreadWorkAnalysis span;
+    char *act;
+
+    thread_work_analysis_begin(&span);
+    act = act_next_read(ctx, skip, arg, fn, key);
+    thread_work_analysis_end(&span);
+    return act;
+}
+
+JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn)
+{
+    ThreadWorkAnalysis span;
+    JSValueConst control;
+
+    thread_work_analysis_begin(&span);
+    control = typed_control_read(ctx, fn);
+    thread_work_analysis_end(&span);
+    return control;
+}
+
+JSValue listener_act_target(JSContext *ctx, JSValueConst fn, JSValue *view)
+{
+    ThreadWorkAnalysis span;
+    JSValue target;
+
+    thread_work_analysis_begin(&span);
+    target = target_read(ctx, fn, view);
+    thread_work_analysis_end(&span);
+    return target;
+}
+
+/* One stint, in its own span: a span is never open across the rest between two stints. */
+int listener_act_walk_step(ListenerActWalk *w, uint64_t nodes,
+                           bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key), void *arg,
+                           JSValue *fn, char **key, char **act)
+{
+    ThreadWorkAnalysis span;
+    int r;
+
+    thread_work_analysis_begin(&span);
+    r = walk_step_read(w, nodes, skip, arg, fn, key, act);
+    thread_work_analysis_end(&span);
+    return r;
+}
+
+char *listener_act_target_locator(JSContext *ctx, lxb_dom_node_t *n)
+{
+    ThreadWorkAnalysis span;
+    char *loc;
+
+    thread_work_analysis_begin(&span);
+    loc = target_locator_read(ctx, n);
+    thread_work_analysis_end(&span);
+    return loc;
 }
