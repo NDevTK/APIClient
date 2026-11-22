@@ -15781,6 +15781,11 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        recipes, so nothing but their re-fires runs in it. */
     DCHECK(!(solve_refires_owed() && recipes && *recipes),
            "a session was handed both a parked residue and recipes to re-fire — they are alternative seedings");
+    /* Named residual. Not covered: a residue is rebuilt whole here, inside qjs_begin, rather than as scheduled
+       work, so its members' rebuild neither yields at the work quantum nor waits for the value order. Next diff
+       builds: each parked member entering the frontier as a written stub of its record, read back when a pick
+       reaches it as a sold member is (engine_sale_restore), after one pass over the records members share.
+       Absence shows as: a resumed session's first step returning long after its qjs_begin on a large residue. */
     if (solve_refires_owed())
         (void)solve_seed_candidates(ctx);
     else if (!(recipes && *recipes && cold_resume(ctx, recipes)))
