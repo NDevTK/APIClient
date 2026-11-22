@@ -436,7 +436,8 @@ static int js_idb_databases_task(JSContext *ctx, void *st, JSValue cb_result, JS
 static const JSTrampStepDef js_idb_databases_task_def = {
     sizeof(IdbDatabasesTask), js_idb_databases_task, NULL, 0, .visit = js_idb_databases_task_visit,
     .algorithm = "Indexed Database §4.3 databases()'s in-parallel steps and the database task that resolves p",
-    .steps = DBT_STEPS
+    .steps = DBT_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 #define DBS_STAGES(X) \

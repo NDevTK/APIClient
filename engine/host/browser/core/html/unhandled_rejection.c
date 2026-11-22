@@ -107,8 +107,8 @@ static int     g_ready;
    structural rather than a policy: this component holds nothing, the promise holds a marker, and the marker
    dies with the promise. It costs nothing in fidelity because membership is only ever ASKED with the promise in
    hand: §8.1.6.4's handle arm is the sole reader, and "is p in global g's set" is exactly "does p carry g's
-   marker". THE MARKER IS THE REALM'S OWN `rejectionhandled` DRIVER, so one read answers both halves of steps
-   7.2-7.4 — whether this global holds it, and which global's task source to queue the fire on. A promise enters
+   marker". THE MARKER IS A PER-REALM TOKEN OBJECT (g_marker_slot), never the realm's `rejectionhandled` driver:
+   the stamp is page-visible, and the driver is a host task's steps no page may call or queue. A promise enters
    at most one set (it rejects once, so it is appended to one global's about-to-be-notified list), which is why
    a single-valued stamp is a set membership and not a lossy one.
    AND IT IS PAGE-VISIBLE, WHICH IS WHY NOTHING HERE ASSERTS ITS ABSENCE. `Object.getOwnPropertySymbols` lists
@@ -157,9 +157,11 @@ static int       g_notify_stepid = -1;
 /* §8.1.6.4 step 7.4's fire, which is a DIFFERENT ALGORITHM from step 4.1's and gets its own machine rather than
    a mode flag on that one: it fires a NON-cancelable event, reports nothing, and appends to nothing. Sharing a
    driver would mean one `.algorithm` string naming two sections, which is the citation defect this component's
-   own header is about. It is per realm for the same reason the notify driver is, and it is ALSO the marker
-   §8.1.3.3's weak set is spelled with — see g_out_key. */
+   own header is about. It is per realm for the same reason the notify driver is. */
 static JSClassID g_handled_slot = JS_INVALID_CLASS_ID;   /* a class id — see g_notify_slot above */
+/* The realm's identity in §8.1.3.3's weak set: a null-prototype object stamped on the promises this global has
+   notified about (see g_out_key). */
+static JSClassID g_marker_slot = JS_INVALID_CLASS_ID;
 static int       g_handled_stepid = -1;
 static void  (*g_report)(JSContext *ctx, JSValueConst reason, RejectionReportEdge edge);
 
@@ -277,26 +279,28 @@ static void rejection_tracker(JSContext *current, JSValueConst promise, JSValueC
         /* Step 7.2, first half — in NO global's set, which is every promise that was never notified about, and
            is the overwhelmingly common shape. Answered without asking the realm anything, so the ordinary path
            costs one own-slot read. */
-        if (!JS_IsFunction(ctx, holder)) { JS_FreeValue(ctx, holder); return; }
-        /* Step 7.2, second half — "THIS global's" set. The marker is the realm's own driver object, so identity
+        if (!JS_IsObject(holder)) { JS_FreeValue(ctx, holder); return; }
+        /* Step 7.2, second half — "THIS global's" set. The marker is the realm's own token object, so identity
            of the two IS the membership test. A promise rejected in another realm carries that realm's marker
            and is not in this one's set, which is §8.1.6.4's own answer: global is the running script's settings
            object's global, never the promise's. */
-        mine = realm_value_get(ctx, g_handled_slot);
+        mine = realm_value_get(ctx, g_marker_slot);
         contains = JS_VALUE_GET_PTR(holder) == JS_VALUE_GET_PTR(mine);
         JS_FreeValue(ctx, holder);
-        if (!contains) { JS_FreeValue(ctx, mine); return; }
+        JS_FreeValue(ctx, mine);
+        if (!contains) return;
         outstanding_remove(ctx, promise);                     /* step 7.3 */
         {
             /* Step 7.4: "queue a global task on the DOM manipulation task source given global to fire an event
                named rejectionhandled at global, with the promise attribute initialized to promise and the
                reason attribute initialized to promise.[[PromiseResult]]" — which is the `reason` this hook was
                handed, read off the promise by call_promise_rejection_tracker. */
+            JSValue driver = realm_value_get(ctx, g_handled_slot);
             JSValueConst argv[2];
             argv[0] = promise; argv[1] = reason;
-            JS_EnqueueCallTask(ctx, mine, 2, argv, TASK_SOURCE_DOM_MANIPULATION);
+            JS_EnqueueCallTask(ctx, driver, 2, argv, TASK_SOURCE_DOM_MANIPULATION);
+            JS_FreeValue(ctx, driver);
         }
-        JS_FreeValue(ctx, mine);
     }
 }
 
@@ -465,14 +469,15 @@ static int js_reject_notify_step(JSContext *ctx, void *st, JSValue cb_result, JS
        this machine runs under was minted per realm, and js_call_c_function enters a C function in the realm
        that defined it. */
     if (!JS_IsPromiseHandled(ctx, promise))
-        outstanding_add(ctx, promise, realm_value_get(ctx, g_handled_slot));
+        outstanding_add(ctx, promise, realm_value_get(ctx, g_marker_slot));
     return JS_STEP_DONE;
 }
 
 static const JSTrampStepDef js_reject_notify_def = {
     sizeof(JSRejectNotify), js_reject_notify_step, NULL, 0, .visit = js_reject_notify_visit,
     .algorithm = "HTML §8.1.4.7 notify about rejected promises — step 4's queued task, one promise",
-    .steps = REJECT_NOTIFY_STEPS
+    .steps = REJECT_NOTIFY_STEPS,
+    .host_steps = 1   /* the realm slot's driver is only ever a queued task's callee */
 };
 
 /* ---- the RETRACTION — §8.1.6.4 step 7.4's queued task ------------------------------------------------------ */
@@ -552,7 +557,8 @@ static int js_reject_handled_step(JSContext *ctx, void *st, JSValue cb_result, J
 static const JSTrampStepDef js_reject_handled_def = {
     sizeof(JSRejectHandled), js_reject_handled_step, NULL, 0, .visit = js_reject_handled_visit,
     .algorithm = "HTML §8.1.6.4 HostPromiseRejectionTracker — step 7.4's queued rejectionhandled fire",
-    .steps = REJECT_HANDLED_STEPS
+    .steps = REJECT_HANDLED_STEPS,
+    .host_steps = 1   /* the realm slot's driver is only ever a queued task's callee */
 };
 
 /* HTML §8.1.4.7 notify about rejected promises, given one global: queue a task per live entry of `realm`'s
@@ -646,6 +652,7 @@ void unhandled_rejection_init(JSContext *ctx)
     g_handled_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_reject_handled_def);
     CHECK(g_handled_stepid >= 0, "no step id for the rejection-handled driver");
     g_handled_slot = realm_value_declare(ctx, "§8.1.6.4 fireRejectionHandled");
+    g_marker_slot = realm_value_declare(ctx, "§8.1.3.3 outstanding rejected promises marker");
     g_ready = 1;
     JS_SetHostPromiseRejectionTracker(JS_GetRuntime(ctx), rejection_tracker, NULL);
     /* THE CONSTRUCTOR'S DECLARATION IS THE AGENT'S — one pool entry per member; every realm's interface object
@@ -661,6 +668,7 @@ void unhandled_rejection_init(JSContext *ctx)
     agent_state_realm_slot("unhandled_rejection", &g_notify_slot, "§8.1.4.7's notifyRejected realm slot");
     agent_state_id("unhandled_rejection", &g_notify_stepid, "§8.1.4.7's notification driver machine");
     agent_state_realm_slot("unhandled_rejection", &g_handled_slot, "§8.1.6.4's fireRejectionHandled realm slot");
+    agent_state_realm_slot("unhandled_rejection", &g_marker_slot, "§8.1.3.3's weak-set marker realm slot");
     agent_state_id("unhandled_rejection", &g_handled_stepid, "§8.1.6.4's rejectionhandled driver machine");
     agent_state_class("unhandled_rejection", &g_pre_class, "§8.1.4.7's PromiseRejectionEvent class");
     agent_state_id("unhandled_rejection", &g_id_pre_ctor, "§8.1.4.7's PromiseRejectionEvent constructor declaration");
@@ -715,12 +723,16 @@ void unhandled_rejection_install_realm(JSContext *ctx)
         realm_value_set(ctx, g_notify_slot, fn);
     }
     {
-        /* AND THE RETRACTION'S, which is this realm's IDENTITY as well as its driver: §8.1.3.3's weak set is
-           spelled as this object stamped on the promises this global has notified about, so a realm without it
-           is a realm whose set can never be joined and whose reports can never be taken back. */
         JSValue fn = JS_NewCFunction2(ctx, NULL, "fireRejectionHandled", 2, JS_CFUNC_step, g_handled_stepid);
         CHECK(!JS_IsException(fn), "the rejection-handled driver could not be allocated");
         realm_value_set(ctx, g_handled_slot, fn);
+    }
+    {
+        /* This realm's identity in §8.1.3.3's weak set: without it the set can never be joined and its reports
+           never taken back. */
+        JSValue marker = JS_NewObjectProto(ctx, JS_NULL);
+        CHECK(!JS_IsException(marker), "the outstanding rejected promises marker could not be allocated");
+        realm_value_set(ctx, g_marker_slot, marker);
     }
     {
         /* WEB IDL §3.7.1's INTERFACE OBJECT AND §3.8's STEP 3.1.3 FOR ITS NAME. §8.1.4.7 declares no
@@ -778,13 +790,14 @@ void unhandled_rejection_free(JSRuntime *rt)
     /* THE TWO REGISTRATIONS, GIVEN BACK. They name a realm slot and a step machine in a runtime that is going
        away — but they are also what the init above would find set, and this file's own paragraph about the
        early-return is the argument for why leaving them is not harmless. */
-    /* FOUR STATEMENTS AND NOT TWO: a chained assignment gives every target the ONE value on its right, and
+    /* One statement per target: a chained assignment gives every target the ONE value on its right, and
        the slots' pre-declaration value is JS_INVALID_CLASS_ID while the step ids' is `-1`. Chained, a `-1`
        would reach a JSClassID as 0xFFFFFFFF, which is the wild index the type exists to make unspellable. */
     g_notify_slot = JS_INVALID_CLASS_ID;
     g_notify_stepid = -1;
     g_handled_slot = JS_INVALID_CLASS_ID;
     g_handled_stepid = -1;
+    g_marker_slot = JS_INVALID_CLASS_ID;
     /* AND THE CLASS WITH ITS CONSTRUCTOR'S POOL ENTRY. The class is registered in `rt`, which is going away;
        the pool entry names a member declaration of an agent that is going away. Neither is freed by anything —
        what makes leaving them wrong is that both are READ by the next agent, the class id by `JS_NewClassID`

@@ -1282,7 +1282,8 @@ static const JSTrampStepDef js_io_notify_def = {
        and must be delivered back to step() instead of tearing the task down. */
     .catches_abrupt = 1, .visit = js_io_notify_visit,
     .algorithm = "INTERSECTION OBSERVER §3.2.5 notify intersection observers",
-    .steps = IO_NOTIFY_STEPS
+    .steps = IO_NOTIFY_STEPS,
+    .host_steps = 1   /* the realm slot's driver is only ever a queued task's callee */
 };
 
 /* ---- §2.2's ATTRIBUTES ------------------------------------------------------------------------------------ */

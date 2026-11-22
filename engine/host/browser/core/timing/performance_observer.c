@@ -569,7 +569,8 @@ static const JSTrampStepDef js_po_notify_def = {
        VALUE and must be delivered back to step() instead of tearing the task down. */
     .catches_abrupt = 1, .visit = js_po_notify_visit,
     .algorithm = "PERFORMANCE TIMELINE §5.3 queue the PerformanceObserver task",
-    .steps = PO_NOTIFY_STEPS
+    .steps = PO_NOTIFY_STEPS,
+    .host_steps = 1   /* the realm slot's driver is only ever a queued task's callee */
 };
 
 /* §5.3 Queue the PerformanceObserver task, given relevantGlobal — which here is `ctx`, the realm the caller is

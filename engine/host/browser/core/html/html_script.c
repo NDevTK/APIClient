@@ -149,7 +149,8 @@ static const JSTrampStepDef script_err_def = {
     sizeof(ScriptErrTask), script_err_step, NULL, 0,
     .visit = script_err_visit,
     .algorithm = "HTML §4.12.1.1 Processing model — a queued element task on the DOM manipulation task source",
-    .steps = script_err_steps
+    .steps = script_err_steps,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 void html_script_queue_error(JSContext *ctx, lxb_dom_element_t *el)

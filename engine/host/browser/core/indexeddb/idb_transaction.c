@@ -78,7 +78,7 @@
 #define TX_HANDLES     "handles"      /* §2.2.1's one-handle-per-store set, keyed by the STORE — see below */
 #define TX_CHANGES     "changes"      /* §5.5 step 2's changes made to the database — see the header */
 #define TX_START       "start"        /* §2.7.1 Transaction lifecycle's `started`, as the three moments below */
-#define TX_HELD        "held"         /* §2.7 Transactions' requests kept track of until this one starts */
+#define TX_HELD        "held"         /* §2.7's held requests, as (request, operation) pairs — see below */
 #define TX_COMMIT      "commit"       /* §5.4 Committing a transaction step 2's in-parallel block — see below */
 
 /* §2.7.1 TRANSACTION LIFECYCLE's START, as the THREE moments its own sentence has: a transaction is created
@@ -465,8 +465,8 @@ void idb_transaction_set_state(JSContext *ctx, JSValueConst tx, int state)
         JS_FreeValue(ctx, changes);
         /* AND SO IS §2.7'S LIST OF HELD REQUEST TASKS, at the same door and for the same reason. A transaction
            can be aborted "even if the transaction ... hasn't yet started", and one with no requests commits
-           from §2.7.1's cleanup without ever starting — either way its held tasks will never be queued, and
-           each one owns §5.6's operation closure and through it the value the page asked to store. §5.5 step 6
+           from §2.7.1's cleanup without ever starting — either way its held requests will never be queued, and
+           each holds §5.6's operation closure and through it the value the page asked to store. §5.5 step 6
            has already queued every one of those requests its own AbortError task, so nothing here is lost. */
         {
             JSValue held = tx_field(ctx, tx, TX_HELD);
@@ -817,7 +817,8 @@ static int js_idb_tx_complete_step(JSContext *ctx, void *st, JSValue cb_result, 
 
 static const JSTrampStepDef js_idb_tx_complete_def = {
     sizeof(JSIdbTxFireState), js_idb_tx_complete_step, NULL, 0, .visit = js_idb_tx_fire_visit,
-    .algorithm = "Indexed Database §5.4's commit-a-transaction database task", .steps = TXC_STEPS
+    .algorithm = "Indexed Database §5.4's commit-a-transaction database task", .steps = TXC_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* §5.4 step 2's IN-PARALLEL BLOCK, ASKED. Step 2.1 is a wait, so this is the block making its own progress: it
@@ -915,7 +916,8 @@ static int js_idb_tx_abort_step(JSContext *ctx, void *st, JSValue cb_result, JSV
 
 static const JSTrampStepDef js_idb_tx_abort_def = {
     sizeof(JSIdbTxFireState), js_idb_tx_abort_step, NULL, 0, .visit = js_idb_tx_fire_visit,
-    .algorithm = "Indexed Database §5.5's abort-a-transaction database task", .steps = TXA_STEPS
+    .algorithm = "Indexed Database §5.5's abort-a-transaction database task", .steps = TXA_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 void idb_transaction_abort(JSContext *ctx, JSValueConst tx, JSValue error)
@@ -1046,10 +1048,10 @@ static void idb_transaction_cleanup(JSContext *ctx)
  * been started. Until the transaction is started the implementation must not execute these requests; however,
  * the implementation must keep track of the requests and their order."
  *
- * SO THE QUEUE IS THE REQUESTS' TASKS, HELD ON THE TRANSACTION — not a queue of transactions and not a gate
- * asked per operation. §5.6 Asynchronously executing a request mints its task where the request is placed,
- * because that is what carries the right operands; the transaction then decides whether that task may be
- * EXECUTED, and releases every held one in placement order when it starts. Nothing polls, because §2.7.2's
+ * SO THE QUEUE IS THE REQUESTS, HELD ON THE TRANSACTION — not a queue of transactions and not a gate asked per
+ * operation. §5.6 Asynchronously executing a request hands over its operands where the request is placed,
+ * because that is what makes them the right ones; the transaction then decides whether the request's task may
+ * be EXECUTED, and mints and queues every held one in placement order when it starts. Nothing polls, because §2.7.2's
  * constraints are stated over the earlier transactions that "are not finished" — so the only event that can
  * change the answer is a transaction LEAVING §2.7's live set, and that one line asks again for everything still
  * waiting. */
@@ -1172,7 +1174,8 @@ static int js_idb_tx_start_step(JSContext *ctx, void *st, JSValue cb_result, JSV
 static const JSTrampStepDef js_idb_tx_start_def = {
     sizeof(JSIdbTxStartState), js_idb_tx_start_step, NULL, 0, .visit = js_idb_tx_start_visit,
     .algorithm = "Indexed Database §2.7.1 Transaction lifecycle's start-the-transaction database task",
-    .steps = TXS_STEPS
+    .steps = TXS_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* The middle moment of §2.7.1 Transaction lifecycle's sentence. A transaction whose constraints cannot yet be
@@ -1214,6 +1217,15 @@ bool idb_transaction_started(JSContext *ctx, JSValueConst tx)
     return tx_int(ctx, tx, TX_START) == TX_START_YES;
 }
 
+/* §5.6 step 5's database task for one placed request, queued on the one task queue. */
+static void tx_queue_request_task(JSContext *ctx, JSValueConst req, JSValueConst operation)
+{
+    JSValue fn = idb_request_task_new(ctx, req, operation);
+
+    JS_EnqueueCallTask(ctx, fn, 0, NULL, TASK_SOURCE_DATABASE_ACCESS);
+    JS_FreeValue(ctx, fn);
+}
+
 void idb_transaction_start(JSContext *ctx, JSValueConst tx)
 {
     JSValue held;
@@ -1240,35 +1252,40 @@ void idb_transaction_start(JSContext *ctx, JSValueConst tx)
     held = tx_field(ctx, tx, TX_HELD);
     DCHECK(JS_IsArray(held), "a transaction carried no list of held request tasks");
     n = tx_array_len(ctx, held);
-    for (i = 0; i < n; i++) {
-        JSValue fn = JS_GetPropertyUint32(ctx, held, i);
+    DCHECK(n % 2 == 0, "§2.7's held requests are (request, operation) pairs and the list has an odd length");
+    for (i = 0; i < n; i += 2) {
+        JSValue req = JS_GetPropertyUint32(ctx, held, i), op = JS_GetPropertyUint32(ctx, held, i + 1);
 
-        DCHECK(JS_IsFunction(ctx, fn), "§2.7's list of held request tasks held something that is not one");
-        JS_EnqueueCallTask(ctx, fn, 0, NULL, TASK_SOURCE_DATABASE_ACCESS);
-        JS_FreeValue(ctx, fn);
+        tx_queue_request_task(ctx, req, op);
+        JS_FreeValue(ctx, req);
+        JS_FreeValue(ctx, op);
     }
     JS_SetPropertyStr(ctx, held, "length", JS_NewInt32(ctx, 0));
     JS_FreeValue(ctx, held);
 }
 
-void idb_transaction_queue_request_task(JSContext *ctx, JSValueConst tx, JSValueConst task)
+void idb_transaction_queue_request_task(JSContext *ctx, JSValueConst tx, JSValueConst req, JSValueConst operation)
 {
     JSValue held;
+    uint32_t n;
 
     DCHECK(idb_transaction_is(tx), "a §5.6 request task was queued against something that is not a transaction");
-    DCHECK(JS_IsFunction(ctx, task), "a §5.6 request task that is not callable was queued");
+    DCHECK(idb_request_is(req), "a §5.6 request task was queued for something that is not a request");
+    DCHECK(JS_IsFunction(ctx, operation), "a §5.6 request task was queued with an operation that is not callable");
     DCHECK(idb_transaction_state(ctx, tx) != IDB_TX_FINISHED,
            "a request was placed against a FINISHED transaction — §5.6 step 2 asserts the state is active, and "
            "§4.6's members report a \"TransactionInactiveError\" before this algorithm is reached");
     if (idb_transaction_started(ctx, tx)) {
-        JS_EnqueueCallTask(ctx, task, 0, NULL, TASK_SOURCE_DATABASE_ACCESS);
+        tx_queue_request_task(ctx, req, operation);
         return;
     }
     held = tx_field(ctx, tx, TX_HELD);
     DCHECK(JS_IsArray(held), "a transaction carried no list of held request tasks");
-    /* A DEFINE and not an assignment, for core/idl_slots.h's sibling rule — the same reason the request list
-       and the change list are written with one. */
-    JS_DefinePropertyValueUint32(ctx, held, tx_array_len(ctx, held), JS_DupValue(ctx, task), JS_PROP_C_W_E);
+    /* The operands and not the task: the slot record is page-visible, and the task is a host step no page may
+       call. A DEFINE and not an assignment, for core/idl_slots.h's sibling rule. */
+    n = tx_array_len(ctx, held);
+    JS_DefinePropertyValueUint32(ctx, held, n, JS_DupValue(ctx, req), JS_PROP_C_W_E);
+    JS_DefinePropertyValueUint32(ctx, held, n + 1, JS_DupValue(ctx, operation), JS_PROP_C_W_E);
     JS_FreeValue(ctx, held);
 }
 

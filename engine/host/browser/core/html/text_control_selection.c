@@ -312,7 +312,8 @@ static const JSTrampStepDef js_tcs_select_def = {
     sizeof(TcsSelectTask), js_tcs_select_step, NULL, 0,
     .visit = js_tcs_select_visit,
     .algorithm = "HTML §4.10.20 set the selection range",
-    .steps = TCS_SELECT_STEPS
+    .steps = TCS_SELECT_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 static void tcs_queue_select_event(JSContext *ctx, JSValueConst wrap)

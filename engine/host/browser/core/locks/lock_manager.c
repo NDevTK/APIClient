@@ -443,7 +443,8 @@ static int lk_grant_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
 static const JSTrampStepDef lk_grant_def = {
     sizeof(LkGrant), lk_grant_step, NULL, 1, .visit = lk_grant_visit,
     .algorithm = "Web Locks API §4.4's enqueued grant steps / §4.1's ifAvailable arm",
-    .steps = LK_GRANT_STEPS
+    .steps = LK_GRANT_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* ENQUEUE ONE OF THEM. `lock` is JS_NULL for §4.1's ifAvailable arm and the lock record for §4.4's grant;

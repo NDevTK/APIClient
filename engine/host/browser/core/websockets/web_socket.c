@@ -275,7 +275,8 @@ static const JSTrampStepDef js_ws_task_def = {
     sizeof(WsTask), js_ws_task_step, NULL, 0,
     .visit = js_ws_task_visit,
     .algorithm = "WebSockets §4 a task on the WebSocket task source",
-    .steps = WS_TASK_STEPS
+    .steps = WS_TASK_STEPS,
+    .host_steps = 1   /* g_task_fn is only ever a queued task's callee */
 };
 
 /* WebSockets §4: "When the WebSocket connection is closed, possibly cleanly, the user agent must queue a task". Once

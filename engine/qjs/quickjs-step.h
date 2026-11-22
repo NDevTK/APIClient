@@ -413,11 +413,8 @@ typedef struct JSTrampStepDef {
        reach: a task's callee the host mints, or a request one of those makes (the engine's §2.9 dispatcher). Its
        frame is therefore no JavaScript execution context, which is what step_checkpoint_run asks of the chain
        under a returning callback. js_enqueue_call refuses one as a microtask's callee, so a checkpoint is never
-       asked from inside one.
-       Named residual. Not covered: task callees that fire events in place but do not declare this, under which a
-       returning listener sees a non-empty stack. Next diff builds: the declaration on each internally minted
-       task callee JS_EnqueueCallTask is handed. Absence shows as: a microtask a listener of such a task's event
-       queued running after a later listener of the same task. */
+       asked from inside one. A host function stored where page code can read it (a page-visible slot record) is
+       not one: its record holds the operands instead, and the task is minted when it is queued. */
     uint8_t host_steps;
 } JSTrampStepDef;
 

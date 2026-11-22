@@ -55,6 +55,10 @@ JSValue idb_request_execute(JSContext *ctx, JSValueConst source, JSValueConst tr
 JSValue idb_request_execute_into(JSContext *ctx, JSValueConst source, JSValueConst transaction,
                                  JSValueConst operation, JSValueConst request);
 
+/* §5.6 step 5's database task for `req` and `operation` (both BORROWED): a step closure, OWNED, that only
+   idb_transaction_queue_request_task mints and queues, so no page code can reach it. */
+JSValue idb_request_task_new(JSContext *ctx, JSValueConst req, JSValueConst operation);
+
 /* §5.5's abort-a-transaction step 6, for ONE request of the aborted transaction's request list: "abort the
    steps to asynchronously execute a request for request, set request's processed flag to true, and queue a
    database task to [set done, set result to undefined, set error to a newly created AbortError DOMException,

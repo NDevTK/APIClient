@@ -409,7 +409,8 @@ static const JSTrampStepDef link_task_def = {
     .algorithm = "HTML §4.2.4 \"The link element\" — the task that fires a linked resource's `load` or "
                  "`error` (§4.6.8.20 Link type \"preload\"'s response steps, §4.6.8.12 Link type "
                  "\"modulepreload\"'s step 3 and step 14)",
-    .steps = link_task_steps
+    .steps = link_task_steps,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* `src` IS §8.1.7.1's TASK SOURCE AND IS THE CALLER'S, because the two algorithms this one task serves do not

@@ -49,10 +49,11 @@ JSValue idb_transaction_new(JSContext *ctx, JSValueConst connection, JSValue sco
  * transaction reaches it through the database task the creation queued. It asserts §2.7.2 rather than
  * believing it, which is where §5.1 Opening a database connection step 10's wait for every connection to close
  * gets checked. `idb_transaction_queue_request_task` is the one door §5.6's task goes through, so there is no
- * call site left that could queue one without asking; `task` is BORROWED. */
+ * call site left that could queue one without asking; `req` and `operation` are BORROWED, and the transaction
+ * holds them rather than the task, which is minted when it is queued. */
 void idb_transaction_start(JSContext *ctx, JSValueConst tx);
 bool idb_transaction_started(JSContext *ctx, JSValueConst tx);
-void idb_transaction_queue_request_task(JSContext *ctx, JSValueConst tx, JSValueConst task);
+void idb_transaction_queue_request_task(JSContext *ctx, JSValueConst tx, JSValueConst req, JSValueConst operation);
 
 /* §4.9's step 8, "set transaction's cleanup event loop to the current event loop" — declared separately from
    the creation because §2.7 says a transaction only OPTIONALLY has one: §4.9's `transaction()` gives one (so a

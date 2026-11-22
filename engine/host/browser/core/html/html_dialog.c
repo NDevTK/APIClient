@@ -890,7 +890,8 @@ static const JSTrampStepDef js_dialog_toggle_def = {
     sizeof(DialogToggleTask), js_dialog_toggle_step, NULL, 0,
     .visit = js_dialog_toggle_visit,
     .algorithm = "HTML §4.11.4 the dialog toggle event task",
-    .steps = DIALOG_TOGGLE_STEPS
+    .steps = DIALOG_TOGGLE_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 static void dialog_queue_toggle_task(JSContext *ctx, JSValueConst element, const char *old_state,

@@ -521,7 +521,8 @@ static int js_fr_task_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
 static const JSTrampStepDef js_fr_task_def = {
     sizeof(FrTask), js_fr_task_step, NULL, 0, .visit = js_fr_task_visit,
     .algorithm = "File API §6.1 The File Reading Task Source's task for §6.2's read operation",
-    .steps = FR_TASK_STEPS
+    .steps = FR_TASK_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* Queue ONE of step 10's tasks. The handle is what §6.2.3.5 step 3 removes it by. */

@@ -1327,7 +1327,8 @@ static const JSTrampStepDef TT_DEF = {
     .catches_abrupt = 1,
     .visit = tt_visit,
     .algorithm = "HTML §8.7 Timers timer initialization steps step 9's task",
-    .steps = TT_STEPS
+    .steps = TT_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* FIRE THE EARLIEST DUE TIMER — the event loop's own step, and the reason it is not a queued task.

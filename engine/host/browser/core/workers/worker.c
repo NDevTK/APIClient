@@ -140,7 +140,8 @@ static const JSTrampStepDef worker_error_def = {
     sizeof(WorkerErrorTask), worker_error_step, NULL, 0,
     .visit = worker_error_visit,
     .algorithm = "HTML §10.2.4 run a worker — the task that fires `error` at a Worker whose script is null",
-    .steps = WORKER_ERROR_STEPS
+    .steps = WORKER_ERROR_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 static void worker_queue_error(JSContext *ctx, JSValueConst worker)
@@ -247,7 +248,8 @@ static const JSTrampStepDef worker_report_def = {
     sizeof(WorkerReportTask), worker_report_step, worker_report_fini, 0,
     .visit = worker_report_visit,
     .algorithm = "HTML §8.1.4.6 report an exception — step 7.2's task at a dedicated worker's owner",
-    .steps = WORKER_REPORT_STEPS
+    .steps = WORKER_REPORT_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* Step 7.2's queue, handed to core/events/report_exception.c: `wctx` is the realm whose global implements

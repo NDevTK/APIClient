@@ -2215,7 +2215,8 @@ static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_loa
                                                 .visit = js_nav_load_visit,
                                                 .algorithm = NAV_LOAD_ALGORITHM,
                                                 .steps = NAV_LOAD_STEPS,
-                                                .unforkable = js_nav_load_unforkable };
+                                                .unforkable = js_nav_load_unforkable,
+                                                .host_steps = 1 /* minted only as a queued task's callee */ };
 static int g_nav_load_stepid = -1;
 
 /* `inherit_policy` is HTML §7.1.7's CLONE OF THE INITIATING DOCUMENT'S POLICY CONTAINER, and WHOSE it is

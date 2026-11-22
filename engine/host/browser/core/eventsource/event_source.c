@@ -307,7 +307,8 @@ static const JSTrampStepDef es_task_def = {
     sizeof(EsTask), js_es_task_step, NULL, 0,
     .visit = js_es_task_visit,
     .algorithm = "HTML §9.2.3 a task on the remote event task source",
-    .steps = ES_TASK_STEPS
+    .steps = ES_TASK_STEPS,
+    .host_steps = 1   /* g_task_fn is only ever a queued task's callee */
 };
 
 /* §9.2.3 reestablish the connection. Step 1 queues its task now; steps 2-4 wait the reconnection time on the

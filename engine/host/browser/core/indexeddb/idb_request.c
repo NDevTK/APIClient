@@ -496,7 +496,8 @@ static const JSTrampStepDef js_idb_req_def = {
     .catches_abrupt = 1, .visit = js_idb_req_visit,
     .algorithm = "Indexed Database §5.6's asynchronously execute a request, ending in §5.9's fire a success "
                  "event or §5.10's fire an error event",
-    .steps = RQX_STEPS
+    .steps = RQX_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee (idb_request_task_new) */
 };
 
 JSValue idb_request_execute(JSContext *ctx, JSValueConst source, JSValueConst transaction,
@@ -510,8 +511,7 @@ JSValue idb_request_execute(JSContext *ctx, JSValueConst source, JSValueConst tr
 JSValue idb_request_execute_into(JSContext *ctx, JSValueConst source, JSValueConst transaction,
                                  JSValueConst operation, JSValueConst request)
 {
-    JSValueConst data[2];
-    JSValue req, fn;
+    JSValue req;
 
     /* §5.6 step 2: "Assert: transaction's state is active." A request may only be made against an active
        transaction, which is §2.7.1's whole reason for having the state: `store.get()` from a `setTimeout`
@@ -560,13 +560,21 @@ JSValue idb_request_execute_into(JSContext *ctx, JSValueConst source, JSValueCon
        the transaction has started while still requiring the implementation to keep the requests and their
        order — so the task carries its operands from this line (which is what makes them the right ones) and
        waits on the transaction rather than in the queue. */
+    idb_transaction_queue_request_task(ctx, transaction, req, operation);
+    return req;   /* §5.6's last step: "Return request." */
+}
+
+JSValue idb_request_task_new(JSContext *ctx, JSValueConst req, JSValueConst operation)
+{
+    JSValueConst data[2];
+    JSValue fn;
+
+    DCHECK(g_exec_stepid >= 0, "a §5.6 request task was minted before idb_request_init registered its machine");
     data[RQ_CD_REQUEST] = req;
     data[RQ_CD_OPERATION] = operation;
     fn = JS_NewStepClosure(ctx, g_exec_stepid, 0, 2, data);
     CHECK(!JS_IsException(fn), "IndexedDB: §5.6's request task could not be minted");
-    idb_transaction_queue_request_task(ctx, transaction, fn);
-    JS_FreeValue(ctx, fn);
-    return req;   /* §5.6's last step: "Return request." */
+    return fn;
 }
 
 /* ---- §5.5 step 6's per-request database task ------------------------------------------------------------ */
@@ -648,7 +656,8 @@ static int js_idb_req_abort_step(JSContext *ctx, void *st, JSValue cb_result, JS
 
 static const JSTrampStepDef js_idb_req_abort_def = {
     sizeof(JSIdbReqAbortState), js_idb_req_abort_step, NULL, 0, .visit = js_idb_req_abort_visit,
-    .algorithm = "Indexed Database §5.5 step 6's per-request database task", .steps = RQA_STEPS
+    .algorithm = "Indexed Database §5.5 step 6's per-request database task", .steps = RQA_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 void idb_request_abort(JSContext *ctx, JSValueConst request)

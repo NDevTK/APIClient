@@ -699,7 +699,8 @@ static const JSTrampStepDef media_task_def = {
     sizeof(MediaTask), media_task_step, NULL, 0,
     .visit = media_task_visit,
     .algorithm = "HTML §4.8.11 the media element event task source",
-    .steps = MEDIA_TASK_STEPS
+    .steps = MEDIA_TASK_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* QUEUE ONE. `events` and `promises` are CONSUMED.

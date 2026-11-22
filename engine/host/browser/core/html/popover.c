@@ -753,7 +753,8 @@ static const JSTrampStepDef js_popover_toggle_def = {
     sizeof(PopoverToggleTask), js_popover_toggle_step, NULL, 0,
     .visit = js_popover_toggle_visit,
     .algorithm = "HTML §6.12 The popover attribute's popover toggle event task",
-    .steps = POPOVER_TOGGLE_STEPS
+    .steps = POPOVER_TOGGLE_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 static void popover_queue_toggle_task(JSContext *ctx, JSValueConst element, const char *old_state,

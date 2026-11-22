@@ -1407,7 +1407,8 @@ static const JSTrampStepDef js_update_rendering_def = {
     .catches_abrupt = 1,   /* §8.12 Animation frames step 3 and §2.9 invoke the page's code with "report": a throw is a VALUE */
     .visit = js_update_rendering_visit,
     .algorithm = "HTML §8.1.7.3 update the rendering — the rendering task source's task",
-    .steps = UPDATE_RENDERING_STEPS
+    .steps = UPDATE_RENDERING_STEPS,
+    .host_steps = 1   /* the realm slot's driver is only ever a queued task's callee */
 };
 
 /* ---- the in-parallel loop --------------------------------------------------------------------------------- */

@@ -420,7 +420,8 @@ static const JSTrampStepDef csp_task_def = {
     sizeof(CspTask), csp_task_step, NULL, 0,
     .visit = csp_task_visit,
     .algorithm = "CSP §5.5 Report a violation — the task step 3 queues",
-    .steps = csp_task_steps
+    .steps = csp_task_steps,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 void csp_violation_init(JSContext *ctx)

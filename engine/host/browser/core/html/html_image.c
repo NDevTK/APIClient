@@ -602,7 +602,8 @@ static const JSTrampStepDef img_task_def = {
     .visit = img_task_visit,
     .algorithm = "HTML §4.8.4.3.5 Updating the image data — a queued element task on the DOM manipulation "
                  "task source",
-    .steps = img_task_steps
+    .steps = img_task_steps,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* "Queue an element task on the DOM manipulation task source given the img element and the following steps:

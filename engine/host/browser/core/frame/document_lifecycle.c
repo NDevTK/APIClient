@@ -834,34 +834,41 @@ static void js_close_visit(JSContext *ctx, void *st, JSStepVisit *v)
 static const JSTrampStepDef js_bu_descend_def = { sizeof(DescendState), js_descend_step, NULL,
                                                   LC_BEFOREUNLOAD, .visit = js_descend_visit,
                                                   .algorithm = "HTML §7.4.2.4 check if unloading is canceled",
-                                                  .steps = BU_DESCEND_STEPS };
+                                                  .steps = BU_DESCEND_STEPS,
+                                                  .host_steps = 1 /* minted only as a queued task's callee */ };
 static const JSTrampStepDef js_unload_descend_def = { sizeof(DescendState), js_descend_step, NULL,
                                                       LC_UNLOAD, .visit = js_descend_visit,
                                                       .algorithm = "HTML §7.5.9 unload a document and its "
                                                                    "descendants, steps 2-5",
-                                                      .steps = UNLOAD_DESCEND_STEPS };
+                                                      .steps = UNLOAD_DESCEND_STEPS,
+                                                      .host_steps = 1 /* minted only as a queued task's callee */ };
 static const JSTrampStepDef js_destroy_descend_def = { sizeof(DescendState), js_descend_step, NULL,
                                                        LC_DESTROY, .visit = js_descend_visit,
                                                        .algorithm = "HTML §7.5.10 destroy a document and its "
                                                                     "descendants, steps 2-5",
-                                                       .steps = DESTROY_DESCEND_STEPS };
+                                                       .steps = DESTROY_DESCEND_STEPS,
+                                                       .host_steps = 1 /* minted only as a queued task's callee */ };
 static const JSTrampStepDef js_beforeunload_def = { sizeof(BeforeUnloadState), js_beforeunload_step,
                                                     NULL, 0, .visit = js_beforeunload_visit,
                                                     .algorithm = "HTML §7.4.2.4 the steps to fire beforeunload",
-                                                    .steps = BEFOREUNLOAD_STEPS };
+                                                    .steps = BEFOREUNLOAD_STEPS,
+                                                    .host_steps = 1 /* minted only as a queued task's callee */ };
 static const JSTrampStepDef js_unload_def = { sizeof(UnloadState), js_unload_step, NULL, 0,
                                               .visit = js_unload_visit,
                                               .algorithm = "HTML §7.5.9 unload a document",
-                                              .steps = UNLOAD_STEPS };
+                                              .steps = UNLOAD_STEPS,
+                                              .host_steps = 1 /* minted only as a queued task's callee */ };
 static const JSTrampStepDef js_self_destroy_def = { sizeof(SelfDestroyState), js_self_destroy_step,
                                                     NULL, 0, .visit = js_self_destroy_visit,
                                                     .algorithm = "HTML §7.5.10 destroy a document and its "
                                                                  "descendants, step 6",
-                                                    .steps = SELF_DESTROY_STEPS };
+                                                    .steps = SELF_DESTROY_STEPS,
+                                                    .host_steps = 1 /* minted only as a queued task's callee */ };
 static const JSTrampStepDef js_close_def = { sizeof(CloseState), js_close_step, NULL, 0,
                                              .visit = js_close_visit,
                                              .algorithm = "HTML §7.3 definitely close a top-level traversable",
-                                             .steps = CLOSE_STEPS };
+                                             .steps = CLOSE_STEPS,
+                                             .host_steps = 1 /* minted only as a queued task's callee */ };
 
 /* The fan-out and the body for each operation, in the operation's own order — one table so that adding an
    operation is one row rather than three switches that can disagree about which body belongs to which walk. */

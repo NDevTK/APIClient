@@ -1389,7 +1389,8 @@ static void plan_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 static const JSTrampStepDef plan_def = {
     sizeof(PlanTask), plan_step, NULL, 0, .visit = plan_visit,
     .algorithm = "HTML §4.10.22.3 Form submission algorithm — plan to navigate's queued element task",
-    .steps = plan_steps
+    .steps = plan_steps,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* PLAN TO NAVIGATE, steps 1-5: the referrer policy, the replacement of a planned navigation still queued, and the

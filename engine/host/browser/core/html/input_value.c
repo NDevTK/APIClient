@@ -1038,7 +1038,8 @@ static const JSTrampStepDef js_input_files_def = {
     sizeof(InputFilesTask), js_input_files_step, NULL, 0,
     .visit = js_input_files_visit,
     .algorithm = "HTML §4.10.5.1.17 update the file selection",
-    .steps = INPUT_FILES_STEPS
+    .steps = INPUT_FILES_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 void input_files_update(JSContext *ctx, JSValueConst wrap, JSValueConst files)

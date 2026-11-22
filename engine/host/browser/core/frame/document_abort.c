@@ -135,7 +135,8 @@ static const JSTrampStepDef abort_kid_def = {
     sizeof(AbortKidRun), abort_kid_step, NULL, 0,
     .visit = abort_kid_visit,
     .algorithm = "HTML §7.5.11 abort a document and its descendants step 3's task",
-    .steps = abort_kid_steps
+    .steps = abort_kid_steps,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 static int g_abort_kid_stepid = -1;

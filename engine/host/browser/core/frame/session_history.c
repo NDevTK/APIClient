@@ -2262,7 +2262,8 @@ static int js_sh_traverse_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
 static const JSTrampStepDef js_sh_traverse_def = {
     sizeof(SHTraverseState), js_sh_traverse_step, NULL, 0, .visit = js_sh_traverse_visit,
     .algorithm = SH_APPLY_ALGORITHM,
-    .steps = SH_APPLY_STEPS
+    .steps = SH_APPLY_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 static int g_traverse_stepid = -1;
 

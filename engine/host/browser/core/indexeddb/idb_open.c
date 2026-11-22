@@ -822,7 +822,8 @@ static int js_idb_open_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
 static const JSTrampStepDef js_idb_open_def = {
     sizeof(JSIdbOpenState), js_idb_open_step, NULL, 0, .visit = js_idb_open_visit,
     .algorithm = "Indexed Database §5.1's open a database connection, steps 4 through 10.6",
-    .steps = OPN_STEPS
+    .steps = OPN_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* WHICH MACHINE CONTINUES AN ENTRY THAT HAS FINISHED WAITING FOR CONNECTIONS TO CLOSE. §5.1 step 10.5's
@@ -1051,7 +1052,8 @@ static int js_idb_delete_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
 
 static const JSTrampStepDef js_idb_delete_def = {
     sizeof(JSIdbOpenState), js_idb_delete_step, NULL, 0, .visit = js_idb_open_visit,
-    .algorithm = "Indexed Database §5.3's delete a database, steps 4 through 9", .steps = DEL_STEPS
+    .algorithm = "Indexed Database §5.3's delete a database, steps 4 through 9", .steps = DEL_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* ---- §5.3's DELETE A DATABASE, steps 10 through 12 --------------------------------------------------------- */
@@ -1098,7 +1100,8 @@ static int js_idb_delete_finish_step(JSContext *ctx, void *st, JSValue cb_result
 
 static const JSTrampStepDef js_idb_delete_finish_def = {
     sizeof(JSIdbOpenState), js_idb_delete_finish_step, NULL, 0, .visit = js_idb_open_visit,
-    .algorithm = "Indexed Database §5.3's delete a database, steps 10 through 12", .steps = DELFIN_STEPS
+    .algorithm = "Indexed Database §5.3's delete a database, steps 10 through 12", .steps = DELFIN_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* ---- §5.7's UPGRADE A DATABASE ----------------------------------------------------------------------------- */
@@ -1267,7 +1270,8 @@ static int js_idb_upgrade_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
 
 static const JSTrampStepDef js_idb_upgrade_def = {
     sizeof(JSIdbOpenState), js_idb_upgrade_step, NULL, 0, .visit = js_idb_open_visit,
-    .algorithm = "Indexed Database §5.7's upgrade a database", .steps = UPG_STEPS
+    .algorithm = "Indexed Database §5.7's upgrade a database", .steps = UPG_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* §5.7 step 11's rendezvous. The transaction names its own open request; the ENTRY is the head of that
@@ -1475,7 +1479,8 @@ static int js_idb_result_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
 static const JSTrampStepDef js_idb_result_def = {
     sizeof(JSIdbOpenState), js_idb_result_step, NULL, 0, .visit = js_idb_open_visit,
     .algorithm = "Indexed Database §5.1 steps 10.7-10.8 and §4.3's open() completion task",
-    .steps = RES_STEPS
+    .steps = RES_STEPS,
+    .host_steps = 1   /* minted only as a queued task's callee */
 };
 
 /* ---- §4.3's open() and deleteDatabase(), everything after their synchronous steps -------------------------- */

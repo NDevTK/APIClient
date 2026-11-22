@@ -250,7 +250,8 @@ static const JSTrampStepDef js_chan_deliver_def = {
     sizeof(ChanDeliverTask), js_chan_deliver_step, NULL, 0,
     .visit = js_chan_deliver_visit,
     .algorithm = "HTML §9.5 the broadcast delivery task",
-    .steps = CHAN_DELIVER_STEPS
+    .steps = CHAN_DELIVER_STEPS,
+    .host_steps = 1   /* g_deliver_fn is only ever a queued task's callee */
 };
 
 /* ---- the members -------------------------------------------------------------------------------------------- */

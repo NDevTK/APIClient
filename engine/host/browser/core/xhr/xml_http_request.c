@@ -3435,7 +3435,8 @@ static const JSTrampStepDef js_xhr_run_def = {
     sizeof(JSXhrRunState), js_xhr_run_step, js_xhr_run_fini, 0, .visit = js_xhr_run_visit,
     .algorithm = "XHR §3.5.6 send()'s fetch, processResponse, handle response end-of-body and the request "
                  "error steps",
-    .steps = js_xhr_run_steps
+    .steps = js_xhr_run_steps,
+    .host_steps = 1   /* a queued task's callee, a timer's steps, or a request send() and abort() make */
 };
 
 /* Mint the lifecycle machine over `xhr`, in `mode`, reporting `which` error. OWNED. */
