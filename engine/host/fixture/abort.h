@@ -37,9 +37,10 @@ static const char HTML_ABORT[] =
        "TimeoutError" DOMException: the dependent signal takes the reason before the `abort` listener runs, the
        listener sees a trusted event at the signal, and the 50 ms timer, queued after the 5 ms one on the same
        timer task source, reads the signal aborted. Before that task the signal is live with an undefined
-       reason. `tsfetch` passes a timeout to fetch() from a timer task, the races document's shape: its 50 ms
-       deadline is raced against the reply in flight (core/timing/event_loop.h), so one arm answers and the
-       other rejects with the signal's reason. */
+       reason. `tsfetch` passes a timeout to fetch() from a timer task. The fetch-message task's loop below
+       carries the clock past both its 50 ms deadline and the reply's due point, and the timer task is raced
+       against the landed reply's arrival (core/timing/event_loop.h's event_loop_race_arrival), so one arm
+       answers and the other rejects with the signal's reason. */
     "<script>"
     "(function () {"
     " var ts = AbortSignal.timeout(5), ev = [];"

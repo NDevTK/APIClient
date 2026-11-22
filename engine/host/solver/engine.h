@@ -166,9 +166,11 @@ void engine_set_timer_due_hooks(uint64_t (*due)(JSContext *ctx), void (*stamp)(J
 void engine_work_settle(JSContext *ctx);
 /* The delivery arm's half of the deadline race, registered by the event loop (core/timing/event_loop.h's
    event_loop_deadline_pending and event_loop_race_arrival). `pending` is a read: some clock-driven source may
-   hold a deadline. `race` answers which task the arrival about to be delivered follows. */
+   hold a deadline. `race` answers which task the arrival about to be delivered follows; `stamped` is 1 where the
+   timer source's task arrived ahead of it by the stamps. */
 typedef enum { ENGINE_RACE_ARRIVAL_FIRST, ENGINE_RACE_RENDERING, ENGINE_RACE_TIMER } EngineDeadlineRace;
-void engine_set_deadline_race_hooks(int (*pending)(JSContext *ctx), EngineDeadlineRace (*race)(JSContext *ctx));
+void engine_set_deadline_race_hooks(int (*pending)(JSContext *ctx),
+                                    EngineDeadlineRace (*race)(JSContext *ctx, int stamped));
 /* How many timers stand in the maps of active timers (core/timing/timer.h's timer_active_count), registered by
    the timer component beside the two above. */
 void engine_set_timer_active_hook(int (*fn)(JSContext *ctx));
@@ -581,6 +583,10 @@ struct Flow;
    (core/timing/event_loop.c's event_loop_advance_to) is a wait the network spends too. */
 int64_t engine_reply_clock(const struct Flow *f);
 int64_t engine_reply_due(const struct Flow *f);
+/* Gives the register entry `e` of the running flow `f` the due point of an answer asked now and the event loop's
+   moment of the ask (solver/pending.h's PEND_DUE and PEND_ASKED_AT), which the deadline race reads as the earliest
+   moment the answer can arrive. */
+void engine_reply_owe(JSContext *ctx, struct Flow *f, JSValueConst e);
 void engine_reply_wait(struct Flow *f, int64_t work);
 /* The running flow's reply clock as the decimal a notice states it in, the point on the emitting path a peer's
    due point is placed by. ENGINE_CLOCK_TOKEN_CAP holds any int64_t. CHECKs that a flow is running. */

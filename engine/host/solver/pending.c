@@ -686,6 +686,18 @@ int pending_ready(JSValueConst reg)
    two cannot then be about different entries even in principle. MEASURED ABSENT with the command, so this
    condition is not born met: `grep -c 'pending_next_deliverable' engine/host/solver/engine.c` answers 0
    against `grep -c 'flow_pending_ready' engine/host/solver/engine.c` answering 3 as the armed control. */
+JSValue pending_ready_next_asked_at(JSValueConst reg)
+{
+    int i = pending_next_deliverable(reg);
+    JSValue e, at;
+
+    if (i < 0) return JS_UNDEFINED;
+    e = pending_entry(reg, i);
+    at = pending_get(e, PEND_ASKED_AT);
+    JS_FreeValue(pend_ctx(), e);
+    return at;
+}
+
 uint64_t pending_ready_next_seq(JSValueConst reg)
 {
     int i = pending_next_deliverable(reg);

@@ -1424,7 +1424,13 @@ int timer_run_due(JSContext *ctx)
            On the arm where the expiry is already behind the clock the loop does not move at all: the task is
            due NOW, and winding the clock back to the expiry is the one thing §8.1.7's order forbids. */
         if (event_loop_before(docctx, whenv, now)) {
-            /* Behind the clock: due now, at the moment the loop stands at, and nothing moves. */
+            /* Behind the clock: due now, at the moment the loop stands at, and nothing moves.
+               Named residual. Not covered: a reply asked for before this expiry and not yet landed may have
+               arrived first, and this arm and the coincident one fire without asking (an answered reply is
+               asked by the ladder, event_loop_race_arrival). Next diff builds: both arms asking
+               event_loop_deadline_first's predicate against the earliest ask still in flight, the arrival-first
+               arm answering no source due. Absence shows as: a timer the clock reached during a task always
+               running before a reply asked before its deadline whose due point that task did not reach. */
         } else if (!event_loop_before(docctx, now, whenv)) {
             /* Neither is before the other, so the expiry IS the moment the loop stands at: the task is due
                now and the move retires the work that got here without manufacturing any time. */

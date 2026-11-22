@@ -472,7 +472,10 @@ int pending_driven_compose(int kind, int path_driven);
     X(WRITE_PATH_LO, "writePathLo", PEND_SHARE, JS_NewInt64(pend_ctx(), 0))            \
     /* a network answer's due point on its flow's reply clock (engine.h's engine_reply_due); 0 once it has \
        landed on the path, or for an answer made inside the park                         */ \
-    X(DUE,        "due",       PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))
+    X(DUE,        "due",       PEND_SHARE,  JS_NewInt64(pend_ctx(), 0))                \
+    /* the event loop's moment at the ask of an answer given a due point (engine_reply_owe), which its \
+       arrival cannot precede; JS_UNDEFINED for every other entry                        */ \
+    X(ASKED_AT,   "askedAt",   PEND_SHARE,  JS_UNDEFINED)
 
 enum {
 #define PEND_ENUM(id, name, copy, dflt) PEND_##id,
@@ -803,6 +806,9 @@ JSValue pending_push(JSValue *reg, int kind, int path_forced, int path_pinned, i
    nothing, which is the same positive statement `pending_ready` makes as a boolean. */
 int pending_next_deliverable(JSValueConst reg);
 uint64_t pending_ready_next_seq(JSValueConst reg);
+/* The moment the entry the next delivery takes was asked at (PEND_ASKED_AT), owned: JS_UNDEFINED for a register
+   that can deliver nothing or an entry with no due point. */
+JSValue pending_ready_next_asked_at(JSValueConst reg);
 /* EVERY DELIVERABLE ENTRY ARRIVES NOW: each takes a private copy (pending_unshare) stamped by `next`, in index
    order, so they stay younger than a task queued just before and keep their order among themselves. The
    deadline race's deadline-first arm calls it after its timer fires. */

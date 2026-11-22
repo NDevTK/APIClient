@@ -306,13 +306,15 @@ int event_loop_deadline_pending(JSContext *ctx);
 
 /* The delivery arm's half of the deadline race, one predicate for every source: the earliest deadline any
    source holds (a later source wins only strictly before an earlier one, the order the idle ladder asks them
-   in), where it is ahead of the clock, is asked against the arrival about to be delivered
-   (event_loop_deadline_before_arrival), and on the deadline-first arm that source's idle step runs, re-asking
-   the same predicates and reading their answers. Returns 0 when the arrival is first or no deadline is ahead,
-   else 1 + the EventLoopDeadline that ran; the caller then makes the answered replies arrive after its task.
+   in) is asked against the arrival about to be delivered, and on the deadline-first arm that source's idle step
+   runs, re-asking the same predicates and reading their answers. A deadline ahead of the clock is asked through
+   event_loop_deadline_before_arrival. `stamped` is 1 when the stamps queued the timer source's task ahead of the
+   arrival: its deadline, which the clock has reached, is the one asked, where the reply was asked for before it,
+   and it runs first where no race is possible. Returns 0 when the arrival is first or no deadline is held, else
+   1 + the EventLoopDeadline that ran.
    Asked from a flow's step between tasks. A later deadline is never asked against an arrival an earlier one
    preceded, so two sources cannot answer one arrival inconsistently. */
-int event_loop_race_arrival(JSContext *ctx);
+int event_loop_race_arrival(JSContext *ctx, int stamped);
 
 /* How often each half asked its predicate: lifetime counts of the ask, ahead of the answer. The idle half is
    asked only after a refusal, so it is at most the licence's refusals; the delivery half before a delivery. */

@@ -165,7 +165,7 @@ static void event_loop_agent_install(JSContext *ctx, JSAgentRecord *agent)
 
 /* The clock-driven sources' records, each claimed and given back by its component. */
 static const EventLoopDeadlineOps *g_deadline_ops[EVENT_LOOP_DEADLINE_N];
-static EngineDeadlineRace event_loop_race_arrival_hook(JSContext *ctx);
+static EngineDeadlineRace event_loop_race_arrival_hook(JSContext *ctx, int stamped);
 
 void event_loop_init(JSContext *ctx)
 {
@@ -498,50 +498,103 @@ static const char EL_ARRIVAL[] = "HTML §8.1.7.3 Processing model: the arrival o
    moment comes off the work clock, so a re-execution whose delivery changed the work before the timer was armed
    asks the same race at another moment, and the key must name the race for the record to answer it. Each race
    is one slot, answered in order by name, and a second ask of one name on a path is decided by the first.
-   `answered` is the delivery half: the host has paid the reply, so it arrived no later than the clock, and the
-   clock's example is the arrival's. On the idle half the example is the earliest due point of an answer the
-   flow has not landed (solver/pending.h's pending_next_due), the clock's example plus the reply-clock work
-   still ahead of it at EVENT_LOOP_WORK_PER_MS; a register with no due point gives the arrival none. */
-static int el_deadline_before_next_arrival(JSContext *ctx, JSValueConst when, const char *name, int answered)
+   `example` (consumed) is the arrival's example, JS_UNDEFINED for none; each caller states where it comes from. */
+static int el_deadline_before_next_arrival(JSContext *ctx, JSValueConst when, const char *name, JSValue example)
 {
     char src[sizeof EL_ARRIVAL + 32], shape[sizeof src + 2];
     Flow *f = flow_running();
-    int64_t due = answered ? 0 : pending_next_due(f->pending);
-    JSValue arrival, example = JS_UNDEFINED;
+    JSValue arrival;
     int first;
 
     snprintf(src, sizeof src, "%s, number %u", EL_ARRIVAL, (unsigned)f->pc.replies_taken + 1);
     snprintf(shape, sizeof shape, "{%s}", src);   /* a source's shape is its provenance in braces */
-    if (answered || due > 0) {
-        JSValue now = event_loop_now(ctx);
-        int64_t ahead = answered ? 0 : due - engine_reply_clock(f);
-        double at = 0;
-
-        if (el_example_ms(ctx, now, &at))
-            example = JS_NewFloat64(ctx, at + (ahead > 0 ? (double)ahead / EVENT_LOOP_WORK_PER_MS : 0));
-        JS_FreeValue(ctx, now);
-    }
     arrival = concolic_new(ctx, shape, src, CONCOLIC_WHOSE_WORLD, CONCOLIC_TYF_NUMBER, example);
     DCHECK(name != NULL && name[0] != '\0',
            "a deadline was raced against an arrival with no name — the name is the race's key, and its moment "
            "depends on the work done before it was armed");
     first = el_rel(ctx, when, name, arrival, EL_BEFORE, 1);
     JS_FreeValue(ctx, arrival);
-    if (first) el_num_set(ctx, g_atom_licence, 1);
     return first;
+}
+
+/* The idle half's arrival example: the earliest due point of an answer the flow has not landed
+   (solver/pending.h's pending_next_due), the clock's example plus the reply-clock work still ahead of it at
+   EVENT_LOOP_WORK_PER_MS; a register with no due point gives the arrival none. */
+static JSValue el_owed_arrival_example(JSContext *ctx)
+{
+    Flow *f = flow_running();
+    int64_t due = pending_next_due(f->pending);
+    JSValue now, example = JS_UNDEFINED;
+    double at = 0;
+
+    if (due <= 0) return JS_UNDEFINED;
+    now = event_loop_now(ctx);
+    if (el_example_ms(ctx, now, &at)) {
+        int64_t ahead = due - engine_reply_clock(f);
+
+        example = JS_NewFloat64(ctx, at + (ahead > 0 ? (double)ahead / EVENT_LOOP_WORK_PER_MS : 0));
+    }
+    JS_FreeValue(ctx, now);
+    return example;
+}
+
+/* The delivery half's arrival example, for an answered reply: it arrived no later than the clock, so the clock's
+   example is the arrival's. */
+static JSValue el_answered_arrival_example(JSContext *ctx)
+{
+    JSValue now = event_loop_now(ctx), example = JS_UNDEFINED;
+    double at = 0;
+
+    if (el_example_ms(ctx, now, &at)) example = JS_NewFloat64(ctx, at);
+    JS_FreeValue(ctx, now);
+    return example;
 }
 
 int event_loop_deadline_first(JSContext *ctx, JSValueConst when, const char *name)
 {
+    int first;
+
     if (event_loop_may_advance()) return 1;
     g_deadline_race_asked++;
-    return el_deadline_before_next_arrival(ctx, when, name, 0);
+    first = el_deadline_before_next_arrival(ctx, when, name, el_owed_arrival_example(ctx));
+    if (first) el_num_set(ctx, g_atom_licence, 1);
+    return first;
 }
 
 int event_loop_deadline_before_arrival(JSContext *ctx, JSValueConst when, const char *name)
 {
+    int first;
+
     g_deadline_arrival_asked++;
-    return el_deadline_before_next_arrival(ctx, when, name, 1);
+    first = el_deadline_before_next_arrival(ctx, when, name, el_answered_arrival_example(ctx));
+    if (first) el_num_set(ctx, g_atom_licence, 1);
+    return first;
+}
+
+/* The order of the timer task the stamps queued ahead of the answered reply about to be delivered. HTML §8.7
+   Timers's run steps after a timeout performs its completion steps, which queue the task, once the wait
+   completes, and the reply's task is queued when it arrives, both in parallel with the task that carried the
+   clock past them; so whichever came first is the reply's unknown arrival against the expiry `when`. It can
+   precede `when` only if the reply was asked for before it (solver/pending.h's PEND_ASKED_AT); otherwise, and
+   for an entry with no ask moment, the timer task is first. The arrival's example is its modelled due point, the
+   ask plus ENGINE_REPLY_LATENCY_WORK, so the run carrying the examples keeps the stamps' order and the arrival-
+   first arm is an assumption. No clock moves, so no licence is raised. */
+static int el_stamped_before_arrival(JSContext *ctx, JSValueConst when, const char *name)
+{
+    JSValue asked = pending_ready_next_asked_at(flow_running()->pending);
+    int first = 1;
+
+    if (!JS_IsUndefined(asked) && event_loop_before(ctx, asked, when)) {
+        double at = 0;
+        JSValue example = el_example_ms(ctx, asked, &at)
+                        ? JS_NewFloat64(ctx, at + (double)ENGINE_REPLY_LATENCY_WORK / EVENT_LOOP_WORK_PER_MS)
+                        : JS_UNDEFINED;
+
+        g_deadline_arrival_asked++;
+        first = el_deadline_before_next_arrival(ctx, when, name, example);
+    }
+    JS_FreeValue(ctx, asked);
+    return first;
 }
 
 void event_loop_deadline_source_set(EventLoopDeadline which, const EventLoopDeadlineOps *ops)
@@ -563,13 +616,22 @@ int event_loop_deadline_pending(JSContext *ctx)
     return 0;
 }
 
-int event_loop_race_arrival(JSContext *ctx)
+int event_loop_race_arrival(JSContext *ctx, int stamped)
 {
     JSValue best = JS_UNDEFINED, now;
     EventLoopDeadlineName best_name, name;
-    int src = -1, k, first = 0, ran;
+    int src = -1, k, first = 0, ran, ahead;
 
-    for (k = 0; k < EVENT_LOOP_DEADLINE_N; k++) {
+    if (stamped) {
+        /* The timer source's task is queued ahead of the arrival by the stamps: its deadline is the one asked. */
+        DCHECK(g_deadline_ops[EVENT_LOOP_DEADLINE_TIMER] != NULL,
+               "the arrival was raced against a stamped timer task with no timer source claimed");
+        if (g_deadline_ops[EVENT_LOOP_DEADLINE_TIMER]->deadline(ctx, &best, &best_name))
+            src = EVENT_LOOP_DEADLINE_TIMER;
+        DCHECK(src >= 0, "the stamps queued a timer task ahead of the arrival and the timer source holds no "
+                         "deadline — timer_due_stamp and timer_deadline walked to different maps");
+    }
+    for (k = 0; !stamped && k < EVENT_LOOP_DEADLINE_N; k++) {
         JSValue when = JS_UNDEFINED;
 
         if (g_deadline_ops[k] != NULL && g_deadline_ops[k]->deadline(ctx, &when, &name) &&
@@ -584,8 +646,16 @@ int event_loop_race_arrival(JSContext *ctx)
     }
     if (src < 0) return 0;
     now = event_loop_now(ctx);
-    /* A deadline the clock has reached is a due task, ordered by arrival and not raced. */
-    if (event_loop_before(ctx, now, best)) first = event_loop_deadline_before_arrival(ctx, best, best_name.s);
+    ahead = event_loop_before(ctx, now, best);
+    DCHECK(!(stamped && ahead), "a timer task the stamps queued has a deadline ahead of the clock — "
+                                "timer_due_stamp stamps an entry only once the clock has reached its expiry");
+    /* Named residual. Not covered: a deadline the clock has reached whose task the stamps put behind the reply
+       (the reply landed first) is not asked, so the arrival goes first. Next diff builds: the same predicate
+       asked there for every source, beside the measured family size its rendering opportunities add. Absence
+       shows as: a reply that landed during a long task always delivered before a timer or frame the task
+       also reached, when the reply was asked for before that deadline. */
+    first = ahead ? event_loop_deadline_before_arrival(ctx, best, best_name.s)
+                  : stamped && el_stamped_before_arrival(ctx, best, best_name.s);
     JS_FreeValue(ctx, now);
     JS_FreeValue(ctx, best);
     /* A candidate whose delivery contradicted its recorded path at that ask has no timeline from here: the
@@ -599,13 +669,13 @@ int event_loop_race_arrival(JSContext *ctx)
 }
 
 /* The race as the scheduler's ladder names its answer. */
-static EngineDeadlineRace event_loop_race_arrival_hook(JSContext *ctx)
+static EngineDeadlineRace event_loop_race_arrival_hook(JSContext *ctx, int stamped)
 {
     static const EngineDeadlineRace unit[EVENT_LOOP_DEADLINE_N] = {
         [EVENT_LOOP_DEADLINE_RENDERING] = ENGINE_RACE_RENDERING,
         [EVENT_LOOP_DEADLINE_TIMER] = ENGINE_RACE_TIMER,
     };
-    int ran = event_loop_race_arrival(ctx);
+    int ran = event_loop_race_arrival(ctx, stamped);
 
     return ran == 0 ? ENGINE_RACE_ARRIVAL_FIRST : unit[ran - 1];
 }

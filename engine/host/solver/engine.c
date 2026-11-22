@@ -16,6 +16,7 @@
 #include "core/fetch/reply_source.h"   /* the attacker's answer a declined request's body is */
 #include "core/fetch/scheme_fetch.h"   /* Fetch §4.3 Scheme fetch: who answers a park's address — this agent
                                           or the host — asked once, at the one place a park takes one */
+#include "core/timing/event_loop.h"   /* the moment a network answer is asked at */
 #include "solver/engine.h"
 #include "solver/dom_seal.h"   /* the seal's names for the root document's nodes */
 #include "quickjs-step.h"   /* a host answer is taken by a step machine, and a throw ends it JS_STEP_ABRUPT */
@@ -575,7 +576,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
                 break;
             }
         }
-        pending_set_int(e, PEND_DUE, engine_reply_due(f));
+        engine_reply_owe(ctx, f, e);
         free(up_url);
         return;
     /* §4.3 built the whole response inside this agent. It is the same reply record a host delivers and goes
@@ -904,8 +905,9 @@ void engine_task_arrival(uint64_t seq)
 }
 
 static int (*g_deadline_pending_hook)(JSContext *ctx);
-static EngineDeadlineRace (*g_deadline_race_hook)(JSContext *ctx);
-void engine_set_deadline_race_hooks(int (*pending)(JSContext *ctx), EngineDeadlineRace (*race)(JSContext *ctx))
+static EngineDeadlineRace (*g_deadline_race_hook)(JSContext *ctx, int stamped);
+void engine_set_deadline_race_hooks(int (*pending)(JSContext *ctx),
+                                    EngineDeadlineRace (*race)(JSContext *ctx, int stamped))
 {
     DCHECK((pending == NULL) == (race == NULL), "the deadline race's read and its ask were claimed apart");
     DCHECK(race == NULL || g_deadline_race_hook == NULL,
@@ -1363,7 +1365,7 @@ static uint32_t host_request_make_async(JSContext *ctx, uint32_t id, JSValueCons
     pending_set(e, PEND_RESOLVE, JS_DupValue(ctx, deliver));
     /* The zone's answer to a send in parallel is a network answer: it lands at its due point on the asker's path
        (pending_land_due), as a fetch()'s does, never when the zone wrote it. */
-    pending_set_int(e, PEND_DUE, engine_reply_due(f));
+    engine_reply_owe(ctx, f, e);
     pending_mark_async(f->pending, e);
     JS_FreeValue(ctx, e);
     DCHECK(!flow_blocked(f), "an async host rendezvous left its flow blocked — the flow is meant to run on while "
@@ -6182,6 +6184,12 @@ static int engine_land_due_now(Flow *f) {
 
 int64_t engine_reply_due(const Flow *f) {
     return engine_reply_clock(f) + ENGINE_REPLY_LATENCY_WORK;
+}
+
+void engine_reply_owe(JSContext *ctx, Flow *f, JSValueConst e) {
+    DCHECK(f != NULL && f == flow_running(), "an answer was owed a due point on a flow that is not running");
+    pending_set_int(e, PEND_DUE, engine_reply_due(f));
+    pending_set(e, PEND_ASKED_AT, event_loop_now(ctx));
 }
 
 void engine_notice_clock(char buf[ENGINE_CLOCK_TOKEN_CAP]) {
@@ -11420,6 +11428,7 @@ typedef struct {
     int job_precedes;           /* a queued task arrived before the row at the cursor (flow_task_precedes) */
     int site_kind;              /* FLOW_SITE_CODE or FLOW_SITE_COMPILE when `site` names the unit's entry, else 0 */
     uint64_t site;
+    int reply_next;             /* NEXT_TIMER_ARRIVED was chosen over the reply the next delivery takes */
 } FlowNextUnit;
 
 /* The ladder, read: which rung flow_step takes next for the switched-in flow `f`, and the code that unit enters.
@@ -11509,6 +11518,7 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
         nu.arm = engine_timer_turn_due(f, timer_seq, deliv_seq) ? NEXT_TIMER_ARRIVED
                : !flow_blocked(f) && g_deadline_pending_hook && g_deadline_pending_hook(ctx) ? NEXT_DEADLINE_RACE
                : NEXT_DELIVER_REPLY;
+        nu.reply_next = nu.arm == NEXT_TIMER_ARRIVED;
         return nu;
     }
     nu.row = flow_row_class(f);
@@ -11901,34 +11911,41 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 return FLOW_STEP_OWED;
             }
             /* The timer source's due task, older than the reply or task this step would take (timer_stamp_due's
-               arrival, compared by flow_next_unit), fires without moving the clock. */
-            if (nu.arm == NEXT_TIMER_ARRIVED) {
+               arrival, compared by flow_next_unit), fires without moving the clock. Older than a reply, it is
+               ordered by the stamps only where that reply's arrival cannot precede its deadline: the race below
+               asks the rest (event_loop_race_arrival's `stamped`). */
+            const int timer_raced = nu.arm == NEXT_TIMER_ARRIVED && nu.reply_next && g_deadline_race_hook != NULL;
+            if (nu.arm == NEXT_TIMER_ARRIVED && !timer_raced) {
                 engine_timer_take_turn(ctx);
                 g_step_unit = STEP_UNIT_TIMER_ARRIVED;
                 return 0;
             }
             /* The deadline race before this arrival, one ask over the earliest deadline any clock-driven source
-               holds: where a timer or a frame ahead of the clock comes first, its task is queued and every
-               answered reply arrives after it (pending_restamp_answered), so the next step runs it. */
+               holds, or over the stamped timer task's: where it comes first, its task is queued and every answered
+               reply arrives after it (pending_restamp_answered, unless the task's own stamp already precedes
+               them), so the next step runs it. */
             /* The arrival lands first, once: its slot is where a replay takes this reply, and the race's
                questions over it follow the slot. */
-            if ((nu.arm == NEXT_DEADLINE_RACE || nu.arm == NEXT_DELIVER_REPLY) &&
+            if ((nu.arm == NEXT_DEADLINE_RACE || nu.arm == NEXT_DELIVER_REPLY || timer_raced) &&
                 f->replies_landed == f->pc.replies_taken) {
                 decide_arrival_landed(REPLY_ARRIVES, f->pc.replies_taken + 1);
                 f->replies_landed++;
             }
-            if (nu.arm == NEXT_DEADLINE_RACE) {
-                EngineDeadlineRace raced = g_deadline_race_hook(ctx);
+            if (nu.arm == NEXT_DEADLINE_RACE || timer_raced) {
+                EngineDeadlineRace raced = g_deadline_race_hook(ctx, timer_raced);
 
                 if (raced != ENGINE_RACE_ARRIVAL_FIRST) {
-                    DCHECK(raced == ENGINE_RACE_RENDERING || raced == ENGINE_RACE_TIMER,
-                           "the deadline race answered a source the ladder has no unit for");
-                    pending_restamp_answered(f->pending, flow_work_seq_next);
-                    g_step_unit = raced == ENGINE_RACE_TIMER ? STEP_UNIT_TIMER_RACED : STEP_UNIT_RENDERING_RACED;
+                    DCHECK(raced == ENGINE_RACE_TIMER || (raced == ENGINE_RACE_RENDERING && !timer_raced),
+                           "the deadline race answered a source the ladder has no unit for, or a source other than "
+                           "the timer whose stamped task it was asked about");
+                    /* A stamped timer task already arrived ahead of the answered replies. */
+                    if (!timer_raced) pending_restamp_answered(f->pending, flow_work_seq_next);
+                    g_step_unit = timer_raced ? STEP_UNIT_TIMER_ARRIVED
+                                : raced == ENGINE_RACE_TIMER ? STEP_UNIT_TIMER_RACED : STEP_UNIT_RENDERING_RACED;
                     return 0;
                 }
             }
-            if (nu.arm == NEXT_DEADLINE_RACE || nu.arm == NEXT_DELIVER_REPLY) {
+            if (nu.arm == NEXT_DEADLINE_RACE || nu.arm == NEXT_DELIVER_REPLY || timer_raced) {
                 /* Whether this arm took a step the flow's task queue could have had (`g_task_held_deliv`), raised
                    before the delivery, whose settle lengthens the queue. With the stack empty a queued job is a task:
                    the checkpoint arm above is guarded by exactly `flow_job_microtask && flow_stack_empty`, asserted.
