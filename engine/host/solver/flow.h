@@ -1700,7 +1700,8 @@ typedef struct {
      *   `jobs_framed` fails flow_stack_empty (HTML §8.1.4.4 "Calling scripts", clean up after running script
      *                 step 3), which every job arm of flow_step is under: a live frame or a compile in progress,
      *                 not `frame` alone. It waits on the member completing its unit of work, which
-     *                 is benign only while frames end.
+     *                 is benign only while frames end. A frame parked at a microtask checkpoint is the one
+     *                 exception: its microtasks are `jobs_ready` (the checkpoint takes them) and its tasks here.
      *   `jobs_ready`  neither: it waits on rank alone. Its zero is two states, which `mem_unframed` separates: no
      *                 unframed member (frames are not ending), or unframed members holding no jobs.
      * Whether frames end is read from `stepUnitRuns`, summed against `steps`; no single arm is a rate, since

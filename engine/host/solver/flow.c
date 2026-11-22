@@ -8503,7 +8503,20 @@ void flow_wfq_census(WfqCensus *out) {
             int jn = flow_job_pending(f);
             if (jn > 0) {
                 if (flow_host_owed(f))         out->jobs_owed   += jn;
-                else if (!flow_stack_empty(f)) out->jobs_framed += jn;
+                else if (flow_frame(f) != NULL && JS_FlowAtCheckpoint(flow_frame(f))) {
+                    /* A frame parked at a microtask checkpoint: flow_next_unit_pass's NEXT_MICROTASK takes its
+                       microtasks, and its tasks wait on the frame. */
+                    int jt, jm;
+
+                    flow_job_kinds(f, &jt, &jm);
+                    out->jobs_framed += jt;
+                    out->jobs_ready += jm;
+                    out->jobs_ready_micro += jm;
+                    if (jm > 0 && ordered && (!have_job_holder || w > job_w_max)) {
+                        job_w_max = w;
+                        have_job_holder = 1;
+                    }
+                } else if (!flow_stack_empty(f)) out->jobs_framed += jn;
                 else {
                     int jt, jm;
 
