@@ -280,7 +280,7 @@ function documentRequestOf(method, contentType, body) {
   if (method !== 'POST' || contentType === '' || body === '-' ||
       !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(body))
     return 'a method, content-type and body that are no POST resource';
-  return { method: 'POST', body: new Uint8Array(Buffer.from(body, 'base64')), bodyClass: 'concrete',
+  return { method: 'POST', body: new ZONE_BYTES(Buffer.from(body, 'base64')), bodyClass: 'concrete',
            headers: [['Content-Type', contentType, 'concrete']] };
 }
 
@@ -1297,8 +1297,10 @@ async function main() {
        document that initiated it. The join names the document this load will PRODUCE, which is a different
        document and is stated where that one is provisioned. Stating the join here would answer a permission
        question about a document that does not exist yet. */
+    /* A header list is stated only where the request has one: safeFetch refuses a null one. */
     const raw = await ZONE.safeFetch(abs, { method: request.method, body: request.body, bodyClass: request.bodyClass,
-                                            headers: request.headers, destination: 'document', mode: 'navigate',
+                                            ...(request.headers === null ? {} : { headers: request.headers }),
+                                            destination: 'document', mode: 'navigate',
                                             provenance, pinned, doc: fromDoc, actor: 'page', driven,
                                             address: 'unstated', credentialed: false });
     sayEgress(what, request.method, raw);
