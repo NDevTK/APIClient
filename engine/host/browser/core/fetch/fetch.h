@@ -315,6 +315,10 @@ typedef struct {
     FetchBodyClass body_class;
     /* What `method`'s bytes are (FetchMethodClass above). */
     FetchMethodClass method_class;
+    /* `referrer` is the display shape of an unknown URL with no example (§5.4 step 14's URL arm over an
+       unknown init["referrer"]), which is no referrer a host could send; the engine declines the request
+       (solver/engine.c's pending_park_request, PENDING_DECLINED_UNREFERRED). */
+    bool referrer_unknown;
 } FetchRequest;
 
 /* FETCH §4.1 "Main fetch" STEP 7, AS THE ONE COMPONENT IT IS A STEP OF — "If should request be blocked due to

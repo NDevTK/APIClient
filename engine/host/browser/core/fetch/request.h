@@ -92,9 +92,11 @@ typedef struct {
     JSValue credentials;     /* "omit" | "same-origin" | "include" */
     JSValue cache;
     JSValue redirect;
-    JSValue referrer;
+    JSValue referrer;        /* §5.4 steps 13-14 in the getter's form: "" (no-referrer), "about:client", or a
+                                URL serialization, which is the unknown step 14 derives from an unknown
+                                init["referrer"] on its URL arm */
     JSValue referrer_policy;
-    JSValue integrity;
+    JSValue integrity;       /* §5.4 step 23: a String, or init["integrity"]'s unknown, which no step tests */
     JSValue destination;     /* §2.2.5: "" for a request a script constructed */
     int     keepalive;
 } RequestRecord;
@@ -150,20 +152,28 @@ bool request_str_is(JSContext *ctx, JSValueConst v, const char *lit);
    request", as the read its two callers make on a `RequestInfo` that took the interface arm. Borrowed. */
 const RequestRecord *request_record_of(JSValueConst v);
 
+/* The forks of §5.4 steps 10-27 already answered on this flow, held by the calling machine's state: step 14 over
+   an unknown referrer can answer and step 25.2 over an unknown method then fork, and the stage re-runs
+   request_init_apply from its top, so step 14's arm is read back here rather than asked a second time. A
+   zeroed state is "nothing answered". */
+typedef struct {
+    bool referrer_answered;
+    int  referrer_arm;       /* step 14's completion (request.c's REQ_R_*), read only when answered */
+} RequestInitForks;
+
 /* Fetch §5.4 new Request(input, init) steps 10-27 over the converted RequestInit (Web IDL §3.2.17): the one
  * application of its members, for the constructor and §5.6 fetch(input, init); it runs no page code. `from` is
  * step 12's carry-forward (the input Request's record, or NULL for a string input), which decides every default.
- * Returns 0; -1 with the TypeError of step 10, 17, 21 or 25 (`rec` safe to free); or a positive step code when
- * step 25.2 over an unknown method forks `hdr`: `rec` is then back in request_record_init's state and the stage
- * re-runs this from its top, so nothing the caller holds may be written before the call. -1 also covers a member
- * whose unknown value this engine cannot yet apply (a dev abort naming what to build, a TypeError in release),
- * reported in §5.4's order.
+ * Returns 0; -1 with the TypeError of step 10, 14, 17, 21 or 25 (`rec` safe to free); or a positive step code
+ * when step 14 over an unknown referrer or step 25.2 over an unknown method forks `hdr`: `rec` is then back in
+ * request_record_init's state and the stage re-runs this from its top with the same `forks`, so nothing the
+ * caller holds may be written before the call.
  * Named residual. Not covered: the request's URL is not on this record, so new Request(unknownUrl) aborts in
  * js_force_tostring and fetch() keeps its own copy of steps 5-6. Next diff: §2.2.5's URL held as a JSValue that
  * can be the unknown, with Request.url answering it. Its absence shows as new Request(location.hash) aborting the
  * agent where fetch(location.hash) records an endpoint. */
-int  request_init_apply(JSContext *ctx, JSStepHdr *hdr, JSValueConst init, const RequestRecord *from,
-                        RequestRecord *rec);
+int  request_init_apply(JSContext *ctx, JSStepHdr *hdr, RequestInitForks *forks, JSValueConst init,
+                        const RequestRecord *from, RequestRecord *rec);
 
 /* Fetch §2.2.1 Methods' two sets a later step of §5.4 tests a request's method against: step 32.1's
    "CORS-safelisted method" (`GET`, `HEAD` or `POST`) and step 35's "`GET` or `HEAD`". */

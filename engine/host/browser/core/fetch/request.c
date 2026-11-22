@@ -623,6 +623,7 @@ typedef struct {
     JSValue     list;     /* steps 12 and 33's header list: the pairs core/fetch/headers.h declares */
     JSValue     result;
     JSValue     signals;  /* §5.4 step 29's « signal » list, an Array (owned) */
+    RequestInitForks init_forks;
 } JSRequestCtorState;
 
 static void js_request_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -872,119 +873,132 @@ static bool req_init_is_empty(JSContext *ctx, JSValueConst init)
     return true;
 }
 
-/* A dictionary member as a STRING VALUE, or the default when the page did not supply it. The declaration has
-   already converted each to a real string, so this reads an engine-built object and runs nothing.
-   RETURNS JS_EXCEPTION FOR EXACTLY ONE THING — a member whose value is UNKNOWN EXTERNAL INPUT, with the
-   TypeError it throws live and the DFAILF beside it naming what to build. OOM is a CHECK below and aborts, so a
-   caller testing for an exception is testing for that refusal and for nothing else.
-   IT HANDS BACK THE DICTIONARY'S OWN VALUE RATHER THAN BYTES COPIED OUT OF IT, which is what putting these nine
-   on the record as JSValues is for: the ToCString-and-js_strdup round trip in the middle of this reader was the
-   one place a member's value stopped being a value, and it is the step that could not carry an unknown.
-   THE DEFAULT IS IN TWO PIECES AND BOTH ARE §5.4's. `carried` is STEP 12's carry-forward — the input Request's
-   own field, BORROWED, dup'd here where it applies — and `dflt` is the spec constant a STRING input starts
-   from. §5.4 spells each of these "If init[member] exists, then set request's <field> to it" over a request
-   that already holds the input's value, so a constant in the carried position is a statement that the page
-   asked for it, and for a Request input that statement is false. The caller decides WHICH applies, because the
-   condition differs per field (steps 13-15 reset the referrer pair when init is non-empty and the rest do not),
-   and passes JS_UNDEFINED for `carried` where it does not — which is why the assert below is a real check and
-   not a formality: a live Request's record holds nine strings, so an undefined `carried` can only be the
-   caller saying "no carry-forward here".
-   A `?:` PAST A FAILED CONVERSION IS GONE — the read could only fail on OOM, and answering that with the
-   default turned `this engine could not allocate` into `the page asked for same-origin credentials`, which is
-   a plausible datum where a crash belonged. */
-/* Fetch §5.4 "Request class" step 14 over the record's referrer, which the record holds in the form the referrer
-   getter answers: "" for "no-referrer", "about:client" for "client", otherwise the URL's serialization. The empty
-   string stays; anything else is parsed against the API base URL ("If parsedReferrer is failure, then throw a
-   TypeError"), and an about:client address, or one not same origin with this realm's origin, becomes "client".
-   It is idempotent, so a referrer carried from a Request input and the "about:client" initial value pass
-   through unchanged. Returns -1 with the TypeError pending. */
-static int request_referrer_apply(JSContext *ctx, JSValue *referrer)
-{
-    size_t n = 0;
-    const char *s = JS_ToCStringLen(ctx, &n, *referrer);
-    UrlRecord u;
-    bool ok, client;
-    char *ser;
+/* §5.4 "Request class" step 14 over a present init["referrer"], by the step's own partition. Outcome 0 is
+   14.3.3's "client", the value step 13 already left, so it is the ordinary completion. */
+enum { REQ_R_CLIENT = 0, REQ_R_URL, REQ_R_NO_REFERRER, REQ_R_REFUSED, REQ_R_OUTCOMES };
+#define REQ_REFERRER_OP "Fetch §5.4 new Request(input, init) step 14 (the referrer is the empty string, fails to " \
+                        "parse, is client, or is a same-origin URL)"
 
-    CHECK(s != NULL, "Request: OOM reading the referrer member");
-    if (n == 0) { JS_FreeCString(ctx, s); return 0; }
+/* Steps 14.2-14.3 over the bytes `s`: 14.2's empty string is "no-referrer"; otherwise the parse against the API
+   base URL fails (14.3.2's TypeError), or names about:client or another origin (14.3.3's "client"), or is the
+   URL kept, whose serialization `*pser` returns (malloc'd; NULL on every other arm). */
+static int request_referrer_classify(JSContext *ctx, const char *s, size_t n, char **pser)
+{
+    UrlRecord u;
+    bool client;
+
+    *pser = NULL;
+    if (n == 0) return REQ_R_NO_REFERRER;
     url_record_init(&u);
-    ok = fetch_parse_url(ctx, &u, s, n);
-    JS_FreeCString(ctx, s);
-    if (!ok) {
-        url_record_free(&u);
+    if (!fetch_parse_url(ctx, &u, s, n)) return REQ_R_REFUSED;
+    client = (u.scheme && !strcmp(u.scheme, "about") && u.opaque_path && !strcmp(u.opaque_path, "client")) ||
+             !origin_same_as_url(origin_agent(), &u);
+    if (!client) {
+        *pser = url_serialize(&u, /*exclude_fragment*/ false);
+        CHECK(*pser != NULL, "Request: OOM serializing the referrer");
+    }
+    url_record_free(&u);
+    return client ? REQ_R_CLIENT : REQ_R_URL;
+}
+
+/* Which arm step 14 takes on an unknown referrer's example (step_fork_run's `real`), with `*pser` as above. */
+static int request_referrer_real(JSContext *ctx, JSValueConst v, char **pser)
+{
+    JSValue ex = concolic_example(ctx, v);
+    const char *c;
+    size_t n = 0;
+    int real;
+
+    *pser = NULL;
+    if (!JS_IsString(ex)) { JS_FreeValue(ctx, ex); return JS_OUTCOME_REAL_UNSTATED; }
+    c = JS_ToCStringLen(ctx, &n, ex);
+    CHECK(c != NULL, "Request: OOM reading an unknown referrer's example for §5.4 step 14");
+    real = request_referrer_classify(ctx, c, n, pser);
+    JS_FreeCString(ctx, c);
+    JS_FreeValue(ctx, ex);
+    return real;
+}
+
+/* §5.4 step 14 over init["referrer"] `v` (borrowed), placing the record's form of the answer in `*out`. An
+   unknown forks over the four completions, and the URL arm's referrer is the parse derived from it, whose
+   example is the example's serialization where the example takes that arm. Returns 0, -1 with 14.3.2's
+   TypeError live, or the fork's positive code. */
+static int request_referrer_step(JSContext *ctx, JSStepHdr *hdr, RequestInitForks *forks, JSValueConst v,
+                                 JSValue *out)
+{
+    char *ser = NULL;
+    int arm;
+
+    if (!concolic_is(v)) {
+        size_t n = 0;
+        const char *c = JS_ToCStringLen(ctx, &n, v);
+
+        DCHECK(JS_IsString(v), "init[\"referrer\"] reached §5.4 step 14 unconverted — Web IDL §3.2.17 makes "
+                               "it a USVString before step 1");
+        CHECK(c != NULL, "Request: OOM reading the referrer member");
+        arm = request_referrer_classify(ctx, c, n, &ser);
+        JS_FreeCString(ctx, c);
+    } else {
+        int real = request_referrer_real(ctx, v, &ser);
+
+        if (forks->referrer_answered) {
+            arm = forks->referrer_arm;
+        } else {
+            int r = step_fork_run(ctx, hdr, v, REQ_REFERRER_OP, REQ_R_OUTCOMES, real, &arm);
+
+            if (r > 0) { free(ser); return r; }
+            forks->referrer_answered = true;
+            forks->referrer_arm = arm;
+        }
+        DCHECK(arm >= 0 && arm < REQ_R_OUTCOMES, "§5.4 step 14's fork answered with a completion it never declared");
+        if (arm == REQ_R_URL) {
+            *out = concolic_new_derived(ctx, "parse a referrer", &v, 1,
+                                        real == REQ_R_URL ? JS_NewString(ctx, ser) : JS_UNDEFINED);
+            free(ser);
+            DCHECK(concolic_is(*out), "§5.4 step 14's derivation over an unknown referrer answered that no "
+                                      "operand was unknown");
+            return 0;
+        }
+    }
+    if (arm == REQ_R_REFUSED) {
+        free(ser);
         JS_ThrowTypeError(ctx, "the RequestInit member `referrer` is not a URL");
         return -1;
     }
-    client = (u.scheme && !strcmp(u.scheme, "about") && u.opaque_path && !strcmp(u.opaque_path, "client")) ||
-             !origin_same_as_url(origin_agent(), &u);
-    ser = client ? NULL : url_serialize(&u, /*exclude_fragment*/ false);
-    url_record_free(&u);
-    CHECK(client || ser != NULL, "Request: OOM serializing the referrer");
-    JS_FreeValue(ctx, *referrer);
-    *referrer = JS_NewString(ctx, client ? "about:client" : ser);
+    *out = JS_NewString(ctx, arm == REQ_R_NO_REFERRER ? "" : arm == REQ_R_CLIENT ? "about:client" : ser);
     free(ser);
-    CHECK(!JS_IsException(*referrer), "Request: OOM holding the referrer");
+    CHECK(!JS_IsException(*out), "Request: OOM holding the referrer");
     return 0;
 }
 
+/* A dictionary member as the record's value, or the default where the page did not supply it: the
+   dictionary's own value, which Web IDL §3.2.17 already converted, so this runs nothing. `carried` is step 12's
+   carry-forward (the input Request's field, borrowed, or JS_UNDEFINED where the caller's step resets it) and
+   `dflt` the initial value a string input starts from; the caller decides which applies, because steps 13-15
+   reset the referrer pair when init is non-empty and the rest do not.
+   An unknown is returned as itself: the members read here are §3.2.18 enumerations, which reach this as one of
+   their own strings on every arm, and `integrity`, which step 23 stores with no test. */
 static JSValue init_strv(JSContext *ctx, JSValueConst init, const char *name, JSValueConst carried,
                          const char *dflt)
 {
     JSValue v = idl_dict_get(ctx, init, name);
 
     DCHECK(dflt != NULL, "a RequestInit member was read with no §5.4 initial value behind it");
-    DCHECK(JS_IsUndefined(carried) || JS_IsString(carried),
-           "§5.4 step 12's carry-forward for a RequestInit member is neither absent nor a string — the record "
-           "of a constructed Request holds §5.4's own strings in all nine fields, so a `from` field that is "
-           "something else is a record read before request_init_apply filled it");
+    DCHECK(JS_IsUndefined(carried) || JS_IsString(carried) || concolic_is(carried),
+           "§5.4 step 12's carry-forward for a RequestInit member is neither absent, a string nor an unknown — "
+           "a constructed Request's record holds one of those in every field, so anything else is a record "
+           "read before request_init_apply filled it");
     if (JS_IsUndefined(v)) {
         JS_FreeValue(ctx, v);
         if (!JS_IsUndefined(carried)) return JS_DupValue(ctx, carried);
-        return JS_NewString(ctx, dflt);
+        v = JS_NewString(ctx, dflt);
+        CHECK(!JS_IsException(v), "Request: OOM holding a RequestInit member's initial value");
+        return v;
     }
-    /* SEVEN MEMBERS ARRIVE HERE AND ONLY TWO OF THEM CAN STILL BE UNKNOWN, WHICH IS WHY THIS IS ONE ABORT
-     * AND A NARROW ONE. `fetch(u, {integrity: cfg.sri})` is the shape that reaches it.
-     *
-     * FIVE OF THE SEVEN ARE ENUMERATIONS — `mode`, `credentials`, `cache`, `redirect`, `referrerPolicy` — and
-     * THEY ARE ANSWERED BEFORE THIS OPERATION RUNS AT ALL. They used to abort here, and the argument written
-     * at this line was that Web IDL §3.2.18 Enumeration types makes the member's domain finite so the fix
-     * belonged at the DECLARATION rather than here. That argument is DISCHARGED: `idl_concolic_rule` files
-     * IDL_ENUM under IDL_CONCOLIC_FORKS, and the §3.2.17 member loop asks §3.2.18's completions over an
-     * unknown at the outcome seam — the N strings the IDL lists plus step 2's ONE TypeError, N+1 worlds. So a
-     * member declared IDL_ENUM reaches this reader as a REAL STRING FROM ITS OWN LIST on every arm that gets
-     * here, and on the refusal arm the flow threw §3.2.18's TypeError and never called this at all. The
-     * assert below is that sentence made to fire, because it is the one thing this reader cannot see
-     * for itself: a value that arrives converted looks exactly like a value that was never unknown.
-     * (That IS a claim about a tree that moves — grep `case IDL_ENUM:` in core/idl_args.h's
-     * `idl_concolic_rule` before acting on it, and if the row has gone, this abort's population is five
-     * members wider than the message below says.)
-     *
-     * TWO OF THE SEVEN ARE PLAIN STRINGS — `referrer` (USVString) and `integrity` (DOMString) — whose bytes
-     * are the page's own and whose worlds are NOT enumerable, so there is no enumeration to fork over: each
-     * needs what §5.4 step 25's method has below, the unknown stored on the record and each predicate a later
-     * step asks of it forked by that step's own partition.
-     *
-     * A `?:` PAST THIS IS THE ONE ANSWER THAT IS NEVER RIGHT, for the reason the `dflt` paragraph above
-     * already gives about OOM: a default here turns `the page asked for something this engine cannot state`
-     * into `the page asked for same-origin credentials`, which is a plausible datum where a crash belongs. */
     if (concolic_is(v)) {
         dcheck_init_member_is_not_enum(name);
-        DFAILF("Fetch §5.4 new Request(input, init) applied the RequestInit member `%s`, and its value is "
-               "UNKNOWN EXTERNAL INPUT. `referrer` is a USVString and `integrity` a DOMString, with no finite "
-               "domain to enumerate. Build what step 25's method has: store the unknown on the record, fork "
-               "each predicate a step asks of it through request_init_apply's `hdr` by the step's own "
-               "partition (step 14's parse failure, \"client\" and URL arms for `referrer`; step 23 stores "
-               "`integrity` with no test), and give the host edge's readers of the field an unknown's class",
-               name);
-        JS_FreeValue(ctx, v);
-        JS_ThrowTypeError(ctx, "this engine cannot yet apply a RequestInit member whose value is unknown "
-                               "external input");
-        return JS_EXCEPTION;
+        return v;
     }
-    /* AND IT IS HANDED STRAIGHT BACK. The declaration converted this member to a DOMString or a USVString
-       before step 1 of either algorithm ran, so there is nothing left to coerce and the record's field is the
-       dictionary's own value. The assert is that sentence made to fire rather than trusted. */
     DCHECK(JS_IsString(v),
            "a RequestInit string member reached §5.4's member application unconverted — Web IDL §3.2.17 "
            "Dictionary types converts every member to its declared type before step 1, so a non-string here "
@@ -999,12 +1013,13 @@ static JSValue init_strv(JSContext *ctx, JSValueConst init, const char *name, JS
    one stage of whichever machine calls this. The ORDER is still §5.4's own, because it decides WHICH TypeError
    a page sees when two members are bad at once — step 17 refuses a "navigate" mode before step 25 looks at the
    method — and that order is observable. */
-int request_init_apply(JSContext *ctx, JSStepHdr *hdr, JSValueConst init, const RequestRecord *from,
-                       RequestRecord *rec)
+int request_init_apply(JSContext *ctx, JSStepHdr *hdr, RequestInitForks *forks, JSValueConst init,
+                       const RequestRecord *from, RequestRecord *rec)
 {
     bool init_not_empty = !req_init_is_empty(ctx, init);
 
-    DCHECK(rec != NULL, "§5.4's member application was handed no request record to fill");
+    DCHECK(rec != NULL && forks != NULL,
+           "§5.4's member application was handed no request record to fill or no place for its answered forks");
     DCHECK(JS_IsUndefined(rec->method) && JS_IsUndefined(rec->mode),
            "§5.4 steps 10-27 were applied to a request record that is not in `request_record_init`'s state — "
            "every field below OVERWRITES its slot, so a second pass drops the first pass's nine references and "
@@ -1051,24 +1066,20 @@ int request_init_apply(JSContext *ctx, JSStepHdr *hdr, JSValueConst init, const 
        from. §5.4 spells each of these `If init[member] exists, then set request's <field> to it`, over a
        request that already holds the input's value — so a constant in the `dflt` position is a statement that
        the page asked for it, and for a Request input that statement is false. */
-    /* EVERY init_strv BELOW IS CHECKED AT ITS OWN STEP, AND THE ANSWER IT IS CHECKED FOR IS ITS REFUSAL AND
-       NEVER AN OOM — that is a CHECK inside it, which aborts. AN EXCEPTION therefore means exactly one thing
-       (see its block: a member whose value is unknown external input) with the TypeError already live, and it
-       is checked HERE rather than at the assert below because §5.4's ORDER IS OBSERVABLE: a page that writes
-       two bad members sees the earlier step's refusal, and two of these fields are byte-compared by the steps
-       that follow them. The record is left safe to free either way, which is this operation's stated contract
-       — a refused field is left JS_UNDEFINED and the ones already placed are owned.
-       THE REFUSAL IS AN EXCEPTION AND NO LONGER A NULL, which is the one thing to read carefully when editing
-       this span: `JS_UNDEFINED` is what an ABSENT member leaves and is a perfectly good field, so a test for
-       undefined here would refuse `{referrerPolicy: ""}` — §5.4 step 15's own initial value. */
-    rec->referrer        = init_strv(ctx, init, "referrer",                         /* steps 13-14 */
-                                     (from && !init_not_empty) ? from->referrer : JS_UNDEFINED,
-                                     "about:client");
-    if (JS_IsException(rec->referrer)) { rec->referrer = JS_UNDEFINED; return -1; }
-    if (request_referrer_apply(ctx, &rec->referrer) < 0) return -1;
+    if (!init_has(ctx, init, "referrer")) {                                       /* step 13 */
+        rec->referrer = (from && !init_not_empty) ? JS_DupValue(ctx, from->referrer)
+                                                  : JS_NewString(ctx, "about:client");
+        CHECK(!JS_IsException(rec->referrer), "Request: OOM holding the referrer");
+    } else {                                                                      /* step 14 */
+        JSValue v = idl_dict_get(ctx, init, "referrer");
+        int r = request_referrer_step(ctx, hdr, forks, v, &rec->referrer);
+
+        JS_FreeValue(ctx, v);
+        if (r > 0) { request_record_free(JS_GetRuntime(ctx), rec); return r; }
+        if (r < 0) return -1;
+    }
     rec->referrer_policy = init_strv(ctx, init, "referrerPolicy",                   /* steps 13, 15 */
                                      (from && !init_not_empty) ? from->referrer_policy : JS_UNDEFINED, "");
-    if (JS_IsException(rec->referrer_policy)) { rec->referrer_policy = JS_UNDEFINED; return -1; }
     /* §5.4 steps 16-18: "navigate" is not a mode a page may ask for. Step 16 is "Let mode be init["mode"] if
        it exists, and fallbackMode otherwise" — and fallbackMode is set to "cors" at step 5.5, the STRING arm,
        and left null by the Request arm; step 18's "If mode is non-null" is what then leaves a Request input's
@@ -1078,16 +1089,13 @@ int request_init_apply(JSContext *ctx, JSStepHdr *hdr, JSValueConst init, const 
            "this engine mints a Request, so step 13's \"if request's mode is navigate, set it to same-origin\" "
            "is unreachable rather than unimplemented");
     rec->mode = init_strv(ctx, init, "mode", from ? from->mode : JS_UNDEFINED, "cors");
-    if (JS_IsException(rec->mode)) { rec->mode = JS_UNDEFINED; return -1; }
     if (request_str_is(ctx, rec->mode, "navigate")) {                              /* step 17 */
         JS_ThrowTypeError(ctx, "a Request cannot be constructed with mode \"navigate\"");
         return -1;
     }
     rec->credentials     = init_strv(ctx, init, "credentials",                      /* step 19 */
                                      from ? from->credentials : JS_UNDEFINED, "same-origin");
-    if (JS_IsException(rec->credentials)) { rec->credentials = JS_UNDEFINED; return -1; }
-    rec->cache           = init_strv(ctx, init, "cache", from ? from->cache : JS_UNDEFINED, "default");
-    if (JS_IsException(rec->cache)) { rec->cache = JS_UNDEFINED; return -1; }       /* step 20 */
+    rec->cache           = init_strv(ctx, init, "cache", from ? from->cache : JS_UNDEFINED, "default"); /* 20 */
     /* §5.4 step 21: "only-if-cached" asks the cache to answer without going to the network, which only means
        anything for a same-origin request — so any other mode is a TypeError. */
     if (request_str_is(ctx, rec->cache, "only-if-cached") && !request_str_is(ctx, rec->mode, "same-origin")) {
@@ -1095,9 +1103,7 @@ int request_init_apply(JSContext *ctx, JSStepHdr *hdr, JSValueConst init, const 
         return -1;
     }
     rec->redirect        = init_strv(ctx, init, "redirect", from ? from->redirect : JS_UNDEFINED, "follow");
-    if (JS_IsException(rec->redirect)) { rec->redirect = JS_UNDEFINED; return -1; }  /* step 22 */
-    rec->integrity       = init_strv(ctx, init, "integrity", from ? from->integrity : JS_UNDEFINED, "");
-    if (JS_IsException(rec->integrity)) { rec->integrity = JS_UNDEFINED; return -1; } /* step 23 */
+    rec->integrity       = init_strv(ctx, init, "integrity", from ? from->integrity : JS_UNDEFINED, ""); /* 23 */
     /* §5.4 step 24: "If init["keepalive"] exists, then set request's keepalive to it" — so an ABSENT member
        leaves step 12's value standing, which is the input request's or `false` for a string.
        THE READ IS `idl_dict_bool` AND NOT A BARE `JS_ToBool`, because ToBoolean over unknown external input
@@ -1177,10 +1183,13 @@ int request_init_apply(JSContext *ctx, JSStepHdr *hdr, JSValueConst init, const 
        EXCEPTION, and each of the three sites above that can produce one tests for it at its own step because
        §5.4's order is observable. What is left for this to say is that the span filled every field, which is a
        statement about THIS FUNCTION and is exactly what a reader of the record downstream relies on. */
-#define X(f) DCHECK(JS_IsString(rec->f) || (&rec->f == &rec->method && concolic_is(rec->f)),            \
+#define X(f) DCHECK(JS_IsString(rec->f) ||                                                              \
+                    ((&rec->f == &rec->method || &rec->f == &rec->referrer || &rec->f == &rec->integrity) &&  \
+                     concolic_is(rec->f)),                                                                  \
                     "Fetch §5.4's member application returned 0 with the request record's `" #f "` unfilled "   \
-                    "— every field is a String, or for the method the unknown step 25.3 derived, and a field " \
-                    "left JS_UNDEFINED is a step that returned 0 without placing its answer");
+                    "— every field is a String, or for the method, referrer and integrity the unknown steps "  \
+                    "25.3, 14 and 23 place, and a field left JS_UNDEFINED is a step that returned 0 without "  \
+                    "placing its answer");
     REQUEST_RECORD_FIELDS(X)
 #undef X
     /* §5.4 step 27's "set request's priority to init["priority"]" and LOCAL NETWORK ACCESS §3.1.2 Fetch API's
@@ -1271,7 +1280,7 @@ static int js_request_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         /* §5.4 steps 10-27, through the one implementation of them (request.h), which `fetch(input, init)` —
            §5.6 "Fetch methods" step 2 defines it as an invocation of this constructor — shares. A positive
            answer is step 25.2's fork, returned for the driver after `d` is freed. */
-        r = request_init_apply(ctx, hdr, init, from ? &from->rec : NULL, &d->rec);
+        r = request_init_apply(ctx, hdr, &s->init_forks, init, from ? &from->rec : NULL, &d->rec);
         if (r != 0) {
             request_data_free(JS_GetRuntime(ctx), d);
             return r;

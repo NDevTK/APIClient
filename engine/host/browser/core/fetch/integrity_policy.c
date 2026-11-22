@@ -95,14 +95,41 @@ IntegrityPolicy integrity_policy_parse(const char *text, size_t len)
     return p;   /* §3.8 step 6 */
 }
 
+/* §3.8.2 steps 4-15, the verdict for a request step 3 did not allow. */
+static IntegrityPolicyVerdict integrity_policy_after_step3(JSContext *ctx, const IntegrityPolicy *policy,
+                                                           const UrlRecord *url, const char *destination)
+{
+    /* STEP 4: "If request's url is local, return Allowed." Fetch §2.1's predicate, over the PARSED scheme —
+       core/url/url.h says why a `strncmp` over the address answers `about` and misses `data:` and `blob:`. */
+    if (url && url->scheme && url_scheme_is_local(url->scheme)) return INTEGRITY_POLICY_ALLOWED;
+
+    /* STEPS 5 THROUGH 7: the enforcing policy is the argument; the REPORT-ONLY one this engine does not store
+       is an empty integrity policy at every document, so step 7's "both … are empty" reduces to this one. */
+    if (integrity_policy_is_empty(policy)) return INTEGRITY_POLICY_ALLOWED;
+
+    /* STEPS 8 AND 9: "Let global be request's client's global object" … "If global is not a Window nor a
+       WorkerGlobalScope, return Allowed." The realm IS the environment in this engine (core/realm.h), and the
+       one global kind that is neither is a WorkletGlobalScope. */
+    if (realm_global_is_worklet(ctx)) return INTEGRITY_POLICY_ALLOWED;
+
+    /* STEPS 10 THROUGH 13: `block` is set when this policy's sources contain `inline` AND its blocked
+       destinations contain the request's destination. `reportBlock` and step 14's report are the residual. */
+    if (policy->sources_inline &&
+        ((policy->blocks_script && !strcmp(destination, "script")) ||
+         (policy->blocks_style  && !strcmp(destination, "style"))))
+        return INTEGRITY_POLICY_BLOCKED;   /* STEP 15 */
+    return INTEGRITY_POLICY_ALLOWED;
+}
+
 IntegrityPolicyVerdict integrity_policy_should_block_request(JSContext *ctx, const IntegrityPolicy *policy,
                                                             const UrlRecord *url, const char *destination,
                                                             const char *integrity, size_t integrity_len,
-                                                            FetchMode mode)
+                                                            bool integrity_unknown, FetchMode mode)
 {
     SriMetadataParse it;
     SriHashExpression e;
-    bool parsed_metadata_non_empty;
+    bool parsed_metadata_non_empty, mode_admits;
+    IntegrityPolicyVerdict verdict;
 
     /* §3.8.2 step 1 is "Let policyContainer be request's policy container" and the caller has already read
        the item off it — see integrity_policy.h for why the POLICY rather than the container arrives here. */
@@ -132,35 +159,23 @@ IntegrityPolicyVerdict integrity_policy_should_block_request(JSContext *ctx, con
            "potential-CORS request answers it from the element's `crossorigin` state — "
            "core/html/cors_settings_attribute.h)");
 
-    /* STEP 2: "Let parsedMetadata be the result of calling parse metadata with request's integrity metadata."
-       Only its EMPTINESS is read, and core/fetch/subresource_integrity.h's cursor answers that in one turn —
-       its own header says the set-versus-stream difference is unobservable to exactly this question. */
-    sri_parse_metadata(&it, integrity, integrity_len);
-    parsed_metadata_non_empty = sri_parse_metadata_next(&it, &e);
-
-    /* STEP 3: "If parsedMetadata is not the empty set and request's mode is either `cors` or `same-origin`,
-       return Allowed." */
-    if (parsed_metadata_non_empty && (mode == FETCH_MODE_CORS || mode == FETCH_MODE_SAME_ORIGIN))
-        return INTEGRITY_POLICY_ALLOWED;
-
-    /* STEP 4: "If request's url is local, return Allowed." Fetch §2.1's predicate, over the PARSED scheme —
-       core/url/url.h says why a `strncmp` over the address answers `about` and misses `data:` and `blob:`. */
-    if (url && url->scheme && url_scheme_is_local(url->scheme)) return INTEGRITY_POLICY_ALLOWED;
-
-    /* STEPS 5 THROUGH 7: the enforcing policy is the argument; the REPORT-ONLY one this engine does not store
-       is an empty integrity policy at every document, so step 7's "both … are empty" reduces to this one. */
-    if (integrity_policy_is_empty(policy)) return INTEGRITY_POLICY_ALLOWED;
-
-    /* STEPS 8 AND 9: "Let global be request's client's global object" … "If global is not a Window nor a
-       WorkerGlobalScope, return Allowed." The realm IS the environment in this engine (core/realm.h), and the
-       one global kind that is neither is a WorkletGlobalScope. */
-    if (realm_global_is_worklet(ctx)) return INTEGRITY_POLICY_ALLOWED;
-
-    /* STEPS 10 THROUGH 13: `block` is set when this policy's sources contain `inline` AND its blocked
-       destinations contain the request's destination. `reportBlock` and step 14's report are the residual. */
-    if (policy->sources_inline &&
-        ((policy->blocks_script && !strcmp(destination, "script")) ||
-         (policy->blocks_style  && !strcmp(destination, "style"))))
-        return INTEGRITY_POLICY_BLOCKED;   /* STEP 15 */
-    return INTEGRITY_POLICY_ALLOWED;
+    /* STEPS 2-3: "Let parsedMetadata be the result of calling parse metadata with request's integrity
+       metadata." and "If parsedMetadata is not the empty set and request's mode is either "cors" or
+       "same-origin", return "Allowed"." Only the parse's emptiness is read, which
+       core/fetch/subresource_integrity.h's cursor answers in one turn. */
+    mode_admits = mode == FETCH_MODE_CORS || mode == FETCH_MODE_SAME_ORIGIN;
+    if (!integrity_unknown) {
+        sri_parse_metadata(&it, integrity, integrity_len);
+        parsed_metadata_non_empty = sri_parse_metadata_next(&it, &e);
+        if (parsed_metadata_non_empty && mode_admits) return INTEGRITY_POLICY_ALLOWED;
+        return integrity_policy_after_step3(ctx, policy, url, destination);
+    }
+    /* Over unknown metadata step 3 is undecided where the mode admits it: the non-empty arm is Allowed and the
+       empty arm is steps 4-15, so the verdict is decided exactly when steps 4-15 allow too. */
+    verdict = integrity_policy_after_step3(ctx, policy, url, destination);
+    if (mode_admits && verdict == INTEGRITY_POLICY_BLOCKED)
+        DFAIL("SRI §3.8.2 step 3 was asked whether unknown integrity metadata parses to the empty set, and its "
+              "two arms differ: the non-empty arm is Allowed and steps 4-15 block. Build the fork over step "
+              "3's two completions at the request's creating algorithm, which holds the unknown");
+    return verdict;
 }

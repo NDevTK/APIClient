@@ -89,13 +89,14 @@ typedef enum {
  * `url` is the request's current URL, PARSED, for step 4's "request's url is local" (Fetch §2.1, whose
  * predicate core/url/url.h owns).
  * `destination` is Fetch §2.2.5's destination string, for step 12's membership test.
- * `integrity`/`integrity_len` are Fetch §2.2.5's integrity metadata, for step 2's parse.
+ * `integrity`/`integrity_len` are Fetch §2.2.5's integrity metadata, for step 2's parse; `integrity_unknown`
+ * says it is unknown external input with no example, whose parse step 3 cannot ask (the bytes are then "").
  * `mode` is Fetch §2.2.5's mode, for step 3 — and step 3 is a CONJUNCTION of that parse being non-empty with
  * the mode being `cors` or `same-origin`, which is why the mode had to arrive before this could be written at
  * all: neither half of it can be assumed. `ctx` is the request's client, for steps 8 and 9. */
 IntegrityPolicyVerdict integrity_policy_should_block_request(JSContext *ctx, const IntegrityPolicy *policy,
                                                             const UrlRecord *url, const char *destination,
                                                             const char *integrity, size_t integrity_len,
-                                                            FetchMode mode);
+                                                            bool integrity_unknown, FetchMode mode);
 
 #endif

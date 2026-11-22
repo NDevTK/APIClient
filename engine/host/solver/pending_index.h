@@ -152,7 +152,8 @@ void pending_index_declined(JSValueConst rec, int rule);
     X(REFIRE_REPLY_MALFORMED, 0, "refire-reply-malformed", reply_declined_refire_reply_malformed) \
     X(AWAITED_UNKEPT, 0, "awaited-unkept", reply_declined_awaited_unkept) \
     X(UNADDRESSED, 0, "unaddressed", reply_declined_unaddressed) \
-    X(UNMETHODED, 0, "unmethoded", reply_declined_unmethoded)
+    X(UNMETHODED, 0, "unmethoded", reply_declined_unmethoded) \
+    X(UNREFERRED, 0, "unreferred", reply_declined_unreferred)
 #define PEND_DECLINE_ENUM_(id, is_signal, token, metric) PEND_DECLINE_##id,
 enum { PEND_DECLINE_RULES(PEND_DECLINE_ENUM_) PEND_DECLINE_RULE_N };
 /* The rule `reason` names, or -1 for a reason of no rule above. Reads only the reason's bytes. */

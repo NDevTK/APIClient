@@ -727,8 +727,13 @@ static bool policy_blocks_request(const CspPolicy *policy, const UrlRecord *url,
         /* STEP 1.1 — §6.7.2.3 over the request's cryptographic nonce metadata. */
         if (csp_nonce_match_source_list(d, metadata.nonce, metadata.nonce_len) == CSP_MATCHES)
             return false;
-        /* STEP 1.2 — §6.7.2.4 over the request's integrity metadata. */
-        if (csp_integrity_match_source_list(d, metadata.integrity, metadata.integrity_len) == CSP_MATCHES)
+        /* STEP 1.2 — §6.7.2.4 over the request's integrity metadata. Over an unknown its completion is
+           undecided wherever the list holds a hash-source (steps 2-3 decide "Does Not Match" otherwise). */
+        if (metadata.integrity_unknown)
+            DFAIL("CSP §6.7.1.1 step 1.2 asked §6.7.2.4 Does integrity metadata match source list? of a script "
+                  "request whose integrity metadata is unknown external input with no example. Build the fork "
+                  "over its two completions at the request's creating algorithm, which holds the unknown");
+        else if (csp_integrity_match_source_list(d, metadata.integrity, metadata.integrity_len) == CSP_MATCHES)
             return false;
         /* STEP 1.3 — 'strict-dynamic', which is the one arm of this algorithm that DECIDES the request
            outright and never reaches the source list. Its condition is "If directive's value contains a
@@ -803,6 +808,16 @@ CspRequestMetadata csp_request_metadata(const char *nonce, size_t nonce_len,
     m.integrity = integrity;
     m.integrity_len = integrity_len;
     m.parser = parser;
+    m.integrity_unknown = false;
+    return m;
+}
+
+CspRequestMetadata csp_request_metadata_integrity_unknown(const char *nonce, size_t nonce_len,
+                                                          CspParserMetadata parser)
+{
+    CspRequestMetadata m = csp_request_metadata(nonce, nonce_len, "", 0, parser);
+
+    m.integrity_unknown = true;
     return m;
 }
 

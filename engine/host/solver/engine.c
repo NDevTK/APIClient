@@ -638,12 +638,15 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
         free(up_url);
         return;
     }
-    /* A method with no bytes is not fetchable either, for the address's reason: its field is the display shape
-       of an unknown, which names the request and is no Fetch §2.2.1 method. Declined here with no same-origin
-       question, since the address is bytes; flow_decline_fork's arms are the network error and the success
-       over an unknown reply, and a later session whose run has an example sends it. */
-    if (req->method_class == FETCH_METHOD_UNKNOWN) {
-        pending_set(e, PEND_DECLINED, JS_NewString(ctx, PENDING_DECLINED_UNMETHODED));
+    /* A method or a referrer with no bytes is not fetchable either, for the address's reason: its field is the
+       display shape of an unknown, which names the request and is no Fetch §2.2.1 method and no URL a
+       `Referer` could be composed from. Declined here with no same-origin question, since the address is
+       bytes; flow_decline_fork's arms are the network error and the success over an unknown reply, and a
+       later session whose run has an example sends it. */
+    if (req->method_class == FETCH_METHOD_UNKNOWN || req->referrer_unknown) {
+        pending_set(e, PEND_DECLINED, JS_NewString(ctx, req->method_class == FETCH_METHOD_UNKNOWN
+                                                            ? PENDING_DECLINED_UNMETHODED
+                                                            : PENDING_DECLINED_UNREFERRED));
         free(up_url);
         return;
     }

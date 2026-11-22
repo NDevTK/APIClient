@@ -437,7 +437,8 @@ int fetch_main_blocked(JSContext *ctx, const char *url, const char *destination,
                                            metadata, /*redirect count*/ 0) == CSP_REQUEST_BLOCKED ||
                integrity_policy_should_block_request(
                    ctx, policy_container_integrity_policy(document_policy(ctx)), &rec, destination,
-                   metadata.integrity, metadata.integrity_len, mode) == INTEGRITY_POLICY_BLOCKED);
+                   metadata.integrity, metadata.integrity_len, metadata.integrity_unknown,
+                   mode) == INTEGRITY_POLICY_BLOCKED);
     url_record_free(&rec);
     return blocked;
 }
@@ -556,6 +557,7 @@ struct JSFetchState {
        now that the last of them is declared — see the block above this machine's definition. BECAUSE THEY ARE DECLARED, THIS MACHINE'S `release` MUST NOT
        FREE THEM — idl_args.c's release fold aborts on a release that moved a declared slot. */
     RequestRecord rec;
+    RequestInitForks init_forks;   /* the forks request_init_apply answered across this stage's re-entries */
     /* §5.2's EXTRACTED BODY, AND IT IS DECLARED TOO — `js_fetch_visit` names everything it owns through
        `body_state_visit`: §2.2.4 "Bodies"' stream, §5.2's unknown `object`, the bytes, and §10.4.5.18's span
        record. A POST that dropped its body asked the server a different question, and a POST this machine
@@ -1886,26 +1888,28 @@ FetchBodyClass fetch_body_class_of(const BodyState *b, bool grounded)
    A CONVERSION PER READ WOULD BE THE SAME BYTES SEVERAL TIMES AND THE SAME OWNERSHIP RULE SEVERAL TIMES, which
    is the shape a later diff gets wrong by one. The record was filled by §5.4 steps 10-27, and a request that
    reached this seam is one whose method the standard has already normalized and refused. */
-/* The bytes the host edge is handed for a request's method, owned (JS_FreeCString), and what they are: the
-   String itself; for an unknown, its example where it has one at the park — an arm that contradicted the
-   example since step 25.3 derived it grounds nothing, as the body's does — and its display shape otherwise. */
-static FetchMethodClass fetch_method_bytes(JSContext *ctx, JSValueConst method, const char **pbytes)
+/* The bytes the host edge is handed for a request record field that §5.4 can leave unknown (the method, the
+   referrer, the integrity metadata), owned (JS_FreeCString), with their length, and what they are: the String
+   itself; for an unknown, its example where it has one at the park — an arm that contradicted the example
+   since §5.4 derived the field grounds nothing, as the body's does — and its display shape otherwise. */
+static FetchMethodClass fetch_record_bytes(JSContext *ctx, JSValueConst v, const char **pbytes, size_t *plen)
 {
     JSValue ex;
 
-    if (!concolic_is(method)) {
-        DCHECK(JS_IsString(method), "a request record's method is neither a String nor an unknown");
-        *pbytes = JS_ToCString(ctx, method);
+    if (!concolic_is(v)) {
+        DCHECK(JS_IsString(v), "a request record's field is neither a String nor an unknown");
+        *pbytes = JS_ToCStringLen(ctx, plen, v);
         return FETCH_METHOD_CONCRETE;
     }
-    ex = concolic_example(ctx, method);
+    ex = concolic_example(ctx, v);
     if (JS_IsString(ex)) {
-        *pbytes = JS_ToCString(ctx, ex);
+        *pbytes = JS_ToCStringLen(ctx, plen, ex);
         JS_FreeValue(ctx, ex);
         return FETCH_METHOD_EXAMPLE;
     }
     JS_FreeValue(ctx, ex);
-    *pbytes = concolic_name_cstr(ctx, method);
+    *pbytes = concolic_name_cstr(ctx, v);
+    *plen = *pbytes ? strlen(*pbytes) : 0;
     return FETCH_METHOD_UNKNOWN;
 }
 
@@ -1944,9 +1948,9 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
        any of them is taken. */
     const char *m_method = NULL, *m_dest = NULL, *m_integrity = NULL, *m_cred = NULL;
     const char *m_ref = NULL, *m_refpol = NULL;
-    size_t integrity_len = 0;
+    size_t integrity_len = 0, scratch_len = 0;
     FetchAddressClass address;
-    FetchMethodClass method_class;
+    FetchMethodClass method_class, referrer_class, integrity_class;
 
     promise = JS_NewPromiseCapability(ctx, resolving);
     if (JS_IsException(promise))
@@ -1988,27 +1992,27 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
     } else {
         u = JS_ToCString(ctx, url);
     }
-    /* ALWAYS FATAL, and it is a DESIGN INVARIANT rather than an OOM now: `request_init_apply` returns 0 only
-       with all nine fields placed as strings, which its own closing assert states field by field, so a
-       non-string here is a record that reached this seam without those steps having run. The `js_strdup` whose
-       failure this used to name is gone with the `char *`. It stays a CHECK and not a DCHECK because the BYTES
-       borrowed below are a RELEASE read of this value. */
-    CHECK(rec != NULL && JS_IsString(rec->integrity),
+    /* ALWAYS FATAL: request_init_apply returns 0 only with every field placed (its closing assert), and the
+       bytes borrowed below are a release read of these values. The integrity's LENGTH is the value's own:
+       §2.2.5's integrity metadata is a byte sequence and a JS string may hold an interior NUL. */
+    CHECK(rec != NULL && (JS_IsString(rec->integrity) || concolic_is(rec->integrity)),
           "fetch() reached the host edge with a request record carrying no integrity metadata — Fetch §5.4 "
           "step 23 fills it on every path and §2.2.5 makes the empty string its initial value, so an absent "
           "one is a record request_init_apply never filled");
-    /* AND THE BORROWS, TAKEN HERE. The LENGTH comes from the value rather than from a
-       `strlen` of it: §2.2.5's integrity metadata is a BYTE SEQUENCE and a JS string may hold an interior NUL,
-       which `strlen` would silently truncate the digest at — `JS_ToCStringLen` is the length the string has. */
-    m_integrity = JS_ToCStringLen(ctx, &integrity_len, rec->integrity);
-    method_class = fetch_method_bytes(ctx, rec->method, &m_method);
+    integrity_class = fetch_record_bytes(ctx, rec->integrity, &m_integrity, &integrity_len);
+    method_class = fetch_record_bytes(ctx, rec->method, &m_method, &scratch_len);
+    referrer_class = fetch_record_bytes(ctx, rec->referrer, &m_ref, &scratch_len);
     m_dest      = JS_ToCString(ctx, rec->destination);
     m_cred      = JS_ToCString(ctx, rec->credentials);
-    m_ref       = JS_ToCString(ctx, rec->referrer);
     m_refpol    = JS_ToCString(ctx, rec->referrer_policy);
     CHECK(m_integrity && m_method && m_dest && m_cred && m_ref && m_refpol,
           "OOM borrowing the §2.2.5 request record's bytes for the trusted host seam");
-    csp_meta = csp_request_metadata(/*cryptographic nonce metadata*/ "", 0,
+    /* An unknown integrity with no example is stated as one, so §4.1 step 7's two readers of the field
+       (CSP §6.7.1.1 step 1.2 and SRI §3.8.2 step 3) answer over the unknown rather than over its shape. */
+    csp_meta = integrity_class == FETCH_METHOD_UNKNOWN
+             ? csp_request_metadata_integrity_unknown(/*cryptographic nonce metadata*/ "", 0,
+                                                      /*parser metadata*/ CSP_PARSER_METADATA_EMPTY)
+             : csp_request_metadata(/*cryptographic nonce metadata*/ "", 0,
                                     m_integrity, integrity_len,
                                     /*parser metadata*/ CSP_PARSER_METADATA_EMPTY);
     /* AND §2.2.5's MODE, READ HERE FOR csp_meta's REASON: the §4.3 block below declares its own `UrlRecord
@@ -2192,6 +2196,7 @@ static JSValue fetch_park(JSContext *ctx, JSValueConst url, JSValueConst req_url
                the form §5.4's getter answers (request_referrer_apply), so "" is "no-referrer" and
                "about:client" is "client"; anything else is the URL step 14 kept. */
             req.referrer = !*m_ref ? "no-referrer" : !strcmp(m_ref, "about:client") ? "client" : m_ref;
+            req.referrer_unknown = referrer_class == FETCH_METHOD_UNKNOWN;
             req.referrer_policy = m_refpol;
             req.address = address;
             req.address_value = url;
@@ -2546,7 +2551,7 @@ static int js_fetch_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         }
         /* A positive answer is step 25.2's fork over an unknown method, with `s->rec` re-initialized: this
            stage is re-entered at its top, and everything above re-runs over values it frees first. */
-        r = request_init_apply(rctx, hdr, init, request_record_of(s->input), &s->rec);
+        r = request_init_apply(rctx, hdr, &s->init_forks, init, request_record_of(s->input), &s->rec);
         if (r != 0) return r;
         /* §5.4 step 12's "A copy of request's header list" for a Request input, whose Headers object's list
            is its request's (step 31), so a header the page wrote through `request.headers` is on it. It is

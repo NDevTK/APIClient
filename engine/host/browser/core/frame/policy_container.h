@@ -438,6 +438,9 @@ typedef struct {
     const char *integrity;    /* Fetch §2.2.5's integrity metadata. Borrowed. */
     size_t      integrity_len;
     CspParserMetadata parser; /* Fetch §2.2.5's parser metadata. */
+    /* The integrity metadata is unknown external input with no example (§5.4 step 23 stores an unknown
+       init["integrity"]); `integrity` is then "" and no reader may take its bytes for the field's. */
+    bool        integrity_unknown;
 } CspRequestMetadata;
 
 /* All three fields STATED. Neither pointer may be NULL — a request that carries no nonce or no digest states
@@ -454,6 +457,10 @@ CspRequestMetadata csp_request_metadata(const char *nonce, size_t nonce_len,
    carrying no such attribute. It is spelled differently from the constructor above so that no caller reaches
    it by passing NULL, and a caller that uses it NAMES the algorithm it is making that claim about. */
 CspRequestMetadata csp_request_metadata_unstated(void);
+
+/* The nonce and parser metadata stated, and the integrity metadata an unknown with no example. */
+CspRequestMetadata csp_request_metadata_integrity_unknown(const char *nonce, size_t nonce_len,
+                                                          CspParserMetadata parser);
 
 CspRequestVerdict policy_should_block_request(CspReporter reporter, const PolicyContainer *p,
                                               const UrlRecord *url, const char *destination,

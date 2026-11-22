@@ -894,6 +894,9 @@ const PolicyContainer *engine_document_policy(uint32_t doc);
 /* The same refusal of a request whose METHOD has no bytes (core/fetch/fetch.h's FETCH_METHOD_UNKNOWN: an unknown
    method with no example), whose method field is its display shape and no token a host could send. */
 #define PENDING_DECLINED_UNMETHODED "unmethoded: the method holds a value this run has no bytes for"
+/* The same refusal of a request whose REFERRER has no bytes (core/fetch/fetch.h's FetchRequest.referrer_unknown:
+   §5.4 step 14's URL arm over an unknown with no example), from which no `Referer` could be composed. */
+#define PENDING_DECLINED_UNREFERRED "unreferred: the referrer holds a value this run has no bytes for"
 /* How many requests the engine declined that way, over both channels (the pending lines and the synchronous
    rendezvous). */
 long engine_unaddressed_total(void);
