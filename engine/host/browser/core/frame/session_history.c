@@ -2530,9 +2530,11 @@ void session_history_install_document(JSContext *ctx)
                "a realm is installed once, so a non-empty list means a second document reached this install");
         JS_SetPropertyUint32(ctx, entries, 0, entry);   /* CONSUMES entry */
         JS_FreeValue(ctx, entries);
-        /* A Document its navigable presents from creation (the boot document) is active now; a navigated one is
-           presented by the navigation that built it, which runs this after window_proxy_navigate. */
-        if (window_proxy_doc(document_window_proxy(ctx)) == document_doc(ctx))
+        /* A Document whose navigable already presents this realm (the boot document) is active now; a navigated
+           one is presented by the navigation that built it, which runs this after window_proxy_navigate. Until
+           then the navigable answers for the outgoing Document, so §7.2.6.4 step 3 would read the wrong one. An
+           initial about:blank skips nothing, since its entries and events are disabled. */
+        if (window_proxy_realm_of_document(document_doc(ctx)) == ctx)
             session_history_new_document_activated(ctx);
     } else {
         /* A CHILD NAVIGABLE GETS NO ENTRY LIST AND NO NAVIGATION API ENTRIES, for the one reason above: its
@@ -2550,7 +2552,7 @@ void session_history_new_document_activated(JSContext *ctx)
     JSValue for_nav, active;
 
     DCHECK(window_proxy_is_top_level(document_window_proxy(ctx)) &&
-               window_proxy_doc(document_window_proxy(ctx)) == document_doc(ctx),
+               window_proxy_realm_of_document(document_doc(ctx)) == ctx,
            "§7.4.6.2's new-document arm ran for a Document that is not the active document of a top-level "
            "traversable — a child navigable's entries are a nested history nothing builds, and a Document its "
            "navigable does not yet present has entries and events disabled, so §7.2.6.4 would leave it at −1");
