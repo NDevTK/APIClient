@@ -2653,7 +2653,7 @@ static void park_rec_paid(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
 }
 
 /* The member's reply trail (flow.h's `trail` and `trail_seen`), one 'T' record after its 'P', rendered into `out`:
-   `T<mark>,<n>`, then each row oldest first as `,<slot>,<id>,<path work>`. An id is this session's, carried by the
+   `T<mark>,<n>`, then each row oldest first as `,<slot>,<id>,<reply clock>`. An id is this session's, carried by the
    'R' record before it; the mark is the newest record an 'R' record wrote at or below the trail's, and every
    record a member's register names is at or below the highest one asked (park_register_replies), so the resumed
    trail has passed exactly the parks it holds rows for. A row whose record no 'R' record wrote is a gap. */
@@ -2687,7 +2687,7 @@ static void park_rec_trail(const Flow *f, ParkCrossKinds *k, ParkBuf *out)
         i--;
         slot[i] = reply_trail_slot(r);
         id[i] = reply_trail_id(r);
-        work[i] = reply_trail_path_work(r);
+        work[i] = reply_trail_clock(r);
         if (park_map_get(&g_park_replies, PARK_SERIAL_KEY(id[i])) != 1) named = false;
     }
     while (mark && park_map_get(&g_park_replies, PARK_SERIAL_KEY(mark)) != 1) mark--;

@@ -78,13 +78,13 @@ void        reply_record_key(const ReplyRecord *r, ReplyRecordKey *k);
 
 /* A flow's reply trail: the records its path has taken, newest first, as a chain of refcounted rows so a fork
    shares its parent's rows. A row is the park's per-path ordinal (`slot`), the record's id and the flow's
-   path work at the arrival. */
+   reply clock at the arrival (engine.h's engine_reply_clock), the earliest point a replay may take it. */
 typedef struct ReplyTrailRow ReplyTrailRow;
 
 /* Appends a row to the chain `head` (NULL for an empty trail) and returns the new head. The caller's
    reference to `head` moves into the new row. Along a chain ids and coordinates
    do not fall; rows of one id are the parks one record answered on the path, in rising slot order. */
-ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, int64_t path_work);
+ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, int64_t clock);
 /* Another holder of the chain `head`; returns `head`. NULL is the empty trail. */
 ReplyTrailRow *reply_trail_share(ReplyTrailRow *head);
 /* One holder fewer. Rows no chain reaches are freed. */
@@ -93,13 +93,13 @@ void reply_trail_release(ReplyTrailRow *head);
 /* Whether the chain `head` holds the row (`slot`, `id`). Ids do not fall along a chain, so the walk ends at the
    first older row. */
 int reply_trail_holds(const ReplyTrailRow *head, int64_t slot, uint64_t id);
-/* The id of the record the chain `head` names for the park `slot`, 0 when no row names it. A park takes one
-   record, so the first row of the slot is its only one. */
-uint64_t reply_trail_record_of(const ReplyTrailRow *head, int64_t slot);
+/* The row of the chain `head` that names the park `slot`, NULL when none does. A park takes one record, so the
+   first row of the slot is its only one. */
+const ReplyTrailRow *reply_trail_row_of(const ReplyTrailRow *head, int64_t slot);
 const ReplyTrailRow *reply_trail_up(const ReplyTrailRow *row);
 int64_t  reply_trail_slot(const ReplyTrailRow *row);
 uint64_t reply_trail_id(const ReplyTrailRow *row);
-int64_t  reply_trail_path_work(const ReplyTrailRow *row);
+int64_t  reply_trail_clock(const ReplyTrailRow *row);
 
 /* Rows appended since the last reset, and the rows standing now. */
 long reply_trail_rows_total(void);

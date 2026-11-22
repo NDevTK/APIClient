@@ -249,19 +249,19 @@ struct ReplyTrailRow {
     long refs;
     int64_t slot;
     uint64_t id;
-    int64_t path_work;
+    int64_t clock;
 };
 
 static long g_trail_total, g_trail_now;
 
-ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, int64_t path_work) {
+ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, int64_t clock) {
     ReplyTrailRow *row;
 
     DCHECK(slot > 0, "a trail row names no park — a park's ordinal on its path starts at 1");
     DCHECK(id >= 1 && id <= g_recs_n, "a trail row names a reply record the store never issued");
     /* One answered send fills every park of its line, and a path may hold several (a module two modules import),
        so rows of one id are that record's parks on this path, in slot order. */
-    DCHECK(!head || ((id > head->id || (id == head->id && slot > head->slot)) && path_work >= head->path_work),
+    DCHECK(!head || ((id > head->id || (id == head->id && slot > head->slot)) && clock >= head->clock),
            "a trail row is older than the row it follows, or names a park the row before it names — a flow takes "
            "its records in arrival order and a record's parks in slot order, at coordinates that do not fall");
     row = reclaim_calloc(1, sizeof *row);
@@ -270,7 +270,7 @@ ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, 
     row->refs = 1;
     row->slot = slot;
     row->id = id;
-    row->path_work = path_work;
+    row->clock = clock;
     g_trail_total++;
     g_trail_now++;
     return row;
@@ -299,17 +299,17 @@ int reply_trail_holds(const ReplyTrailRow *head, int64_t slot, uint64_t id) {
     return 0;
 }
 
-uint64_t reply_trail_record_of(const ReplyTrailRow *head, int64_t slot) {
+const ReplyTrailRow *reply_trail_row_of(const ReplyTrailRow *head, int64_t slot) {
     DCHECK(slot > 0, "a trail was asked about no park — a park's ordinal on its path starts at 1");
     for (const ReplyTrailRow *r = head; r; r = r->up)
-        if (r->slot == slot) return r->id;
-    return 0;
+        if (r->slot == slot) return r;
+    return NULL;
 }
 
 const ReplyTrailRow *reply_trail_up(const ReplyTrailRow *row) { return row->up; }
 int64_t  reply_trail_slot(const ReplyTrailRow *row)           { return row->slot; }
 uint64_t reply_trail_id(const ReplyTrailRow *row)             { return row->id; }
-int64_t  reply_trail_path_work(const ReplyTrailRow *row)      { return row->path_work; }
+int64_t  reply_trail_clock(const ReplyTrailRow *row)      { return row->clock; }
 
 long reply_trail_rows_total(void) { return g_trail_total; }
 long reply_trail_rows_now(void)   { return g_trail_now; }
