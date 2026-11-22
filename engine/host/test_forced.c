@@ -39992,7 +39992,7 @@ static void fixture_ask_remote_op(JSContext *ctx) {
 /* Every started member standing at the park moment, tagged (solver/lineage.h) once, at the consultation that latches
    it: the members --cold-park writes and --cold-whole runs on. */
 static void tf_grow_env_arm(FlowPricedKind kind, const char *name, void *ud) {
-    if (kind == FLOW_PRICED_ENV_ARM && !strncmp(name, "WebAssembly memory.grow@", 24)) ++*(int *)ud;
+    if (kind == FLOW_PRICED_ENV_ARM && !strncmp(name, "WebAssembly memory.grow#", 24)) ++*(int *)ud;
 }
 
 static void fixture_moment_tag(void) {

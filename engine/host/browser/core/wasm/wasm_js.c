@@ -91,9 +91,11 @@ static int instantiate_after(JSContext *ctx, InstantiateState *s, WasmExecStatus
         /* The grow's success is the example, the -1 its assumption (decide.c prices the arm against it). */
         DCHECK(c->kind == WASM_CHOICE_TABLE_GROW || c->kind == WASM_CHOICE_MEMORY_GROW, "a WebAssembly start "
                "function forked on a choice that is neither grow");
-        w = snprintf(s->src, sizeof s->src, "WebAssembly %s@%llu",
+        /* Named by its API and its call on this path, which a rebuild re-derives however its steps are sliced. */
+        w = snprintf(s->src, sizeof s->src, "WebAssembly %s#%u",
                      c->kind == WASM_CHOICE_TABLE_GROW ? "table.grow" : "memory.grow",
-                     (unsigned long long)JS_FlowPeekRetiredWork());
+                     (unsigned)concolic_env_call(c->kind == WASM_CHOICE_TABLE_GROW ? CONCOLIC_ENV_CALL_TABLE_GROW
+                                                                                  : CONCOLIC_ENV_CALL_MEMORY_GROW));
         DCHECK(w > 0 && (size_t)w < sizeof s->src, "a WebAssembly grow's identity did not fit its buffer");
         (void)w;
         s->over = concolic_is_exploring()

@@ -1844,6 +1844,16 @@ int         concolic_branch_decided(const char *key);
    on the path is then a second value under one name. An entailed or unobserved truth is filed unseen. */
 int         concolic_branch_seen(const char *key);
 void        concolic_clear_pins(void);                        /* per-flow: clear the whole constraint */
+/* The environment APIs whose calls a path counts, so each call's unknown is named by its API and its call. */
+typedef enum {
+    CONCOLIC_ENV_CALL_MATH_RANDOM,   /* ECMAScript §21.3.2.28 Math.random ( ) */
+    CONCOLIC_ENV_CALL_MEMORY_GROW,   /* WebAssembly Core §4.7.1 growmem's success */
+    CONCOLIC_ENV_CALL_TABLE_GROW,    /* WebAssembly Core §4.7.1 growtable's success */
+    CONCOLIC_ENV_CALL_N
+} ConcolicEnvCall;
+/* The running flow's next call of `api` on its path, from 1: the count is per flow, inherited by a fork, carried
+   by a park and restarted by a rebuild, which calls again in the same order. */
+uint32_t    concolic_env_call(ConcolicEnvCall api);
 /* The running flow's environment reads: raise `api_bit` (1u << EnvApi), and the bits its path has raised. */
 void        concolic_note_env_read(unsigned api_bit);
 unsigned    concolic_env_read(void);

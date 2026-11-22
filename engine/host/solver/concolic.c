@@ -1942,10 +1942,11 @@ static uint32_t g_mint_ord;
 /* The environment values (solver/env_record.h's EnvApi bits) this flow's path has read, so its recipe states the
    ones it depends on and no other. Carried by the blob like `mint_ord`; a replay raises it again. */
 static unsigned g_env_read;
-/* How many times this flow's path has called §21.3.2.28 Math.random ( ): the call half of each call's name. A
-   count over one API's calls, which only the page's own execution extends, so a build that runs the same path
-   names each call the same, as a count over every value the engine creates would not. Carried like `mint_ord`. */
-static uint32_t g_random_calls;
+/* How many times this flow's path has called each environment API (concolic.h's ConcolicEnvCall): the call half
+   of each call's name. A count over one API's calls, which only the page's own execution extends, so a build that
+   runs the same path names each call the same, as a count over every value the engine creates would not. Carried
+   like `mint_ord`. */
+static uint32_t g_env_calls[CONCOLIC_ENV_CALL_N];
 
 /* The per-flow concolic state's clear, not only the pins'. Callers: decide_enter gives a fresh flow an empty
    state, flow.c's teardown clears when no flow is left to own it, and concolic_pins_resume clears before
@@ -1963,7 +1964,7 @@ void concolic_clear_pins(void) {
        under one name. A fresh flow has created nothing. */
     g_mint_ord = 0;
     g_env_read = 0;
-    g_random_calls = 0;
+    memset(g_env_calls, 0, sizeof g_env_calls);
     g_ex_contra_any = g_pin_any = g_type_facet_any = 0;
 }
 
@@ -1978,7 +1979,7 @@ unsigned concolic_env_read(void) { return g_env_read; }
    is named after flow.h's `pin_blob` slot; its content is this component's. `head` is a parked flow's head
    (NULL in a fork's blob), with its `head_bytes` as the census counts them. */
 typedef struct {
-    ConsSeg *seg; int delivered; uint32_t mint_ord, random_calls; unsigned env_read; uint8_t ex_contra_any, pin_any, type_facet_any;
+    ConsSeg *seg; int delivered; uint32_t mint_ord, env_calls[CONCOLIC_ENV_CALL_N]; unsigned env_read; uint8_t ex_contra_any, pin_any, type_facet_any;
     Cons *head; int head_n, head_cap; int *head_hash; int head_hash_cap; long head_bytes;
     int rest;   /* a written stub's: it holds no reach on `seg` (concolic_pins_blob_rest) */
 } PinBlob;
@@ -1997,7 +1998,7 @@ void *concolic_pins_suspend(void) {
     b->rest = 0;
     b->delivered = g_cand_delivered;
     b->mint_ord = g_mint_ord;   /* taken, not moved, for the same reason */
-    b->random_calls = g_random_calls;
+    memcpy(b->env_calls, g_env_calls, sizeof b->env_calls);
     b->env_read = g_env_read;
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
     b->type_facet_any = (uint8_t)g_type_facet_any;
@@ -2054,7 +2055,7 @@ void *concolic_pins_park(void) {
              "flow whose constraint is lost would re-fork every branch it has already decided");
     b->delivered = g_cand_delivered;
     b->mint_ord = g_mint_ord;
-    b->random_calls = g_random_calls;
+    memcpy(b->env_calls, g_env_calls, sizeof b->env_calls);
     b->env_read = g_env_read;
     b->ex_contra_any = (uint8_t)g_ex_contra_any; b->pin_any = (uint8_t)g_pin_any;
     b->type_facet_any = (uint8_t)g_type_facet_any;
@@ -2090,7 +2091,7 @@ void concolic_pins_resume(void *blob) {
        before it. */
     g_cand_delivered = b->delivered;
     g_mint_ord = b->mint_ord;
-    g_random_calls = b->random_calls;
+    memcpy(g_env_calls, b->env_calls, sizeof g_env_calls);
     g_env_read = b->env_read;
     g_ex_contra_any = b->ex_contra_any; g_pin_any = b->pin_any; g_type_facet_any = b->type_facet_any;
 }
@@ -2111,7 +2112,7 @@ void *concolic_pins_blob_empty(void) {
     /* Nothing minted: the replay re-creates every value it named in the same order, so a carried count would
        shift every name off the one it recorded and every replayed question would miss its key. */
     b->mint_ord = 0;
-    b->random_calls = 0;
+    memset(b->env_calls, 0, sizeof b->env_calls);
     b->env_read = 0;   /* the replay reads the environment again */
     return b;
 }
@@ -2345,7 +2346,7 @@ uint8_t *concolic_pins_seg_write(const void *seg, size_t *len) {
 uint8_t *concolic_pins_blob_write(const void *blob, size_t *len) {
     const PinBlob *b = blob;
     PinBytes o = { 0 };
-    PIN_PUT(&o, b->delivered); PIN_PUT(&o, b->mint_ord); PIN_PUT(&o, b->random_calls); PIN_PUT(&o, b->env_read);
+    PIN_PUT(&o, b->delivered); PIN_PUT(&o, b->mint_ord); PIN_PUT(&o, b->env_calls); PIN_PUT(&o, b->env_read);
     PIN_PUT(&o, b->ex_contra_any); PIN_PUT(&o, b->pin_any); PIN_PUT(&o, b->type_facet_any);
     PIN_PUT(&o, b->head_cap);
     pin_entries(&o, b->head, b->head_n, b->head_hash, b->head_hash_cap);
@@ -2464,7 +2465,7 @@ void *concolic_pins_blob_read(const uint8_t *bytes, size_t len, void *seg) {
 
     CHECK(b != NULL, "concolic: OOM rebuilding a parked path constraint");
     memset(b, 0, sizeof *b);
-    PIN_GET(&in, b->delivered); PIN_GET(&in, b->mint_ord); PIN_GET(&in, b->random_calls); PIN_GET(&in, b->env_read);
+    PIN_GET(&in, b->delivered); PIN_GET(&in, b->mint_ord); PIN_GET(&in, b->env_calls); PIN_GET(&in, b->env_read);
     PIN_GET(&in, b->ex_contra_any); PIN_GET(&in, b->pin_any); PIN_GET(&in, b->type_facet_any);
     PIN_GET(&in, b->head_cap);
     e = pin_gentries(&in, &n, &hash, &cap);
@@ -2508,6 +2509,13 @@ static uint32_t concolic_mint_ordinal_hook(JSContext *ctx) {
    again; the address shape (`{Math.random()}`) is one for every call. The example is a function of the name,
    SplitMix64 over the call scaled onto [+0, 1) by its high 53 bits, so every instance answers a call alike and
    the environment record holds nothing for it. A host that does not explore answers the example itself. */
+uint32_t concolic_env_call(ConcolicEnvCall api) {
+    DCHECK((unsigned)api < CONCOLIC_ENV_CALL_N, "an environment call was counted for an API outside the list");
+    DCHECKF(g_env_calls[api] != UINT32_MAX, "a flow's call count of environment API %d reached its last value, so "
+            "the next call would wrap onto the first call's name; widen the count", (int)api);
+    return ++g_env_calls[api];
+}
+
 static JSValue concolic_random_hook(JSContext *ctx) {
     uint32_t call;
     uint64_t z;
@@ -2515,9 +2523,7 @@ static JSValue concolic_random_hook(JSContext *ctx) {
     int w;
     double ex;
 
-    DCHECK(g_random_calls != UINT32_MAX, "a flow's Math.random call count reached its last value, so the next "
-                                         "call would wrap onto the first call's name; widen the count");
-    call = ++g_random_calls;
+    call = concolic_env_call(CONCOLIC_ENV_CALL_MATH_RANDOM);
     z = (uint64_t)call * 0x9E3779B97F4A7C15ull;
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
