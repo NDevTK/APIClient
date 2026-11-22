@@ -72,13 +72,12 @@ function sandboxVocabulary() {
 function headerTable() {
   const h = readFileSync(HEADER, "utf8");
   return { create: parseList(h, "NAVIGABLE_CREATE_FIELDS"), provision: parseList(h, "NAVIGABLE_PROVISION_FIELDS"),
-           request: parseList(h, "NAVIGABLE_REQUEST_FIELDS"), open: parseList(h, "NAVIGABLE_OPEN_FIELDS"),
-           sandbox: sandboxVocabulary() };
+           open: parseList(h, "NAVIGABLE_OPEN_FIELDS"), sandbox: sandboxVocabulary() };
 }
 
 /* A field's value: a `token` as written, a `base64` field's bytes (RFC 4648 §4, the engine's JS_Base64Encode)
    decoded as UTF-8, the encoding the notice channel carries its text in. `table` is NAVIGABLE_NOTICE.create,
-   .provision or .request and `f` a record split on TAB. Its source is rendered into
+   .provision or .open and `f` a record split on TAB. Its source is rendered into
    extension/lib/navigable-notice.js, so the extension and the node readers run the same reader.
    Named residual. Not covered: a CSP byte outside UTF-8 decodes to U+FFFD, where CSP's parse isomorphic-decodes
    header bytes. Next diff builds: the inherited CSP texts as `array<uint8>` parameters of Init and Join, relayed
@@ -106,14 +105,13 @@ function jsText(t) {
     "EDIT.\n" +
     "// Each field's index in a provisioning notice split on TAB (index 0 is the operation name), `parts`,\n" +
     "// the split length of a complete record, and `encoding`, each field's encoding. `create` is\n" +
-    "// navigable.create; `provision` is navigable.swap and navigable.navigate; `request` is\n" +
-    "// navigable.request; `open` is navigable.open. `sandbox` is the create notice's sandboxing flag set vocabulary: HTML §7.1.5's flag\n" +
+    "// navigable.create; `provision` is navigable.swap and navigable.navigate; `open` is\n" +
+    "// navigable.open. `sandbox` is the create notice's sandboxing flag set vocabulary: HTML §7.1.5's flag\n" +
     "// names in core/frame/sandboxing.h's order, and the word for the empty set. A `var`, so a vm context's\n" +
     "// global object carries it. navigableNoticeField reads a field by its encoding.\n" +
     "var NAVIGABLE_NOTICE = Object.freeze({\n" +
     `  create: ${obj(t.create)},\n` +
     `  provision: ${obj(t.provision)},\n` +
-    `  request: ${obj(t.request)},\n` +
     `  open: ${obj(t.open)},\n` +
     "  sandbox: Object.freeze({\n" +
     "    flags: Object.freeze([\n" + t.sandbox.flags.map((n) => `      ${JSON.stringify(n)},`).join("\n") +
@@ -145,7 +143,7 @@ if (import.meta.main) {
   }
   writeFileSync(JS_OUT, TEXT);
   console.log(`[noticegen] create ${TABLE.create.parts} parts, provision ${TABLE.provision.parts} parts, ` +
-              `request ${TABLE.request.parts} parts -> extension/lib/navigable-notice.js`);
+              `open ${TABLE.open.parts} parts -> extension/lib/navigable-notice.js`);
 } else if (readFileSync(JS_OUT, "utf8") !== TEXT) {
   throw new Error("[noticegen] extension/lib/navigable-notice.js is not what navigable_notice.h renders, so the " +
                   "extension would index notices by a table the engine no longer writes — run " +

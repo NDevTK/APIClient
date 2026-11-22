@@ -1014,30 +1014,6 @@ static char *nav_request_referrer_policy(JSContext *ctx, const NavLoadState *s)
     return out;
 }
 
-/* `navigable.request` (navigable_notice.h's request table): the §7.4.5 request facts of the child navigable this
-   document created at `addr` under the world name of `child`, its destination and its request referrer policy
-   after Fetch §4.1 Main fetch (possibly empty), announced to the trusted zone for its own load of the same
-   frame. */
-static void nav_announce_child_request(JSContext *ctx, uint32_t child, const char *addr, JSValueConst container,
-                                       const char *request_policy, const char *item)
-{
-    char *dest = nav_container_destination(container);
-    char *policy = nav_main_fetch_referrer_policy(request_policy, item);
-    const char *const fields[NAVIGABLE_REQUEST_N] = {
-        [NAVIGABLE_REQUEST_CREATOR] = world_doc_name(document_doc(ctx)),
-        [NAVIGABLE_REQUEST_CHILD] = world_doc_name(child),
-        [NAVIGABLE_REQUEST_DESTINATION] = dest,
-        [NAVIGABLE_REQUEST_REFERRER_POLICY] = policy,
-        [NAVIGABLE_REQUEST_ADDRESS] = addr,
-    };
-    char *op = engine_notice_build("navigable.request", fields, NAVIGABLE_REQUEST_N);
-
-    engine_host_notify(ctx, op);
-    free(op);
-    free(policy);
-    free(dest);
-}
-
 /* HTML §7.1.4.2 "Embedder policy checks"' STEPS 1 AND 2 — the half of check-a-navigation-response's-adherence-
  * to-its-embedder-policy that is about the NAVIGABLE — and then the check itself, which is §7.1.4's
  * (core/frame/embedder_policy.h states why the algorithm is split exactly here).
@@ -3614,9 +3590,6 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
     /* MINTED FROM THE CREATOR, not from the instance root: this agent holds one realm per same-origin
        document, and naming every child "<root>.…" would collide the moment two realms both created one. */
     child = world_mint_doc(document_doc(ctx));
-    /* The child's §7.4.5 request facts and its name, for the zone's own load of the same frame. */
-    if (is_child)
-        nav_announce_child_request(ctx, child, addr, container, referrer_policy, creator_policy.referrer_policy);
     /* WHO THE NAVIGABLE HANGS OFF, and the two shapes §7.4 distinguishes. A CHILD navigable (§4.8.5's iframe)
        is nested in this one: its `parent` is this Window and it has no opener. An AUXILIARY one (§7.4's popup)
        is a TOP-LEVEL traversable — it is its own parent and its own top — and what links it back here is

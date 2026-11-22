@@ -2115,9 +2115,6 @@ async function main() {
        lazy: the sending engine deliberately does not record which peers a flow reached, because releasing a
        world with no segment is a no-op and tracking it would be state kept only to avoid one. Only the zone
        knows what the other instances are, which is this record's whole reason to exist. */
-    /* `navigable.request`, navigable_notice.h's request table — a child navigable's request facts
-       (core/frame/navigable.c), which extension/bridge.js speaks a sub-frame seed with. This host loads no seed
-       and composes no Referer, so it reads the record for its grammar alone. */
     /* `navigable.open <child> <creator> <opener>` — an auxiliary navigable the engine created and holds
        (navigable_notice.h). Nothing is provisioned; this zone records the navigable's opener, the creator or
        null, so a later navigation of it into a peer is bounded by this record rather than by the engine's word.
@@ -2153,12 +2150,6 @@ async function main() {
       heldRecords.set(f[O.child], { root: e.docId, doc: auxDoc });
       recordOpener(f[O.child], e.docId,
                    ZONE.docRecordNavigableIdentity(f[O.opener]) === null ? null : allowedOpener);
-      return;
-    }
-    if (f[0] === 'navigable.request') {
-      const R = NAVIGABLE_NOTICE.request;
-      if (f.length !== R.parts || !f[R.creator] || !f[R.destination] || !f[R.address])
-        throw new Error(`a navigable.request notice does not match navigable_notice.h's request table: ${record}`);
       return;
     }
     /* `navigable.committed <held>` — the engine built the Document of the load this zone holds `held` for in

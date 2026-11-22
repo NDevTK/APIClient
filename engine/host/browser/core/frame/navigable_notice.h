@@ -1,5 +1,5 @@
 /* The navigable notices' field tables: what `navigable.create`, `navigable.swap`, `navigable.navigate` and
- * `navigable.request` carry, in order, as one declaration every composer and reader derives its indices from.
+ * `navigable.open` carry, in order, as one declaration every composer and reader derives its indices from.
  *
  * A notice is the operation name and then one TAB before each field (solver/engine.h's engine_notice_build).
  * The enumerators below are a field's position among the fields, which is the composer's array index; a reader
@@ -71,26 +71,14 @@
 
 enum { NAVIGABLE_NOTICE_TOKEN, NAVIGABLE_NOTICE_BASE64 };
 
-/* `navigable.request`: the HTML §7.4.5 request facts of a child navigable `creator` created at `address`
-   (core/frame/navigable.c's nav_announce_child_request), for the zone's own load of the same frame. */
-#define NAVIGABLE_REQUEST_FIELDS(X)                                                                        \
-    X(CREATOR, creator, TOKEN)          /* the creating document's world name */                          \
-    X(CHILD, child, TOKEN)              /* the child navigable's document's world name */                 \
-    X(DESTINATION, destination, TOKEN)  /* Fetch §2.2.5's destination of the container */                 \
-    X(REFERRER_POLICY, referrerPolicy, TOKEN) /* after Fetch §4.1 Main fetch, possibly empty */           \
-    X(ADDRESS, address, TOKEN)          /* the address the child is navigated to */
-
 #define NAVIGABLE_NOTICE_ENUM_CREATE(id, js, enc) NAVIGABLE_CREATE_##id,
 #define NAVIGABLE_NOTICE_ENUM_PROVISION(id, js, enc) NAVIGABLE_PROVISION_##id,
-#define NAVIGABLE_NOTICE_ENUM_REQUEST(id, js, enc) NAVIGABLE_REQUEST_##id,
 #define NAVIGABLE_NOTICE_ENUM_OPEN(id, js, enc) NAVIGABLE_OPEN_##id,
 enum { NAVIGABLE_CREATE_FIELDS(NAVIGABLE_NOTICE_ENUM_CREATE) NAVIGABLE_CREATE_N };
 enum { NAVIGABLE_PROVISION_FIELDS(NAVIGABLE_NOTICE_ENUM_PROVISION) NAVIGABLE_PROVISION_N };
-enum { NAVIGABLE_REQUEST_FIELDS(NAVIGABLE_NOTICE_ENUM_REQUEST) NAVIGABLE_REQUEST_N };
 enum { NAVIGABLE_OPEN_FIELDS(NAVIGABLE_NOTICE_ENUM_OPEN) NAVIGABLE_OPEN_N };
 #undef NAVIGABLE_NOTICE_ENUM_CREATE
 #undef NAVIGABLE_NOTICE_ENUM_PROVISION
-#undef NAVIGABLE_NOTICE_ENUM_REQUEST
 #undef NAVIGABLE_NOTICE_ENUM_OPEN
 
 /* A create field's encoding, NAVIGABLE_NOTICE_TOKEN or NAVIGABLE_NOTICE_BASE64; -1 for a position the table

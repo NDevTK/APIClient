@@ -2510,8 +2510,7 @@ async function _frontierRederive(e, held) {
                                                   /* A parked document is one only this zone holds. */
                                                   identity: navigationCarriesSession(e.sourceUrl, e.origin)
                                                     ? await navigationIdentity({ identity: await engineIdentity(e.origin, e.sourceUrl, held),
-                                                                           referrer: "none", policy: null,
-                                                                           request: null },
+                                                                           referrer: "none", policy: null },
                                                                          e.sourceUrl, DOCUMENT_REQUEST_UNSTATED)
                                                     : null }); }
     catch (err) { RETHROW_FATAL(err); r = null; }
@@ -2897,12 +2896,11 @@ function responseFieldLines(h) {
    them. Next diff builds a document load type in safe-fetch.js whose read principal is the response's own
    origin (the bytes go to a different instance, not the initiator). Absence shows as cross-origin child
    documents loading in their logged-out form. */
-/* A speaker is who a document load's request speaks as, {identity, referrer, policy, request}: `identity` is
-   the request's client (lib/request-identity.js), `referrer` is "client" when the request's referrer is that
-   client's URL and "none" when no referrer is known, `policy` is the client's policy container's referrer
-   policy as documentReferrerPolicy states it, or null where this zone holds none, and `request` is the request's
-   own facts as the client composed them ({destination, referrerPolicy}), or null where none are known. Each
-   `speakerOf` below resolves one, or null when the browser's document it names has gone.
+/* A speaker is who a document load's request speaks as, {identity, referrer, policy}: `identity` is the
+   request's client (lib/request-identity.js), `referrer` is "client" when the request's referrer is that
+   client's URL and "none" when no referrer is known, and `policy` is the client's policy container's referrer
+   policy as documentReferrerPolicy states it, or null where this zone holds none. Each `speakerOf` below
+   resolves one, or null when the browser's document it names has gone.
    documentSpeaker: a load the document `msg` describes makes for a child navigable, whose client is that
    document: the browser's frame (frameIdentity, by its id and its tab, which is its group) when the browser
    holds it, and engineIdentity for one only this zone holds (a peer-announced child, a rehydrated recipe). */
@@ -2912,8 +2910,7 @@ function documentSpeaker(msg, docKey) {
     const identity = live ? await frameIdentity(msg.groupId, msg.documentId)
       : await engineIdentity(msg.origin, msg.sourceUrl, docKey);
     if (identity === null) return null;
-    return { identity, referrer: "client", policy: live ? await documentReferrerPolicy(msg.documentId) : null,
-             request: null };
+    return { identity, referrer: "client", policy: live ? await documentReferrerPolicy(msg.documentId) : null };
   };
 }
 
@@ -2923,7 +2920,7 @@ function documentSpeaker(msg, docKey) {
    §8.1 over the response, then HTML §4.2.5.1's meta `referrer` for each `<meta>` the parse inserted. Each entry
    is {promise, settle}, opened by the seed's AST_ANALYZE or by the create arm, and settled once: with the policy
    by engineRoot or engineJoin, or with null where those bytes are installed nowhere (no document delivered, a
-   sub-frame seed whose Document its embedder's instance builds, a cleared or failed boot). Entries live as long
+   sub-frame whose Document its embedder's instance builds, a cleared or failed boot). Entries live as long
    as the offscreen session. */
 const _documentReferrerPolicies = new Map();
 
@@ -2954,164 +2951,24 @@ async function documentReferrerPolicy(documentId) {
   return e === undefined ? null : await e.promise;
 }
 
-/* seedSpeaker: the seed of the live document `msg`, re-loading what the browser's navigation loaded. A
-   sub-frame's navigation had its parent document as client, found by the browser's `parentDocumentId` and named
-   in the engine by documentNameOf, and its request is the one the parent's instance created the child with
-   (seedChildRequest waits for that create): HTML §7.4.5's destination and the request referrer policy after
-   Fetch §4.1 Main fetch. Where no instance names the parent, or it left the pool without creating the child,
-   the load states DOCUMENT_REQUEST_UNSTATED. A top-level navigation's initiator is not recorded, so the
-   document speaks as itself, with no referrer.
-   Named residual. Not covered: a top-level document's initiator, and a frame the parent's instance never
-   creates (a container not built, a branch not reached), whose seed waits for that instance to leave the pool.
-   The next diff gives the engine the containers it does not build. Their absence shows as a seed load's
-   Referer, Sec-Fetch-Site and Sec-Fetch-Dest differing from the browser's navigation of that document, and as
-   a seed not loaded while its parent's instance runs. */
+/* seedSpeaker: the seed of the live top-level document `msg`, re-loading what the browser's navigation loaded.
+   A top-level navigation's initiator is not recorded, so the document speaks as itself, with no referrer. A
+   sub-frame's seed loads nothing (AST_ANALYZE), and an opaque one loads uncredentialed, so no speaker is asked.
+   Named residual. Not covered: a top-level document's initiator. The next diff reads it from a browser source
+   that states it. Its absence shows as a seed load's Referer and Sec-Fetch-Site differing from the browser's
+   navigation of that document. */
 function seedSpeaker(msg) {
   return async () => {
     const frames = await swRpc("webNavigation.getAllFrames", { tabId: msg.groupId });
     if (frames === null) return null;
     const f = frames.find((x) => x.documentId === msg.documentId);
     if (f === undefined) return null;
-    if (f.parentFrameId === -1) {
-      const own = await frameIdentityOf(f);
-      return own === null ? null : { identity: own, referrer: "none", policy: null, request: null };
-    }
-    DCHECK(typeof f.parentDocumentId === "string" && f.parentDocumentId !== "",
-           "webNavigation reported a sub-frame with no parentDocumentId — the seed load cannot name its client");
-    const parent = await frameIdentity(msg.groupId, f.parentDocumentId);
-    if (parent === null) return null;
-    const parentName = await documentNameOf(frames, f.parentDocumentId);
-    /* A parent the engine built inside its embedder's instance has no policy entry; the request facts carry
-       its container's policy already (Fetch §4.1 Main fetch's substitution, at the create). */
-    const policy = parentName === null ? null : await documentReferrerPolicy(parentName);
-    return { identity: parent, referrer: "client", policy,
-             request: parentName === null ? null : await seedChildRequest(parentName, msg.seedUrl) };
+    DCHECK(f.parentFrameId === -1,
+           "a seed load asked for the speaker of a sub-frame — AST_ANALYZE loads no seed for a sub-frame at a " +
+           "tuple origin, and an opaque one's load carries no session");
+    const own = await frameIdentityOf(f);
+    return own === null ? null : { identity: own, referrer: "none", policy: null };
   };
-}
-
-/* HTML §7.4.5's request facts {destination, referrerPolicy} of each child navigable an instance created, by
-   creating document name and address, from the engine's `navigable.request` notices (core/frame/navigable.c's
-   create), with the address after redirects added once this zone has loaded a cross-origin child. Each creator's
-   record is {facts, waiters, names, nameWaiters, closed, instance}: `closed` once the instance that held the
-   creator has left the pool, after which no notice for it can arrive, and `instance` the instance holding a
-   same-origin realm the pool names nowhere. Records live as long as the offscreen session. */
-const _childRequests = new Map();
-
-function childRequestsOf(creator) {
-  let c = _childRequests.get(creator);
-  if (c === undefined) {
-    c = { facts: new Map(), waiters: new Map(), names: new Map(), nameWaiters: new Map(), closed: false,
-          instance: null };
-    _childRequests.set(creator, c);
-  }
-  return c;
-}
-
-/* Records `facts` for (creator, address); the first record of a pair stands. Answers any seed waiting on it. */
-function childRequestRecord(creator, address, facts) {
-  DCHECK(NAVIGATION_DESTINATIONS.indexOf(facts.destination) >= 0 &&
-         (facts.referrerPolicy === "" || REFERRER_POLICIES.indexOf(facts.referrerPolicy) >= 0),
-         "a child navigable's request facts " + JSON.stringify(facts) + " are not a Fetch §2.2.5 navigation " +
-         "destination and a Referrer Policy §3 policy — core/frame/navigable.c composes both");
-  const c = childRequestsOf(creator);
-  if (!c.facts.has(address)) c.facts.set(address, facts);
-  const w = c.waiters.get(address);
-  if (w !== undefined) { c.waiters.delete(address); for (const resolve of w) resolve(c.facts.get(address)); }
-}
-
-/* A child load of `named` by `creator` landed on `landed`, the address the browser's own sub-frame reports after
-   redirects, so that address answers with the facts the create named. A load no create announced (a later
-   navigation of the frame) has none to file. */
-function childRequestAlias(creator, named, landed) {
-  const c = childRequestsOf(creator);
-  const n = new URL(named).href;
-  if (!URL.canParse(landed)) return;
-  if (c.facts.has(n)) childRequestRecord(creator, new URL(landed).href, c.facts.get(n));
-  if (c.names.has(n)) childNameRecord(creator, new URL(landed).href, c.names.get(n));
-}
-
-/* The engine's name `child` of the child navigable's document `creator` created at `address` (the
-   `navigable.request` notice's, or a landed address childRequestAlias files); the first record stands, and any
-   lookup waiting on that address is answered. */
-function childNameRecord(creator, address, child) {
-  DCHECK(typeof child === "string" && child !== "", "a child navigable's name was recorded empty");
-  const c = childRequestsOf(creator);
-  if (!c.names.has(address)) c.names.set(address, child);
-  const w = c.nameWaiters.get(address);
-  if (w !== undefined) { c.nameWaiters.delete(address); for (const resolve of w) resolve(c.names.get(address)); }
-}
-
-/* The engine's name of the child `creator` created at `url`, waiting for its `navigable.request` notice while the
-   instance holding `creator` can still send one; null once that instance has left the pool. */
-async function seedChildName(creator, url) {
-  const c = childRequestsOf(creator);
-  const address = new URL(url).href;
-  if (c.names.has(address)) return c.names.get(address);
-  if (!childRequestsLive(creator)) return null;
-  return await new Promise((resolve) => {
-    if (!c.nameWaiters.has(address)) c.nameWaiters.set(address, []);
-    c.nameWaiters.get(address).push(resolve);
-  });
-}
-
-/* The engine's name of the browser's document `documentId` among `frames` (webNavigation.getAllFrames' answer):
-   its own documentId where an instance installed its seed, otherwise the name its parent's instance created it
-   under (the `navigable.request` notice's child), found by the parent's name and the frame's address. Null for
-   a top-level document no instance installed. A document's entry is opened here when its own AST_ANALYZE has
-   not arrived yet, so a descendant's seed waits for that dispatch to install or settle it.
-   Named residual. Not covered: a child whose navigable's initial `about:blank` was read before its load, whose
-   loaded document the engine names afresh (navigable.c's load mints from the navigable's name). The next diff
-   announces that name on the load. Its absence shows as a seed nested in such a frame waiting for its parent's
-   instance to leave the pool. */
-async function documentNameOf(frames, documentId) {
-  documentPolicyOpen(documentId);
-  if ((await documentReferrerPolicy(documentId)) !== null) return documentId;
-  const f = frames.find((x) => x.documentId === documentId);
-  if (f === undefined || f.parentFrameId === -1 || !URL.canParse(f.url)) return null;
-  const parent = await documentNameOf(frames, f.parentDocumentId);
-  return parent === null ? null : await seedChildName(parent, f.url);
-}
-
-/* Whether document `name` can still create a child: its instance, named in the pool or, for a same-origin realm,
-   the one that announced it, is still in the pool and has not been closed. */
-function childRequestsLive(name) {
-  const c = childRequestsOf(name);
-  if (c.closed) return false;
-  return hostHolderOf(name) !== null || (c.instance !== null && _pool.indexOf(c.instance) >= 0);
-}
-
-/* The instance `eng` has left the pool: every document it held, its same-origin realms included, creates no more
-   children, so their waiting seeds are answered null. */
-function childRequestsClose(eng) {
-  /* A loading seat holds no document yet. */
-  if (eng.docId === null) {
-    DCHECK(eng.state === "loading", "an instance with no document name left the pool in state " + eng.state);
-    return;
-  }
-  const realms = [];
-  for (const [name, r] of _childRequests) if (r.instance === eng) realms.push(name);
-  for (const name of [eng.docId].concat(eng.joinedDocIds, realms)) {
-    const c = childRequestsOf(name);
-    c.closed = true;
-    for (const w of c.waiters.values()) for (const resolve of w) resolve(null);
-    for (const w of c.nameWaiters.values()) for (const resolve of w) resolve(null);
-    c.waiters.clear();
-    c.nameWaiters.clear();
-  }
-}
-
-/* The request facts the instance holding `parentDocumentId` created its child at `url` with, waiting for its
-   `navigable.request` notice while that instance can still create one; null once it has left the pool without
-   creating that child, or when no instance holds the parent. */
-async function seedChildRequest(parentDocumentId, url) {
-  const c = childRequestsOf(parentDocumentId);
-  const address = new URL(url).href;
-  if (c.facts.has(address)) return c.facts.get(address);
-  if (!childRequestsLive(parentDocumentId)) return null;
-  return await new Promise((resolve) => {
-    if (!c.waiters.has(address)) c.waiters.set(address, []);
-    c.waiters.get(address).push(resolve);
-  });
 }
 
 /* Why a seed's load `loaded` is not this document, in the page-source vocabulary, or null when it is;
@@ -3153,8 +3010,6 @@ async function navigationIdentity(speaker, absUrl, request) {
   DCHECK(!!speaker && !!speaker.identity && typeof speaker.identity.origin === "string" &&
          !!speaker.identity.partitionKey && (speaker.referrer === "client" || speaker.referrer === "none"),
          "a credentialed document load was handed no {identity, referrer} to speak as");
-  DCHECK(speaker.request === null || typeof speaker.request === "object",
-         "a document load's speaker states no `request` — every speaker states its client's request facts or null");
   DCHECK(speaker.policy === null || speaker.policy === "" || REFERRER_POLICIES.indexOf(speaker.policy) >= 0,
          "a document load's speaker states the client policy " + JSON.stringify(speaker.policy) +
          ", which is neither null (none held) nor a Referrer Policy §3 policy");
@@ -3170,10 +3025,9 @@ async function navigationIdentity(speaker, absUrl, request) {
 
 /* A document load's own request facts, {destination, referrerPolicy, post}, for a composer that states none:
    Fetch §2.2.5's `document`, no referrer policy, so the speaker's client policy applies, and no POST resource.
-   `post` is HTML §7.4.5 step 6's POST resource, {contentType, body: Uint8Array}, or null for a GET. A speaker
-   whose client knows the request (seedSpeaker's `request`) states its destination and policy in place of this.
-   Named residual. Not covered: a peer-provisioning notice's destination and request referrer policy, and a
-   seed's where seedSpeaker states none. The `navigable.create` and `navigable.swap` notices do not carry the
+   `post` is HTML §7.4.5 step 6's POST resource, {contentType, body: Uint8Array}, or null for a GET.
+   Named residual. Not covered: a peer-provisioning notice's destination and request referrer policy. The
+   `navigable.create` and `navigable.swap` notices do not carry the
    facts the `document.fetch` record does. The next diff writes the two fields onto those notices from the same
    create. Their absence shows as Sec-Fetch-Dest `document` where the browser's own load of that frame sent the
    container's kind. */
@@ -3303,13 +3157,6 @@ async function navigationLoad(u, base, principalOrigin, provenance, fromDoc,
      RFC 6265bis §5.8.3's SameSite exception reads the method per cookie (lib/request-identity.js). */
   const speaker = navigationCredentialed(abs, principalOrigin, readerOpaque) ? await speakerOf() : null;
   const credentialed = speaker !== null;
-  /* The request as the speaker's client composed it, where the speaker knows it (a sub-frame seed). */
-  DCHECK(speaker === null || speaker.request === null ||
-         (NAVIGATION_DESTINATIONS.indexOf(speaker.request.destination) >= 0 &&
-          typeof speaker.request.referrerPolicy === "string"),
-         "a document load's speaker states request facts " + JSON.stringify(speaker && speaker.request) +
-         " that are neither null nor a navigation destination and a referrer policy");
-  if (speaker !== null && speaker.request !== null) request = speaker.request;
   const identity = credentialed ? await navigationIdentity(speaker, abs, request) : null;
   try {
     // Never `as: "script"`: these bytes are parsed as a document, not run as code.
@@ -3723,7 +3570,6 @@ function engineBootFailed(eng, e) {
   provisionedEnd(eng, "crashed");
   zoneReclaimHeldCookies(eng.groupId);
   eng.state = "failed";
-  childRequestsClose(eng);
   if (_documentReferrerPolicies.has(eng.docId)) documentPolicySettle(eng.docId, null);
   /* The frame goes with it. renderer-host.js reclaims its own frame (and frees the cluster in the registry)
      when the boot handshake fails, so `r` is null exactly when there is nothing to remove. */
@@ -5643,7 +5489,7 @@ function noticeArrival(provenance, driven, pinned) {
    navigable_notice.h) or its documented record; null for an op hostNotice does not act on, which its own DFAIL
    names. A notice is the instance's statement, so hostNotice refuses the instance with the reason. */
 function noticeRefusal(f) {
-  const R = NAVIGABLE_NOTICE.request, C = NAVIGABLE_NOTICE.create, P = NAVIGABLE_NOTICE.provision;
+  const C = NAVIGABLE_NOTICE.create, P = NAVIGABLE_NOTICE.provision;
   const parts = (n, exact) => ((exact ? f.length === n : f.length >= n) ? null
     : "has " + f.length + " field(s) where its record has " + (exact ? "" : "at least ") + n);
   const tokenOf = (name) => {
@@ -5651,10 +5497,6 @@ function noticeRefusal(f) {
     catch (_) { return "carries a `" + name + "` field that is not base64"; }
   };
   switch (f[0]) {
-    case "navigable.request":
-      return parts(R.parts, true) || noticeName(f[R.creator], "creator") || noticeName(f[R.child], "child") ||
-             noticeWord(f[R.destination], NAVIGATION_DESTINATIONS, "destination") ||
-             noticeWord(f[R.referrerPolicy], _REFERRER_POLICIES, "referrer policy") || noticeUrl(f[R.address], "address");
     case "navigable.create":
       return parts(C.parts, true) || noticeName(f[C.child], "child") || noticeName(f[C.creator], "creator") ||
              noticeUrl(f[C.address], "address") || noticeName(f[C.topLevelUrl], "top-level creation URL") ||
@@ -5714,8 +5556,6 @@ async function hostNotice(eng, line) {
   /* Field indices from lib/navigable-notice.js, which engine/noticegen.mjs writes from the engine's
      navigable_notice.h, so no index here is written by hand. */
   const C = NAVIGABLE_NOTICE.create, P = NAVIGABLE_NOTICE.provision;
-  /* `navigable.request`, navigable_notice.h's request table — a child navigable's HTML §7.4.5 request facts,
-     which a sub-frame seed of that address speaks with (seedChildRequest). */
   /* `navigable.open <child> <creator> <opener>`, navigable_notice.h's open table — an auxiliary navigable the
      engine created and holds. Nothing is provisioned: this zone records its opener, the creator or null, so a
      later navigation of it into a peer is bounded by this record rather than by the engine's word. The creator
@@ -5752,16 +5592,6 @@ async function hostNotice(eng, line) {
     eng.records.set(f[O.child], _auxDoc);
     eng.openers.set(f[O.child], { opener: docRecordNavigableIdentity(f[O.opener]) === null ? null : _allowedOpener,
                                   refused: false });
-    return;
-  }
-  if (f[0] === "navigable.request") {
-    const R = NAVIGABLE_NOTICE.request;
-    childRequestRecord(f[R.creator], new URL(f[R.address]).href,
-                       { destination: f[R.destination], referrerPolicy: f[R.referrerPolicy] });
-    childNameRecord(f[R.creator], new URL(f[R.address]).href, f[R.child]);
-    /* A same-origin child is a realm in this instance (navigable.c's child_in_this_agent), named nowhere in the
-       pool, so this instance is the one that can still create its children. */
-    if (originOf(f[R.address]) === eng.origin) childRequestsOf(f[R.child]).instance = eng;
     return;
   }
   if (f[0] === "navigable.create") {
@@ -5833,7 +5663,6 @@ async function hostNotice(eng, line) {
       noticeDeclined(eng, "navigable.create " + f[C.child], loaded.declined);
       return;
     }
-    childRequestAlias(f[C.creator], f[C.address], loaded.url);
     /* The child's principal is principalOf its record: a new opaque origin under the sandboxed origin flag
        (HTML §7.3.2.1 Creating browsing contexts), otherwise the origin of the response's URL (`loaded.url`,
        after redirects, which only this zone followed), never the notice's origin field: SECURITY.md makes
@@ -6488,12 +6317,7 @@ async function engineServiceHostRequests(eng) {
          the navigable keeps the `about:blank` HTML §7.3.1.3 created it holding. */
       (_signal, onBodyRead) => eng.fetchedDocument(df.url, df.provenance, df.driven, df.pinned, fetchRequest,
                                                    docRecordOpaque(askerDoc), askerDoc, onBodyRead),
-      /* A same-origin child's load files its landed address under its create's facts, as a cross-origin one's
-         does in the `navigable.create` arm. */
-      (r) => {
-        childRequestAlias(df.initiator, df.url, r.url);
-        return engineDeliverDocument(eng, id, r, df.url, askerDoc.reach);
-      },
+      (r) => engineDeliverDocument(eng, id, r, df.url, askerDoc.reach),
       null);
     continue;
   }
@@ -7775,7 +7599,7 @@ const _hostOps = {
                                            /* A declared route is a document only this zone holds. */
                                            async () => ({ identity: await engineIdentity(stampOrigin(seed.principalOrigin),
                                                                                    seed.principalUrl, held),
-                                                          referrer: "none", policy: null, request: null }),
+                                                          referrer: "none", policy: null }),
                                            docRecordOpaque(seed.doc))
                         .finally(() => { speakAsDocumentEnded(held); sendCoalesceDocumentEnded(held); }));
         return pick.census;
@@ -7851,7 +7675,6 @@ const _hostOps = {
     zoneReclaimHeldCookies(eng.groupId);
     const result = await engineFinalize(eng);
     provisionedEnd(eng, eng._crashed ? "crashed" : "finalized");
-    childRequestsClose(eng);
     /* A crashed run does not write the cross-session frontier: its recipes would claim flows resumable from a
        heap that aborted and its counters a finished run, and with no `_park` the write would delete the residue
        a previous session parked (frontierPut deletes an entry with empty recipes). Skipping it leaves that entry
@@ -8183,7 +8006,6 @@ async function hostClear() {
      answers and an ABI call outstanding from then until engineRoot finishes; engineCreate reads `_dropped` when
      its provisioning lands and removes the frame. */
   for (const eng of dropped) { eng._dropped = true; if (eng.state === "hot" && eng.r.outstandingCalls() === 0) engineFrameDestroy(eng); }
-  for (const eng of dropped) childRequestsClose(eng);
   /* Every outstanding rendezvous belonged to a dropped instance; left behind, each would hold its asking
      engine's record for the life of the offscreen. */
   _remoteOps.clear();
@@ -8455,6 +8277,29 @@ self.astDispatch = async function astDispatch(msg) {
            "an AST_ANALYZE for a live document arrived carrying a document body or a header list — a seed is " +
            "an address and never bytes, so a producer that ships either has rebuilt the second, unpoliced " +
            "document-load transport this entry exists to be the only alternative to");
+    /* The waiter carries both settlers, so a Clear can reject a document never seated with "cleared", which
+       _dispatchDocument reads to abandon its tail without recording a page failure. No `code` is carried: no
+       producer reaching this entry writes one. The caller is answered at the instance's finalize, after any
+       install has settled the referrer policy entry; a document no instance installed (cleared, failed boot)
+       settles it here. */
+    const queued = async (html) => {
+      let result;
+      bootSpanMark(String(msg.documentId), "queued");
+      try { result = await new Promise((resolve, reject) => { _waiting.push({ html, msg, persist, resolve, reject }); _hostKick(); }); }
+      finally { documentPolicySettle(String(msg.documentId), null); }
+      return { success: true, result };   // fetchCallSites is already deduped by the engine
+    };
+    /* A sub-frame at a tuple origin is its embedder's child navigable, which the embedder's instance loads by
+       HTML §7.4.5 "Populating a session history entry" as the page's own act, with that request's method, POST
+       resource, destination and client; `admit` joins this arrival to the instance and installs no bytes of
+       its own. So nothing is loaded for it: a load here would be a request no browser sends, a GET of the
+       address whatever the frame's navigation was. No page-source record is written, since this zone loads
+       nothing. An opaque-origin sub-frame roots a cluster of one, so it is loaded below.
+       Named residual: an opaque-origin sub-frame is loaded here by GET, whatever its navigation was, beside the
+       load its embedder's `navigable.create` makes. The next diff joins the arrival to the instance that create
+       provisioned, by the embedder's name for the frame. Its absence shows as a sandboxed frame's address
+       loaded twice, the second time by GET. */
+    if (msg.frameId !== 0 && _isRealOrigin(msg.origin)) return await queued(null);
     /* It carries the person's session: this is one of the custom browser's own tabs and the person navigated
        here. The credentialed-read principal is `msg.origin` (MessageSender.origin, minted by `_browserFacts`),
        never `originOf(msg.sourceUrl)`. It is same-origin by construction (the admitting zone refuses a seed
@@ -8523,20 +8368,11 @@ self.astDispatch = async function astDispatch(msg) {
     /* A document the person's browser loaded: the zone states no flags for it, since its sandbox is the
        browser's own to enforce and the engine computes what its response's CSP adds. */
     msg.sandbox = NAVIGABLE_NOTICE.sandbox.none;
-    /* The waiter carries both settlers, so a Clear can reject a document never seated with "cleared", which
-       _dispatchDocument reads to abandon its tail without recording a page failure. No `code` is carried: no
-       producer reaching this entry writes one. */
-    /* The caller is answered at the instance's finalize, after any install has settled the referrer policy entry;
-       a document no instance installed (cleared, failed boot) settles it here. */
-    let result;
     await level1AskSites([msg.sourceUrl]);
-    bootSpanMark(String(msg.documentId), "queued");
-    try { result = await new Promise((resolve, reject) => { _waiting.push({ html: loaded.bytes, msg, persist, resolve, reject }); _hostKick(); }); }
-    finally { documentPolicySettle(String(msg.documentId), null); }
-    return { success: true, result };   // fetchCallSites is already deduped by the engine
+    return await queued(loaded.bytes);
   } catch (e) {
     /* A dispatch that threw installed nothing, so a referrer policy entry it opened is settled before anything
-       else, or a sub-frame seed waiting on it would wait for ever. */
+       else, or a load speaking as this document would wait for it for ever. */
     if (msg && msg.type === "AST_ANALYZE" && _documentReferrerPolicies.has(String(msg.documentId)))
       documentPolicySettle(String(msg.documentId), null);
     /* An invariant abort is not an analysis failure: this catch reports a failed dispatch (`_astError`), right

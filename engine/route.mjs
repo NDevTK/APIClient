@@ -813,13 +813,6 @@ async function drainNotices(e) {
            `route declaration carries an address and a provenance and is ranked by value against every other ` +
            `work item, which is extension/bridge.js's Level-1 order and nothing this process has`);
     }
-    /* `navigable.request`, navigable_notice.h's request table — a child navigable's request facts, which only
-       extension/bridge.js's seed load reads; this driver checks the grammar. */
-    else if (f[0] === 'navigable.request') {
-      const R = NAVIGABLE_NOTICE.request;
-      if (f.length !== R.parts || !f[R.creator] || !f[R.destination] || !f[R.address])
-        fail(`a navigable.request notice does not match navigable_notice.h's request table: ${n}`);
-    }
     /* `navigable.open`, navigable_notice.h's open table — an auxiliary navigable the engine holds, which only a
        zone that provisions its later navigations records; this driver checks the grammar. */
     else if (f[0] === 'navigable.open') {

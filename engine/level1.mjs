@@ -1092,10 +1092,7 @@ async function mintDrive(minted, slices) {
   const provision = (op, o) => tableRecord(NN.provision, { op, document: 'gap-doc.2-0123456789abcdef',
     address: 'https://b.test/n', origin: 'https://b.test', provenance: 'derived', driven: 'undriven',
     pinned: 'unpinned', issuer: 'gap-doc', opener: 'N', held: '-' }, o);
-  const request = (o) => tableRecord(NN.request, { op: 'navigable.request', creator: 'gap-doc',
-    child: 'gap-doc.1-0123456789abcdef', destination: 'iframe', referrerPolicy: '', address: 'https://b.test/f' }, o);
   const notices = [
-    ['navigable.request', request(), null], ['request destination', request({ destination: 'script' }), 'destination'],
     ['navigable.create', create(), null], ['create sandbox set', create({ sandboxFlags: 'sandboxed nothing flag' }), 'sandboxing'],
     ['create repeated flag', create({ sandboxFlags: 'sandboxed forms browsing context flag,sandboxed forms browsing context flag' }), 'sandboxing'],
     ['create observed with a mark', create({ provenance: 'observed', driven: 'driven' }), 'observed'],
