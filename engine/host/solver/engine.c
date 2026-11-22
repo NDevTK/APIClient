@@ -4848,7 +4848,9 @@ int engine_provide(JSContext *ctx, const PendRequestKey *key, const char *how, c
        builds: the streamed record at the body's end (solver/reply_body.c), then the other two. Absence shows
        as: a returning member whose path took a streamed fetch lists that request to the host again; and a
        returning waiting arm whose refusal lands after its recorded slot races a deadline against the request
-       in flight again, where its record asked nothing, and leaves its path there (`replayLeft`). */
+       in flight again, where its record asked nothing, and leaves its path there (`replayLeft`); a rebuilt
+       member whose re-sent request the zone now answers from another park's record leaves its path at
+       decide.c's dec_leave_path. */
     if (!reply_body_streamed(ctx, value)) {
         rec_id = reply_record_last_id() + 1;
         rec_askers_cap = 64;

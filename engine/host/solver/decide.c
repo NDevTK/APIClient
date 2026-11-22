@@ -379,6 +379,15 @@ static void dec_leave_path(void) {
            "a flow diverged from its recorded path at a cursor inside its OWN head — the head holds only "
            "decisions this run took and appended, each of which it asked for itself, so a slot there cannot "
            "answer a different question than the branch consuming it");
+    /* A rebuilt member below its parked coordinate re-executes the path it recorded (flow.c's flow_resume_meet
+       asserts the series it reaches), so it leaves that path only on an input answered otherwise than in the
+       recording. */
+    DCHECK(flow_running() != NULL, "a flow's recorded path was left with no flow running");
+    if (flow_in_prefix(flow_running()))
+        DFAIL("a rebuilt member left its recorded path below its parked coordinate — an input of its path was "
+              "answered otherwise than in the recording (the trusted zone judges a re-sent request again: a "
+              "refusal leaves no record, engine_provide's residual). Build: the refusal as an input of the path, "
+              "answered from the recipe at the replay's park");
     /* Counted before anything moves and above the `g_c == 0` arm, which returns: a flow whose first branch
        disagreed abandons its whole vector. `dec_total() - g_c >= 1` by the assert above, so
        `replayLeftArms >= replayLeft` holds of the printed numbers. */
