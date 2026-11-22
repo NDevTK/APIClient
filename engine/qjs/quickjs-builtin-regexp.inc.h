@@ -1382,9 +1382,9 @@ static int js_regexp_exec_domain_step(JSContext *ctx, JSRegExpExec *s)
     return rc != 0;
 }
 
-/* Seeds the matcher from `start` over the unknown subject's example, the String §7.1.17 ToString makes of a
-   held primitive (no page code runs), so the answer carries the real match as its example. 1 where seeded,
-   0 where the subject holds no such example, -1 on an allocation refused. */
+/* Seeds the matcher from `start` over the unknown subject's example, the String §7.1.19 ToString ( arg ) makes
+   of a held primitive (no page code runs), so the answer carries the real match as its example. 1 where
+   seeded, 0 where the subject holds no such example, -1 on an allocation refused. */
 static int js_regexp_exec_example_begin(JSContext *ctx, JSRegExpExec *s, int64_t start)
 {
     JSValueConst subject = step_arg(&s->hdr, 0);
@@ -1550,9 +1550,9 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
     }
     if (s->hdr.stage == REX_DERIVE_AT) {
         /* The answer over the unknown subject, derived from the pattern and from where the match starts, which
-           an unknown lastIndex's held example states for the run over the subject's example (§7.1.20 ToLength
-           over a primitive runs no page code). Steps 13 and 16: lastIndex becomes +0 where no match and the
-           match's end where one, so it is unknown with the answer. */
+           an unknown lastIndex's held example states for the run over the subject's example (§7.1.22 ToLength
+           ( arg ) over a primitive runs no page code). Steps 13 and 16: lastIndex becomes +0 where no match and
+           the match's end where one, so it is unknown with the answer. */
         int64_t start = s->last_index;
 
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
@@ -2794,7 +2794,7 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
     }
     if (s->hdr.stage == RES_STR && g_concolic.is(step_arg(&s->hdr, 0))) {
         /* test's and @@search's step 3 over an unknown that is a String in every world (its domain or its type
-           set says so): §7.1.17 ToString returns a String argument itself, so RegExpExec runs over the unknown,
+           set says so): §7.1.19 ToString returns a String argument itself, so RegExpExec runs over the unknown,
            whose RegExpBuiltinExec decides from the subject's domain (REX_DOMAIN) where it states one. */
         JSValue pre = JS_UNDEFINED;
         uint64_t ascii[2];
