@@ -27,6 +27,7 @@ import { cpuText } from "./gate_cpu.mjs";
 import { spawnBudgeted, BUDGET_NOT_INSTALLED } from "./child_run.mjs";
 import { composerFields, defFields } from "./census_rows.mjs";
 import { NATIVE_HOST_LIBS } from "./native_libs.mjs";
+import { writeReachTable } from "./reach_table.mjs";
 
 /* Source-derived facts. Readers below take contracts from engine/host's own sources (a census's row set from
    its declaration, a tuning constant, a census's reserved key) instead of restating them. Every such fact is
@@ -6869,6 +6870,20 @@ function recordedDeps(tc, src) {
 
 /* Both entries are compiled every time, because both are LINKED every time. */
 const TO_COMPILE = SHARED_SOURCES.concat([ENTRY_SMOKE, ENTRY_ABI]);
+/* The reach program (`node engine/build.mjs native reach`): SanitizerCoverage's per-function entry flag with
+   its PC table, whose runtime is the recorder. `func` places a flag at each function that survives inlining;
+   engine/reach_table.mjs credits an inlined function to the functions DWARF says it was inlined into. */
+const REACH_RECORDER = join(HOST, "reach_recorder.c");
+const REACH_COVERAGE_FLAGS = ["-fsanitize-coverage=func,inline-bool-flag,pc-table"];
+/* The reach link's own inputs: a build ID the recorder writes into each row file, and a section script that
+   gives __sancov_bools whole pages, so the recorder's MAP_FIXED file mapping replaces flags and nothing else.
+   The padding sits outside the output section so __stop___sancov_bools stays the last flag. */
+function reachLinkFlags(target) {
+  const path = join(OUT, "reach-sections-" + target + ".ld");
+  writeFileSync(path, "SECTIONS {\n  __sancov_bools : ALIGN(CONSTANT(MAXPAGESIZE)) { *(__sancov_bools) }\n" +
+                      "  . = ALIGN(CONSTANT(MAXPAGESIZE));\n} INSERT AFTER .data;\n");
+  return ["-Wl,--build-id=sha1", "-Wl,-T," + path];
+}
 /* src -> the object that IS this source at this content. Absent means "compile it", and that is also the only
    thing a NEVER-COMPILED source can mean: its header list does not exist until a compile writes one, so there
    is nothing to hash and NO name to invent. Naming it from the source bytes alone is the false hit this whole
@@ -7577,7 +7592,15 @@ function coneReading(rev) {
        : null;
 }
 
-async function nativeProgram(kind, dev) {
+async function nativeProgram(kind, dev, instrument) {
+  /* `instrument` is "reach" for the reach recorder's program (engine/host/reach_recorder.c, coverage on every
+     function entry) and "none" otherwise; it is one problem, so it composes with no sanitizer. */
+  if (instrument !== "none" && instrument !== "reach")
+    throw new Error(`[build] nativeProgram was asked for the instrumentation ${JSON.stringify(instrument)}; it is ` +
+                    `"none" or "reach", and every caller states it.`);
+  if (instrument === "reach" && kind !== "none")
+    throw new Error(`[build] the reach program takes no sanitizer, and ${kind} was asked beside it: two ` +
+                    `instruments in one program measure neither.`);
   /* THE ASSERTION REGIME IS A PARAMETER OF THE TARGET AND NOT A CONSTANT, and it is REQUIRED AT EVERY CALL
      SITE rather than defaulted. A default would let a caller that never stated it masquerade as one with
      nothing to say, and the value it would silently take is the one whose silence this whole target exists to
@@ -7600,7 +7623,7 @@ async function nativeProgram(kind, dev) {
      what keeps engine/peergate.mjs's and engine/trusted.mjs's hardcoded `qjs-native-none` default pointing at
      the program it has always pointed at — both take a binary as argv[1] and fall back to that name, so a
      rename here silently hands them a different engine. Suffix the NEW regime, never rename the old one. */
-  const target = kind + (dev === "dev" ? "" : "-" + dev);
+  const target = (instrument === "reach" ? "reach" : kind) + (dev === "dev" ? "" : "-" + dev);
   const bin = join(OUT, "qjs-native-" + target);
   mkdirSync(OUT, { recursive: true });
   
@@ -7691,7 +7714,11 @@ async function nativeProgram(kind, dev) {
      that cannot masquerade as each other — the recorded defect that made `release` have to be verified with
      `-fsyntax-only`). What is NOT here is every link input: the archive, the runtime, `-o`, `-lm`, `-lpthread`.
      A link input in a compile identity would take a warm cache cold for a file the objects do not contain. */
-  const NATIVE_CFLAGS = ["-O1", "-g", "-fno-omit-frame-pointer", ...SAN_INSTRUMENT, ...NATIVE_DIALECT,
+  /* The reach program's coverage flags: compile-only, because the clang driver links a sanitizer runtime for
+     -fsanitize-coverage at a link and the recorder is that runtime. */
+  const REACH_INSTRUMENT = instrument === "reach" ? REACH_COVERAGE_FLAGS : [];
+  const NATIVE_CFLAGS = ["-O1", "-g", "-fno-omit-frame-pointer", ...SAN_INSTRUMENT, ...REACH_INSTRUMENT,
+    ...NATIVE_DIALECT,
     /* `__FILE__` IS REPO-RELATIVE HERE TOO, AND IT IS THE SHARED STORE THAT MADE THIS LOAD-BEARING RATHER THAN
        TIDY. `CFLAGS` has carried this flag for the emcc half all along; this list did not, and while every
        snapshot compiled its own objects that cost only an ugly path in an abort from a tree that still existed.
@@ -7780,7 +7807,8 @@ async function nativeProgram(kind, dev) {
      linker as a shorter list. `TO_COMPILE` is the list BOTH toolchains compile, which is what keeps the two
      programs one source set: it is `SHARED_SOURCES` plus both entries, in that order, which is exactly the
      list this invocation used to spell out for itself. */
-  const compile = await compileAll(NATIVE_TC, TO_COMPILE);
+  const sources = instrument === "reach" ? TO_COMPILE.concat([REACH_RECORDER]) : TO_COMPILE;
+  const compile = await compileAll(NATIVE_TC, sources);
   if (compile.failed) {
     const why = compile.failed + " source(s) did not compile";
     return { bin: null, stage: { label: "native compile (" + target + ")", verdict: "FAILED — " + why,
@@ -7800,7 +7828,7 @@ async function nativeProgram(kind, dev) {
                                  { name: "lexbor", inputs: [LEXBOR_NATIVE] }])
     : [];
   const cc = spawnSync("clang", [
-    ...SAN_INSTRUMENT, ...san.flags, ...guard,
+    ...SAN_INSTRUMENT, ...san.flags, ...guard, ...(instrument === "reach" ? reachLinkFlags(target) : []),
     /* BOTH ENTRIES. `main.c` owns the `qjs_*` ABI and has no `main()`, so it contributes no entry point and
        cannot collide with the fixture's — every other symbol in either file is `static`. What it contributes
        is the ABI ITSELF, which `test_forced.c`'s `--abi` arm is now a host of, so the two are one program:
@@ -7818,7 +7846,7 @@ async function nativeProgram(kind, dev) {
        the sanitizers this target exists for, which is what CLAUDE.md means by the engine's home being the
        host with a real sanitizer. Keeping the weaker check beside the stronger one would be a second gate
        whose only possible contribution is to disagree. */
-    ...TO_COMPILE.map((src) => mustObj(compile.objs, src)),
+    ...sources.map((src) => mustObj(compile.objs, src)),
     LEXBOR_NATIVE, ...san.libs, "-o", bin, ...NATIVE_HOST_LIBS,
   ], { stdio: "inherit" });
   /* A STAGE RATHER THAN A `process.exit`, WHICH IS THE ONE THING THAT CHANGED IN MOVING THIS BODY HERE.
@@ -7874,6 +7902,11 @@ async function nativeProgram(kind, dev) {
      them armed, and two claims of different size may not share a spelling. */
   console.log("[build] OK -> " + bin + " (head " + rev.head + ", " + (coneReading(rev) || "clean cone") + ", "
               + NATIVE_REGIME + " asserts; both entries: the fixture, and `--abi` over the shipped qjs_* ABI)");
+  if (instrument === "reach") {
+    const t = await writeReachTable(bin);
+    console.log("[build] reach table -> " + t.path + " (" + t.guards + " flags over " + t.functions +
+                " functions, build ID " + t.buildId + ")");
+  }
   return { bin, stage: { label: "native link (" + target + ")", verdict: "PASS", code: 0, kind: null } };
 }
 
@@ -7896,6 +7929,9 @@ function nativeIntlHost(bin) {
 }
 
 const NATIVE = process.argv.includes("native");
+const REACH = process.argv.includes("reach");
+if (REACH && !NATIVE)
+  throw new Error("[build] `reach` names the native reach program; ask for it as `node engine/build.mjs native reach`.");
 if (NATIVE) {
   /* WHICH SANITIZER, IF ANY — named, because the plain native build is the one the memory series comes from and
      a sanitizer changes both the numbers and the wall-clock by an order of magnitude. */
@@ -7913,8 +7949,11 @@ if (NATIVE) {
      anything to say had a DCHECK not aborted the run in front of it. */
   const dev = process.argv.includes("release") ? "release" : "dev";
   /* THE ONE NATIVE BUILD PATH, SHARED WITH THE DEFAULT TARGET. */
-  const built = await nativeProgram(kind, dev);
+  const built = await nativeProgram(kind, dev, REACH ? "reach" : "none");
   const bin = built.bin;
+  /* The reach program is built for engine/fixturepick.mjs's sweep, which runs each document under
+     APICLIENT_REACH_FILE; the stages below would run it with no destination and record nothing. */
+  if (REACH) report([onHost(built.stage, STAGE_HOST.NATIVE)], []);
   /* EVERY STAGE THIS TARGET RUNS, IN ONE LIST, because `report()` exits and a stage that reports alone is a
      stage that ends the run. This is the whole reason `cold` could not fall through to the native run. */
   /* THE BUILD IS ITSELF THE FIRST STAGE NOW, WHICH IS WHAT MAKES A FAILED COMPILE REPORTABLE RATHER THAN
@@ -8136,7 +8175,7 @@ const CFLAGS = [
    than restated — applied to the record a driver reads.
    AND IT IS PER ARTIFACT, NEVER PER RUN, WHICH THIS BUILD ALREADY PROVES: `node engine/build.mjs release`
    links a DEV=0 wasm and compiles its native verdict host at DEV=1 in the SAME invocation, and the comment at
-   that `nativeProgram("none", "dev")` call says so in as many words. A per-run answer would therefore be
+   that `nativeProgram("none", "dev", "none")` call says so in as many words. A per-run answer would therefore be
    false of one of the two programs it described. The native target already carries its own regime in its
    BINARY NAME and its STAGE LABEL for the reason stated above `nativeProgram`; the wasm artifact carried it
    nowhere, and this is that same fact in the one record the wasm has.
@@ -8302,6 +8341,9 @@ function staticGuardScript(target, parts) {
   const RELRO_SECTIONS = [".data.rel.ro", ".data.rel.ro.local", ".init_array", ".fini_array"];
   const DECLARED_SECTIONS = ["cowguard_instrument", "cowguard_activation", "cowguard_registry",
                              "cowguard_token"];   /* static_guard.h's four kinds */
+  /* The reach program's coverage flags and PC table stay writable: the instrumentation stores a flag at each
+     function entry, while a flow steps. */
+  const RECORDER_SECTIONS = ["__sancov_bools", "__sancov_pcs"];
   const inputs = parts.flatMap((p) => p.inputs);
   const r = spawnSync("readelf", ["-SW", ...inputs], { encoding: "utf8", maxBuffer: 1 << 28 });
   if (r.status !== 0) throw new Error("[build] readelf could not list the guarded objects' sections: " +
@@ -8311,7 +8353,7 @@ function staticGuardScript(target, parts) {
     const f = /^File: (.*)$/.exec(line);
     if (f) { file = f[1]; continue; }
     const m = /^\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+([A-Z]+)\s/.exec(line);
-    if (!m || !m[2].includes("W") || m[2].includes("T")) continue;
+    if (!m || !m[2].includes("W") || m[2].includes("T") || RECORDER_SECTIONS.includes(m[1])) continue;
     if (!GUARD_SECTIONS.includes(m[1]) && !RELRO_SECTIONS.includes(m[1]) && !DECLARED_SECTIONS.includes(m[1]))
       throw new Error("[build] the guarded object " + file + " has the writable section " + m[1] + ", which " +
                       "the static guard's script neither gathers nor leaves to RELRO; name it in GUARD_SECTIONS " +
@@ -8447,7 +8489,7 @@ const ABI_LINK = ABI_LIST.code
 if (ABI_LINK.code === 0) {
   const stageArtifact = join(ABI_STAGE, "qjs.mjs");
   /* `WASM_REGIME` AND NOT `"dev"`, BECAUSE THIS STAMP DESCRIBES THE WASM AND NOT THE VERDICT HOST. The two
-     programs this invocation builds do not share the regime — see the `nativeProgram("none", "dev")` call
+     programs this invocation builds do not share the regime — see the `nativeProgram("none", "dev", "none")` call
      below, whose own comment states the consequence — so a stamp that named the run rather than the artifact
      would be false of one of them. It is derived from the flag list that compiled these objects, never from
      argv: see `regimeOf`. */
@@ -8569,7 +8611,7 @@ const FINDINGS = [];
    reading of that word nobody asking for a release ARTIFACT is requesting. The consequence is stated rather
    than hidden: a `release` build's wasm is DEV=0 and its verdict host is DEV=1, because the artifact and the
    claim about the tree are two different things and only one of them ships. */
-const NATIVE_BUILT = await nativeProgram("none", "dev");
+const NATIVE_BUILT = await nativeProgram("none", "dev", "none");
 STAGES.push(onHost(NATIVE_BUILT.stage, STAGE_HOST.NATIVE));
 
 /* ── A BUILD IS ONLY A COMPILE, AND THIS LINE IS WHERE THE COMPILE ENDS ────────────────────────────────────
