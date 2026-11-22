@@ -157,6 +157,9 @@ typedef struct {
     uint8_t  response_object_failure;   /* §3's response object being `failure` rather than an object */
     uint8_t  network_error;             /* the response IS §3's initial "network error" */
     uint8_t  aborted;                   /* the response's aborted flag */
+    /* The received bytes are the attacker's server's, written through the world's serve act
+       (fetch_reply_attacker_served_is), so they are that attacker source's delivered value (xhr_reply_content). */
+    uint8_t  attacker_served;
     /* §3's fetch controller for an ASYNCHRONOUS send in flight: its rendezvous's machine name
        (solver/engine.h's engine_host_request_async), 0 when none. On the object, so §3.5.7's abort() and
        §3.5.1's open() reach it; per flow, as the record is (xhr_of). A synchronous send's controller is the
@@ -1555,7 +1558,9 @@ static JSValue xhr_reply_content(JSContext *ctx, const XhrData *d, unsigned type
     size_t n;
     JSValue r;
 
-    if (JS_IsException(value) || !concolic_is_exploring())
+    /* Bytes a serve act wrote are the attacker-server source's delivered value already; naming them after the
+       address would file the attacker's bytes as application state. */
+    if (JS_IsException(value) || !concolic_is_exploring() || d->attacker_served)
         return value;
     /* TWO DOORS WRAPPING ONE READ would report a derivation the run never made — the composed shape would name
        a read of a read. §3.6.9's json arm caches its result in `response_object` and step 4 answers with the
@@ -2218,6 +2223,7 @@ static void xhr_take_reply(JSContext *ctx, JSValueConst self, XhrData *d, JSValu
         JS_SetPropertyUint32(ctx, d->response_headers, i, pair);
     }
     xhr_set(ctx, self, d, &d->received, JS_DupValue(ctx, bd_v));
+    d->attacker_served = fetch_reply_attacker_served_is(ctx, reply);
     /* No redirect is modelled here, so the response's URL is the request's — see the file comment.
        IT IS SERIALIZED WITHOUT ITS FRAGMENT, HERE AND NOT AT THE GETTER. §3.6.1 The responseURL getter says
        "otherwise its serialization with the exclude fragment flag set", and §3.5.1 The open() method keeps the

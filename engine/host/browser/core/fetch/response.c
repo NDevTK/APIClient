@@ -81,6 +81,9 @@ typedef struct {
     int     status;
     char   *status_text;      /* the response's "status message" */
     uint8_t type;             /* RESPONSE_TYPE_* */
+    /* The attacker's server wrote the body through the world's serve act (fetch_reply_attacker_served), so its
+       bytes are that attacker source's delivered value and name no server's state (response_body_source). */
+    uint8_t attacker_served;
     /* [SameObject]: §5.5 declares `headers` SameObject, so the Headers OBJECT is built once and held here
        rather than minted per read — a page that does `const h = r.headers; h.set(...)` must be writing into
        the response's own list, and `r.headers === r.headers` is asserted by wpt directly. */
@@ -259,7 +262,9 @@ static char *response_url_serialized(JSContext *ctx, JSValueConst last)
    mixin. A Response the HOST fetched carries the address the server answered at; one the PAGE constructed
    (`new Response(JSON.stringify(x))`) has an empty URL list, so its bytes are the page's own and this answers
    the NULL that says so. The spelling is core/fetch/reply_source.h's, shared with XMLHttpRequest, because the
-   two are two doors onto one fact. */
+   two are two doors onto one fact. A body the attacker's server wrote through a serve act is NULL too: the
+   serve act answered the attacker-server source, so the bytes are already that source's delivered value, and
+   naming them after their address would file the attacker's bytes as application state. */
 static char *response_body_source(JSContext *ctx, JSValueConst v)
 {
     ResponseData *d = JS_GetOpaque(v, g_response_class);
@@ -270,7 +275,7 @@ static char *response_body_source(JSContext *ctx, JSValueConst v)
     DCHECK(d != NULL, "a Response was asked where its bytes came from and is not a Response — the mixin's own "
                       "receiver check has already answered for that, so a NULL here is its `of` and this "
                       "interface's opaque disagreeing");
-    if (!d)
+    if (!d || d->attacker_served)
         return NULL;
     last = response_url_of(ctx, d, &n);
     CHECK(!JS_IsException(last), "response: OOM reading the end of a response's URL list");
@@ -357,6 +362,7 @@ static int js_response_clone_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
         if (response_set(ctx, c, d->url_list, d->status, d->status_text, d->type, NULL, 0,
                          NULL, headers_guard_of(d->headers)) < 0)
             return -1;
+        c->attacker_served = d->attacker_served;   /* the tee below carries the same bytes */
         JS_FreeValue(ctx, c->headers);
         c->headers = headers_new_pairs(ctx, headers_pairs_of(d->headers), headers_guard_of(d->headers));
         if (JS_IsException(c->headers)) { c->headers = JS_UNDEFINED; return -1; }
@@ -1029,6 +1035,14 @@ JSValue response_new_unknown(JSContext *ctx, JSValueConst url_list, int status, 
         return JS_EXCEPTION;
     }
     return obj;
+}
+
+void response_mark_attacker_served(JSValueConst response)
+{
+    ResponseData *d = JS_GetOpaque(response, g_response_class);
+
+    DCHECK(d != NULL, "a reply the attacker's server wrote was marked on something that is not a Response");
+    d->attacker_served = 1;
 }
 
 JSValue response_new_streamed(JSContext *ctx, JSValueConst url_list, int status, const char *status_text,

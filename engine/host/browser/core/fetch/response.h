@@ -33,6 +33,9 @@ JSValue response_new(JSContext *ctx, JSValueConst url_list, int status, const ch
    core/fetch/body.h's `unknown`): fetch_reply_unknown's record. */
 JSValue response_new_unknown(JSContext *ctx, JSValueConst url_list, int status, const char *status_text,
                              const HeaderList *headers, JSValueConst unknown, int cors);
+/* Marks a Response built over fetch_reply_attacker_served's record: its body is the attacker source the serve
+   act answered, so a reader adds no reply source of its own. Called once, before the page holds the object. */
+void    response_mark_attacker_served(JSValueConst response);
 /* Fetch §2.2.6 "Responses"' OPAQUE FILTERED RESPONSE: "a filtered response whose type is "opaque", URL list
    is « », status is 0, status message is the empty byte sequence, header list is « », body is null, and body
    info is a new response body info." It is what a `no-cors` `fetch()` of another origin resolves with. */

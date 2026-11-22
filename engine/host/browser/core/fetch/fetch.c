@@ -851,6 +851,8 @@ static int js_fetch_deliver_step(JSContext *ctx, void *st, JSValue cb_result, JS
                                ? response_new_unknown(ctx, ul_v, status, stx, hl.n ? &hl : NULL, ub, cors)
                                : response_new(ctx, ul_v, status, stx, hl.n ? &hl : NULL, (const char *)body,
                                               body_len, cors);
+                if (!JS_IsException(s->value) && fetch_reply_attacker_served_is(ctx, body_v))
+                    response_mark_attacker_served(s->value);
                 JS_FreeValue(ctx, ub);
             }
             header_list_free(&hl);
