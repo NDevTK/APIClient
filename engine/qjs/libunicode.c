@@ -1304,6 +1304,32 @@ int unicode_script(CharRange *cr,
 
 #define M(id) (1U << UNICODE_GC_ ## id)
 
+/* One run of unicode_gc_table at `p`: its length less one in `*n` and its category in `*v` (31 is a run of
+   alternating Lu and Ll, Lu first). Answers the byte after the run. */
+static const uint8_t *unicode_gc_run(const uint8_t *p, uint32_t *n, uint32_t *v)
+{
+    uint32_t b = *p++;
+
+    *n = b >> 5;
+    *v = b & 0x1f;
+    if (*n == 7) {
+        *n = *p++;
+        if (*n < 128) {
+            *n += 7;
+        } else if (*n < 128 + 64) {
+            *n = (*n - 128) << 8;
+            *n |= *p++;
+            *n += 7 + 128;
+        } else {
+            *n = (*n - 128 - 64) << 16;
+            *n |= *p++ << 8;
+            *n |= *p++;
+            *n += 7 + 128 + (1 << 14);
+        }
+    }
+    return p;
+}
+
 static int unicode_general_category1(CharRange *cr, uint32_t gc_mask)
 {
     const uint8_t *p, *p_end;
@@ -1313,24 +1339,7 @@ static int unicode_general_category1(CharRange *cr, uint32_t gc_mask)
     p_end = unicode_gc_table + countof(unicode_gc_table);
     c = 0;
     while (p < p_end) {
-        b = *p++;
-        n = b >> 5;
-        v = b & 0x1f;
-        if (n == 7) {
-            n = *p++;
-            if (n < 128) {
-                n += 7;
-            } else if (n < 128 + 64) {
-                n = (n - 128) << 8;
-                n |= *p++;
-                n += 7 + 128;
-            } else {
-                n = (n - 128 - 64) << 16;
-                n |= *p++ << 8;
-                n |= *p++;
-                n += 7 + 128 + (1 << 14);
-            }
-        }
+        p = unicode_gc_run(p, &n, &v);
         c0 = c;
         c += n + 1;
         if (v == 31) {
@@ -1713,6 +1722,32 @@ int unicode_general_category(CharRange *cr, const char *gc_name)
         gc_mask = unicode_gc_mask_table[gc_idx - UNICODE_GC_LC];
     }
     return unicode_general_category1(cr, gc_mask);
+}
+
+int unicode_general_category_has(uint32_t cp, const char *gc_name)
+{
+    const uint8_t *p, *p_end;
+    uint32_t c, c0, n, v, gc_mask;
+    int gc_idx;
+
+    gc_idx = unicode_find_name(unicode_gc_name_table, gc_name);
+    if (gc_idx < 0)
+        return -2;
+    gc_mask = gc_idx <= UNICODE_GC_Co ? (uint32_t)1 << gc_idx : unicode_gc_mask_table[gc_idx - UNICODE_GC_LC];
+    p = unicode_gc_table;
+    p_end = unicode_gc_table + countof(unicode_gc_table);
+    c = 0;
+    while (p < p_end) {
+        p = unicode_gc_run(p, &n, &v);
+        c0 = c;
+        c += n + 1;
+        if (cp < c) {
+            if (v == 31) v = (cp - c0) % 2 == 0 ? UNICODE_GC_Lu : UNICODE_GC_Ll;
+            return (gc_mask >> v) & 1;
+        }
+    }
+    /* past the table's last run, where unicode_general_category's range set holds nothing either */
+    return 0;
 }
 
 

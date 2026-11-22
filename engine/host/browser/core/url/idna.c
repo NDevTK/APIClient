@@ -154,14 +154,6 @@ int idna_punycode_encode(const uint32_t *in, int in_len, char *out, int out_cap)
 
 /* ---- UTS-46 ---------------------------------------------------------------------------------------------- */
 
-/* libunicode allocates through a caller-supplied reallocator so it never assumes an allocator; this component
-   has no arena of its own, so it hands it plain realloc. */
-static void *idna_cr_realloc(void *opaque, void *ptr, size_t size)
-{
-    (void)opaque;
-    return lexbor_realloc(ptr, size);
-}
-
 static void *idna_realloc(void *opaque, void *ptr, size_t size)
 {
     (void)opaque;
@@ -298,21 +290,13 @@ static int map_uts46(const uint32_t *in, int n, uint32_t **out)
    so the 3rd/4th-position and leading/trailing hyphen rules are deliberately not here. */
 static int idna_is_combining_mark(uint32_t cp)
 {
-    /* Built once: the general category M as a range set, from libunicode's own tables. */
-    static CharRange marks;
-    static int built;
-    int i;
-    if (!built) {
-        cr_init(&marks, NULL, idna_cr_realloc);
-        if (unicode_general_category(&marks, "M") < 0)
-            DFAIL("libunicode does not know the general category M — the leading-combining-mark rule cannot "
-                  "be decided without it");
-        built = 1;
-    }
-    /* the ranges are [start, end) pairs in ascending order */
-    for (i = 0; i + 1 < marks.len; i += 2)
-        if (cp >= marks.points[i] && cp < marks.points[i + 1]) return 1;
-    return 0;
+    /* General_Category M, read from libunicode's table in place, so nothing is built or written. */
+    int r = unicode_general_category_has(cp, "M");
+
+    if (r < 0)
+        DFAIL("libunicode does not know the general category M — the leading-combining-mark rule cannot be "
+              "decided without it");
+    return r == 1;
 }
 
 #define IDNA_IN(set, cp) idna_in_ranges((set), (int)(sizeof(set) / sizeof((set)[0])), (cp))

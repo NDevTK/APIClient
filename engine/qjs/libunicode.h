@@ -118,6 +118,9 @@ int unicode_normalize(uint32_t **pdst, const uint32_t *src, int src_len,
 int unicode_script(CharRange *cr,
                    const char *script_name, bool is_ext);
 int unicode_general_category(CharRange *cr, const char *gc_name);
+/* Whether code point `cp`'s General_Category is one `gc_name` names (1 or 0), read from the table in place so
+   nothing is built or written; -2 if the name is unknown. */
+int unicode_general_category_has(uint32_t cp, const char *gc_name);
 int unicode_prop(CharRange *cr, const char *prop_name);
 
 typedef void UnicodeSequencePropCB(void *opaque, const uint32_t *buf, int len);
