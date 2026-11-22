@@ -6335,6 +6335,13 @@ static int64_t engine_step_ran(void) {
     return g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
            - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile);
 }
+/* See engine.h. */
+int64_t engine_clock_coord(void) {
+    const Flow *f = flow_running();
+
+    if (f == NULL) return 0;
+    return f->pc.path_work + (g_in_step > 0 ? engine_step_ran() : 0);
+}
 /* What the open step has retired under a page frame, its compile and frameless work left out: the stand's clock,
    which a fork's arm takes at the branch. */
 static int64_t engine_step_framed(void) {
@@ -10221,15 +10228,15 @@ static int64_t g_service_work = 0;
 /* Where the open slice started on that counter, set at engine_sched_step's quantum_begin(). */
 static int64_t g_slice_work0 = 0;
 
-/* Bank `units` the running flow retired: its event-loop clock moves (HTML §8.1.7.3's second mover, which
-   asserts a running flow at its origin) and the instance's counter with it. */
+/* Bank `units` the running flow retired: the instance's counter moves, and the event-loop clock (HTML §8.1.7.3's
+   second mover, which asserts a running flow at its origin) moves to the path coordinate they bring it to. */
 static void engine_work_bank(JSContext *ctx, uint64_t units) {
     DCHECKF(units <= (uint64_t)(INT64_MAX - g_service_work),
             "banking %llu units would overflow the instance's work counter (%lld) — the units are counted per "
             "dispatch, so this is a count that stopped being one", (unsigned long long)units,
             (long long)g_service_work);
-    event_loop_work_advance(ctx, units);
     g_service_work += (int64_t)units;
+    event_loop_work_reach(ctx, engine_clock_coord());
     /* …and the selected agent's charge, which flow_select_agent compares between the flow's agents. */
     flow_agent_running(flow_running())->work += units;
 }
@@ -13973,7 +13980,7 @@ static int engine_outcome_hook(JSContext *ctx, JSValueConst over, const char *op
 /* HTML §8.1.7.3 Processing model's second mover of the clock, adapted. The interpreter reports the opcodes the
    running flow retired, and the event loop's clock is what a moment on this agent's timeline means, so this is one
    line with no policy (quickjs.h's `work` and core/timing/event_loop.h's accumulate-exactly rule decide the unit,
-   batching and exactness). Not guarded on a running flow: event_loop_work_advance asserts one at its origin,
+   batching and exactness). Not guarded on a running flow: event_loop_work_reach asserts one at its origin,
    because an advance with none writes the shared baseline and moves every sibling's moment, and a guard here would
    skip that advance silently. The interpreter asks only under a live flow base; a case where that is not a running
    flow is fixed at its route. */

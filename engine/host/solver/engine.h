@@ -164,6 +164,10 @@ void engine_set_timer_due_hooks(uint64_t (*due)(JSContext *ctx), void (*stamp)(J
    flow's selected agent, so the event loop's clock (core/timing/event_loop.h's event_loop_now) and a fork's delta
    read the flow's exact coordinate. A no-op outside a step. */
 void engine_work_settle(JSContext *ctx);
+/* The running flow's path coordinate now (flow.h's `path_work`, with what its open step has run): the work its path
+   retired, a compile left out, which a replay of the path reaches at the same point. 0 with no flow running, the
+   baseline's coordinate, from which every path starts. */
+int64_t engine_clock_coord(void);
 /* The delivery arm's half of the deadline race, registered by the event loop (core/timing/event_loop.h's
    event_loop_deadline_pending and event_loop_race_arrival). `pending` is a read: some clock-driven source may
    hold a deadline. `race` answers which task the arrival about to be delivered follows; `stamped` is 1 where the

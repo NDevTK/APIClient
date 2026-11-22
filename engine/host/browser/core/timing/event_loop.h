@@ -122,8 +122,11 @@ void event_loop_free(JSRuntime *rt);
  * "the distance from one moment to another from the same clock". Nothing a page can read compares this clock
  * to another one.
  *
- * THE UNIT OF WORK IS OPCODES RETIRED BY THE RUNNING FLOW, and the two nearby quantities that are NOT it are
- * worth naming, because each was reached for and each breaks the razor in a different place.
+ * THE UNIT OF WORK IS THE RUNNING FLOW'S PATH COORDINATE (solver/flow.h's `path_work`): what its path retired, a
+ * compile left out, since a replay that finds a body's parse held compiles nothing, and an arm forked mid-step
+ * re-retires the opcode it resumes in front of, which its coordinate does not count twice. Every agent of a flow
+ * reads that one coordinate, keeping its own base. The two nearby quantities that are NOT it are worth naming,
+ * because each was reached for and each breaks the razor in a different place.
  *   — solver/engine.h's `engine_sched_events` is AGENT-GLOBAL: forks taken, flows created, jobs run, context
  *     switches. A flow's clock would move because a SIBLING forked, so the same flow on two schedules reads
  *     two clocks and a resume observes moments its own path never produced.
@@ -131,8 +134,8 @@ void event_loop_free(JSRuntime *rt);
  *     a poll happens when the request byte is raised, and a raise from the budget or a rank change landing on
  *     an already-raised byte adds no poll while one landing on a clear byte adds one. The number of polls is
  *     therefore a fact about the schedule.
- * Opcodes retired is neither: it is what the flow DID, in the order its own bytecode says, and it is identical
- * on every schedule and across a park.
+ * The path coordinate is neither: it is what the flow DID, in the order its own bytecode says, and it is identical
+ * on every schedule, across a park and across a rebuild's replay.
  *
  * THE CLOCK IS THEREFORE STORED AS TWO FIELDS AND NOT ONE — A BASE AND A RETIRED-WORK COUNT — WHICH IS AN
  * ANSWER TO FLOATING-POINT ORDER AND NOT AN OPTIMISATION. Folding each batch of retired work into the moment
@@ -165,17 +168,18 @@ void event_loop_free(JSRuntime *rt);
    not identical to that moment. OWNED. */
 JSValue event_loop_now(JSContext *ctx);
 
-/* THE SECOND MOVER — `units` of work the RUNNING FLOW has just retired, in opcodes. See the note above for why
-   the unit is that and not one of the two quantities beside it, and why the count is accumulated exactly
-   rather than folded into the moment.
+/* The second mover: the running flow's path has reached coordinate `coord` (solver/engine.h's engine_clock_coord),
+   and the clock's work count moves by what the path ran since the count was last brought to a coordinate. See the
+   note above for why the unit is that, and why the count is accumulated exactly rather than folded into the
+   moment.
    IT IS NOT event_loop_advance_to AND MUST NOT BECOME IT. advance_to's second invariant is that the loop may
    not step OVER a task source that is already due, which is a statement about SELECTING a task; time passing
    while a task's steps run steps over a due timer all the time, and that is what a browser does — HTML
    §8.1.7.3's continual list runs one task's steps to completion (step 2.6) before it ever selects another, so
    a timer whose expiry passes mid-task is due at the next selection and not before it. Applying advance_to's
    invariant here would assert against the spec. */
-void event_loop_work_advance(JSContext *ctx, uint64_t units);
-/* The units every flow has banked through it, over the process. A report only. */
+void event_loop_work_reach(JSContext *ctx, int64_t coord);
+/* The units the clock moved by through it, over the process. A report only. */
 uint64_t event_loop_work_banked_life(void);
 /* WHO CALLS IT: the interpreter, through the one registration that also carries the preempt policy
  * (quickjs.h's JSFlowControlHooks `work`, relayed by solver/engine.c). The count is taken at the yield poll,

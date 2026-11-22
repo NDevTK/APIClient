@@ -227,7 +227,7 @@ JSValue hr_time_coarsen(JSContext *ctx, JSValueConst unsafe_moment)
  *
  * WHAT A READ ACTUALLY OBSERVES, stated precisely enough to be falsifiable, because "the clock advances" is
  * not the same claim as "the clock advances at this opcode". Retired work is BANKED at the interpreter's yield
- * poll (quickjs.h's JSFlowControlHooks `work`, relayed to event_loop_work_advance), and the poll runs where a
+ * poll (quickjs.h's JSFlowControlHooks `work`, relayed to event_loop_work_reach), and the poll runs where a
  * yield request is standing — a loop back-edge, a call, a fork, a host request. So a read answers the base
  * plus the work banked at the LAST poll, not the work retired up to this instruction. The lag is bounded by
  * the span to the next raise, and a read of this clock through §7.1's now() is ITSELF a call, so two reads
@@ -236,7 +236,7 @@ JSValue hr_time_coarsen(JSContext *ctx, JSValueConst unsafe_moment)
  * with an exit — the spin's own iterations are what move its deadline closer.
  *
  * THE REMAINING NARROWNESS IS THE BASELINE, AND IT IS NAMED WHERE THE MOVER IS (core/timing/event_loop.h's
- * residual on event_loop_work_advance), not restated here: work retired with no flow running is discarded,
+ * residual on event_loop_work_reach), not restated here: work retired with no flow running is discarded,
  * because banking it would write the SHARED baseline and move every sibling's clock by an amount none of their
  * paths produced. Nothing inside a task is affected by it. */
 static JSValue hr_time_unsafe_shared_current(JSContext *ctx)

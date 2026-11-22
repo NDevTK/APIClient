@@ -169,7 +169,7 @@ void thread_work_note_discarded(uint64_t units);
 
 /* The census, copied out. */
 typedef struct {
-    uint64_t banked_units;      /* every unit the clock banked: opcodes, script parse and the host charges */
+    uint64_t banked_units;      /* every unit the clock moved by: the path coordinate, a compile left out */
     uint64_t charged_units;     /* units thread_work_charge retired, banked or later discarded */
     uint64_t discarded_units, script_parse_bytes_all;
     long spans[THREAD_WORK_N];

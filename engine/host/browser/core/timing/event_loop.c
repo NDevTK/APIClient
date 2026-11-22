@@ -1,5 +1,6 @@
 /* THE EVENT LOOP'S OWN STATE — HTML §8.1.7. See event_loop.h for why it is a heap record and not three
    statics, and why it is per-agent while §8.7 Timers's map of active timers is per-global. */
+#include <math.h>
 #include <string.h>
 
 #include "check.h"
@@ -20,7 +21,7 @@
 static int g_slot = -1;
 static JSAtom  g_atom_now = JS_ATOM_NULL, g_atom_render = JS_ATOM_NULL, g_atom_seq = JS_ATOM_NULL,
                g_atom_nest = JS_ATOM_NULL, g_atom_work = JS_ATOM_NULL, g_atom_licence = JS_ATOM_NULL,
-               g_atom_frames = JS_ATOM_NULL;
+               g_atom_frames = JS_ATOM_NULL, g_atom_banked = JS_ATOM_NULL;
 
 /* A FIELD OF THE RECORD, as the VALUE it is. OWNED. The two moments may be unknown external input; the
    insertion counter may not, and el_num_get below is where that half is asserted. */
@@ -151,6 +152,9 @@ static void event_loop_agent_install(JSContext *ctx, JSAgentRecord *agent)
        itself rather than a sum that happens to equal it — see event_loop_now on why that distinction is load
        bearing for §8.1.7.1's last render opportunity time. */
     JS_SetProperty(ctx, rec, g_atom_work, JS_NewFloat64(ctx, 0));
+    /* The path coordinate the work count was last brought to (event_loop_work_reach): the running flow's where an
+       agent is created inside one (a worker), the baseline's 0 otherwise. */
+    JS_SetProperty(ctx, rec, g_atom_banked, JS_NewFloat64(ctx, (double)engine_clock_coord()));
     /* 1 between event_loop_deadline_first answering that a deadline comes before the owed replies and the move
        to it; a per-flow fact, so it rides the delta like the clock. */
     JS_SetProperty(ctx, rec, g_atom_licence, JS_NewFloat64(ctx, 0));
@@ -174,12 +178,13 @@ void event_loop_init(JSContext *ctx)
     g_atom_render = JS_NewAtom(ctx, "lastRenderOpportunityTime");
     g_atom_seq = JS_NewAtom(ctx, "taskInsertionOrder");
     g_atom_nest = JS_NewAtom(ctx, "runningTimerNestingLevel");
-    g_atom_work = JS_NewAtom(ctx, "retiredWorkSinceBase");
+    g_atom_work = JS_NewAtom(ctx, "pathWorkSinceBase");
+    g_atom_banked = JS_NewAtom(ctx, "pathWorkBanked");
     g_atom_licence = JS_NewAtom(ctx, "deadlineBeforeReplies");
     g_atom_frames = JS_NewAtom(ctx, "renderOpportunitiesTaken");
     CHECK(g_atom_now != JS_ATOM_NULL && g_atom_render != JS_ATOM_NULL && g_atom_seq != JS_ATOM_NULL
           && g_atom_nest != JS_ATOM_NULL && g_atom_work != JS_ATOM_NULL && g_atom_licence != JS_ATOM_NULL
-          && g_atom_frames != JS_ATOM_NULL,
+          && g_atom_frames != JS_ATOM_NULL && g_atom_banked != JS_ATOM_NULL,
           "event loop: the record's own keys could not be interned");
     g_slot = JS_NewAgentSlot(JS_GetRuntime(ctx));
     agent_declare_install(event_loop_agent_install);
@@ -198,8 +203,10 @@ void event_loop_init(JSContext *ctx)
     agent_state_atom("event_loop", &g_atom_nest,
                      "HTML §8.7 Timers's timer-nesting-level-of-the-currently-running-task key on that record");
     agent_state_atom("event_loop", &g_atom_work,
-                     "the retired-work key on that record — the clock's second mover, the work performed since "
-                     "the base was last set absolutely");
+                     "the path-work key on that record — the clock's second mover, the running flow's path work "
+                     "since the base was last set absolutely");
+    agent_state_atom("event_loop", &g_atom_banked,
+                     "the key on that record naming the path coordinate the clock's work count was last brought to");
     agent_state_atom("event_loop", &g_atom_licence,
                      "the key on that record licensing one move to a deadline that came before the owed replies");
     agent_state_atom("event_loop", &g_atom_frames,
@@ -233,8 +240,9 @@ void event_loop_free(JSRuntime *rt)
     JS_FreeAtomRT(rt, g_atom_work);
     JS_FreeAtomRT(rt, g_atom_licence);
     JS_FreeAtomRT(rt, g_atom_frames);
+    JS_FreeAtomRT(rt, g_atom_banked);
     g_atom_now = g_atom_render = g_atom_seq = g_atom_nest = g_atom_work = g_atom_licence = JS_ATOM_NULL;
-    g_atom_frames = JS_ATOM_NULL;
+    g_atom_frames = g_atom_banked = JS_ATOM_NULL;
 }
 
 /* THE CLOCK IS THE BASE PLUS THE WORK RETIRED SINCE THE BASE — see event_loop.h for why it is stored as two
@@ -268,44 +276,36 @@ JSValue event_loop_now(JSContext *ctx)
 
 /* THE CLOCK'S SECOND MOVER — HTML §8.1.7.3 Processing model's continual list brackets ONE task with two reads
    of the unsafe shared current time (step 2.2's taskStartTime, step 3's taskEndTime) and differences them, so
-   time passes while step 2.6 performs the task's steps. See event_loop.h for the whole of why the quantity is
-   the flow's own retired opcodes, why it is accumulated exactly, and why this is not event_loop_advance_to. */
-/* Every unit any flow banked, over the process: a lifetime count for core/timing/thread_work.c's census. */
+   time passes while step 2.6 performs the task's steps. See event_loop.h for why the quantity is the running
+   flow's path coordinate, why it is accumulated exactly, and why this is not event_loop_advance_to. */
+/* Every unit the clock moved by, over the process: a lifetime count for core/timing/thread_work.c's census. */
 STATIC_INSTRUMENT static uint64_t g_work_banked;
 
-void event_loop_work_advance(JSContext *ctx, uint64_t units)
+void event_loop_work_reach(JSContext *ctx, int64_t coord)
 {
-    double work;
+    double work, banked;
 
-    DCHECK(units > 0,
-           "the event loop's clock was moved by NO work — a zero-unit advance is a call the seam should not "
-           "have made, and it hides the case this whole mechanism exists to end: a clock that is asked to "
-           "move and does not is indistinguishable from one nothing ever asks");
-    /* THE COUNT IS EXACT OR THE RAZOR IS GONE. Above 2^53 a double stops holding consecutive integers, so
-       `work + units` would silently round and two runs that retired the same opcodes in different batch sizes
-       would answer different moments — which is the schedule-dependence the two-field representation exists
-       to remove, reappearing inside the field that was supposed to remove it. */
-    DCHECK((double)units <= 9007199254740992.0,
-           "a single batch of retired work is not exactly representable — the clock's work count is an EXACT "
-           "integer and everything that makes a resume byte-identical rests on that");
-    /* THE WRITE MUST LAND IN A FLOW'S DELTA, AND THIS IS WHERE THAT IS CHECKABLE. With no flow running the
-       capture route is off, so this property write goes into the SHARED BASELINE — and then every sibling and
-       every flow created afterwards inherits a moment that ONE flow's path produced, while the flow that
-       produced it, resumed later, finds the clock already moved. That is §Time-travel-resume's razor exactly:
-       a resume that is not byte-identical, which that section calls a CAP. It is asserted here rather than at
-       the read because here is where the damage is done; a reader can only observe that it already was. */
+    /* With no flow running the capture route is off, so the write would land in the shared baseline and move
+       every sibling's clock and every later flow's time origin by work none of their own paths ran. */
     DCHECK(flow_running() != NULL,
-           "the event loop's clock was moved by WORK with no flow running — the clock's second mover is the "
-           "work the RUNNING FLOW performed, so outside a flow there is no timeline for it to belong to and "
-           "the write lands in the shared baseline, where it moves every sibling's clock and every later "
-           "flow's time origin by an amount none of their own paths produced");
+           "the event loop's clock was moved to a path coordinate with no flow running — the write would land in "
+           "the shared baseline, where it moves every sibling's clock by work none of their paths ran");
+    /* The count is exact or two runs that reached one coordinate in different batches answer different moments. */
+    DCHECK(coord >= 0 && (double)coord <= 9007199254740992.0,
+           "a path coordinate is negative or not exactly representable — the clock's work count is an exact "
+           "integer, and a resume reading the same moment rests on that");
+    banked = el_num_get(ctx, g_atom_banked);
+    /* An arm forked mid-step resumes in front of the opcode its parent branched at and retires it again, so its
+       coordinate stands below the one its parent's clock was last brought to until it passes that point; the
+       clock stands with it, and reads the same moment at each coordinate as the replay of that path. */
+    if ((double)coord <= banked) return;
     work = el_num_get(ctx, g_atom_work);
-    DCHECK(work >= 0 && work + (double)units > work,
-           "the event loop's retired-work count did not increase — either it was negative (nothing but this "
-           "function writes it, and only upwards) or the sum has left the exactly-representable integers, at "
-           "which point the clock silently stops moving inside a task exactly as it did before this existed");
-    el_num_set(ctx, g_atom_work, work + (double)units);
-    g_work_banked += units;
+    DCHECK(work >= 0 && work + ((double)coord - banked) > work,
+           "the event loop's path-work count did not increase — it was negative (nothing but this function writes "
+           "it, and only upwards) or the sum has left the exactly-representable integers");
+    el_num_set(ctx, g_atom_work, work + ((double)coord - banked));
+    el_num_set(ctx, g_atom_banked, (double)coord);
+    g_work_banked += (uint64_t)((double)coord - banked);
 }
 
 uint64_t event_loop_work_banked_life(void) { return g_work_banked; }
@@ -701,7 +701,7 @@ int event_loop_may_advance(void)
        inside a flow's own step. With no flow running there is no timeline to move and no register to ask, so
        an answer here would be a claim about nobody's clock.
        A `CHECK` AND NOT A `DCHECK`, because this operation is the FIRST RELEASE DEREFERENCE of the running
-       flow in this file. event_loop_work_advance asserts the same pointer non-null and never follows it, so a
+       flow in this file. event_loop_work_reach asserts the same pointer non-null and never follows it, so a
        DCHECK was the whole guard there; here the pointer is followed to its register, and the callers reach
        this through ordinary control flow rather than through an assert — so in a release build a DCHECK would
        be compiled out in exactly the build where the dereference happens, trading a dev abort for a segfault. */
@@ -767,7 +767,9 @@ void event_loop_advance_to(JSContext *ctx, JSValueConst when, JSValueConst due)
         double a = 0, b = 0;
 
         if (el_example_ms(ctx, now, &a) && el_example_ms(ctx, when, &b)) {
-            int64_t work = (int64_t)((b - a) * EVENT_LOOP_WORK_PER_MS);
+            /* To the nearest unit: both moments are a base plus whole units over the rate, and a truncated product
+               of their difference falls one unit short wherever it rounds below the whole number. */
+            int64_t work = llround((b - a) * EVENT_LOOP_WORK_PER_MS);
 
             if (work > 0) engine_reply_wait(flow_running(), work);
         } else {
