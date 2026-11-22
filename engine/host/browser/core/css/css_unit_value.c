@@ -22,6 +22,7 @@
 #include "core/css/css_unit_value.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -131,7 +132,7 @@ static void uv_finalizer(JSRuntime *rt, JSValue val)
                       "between that could collect");
     JS_FreeValueRT(rt, u->value);
     free(u->unit);
-    free(u);
+    c_free_record(u);
 }
 
 static void uv_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -166,8 +167,7 @@ JSValue css_unit_value_new(JSContext *ctx, JSValue value, const char *unit)
     obj = JS_NewObjectProtoClass(ctx, proto, g_unit_class);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "css-typed-om: a CSSUnitValue could not be allocated");
-    u = lexbor_calloc(1, sizeof *u);
-    CHECK(u != NULL, "css-typed-om: a CSSUnitValue's record allocation failed");
+    u = c_alloc_record(sizeof *u);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     n = strlen(unit);
     u->unit = lexbor_malloc(n + 1);
     CHECK(u->unit != NULL, "css-typed-om: a CSSUnitValue's unit could not be copied");
