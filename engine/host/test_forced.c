@@ -49998,7 +49998,7 @@ TF_UNIT void box_paint_inline_break_selftest(JSContext *ctx, lxb_html_document_t
  * RETIREMENT: this record goes when a cell of css-writing-modes-4 §6.4's inline-axis rows is asserted here in
  * a vertical writing mode.
  *
- * BOTH ELEMENTS ARE DISCARDED AGAIN (dom_cow_discard_baseline), which is the one way this row could break every
+ * Both elements are discarded again (dom_cow_discard_baseline), which is the one way this row could break every
  * row after it: a `vertical-rl` element left in the fixture's own active document is an element that every later
  * paint walks, and core/layout/line_box.c's refusal is on that walk. */
 static void tf_wm_partner(lxb_dom_element_t *el, const char *mode, const char *from, const char *to,
