@@ -728,6 +728,12 @@ JSValue navigable_create(JSContext *ctx, const char *url, const char *name, bool
 JSValue navigable_root(JSContext *ctx, uint32_t doc, const char *name, OpenerPolicyValue opener_policy,
                        const char *parent_navigable, SerializedPolicyContainer inherited,
                        const EmbedderPolicy *response_embedder, SandboxFlags creation_sandbox_flags);
+/* A rooted navigable `proxy` (borrowed) whose §7.3.1.3 parent is a peer's becomes a root of this agent's event
+   loop walk (navigable_tree_order), which no walk from a top-level traversable reaches; any other is not listed.
+   Asked once per timeline that holds the navigable: the root's at the baseline (main.c's qjs_init), a joined
+   document's by each timeline's take (solver/engine.c's flow_join_take), since a timeline before its take does
+   not hold that document. */
+void navigable_list_peer_parented(JSContext *ctx, JSValueConst proxy);
 
 /* AND HTML §7.3.1.3 "Child navigables"' OTHER LINK FOR THAT NAVIGABLE — its CONTAINER, which is the element
  * whose content navigable it is. For the navigable an instance is ROOTED in, that element is in the CREATING

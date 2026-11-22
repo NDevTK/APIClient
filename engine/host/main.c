@@ -796,6 +796,7 @@ static void qjs_init_install(QjsPendingDocument *p)
         JSValue root_proxy = navigable_root(g_ctx, world_local_doc(), NULL, np->opener.value,
                                             p->parent_navigable, inherited, &np->embedder, p->creation_flags);
         CHECK(!JS_IsException(root_proxy), "the root navigable's WindowProxy could not be allocated");
+        navigable_list_peer_parented(g_ctx, root_proxy);
         /* §7.3.1.3's other link, before the document below is installed: Permissions Policy §9.5 runs once per
            Document a navigable is given, and for a navigable rooted in a peer's frame tree only the creating
            instance can answer it. §7.3.1.3 creates a navigable and links it afterwards. */

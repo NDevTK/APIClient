@@ -9371,7 +9371,8 @@ static int flow_join_clock_owed(const Flow *f)
 static long g_joins_taken, g_joins_replayed;
 
 /* The running flow `f` takes the join flow_join_due answered for: the navigation's marks, as a timeline holding a
-   peer's answer takes the asker's, and the document's rows laid after the flow's own in the document's order or its
+   peer's answer takes the asker's; the document's navigable in this timeline's event loop walk, which a timeline
+   before its take does not reach; and the document's rows laid after the flow's own in the document's order or its
    parse task queued, so the rows' requests take the path's next slots here, at the boundary its path reached. */
 static void flow_join_take(Flow *f)
 {
@@ -9393,6 +9394,7 @@ static void flow_join_take(Flow *f)
     }
     f->join_done++;
     flow_take_peer_marks(f, arrival_marks(seed->arrival));
+    navigable_list_peer_parented(g_sess_ctx, document_window_proxy(doc_realm(seed->doc)));
     engine_seed_scripts(f, seed->doc, seed->rows, seed->n);
     if (!JS_IsUndefined(seed->parse)) join_parse_task(f, seed);
     decide_arrival_landed(JOIN_TAKEN, join_what(doc));

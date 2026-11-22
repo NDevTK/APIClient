@@ -3147,9 +3147,10 @@ void navigable_evaluate_javascript_url(JSContext *ctx, const char *url)
  * IT DOES NOT MATERIALIZE ANYTHING. An unmaterialized navigable holds the about:blank Document §7.4 created it
  * with, which has no iframes, so there is nothing below it to walk — see window_proxy.h. */
 static JSValue g_group = JS_UNDEFINED;   /* the browsing context group's top-level traversables (baseline) */
-/* The navigables this instance was rooted in whose §7.3.1.3 parent is a peer's (baseline): the roots of this
-   agent's subtrees that no walk from a top-level traversable reaches, since the walk does not descend through
-   a navigable whose document another instance holds. */
+/* The navigables this instance was rooted in whose §7.3.1.3 parent is a peer's: the roots of this agent's subtrees
+   that no walk from a top-level traversable reaches, since the walk does not descend through a navigable whose
+   document another instance holds. The root's is listed at the baseline and a joined document's in each timeline
+   that took it (navigable_list_peer_parented). */
 static JSValue g_peer_parented = JS_UNDEFINED;
 
 /* THE ONE WALK OVER THE NAVIGABLE TREE, in HTML §7.3.1.5 "Related navigable collections" order, as an Array of
@@ -4274,21 +4275,25 @@ JSValue navigable_root(JSContext *ctx, uint32_t doc, const char *name, OpenerPol
        sandbox propagates to auxiliary browsing contexts flag; the host states that set from its record of the
        navigable (the trusted zone's lib/document-record.js), as it states a nested navigable's. */
     proxy = window_proxy_new_self(ctx, doc, name, opener_policy, parent, creation_sandbox_flags);
-    /* A navigable rooted here under a peer's parent is a root of this agent's event loop walk
-       (navigable_tree_order). */
-    if (window_proxy_is(parent) && window_proxy_is_remote(parent)) {
-        uint32_t n = 0;
-        JSValue len;
+    JS_FreeValue(ctx, parent);
+    return proxy;
+}
 
-        CHECK(!JS_IsException(proxy), "a navigable's WindowProxy could not be allocated");
-        DCHECK(JS_IsArray(g_peer_parented), "a navigable was rooted before navigable_init built its list");
+void navigable_list_peer_parented(JSContext *ctx, JSValueConst proxy)
+{
+    JSValue parent = window_proxy_parent_navigable(ctx, proxy);
+    uint32_t n = 0;
+    JSValue len;
+
+    DCHECK(window_proxy_is(proxy) && JS_IsArray(g_peer_parented),
+           "a navigable was listed that is no WindowProxy, or before navigable_init built the list");
+    if (window_proxy_is(parent) && window_proxy_is_remote(parent)) {
         len = JS_GetPropertyStr(ctx, g_peer_parented, "length");
         JS_ToUint32(ctx, &n, len);
         JS_FreeValue(ctx, len);
         JS_SetPropertyUint32(ctx, g_peer_parented, n, JS_DupValue(ctx, proxy));
     }
     JS_FreeValue(ctx, parent);
-    return proxy;
 }
 
 /* THE OTHER LINK OF §7.3.1.3 FOR THAT SAME NAVIGABLE — its CONTAINER, which for the navigable an instance is
