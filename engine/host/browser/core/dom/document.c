@@ -2191,7 +2191,7 @@ void document_set_frozen_base_url(lxb_dom_document_t *dom, lxb_dom_element_t *el
 }
 
 /* §7.4's about base URL has no setter: it is an argument of doc_rec_new, so the record is born with it, before
- * document_install's parsed walks run. Two of them read §2.4.3 "Document base URLs": §4.2.3's freeze (the fallback
+ * document_parsed's walks run. Two of them read §2.4.3 "Document base URLs": §4.2.3's freeze (the fallback
  * base URL) and §4.8.5's iframe walk (the document base URL for a nested `src`), and for an iframe srcdoc document a
  * null about base URL would fire §2.4.3 step 1's assert on ordinary markup such as `<iframe srcdoc="<base
  * href=/x/>">`, or in release resolve every relative URL against `about:srcdoc`, whose parse fails. */
@@ -3608,78 +3608,19 @@ static void document_install_members(JSContext *ctx, JSValueConst proto)
     custom_elements_install_document_or_shadow_root_member(ctx, proto);
 }
 
-/* HTML §7.1.7 "Policy containers"' container for this document, from both halves of the policy list. `csp` is what
-   the document was created with: the response's `Content-Security-Policy` header, or §7.4's clone of the creator's
-   for a document from no response. The `<meta>` half is a Lexbor walk asking core/html/html_meta_csp.h, per node,
-   HTML §4.2.5.3 "Pragma directives"' content security policy state, which refuses a `meta` outside `head` (step 1)
-   and removes `report-uri`, `frame-ancestors` and `sandbox` (step 4), since §@S measures every breakout against the
-   policy a browser would apply.
-   This batch is an inversion: §7.5.1 "Shared document creation infrastructure" creates the Document and §7.5.2
-   "Loading HTML documents" feeds a parser into it, so step 5's "enforce the policy" appends to an existing list;
-   here the record is built after the parse, so the parser's `<meta>`s are appended as one batch. A `<meta>` a
-   script inserts later goes through DOM §4.2.3's insertion steps to document_meta_csp_inserted below, which performs
-   step 5 as CSP §2.2's append. `csp_report_only` is the response's `Content-Security-Policy-Report-Only`
-   (or the creator's clone of it), which no `<meta>` adds to. */
-PolicyContainer *document_policy_new(lxb_html_document_t *dom, const char *csp, const char *csp_report_only,
-                                     const Origin *self_origin, SerializedEmbedderPolicy embedder,
-                                     const char *integrity_policy)
+/* HTML §7.1.7 "Policy containers"' container a Document is created with (§7.5.1 "Shared document creation
+   infrastructure"). `csp` is the response's `Content-Security-Policy` header, or §7.4's clone of the creator's for a
+   document from no response; `csp_report_only` is its `Content-Security-Policy-Report-Only`, which no `<meta>` adds
+   to. A `<meta http-equiv>` policy is not here: HTML §4.2.5.3 "Pragma directives"' content security policy state
+   runs when the element is inserted (document_meta_csp_inserted), so it appends to this list after creation. */
+PolicyContainer *document_policy_new(const char *csp, const char *csp_report_only, const Origin *self_origin,
+                                     SerializedEmbedderPolicy embedder, const char *integrity_policy)
 {
-    lxb_dom_node_t *cur;
-    char *acc = NULL;
-    size_t acc_len = 0;
-
-    /* The created-with policies first, since they were delivered first; every policy in a list is enforced, so the
-       order changes no verdict, but the container reports its text in the order received. */
-    if (csp && *csp) {
-        acc_len = strlen(csp);
-        acc = lexbor_malloc(acc_len + 1);
-        CHECK(acc != NULL, "document: OOM holding the policy this document was created with");
-        memcpy(acc, csp, acc_len + 1);
-    }
-
-    /* No guard for a missing tree: document_install asserted there is one. Every node is asked and none is filtered
-       here, because §4.2.5.3's selection (a `meta`, in the content security policy state, a child of `head`) is the
-       algorithm's own first acts. */
-    for (cur = lxb_dom_interface_node(dom)->first_child; cur; ) {
-        char *delivered = html_meta_csp_policy(cur);
-
-        if (delivered) {
-            /* §4.2.5.3 step 5, "enforce the policy policy", an append to this serialized list. Several meta policies
-               all apply, joined with a comma, CSP §2.2's serialization of a policy list; a `;` join would make them
-               one policy, in which a repeated directive is ignored. */
-            size_t dl = strlen(delivered);
-            size_t add = dl + (acc_len ? 1 : 0);
-            char *g = lexbor_realloc(acc, acc_len + add + 1);
-            CHECK(g != NULL, "document: OOM collecting a policy");
-            acc = g;
-            if (acc_len) acc[acc_len++] = ',';
-            memcpy(acc + acc_len, delivered, dl);
-            acc_len += dl;
-            acc[acc_len] = 0;
-            free(delivered);
-        }
-        if (cur->first_child) { cur = cur->first_child; continue; }
-        while (cur && !cur->next) cur = cur->parent;
-        if (cur) cur = cur->next;
-    }
-    /* The `sandbox` invariant §7.1.5 rests on: CSP §3.3 "The <meta> element" makes `sandbox` meaningless there, and
-       §4.2.5.3 step 4 removes it, so merging the meta policies cannot change §7.1.5's CSP-derived sandboxing flags;
-       this asserts it over the whole merged list. */
-    DCHECK(!acc || policy_csp_derived_sandboxing_flags(acc, acc_len) ==
-                   (csp && *csp ? policy_csp_derived_sandboxing_flags(csp, strlen(csp)) : 0),
-           "merging this document's `<meta>` policies changed §7.1.5's CSP-derived sandboxing flags — only a "
-           "`sandbox` directive can do that and HTML §4.2.5.3 \"Pragma directives\" step 4 removes it from "
-           "every meta-delivered policy, so a difference here is a policy that reached this list without "
-           "going through that step");
-    {
-        /* The merged list takes one self-origin, the created-with policy's: CSP §3.3 delivers a meta policy inside
-           the response this document came from, so §2.2.2's "response's URL's origin" is the same for both halves.
-           §7.1.4's item passes through untouched, since a `<meta http-equiv>` delivers only a CSP policy. */
-        PolicyContainer *p = policy_container_new(acc, csp_report_only, self_origin, NULL, embedder,
-                                                  integrity_policy);
-        free(acc);
-        return p;
-    }
+    /* One self-origin for the list: CSP §3.3 delivers a meta policy inside the response this document came from,
+       so §2.2.2's "response's URL's origin" is the same for both halves. §7.1.4's item passes through untouched,
+       since a `<meta http-equiv>` delivers only a CSP policy. */
+    return policy_container_new(csp && *csp ? csp : NULL, csp_report_only, self_origin, NULL, embedder,
+                                integrity_policy);
 }
 
 
@@ -3702,12 +3643,12 @@ const PolicyContainer *document_policy_of(const lxb_dom_document_t *dom)
     return d->policy;
 }
 
-/* HTML §4.2.5.3 "Pragma directives"' content security policy state for an element a flow inserted: the second caller
- * of html_meta_csp, beside document_policy_new's parse-time batch. §4.2.5.3 runs at insertion ("At the time of
- * inserting the meta element to the document, it is possible that some resources have already been fetched. For
- * example, images might be stored in the list of available images prior to dynamically inserting a meta element with
- * an http-equiv attribute in the Content security policy state."), so a policy a script inserts is enforced, and
- * the Document is not judged under a more permissive list than the real page has.
+/* HTML §4.2.5.3 "Pragma directives"' content security policy state for an inserted element, whether the parser or
+ * a script inserted it. §4.2.5.3 runs at insertion ("At the time of inserting the meta element to the document, it
+ * is possible that some resources have already been fetched. For example, images might be stored in the list of
+ * available images prior to dynamically inserting a meta element with an http-equiv attribute in the Content
+ * security policy state."), so a policy a script inserts is enforced, and the Document is not judged under a more
+ * permissive list than the real page has.
  * The element's own node document is the one enforced on ("upon the current document", which DOM §4.4 makes the
  * node document), never the running realm's active one: a script inserting a CSP `<meta>` into a
  * `createHTMLDocument`, DOMParser or `responseXML` tree says nothing about the page. `el` is every inserted element,
@@ -4726,7 +4667,7 @@ static Document *doc_rec_new(JSContext *ctx, lxb_html_document_t *dom, const cha
        create-and-initialize-a-Document-object gives it as one row of the table that gives the address, beside `URL`,
        `policy container` and `final sandboxing flag set`. The value is a fact about §7.4's operation, which
        core/frame/navigable.c owns and the host builder carries, as it carries the address, §7.1.7's container and
-       §7.1.5's flags. It must exist before document_install's parsed walks run inside the builder (§4.2.3's freeze
+       §7.1.5's flags. It must exist before document_parsed's walks run (§4.2.3's freeze
        and §4.8.5's iframe walk ask §2.4.3 for a fallback base URL), or an iframe srcdoc document fires §2.4.3 step
        1's assert. No COW capture: no flow can yet read the field and there is no `document` object for a delta. */
     DCHECK(about_base_url == NULL || about_base_url[0] != '\0',
@@ -5107,10 +5048,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     JSValue doc;
 
     DCHECK(dom != NULL, "the Document install was handed no parsed document");
-    /* First, and before the no-address return below: the policy is a property of the parsed tree, not of the
-       address, and §7.4 clones it for an about:blank child when that child is created, which can be a boot
-       script's first act.
-       Once per realm, on the baseline. A realm is a document, so a second install into one is a navigation, whose
+    /* Once per realm, on the baseline. A realm is a document, so a second install into one is a navigation, whose
        container is per flow: the navigating flow sees the new policy and its siblings the old one. Replacing it
        here would answer for whichever flow ran last, so the assert names the COW record to build. A second
        Document is a second realm and does not come through here twice. */
@@ -5138,7 +5076,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
            "one cannot resolve `'self'` and would report every one of its own scripts as blocked by its own "
            "policy. §7.1.7's determine step answers this for every creating operation and always with a "
            "container, so an absence here is a caller that did not run it");
-    d->policy = document_policy_new(dom, policy.csp, policy.csp_report_only, origin_parse(policy.self_origin),
+    d->policy = document_policy_new(policy.csp, policy.csp_report_only, origin_parse(policy.self_origin),
                                     policy.embedder, policy.integrity_policy);
     /* §7.1.5's active sandboxing flag set, as the creating operation decided it: §7.2's creation flags for the
        initial about:blank, §7.4.5's final flag set for a navigated Document. Beside the policy container because
@@ -5146,22 +5084,11 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
        `sandbox` directive, and which algorithm unions it in is a fact about the operation that no inspection of the
        container recovers. */
     d->sandbox_flags = sandbox_flags;
-    /* §7.1.7's referrer policy item as the creating operation stated it (NULL keeps the initial default), then
-       HTML §4.2.5.1's meta `referrer` for each `<meta>` the parser inserted, in tree order, which is their
-       insertion order; "only the most-recently-inserted or most-recently-modified meta element in this state
-       has an effect". A meta a script inserts or edits later reaches document_meta_referrer_changed. */
+    /* §7.1.7's referrer policy item as the creating operation stated it (NULL keeps the initial default). A
+       `<meta name=referrer>` reaches document_meta_referrer_changed when it is inserted. */
     if (policy.referrer_policy) policy_container_set_referrer_policy(d->policy, policy.referrer_policy);
-    {
-        lxb_dom_node_t *cur;
-        for (cur = lxb_dom_interface_node(dom)->first_child; cur; ) {
-            if (cur->type == LXB_DOM_NODE_TYPE_ELEMENT) document_meta_referrer_changed(lxb_dom_interface_element(cur));
-            if (cur->first_child) { cur = cur->first_child; continue; }
-            while (cur && !cur->next) cur = cur->parent;
-            if (cur) cur = cur->next;
-        }
-    }
-    /* The realm's active document from here on, set before the early return below because the policy is already
-       built and §7.4 clones it for an about:blank child whether or not this document has an address. */
+    /* The realm's active document from here on; §7.4 clones its policy for an about:blank child, which can be a
+       boot script's first act. */
     JS_SetContextOpaque(ctx, d);
     /* The document-to-realm direction is not recorded here. A realm is per-flow state, so two timelines that each
        materialize one srcless navigable's initial about:blank reach this line for one document, and a row with one
@@ -5170,8 +5097,8 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
     /* §7.2.3: a navigable has one WindowProxy, and the navigable exists before its realm (§7.4 created it, named it
        and handed its proxy to the page), so the caller that owns the navigable supplies it: the host for the root
        one it named, §7.4 for every child. A proxy minted here would carry no parent and no opener, so a child's
-       `parent` would answer itself and a popup's `opener` null. Before the early return below: a document with no
-       address still has a navigable, and `window.closed` reads the navigable's state through this object. */
+       `parent` would answer itself and a popup's `opener` null. `window.closed` reads the navigable's state
+       through this object. */
     DCHECK(window_proxy_is(nav_proxy),
            "a Document was installed for a realm with no navigable — §7.2.3's proxy belongs to the navigable "
            "and the navigable exists before its realm, so the caller that owns it passes it in");
@@ -5181,9 +5108,7 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
        `globalThis` and §7.2.2's `window` are this object. Before any of the Document's code can run. */
     JS_SetGlobalThisValue(ctx, JS_DupValue(ctx, nav_proxy));
     /* Permissions Policy §9.5 "Create a Permissions Policy for a navigable", run here because §9.5 runs once per
-       Document a navigable is given, and the navigable is the argument beside it. Before the no-address return for
-       the policy container's reason: a Document with no address still has a navigable and a container, and a
-       script in it still asks whether it is allowed to use a feature. Its inputs are the container's and are read
+       Document a navigable is given, and the navigable is the argument beside it. Its inputs are the container's and are read
        now: §7.3.1.3 severs a navigable's container when the element is removed, and a policy derived after that
        would be a top-level document's. */
     d->permissions_policy = document_create_permissions_policy(ctx, nav_proxy, permissions_policy.enforced);
@@ -5198,8 +5123,9 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
        same reason: both are snapshots of the container relation, read off `nav_proxy` while it still names the tree
        this Document was created in. */
     doc_create_ancestor_origins(ctx, d, nav_proxy);
-    if (!url || !*url)
-        return;   /* no address, no Document — the page's own throw is the honest answer */
+    DCHECK(url != NULL && *url,
+           "a Document was installed with no address — platform_document_install refuses one, and §7.5.1 "
+           "creates every Document with its creation URL");
 
     /* §4.4 `interface Document : Node`: the document object is the document node's wrapper, in the one identity
        table, with its members on Document.prototype (see document_install_proto). */
@@ -5302,6 +5228,31 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
         JS_FreeValue(ctx, base);
         JS_FreeValue(ctx, xdp);
         idl_define_global_property_reference(ctx, global, "XMLDocument", xctor);
+    }
+}
+
+void document_parsed(JSContext *ctx, lxb_html_document_t *dom)
+{
+    const Document *d = doc_of(ctx);
+
+    DCHECK(d != NULL && d->dom == dom && JS_IsObject(d->doc_obj),
+           "the steps for a parsed tree ran over a document that is not this realm's installed one — "
+           "document_install creates the Document and its wrapper before the parse is walked");
+    /* HTML §4.2.5.3 "Pragma directives"' content security policy state and §4.2.5.1's meta `referrer`, for each
+       element the parser inserted, in tree order, which is their insertion order ("Only the most-recently-inserted
+       or most-recently-modified meta element in this state has an effect"). First, because every walk below may
+       fetch, and a fetch is judged under the list a `<meta>` before it grew. */
+    {
+        lxb_dom_node_t *cur;
+        for (cur = lxb_dom_interface_node(dom)->first_child; cur; ) {
+            if (cur->type == LXB_DOM_NODE_TYPE_ELEMENT) {
+                document_meta_csp_inserted(lxb_dom_interface_element(cur));
+                document_meta_referrer_changed(lxb_dom_interface_element(cur));
+            }
+            if (cur->first_child) { cur = cur->first_child; continue; }
+            while (cur && !cur->next) cur = cur->parent;
+            if (cur) cur = cur->next;
+        }
     }
     /* HTML tree construction produces attributes in the null namespace; lexbor stamps them with the element's
        namespace instead, and only here, on the tree the parse just built, are the two distinguishable. Only for a

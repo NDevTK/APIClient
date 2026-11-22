@@ -139,6 +139,7 @@
 #include "core/dom/document.h"
 #include "core/events/message_port.h"
 #include "core/frame/policy_container.h"
+#include "core/html/html_meta_csp.h"   /* §4.2.5.3: the policy a parsed `<meta>` delivers */
 #include "core/frame/secure_context.h"
 #include "core/events/event_target.h"
 #include "core/platform.h"
@@ -8771,6 +8772,27 @@ TF_UNIT void csp_element_matching_selftest(void)
     dom_document_destroy(dom);
 }
 
+/* The container a parsed document ends up with: document_policy_new's created-with list, then HTML §4.2.5.3 step 5
+   for each element in tree order, as core/dom/document.c's document_parsed performs it through
+   document_meta_csp_inserted (these trees have no Document record to hold the container). */
+static PolicyContainer *tf_policy_parsed(lxb_html_document_t *dom, const char *csp, const char *csp_report_only,
+                                         const Origin *self_origin, SerializedEmbedderPolicy embedder,
+                                         const char *integrity_policy)
+{
+    PolicyContainer *p = document_policy_new(csp, csp_report_only, self_origin, embedder, integrity_policy);
+    lxb_dom_node_t *cur;
+
+    for (cur = lxb_dom_interface_node(dom)->first_child; cur; ) {
+        char *delivered = html_meta_csp_policy(cur);
+
+        if (delivered) { policy_container_enforce_policy(p, delivered); free(delivered); }
+        if (cur->first_child) { cur = cur->first_child; continue; }
+        while (cur && !cur->next) cur = cur->parent;
+        if (cur) cur = cur->next;
+    }
+    return p;
+}
+
 /* WHAT MAKES THE CONTAINER LOAD-BEARING, which the parser test above does not reach: the parse can be perfect
    and still answer for nothing if neither of the document's two policy sources gets to it — the response's
    header and its own `<meta>`. Its own tree, because that is what makes it exercisable at all. */
@@ -8792,7 +8814,7 @@ TF_UNIT void document_policy_selftest(void)
     const Origin *self_origin = origin_parse("https://x.test");
 
     html_parse_document(dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)SRC, strlen(SRC));
-    p = document_policy_new(dom, NULL, NULL, self_origin, serialized_embedder_policy_new(), /*integrity policy*/ NULL);
+    p = tf_policy_parsed(dom, NULL, NULL, self_origin, serialized_embedder_policy_new(), /*integrity policy*/ NULL);
     CHECK(policy_container_csp(p) != NULL, "the meta scan found no policy in a document that declares two");
     CHECK(!csp_ok(p, CSP_INLINE_SCRIPT_ATTRIBUTE),
           "two meta policies must INTERSECT — the second's 'self' forbids what the first's 'unsafe-inline' "
@@ -8803,7 +8825,7 @@ TF_UNIT void document_policy_selftest(void)
        it — an empty container that answered "blocked" would suppress every real finding on every such page. */
     plain = dom_document_create();
     html_parse_document(plain, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)"<html><body></body></html>", 26);
-    empty = document_policy_new(plain, NULL, NULL, self_origin, serialized_embedder_policy_new(),
+    empty = tf_policy_parsed(plain, NULL, NULL, self_origin, serialized_embedder_policy_new(),
                                                           /*integrity policy*/ NULL);
     CHECK(csp_ok(empty, CSP_INLINE_SCRIPT_ATTRIBUTE), "a document with no meta CSP must permit everything");
 
@@ -8812,9 +8834,9 @@ TF_UNIT void document_policy_selftest(void)
            it is enforced, so a header that forbids inline must still forbid it on a page whose meta permits it
            — which is exactly the page above. The engine's entry point used to drop the header, so this page
            reported a live inline handler that the real response kills. */
-        PolicyContainer *hdr = document_policy_new(plain, "script-src 'self'", NULL, self_origin,
+        PolicyContainer *hdr = tf_policy_parsed(plain, "script-src 'self'", NULL, self_origin,
         serialized_embedder_policy_new(), /*integrity policy*/ NULL);
-        PolicyContainer *both = document_policy_new(dom, "default-src 'unsafe-inline'", NULL, self_origin,
+        PolicyContainer *both = tf_policy_parsed(dom, "default-src 'unsafe-inline'", NULL, self_origin,
         serialized_embedder_policy_new(), /*integrity policy*/ NULL);
         CHECK(!csp_ok(hdr, CSP_INLINE_SCRIPT_ATTRIBUTE),
               "a header-borne policy must be enforced on a document whose tree declares none");
@@ -8849,7 +8871,7 @@ TF_UNIT void document_policy_selftest(void)
 
         html_parse_document(body_dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED,
                             (const lxb_char_t *)BODY_META, strlen(BODY_META));
-        body_p = document_policy_new(body_dom, NULL, NULL, self_origin, serialized_embedder_policy_new(),
+        body_p = tf_policy_parsed(body_dom, NULL, NULL, self_origin, serialized_embedder_policy_new(),
                                                                   /*integrity policy*/ NULL);
         CHECK(policy_container_csp(body_p) == NULL,
               "a `<meta http-equiv=Content-Security-Policy>` in the BODY delivered a policy — §4.2.5.3 step 1 "
@@ -8860,7 +8882,7 @@ TF_UNIT void document_policy_selftest(void)
 
         html_parse_document(strip_dom, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED,
                             (const lxb_char_t *)HEAD_STRIPPED, strlen(HEAD_STRIPPED));
-        strip_p = document_policy_new(strip_dom, NULL, NULL, self_origin, serialized_embedder_policy_new(),
+        strip_p = tf_policy_parsed(strip_dom, NULL, NULL, self_origin, serialized_embedder_policy_new(),
                                                                     /*integrity policy*/ NULL);
         strip_text = policy_container_csp(strip_p);
         CHECK(strip_text != NULL, "the surviving directive of a stripped meta policy delivered nothing at all");
@@ -8891,7 +8913,7 @@ TF_UNIT void document_policy_selftest(void)
            unscathed." So the container built from a permissive header must come out of the append REFUSING
            what the appended policy refuses — which a REPLACE would get backwards in one direction and a DROP
            in the other, and only running both catches both. */
-        PolicyContainer *grown = document_policy_new(plain, "script-src 'unsafe-inline'", NULL, self_origin,
+        PolicyContainer *grown = tf_policy_parsed(plain, "script-src 'unsafe-inline'", NULL, self_origin,
                                                      serialized_embedder_policy_new(), /*integrity policy*/ NULL);
         const CspList *list;
 
@@ -53357,6 +53379,8 @@ int main(int argc, char **argv) {
             char *xfo = (char *)tf_doc_xfo(doc_name);
             document_state_x_frame_options(ctx, xfo ? &xfo : NULL, xfo ? 1 : 0);
         }
+        /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
+        document_parsed(ctx, dom);
         JS_FreeValue(ctx, root_proxy);
     }
 

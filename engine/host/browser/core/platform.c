@@ -697,8 +697,8 @@ static void i_xml_serializer(JSContext *c, JSValueConst g, const PlatformDocumen
    precedes another's (EventTarget before Window: Window.prototype chains to EventTarget.prototype, and
    core/realm.h builds the per-realm prototypes in declaration order) and an install that follows it would
    otherwise be two lists. §8.1.8.2's handlers are Window's own mixins (`GlobalEventHandlers` and
-   `WindowEventHandlers`, §8.1.8.2.1 "IDL definitions"), and window.c installs them. §4.8.5 is why `document` is
-   last: installing it runs the insertion steps for every <iframe> in the markup, which creates a child navigable,
+   `WindowEventHandlers`, §8.1.8.2.1 "IDL definitions"), and window.c installs them. `document` is last, and its
+   parsed-tree steps (document_parsed) run after the whole list: §4.8.5's iframe step creates a child navigable,
    so the browsing context, the WindowProxy class and §7.3.1.3 "Child navigables"'s "create a new child navigable"
    must already be here.
    A row with no document half is an interface whose exposure set needs no Document: Web IDL §3.8 "Platform objects

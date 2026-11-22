@@ -2599,9 +2599,7 @@ static void wpt_realm_install(JSContext *ctx, lxb_html_document_t *dom, const ch
                       JS_NewCFunction(ctx, js_wpt_test_complete, "wptTestComplete", 0));
 
     /* Then the platform: every component, in core/platform.h's one order. The lines above are added to it and
-       nothing here subtracts from it. `document` comes last in that list because of §4.8.5: installing it runs the
-       insertion steps for every <iframe> in the markup, which creates a child navigable and so needs the
-       WindowProxy class and §7.4's create a navigable first. A Window is installed at the address, not the
+       nothing here subtracts from it; the parsed tree's steps (document_parsed) run after it. A Window is installed at the address, not the
        origin; the two are separate parameters. */
     platform_document_install(ctx, global, dom, url, origin, kind, policy, permissions_policy, sandbox_flags,
                               doc_id, nav_proxy, about_base_url, is_iframe_srcdoc);
@@ -2894,6 +2892,8 @@ static JSContext *wpt_build_document(const char *doc_name, const char *origin, c
             document_set_encoding(ctx, root_encoding);
         /* …and HTML §7.7's input from the same response. */
         document_state_x_frame_options(ctx, np.x_frame_options, np.n_x_frame_options);
+        /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
+        document_parsed(ctx, g_wpt_dom);
         JS_FreeValue(ctx, root_proxy);
     }
     navigation_params_free(&np);   /* document_install built its container from it and keeps no pointer */

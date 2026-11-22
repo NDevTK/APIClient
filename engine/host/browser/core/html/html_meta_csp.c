@@ -1,24 +1,9 @@
 /* HTML §4.2.5.3 "Pragma directives"' content security policy state — see html_meta_csp.h for why the five
  * steps are a component and why step 5 is not among them.
  *
- * THE ORDER THIS ENGINE CREATES A DOCUMENT IN IS WHY STEP 5 IS THE CALLER'S. HTML §7.5.1 "Shared document
- * creation infrastructure" creates the Document — realm and record — and RETURNS it, and §7.5.2 "Loading HTML
- * documents" then associates a parser with that Document and feeds it; so in the standard a `<meta>` is
- * inserted into a Document that already exists, and step 5's "enforce the policy" appends to a CSP list the
- * Document is already holding. This engine parses FIRST and builds the record around the finished tree, so
- * there is no list to append to while the parse runs and the `<meta>` policies are instead collected by a walk
- * afterwards. That inversion is what this file's interface is shaped around rather than against: the walk and
- * the insertion step ask the identical question of one element and differ only in WHO enforces the answer, so
- * the day the record is created before the parse, this file does not change and its caller moves.
- *
- * AND THE INSERTION STEP IS NOT ONLY THE PARSER'S — that reading is what left this algorithm with one caller
- * for as long as it had one. §4.2.5.3 is written over the moment a `<meta>` is INSERTED, and HTML's own note
- * beside the steps is about the SCRIPTED insertion ("prior to dynamically inserting a meta element with an
- * http-equiv attribute in the Content security policy state"), which no walk over a parsed tree can ever see
- * because the walk runs before the script does. DOM §4.2.3's insertion steps are therefore a caller of this
- * file today (core/dom/document.c's document_meta_csp_inserted), and step 5 there APPENDS to a CSP list that
- * already exists rather than composing one — which is the shape §2.2 gives a list and the shape the batch
- * above only looks like an exception to. */
+ * Step 5 is the caller's: core/dom/document.c's document_meta_csp_inserted appends the answer to the CSP list of
+ * the element's node document, for a `<meta>` a script inserts (DOM §4.2.3's insertion steps) and for each one
+ * the parser inserted (document_parsed, which runs after the parse; see its residual). */
 #include <stdlib.h>
 #include <string.h>
 

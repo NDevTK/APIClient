@@ -199,8 +199,8 @@ typedef struct {
     /* CSP §2.2's SELF-ORIGIN of that list, serialized — and ALSO WHAT SAYS THERE IS A CONTAINER AT ALL. §2.2
        gives every CSP list a self-origin whether or not it holds policies, so an absent one means there is no
        container here, while an empty POLICY with a self-origin beside it is a real container that holds no
-       policies. Those two are not interchangeable — this build merges CSP §3.3's `<meta>` policies into the
-       SAME list under the SAME self-origin (core/dom/document.c's document_policy_new) — and reading the
+       policies. Those two are not interchangeable — this build appends CSP §3.3's `<meta>` policies to the
+       SAME list under the SAME self-origin (core/dom/document.c's document_meta_csp_inserted) — and reading the
        presence off the POLICY collapses them, which is §7.1.7's `initiatorPolicyContainer is not null`
        answered from the wrong field. Ask serialized_policy_container_exists rather than testing it here. */
     const char *self_origin;

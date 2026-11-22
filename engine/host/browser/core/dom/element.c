@@ -2326,11 +2326,11 @@ static void element_moving_steps(JSContext *ctx, lxb_dom_node_t *n, bool is_subt
  * dom_cow_parse_append_shared, so a load records nothing for a member to drain.
  *
  * NAMED RESIDUAL. WHAT IS NOT COVERED: a load's parse runs none of §4.2.3's per-insert steps, so the work
- * those steps do for the markup's own elements is done by document_install's parsed-walk family over the
- * FINISHED tree instead — html_base_element_parsed, html_script_parsed, declarative_shadow_parsed,
- * media_element_parsed, html_image_parsed, html_link_parsed, html_style_element_parsed,
- * iframe_document_parsed and autofocus_document_parsed, with document_policy_new collecting §4.2.5.3 "Pragma
- * directives"' `<meta http-equiv>` — so the ORDER within the parse is lost while the effects are not, and
+ * those steps do for the markup's own elements is done by document_parsed's walk family over the
+ * FINISHED tree instead — §4.2.5.3 "Pragma directives"' `<meta http-equiv>` through document_meta_csp_inserted,
+ * html_base_element_parsed, html_script_parsed, declarative_shadow_parsed, media_element_parsed,
+ * html_image_parsed, html_link_parsed, html_style_element_parsed, iframe_document_parsed and
+ * autofocus_document_parsed — so the ORDER within the parse is lost while the effects are not, and
  * §14.2 "Parsing XML documents"' `script` preparation stays at its own end tag in
  * core/loader/xml_document.c. That is the
  * state §7.5.2's HTML load has always been in, so this makes the two agree rather than narrowing one of them.

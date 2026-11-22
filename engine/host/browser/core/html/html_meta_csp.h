@@ -15,10 +15,8 @@
  * STEP 5 IS DELIBERATELY NOT HERE. §4.2.5.3's last step is "Enforce the policy policy", and WHERE a policy is
  * enforced is the caller's fact: a Document's CSP list is what holds it, and which Document that is follows
  * from the operation that reached this element. Answering the POLICY and leaving the enforcement to the
- * caller is also the seam this engine's document creation order needs — see the note in html_meta_csp.c on
- * §7.5.1 — so that the same one call serves a walk over an already-parsed tree, DOM §4.2.3's insertion steps
- * for a `<meta>` a SCRIPT installs, and, once the Document record exists before its parse does, the parser's
- * own insertion step. The first two are both live callers and neither is a special case of the other: a
+ * caller lets one call serve the parser's insertion and a script's (core/dom/document.c's
+ * document_meta_csp_inserted is the engine's one caller, for both). A
  * Document is judged under the union of what its bytes delivered and what its own scripts have delivered
  * since, which is what makes step 5 an APPEND to a list rather than a second way of building one
  * (core/frame/policy_container.h's policy_container_enforce_policy). */

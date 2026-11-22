@@ -216,7 +216,7 @@ void platform_worker_agent_init(JSContext *ctx, const char *origin, const char *
  * every Document created from a response. IT IS CARRIED LIKE `url` AND `policy` AND FOR THE SAME REASON: it is
  * a fact about the OPERATION that created the Document (core/frame/navigable.c's), which a host does not have
  * and must not derive, and it reaches document_install as an ARGUMENT because §7.5.1 "Shared document creation
- * infrastructure" gives it as a row of the creation table and that entry's own parsed walks read it.
+ * infrastructure" gives it as a row of the creation table and document_parsed's walks read it.
  * `is_iframe_srcdoc` is HTML §4.8.5 "The `iframe` element"'s CLASS — "the resulting Document must be
  * considered an iframe srcdoc document" — which §2.4.3's fallback base URL step 1 reads and which is a fact
  * about the OPERATION rather than about the address, for the reasons core/dom/document.h states at the same

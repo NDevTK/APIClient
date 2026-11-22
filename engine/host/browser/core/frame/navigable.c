@@ -864,11 +864,8 @@ static void navigable_seed_scripts(JSContext *cctx, lxb_html_document_t *dom, ui
 
 /* BUILD A CHILD NAVIGABLE'S REALM AROUND A RESPONSE — see navigable.h. Two callers, and they are the two
    documents a navigable has: the load job, which has the bytes §7.4 step 14 fetched, and `proxy_realm`, which
-   is materializing the initial about:blank and has none. THE POLICY TRAVELS WITH THE TREE, because §7.2.6's
-   container is built from both and a builder handed only the tree would judge the document against its
-   `<meta>` policies alone: core/dom/document.c's `document_policy_new` WALKS the parsed tree for CSP §3.3's
-   `<meta>` policies, which is why the parse has to be FINISHED before the realm is built and why this cannot
-   be reordered into §7.5's own sequence (create the Document, then fill its input byte stream).
+   is materializing the initial about:blank and has none. The realm is still built after the parse; §7.5's own
+   sequence (create the Document, then fill its input byte stream) is document_parsed's named residual.
  *
  * AND THAT IS WHY IT IS A WORK RECORD AND NOT A CALL. The parse in the middle of it is O(document), so the
  * whole of this ran inside one un-preemptible span of a flow's slice — core/loader/document_load.h states the
@@ -1144,9 +1141,8 @@ static JSContext *nav_create_finish(JSContext *ctx, NavCreateWork *w, JSValueCon
 
     DCHECK(w != NULL, "nav_create_finish was asked of no creation");
     DCHECK(nav_create_ended(w),
-           "§7.5.1's creation was finished with response bytes still unfilled — the realm is built around the "
-           "PARSED tree (document_policy_new walks it for CSP §3.3's `<meta>` policies), so a Document handed "
-           "over here would be judged under the policies of a prefix of itself");
+           "§7.5.1's creation was finished with response bytes still unfilled — document_parsed's steps run "
+           "over the finished tree here, so a Document handed over would have the steps of a prefix of itself");
     /* AND THE DOCUMENT NAME THIS CREATION CARRIES IS RE-READ HERE, BECAUSE THE BRANCH THAT CHOSE IT READ A
        PER-FLOW FACT TWO STAGES AGO. §7.4 step 14's load takes `doc` from `window_proxy_materialized(proxy)`:
        materialized means the navigable already has an active Document in the READING FLOW's timeline, so the
@@ -1223,6 +1219,9 @@ static JSContext *nav_create_finish(JSContext *ctx, NavCreateWork *w, JSValueCon
        record is the realm builder's product — the bytes the parse consumed were already decoded with it. */
     if (w->encoding >= 0) document_set_encoding(cctx, w->encoding);
     document_state_x_frame_options(cctx, w->xfo, w->n_xfo);
+    /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding: the
+       builder created the Document and the parse is already finished (nav_create_ended). */
+    document_parsed(cctx, w->dom);
     CHECK(RealmList_grow(&g_realms, (size_t)g_realms_n + 1), "navigable: OOM recording a child realm");
     *RealmList_at(&g_realms, (size_t)g_realms_n++) = cctx;
     /* THE CENSUS THIS SITE OWES, AT THE ONE PLACE A CHILD REALM COMES INTO EXISTENCE. `made` never falls and

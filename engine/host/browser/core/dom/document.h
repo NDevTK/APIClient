@@ -131,9 +131,8 @@ void document_install_proto(JSContext *ctx);
    RESPONSE, which is §2.4.3 "Document base URLs"' null, and never the empty string.
    IT IS AN ARGUMENT AND NOT A SETTER, AND THAT IS THE ONE THING ABOUT IT A CALLER MUST NOT UNDO. §7.5.1
    "Shared document creation infrastructure" gives it as a row of the SAME creation table as the address
-   beside it, and this entry runs every parsed walk over the finished tree before it returns — §4.2.3's
-   freeze and §4.8.5's iframe walk both ask §2.4.3 for a base URL — so a Document that received it
-   afterwards had already been asked, and for an iframe srcdoc document that is §2.4.3 step 1's assert.
+   beside it, and document_parsed's walks ask for it — §4.2.3's freeze and §4.8.5's iframe walk both ask
+   §2.4.3 for a base URL — so a Document that received it afterwards would already have been asked, and for an iframe srcdoc document that is §2.4.3 step 1's assert.
    A HOST CARRIES IT AND ANSWERS NOTHING, exactly as it does for `url`, `policy` and `sandbox_flags`:
    whose base URL a created Document inherits is a fact about the OPERATION core/frame/navigable.c is
    performing, and a host that derived one would be answering a question the creator already answered. */
@@ -157,6 +156,15 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
                       SerializedResponsePermissionsPolicy permissions_policy, SandboxFlags sandbox_flags,
                       uint32_t doc_id, JSValueConst nav_proxy, const char *about_base_url,
                       bool is_iframe_srcdoc);
+/* The steps tree construction owes the elements of `dom`, this realm's installed Document, run over the parsed
+   tree: §4.2.5.3's and §4.2.5.1's `<meta>`, §4.2.3's `<base>`, §4.12.1.1's `force async`, §13.2.6.4.4's
+   declarative shadow roots, and the media, image, link, style, dialog, event handler, iframe and autofocus
+   steps. Separate from document_install because §7.5.1 creates the Document before §7.5.2 parses into it.
+   Named residual. Not covered: each step's moment inside the parse; they run once, after it. Next diff
+   builds: a child navigable's Document created before its parse, so these become steps at each insertion.
+   How its absence shows: a markup `<base href>` after a `<link rel=stylesheet href=relative>` resolves the
+   link against that base. */
+void document_parsed(JSContext *ctx, lxb_html_document_t *dom);
 
 /* WHICH DOCUMENT THIS REALM IS, in the world registry's naming. §7.4 mints a child's name from it, so a
    same-origin child of a child is named from the child and not from the instance root. */
@@ -588,22 +596,11 @@ lxb_dom_document_t *document_associated(JSContext *ctx);
    own creation is the receiver's. Returns the wrapper, OWNED. */
 JSValue document_create_element_internal(JSContext *ctx, const char *local, size_t len);
 
-/* HTML §7.2.6's container for one document, from BOTH of its sources: the policy it was created with (above)
-   and CSP §3.3's `<meta http-equiv="Content-Security-Policy">` the parsed tree carries. They are ONE POLICY
-   LIST — every policy in the list is enforced and CSP §2.2 serializes a list with commas — so joining them
-   cannot lose the narrower one, which a `;` join would (a repeated directive in one policy is ignored).
-   The meta half is a REAL LEXBOR WALK rather than a regex over the source, for the reason the bundle id is a
-   `<script>` scan: a `content` attribute is parsed markup by the time it is here, so entity decoding and
-   quoting are the parser's answer rather than a second one. It lives on the DOM half because only that half
-   may walk a tree, and it RETURNS the container rather than installing one so it is exercisable with a
-   document of its own. `csp` may be NULL; `self_origin` may not, because CSP §2.2 gives every list one and
-   §6.7.2.8 has no answer without it. OWNED by the caller.
-   `embedder` IS §7.1.4'S ITEM OF THE CONTAINER THIS DOCUMENT IS CREATED WITH, passed straight through: the
-   meta walk below has nothing to say about it (CSP §3.3's `<meta>` delivers CSP policies and nothing else, and
-   `Cross-Origin-Embedder-Policy` has no `<meta>` form at all), so this function neither derives it nor defaults
-   it — which is what keeps the two halves this function DOES merge from acquiring a silent third. */
-PolicyContainer *document_policy_new(lxb_html_document_t *dom, const char *csp, const char *csp_report_only,
-                                     const Origin *self_origin,
+/* HTML §7.1.7's container a Document is created with: the response's policy (or the creator's clone), before any
+   `<meta>` is inserted, since §4.2.5.3 appends a meta policy at its insertion (document_meta_csp_inserted).
+   `csp` may be NULL; `self_origin` may not, because CSP §2.2 gives every list one. `embedder` is §7.1.4's item,
+   passed through. OWNED by the caller. */
+PolicyContainer *document_policy_new(const char *csp, const char *csp_report_only, const Origin *self_origin,
                                      SerializedEmbedderPolicy embedder, const char *integrity_policy);
 
 /* THIS DOCUMENT'S POLICY CONTAINER — HTML §7.2.6, built at install from the above. Built at install rather
@@ -615,14 +612,9 @@ const PolicyContainer *document_policy(JSContext *ctx);
    routinely not the running realm's active one. BORROWED; NULL for a document with no browsing context. */
 const PolicyContainer *document_policy_of(const lxb_dom_document_t *dom);
 
-/* HTML §4.2.5.3 "Pragma directives"' content security policy state FOR AN INSERTED ELEMENT — DOM §4.2.3's
-   insertion steps' half of the algorithm document_policy_new above runs over a PARSED tree.
-   TWO CALLERS BECAUSE THERE ARE TWO WAYS A `<meta>` REACHES A DOCUMENT, and the standard treats them alike:
-   §4.2.5.3 runs at the insertion, and HTML's own note beside the steps is about the scripted one ("prior to
-   dynamically inserting a meta element with an http-equiv attribute in the Content security policy state").
-   The batch walk cannot see that one, because it ran before the script did — so its policy used to be dropped
-   and the Document judged under a MORE PERMISSIVE list than the real page has, which is a breakout the real
-   policy kills reported as a working exploit.
+/* HTML §4.2.5.3 "Pragma directives"' content security policy state for an inserted element. Two callers because
+   there are two ways a `<meta>` reaches a document and the standard treats them alike: DOM §4.2.3's insertion
+   steps for a script's insert, and document_parsed for the parser's.
    `el` IS EVERY INSERTED ELEMENT: §4.2.5.3's own first act is the pragma selection, so a caller that filtered
    first would be a second reading of it (core/html/html_meta_csp.h states this from the component's side). The
    policy is enforced upon the ELEMENT'S NODE DOCUMENT, never the running realm's active one — a `<meta>`
