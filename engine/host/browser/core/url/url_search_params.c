@@ -24,6 +24,7 @@
 #include "core/realm.h"
 #include "core/idl_iter.h"
 #include "core/idl_name_chain.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
@@ -85,7 +86,7 @@ static void usp_finalizer(JSRuntime *rt, JSValue val)
         JS_FreeValueRT(rt, u->vals);
         JS_FreeValueRT(rt, u->owner);
         JS_FreeValueRT(rt, u->unknown);
-        js_free_rt(rt, u);
+        c_free_record(u);
     }
 }
 
@@ -308,8 +309,8 @@ static JSValue usp_new_with(JSContext *ctx, JSValueConst owner, JSValue vals, JS
         obj = JS_NewObjectProtoClass(ctx, proto, g_usp_class);
         JS_FreeValue(ctx, proto);
     }
-    u = JS_IsException(obj) ? NULL : js_mallocz(ctx, sizeof(*u));
-    if (!u) { JS_FreeValue(ctx, obj); JS_FreeValue(ctx, unknown); JS_FreeValue(ctx, vals); return JS_EXCEPTION; }
+    if (JS_IsException(obj)) { JS_FreeValue(ctx, unknown); JS_FreeValue(ctx, vals); return JS_EXCEPTION; }
+    u = c_alloc_record(sizeof *u);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     l = usp_project(ctx, vals);
     u->owner = JS_DupValue(ctx, owner);
     u->unknown = unknown;
