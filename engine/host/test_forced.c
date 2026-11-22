@@ -23038,17 +23038,24 @@ TF_UNIT void probes_adoptrest(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* `twDomWalkInput` when this process began its document (main's engine_run): the census is the process's lifetime,
+   and the self-tests main runs first walk trees of their own. -1 until then. */
+static long g_tf_walk_at_run = -1;
+
 /* The row of the `keydomainwalk` document (fixture/keydomainwalk.h): 200 unknown-key reads of a Document and a
-   WindowProxy over 2,000 unnamed elements charge no walk of them. */
+   WindowProxy over 2,000 unnamed elements charge no walk of them, read as the run's share of `twDomWalkInput`. */
 static long kdw_census(const char *js, const char *key);
 TF_UNIT void probes_keydomainwalk(const char *js, Probe *tab, int *n) {
     const char *why = NULL;
     int tt = 1;
     long walked = kdw_census(js, "twDomWalkInput");
 
+    DCHECK(g_tf_walk_at_run >= 0, "a document's rows were read before main recorded the walk census at its run");
     fold_row(&tt, &why, emitted_record_has(js, "/api/kdw-done", "\"door\":\"fetch\""),
              "NOT REACHED: no /api/kdw-done record, so the reads did not finish");
-    fold_row(&tt, &why, walked >= 0, "the result document carries no `twDomWalkInput` row");
+    fold_row(&tt, &why, walked >= g_tf_walk_at_run, "the result document carries no `twDomWalkInput` row, or one "
+                                                    "below the census when the run began");
+    walked -= g_tf_walk_at_run;
     fold_row(&tt, &why, walked >= 0 && walked < 100000,
              "the run charged 100,000 or more DOM-walk elements: an unknown-key read of a Document or a WindowProxy "
              "walked the 2,000 unnamed elements instead of asking the name index's values");
@@ -53813,6 +53820,12 @@ int main(int argc, char **argv) {
     else                           engine_set_park_hook(fixture_have_answers);
     /* The fixture document is the one this process was named, the way a person names a seed. */
     engine_set_arrival(engine_arrival_of_token("observed,undriven,unpinned"));
+    {
+        ThreadWorkCensus at_run;
+
+        thread_work_census(&at_run);
+        g_tf_walk_at_run = (long)at_run.charged_input[THREAD_WORK_DOM_WALK];
+    }
     engine_run(ctx, scripts.bodies, scripts.srcs, scripts.types, scripts.els, lifecycle ? 0 : scripts.n,
                cold_residue);   /* @H + @S detection */
     if (cold_whole_path) tf_whole_store(cold_whole_path);
