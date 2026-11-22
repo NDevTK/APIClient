@@ -187,8 +187,10 @@ void engine_set_idle_hook(int (*fn)(JSContext *ctx));
 /* The document load lifecycle (core/dom/document.c's document_lifecycle_step), asked when a flow has run
    everything its documents gave it. Each call advances one document's HTML §13.2.7 stage (DOMContentLoaded or
    load) and answers 1, or answers 0 when every document of the agent is complete. One claimant at a time
-   (asserted); NULL releases the slot. A scheduler with no document (the solver fixture) has no hook. */
-void engine_set_document_done_hook(int (*fn)(JSContext *ctx));
+   (asserted); NULL releases the slot. A scheduler with no document (the solver fixture) has no hook. A stage whose
+   walk rests hands it to `*rest`, which flow_step holds on the flow and resumes before anything else. */
+struct DocumentLoadWalk;
+void engine_set_document_done_hook(int (*fn)(JSContext *ctx, struct DocumentLoadWalk **rest));
 /* HTML §13.2.7 "The end" step 3 (core/dom/document.c's document_parse_end_step), asked above the sequence once the
    execution context stack and the microtask queue are empty: it runs in the parser's own task, before step 5's
    spin. `due` reads whether a document owes it and writes nothing; `step` performs it and is asked only on that

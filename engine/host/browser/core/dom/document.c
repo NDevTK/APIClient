@@ -85,6 +85,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "solver/reclaim.h"
+#include "solver/rest_unit.h"   /* the load task's walk rests in stints of DOM nodes */
 
 /* Every member here takes DOMStrings; createElementNS takes two. Declared, not masked. */
 static const IdlArgType IDL_1STR[1] = { IDL_DOMSTRING };
@@ -2723,7 +2724,48 @@ static void completely_finish_loading(JSContext *ctx)
     JS_FreeValue(ctx, container);
 }
 
-static int document_done_stage(JSContext *ctx, int stage)
+/* HTML §13.2.7 "The end" step 9's task from its svg elements' `load` on: a walk of the document that rests in
+   stints (core/svg/svg_load_event.h), then the window's `load` and the steps after it. */
+struct DocumentLoadWalk {
+    JSContext *realm;
+    SvgLoadWalk *svg;
+};
+
+static void document_load_finish(JSContext *ctx);
+
+/* The walk's stints of REST_UNIT_DOM_NODES nodes, with a suspend point after each: 1 when the task's steps ended,
+   0 when the policy took the thread with nodes left. */
+static int document_load_walk_run(DocumentLoadWalk *w)
+{
+    const uint64_t unit = rest_unit_items(REST_UNIT_DOM_NODES);
+
+    for (;;) {
+        bool more;
+
+        rest_unit_begin(REST_UNIT_DOM_NODES);
+        more = svg_load_walk_step(w->svg, unit);
+        rest_unit_end();
+        if (!more) break;
+        if (JS_FlowCompileOffer()) return 0;
+    }
+    document_load_finish(w->realm);
+    return 1;
+}
+
+int document_load_walk_resume(DocumentLoadWalk *w)
+{
+    DCHECK(w != NULL && w->svg != NULL, "a document's load task was resumed with no walk resting");
+    return document_load_walk_run(w);
+}
+
+void document_load_walk_free(DocumentLoadWalk *w)
+{
+    if (w == NULL) return;
+    svg_load_walk_free(w->svg);
+    free(w);
+}
+
+static int document_done_stage(JSContext *ctx, int stage, DocumentLoadWalk **rest)
 {
     if (stage == 0) {
         DCHECK(document_readiness(ctx) == 1,
@@ -2751,8 +2793,23 @@ static int document_done_stage(JSContext *ctx, int stage)
             return 1;
     }
     /* SVG 2 §15.2's `load` at the outermost `svg` elements, which Chrome sends here: after the readiness is
-       complete and before the window's `load` (core/svg/svg_load_event.c). */
-    svg_load_document_loaded(ctx, node_of(doc_here(ctx)->doc_obj));
+       complete and before the window's `load` (core/svg/svg_load_event.c). A walk that rests is handed to the
+       scheduler, which resumes it before the flow runs anything else (solver/engine.c's flow_step). */
+    {
+        DocumentLoadWalk *w = malloc(sizeof *w);
+
+        CHECK(w != NULL, "OOM opening a document's load task walk");
+        w->realm = ctx;
+        w->svg = svg_load_walk_new(ctx, node_of(doc_here(ctx)->doc_obj));
+        if (document_load_walk_run(w)) document_load_walk_free(w);
+        else *rest = w;
+    }
+    return 1;
+}
+
+/* Step 9's task from step 9.5 on. */
+static void document_load_finish(JSContext *ctx)
+{
     /* Step 9.5: `load` at the window. It does not bubble, and it is fired with the legacy target override flag set,
        so a listener's `e.target` is the document. */
     event_target_fire(ctx, doc_here(ctx)->win_obj,
@@ -2773,7 +2830,6 @@ static int document_done_stage(JSContext *ctx, int stage)
                           doc_here(ctx)->doc_obj, TASK_SOURCE_DOM_MANIPULATION);   /* §13.2.7 */
     }
     completely_finish_loading(ctx);                                              /* step 9.12 */
-    return 1;
 }
 
 /* HTML §13.2.7 "The end" step 8, "Spin the event loop until there is nothing that delays the load event in the
@@ -2884,11 +2940,14 @@ void document_parse_end_step(JSContext *ctx)
     document_set_ready(realm, 1);   /* step 3, which fires `readystatechange` (§3.1.5 step 4) */
 }
 
-int document_lifecycle_step(JSContext *ctx)
+int document_lifecycle_step(JSContext *ctx, DocumentLoadWalk **rest)
 {
     JSValue docs = navigable_tree_order(ctx), len;
     uint32_t n = 0, i;
     int did = 0;
+
+    DCHECK(rest != NULL && *rest == NULL, "the document lifecycle was stepped with no slot for a resting walk, or "
+                                          "beside one already resting");
 
     len = JS_GetPropertyStr(ctx, docs, "length");
     JS_ToUint32(ctx, &n, len);
@@ -2901,7 +2960,7 @@ int document_lifecycle_step(JSContext *ctx)
            Step 3 (document_parse_end_step) has already made the readiness interactive. */
         if (document_readiness(realm) == 1 && !document_dcl_queued(realm) &&
             !engine_document_dcl_scripts_held(document_doc(realm))) {
-            document_done_stage(realm, 0);
+            document_done_stage(realm, 0, rest);
             DCHECK(document_dcl_queued(realm),
                    "a document's DOMContentLoaded stage ran and left its latch where it was — this walk "
                    "would then pick the same document for ever, queueing its listeners again every turn, which "
@@ -2927,7 +2986,7 @@ int document_lifecycle_step(JSContext *ctx)
         if (document_readiness(realm) == 1 && document_dcl_queued(realm) &&
             !engine_document_load_scripts_held(document_doc(realm)) &&
             !document_load_event_delayed(ctx, docs, n, proxy)) {
-            document_done_stage(realm, 1);
+            document_done_stage(realm, 1, rest);
             DCHECK(document_readiness(realm) == 2,
                    "a document's `load` stage ran and left its readiness where it was — as above, the walk "
                    "would re-fire it every turn");

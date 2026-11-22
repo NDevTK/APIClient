@@ -13,6 +13,7 @@
  * owes, stopping a document parse at the pop. Absence shows as: a page's own `<svg><svg onload>` markup runs
  * its handler in Chrome and not here. */
 #include <stddef.h>
+#include <stdlib.h>
 
 #include "check.h"
 #include "core/dom/node.h"
@@ -35,27 +36,50 @@ bool svg_load_is_outermost_svg(const lxb_dom_node_t *n)
     return p->local_name == LXB_TAG_FOREIGNOBJECT;
 }
 
-/* Named residual. Not covered: Chrome holds an `svg`'s `load`, outermost or nested, until the resources its subtree is
-   loading have loaded. Next diff builds: the svg's load-delay set over its `image` and `script` descendants.
-   Absence shows as: an `svg` holding a slow `image` whose `load` arrives before the image's own. */
-void svg_load_document_loaded(JSContext *ctx, lxb_dom_node_t *doc)
+struct SvgLoadWalk {
+    JSContext *ctx;
+    lxb_dom_node_t *doc, *next;   /* the next node to read, NULL once every node is read */
+};
+
+SvgLoadWalk *svg_load_walk_new(JSContext *ctx, lxb_dom_node_t *doc)
 {
-    uint64_t read = 0;
+    SvgLoadWalk *w;
 
     DCHECK(doc != NULL && doc->type == LXB_DOM_NODE_TYPE_DOCUMENT,
            "the svg elements' document-load event was asked of something that is not a Document");
-    for (lxb_dom_node_t *n = doc; n; n = shadow_root_next_in_shadow_including(ctx, n, doc)) {
-        read++;
+    w = malloc(sizeof *w);
+    CHECK(w != NULL, "OOM opening the walk for the svg elements' document-load event");
+    w->ctx = ctx;
+    w->doc = w->next = doc;
+    return w;
+}
+
+/* Named residual. Not covered: Chrome holds an `svg`'s `load`, outermost or nested, until the resources its subtree is
+   loading have loaded. Next diff builds: the svg's load-delay set over its `image` and `script` descendants.
+   Absence shows as: an `svg` holding a slow `image` whose `load` arrives before the image's own. */
+bool svg_load_walk_step(SvgLoadWalk *w, uint64_t nodes)
+{
+    uint64_t read = 0;
+
+    DCHECK(w != NULL && w->next != NULL && nodes >= 1,
+           "the svg elements' document-load walk was stepped after its end or for no node");
+    for (; read < nodes && w->next; read++) {
+        lxb_dom_node_t *n = w->next;
+
+        w->next = shadow_root_next_in_shadow_including(w->ctx, n, w->doc);
         if (!svg_load_is_outermost_svg(n))
             continue;
-        JSValue el = node_wrap(ctx, n);
+        JSValue el = node_wrap(w->ctx, n);
         CHECK(!JS_IsException(el), "an outermost svg element could not be wrapped for its load event");
-        event_target_fire(ctx, el, event_new(ctx, "load", /*bubbles*/ false, /*cancelable*/ false), JS_UNDEFINED,
-                          TASK_SOURCE_DOM_MANIPULATION);
-        JS_FreeValue(ctx, el);
+        event_target_fire(w->ctx, el, event_new(w->ctx, "load", /*bubbles*/ false, /*cancelable*/ false),
+                          JS_UNDEFINED, TASK_SOURCE_DOM_MANIPULATION);
+        JS_FreeValue(w->ctx, el);
     }
     thread_work_charge(THREAD_WORK_DOM_WALK, read);
+    return w->next != NULL;
 }
+
+void svg_load_walk_free(SvgLoadWalk *w) { free(w); }
 
 static bool svg_load_is_nested_svg(const lxb_dom_node_t *n)
 {

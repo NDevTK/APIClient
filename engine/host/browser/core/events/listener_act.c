@@ -336,23 +336,27 @@ JSValue listener_act_target(JSContext *ctx, JSValueConst fn, JSValue *view)
     return node_wrap(ctx, u);
 }
 
-/* listener_act_next's walk: the holder being read, the functions already met (borrowed from their records, which
-   outlive the walk), what it found, and the nodes and listener entries it read, its charged input. */
-typedef struct {
+/* A walk of a document's listener registrations in listener_act_of's order (listener_act.h): the realm and its
+   document, the node to read next and whether the nodes are done, the functions already met (new references, so
+   a walk resting between stints holds what it compares), what it found, and the nodes and listener entries the
+   open stint has read, its charged input. */
+struct ListenerActWalk {
     JSContext *ctx;
     lxb_dom_node_t *u, *doc;   /* the node being read, NULL for the Window */
-    JSValueConst *seen;
+    lxb_dom_node_t *next;      /* the node the next stint reads first, NULL once the nodes are read */
+    bool nodes_done, done;
+    JSValue *seen;
     size_t seen_n, seen_cap;
     uint64_t read;
     bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key);
     void *arg;
     JSValue fn;
     char *act, *key;
-} ActWalk;
+};
 
 static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
 {
-    ActWalk *w = arg;
+    ListenerActWalk *w = arg;
     char *act, *key;
 
     w->read++;
@@ -361,13 +365,13 @@ static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
     /* Met first here, so this is the holder and the type listener_act_of answers for it. */
     if (w->seen_n == w->seen_cap) {
         size_t cap = w->seen_cap ? w->seen_cap * 2 : 16;
-        JSValueConst *g = realloc(w->seen, cap * sizeof *g);
+        JSValue *g = realloc(w->seen, cap * sizeof *g);
 
         CHECK(g != NULL, "listener act: OOM recording the listeners a walk met");
         w->seen = g;
         w->seen_cap = cap;
     }
-    w->seen[w->seen_n++] = cb;
+    w->seen[w->seen_n++] = JS_DupValue(w->ctx, cb);
     if (w->u) {
         char *loc = act_type_ok(type) ? node_locator(w->ctx, w->u, w->doc) : NULL;
 
@@ -387,34 +391,93 @@ static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
     return true;
 }
 
+ListenerActWalk *listener_act_walk_new(JSContext *ctx)
+{
+    lxb_dom_document_t *d = document_associated(ctx);
+    ListenerActWalk *w;
+
+    if (d == NULL) return NULL;
+    w = calloc(1, sizeof *w);
+    CHECK(w != NULL, "listener act: OOM opening a walk");
+    w->ctx = ctx;
+    w->doc = w->next = lxb_dom_interface_node(d);
+    w->fn = JS_UNDEFINED;
+    return w;
+}
+
+JSContext *listener_act_walk_realm(const ListenerActWalk *w) { return w->ctx; }
+
+bool listener_act_walk_done(const ListenerActWalk *w) { return w->done; }
+
+int listener_act_walk_step(ListenerActWalk *w, uint64_t nodes,
+                           bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key), void *arg,
+                           JSValue *fn, char **key, char **act)
+{
+    bool found = false;
+    JSValueConst win;
+
+    DCHECK(w != NULL && !w->done && nodes >= 1 && skip != NULL && fn != NULL && key != NULL && act != NULL,
+           "a listener act walk was stepped after its end, for no node, with no skip predicate or nowhere to put "
+           "what it finds");
+    *fn = JS_UNDEFINED;
+    *key = NULL;
+    *act = NULL;
+    w->skip = skip;
+    w->arg = arg;
+    w->read = 0;
+    for (uint64_t k = 0; k < nodes && w->next && !found; k++) {
+        lxb_dom_node_t *u = w->next;
+        JSValueConst wrap = node_wrap_peek(u);
+
+        w->next = shadow_root_next_in_shadow_including(w->ctx, u, w->doc);
+        w->u = u;
+        w->read++;
+        if (JS_IsObject(wrap)) found = event_target_listeners_each(w->ctx, wrap, act_walk_visit, w);
+    }
+    if (!found && w->next) {
+        thread_work_charge(THREAD_WORK_DOM_WALK, w->read);
+        return -1;
+    }
+    if (!found && !w->nodes_done) {
+        w->nodes_done = true;
+        win = document_window_of(w->doc);
+        w->u = NULL;
+        if (JS_IsObject(win)) found = event_target_listeners_each(w->ctx, win, act_walk_visit, w);
+    }
+    thread_work_charge(THREAD_WORK_DOM_WALK, w->read);
+    DCHECK(found == (w->act != NULL), "a listener act walk stopped with no act, or found one and went on");
+    w->done = true;
+    *fn = w->fn;
+    *key = w->key;
+    *act = w->act;
+    w->fn = JS_UNDEFINED;
+    w->key = w->act = NULL;
+    return found;
+}
+
+void listener_act_walk_free(ListenerActWalk *w)
+{
+    if (w == NULL) return;
+    for (size_t i = 0; i < w->seen_n; i++) JS_FreeValue(w->ctx, w->seen[i]);
+    free(w->seen);
+    JS_FreeValue(w->ctx, w->fn);
+    free(w->act);
+    free(w->key);
+    free(w);
+}
+
 char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key),
                         void *arg, JSValue *fn, char **key)
 {
-    lxb_dom_document_t *d = document_associated(ctx);
-    ActWalk w = { ctx, NULL, NULL, NULL, 0, 0, 0, skip, arg, JS_UNDEFINED, NULL, NULL };
-    JSValueConst win;
-    bool found = false;
+    ListenerActWalk *w = listener_act_walk_new(ctx);
+    char *act = NULL;
 
     DCHECK(skip != NULL && fn != NULL && key != NULL,
            "a listener act walk was asked with no skip predicate or nowhere to put what it finds");
     *fn = JS_UNDEFINED;
     *key = NULL;
-    if (d == NULL) return NULL;
-    w.doc = lxb_dom_interface_node(d);
-    for (lxb_dom_node_t *u = w.doc; u && !found; u = shadow_root_next_in_shadow_including(ctx, u, w.doc)) {
-        JSValueConst wrap = node_wrap_peek(u);
-
-        w.u = u;
-        w.read++;
-        if (JS_IsObject(wrap)) found = event_target_listeners_each(ctx, wrap, act_walk_visit, &w);
-    }
-    win = document_window_of(w.doc);
-    w.u = NULL;
-    if (!found && JS_IsObject(win)) found = event_target_listeners_each(ctx, win, act_walk_visit, &w);
-    free(w.seen);
-    thread_work_charge(THREAD_WORK_DOM_WALK, w.read);
-    DCHECK(found == (w.act != NULL), "a listener act walk stopped with no act, or found one and went on");
-    *fn = w.fn;
-    *key = w.key;
-    return w.act;
+    if (w == NULL) return NULL;
+    while (listener_act_walk_step(w, UINT64_MAX, skip, arg, fn, key, &act) < 0) {}
+    listener_act_walk_free(w);
+    return act;
 }

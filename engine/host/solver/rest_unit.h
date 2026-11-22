@@ -128,7 +128,11 @@ typedef enum {
     /* One index entry or timeline list an orphan take reads (quickjs.h's JS_OrphanWalkStep), which
        solver/engine.c's take reads in stints of this many. Cost: a candidate test and a take-count read, charged as
        core/timing/thread_work.h's orphan walk by the same input. */
-    REST_UNIT_ORPHAN_ENTRIES
+    REST_UNIT_ORPHAN_ENTRIES,
+    /* One node a tree walk of the scheduler's own reads (core/events/listener_act.h's ListenerActWalk), which
+       solver/engine.c reads in stints of this many. Cost: a wrapper peek and its listener entries, charged as
+       core/timing/thread_work.h's DOM walk by the same input. */
+    REST_UNIT_DOM_NODES
 } RestUnitKind;
 
 /* How many items of `kind` one rest point covers; at least 1 (asserted). It takes only the kind, which is

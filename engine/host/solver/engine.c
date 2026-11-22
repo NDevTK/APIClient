@@ -859,8 +859,8 @@ void engine_pending_script_url(JSContext *ctx, const char *url, ScriptType stype
 static int g_referenced;
 
 /* The browser layer's document-load lifecycle, asked when a flow has run everything the document gave it. */
-static int (*g_docdone_hook)(JSContext *ctx);
-void engine_set_document_done_hook(int (*fn)(JSContext *ctx))
+static int (*g_docdone_hook)(JSContext *ctx, struct DocumentLoadWalk **rest);
+void engine_set_document_done_hook(int (*fn)(JSContext *ctx, struct DocumentLoadWalk **rest))
 {
     /* One claimant, and NULL is the release: document_init claims the slot once per agent and
        document_agent_free gives it back. A second claim on a one-entry slot would silently stop the first from
@@ -7889,7 +7889,10 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, int at_record) {
     /* A member calling a body an earlier member of its document called is a listener's later event (engine_
      * listener_act), which no birth or take hands over again: its function is the listener of that body this
      * world holds in the member's document, looked up where the replay stands, as the recording flow's rung found
-     * it. */
+     * it.
+     * Named residual. Not covered: this lookup walks the document to its end inside the step. Next diff builds:
+     * the lookup on a resting ListenerActWalk, as engine_listener_act's ask is. Absence shows as: a replayed
+     * listener drive's step overrunning its quantum at `resume-a-parked-orphan-drive` on a document of many nodes. */
     if (f->orphan_want && JS_IsUndefined(f->orphan_claim_fn) && orphan_member_repeats(f, f->orphan_claim_at)) {
         ListenerBody k = { ctx, f->orphan_chain[f->orphan_claim_at] };
         JSContext *realm = window_proxy_realm_of_document(f->orphan_chain_doc[f->orphan_claim_at]);
@@ -8343,15 +8346,14 @@ static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, cons
  * the other arm keeps this flow's work. Returns the step unit of what was done, STEP_UNIT_NONE when every act was
  * asked. A click is dispatched along its path (engine_act_click_call) and asked once per target, whichever of its
  * click listeners the walk meets first; every other act calls its one listener and is asked per listener.
- * Named residual. Not covered: the walk that finds the act, charged by the nodes and entries it reads
- * (core/events/listener_act.c), re-reads the registrations from the start at every ask and holds the thread to
- * its end. Next diff builds: an index of the registrations in the walk's order, read from where the world's last
- * ask stopped and resting at the work quantum. Absence shows as: a step holding the thread past its quantum at
- * `act-on-a-listener-target` on a page with many listeners. */
+ * The walk rests in stints of REST_UNIT_DOM_NODES nodes (STEP_UNIT_LISTENER_ACT_RESTED), resumed by flow_step first.
+ * Named residual. Not covered: the walk re-reads the whole document at every ask. Next diff builds: an index of
+ * the registrations in the walk's order, read from where the world's last ask stopped. Absence shows as: a large
+ * document's `twDomWalkInput` growing by its node count at every task boundary. */
 static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     ActSkip skip = { ctx, f };
-    JSValue fn;
-    char *act, *dispatched;
+    JSValue fn = JS_UNDEFINED;
+    char *act = NULL, *dispatched = NULL;
     uint64_t hash;
     uint32_t doc;
     int recorded;
@@ -8362,13 +8364,32 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
     DCHECK(flow_running() == f && flow_frame(f) == NULL,
            "a listener act was offered to a flow that is not running, or with a frame live — it is offered only at "
            "a task boundary of the running flow");
-    if (!document_fully_active(ctx)) return STEP_UNIT_NONE;
+    DCHECK(f->act_walk == NULL || (listener_act_walk_realm(f->act_walk) == ctx && !listener_act_walk_done(f->act_walk)),
+           "a listener act was asked in one document while this flow rests inside another's walk, or after its "
+           "walk ended — engine_acts_offer resumes a resting walk's document and consumes a done one");
+    if (!document_fully_active(ctx)) {
+        listener_act_walk_free(f->act_walk);
+        f->act_walk = NULL;
+        return STEP_UNIT_NONE;
+    }
     {
         /* The walk's charge, banked to the act's site as the orphan walk's is to the seed's. */
         const uint64_t frameless0 = JS_FlowFramelessWorkLife();
+        const uint64_t unit = rest_unit_items(REST_UNIT_DOM_NODES);
+        int found = 0;
 
-        act = listener_act_next(ctx, listener_act_asked, &skip, &fn, &dispatched);
+        if (f->act_walk == NULL) f->act_walk = listener_act_walk_new(ctx);
+        while (f->act_walk) {
+            rest_unit_begin(REST_UNIT_DOM_NODES);
+            found = listener_act_walk_step(f->act_walk, unit, listener_act_asked, &skip, &fn, &dispatched, &act);
+            rest_unit_end();
+            if (found >= 0 || JS_FlowCompileOffer()) break;
+        }
         flow_act_bank_running(STEP_UNIT_LISTENER_ACT, (int64_t)(JS_FlowFramelessWorkLife() - frameless0));
+        if (found < 0) return STEP_UNIT_LISTENER_ACT_RESTED;
+        /* A walk that found an act is spent; one that found none stays, done, as this boundary's answer for
+           this document (engine_acts_offer). */
+        if (found > 0) { listener_act_walk_free(f->act_walk); f->act_walk = NULL; }
     }
     if (!act) return STEP_UNIT_NONE;
     DCHECK((dispatched != NULL) == (strstr(act, "\"kind\":\"click\"") != NULL),
@@ -8608,6 +8629,25 @@ static JSContext *engine_act_realm(JSContext *ctx) {
     return window_proxy_realm(ctx, proxy);
 }
 
+/* Whether the open step resumed a listener act walk that ended with no act (engine_listener_act_resume), which the
+   step's engine_acts_offer consumes; flow_step asserts it consumed at the next step's entry. */
+static bool g_act_walk_resumed;
+
+/* Resumes the listener act walk `f` rests inside, at the top of flow_step, before the step lands an answer or
+   reads its next unit: nothing has run on this flow since its last stint, so the walk reads the tree it began on
+   and the boundary's ask goes on as one. Answers the walk's step unit when it rested again or found an act, and
+   STEP_UNIT_NONE when it ended with none, leaving the done walk for the boundary's engine_acts_offer. */
+static StepUnit engine_listener_act_resume(JSContext *ctx, Flow *f) {
+    StepUnit unit;
+
+    (void)ctx;
+    DCHECK(f->act_walk != NULL && !listener_act_walk_done(f->act_walk) && f->cur_agent == 0,
+           "a listener act walk was resumed with none resting, or on another agent than the window's");
+    unit = engine_listener_act(listener_act_walk_realm(f->act_walk), f);
+    g_act_walk_resumed = unit == STEP_UNIT_NONE;
+    return unit;
+}
+
 /* The acts another party performs, offered at a task boundary of the running flow: an act on a listener's target
  * (engine_listener_act), the person scrolling an observed target into view (engine_user_scroll), a potential close
  * request (HTML §6.10.1 Close requests, engine_close_request_fork), and the attacker opening the address again
@@ -8628,6 +8668,9 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
 
     /* Every act's own gate, asked before the realm: a non-forking session performs none, and its realm may have
        no Document to ask a navigable of. */
+    DCHECK(f->act_walk == NULL || (g_sess_forking && !engine_orphan_take_parked(f) && engine_act_realm(ctx)),
+           "a listener act walk ended at a boundary whose acts are not offered — its walk began under these gates "
+           "and nothing ran on the flow since");
     if (!g_sess_forking || engine_orphan_take_parked(f)) return STEP_UNIT_NONE;
     if (!(doc = engine_act_realm(ctx))) return STEP_UNIT_NONE;
     /* A listener act in every document of this agent the timeline holds, in HTML §8.1.7.3 Processing model's list
@@ -8641,7 +8684,28 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
     len = JS_GetPropertyStr(doc, docs, "length");
     JS_ToUint32(doc, &n, len);
     JS_FreeValue(doc, len);
-    for (uint32_t i = 0; i < n && unit == STEP_UNIT_NONE; i++) {
+    /* A walk flow_step resumed and ended with no act answered its document and those before it at this boundary,
+       so the ask continues after it. Nothing ran between the resume and here (engine_listener_act_resume). */
+    uint32_t start = 0;
+    if (f->act_walk) {
+        JSContext *walked = listener_act_walk_realm(f->act_walk);
+
+        DCHECK(listener_act_walk_done(f->act_walk) && g_act_walk_resumed,
+               "the acts were offered while this flow rests inside a listener act walk, or holding a done walk "
+               "another step left — flow_step resumes a resting walk first and the same step consumes its end");
+        g_act_walk_resumed = false;
+        while (start < n) {
+            JSValue proxy = JS_GetPropertyUint32(doc, docs, start++);
+            bool at = !window_proxy_is_remote(proxy) && !window_proxy_destroyed(proxy) &&
+                      window_proxy_realm(doc, proxy) == walked;
+
+            JS_FreeValue(doc, proxy);
+            if (at) break;
+        }
+        listener_act_walk_free(f->act_walk);
+        f->act_walk = NULL;
+    }
+    for (uint32_t i = start; i < n && unit == STEP_UNIT_NONE; i++) {
         JSValue proxy = JS_GetPropertyUint32(doc, docs, i);
 
         /* The list holds materialized navigables; one a peer's document stands in, or one §7.5.10 destroyed, holds
@@ -8649,6 +8713,11 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
         if (!window_proxy_is_remote(proxy) && !window_proxy_destroyed(proxy))
             unit = engine_listener_act(window_proxy_realm(doc, proxy), f);
         JS_FreeValue(doc, proxy);
+        /* A walk that ended with no act is this document's answer; the next document's walk is its own. */
+        if (unit == STEP_UNIT_NONE && f->act_walk) {
+            listener_act_walk_free(f->act_walk);
+            f->act_walk = NULL;
+        }
     }
     JS_FreeValue(doc, docs);
     if (unit != STEP_UNIT_NONE) return unit;
@@ -11279,8 +11348,31 @@ static int flow_step(JSContext *ctx, Flow *f) {
     /* Whether this call began with a live frame, read once before the loop: the question is about the call, and its
        one consumer is the `!framed_at_entry` assert beside `g_unframed_steps++`. The loop may move `flow_frame(f)`, and
        the two disagreeing is what makes that assert a check. In release it is only type-checked inside `sizeof`. */
+    /* A listener act walk this flow rests inside goes on first, before an answer its stints made due lands: the
+       boundary's ask is one, as it is when the walk holds the thread to its end. One that ends with no act leaves
+       the step to reach the boundary's acts again, which go on after its document (engine_acts_offer). */
+    DCHECK(!g_act_walk_resumed, "a step resumed a listener act walk that ended with no act and did not reach the "
+                                "boundary's acts, which consume it");
+    /* So does a document's `load` task resting inside its walk (core/dom/document.h): its steps are one task. */
+    if (f->load_walk) {
+        DCHECK(f->act_walk == NULL, "a flow rests inside a document's load task and a listener act walk at once");
+        if (document_load_walk_resume(f->load_walk)) {
+            document_load_walk_free(f->load_walk);
+            f->load_walk = NULL;
+            g_step_unit = STEP_UNIT_LIFECYCLE;
+        } else {
+            g_step_unit = STEP_UNIT_LIFECYCLE_RESTED;
+        }
+        return 0;
+    }
+    const bool act_walk_resumed = f->act_walk != NULL;
+    if (act_walk_resumed) {
+        StepUnit unit = engine_listener_act_resume(ctx, f);
+
+        if (unit != STEP_UNIT_NONE) { g_step_unit = unit; return 0; }
+    }
     /* The answers whose due points this flow's path has reached arrive first, in due order. */
-    pending_land_due(f->pending, engine_reply_clock(f), flow_work_seq_next);
+    if (!act_walk_resumed) pending_land_due(f->pending, engine_reply_clock(f), flow_work_seq_next);
     /* The rest point between two steps, where the scheduler names the agent this step runs. */
     FlowNextUnit nu = flow_next_unit(ctx, f);
     /* A reply held for the replay has not arrived in this timeline: its arrival is the moment the hold ends, so
@@ -11852,8 +11944,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
              * hang off `load`. An owed `<script src>` holds each stage of its own document only, and only the stage
              * whose list it is in (steps 5 and 7); the hook asks engine_document_dcl_scripts_held and
              * engine_document_load_scripts_held per document. A `fetch()` and a dynamic `import()` delay nothing. */
-            else if (g_docdone_hook && g_docdone_hook(ctx)) {
-                g_step_unit = STEP_UNIT_LIFECYCLE; return 0; }
+            else if (g_docdone_hook && g_docdone_hook(ctx, &f->load_walk)) {
+                g_step_unit = f->load_walk ? STEP_UNIT_LIFECYCLE_RESTED : STEP_UNIT_LIFECYCLE; return 0; }
             /* Another agent of this flow with work of its own (a dedicated worker's program, parks or jobs): the
                window agent has nothing due, so that agent runs before any clock-driven source may move this one's
                clock, and before the flow may rest or finish. */

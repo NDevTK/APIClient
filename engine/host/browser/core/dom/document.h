@@ -191,7 +191,13 @@ void document_set_worker_environment(JSContext *ctx, JSContext *owner, const cha
    run everything the documents gave it — so this is registered as that hook; it is declared here as well
    because a host that drives its own pump has the same lifecycle to run, and a host that runs NONE of it has
    documents that never fire DOMContentLoaded or `load`. */
-int document_lifecycle_step(JSContext *ctx);
+typedef struct DocumentLoadWalk DocumentLoadWalk;
+int document_lifecycle_step(JSContext *ctx, DocumentLoadWalk **rest);
+/* A `load` stage whose walk of the document rests hands the walk to `*rest`, owned by the caller, who resumes it
+   before the flow runs anything else: the resume answers 1 when the stage's task ended (the walk is then spent and
+   still the caller's to free) and 0 when it rested again. */
+int document_load_walk_resume(DocumentLoadWalk *w);
+void document_load_walk_free(DocumentLoadWalk *w);
 
 /* HTML §13.2.7 "The end" step 3 for ONE document of this agent whose parser has stopped — no row of the running
    flow holds its parse position (solver/engine.h's engine_document_parse_position) — updating its readiness to

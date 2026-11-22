@@ -29,6 +29,21 @@ char *listener_act_of(JSContext *ctx, JSValueConst fn);
 char *listener_act_next(JSContext *ctx, bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key),
                         void *arg, JSValue *fn, char **key);
 
+/* listener_act_next's search as a walk that rests: opened over this realm's document (NULL when the realm has
+   none), stepped `nodes` nodes at a time, each stint charged as THREAD_WORK_DOM_WALK by the nodes and listener
+   entries it read. A step answers -1 when nodes are left to read, otherwise 1 with the act, its listener and key
+   handed over as listener_act_next hands them, or 0 with none; the walk is then done and steps no more. The
+   walk holds a reference to each listener it met and a pointer to the next node, so its caller steps it again
+   before the flow runs anything else (solver/engine.c's flow_step), and every stint reads one tree. */
+typedef struct ListenerActWalk ListenerActWalk;
+ListenerActWalk *listener_act_walk_new(JSContext *ctx);
+int listener_act_walk_step(ListenerActWalk *w, uint64_t nodes,
+                           bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key), void *arg,
+                           JSValue *fn, char **key, char **act);
+JSContext *listener_act_walk_realm(const ListenerActWalk *w);
+bool listener_act_walk_done(const ListenerActWalk *w);
+void listener_act_walk_free(ListenerActWalk *w);
+
 /* The text control a person types into to run `fn` (the target of its `input` act), borrowed from the node's
    wrapper, or JS_UNDEFINED where `fn`'s act is not typing. */
 JSValueConst listener_act_typed_control(JSContext *ctx, JSValueConst fn);
