@@ -8640,11 +8640,19 @@ static StepUnit engine_acts_offer(JSContext *ctx, Flow *f) {
 }
 
 /* Whether the member `f` waits to be is the drive of a listener act: a listener's later event, or a body handed
-   over that a listener list holds. */
+   over that a listener list holds. The lookup is the scheduler's reading of the member's record, inside an analysis
+   span: a member the cold tier rebuilt waits for its drive from the baseline on, where its parked path asked
+   nothing until the act minted it, so the walk's charge would be no function of the path. */
 static bool engine_drive_is_act(JSContext *ctx, const Flow *f) {
+    ThreadWorkAnalysis span;
+    bool act;
+
     if (!f->orphan_want) return false;
-    return JS_IsUndefined(f->orphan_claim_fn) ? orphan_member_repeats(f, f->orphan_claim_at) != 0
-                                              : engine_is_listener(ctx, f->orphan_claim_fn);
+    if (JS_IsUndefined(f->orphan_claim_fn)) return orphan_member_repeats(f, f->orphan_claim_at) != 0;
+    thread_work_analysis_begin(&span);
+    act = engine_is_listener(ctx, f->orphan_claim_fn);
+    thread_work_analysis_end(&span);
+    return act;
 }
 
 /* A drive of a listener act whose record holds no slot of its act (a replay off its recorded path) builds its call
