@@ -8829,6 +8829,16 @@ STAGES.push(onHost(NATIVE_BUILT.bin === null
      asks this question — route.mjs asks the IN-PROCESS one — so excusing it would delete the only cross-PROCESS
      gate there is, which is §Testing's excluded test rather than a finding about anything. */
   STAGE_HOST.NATIVE));
+/* A document joined to an agent after its members' births, replayed: engine/joingate.mjs drives three documents over
+   engine/trusted.mjs under `--ram-share 1`, so members that took the join are sold and rebuilt from the baseline and
+   the dev build's stand and work series asserts compare each replay with its parked path. Its verdict needs a take
+   by a replay (`joinsReplayed`), so a run whose replay met no join reads NOT REACHED and fails rather than passes. */
+STAGES.push(onHost(NATIVE_BUILT.bin === null
+  ? skipped("native joined-document replay", "the native program did not link")
+  : runProgram("native joined-document replay", [join(ENGINE, "joingate.mjs"), NATIVE_BUILT.bin],
+               "a rebuilt member re-takes a joined document where its parked path took it; a stand-series @WHY " +
+               "names a replay that diverged, and NOT REACHED a run whose sales rebuilt no member that took it."),
+  STAGE_HOST.NATIVE));
 /* THE RECORD-FIELD CONTRACT, which is the defect class §Architecture names and which nothing else here asks
    about: a name a consumer READS off a producer's record and no producer WRITES, a field a producer emits that
    nothing reads, a `||`/`??`/`?.`/swallowed-catch that turns either of those into a plausible datum instead of

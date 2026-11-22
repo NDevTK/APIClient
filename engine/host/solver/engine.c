@@ -16367,6 +16367,15 @@ void engine_host_baseline(void) {
     g_slice_delta = NULL;
 }
 
+/* The due point a join arriving now takes on `f`'s reply clock: engine_reply_due's, read at the coordinate the
+   timeline stands at, which for a member replaying below its recorded coordinate is that coordinate, since its
+   timeline stood there when the document arrived and the replay has not caught up with it. */
+static int64_t join_due_now(const Flow *f)
+{
+    if (!flow_in_prefix(f)) return engine_reply_due(f);
+    return f->resume_pc.path_work + f->resume_pc.reply_skip + ENGINE_REPLY_LATENCY_WORK;
+}
+
 /* `doc`, just recorded in g_joins, owed to each of the frontier's `flows` members: queued on its timeline, which takes
    it at a boundary of its own step, and askable again, since a resting timeline now has the document to take. A
    stub is owed it as a resident member is, and takes it once its pick restores or rebuilds it; a held snapshot
@@ -16381,7 +16390,7 @@ static void join_owe_every_flow(uint32_t doc, int flows)
         Flow *f = flow_at(i);
 
         if (f->restore) cold_restore_install(g_sess_ctx, f);   /* its records first, so its own joins lead */
-        if (!join_names(f, doc)) join_q_push(f, doc, engine_reply_due(f));
+        if (!join_names(f, doc)) join_q_push(f, doc, join_due_now(f));
         if (!flow_held(f)) flow_clear_host_owed(f);
     }
 }
