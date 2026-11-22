@@ -1139,6 +1139,9 @@ static int js_decoder_decode_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
     /* This machine makes no request, so every re-entry carries the driver's filler; freeing it is what the
        §7.2 constructor beside it does and costs nothing for a JS_UNDEFINED. */
     JS_FreeValue(ctx, cb_result);
+    /* §7.2's `this's decoder` is the object's, so the COW delta isolates it: captured at every entry, since the
+       machine rests between items and each step that writes the record opens it again (solver/c_alloc.h). */
+    if (rec) cow_capture_host_record(hdr->this_val, rec, &TEXT_DECODER_REC);
 
     STEP_DISPATCH(DECODE_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
 
@@ -1161,15 +1164,8 @@ static int js_decoder_decode_step(JSContext *ctx, JSStepHdr *hdr, void *st, int 
                "converts for every call however few arguments the page passed — so the machine hands this body "
                "exactly two, and a different count means encoding_init's argument list changed under it");
 
-        /* §7.2's `this's decoder` is the object's and not this machine's, so it is the COW delta's to isolate
-           and not `visit`'s. It is a record, so it is captured as one, with a layout stating it owns no values
-           (ENC_DECODER_REC); the byte entry is for a single scalar latch.
-           IT IS CAPTURED HERE BECAUSE A FLOW THAT HAS REACHED THE RECORD IS ONE THAT MAY WRITE IT, which is
-           the rule's own placement: the delta dedups to one entry, so there is no write site left to miss, and
-           every write this member makes — the handler's held sequence, `bom seen`, the reset — is downstream of
-           this line. WITHOUT IT two arms of a fork would drive ONE half-read sequence: that was already true
-           ACROSS two `stream: true` calls, and resting between items would have widened it to inside one. */
-        cow_capture_host_record(hdr->this_val, rec, &TEXT_DECODER_REC);
+        /* WITHOUT THE CAPTURE ABOVE two arms of a fork would drive ONE half-read sequence, across two `stream:
+           true` calls and inside one, since the machine rests between items. */
 
         /* Step 2: "Set this's do not flush to options["stream"]." */
         s->stream = idl_dict_bool(ctx, argv[1], "stream") ? 1u : 0u;
