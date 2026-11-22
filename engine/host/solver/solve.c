@@ -305,6 +305,11 @@ typedef struct {
     char **op_log;
     int64_t *op_at;
     int op_n;
+    /* …and the documents it joined with their take clocks (flow.h's `join_log`, `join_at`), taken and released with
+       them (engine_join_route_owed). */
+    uint32_t *join_log;
+    int64_t *join_at;
+    int join_n;
     int cut_seeded;
     const char *cut_why;
     /* The §4.4 context of a navigation's witness that holds no breakout (solve_url_nav_breakouts' token, static),
@@ -1420,13 +1425,18 @@ static void cand_learn_principal_gates(Cand *e) {
    drives and everything the capture composed off the flow that froze them. The cursors return to 0, so every
    candidate and verification the search holds is seeded once on the next route; those already seeded keep
    replaying this one, and their fires stay counts. */
-static void cand_op_log_free(Cand *e) {
+static void cand_route_logs_free(Cand *e) {
     for (int i = 0; i < e->op_n; i++) free(e->op_log[i]);
     free(e->op_log);
     free(e->op_at);
     e->op_log = NULL;
     e->op_at = NULL;
     e->op_n = 0;
+    free(e->join_log);
+    free(e->join_at);
+    e->join_log = NULL;
+    e->join_at = NULL;
+    e->join_n = 0;
 }
 
 static void cand_route_release(Cand *e) {
@@ -1438,7 +1448,7 @@ static void cand_route_release(Cand *e) {
     flow_priced_route_free(e->route_priced); e->route_priced = NULL;
     if (e->cut) { source_cut_drop(e->cut); e->cut = NULL; }
     source_cut_log_free(e->deliv_log); e->deliv_log = NULL;
-    cand_op_log_free(e);
+    cand_route_logs_free(e);
     free(e->chain); free(e->chain_doc);
     e->chain = NULL; e->chain_doc = NULL; e->chain_n = 0;
     e->route_on_drive = 0;
@@ -1523,6 +1533,16 @@ static void cand_learn_path(Cand *e) {
                 e->op_log[e->op_n] = reclaim_strdup(f->op_log[e->op_n]);
                 CHECK(e->op_log[e->op_n] != NULL, "solve: OOM freezing a route's operation log");
             }
+        }
+        DCHECK(e->join_log == NULL && e->join_at == NULL && e->join_n == 0,
+               "a search's join log was taken twice for one route");
+        if (f && f->join_log_n) {
+            e->join_log = reclaim_malloc((size_t)f->join_log_n * sizeof *e->join_log);
+            e->join_at = reclaim_malloc((size_t)f->join_log_n * sizeof *e->join_at);
+            CHECK(e->join_log != NULL && e->join_at != NULL, "solve: OOM freezing a route's join log");
+            memcpy(e->join_log, f->join_log, (size_t)f->join_log_n * sizeof *e->join_log);
+            memcpy(e->join_at, f->join_at, (size_t)f->join_log_n * sizeof *e->join_at);
+            e->join_n = f->join_log_n;
         }
     }
     /* And the path's length, taken here where the path exists: it is what `runwayArms` reports, and record_sink
@@ -1883,7 +1903,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     }
     if (twin->cut) { source_cut_drop(twin->cut); twin->cut = NULL; }
     source_cut_log_free(twin->deliv_log); twin->deliv_log = NULL;
-    cand_op_log_free(twin);
+    cand_route_logs_free(twin);
     free(twin->chain); free(twin->chain_doc);
     twin->chain = NULL; twin->chain_doc = NULL; twin->chain_n = 0;
     twin->route_on_drive = 0;
@@ -3576,6 +3596,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     if (!why) {
         f = engine_cut_arm(ctx, source_cut_standby(e->cut), e->reinject, e->deliv_log);
         engine_perform_route_owed(f, e->op_log, e->op_at, e->op_n);
+        engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
         f->cand_src     = reclaim_strdup(e->src);
         f->cand_payload = reclaim_strdup(payload);
         f->cand_unserved = 1;
@@ -3591,6 +3612,7 @@ static Flow *seed_on_path(JSContext *ctx, Cand *e, const char *payload, const ch
     e->cut_why = why;
     f = seed_from_baseline(ctx, e, e->reinject, e->route_acct, e->chain, e->chain_doc, e->chain_n, payload);
     engine_perform_route_owed(f, e->op_log, e->op_at, e->op_n);
+    engine_join_route_owed(f, e->join_log, e->join_at, e->join_n);
     flow_priced_take_route(f, e->route_priced);
     DCHECK_BORN_AS_FORK(e, f);
     if (dl) flow_deliveries_parse(f, dl);
@@ -4517,7 +4539,7 @@ void solve_free(void) {
         }
         if (g_pending[i].cut) source_cut_drop(g_pending[i].cut);
         source_cut_log_free(g_pending[i].deliv_log);
-        cand_op_log_free(&g_pending[i]);
+        cand_route_logs_free(&g_pending[i]);
         free(g_pending[i].chain);
         free(g_pending[i].chain_doc);
         free(g_pending[i].refused_acts);

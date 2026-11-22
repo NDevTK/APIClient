@@ -808,6 +808,9 @@ void engine_join_rebuilt(struct Flow *f, const char *name, int64_t at, bool take
    its flow.h `op_log` and `op_at`): those past what `f` already holds (a cut arm holds its snapshot's, a prefix) are
    owed to its replay. */
 void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *at, int n);
+/* …and the joins that route's path took (`n` documents `docs` at reply clocks `at`, its flow.h `join_log` and
+   `join_at`): those past what `f` already holds leave its queue and are owed to its replay at the route's clock. */
+void engine_join_route_owed(struct Flow *f, const uint32_t *docs, const int64_t *at, int n);
 /* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
    it left and the deepest program it started are this document's, raised into the row census (the deepest row
    left, the deepest program started) as ENGINE_LEAVE_ROW and the compile raise them for a cursor moved here. */

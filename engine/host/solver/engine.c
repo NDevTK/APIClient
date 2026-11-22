@@ -9230,12 +9230,8 @@ static void join_parse_task(Flow *f, const JoinedSeed *seed);
    programs or its parse task, and the callbacks the baseline queued before any flow existed (adopted when the session
    opened, so every such timeline, the boot flow among them, takes the same list whenever it is seeded). A document
    joined to the agent since is an arrival the timeline is owed and takes at a boundary of its own step
-   (flow_join_take), so a rebuild meets each join where its path took it; one its record does not name is queued.
-   Named residual. Not covered: a from-baseline @S candidate holds its route's joins by their arrival slots alone,
-   not by the reply clock the route took each at. Next diff builds: the route's join log frozen with its path
-   (solve.c's cand_learn_path) and handed over as engine_perform_route_owed hands operations. Absence shows as: a
-   candidate taking a join at another boundary between the same two decisions than its route, read off its stand
-   series. */
+   (flow_join_take), so a rebuild meets each join where its path took it; one its record does not name is queued,
+   and a candidate's route then names its own (engine_join_route_owed). */
 static void engine_seed_root_flow(Flow *f) {
     DCHECK(JS_IsUndefined(g_root_parse_task) || g_root_n == 0,
            "the root document was given both a script inventory and a parse task — its scripts run from one or "
@@ -9420,6 +9416,29 @@ void engine_join_rebuilt(Flow *f, const char *name, int64_t at, bool taken, bool
            "a rebuilt member's log holds a taken join after an owed one — a run re-takes its joins in take order");
     join_log_push(f, doc, at);
     if (taken) f->join_done = f->join_log_n;
+}
+
+/* See engine.h. A route entry past what `f` holds is one the seed or the fork queued (every member is owed each join
+   the session holds), so it leaves the queue and becomes a take its replay owes at the route's clock. */
+void engine_join_route_owed(Flow *f, const uint32_t *docs, const int64_t *at, int n)
+{
+    DCHECK(f != NULL && f->join_done == f->join_log_n && f->join_log_n <= n && (n == 0 || (docs && at)),
+           "a candidate owes a join replay before its route's are handed it, or holds more takes than its route");
+    for (int i = 0; i < f->join_log_n; i++)
+        DCHECK(f->join_log[i] == docs[i] && f->join_at[i] == at[i],
+               "a cut arm's joins taken are not a prefix of its route's — the route's path extends the snapshot's");
+    for (int i = f->join_log_n; i < n; i++) {
+        int q = 0;
+
+        while (q < f->join_q_n && f->join_q[q] != docs[i]) q++;
+        DCHECKF(q < f->join_q_n, "a candidate's route took %s, which the candidate is not owed — the session holds "
+                                 "every document a route of it took, and each member is owed each one",
+                world_doc_name(docs[i]));
+        memmove(f->join_q + q, f->join_q + q + 1, (size_t)(f->join_q_n - q - 1) * sizeof *f->join_q);
+        memmove(f->join_qdue + q, f->join_qdue + q + 1, (size_t)(f->join_q_n - q - 1) * sizeof *f->join_qdue);
+        f->join_q_n--;
+        join_log_push(f, docs[i], at[i]);
+    }
 }
 
 /* Whether unstarted row `k` of `f`, still owed its bytes, was filed by a parser. HTML §4.12.1.1 files a
