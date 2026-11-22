@@ -27188,11 +27188,14 @@ static _Thread_local JSFlowControlHooks g_flow_control = { 0 };
    test's base its own; single-threaded it is just a global. */
 static _Thread_local JSAsyncFunctionState *g_flow_base_gen = NULL;
 
+/* A flow's code stands while its base is installed and the base's runtime has a frame: JS_FlowResume leaves the
+   base installed after a park, until JS_FlowFree (and JS_FreeRuntime drops only the runtime), so the base alone
+   is no answer. */
 static void js_hook_install_check(const char *hook)
 {
-    DCHECKF(g_flow_base_gen == NULL,
-            "%s was called while a flow runs: an engine-wide hook is one value for every flow of the thread, so "
-            "install it at the host's bring-up or teardown, outside any flow", hook);
+    DCHECKF(g_flow_base_gen == NULL || g_flow_base_rt == NULL || g_flow_base_rt->current_stack_frame == NULL,
+            "%s was called while a flow's code stands: an engine-wide hook is one value for every flow of the "
+            "thread, so install it at the host's bring-up or teardown, outside any flow", hook);
 }
 /* A fork's assembly is on the C stack (JSFlowControlHooks.fork): the host builds the arm's records, which are no
    flow's births, as a fork's clone is no flow's work (js_flow_birth_retire). */
