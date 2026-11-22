@@ -31,6 +31,7 @@
 #include "core/timing/task_source.h"
 #include "core/timing/timer.h"
 #include "core/url/url.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include "solver/endpoint.h"
@@ -102,7 +103,7 @@ static void es_finalizer(JSRuntime *rt, JSValue val)
     if (!d) return;
     for (i = 0; i < sizeof(ES_VALS) / sizeof(ES_VALS[0]); i++)
         JS_FreeValueRT(rt, *(JSValue *)((char *)d + ES_VALS[i]));
-    free(d);
+    c_free_record(d);
 }
 
 static void es_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -699,8 +700,7 @@ static JSValue js_es_ctor(JSContext *ctx, JSValueConst new_target, int argc, JSV
     CHECK(ser != NULL, "EventSource: OOM serializing a url");
     if (JS_IsException(obj)) { free(ser); return JS_EXCEPTION; }
     /* Step 1's object, and step 5's url. */
-    d = lexbor_calloc(1, sizeof *d);
-    CHECK(d != NULL, "EventSource: OOM building an EventSource");
+    d = c_alloc_record(sizeof *d);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     d->realm = ctx;
     d->url = JS_NewString(ctx, ser);
     d->src = address == FETCH_ADDRESS_UNKNOWN ? JS_DupValue(ctx, argv[0]) : JS_UNDEFINED;
