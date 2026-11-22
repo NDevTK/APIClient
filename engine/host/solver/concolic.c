@@ -11625,6 +11625,14 @@ JSValue concolic_string_keep_prefix(JSContext *ctx, JSValue r, JSValueConst recv
     rest = concolic_string_method(ctx, r, "slice", 1, (JSValueConst *)&kv, ex);
     rc = concolic_is(rest) ? JS_GetOpaque(rest, g_concolic_class) : NULL;
     if (rc && !rc->ty) concolic_type_state(rest, CTY_STRING);
+    /* §22.1.3.22 slice from `k`: each unit of the rest is one of `r`'s, and it is `k` units shorter. */
+    if (rc) {
+        const Concolic *whole = JS_GetOpaque(r, g_concolic_class);
+
+        slice_class_state(ctx, rest, r);
+        DCHECK(rc->len_lo == 0, "a replace's kept rest was minted with a length bound");
+        rc->len_lo = whole->len_lo > k ? whole->len_lo - k : 0;
+    }
     page = JS_NewStringLen(ctx, c->shape, pb);
     CHECK(JS_IsString(page), "concolic: OOM spelling a replace's kept prefix");
     out = concolic_string_concat(ctx, page, rest);
