@@ -1925,9 +1925,11 @@ void flow_orphan_chain_push(Flow *f, uint64_t hash, char *act, int doc, int repe
            "a chain member was called in an earlier load of the page than the member before it");
     for (i = 0; i < f->orphan_chain_n && !repeat; i++)
         DCHECK(f->orphan_chain_doc[i] != doc || f->orphan_chain[i] != hash,
-               "a body was added to a chain of drives that already holds it in this document — a take hands a "
-               "body over once per timeline, so the second member names a drive this flow cannot have been "
-               "seeded with");
+               "a body was added to a chain of drives that already holds it in this load of the page — only a "
+               "fully active document's body is taken, once per timeline, so a second live document compiled "
+               "the same script (two windows of one page in one instance) and the member's document coordinate, "
+               "a count of fresh opens, cannot say which; build it as the body's document's minted name "
+               "(world_doc_name)");
     grown = realloc(f->orphan_chain, (size_t)(f->orphan_chain_n + 1) * sizeof *grown);
     CHECK(grown, "engine: OOM extending a flow's chain of drives");
     f->orphan_chain = grown;

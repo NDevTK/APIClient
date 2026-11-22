@@ -854,9 +854,17 @@ async function main() {
      world_mint_doc names a document by the history that created it, so every timeline replaying that history
      announces the same name and the instance holding it serves them all; a second instance would give one
      document two heaps, which SECURITY.md's one-instance-per-cluster rule forbids. At another address it is two
-     documents claiming one identity, and is refused. Answers whether the notice is settled here. */
+     documents claiming one identity, and is refused. A name whose instance has ended is still this zone's
+     document: provisioning it again would give it a second heap and load it again, so the notice is declined.
+     Answers whether the notice is settled here. */
   const noticeNameHeld = (e, kind, role, name, address) => {
-    if (!holderOf(name)) return false;
+    if (!holderOf(name)) {
+      if (!docRecords.has(name)) return false;
+      const was = instances.filter((i) => i.docs.includes(name)).map((i) => `[${i.tag}]`);
+      e.ready.push(decline(`${kind} ${name} at ${address} — the instance this zone provisioned for that ` +
+                           `document (${was.join(', ')}) is no longer live, and a document is provisioned once`));
+      return true;
+    }
     if (createdAddress.get(name) !== address)
       e.ready.push(decline(`${kind} ${name} at ${address} — ${askerRefusal(e,
         ZONE.docRecordAskerRefusal(role, 'readdressed', name))} (${createdAddress.get(name)})`));
