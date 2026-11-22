@@ -46,6 +46,7 @@ enum {
     EH_IDLE = 0,
     EH_INVOKE,    /* step 5: the handler's own body, which is the page's code */
     EH_COERCE,    /* Web IDL: OnBeforeUnloadEventHandlerNonNull's `DOMString?` return type, which runs toString */
+    EH_CLEANUP,   /* Web IDL §3.12's return step: clean up after running script, whose step 3 may checkpoint */
     EH_PROCESS    /* step 6: process return value — a fork when the value is unknown external input */
 };
 
@@ -199,7 +200,7 @@ int event_handler_run(JSContext *ctx, EventHandlerWork *w, JSStepHdr *hdr, uint8
             w->rv = JS_UNDEFINED;
             goto abrupt;
         }
-        w->stage = eh_return_type_is_domstring_or_null(name) ? EH_COERCE : EH_PROCESS;
+        w->stage = eh_return_type_is_domstring_or_null(name) ? EH_COERCE : EH_CLEANUP;
     }
 
     if (w->stage == EH_COERCE) {
@@ -226,6 +227,18 @@ int event_handler_run(JSContext *ctx, EventHandlerWork *w, JSStepHdr *hdr, uint8
             }
             JS_FreeValue(ctx, w->rv);
             w->rv = s;
+        }
+        w->stage = EH_CLEANUP;
+    }
+
+    if (w->stage == EH_CLEANUP) {
+        /* Web IDL §3.12 "Invoking callback functions" converts the result and then, at its return step, cleans
+           up after running script: HTML §8.1.4.4's step 3 checkpoint runs before step 6 reads the value. An
+           abrupt invoke leaves through `abrupt`, and the caller's own clean up performs that checkpoint. */
+        r = step_checkpoint_run(ctx, hdr);
+        if (r > 0) {
+            JS_FreeValue(ctx, current);
+            return r;        /* parked at the checkpoint; the resume returns to this same call */
         }
         w->stage = EH_PROCESS;
     }

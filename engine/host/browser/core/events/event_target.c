@@ -4208,7 +4208,7 @@ static int js_dispatch_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
 
             /* §2.9: stopImmediatePropagation ends the walk between listeners, which is the only place it can
                be observed — the flag was set by a listener that has already returned. */
-            if (s->hdr.ckpt_phase)
+            if (s->hdr.ckpt_phase && s->eh.stage == 0)
                 goto clean_up;       /* re-entered at the microtask checkpoint after the last listener */
             if (s->reporting)
                 goto report_throw;   /* re-entered inside the REPORT of what the last listener threw */
@@ -4517,12 +4517,9 @@ clean_up:
             /* Web IDL §3.11 call a user object's operation ends in HTML §8.1.4.4 "Calling scripts"' clean up after
                running script, whose step 3 performs a microtask checkpoint when the execution context stack is now
                empty: inside step 2.11, so before steps 2.12-2.13 put the passive flag and the Window's current event
-               back and before the report. A handler whose compile failed was never invoked.
-               Named residual. Not covered: an event handler's HTML §8.1.8.1 step 6 (its return value) runs inside
-               event_handler_run, before this checkpoint, where Web IDL's invoke performs the checkpoint first.
-               Next diff builds: the request inside event_handler_run between its invoke and step 6. Absence shows
-               as: a microtask a `return false` handler queued reading defaultPrevented as true. */
-            if (invoked) {
+               back and before the report. A handler whose compile failed was never invoked, and an event handler
+               that completed normally has had its checkpoint inside event_handler_run, before §8.1.8.1 step 6. */
+            if (invoked && (s->eh_index < 0 || s->reporting)) {
                 r = step_checkpoint_run(ctx, &s->hdr);
                 if (r > 0) return r;   /* parked at the checkpoint; the resume comes back here */
             }
