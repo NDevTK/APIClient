@@ -611,10 +611,18 @@ size_t flex_cross_size_lines(lxb_dom_element_t *container, CssPx **sizes)
 bool flex_cross_size_used_item_cross_ask(lxb_dom_element_t *container, lxb_dom_element_t *item)
 {
     bool vertical = flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS);
+    CssPx inner;
 
+    /* Step 11's first arm reads the line: the container's inner cross size, and a multi-line container's step 8
+       measurement of every line with step 9 over it. */
     if (fx_is_stretched(container, item, vertical))
-        return !flex_container_is_multi_line(container) || flex_cross_size_lines_ask(container);
-    return vertical || intrinsic_inline_sizes_ask(item);
+        return used_value_content_ask(container, vertical, &inner) &&
+               (!flex_container_is_multi_line(container) || flex_cross_size_lines_ask(container));
+    /* Step 7 lays the item out in §9.2's available space, never in the container's cross size, which a
+       content-based container computes from this item's own hypothetical size and baseline (step 8). The block
+       arm reads nothing of the container; the inline arm's available space is its content width. */
+    if (vertical) return true;
+    return used_value_content_ask(container, false, &inner) && intrinsic_inline_sizes_ask(item);
 }
 
 CssPx flex_cross_size_used_item_cross(lxb_dom_element_t *container, lxb_dom_element_t *item)
