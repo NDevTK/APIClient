@@ -144,10 +144,9 @@ void html_dialog_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
    They run no page code, which is what §4.2.3 requires of every member of that list. */
 void html_dialog_insertion_steps(JSContext *ctx, JSValueConst el);
 
-/* THE SAME TWO STEPS FOR THE TREE A LOAD'S PARSE BUILT, which reaches none of DOM §4.2.3's mutation
-   algorithms: HTML §13.2.6 Tree construction writes through solver/dom_cow.c's own lexbor callback table and
-   never fires the insertion hook, so every component whose insertion steps matter to the markup has a walk of
-   this shape and core/dom/element.c's own residual names the family. Without it a `<dialog open>` a page SHIPS
+/* THE SAME TWO STEPS FOR A TREE PARSED BEFORE ITS DOCUMENT HAD A REALM (core/dom/document.h's
+   document_parsed_unstepped), whose parse could run none at its inserts; a load parsing with a realm runs them at
+   each insert (core/dom/node_insert.h's node_parser_insertion_steps). Without it a `<dialog open>` a page SHIPS
    has no close watcher while one a script inserts does, and §4.11.4's request to close the dialog asserts at
    its step 3 that an open, connected, fully active dialog has one — so the absence would be an abort on
    ordinary markup rather than a quiet gap. SHADOW-INCLUDING, because a `<template shadowrootmode>`'s contents

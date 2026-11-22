@@ -26,6 +26,7 @@
 #include "core/dom/slot.h"
 #include "core/html/custom_elements.h"
 #include "core/html/html_base_element.h"
+#include "core/html/html_dialog.h"
 #include "core/html/html_iframe.h"
 #include "core/timing/thread_work.h"
 
@@ -297,6 +298,14 @@ void node_parser_insertion_steps(lxb_dom_node_t *node)
                both run "when the meta element is inserted": a later element's fetch is judged under them. */
             document_meta_csp_inserted(lxb_dom_interface_element(n));
             document_meta_referrer_changed(lxb_dom_interface_element(n));
+            /* HTML §4.11.4's dialog HTML element insertion steps: a parsed `<dialog open>` is set up here, since
+               its attribute arrived before the insert and the attribute change steps saw it disconnected. */
+            if (html_dialog_is_dialog(n)) {
+                JSValue w = node_wrap(ctx, n);
+
+                html_dialog_insertion_steps(ctx, w);
+                JS_FreeValue(ctx, w);
+            }
         }
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
     }

@@ -93,8 +93,8 @@ const char *node_insert_script_forbidden(int stage, int base);
    acts "as if elements and attributes were individually appended". Runs nothing when node is not connected, as
    step 7.7 does here, and neither the `<meta>` nor the post-connection steps while the node document has no realm.
    Named residual. Not covered: every insertion and post-connection step but those of HTML §4.2.3 "The base
-   element", HTML §4.2.5.3 "Pragma directives" and HTML §4.2.5.1 "Standard metadata names" (`<meta>`), and HTML
-   §4.8.5 "The iframe element". Next diff builds: core/dom/document.h's document_parsed walks as these steps. How
+   element", HTML §4.2.5.3 "Pragma directives" and HTML §4.2.5.1 "Standard metadata names" (`<meta>`), HTML §4.11.4
+   "The dialog element", and HTML §4.8.5 "The iframe element". Next diff builds: core/dom/document.h's document_parsed walks as these steps. How
    its absence shows: a parsed element's insertion effect lands after the parse's later scripts have run. */
 void node_parser_insertion_steps(lxb_dom_node_t *node);
 

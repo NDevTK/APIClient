@@ -5654,8 +5654,9 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
        a token", so neither of §4.11.4's two script-side hooks sees it. This walk gives the markup's own
        `<dialog open>` the watcher an Esc and `requestClose()` need (an open, connected, fully active dialog asserts
        it has one). After the declarative-shadow conversion, as the media and style walks are: the walk is
-       shadow-including. */
-    html_dialog_parsed(ctx, lxb_dom_interface_node(dom));
+       shadow-including. A stepped parse ran them at each insert (node_parser_insertion_steps), and running them
+       again would set up a dialog a script opened during the parse a second time. */
+    if (unstepped) html_dialog_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §8.1.8.1 "Event handlers" for the tree the parser built: its attribute change steps turn a markup
        `<body onload="init()">` or `<img onerror=…>` into a handler, and a lexbor parse writes its attributes through
        `lxb_dom_attr_set_value_wo_copy`, which reaches none of DOM §4.9's mutation chokepoint. This walk makes the
