@@ -54,7 +54,8 @@ enum { SG_PARTS = 3, SG_PROBE = SG_PARTS, SG_RANGES = 2 * SG_PARTS + 1 };
 static const char *const SG_PART_NAME[SG_PARTS + 1] = { "browser", "qjs", "lexbor", "probe" };
 static SgRange g_sg_range[SG_RANGES];   /* [2 * part] data, [2 * part + 1] bss, [2 * SG_PROBE] the probe */
 static int g_sg_on[SG_PARTS + 1] = { [SG_PROBE] = 1 };
-/* The component-record arena's reserved extent (solver/c_alloc.h), and whether the mode arms it (`record`). */
+/* The component-record arena's carved extent (solver/c_alloc.h) as the last protection read it, and whether the
+   mode arms it (`record`). A page carved since is writable and holds only records its step made. */
 static SgRange g_sg_rec;
 static int g_sg_rec_on;
 static uintptr_t g_sg_bias;
@@ -192,7 +193,7 @@ static void sg_protect(int prot) {
         if (g_sg_on[i / 2] && g_sg_range[i].hi > g_sg_range[i].lo)
             CHECK(mprotect((void *)g_sg_range[i].lo, g_sg_range[i].hi - g_sg_range[i].lo, prot) == 0,
                   "static guard: mprotect over the guarded statics failed");
-    if (g_sg_rec_on)
+    if (g_sg_rec_on && c_alloc_record_arena(&g_sg_rec.lo, &g_sg_rec.hi) && g_sg_rec.hi > g_sg_rec.lo)
         CHECK(mprotect((void *)g_sg_rec.lo, g_sg_rec.hi - g_sg_rec.lo, prot) == 0,
               "static guard: mprotect over the component-record arena failed");
 }

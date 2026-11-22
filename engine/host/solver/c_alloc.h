@@ -65,7 +65,8 @@ size_t c_alloc_largest(size_t below);
    open through the capture faults; elsewhere they are calloc's. Counted in c_alloc_live either way. */
 void *c_alloc_record(size_t n);
 void  c_free_record(void *p);
-/* The arena's reserved extent [*lo, *hi), answering 1, or 0 for a build without one. */
+/* The arena's carved extent [*lo, *hi), the pages handed to a class so far, answering 1, or 0 for a build without
+   one. The extent only grows; the reserve past it is mapped inaccessible. */
 int   c_alloc_record_arena(uintptr_t *lo, uintptr_t *hi);
 /* The block size of the arena record holding `p`, 0 when no handed-out arena page holds it. */
 size_t c_alloc_record_size(const void *p);

@@ -453,7 +453,10 @@ void c_alloc_census(CAllocCensus *out)
 #define C_REC_PAGE    ((size_t)4096)
 #define C_REC_GRAIN   ((size_t)16)
 #define C_REC_CLASSES (C_REC_PAGE / C_REC_GRAIN)
-#define C_REC_RESERVE ((size_t)1 << 32)   /* address space only (MAP_NORESERVE); a page is backed when touched */
+/* Address space only: the reserve is mapped PROT_NONE, so it is no writable memory (statm's data, which
+   solver/ram_limit.c charges as anonymous pages still to be touched), and each page becomes writable when a class
+   carves it. */
+#define C_REC_RESERVE ((size_t)1 << 32)
 
 static uint8_t  *g_rec_base;
 static size_t    g_rec_pages;                    /* pages handed to a class, from the base up */
@@ -465,7 +468,7 @@ static size_t    g_rec_free_n[C_REC_CLASSES], g_rec_free_cap[C_REC_CLASSES];
 
 static void c_rec_reserve(void)
 {
-    void *m = mmap(NULL, C_REC_RESERVE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    void *m = mmap(NULL, C_REC_RESERVE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     CHECK(m != MAP_FAILED, "the component-record arena's address space could not be reserved");
     CHECK(((uintptr_t)m % C_REC_PAGE) == 0, "the component-record arena is not page-aligned");
     g_rec_base = m;
@@ -491,6 +494,10 @@ void *c_alloc_record(size_t n)
             }
             g_rec_page_class[g_rec_pages] = (uint16_t)k;
             g_rec_cur[k] = g_rec_base + g_rec_pages * C_REC_PAGE;
+            /* Writable inside a step too: every block on a page carved now is made in this step, the running
+               flow's own, and the guard's next arming protects the carved extent with the rest. */
+            CHECK(mprotect(g_rec_cur[k], C_REC_PAGE, PROT_READ | PROT_WRITE) == 0,
+                  "the component-record arena's next page could not be made writable");
             g_rec_end[k] = g_rec_cur[k] + C_REC_PAGE;
             g_rec_pages++;
         }
@@ -529,7 +536,7 @@ int c_alloc_record_arena(uintptr_t *lo, uintptr_t *hi)
 {
     if (!g_rec_base) c_rec_reserve();
     *lo = (uintptr_t)g_rec_base;
-    *hi = (uintptr_t)g_rec_base + C_REC_RESERVE;
+    *hi = (uintptr_t)g_rec_base + g_rec_pages * C_REC_PAGE;
     return 1;
 }
 
