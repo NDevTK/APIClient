@@ -81,13 +81,15 @@ function devEngineRunsSection(runs) {
                                    + `which are other documents`; break;
       case "unread":       coldTxt = `cold tier DEFECT${_bid} — the store enumerates this run's own key for `
                                    + `this address and answered a read of it with nothing`; break;
-      case "other-root":   coldTxt = `cold tier holds a residue${_bid} parked by an instance of another name, `
-                                   + `which only an instance named by it resumes — booted fresh`; break;
+      case "other-root":   coldTxt = `cold tier holds ${_oth} entr${m.coldOther === 1 ? "y" : "ies"} at this `
+                                   + `address${_bid}, this document's among them parked by instances of other `
+                                   + `names, which the cold tier resumes — booted fresh, parks under its own`; break;
       case "crashed":      coldTxt = `cold tier holds a residue${_bid} whose resume aborted this engine — `
                                    + `booted fresh instead of re-running it`; break;
       case "hit":          coldTxt = `cold tier HIT${_bid}`
                                    + (m.coldOther ? ` — ${_oth} further entr${m.coldOther === 1 ? "y" : "ies"} `
-                                                  + `parked at this address under other bundle ids` : ""); break;
+                                                  + `parked at this address under other bundle ids or roots`
+                                                  : ""); break;
       default:
         DFAIL("an engine run record reached the diagnostics page with a cold-tier lookup this view does not " +
               "speak (`" + String(m.coldLookup) + "`) — bridge.js's COLD_LOOKUP is the closed set and this " +

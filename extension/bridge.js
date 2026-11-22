@@ -1252,8 +1252,9 @@ function clusterKeyOf(msg) {
          "missing one would key with every empty principal of its group");
   return String(msg.groupId) + "\u0000" + msg.origin;
 }
-/* The frontier key is the document's address, identity and program: `address|identity|bundle` (frontierKeyOf,
-   whose identity half separates partitions and credential states), with the bundle id
+/* The frontier key is the document's address, identity and program, and the root that wrote it:
+   `address|identity|bundle|root` (frontierKeyOf, whose identity half separates partitions and credential states,
+   and whose root half makes each entry one instance's), with the bundle id
    computed by the engine (qjs_bundle_id, a Lexbor <script> scan of the external src set, whose content-hashed
    names are the app version). A recipe is a path, not a function: solver/cold.c writes `f<chain-id>,<reward>`,
    a positional id into the decision chain that document's own scripts built, so it replays only in the same
@@ -1578,10 +1579,10 @@ function egressPolicyPersist() {
      answers in exactly the shape `safeFetchEgressStated` takes. */
   return frontierPrefPut("exploreOrigins", self.safeFetchEgressTable());
 }
-/* A frontier entry: { key: address|identity|bundle, sourceUrl, topLevelUrl, origin, responseHeaders, html, code,
-   recipes, value, pulls, at, credentialed, provenance }, plus `shed`/`stranded` for a shed entry and `crash`
-   for one whose resume aborted the engine (frontierRecordCrash), and `rest` for one written because every member
-   rests on a refused request (`_parkWhy` "refused"). Rehydration
+/* A frontier entry: { key: address|identity|bundle|root, root, sourceUrl, topLevelUrl, origin, responseHeaders,
+   html, code, recipes, value, pulls, at, credentialed, provenance }, plus `shed`/`stranded` for a shed entry,
+   `crash` for one whose resume aborted the engine (frontierRecordCrash), and `rest` for one written because every
+   member rests on a refused request (`_parkWhy` "refused"). Rehydration
    rebuilds the document from (html, code) and resumes the recipes, so a parked flow on any site can advance
    later even when that page is not open. */
 /* The document half of a cold-tier entry, one speller for the store's writer and its reader. Recipes replay
@@ -1878,13 +1879,7 @@ async function frontierResidency() {
       DCHECK(e, "the cold tier's ranking view named an entry the store does not hold while residency was being " +
                 "restored — this zone is the store's only writer, so a row with no entry is the projection and " +
                 "the store having drifted apart, and shedding would be deciding about a residue nobody can read");
-      /* `provenance` goes through frontierProvenance, so an entry predating the field leaves stating the word
-         its population supports. */
-      const shed = { key: e.key, sourceUrl: e.sourceUrl, topLevelUrl: e.topLevelUrl, origin: e.origin,
-                     responseHeaders: e.responseHeaders, recipes: e.recipes, environment: e.environment,
-                     value: e.value, pulls: e.pulls, at: e.at,
-                     credentialed: e.credentialed, provenance: frontierProvenance(e), arrival: frontierArrival(e),
-                     sandbox: frontierSandbox(e), addressSpace: frontierAddressSpace(e), shed: true };
+      const shed = frontierShedForm(e, false);
       frontierRecord(shed, "was shed to the configured share");
       await frontierWrite(e.key, shed, undefined);
       if (_frontierIndexBuilt) _frontierIndex.set(e.key, frontierRow(shed));
@@ -1899,6 +1894,19 @@ async function frontierResidency() {
            "entry names, so its last shed is the body's last reference");
   }
   _frontierStats.docBytes = total;
+}
+/* A stored entry with its document half given up: everything but the document (its digest, size and script
+   inventory) is kept, the recipes' root, writer and records among it. `provenance` and the other worded fields
+   go through their readers, so an entry predating a field leaves stating the word its population supports. */
+function frontierShedForm(e, stranded) {
+  const shed = Object.assign({}, e, { provenance: frontierProvenance(e), arrival: frontierArrival(e),
+                                      sandbox: frontierSandbox(e), addressSpace: frontierAddressSpace(e),
+                                      shed: true });
+  delete shed.doc;
+  delete shed.docBytes;
+  delete shed.code;
+  if (stranded) shed.stranded = true;
+  return shed;
 }
 /* The one record door, routing on the `shed` field rather than on whether a read found bytes. The document
    half and `shed` are complements, asserted together, so a self-contradicting record crashes here instead of
@@ -1920,9 +1928,16 @@ function frontierRecord(e, when) {
           /^[0-9a-f]{64}$/.test(e.crash.program) && typeof e.crash.why === "string" && e.crash.why !== ""),
          "a cold-tier entry " + when + " records a crash without the engine it happened under or its cause (" +
          JSON.stringify(e.crash) + ") — the program digest is what decides whether re-running it is news");
-  DCHECK(e.root === undefined || (typeof e.root === "string" && e.root !== ""),
+  DCHECK(typeof e.root === "string" && e.root !== "",
          "a cold-tier entry " + when + " records its parked root as " + JSON.stringify(e.root) + ", not a name " +
-         "— it is what the instance resuming the residue is named by");
+         "— it is what the instance resuming the residue is named by, and frontierKeysConverted names every " +
+         "entry an older build wrote");
+  /* One writer per key: the key's root half is the instance that writes the entry, so no other instance's
+     write can land on it. */
+  DCHECK(frontierKeyParts(e.key) !== null && frontierKeyParts(e.key).root === e.root,
+         "a cold-tier entry " + when + " keyed " + JSON.stringify(e.key) + " records the root " +
+         JSON.stringify(e.root) + " — the key's root half names the entry's writer, so a write under another " +
+         "root's key is the second writer this key grammar exists to rule out");
   DCHECK(e.program === undefined || (typeof e.program === "string" && /^[0-9a-f]{64}$/.test(e.program)),
          "a cold-tier entry " + when + " records the module that parked it as " + JSON.stringify(e.program) +
          ", not a SHA-256 digest — it is the writer record a resume's same-build decision rests on");
@@ -1966,40 +1981,41 @@ async function frontierGet(key) {
   } catch (e) { RETHROW_FATAL(e); frontierFail("read", e); return null; }
 }
 /* The cold tier's lookup, which answers why a key missed and not only whether: nothing was ever parked for
-   this document, something is parked at this address under another bundle id (the key working), or this key
-   is stored and the read did not return it (the only defect).
-   The key is composed `address + "|" + identity + "|" + bundle` (frontierKeyOf), so all entries for one address
-   are a contiguous run of the store's key order and a bounded `getAllKeys` finds them without deserializing
-   any record or adding an index.
+   this document, something is parked at this address under another bundle id (the key working), another
+   instance of this document parked under its own root, or this key is stored and the read did not return it
+   (the only defect).
+   The key is composed `address + "|" + identity + "|" + bundle + "|" + root` (frontierKeyOf), so all entries
+   for one address are a contiguous run of the store's key order and a bounded `getAllKeys` finds them without
+   deserializing any record or adding an index.
    Both reads ride one transaction, a consistent snapshot against this zone's writes, so "get absent, scan
    present" is the store contradicting itself, never an interleaving, which is what entitles the DCHECK.
    A `keys` of null is the edge failing, not an empty store. */
 function frontierAddressRange(sourceUrl) {
   return IDBKeyRange.bound(sourceUrl + "|", sourceUrl + "|￿");
 }
-/* A document's frontier key: its address, its identity (frontierIdentityTag: its principal, the cookie partition
-   key and whether its load carries the session) and its bundle id. Two documents at one address under different
-   principals, partitions or credential states park and resume apart, so a residue an engine wrote is read back
-   only by an instance holding the same principal and session. Its caller has asked the address's host. */
-function frontierKeyOf(address, origin, credentialed, bundle) {
+/* A frontier key: the document's address, its identity (frontierIdentityTag: its principal, the cookie
+   partition key and whether its load carries the session), its bundle id and the name of the root that parks
+   under it. Two documents at one address under different principals, partitions or credential states park and
+   resume apart, so a residue an engine wrote is read back only by an instance holding the same principal and
+   session. The root half makes the key one instance's: the instance named by it is the entry's only writer
+   (two tabs of one document, or a visit beside the cold tier's rehydration, park under two keys), and only an
+   instance named by it resumes the entry. Its caller has asked the address's host. */
+function frontierKeyOf(address, origin, credentialed, bundle, root) {
   DCHECK(typeof bundle === "string" && /^[0-9a-z]+$/.test(bundle),
          "a frontier key was composed with the bundle id " + JSON.stringify(bundle) + ", not a base-36 number");
-  return address + "|" + frontierIdentityTag(address, origin, credentialed) + "|" + bundle;
+  DCHECK(typeof root === "string" && root !== "" && root.indexOf("|") < 0,
+         "a frontier key was composed with the root " + JSON.stringify(root) + " — a root name is a non-empty " +
+         "name with no `|`, since the key's last joint separates it from the bundle id");
+  return address + "|" + frontierIdentityTag(address, origin, credentialed) + "|" + bundle + "|" + root;
 }
-/* The three halves of a stored key. The bundle id is base-36 and the identity is URI-encoded, so neither holds
-   `|` and the last two are the joints; a stored address that itself ends in `|<x>|<y>` sorts inside the
-   range and is rejected by the caller's comparison. */
-function frontierKeyAddress(key) {
-  const k = String(key), j = k.lastIndexOf("|"), i = j < 0 ? -1 : k.lastIndexOf("|", j - 1);
-  return i < 0 ? null : k.slice(0, i);
-}
-function frontierKeyIdentity(key) {
-  const k = String(key), j = k.lastIndexOf("|"), i = j < 0 ? -1 : k.lastIndexOf("|", j - 1);
-  return i < 0 ? null : k.slice(i + 1, j);
-}
-function frontierKeyBundle(key) {
-  const k = String(key), j = k.lastIndexOf("|");
-  return j < 0 ? null : k.slice(j + 1);
+/* The four parts of a stored key, or null. The root holds no `|` (frontierKeyOf), the bundle id is base-36 and
+   the identity is URI-encoded, so the last three `|` are the joints; a stored address that itself ends in
+   `|<x>|<y>|<z>` sorts inside the range and is rejected by the caller's comparison. */
+function frontierKeyParts(key) {
+  const k = String(key), r = k.lastIndexOf("|"), b = r < 0 ? -1 : k.lastIndexOf("|", r - 1);
+  const i = b < 0 ? -1 : k.lastIndexOf("|", b - 1);
+  return i < 0 ? null : { address: k.slice(0, i), identity: k.slice(i + 1, b), bundle: k.slice(b + 1, r),
+                          document: k.slice(0, r), root: k.slice(r + 1) };
 }
 async function frontierLookup(key, sourceUrl) {
   try {
@@ -2014,7 +2030,10 @@ async function frontierLookup(key, sourceUrl) {
       g.onsuccess = () => { entry = g.result || null; };
       a.onsuccess = () => { keys = a.result || []; };
       /* Settled on the transaction, so both halves are delivered from one snapshot. */
-      tx.oncomplete = () => res({ entry: entry, keys: keys.filter((k) => frontierKeyAddress(k) === sourceUrl) });
+      tx.oncomplete = () => res({ entry: entry, keys: keys.filter((k) => {
+        const kp = frontierKeyParts(k);
+        return kp !== null && kp.address === sourceUrl;
+      }) });
       tx.onerror = () => rej(tx.error || g.error || a.error);
       tx.onabort = () => rej(tx.error || g.error || a.error);
     });
@@ -2031,13 +2050,13 @@ async function frontierLookup(key, sourceUrl) {
      `unread`        — this key is stored and the get did not answer it; the only defect of the six.
      `hit`           — the key answered and the session resumes from it.
      `crashed`       — a residue whose resume aborted this engine: boots fresh (frontierRecordCrash).
-     `other-root`    — a residue parked by an instance of another name (or none): its records name documents
-                       under that root, so only an instance named by it resumes them; boots fresh.
-   `others` is the evidence beside the word (a hit can have older deploys' residues beside it), `null` on the
-   two arms that counted nothing. */
+     `other-root`    — residues of this document under other roots, each resumed by the cold tier's
+                       rehydration of it; this instance boots fresh and parks under its own key beside them.
+   `others` is the evidence beside the word (a hit can have other entries beside it), `null` on the two arms
+   that counted nothing. */
 const COLD_LOOKUP = ["hit", "crashed", "other-root", "unvisited", "other-bundle", "other-identity", "unread",
                      "not-asked", "unreadable"];
-function coldLookupOf(fkey, look, docId) {
+function coldLookupOf(fkey, look) {
   if (look === null) return { state: "not-asked", others: null };
   if (look.keys === null) return { state: "unreadable", others: null };
   const held = look.keys.indexOf(fkey) >= 0;
@@ -2049,10 +2068,7 @@ function coldLookupOf(fkey, look, docId) {
          "document's own address did not name it — the two halves are one read transaction, so this is the " +
          "address range or the separator split disagreeing with the key engineRoot composed, and the " +
          "sibling-entry count every other arm reports would be a count over a different address");
-  if (look.entry) {
-    const state = frontierCrashedHere(look.entry) ? "crashed" : look.entry.root !== docId ? "other-root" : "hit";
-    return { state, others };
-  }
+  if (look.entry) return { state: frontierCrashedHere(look.entry) ? "crashed" : "hit", others };
   if (held) {
     /* Reading (c): both halves are this zone's records under its keys in one snapshot, so this is the store
        contradicting itself. Release returns the word, leaving the state a miss leaves (`prior` null, the engine
@@ -2064,7 +2080,10 @@ function coldLookupOf(fkey, look, docId) {
     return { state: "unread", others: others };
   }
   if (others === 0) return { state: "unvisited", others: others };
-  const sameIdentity = look.keys.some((k) => frontierKeyIdentity(k) === frontierKeyIdentity(fkey));
+  const mine = frontierKeyParts(fkey);
+  const parts = look.keys.map(frontierKeyParts);
+  if (parts.some((k) => k.document === mine.document)) return { state: "other-root", others: others };
+  const sameIdentity = parts.some((k) => k.identity === mine.identity);
   return { state: sameIdentity ? "other-bundle" : "other-identity", others: others };
 }
 /* The one write, settled when its transaction commits (idbWrite). It rejects on failure like every edge here;
@@ -2173,9 +2192,19 @@ function frontierBodiesReady() {
   })();
   return _frontierBodiesConverted;
 }
-/* The one reader of an older key grammar: an entry an older build keyed `address|bundle`, or with an identity
-   naming no principal, moves to its identity key (frontierKeyOf over its stored principal and session state),
-   in one transaction that asserts the new key is free. Its body is named by the same one entry, so no reference count moves. */
+/* The one reader of an older key grammar: an entry an older build keyed `address|bundle` or
+   `address|identity|bundle`, or with an identity naming no principal, moves to its key (frontierKeyOf over its
+   stored principal, session state and root), in one transaction that asserts the new key is free. An entry
+   that records no root is named here as rootDocumentName names any other root; its residue states none, so
+   the instance named by it refuses the residue whole (solver/cold.c's cold_resume), boots fresh and parks
+   over it. Its body is named by the same one entry, so no reference count moves. */
+function frontierStoredBundle(e) {
+  const tail = String(e.key).slice(e.sourceUrl.length + 1).split("|");
+  DCHECK(String(e.key).indexOf(e.sourceUrl + "|") === 0 && tail.length >= 1 && tail.length <= 3,
+         "a stored cold-tier entry keyed " + JSON.stringify(e.key) + " for the address " + e.sourceUrl +
+         " is in none of the three key grammars this zone has written");
+  return tail.length === 1 ? tail[0] : tail[1];
+}
 async function frontierKeysConverted(db) {
   const all = await new Promise((res, rej) => {
     const t = db.transaction("frontier").objectStore("frontier").getAll();
@@ -2183,7 +2212,8 @@ async function frontierKeysConverted(db) {
   });
   await level1AskSites([].concat(...all.map((e) => [e.sourceUrl, e.origin])).filter((u) => u.indexOf("null") !== 0));
   for (const e of all) {
-    const want = frontierKeyOf(e.sourceUrl, e.origin, e.credentialed, frontierKeyBundle(e.key));
+    const root = e.root === undefined ? "doc-" + crypto.randomUUID() : e.root;
+    const want = frontierKeyOf(e.sourceUrl, e.origin, e.credentialed, frontierStoredBundle(e), root);
     if (want === e.key) continue;
     await idbWriteStores(["frontier"], "default", (st) => {
       const g = st.frontier.get(want);
@@ -2191,7 +2221,7 @@ async function frontierKeysConverted(db) {
         DCHECK(g.result === undefined,
                "an entry keyed " + e.key + " is being moved to its identity key " + want + ", which another " +
                "entry already holds — one document's residue would replace another's");
-        st.frontier.put(Object.assign({}, e, { key: want }), want);
+        st.frontier.put(Object.assign({}, e, { key: want, root: root }), want);
         st.frontier.delete(e.key);
       };
     });
@@ -2496,12 +2526,7 @@ async function _frontierRederive(e, held) {
     _frontierStats.rederived++;
     return { bytes: r.body, headers: r.headers };
   }
-  const strandedEntry = { key: e.key, sourceUrl: e.sourceUrl, topLevelUrl: e.topLevelUrl, origin: e.origin,
-                          responseHeaders: e.responseHeaders, recipes: e.recipes, environment: e.environment,
-                          value: e.value,
-                          pulls: e.pulls, at: e.at, credentialed: e.credentialed, provenance: frontierProvenance(e),
-                          arrival: frontierArrival(e), sandbox: frontierSandbox(e),
-                          addressSpace: frontierAddressSpace(e), shed: true, stranded: true };
+  const strandedEntry = frontierShedForm(e, true);
   frontierRecord(strandedEntry, "was stranded");
   await frontierWrite(e.key, strandedEntry);
   if (_frontierIndexBuilt) _frontierIndex.set(e.key, frontierRow(strandedEntry));
@@ -3936,13 +3961,14 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
          "this zone could not serialize an origin from a document address the engine's own url.c accepted — " +
          "the frontier key would name a document by a string the two parsers do not agree is one");
   await siteAsk(siteHostsOf([msg.sourceUrl, msg.origin]));
-  const fkey = frontierKeyOf(msg.sourceUrl, msg.origin, msg.credentialed, _bid);
+  /* Keyed by this instance's root name too, so this instance is the key's only writer. */
+  const fkey = frontierKeyOf(msg.sourceUrl, msg.origin, msg.credentialed, _bid, eng.docId);
   /* One read that answers why a key missed beside what it found (see COLD_LOOKUP): frontierLookup asks the key
      and, in the same transaction, the keys stored for this address. The three fields are written here, at the
      one moment the answer exists. */
   const _look = persist ? await frontierLookup(fkey, msg.sourceUrl) : null;
   if (_look && _look.entry) await programDigest();
-  const _cl = coldLookupOf(fkey, _look, eng.docId);
+  const _cl = coldLookupOf(fkey, _look);
   eng._coldLookup = _cl.state; eng._coldOther = _cl.others; eng._bundleId = _bid;
   /* The word and the residue come from one read and are not asserted against each other: `hit` is defined by
      `_look.entry` and `prior` is `_look.entry`, so that comparison cannot fail. The assert that can fail is in
@@ -3973,11 +3999,6 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   // Phase 2: seed the frontier, fresh or from parked recipes. Each step is one slice, ended at the work quantum.
   /* The residue handed over, named before it is sent: solver/engine.c seeds from recipes or a boot flow and
      never both, so "" is this zone's own statement that nothing was resumed. */
-  /* Named residual. Not covered: a live seed whose key holds a residue another load parked. Its instance is
-     named at qjs_init by the browser's documentId (two tabs of one document are two instances), before the
-     bundle id keying this lookup exists, so it boots fresh beside the cold tier's rehydration of that residue,
-     and whichever of the two ends later rewrites or deletes the other's entry. Next diff builds: one writer per
-     frontier key. Absence shows as: one visit's lookups reading `hit` and `other-root` under one bundle id. */
   const _residue = (prior && prior.recipes && _cl.state === "hit") ? prior.recipes : "";
   DCHECK(_residue === "" || !frontierCrashedHere(prior),
          "a residue this engine already aborted on is about to be resumed again — the lookup's `crashed` word " +
@@ -7374,8 +7395,7 @@ async function admitSeatLand(seat) {
                   /* The word this residue was parked under, re-stated so the entry it parks again keeps it. */
                   provenance: frontierProvenance(stored), arrival: frontierArrival(stored),
                   sandbox: frontierSandbox(stored), addressSpace: frontierAddressSpace(stored), persist: true,
-                  /* An entry an older build wrote names no root; its residue states none either and is refused. */
-                  ...(stored.root !== undefined ? { parkedRoot: stored.root } : {}) };
+                  parkedRoot: stored.root };
     /* A rehydration whose engine aborts is bannered by engineBootFailed at the reservation, with the pool slot
        it releases; no catch here. A rehydrated recipe never has a caller (`cold`). */
     /* The stored document is passed as parked; engineRoot asserts its shape, so a missing document is never
@@ -7871,10 +7891,11 @@ const _hostOps = {
              "entry it writes would read back as an older store's and be re-fetched as `derived`");
       const _parkProvenance = eng.msg.provenance;
       const _account = engineAccount(eng);
-      DCHECK(result._fkey === frontierKeyOf(eng.msg.sourceUrl, eng.origin, eng.msg.credentialed, eng._bundleId),
+      const _want = frontierKeyOf(eng.msg.sourceUrl, eng.origin, eng.msg.credentialed, eng._bundleId, eng.docId);
+      DCHECK(result._fkey === _want,
              "a run is parking under the frontier key " + result._fkey + " while the document it stores is " +
-             frontierKeyOf(eng.msg.sourceUrl, eng.origin, eng.msg.credentialed, eng._bundleId) + " — the key " +
-             "was composed at the root from the same record, so its identity or bundle moved under the run");
+             _want + " — the key was composed at the root from the same record, so its identity, bundle or " +
+             "root moved under the run");
       await frontierPut(result._fkey, {
         /* The recipe carries its environment: the top-level creation URL (HTML §8.1.3.5 Secure contexts decides
            from it which Web IDL §3.3.13 [SecureContext] members exist), the browser-stated principal (a resumed
