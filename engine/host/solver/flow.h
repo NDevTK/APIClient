@@ -170,18 +170,16 @@ typedef struct FlowAgent {
 } FlowAgent;
 
 /* The counters a path carries, each a function of the path: inherited whole at a fork and at an arrival on a
-   snapshot, and written whole by the cold tier (cold.c's 'k' record), so a counter added here travels with the
-   rest. `X(type, name)` per counter.
+   snapshot, and written whole by the cold tier (cold.c's 'k' record). `X(type, name)` per counter.
    path_work: the work retired on the path since the baseline, charged with every step (flow_age_running); an arm
      takes its parent's at the branch, so a replay of the path reaches the same number at the same point.
    framed_work: the part of it retired under a page frame (the service the path has given, wherever it stood).
    stand_next: the `framed_work` of the next re-read of the code it executes, every ENGINE_QUANTUM_WORK (engine_stand_rest).
-   stand_digest, stand_moves: the stand series, a digest folded at every move to a different code site over the
-     move's `framed_work` coordinate and the site's identity, and the number of such moves (flow_stand_at).
-   work_digest: the work series, folded at the same moves over the path's `path_work` and `birth_share` there, so
-     frameless work or a birth that ran on the other side of a move than the parked path ran it leaves it.
-   reply_skip: the work an idle flow's reply clock moved to reach its next due point, or with an event loop jump
-     to a deadline (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
+   stand_digest, stand_moves, work_digest: the stand series, folded at every move to a different code site over
+     the move's `framed_work` and the site (flow_stand_at), the move count, and the work series, folded at the
+     same moves over `path_work` and `birth_share`, which frameless work or a birth on the move's other side moves.
+   reply_skip: the work an idle flow's reply clock moved to reach its next due point or an event loop deadline
+     (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
    birth_share: the path's births' share of the collector work not yet a whole unit, in 1024ths (quickjs.h's
      JS_FlowBirthShareRead); the interpreter holds it while the flow is switched in.
    replies_taken: the replies taken (flow_deliver_one_reply); one more names the next arrival's unknown, which a
