@@ -11,12 +11,15 @@
  * function as entered and each function inlined into it as possibly entered: an inlined body has no flag of
  * its own, and its container running is the most the program can say of it.
  *
- * Table file (<binary>.reach-table.json): { format, buildId, guards, functions: [[file, name]...],
- * own: [function index per flag], inlined: [[function index...] per flag] }. */
+ * Table file (<binary>.reach-table.json): { format, buildId, head, dirty, guards, functions: [[file, name]...],
+ * own: [function index per flag], inlined: [[function index...] per flag] }, head and dirty from the
+ * binary's build stamp. `node engine/reach_table.mjs <binary>` writes it again for a built binary. */
 
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { readStamp } from "./gate_revision.mjs";
 
 export const REACH_TABLE_FORMAT = "apiclient-reach-table/1";
 const REACH_MAGIC = "APIREACH";
@@ -156,10 +159,12 @@ export async function writeReachTable(bin) {
     own.push(self);
     inlined.push([...new Set(at[0].inl.map((o) => idOf(identityOf(named, o))))].filter((f) => f !== self).sort((x, y) => x - y));
   });
-  const buildId = elfBuildId(bin);
+  const buildId = elfBuildId(bin), stamp = readStamp(bin);
+  if (stamp === null || typeof stamp.head !== "string" || !Array.isArray(stamp.dirty))
+    throw new Error(`[reach] ${bin} has no build stamp, so its table could not name the revision it maps`);
   const path = bin + ".reach-table.json";
-  writeFileSync(path, JSON.stringify({ format: REACH_TABLE_FORMAT, buildId, guards: entries.length, functions,
-                                       own, inlined }));
+  writeFileSync(path, JSON.stringify({ format: REACH_TABLE_FORMAT, buildId, head: stamp.head, dirty: stamp.dirty,
+                                       guards: entries.length, functions, own, inlined }));
   return { path, buildId, guards: entries.length, functions: functions.length };
 }
 
@@ -182,4 +187,10 @@ export function readReachRow(path, table) {
                     `build ${table.buildId} over ${table.guards}`);
   if (b.length < REACH_HEADER_BYTES + guards) throw new Error(`[reach] ${path} is shorter than its ${guards} flags`);
   return b.subarray(REACH_HEADER_BYTES, REACH_HEADER_BYTES + guards);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv.length !== 3) throw new Error("usage: node engine/reach_table.mjs <reach binary>");
+  const t = await writeReachTable(process.argv[2]);
+  console.log(`[reach] table -> ${t.path} (${t.guards} flags over ${t.functions} functions, build ID ${t.buildId})`);
 }

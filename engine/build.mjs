@@ -8344,6 +8344,9 @@ function staticGuardScript(target, parts) {
   /* The reach program's coverage flags and PC table stay writable: the instrumentation stores a flag at each
      function entry, while a flow steps. */
   const RECORDER_SECTIONS = ["__sancov_bools", "__sancov_pcs"];
+  /* A constructor with a priority (the coverage module constructor's is 2) lands in `.init_array.<n>`, which the
+     default script places in .init_array. */
+  const relro = (name) => RELRO_SECTIONS.includes(name) || /^\.init_array\.\d+$/.test(name);
   const inputs = parts.flatMap((p) => p.inputs);
   const r = spawnSync("readelf", ["-SW", ...inputs], { encoding: "utf8", maxBuffer: 1 << 28 });
   if (r.status !== 0) throw new Error("[build] readelf could not list the guarded objects' sections: " +
@@ -8354,7 +8357,7 @@ function staticGuardScript(target, parts) {
     if (f) { file = f[1]; continue; }
     const m = /^\s*\[\s*\d+\]\s+(\S+)\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+([A-Z]+)\s/.exec(line);
     if (!m || !m[2].includes("W") || m[2].includes("T") || RECORDER_SECTIONS.includes(m[1])) continue;
-    if (!GUARD_SECTIONS.includes(m[1]) && !RELRO_SECTIONS.includes(m[1]) && !DECLARED_SECTIONS.includes(m[1]))
+    if (!GUARD_SECTIONS.includes(m[1]) && !relro(m[1]) && !DECLARED_SECTIONS.includes(m[1]))
       throw new Error("[build] the guarded object " + file + " has the writable section " + m[1] + ", which " +
                       "the static guard's script neither gathers nor leaves to RELRO; name it in GUARD_SECTIONS " +
                       "(or RELRO_SECTIONS, if the loader maps it read-only)");
