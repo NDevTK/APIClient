@@ -41,6 +41,7 @@
 #include "core/agent_state.h"
 #include "core/realm.h"
 #include "core/url/url_search_params.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -1675,7 +1676,7 @@ static void url_finalizer(JSRuntime *rt, JSValue val)
         JS_FreeValueRT(rt, u->rec_box);
         JS_FreeValueRT(rt, u->params);
         JS_FreeValueRT(rt, u->unknown);
-        free(u);
+        c_free_record(u);
     }
 }
 
@@ -1758,8 +1759,7 @@ static JSValue url_wrap(JSContext *ctx, UrlRecord *rec)
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj))
         return obj;
-    held = lexbor_malloc(sizeof *held);
-    CHECK(held, "url: OOM holding a URL record");
+    held = c_alloc_record(sizeof *held);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     held->rec = lexbor_malloc(sizeof *held->rec);
     CHECK(held->rec, "url: OOM holding a URL record");
     *held->rec = *rec;
@@ -1786,8 +1786,7 @@ static JSValue url_wrap_unknown(JSContext *ctx, JSValue unknown)
         JS_FreeValue(ctx, unknown);
         return obj;
     }
-    held = lexbor_malloc(sizeof *held);
-    CHECK(held, "url: OOM holding a URL record");
+    held = c_alloc_record(sizeof *held);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     held->rec = NULL;
     held->rec_box = JS_UNDEFINED;
     held->params = JS_UNDEFINED;
