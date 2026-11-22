@@ -1242,6 +1242,9 @@ static Flow *g_sess_cur;
    (engine_sched_step's drain consultation); lowered whenever a member is stepped. */
 static int g_drain_offered;
 static int g_sess_live;
+/* Whether engine_sched_begin has run on this instance: before it, the heap and documents are the pre-boot
+   baseline every timeline is minted from, and no flow exists to be running. */
+static int g_sess_begun;
 /* The finish owed to `g_sess_cur`, deferred across one return to the host. A member's last moment is the only one
    at which its world is complete, and it is inside flow_finish's caller: flow_finish unapplies the COW and DOM
    deltas (`cow_unapply`, `dom_unapply`), so after it there is nothing to render, and before it the host cannot
@@ -6308,9 +6311,13 @@ void engine_reply_owe(JSContext *ctx, Flow *f, JSValueConst e) {
 void engine_notice_clock(char buf[ENGINE_CLOCK_TOKEN_CAP]) {
     const Flow *f = flow_running();
 
-    CHECK(f != NULL, "a notice was asked for its emitting flow's clock with no flow running — a peer record is "
-                     "emitted by a flow's step, and its due point is placed on that flow's path");
-    snprintf(buf, ENGINE_CLOCK_TOKEN_CAP, "%lld", (long long)engine_reply_clock(f));
+    /* Before the first session a notice is a pre-boot baseline act — the document install's markup `<iframe>`
+       creating its child navigable (core/frame/navigable.c) — and the baseline precedes every path, so it
+       stands at coordinate 0 of each timeline's reply clock (path work counts from the baseline). */
+    CHECK(f != NULL || !g_sess_begun,
+          "a notice was asked for its emitting flow's clock with no flow running in a session — a peer record "
+          "is emitted by a flow's step, and its due point is placed on that flow's path");
+    snprintf(buf, ENGINE_CLOCK_TOKEN_CAP, "%lld", f ? (long long)engine_reply_clock(f) : 0LL);
 }
 
 void engine_reply_wait(Flow *f, int64_t work) {
@@ -16246,7 +16253,7 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
            "a job was on quickjs's own job or task list before this session began — user agent callbacks wait on the "
            "baseline list, so this is an ownerless JS_EnqueueJob");
     g_sess_ctx = ctx;
-    g_sess_cur = NULL; g_sess_live = 1;
+    g_sess_cur = NULL; g_sess_live = 1; g_sess_begun = 1;
     engine_sale_reserve_hold();   /* before pressure: the first sale's working storage */
     /* The three arrays are one inventory, so a session opened with a length and two of them would have the seed
        read the third off the end. Asserted where the borrow is taken, while its builder is still on the stack. */

@@ -589,7 +589,8 @@ int64_t engine_reply_due(const struct Flow *f);
 void engine_reply_owe(JSContext *ctx, struct Flow *f, JSValueConst e);
 void engine_reply_wait(struct Flow *f, int64_t work);
 /* The running flow's reply clock as the decimal a notice states it in, the point on the emitting path a peer's
-   due point is placed by. ENGINE_CLOCK_TOKEN_CAP holds any int64_t. CHECKs that a flow is running. */
+   due point is placed by; 0 for a pre-boot baseline act, which precedes every path. ENGINE_CLOCK_TOKEN_CAP holds
+   any int64_t. CHECKs that a flow is running once a session has begun. */
 #define ENGINE_CLOCK_TOKEN_CAP 24
 void engine_notice_clock(char buf[ENGINE_CLOCK_TOKEN_CAP]);
 
