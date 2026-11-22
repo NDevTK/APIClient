@@ -14,10 +14,17 @@
 // fetch" enqueues whatever bytes "have been transmitted" when the stream pulls, so reads are the host's network
 // timing and would move a reply's content per record with it.
 
-/* The latency of a record one instance causes in a peer, on the cluster's timeline. A placeholder heuristic with no
-   evidence, set to the engine's ENGINE_REPLY_LATENCY_WORK (50 ms at core/timing/event_loop.h's
+/* The latency of a record one instance causes in a peer, on the cluster's timeline: HTML §9.3.3 "Posting messages"
+   queues the receiver's task in parallel and names no delay, so it is the hop's time as virtual work. A placeholder
+   heuristic with no evidence, set to the engine's ENGINE_REPLY_LATENCY_WORK (50 ms at core/timing/event_loop.h's
    EVENT_LOOP_WORK_PER_MS); the evidence that would set it is the delivery time of cross-origin messages measured in
-   Chrome. */
+   Chrome, converted at that rate.
+   Named residual. Not covered: an instance's clock is the work every one of its flows retired, so a record is due
+   once the receiver's whole frontier, not the receiving timeline, has run its latency past the sender's. Next diff
+   builds: the due point on the sending flow's reply clock (solver/engine.h's engine_reply_clock, offset by the
+   creating flow's clock at the open) and its landing on each receiving timeline's own, as a network answer lands.
+   Absence shows as: a peer's message reaching its receiver only after that instance's exploration has spent the
+   latency twice over, and a page's handshake with a window it opened not completing within a session. */
 var PEER_RECORD_LATENCY_WORK = 5000000;
 
 /* The body bytes one record carries. A heuristic: Chrome 155's fetch body reader, reading ten large resources of
