@@ -123,7 +123,7 @@ static PendIndexNode    *g_nodes_tail;  /* appended in creation order, so the jo
  *   DROPPED      `pending_index_reset` — the session ended before the zone answered a request it was handed.
  *   OUTSTANDING  still keyed — `g_keyed_n`, the one GAUGE here, and the only one of the four that means the
  *                host still owes something.
- * THE PROOF THAT THOSE ARE THE ONLY FOUR IS BY INSPECTION: `pend_unkey` is the only line a record leaves a
+ * That those are the only four is by inspection: `pend_unkey` is the only line a record leaves a
  * pair on, and its callers are the first three ends above (through `pend_untrack`) and the reset, so the gauge
  * is 0 across a reset and the three lifetime totals may be left standing there exactly as the first two are.
  * THE KINDS ARE STATED BECAUSE THEY DIFFER (CLAUDE.md §A-GAUGE-AND-A-LIFETIME-COUNTER): `asked`, `answered`,
