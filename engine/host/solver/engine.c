@@ -7950,6 +7950,9 @@ static bool listener_body_other(void *arg, JSValueConst fn, const char *act, con
 #define ORPHAN_STEP_RETIRED  4
 #define ORPHAN_STEP_RESTED   5
 #define ORPHAN_STEP_LISTENER 6
+/* A replay that is the drive its recorded seed minted took its own body at the seed rung (engine_orphan_claim_met):
+   a route, as the step unit records it, but the flow is the drive from here, not the seeder. */
+#define ORPHAN_STEP_CLAIMED  7
 
 /* Two functions because they answer two questions. `engine_orphan_resume` is this flow's own work: a drive it is,
  * whose body was handed back, and whose call it must build before it can run anything. `engine_orphan_seed` is the
@@ -8322,7 +8325,7 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
         }
         if (!g_orphan_claims_closed) (void)engine_orphan_route(ctx, t.fn, t.argc, hash);
         JS_FreeValue(ctx, t.fn);
-        return ORPHAN_STEP_ROUTED;
+        return recorded == 1 && claimant ? ORPHAN_STEP_CLAIMED : ORPHAN_STEP_ROUTED;
     }
     if (!g_orphan_claims_closed && engine_orphan_route(ctx, t.fn, t.argc, hash)) {
         /* No fresh drive beside them: the claimants drive the body from the recorded paths that reached it, and
@@ -8347,6 +8350,7 @@ static StepUnit engine_orphan_unit(int r) {
     switch (r) {
     case ORPHAN_STEP_SEEDED:  return STEP_UNIT_ORPHAN_SEED;
     case ORPHAN_STEP_ROUTED:  return STEP_UNIT_ORPHAN_ROUTE;
+    case ORPHAN_STEP_CLAIMED: return STEP_UNIT_ORPHAN_ROUTE;
     case ORPHAN_STEP_RESUMED: return STEP_UNIT_ORPHAN_RESUME;
     case ORPHAN_STEP_RETIRED: return STEP_UNIT_ORPHAN_RETIRE;
     case ORPHAN_STEP_LISTENER: return STEP_UNIT_ORPHAN_LISTENER;
@@ -12280,8 +12284,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                 /* A seed's drive stands at its own body (engine_orphan_seed), so no arm reads the seeder's site. The
                    seeder stands at the seed rung's act whatever the take answered: whether it seeds, routes or
                    retires reads the record and the product other runs wrote, so a replay meeting its recorded seed
-                   (routed) stands where the seed did. */
-                engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
+                   (routed) stands where the seed did. A replay that claimed its body is the drive, which the mint
+                   stood at its body before its seeder stood at the act, so its path holds no act stand. */
+                if (orphan_step != ORPHAN_STEP_CLAIMED)
+                    engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
                 return 0; }
             /* An answer this pass's own work made due: the act and orphan rungs above retire work on the open step,
                so the reply clock can pass a due point after the landing at the pass's start. The answer arrives at
