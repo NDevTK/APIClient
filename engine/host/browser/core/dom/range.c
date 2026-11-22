@@ -58,10 +58,8 @@ static JSClassID g_range_class;
 /* The agent's live ranges: borrowed, each removed by its own finalizer, each row with the timeline that created
    it. A registry read only through range_live_row_here: a walker passes over a range a sibling timeline made
    (absent in the asking one) and a row a standing collection's verdict frees (JS_GCCondemned), whose finalizer is
-   about to take the row out and whose record may name objects already torn down.
-   Named residual. Not covered: no two-arm fixture yet fails on a leak of a sibling's range into a mutation walk.
-   Next diff builds: a document creating a Range in one arm and mutating its container in the other. Absence shows
-   as: a range's offsets in one arm moving with a mutation only its sibling performed. */
+   about to take the row out and whose record may name objects already torn down. The `cowrange` document fails on
+   a walk that moves a sibling's range. */
 typedef struct { JSValueConst obj; FlowCreation creator; } RangeLiveRow;
 STATIC_REGISTRY static RangeLiveRow *g_live;
 STATIC_REGISTRY static int g_live_n, g_live_cap;

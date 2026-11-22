@@ -2578,6 +2578,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowwrap.h"
 #include "fixture/cowport.h"
 #include "fixture/cownav.h"
+#include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
 #include "fixture/forkkey.h"
@@ -3543,6 +3544,7 @@ TF_DOCS[] = {
     { "cowwrap", HTML_COWWRAP },
     { "cowport", HTML_COWPORT },
     { "cownav", HTML_COWNAV },
+    { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
     { "forkkey", HTML_FORKKEY },
@@ -24221,6 +24223,23 @@ TF_UNIT void probes_cownav(const char *js, Probe *tab, int *n) {
     probes_append(tab, n, rows, (int)COUNTOF(rows));
 }
 
+/* The rows of the `cowrange` document (fixture/cowrange.h): a live range moves only with its own timeline's
+   mutations. */
+TF_UNIT void probes_cowrange(const char *js, Probe *tab, int *n) {
+    const char *why = NULL; int tt = 1;
+    fold_row(&tt, &why, param_value_is(js, "/api/cowrange", "v", "a-1-2") &&
+                            param_value_is(js, "/api/cowrange", "v", "b-1-2"),
+             "NOT REACHED, or a range moved by a sibling's removal: each arm states `<arm>-1-2` (its range moved "
+             "once, by its own removal), and one did not");
+    fold_row(&tt, &why, !param_value_is(js, "/api/cowrange", "v", "a-0-2") &&
+                            !param_value_is(js, "/api/cowrange", "v", "b-0-2"),
+             "an arm's range was moved by the removal the other arm performed");
+    const Probe rows[] = {
+        { "live-range-registry-per-flow", tt, "/api/cowrange", SESS_EXPLORE, why },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
 /* The rows of the `cowattrgen` document (fixture/cowattrgen.h): a live collection answers its own flow's tree. */
 TF_UNIT void probes_cowattrgen(const char *js, Probe *tab, int *n) {
     const char *why = NULL; int tt = 1;
@@ -38468,6 +38487,7 @@ static int probes_eval(const char *js, Probe *out, int cap) {
     PROBES_DOC(probes_cowwrap);
     PROBES_DOC(probes_cowport);
     PROBES_DOC(probes_cownav);
+    PROBES_DOC(probes_cowrange);
     PROBES_DOC(probes_cowattrgen);
     PROBES_DOC(probes_gcpaid);
     PROBES_DOC(probes_forkkey);
