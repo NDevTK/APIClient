@@ -25,6 +25,7 @@
 #include <stddef.h>
 
 #include "check.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
 #include "quickjs.h"
 #include "quickjs-step.h"
@@ -141,7 +142,7 @@ static void ts_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, t->readable);   JS_FreeValueRT(rt, t->writable);
     JS_FreeValueRT(rt, t->controller); JS_FreeValueRT(rt, t->bp_promise);
     for (k = 0; k < 2; k++) JS_FreeValueRT(rt, t->bp_funcs[k]);
-    js_free_rt(rt, t);
+    c_free_record(t);
 }
 
 static void ts_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark)
@@ -165,7 +166,7 @@ static void tc_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, c->transform_fn);  JS_FreeValueRT(rt, c->flush_fn);
     JS_FreeValueRT(rt, c->cancel_fn);     JS_FreeValueRT(rt, c->finish);
     for (k = 0; k < 2; k++) JS_FreeValueRT(rt, c->finish_funcs[k]);
-    js_free_rt(rt, c);
+    c_free_record(c);
 }
 
 static void tc_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark)
@@ -785,8 +786,7 @@ run:
             s->ts = JS_NewObjectProtoClass(ctx, JS_IsObject(s->proto) ? (JSValueConst)s->proto : tsp,
                                            g_ts_class);
             if (JS_IsException(s->ts)) return JS_STEP_ABRUPT;
-            td = js_mallocz(ctx, sizeof *td);
-            if (!td) return JS_STEP_ABRUPT;
+            td = c_alloc_record(sizeof *td);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
             td->readable = td->writable = td->controller = td->bp_promise = JS_UNDEFINED;
             td->bp_funcs[0] = td->bp_funcs[1] = JS_UNDEFINED;
             td->backpressure = BP_UNSET;
@@ -800,8 +800,7 @@ run:
                 JS_FreeValue(ctx, tcp);
             }
             if (JS_IsException(s->ctrl)) return JS_STEP_ABRUPT;
-            cd = js_mallocz(ctx, sizeof *cd);
-            if (!cd) return JS_STEP_ABRUPT;
+            cd = c_alloc_record(sizeof *cd);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
             cd->stream = cd->transformer = JS_UNDEFINED;
             cd->transform_fn = cd->flush_fn = cd->cancel_fn = JS_UNDEFINED;
             cd->finish = cd->finish_funcs[0] = cd->finish_funcs[1] = JS_UNDEFINED;
