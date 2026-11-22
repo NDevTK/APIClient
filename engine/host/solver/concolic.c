@@ -6968,6 +6968,7 @@ static JSValue cmp_example(JSContext *ctx, JSValueConst a, JSValueConst b, int c
 
 static int strings_differ_by_class(JSContext *ctx, JSValueConst a, JSValueConst b);
 static int strings_differ_by_affix(JSContext *ctx, JSValueConst a, JSValueConst b);
+static int strings_differ_by_length(JSValueConst a, JSValueConst b);
 int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op) {
     JSValue a = sp[-2], b = sp[-1];
     int ca = concolic_is(a), cb = concolic_is(b);
@@ -7003,9 +7004,9 @@ int concolic_cmp_hook(JSContext *ctx, JSValue *sp, int is_neq, JSConcolicEqOp op
     }
     /* Two Strings in every world: §7.2.13 IsLooselyEqual step 1, §7.2.14 IsStrictlyEqual step 3 and §7.2.10
        SameValueZero step 3 each reach §7.2.11 SameValueNonNumber step 4, true only where both hold the same code
-       units in the same positions. Units, or a concatenation's page-written ends, that cannot coincide in any
-       world decide it. */
-    if (strings_differ_by_class(ctx, a, b) || strings_differ_by_affix(ctx, a, b)) {
+       units in the same positions. Units, a concatenation's page-written ends, or lengths that cannot coincide
+       in any world decide it. */
+    if (strings_differ_by_class(ctx, a, b) || strings_differ_by_affix(ctx, a, b) || strings_differ_by_length(a, b)) {
         JSValue ex = cmp_example(ctx, a, b, ca, cb, 0, op);
 
         DCHECK(JS_IsUndefined(ex) || !JS_ToBool(ctx, ex), "two Strings whose code-unit classes or concatenated "
@@ -11138,6 +11139,40 @@ static int strings_differ_by_affix(JSContext *ctx, JSValueConst a, JSValueConst 
     differ = n < p + s || memcmp(t, sh, p) != 0 || memcmp(t + n - s, sh + ln - s, s) != 0;
     JS_FreeCString(ctx, t);
     return differ;
+}
+
+/* The identity a String names as a property key: the value it is the string form of (str_of), else its own. */
+static const char *string_form_ident(const Concolic *c)
+{
+    return c->str_of ? c->str_of : c->ident;
+}
+
+/* Whether `a` and `b`, Strings in every world, differ in length in every world: one is a concatenation spelling
+   the other in a hole beside bytes of the page's own, so each of its values is the other's with at least one more
+   code unit (§13.15.3 ApplyStringOrNumericBinaryOperator step 1.c.iii's string-concatenation), and §7.2.11
+   SameValueNonNumber step 4 is false in every world. */
+static int strings_differ_by_length(JSValueConst a, JSValueConst b)
+{
+    const Concolic *ca = concolic_is(a) ? JS_GetOpaque(a, g_concolic_class) : NULL;
+    const Concolic *cb = concolic_is(b) ? JS_GetOpaque(b, g_concolic_class) : NULL;
+
+    if (!ca || !cb || cty_of_operand(a) != CTY_STRING || cty_of_operand(b) != CTY_STRING) return 0;
+    for (int side = 0; side < 2; side++) {
+        const Concolic *c = side ? cb : ca, *u = side ? ca : cb;
+        size_t held = 0;
+        int spelled = 0;
+
+        if (!c->hole_span || !string_form_ident(u)) continue;
+        for (int i = 0; i < c->hole_n; i++) {
+            const Concolic *h = JS_GetOpaque(c->hole_ref[i], g_concolic_class);
+
+            DCHECK(h != NULL, "a concatenation's hole holds no reference to the unknown it spells");
+            held += (size_t)(c->hole_span[2 * i + 1] - c->hole_span[2 * i]);
+            spelled |= string_form_ident(h) && strcmp(string_form_ident(h), string_form_ident(u)) == 0;
+        }
+        if (spelled && held < strlen(c->shape)) return 1;
+    }
+    return 0;
 }
 
 /* `r` is a slice of the String `u`, so each of its code units is one of `u`'s: it lies in `u`'s class. */

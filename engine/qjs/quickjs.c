@@ -28009,18 +28009,14 @@ static bool js_unknown_key_slot_owned(JSContext *ctx, JSValueConst obj, JSAtom n
    Each key, own before inherited and a shadowed one once, is asked as the comparison seam asks the page's own
    `key === "k"`, so a later spelling of the same test is the same gate; a fork snapshots at the read's opcode
    `op_pc` with both operands on the stack, and the sibling re-asks and reads its arm from its decision vector.
-   The equality is §7.1.21 ToPropertyKey's, so the key's String form is compared; a name the solver minted for
-   another unknown key is compared as that unknown (key_value), and a key outside the key's stated String domain
-   is no member. Answers 1 with `sp[-1]` replaced by the key whose equality holds, for the ordinary [[Get]] to
-   read; 2 where every equality failed, so the read misses the chain; 0 where a link's keys are not its storage
-   (a Proxy, a class with exotic methods); -1 on an exception.
+   The equality is §7.1.21 ToPropertyKey's, over the key's String form; a key outside the key's stated String
+   domain is no member. Answers 1 with `sp[-1]` replaced by the key whose equality holds, for the ordinary [[Get]];
+   2 where every equality failed, a miss; 0 where a link's keys are not its storage (a Proxy, a class with exotic
+   methods); -1 on an exception.
    Named residual. Not covered: a chain with a Proxy or an exotic link, whose keys are page code or a walk.
    Next diff builds: the partition as a step machine over the keyed entry's GP_OWNKEYS. Absence shows as: a
    computed-key read on a DOM collection or a Proxy answering one unknown, or only the example's member, rather
-   than an arm per key.
-   Named residual. Not covered: a member a write through another environment unknown filled at its example's
-   name, compared as that name rather than as that unknown. Next diff builds: js_unknown_key_slot_note's owner
-   re-minted as the unknown. Absence shows as: two Math.random() keys of one object never read as equal. */
+   than an arm per key. */
 static int js_key_partition_read(JSContext *ctx, JSValue *sp, uint8_t *op_pc, uint64_t op_at, JSStackFrame *sf,
                                  void *tf_top, JSAsyncFunctionState *gen_state)
 {
@@ -28082,8 +28078,17 @@ static int js_key_partition_read(JSContext *ctx, JSValue *sp, uint8_t *op_pc, ui
         pair[0] = js_dup(skey);
         pair[1] = JS_AtomToString(ctx, keys[k]);
         if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); JS_FreeValue(ctx, skey); ret = -1; goto done; }
+        /* A name minted for another unknown key is compared as that unknown's String form.
+           Named residual. Not covered: a member a write through another environment unknown filled at its
+           example's name, compared as that name. Next diff builds: the slot record's owner re-minted as the
+           unknown. Absence shows as: two Math.random() keys of one object never read as equal. */
         minted = g_concolic.key_value(ctx, pair[1]);
-        if (!JS_IsUninitialized(minted)) { JS_FreeValue(ctx, pair[1]); pair[1] = minted; }
+        if (!JS_IsUninitialized(minted)) {
+            JS_FreeValue(ctx, pair[1]);
+            pair[1] = g_concolic.to_str(ctx, minted);
+            JS_FreeValue(ctx, minted);
+            if (JS_IsException(pair[1])) { JS_FreeValue(ctx, pair[0]); JS_FreeValue(ctx, skey); ret = -1; goto done; }
+        }
         if (!g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT))
             DFAIL("the concolic comparison hook declined an unknown key's equality with a key its base holds");
         harm = branch_arm_fork(ctx, pair[0], op_pc, op_at, sf, sp, tf_top, gen_state);
