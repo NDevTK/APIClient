@@ -14853,7 +14853,9 @@ static void engine_sale_rebuild(JSContext *ctx, Flow *f) {
     flow_seed(f);
     pending_free(ctx, &stand_ins);
     flow_rebuild_end(f);
-    /* A drive's stub waits for its body (flow_release_bulk), which its replay's take hands it. */
+    /* A drive's stub waits for its body (flow_release_bulk), which its replay's compile or take hands it: the
+       claim is open again, so the routing latch is too (engine_orphan_claim_open skips a stub's claim). */
+    if (f->orphan_want) g_orphan_claims_closed = 0;
     if (f->orphan_want && f->rebuilt) g_orphan_waits_rebuilt += f->orphan_chain_n;
 }
 
