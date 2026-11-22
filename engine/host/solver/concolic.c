@@ -279,6 +279,10 @@ typedef struct {
        String.prototype.split's CreateArrayFromList, written by concolic_call_hook where step 3 dispatches to no
        method of the separator. `ty` is CTY_OBJECT wherever it is set; 0 says nothing. */
     uint8_t is_array;
+    /* Whether this value is a module namespace exotic object (ECMAScript §10.4.6) of a module whose evaluation
+       completed normally, in every world: written by concolic_import_namespace. `ty` is CTY_OBJECT wherever it is
+       set; 0 says nothing. */
+    uint8_t module_namespace;
 } Concolic;
 
 /* The value's injection identity, wherever the record keeps it. */
@@ -9445,6 +9449,33 @@ static int concolic_member_never_callable(JSContext *ctx, JSValueConst v, JSAtom
     return 1;
 }
 
+/* JSConcolicHooks.member_get_never_throws: ECMAScript §10.4.6.8 [[Get]] of a module namespace answers a String
+   key its exports do not list with undefined, and one they list with a namespace or with its binding's value,
+   whose only throw is a binding not yet initialized or an environment not yet made. ContinueDynamicImport hands
+   the namespace over only once Evaluate's promise fulfilled, when every module of the graph has run its body
+   (so has an environment and has initialized every top-level binding), so no such read throws. A Symbol key is
+   OrdinaryGet over the namespace's own properties, which are data properties. */
+static int concolic_member_get_never_throws(JSContext *ctx, JSValueConst v, JSAtom key) {
+    Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
+
+    (void)ctx; (void)key;
+    return c && c->module_namespace;
+}
+
+/* JSConcolicHooks.import_namespace: ECMAScript §13.3.10.3 ContinueDynamicImport's GetModuleNamespace(module) for
+   an import() of the unknown `specifier`, derived from it as the operation "import". */
+static JSValue concolic_import_namespace(JSContext *ctx, JSValueConst specifier) {
+    JSValue r = concolic_builtin_hook(ctx, specifier, "import", JS_UNDEFINED);
+    Concolic *c = concolic_is(r) ? JS_GetOpaque(r, g_concolic_class) : NULL;
+
+    DCHECK(c != NULL, "an import() namespace was asked of a specifier that is not unknown, or its derivation "
+                      "answered a value that is not one");
+    if (!c) return r;
+    concolic_type_state(r, CTY_OBJECT);   /* §10.4.6: an exotic object, never callable */
+    c->module_namespace = 1;
+    return r;
+}
+
 void concolic_mark_json_value(JSValueConst v) {
     Concolic *c = g_concolic_class ? JS_GetOpaque(v, g_concolic_class) : NULL;
 
@@ -11735,6 +11766,7 @@ static JSConcolicHooks g_hooks = {
     .add = concolic_add_hook, .cmp = concolic_cmp_hook, .is = concolic_is,
     .rel = concolic_rel_hook, .type_of = concolic_typeof_hook, .is_array = concolic_isarray_hook,
     .json_parse = concolic_new_json_parse, .member_never_callable = concolic_member_never_callable,
+    .member_get_never_throws = concolic_member_get_never_throws, .import_namespace = concolic_import_namespace,
     .has_property = concolic_has_property_hook,
     .arith = concolic_arith_hook, .to_str = concolic_tostr_hook,
     .to_bool = concolic_tobool_hook,

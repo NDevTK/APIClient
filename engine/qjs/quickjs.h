@@ -3262,6 +3262,13 @@ typedef struct JSConcolicHooks {
     /* Whether IsCallable(Get(v, key)) is false for every value the unknown `v` can be — 1 when the host can say
        so, 0 when it cannot. 27.5.1.3 step 2.i asks it of an unknown resolution with no example for `then`. */
     int (*member_never_callable)(JSContext *ctx, JSValueConst v, JSAtom key);
+    /* Whether Get(v, key) completes normally for every value the unknown `v` can be — 1 when the host can say so,
+       0 when it cannot. 27.5.1.3 step 2.g's abrupt `then` read is a completion only where this answers 0. */
+    int (*member_get_never_throws)(JSContext *ctx, JSValueConst v, JSAtom key);
+    /* 13.3.10.3 ContinueDynamicImport's namespace (GetModuleNamespace(module)) for an import() whose specifier is
+       the unknown `specifier`: an unknown derived from it, which the host knows to be a module namespace exotic
+       object (10.4.6) of a module whose evaluation completed normally. */
+    JSValue (*import_namespace)(JSContext *ctx, JSValueConst specifier);
     /* 13.10.1's `key in obj` over an unknown `obj`: whether it holds the key is the value's own fact, so the answer
        is an unknown boolean derived from both operands, whose example is HasProperty over `obj`'s example where
        the flow holds one. JS_UNINITIALIZED when `obj` is not concolic. */
@@ -3525,7 +3532,8 @@ typedef struct JSConcolicHooks {
 #define JS_CONCOLIC_ASKED_OF_AN_UNKNOWN(X) \
     X(derived) X(example) X(call) X(type_fix) X(result_types) X(key_domain_holds) X(key_domain_missed)          \
     X(key_domain_stated) X(string_domain) X(string_keep_prefix) X(string_unit_map) X(string_class)              \
-    X(string_length_reached) X(json_parse) X(member_never_callable) X(has_property) X(to_str)                   \
+    X(string_length_reached) X(json_parse) X(member_never_callable) X(member_get_never_throws)                  \
+    X(import_namespace) X(has_property) X(to_str)                                                              \
     X(builtin) X(predicate) X(match_literal) X(lead) X(own_key_mint) X(get_value_base) X(key_stored)
 /* THE EXPLORATION OVERLAY (absent, absent_unresolved, present, publish, unit_seq) is the fourth: NULL is the
    host's statement that it does not explore, read at each use. */

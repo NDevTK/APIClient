@@ -1434,9 +1434,13 @@ static int js_import_call_announce(JSContext *ctx, JSImportOpts *s, JSValueConst
     X(IMPOPTS_ATTRS, "13.3.10.2 steps 11.d.ii-11.d.iv (entries is EnumerableOwnProperties(attributesObj, " \
                      "key+value) - the ownKeys trap, then per key a getOwnPropertyDescriptor and a Get, " \
                      "interleaved in that order - and each entry's key and value are validated)") \
+    X(IMPOPTS_SETTLE, "13.3.10.3 ContinueDynamicImport over an unknown specifier's module (the fork: outcome " \
+                      "0 is step 6.d.ii's namespace, 1 a rejection from step 1, step 6.b.i or evaluatePromise)") \
     X(IMPOPTS_RESOLVE, "13.3.10.3 ContinueDynamicImport step 6.d.ii over an unknown specifier's namespace " \
                        "(Call(promiseCapability.[[Resolve]], undefined, << namespace >>) has returned)")
 enum { IMPOPTS_STAGES(JS_STEP_STAGE_ENUM) };
+/* IMPOPTS_SETTLE's operation string, half of the fork's constraint key (step_fork_run keeps the pointer). */
+#define IMPORT_SETTLE_OP "13.3.10.3 import() of an unknown module completes"
 static const char *const js_import_opts_steps[] = { IMPOPTS_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 static int js_import_opts_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
@@ -1471,26 +1475,16 @@ static int js_import_opts_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
            UNKNOWN EXTERNAL INPUT REACHES HERE UNCOERCED, because js_toprim_operand excludes a concolic (§7.1.1
            over one is the identity) — so the operator answers before the coercion, which owes C a real
            JSString and can only abort. */
-        /* Over an unknown specifier there is nothing to fetch, link or evaluate, so the operator answers: the
-           namespace the capability settles with is itself unknown, and settling is a value, not a rejection, so
-           `import(x).then(m => m.render())` keeps running with the source attached. §13.3.10.3 step 6.d.ii's
-           Call of the resolve function performs §27.5.1.3 step 2.f's Get(namespace, "then"), so it is a call
-           request and the resolving function's own machine runs it on the trampoline. */
-        {
-            JSValue ns = js_concolic_derive(ctx, step_arg(&s->hdr, 0), "import", JS_UNDEFINED), out;
-
-            if (!JS_IsUninitialized(ns)) {
-                if (js_import_call_announce(ctx, s, step_arg(&s->hdr, 0)) < 0) {
-                    JS_FreeValue(ctx, ns);
-                    return -1;
-                }
-                s->hdr.stage = IMPOPTS_RESOLVE;
-                r = step_call_run(ctx, &s->call_phase, STEP_CB(s->call_cb), s->funcs[0],
-                                  JS_UNDEFINED, 1, vc(&ns), JS_UNDEFINED, &out, out_cb, out_argc);
-                JS_FreeValue(ctx, ns);
-                DCHECK(r == JS_STEP_CALL, "a call request answered before it was issued");
-                return r;
-            }
+        /* Over an unknown specifier there is nothing to fetch, link or evaluate, so the operator answers with
+           13.3.10.3 ContinueDynamicImport's two completions over an unknown module (IMPOPTS_SETTLE): the
+           namespace, or a rejection from step 1's load, step 6.b's link or Evaluate's promise. The fork is
+           asked at a stage of its own, since its sibling re-enters at the stage that asked and must not create
+           a second capability or announce the call twice. */
+        if (g_concolic.is(step_arg(&s->hdr, 0))) {
+            if (js_import_call_announce(ctx, s, step_arg(&s->hdr, 0)) < 0)
+                return -1;
+            s->hdr.stage = IMPOPTS_SETTLE;
+            return JS_STEP_YIELD;   /* re-enter me at the fork */
         }
         s->spec_str = JS_ToString(ctx, step_arg(&s->hdr, 0));
         if (JS_IsException(s->spec_str)) {
@@ -1538,6 +1532,32 @@ static int js_import_opts_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         cb_result = JS_UNDEFINED;
     }
 
+    if (s->hdr.stage == IMPOPTS_SETTLE) {
+        JSValueConst spec = step_arg(&s->hdr, 0);
+        JSValue ns, out;
+        int arm;
+
+        JS_FreeValue(ctx, cb_result);
+        r = step_fork_run(ctx, &s->hdr, spec, IMPORT_SETTLE_OP, 2, JS_OUTCOME_REAL_UNSTATED, &arm);
+        if (r) return r;
+        if (arm == 1) {
+            /* Step 1, 6.b.i or the rejected evaluatePromise: what the load, the link or the module's own body
+               threw is unknown, so the reason is derived from the specifier. */
+            JSValue reason = js_concolic_derive(ctx, spec, "import.reject", JS_UNDEFINED);
+
+            DCHECK(!JS_IsUninitialized(reason), "import()'s reject arm derived from a specifier that is not unknown");
+            return js_import_opts_reject(ctx, s, reason);
+        }
+        /* Step 6.d.ii's Call of the resolve function performs 27.5.1.3 step 2.f's Get(namespace, "then"), so it
+           is a call request and the resolving function's own machine runs it on the trampoline. */
+        ns = g_concolic.import_namespace(ctx, spec);
+        s->hdr.stage = IMPOPTS_RESOLVE;
+        r = step_call_run(ctx, &s->call_phase, STEP_CB(s->call_cb), s->funcs[0],
+                          JS_UNDEFINED, 1, vc(&ns), JS_UNDEFINED, &out, out_cb, out_argc);
+        JS_FreeValue(ctx, ns);
+        DCHECK(r == JS_STEP_CALL, "a call request answered before it was issued");
+        return r;
+    }
     if (s->hdr.stage == IMPOPTS_RESOLVE) {
         JSValue out;
 

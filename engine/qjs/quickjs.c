@@ -91974,7 +91974,11 @@ static int js_promise_resolvefn_step(JSContext *ctx, void *st, JSValue cb_result
         DCHECK(JS_IsUndefined(m->cb[0]) && JS_IsUndefined(m->cb[1]),
                "the thenable fork was reached with step 2.f's operands already on the machine — the sibling's "
                "snapshot is taken AT the ask, so anything owned here is owned by two flows");
-        r = step_fork_run(ctx, &m->hdr, resolution, PRF_THENABLE_OP, 3, JS_OUTCOME_REAL_UNSTATED, &arm);
+        /* Step 2.g's abrupt read is a completion only where the read can throw: a module namespace's cannot
+           (member_get_never_throws), so its partition is the first two. */
+        r = step_fork_run(ctx, &m->hdr, resolution, PRF_THENABLE_OP,
+                          g_concolic.member_get_never_throws(ctx, resolution, JS_ATOM_then) ? 2 : 3,
+                          JS_OUTCOME_REAL_UNSTATED, &arm);
         if (r) return r;
         if (arm == PRF_THENABLE_FULFIL)   /* step 2.i: IsCallable(thenAction) is false — FulfillPromise */
             return js_promise_resolvefn_settle(ctx, s, resolution, false);
