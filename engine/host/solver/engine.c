@@ -3369,16 +3369,16 @@ static void deliver_take_marks(Flow *f, EngineArrival m)
     flow_take_peer_marks(f, arrival_marks(m));
 }
 
-/* Whether the oldest routed record on `f` (switched in) is released by the hold of a replaying member: always for a
-   member holding none; on an arm of a snapshot or a rebuilt member, once its replay has reached where its recorded
-   path delivered it (source_cut_delivery_ready). */
-static int flow_deliver_head_released(JSContext *ctx, const Flow *f)
+/* Whether the oldest routed record on `f` (switched in) may be delivered now: once the flow's reply clock has reached
+   its due point (engine_route), as a network answer lands; on an arm of a snapshot, once its replay has reached
+   where its frozen path delivered it (source_cut_delivery_ready), which that path did at or past the due point. */
+static int flow_deliver_head_ready(JSContext *ctx, const Flow *f)
 {
     JSValue entry, rv;
     const char *record;
     int ready;
 
-    if (!f->hold_on) return 1;
+    if (!f->hold_on) return flow_deliver_due(f, 0) <= engine_reply_clock(f);
     entry = flow_deliver_entry(f, 0);
     rv = JS_GetPropertyUint32(ctx, entry, 0);
     record = JS_ToCString(ctx, rv);
@@ -3388,14 +3388,6 @@ static int flow_deliver_head_released(JSContext *ctx, const Flow *f)
     JS_FreeValue(ctx, rv);
     JS_FreeValue(ctx, entry);
     return ready;
-}
-
-/* Whether that record may be delivered now: released, and the flow's reply clock at its due point (engine_route),
-   as a network answer lands. A replay meets the due point as its recorded path did, through the ROUTED_CLOCK_MOVE
-   rung, so the rungs between the two run in the same order on both. */
-static int flow_deliver_head_ready(JSContext *ctx, const Flow *f)
-{
-    return flow_deliver_due(f, 0) <= engine_reply_clock(f) && flow_deliver_head_released(ctx, f);
 }
 
 static StepUnit flow_deliver(JSContext *ctx, Flow *f)
@@ -3480,8 +3472,9 @@ static StepUnit flow_deliver(JSContext *ctx, Flow *f)
     CHECK(record != NULL && origin != NULL,
           "engine: OOM reading a routed delivery off its queue — a record that cannot be read is a peer's "
           "message this document never receives");
-    DCHECKF(due <= engine_reply_clock(f), "a routed record was delivered at reply clock %lld before its due point %lld "
-            "— flow_deliver_head_ready asks both", (long long)engine_reply_clock(f), (long long)due);
+    /* A held replay delivers where its recorded path did, which took it at or past its due point: a path that
+       waited for it there moved its reply clock to the point (the ROUTED_CLOCK_MOVE rung), so the replay does. */
+    if (f->hold_on && due > engine_reply_clock(f)) engine_reply_wait(f, due - engine_reply_clock(f));
     /* Where this timeline's path took it, which an arm replaying the path waits for (solver/source_cut.h). */
     source_cut_note_delivery(record, origin, due);
     dup = reclaim_strdup(record);
@@ -12020,10 +12013,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                moment read after an answer lands that is earlier than the arrival's example the race compared. */
             /* A routed record due ahead of the flow's reply clock and ahead of every answer it waits for, and
                nothing else to run: the flow waits for the record as for an answer, its clock moving to the
-               record's due point, after which the delivery rung takes it. A replaying member waits so once its hold
-               has released the record (flow_deliver_head_released), as its recorded path waited there. */
-            else if (flow_deliver_pending(f) && flow_deliver_due(f, 0) > engine_reply_clock(f) &&
-                     flow_deliver_head_released(ctx, f) &&
+               record's due point, after which the delivery rung takes it. A replaying arm delivers where its
+               frozen path did instead (flow_deliver_head_ready). */
+            else if (flow_deliver_pending(f) && !f->hold_on &&
+                     flow_deliver_due(f, 0) > engine_reply_clock(f) &&
                      (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > flow_deliver_due(f, 0))) {
                 engine_reply_wait(f, flow_deliver_due(f, 0) - engine_reply_clock(f));
                 g_step_unit = STEP_UNIT_ROUTED_CLOCK_MOVE;
@@ -12087,12 +12080,10 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    delta and rank and is out of the pick until the host has something for it. */
                 /* A record an arm held for its replay to reach (flow_deliver_head_ready) is delivered once nothing
                    else is left to run: the replay has gone off the path it was waiting on, and the record is a
-                   message this timeline still receives, at its due point. */
+                   message this timeline still receives. */
                 if (flow_deliver_pending(f)) {
                     /* Its own unit, below the clock: the verdict names the rung above, and a refusal here is
                        counted in `g_routed_refused` as there. */
-                    if (flow_deliver_due(f, 0) > engine_reply_clock(f))
-                        engine_reply_wait(f, flow_deliver_due(f, 0) - engine_reply_clock(f));
                     (void)flow_deliver(ctx, f);
                     g_step_unit = STEP_UNIT_HELD_DELIVERY;
                     return 0;
