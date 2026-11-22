@@ -8720,7 +8720,7 @@ JSValue concolic_builtin_hook(JSContext *ctx, JSValueConst v, const char *op, JS
    arguments, its predicate stamped as concolic_call_hook stamps a method's, over the subject's domain identity.
    A subject with no identity has no row to file under, so the result carries no predicate. */
 static JSValue concolic_predicate_hook(JSContext *ctx, JSValueConst subject, const char *op, const char *const *args,
-                                      int n, JSValueConst at)
+                                      int n, JSValueConst at, JSValue example)
 {
     JSValue r, *ops;
     char *subj, **spelled = NULL;
@@ -8736,7 +8736,7 @@ static JSValue concolic_predicate_hook(JSContext *ctx, JSValueConst subject, con
         CHECK(!JS_IsException(ops[i + 1]), "concolic: OOM spelling a builtin predicate's argument");
     }
     if (nops > n + 1) ops[n + 1] = JS_DupValue(ctx, at);
-    r = concolic_new_derived(ctx, op, (const JSValueConst *)ops, nops, JS_UNDEFINED);
+    r = concolic_new_derived(ctx, op, (const JSValueConst *)ops, nops, example);
     for (int i = 0; i < nops; i++) JS_FreeValue(ctx, ops[i]);
     free(ops);
     if (!concolic_is(r)) return r;

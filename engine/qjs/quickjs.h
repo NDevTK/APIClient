@@ -3402,9 +3402,10 @@ typedef struct JSConcolicHooks {
        patterns over one subject are two questions; stamped with the call predicate `op` over those arguments,
        which a branch over its truthiness files under the subject's identity on the arm it takes. `at`, unless
        JS_UNINITIALIZED, is one more operand of the derivation and not of the stamp: where a stateful regexp's
-       match starts (§22.2.7.2 step 2's lastIndex), so one pattern asked at two starts is two questions. */
+       match starts (§22.2.7.2 step 2's lastIndex), so one pattern asked at two starts is two questions.
+       `example` (consumed) is the builtin's real answer over the subject's example, JS_UNDEFINED for none. */
     JSValue (*predicate)(JSContext *ctx, JSValueConst subject, const char *op, const char *const *args, int n,
-                         JSValueConst at);
+                         JSValueConst at, JSValue example);
     /* `r`, an unknown a builtin answered over the unknown `subject`, is truthy in exactly the worlds where a
        RegExp program matches the subject, and every match holds the literal `lit` (UTF-8, lre_match_literal's
        run): states on `r` what that fixes on the subject, which a branch over r's truthiness files under the

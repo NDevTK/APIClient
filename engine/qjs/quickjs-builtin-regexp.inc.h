@@ -1262,7 +1262,8 @@ fail:
     X(REX_RESULT,        "22.2.7.2 steps 16-28 (build the match result)") \
     X(REX_DOMAIN,        "22.2.7.2 steps 5-12 (the matcher) over every String the unknown subject's domain admits") \
     X(REX_DERIVE_AT,     "22.2.7.2 the match over an unknown subject, from the lastIndex step 2 read") \
-    X(REX_SET_DERIVED,   "22.2.7.2 steps 13 and 16 (Set(R, \"lastIndex\")) at the end the unknown match decides")
+    X(REX_SET_DERIVED,   "22.2.7.2 steps 13 and 16 (Set(R, \"lastIndex\")) at the end the unknown match decides") \
+    X(REX_EXAMPLE,       "22.2.7.2 steps 5-12 (the matcher) over the unknown subject's example")
 enum { REX_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const js_regexp_exec_steps[] = { REX_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -1361,7 +1362,8 @@ static int js_regexp_exec_domain_begin(JSContext *ctx, JSRegExpExec *s)
     return 1;
 }
 
-/* One slice of that matcher: where no admitted String matches, steps 12.a-b return null in every world. */
+/* One slice of that matcher: 0 where no admitted String matches, so steps 12.a-b return null in every world
+   (the answer, in `result`); 1 where some may match. */
 static int js_regexp_exec_domain_step(JSContext *ctx, JSRegExpExec *s)
 {
     int rc = lre_exec_step(&s->ec);
@@ -1375,10 +1377,83 @@ static int js_regexp_exec_domain_step(JSContext *ctx, JSRegExpExec *s)
         return -1;
     }
     CHECK(rc == 0 || rc == 1 || rc == LRE_RET_UNDECIDED, "corrupted bytecode in a matcher over a domain");
-    if (rc == 0) {
-        JS_FreeValue(ctx, s->result);
-        s->result = JS_NULL;
+    DCHECK(JS_IsUndefined(s->result), "the matcher over a domain ran after the unknown match was answered");
+    if (rc == 0) s->result = JS_NULL;
+    return rc != 0;
+}
+
+/* Seeds the matcher from `start` over the unknown subject's example, the String §7.1.17 ToString makes of a
+   held primitive (no page code runs), so the answer carries the real match as its example. 1 where seeded,
+   0 where the subject holds no such example, -1 on an allocation refused. */
+static int js_regexp_exec_example_begin(JSContext *ctx, JSRegExpExec *s, int64_t start)
+{
+    JSValueConst subject = step_arg(&s->hdr, 0);
+    JSValue ex = js_concolic_operand(ctx, subject);
+    const uint8_t *bc;
+    JSString *p;
+
+    if (!js_concolic_codec_operand(subject, ex)) { JS_FreeValue(ctx, ex); return 0; }
+    ex = JS_ToStringFree(ctx, ex);
+    if (JS_IsException(ex)) return -1;
+    JS_FreeValue(ctx, s->str_val);
+    s->str_val = ex;
+    if (JS_IsUndefined(s->bytecode)) {
+        JSRegExp *re = js_get_regexp(ctx, s->hdr.this_val, true);
+
+        if (!re) return -1;
+        s->bytecode = js_dup(JS_MKPTR(JS_TAG_STRING, re->bytecode));
     }
+    bc = str8(JS_VALUE_GET_STRING(s->bytecode));
+    if (!s->capture && lre_get_alloc_count(bc) > 0) {
+        s->capture = js_malloc(ctx, sizeof(s->capture[0]) * (size_t)lre_get_alloc_count(bc));
+        if (!s->capture) return -1;
+        s->cap_alloc = lre_get_alloc_count(bc);
+    }
+    DCHECK(s->cap_alloc == lre_get_alloc_count(bc), "a matcher's capture block was sized by another program");
+    p = JS_VALUE_GET_STRING(s->str_val);
+    s->hdr.stage = REX_EXAMPLE;
+    if (start > p->len) {   /* steps 12.a-b: no match */
+        s->rc = 2;
+        return 1;
+    }
+    lre_exec_begin(&s->ec, s->capture, bc, str8(p), (int)start, p->len, p->is_wide_char, ctx);
+    s->matching = 1;
+    s->rc = LRE_RET_YIELD;
+    return 1;
+}
+
+/* The answer over the unknown subject (`result`), derived from the pattern and, for a stateful regexp, from
+   where its match starts, with `example` (consumed) as its example and the literal its program fixes; a
+   stateful regexp's lastIndex (steps 13 and 16) is derived from it with `li_example` as its example. */
+static int js_regexp_exec_answer(JSContext *ctx, JSRegExpExec *s, JSValue example, JSValue li_example)
+{
+    char flags[9];
+    const char *args[2] = { js_regexp_spelling(ctx, s->hdr.this_val, flags), flags };
+    JSValue at = !s->derive_at ? JS_UNINITIALIZED
+                 : g_concolic.is(s->li_val) ? js_dup(s->li_val) : js_int64(s->last_index);
+    JSValueConst ans[1];
+    JSRegExp *re;
+
+    if (!args[0]) { JS_FreeValue(ctx, at); JS_FreeValue(ctx, example); JS_FreeValue(ctx, li_example); return -1; }
+    s->result = g_concolic.predicate(ctx, step_arg(&s->hdr, 0), "RegExp.exec", args, 2, at, example);
+    JS_FreeCString(ctx, args[0]);
+    JS_FreeValue(ctx, at);
+    if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; JS_FreeValue(ctx, li_example); return -1; }
+    DCHECK(g_concolic.is(s->result), "a predicate over an unknown subject answered a known value");
+    re = js_get_regexp(ctx, s->hdr.this_val, true);
+    if (!re || js_regexp_match_state(ctx, s->result, step_arg(&s->hdr, 0), str8(re->bytecode)) < 0) {
+        JS_FreeValue(ctx, li_example);
+        return -1;
+    }
+    if (!s->derive_at) {
+        JS_FreeValue(ctx, li_example);
+        return 0;
+    }
+    ans[0] = s->result;
+    s->set_dv = g_concolic.derived(ctx, "RegExp.lastIndex", ans, 1, li_example);
+    if (JS_IsException(s->set_dv)) { s->set_dv = JS_UNDEFINED; return -1; }
+    g_concolic.type_fix(ctx, s->set_dv, JS_LANG_TYPE_NUMBER);
+    s->hdr.stage = REX_SET_DERIVED;
     return 0;
 }
 
@@ -1417,8 +1492,9 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         {
             JSValue ex = js_concolic_operand(ctx, step_arg(&s->hdr, 0));
             if (!JS_IsUninitialized(ex)) {
-                /* The result is derived with no example; where no String the subject's domain admits matches
-                   (js_regexp_exec_domain_begin), it is null in every world instead. */
+                /* The result is derived, with the real match over the subject's example as its example; where
+                   no String the subject's domain admits matches (js_regexp_exec_domain_begin), it is null in
+                   every world instead. */
                 JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
                 JS_FreeValue(ctx, ex);
                 re = js_get_regexp(ctx, s->hdr.this_val, true);
@@ -1429,21 +1505,14 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
                     s->derive_at = 1;
                     s->hdr.stage = REX_GET_LASTINDEX;
                 } else {
-                    char flags[9];
-                    const char *args[2] = { js_regexp_spelling(ctx, s->hdr.this_val, flags), flags };
-
-                    if (!args[0]) return -1;
-                    s->result = g_concolic.predicate(ctx, step_arg(&s->hdr, 0), "RegExp.exec", args, 2,
-                                                     JS_UNINITIALIZED);
-                    JS_FreeCString(ctx, args[0]);
-                    if (JS_IsException(s->result)) return -1;
-                    re = js_get_regexp(ctx, s->hdr.this_val, true);
-                    if (!re ||
-                        js_regexp_match_state(ctx, s->result, step_arg(&s->hdr, 0), str8(re->bytecode)) < 0)
-                        return -1;
                     r = js_regexp_exec_domain_begin(ctx, s);
-                    if (r <= 0) return r;
-                    s->hdr.stage = REX_DOMAIN;
+                    if (r < 0) return -1;
+                    if (r) {
+                        s->hdr.stage = REX_DOMAIN;
+                    } else {
+                        r = js_regexp_exec_example_begin(ctx, s, 0);
+                        if (r <= 0) return r < 0 ? -1 : js_regexp_exec_answer(ctx, s, JS_UNDEFINED, JS_UNDEFINED);
+                    }
                 }
             }
         }
@@ -1457,7 +1526,10 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
     }
     if (s->hdr.stage == REX_DOMAIN) {
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
-        return js_regexp_exec_domain_step(ctx, s);
+        r = js_regexp_exec_domain_step(ctx, s);
+        if (r != 1) return r;
+        r = js_regexp_exec_example_begin(ctx, s, 0);
+        if (r <= 0) return r < 0 ? -1 : js_regexp_exec_answer(ctx, s, JS_UNDEFINED, JS_UNDEFINED);
     }
     if (s->hdr.stage == REX_GET_LASTINDEX) {
         /* step 3: Get(R, "lastIndex") — an accessor if the page redefined it. */
@@ -1477,29 +1549,54 @@ static int js_regexp_exec_step(JSContext *ctx, void *st, JSValue cb_result, JSVa
         s->hdr.stage = s->derive_at ? REX_DERIVE_AT : REX_FLAGS;
     }
     if (s->hdr.stage == REX_DERIVE_AT) {
-        /* The answer over the unknown subject, derived from the pattern and from where the match starts. */
-        char flags[9];
-        const char *args[2] = { js_regexp_spelling(ctx, s->hdr.this_val, flags), flags };
-        JSValue at = g_concolic.is(s->li_val) ? js_dup(s->li_val) : js_int64(s->last_index);
-        JSValueConst ans[1];
+        /* The answer over the unknown subject, derived from the pattern and from where the match starts, which
+           an unknown lastIndex's held example states for the run over the subject's example (§7.1.20 ToLength
+           over a primitive runs no page code). Steps 13 and 16: lastIndex becomes +0 where no match and the
+           match's end where one, so it is unknown with the answer. */
+        int64_t start = s->last_index;
 
         JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
-        if (!args[0]) { JS_FreeValue(ctx, at); return -1; }
-        s->result = g_concolic.predicate(ctx, step_arg(&s->hdr, 0), "RegExp.exec", args, 2, at);
-        JS_FreeCString(ctx, args[0]);
-        JS_FreeValue(ctx, at);
-        if (JS_IsException(s->result)) return -1;
-        re = js_get_regexp(ctx, s->hdr.this_val, true);
-        if (!re || js_regexp_match_state(ctx, s->result, step_arg(&s->hdr, 0), str8(re->bytecode)) < 0)
+        r = 1;
+        if (g_concolic.is(s->li_val)) {
+            JSValue lex = js_concolic_operand(ctx, s->li_val);
+
+            r = js_concolic_codec_operand(s->li_val, lex);
+            if (!r) JS_FreeValue(ctx, lex);
+            else if (JS_ToLengthFree(ctx, &start, lex)) return -1;
+        }
+        if (r) r = js_regexp_exec_example_begin(ctx, s, start);
+        if (r < 0) return -1;
+        if (!r && js_regexp_exec_answer(ctx, s, JS_UNDEFINED, JS_UNDEFINED) < 0) return -1;
+    }
+    if (s->hdr.stage == REX_EXAMPLE) {
+        /* The model run over the example: the regexp's lastIndex is not written and the legacy static slots are
+           not touched, since the page's own operation is over the unknown subject. */
+        JSValue ex = JS_NULL, li_ex = js_int32(0);
+
+        JS_FreeValue(ctx, cb_result); cb_result = JS_UNDEFINED;
+        if (s->matching) {
+            s->rc = lre_exec_step(&s->ec);
+            if (s->rc == LRE_RET_YIELD)
+                return JS_STEP_YIELD;
+            lre_exec_end(&s->ec);
+            s->matching = 0;
+        }
+        if (s->rc == LRE_RET_MEMORY_ERROR) {
+            JS_ThrowOutOfMemory(ctx);
             return -1;
-        /* steps 13 and 16: lastIndex becomes +0 where no match and the match's end where one, so it is unknown
-           with the answer. */
-        DCHECK(g_concolic.is(s->result), "a predicate over an unknown subject answered a known value");
-        ans[0] = s->result;
-        s->set_dv = g_concolic.derived(ctx, "RegExp.lastIndex", ans, 1, JS_UNDEFINED);
-        if (JS_IsException(s->set_dv)) { s->set_dv = JS_UNDEFINED; return -1; }
-        g_concolic.type_fix(ctx, s->set_dv, JS_LANG_TYPE_NUMBER);
-        s->hdr.stage = REX_SET_DERIVED;
+        }
+        CHECK(s->rc == 0 || s->rc == 1 || s->rc == 2, "corrupted bytecode in a matcher over an unknown's example");
+        if (s->rc == 1) {
+            JSString *str = JS_VALUE_GET_STRING(s->str_val);
+            JSValue str_val = s->str_val;
+
+            li_ex = js_int32((int32_t)((s->capture[1] - str8(str)) >> str->is_wide_char));
+            s->str_val = JS_UNDEFINED;   /* consumed as the example's `input` */
+            ex = js_regexp_build_result(ctx, JS_VALUE_GET_STRING(s->bytecode), str_val, s->capture);
+            if (JS_IsException(ex)) return -1;
+        }
+        if (js_regexp_exec_answer(ctx, s, ex, li_ex) < 0) return -1;
+        if (!s->derive_at) return 0;
     }
     if (s->hdr.stage == REX_SET_DERIVED) {
         r = step_setprop_run(ctx, &s->hdr, s->hdr.this_val, JS_ATOM_lastIndex, s->set_dv, cb_result,
@@ -2753,8 +2850,12 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
             if (g_concolic.is(s->res) && builtin && g_concolic.is(s->str)) {
                 char flags[9];
                 const char *args[2] = { js_regexp_spelling(ctx, s->hdr.this_val, flags), flags };
+                JSValue m = js_concolic_operand(ctx, s->res), ex = JS_UNDEFINED;
                 JSRegExp *re;
 
+                /* Steps 4-5 over the match's example, the real match over the subject's. */
+                if (js_concolic_held(s->res)) ex = js_bool(!JS_IsNull(m));
+                JS_FreeValue(ctx, m);
                 if (!args[0]) return -1;
                 /* A stateful regexp's exec answered from where its match started, so the test is that
                    answer's question and not the pattern's alone. */
@@ -2763,7 +2864,7 @@ static int js_re_search_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
                 s->result = g_concolic.predicate(ctx, s->str, "RegExp.test", args, 2,
                                                  lre_get_flags(str8(re->bytecode)) &
                                                          (LRE_FLAG_GLOBAL | LRE_FLAG_STICKY)
-                                                     ? s->res : JS_UNINITIALIZED);
+                                                     ? s->res : JS_UNINITIALIZED, ex);
                 JS_FreeCString(ctx, args[0]);
                 if (JS_IsException(s->result)) return -1;
                 re = js_get_regexp(ctx, s->hdr.this_val, true);
