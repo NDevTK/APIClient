@@ -7,9 +7,8 @@
  * disabled that sheet for its sibling, and for every flow the frontier resumes afterwards. A read goes through
  * `sheet_of`, which answers a const record and captures nothing; a write holds the pointer `sheet_for_write`
  * answers after it captures, so a write through the read pointer does not compile. `SHEET_VALS` names the record's
- * owned JSValues, and the class's record layout is the same list, so the runtime frees and marks them by it and a
- * cross-session graph writes the sheet by it: a field added to the record and not to the list is the bug the one
- * layout prevents.
+ * owned JSValues and is the class's record layout, by which the runtime frees and marks them and a cross-session
+ * graph writes the sheet: a field added to the record and not to the list is the bug the one layout prevents.
  *
  * THE TITLE IS READ LIVE OFF THE OWNER NODE WHILE THERE IS ONE, AND FROZEN WHEN THERE IS NOT. §6.1 says the
  * title is "specified when created", and then that when it is specified to an ATTRIBUTE of the owner node it
@@ -96,7 +95,7 @@ static int       g_id_replace_sync = -1;         /* §6.1.2's `undefined replace
 static int       g_id_add_rule = -1, g_id_remove_rule = -1;
 static int       g_id_ctor = -1;                 /* §6.1's `constructor(optional CSSStyleSheetInit options)` */
 
-/* WHAT THE RECORD OWNS. One list, read by the capture, by the runtime's release and mark, and by a flow graph. */
+/* What the record owns: one list, read by the capture, by the runtime's release and mark, and by a flow graph. */
 static const uint16_t SHEET_VALS[] = {
     (uint16_t)offsetof(CssStyleSheetData, owner_node),
     (uint16_t)offsetof(CssStyleSheetData, parent_style_sheet),
