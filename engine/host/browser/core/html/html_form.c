@@ -1213,20 +1213,6 @@ static void form_firing_set(JSContext *ctx, JSValueConst form, bool on)
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 }
 
-/* Whether a name or value of `l` holds a byte outside ASCII: the bytes an output encoding other than UTF-8
-   encodes differently. */
-static bool submit_pairs_hold_non_ascii(const UrlEncodedList *l)
-{
-    int i;
-    size_t k;
-
-    for (i = 0; i < l->n; i++) {
-        for (k = 0; k < l->e[i].nlen; k++) if ((unsigned char)l->e[i].name[k] >= 0x80) return true;
-        for (k = 0; k < l->e[i].vlen; k++) if ((unsigned char)l->e[i].value[k] >= 0x80) return true;
-    }
-    return false;
-}
-
 /* §4.10.22.5's encoding, a name the registry knows, as its Encoding §4.2 id. */
 static int submit_encoding(const char *encoding)
 {
@@ -1804,16 +1790,8 @@ static char *submit_entity_body(JSContext *ctx, JSSubmitState *s, int enctype, s
     char *body;
 
     if (enctype == FORM_ENCTYPE_MULTIPART) {
-        /* The multipart/form-data encoding algorithm encodes names, values and filenames with `encoding`, the
-           strings the pairs hold, so their test is its encoder's. */
-        form_data_name_value_pairs(ctx, s->entry_list, &pairs);
-        if (submit_encoding(s->encoding) != encoding_utf8() && submit_pairs_hold_non_ascii(&pairs))
-            DFAIL("a form submits multipart/form-data in an encoding other than UTF-8 with an entry outside ASCII "
-                  "— §4.10.22.8 encodes each name, value and filename with the form's encoding, and "
-                  "form_data_serialize_multipart encodes UTF-8. Pass the encoding to it and encode each string "
-                  "with encoding_encode's ENCODE_HTML before its escapes");
-        url_encoded_list_free(&pairs);
-        body = form_data_serialize_multipart(ctx, s->entry_list, boundary, out_n);
+        /* §4.10.22.8 encodes each name, value and filename with the form's encoding. */
+        body = form_data_serialize_multipart(ctx, s->entry_list, submit_encoding(s->encoding), boundary, out_n);
         CHECK(body != NULL, "form: OOM encoding a multipart/form-data body");
         *out_mime = lexbor_malloc(strlen(boundary) + sizeof "multipart/form-data; boundary=");
         CHECK(*out_mime != NULL, "form: OOM naming a multipart/form-data boundary");

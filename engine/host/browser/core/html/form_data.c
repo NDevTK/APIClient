@@ -35,6 +35,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/encoding/encoding.h"
 #include "core/file/blob.h"
 #include "core/html/form_data.h"
 #include "core/html/form_entry_list.h"
@@ -435,13 +436,34 @@ static char *fd_normalize_newlines(const char *s, size_t n, size_t *out_n)
    Injected: 1', 'v')` wrote a part with a header the page never sent, and this engine's whole output is
    requests it constructs and sinks it decides are reachable. A forged header there is a finding that does not
    reproduce in any browser, because every browser performs this escape. Caller frees. */
-static char *fd_escape_field(const char *s, size_t n, size_t *out_n)
+/* The same algorithm's "the result of encoding the corresponding entry's name or value with encoding": Encoding
+   §6.1's encode over output encoding `enc` (ENCODE_HTML), or the UTF-8 bytes themselves for UTF-8. The escape
+   reads these bytes, since the algorithm escapes "the result of the encoding", so a 0x22 inside an ISO-2022-JP
+   two-byte sequence is escaped too. Caller frees. */
+static char *fd_encode(int enc, const char *s, size_t n, size_t *out_n)
 {
-    size_t nn = 0, i, w = 0;
+    char *out;
+
+    if (enc != encoding_utf8()) return encoding_encode(enc, s, n, ENCODE_HTML, out_n);
+    out = lexbor_malloc(n + 1);
+    CHECK(out, "formdata: OOM copying a multipart field");
+    memcpy(out, s, n);
+    out[n] = 0;
+    *out_n = n;
+    return out;
+}
+
+static char *fd_escape_field(int enc, const char *s, size_t n, size_t *out_n)
+{
+    size_t nn = 0, en = 0, i, w = 0;
     char *norm = fd_normalize_newlines(s, n, &nn);
-    char *out = lexbor_malloc(nn * 3 + 1);
+    char *encoded = fd_encode(enc, norm, nn, &en);
+    char *out = lexbor_malloc(en * 3 + 1);
 
     CHECK(out, "formdata: OOM escaping a multipart field name");
+    free(norm);
+    norm = encoded;
+    nn = en;
     for (i = 0; i < nn; i++) {
         switch (norm[i]) {
         case '\n': memcpy(out + w, "%0A", 3); w += 3; break;
@@ -489,7 +511,7 @@ static void fd_parts_free(FdPart *p, int n)
     free(p);
 }
 
-char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, char *boundary, size_t *out_n)
+char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, int enc, char *boundary, size_t *out_n)
 {
     FormDataObj *d = JS_GetOpaque(fd, g_fd_class);
     const FdList *l;
@@ -510,11 +532,11 @@ char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, char *bound
 
         bytes = fd_entry_bytes(ctx, &l->e[i], &vlen, &fname, &cstr);
         if (!bytes) { fd_parts_free(parts, i); return NULL; }
-        parts[i].name = fd_escape_field(l->e[i].name, l->e[i].nlen, &parts[i].nlen);
+        parts[i].name = fd_escape_field(enc, l->e[i].name, l->e[i].nlen, &parts[i].nlen);
         if (fname) {
             /* A FILE entry: its name is escaped, and step 1 leaves its VALUE alone — the bytes of a file are
                not a string and a CR inside them is data. */
-            parts[i].fname = fd_escape_field(fname, strlen(fname), &parts[i].fnlen);
+            parts[i].fname = fd_escape_field(enc, fname, strlen(fname), &parts[i].fnlen);
             parts[i].bytes = bytes;
             parts[i].vlen  = vlen;
             blob_bytes_of(l->e[i].value, NULL, &parts[i].btype);
@@ -527,7 +549,13 @@ char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, char *bound
                    "through it, and step 1's newline normalization would run over binary bytes. An UNKNOWN "
                    "entry is the third shape and is not from the pool: its bytes are its display shape, "
                    "borrowed from the value");
-            parts[i].norm  = fd_normalize_newlines(bytes, vlen, &parts[i].vlen);
+            {
+                size_t nn = 0;
+                char *norm = fd_normalize_newlines(bytes, vlen, &nn);
+
+                parts[i].norm = fd_encode(enc, norm, nn, &parts[i].vlen);
+                free(norm);
+            }
             parts[i].bytes = parts[i].norm;
             JS_FreeCString(ctx, cstr);
         }

@@ -707,7 +707,8 @@ int body_extract(JSContext *ctx, BodyState *b, JSValueConst init, bool keepalive
     }
     if (form_data_is(init)) {
         char boundary[FORM_DATA_BOUNDARY_MAX];
-        char *body = form_data_serialize_multipart(ctx, init, boundary, &len);
+        /* Fetch §5.2 "BodyInit unions"' extract runs it "with object's entry list and UTF-8". */
+        char *body = form_data_serialize_multipart(ctx, init, encoding_utf8(), boundary, &len);
         size_t n;
         if (!body) return -1;
         n = strlen(boundary) + sizeof("multipart/form-data; boundary=");

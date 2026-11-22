@@ -85,10 +85,11 @@ JSValue form_data_clone(JSContext *ctx, JSValueConst src);
    direction of the parser above, and the body a `new Response(formData)` carries. It is HTML's and not
    Fetch's: Fetch §5.2 "BodyInit unions"'s extract REACHES it for the FormData arm and lists it among the terms
    it defines by reference, and "Fetch §5.1's" stood here, which is "Headers class".
-   `*out_n` is the length; the BOUNDARY it chose is written to `boundary`,
+   `enc` is the algorithm's encoding, an Encoding §4.3 output encoding (encoding.h's ids): a form's, or UTF-8
+   for Fetch's extract. `*out_n` is the length; the BOUNDARY it chose is written to `boundary`,
    which must hold at least FORM_DATA_BOUNDARY_MAX bytes, because the Content-Type has to name it. */
 #define FORM_DATA_BOUNDARY_MAX 64
-char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, char *boundary, size_t *out_n);
+char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, int enc, char *boundary, size_t *out_n);
 
 /* Whether an entry's name or value is an unknown, which has a display shape and no bytes. */
 bool form_data_holds_unknown(JSValueConst fd);
