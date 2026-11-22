@@ -15,6 +15,7 @@
 #include "core/events/event_target.h"
 #include "core/events/message_port.h"
 #include "core/events/page_transition_event.h"
+#include "core/frame/document_abort.h"   /* §7.5.10 step 2 */
 #include "core/frame/document_lifecycle.h"
 #include "core/frame/sandboxing.h"
 #include "core/frame/session_history.h"
@@ -106,13 +107,8 @@ static JSContext *active_realm(JSContext *ctx, JSValueConst proxy)
  * its step numbers elsewhere in this file are right as written, and a uniform shift over everything spelled
  * "§7.5.10 step N" would have broken every one of them.
  *
- * STEP 2's ABORT A DOCUMENT (§7.5.11) CANCELS THE DOCUMENT'S FETCHES, AND THAT IS STEP 5's DROP. A fetch in
- * this engine is a JOB parked on a host-owed answer (navigable.c's §7.4 step 14 load), so "the fetches of this
- * document" and "the tasks of this document" are the same set and dropping the job IS what abandons the
- * request — one mechanism, asserted below to have emptied the queues rather than assumed to have. §7.5.11's
- * other half aborts an active parser, and a Document here is produced by a Lexbor parse that completes before
- * its realm is built (navigable.c's child_document), so there is no parser in flight to reach; a streaming
- * parser arrives with its own abort entry, as its own component.
+ * STEP 2 IS core/frame/document_abort.h's abort a Document: the document's fetches on the running flow's
+ * register and its unstarted program rows go, and step 5 then drops the jobs its realm queued.
  *
  * STEPS 8 AND 9 ITERATE SETS THAT ARE EMPTY BY CONSTRUCTION: this engine has no WorkerGlobalScope and no
  * worklet global scopes, so "for each" runs zero times. That is the correct implementation of those steps and
@@ -137,6 +133,7 @@ static void destroy_a_document(JSContext *ctx, JSValueConst proxy)
     JSContext *cctx = active_realm(ctx, proxy);
 
     if (cctx) {
+        document_abort(cctx, document_doc(cctx));   /* step 2 */
         /* THE TWO STEPS THIS GUARDED ARE GONE FROM THE STANDARD, AND WHETHER THE GUARD GOES WITH THEM IS NOT
            THIS DIFF'S TO DECIDE. It read "STEPS 4 AND 5 — the ports whose relevant global object's associated
            Document is this one, each disentangled", and that was the 3 September 2026 edition. The 3 October
@@ -194,29 +191,14 @@ static void destroy_a_document(JSContext *ctx, JSValueConst proxy)
                "§7.5.10 step 5 dropped a destroyed Document's queued tasks and there were still more — the "
                "queues this walks are not all of them, and whichever one it missed will run page code in a "
                "document whose browsing context is null");
-        /* AND THE OTHER TASK QUEUE, WHICH IS THE FRONTIER'S OWN. The line above says "the queues this walks are
-           not all of them" as a hypothetical, and it is a FACT: JS_DropJobsForContext walks the runtime's job
-           queues, and a document's SCRIPTS are not there. They are rows of the running flow's one program
-           sequence (solver/flow.h's `dyn`/`dyn_doc`), queued by whichever flow created the navigable, and
-           §7.5.10 step 5's "any task queue" is every queue a task of this document can be sitting in. A row is
-           a task by the standard's own reckoning — §8.1.4.4 "Calling scripts" runs it, and §4.12.1.1
-           "Processing model" queues it ("queue an element task on the DOM manipulation task source")
-           — so a row of a destroyed Document that is still allowed to reach the compile is precisely the
-           "use-after-destroy a page can trigger by removing a frame that queued work" the paragraph above
-           refuses for the other queue.
-           IT IS THE RUNNING FLOW'S ROWS AND NOT THE FRONTIER'S, because this destruction is per timeline
-           (solver/engine.h's engine_unload_document walks the members and runs it in each): a sibling arm that
-           has not yet destroyed this document is running a document that is still there, and taking its rows
-           would destroy something in a timeline that never asked.
-           THE REMOVAL TAKES EXACTLY THE ROWS THE COUNT THAT USED TO STAND HERE COUNTED — this flow's, for this
-           document, that it has not started. A ROW IT HAS ALREADY STARTED IS NOT STEP 5'S, which is why the
-           removal is narrower than the column: step 5 is about work that has not run, while a compiled row is a
-           program this flow may be SUSPENDED INSIDE, and the standard has no object at all for a continuation
-           suspended mid-program — that one is the flow's own state and §NO BOUNDS forbids touching it.
-           AND STEP 2's "Abort document." ARRIVES AS THE SAME REMOVAL: an outstanding external script whose row
-           goes has its pending entry dropped with it, which is §7.5.11 "Aborting a document load" cancelling
-           the one instance of the fetch algorithm this document still had in flight. */
-        flow_programs_remove_for_document(flow_running(), document_doc(cctx));
+        /* Step 5's other task queue is the running flow's program sequence (solver/flow.h's `dyn`/`dyn_doc`):
+           a row is a task, which §8.1.4.4 "Calling scripts" runs and §4.12.1.1 "Processing model" queues. Step
+           2's abort removed this document's unstarted rows in this timeline only, since the destruction is per
+           timeline (engine_unload_document runs it in each member); a started row is a program this flow may be
+           suspended inside, which is the flow's own state. Step 4's cleanup steps queue none. */
+        DCHECK(flow_programs_unstarted_for_document(flow_running(), document_doc(cctx)) == 0,
+               "§7.5.10 step 5 found an unstarted program row of a Document whose step 2 abort removed them all — "
+               "step 4's unloading document cleanup steps queued one");
         /* And the parser's `<link>` elements still owed HTML §4.6.8.20 Link type "preload"'s
            browsing-context-connected time: a task that has not been queued yet, which step 5 removes with the
            rest, in this timeline only. */

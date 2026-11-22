@@ -8,6 +8,7 @@
 #include "quickjs.h"
 #include "core/frame/navigable.h"
 #include "core/frame/navigable_notice.h"   /* the provisioning notices' field tables */
+#include "core/frame/document_abort.h"   /* §7.4.2.2 step 24.3's abort of the outgoing document */
 #include "core/frame/window_proxy.h"
 #include "core/frame/policy_container.h"
 #include "core/frame/sandboxing.h"
@@ -598,16 +599,6 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char 
     }
     engine_host_notify(ctx, op);
     free(op);
-    /* HTML §7.5.11 "Aborting a document load" step 2, which §7.4.2.2 "Beginning navigation" queues for the
-       outgoing document: its fetches are cancelled and their queued tasks discarded. In this timeline those are
-       the document's unstarted program rows and every fetch its code or algorithms parked; a row already
-       compiled is the flow's own state. */
-    /* Named residual. Not covered: the abort runs when the response commits, here and in nav_create's in-agent
-       arm, rather than in the task §7.4.2.2 queues when the navigation begins, and neither runs its step 4
-       (abort the outgoing document's active parser). Next diff: queue §7.5.11 from §7.4.2.2 for both arms, with
-       step 4. Absence shows as: an outgoing document's program starting between a navigation's begin and its
-       commit, or its parse task inserting elements after the navigable presents another Document. */
-    flow_abort_document_load(flow_running(), window_proxy_doc(proxy));
     window_proxy_navigate_to_peer(ctx, proxy, incoming, url, origin);
 }
 
@@ -778,13 +769,6 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
        presents the Document before its parse begins, which is what makes the document's name resolve to this
        realm (solver/engine.c's doc_realm) for every program the parse prepares. */
     if (navigates) {
-        uint32_t outgoing = window_proxy_doc(nav_proxy);
-
-        /* HTML §7.5.11 "Aborting a document load"'s abort a Document step 2 for the Document this one replaces,
-           as nav_navigate_to_peer runs it for the peer arm: its unstarted program rows and parked fetches go in
-           this timeline, before the navigable stops naming it. An initial about:blank replaced in place keeps
-           its name, and has nothing outgoing. */
-        if (outgoing != doc) flow_abort_document_load(flow_running(), outgoing);
         window_proxy_navigate(ctx, nav_proxy, cctx, doc, url, top_level_url, top_level_origin, origin,
                               opener_policy);
         /* …whose step 7.5.3 initializes a top-level Document's navigation API entries now that the navigable
@@ -909,6 +893,8 @@ typedef struct {
    point in it, inside a flow's slice, unpreemptible and unparkable. */
 #define NAV_LOAD_ALGORITHM "HTML §7.4 step 14's load"
 #define NAV_LOAD_STAGES(X) \
+    X(NAV_LOAD_ABORT, "HTML §7.4.2.2 \"Beginning navigation\" step 24.3's global task (abort a document and its " \
+                      "descendants given navigable's active document)") \
     X(NAV_LOAD_FETCH, "HTML §7.4 step 14 → §7.4.5 populate a session history entry (fetch the destination, " \
                       "then §7.1.7's policy container, §7.1.3's opener policy, and OPEN §7.5.1's create and " \
                       "initialize a Document object over the response)") \
@@ -1333,6 +1319,15 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        of where a guard happened to land. */
     STEP_DISPATCH(NAV_LOAD_STAGES, s->hdr.stage, NAV_LOAD_ALGORITHM, JS_STEP_ABRUPT);
 
+    STEP_ARM(NAV_LOAD_ABORT);
+    /* §7.4.2.2 step 24.3, queued before step 24.9 populates the entry: the outgoing document's fetches, tasks and
+       parser go before this navigation's own fetch is asked, so none of them is counted with it. A §7.4.3
+       reload's outgoing document is aborted instead by §7.5.10 step 2 when §7.4.6.1 unloads it; this job holds
+       the agent from here to that commit, so no task of that document runs between the two moments. */
+    document_abort_and_descendants(ctx, proxy);
+    STEP_GOTO(s->hdr.stage, NAV_LOAD_FETCH, NULL);
+    STEP_JUMP(NAV_LOAD_FETCH);
+
     STEP_ARM(NAV_LOAD_FETCH);
     addr = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_URL));
     if (!addr) return JS_STEP_ABRUPT;
@@ -1560,10 +1555,8 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
                "response it holds for this load, or `-`, and a swap or a peer would otherwise be loaded again");
         held = JS_ToCString(ctx, heldv);
         CHECK(held != NULL && *held, "navigable: OOM reading a document load's held-response token");
-        /* THE REGISTER IS TAKEN AS SOON AS EVERY FIELD ABOVE IS READ. The response is this navigation's, not
-           the outgoing document's, and §7.5.11's abort of that document (nav_navigate_to_peer) cancels the
-           document's own fetches, among which a register still held here would be counted. §7.4 step 14's
-           response is the host's own, so a throw completion is a host that answered a network request with
+        /* The register is taken as soon as every field above is read, since nothing below reads it. §7.4 step
+           14's response is the host's own, so a throw completion is a host that answered a network request with
            something other than the network's answer. */
         {
             int completion = ENGINE_COMPLETION_NORMAL;
