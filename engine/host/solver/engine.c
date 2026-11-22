@@ -471,27 +471,10 @@ static uint64_t reply_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, co
 
 static void reply_arrived(Flow *f, JSValueConst e);
 
-/* The due point of `e`, the async park its trail row answers, made the later of its own and the row's arrival: the
-   recorded path took the reply at the first point both had passed, so its replay lands it there. */
-static void reply_trail_due(Flow *f, JSValueConst e)
-{
-    const ReplyTrailRow *row = reply_trail_row_of(f->trail, pending_get_int(e, PEND_SLOT));
-
-    DCHECK(row != NULL && reply_trail_id(row) == (uint64_t)pending_get_int(e, PEND_REPLY_ID) &&
-               pending_get_int(e, PEND_DUE) > 0,
-           "a park answered from its trail has no row naming its record, or no due point");
-    if (reply_trail_clock(row) > pending_get_int(e, PEND_DUE)) pending_set_int(e, PEND_DUE, reply_trail_clock(row));
-}
-
-/* Answers the park `e` from the record `id` reply_trail_recorded stamped (reply_trail_due says where it lands). */
-static void reply_trail_answer(JSContext *ctx, Flow *f, JSValueConst e, uint64_t id)
-{
-    DCHECK(id != 0 && (uint64_t)pending_get_int(e, PEND_REPLY_ID) == id,
-           "a park was answered from a record reply_trail_recorded did not stamp on it");
-    engine_reply_owe(ctx, f, e);
-    reply_trail_due(f, e);
-    pending_set(e, PEND_VALUE, reply_record_reply(ctx, reply_record_by_id(id)));
-    reply_arrived(f, e);
+/* Whether `e` is a park or a send rendezvous reply_trail_recorded or host_trail_recorded stamped from its trail and
+   its record has not yet arrived (engine_trail_land). */
+static int trail_owed(JSValueConst e) {
+    return pending_get_int(e, PEND_REPLY_ID) != 0 && !pending_get_int(e, PEND_HAVE_VALUE);
 }
 
 /* flow_decline_fork's half: `f`'s path takes the refusal on `e`, its reason `reason`. Only the zone's refusals are
@@ -776,8 +759,9 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        engine here, past §4.1's upgrade and blocking steps, which is the point a request fire reads. */
     case SCHEME_FETCH_NETWORK:
         request_observe_park(ctx, &sf);
+        /* A park its trail answers waits for its record as for the zone's answer (engine_trail_land). */
         if (recorded) {
-            reply_trail_answer(ctx, f, e, recorded);
+            engine_reply_owe(ctx, f, e);
             free(up_url);
             return;
         }
@@ -1526,50 +1510,6 @@ static uint64_t host_trail_recorded(JSContext *ctx, Flow *f, JSValueConst e, con
     return id;
 }
 
-/* Whether `e` is a send rendezvous host_trail_recorded stamped and nothing has answered yet. */
-static int host_trail_owed(JSValueConst e) {
-    return pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && pending_get_int(e, PEND_REPLY_ID) != 0 &&
-           !pending_get_int(e, PEND_HAVE_VALUE);
-}
-
-/* Answers `f`'s send rendezvous `e`, which host_trail_owed holds of, from its record, as the zone's answer is written
-   (host_answer): a send's answer is the network's, so its completion is normal and it names no timeline. A record of
-   a null body is the network error, which a send's taker reads as one. */
-static void host_trail_answer(JSContext *ctx, Flow *f, JSValueConst e) {
-    DCHECK(host_trail_owed(e), "a rendezvous was answered from its trail that no trail row stamped, or answered twice");
-    pending_set(e, PEND_VALUE, reply_record_reply(ctx, reply_record_by_id((uint64_t)pending_get_int(e, PEND_REPLY_ID))));
-    pending_set(e, PEND_COMPLETION, JS_NewInt32(ctx, ENGINE_COMPLETION_NORMAL));
-    pending_set(e, PEND_ANSWER_WORLD, JS_NULL);
-    pending_set(e, PEND_ANSWER_MARKS, JS_NULL);
-    reply_arrived(f, e);
-    flow_clear_host_owed(f);
-}
-
-/* Blocking send rendezvous the step running now stamped from its trail, answered when it returns. */
-static int g_trail_sync_opened;
-
-/* Answers each blocking send rendezvous its trail stamped, after the step that asked returned, which is the first
-   moment the zone could have answered it: the blocked flow's path stands still until the answer, so where its path
-   takes it does not depend on when. */
-static void host_trail_answer_blocked(JSContext *ctx) {
-    Flow *f;
-    int n_ans = 0;
-
-    if (!g_trail_sync_opened) return;
-    for (int k = 0; (f = flow_at(k)) != NULL; k++)
-        for (int i = 0, n = JS_IsUndefined(f->pending) ? 0 : pending_count(f->pending); i < n; i++) {
-            JSValue p = pending_entry(f->pending, i);
-
-            if (host_trail_owed(p) && !pending_get_int(p, PEND_ASYNC)) {
-                host_trail_answer(ctx, f, p);
-                n_ans++;
-            }
-            JS_FreeValue(ctx, p);
-        }
-    DCHECKF(n_ans == g_trail_sync_opened, "%d blocking sends were stamped from their trails in the step that just "
-            "returned and %d were found to answer", g_trail_sync_opened, n_ans);
-    g_trail_sync_opened = 0;
-}
 
 /* The ask half of engine_host_request: the rendezvous on the running flow's register, named `op`, and its id. */
 static uint32_t host_request_ask(JSContext *ctx, const char *op) {
@@ -1598,7 +1538,7 @@ static uint32_t host_request_ask(JSContext *ctx, const char *op) {
        branch fork moves one and not the other. */
     pending_set_int(e, PEND_REQ, id);
     pending_set_int(e, PEND_REQ_HOST, id);
-    if (host_op_is_send(op) && host_trail_recorded(ctx, f, e, op)) g_trail_sync_opened++;
+    if (host_op_is_send(op)) (void)host_trail_recorded(ctx, f, e, op);
     JS_FreeValue(ctx, e);
     /* The machine's name is unique on its own register: engine_host_answered and engine_host_take search this
        flow only and return the first match, so two HOSTREQs under one name would hand one machine the other's
@@ -1666,13 +1606,6 @@ static uint32_t host_request_make_async(JSContext *ctx, uint32_t id, JSValueCons
        (pending_land_due), as a fetch()'s does, never when the zone wrote it. */
     engine_reply_owe(ctx, f, e);
     pending_mark_async(f->pending, e);
-    /* A send its trail stamped is no longer the step's to answer after it: its record lands at the later of its due
-       point and the recorded arrival (reply_trail_due). */
-    if (host_trail_owed(e)) {
-        g_trail_sync_opened--;
-        reply_trail_due(f, e);
-        host_trail_answer(ctx, f, e);
-    }
     JS_FreeValue(ctx, e);
     DCHECK(!flow_blocked(f), "an async host rendezvous left its flow blocked — the flow is meant to run on while "
                              "the zone fetches");
@@ -10474,6 +10407,43 @@ static void engine_trail_arrivals(Flow *f) {
     f->trail_seen = last;
 }
 
+/* The records `f`'s trail answers for its parks and send rendezvous (trail_owed), each arriving between steps once
+   `f`'s reply clock has reached the clock its row was taken at: the recorded path took it at the first step boundary
+   after the zone answered, and the replay passes the same boundaries. It then lands as the zone's answer does: on a
+   park at its due point, on a rendezvous as host_answer writes it (normal completion, no timeline, a null-body record
+   being the network error both takers read). `waiting` is whether `f`'s step just returned host-owed: its clock
+   stands still until an answer, so a record it waits on that its row places later is a replay that left its path. */
+static void engine_trail_land(JSContext *ctx, Flow *f, int waiting) {
+    int64_t now;
+
+    if (!f->resume_armed || JS_IsUndefined(f->pending)) return;
+    now = engine_reply_clock(f);
+    for (int i = 0, n = pending_count(f->pending); i < n; i++) {
+        JSValue e = pending_entry(f->pending, i);
+        const ReplyTrailRow *row;
+
+        if (!trail_owed(e)) { JS_FreeValue(ctx, e); continue; }
+        row = reply_trail_row_of(f->trail, pending_get_int(e, PEND_SLOT));
+        DCHECK(row != NULL && reply_trail_id(row) == (uint64_t)pending_get_int(e, PEND_REPLY_ID),
+               "a park stamped from its trail names a record no row of its slot names");
+        DCHECKF(!waiting || reply_trail_clock(row) <= now || pending_get_int(e, PEND_DUE) == 0 ||
+                    pending_get_int(e, PEND_DUE) > now,
+                "a replay waits at reply clock %lld for a reply its recorded path took at %lld — the recorded path "
+                "was not waiting there, so the replay left it", (long long)now, (long long)reply_trail_clock(row));
+        if (reply_trail_clock(row) <= now) {
+            pending_set(e, PEND_VALUE, reply_record_reply(ctx, reply_record_by_id(reply_trail_id(row))));
+            if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ) {
+                pending_set(e, PEND_COMPLETION, JS_NewInt32(ctx, ENGINE_COMPLETION_NORMAL));
+                pending_set(e, PEND_ANSWER_WORLD, JS_NULL);
+                pending_set(e, PEND_ANSWER_MARKS, JS_NULL);
+            }
+            reply_arrived(f, e);
+            flow_clear_host_owed(f);
+        }
+        JS_FreeValue(ctx, e);
+    }
+}
+
 /* The work this slice has banked. The scheduler loop asks it between steps, where the running flow's standing
    count has been banked by the step's close. */
 static int64_t engine_slice_work(void) { return g_service_work - g_slice_work0; }
@@ -17059,6 +17029,7 @@ static int engine_sched_slice(void) {
                 if (flow_site_served(cur) == 0) g_pick_fresh[cls][0]++;
             }
             engine_trail_arrivals(cur);
+            engine_trail_land(ctx, cur, 0);
             int r = flow_step(ctx, cur);
             /* The work retired since the step's last poll is the step's own (core/timing/thread_work.h): banked on
                its clock here, while it is still the running flow, so a task's end moment does not depend on
@@ -17565,10 +17536,10 @@ static int engine_sched_slice(void) {
                        "refused entry is a different, legal state)");
                 flow_set_host_owed(cur);
             }
-            /* The engine answers as host for an address with no bytes, after the mark it clears, and a blocking send
-               from its trail. */
+            /* The engine answers as host for an address with no bytes, after the mark it clears, and what the
+               flow's trail answers (engine_trail_land). */
             host_requests_decline_unaddressed();
-            host_trail_answer_blocked(ctx);
+            if (cur) engine_trail_land(ctx, cur, r == FLOW_STEP_OWED);
             /* Nothing is cleared by progress: no step can answer another flow's wait, since every kind on the
                register (a fetch reply, an external script's text, a synchronous request's answer, a routed record,
                a cross-agent operation) is filled by the host, which does not run until this slice returns.
