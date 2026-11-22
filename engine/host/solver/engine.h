@@ -60,9 +60,9 @@ typedef enum { DYN_PAGE_SCRIPT = 0, DYN_JAVASCRIPT_URL, DYN_CROSS_AGENT_OP,
 void engine_queue_fetched_script(uint32_t doc, const char *body, size_t body_n, const char *url);
 /* Queue a `<script>` element's inline program at the tail of the running flow's sequence. HTML §4.12.1.1
    "Processing model"'s "execute the script element" switches on the element's type, so the row carries
-   `stype` and flow_step routes it to §8.1.4.4's classic or module run. Callers are the three ways a document
-   other than the session's gets inline programs: a child navigable (core/frame/navigable.c), a joined
-   document (engine_join_document) and an element page code inserted (core/html/html_script.c).
+   `stype` and flow_step routes it to §8.1.4.4's classic or module run. Callers are the two ways a document
+   other than the session's gets inline programs: a child navigable (core/frame/navigable.c) and an element
+   page code inserted (core/html/html_script.c).
    The tail is §4.12.1.1's position for parsed scripts and for every module or external destination; only an
    inline classic script a page inserted or wrote runs in place, nested in the operation that prepared it
    (core/dom/element.c's tree-steps machine, core/html/document_write.c's paused write). The task source is
@@ -451,19 +451,6 @@ int engine_census_emit(struct ResultCensus *keep);
  * the frontier left behind is a set of snapshots and nothing is dropped. After DONE it does nothing. */
 void engine_sched_end(void);
 
-/* Join a second document of this agent (`qjs_join`): its scripts run on the frontier already running. An
- * instance is an origin-keyed agent cluster with one event loop, and a host-handed document is built at the
- * baseline, unlike an HTML §7.3.1.3 "Child navigables" document, which is built inside its creating flow and
- * whose scripts that flow queues (core/frame/navigable.c). A flow is a timeline of the whole agent, so the
- * document's programs are appended to every flow on the frontier (asserted non-empty) and no flow is added;
- * nothing runs here, and no second session starts.
- * `cctx` is that document's realm, where its programs compile, and is asserted to be the realm `doc` names.
- * Requires a live session and a document other than the session's (asserted).
- * `bodies`/`srcs`/`types`/`n` are the document's §4.12.1 inventory (core/loader/document_scripts.h) in
- * document order, copied, because the host read them once and nothing owns them past this call. `sched[i]` is
- * entry i's §4.12.1.1 schedule (required, asserted). `els[i]` is entry i's `script` element, borrowed, because
- * it names a node of the handed-over tree, which outlives the rows. `arrival` is how this document was reached
- * (engine_set_arrival), so every flow takes that navigation's marks. */
 /* Puts the heap and the document back at the agent's baseline for a host act that builds there: the flow
  * the scheduler holds across a yield (engine_sched_slice returns without switching it out) is switched out,
  * and the next slice picks as a session's first one does. A host-handed document's realm, tree and time
@@ -472,13 +459,17 @@ void engine_sched_end(void);
  * and no flow running (the host's own time). */
 void engine_host_baseline(void);
 
-void engine_join_document(JSContext *cctx, uint32_t doc, char **bodies, char **srcs,
-                          const ScriptType *types, const ScriptSchedule *sched, lxb_dom_element_t **els,
-                          int n, EngineArrival arrival);
-/* The same join for an HTML document the host opened a load for (core/loader/document_parse_task.h's
- * document_parse_task_new): `parse`, its networking task, is queued into every flow on the frontier and into
- * every timeline minted from the baseline after this call, so each timeline builds the tree and runs its scripts
- * as its parser reaches them. `parse` is borrowed; the requirements are engine_join_document's. */
+/* Join a second document of this agent (`qjs_join`): its scripts run on the frontier already running. An
+ * instance is an origin-keyed agent cluster with one event loop, and a host-handed document is built at the
+ * baseline, unlike an HTML §7.3.1.3 "Child navigables" document, which is built inside its creating flow and
+ * whose scripts that flow queues (core/frame/navigable.c). A flow is a timeline of the whole agent, so `parse`,
+ * the document's networking task (core/loader/document_parse_task.h's document_parse_task_new), is owed to every
+ * flow on the frontier (asserted non-empty) and to every timeline minted from the baseline after this call, each
+ * queueing it at a boundary of its own step, and no flow is added: each timeline builds the tree and runs its
+ * scripts as its parser reaches them.
+ * `cctx` is that document's realm, asserted to be the realm `doc` names; `parse` is borrowed. Requires a live
+ * session and a document other than the session's (asserted). `arrival` is how this document was reached
+ * (engine_set_arrival), so every flow takes that navigation's marks. */
 void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst parse, EngineArrival arrival);
 /* Request the RAM-to-disk park. The host sees the pressure; the engine takes it at the first slice that schedules
    flows (a collection owed or standing takes the steps before it, each a collector slice answering

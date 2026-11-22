@@ -923,7 +923,7 @@ typedef struct Flow {
     unsigned char *op_open;
     int64_t *op_at;
     int op_log_n, op_done;
-    /* The documents joined to this agent (engine.c's engine_join_document) that this timeline is owed and has not
+    /* The documents joined to this agent (engine.c's engine_join_document_parse) that this timeline is owed and has not
        taken, oldest first, each as its world-registry handle, whose name the park writes, beside the point on its
        reply clock it is due at (engine_reply_due at the join, or at the seed of a timeline minted after it), so a
        take lands at the first boundary past it on the path whatever the slicing. Owned, copied at a fork. */

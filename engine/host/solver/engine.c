@@ -1085,16 +1085,14 @@ typedef struct RootScript {
     lxb_dom_element_t *el;
 } RootScript;
 static RootScript *g_root_scripts;
-/* The documents joined to this agent during the session (engine_join_document), each with the table its rows are
-   laid from and its arrival's marks, kept for every take: a timeline takes a join at a boundary of its own step
-   (flow_join_take), a rebuild takes it again where its path did, and a timeline minted from the baseline afterwards
-   is owed it. Freed where the session ends, with the root's table. */
+/* The documents joined to this agent during the session (engine_join_document_parse), each with its parse task and
+   its arrival's marks, kept for every take: a timeline takes a join at a boundary of its own step (flow_join_take),
+   a rebuild takes it again where its path did, and a timeline minted from the baseline afterwards is owed it. Freed
+   where the session ends, with the root's table. */
 typedef struct {
     uint32_t doc;
     EngineArrival arrival;
-    RootScript *rows;
-    int n;
-    JSValue parse;              /* its parse task (engine_join_document_parse), owned; undefined for a row seed */
+    JSValue parse;              /* its parse task, owned */
     JSTaskHandle parse_handle;  /* the one handle every timeline's copy of that task carries */
 } JoinedSeed;
 static JoinedSeed *g_joins;
@@ -8823,8 +8821,7 @@ static int engine_act_drive_resume(JSContext *ctx, Flow *f) {
    Named residual. Not covered: the element reads this park makes (script_csp_meta's nonce slot and `integrity`, and
    Fetch §4.3's `blob:` lookup) are answered under whichever DOM delta is applied when the row is created, which for
    an @S candidate flow (created at the pick with the outgoing flow still switched in) is not the new flow's own.
-   engine_join_document's rows are created at baseline (qjs_join asks engine_host_baseline first). The policy
-   half is unaffected: a policy container is written once at creation and not COW-captured. Next diff builds:
+   The policy half is unaffected: a policy container is written once at creation and not COW-captured. Next diff builds:
    creation at baseline for the candidate site, as the session's seeding and cold_resume have. Absence shows as: a page that writes
    `s.integrity` or `s.nonce` onto a markup `<script src>` and reaches a detected sink, where the candidate's
    request is admitted or refused on an attribute value its own baseline run never had. */
@@ -9053,9 +9050,8 @@ static void engine_queue(uint32_t doc, const char *body, size_t body_n, DynKind 
     engine_queue_el(doc, body, body_n, kind, stype, url, src, NULL, /*parser_inserted*/0);
 }
 
-/* A document's script inventory appended as rows of one flow's sequence: the root document's seeding
-   (flow_set_seed_hook) and a joined document's arrival in each flow are the same operation on two documents. HTML
-   §4.12.1.1's order is the sequence's order: a row whose source text is here is a program queued in place, one
+/* A document's script inventory appended as rows of one flow's sequence, at the root document's seeding
+   (flow_set_seed_hook). HTML §4.12.1.1's order is the sequence's order: a row whose source text is here is a program queued in place, one
    still owed its bytes is a DYN_SCRIPT_SRC row in place holding its address and stopping the flow there. `urls`
    are §4.12.1.1's encoding-parsed addresses, resolved once per element by the caller, whose document they belong
    to. Which shape a row takes is asked of its body, not its address: HTML §8.1.4.1 Scripts gives a script source
@@ -9136,9 +9132,9 @@ static void engine_seed_scripts(Flow *f, uint32_t doc, const RootScript *rows, i
                element: every row came out of document_exec_scripts' walk of a parsed document, so an element here
                was placed by that document's parser, and rows without one are the host's synthesized list.
                Named residual. Not covered: a row whose element did not come from a parser's walk; none exists
-               (both builders fill `el` from a script inventory, and the joined one asserts every row has one),
-               but the reading is an inference from the table's contract. Next diff builds: a `parser_ins` column
-               on RootScript, written by both builders from what the host said. Absence shows as: a builder
+               (the one builder fills `el` from a script inventory), but the reading is an inference from the
+               table's contract. Next diff builds: a `parser_ins` column on RootScript, written by the builder
+               from what the host said. Absence shows as: a builder
                accepting an element for a row no parser produced grades that row's program load `observed`. */
             engine_queue_into(f, doc, addr, DYN_SCRIPT_SRC, rows[i].type, NULL, NULL,
                               TASK_SOURCE_NOT_A_TASK, rows[i].el,
@@ -9370,8 +9366,8 @@ static long g_joins_taken, g_joins_replayed;
 
 /* The running flow `f` takes the join flow_join_due answered for: the navigation's marks, as a timeline holding a
    peer's answer takes the asker's; the document's navigable in this timeline's event loop walk, which a timeline
-   before its take does not reach; and the document's rows laid after the flow's own in the document's order or its
-   parse task queued, so the rows' requests take the path's next slots here, at the boundary its path reached. */
+   before its take does not reach; and its parse task queued, so the requests its parse makes take the path's next
+   slots here, at the boundary its path reached. */
 static void flow_join_take(Flow *f)
 {
     const int replay = f->join_done < f->join_log_n;
@@ -9393,8 +9389,7 @@ static void flow_join_take(Flow *f)
     f->join_done++;
     flow_take_peer_marks(f, arrival_marks(seed->arrival));
     navigable_list_peer_parented(g_sess_ctx, document_window_proxy(doc_realm(seed->doc)));
-    engine_seed_scripts(f, seed->doc, seed->rows, seed->n);
-    if (!JS_IsUndefined(seed->parse)) join_parse_task(f, seed);
+    join_parse_task(f, seed);
     decide_arrival_landed(JOIN_TAKEN, join_what(doc));
     g_joins_taken++;
     if (replay) g_joins_replayed++;
@@ -9660,9 +9655,8 @@ void engine_queue_fetched_script(uint32_t doc, const char *body, size_t body_n, 
 
 /* The row a `<script>` element put there: the same position plus the element's type, since §4.12.1.1's "execute
    the script element" switches on it and flow_step routes to §8.1.4.4's run a classic script or run a module
-   script. Its callers are the three ways a non-session Document of this agent gets its inline programs: a child
-   navigable (core/frame/navigable.c), a joined document (engine_join_document) and an element page code inserted
-   (core/html/html_script.c). The tail is §4.12.1.1's answer for every destination a module or `src` element
+   script. Its callers are the two ways a non-session Document of this agent gets its inline programs: a child
+   navigable (core/frame/navigable.c) and an element page code inserted (core/html/html_script.c). The tail is §4.12.1.1's answer for every destination a module or `src` element
    reaches: the list for after parsing and the in-order as-soon-as-possible list hold their elements in order, and
    the as-soon-as-possible set has no position (§13.2.7 waits for it only before the load event). The one
    destination that is not the tail, immediate execution, is no row: the operation that prepared the element runs
@@ -11832,8 +11826,8 @@ static int flow_step(JSContext *ctx, Flow *f) {
             /* The routed deliveries this flow was handed, before the arms that find their tasks on the queue. One
                per step, oldest first: each becomes a §9.3.3 task at the receiving Window, so tasks are enqueued in
                post order and the scheduler re-ranks between them. */
-            /* A document joined to the agent, before the deliveries, which may be addressed to it: its rows or its
-               parse task join this timeline here, at a boundary its replay meets again. */
+            /* A document joined to the agent, before the deliveries, which may be addressed to it: its parse task
+               joins this timeline here, at a boundary its replay meets again. */
             if (nu.arm == NEXT_DOCUMENT_JOIN) {
                 g_step_unit = STEP_UNIT_DOCUMENT_JOIN; flow_join_take(f); return 0; }
             if (nu.arm == NEXT_ROUTED_DELIVERY) {
@@ -13971,14 +13965,7 @@ static void engine_session_close(void) {
     }
     g_root_n = 0;
     g_root_n_held = g_root_n_awaited = g_root_n_refused = 0;   /* the arms go back with the total they partition */
-    for (int j = 0; j < g_joins_n; j++) {
-        for (int i = 0; i < g_joins[j].n; i++) {
-            free(g_joins[j].rows[i].url);
-            if (g_joins[j].rows[i].body) dyn_body_unref(g_joins[j].rows[i].body);
-        }
-        free(g_joins[j].rows);
-        JS_FreeValue(g_sess_ctx, g_joins[j].parse);
-    }
+    for (int j = 0; j < g_joins_n; j++) JS_FreeValue(g_sess_ctx, g_joins[j].parse);
     free(g_joins);
     g_joins = NULL;
     g_joins_n = 0;
@@ -16176,8 +16163,8 @@ void engine_sched_begin(JSContext *ctx, char **bodies, char **srcs, const Script
        el's node document." Resolved once, here, because the standard computes this url once per element and uses
        it for both things this engine asks of it, §8.1.4.2's fetch and, for a module, the record's [[HostDefined]]
        identity; two derivations would ask the host for one address and key the module map by another. The
-       document's realm answers (the assert above makes it `ctx`); every other document's scripts arrive through
-       engine_join_document, which resolves against its own realm. Once per session, not per flow: flows are
+       document's realm answers (the assert above makes it `ctx`); every other document's scripts are prepared by its
+       own parse, in its own realm. Once per session, not per flow: flows are
        created throughout the session (a cold-resumed replay, an @S candidate), and resolving at the seed would
        re-ask under whichever delta was applied, so a `<base href>` one flow wrote would re-point another flow's
        bundle. */
@@ -16425,103 +16412,11 @@ static void join_owe_every_flow(uint32_t doc, int flows)
  * neither timeline would ever hold both documents' writes.
  * Each timeline is owed the document and takes it at a boundary of its own step (flow_join_take), a stub when its
  * pick rebuilds or restores it; a timeline minted from the baseline after this call is owed it at its seed
- * (engine_seed_root_flow). The table is kept in g_joins for every take.
- * Named residual. Not covered: an order the agent's event loop allows. A flow's sequence has one cursor, so these
- * rows run after the flow's remaining rows of other documents, and a parser-blocking script of one document holds
- * another's. Next diff builds: a cursor per document in the flow's sequence. Absence shows as: a joined document's
- * script running only once an earlier document's pending script has arrived. */
-void engine_join_document(JSContext *cctx, uint32_t doc, char **bodies, char **srcs,
-                          const ScriptType *types, const ScriptSchedule *sched, lxb_dom_element_t **els,
-                          int n, EngineArrival arrival) {
-    RootScript *rows;
-    int i, rown = 0, flows = flow_count();
-
-    arrival_check(arrival, "a joined document's arrival");
-    DCHECK(g_sess_live, "a document was joined to an instance with no live session");
-    DCHECK(cctx != NULL, "a document was joined with no realm to compile its programs in");
-    DCHECK(doc != 0, "a document was joined naming no document (the world registry's NONE)");
-    DCHECK(doc != g_sess_doc,
-           "the session's own document was joined to its agent a second time — its scripts are already the "
-           "frontier's");
-    DCHECK(doc_realm(doc) == cctx,
-           "a document was joined naming a realm that is not the one it answers with");
-    DCHECK(n == 0 || (bodies != NULL && srcs != NULL && types != NULL && sched != NULL && els != NULL),
-           "a document was joined with a script inventory missing one of its five columns (bodies, srcs, types, "
-           "sched, els)");
-
-    /* A referenced instance keeps its last timeline resting rather than finishing (engine_set_referenced), and
-       the zone joins only into an instance a peer references, so an empty frontier is a join with no timeline to
-       arrive in. */
-    DCHECK(flows > 0,
-           "a document was joined to an agent with no timeline on its frontier — the trusted zone joins only into "
-           "an instance a peer references, whose last timeline rests instead of finishing");
-    /* The same table shape as the root document's seed, built here because §4.12.1.1's encoding-parse belongs to
-       this document: §8.1.3.2 "Environment settings objects"' API base URL is the joined document's, so
-       `<script src=app.js>` in a document at `/app/child.html` is `/app/app.js`. `cctx`, the joined document's
-       realm, is what the parse is asked of; the session's root realm would fetch a joined document's bundle from
-       another document's directory. One row shape, one seeding function, one set of asserts. */
-    rows = n ? (RootScript *)reclaim_calloc((size_t)n, sizeof(RootScript)) : NULL;
-    CHECK(n == 0 || rows != NULL,
-          "engine: OOM building a joined document's script table — without it the document is parsed, given a "
-          "realm and never executes a line, which is indistinguishable from a document that had no scripts");
-    for (i = 0; i < n; i++) {
-        DCHECK(script_type_is_sequenced(types[i]),
-               "a joined document's script inventory holds a row of a type no sequence holds — "
-               "document_exec_scripts drops speculation rules and the null type before they become rows");
-        DCHECK(bodies[i] != NULL || srcs[i] != NULL,
-               "a joined document's script inventory holds an entry with neither source text nor an address — "
-               "§4.12.1.1's \"if url is failure … fire an event named error at el, and return\" means such an "
-               "element runs no script and takes no position, so a row that is nothing is one every flow "
-               "would park on and never fill");
-        /* And the element, borrowed from the tree the host handed over: §4.12.1.1's "execute the script element"
-           switches on el, and a joined document's `currentScript` is as observable as the root's. */
-        DCHECK(els[i] != NULL,
-               "a joined document's script inventory holds a row with no `script` element — every row is one "
-               "element of one parsed tree");
-        rows[rown].el = els[i];
-        rows[rown].type = types[i];
-        rows[rown].sched = sched[i];
-        /* The address first, for every row that has one, as in the root document's build: source text and base
-           URL are two independent items of one script (§8.1.4.1 "Scripts"), so a row handed over with its response
-           still carries the address §8.1.4.2 makes its base URL. A `src` that does not parse is a refused row,
-           which the seed makes the row that fires `error` at el. */
-        if (srcs[i]) {
-            rows[rown].url = script_src_absolute(cctx, srcs[i], strlen(srcs[i]));
-            if (!rows[rown].url) {
-                rows[rown].refused = 1;
-                rows[rown].body = dyn_body_new(srcs[i], strlen(srcs[i]));
-                CHECK(rows[rown].body, "engine: OOM copying a joined document's refused `src` into its row");
-                rown++;
-                continue;
-            }
-        }
-        /* The copy is made once, here, and every timeline of this document references it: the row's body is the
-           shared program text (solver/dyn_body.h), so this document's bundle is in the instance once however many
-           flows hold it and however many arms they fork. The length is the `strlen` for the root document's reason: an inline
-           `<script>`'s text off a parsed tree, in which HTML §13.2.5.4 "Script data state" has turned a U+0000
-           into U+FFFD (engine_sched_begin). */
-        if (bodies[i]) {
-            rows[rown].body = dyn_body_new(bodies[i], strlen(bodies[i]));
-            CHECK(rows[rown].body,
-                  "engine: OOM copying a joined document's program into its script table");
-        }
-        rown++;
-    }
-    /* The table outlives the call, as the root's does: every take lays its rows (flow_join_take).
-       engine_queue_into copies each address and takes its own reference on each body, so the session's end gives
-       this copy back. */
-    {
-        JoinedSeed *grown = realloc(g_joins, (size_t)(g_joins_n + 1) * sizeof *grown);
-
-        CHECK(grown != NULL, "engine: OOM recording a joined document for the timelines minted after it");
-        g_joins = grown;
-        g_joins[g_joins_n++] = (JoinedSeed){ doc, arrival, rows, rown, JS_UNDEFINED, 0 };
-    }
-    join_owe_every_flow(doc, flows);
-}
-
-/* See engine.h. engine_join_document's fan-out, with the document's parse task as the one item each take queues:
-   HTML §7.5.2's networking task. */
+ * (engine_seed_root_flow). The parse task, each take's one item, is kept in g_joins for every take.
+ * Named residual. Not covered: an order the agent's event loop allows. A flow's sequence has one cursor, so the rows
+ * this document's parse queues run after the flow's remaining rows of other documents, and a parser-blocking script
+ * of one document holds another's. Next diff builds: a cursor per document in the flow's sequence. Absence shows as:
+ * a joined document's script running only once an earlier document's pending script has arrived. */
 void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst parse, EngineArrival arrival) {
     int flows = flow_count();
     JoinedSeed *grown;
@@ -16538,7 +16433,7 @@ void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst pars
     CHECK(grown != NULL, "engine: OOM recording a joined document for the timelines minted after it");
     g_joins = grown;
     seed = &g_joins[g_joins_n++];
-    *seed = (JoinedSeed){ doc, arrival, NULL, 0, JS_DupValue(cctx, parse), JS_NewTaskHandle(JS_GetRuntime(cctx)) };
+    *seed = (JoinedSeed){ doc, arrival, JS_DupValue(cctx, parse), JS_NewTaskHandle(JS_GetRuntime(cctx)) };
     join_owe_every_flow(doc, flows);
 }
 

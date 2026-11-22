@@ -166,6 +166,14 @@ void xml_tree_place_created(lxb_dom_node_t *root, DomParseRootKind kind,
    gone. It asserts no residue, because the residue is what those ends mean. */
 void          xml_tree_build_destroy(XmlTreeBuild *b);
 void          xml_tree_build_abandon(XmlTreeBuild *b);
+/* A fork's copy for a sibling arm: the walks, the scope, the character run and the template record copied, the
+   entity shared (its bytes are immutable and every name the walks hold borrows them), and the node pointers kept,
+   since both arms' trees hold every node created before the fork. `claim` states the copy's owner in the flow
+   that runs it, before its first step; `release` frees a build whose flow was torn down while it was not switched
+   in, asserting nothing about the tree. */
+XmlTreeBuild *xml_tree_build_clone(const XmlTreeBuild *b);
+void          xml_tree_build_claim(XmlTreeBuild *b);
+void          xml_tree_build_release(XmlTreeBuild *b);
 
 /* HAS [1] MATCHED TO THE LAST BYTE OF THE ENTITY? False until the root element has closed AND the `Misc*`
    after it has been read to the end — core/xml/xml_document.h's own answer, carried through. It is what a

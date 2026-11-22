@@ -69,5 +69,14 @@ lxb_status_t     xml_document_load_finish(XmlDocumentLoad *load);
    LEFT WHERE IT STANDS: whoever owns the Document decides what becomes of it, exactly as they do for a failed
    parse, and a loader that emptied it would be deciding a consequence that is not its own. */
 void             xml_document_load_abort(XmlDocumentLoad *load);
+/* The step for a driver whose Document has its realm: HTML §14.2's preparation at a `script` end tag reports the
+   immediate execution it owes in `script` (empty on entry), and the driver runs it before the next step. */
+void             xml_document_load_step_to_script(XmlDocumentLoad *load, ScriptImmediate *script);
+/* A fork's copy for a sibling arm (its parse copied, core/xml/xml_parse.h), whose walks are claimed by the flow
+   that takes its first step; and the release of an arm torn down while its flow is not switched in, which writes
+   into no tree. Both arms' trees hold the nodes the load names (its partial tree's discard cursor, a `script`
+   whose preparation is owed), since they were created before the fork. */
+XmlDocumentLoad *xml_document_load_clone(const XmlDocumentLoad *load);
+void             xml_document_load_release(XmlDocumentLoad *load);
 
 #endif

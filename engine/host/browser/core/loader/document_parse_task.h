@@ -46,7 +46,6 @@ int document_parse_task_run(DocumentParseTask *t, JSStepHdr *hdr, JSValue in, JS
 /* What the arm owns while its load stands, for the driver's visit; nothing once it has ended. */
 void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit *v);
 void document_parse_task_fini(JSContext *ctx, DocumentParseTask *t);
-const char *document_parse_task_unforkable(const DocumentParseTask *t);
 
 /* A host-loaded document's parse: the root before the session, or a document joined to the agent during it. The
    host created `dom`, gave it its realm `ctx` and navigable, and opened `load` over it with no flow switched in,

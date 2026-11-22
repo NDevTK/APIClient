@@ -127,6 +127,11 @@ bool xml_parse_finish(XmlParse *p, XmlParseReport *report);
    same reason a failed parse's is — whoever owns the Document decides that, and here that is whoever abandoned
    the load. */
 void xml_parse_abort(XmlParse *p);
+/* A fork's copy of an open parse for a sibling arm, its owner stated by `claim` in the flow that steps it, and
+   the release of a parse whose flow was torn down while it was not switched in (core/xml/xml_tree.h's three). */
+XmlParse *xml_parse_clone(const XmlParse *p);
+void      xml_parse_claim(XmlParse *p);
+void      xml_parse_release(XmlParse *p);
 
 /* THE COMPLETE PARSE — begin, step to the end, finish — for the consumers that have no flow to yield to.
    HTML §8.5.1 `parseFromString` and XMLHttpRequest §3.6.6 "set a document response" are both reached from a

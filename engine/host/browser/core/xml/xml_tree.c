@@ -19,14 +19,27 @@
 #include "check.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
+/* The entity's bytes, which the reader, the open element stack and the declaration borrow: one copy per parse,
+   held by every fork's build, immutable, freed with its last holder. */
+typedef struct {
+    size_t refs;
+    char   bytes[];
+} XmlTreeEntity;
+
+static void xml_tree_entity_unref(XmlTreeEntity *e)
+{
+    DCHECK(e != NULL && e->refs > 0, "an XML entity was released by a build that holds no reference to it");
+    if (--e->refs == 0) free(e);
+}
+
 struct XmlTreeBuild {
     lxb_dom_document_t *doc;
     lxb_dom_node_t     *root_parent;   /* where [1] `document`'s own children go */
     lxb_dom_node_t     *current;       /* the innermost open element, or `root_parent` at depth 0 */
     lxb_dom_node_t     *closed;        /* the element the LAST step's end tag closed, or NULL — see the header */
     DomParseRootKind    kind;
-    XmlCharReader       r;             /* walks `entity` */
-    char               *entity;        /* this build's own copy of the entity — see the header */
+    XmlCharReader       r;             /* walks `entity->bytes` */
+    XmlTreeEntity      *entity;        /* this build's copy of the entity, shared with its forks' copies */
     XmlDocumentWalk    *walk;
     XmlNsScope         *scope;
     char               *text;          /* the §2.4/§4.1 run being coalesced — see the header */
@@ -246,10 +259,11 @@ XmlTreeBuild *xml_tree_build_create(lxb_dom_document_t *doc, lxb_dom_node_t *par
     b->root_parent = parent;
     b->current = parent;
     b->kind = kind;
-    b->entity = lexbor_malloc(len ? len : 1);
+    b->entity = lexbor_malloc(sizeof *b->entity + (len ? len : 1));
     CHECK(b->entity != NULL, "OOM copying the entity an XML tree build reads");
-    memcpy(b->entity, text, len);
-    xml_char_reader_init(&b->r, b->entity, len);
+    b->entity->refs = 1;
+    memcpy(b->entity->bytes, text, len);
+    xml_char_reader_init(&b->r, b->entity->bytes, len);
     b->walk = xml_document_walk_create();
     CHECK(b->walk != NULL, "OOM creating the XML §2.1 [1] document walk");
     b->scope = xml_ns_scope_create();
@@ -278,7 +292,7 @@ void xml_tree_build_destroy(XmlTreeBuild *b)
            "to and a declared root that no longer names the document");
     xml_document_walk_destroy(b->walk);
     xml_ns_scope_destroy(b->scope);
-    free(b->entity);
+    xml_tree_entity_unref(b->entity);
     free(b->text);
     free(b->tpl);
     free(b);
@@ -296,7 +310,51 @@ void xml_tree_build_abandon(XmlTreeBuild *b)
        ROOT owns, never nodes of its own. */
     xml_document_walk_abandon(b->walk);
     xml_ns_scope_abandon(b->scope);
-    free(b->entity);
+    xml_tree_entity_unref(b->entity);
+    free(b->text);
+    free(b->tpl);
+    free(b);
+}
+
+XmlTreeBuild *xml_tree_build_clone(const XmlTreeBuild *b)
+{
+    XmlTreeBuild *c;
+
+    DCHECK(b != NULL && !b->failed, "a fork copied an XML tree build that had stopped at an error");
+    c = lexbor_malloc(sizeof *c);
+    CHECK(c != NULL, "OOM copying an XML tree build for a fork's sibling arm");
+    *c = *b;
+    b->entity->refs++;
+    c->walk = xml_document_walk_clone(b->walk);
+    c->scope = xml_ns_scope_clone(b->scope);
+    c->text = NULL;
+    if (b->text_cap) {
+        c->text = lexbor_malloc(b->text_cap);
+        CHECK(c->text != NULL, "OOM copying an XML tree build's character run for a fork");
+        memcpy(c->text, b->text, b->text_len);
+    }
+    c->tpl = NULL;
+    if (b->tpl_cap) {
+        c->tpl = lexbor_malloc(b->tpl_cap * sizeof *c->tpl);
+        CHECK(c->tpl != NULL, "OOM copying an XML tree build's template contents for a fork");
+        memcpy(c->tpl, b->tpl, b->tpl_n * sizeof *c->tpl);
+    }
+    return c;
+}
+
+void xml_tree_build_claim(XmlTreeBuild *b)
+{
+    DCHECK(b != NULL, "an XML tree build was claimed through no pointer");
+    xml_document_walk_claim(b->walk);
+    xml_ns_scope_claim(b->scope);
+}
+
+void xml_tree_build_release(XmlTreeBuild *b)
+{
+    if (b == NULL) return;
+    xml_document_walk_release(b->walk);
+    xml_ns_scope_release(b->scope);
+    xml_tree_entity_unref(b->entity);
     free(b->text);
     free(b->tpl);
     free(b);

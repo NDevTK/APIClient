@@ -87,11 +87,6 @@ void document_parse_task_fini(JSContext *ctx, DocumentParseTask *t)
     if (t->load) html_script_exec_release(ctx, &t->exec);
 }
 
-const char *document_parse_task_unforkable(const DocumentParseTask *t)
-{
-    return t->load ? document_load_unforkable(t->load) : NULL;
-}
-
 /* Each document's open, taken on the baseline with no flow switched in: the arm every timeline starts from. A
    document's parse task runs in its Document's realm, which names the open it adopts. Appended as documents
    arrive (the root before the session, a joined one during it), released at the agent's end. */
@@ -118,8 +113,8 @@ typedef struct {
     DocumentParseTask parse;
 } RootParseState;
 
-#define ROOT_PARSE_ALGORITHM "HTML §7.5.2 \"Loading HTML documents\" or §7.5.4 \"Loading text documents\"'s parse " \
-                             "of a document the host loaded"
+#define ROOT_PARSE_ALGORITHM "HTML §7.5.2 \"Loading HTML documents\", §7.5.3 \"Loading XML documents\" or §7.5.4 " \
+                             "\"Loading text documents\"'s parse of a document the host loaded"
 #define ROOT_PARSE_STAGES(X) \
     X(ROOT_PARSE_ADOPT, "this timeline's arm of the open the host made on the baseline") \
     X(ROOT_PARSE_FILL, "HTML §7.5.2: fill the parser's input byte stream, one rest unit per entry, then §13.2.7") \
@@ -192,17 +187,11 @@ static JSValue js_root_parse_fini(JSContext *ctx, void *st, bool take_result)
     return JS_UNDEFINED;
 }
 
-static const char *js_root_parse_unforkable(const void *st)
-{
-    return document_parse_task_unforkable(&((const RootParseState *)st)->parse);
-}
-
 static const JSTrampStepDef js_root_parse_def = { sizeof(RootParseState), js_root_parse_step, js_root_parse_fini, 0,
                                                   .catches_abrupt = 1,   /* the paused script's throw is reported */
                                                   .visit = js_root_parse_visit,
                                                   .algorithm = ROOT_PARSE_ALGORITHM,
                                                   .steps = ROOT_PARSE_STEPS,
-                                                  .unforkable = js_root_parse_unforkable,
                                                   .host_steps = 1 /* minted only as a seeded task's callee */ };
 
 JSValue document_parse_task_new(JSContext *ctx, lxb_html_document_t *dom, DocumentLoad *load)
@@ -216,9 +205,6 @@ JSValue document_parse_task_new(JSContext *ctx, lxb_html_document_t *dom, Docume
     DCHECK(document_realm_of(lxb_dom_interface_node(dom)) == ctx,
            "a parse task was made in a realm that is not its Document's — the task runs in the realm that defined "
            "it, and §13.2.6.4.8's scripts run in the Document's");
-    DCHECK(document_load_unforkable(load) == NULL,
-           "a parse task was made over a load with no per-arm halves — every timeline takes its own arm of the "
-           "baseline open, and only the HTML and text arms have them");
     if (g_opens_n == g_opens_cap) {
         int cap = g_opens_cap ? 2 * g_opens_cap : 2;
         BaselineOpen *grown = realloc(g_opens, (size_t)cap * sizeof *grown);

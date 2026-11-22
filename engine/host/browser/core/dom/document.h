@@ -166,9 +166,8 @@ void document_install(JSContext *ctx, JSValueConst global, lxb_html_document_t *
    builds: those steps as insertion steps. How its absence shows: a markup `<base href>` after a
    `<link rel=stylesheet href=relative>` resolves the link against that base. */
 void document_parsed(JSContext *ctx, lxb_html_document_t *dom);
-/* The same for a tree whose parse ran no insertion steps — a host parsed it before the realm existed (main.c's
-   non-HTML roots and joined documents, test_forced.c, wpt_runner.c) or privately (a child's initial
-   about:blank) — so HTML §4.2.5.3's and HTML §4.2.5.1's `<meta>` steps and §4.8.5's iframe post-connection steps
+/* The same for a tree whose parse ran no insertion steps — a host parsed it before the realm existed
+   (test_forced.c, wpt_runner.c) or privately (a child's initial about:blank) — so HTML §4.2.5.3's and HTML §4.2.5.1's `<meta>` steps and §4.8.5's iframe post-connection steps
    run here too, in their place among the others. */
 void document_parsed_unstepped(JSContext *ctx, lxb_html_document_t *dom);
 

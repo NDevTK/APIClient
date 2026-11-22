@@ -176,6 +176,11 @@ XmlNsScope *xml_ns_scope_create(void);
    the tree builder and has no way to tell a document that ended from one that was stopped. */
 void        xml_ns_scope_destroy(XmlNsScope *s);
 void        xml_ns_scope_abandon(XmlNsScope *s);
+/* A fork's copy for a sibling arm: the bindings in scope, their bytes copied into the copy's own arena, and the
+   frames. `claim` and `release` are core/xml/xml_element.h's. */
+XmlNsScope *xml_ns_scope_clone(const XmlNsScope *s);
+void        xml_ns_scope_claim(XmlNsScope *s);
+void        xml_ns_scope_release(XmlNsScope *s);
 
 /* §6.1's scope, entered at the beginning of a start-tag and left at the end of the corresponding end-tag; "in
    the case of an empty tag, the scope is the tag itself", so an empty-element tag pushes and pops around its

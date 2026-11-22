@@ -149,6 +149,49 @@ void xml_element_walk_abandon(XmlElementWalk *w)
     element_walk_free(w);
 }
 
+XmlElementWalk *xml_element_walk_clone(const XmlElementWalk *w)
+{
+    XmlElementWalk *c;
+    size_t i, n;
+
+    /* No owner test: a copy reads its source, which a sibling flow or the baseline owns. */
+    DCHECK(w != NULL, "an XML element walk was copied through no pointer");
+    c = xml_element_walk_create();
+    n = lexbor_array_obj_length(w->open);
+    for (i = 0; i < n; i++) {
+        XmlOpenElement *e = lexbor_array_obj_push(c->open);
+
+        CHECK(e != NULL, "the XML element stack of a fork's copy could not be grown");
+        *e = *(const XmlOpenElement *)lexbor_array_obj_get(w->open, i);
+    }
+    c->tag = w->tag;
+    c->tag.atts = NULL;
+    if (w->tag.att_n) {
+        c->tag.atts = lexbor_malloc(w->tag.att_n * sizeof *c->tag.atts);
+        CHECK(c->tag.atts != NULL, "a fork's copy of an XML start-tag's attributes could not be allocated");
+        for (i = 0; i < w->tag.att_n; i++) {
+            c->tag.atts[i] = w->tag.atts[i];
+            c->tag.atts[i].value = lexbor_malloc(w->tag.atts[i].value_len + 1);
+            CHECK(c->tag.atts[i].value != NULL, "a fork's copy of an XML attribute value could not be allocated");
+            memcpy(c->tag.atts[i].value, w->tag.atts[i].value, w->tag.atts[i].value_len + 1);
+        }
+    }
+    c->empty_end = w->empty_end;
+    c->stopped = w->stopped;
+    return c;
+}
+
+void xml_element_walk_claim(XmlElementWalk *w)
+{
+    DCHECK(w != NULL, "an XML element walk was claimed through no pointer");
+    w->owner = flow_running();
+}
+
+void xml_element_walk_release(XmlElementWalk *w)
+{
+    if (w) element_walk_free(w);
+}
+
 size_t xml_element_depth(const XmlElementWalk *w)
 {
     assert_owner(w);

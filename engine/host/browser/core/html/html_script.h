@@ -309,14 +309,18 @@ HtmlScriptParserMetadata html_script_parser_metadata(const lxb_dom_element_t *el
  * condition on it at all ("If the active speculative HTML parser is null, then prepare the script element
  * script"), so the door prepares and `html_script_prepare` reaches step 18 in its place.
  *
- * Named residual. Not covered: a root or joined document is parsed before it is given its realm (main.c), so
- * this door returns at its realm test for that markup's `<script>` elements, which leave the parse with `already
- * started` false, and core/loader/document_scripts.c's inventory runs them; a child navigable's Document has its
- * realm before its parse and its load runs what this door pauses at (core/frame/navigable.c). Next diff builds:
- * the root's and the joined document's fills inside the boot flow, with the frontier key read off a tokenize-only
- * scan of the response bytes before it. Absence shows as: a root document's markup `<script>` reached a second
- * time (moved, or re-inserted before a reference child) runs again. */
+ * Named residual. Not covered: the WPT runner's top-level document and test_forced.c's page fixtures are parsed
+ * before they are given their realm, so this door returns at its realm test for that markup's `<script>`
+ * elements, which leave the parse with `already started` false, and core/loader/document_scripts.c's inventory
+ * runs them; every other Document has its realm before its parse, and its load runs what this door reports
+ * (core/loader/document_parse_task.h). Next diff builds: those two hosts' parses in flows, as main.c's. Absence
+ * shows as: such a document's markup `<script>` reached a second time (moved, or re-inserted before a reference
+ * child) runs again. */
 void html_script_parser_inserted(lxb_dom_node_t *script);
+/* The same door's preparation, reporting into `imm` (empty on entry) the immediate execution it owes rather than
+   pausing an HTML tokenizer: HTML §14.2 "Parsing XML documents"' step at a `script` end tag, whose XML load hands
+   the report to its driver (core/loader/xml_document.h). */
+void html_script_parser_prepare(lxb_dom_node_t *script, ScriptImmediate *imm);
 
 /* HTML §13.2.6.4.8 'The "text" insertion mode' — "An end-of-file token: … If the current node is a script
    element, then set its already started to true." A `<script>` the input stream ended inside runs nothing, in
@@ -369,10 +373,9 @@ void html_script_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char 
  * `onerror` a bundle hangs its fallback host off never runs. A non-NULL answer is malloc'd and OWNED BY THE
  * CALLER.
  *
- * ONE COPY, HERE, because there are FOUR ways a `<script src>` reaches a loader in this engine — an element a
- * SCRIPT inserted (this file's html_script_prepare), a child navigable's parsed Document
- * (core/frame/navigable.c), a document joined to this agent (solver/engine.c's engine_join_document) and the
- * SESSION document's own inventory (solver/engine.c's engine_sched_begin, read by both the flow's fetch park
+ * ONE COPY, HERE, because there are several ways a `<script src>` reaches a loader in this engine — an element
+ * a SCRIPT inserted or a parser prepared (this file's html_script_prepare), a child navigable's parsed Document
+ * (core/frame/navigable.c) and the SESSION document's own inventory (solver/engine.c's engine_sched_begin, read by both the flow's fetch park
  * and the module compile's map key). Three of them had grown their own identical private copy of these lines,
  * which is three places for a step the standard states once to drift; the fourth had no copy at all, and that
  * is the defect this became a component to fix — the session document's sequence carried `src` as the RAW

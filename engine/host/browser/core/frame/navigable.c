@@ -2204,21 +2204,11 @@ static JSValue js_nav_load_fini(JSContext *ctx, void *st, bool take_result)
     return JS_UNDEFINED;
 }
 
-/* Why this machine must not be forked now: a text or XML load holds a handle with no per-arm halves
-   (core/loader/document_load.h). An HTML load is forkable at every item. */
-static const char *js_nav_load_unforkable(const void *st)
-{
-    const NavLoadState *s = st;
-
-    return document_parse_task_unforkable(&s->parse);
-}
-
 static const JSTrampStepDef js_nav_load_def = { sizeof(NavLoadState), js_nav_load_step, js_nav_load_fini, 0,
                                                 .catches_abrupt = 1,   /* the paused script's throw is reported */
                                                 .visit = js_nav_load_visit,
                                                 .algorithm = NAV_LOAD_ALGORITHM,
                                                 .steps = NAV_LOAD_STEPS,
-                                                .unforkable = js_nav_load_unforkable,
                                                 .host_steps = 1 /* minted only as a queued task's callee */ };
 static int g_nav_load_stepid = -1;
 

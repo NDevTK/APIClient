@@ -725,9 +725,7 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
         /* A MODULE TRAVELS THIS ROUTE NOW, and the row is what carries it: the flow's dynamic sequence has a
            ScriptType per entry (solver/flow.h's `dyn_type`), so flow_step evaluates an injected
            `<script type=module>` with §8.1.4.4 "Calling scripts"'s run-a-module-script rather than handing the
-           page's own `import` to the classic entry and taking a SyntaxError back from a parser that is fine.
-           The DCHECK that stood here aborted the whole engine on that markup — one of three, with
-           core/frame/navigable.c's and solver/engine.c's engine_join_document, all three naming that column. */
+           page's own `import` to the classic entry and taking a SyntaxError back from a parser that is fine. */
         /* STEP 14 — "If parser document is non-null, then set el's parser document back to parser document and
            SET EL'S FORCE ASYNC TO FALSE." It is the SECOND half of a round trip and the net of the pair is what
            is written here: step 4 sets force async TRUE for a parser-inserted element with no `async`
@@ -840,10 +838,10 @@ void html_script_prepare(JSContext *ctx, lxb_dom_element_t *el, bool parser_inse
        engine computed and there is nothing here for a DCHECK to stand on. §4.2.3's other half is the
        violation report, which this engine emits for no caller of this check; that is a gap the check itself
        owns rather than this site.
-       Named residual. Not covered: the inline `<script>` elements of a document parsed before it has a realm
-       (main.c's non-HTML roots and joined documents, test_forced.c, wpt_runner.c), whose rows
-       core/loader/document_scripts.c's inventory runs instead. A child navigable's markup and main.c's HTML root
-       reach this line: each Document has its realm before its parse. Next diff builds: those documents parsed
+       Named residual. Not covered: the inline `<script>` elements of a document a test host parses before it has
+       a realm (test_forced.c, wpt_runner.c), whose rows core/loader/document_scripts.c's inventory runs instead.
+       A child navigable's markup and main.c's documents reach this line: each Document has its realm before its
+       parse. Next diff builds: those documents parsed
        inside their timelines, after which this check governs their markup with nothing here to change. Absence
        shows as: such a document under `script-src 'self'` runs its own inline `<script>` programs, while a
        byte-identical program the page inserts is refused at this line. */
@@ -1101,7 +1099,7 @@ void html_script_end_of_file(lxb_dom_node_t *script)
     script_set_already_started(ctx, script);
 }
 
-void html_script_parser_inserted(lxb_dom_node_t *script)
+void html_script_parser_prepare(lxb_dom_node_t *script, ScriptImmediate *imm)
 {
     JSContext *ctx;
 
@@ -1123,21 +1121,27 @@ void html_script_parser_inserted(lxb_dom_node_t *script)
        so moving it into a live document ran it — the launder a browser's step ordering forbids.
        A DOCUMENT NO REALM HAS EVER REACHED still returns, for html_script_end_of_file's reason and not for
        step 18's: there is no wrapper to write the flag on, and nothing can read it either. */
+    DCHECK(imm != NULL && imm->text == NULL, "a parser's script preparation was handed a report that is full");
     ctx = document_realm_of(script);
     if (!ctx) return;
     /* §13.2.6.4.4 'The "in head" insertion mode' sets the element's force async to false at its creation (HTML
        §14.2 states the same of the XML parser). Stamped here, the first moment the element's realm is in hand:
        between its start tag and this end tag the tokenizer is in script data and no script can read it. */
     script_set_force_async(ctx, script, false);
-    {
-    ScriptImmediate imm;
     /* "PREPARE THE SCRIPT ELEMENT SCRIPT", and it is PARSER-INSERTED — §13.2.6.4.4 'The "in head" insertion
        mode' set this element's parser document when it created it, which is the fact steps 4 and 14 turn on and
        which decides whether a `<script src>` with no `async` attribute is a parser-blocking script or a member
        of the in-order ASAP list. HTML §14.2 "Parsing XML documents" states the same of ITS parser in the same
        breath as the end tag — "it must have its parser document set and its force async set to false" — so the
        XML caller passes true here for the standard's own reason and not by analogy with this one. */
-    html_script_prepare(ctx, lxb_dom_interface_element(script), /*parser_inserted*/true, &imm);
+    html_script_prepare(ctx, lxb_dom_interface_element(script), /*parser_inserted*/true, imm);
+}
+
+void html_script_parser_inserted(lxb_dom_node_t *script)
+{
+    ScriptImmediate imm = { NULL, 0, NULL, SCRIPT_TYPE_NONE };
+
+    html_script_parser_prepare(script, &imm);
     /* …and its last step, "immediately execute the script element el, even if other scripts are already
        executing", which for a parser-inserted inline classic script happens inside §13.2.6.4.8 'The "text"
        insertion mode' with the insertion point just before the next input character. The tokenizer is a C loop
@@ -1145,7 +1149,6 @@ void html_script_parser_inserted(lxb_dom_node_t *script)
        the rest (html_parse_document_write_to_script); the run is the request element.c's tree-steps machine
        makes for an inserted script. */
     if (imm.text) html_parse_pause_at_script(script, &imm);
-    }
 }
 
 /* ---- HTML §4.12.1.1's STEP 36, AND THE "execute the script element" IT REACHES ------------------------------

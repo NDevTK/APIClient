@@ -182,6 +182,33 @@ void xml_document_walk_abandon(XmlDocumentWalk *w)
     free(w);
 }
 
+XmlDocumentWalk *xml_document_walk_clone(const XmlDocumentWalk *w)
+{
+    XmlDocumentWalk *c;
+
+    /* No owner test: a copy reads its source, which a sibling flow or the baseline owns. */
+    DCHECK(w != NULL, "an XML document walk was copied through no pointer");
+    c = lexbor_malloc(sizeof *c);
+    CHECK(c != NULL, "a fork's copy of the XML document walk could not be allocated");
+    *c = *w;
+    c->element = xml_element_walk_clone(w->element);
+    return c;
+}
+
+void xml_document_walk_claim(XmlDocumentWalk *w)
+{
+    DCHECK(w != NULL, "an XML document walk was claimed through no pointer");
+    w->owner = flow_running();
+    xml_element_walk_claim(w->element);
+}
+
+void xml_document_walk_release(XmlDocumentWalk *w)
+{
+    if (!w) return;
+    xml_element_walk_release(w->element);
+    free(w);
+}
+
 bool xml_document_ended(const XmlDocumentWalk *w)
 {
     assert_owner(w);

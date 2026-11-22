@@ -95,6 +95,7 @@ struct XmlDocumentLoad {
     lxb_dom_node_t      *discard;   /* XML_LOAD_DISCARD's cursor: a node of the partial tree, or its root */
     XmlParseReport       report;
     uint8_t              phase;
+    bool                 unclaimed;   /* a fork's copy whose walks name no flow until its first step */
 };
 
 XmlDocumentLoad *xml_document_load_begin(lxb_html_document_t *document, DomParseRootKind root_kind,
@@ -126,6 +127,7 @@ XmlDocumentLoad *xml_document_load_begin(lxb_html_document_t *document, DomParse
     l->script_pending = NULL;
     l->discard   = NULL;
     l->phase     = XML_LOAD_PARSE;
+    l->unclaimed = false;
     memset(&l->report, 0, sizeof(l->report));
     l->parse = xml_parse_begin(lxb_dom_interface_document(document), l->root, root_kind,
                                (const char *)xml, size);
@@ -138,7 +140,17 @@ bool xml_document_load_ended(const XmlDocumentLoad *load)
     return load->phase == XML_LOAD_DONE;
 }
 
-void xml_document_load_step(XmlDocumentLoad *load)
+/* A fork's copy names no flow until the flow holding it first acts on it. */
+static void xml_document_load_claim(XmlDocumentLoad *load)
+{
+    if (!load->unclaimed) return;
+    if (load->parse) xml_parse_claim(load->parse);
+    load->unclaimed = false;
+}
+
+/* One item. `script` is the driver's report of §14.2's preparation (empty on entry), or NULL for a load with no
+   driver to run what a preparation owes (html_script_parser_inserted's pause then names that driver). */
+static void xml_document_load_item(XmlDocumentLoad *load, ScriptImmediate *script)
 {
     size_t n;
 
@@ -146,6 +158,7 @@ void xml_document_load_step(XmlDocumentLoad *load)
     DCHECK(load->phase != XML_LOAD_DONE,
            "an HTML §7.5.3 load was stepped after it had nothing left to do — xml_document_load_ended is what "
            "a driver's loop tests, and asking past it is a driver that did not");
+    xml_document_load_claim(load);
 
     switch (load->phase) {
     case XML_LOAD_PARSE:
@@ -156,17 +169,14 @@ void xml_document_load_step(XmlDocumentLoad *load)
            first-class flow and states outright that there is no `while(JS_ExecutePendingJob)` loop, so a drain
            written here would be the second scheduler §THERE-IS-NO-GRIND forbids. That is why the two actions
            are two steps and not one: expressing "checkpoint, then prepare" needs a position between them.
-           NAMED RESIDUAL — the checkpoint OFFERS the queued reaction flows a turn and does not GUARANTEE they
-           take one before this load resumes, because ordering between flows is the WFQ's and this load holds
-           no priority over it. WHAT IS NOT COVERED: a reaction queued by an earlier `script` of this same
-           parse, which the standard has settled before the next `script` is prepared. WHAT THE NEXT DIFF
-           BUILDS: a run-these-before-that ordering the scheduler owns (never a drain here). HOW ITS ABSENCE
-           SHOWS: two `script` elements in one XML document where the second observes a promise the first
-           settled — the second reads it unsettled, and only there. It is unreachable while the preparation
-           below returns at HTML §4.12.1.1 step 18 (see it), because then no script of this parse runs to queue one:
-           the two become live together, which is why they are one residual and not two. */
+           A script this parse ran performed its own checkpoint in its clean up (HTML §8.1.4.4), so what this
+           return leaves to the scheduler is what the parse's inserts queued since.
+           Named residual. Not covered: a microtask the parse's own inserts queued (a MutationObserver's notify)
+           is not performed before the preparation. Next diff builds: the driver's step_checkpoint_run stage
+           before it, shared with HTML §13.2.6.4.8's at a `script` end tag. Absence shows as: an observer's
+           callback for parsed nodes running after the next script rather than before it. */
         if (load->script_pending != NULL) {
-            lxb_dom_node_t *script = load->script_pending;
+            lxb_dom_node_t *script_node = load->script_pending;
 
             load->script_pending = NULL;
             /* HTML §13.2.6.4.8 'The "text" insertion mode' AND §14.2 REACH THE SAME BODY, because they state
@@ -174,13 +184,10 @@ void xml_document_load_step(XmlDocumentLoad *load)
                "prepare the script element" runs with `parser document` non-null. One capability, one
                implementation — core/html/html_script.h owns which of HTML §4.12.1.1's five destinations the element
                takes, and an XML document's script must not answer that question in a second place.
-               A child navigable's load prepares here: its Document has its realm before the parse
-               (core/frame/navigable.c), so an inline script owed an immediate execution reaches
-               html_parse_pause_at_script, whose crash names the pausable driver this XML load does not have. A
-               root or joined document is parsed before its realm, so its scripts return at HTML §4.12.1.1 step 18
-               ("if scripting is disabled for el, then return": no browsing context yet) and
-               core/loader/document_scripts.h inventories them, as for an HTML root. */
-            html_script_parser_inserted(script);
+               A driver whose Document has its realm (core/loader/document_parse_task.h) takes the immediate
+               execution the preparation owes in `script` and runs it before the next item. */
+            if (script) html_script_parser_prepare(script_node, script);
+            else        html_script_parser_inserted(script_node);
             return;
         }
         if (!xml_parse_ended(load->parse)) {
@@ -276,6 +283,37 @@ void xml_document_load_step(XmlDocumentLoad *load)
           "switch are one list and something wrote a value that is in neither");
 }
 
+void xml_document_load_step(XmlDocumentLoad *load)
+{
+    xml_document_load_item(load, NULL);
+}
+
+void xml_document_load_step_to_script(XmlDocumentLoad *load, ScriptImmediate *script)
+{
+    DCHECK(script != NULL && script->text == NULL, "an XML load's pausable step was handed no empty report");
+    xml_document_load_item(load, script);
+}
+
+XmlDocumentLoad *xml_document_load_clone(const XmlDocumentLoad *load)
+{
+    XmlDocumentLoad *c;
+
+    DCHECK(load != NULL && load->phase != XML_LOAD_DONE, "a fork copied an HTML §7.5.3 load that had ended");
+    c = lexbor_malloc(sizeof *c);
+    CHECK(c != NULL, "OOM copying an HTML §7.5.3 load for a fork's sibling arm");
+    *c = *load;
+    c->parse = load->parse ? xml_parse_clone(load->parse) : NULL;
+    c->unclaimed = true;
+    return c;
+}
+
+void xml_document_load_release(XmlDocumentLoad *load)
+{
+    DCHECK(load != NULL, "xml_document_load_release was asked of no load");
+    if (load->parse) xml_parse_release(load->parse);
+    free(load);
+}
+
 lxb_status_t xml_document_load_finish(XmlDocumentLoad *load)
 {
     DCHECK(load != NULL, "xml_document_load_finish was asked of no load");
@@ -299,6 +337,7 @@ lxb_status_t xml_document_load_finish(XmlDocumentLoad *load)
 void xml_document_load_abort(XmlDocumentLoad *load)
 {
     DCHECK(load != NULL, "xml_document_load_abort was asked of no load");
+    xml_document_load_claim(load);
     /* THE PHASES AFTER THE PARSE HAVE NOTHING TO ABANDON — the discard and §7.5.3's inline report each act on
        the TREE, which this does not touch, so the only thing an abandoned §7.5.3 load still holds is an open
        tree build. §14.2's owed preparation is DROPPED WITH THE LOAD AND THAT IS THE CORRECT END: the flow that

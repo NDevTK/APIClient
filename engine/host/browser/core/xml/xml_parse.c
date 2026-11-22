@@ -223,6 +223,31 @@ void xml_parse_abort(XmlParse *p)
     free(p);
 }
 
+XmlParse *xml_parse_clone(const XmlParse *p)
+{
+    XmlParse *c;
+
+    DCHECK(p != NULL, "xml_parse_clone was asked of no parse");
+    c = lexbor_malloc(sizeof *c);
+    CHECK(c != NULL, "OOM copying an XML parse for a fork's sibling arm");
+    *c = *p;
+    c->b = xml_tree_build_clone(p->b);
+    return c;
+}
+
+void xml_parse_claim(XmlParse *p)
+{
+    DCHECK(p != NULL, "xml_parse_claim was asked of no parse");
+    xml_tree_build_claim(p->b);
+}
+
+void xml_parse_release(XmlParse *p)
+{
+    DCHECK(p != NULL, "xml_parse_release was asked of no parse");
+    xml_tree_build_release(p->b);
+    free(p);
+}
+
 bool xml_parse_document(lxb_dom_document_t *doc, lxb_dom_node_t *parent, DomParseRootKind kind,
                         const char *text, size_t len, XmlParseReport *report)
 {

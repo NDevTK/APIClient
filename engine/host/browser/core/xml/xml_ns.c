@@ -161,6 +161,47 @@ void xml_ns_scope_abandon(XmlNsScope *s)
     ns_scope_free(s);
 }
 
+static const char *arena_dup(XmlNsScope *s, const char *p, size_t len);
+
+XmlNsScope *xml_ns_scope_clone(const XmlNsScope *s)
+{
+    XmlNsScope *c;
+    size_t i, n;
+
+    /* No owner test: a copy reads its source, which a sibling flow or the baseline owns. */
+    DCHECK(s != NULL, "a namespace scope stack was copied through no pointer");
+    c = xml_ns_scope_create();
+    n = lexbor_array_obj_length(s->bindings);
+    for (i = 0; i < n; i++) {
+        const XmlNsBinding *b = lexbor_array_obj_get(s->bindings, i);
+        XmlNsBinding *d = lexbor_array_obj_push(c->bindings);
+
+        CHECK(d != NULL, "the namespace bindings of a fork's copy could not be grown");
+        *d = *b;
+        if (b->prefix) d->prefix = arena_dup(c, b->prefix, b->prefix_len);
+        if (b->ns) d->ns = arena_dup(c, b->ns, b->ns_len);
+    }
+    n = lexbor_array_obj_length(s->frames);
+    for (i = 0; i < n; i++) {
+        size_t *f = lexbor_array_obj_push(c->frames);
+
+        CHECK(f != NULL, "the namespace frames of a fork's copy could not be grown");
+        *f = *(const size_t *)lexbor_array_obj_get(s->frames, i);
+    }
+    return c;
+}
+
+void xml_ns_scope_claim(XmlNsScope *s)
+{
+    DCHECK(s != NULL, "a namespace scope stack was claimed through no pointer");
+    s->owner = flow_running();
+}
+
+void xml_ns_scope_release(XmlNsScope *s)
+{
+    if (s) ns_scope_free(s);
+}
+
 void xml_ns_push(XmlNsScope *s)
 {
     size_t *frame;

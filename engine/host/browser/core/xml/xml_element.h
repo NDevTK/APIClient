@@ -199,6 +199,13 @@ XmlElementWalk *xml_element_walk_create(void);
    document with a `parsererror` in it, not a caller giving up. */
 void            xml_element_walk_destroy(XmlElementWalk *w);
 void            xml_element_walk_abandon(XmlElementWalk *w);
+/* A fork's copy for a sibling arm, standing where `w` stands: the open stack (its names borrow the entity, which
+   the copy shares) and the last start-tag's values, copied. Its owner is stated by `claim`, which the arm's
+   first step calls in the flow that runs it; `release` frees a walk for a flow torn down while it is not
+   switched in. */
+XmlElementWalk *xml_element_walk_clone(const XmlElementWalk *w);
+void            xml_element_walk_claim(XmlElementWalk *w);
+void            xml_element_walk_release(XmlElementWalk *w);
 
 /* HOW MANY ELEMENTS ARE OPEN, WHICH IS ALSO HOW A CALLER KNOWS THE [39] IT ASKED FOR IS FINISHED. Zero before
    the first item and zero again after the last, and the walk asserts that nobody asks for an item after that —

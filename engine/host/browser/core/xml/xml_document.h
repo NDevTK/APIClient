@@ -138,6 +138,11 @@ XmlDocumentWalk *xml_document_walk_create(void);
    successfully), and the flow driving the parse being gone. */
 void             xml_document_walk_destroy(XmlDocumentWalk *w);
 void             xml_document_walk_abandon(XmlDocumentWalk *w);
+/* A fork's copy for a sibling arm, with its [39] walk copied (core/xml/xml_element.h's clone, claim and
+   release, which these extend over both walks). */
+XmlDocumentWalk *xml_document_walk_clone(const XmlDocumentWalk *w);
+void             xml_document_walk_claim(XmlDocumentWalk *w);
+void             xml_document_walk_release(XmlDocumentWalk *w);
 
 /* HAS [1] MATCHED TO THE LAST BYTE OF THE ENTITY? False until the root element has closed AND the `Misc*`
    after it has been read to the end. It is what a caller's loop tests, exactly as `xml_element_depth(w) == 0`

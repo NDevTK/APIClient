@@ -134,19 +134,18 @@ void document_load_abort(DocumentLoad *load);
    so a fork copies it (core/html/html_parser_snapshot.h); `arm_open` records the open, `step_to_script` puts the
    state back, fills one unit stopping after a `script` end tag whose preparation owes an immediate execution (its
    report in `script`, empty on entry), and records what it left, and `finish_arm` closes. The text arm takes the
-   same record and stops at no script (HTML §13.2.5.5 PLAINTEXT state prepares none); the XML arm takes none. */
+   same record and stops at no script (HTML §13.2.5.5 PLAINTEXT state prepares none). The XML arm's record is its
+   load, which a fork copies whole (core/loader/xml_document.h), so it leaves `snap` and `epoch` unwritten, and
+   its step stops after HTML §14.2's preparation of a `script` element owes an immediate execution. */
 void document_load_arm_open(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
 void document_load_step_to_script(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch,
                                   ScriptImmediate *script);
 lxb_status_t document_load_finish_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
 /* HTML §13.2.7 "The end"'s abort a parser for this arm's parse, steps 3 and 8: the stream is stopped with no EOF
-   and the load destroyed. An XML arm is never forked, so its load is the only one and document_load_abort ends
-   it. */
+   and the load destroyed; an XML arm's copy of its parse stops where it stands. */
 void document_load_abort_arm(JSContext *ctx, DocumentLoad *load, JSValue *snap, uint64_t *epoch);
-/* Why this load cannot be forked now, or NULL; a JSTrampStepDef.unforkable answer for its driver. */
-const char *document_load_unforkable(const DocumentLoad *load);
-/* Whether a load of arm `arm` has per-arm halves (the HTML and text arms, which fill one HTML parser), so each
-   timeline parses it from the baseline open rather than the host building the tree before any flow. */
+/* Whether a load of arm `arm` has per-arm halves, which every arm with a loader (HTML, XML, text) has, so each
+   timeline parses it from the baseline open. */
 bool document_load_type_has_arms(DocumentLoadType arm);
 /* A fork's copy of the load and an arm's release of it, which leaves the stream open for a sibling (the
    Document's destruction releases what no arm finished). */
