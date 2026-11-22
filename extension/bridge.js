@@ -4587,7 +4587,7 @@ function xhrRecordRefusal(q, raw) {
 async function engineFetchXhr(eng, rec, doc, signal, onBodyRead) {
   DCHECK(signal instanceof AbortSignal,
          "an XMLHttpRequest send reached the fetch relay with no abort signal — engineIssue owns one per send, " +
-         "and a `fetch.cancel` notice naming its rendezvous ends the send through it");
+         "and the instance's retirement ends the send through it");
   /* The request record is the engine's, crossing as JSON so it carries its types, and so input: a record
      xhrRecordRefusal refuses retires the instance and is never sent. The method arrives normalized (Fetch
      §2.2.1 Methods; XHR §3.5.1 The open() method runs "normalize a method"). */
@@ -4780,8 +4780,8 @@ function engineIssue(eng, key, start, deliver, pair, reach) {
          "streamed head is provided under");
   if (eng._inflight.has(key)) return;
   /* The record enters the map before the call suspends, so the next round, re-listing the same request,
-     sees it in flight. `controller` ends the send when the engine says no flow is owed its rendezvous
-     (engineCancel), or when the instance retires.
+     sees it in flight. `controller` ends the send when the instance retires; the engine never takes a send
+     back, since it hands each to this zone at its park (solver/engine.c's host_send_hand).
      `ordinal` is its place in the order a round hands landed answers over in. */
   /* A `fetch()` park (`pair`) is streamed: its head and each body record are records the engine takes as they
      land (engineDeliverStreamRecord), under the `stream` token minted here. */
@@ -4792,7 +4792,7 @@ function engineIssue(eng, key, start, deliver, pair, reach) {
                                 reach: pair === null ? null : reach, head: null,
                                 chunks: [] });
   eng._inflight.set(key, rec);
-  /* A read the wire answers after the send was cancelled belongs to no record. The record's key moves once its
+  /* A read the wire answers after the instance retired belongs to no record. The record's key moves once its
      head is provided, so the test reads it off the record. */
   const live = () => eng._inflight.get(rec.key) === rec;
   const onHead = (h) => { if (live()) { rec.head = h; replyStreamHead(rec, h.headers); } };
@@ -4811,44 +4811,27 @@ function engineIssue(eng, key, start, deliver, pair, reach) {
 }
 /* The in-flight key of a request, from the identity its answer is delivered under: the seven fields of a
    park (`engine_provide`, `engine_decline`), or the rendezvous id of a host request (`engine_host_answer`),
-   whichever operation it carries, since one id is one rendezvous. The issue sites and engineCancel both key
-   through here, so a cancel names the send it ends. */
+   whichever operation it carries, since one id is one rendezvous. */
 function inflightKey(identity) {
   DCHECK(Array.isArray(identity) && (identity.length === 1 || identity.length === 7) &&
          identity.every((x) => typeof x === "string"),
          "a request identity is neither a rendezvous id nor a park's seven fields: " + JSON.stringify(identity));
   return (identity.length === 1 ? "req\n" : "fetch\n") + identity.join("\n");
 }
-/* Fetch §2 Infrastructure's "abort a fetch controller" or "terminate", on the zone's side: the two are one act
-   here, since both leave the controller canceled and an abort's error is the page's. The engine's
-   `fetch.cancel` notice says no flow is owed the rendezvous `id` (solver/engine.c's engine_host_withdraw and
-   engine_host_terminate); a park is never withdrawn, since its request was handed to this zone at the park.
-   The send ends through its signal, which aborts the wire's platform fetch (lib/wire.js), and it leaves the
-   in-flight set, so a reply that landed meanwhile is never delivered and a later request of the same key is
-   issued anew. A key not in flight was cancelled before any round issued it. */
-function engineCancel(eng, id) {
-  const key = inflightKey([id]);
-  const rec = eng._inflight.get(key);
-  if (rec === undefined) return;
-  rec.cancelled = true;
-  eng._inflight.delete(key);
-  rec.controller.abort();
-}
 /* The delivering half, which the engine's park is waiting for. It hands over every answer the wire has
    produced, in announcement order, a streamed one record by record as each lands, and never waits: the engine
    takes each at its due point on the asking flow's path (lib/reply-schedule.js). It returns how many registers it
    filled, progress like `wpt_net_pump`'s return. A record leaves the in-flight set here, not when bytes land, so a
    landed reply not yet handed over still refuses a re-issue.
-   Nothing else runs on this instance while the round runs: a cancel arrives only through this round's own
-   notices, which are read before this, and a retirement is read after every await. */
+   Nothing else runs on this instance while the round runs, and a retirement is read after every await. */
 async function engineDeliverLanded(eng) {
   let n = 0;
   const landed = [...eng._inflight.values()].filter((r) => replyStreamLanded(r)).sort((a, b) => a.ordinal - b.ordinal);
   for (const rec of landed) {
     if (eng._crashed) break;
     CHECK(eng._inflight.get(rec.key) === rec && !rec.cancelled,
-          "a landed reply left the in-flight set while its round handed others over — engineCancel runs only " +
-          "from this instance's own notices, which its round reads before delivering");
+          "a landed reply left the in-flight set while its round handed others over — only a retirement " +
+          "empties it, and the round stops at one");
     if (rec.error && replyStreamLast(rec)) throw rec.error;
     if (rec.stream !== null) {
       while (replyStreamLanded(rec) && engineStreamWrites(rec)) {
@@ -5546,8 +5529,6 @@ function noticeRefusal(f) {
       /* The completion is the remainder and may contain a tab; this zone relays it unread. */
       return parts(5, false) || noticeName(f[1], "rendezvous token") || noticeName(f[2], "timeline") ||
              noticeName(f[3], "marks");
-    case "fetch.cancel":
-      return f.length === 2 && /^[1-9][0-9]*$/.test(f[1]) ? null : "names no rendezvous id";
     case "world.gone": case "world.parked":
       return parts(2, false) || noticeName(f[1], "world");
     case "navigable.committed":
@@ -6143,11 +6124,6 @@ async function hostNotice(eng, line) {
      since releasing an unheld world is a no-op, and only this zone knows the other instances. A booting
      instance is skipped because both delivery branches wait for `_readyP`, so it holds no foreign world
      (qjs_world_gone asserts the frontier was seeded). */
-  /* `fetch.cancel <id>` — no flow is owed this rendezvous any more (inflightKey). */
-  if (f[0] === "fetch.cancel") {
-    engineCancel(eng, f[1]);
-    return;
-  }
   /* `navigable.committed <held>` — the engine built the Document of the load this zone holds `held` for in its
      own heap, so the response is released. A token this instance does not hold names nothing to release: it
      was released already, or held by a session before a park. */

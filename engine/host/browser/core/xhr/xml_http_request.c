@@ -379,7 +379,8 @@ static void xhr_set_at(JSContext *ctx, JSValueConst owner, XhrData *d, JSValue *
     } while (0)
 
 /* The asynchronous send's fetch is over for this object: its timeout wait ends, and with `withdraw` its
-   controller is also aborted or terminated (engine_host_withdraw). */
+   controller is also aborted or terminated (engine_host_withdraw): the request stays with the zone, which was
+   handed it at send() (Fetch §4.1 "Main fetch" runs in parallel), and its response reaches no flow. */
 static void xhr_end_fetch(JSContext *ctx, XhrData *d, bool withdraw)
 {
     if (d->timeout_armed) {
@@ -1192,9 +1193,8 @@ static int js_xhr_open_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
             return JS_ThrowDOMException(ctx, "InvalidAccessError",
                                         "a synchronous open() with a timeout or a responseType set"), -1;
         }
-        /* Step 10: "Terminate this's fetch controller. A fetch can be ongoing at this point." The transfer
-           ends (engine_host_withdraw) and its response is never delivered, since the rendezvous leaves the
-           register with it. */
+        /* Step 10: "Terminate this's fetch controller. A fetch can be ongoing at this point." Its response is
+           never delivered, since the rendezvous leaves the register (engine_host_withdraw). */
         w = xhr_of_for_write(hdr->this_val);
         xhr_end_fetch(ctx, w, true);
         /* Step 11. */
@@ -3410,11 +3410,11 @@ error_steps:
  * it when the answer is taken, so a non-zero one at teardown is a machine abandoned with its request
  * outstanding (a flow dropped under HTML §7.5.10, or a chain freed under a throw). An asynchronous send's
  * controller is the object's `controller`, and its machine has ended once the request is placed; the flow's
- * release withdraws it (solver/engine.c's flow_withdraw_async_sends).
+ * release lets go of it (solver/engine.c's flow_hand_sends).
  * engine_host_terminate is Fetch §2 Infrastructure's terminate: the entry leaves its register, a reply already
- * on it goes with it, the blocked flow is askable again, and the zone is asked to stop the transfer. Terminate
- * and not abort, because nothing is left standing at the read to raise an abort's error at. `take_result` is
- * not read: this machine's completion is undefined on every path. */
+ * on it goes with it, and the blocked flow is askable again; the request stays with the zone. Terminate and not
+ * abort, because nothing is left standing at the read to raise an abort's error at. `take_result` is not read:
+ * this machine's completion is undefined on every path. */
 static JSValue js_xhr_run_fini(JSContext *ctx, void *st, bool take_result)
 {
     JSXhrRunState *s = st;
@@ -3856,8 +3856,8 @@ static int js_xhr_abort_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         s->fn = JS_UNDEFINED;
         s->cb[0] = s->cb[1] = s->cb[2] = s->cb[3] = JS_UNDEFINED;
         if (!d) return JS_ThrowTypeError(ctx, "not an XMLHttpRequest"), -1;
-        /* Step 1: "Abort this's fetch controller." The transfer ends (engine_host_withdraw) and its response is
-           never delivered; step 2's request error steps are this object's answer. */
+        /* Step 1: "Abort this's fetch controller." Its response is never delivered (engine_host_withdraw);
+           step 2's request error steps are this object's answer. */
         xhr_end_fetch(ctx, d, true);
         d->aborted = 1;
         /* Step 2's "if this's state is opened with this's send() invoked being true, headers received, or

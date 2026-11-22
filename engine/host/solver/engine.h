@@ -648,14 +648,15 @@ uint32_t engine_host_request(JSContext *ctx, const char *op);
 uint32_t engine_host_request_async(JSContext *ctx, const char *op, JSValueConst deliver);
 /* Fetch §2 Infrastructure's abort or terminate of the controller `req` names, from the page's own code on the
    flow that holds it (XHR §3.5.7 "The abort() method" step 1, §3.5.1 "The open() method" step 10): the
-   running flow's async rendezvous whose machine name is `req` leaves its register, and while it is still
-   unanswered the zone is told `fetch.cancel<TAB><host name>` (engine_host_terminate's notice). An answer that
-   has landed but not been delivered is dropped with the entry. Returns 1 if an entry was withdrawn. */
+   running flow's async rendezvous whose machine name is `req` leaves its register. The send was handed to the
+   zone at its park (Fetch §4.1 "Main fetch" runs in parallel), so it stays listed until the zone answers, and
+   that answer reaches no flow. An answer that has landed but not been delivered is dropped with the entry.
+   Returns 1 if an entry was withdrawn. */
 int      engine_host_withdraw(JSContext *ctx, uint32_t req);
 /* Cancel the register entry at `slot` of `f` (Fetch §2 Infrastructure: its controller is canceled): it leaves
-   the register with any answer already on it. A park's request stays with the zone, which was handed it at
-   the park; an async rendezvous still owed is told to the zone as `fetch.cancel<TAB><host name>`.
-   A blocking rendezvous cannot be cancelled here (asserted): its flow runs no code that could ask. */
+   the register with any answer already on it. A park's request and an async send's both stay with the zone,
+   which was handed them at the park. A blocking rendezvous cannot be cancelled here (asserted): its flow runs
+   no code that could ask. */
 void     engine_cancel_entry(JSContext *ctx, struct Flow *f, int slot);
 /* Whether request `req` has been answered. `*out` is borrowed, so a machine re-entered before it is ready to
    consume may read it again. It reports the answer's arrival, whatever its completion type. */
@@ -691,9 +692,8 @@ int      engine_host_declined(uint32_t req);
  * pick with its snapshot untouched. It walks the frontier by the host's name, since a teardown need not run on
  * the holding flow. A withdrawal the page makes is engine_host_withdraw, on its own flow.
  *   It is terminate, not abort: terminate carries no error, and at these callers nothing is left to catch one.
- * The zone is asked to stop the transfer with a `fetch.cancel<TAB><id>` notice; a late answer to a
- * withdrawn id finds no register and engine_host_answer returns 0. Withdrawals are counted
- * (EngineFrontierCensus's host_terminated). */
+ * The send stays with the zone, which was handed it at the park, and its answer finds no register:
+ * engine_host_answer returns 0. Withdrawals are counted (EngineFrontierCensus's host_terminated). */
 void     engine_host_terminate(JSContext *ctx, uint32_t req);
 
 /* Who computed an answer; a parameter because the two have different multiplicities. A host answer is a value
@@ -1414,8 +1414,8 @@ typedef struct {
      * row starting once in each timeline.
      *   The host rows count rendezvous: minted, settled once (`answered <= asked`, asserted), extra answers on an
      * already-settled request (one per extra peer timeline; each forks an arm and unblocks nothing), refused
-     * after the session closed, and withdrawn (engine_host_terminate), so `asked - answered - terminated` is
-     * what is outstanding. */
+     * after the session closed, and let go by their register (engine_host_terminate), so `asked - answered -
+     * terminated` is what registers still await; a send let go of stays listed for the zone until answered. */
     long prog_starts;       /* programs started */
     long claims_met;        /* an inherited orphan drive whose body a take handed over */
     long claims_unmet;      /* …and one that finished never having been handed one: the round trip's verdict */
@@ -1433,7 +1433,7 @@ typedef struct {
     long host_answers_late;  /* answers refused because the session had already closed */
     long host_answers_refused; /* peer answers every holder's commitment record refused (engine_host_answer) */
     long host_answers_foreclosed; /* holders that refused one under a row a family member's take wrote */
-    long host_terminated;    /* rendezvous ids withdrawn: Fetch §2 Infrastructure's terminate-a-fetch-controller */
+    long host_terminated;    /* rendezvous a register let go of unanswered: an abort, a terminate, a departure */
     long paged_reqs;         /* synchronous requests a sale took with it */
     /* Whether the allocator's refusal edge reached the pager at all, which a zero `sold` cannot say:
        `paged_over + paged_unarmed + paged_floor + paged_shed + paged_sales + sold_spilled + chain_spilled +

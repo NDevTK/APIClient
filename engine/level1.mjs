@@ -1072,8 +1072,8 @@ async function mintDrive(minted, slices) {
 
   /* Host notices. Every op's record is read by noticeRefusal: a valid one of each op is accepted, and invented
      ones are refused naming what breaks them. hostNotice itself is driven where an arm needs nothing beyond the
-     notice: a malformed record and an unminted rendezvous token retire the instance, a valid fetch.cancel (the
-     control) acts and retires nothing, and a retired instance's notice is not acted on. */
+     notice: a malformed record and an unminted rendezvous token retire the instance, a valid navigable.committed
+     (the control) acts and retires nothing, and a retired instance's notice is not acted on. */
   const NN = ZONE.NAVIGABLE_NOTICE;
   const tableRecord = (T, vals, o) => {
     const f = new Array(T.parts).fill('');
@@ -1118,7 +1118,7 @@ async function mintDrive(minted, slices) {
     ['create GET with a body', create({ body: 'YT0x' }), 'request'], ['swap clock', provision('navigable.swap', { clock: '' }), 'clock'],
     ['remoteop.answer', ['remoteop.answer', 'op1', 'w', 'm', 'c\twith a tab'], null],
     ['answer timeline', ['remoteop.answer', 'op1', '', 'm', 'c'], 'timeline'],
-    ['fetch.cancel', ['fetch.cancel', '7'], null], ['cancel id', ['fetch.cancel', '07'], 'rendezvous'],
+    ['navigable.committed', ['navigable.committed', 'h1'], null], ['committed token', ['navigable.committed', ''], 'held'],
     ['world.gone', ['world.gone', 'w'], null], ['gone world', ['world.gone', ''], 'world'],
     ['remoteop.exhausted', ['remoteop.exhausted', 'op1'], null], ['retracted token', ['remoteop.retracted'], 'field']];
   for (const [label, f, names] of notices) {
@@ -1128,9 +1128,9 @@ async function mintDrive(minted, slices) {
   }
   const driven = [['a malformed create', create({ group: 'other' }).join('\t'), true],
                   ['an unminted rendezvous token', 'remoteop.retracted\top-never-minted', true],
-                  ['a valid fetch.cancel (the control)', 'fetch.cancel\t7', false]];
+                  ['a valid navigable.committed (the control)', 'navigable.committed\th1', false]];
   for (const [label, line, refused] of driven) {
-    const e = inst({ _inflight: new Map() });
+    const e = inst({ _inflight: new Map(), held: new Map([['h1', {}]]) });
     let threw = null;
     try { await ZONE.hostNotice(e, line); } catch (x) { threw = x; }
     const r = e._crashed ? refusedRun(e) : null;
@@ -1139,10 +1139,10 @@ async function mintDrive(minted, slices) {
          threw ? String(threw.message || threw) : { crashed: e._crashed, r });
   }
   {
-    const e = inst({ _crashed: true, _inflight: new Map([['req\n7', { cancelled: false, controller: new AbortController() }]]) });
-    await ZONE.hostNotice(e, 'fetch.cancel\t7');
-    must(e._inflight.has('req\n7') && e.lines.length === 0,
-         'a retired instance\'s notice is not acted on', { inflight: [...e._inflight.keys()], lines: e.lines });
+    const e = inst({ _crashed: true, _inflight: new Map(), held: new Map([['h1', {}]]) });
+    await ZONE.hostNotice(e, 'navigable.committed\th1');
+    must(e.held.has('h1') && e.lines.length === 0,
+         'a retired instance\'s notice is not acted on', { held: [...e.held.keys()], lines: e.lines });
   }
   console.log('[level1]   host notices     ' + notices.length + ' records, ' + (driven.length + 1) + ' notices through hostNotice driven');
 

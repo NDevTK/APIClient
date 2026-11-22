@@ -1187,9 +1187,11 @@ static long g_host_answers_refused;
  * engine_host_answer's refusals, so a resumed standby meeting the rows its park carried is a number the asking
  * instance states rather than one a driver infers from which answers were taken. */
 static long g_host_answers_foreclosed;
-/* Requests this engine withdrew before anybody answered them (Fetch §2 Infrastructure's terminate a fetch
- * controller; see engine_host_terminate). A withdrawn id is neither a payment nor an unpaid ask, so it has its
- * own count rather than being folded into either side of the rate. Not reset at a session boundary. */
+/* Rendezvous a register let go of before taking an answer (Fetch §2 Infrastructure's abort or terminate a fetch
+ * controller, a sale or a retirement; see engine_host_terminate). A send among them stays with the zone
+ * (host_send_hand), so its answer may still arrive and reach no flow; a let-go is neither a payment nor an
+ * unpaid ask, so it has its own count rather than being folded into either side of the rate. Not reset at a
+ * session boundary. */
 static long g_host_terminated;
 
 /* The one place a rendezvous id is minted, and so the one place an ask is counted. Its two callers are a machine
@@ -1557,20 +1559,6 @@ int engine_host_declined(uint32_t req) {
     return 0;
 }
 
-/* Withdraws the rendezvous; engine.h says which of Fetch §2 Infrastructure's two controller operations this is.
- *
- * It walks the frontier, not the running flow: its two callers are teardowns (a step machine's `fini` under an
- * exception unwind, and HTML §7.5.10 Destroying documents), where `flow_running()` need not hold the id. As in
- * engine_host_answer, an unanswered synchronous request is the one record a fork does not share
- * (engine_sibling_assemble unshares it and mints a fresh id), so exactly one register names the id.
- *
- * An answer already on the entry is discarded: a terminate can race a delivery, and the value's only reader is
- * gone. What is freed is a reply, never a work item; the flow keeps its snapshot, programs and place, and is
- * unblocked here. XHR §3.5.1 step 10 ("A fetch can be ongoing at this point") and §3.5.6's network-error response
- * discard a reply by name in the same way.
- *
- * A session that is over is refused before the walk, as a late answer is (g_host_answers_late): no scheduler is
- * left to pick the flow and no one will drain the notice. It is still counted. */
 /* A reply ARRIVES: its value is on the entry and it is answered, through the register for a rendezvous
    (pending_answer_rendezvous) and the generic door otherwise. A reply the delivery takes is a task of its flow
    from this instant (Fetch §4.1 "Main fetch" queues processResponse when the response arrives), so its arrival
@@ -1590,16 +1578,76 @@ static void reply_arrived(Flow *f, JSValueConst e) {
     pending_set_int(e, PEND_WORK_SEQ, (int64_t)flow_work_seq_next());
 }
 
-/* `fetch.cancel<TAB><host name>`: the zone is asked to stop the transfer of the rendezvous it knows as `req`. */
-static void host_cancel_notify(JSContext *ctx, uint32_t req) {
-    char id[16];
-    const char *fields[1] = { id };
-    char *rec;
+/* Unaddressed rendezvous opened by the step running now, refused when it returns. */
+static int g_unaddressed_opened;
 
-    snprintf(id, sizeof id, "%u", req);
-    rec = engine_notice_build("fetch.cancel", fields, 1);
-    engine_host_notify(ctx, rec);
-    free(rec);
+/* Network sends whose last register let go before the zone answered them. Fetch §4.1 "Main fetch" runs in
+   parallel from the call, so a send rendezvous is handed to the zone at its park, as an address-keyed park is
+   (pending_index_unref): an abort, a terminate, a sale or a retirement takes no request back. Each stays listed
+   by engine_host_requests, under the host name and asker it was shown with, until the zone answers or refuses
+   it, and that answer reaches no flow. Host-side scheduler state beside the outstanding set: no delta captures
+   it, and it ends with the session. */
+typedef struct { uint32_t id; char *asker; char *op; } HandedSend;
+static HandedSend *g_handed;
+static int g_handed_n, g_handed_cap;
+
+/* A register lets go of rendezvous entry `e` before taking its answer. A send the zone can still be asked
+   (the join's own predicate) is kept as handed; one whose address holds no bytes is the step's own unaddressed
+   rendezvous, which never leaves the engine and is taken off the count host_requests_decline_unaddressed
+   refuses. Any other rendezvous has nothing outstanding at the zone. */
+static void host_send_hand(JSContext *ctx, JSValueConst e) {
+    JSValue ov;
+    const char *op;
+
+    if (pending_get_int(e, PEND_KIND) != FLOW_PENDING_HOSTREQ || !pending_entry_host_owed(e) ||
+        pending_get_int(e, PEND_ANSWER_STANDBY)) return;
+    if (pending_get_int(e, PEND_ADDRESS) == FETCH_ADDRESS_UNKNOWN) {
+        DCHECK(g_unaddressed_opened > 0,
+               "an unaddressed rendezvous the zone could still be asked was let go outside the step that opened "
+               "it — host_requests_decline_unaddressed refuses each one when that step returns");
+        g_unaddressed_opened--;
+        return;
+    }
+    ov = pending_get(e, PEND_OP);
+    op = JS_ToCString(ctx, ov);
+    CHECK(op != NULL, "engine: OOM reading a handed send's op");
+    if (host_op_is_send(op)) {
+        uint32_t id = (uint32_t)pending_get_int(e, PEND_REQ_HOST);
+        for (int i = 0; i < g_handed_n; i++)
+            DCHECKF(g_handed[i].id != id, "send %u was handed to the zone twice — exactly one register names an "
+                                          "unanswered rendezvous, and it lets go once", id);
+        if (g_handed_n == g_handed_cap) {
+            g_handed_cap = g_handed_cap ? 2 * g_handed_cap : 8;
+            g_handed = realloc(g_handed, (size_t)g_handed_cap * sizeof *g_handed);
+            CHECK(g_handed != NULL, "engine: OOM keeping a handed send");
+        }
+        g_handed[g_handed_n].id = id;
+        g_handed[g_handed_n].asker = strdup(engine_asker_name(e));
+        g_handed[g_handed_n].op = strdup(op);
+        CHECK(g_handed[g_handed_n].asker && g_handed[g_handed_n].op, "engine: OOM keeping a handed send");
+        g_handed_n++;
+    }
+    JS_FreeCString(ctx, op);
+    JS_FreeValue(ctx, ov);
+}
+
+/* The zone answered or refused host name `id`: a handed send it names is no longer owed. */
+static void host_send_settled(uint32_t id) {
+    for (int i = 0; i < g_handed_n; i++)
+        if (g_handed[i].id == id) {
+            free(g_handed[i].asker);
+            free(g_handed[i].op);
+            g_handed[i] = g_handed[--g_handed_n];
+            return;
+        }
+}
+
+/* The session ends: a handed send the zone never answered ends unanswered with it. */
+static void host_sends_handed_free(void) {
+    for (int i = 0; i < g_handed_n; i++) { free(g_handed[i].asker); free(g_handed[i].op); }
+    free(g_handed);
+    g_handed = NULL;
+    g_handed_n = g_handed_cap = 0;
 }
 
 /* See engine.h. */
@@ -1620,46 +1668,48 @@ int engine_host_withdraw(JSContext *ctx, uint32_t req) {
 void engine_cancel_entry(JSContext *ctx, Flow *f, int slot) {
     JSValue e = pending_entry(f->pending, slot);
     int rendezvous = pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ;
-    int owed = !pending_get_int(e, PEND_HAVE_VALUE);
-    uint32_t host = rendezvous ? (uint32_t)pending_get_int(e, PEND_REQ_HOST) : 0;
 
     DCHECK(!rendezvous || pending_get_int(e, PEND_ASYNC),
            "a blocking rendezvous was cancelled — its flow is blocked and runs no code that could cancel it; "
            "its teardown is engine_host_terminate");
-    JS_FreeValue(ctx, e);
-    /* A park's removal gives back this register's naming; the request stays with the zone, which was handed it
-       at the park, and its reply reaches no flow that let go of it (pending_index_unref). */
-    pending_remove(&f->pending, slot);
+    /* A removal gives back this register's naming; the request stays with the zone, which was handed it at
+       the park, and its reply reaches no flow that let go of it (pending_index_unref, host_send_hand). */
     if (rendezvous) {
+        if (g_sess_live) host_send_hand(ctx, e);
         g_host_terminated++;
-        if (owed && g_sess_live) host_cancel_notify(ctx, host);
     }
+    JS_FreeValue(ctx, e);
+    pending_remove(&f->pending, slot);
 }
 
-/* A flow leaving the frontier unfinished (the pager's sale, a retirement) takes its async sends with it, and
-   no machine of theirs is suspended to say so at its fini: the zone is told to end each one still owed. */
-static void flow_withdraw_async_sends(JSContext *ctx, Flow *f) {
+/* A flow leaving the frontier unfinished (the pager's sale, a retirement, a shed) leaves its unanswered sends
+   with the zone, as engine_cancel_entry does, and no machine of theirs is suspended to say so at its fini. A
+   synchronous one is counted with the sale's requests (g_paged_reqs), an asynchronous one here. */
+static void flow_hand_sends(JSContext *ctx, Flow *f) {
     for (int i = 0, n = pending_count(f->pending); i < n; i++) {
         JSValue e = pending_entry(f->pending, i);
-        if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && pending_get_int(e, PEND_ASYNC) &&
-            !pending_get_int(e, PEND_HAVE_VALUE)) {
-            g_host_terminated++;
-            if (g_sess_live) host_cancel_notify(ctx, (uint32_t)pending_get_int(e, PEND_REQ_HOST));
+        if (pending_get_int(e, PEND_KIND) == FLOW_PENDING_HOSTREQ && !pending_get_int(e, PEND_HAVE_VALUE)) {
+            if (pending_get_int(e, PEND_ASYNC)) g_host_terminated++;
+            if (g_sess_live) host_send_hand(ctx, e);
         }
         JS_FreeValue(ctx, e);
     }
 }
 
+/* See engine.h. It walks the frontier, not the running flow: its two callers are teardowns (a step machine's
+   `fini` under an exception unwind, and HTML §7.5.10 Destroying documents), where `flow_running()` need not hold
+   the id. As in engine_host_answer, an unanswered synchronous request is the one record a fork does not share
+   (engine_sibling_assemble unshares it and mints a fresh id), so exactly one register names the id. An answer
+   already on the entry is discarded with it: the value's only reader is gone, and XHR §3.5.1 step 10 ("A fetch
+   can be ongoing at this point") discards a reply by name in the same way. What is freed is a reply, never a
+   work item; the flow keeps its snapshot, programs and place, and is unblocked here. A session that is over is
+   refused before the walk, as a late answer is (g_host_answers_late), and still counted. */
 void engine_host_terminate(JSContext *ctx, uint32_t req) {
-    int held = 0;
-
     DCHECK(ctx != NULL, "a host request was withdrawn with no context to free its register entry through");
     DCHECK(req != 0, "a host request with no id was withdrawn — the id names which rendezvous is given back");
-    if (!g_sess_live) {
-        g_host_terminated++;
-        return;
-    }
-    for (int k = 0; ; k++) { Flow *f = flow_at(k); if (!f) break;
+    g_host_terminated++;
+    if (!g_sess_live) return;
+    for (int k = 0; ; k++) { Flow *f = flow_at(k); if (!f) return;
         for (int i = 0, n = pending_count(f->pending); i < n; i++) {
             JSValue p = pending_entry(f->pending, i);
             /* Matched on the host's name, because `req` came from the host (pending.h's REQ_HOST). An answer
@@ -1675,38 +1725,27 @@ void engine_host_terminate(JSContext *ctx, uint32_t req) {
                    "the issuer's id with its answer already fixed");
 #if APICLIENT_DEV
             {
-                /* The notice below is `fetch.cancel`, so what it withdraws is a network send: the two
-                   rendezvous the zone answers out of the network. A cross-agent operation is given back by
-                   engine_retract_operations, never through here. */
+                /* Only a network send is torn down here: a cross-agent operation is given back by
+                   engine_retract_operations, which tells the peer. */
                 JSValue ov = pending_get(p, PEND_OP);
                 const char *op = JS_ToCString(ctx, ov);
-                DCHECK(op != NULL && (!strncmp(op, "xhr.send\t", 9) || !strncmp(op, "document.fetch\t", 15)),
-                       "a rendezvous that is not a network send was withdrawn as one — engine_host_terminate tells "
-                       "the zone `fetch.cancel`; give a cross-agent operation back through "
-                       "engine_retract_operations");
+                DCHECK(op != NULL && host_op_is_send(op),
+                       "a rendezvous that is not a network send was terminated as one — give a cross-agent "
+                       "operation back through engine_retract_operations");
                 JS_FreeCString(ctx, op);
                 JS_FreeValue(ctx, ov);
             }
 #endif
+            /* The request stays with the zone, which was handed it at the park (host_send_hand). */
+            host_send_hand(ctx, p);
             JS_FreeValue(ctx, p);
             pending_remove(&f->pending, i);
             /* The flow is askable again: a withdrawal is the host event flow_set_host_owed's mark waits for.
                Without this the entry would be gone and the flow still skipped at every pick. */
             flow_clear_host_owed(f);
-            held = 1;
-            break;
+            return;
         }
-        if (held) break;
     }
-    g_host_terminated++;
-    /* The zone is asked to stop the transfer, which only it can do: `fetch.cancel<TAB><id>`, the notice an
-       aborted asynchronous send gives (engine_host_withdraw), naming the request by the key its answer would
-       come back under. Fetch §2 Infrastructure makes a terminated and an aborted controller both canceled, and the
-       error abort records is the page's, never the zone's, so the zone owes both one act. A one-way notice:
-       the engine's withdrawal is already complete, and a transfer that lands anyway is refused at
-       engine_host_answer's ENGINE_ANSWER_HOST arm. Sent whether or not a register held the id, since the
-       transfer is the zone's state. */
-    host_cancel_notify(ctx, req);
 }
 
 /* Delivers an answer, routed by id to the call site that asked; never broadcast like a fetched body, because it
@@ -1925,6 +1964,8 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
         g_host_answers_late++;
         return 0;
     }
+    /* A handed send is owed until this answer, whether or not a register still names it. */
+    if (source == ENGINE_ANSWER_HOST) host_send_settled(req);
     for (int k = 0; ; k++) { Flow *f = flow_at(k); if (!f) break;
         for (int i = 0, n = pending_count(f->pending); i < n; i++) {
             JSValue p = pending_entry(f->pending, i);
@@ -2051,7 +2092,8 @@ static int host_answer(JSContext *ctx, uint32_t req, const char *world, const ch
         DFAIL("a peer's answer arrived for a request whose live entries all hold an answer and no standby waits — "
               "flow_answer_standby leaves one before every peer answer is taken and only exhaustion retires it");
 
-    /* (2) Nothing names it, which for a value this zone computed is innocent: the asker is gone. */
+    /* (2) Nothing names it, which for a value this zone computed is innocent: the asker is gone, and a send
+       it let go of was handed to the zone at its park (host_send_hand). */
     if (source == ENGINE_ANSWER_HOST)
         return 0;
 
@@ -2173,6 +2215,17 @@ const char *engine_host_requests(void) {
             JS_FreeValue(pending_ctx(), o);
             JS_FreeValue(pending_ctx(), p);
         }
+    }
+    /* And the sends every register let go of, which the zone was handed at their park (host_send_hand). */
+    for (int i = 0; i < g_handed_n; i++) {
+        int need = snprintf(NULL, 0, "%u\t%s\t%s\n", g_handed[i].id, g_handed[i].asker, g_handed[i].op);
+        while (n_out + (size_t)need + 1 > cap) {
+            cap *= 2;
+            join = realloc(join, cap);
+            CHECK(join, "engine: OOM growing the outstanding-request join");
+        }
+        n_out += (size_t)snprintf(join + n_out, cap - n_out, "%u\t%s\t%s\n", g_handed[i].id, g_handed[i].asker,
+                                  g_handed[i].op);
     }
     return join;
 }
@@ -5112,8 +5165,6 @@ int engine_decline(JSContext *ctx, const char *line, const char *reason) {
    HOSTREQ record from outside the asking flow, so it is the statement of where such a record can be. It stops at
    the first match: exactly one register names an unanswered rendezvous, because a fork unshares it and mints a
    fresh id. */
-/* Unaddressed rendezvous opened by the step running now, refused when it returns. */
-static int g_unaddressed_opened;
 
 /* See engine.h. The rendezvous is opened and marked; the scheduler refuses it once the step returns. A refusal
    written while the step runs lands before the step's own host-owed report, which would then hold the flow out
@@ -5184,6 +5235,7 @@ int engine_host_decline(JSContext *ctx, uint32_t req, const char *reason) {
            "a synchronous request was refused with no reason — the refusing party states which rule holds the "
            "machine");
     if (!g_sess_live) return 0;
+    host_send_settled(req);
     for (int k = 0; ; k++) { Flow *f = flow_at(k); if (!f) break;
         for (int i = 0, n = pending_count(f->pending); i < n; i++) {
             JSValue p = pending_entry(f->pending, i);
@@ -13623,6 +13675,7 @@ static void engine_session_close(void) {
     g_joins_n = 0;
     /* And the baseline's adopted callbacks, the seed's other record, while every realm they name is alive. */
     JS_ReleaseBaselineCalls(JS_GetRuntime(g_sess_ctx));
+    host_sends_handed_free();
     g_sess_live = 0;
 }
 
@@ -14772,7 +14825,7 @@ static const char *sale_unwritable(const Flow *f) {
     if (f->delta == NULL) return "no delta";
     /* another agent's realm and program are released by the bulk, and no bytes hold them */
     if (f->n_agents != 1) return "agents";
-    /* a synchronous or async host request is handed back at the sale (g_paged_reqs, the withdrawal) */
+    /* a synchronous or async host request leaves with the flow (g_paged_reqs, flow_hand_sends) */
     if (pending_count_kind(f->pending, FLOW_PENDING_HOSTREQ) > 0) return "host request";
     /* a peer's question is handed back at the sale (engine_retract_flow) */
     if (flow_perform_pending(f) > 0) return "operation";
@@ -15087,7 +15140,7 @@ static int engine_sale_release(Flow *tail) {
        under the zone's token. */
     engine_retract_flow(g_sess_ctx, tail);
     flow_job_retract_external(g_sess_ctx, tail);
-    flow_withdraw_async_sends(g_sess_ctx, tail);
+    flow_hand_sends(g_sess_ctx, tail);
     /* After the hand-backs, so a job the second moved to `deliver_q` (in place, in the array the roots name) is
        not also in the bytes. */
     if (!funded) g_sold_waits_unfunded++;
@@ -15343,7 +15396,7 @@ static void engine_shed_standby(JSContext *ctx, Flow *s) {
         JS_FreeValue(ctx, tv);
         JS_FreeValue(ctx, e);
     }
-    flow_withdraw_async_sends(ctx, s);
+    flow_hand_sends(ctx, s);
     flow_release(ctx, s);
     g_cuts_shed++;
     for (int k = 0; k < n; k++) {
@@ -16976,7 +17029,7 @@ static int engine_sched_slice(void) {
                 /* A timeline that does not exist leaves without finishing: nothing it did is an outcome. Switched
                    out first, as the pager's sale, since the release frees what a parked flow holds. */
                 if (flow_paint_owed(cur)) flow_clear_paint_owed(cur);
-                flow_withdraw_async_sends(ctx, cur);
+                flow_hand_sends(ctx, cur);
                 flow_switch_out(ctx, cur);
                 cur->retired = 1;
                 if (cur->delivery_contradicted) g_cands_contradicted++;

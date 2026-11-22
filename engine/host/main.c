@@ -1842,21 +1842,17 @@ QJS_EXPORT void qjs_teardown(void)
        the host owes what qjs_pending told it, unless the frontier was paged out, since a parked recipe replays the
        code that issued the request and re-makes it in the resuming session. A DONE that closes over live members
        writes them down first (engine_sched_slice's close), so stepping to DONE is one of the two exits that park.
-       It asks the flows (engine_host_owes), since a request the zone was handed stays listed after every flow
-       let go of it, and its answer is owed to nobody.
+       It asks the flows (engine_host_owes), which covers a blocking rendezvous too, since a request or send the
+       zone was handed stays listed after every flow let go of it, and its answer is owed to nobody.
        Named residual. Not covered: a teardown by a
        host that neither parked nor stepped to DONE, when every live member is parked on a refusal, since
        engine_host_owes skips refused entries and the assert passes. Next diff builds: the pair asked over
        the frontier (a flow still holding a snapshot), which solver/engine.h can answer. How its absence would
-       show: a `_park` document naming fewer flows than the census reported live at the last step, with both
-       asserts silent. */
+       show: a `_park` document naming fewer flows than the census reported live at the last step, with the
+       assert silent. */
     DCHECK(engine_frontier_paged() || !engine_host_owes(),
            "qjs_teardown with replies still owed — every flow parked on one is dropped with its continuation. "
            "Provide them, step to DONE, or park the frontier, before ending the session");
-    DCHECK(engine_frontier_paged() || *engine_host_requests() == '\0',
-           "qjs_teardown with SYNCHRONOUS requests still owed — a flow blocked on one is suspended mid-frame "
-           "with its snapshot intact, and tearing down drops it exactly where the pending assert above says "
-           "not to. Answer them, step to DONE, or park the frontier, before ending the session");
     /* This is where the ABI host stops stepping, so the session ends here (solver/engine.h's engine_sched_end):
        an exit other than DONE, such as a referenced instance resting on a stall, leaves one flow switched in,
        and the release below would free its live state as if it were parked. Before the scripts, which the

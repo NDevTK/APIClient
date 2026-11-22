@@ -11570,42 +11570,6 @@ static int tf_xhr_declined(const char *op, size_t len) {
     return at_url && !is_get;
 }
 
-/* The id of every `fetch.cancel` notice the engine sent, in arrival order (engine_host_withdraw and
-   engine_host_terminate): a park is never withdrawn, since its request was handed to the zone at the park. */
-static char **g_tf_cancel;
-static int g_tf_cancel_n;
-
-static void tf_cancel_record(const char *rec, size_t len)
-{
-    const char *id = rec + strlen("fetch.cancel\t");
-    size_t n = (size_t)(rec + len - id);
-
-    DCHECK(n > 0 && strspn(id, "0123456789") >= n,
-           "a fetch.cancel notice is not `fetch.cancel<TAB><id>` — the engine withdraws only a rendezvous, by "
-           "the id its answer is delivered under");
-    g_tf_cancel = realloc(g_tf_cancel, (size_t)(g_tf_cancel_n + 1) * sizeof *g_tf_cancel);
-    CHECK(g_tf_cancel != NULL, "the fixture could not record a fetch.cancel notice");
-    g_tf_cancel[g_tf_cancel_n] = strndup(id, n);
-    CHECK(g_tf_cancel[g_tf_cancel_n] != NULL, "the fixture could not record a fetch.cancel notice");
-    g_tf_cancel_n++;
-}
-
-/* The id-form `fetch.cancel` notices (engine_host_withdraw and engine_host_terminate): how many there were,
-   and how many named an id no earlier one did. */
-static void tf_cancel_ids(int *n, int *distinct)
-{
-    *n = *distinct = 0;
-    for (int i = 0; i < g_tf_cancel_n; i++) {
-        const char *c = g_tf_cancel[i];
-        int dup = 0;
-
-        if (!*c || strspn(c, "0123456789") != strlen(c)) continue;
-        (*n)++;
-        for (int j = 0; j < i && !dup; j++) dup = !strcmp(g_tf_cancel[j], c);
-        if (!dup) (*distinct)++;
-    }
-}
-
 /* How many distinct pending lines this host was shown for an address ending in `path`. */
 static int tf_shown(const char *path)
 {
@@ -11619,9 +11583,8 @@ static int tf_shown(const char *path)
     return c;
 }
 
-/* The engine's one-way notices, drained whole. The zone reads them before the bill and the payment that follow
-   them (engine/trusted.mjs reads each line as it arrives), so a `fetch.cancel` takes back a rendezvous's owed
-   answer before any payment could write it; fixture_provide drains here first for that order. */
+/* The engine's one-way notices, drained whole, before the bill and the payment that follow them, the order
+   engine/trusted.mjs reads each line in as it arrives; fixture_provide drains here first for that order. */
 static void tf_notices_drain(void)
 {
     const char *nz;
@@ -11637,8 +11600,6 @@ static void tf_notices_drain(void)
         const char *end = strchr(nz, '\n');
         size_t len = end ? (size_t)(end - nz) : strlen(nz);
 
-        if (len > strlen("fetch.cancel\t") && !memcmp(nz, "fetch.cancel\t", strlen("fetch.cancel\t")))
-            tf_cancel_record(nz, len);
         if (len > sizeof(ROUTE_SEED_NOTICE) &&
             !memcmp(nz, ROUTE_SEED_NOTICE "\t", sizeof(ROUTE_SEED_NOTICE))) {
             const char *addr = nz + sizeof(ROUTE_SEED_NOTICE);
@@ -35433,28 +35394,26 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
     fold_row(&xatimer_tt, &xatimer_why, param_value_only_undriven(js, "/api/xaorder", "v", "timer-load"),
              "NOT REACHED or wrong: a zero-delay timer queued after an asynchronous send() did not run before "
              "that send's load event (`timer-load`), or the send never loaded");
-    /* §3.5.7 abort() mid-send: step 1 aborts the controller and the zone is told to end the send, once per
-       flow (each flow's rendezvous has its own id); step 2's request error steps are the page's answer. */
-    int xc_n, xc_distinct;
-    tf_cancel_ids(&xc_n, &xc_distinct);
+    /* §3.5.7 abort() mid-send: step 1 aborts the controller, and the send §3.5.6 handed over in parallel stays
+       with the zone (solver/engine.c's host_send_hand), so it is shown though the abort ran in the task that
+       sent it; step 2's request error steps are the page's answer. */
     const char *xaabort_why = NULL;
     int xaabort_tt = 1;
     fold_row(&xaabort_tt, &xaabort_why, param_value_only(js, "/api/xaaborted", "v", "abort-loadend") &&
                                         param_value_only(js, "/api/xaaborted", "rs", "0"),
              "abort() during an asynchronous send did not answer locally with `abort` then `loadend` and no "
              "`load` or `error`, leaving readyState 0");
-    fold_row(&xaabort_tt, &xaabort_why, xc_n >= 1 && xc_distinct == xc_n,
-             "an aborted asynchronous send did not send one `fetch.cancel<TAB><id>` per aborting flow — none "
-             "arrived, or one rendezvous was cancelled twice");
+    fold_row(&xaabort_tt, &xaabort_why, tf_seen_content("/api/xaabort\"", "\"GET\""),
+             "an asynchronous send aborted in the task that made it was never shown to the zone — the abort took "
+             "back a request §3.5.6 had already handed over");
     /* §3.5.1 open() mid-send: step 10 terminates the controller the same way, and fires nothing. */
     const char *xaopen_why = NULL;
     int xaopen_tt = 1;
     fold_row(&xaopen_tt, &xaopen_why, param_value_only(js, "/api/xareopened", "v", "none") &&
                                       param_value_only(js, "/api/xareopened", "rs", "1"),
              "open() during an asynchronous send did not end it silently, leaving readyState 1 with no event");
-    fold_row(&xaopen_tt, &xaopen_why, xc_n >= 2 && xc_distinct == xc_n,
-             "open() during an asynchronous send did not terminate its controller with its own "
-             "`fetch.cancel<TAB><id>` beside abort()'s");
+    fold_row(&xaopen_tt, &xaopen_why, tf_seen_content("/api/xaopen\"", "\"GET\""),
+             "an asynchronous send that open() terminated in the task that made it was never shown to the zone");
     /* The same ordering for fetch(): its response is a task from its arrival, not from the call. */
     const char *xftimer_why = NULL;
     int xftimer_tt = 1;

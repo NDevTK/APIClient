@@ -910,7 +910,7 @@ bool fetch_delivery_has_reaction(JSContext *ctx, JSValueConst deliver)
    abstract operation rather than through the page-visible members, and a call of the page's code where it
    settles a read request, so this is a machine.
    Named residual. Not covered: a body every flow has stopped reading (cancelled or aborted) is not cancelled
-   at the trusted zone, which reads on until the server ends it. Next diff: a `fetch.cancel` naming the
+   at the trusted zone, which reads on until the server ends it. Next diff: a terminate notice naming the
    stream token once no park on its source remains. Absence shows as a zone send that outlives every reader
    of its body. */
 #define FETCH_BODY_STAGES(X) \
@@ -1006,7 +1006,8 @@ bool fetch_body_delivery_open(JSContext *ctx, JSValueConst deliver)
    once processResponse has settled it) and, when responseObject exists and its body is still readable, error
    that body with the reason. The request's body was extracted by the constructor and no page holds its
    stream, so cancelling it observes nothing and is not performed. "Abort controller" is the provider's
-   `cancel` (fetch_cancel) over the record's `controller`, which ends the host's send once no flow is owed it.
+   `cancel` (fetch_cancel) over the record's `controller`: the flow stops waiting on the park, and the send
+   stays with the zone, which was handed it at the park.
    Closure data: [reject, the call's record, requestObject's signal]. */
 enum { FETCH_ABORT_REJECT_FN = 0, FETCH_ABORT_RECORD, FETCH_ABORT_SIGNAL };
 #define FETCH_ABORT_STAGES(X) \

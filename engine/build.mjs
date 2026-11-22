@@ -3820,11 +3820,10 @@ function censusReading(out) {
                   payments for one ask, and the ratio this line exists to show was three times the truth. */
                (c.b.hostAnswersExtra ? `, +${c.b.hostAnswersExtra} extra peer-timeline answer(s)` : ``) +
                (c.b.hostAnswersLate ? `, ${c.b.hostAnswersLate} refused after close` : ``) +
-               /* AND HOW MANY ASKS THE ENGINE TOOK BACK. A withdrawn rendezvous (Fetch §2 Infrastructure's
-                  terminate a fetch controller) is an ask that will never be paid and is not a failure to pay,
-                  so without this row the ratio above reads as a host falling behind by exactly the number of
-                  fetches the page itself cancelled. */
-               (c.b.hostTerminated ? `, ${c.b.hostTerminated} withdrawn` : ``) +
+               /* And how many asks a register let go of unanswered (Fetch §2 Infrastructure's abort or
+                  terminate a fetch controller): never paid to a flow and not a failure to pay, so without this
+                  the ratio above reads as a host falling behind by the sends the page itself aborted. */
+               (c.b.hostTerminated ? `, ${c.b.hostTerminated} let go` : ``) +
                (c.b.pagedReqs ? `, ${c.b.pagedReqs} taken by a sale` : ``) +
                /* AND THE REPLY DOOR, WHICH IS THE ONE §Learning-from-replies CALLS THE POINT AND WHICH THIS
                   LINE HAD NO NUMBER FOR AT ALL. A record enters the set the host is shown when its (method,

@@ -445,7 +445,6 @@ static uint64_t g_conn_seq;
 typedef struct {
     uint64_t seq;              /* stable across the table's compaction — an index is not */
     int      state, deliver, failed;
-    int      cancelled;        /* a `fetch.cancel` notice named it: the bytes finish, the reply reaches nobody */
     char    *method, *url;     /* with `mode`, the key engine_provide delivers on; `url` is what an answer reports */
     char    *mode;             /* Fetch §2.2.5's request mode, the line's own word */
     char    *referrer_policy;  /* …and the line's referrer policy, referrer and digest words, the rest of the key */
@@ -498,7 +497,7 @@ static bool wpt_request_asked(const PendRequestKey *k)
     const char *referrer = k->referrer, *url = k->url;
     int i;
     for (i = 0; i < g_inflight_n; i++)
-        if (g_inflight[i].deliver == WPT_DELIVER_FETCH && !g_inflight[i].cancelled &&
+        if (g_inflight[i].deliver == WPT_DELIVER_FETCH &&
             !strcmp(g_inflight[i].method, method) && !strcmp(g_inflight[i].mode, mode) &&
             !strcmp(g_inflight[i].referrer_policy, referrer_policy) &&
             !strcmp(g_inflight[i].referrer, referrer) && !strcmp(g_inflight[i].headers_key, k->headers) &&
@@ -511,7 +510,7 @@ static bool wpt_request_asked_id(uint32_t id)
     int i;
     for (i = 0; i < g_inflight_n; i++)
         if (g_inflight[i].deliver != WPT_DELIVER_FETCH && g_inflight[i].deliver != WPT_DELIVER_SYNC &&
-            !g_inflight[i].cancelled && g_inflight[i].id == id) return true;
+            g_inflight[i].id == id) return true;
     return false;
 }
 
@@ -1151,13 +1150,6 @@ static int wpt_request_finish(JSContext *ctx, WptRequest *r)
 
     DCHECK(ctx != NULL, "a reply completed for a flow before this host had a realm to deliver it into — only "
                         "the pre-session loads run without one, and none of them is delivered");
-    /* A cancelled rendezvous's reply never reaches the engine: no flow is owed it (engine_host_withdraw). Its
-       request record is released here, as an answered one's is below. */
-    if (r->cancelled) {
-        for (i = 0; i < g_owed_n; i++)
-            if (!strcmp(g_owed[i].url, r->url) && !strcmp(g_owed[i].method, r->method)) { wpt_owed_forget(i); break; }
-        return 0;
-    }
     /* A network error has no header list. What is on the request now is whatever arrived before the framing
        failed, and §2.2.5's network error is a response with none; half a header section beside a null body would
        be two answers about one reply. */
@@ -1896,27 +1888,6 @@ static void wpt_route_notice(JSContext *ctx, char *line, const char *from_origin
        Only `world.parked` is park-only: engine_notify_worlds_parked's one caller is inside the park (engine.c),
        so one outside a park is a park this host did not ask for. engine_notify_worlds_gone is also called by
        solver/flow.c's flow_release whenever a flow leaves the frontier, which is ordinary traffic. */
-    /* `fetch.cancel <id>`: no flow is owed this rendezvous any more (engine_host_withdraw, engine_host_terminate);
-       a park is never withdrawn, since its request was handed over at the park. A send already on a connection
-       finishes its bytes, since an HTTP/1.1 exchange ends only with its message or its connection, and is
-       marked so its reply reaches nobody. */
-    if (nf == 2 && !strcmp(f[0], "fetch.cancel")) {
-        char *endp;
-        unsigned long v = strtoul(f[1], &endp, 10);
-        uint32_t id;
-        int i;
-
-        DCHECK(*f[1] && *endp == '\0' && v != 0 && v <= UINT32_MAX,
-               "a fetch.cancel notice's rendezvous id is not a number — engine_host_terminate writes the id "
-               "engine_host_requests listed");
-        id = (uint32_t)v;
-        for (i = 0; i < g_inflight_n; i++) {
-            WptRequest *r = &g_inflight[i];
-            if (r->deliver != WPT_DELIVER_FETCH && r->deliver != WPT_DELIVER_SYNC && r->id == id) r->cancelled = 1;
-        }
-        free(whole);
-        return;
-    }
     if (nf == 2 && (!strcmp(f[0], "world.gone") || !strcmp(f[0], "world.parked"))) {
         DCHECK(g_parking || !strcmp(f[0], "world.gone"),
                "a park's carried-segment announcement arrived while this run was still measuring — "

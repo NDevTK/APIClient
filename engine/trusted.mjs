@@ -944,7 +944,7 @@ async function main() {
          instance's request 1 and this zone would answer a question nobody asked. */
       tag: `${docId}/s${++serial}`,
       say: (rec) => child.stdin.write(rec + '\n'),
-      ready: [], answered: new Map(), sends: new Map(),
+      ready: [], answered: new Map(),
       /* The answers this instance's sends are owed, by key (`owe`), the peer records it caused not yet given a
          due point (`crossSend`), and its clock on the cluster's timeline (extension/lib/reply-schedule.js), read
          at every `poll` and `stalled`. */
@@ -1037,8 +1037,8 @@ async function main() {
      fills every record of the pair, so none survives its answer. A key must not be a permanent memo either, or a
      fresh park would never be worked. A park is handed to this zone at the park and stays outstanding in the
      engine until its answer or refusal, whatever becomes of the flows that parked, so an answer is written
-     only for a request the engine was shown to owe; engine_provide asserts that. A rendezvous's answer is taken
-     back by `fetch.cancel`. */
+     only for a request the engine was shown to owe; engine_provide asserts that. A send rendezvous is handed
+     here at its park the same way (solver/engine.c's host_send_hand). */
   const track = (e, key, work) => {
     busy++;
     const done = work.then((v) => v, raise).then(() => { busy--; retryHeld(); flush(); });
@@ -1336,12 +1336,9 @@ async function main() {
      policy refusal is a decline, which the engine forks into a waiting arm and a failure arm; a network
      refusal is §3.5.6's network error, an answer with no body, so the page's XHR runs its error steps. */
   const workXhr = async (e, id, doc, record, send) => {
-    /* Every answer leaves through here into the send's owed entry, so a cancelled send's never reaches the
-       engine (`fetch.cancel` naming its rendezvous). */
-    const settle = (rec) => {
-      if (send.cancelled) return;
-      answerOwed(send.entry, rec);
-    };
+    /* Every answer leaves through here into the send's owed entry. The engine never takes a send back, so
+       this send is answered whatever its flows have done since. */
+    const settle = (rec) => answerOwed(send.entry, rec);
     const q = JSON.parse(record);
     for (const k of ['method', 'url', 'credentials', 'mode', 'provenance', 'pinned', 'driven', 'address'])
       if (typeof q[k] !== 'string' || q[k] === '')
@@ -1361,22 +1358,15 @@ async function main() {
     const body = requestBodyOf(q);
     if (typeof body === 'string') throw new Error(`the engine's xhr.send record's ${body} — xhr_request_op writes it`);
     const abs = new URL(q.url, e.docUrl).href;
-    /* A send the engine withdrew mid-body throws out of safeFetch's body read; nobody is owed that answer. */
-    let raw;
-    try {
-      raw = await ZONE.safeFetch(abs, { pageOrigin: e.origin, method: q.method, body: body.body, destination: '',
-                                        ...(body.body === null ? {} : { bodyClass: body.bodyClass }),
-                                        mode: q.mode, provenance: q.provenance, pinned: q.pinned, driven: q.driven,
-                                        address: q.address, actor: 'page', doc, credentialed: false, signal: send.controller.signal,
-                                        credentials: q.credentials, useCorsPreflight: q.useCorsPreflight,
-                                        headers: q.headers.length ? q.headers : undefined,
-                                        identity: await ZONE.pageRequestIdentity(stampOrigin(e.origin), e.docUrl, 'engine:' + e.docId, abs,
-                                                                           q.credentials, q.mode,
-                                                                           q.referrerPolicy, q.referrer) });
-    } catch (err) {
-      if (send.cancelled) return;
-      throw err;
-    }
+    const raw = await ZONE.safeFetch(abs, { pageOrigin: e.origin, method: q.method, body: body.body, destination: '',
+                                            ...(body.body === null ? {} : { bodyClass: body.bodyClass }),
+                                            mode: q.mode, provenance: q.provenance, pinned: q.pinned, driven: q.driven,
+                                            address: q.address, actor: 'page', doc, credentialed: false, signal: send.controller.signal,
+                                            credentials: q.credentials, useCorsPreflight: q.useCorsPreflight,
+                                            headers: q.headers.length ? q.headers : undefined,
+                                            identity: await ZONE.pageRequestIdentity(stampOrigin(e.origin), e.docUrl, 'engine:' + e.docId, abs,
+                                                                               q.credentials, q.mode,
+                                                                               q.referrerPolicy, q.referrer) });
     sayEgress(e.tag, q.method, raw);
     if (raw.refusal && raw.refusal.kind === 'decline') {
       settle(declineAnswer(id, raw.refusal.reason));
@@ -1565,8 +1555,7 @@ async function main() {
       /* The engine's half is engine_provide's assert over a pair with no outstanding park. */
       if (i.owed.get(x.key) !== x)
         throw new Error(`instance [${i.tag}] was about to be written \`${x.key}\`, which it is no longer owed — ` +
-                        'a `fetch.cancel` takes a rendezvous\'s owed answer back with its key, and a park\'s is ' +
-                        'released only by its write');
+                        'an owed answer is released only by its write');
       if (x.stream !== null) {
         let last = false;
         while (!last && ZONE.replyStreamLanded(x)) {
@@ -1577,13 +1566,10 @@ async function main() {
           /* The head is written: the pair's parks are answered, so a fresh park of it is a new send, and this
              one is owed under its stream token until its last record. */
           if (x.record === 1) {
-            const send = i.sends.get(x.key);
             i.owed.delete(x.key);
-            i.sends.delete(x.key);
             i.answered.delete(x.key);
             x.key = `stream:${x.stream}`;
             i.owed.set(x.key, x);
-            i.sends.set(x.key, send);
           }
           ZONE.replyStreamAdvance(x);
         }
@@ -1592,7 +1578,6 @@ async function main() {
         i.say(x.rec);
       }
       i.owed.delete(x.key);
-      i.sends.delete(x.key);
       if (isFetchKey(x.key)) i.answered.delete(x.key);
       i.delivery.delivered++;
     }
@@ -2187,28 +2172,6 @@ async function main() {
       parkedWorlds.push(f[1]);
       return;
     }
-    /* `fetch.cancel <id>` — no flow is owed this rendezvous any more (solver/engine.c's engine_host_withdraw and
-       engine_host_terminate), the key its answer would be written under. Fetch §2 Infrastructure makes an
-       aborted and a terminated controller both canceled, so both are one act here. The send ends through its
-       signal and its key is released, so its answer is never written. A key with no send was cancelled before
-       this zone was shown it. A park is never withdrawn: its request was handed to this zone at the park. */
-    if (f[0] === 'fetch.cancel') {
-      if (f.length !== 2 || !/^[1-9][0-9]*$/.test(f[1]))
-        throw new Error(`a fetch.cancel notice names no rendezvous id: ${record}`);
-      const key = `req:${f[1]}`;
-      const send = e.sends.get(key);
-      if (send === undefined) return;
-      if (e.owed.get(key) !== send.entry)
-        throw new Error(`a cancelled send's owed answer is not its own: ${record} — payRound releases a send ` +
-                        'with its owed entry, so a send still recorded is still owed');
-      send.cancelled = true;
-      e.sends.delete(key);
-      e.answered.delete(key);
-      /* Its owed answer, produced or not, is taken back with its key, so no round writes it. */
-      e.owed.delete(key);
-      send.controller.abort();
-      return;
-    }
     throw new Error(`the host emitted a NOTICE under the operation \`${f[0]}\`, which this zone does not ` +
                     `route: ${record} — a notice this zone drops is a document nothing runs or a message ` +
                     'nothing delivers, and every read through it parks its flow for the rest of the session');
@@ -2483,7 +2446,6 @@ async function main() {
          the write goes out the key is released and the next announcement is a FRESH park (see `track`). */
       if (e.answered.has(key)) return;
       const send = { controller: new AbortController(), entry: owe(e, key) };
-      e.sends.set(key, send);
       /* The pending line this send is worked from, verbatim: a refusal answers it (declineRequest). */
       const judged = f.slice(1, 16).join('\t');
       track(e, key, workFetch(e, id, judged, destination, initiator, provenance, pinned,
@@ -2581,8 +2543,7 @@ async function main() {
                              loaded.reply !== null ? b64(loaded.bytes) : ABSENT].join('\t'));
         })());
       } else if (op.startsWith('xhr.send\t')) {
-        const send = { controller: new AbortController(), cancelled: false, entry: owe(e, key) };
-        e.sends.set(key, send);
+        const send = { controller: new AbortController(), entry: owe(e, key) };
         track(e, key, workXhr(e, id, doc, op.slice('xhr.send\t'.length), send));
       } else {
         /* A REQUEST THIS ZONE DOES NOT CARRY IS REFUSED IN WORDS AND NOT LEFT SILENT: leaving it unanswered

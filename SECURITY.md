@@ -135,8 +135,9 @@ A parked request is handed to the zone at its park, irrevocably: Fetch §4.1 "Ma
 the call, so the page aborting it, its flow being sold or retired, or a navigation aborting its document never
 takes it back. The engine keeps it outstanding until the zone answers or refuses it, the zone judges it by every
 gate below exactly as if a flow still waited, and an answer that arrives after every asking flow let go reaches
-none of them (`pending_index_unref` in `solver/pending_index.c`). The engine's `fetch.cancel` notice names only
-a rendezvous (an XMLHttpRequest's send, by id), whose send the zone then ends.
+none of them (`pending_index_unref` in `solver/pending_index.c`). A send rendezvous (an XMLHttpRequest's send
+or a document load, by id) is handed over the same way: it stays in the request join until the zone answers or
+refuses it (`host_send_hand` in `solver/engine.c`). The engine has no notice that takes a request back.
 
 A document load of a `data:` URL is not a request. Its bytes are in the URL and it reaches no other party, so
 `navigationLoad` and trusted.mjs's `navigate` answer it with `safeFetchSchemeData` (Fetch §4.3 "Scheme fetch"'s
