@@ -1,11 +1,7 @@
-/* INTERNAL SLOTS — ECMAScript §6.1.7.2 Object Internal Methods and Internal Slots, which Web IDL §3.8 Platform
- * objects implementing interfaces gives a platform object, as an object this engine can hold in a property.
- *
- * WHY THEY EXIST AT ALL. A platform object's internal state has to live somewhere the page cannot see and the
- * per-flow COW delta CAN: an ordinary property write is already captured by the delta, so a record hung off a
- * private Symbol (JS_NewPrivateSymbol, a key no reflection lists) gives every component isolation, snapshotting
- * and fork-visibility for free, with no new delta kind. That is why the DOM components here store their state
- * this way rather than in C structs.
+/* INTERNAL SLOTS — ECMAScript §6.1.7.2 Object Internal Methods and Internal Slots (Web IDL §3.8 Platform objects
+ * implementing interfaces), as an object this engine can hold in a property under a private Symbol
+ * (JS_NewPrivateSymbol), a key no reflection lists. An ordinary property write is captured by the per-flow COW
+ * delta, so the record gets isolation, snapshotting and fork-visibility with no new delta kind.
  *
  * WHY THE RECORD HAS A NULL PROTOTYPE, WHICH IS THE WHOLE POINT OF THIS FILE. Every component reads the RECORD
  * with JS_GetOwnSlot — an own slot, never a lookup — and then reads a FIELD out of it with an ordinary

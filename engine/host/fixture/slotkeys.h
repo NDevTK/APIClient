@@ -1,4 +1,4 @@
-/* THE INTERNAL-SLOT KEY DOCUMENT: ECMAScript §6.1.7.2 Object Internal Methods and Internal Slots, "Internal slots
+/* The internal-slot key document: ECMAScript §6.1.7.2 Object Internal Methods and Internal Slots, "Internal slots
    are not object properties", and Web IDL §3.8 Platform objects implementing interfaces. It walks Reflect.ownKeys
    over every interface object and prototype on the global and over a live instance of each component whose state
    it can make the engine create, and reports every symbol key that is not one of ECMAScript §6.1.5.1's well-known
