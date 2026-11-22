@@ -405,6 +405,8 @@ METRIC(paged_raised, "pagedRaised", LIFETIME, "ask", PROCESS, "solver/engine.c",
 METRIC(pressure_sold, "pressureSold", LIFETIME, "member", PROCESS, "solver/engine.c", INT)
 /* …and the cycle collections RAM pressure owed before a sale: a sold flow's cycles are freed only by one. */
 METRIC(pressure_collects, "pressureCollects", LIFETIME, "collection", PROCESS, "solver/engine.c", INT)
+/* …and the slices an open episode took from flow work: while live bytes stand above its target, no flow runs. */
+METRIC(pressure_slices, "pressureSlices", LIFETIME, "slice", PROCESS, "solver/engine.c", INT)
 /* …and the compositions between steps (the census lines and the result document, engine_compose_at_rest), the
    attempts they took (a refused attempt is funded at rest, then composed again), and the most one took. */
 METRIC(rest_compositions, "restCompositions", LIFETIME, "composition", PROCESS, "solver/engine.c", INT)

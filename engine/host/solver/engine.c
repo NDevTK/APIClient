@@ -1235,6 +1235,8 @@ static long g_pressure_sold;
 /* The cycle collections pressure owed, and the count of finished collections it last sold at (UINT64_MAX before the
    first sale of the session). */
 static long g_pressure_collects;
+/* The slices an open episode took from flow work (engine_relocate_under_pressure's answer). */
+static long g_pressure_slices;
 /* Compositions between steps (engine_compose_at_rest), the attempts they took, and the most one took. */
 static long g_rest_compositions, g_rest_compose_attempts, g_rest_compose_attempts_max;
 /* The attempts of those an allocation refused (engine_note_rest_refusal): how many, their refused requests by the
@@ -15339,12 +15341,14 @@ static long engine_shed_layout_jobs(uint64_t target) {
    (engine_sale_release) and pressure reads the live bytes again only once they have finished. A batch is sized in bytes: the excess over the last batch's measured
    yield per member, since what a sold member's frame chain and private objects hold is counted by no census row.
    With no yield to size it (the first batch, or one whose collection gave nothing back) it is twice the last. A
-   batch holds the thread for a quantum of its sales' residency work, as a collector slice does, and ends there;
-   the episode goes on at the next slice's rest, after the slice's own flow work. */
+   batch holds the thread for a quantum of its sales' residency work, as a collector slice does, and ends there.
+   Answers whether the episode is still open above its target, in which case the slice runs no flow work: one
+   flow quantum can fork more members than a quantum of sales relocates, so an episode that let flows run between
+   its batches would be outgrown to the floor, where a block a sale cannot form is refused. */
 static bool g_force_layout_shed;
 void engine_force_layout_shed(void) { g_force_layout_shed = true; }
 
-static void engine_relocate_under_pressure(JSRuntime *rt) {
+static bool engine_relocate_under_pressure(JSRuntime *rt) {
     uint64_t line, ref, fp, live;
     /* `sold` counts members given back, a held snapshot shed or a sale; only the sales are `g_pressure_sold`, read
        off the refusal edge's own sale counter. */
@@ -15354,7 +15358,7 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
     JSGCCycleStats st;
 
     if (g_force_layout_shed) engine_shed_layout_jobs(0);
-    if (g_ram_limit == 0) return;
+    if (g_ram_limit == 0) return false;
     JS_GCCycleStats(rt, &st);
     live = (uint64_t)c_alloc_live();
     /* A batch's collections have finished, since this runs only with none owed or standing: what the batch gave
@@ -15382,14 +15386,15 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
         /* No episode, or the open one is met. */
         g_pressure_target = UINT64_MAX;
         g_pressure_last = 0;
-        return;
+        return false;
     }
     if (g_pressure_sold_at_collections == UINT64_MAX) {
         /* The session's first pressure: a whole-heap collection before any sale. */
         g_pressure_sold_at_collections = st.collections;
         JS_GCOwe(rt);
         g_pressure_collects++;
-        return;
+        g_pressure_slices++;
+        return true;
     }
     want = g_pressure_yield > 0 ? (long)((live - g_pressure_target + g_pressure_yield - 1) / g_pressure_yield)
                                 : (g_pressure_last > 0 ? 2 * g_pressure_last : 1);
@@ -15406,15 +15411,22 @@ static void engine_relocate_under_pressure(JSRuntime *rt) {
         g_pressure_target = UINT64_MAX;
         g_pressure_last = 0;
     }
-    if (sold == 0) return;
-    g_pressure_batch = sold;
-    {
+    if (sold > 0) {
         JSLiveCounts lc;
 
+        g_pressure_batch = sold;
         JS_GetLiveCounts(rt, &lc);
         g_gc_sale_batches++;
         g_gc_sale_objects += (long long)lc.objects;
     }
+    DCHECKF(sold > 0 || at_floor, "a pressure batch above its target (live %zu, target %llu) sold nothing and met "
+            "no floor", c_alloc_live(), (unsigned long long)g_pressure_target);
+    /* The slice is kept only by a batch that lowered the live bytes, and a kept slice runs no flow, so the slices an
+       episode keeps end; a batch whose sales were all withdrawn leaves the slice to the flows as before. */
+    if (at_floor || (uint64_t)c_alloc_live() <= g_pressure_target || (uint64_t)c_alloc_live() >= g_pressure_batch_live)
+        return false;
+    g_pressure_slices++;
+    return true;
 }
 
 /* Sells or moves at rest until `bytes` can be allocated in pages, or nothing is left to sell: 1 once they fit, 0 at
@@ -17031,7 +17043,7 @@ static int engine_collect_slice(JSRuntime *rt) {
 int engine_sched_step(void) {
     int r;
     JSRuntime *gc_rt;
-    bool collecting;
+    bool collecting, relieving = false;
     /* The earliest reading this engine takes on its own thread, the function's first statement: everything between
        here and engine_sched_slice's entry (arming the quantum, restoring the flow stamp and capture route, the stray
        check) is thread the engine spent, so a span opened past it would report that work as the host's and the
@@ -17072,7 +17084,7 @@ int engine_sched_step(void) {
        engine_reclaim_at_rest requires. */
     engine_ram_limit_read();
     if (!collecting)
-        engine_relocate_under_pressure(gc_rt);
+        relieving = engine_relocate_under_pressure(gc_rt);
     quantum_begin();
     /* The slice's budget is counted from here: its work on the instance's counter, and the dispatch countdown
        that decides where the budget is asked, both of which a session resumed from the cold tier also starts
@@ -17111,7 +17123,8 @@ int engine_sched_step(void) {
        session's live flag, separating before the session opened from between two slices. */
     ENGINE_NO_STRAY(g_sess_ctx, "slice-entry: the host's own time between slices (and the session setup before "
                                 "the first one)", g_sess_live);
-    r = collecting ? engine_collect_slice(gc_rt) : engine_sched_slice();
+    /* An episode still above its target keeps the slice its batch spent: flows run once it is met. */
+    r = collecting ? engine_collect_slice(gc_rt) : relieving ? ENGINE_STEP_YIELD : engine_sched_slice();
     /* And the scheduler's tail: HTML §8.1.7.3's end-of-checkpoint hook, the aging charge and flow_finish run after
        the loop's post-step boundary, so only this line watches them. Asked before the marks are put back, so it
        reports the state the slice ended in. */
@@ -17252,6 +17265,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->sale_need_max_kib = (long)(g_sale_need_max / 1024);
     out->pressure_sold      = g_pressure_sold;
     out->pressure_collects  = g_pressure_collects;
+    out->pressure_slices    = g_pressure_slices;
     out->rest_compositions  = g_rest_compositions;
     out->rest_compose_attempts = g_rest_compose_attempts;
     out->rest_compose_attempts_max = g_rest_compose_attempts_max;

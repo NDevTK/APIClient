@@ -1367,6 +1367,7 @@ typedef struct {
     long pressure_sold;     /* …those sold by RAM pressure at rest (engine_set_ram_share), `<= sold`, asserted */
     long pressure_collects; /* whole-heap cycle collections RAM pressure owed: the one before a session's first
                                sale. A sale's own collections are @HEAP's `gcScoped` */
+    long pressure_slices;   /* slices an open pressure episode took from flow work */
     long rest_compositions; /* compositions between steps (engine_compose_at_rest) */
     long rest_compose_attempts;     /* …the attempts they took, `>= rest_compositions` */
     long rest_compose_attempts_max; /* …and the most one composition took */

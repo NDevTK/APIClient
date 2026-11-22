@@ -1837,6 +1837,7 @@ int result_cold_json(JsonBuf *b) {
     METRIC_SET(paged_raised, e.paged_raised);
     METRIC_SET(pressure_sold, e.pressure_sold);
     METRIC_SET(pressure_collects, e.pressure_collects);
+    METRIC_SET(pressure_slices, e.pressure_slices);
     DCHECK(e.rest_compose_attempts >= e.rest_compositions,
            "the census counted fewer composition attempts than compositions — every composition is one attempt "
            "or more");
