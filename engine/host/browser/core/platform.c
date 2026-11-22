@@ -17,6 +17,7 @@
 #include "core/css/css_math.h"
 #include "core/css/css_math_value.h"
 #include "core/css/css_namespace.h"
+#include "core/css/css_property_id.h"
 #include "core/css/css_numeric_value.h"
 #include "core/css/css_unit_value.h"
 #include "core/css/media_query_list.h"
@@ -299,6 +300,7 @@ static void d_unhandled_rejection(JSContext *c, const PlatformAgent *a) { (void)
 static void d_animation_frame(JSContext *c, const PlatformAgent *a) { (void)a; animation_frame_init(c); }
 static void d_idle_callback(JSContext *c, const PlatformAgent *a) { (void)a; idle_callback_init(c); }
 static void d_page_reveal(JSContext *c, const PlatformAgent *a) { (void)a; page_reveal_init(c); }
+static void d_css_property_id(JSContext *c, const PlatformAgent *a) { (void)c; (void)a; css_property_id_init(); }
 static void d_css_length(JSContext *c, const PlatformAgent *a) { (void)a; css_length_init(c); }
 static void d_css_math(JSContext *c, const PlatformAgent *a) { (void)a; css_math_init(c); }
 static void d_viewport(JSContext *c, const PlatformAgent *a) { (void)a; viewport_init(c); }
@@ -540,6 +542,7 @@ static void r_session_history(JSRuntime *rt) { (void)rt; session_history_free();
 static void r_history(JSRuntime *rt) { (void)rt; history_free(); }
 /* CSSOM View §4's viewport and §12's VisualViewport over it: §12's members derive from §4's layout viewport, so
    reverse declaration order releases §12 first. */
+static void r_css_property_id(JSRuntime *rt) { (void)rt; css_property_id_free(); }
 static void r_css_length(JSRuntime *rt) { (void)rt; css_length_free(); }
 static void r_css_math(JSRuntime *rt) { (void)rt; css_math_free(); }
 static void r_viewport(JSRuntime *rt) { (void)rt; viewport_free(); }
@@ -713,6 +716,8 @@ static const PlatformComponent PLATFORM[] = {
        row: its install reads the event loop's virtual clock, built in the declare pass, which finishes before the
        first realm's intrinsics begin. */
     { "hr_time",             d_hr_time,             NULL,        r_hr_time },
+    /* css_property_id.h's name index over its immutable row table, built here so no flow writes it. */
+    { "css_property_id",     d_css_property_id,     NULL,        r_css_property_id },
     /* ECMAScript §21.4.1.24 SystemTimeZoneIdentifier ( ): Date's local time is the pinned zone, answered by the
        Intl host, before any realm runs script. It holds no agent state, so it releases nothing. */
     { "system_time_zone",    d_system_time_zone,    NULL,        NULL },

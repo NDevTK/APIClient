@@ -23,8 +23,9 @@ static const CssPropertyRow CSS_PROPERTY_ROWS[CSS_PROPERTY_COUNT] = {
 #undef CSS_PROPERTY_ROW
 };
 
-/* The name index: a power-of-two open-addressed table over the rows, at most half full, built once per process
-   from the immutable row table. A slot holds a row's id plus one, so a zeroed slot is empty. */
+/* The name index: a power-of-two open-addressed table over the rows, at most half full, built from the immutable
+   row table by the platform's declare column, which runs once per process before any flow, so no flow writes it.
+   A slot holds a row's id plus one, so a zeroed slot is empty. */
 #define CSS_PROPERTY_INDEX_CAP 256u
 _Static_assert(CSS_PROPERTY_COUNT * 2 <= CSS_PROPERTY_INDEX_CAP,
                "the property name index must stay at most half full; double CSS_PROPERTY_INDEX_CAP");
@@ -45,9 +46,11 @@ static uint32_t css_property_hash(const char *name)
 
 /* Checks each row against lexbor's registry: a row naming a registry id is that entry under the same name, and
    a row naming none is a property the registry does not carry. */
-static void css_property_index_build(void)
+void css_property_id_init(void)
 {
     unsigned i;
+
+    DCHECK(!g_index_built, "the property name index was built twice; the platform declares it once per process");
 
     for (i = 0; i < CSS_PROPERTY_COUNT; i++) {
         const CssPropertyRow *row = &CSS_PROPERTY_ROWS[i];
@@ -70,12 +73,18 @@ static void css_property_index_build(void)
     g_index_built = true;
 }
 
+void css_property_id_free(void)
+{
+    memset(g_index, 0, sizeof g_index);
+    g_index_built = false;
+}
+
 CssPropertyId css_property_id_of(const char *name)
 {
     uint32_t s;
 
     DCHECK(name != NULL, "a property id was asked for no name");
-    if (!g_index_built) css_property_index_build();
+    DCHECK(g_index_built, "a property id was asked for before the platform's declare column built the name index");
     for (s = css_property_hash(name) & (CSS_PROPERTY_INDEX_CAP - 1); g_index[s] != 0;
          s = (s + 1) & (CSS_PROPERTY_INDEX_CAP - 1))
         if (strcmp(CSS_PROPERTY_ROWS[g_index[s] - 1].name, name) == 0) return (CssPropertyId)(g_index[s] - 1);

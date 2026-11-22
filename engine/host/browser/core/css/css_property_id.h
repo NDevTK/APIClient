@@ -171,6 +171,11 @@ typedef enum {
     CSS_PROPERTY_INVALID = CSS_PROPERTY_COUNT
 } CssPropertyId;
 
+/* Builds the name index and checks each row against lexbor's registry: core/platform.c's declare column, once per
+   process before any flow. css_property_id_free gives it back with the platform. */
+void css_property_id_init(void);
+void css_property_id_free(void);
+
 /* The row `name` names, or CSS_PROPERTY_INVALID. One hash probe and one string compare. */
 CssPropertyId css_property_id_of(const char *name);
 
