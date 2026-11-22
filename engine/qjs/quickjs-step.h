@@ -644,6 +644,10 @@ typedef struct JSStepHdr {
        which continues this one and is not counted again. A clone copies it, so an arm's entry is not counted
        either. */
     uint8_t reask;
+    /* Raised when the scheduler takes a rest a compile inside the step offered (js_compile_offer): the step yields
+       there and its next entry continues the same dispatch, uncounted, so whether an offer was taken moves no work
+       on the path. */
+    uint8_t rested;
     int argc;
     int arg;             /* def->arg — the mode that used to be an init parameter */
     JSValue this_val;    /* the receiver; new_target for a constructor step */

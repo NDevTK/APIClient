@@ -32170,8 +32170,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                        the offer above so a step that parks in front of it is counted once, when it runs. An entry
                        after a re-ask (JS_FlowStepReask) continues the step that yielded, whose dispatch was
                        counted there. */
-                    reentered = h->reask;
+                    reentered = h->reask || h->rested;
                     h->reask = 0;
+                    h->rested = 0;
                     step_at = js_flow_work_pos();
                     if (!reentered) {
                         FLOW_WORK_COUNT();
@@ -32188,6 +32189,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                             "dispatch — a re-ask yields with no progress and its next entry is not counted, so "
                             "the step before the ask must retire nothing", st,
                             (unsigned long long)(js_flow_work_pos() - step_at - !reentered));
+                    DCHECKF(!h->rested || st == JS_STEP_YIELD,
+                            "a step machine returned %d after the scheduler took a rest its compile offered — the "
+                            "compile suspends at a taken rest, so the step yields there", st);
                     step_request_check(ctx, h, st, abrupt_in);
                 }
                 g_step_chain = prev_chain; g_step_running = prev_running;
@@ -66188,7 +66192,11 @@ static bool js_compile_offer(bool mark)
     /* Answered here, so cleared here, as the interpreter's poll does: a request left standing after a "no"
        would be re-asked at every step, and one answered "yes" is consumed by the suspension it caused. */
     FLOW_YIELD_SET(0);
-    return g_flow_control.preempt != NULL && g_flow_control.preempt(ykind);
+    if (g_flow_control.preempt == NULL || !g_flow_control.preempt(ykind))
+        return false;
+    if (g_step_running != NULL)
+        g_step_running->rested = 1;
+    return true;
 }
 
 int JS_FlowCompileOffer(void)
