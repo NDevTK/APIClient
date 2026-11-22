@@ -33,6 +33,7 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "solver/cow.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"   /* §4.5's `min` may be unknown external input, which crosses §3.2.4.8 as itself,
                                   and then steps 4-6 are FORKS rather than comparisons — see BR_STEP4_OP */
 #include "core/streams/stream_work.h"
@@ -103,7 +104,7 @@ static void bctrl_finalizer(JSRuntime *rt, JSValue val)
     JS_FreeValueRT(rt, c->queue);
     JS_FreeValueRT(rt, c->pending);
     JS_FreeValueRT(rt, c->byob_request);
-    js_free_rt(rt, c);
+    c_free_record(c);
 }
 
 static void bctrl_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -127,7 +128,7 @@ static void byobreq_finalizer(JSRuntime *rt, JSValue val)
     if (!q) return;
     JS_FreeValueRT(rt, q->controller);
     JS_FreeValueRT(rt, q->view);
-    js_free_rt(rt, q);
+    c_free_record(q);
 }
 
 static void byobreq_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -693,8 +694,7 @@ static JSValue byte_get_byob_request(JSContext *ctx, ByteCtrlData *c, JSValueCon
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj)) { JS_FreeValue(ctx, view); return obj; }
-    q = js_mallocz(ctx, sizeof *q);
-    if (!q) { JS_FreeValue(ctx, obj); JS_FreeValue(ctx, view); return JS_EXCEPTION; }
+    q = c_alloc_record(sizeof *q);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     q->controller = JS_DupValue(ctx, ctrl);
     q->view = view;
     JS_SetOpaque(obj, q);
@@ -1177,8 +1177,7 @@ int readable_byte_ctrl_setup(JSContext *ctx, JSValueConst stream, JSValueConst p
         JS_FreeValue(ctx, proto);
     }
     if (JS_IsException(obj)) return -1;
-    c = js_mallocz(ctx, sizeof *c);
-    if (!c) { JS_FreeValue(ctx, obj); return -1; }
+    c = c_alloc_record(sizeof *c);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     c->pull_fn = c->cancel_fn = c->source = c->byob_request = JS_UNDEFINED;
     c->stream = JS_DupValue(ctx, stream);
     c->queue = JS_NewArray(ctx);
