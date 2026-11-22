@@ -1715,10 +1715,11 @@ static int tf_sellable(void) {
 /* `salebody`'s delivery (fixture/sale.h): the owed reply is built as qjs_provide builds the trusted zone's
    (engine_reply_record over the record's text and its bytes) with the allocator placed at its floor, then the floor
    is lifted and the record delivered. `floor` is tf_floor_place's answer, `sold` the members given back while the
-   record was built, `bytes` the record's body length. */
+   record was built, `bytes` the record's body length. Each build's body ends in its own serial, so the instance's
+   body store (solver/reply_bytes.h) holds no copy of it and the record's buffer is a fresh allocation at the floor. */
 #define TF_BODY_FLOOR_URL "https://x.test/api/sl-body-owed"
 #define TF_BODY_FLOOR_BYTES (64 * 1024)
-static struct { int floor, sold; size_t bytes; } g_tf_body;
+static struct { int floor, sold; size_t bytes; unsigned builds; } g_tf_body;
 static JSValue tf_body_floor(JSContext *ctx) {
     static const char json[] = "{\"status\":200,\"statusText\":\"OK\",\"headers\":[[\"x-echo-method\",\"GET\"]],"
                                "\"urlList\":[\"" TF_BODY_FLOOR_URL "\"],\"computedType\":\"text/plain\","
@@ -1729,6 +1730,7 @@ static JSValue tf_body_floor(JSContext *ctx) {
 
     CHECK(body != NULL, "the fixture could not hold the body it delivers at the floor");
     memset(body, 'b', TF_BODY_FLOOR_BYTES);
+    snprintf((char *)body + TF_BODY_FLOOR_BYTES - 9, 9, "%08x", ++g_tf_body.builds);
     g_tf_body.floor = tf_floor_place();
     v = engine_reply_record(ctx, json, body, TF_BODY_FLOOR_BYTES);
     tf_floor_lift();
