@@ -2339,6 +2339,12 @@ int flow_in_prefix(const Flow *f) {
     return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
 }
 
+/* Whether the pager's tail may not sell `f`: a stub is sold already, and a member re-executing below its recorded
+   coordinate holds only a prefix its recipe rebuilds. Selling that one restarts its replay at the baseline, and the
+   replay rests where it rested before, so a pressure that outlasts the replay would sell it at the same rest each
+   time and it would never run past its coordinate. Its exemption ends at the step that reaches the coordinate. */
+static int flow_sale_exempt(const Flow *f) { return f->cold || flow_in_prefix(f); }
+
 /* `us` units of re-execution run standing at code site `c` (NULL for an act site), counted and charged to nothing. */
 static void flow_prefix_charge(const FlowCodeSite *c, int64_t us) {
     g_prefix_work += us;
@@ -3181,6 +3187,7 @@ int flow_age_running(int64_t us, int64_t compile, int64_t frameless) {
         g_running->pc.framed_work += ran - frameless;
         flow_prefix_charge(g_running->at->code, us - g_running->site_banked);
         g_running->site_banked = 0;
+        if (!flow_in_prefix(g_running)) flow_ix_rekey(g_running);   /* its sale exemption ended */
         return 0;
     }
     /* The account both halves land on, asserted before either reads it: the own half is read over the account's
@@ -6360,7 +6367,7 @@ static int ix_t_cmp(const FlowIxTreap *a, const FlowIxTreap *b) {
     if (a->rung != b->rung) return a->rung < b->rung ? -1 : 1;
     if (a->replay != b->replay) return a->replay < b->replay ? -1 : 1;
     if (a->surv != b->surv) return a->surv < b->surv ? -1 : 1;
-    if (a->stub != b->stub) return a->stub < b->stub ? -1 : 1;
+    if (a->exempt != b->exempt) return a->exempt < b->exempt ? -1 : 1;
     return 0;
 }
 
@@ -6377,7 +6384,7 @@ static void ix_t_fold(FlowIxTreap *n, const FlowIxTreap *c) {
 }
 
 static void ix_t_fix(FlowIxTreap *n) {
-    n->max = n->key; n->maxturn = n->notch; n->min = n->stub ? INFINITY : n->key; n->floor = n->seq;
+    n->max = n->key; n->maxturn = n->notch; n->min = n->exempt ? INFINITY : n->key; n->floor = n->seq;
     n->nmax = n->nnever > 0 ? n->key : -INFINITY;
     ix_t_fold(n, n->l); ix_t_fold(n, n->r);
 }
@@ -6538,7 +6545,7 @@ static void ix_t_stamp(Flow *f) {
     f->ix_t.replay = f->cand_replay;
     f->ix_t.surv = f->cand_surv;
     f->ix_t.rung = f->cand_rung;
-    f->ix_t.stub = (unsigned char)f->cold;
+    f->ix_t.exempt = (unsigned char)flow_sale_exempt(f);
 }
 
 static void flow_ix_insert(Flow *f) {
@@ -6607,7 +6614,7 @@ static void flow_ix_rekey(Flow *f) {
     fresh.key = flow_index_key(f); fresh.notch = flow_service_notch(f);
     fresh.replay = f->cand_replay; fresh.surv = f->cand_surv;
     fresh.rung = f->cand_rung;
-    fresh.stub = (unsigned char)f->cold;
+    fresh.exempt = (unsigned char)flow_sale_exempt(f);
     if (fresh.key == f->ix_t.key && ix_t_cmp(&fresh, &f->ix_t) == 0) return;
     flow_ix_remove(f);
     flow_ix_insert(f);
@@ -7111,7 +7118,7 @@ static Flow *flow_ix_tail(const Flow *exclude, int64_t *entries, int64_t *weighe
                                          "member ranks below its parent's");
             }
         } else {
-            Flow *r = (Flow *)((char *)e - offsetof(Flow, ix_qt)), *m = r->ix_t.stub ? NULL : r;
+            Flow *r = (Flow *)((char *)e - offsetof(Flow, ix_qt)), *m = r->ix_t.exempt ? NULL : r;
             /* The class through its oldest member that is not the excluded one; a class of written stubs only
                through its subtrees. */
             if (m && m == exclude) {
@@ -7140,7 +7147,7 @@ static Flow *flow_tail_of(const Flow *exclude, int64_t *entries, int64_t *weighe
     double tw = tail ? flow_weight(tail) : 0.0;
     for (Flow *o = g_owed_head; o; o = o->owed_next) {
         double w;
-        if (o == exclude || o->cold) continue;
+        if (o == exclude || flow_sale_exempt(o)) continue;
         w = flow_weight(o); (*weighed)++;
         if (!tail || w < tw) { tail = o; tw = w; }
     }
@@ -7834,7 +7841,7 @@ static void flow_ix_check(void) {
                 ix_t_fix(&fresh);
                 DCHECK((!t->l || (t->l->up == t && ix_t_before(t->l, t) && t->l->prio <= t->prio)) &&
                        (!t->r || (t->r->up == t && ix_t_before(t, t->r) && t->r->prio <= t->prio)) &&
-                       t->stub == m->cold && t->max == fresh.max && t->maxturn == fresh.maxturn &&
+                       t->exempt == flow_sale_exempt(m) && t->max == fresh.max && t->maxturn == fresh.maxturn &&
                        t->min == fresh.min &&
                        t->floor == fresh.floor && t->nmax == fresh.nmax && (t->up != NULL || st->ix_members == t) &&
                        t->cls == x && x->up == NULL,

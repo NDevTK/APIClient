@@ -105,12 +105,13 @@ typedef struct FlowIxNode {
 
 /* A member's operand tuple and, while it represents its class, its node in its branch bucket's treap (flow.c's
    flow_ix_* banner). A class is the members of one site with one tuple (turn, the three fitness fields, and
-   `stub`, whether its members are written stubs), which weigh the same to the bit and take one turn; the treap
+   `exempt`, whether the pager may not sell its members: flow.c's flow_sale_exempt), which weigh the same to the bit
+   and take one turn; the treap
    holds one node per class, in search order by the tuple and heap order by `prio`, carrying the class's key and,
    over its subtree, the largest key (`max`), the least turn among the classes at it (`maxturn`), the lowest birth
    sequence among the classes at both (`floor`), the largest key of a class holding a never-dispatched member
-   (`nmax`, -INFINITY when none) and the smallest key of a resident class (`min`, INFINITY when none, since the
-   pager's tail sells residents only). `cls` is the
+   (`nmax`, -INFINITY when none) and the smallest key of a class the pager may sell (`min`, INFINITY when none).
+   `cls` is the
    class's members in a heap by birth sequence, `ncls` and `nnever` how many there are and how many were never
    dispatched; all of these are read off the representative, the class's oldest member, only. */
 typedef struct FlowIxTreap {
@@ -119,7 +120,7 @@ typedef struct FlowIxTreap {
     int64_t notch, maxturn;
     double replay, surv;
     int rung;
-    unsigned char stub;
+    unsigned char exempt;
     uint64_t seq, floor;
     uint64_t prio;
     struct FlowIxNode *cls;
