@@ -380,21 +380,19 @@ static const TfChunk TF_CHUNKS[] = {
        AND THE RELAPSE RE-REJECTS THE **SAME** Error OBJECT, which is the whole of why it is a relapse: a fresh
        `new Error` at a different call site carries a different backtrace, so it would be a different (message,
        throw site) row and the latch under test would never be asked to rise.
-       THE HANDLER IS ATTACHED IN A MICROTASK QUEUED BY THE `unhandledrejection` LISTENER, and that is what
-       makes this fixture deterministic rather than schedule-dependent. §8.1.4.7 step 4.1.3's report runs after
-       the fire RETURNS, inside the same task, and step 4.1.4 then finds [[PromiseIsHandled]] still false — so
-       the promise is reported AND appended before the microtask runs. A `setTimeout` would be a task queued
-       from the SCRIPT, which arrives ahead of the notify task the checkpoint queues after it, and would
-       therefore handle the rejection BEFORE it was ever reported: the same absence `rejHANDLED` already
-       proves, wearing the retraction's name. The one ordering this rests on is the checkpoint's own — a
-       microtask runs before the next task — which this fixture asserts directly elsewhere.
+       The handler is attached in a timer task the `unhandledrejection` listener queues. The listener's clean up
+       after running script performs a microtask checkpoint (HTML §8.1.4.4 step 3) before §8.1.4.7 step 4.1.4
+       reads [[PromiseIsHandled]], so a microtask would handle the promise before it is appended and nothing
+       would be taken back. A task queued inside the notify task runs after it, so the promise is reported and
+       appended first; one queued from the script would run before the notify task and handle the rejection
+       before it was reported, the absence `rejHANDLED` already proves.
        EACH LISTENER CATCHES `e.promise` RATHER THAN A NAMED ONE, so which of two identically-reasoned
        promises the engine notifies about first cannot decide whether the retraction happens at all. */
     { "/chunk/rejretract.js", "https://x.test/chunk/rejretract.js",
       "var rrE = new Error('rejRELAPSE'), rtE = new Error('rejTAKEBACK'),"
       " rmE = new Error('rejMUTE'), rwE = new Error('rejTWICE');"
       "var rrHooked = 0, rrAgain = 0, rwHooked = 0;"
-      "function rejLater(p){ Promise.resolve().then(function(){ p.catch(function(){}); }); }"
+      "function rejLater(p){ setTimeout(function(){ p.catch(function(){}); }, 0); }"
       "addEventListener('unhandledrejection', function(e){"
       " var m = e.reason && e.reason.message;"
       " if (m === 'rejTAKEBACK') { rejLater(e.promise); }"
