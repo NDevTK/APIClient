@@ -47630,8 +47630,8 @@ static bool tf_pt_paint(JSContext *ctx, lxb_html_document_t *dom, const char *st
     *offers = census.offers;
     /* OUT AGAIN BEFORE ANYTHING IS ASSERTED, so a failing expectation below leaves the tree exactly as the
        selftests after this one expect to find it — and so the removal is not a step an early return can
-       skip. The detached subtree is the document's own arena memory and is released with it. */
-    if (p != NULL) dom_cow_remove_baseline(lxb_dom_interface_node(p));
+       skip. The discard destroys the subtree, whose only owner was the tree it leaves. */
+    if (p != NULL) dom_cow_discard_baseline(lxb_dom_interface_node(p));
     return ok;
 }
 
@@ -49025,7 +49025,7 @@ static bool tf_ib_paint_flat(JSContext *ctx, lxb_html_document_t *dom, const cha
     /* OUT AGAIN BEFORE ANYTHING IS ASSERTED, which is `tf_pt_paint`'s own rule and is what makes the removal
        CHECKED rather than trusted: all three passes below are counted against ONE base, so a paragraph left
        in puts the next pass's marks past `base + 7` and that pass's own count assertion reports it. */
-    dom_cow_remove_baseline(lxb_dom_interface_node(p));
+    dom_cow_discard_baseline(lxb_dom_interface_node(p));
     return ok;
 }
 
@@ -49060,7 +49060,7 @@ static bool tf_ib_paint_nested(JSContext *ctx, lxb_html_document_t *dom, const c
        out would be handing every caller a struct three of them do not read. */
     ok = tf_box_paint(ctx, root, out, &census);
     *offers = census.offers;
-    dom_cow_remove_baseline(lxb_dom_interface_node(p));
+    dom_cow_discard_baseline(lxb_dom_interface_node(p));
     return ok;
 }
 
@@ -49733,7 +49733,7 @@ static bool tf_bb_paint_text(JSContext *ctx, lxb_html_document_t *dom, DisplayLi
     /* OUT AGAIN BEFORE ANYTHING IS ASSERTED, which is `tf_pt_paint`'s own rule and is what makes the removal
        CHECKED rather than trusted: both documents are counted against ONE base, so a paragraph left in puts
        the next pass's marks past its derived count and that pass's own assertion reports it. */
-    dom_cow_remove_baseline(lxb_dom_interface_node(s.container));
+    dom_cow_discard_baseline(lxb_dom_interface_node(s.container));
     return ok;
 }
 
@@ -49761,7 +49761,7 @@ static bool tf_bb_paint_box(JSContext *ctx, lxb_html_document_t *dom, DisplayLis
     display_list_init(out);
     ok = tf_box_paint(ctx, root, out, &census);
     *offers = census.offers;
-    dom_cow_remove_baseline(lxb_dom_interface_node(s.container));
+    dom_cow_discard_baseline(lxb_dom_interface_node(s.container));
     return ok;
 }
 
@@ -49998,12 +49998,9 @@ TF_UNIT void box_paint_inline_break_selftest(JSContext *ctx, lxb_html_document_t
  * RETIREMENT: this record goes when a cell of css-writing-modes-4 §6.4's inline-axis rows is asserted here in
  * a vertical writing mode.
  *
- * BOTH ELEMENTS ARE TAKEN OUT AGAIN AND THE REMOVAL IS ASSERTED RATHER THAN TRUSTED, which is the one way this
- * row could break every row after it. A `vertical-rl` element left in the fixture's own active document is an
- * element that every later paint walks, and core/layout/line_box.c's refusal is on that walk — so the host
- * would abort in a component this row is not about, naming a document this row wrote. The check is the node's
- * own parent, read after the removal, because `dom_cow_remove_baseline`'s answer is a fact about the tree and
- * not about the call. */
+ * BOTH ELEMENTS ARE DISCARDED AGAIN (dom_cow_discard_baseline), which is the one way this row could break every
+ * row after it: a `vertical-rl` element left in the fixture's own active document is an element that every later
+ * paint walks, and core/layout/line_box.c's refusal is on that walk. */
 static void tf_wm_partner(lxb_dom_element_t *el, const char *mode, const char *from, const char *to,
                           unsigned *held)
 {
@@ -50029,7 +50026,7 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
     lxb_dom_element_t *vert, *horz;
     CssKeyword wm_v, wm_h;
     unsigned held = 0;
-    bool vblock, vinline, hblock, hinline, armed, gone;
+    bool vblock, vinline, hblock, hinline, armed;
 
     LayoutJob *job;
 
@@ -50120,20 +50117,12 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
            "and which would make css-writing-modes-4 §6.1's two measurements one",
            vblock ? 1 : 0, vinline ? 1 : 0, hblock ? 1 : 0, hinline ? 1 : 0);
 
-    /* AND OUT AGAIN, CHECKED. The parent is read back off each node because that is the fact the rows after
-       this one depend on: core/layout/line_box.c refuses a box whose computed `writing-mode` is not
-       `horizontal-tb`, so a `vertical-rl` element still in this document would abort the next row that paints
-       it — in a component this row is not about, over markup this row wrote. */
+    /* AND OUT AGAIN: core/layout/line_box.c refuses a box whose computed `writing-mode` is not `horizontal-tb`,
+       so a `vertical-rl` element still in this document would abort the next row that paints it. The discard
+       destroys both, so no later walk can reach them. */
     tf_job_leave(job);
-    dom_cow_remove_baseline(lxb_dom_interface_node(vert));
-    dom_cow_remove_baseline(lxb_dom_interface_node(horz));
-    gone = lxb_dom_interface_node(vert)->parent == NULL && lxb_dom_interface_node(horz)->parent == NULL;
-    CHECK(gone,
-          "one of the two elements this row appended to the fixture's own active document is still parented "
-          "after its removal. The `vertical-rl` one is the hazard: every later row that paints this document "
-          "walks it, and core/layout/line_box.c's `DFAIL` for a box that is not `horizontal-tb` is on that "
-          "walk — so the host would abort in a component this row does not measure, naming markup this row "
-          "wrote and no page did");
+    dom_cow_discard_baseline(lxb_dom_interface_node(vert));
+    dom_cow_discard_baseline(lxb_dom_interface_node(horz));
 
     /* THE ROW. Sixteen of css-writing-modes-4 §6.4's cells and four of
        css-writing-modes-4 §6.1's axes, over one
@@ -50143,8 +50132,8 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
        printed because every other field is conditional on them: a row reading `horizontal-tb` twice would be
        sixteen agreements about one column, and the arming check above is what makes that unreachable. */
     printf("@LOGICALWM subject=vertical-rl control=horizontal-tb cells=%u vblock=%d vinline=%d hblock=%d "
-           "hinline=%d removed=%d\n",
-           held, vblock ? 1 : 0, vinline ? 1 : 0, hblock ? 1 : 0, hinline ? 1 : 0, gone ? 1 : 0);
+           "hinline=%d\n",
+           held, vblock ? 1 : 0, vinline ? 1 : 0, hblock ? 1 : 0, hinline ? 1 : 0);
 }
 
 /* A ROOT ELEMENT THAT GENERATES NO BOX — core/paint/document_paint.h's own arm, and the ONE keyword that can

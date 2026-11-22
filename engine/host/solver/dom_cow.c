@@ -2577,7 +2577,7 @@ void dom_cow_append_baseline(lxb_dom_node_t *parent, lxb_dom_node_t *child) {
            "position, so a node that is not the parent's last child is a tree nobody built");
 }
 
-void dom_cow_remove_baseline(lxb_dom_node_t *node) {
+void dom_cow_discard_baseline(lxb_dom_node_t *node) {
     DCHECKF(layout_job_alive() == 0,
             "a host-time BASELINE write was made while %zu layout jobs are alive — a driven job rests inside a "
             "flow's member call with a memo computed from the baseline this write changes, so its resume "
@@ -2591,6 +2591,7 @@ void dom_cow_remove_baseline(lxb_dom_node_t *node) {
     g_dom_version++;
     dom_remove_capture(node, 0);
     lxb_dom_node_remove(node);
+    lxb_dom_node_destroy_deep(node);
 }
 /* dom_revert — the "DISCARD the running flow's writes -> baseline" twin of dom_unapply — is DELETED, and this
  * note is here because the deletion is the point rather than a tidy-up. It was the ONE caller's (flow_finish's)

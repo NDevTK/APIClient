@@ -166,7 +166,9 @@ void dom_cow_move_in(lxb_dom_node_t *parent, lxb_dom_node_t *node, lxb_dom_node_
    parsed-walk family. Next: that same walk over the subtree a baseline write places. Absence shows as a
    document whose baseline write places such an element rendering as though it were inert. */
 void dom_cow_append_baseline(lxb_dom_node_t *parent, lxb_dom_node_t *child);
-void dom_cow_remove_baseline(lxb_dom_node_t *node);
+/* The removal's twin, which also destroys `node` and its subtree: a baseline node is owned only by the tree it is
+   in, since no delta recorded its creation, so a baseline node taken out of its tree has no other owner. */
+void dom_cow_discard_baseline(lxb_dom_node_t *node);
 /* A character-data node's VALUE (§4.10 `data`) — the third thing a flow can change about the tree, on a node
    whose identity must survive the write, so it cannot be a remove+insert of a replacement. */
 void dom_cow_set_text(lxb_dom_node_t *node, const char *val, size_t val_len);
