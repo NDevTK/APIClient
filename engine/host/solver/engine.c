@@ -1088,7 +1088,14 @@ static RootScript *g_root_scripts;
 /* The documents joined to this agent during the session (engine_join_document), each with the table its rows were
    laid from and its arrival's marks, kept so every timeline minted from the baseline afterwards is seeded with them
    too. Freed where the session ends, with the root's table. */
-typedef struct { uint32_t doc; EngineArrival arrival; RootScript *rows; int n; } JoinedSeed;
+typedef struct {
+    uint32_t doc;
+    EngineArrival arrival;
+    RootScript *rows;
+    int n;
+    JSValue parse;              /* its parse task (engine_join_document_parse), owned; undefined for a row seed */
+    JSTaskHandle parse_handle;  /* the one handle every timeline's copy of that task carries */
+} JoinedSeed;
 static JoinedSeed *g_joins;
 static int g_joins_n;
 /* The name the next row of any flow's sequence takes is minted by solver/flow.c's g_work_seq: one counter per
@@ -9159,6 +9166,7 @@ void engine_set_arrival(EngineArrival a) {
 static void seed_baseline_call(void *ud, JSContext *ctx, JSJobFunc *fn, int argc, JSValueConst *argv,
                                bool is_task, JSTaskSource source, JSTaskHandle handle);
 static void seed_root_parse_task(Flow *f);
+static void seed_parse_task(Flow *f, JSValue *parse, JSTaskHandle handle);
 
 /* A timeline minted from the baseline stands on the pre-boot state, so it owes what that state queued: the root's
    programs or its parse task, the callbacks the baseline queued before any flow existed (adopted when the session
@@ -9181,6 +9189,7 @@ static void engine_seed_root_flow(Flow *f) {
     for (int j = 0; j < g_joins_n; j++) {
         flow_take_peer_marks(f, arrival_marks(g_joins[j].arrival));
         engine_seed_scripts(f, g_joins[j].doc, g_joins[j].rows, g_joins[j].n);
+        if (!JS_IsUndefined(g_joins[j].parse)) seed_parse_task(f, &g_joins[j].parse, g_joins[j].parse_handle);
     }
 }
 
@@ -10327,11 +10336,16 @@ static void seed_baseline_call(void *ud, JSContext *ctx, JSJobFunc *fn, int argc
     flow_job_push(ctx, f, fn, argc, argv, is_task, handle);
 }
 
-/* The root's parse task into a timeline being seeded (engine_set_root_parse_task). */
-static void seed_root_parse_task(Flow *f) {
-    DCHECK(f != NULL && f != flow_running(), "the root's parse task was handed to no flow, or to the running one");
+/* A document's parse task into timeline `f`, not the running one: the root's at the seed
+   (engine_set_root_parse_task), a joined document's at the join and at every later seed. */
+static void seed_parse_task(Flow *f, JSValue *parse, JSTaskHandle handle) {
+    DCHECK(f != NULL && f != flow_running(), "a parse task was handed to no flow, or to the running one");
     g_jobs_q++;
-    flow_job_push(g_sess_ctx, f, JS_CallTaskJob(), 1, &g_root_parse_task, /*task*/ 1, g_root_parse_handle);
+    flow_job_push(g_sess_ctx, f, JS_CallTaskJob(), 1, parse, /*task*/ 1, handle);
+}
+
+static void seed_root_parse_task(Flow *f) {
+    seed_parse_task(f, &g_root_parse_task, g_root_parse_handle);
 }
 
 /* The third part of that ownership (installed as JS_SetJobRemoveHook): HTML §4.11.4 The dialog element's "Remove
@@ -13649,6 +13663,7 @@ static void engine_session_close(void) {
             if (g_joins[j].rows[i].body) dyn_body_unref(g_joins[j].rows[i].body);
         }
         free(g_joins[j].rows);
+        JS_FreeValue(g_sess_ctx, g_joins[j].parse);
     }
     free(g_joins);
     g_joins = NULL;
@@ -16169,7 +16184,42 @@ void engine_join_document(JSContext *cctx, uint32_t doc, char **bodies, char **s
 
         CHECK(grown != NULL, "engine: OOM recording a joined document for the timelines minted after it");
         g_joins = grown;
-        g_joins[g_joins_n++] = (JoinedSeed){ doc, arrival, rows, rown };
+        g_joins[g_joins_n++] = (JoinedSeed){ doc, arrival, rows, rown, JS_UNDEFINED, 0 };
+    }
+}
+
+/* See engine.h. engine_join_document's fan-out, with the document's parse task as the one item each timeline
+   takes: HTML §7.5.2's networking task, queued in every live timeline at the join and seeded into every timeline
+   minted from the baseline after it. */
+void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst parse, EngineArrival arrival) {
+    int flows = flow_count();
+    JoinedSeed *grown;
+    JoinedSeed *seed;
+
+    arrival_check(arrival, "a joined document's arrival");
+    DCHECK(g_sess_live && flows > 0,
+           "a document was joined with no live session or no timeline — the trusted zone joins only into an "
+           "instance a peer references, whose last timeline rests instead of finishing");
+    DCHECK(doc != 0 && doc != g_sess_doc && doc_realm(doc) == cctx,
+           "a document was joined naming no document, the session's own, or a realm it does not answer with");
+    DCHECK(JS_IsFunction(cctx, parse), "a joined document's parse task is not a function");
+    grown = realloc(g_joins, (size_t)(g_joins_n + 1) * sizeof *grown);
+    CHECK(grown != NULL, "engine: OOM recording a joined document for the timelines minted after it");
+    g_joins = grown;
+    seed = &g_joins[g_joins_n++];
+    *seed = (JoinedSeed){ doc, arrival, NULL, 0, JS_DupValue(cctx, parse), JS_NewTaskHandle(JS_GetRuntime(cctx)) };
+    for (int i = 0; i < flows; i++) {
+        Flow *f = flow_at(i);
+
+        if (flow_cold(f)) {
+            DFAIL("a document joined an agent while a member is cold-resident — a body replayed from the baseline "
+                  "would take the parse at its seed rather than where the path took it. Build: the join recorded "
+                  "on the path with its coordinate");
+            continue;
+        }
+        flow_take_peer_marks(f, arrival_marks(arrival));
+        seed_parse_task(f, &seed->parse, seed->parse_handle);
+        flow_clear_host_owed(f);
     }
 }
 

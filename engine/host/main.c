@@ -174,6 +174,7 @@ static const char          *g_paint_forced;
  * a leak `JS_FreeRuntime`'s gc_obj_list walk reports, and an unfreed tree outlives its arenas. */
 static JSContext          **g_joined_ctx;
 static lxb_html_document_t **g_joined_dom;
+static char               **g_joined_decoded;   /* an HTML one's decode, which its timelines' parses read; or NULL */
 static int                  g_joined_n;
 static int                  g_joined_cap;
 
@@ -321,13 +322,13 @@ static char *qjs_own(const char *s)
 
 static DocumentLoad *engine_load_open(QjsPendingDocument *p);
 
-/* An HTML root is created and decoded here, its HTML §13.2.8 scan begun for the bundle id qjs_load fills, and its
-   load opened at the install for every timeline to parse (qjs_init_install). Any other document's load begins
-   here and qjs_load fills it on the host's own time.
-   Named residual. Not covered: an XML or text root, and a joined document, whose tree is built before any flow
-   and whose scripts run from document_exec_scripts' inventory. Next diff builds: those arms given the HTML arm's
-   per-arm record (document_load_unforkable names them) and the joined load queued as the root's is. Absence
-   shows as: a script of such a document seeing elements that follow it in the markup. */
+/* An HTML document is created and decoded here, and its load opened at the install for every timeline to parse
+   (qjs_init_install, qjs_join_install); a root's HTML §13.2.8 scan is begun for the bundle id qjs_load fills. Any
+   other document's load begins here and is filled on the host's own time.
+   Named residual. Not covered: an XML or text document, whose tree is built before any flow and whose scripts
+   run from document_exec_scripts' inventory. Next diff builds: those arms given the HTML arm's per-arm record
+   (document_load_unforkable names them). Absence shows as: a script of such a document seeing elements that
+   follow it in the markup. */
 static void engine_parse_begin(QjsPendingDocument *p, const char *html, size_t html_n,
                                const HeaderList *response_headers, bool is_root)
 {
@@ -360,8 +361,8 @@ static void engine_parse_begin(QjsPendingDocument *p, const char *html, size_t h
        come after the load (core/html/html_parse.h says why the flag is a parameter). The parser is given the
        decode, never the response's bytes (§13.2.3.1 "Parsing with a known character encoding"), with the
        encoding beside it so the loader can refuse a caller that determined none. */
-    if (is_root && document_load_type_of(&p->computed) == DOC_LOAD_HTML) {
-        p->scan = html_preload_scan_begin((const lxb_char_t *)p->decoded, p->decoded_n);
+    if (document_load_type_of(&p->computed) == DOC_LOAD_HTML) {
+        if (is_root) p->scan = html_preload_scan_begin((const lxb_char_t *)p->decoded, p->decoded_n);
         return;
     }
     p->load = engine_load_open(p);
@@ -827,7 +828,10 @@ static void qjs_init_install(QjsPendingDocument *p)
                its scripts run at their end tags and its inserts run their insertion steps. The open is the
                baseline's; the parse is the networking task every timeline takes. The decode lives as long as
                the agent, since a timeline minted later parses it again. */
-            document_parse_task_enqueue_root(g_ctx, g_dom, engine_load_open(p));
+            JSValue parse = document_parse_task_new(g_ctx, g_dom, engine_load_open(p));
+
+            engine_set_root_parse_task(g_ctx, parse);
+            JS_FreeValue(g_ctx, parse);
             g_root_decoded = p->decoded;
             p->decoded = NULL;
             mime_type_free(&p->computed);
@@ -982,12 +986,10 @@ QJS_EXPORT int qjs_join(const char *html, unsigned html_len, const char *url, co
     p->arrival = qjs_own(arrival);
     engine_parse_begin(p, html, html_len, &response_headers, /*is_root*/ false);
     header_list_free(&response_headers);
-    /* RESIDUAL — a joined document's load is filled inside this call. Not covered: the yield at the work
-       quantum the root's load takes through qjs_load. Next diff: the joined load as the frontier's own work,
-       filled by qjs_step between flows, since a join arrives while the zone steps this instance and a second
-       pump would interleave with that one. Its absence shows as a joined document's whole parse inside one
-       Join message. */
-    while (qjs_load_fill(p)) {}
+    /* Named residual. Not covered: a joined XML or text document's load is filled inside this call, without the
+       yield at the work quantum an HTML one's timelines take. Next diff builds: those arms parsed by their
+       timelines, as HTML is. Absence shows as: such a document's whole parse inside one Join message. */
+    if (p->load) while (qjs_load_fill(p)) {}
     qjs_join_install(p);
     return 0;
 }
@@ -1002,9 +1004,18 @@ static void qjs_join_install(QjsPendingDocument *p)
     int joined_encoding;
     lxb_html_document_t *dom;
     JSContext *cctx;
-    DocScripts scripts;
+    /* An HTML document's tree is built by its timelines' parse, as the root's is; any other was loaded here. */
+    bool timelines_parse = p->load == NULL;
+    JSValue parse = JS_UNDEFINED;
+    char *decoded = NULL;
 
-    dom = engine_parse_finish(p, &joined_kind, &joined_encoding);
+    if (timelines_parse) {
+        dom = p->dom;
+        joined_kind = document_load_kind(&p->computed);
+        joined_encoding = p->encoding;
+    } else {
+        dom = engine_parse_finish(p, &joined_kind, &joined_encoding);
+    }
     cctx = engine_realm_new(g_rt, top_level_url, JS_UNDEFINED);   /* created by this build */
     {
         /* NULL: this host does not know the navigable's name. Whoever embeds this document (a peer or the browser)
@@ -1051,10 +1062,20 @@ static void qjs_join_install(QjsPendingDocument *p)
         /* §13.2.3.2's answer onto this document, decoded with its own encoding, for qjs_init's reason. */
         document_set_encoding(cctx, joined_encoding);
         document_state_x_frame_options(cctx, np->x_frame_options, np->n_x_frame_options);
-        /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
-        html_base_element_parsed(cctx, lxb_dom_interface_node(dom));
-        /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
-        document_parsed_unstepped(cctx, dom);
+        if (timelines_parse) {
+            /* HTML §7.5.2's parser over the Document that now has its realm, encoding and navigable, opened on
+               the baseline for every timeline, as the root's is (qjs_init_install). The decode lives as long as
+               the agent, since a timeline minted later parses it again. */
+            parse = document_parse_task_new(cctx, dom, engine_load_open(p));
+            decoded = p->decoded;
+            p->decoded = NULL;
+            mime_type_free(&p->computed);
+        } else {
+            /* HTML §4.2.3 for a tree parsed before its realm existed (core/html/html_base_element.h's residual). */
+            html_base_element_parsed(cctx, lxb_dom_interface_node(dom));
+            /* HTML §13.2.6's steps for the elements the parse inserted, once the Document carries its encoding. */
+            document_parsed_unstepped(cctx, dom);
+        }
         /* …and its entry's request referrer policy, for the root's reason. */
         session_history_set_active_entry_request_referrer_policy(cctx, "");
         JS_FreeValue(cctx, proxy);
@@ -1064,24 +1085,35 @@ static void qjs_join_install(QjsPendingDocument *p)
         int cap = g_joined_cap ? g_joined_cap * 2 : 4;
         JSContext **c = realloc(g_joined_ctx, (size_t)cap * sizeof *c);
         lxb_html_document_t **d = realloc(g_joined_dom, (size_t)cap * sizeof *d);
+        char **b = realloc(g_joined_decoded, (size_t)cap * sizeof *b);
 
-        CHECK(c != NULL && d != NULL, "the host ran out of memory recording a joined document — an unrecorded "
-                                      "one is a realm and a tree nothing gives back at teardown");
+        CHECK(c != NULL && d != NULL && b != NULL,
+              "the host ran out of memory recording a joined document — an unrecorded one is a realm and a tree "
+              "nothing gives back at teardown");
         g_joined_ctx = c;
         g_joined_dom = d;
+        g_joined_decoded = b;
         g_joined_cap = cap;
     }
     g_joined_ctx[g_joined_n] = cctx;
     g_joined_dom[g_joined_n] = dom;
+    g_joined_decoded[g_joined_n] = decoded;
     g_joined_n++;
 
     /* The document runs its own scripts: a Document given a realm, a tree and a WindowProxy but never seeded
-       contributes no endpoints. The inventory is the DOM's own `<script>` scan, freed here, because
-       engine_join_document copies every body it queues and resolves every `src` it parks on. */
-    scripts = document_exec_scripts(dom);
-    engine_join_document(cctx, doc, scripts.bodies, scripts.srcs, scripts.types, scripts.sched, scripts.els,
-                         scripts.n, engine_arrival_of_token(p->arrival));
-    doc_scripts_free(&scripts);
+       contributes no endpoints. An HTML one's run as its timelines' parse reaches them; any other's inventory is
+       the DOM's own `<script>` scan, freed here, because engine_join_document copies every body it queues and
+       resolves every `src` it parks on. */
+    if (timelines_parse) {
+        engine_join_document_parse(cctx, doc, parse, engine_arrival_of_token(p->arrival));
+        JS_FreeValue(cctx, parse);
+    } else {
+        DocScripts scripts = document_exec_scripts(dom);
+
+        engine_join_document(cctx, doc, scripts.bodies, scripts.srcs, scripts.types, scripts.sched, scripts.els,
+                             scripts.n, engine_arrival_of_token(p->arrival));
+        doc_scripts_free(&scripts);
+    }
     qjs_pending_free(p);
 }
 
@@ -1856,7 +1888,7 @@ QJS_EXPORT void qjs_teardown(void)
        per-realm half reads no static of core/dom/document.c, which asserts it at its release. */
     realm_intrinsics_free();   /* the declarations are the agent's; each realm's prototypes went with it */
     navigable_free(g_ctx);
-    document_parse_task_root_free(g_ctx);
+    document_parse_task_free_all(g_ctx);
     /* The solver's own release list, one call in solver/engine.h, as the platform's is. */
     solver_agent_free(g_ctx);
     /* After the frontier, because a flow parked inside an IDL member reads this pool at its teardown;
@@ -1879,10 +1911,14 @@ QJS_EXPORT void qjs_teardown(void)
        undestroyed would hold the agent's whole node heap. */
     {
         int i;
-        for (i = 0; i < g_joined_n; i++) dom_document_destroy(g_joined_dom[i]);
+        for (i = 0; i < g_joined_n; i++) {
+            dom_document_destroy(g_joined_dom[i]);
+            free(g_joined_decoded[i]);   /* after its Document, whose open stream borrows it */
+        }
     }
     free(g_joined_ctx); g_joined_ctx = NULL;
     free(g_joined_dom); g_joined_dom = NULL;
+    free(g_joined_decoded); g_joined_decoded = NULL;
     g_joined_n = g_joined_cap = 0;
     dom_document_destroy(g_dom);
     g_dom = NULL;

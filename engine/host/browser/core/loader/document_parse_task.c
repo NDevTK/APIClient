@@ -1,11 +1,10 @@
 /* See document_parse_task.h. */
 #include "core/loader/document_parse_task.h"
 
-#include <string.h>
+#include <stdlib.h>
 
 #include "check.h"
 #include "core/dom/document.h"
-#include "solver/engine.h"   /* every timeline minted from the baseline is seeded with the root's parse */
 
 void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_document_t *dom, DocumentLoad *load)
 {
@@ -93,21 +92,33 @@ const char *document_parse_task_unforkable(const DocumentParseTask *t)
     return t->load ? document_load_unforkable(t->load) : NULL;
 }
 
-/* The root's open, taken on the baseline: the arm every timeline starts from. One root per agent (main.c). */
-static struct {
+/* Each document's open, taken on the baseline with no flow switched in: the arm every timeline starts from. A
+   document's parse task runs in its Document's realm, which names the open it adopts. Appended as documents
+   arrive (the root before the session, a joined one during it), released at the agent's end. */
+typedef struct {
+    JSContext           *realm;
     lxb_html_document_t *dom;
     DocumentLoad        *load;
     JSValue              snap;
     uint64_t             epoch;
-} g_root;
-static int g_root_stepid = -1;
+} BaselineOpen;
+static BaselineOpen *g_opens;
+static int g_opens_n, g_opens_cap;
+static int g_parse_stepid = -1;
+
+static const BaselineOpen *baseline_open_of(JSContext *realm)
+{
+    for (int i = 0; i < g_opens_n; i++)
+        if (g_opens[i].realm == realm) return &g_opens[i];
+    return NULL;
+}
 
 typedef struct {
     JSStepHdr         hdr;
     DocumentParseTask parse;
 } RootParseState;
 
-#define ROOT_PARSE_ALGORITHM "HTML §7.5.2 \"Loading HTML documents\"'s parse of the root document"
+#define ROOT_PARSE_ALGORITHM "HTML §7.5.2 \"Loading HTML documents\"'s parse of a document the host loaded"
 #define ROOT_PARSE_STAGES(X) \
     X(ROOT_PARSE_ADOPT, "this timeline's arm of the open the host made on the baseline") \
     X(ROOT_PARSE_FILL, "HTML §7.5.2: fill the parser's input byte stream, one rest unit per entry, then §13.2.7") \
@@ -129,13 +140,18 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
     STEP_DISPATCH(ROOT_PARSE_STAGES, s->hdr.stage, ROOT_PARSE_ALGORITHM, JS_STEP_ABRUPT);
 
     STEP_ARM(ROOT_PARSE_ADOPT);
-    DCHECK(g_root.load != NULL, "the root's parse task ran with no baseline open — the host queues it at the open");
-    s->parse.load = document_load_step_ops.clone(ctx, g_root.load, NULL, 0);
-    s->parse.dom = g_root.dom;
-    s->parse.psnap = JS_DupValue(ctx, g_root.snap);
-    s->parse.pepoch = g_root.epoch;
+    {
+        const BaselineOpen *o = baseline_open_of(ctx);
+
+        DCHECK(o != NULL, "a document's parse task ran in a realm with no baseline open — the host queues it at the "
+                          "open, in the Document's realm");
+        s->parse.load = document_load_step_ops.clone(ctx, o->load, NULL, 0);
+        s->parse.dom = o->dom;
+        s->parse.psnap = JS_DupValue(ctx, o->snap);
+        s->parse.pepoch = o->epoch;
+    }
     html_script_exec_init(&s->parse.exec);
-    document_load_parser_stand(document_realm_of(lxb_dom_interface_node(g_root.dom)), true);
+    document_load_parser_stand(ctx, true);
     STEP_GOTO(s->hdr.stage, ROOT_PARSE_FILL, NULL);
     STEP_JUMP(ROOT_PARSE_FILL);
 
@@ -183,38 +199,48 @@ static const JSTrampStepDef js_root_parse_def = { sizeof(RootParseState), js_roo
                                                   .steps = ROOT_PARSE_STEPS,
                                                   .unforkable = js_root_parse_unforkable };
 
-void document_parse_task_enqueue_root(JSContext *ctx, lxb_html_document_t *dom, DocumentLoad *load)
+JSValue document_parse_task_new(JSContext *ctx, lxb_html_document_t *dom, DocumentLoad *load)
 {
+    BaselineOpen *o;
     JSValue fn;
 
-    DCHECK(dom != NULL && load != NULL, "the root's parse was queued with no Document or no load");
-    DCHECK(g_root.dom == NULL, "a second root document's parse was queued — an instance roots one document");
+    DCHECK(dom != NULL && load != NULL, "a document's parse was opened with no Document or no load");
+    DCHECK(baseline_open_of(ctx) == NULL, "a second parse was opened for one realm's Document — a host load "
+                                          "creates the Document it parses");
     DCHECK(document_realm_of(lxb_dom_interface_node(dom)) == ctx,
-           "the root's parse was queued from a realm that is not its Document's — the task runs in the realm that "
-           "defined it, and §13.2.6.4.8's scripts run in the Document's");
+           "a parse task was made in a realm that is not its Document's — the task runs in the realm that defined "
+           "it, and §13.2.6.4.8's scripts run in the Document's");
     DCHECK(document_load_unforkable(load) == NULL,
-           "the root's parse was queued over a load with no per-arm halves — every timeline takes its own arm of "
-           "the baseline open, and only the HTML arm has them");
-    g_root.dom = dom;
-    g_root.load = load;
-    g_root.snap = JS_UNDEFINED;
-    g_root.epoch = 0;
-    document_load_arm_open(ctx, load, &g_root.snap, &g_root.epoch);
-    if (g_root_stepid < 0) {
-        g_root_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_root_parse_def);
-        CHECK(g_root_stepid >= 0, "the root document's parse task could not be registered with this runtime");
+           "a parse task was made over a load with no per-arm halves — every timeline takes its own arm of the "
+           "baseline open, and only the HTML arm has them");
+    if (g_opens_n == g_opens_cap) {
+        int cap = g_opens_cap ? 2 * g_opens_cap : 2;
+        BaselineOpen *grown = realloc(g_opens, (size_t)cap * sizeof *grown);
+
+        CHECK(grown != NULL, "OOM recording a document's baseline open");
+        g_opens = grown;
+        g_opens_cap = cap;
     }
-    fn = JS_NewCFunction2(ctx, NULL, "parse", 0, JS_CFUNC_step, g_root_stepid);
-    CHECK(!JS_IsException(fn), "the root document's parse task's callee could not be allocated");
-    engine_set_root_parse_task(ctx, fn);   /* §7.5.2's networking task, in every timeline */
-    JS_FreeValue(ctx, fn);
+    o = &g_opens[g_opens_n++];
+    *o = (BaselineOpen){ ctx, dom, load, JS_UNDEFINED, 0 };
+    document_load_arm_open(ctx, load, &o->snap, &o->epoch);
+    if (g_parse_stepid < 0) {
+        g_parse_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_root_parse_def);
+        CHECK(g_parse_stepid >= 0, "the document parse task could not be registered with this runtime");
+    }
+    fn = JS_NewCFunction2(ctx, NULL, "parse", 0, JS_CFUNC_step, g_parse_stepid);
+    CHECK(!JS_IsException(fn), "a document's parse task's callee could not be allocated");
+    return fn;
 }
 
-void document_parse_task_root_free(JSContext *ctx)
+void document_parse_task_free_all(JSContext *ctx)
 {
-    if (g_root.load == NULL) return;   /* a root of another §7.5 type was parsed by its host */
-    document_load_step_ops.destroy(ctx, g_root.load);
-    JS_FreeValue(ctx, g_root.snap);
-    memset(&g_root, 0, sizeof g_root);
-    g_root_stepid = -1;   /* an index into this runtime's step table, which goes with it */
+    for (int i = 0; i < g_opens_n; i++) {
+        document_load_step_ops.destroy(ctx, g_opens[i].load);
+        JS_FreeValue(ctx, g_opens[i].snap);
+    }
+    free(g_opens);
+    g_opens = NULL;
+    g_opens_n = g_opens_cap = 0;
+    g_parse_stepid = -1;   /* an index into this runtime's step table, which goes with it */
 }

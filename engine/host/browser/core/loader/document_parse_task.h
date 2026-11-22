@@ -6,7 +6,7 @@
  * tag whose preparation owes §13.2.6.4.8's immediate execution, and the driver runs that script before the next
  * fill. The last fill and §13.2.7 "The end"'s EOF are one item, so no arm rests between them holding a token the
  * input ended inside. The two drivers are core/frame/navigable.c's §7.4 step 14 job, which opens the load at the
- * response, and the root job below, whose load the host opened on the pre-boot baseline. */
+ * response, and the host-load job below, whose load the host opened on the baseline. */
 #ifndef ENGINE_HOST_BROWSER_CORE_LOADER_DOCUMENT_PARSE_TASK_H
 #define ENGINE_HOST_BROWSER_CORE_LOADER_DOCUMENT_PARSE_TASK_H
 
@@ -48,13 +48,14 @@ void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit
 void document_parse_task_fini(JSContext *ctx, DocumentParseTask *t);
 const char *document_parse_task_unforkable(const DocumentParseTask *t);
 
-/* The root document's parse. The host created `dom`, gave it its realm and navigable, and opened `load` over it
-   with no flow switched in, so the open is the baseline's; `load` and the decode it borrows are kept until
-   document_parse_task_root_free. The networking task that parses `dom` is stated to the engine, which queues it
-   into every timeline minted from the baseline (solver/engine.h's engine_set_root_parse_task); each starts its
-   own arm at the open. */
-void document_parse_task_enqueue_root(JSContext *ctx, lxb_html_document_t *dom, DocumentLoad *load);
-/* The agent's end: the root's baseline arm is released. The stream it left open ends with its Document. */
-void document_parse_task_root_free(JSContext *ctx);
+/* A host-loaded document's parse: the root before the session, or a document joined to the agent during it. The
+   host created `dom`, gave it its realm `ctx` and navigable, and opened `load` over it with no flow switched in,
+   so the open is the baseline's; `load` and the decode it borrows are kept until document_parse_task_free_all.
+   Returns the networking task (owned) that parses `dom`, which the host states to the engine for every timeline
+   (solver/engine.h's engine_set_root_parse_task and engine_join_document_parse); each starts its own arm at the
+   open. */
+JSValue document_parse_task_new(JSContext *ctx, lxb_html_document_t *dom, DocumentLoad *load);
+/* The agent's end: every baseline open is released. The streams they left open end with their Documents. */
+void document_parse_task_free_all(JSContext *ctx);
 
 #endif /* ENGINE_HOST_BROWSER_CORE_LOADER_DOCUMENT_PARSE_TASK_H */

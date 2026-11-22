@@ -476,6 +476,11 @@ void engine_host_baseline(void);
 void engine_join_document(JSContext *cctx, uint32_t doc, char **bodies, char **srcs,
                           const ScriptType *types, const ScriptSchedule *sched, lxb_dom_element_t **els,
                           int n, EngineArrival arrival);
+/* The same join for an HTML document the host opened a load for (core/loader/document_parse_task.h's
+ * document_parse_task_new): `parse`, its networking task, is queued into every flow on the frontier and into
+ * every timeline minted from the baseline after this call, so each timeline builds the tree and runs its scripts
+ * as its parser reaches them. `parse` is borrowed; the requirements are engine_join_document's. */
+void engine_join_document_parse(JSContext *cctx, uint32_t doc, JSValueConst parse, EngineArrival arrival);
 /* Request the RAM-to-disk park. The host sees the pressure; the engine takes it at the first slice that schedules
    flows (a collection owed or standing takes the steps before it, each a collector slice answering
    ENGINE_STEP_YIELD), writes the park document (cold_park_json, published in the result) and answers
