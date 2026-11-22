@@ -427,11 +427,15 @@ static void doc_rec_refs(Document *d, DocRefFn *fn, void *arg)
     fn(d->realm, &d->addr->value, arg);
 }
 
+/* `arg` is the Document. A slot of the Document itself reads UNDEFINED once released, for a finalizer the release
+   runs that reads the record; the address block is a component record freed right after, unwritten, since a
+   teardown inside a flow writes into no world. */
 static void doc_ref_release(JSContext *ctx, JSValue *pv, void *arg)
 {
-    (void)arg;
+    const Document *d = arg;
+
     JS_FreeValue(ctx, *pv);
-    *pv = JS_UNDEFINED;
+    if ((const char *)pv >= (const char *)d && (const char *)pv < (const char *)(d + 1)) *pv = JS_UNDEFINED;
 }
 
 /* A struct, not the function pointer itself through `void *`, because C does not define converting a function
@@ -4930,7 +4934,7 @@ static void doc_rec_release(Document *d)
     /* Before the references go, and not one of them: §4.5.1's object holds a raw pointer to the Lexbor document, and
        a DOMImplementation the page kept outlives this record. */
     dom_implementation_detach(ctx, d->impl);
-    doc_rec_refs(d, doc_ref_release, NULL);   /* the one list; see doc_rec_refs */
+    doc_rec_refs(d, doc_ref_release, d);   /* the one list; see doc_rec_refs */
     doc_addrs_free(d);   /* every address this record held; see doc_addr_intern */
     c_free_record(d->addr);
     policy_container_free(d->policy);   /* malloc'd, so the GC walk would never have named it */
