@@ -1580,6 +1580,7 @@ static void reply_arrived(Flow *f, JSValueConst e) {
 
 /* Unaddressed rendezvous opened by the step running now, refused when it returns. */
 static int g_unaddressed_opened;
+static const char *engine_asker_name(JSValueConst p);
 
 /* Network sends whose last register let go before the zone answered them. Fetch §4.1 "Main fetch" runs in
    parallel from the call, so a send rendezvous is handed to the zone at its park, as an address-keyed park is
@@ -1789,8 +1790,6 @@ static char *send_record_str(JSContext *ctx, JSValueConst q, const char *k) {
     JS_FreeValue(ctx, v);
     return out;
 }
-
-static const char *engine_asker_name(JSValueConst p);
 
 /* The answer `value` to send entry `p`, recorded in the reply store under the request's identity, read off the
    entry's op as the engine wrote it, and stamped on the entry beside the park slot its ask took, so
