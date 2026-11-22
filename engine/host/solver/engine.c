@@ -12761,12 +12761,14 @@ static int flow_step(JSContext *ctx, Flow *f) {
                program is another agent's operation: its throw belongs to the flow that asked, and reported as this
                document's page error it would be lost and the peer would resume with `undefined` where the spec
                propagates a throw. It stands behind the close-request arm, which is about the live frame rather
-               than the row at the cursor (see that arm for why the order is not a preference). */
-            else if (r == 0 && flow_dyn_kind(f) == DYN_CROSS_AGENT_OP)
+               than the row at the cursor (see that arm for why the order is not a preference). This arm and the two
+               below it read the row at the cursor, so each asks `is_program` first: between two programs the cursor
+               stands on the next row, unstarted, and a task's call completing there is not that row's program. */
+            else if (r == 0 && is_program && flow_dyn_kind(f) == DYN_CROSS_AGENT_OP)
                 flow_answer_perform(ctx, f, cv);
             /* A replay's re-performance: its completion, a throw included, was the peer's when it was recorded, and
                this document never saw it as its own. */
-            else if (r == 0 && flow_dyn_kind(f) == DYN_CROSS_AGENT_REPLAY) {
+            else if (r == 0 && is_program && flow_dyn_kind(f) == DYN_CROSS_AGENT_REPLAY) {
                 if (JS_IsException(cv)) JS_FreeValue(ctx, JS_GetException(ctx));
             }
             /* A host instrument's completion is its answer, taken before every throw arm for the same reason: each
@@ -12775,7 +12777,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                throw escaping it is a capability this engine lacks, a crash naming what to build rather than a
                value to report. It falls through to the classic script's report arm below, which records the thrown
                value's own text in the result document's `pageErrors`. */
-            else if (r == 0 && flow_dyn_kind(f) == DYN_VALUE_DUMP)
+            else if (r == 0 && is_program && flow_dyn_kind(f) == DYN_VALUE_DUMP)
                 flow_emit_dump(ctx, f, cv);
             /* The report itself completing abruptly is this engine's defect, asked first because a report frame is
                a call root and so is a driven orphan's: the orphan arm below would read it as the exploration
