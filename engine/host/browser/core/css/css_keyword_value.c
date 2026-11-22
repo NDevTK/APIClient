@@ -12,9 +12,9 @@
 #include "core/agent_state.h"
 #include "core/css/css_keyword_value.h"
 #include "core/idl_args.h"
+#include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "solver/cow.h"
-#include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 /* §4.2's ONE INTERNAL SLOT.
  *
@@ -89,7 +89,7 @@ static void kw_finalizer(JSRuntime *rt, JSValue val)
     DCHECK(k != NULL, "a CSSKeywordValue was finalized with no record — this component's one mint sets it with "
                       "nothing in between that could collect");
     JS_FreeValueRT(rt, k->value);
-    free(k);
+    c_free_record(k);
 }
 
 static void kw_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -119,8 +119,7 @@ JSValue css_keyword_value_new(JSContext *ctx, JSValue value)
     obj = JS_NewObjectProtoClass(ctx, proto, g_kw_class);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "css-typed-om: a CSSKeywordValue could not be allocated");
-    k = lexbor_calloc(1, sizeof *k);
-    CHECK(k != NULL, "css-typed-om: a CSSKeywordValue's record allocation failed");
+    k = c_alloc_record(sizeof *k);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     k->value = value;
     JS_SetOpaque(obj, k);
     return obj;
