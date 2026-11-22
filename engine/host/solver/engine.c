@@ -5293,13 +5293,14 @@ static char *reply_source_text(JSContext *ctx, JSValueConst reply, ScriptType st
 /* The same §8.1.4.2 step for a `<script src>` row: a body over a copy of the reply's bytes whose decode (the
    algorithm reply_source_text picks, with the classic arm's encoding computed here) runs at the row before its
    compile, in stints (row_decode), so a reply of any size is decoded with rests between them. Answers a body
-   with one reference, NULL when it cannot allocate. */
+   with one reference, NULL when nothing was left to sell for the copy. The copy asks the refusal edge
+   (solver/reclaim.h): it is made for the running flow, whose reply value `bv` holds the bytes it reads. */
 static DynBody *reply_source_body(JSContext *ctx, JSValueConst reply, ScriptType stype, JSContext *doc_ctx)
 {
     JSValue bv = fetch_reply_body(ctx, reply);
     size_t body_len = 0;
     const uint8_t *body = fetch_body_bytes(ctx, bv, &body_len);
-    char *bytes = malloc(body_len ? body_len : 1);
+    char *bytes = reclaim_malloc(body_len ? body_len : 1);
     DynBody *b = NULL;
 
     DCHECK(body != NULL || body_len == 0, "a reply's body bytes are a null pointer with a length");
