@@ -4516,9 +4516,10 @@ listener_threw:
 clean_up:
             /* Web IDL §3.11 call a user object's operation ends in HTML §8.1.4.4 "Calling scripts"' clean up after
                running script, whose step 3 performs a microtask checkpoint when the execution context stack is now
-               empty: inside step 2.11, so before steps 2.12-2.13 put the passive flag and the Window's current event
-               back and before the report. A handler whose compile failed was never invoked, and an event handler
-               that completed normally has had its checkpoint inside event_handler_run, before §8.1.8.1 step 6. */
+               empty: inside DOM §2.9 "inner invoke" step 2.11, so before that algorithm's steps 2.12-2.13 put the
+               passive flag and the Window's current event back and before the report. A handler whose compile
+               failed was never invoked, and an event handler that completed normally has had its checkpoint inside
+               event_handler_run, before HTML §8.1.8.1 step 6. */
             if (invoked && (s->eh_index < 0 || s->reporting)) {
                 r = step_checkpoint_run(ctx, &s->hdr);
                 if (r > 0) return r;   /* parked at the checkpoint; the resume comes back here */
