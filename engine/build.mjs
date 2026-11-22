@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { stampArtifact, readStamp, gateRevision, revisionLines, revisionMoved } from "./gate_revision.mjs";
 import { probeTables } from "./probe_rows.mjs";
-import { abortRecord } from "./abort_record.mjs";
+import { abortRecord, crashIdentity } from "./abort_record.mjs";
 import { curDeepTermSplit, neverPickedTermSplit } from "./wfq_gap.mjs";
 import { vehicleReading, compareVehicle, emsdkNode, fixtureDocArgs, JSPI_NODE_FLAGS } from "./vehicle.mjs";
 import { compareRegimes, comparePressure, compareSlicing } from "./regimeparity.mjs";
@@ -7266,6 +7266,7 @@ function coldRoundTripStages(bin, kind) {
      flows standing on segments this build never wrote — and it would look like a pass. */
   rmSync(store, { force: true });
   rmSync(store + ".writer", { force: true });   /* …and the host's record of which binary parked it */
+  rmSync(store + ".root", { force: true });     /* …and its record of the name the parking instance had */
   /* The run the round trip is compared against: the same document past the park moment with no park, whose
      lineages session TWO's `resumed-whole-same` row reads member by member. Its own process, for the reason the
      two sessions are two. */
@@ -7329,6 +7330,9 @@ function coldRoundTripStages(bin, kind) {
      nothing at all and `orphansUnmet`, the round trip's own verdict, has never been read by anything. */
   if (!v1.code && !v2.code) console.log("[build] cold round trip (" + kind + ") — " +
                                         coldRoundTrip(v1, v2, store) + " — residue at " + store);
+  /* The negative control for cold_resume's root CHECK: the same residue handed to a session rooted under a name
+     no instance parked it under must abort at that CHECK, so the positive session above is evidence. */
+  const v3 = coldRootControl(bin, residue);
   /* COLLECTED, NOT REPORTED, and the difference is a whole stage. `report()` ALWAYS exits — both arms end in
      `process.exit` — so reporting here ended the run, and the native run below was UNREACHABLE FROM `cold`.
      Not merely on a red cold round trip: on every invocation of it, green included. So `node engine/build.mjs
@@ -7340,7 +7344,21 @@ function coldRoundTripStages(bin, kind) {
      fixture records having had three times — and `native cold` answered with a cold verdict and no fixture at
      all. The two are INDEPENDENT questions about one binary, so they are two stages of one report, and a red
      cold round trip must not decide whether the fixture is exercised. */
-  return [onHost(v0, STAGE_HOST.NATIVE), onHost(v1, STAGE_HOST.NATIVE), onHost(v2, STAGE_HOST.NATIVE)];
+  return [onHost(v0, STAGE_HOST.NATIVE), onHost(v1, STAGE_HOST.NATIVE), onHost(v2, STAGE_HOST.NATIVE), v3];
+}
+/* Session TWO rooted under another name (`--cold-resume-root`): PASS only when it aborts at cold.c's root
+   CHECK; a run that resumed, or aborted anywhere else, is a DEFECT of the control. */
+function coldRootControl(bin, residue) {
+  const label = "session TWO misnamed (--cold-resume-root, negative control)";
+  if (bin === null) return onHost(skipped(label, "the native program did not link"), STAGE_HOST.NATIVE);
+  if (!residue) return onHost(skipped(label, "session ONE wrote no residue for it to be refused"), STAGE_HOST.NATIVE);
+  const r = runChild(label, bin, ["--cold-resume", join(OUT, "park.recipes"), "--cold-resume-root", "fixture-misnamed"],
+                     "this run must abort at cold_resume's root CHECK; any other ending is the control failing");
+  const id = crashIdentity(r.captured, r.signal);
+  if (id !== null && id.includes("solver/cold.c") && id.includes("strcmp(root, self) == 0"))
+    return onHost({ label, verdict: "PASS", code: 0, kind: null }, STAGE_HOST.NATIVE);
+  return onHost({ label, verdict: `DEFECT — the misnamed resume ended in ${id === null ? "no crash" : id}, not ` +
+                                  `cold_resume's root CHECK`, code: 1, kind: STAGE_KIND.DEFECT }, STAGE_HOST.NATIVE);
 }
 
 /* The trusted zone's acceptance of each native document's last result, asked through extension/bridge.js's own

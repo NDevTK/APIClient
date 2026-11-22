@@ -81,6 +81,8 @@ function devEngineRunsSection(runs) {
                                    + `which are other documents`; break;
       case "unread":       coldTxt = `cold tier DEFECT${_bid} — the store enumerates this run's own key for `
                                    + `this address and answered a read of it with nothing`; break;
+      case "other-root":   coldTxt = `cold tier holds a residue${_bid} parked by an instance of another name, `
+                                   + `which only an instance named by it resumes — booted fresh`; break;
       case "crashed":      coldTxt = `cold tier holds a residue${_bid} whose resume aborted this engine — `
                                    + `booted fresh instead of re-running it`; break;
       case "hit":          coldTxt = `cold tier HIT${_bid}`

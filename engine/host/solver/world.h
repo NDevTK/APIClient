@@ -75,7 +75,9 @@ void world_registry_free(JSContext *ctx);
  *
  * THE DEFECT IT CLOSES. `serial` counts from 1 in every session, while the document NAME is stable across a
  * park BY REQUIREMENT — routing keys on it (SECURITY.md: the engine NAMES its own child documents, the
- * offscreen ROUTES them). So without a third coordinate an instance that parks its frontier and comes back
+ * offscreen ROUTES them). The host keeps the root's name: it records the name of the instance that parked and
+ * names the instance resuming that residue by it (cold_resume CHECKs the residue's statement of it), and every
+ * other name nests under the root, so it follows. So without a third coordinate an instance that parks its frontier and comes back
  * would hand a surviving peer the very names it handed it before; world_segment would find the entry those
  * names already own, and the resumed flow would be answered inside the timeline of a flow that no longer
  * exists. The ancestry would match too, so neither side could tell. The only thing between that and silence
@@ -92,8 +94,9 @@ void world_registry_free(JSContext *ctx);
  * released by the teardown that follows, after the host has drained its last notices.
  *
  * WHERE IT COMES FROM. A park is the ONLY thing that makes a document name outlive a session: a document
- * loaded afresh is named by the host from what the browser minted for THAT load, so a fresh instance's
- * generation-0 names can collide with nothing. So the generation rides the RESIDUE — cold.c writes this
+ * loaded afresh is named by a name the host mints unique across sessions (the browser's documentId for that
+ * load, or a fresh token), so a fresh instance's generation-0 names can collide with nothing. So the
+ * generation rides the RESIDUE — cold.c writes this
  * session's into the park document and a resumed session mints one above it. Nothing else has to cross. */
 uint32_t world_session(void);
 void     world_session_resume(uint32_t prev);

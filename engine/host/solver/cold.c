@@ -514,6 +514,8 @@ void cold_set_baseline_digest(uint64_t digest)
     g_build_baseline_stated = 1;
 }
 
+static void park_hex(const char *s);   /* defined with its decoder below */
+
 static void park_gen_rec(void)
 {
     char rec[128], bin[24];
@@ -529,12 +531,15 @@ static void park_gen_rec(void)
        replays the example its first session computed rather than one from this session's clock. */
     /* And the decision slot's width, so a document whose slots carry fewer columns is refused whole too. */
     /* And the build that wrote it, the binary's digest (`-` when the host stated none) and the baseline's. */
+    /* And the root document's name, in hex: every document name in the records below nests under it, so the
+       instance that resumes them is named by it (cold_resume checks the host did so). */
     DCHECK(g_build_baseline_stated, "a park document was written before its session sealed the pre-boot baseline");
     if (g_build_binary_stated) snprintf(bin, sizeof bin, "%llu", (unsigned long long)g_build_binary);
     else snprintf(bin, sizeof bin, "-");
-    snprintf(rec, sizeof rec, "g%u,%d,%.0f,%d,%s,%llu", world_session(), JS_ORPHAN_LOCATOR_SPELLING,
+    snprintf(rec, sizeof rec, "g%u,%d,%.0f,%d,%s,%llu,", world_session(), JS_ORPHAN_LOCATOR_SPELLING,
              hr_time_session_start(), PARK_DEC_SLOT_CHARS, bin, (unsigned long long)g_build_baseline);
     park_rec(rec);
+    park_hex(world_doc_name(world_local_doc()));
     /* THE FLAG GOES UP AFTER THE WRITE, SO IT IS A COUNT AND NOT AN INTENTION. park_doc_agrees reads it as the
        number of 'g' records in this document, and one raised BEFORE park_rec would make that identity false
        for exactly the length of a call that now asserts inside itself. Safe in this order because nothing
@@ -3534,8 +3539,9 @@ void cold_resumed(ColdResumed *out)
 }
 
 /* Whether `recipes` opens with a generation record stating this build's name spelling, its session's start and
-   this build's decision slot width, `g<digits>,<spelling>,<start ms>,<slot chars>`, then optionally the build that
-   wrote it, `,<binary digest|->,<baseline digest>`, which an older writer did not state. */
+   this build's decision slot width, `g<digits>,<spelling>,<start ms>,<slot chars>`, then the build that wrote it,
+   `,<binary digest|->,<baseline digest>`, and its root document's name in hex, `,<hex>`. An older writer stated
+   neither, and its records name documents under a root nothing can check, so it is refused whole. */
 static int park_doc_spelling_current(const char *recipes)
 {
     const char *q = recipes;
@@ -3553,16 +3559,30 @@ static int park_doc_spelling_current(const char *recipes)
     while (*q >= '0' && *q <= '9') q++;
     if (*q++ != ',') return 0;
     sp = strtol(q, &ep, 10);
-    if (ep == q || sp != PARK_DEC_SLOT_CHARS) return 0;
-    if (*ep == ';' || *ep == '\0') return 1;
+    if (ep == q || sp != PARK_DEC_SLOT_CHARS || *ep != ',') return 0;
     q = ep + 1;
-    if (*ep != ',') return 0;
     if (*q == '-') q++;
     else if (*q < '0' || *q > '9') return 0;
     while (*q >= '0' && *q <= '9') q++;
     if (*q++ != ',' || *q < '0' || *q > '9') return 0;
     while (*q >= '0' && *q <= '9') q++;
-    return *q == ';' || *q == '\0';
+    if (*q++ != ',') return 0;
+    ep = (char *)q;
+    while (park_hexval(*q) >= 0) q++;
+    return q > ep && ((q - ep) & 1) == 0 && (*q == ';' || *q == '\0');
+}
+
+/* The root document name an admitted generation record states (park_doc_spelling_current), malloc'd; the
+   caller frees it. */
+static char *park_doc_root(const char *recipes)
+{
+    const char *q = recipes, *end = strchr(recipes, ';');
+    int commas = 0;
+
+    DCHECK(park_doc_spelling_current(recipes), "a root name was read off a generation record the reader refuses");
+    if (!end) end = recipes + strlen(recipes);
+    while (commas < 6) if (*q++ == ',') commas++;
+    return park_unhex(q, end);
 }
 
 void cold_resume_build(const char *recipes, const uint64_t *writer, ColdResumed *c)
@@ -3576,7 +3596,7 @@ void cold_resume_build(const char *recipes, const uint64_t *writer, ColdResumed 
            "a build verdict was asked of a residue whose generation record cold_resume would refuse whole");
     DCHECK(g_build_baseline_stated, "a residue was resumed before this session sealed the pre-boot baseline");
     for (int commas = 0; commas < 4; q++) {
-        if (*q == ';' || *q == '\0') { c->build_unstated = 1; return; }   /* an older writer's record */
+        DCHECK(*q != ';' && *q != '\0', "an admitted generation record ended before its build fields");
         if (*q == ',') commas++;
     }
     claim_stated = *q != '-';
@@ -5761,6 +5781,18 @@ int cold_resume(JSContext *ctx, const char *recipes)
         printf("@RESUMED 0\n");
         fflush(stdout);
         return 0;
+    }
+    /* The host names the resuming instance by the root its residue was parked under, from its own record of
+       that instance (solver/world.h): the records below name documents under it, so any other name is the
+       host's store and the residue having parted. */
+    {
+        char *root = park_doc_root(recipes);
+        const char *self = world_doc_name(world_local_doc());
+
+        CHECK(strcmp(root, self) == 0,
+              "a residue parked under one root document name is being resumed by an instance the host named "
+              "otherwise — the host names a resumed instance by its parked root's name, which this document states");
+        free(root);
     }
     world_session_resume(gen);
     hr_time_session_start_adopt(strtod(ep + 1, NULL));   /* the slot width after it was admitted above */

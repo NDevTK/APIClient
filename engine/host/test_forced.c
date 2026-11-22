@@ -14289,6 +14289,40 @@ TF_UNIT void tf_park_store(const char *path) {
           "the records it kept name segments the records it lost were standing on");
 }
 
+/* This host's record of the name it rooted the parking instance under, kept beside the store at `<path>.root`
+   as the trusted zone keeps `root` on its frontier entry: the host names the instance that resumes the residue
+   by it, and cold_resume CHECKs the residue's own statement against that name. */
+TF_UNIT void tf_park_root_store(const char *path, const char *root) {
+    char at[4096];
+    FILE *f;
+    int put, closed;
+
+    CHECK(snprintf(at, sizeof at, "%s.root", path) < (int)sizeof at, "the cold-tier store's path is too long");
+    f = fopen(at, "wb");
+    CHECK(f, "this host could not open the record of the name its parking instance was rooted under");
+    put = fprintf(f, "%s\n", root);
+    closed = fclose(f);
+    CHECK(put > 0 && closed == 0, "this host could not write the record of its parking instance's root name");
+}
+
+/* The name the resuming session roots under: the recorded one, or `--cold-resume-root`'s, which hands another
+   (the negative control cold_resume must refuse). Static storage, read once per process. */
+TF_UNIT const char *tf_park_root_load(const char *path, const char *other) {
+    static char root[256];
+    char at[4096];
+    FILE *f;
+    int got, closed;
+
+    if (other) return other;
+    CHECK(snprintf(at, sizeof at, "%s.root", path) < (int)sizeof at, "the cold-tier store's path is too long");
+    f = fopen(at, "rb");
+    CHECK(f, "this host holds a residue and no record of the name its parking instance was rooted under");
+    got = fscanf(f, "%255s", root);
+    closed = fclose(f);
+    CHECK(got == 1 && closed == 0 && root[0], "this host's record of its parking instance's root name is empty");
+    return root;
+}
+
 /* The digest of the engine binary this process runs (solver/cold.h's cold_set_binary_digest): its executable's
    bytes, folded 64-bit FNV-1a, which a wasm host answers from the module bytes it instantiated instead. */
 #if !defined(__EMSCRIPTEN__)
@@ -53203,7 +53237,15 @@ int main(int argc, char **argv) {
     JSContext *ctx = JS_NewContext(rt);
 
     concolic_init(ctx);
-    flow_registry_init("fixture");   /* one document in this fixture; the world namespace is named by it */
+    /* One document in this fixture; the world namespace is named by it. A resuming session is named as a
+       product host names one: by the root its residue was parked under, from this host's own record. */
+    const char *tf_root = arg_val(argc, argv, "--cold-resume")
+                        ? tf_park_root_load(arg_val(argc, argv, "--cold-resume"),
+                                            arg_val(argc, argv, "--cold-resume-root"))
+                        : "fixture";
+    DCHECK(!arg_val(argc, argv, "--cold-resume-root") || arg_val(argc, argv, "--cold-resume"),
+           "`--cold-resume-root` names the root of a resuming session, and this run resumes nothing");
+    flow_registry_init(tf_root);
     /* The DOM chokepoint's context, named by this host in its own init: the attribute and character-data
        hooks run in it and go live inside the agent's own init, so it is named before the agent. */
     dom_cow_set_ctx(ctx);
@@ -53704,6 +53746,7 @@ int main(int argc, char **argv) {
            with the frontier it belongs to, so a store written after it would be written from freed memory —
            and the residue is the only remaining copy of every flow in it. */
         if (cold_park_path) tf_park_store(cold_park_path);
+        if (cold_park_path) tf_park_root_store(cold_park_path, tf_root);
 #if !defined(__EMSCRIPTEN__)
         if (cold_park_path) tf_park_writer_store(cold_park_path, tf_binary);
 #endif

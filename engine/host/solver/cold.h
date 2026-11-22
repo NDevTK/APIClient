@@ -502,6 +502,9 @@ void cold_census_release(ColdCensus *out);
  *                                 that makes a document name outlive a session, so the residue is the only
  *                                 thing this has to ride, and it rides it as the writer's OWN generation:
  *                                 cold_resume mints one above it rather than trusting a number to be next.
+ *                                 Its last field is the root document's name in hex: the host keeps the name
+ *                                 across the park and names the resuming instance by it, and cold_resume
+ *                                 CHECKs that it did.
  *     w<vector-hex>               A FOREIGN WORLD'S SEGMENT — a peer document's timeline materialized in this
  *                                 instance, which is the one part of a park that belongs to no flow of this
  *                                 frontier. Written by the WHOLE-frontier park only, because it is a fact

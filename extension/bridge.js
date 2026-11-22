@@ -10,10 +10,6 @@
  * `<iframe sandbox="allow-scripts">` with a unique opaque origin, and every qjs_* call is an awaited method of
  * `content.mojom.Renderer`, validated at both ends of a MessagePort. Every ABI call is therefore a suspension
  * point at which another engine's round can interleave: two calls in a row are atomic only if written to be. */
-// The root document name for each engine this offscreen owns (see qjs_init below). A document an engine
-// creates (a child navigable, a popup) names itself "<parent>.<k>", so HTML §4.8.5 The iframe element can
-// create a child navigable inside the insertion steps without asking this zone.
-let nextDocumentId = 0;
 /* The run log and the crash count, declared at load so that their absence means this file did not load, an
    empty log means no engine finalized, and a zero means no engine aborted. crashBanner counts every abort
    path; rendererPoolProbe reads both, and the log also answers the diagnostics page's GET_ENGINE_RUNS. The log holds page
@@ -1924,6 +1920,9 @@ function frontierRecord(e, when) {
           /^[0-9a-f]{64}$/.test(e.crash.program) && typeof e.crash.why === "string" && e.crash.why !== ""),
          "a cold-tier entry " + when + " records a crash without the engine it happened under or its cause (" +
          JSON.stringify(e.crash) + ") — the program digest is what decides whether re-running it is news");
+  DCHECK(e.root === undefined || (typeof e.root === "string" && e.root !== ""),
+         "a cold-tier entry " + when + " records its parked root as " + JSON.stringify(e.root) + ", not a name " +
+         "— it is what the instance resuming the residue is named by");
   DCHECK(e.program === undefined || (typeof e.program === "string" && /^[0-9a-f]{64}$/.test(e.program)),
          "a cold-tier entry " + when + " records the module that parked it as " + JSON.stringify(e.program) +
          ", not a SHA-256 digest — it is the writer record a resume's same-build decision rests on");
@@ -2033,11 +2032,15 @@ async function frontierLookup(key, sourceUrl) {
      `hit`           — the key answered and the session resumes from it.
      `crashed`       — the key answered with a residue whose resume aborted this engine: the session boots
                        fresh instead, since re-running it unchanged repeats the abort (frontierRecordCrash).
+     `other-root`    — the key answered with a residue parked by an instance of another name (or of none, by
+                       an older build): its records name documents under that root, so only an instance named
+                       by it resumes them, and this session boots fresh.
    `others` is the evidence beside the word, not entailed by it (a hit can have older deploys' residues
    parked beside it). It is `null` on the two arms that counted nothing. */
-const COLD_LOOKUP = ["hit", "crashed", "unvisited", "other-bundle", "other-identity", "unread", "not-asked",
+const COLD_LOOKUP = ["hit", "crashed", "other-root", "unvisited", "other-bundle", "other-identity", "unread",
+                     "not-asked",
                      "unreadable"];
-function coldLookupOf(fkey, look) {
+function coldLookupOf(fkey, look, docId) {
   if (look === null) return { state: "not-asked", others: null };
   if (look.keys === null) return { state: "unreadable", others: null };
   const held = look.keys.indexOf(fkey) >= 0;
@@ -2049,7 +2052,10 @@ function coldLookupOf(fkey, look) {
          "document's own address did not name it — the two halves are one read transaction, so this is the " +
          "address range or the separator split disagreeing with the key engineRoot composed, and the " +
          "sibling-entry count every other arm reports would be a count over a different address");
-  if (look.entry) return { state: frontierCrashedHere(look.entry) ? "crashed" : "hit", others: others };
+  if (look.entry) {
+    const state = frontierCrashedHere(look.entry) ? "crashed" : look.entry.root !== docId ? "other-root" : "hit";
+    return { state, others };
+  }
   if (held) {
     /* Reading (c): both halves are this zone's records under its keys in one snapshot, so this is the store
        contradicting itself. Release returns the word, leaving the state a miss leaves (`prior` null, the engine
@@ -3414,9 +3420,25 @@ function embedderPolicyWhole(e) {
 }
 
 // ---- Engine lifecycle over one wasm instance (one agent cluster) ----
+/* The name of an instance's root document, unique across sessions because a residue carries document names
+   from one session into another (solver/world.h). A live root keeps the browser's documentId, so a document
+   delivered twice (content.js re-ships CONTENT_SEED on RESHIP) is recognised rather than given a second
+   instance; a rehydrated residue takes the name of the instance that parked it, this zone's record on its
+   entry (`parkedRoot`), and cold_resume CHECKs the residue's own statement against it; any other root a fresh
+   random token. A document an engine creates names itself under its creator, so HTML §4.8.5 The iframe element
+   creates a child navigable inside the insertion steps without asking this zone. */
+function rootDocumentName(msg) {
+  if (msg && msg.documentId) return String(msg.documentId);
+  if (msg && msg.parkedRoot !== undefined) {
+    DCHECK(typeof msg.parkedRoot === "string" && msg.parkedRoot !== "",
+           "a rehydration carries a parked root name that is not a name (" + JSON.stringify(msg.parkedRoot) + ")");
+    return msg.parkedRoot;
+  }
+  return "doc-" + crypto.randomUUID();
+}
 /* `docName` is set only for a document another engine created: its name arrived in that engine's
    navigable.create notice (HTML §4.8.5 The iframe element creates a child navigable inside the insertion
-   steps and cannot ask this zone). A root document is named here, by the counter above. */
+   steps and cannot ask this zone). A root document is named here (rootDocumentName). */
 /* `topLevelUrl` is the top-level creation URL of HTML §8.1.3.1 Environments. A root document is its own
    top-level traversable; a document a peer engine created carries its creator's decision on the notice. It is
    separate from the address because this document may be nested in another instance's document, and HTML
@@ -3523,11 +3545,8 @@ function engineCreate(code, html, msg, persist, docName, topLevelUrl, inherited,
          "heaps for one similar-origin window agent is the split SECURITY.md's one-instance-per-cluster rule " +
          "exists to forbid, and the pool already held the answer on the line that asked");
   /* The document id is minted before the first await, because the reservation must be answerable by name
-     (`hostHolderOf` routes cross-document messages) from the instant it exists. A live root document keeps the
-     name the browser gave it, so a document delivered twice (content.js re-ships CONTENT_SEED on RESHIP) is
-     recognised rather than given a second instance; a peer-created document arrives named (`docName`); a
-     rehydrated recipe takes the counter. */
-  const docId = docName || (msg && msg.documentId ? String(msg.documentId) : String(++nextDocumentId));
+     (`hostHolderOf` routes cross-document messages) from the instant it exists. */
+  const docId = docName || rootDocumentName(msg);
   const eng = engineReserve(cluster, docId, msg, referenced);
   /* The provisioning, the only part that suspends. The promise says when, never carries the instance (the
      caller already holds the record), and settles on both outcomes because hostSchedule's wait arm waits on
@@ -3780,8 +3799,7 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
      concepts' navigation params, which §7.4.5 Populating a session history entry creates from the response. */
   const _headers = responseFieldLines(msg && msg.responseHeaders);
   // The document id is minted on the reservation (engineCreate), so `hostHolderOf` routes to a booting
-  // document. It is unique across the instances alive in this offscreen, the set that can message each other;
-  // it is not persisted because a parked foreign segment does not yet outlive a session.
+  // document. It is unique across sessions (rootDocumentName), and a park records it on the frontier entry.
   // The top-level creation URL (HTML §8.1.3.1 Environments), always browser-stated: a peer-created document
   // carries its creator's decision on the navigable.create notice; a content-script report carries the tab's
   // url from sender.tab.url; a rehydrated recipe carries what its session recorded. HTML §8.1.3.5 Secure
@@ -3927,7 +3945,7 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
      one moment the answer exists. */
   const _look = persist ? await frontierLookup(fkey, msg.sourceUrl) : null;
   if (_look && _look.entry) await programDigest();
-  const _cl = coldLookupOf(fkey, _look);
+  const _cl = coldLookupOf(fkey, _look, eng.docId);
   eng._coldLookup = _cl.state; eng._coldOther = _cl.others; eng._bundleId = _bid;
   /* The word and the residue come from one read and are not asserted against each other: `hit` is defined by
      `_look.entry` and `prior` is `_look.entry`, so that comparison cannot fail. The assert that can fail is in
@@ -3958,7 +3976,12 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   // Phase 2: seed the frontier, fresh or from parked recipes. Each step is one slice, ended at the work quantum.
   /* The residue handed over, named before it is sent: solver/engine.c seeds from recipes or a boot flow and
      never both, so "" is this zone's own statement that nothing was resumed. */
-  const _residue = (prior && prior.recipes && _cl.state !== "crashed") ? prior.recipes : "";
+  /* Named residual. Not covered: a live seed resuming a residue another load parked. Its instance is named at
+     qjs_init by the browser's documentId (two tabs of one document are two instances), before the bundle id
+     that keys this lookup exists, so it is never the parked root. Next diff builds: such a seed's residue
+     resumed under its parked root's name by the cold tier rather than overwritten by this session's park.
+     Absence shows as: a revisit's lookup reading `other-root` and its session booting fresh. */
+  const _residue = (prior && prior.recipes && _cl.state === "hit") ? prior.recipes : "";
   DCHECK(_residue === "" || !frontierCrashedHere(prior),
          "a residue this engine already aborted on is about to be resumed again — the lookup's `crashed` word " +
          "boots the session fresh, so this is the word and the residue disagreeing");
@@ -7353,7 +7376,9 @@ async function admitSeatLand(seat) {
                   topLevelUrl: doc.topLevelUrl, credentialed: stored.credentialed,
                   /* The word this residue was parked under, re-stated so the entry it parks again keeps it. */
                   provenance: frontierProvenance(stored), arrival: frontierArrival(stored),
-                  sandbox: frontierSandbox(stored), addressSpace: frontierAddressSpace(stored), persist: true };
+                  sandbox: frontierSandbox(stored), addressSpace: frontierAddressSpace(stored), persist: true,
+                  /* An entry an older build wrote names no root; its residue states none either and is refused. */
+                  ...(stored.root !== undefined ? { parkedRoot: stored.root } : {}) };
     /* A rehydration whose engine aborts is bannered by engineBootFailed at the reservation, with the pool slot
        it releases; no catch here. A rehydrated recipe never has a caller (`cold`). */
     /* The stored document is passed as parked; engineRoot asserts its shape, so a missing document is never
@@ -7860,6 +7885,9 @@ const _hostOps = {
            qjs_init, which no address can re-derive. */
         key: result._fkey, sourceUrl: eng.msg.sourceUrl, topLevelUrl: eng.msg.topLevelUrl, origin: eng.origin,
         responseHeaders: eng.msg.responseHeaders, html: eng.html, code: eng.code,
+        /* The name this instance's root had, every document name in the recipes nests under it: the instance
+           that resumes them is named by it (rootDocumentName), this zone's record and never the residue's. */
+        root: eng.docId,
         /* `_park` and `fetchCallSites` are guaranteed on this arm (asserted above); a `|| []` here could only
            outlive that guarantee and turn dropped flows into "the recipes joined to ''". */
         /* The provenance of the load that produced this document, read by frontierRederive when it fetches the
