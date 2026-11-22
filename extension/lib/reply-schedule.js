@@ -1,19 +1,13 @@
-// lib/reply-schedule.js — how a send's answer is handed to the engine instance that issued it, and the
-// cluster timeline a record one instance causes in another is delivered on.
-//
-// A network answer lands at its due point on the path of the flow that asked for it (solver/engine.h's
-// engine_reply_clock), which the engine computes, so the zone hands an answer over as soon as the wire has produced
-// it and never schedules it: a non-streamed answer whole once it has settled, a streamed one record by record as
-// each lands (replyStream*). bridge.js (the extension) and engine/trusted.mjs (the native host's zone) both hand
-// answers over through this file, so the two hosts deliver by one rule.
-// A posted message is due on the receiving instance's reply clocks: each instance has a path origin, the point on
-// the cluster's line where its flows' reply clocks start (a root's is 0, and a provisioned instance's is its
-// provisioning notice's point plus PEER_RECORD_LATENCY_WORK), and the message is due PEER_RECORD_LATENCY_WORK
-// after the posting flow's point on that line (replyPeerDue). Every receiving timeline delivers it once its own
-// clock has reached that point, as an answer lands. Any other record one instance's read causes in a peer
-// (engine/trusted.mjs's `crossSend`) is due on the cluster's timeline: each instance's clock is its origin there,
-// the point at which it was provisioned, plus the engine work its reads state (`poll` and `stalled`) plus what its
-// stalls skipped, and the record is due PEER_RECORD_LATENCY_WORK after the causing read.
+// lib/reply-schedule.js — how a send's answer is handed to the engine instance that issued it, and when a record
+// one instance causes in another is due. bridge.js and engine/trusted.mjs both use it, so both hosts deliver by one
+// rule. A network answer lands at its due point on the asking flow's path (solver/engine.h's engine_reply_clock),
+// so the zone hands it over as soon as the wire has produced it: a non-streamed answer whole once settled, a
+// streamed one record by record as each lands (replyStream*). A posted message is due on the receiver's reply
+// clocks a latency after the posting flow's point on the cluster's line, where an instance's flows start at its
+// path origin (replyPeerOrigin, replyPeerDue), and lands on each receiving timeline as an answer does. Any other
+// record one instance's read causes in a peer (engine/trusted.mjs's `crossSend`) is due on the cluster's
+// timeline: an instance's clock there is its origin plus the engine work its reads state (`poll`, `stalled`) plus
+// what its stalls skipped, and the record is due PEER_RECORD_LATENCY_WORK after the causing read.
 // A streamed answer's records are fixed byte ranges of its body, never the wire's reads: Fetch §4.7 "HTTP-network
 // fetch" enqueues whatever bytes "have been transmitted" when the stream pulls, so reads are the host's network
 // timing and would move a reply's content per record with it.

@@ -975,7 +975,7 @@ static void park_rec_orphan(const Flow *f)
 }
 
 
-/* AN UNMADE ROUTED DELIVERY — one record per [record, senderOrigin, due] entry still on the flow's queue, written
+/* An unmade routed delivery: one record per [record, senderOrigin, due] entry still on the flow's queue, written
    immediately AFTER the 'f' or 'c' record of the flow that holds it and belonging to it. A message a peer sent
    is the one work item on this frontier that NO REPLAY can re-derive: the asking side of a host request
    re-issues it and a reaction is re-enqueued by the code that queued it, but nothing in the receiving document

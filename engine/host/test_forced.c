@@ -11771,8 +11771,8 @@ static int hostreq_answer_all(JSContext *ctx)
                     "Promise.reject(1); hostRead('rj');"
                     "</script></body></html>";
                 /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer
-                   policy><TAB><method><TAB><content-type><TAB><body><TAB><url>` — the ADDRESS IS THE REMAINDER,
-                   past the NINTH tab. This fixture reads the fields before it nowhere: it stands in
+                   policy><TAB><method><TAB><content-type><TAB><body><TAB><url>` — the address is the remainder,
+                   past the ninth tab. This fixture reads the fields before it nowhere: it stands in
                    for a trusted zone's network and has no session to spend. Skipping them is not optional —
                    the response-URL write below would make a glued token part of that Document's ORIGIN. */
                 const char *prov_end = memchr(tab + 1 + 15, '\t', (size_t)(end - (tab + 1 + 15)));

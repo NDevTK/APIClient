@@ -70,12 +70,10 @@
  * frontier is out of work, so blocking denies nobody the thread and a round that pays nothing is this zone
  * refusing, the one thing that ends a live session. `poll` says the frontier is running, at every slice.
  * A send's answer is written at the first read after the wire produced it; the engine lands it at its due point
- * on the asking flow's path (solver/engine.h's engine_reply_clock). A posted message is written at once with its
- * due point on the receiver's reply clocks, which the engine lands it at as it lands an answer
- * (extension/lib/reply-schedule.js's replyPeerDue). Any other record a peer's read causes here is due at
- * the clock of the read after its cause plus `PEER_RECORD_LATENCY_WORK`, on the cluster's one timeline; a read
- * pays the peer records due at its clock once no peer can still cause one, and a stalled instance's clock first
- * moves to its earliest such due point.
+ * on the asking flow's path (solver/engine.h's engine_reply_clock), and a post at its due point on the receiver's
+ * (replyPeerDue). Any other record a peer's read causes is due a latency after the read that follows it, on the
+ * cluster's one timeline; a read pays those due at its clock once no peer can still cause one, and a stalled
+ * instance's clock first moves to its earliest such due point.
  *
  * AND IT ROUTES, WHICH IS THE ZONE'S ONE OTHER FACT: which instance holds which document. An instance is an
  * ORIGIN-KEYED AGENT CLUSTER (SECURITY.md), so a CROSS-ORIGIN child is a second PROCESS of the same binary and
