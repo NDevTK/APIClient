@@ -122,11 +122,8 @@ void event_loop_free(JSRuntime *rt);
  * "the distance from one moment to another from the same clock". Nothing a page can read compares this clock
  * to another one.
  *
- * THE UNIT OF WORK IS THE RUNNING FLOW'S PATH COORDINATE (solver/flow.h's `path_work`): what its path retired, a
- * compile left out, since a replay that finds a body's parse held compiles nothing, and an arm forked mid-step
- * re-retires the opcode it resumes in front of, which its coordinate does not count twice. Every agent of a flow
- * reads that one coordinate, keeping its own base. The two nearby quantities that are NOT it are worth naming,
- * because each was reached for and each breaks the razor in a different place.
+ * The unit of work is the running flow's path coordinate (solver/flow.h's `path_work`, a compile left out), which
+ * every agent of the flow reads. Two nearby quantities that are not it each break the razor in a different place.
  *   — solver/engine.h's `engine_sched_events` is AGENT-GLOBAL: forks taken, flows created, jobs run, context
  *     switches. A flow's clock would move because a SIBLING forked, so the same flow on two schedules reads
  *     two clocks and a resume observes moments its own path never produced.
