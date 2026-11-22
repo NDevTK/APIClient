@@ -1153,7 +1153,8 @@ function egressEntryRefusal(e) {
   if (e.vector === null) return e.admittedBy === null && e.how === "answered-locally" ? null
     : "an entry with no vector is not a cache hit";
   if ((e.admittedBy === null) !== (e.how === "not-sent")) return "an entry is " + e.how + " and " +
-    (e.admittedBy === null ? "nothing admitted it" : "something admitted it");
+    (e.admittedBy === null ? "nothing admitted it" : "something admitted it (" + e.admittedBy.kind + ")") +
+    ", refusal " + JSON.stringify(e.refusal) + ", " + e.url.slice(0, 200);
   return null;
 }
 /* Why a reply record's fired-send list is not safeFetch's, or null. An absent list is refused: read as empty
