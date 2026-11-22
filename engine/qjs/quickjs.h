@@ -2709,16 +2709,16 @@ typedef struct JSTimeTravelHooks {
     /* The running flow's timeline (its world: a fork mints a fresh one for each arm), or 0 outside a flow. Read by
        the dev assert that a continuation the clone gate reads as private was minted in the timeline resuming it. */
     uint64_t (*timeline)(void);
-    /* The running flow's timeline as a nonzero handle, or 0 outside a flow: stamped on every function object
-       this engine builds (JS_FunctionTimeline). A function object is reachable only from the timeline that
-       built it and that timeline's continuations, so the orphan take hands over one only when
-       `timeline_continues` answers nonzero for its stamp: the running flow's timeline is that one or descends
-       from it. Both NULL, as in a host that installs no flows, stamps 0 and filters nothing. */
+    /* A nonzero handle for a creation made now in the running flow's timeline, or 0 outside a flow: stamped on
+       every function object this engine builds (JS_FunctionTimeline). A function object is reachable only from
+       the timelines that continue its creation, so the orphan take hands over one only when `timeline_continues`
+       answers nonzero for its stamp. Both NULL, as in a host that installs no flows, stamps 0 and filters
+       nothing. */
     uint32_t (*timeline_handle)(void);
     int (*timeline_continues)(uint32_t handle);
-    /* The running flow's timeline handle and those of every timeline it continues, nearest first, into `*chain`,
-       borrowed until the next call; returns how many (0 outside a flow). The orphan take walks exactly these
-       stamps' closures and the baseline's, and asserts each against `timeline_continues`. */
+    /* Every handle the running flow's timeline continues into `*chain`, borrowed until the next call; returns how
+       many (0 outside a flow). The orphan take walks exactly these stamps' closures and the baseline's, and
+       asserts each against `timeline_continues`. */
     uint32_t (*timeline_chain)(const uint32_t **chain);
     /* Capture a function body's `entered` mark, the byte at `mark` inside the bytecode `body` names (a
        JS_TAG_FUNCTION_BYTECODE value the entry may hold), before the running flow first sets it, so a timeline

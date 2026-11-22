@@ -6071,45 +6071,37 @@ uint64_t engine_flow_timeline(void) {
     return ((uint64_t)f->world.session << 48) ^ ((uint64_t)f->world.doc << 32) ^ (uint64_t)f->world.serial;
 }
 
-/* The world a timeline handle names: this instance's document and session, since a flow's world is minted here. */
-static WorldId engine_timeline_world(uint32_t handle) {
-    WorldId w = { world_local_doc(), handle, world_session() };
-
-    DCHECK(handle != 0, "a timeline handle of 0 names the baseline, which is no world");
-    return w;
-}
-
 uint32_t engine_flow_timeline_handle(void) {
     Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
 
     if (!f) return 0;
-    DCHECK(f->world.doc == world_local_doc() && f->world.session == world_session() && f->world.serial != 0 &&
-               f->world.serial != JS_TIMELINE_UNPLACED,
-           "a flow runs under a world this instance did not mint in this session, so its serial alone does not "
-           "name it and a function object stamped with it could be matched against another document's timeline, or "
-           "its serial is the stamp a cross-session read reserves for closures of no timeline");
-    return f->world.serial;
+    DCHECK(f->world.doc == world_local_doc() && f->world.session == world_session() && f->world.serial != 0,
+           "a flow runs under a world this instance did not mint in this session, so a function object stamped with "
+           "its creation could be matched against another document's timeline");
+    return flow_creation_handle(flow_creation_in(f->world));
 }
 
 int engine_flow_timeline_continues(uint32_t handle) {
     Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
 
-    return f != NULL && handle != JS_TIMELINE_UNPLACED && world_descends_from(f->world, engine_timeline_world(handle));
+    return f != NULL && handle != JS_TIMELINE_UNPLACED && flow_continues(f, flow_creation_at(handle));
 }
 
 uint32_t engine_flow_timeline_chain(const uint32_t **chain) {
     Flow *f = g_enqueue_owner ? g_enqueue_owner : flow_running();
 
-    return f ? world_chain(f->world, chain) : 0;
+    return f ? flow_continued_handles(f, chain) : 0;
 }
 
-/* Whether a flow whose world is `w` can reach the closure `fn`: it was built outside every flow, or in `w`'s
-   timeline or one `w` descends from. A closure another timeline built holds that timeline's environment, and one
-   a cross-session read built for no timeline of this session is reached by none. */
-static int engine_world_reaches_fn(WorldId w, JSValueConst fn) {
+/* Whether the member `f` can reach the closure `fn`: it was built outside every flow, or is a creation `f`
+   continues (flow_continues). A closure another timeline built holds that timeline's environment, one built before
+   `f`'s history begins is one its replay built again, and one a cross-session read built for no timeline of this
+   session is reached by none. */
+static int engine_flow_reaches_fn(const Flow *f, JSValueConst fn) {
     uint32_t h = JS_FunctionTimeline(fn);
 
-    return h == 0 || (h != JS_TIMELINE_UNPLACED && world_descends_from(w, engine_timeline_world(h)));
+    DCHECK(f != NULL, "whether a closure is reachable was asked of no member");
+    return h == 0 || (h != JS_TIMELINE_UNPLACED && flow_continues(f, flow_creation_at(h)));
 }
 
 /* Generator-state fork stash: clone_deep_flow calls gen_fork for each generator body frame it clones (during
@@ -7605,7 +7597,7 @@ static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc, uint64
         if (orphan_member_repeats(fl, fl->orphan_claim_at)) continue;
         /* A claimant in another timeline than the one that built this closure cannot reach it; a compile of the
            same bytes in the claimant's own timeline is the body it waits for. */
-        if (!engine_world_reaches_fn(fl->world, fn)) continue;
+        if (!engine_flow_reaches_fn(fl, fn)) continue;
         DCHECK(fl->orphan,
                "a flow waits for an orphan's body without being marked as a drive — the mark, the locator and the "
                "wait are written together by the cold tier's rebuild and by engine_orphan_wait_seat");
@@ -7802,7 +7794,7 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
 
     DCHECK(hash != 0, "a driven orphan's call was minted with no locator — the unknowns it supplies are named after "
                       "the function's identity");
-    DCHECK(flow_running() != NULL && engine_world_reaches_fn(flow_running()->world, fn),
+    DCHECK(flow_running() != NULL && engine_flow_reaches_fn(flow_running(), fn),
            "a driven orphan's call is being built in a timeline that cannot reach the closure — another timeline "
            "built it, so its environment is state this flow's delta never captured; the take and the route both "
            "filter by the closure's timeline");
@@ -8171,7 +8163,7 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
     void *dblob;
     Flow *sib;
 
-    DCHECK(engine_world_reaches_fn(f->world, fn),
+    DCHECK(engine_flow_reaches_fn(f, fn),
            "a drive is being minted in a timeline that cannot reach the closure — another timeline built it, so its "
            "environment is state this flow's delta never captured");
     for (int j = 0; j < called && !pos; j++) if (f->orphan_chain[j] == hash) pos = called;

@@ -1095,11 +1095,10 @@ void engine_gen_fork(JSContext *ctx, JSValueConst genobj, JSForkRecordKind kind,
 /* Install as JSTimeTravelHooks.timeline: the running flow's world (solver/world.h) packed, or 0 when no flow runs.
    A fork mints a fresh world for each arm, so two readings are equal only inside one timeline since its last fork. */
 uint64_t engine_flow_timeline(void);
-/* Install as JSTimeTravelHooks.timeline_handle and .timeline_continues: the timeline engine_flow_timeline reads, as
-   its world's serial (every flow's world is minted by this instance in this session), or 0 when no flow runs; and
-   whether that timeline is the world a handle names or descends from it (world_descends_from). Host time
-   continues no timeline. And, as .timeline_chain, the handles of that world and every world it descends from,
-   nearest first (world_chain). */
+/* Install as JSTimeTravelHooks.timeline_handle and .timeline_continues: a creation made now in the timeline
+   engine_flow_timeline reads, as its interned handle (flow_creation_handle), or 0 when no flow runs; and whether
+   that timeline continues the creation a handle names (flow_continues). Host time continues no timeline. And, as
+   .timeline_chain, every handle it continues (flow_continued_handles). */
 uint32_t engine_flow_timeline_handle(void);
 int      engine_flow_timeline_continues(uint32_t handle);
 uint32_t engine_flow_timeline_chain(const uint32_t **chain);

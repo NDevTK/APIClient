@@ -1805,7 +1805,7 @@ static ParkPtrMap g_park_worlds;
 static uint32_t g_park_world_n;
 static uint32_t park_timeline_name(uint32_t handle, void *opaque)
 {
-    uint32_t name = park_map_get(&g_park_worlds, PARK_SERIAL_KEY(handle));
+    uint32_t name = park_map_get(&g_park_worlds, PARK_SERIAL_KEY(flow_creation_at(handle).world.serial));
 
     (void)opaque;
     return name ? name : JS_TIMELINE_UNPLACED;
@@ -3938,11 +3938,13 @@ static uint32_t park_timeline_handle(uint32_t name, void *opaque)
     (void)opaque;
     CHECK(g_park_worlds_in != NULL && name >= 1 && name <= g_park_worlds_in->n,
           "cold: a cross-session closure names a world no 'W' record before it named");
-    return g_park_worlds_in->w[name - 1].serial;
+    return flow_creation_handle(flow_creation_in(g_park_worlds_in->w[name - 1]));
 }
 static uint32_t park_resumed_timeline_name(uint32_t handle, void *opaque)
 {
-    uint32_t name = g_park_worlds_in ? park_map_get(&g_park_worlds_in->by_serial, PARK_SERIAL_KEY(handle)) : 0;
+    uint32_t name = g_park_worlds_in ? park_map_get(&g_park_worlds_in->by_serial,
+                                                    PARK_SERIAL_KEY(flow_creation_at(handle).world.serial))
+                                     : 0;
 
     (void)opaque;
     return name ? name : JS_TIMELINE_UNPLACED;

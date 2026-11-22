@@ -1610,17 +1610,118 @@ WorldId flow_running_world(void) { return g_running ? g_running->world : WORLD_N
    below the rebuilt member's floor and every one its replay makes carries one at or above it. */
 static uint32_t g_history_epoch;
 
-FlowCreation flow_running_creation(void)
-{
-    return (FlowCreation){ flow_running_world(), g_history_epoch };
-}
+FlowCreation flow_creation_in(WorldId w) { return (FlowCreation){ w, g_history_epoch }; }
 
-bool flow_running_continues(FlowCreation c)
+FlowCreation flow_running_creation(void) { return flow_creation_in(flow_running_world()); }
+
+bool flow_continues(const Flow *f, FlowCreation c)
 {
     DCHECK(c.epoch <= g_history_epoch, "a creation carries a history epoch not yet reached — it was stamped by "
-                                       "something other than flow_running_creation");
-    return world_is_none(c.world) || g_running == NULL ||
-           (world_descends_from(g_running->world, c.world) && c.epoch >= g_running->history_floor);
+                                       "something other than flow_creation_in");
+    return world_is_none(c.world) || f == NULL ||
+           (world_descends_from(f->world, c.world) && c.epoch >= f->history_floor);
+}
+
+bool flow_running_continues(FlowCreation c) { return flow_continues(g_running, c); }
+
+/* The interned creations: handle h names `at[h - 1]`, and `prev[h - 1]` is the handle its world was interned
+   under at the epoch before (0 for none). `newest` is an open-addressed map from a world to its newest handle
+   (0: empty), so a world's handles are a list newest first. `chain` is flow_continued_handles' answer. */
+static struct {
+    FlowCreation *at;
+    uint32_t *prev, n, cap;
+    uint32_t *newest, newest_cap, worlds;
+    uint32_t *chain, chain_cap;
+} g_creations;
+
+static uint32_t creation_world_slot(WorldId w, uint32_t cap)
+{
+    uint64_t k = ((uint64_t)w.doc * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)w.session * 0xC2B2AE3D27D4EB4FULL) ^ w.serial;
+
+    return (uint32_t)((k ^ (k >> 29)) & (cap - 1));
+}
+
+/* The slot holding `w`'s newest handle, or the empty slot it would take. */
+static uint32_t *creation_newest_of(WorldId w)
+{
+    uint32_t i = creation_world_slot(w, g_creations.newest_cap);
+
+    while (g_creations.newest[i] && !world_eq(g_creations.at[g_creations.newest[i] - 1].world, w))
+        i = (i + 1) & (g_creations.newest_cap - 1);
+    return &g_creations.newest[i];
+}
+
+uint32_t flow_creation_handle(FlowCreation c)
+{
+    uint32_t *slot, h;
+
+    DCHECK(!world_is_none(c.world) && c.epoch <= g_history_epoch,
+           "a handle was asked for a creation outside every flow, or at an epoch not yet reached");
+    if ((g_creations.worlds + 1) * 2 > g_creations.newest_cap) {
+        uint32_t *old = g_creations.newest, old_cap = g_creations.newest_cap;
+
+        g_creations.newest_cap = old_cap ? old_cap * 2 : 1024;
+        g_creations.newest = calloc(g_creations.newest_cap, sizeof *g_creations.newest);
+        CHECK(g_creations.newest != NULL, "flow: OOM growing the interned creations' world map");
+        for (uint32_t k = 0; k < old_cap; k++)
+            if (old[k]) *creation_newest_of(g_creations.at[old[k] - 1].world) = old[k];
+        free(old);
+    }
+    slot = creation_newest_of(c.world);
+    h = *slot;
+    if (h && g_creations.at[h - 1].epoch == c.epoch) return h;
+    /* The newest is the only one a creation joins, since a creation is interned at the epoch it is made at. */
+    DCHECK(!h || g_creations.at[h - 1].epoch < c.epoch,
+           "a creation was interned at an epoch below its world's newest — creations are interned as they are made");
+    CHECK(g_creations.n < JS_TIMELINE_UNPLACED - 1, "flow: the interned creations outgrew a 32-bit stamp");
+    if (g_creations.n == g_creations.cap) {
+        uint32_t cap = g_creations.cap ? g_creations.cap * 2 : 1024;
+        FlowCreation *at = realloc(g_creations.at, (size_t)cap * sizeof *at);
+        uint32_t *prev = at ? realloc(g_creations.prev, (size_t)cap * sizeof *prev) : NULL;
+
+        CHECK(at != NULL && prev != NULL, "flow: OOM growing the interned creations");
+        g_creations.at = at;
+        g_creations.prev = prev;
+        g_creations.cap = cap;
+    }
+    g_creations.at[g_creations.n] = c;
+    g_creations.prev[g_creations.n] = h;
+    if (!h) g_creations.worlds++;
+    *slot = ++g_creations.n;
+    return g_creations.n;
+}
+
+FlowCreation flow_creation_at(uint32_t handle)
+{
+    DCHECK(handle != 0 && handle <= g_creations.n, "a creation handle was read that flow_creation_handle never "
+                                                   "answered");
+    return g_creations.at[handle - 1];
+}
+
+uint32_t flow_continued_handles(const Flow *f, const uint32_t **out)
+{
+    const uint32_t *serials;
+    uint32_t n = world_chain(f->world, &serials), k = 0;
+
+    for (uint32_t i = 0; i < n; i++) {
+        const WorldId w = { .doc = f->world.doc, .serial = serials[i], .session = f->world.session };
+
+        for (uint32_t h = g_creations.newest_cap ? *creation_newest_of(w) : 0;
+             h && g_creations.at[h - 1].epoch >= f->history_floor; h = g_creations.prev[h - 1]) {
+            if (k == g_creations.chain_cap) {
+                uint32_t cap = k ? k * 2 : 64, *g = realloc(g_creations.chain, (size_t)cap * sizeof *g);
+
+                CHECK(g != NULL, "flow: OOM growing a timeline's continued handles");
+                g_creations.chain = g;
+                g_creations.chain_cap = cap;
+            }
+            DCHECK(flow_continues(f, g_creations.at[h - 1]),
+                   "a handle the walk of a member's chain lists is one the member does not continue");
+            g_creations.chain[k++] = h;
+        }
+    }
+    *out = g_creations.chain;
+    return k;
 }
 
 void flow_running_cascade_written(void)

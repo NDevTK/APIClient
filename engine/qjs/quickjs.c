@@ -2449,9 +2449,9 @@ struct JSObject {
                build (two pointers and six bytes of tail), so this union is 16 there either way and `func` was
                the smaller member; on a 64-bit build it is four bytes the union did not have. */
             uint32_t creation_ord;
-            /* The timeline the running flow had when this function object was built (js_timeline_handle), 0
+            /* The creation this function object is in the running flow's timeline (js_timeline_handle), 0
                outside any flow. Its environment (`var_refs`, `home_object`) is that timeline's state, so only
-               that timeline and its continuations may call it; the orphan take reads this to keep a drive in a
+               the timelines that continue it may call it; the orphan take reads this to keep a drive in a
                timeline that can reach the closure. Free on both targets: the union is wider than `func`. */
             uint32_t timeline;
         } func;
@@ -90420,8 +90420,8 @@ static void js_orphan_fn_remove(JSRuntime *rt, JSObject *p)
     }
 }
 
-/* Whether the running timeline can see this index entry: a closure built outside every flow, or by a timeline this
-   one continues. Every entry of the index is a function object with a body. A closure another timeline built is
+/* Whether the running timeline can see this index entry: a closure built outside every flow, or a creation this
+   timeline continues. Every entry of the index is a function object with a body. A closure another timeline built is
    not reachable from this one: driving it would run that timeline's environment under this flow's delta, whose
    capture skips objects created after its fork. A stamp of 0 is the baseline every timeline shares. */
 static bool orphan_visible(const JSGCObjectHeader *gp)

@@ -2133,6 +2133,17 @@ FlowCreation flow_running_creation(void);
    objects a flow creates are not captured; so is one a rebuilt member's earlier execution or its ancestors made,
    since its replay re-creates every one from the baseline. */
 bool    flow_running_continues(FlowCreation c);
+/* The same two for a member other than the running one (the enqueue owner, a claimant): a creation made now in
+   world `w`, and whether `f` continues `c` (NULL: asked outside every flow). */
+FlowCreation flow_creation_in(WorldId w);
+bool         flow_continues(const Flow *f, FlowCreation c);
+/* A creation as a stamp a 32-bit field holds (a function object's `u.func.timeline`): one nonzero handle per world
+   and epoch, interned for the process, never 0 or JS_TIMELINE_UNPLACED. flow_creation_at answers the creation a
+   handle names; flow_continued_handles the handles `f` continues, nearest world first and newest first within one,
+   borrowed until the next call, answering how many. */
+uint32_t     flow_creation_handle(FlowCreation c);
+FlowCreation flow_creation_at(uint32_t handle);
+uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
 /* The running flow's cascade input generation (`cascade_writes`): raised by a write to one, read with the flow
    it belongs to. With no flow running (host time: a parse before the first flow, a paint) the write raises
    nothing and the read answers NULL and 0, since no step's record spans host time. */
