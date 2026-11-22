@@ -331,10 +331,6 @@ static void js_obs_visit(JSContext *ctx, void *st, JSStepVisit *v)
     stream_work_visit(ctx, &s->sw, v);
     report_exception_work_visit(ctx, &s->rw, v);
     v->val(ctx, &s->rerr);
-    /* THE PARKING ASK'S OPERAND. Named here for the reason every other slot is: the sibling's snapshot is this
-       state byte-copied with the declared slots taken a second time, so a flag the ask is standing on and this
-       walk does not name is a reference the resuming arm does not hold. */
-    v->val(ctx, &s->sig_flag);
 }
 
 /* DELETED: js_obs_release, which restated js_obs_visit field for field — twenty-two values, three sub-records
@@ -546,27 +542,14 @@ JSValue obs_operator_observable(JSContext *ctx, int kind, JSValueConst source, J
     return observable_new(ctx, JS_UNDEFINED, cb);
 }
 
-/* §3.2's ABORTED TEST, AND THERE IS NOW ONLY THE PARKING FORM OF IT IN THIS MACHINE. The non-parking
-   `sub_signal_aborted` stood here and is DELETED WITH ITS LAST CALLER rather than left as a fallback: it
-   answered a `bool` and therefore could not say "I forked", so an unknown flag — an `AbortSignal.timeout()`
-   is one — reached solver/engine.c's seam from a plain C body with no resume point and ABORTED. This machine
-   HAS the resume point the driver clones at, so the question had nothing missing but a way to return the fork
-   code.
-   ITS DELETION IS WHAT MAKES THE ABORT'S DISAPPEARANCE STRUCTURAL, which no build could have shown while it
-   stood: it composed its site with SOLVER_SITE_HERE in its OWN body, so every one of its callers produced the
-   IDENTICAL abort identity — one answer for every candidate, which is the shared-forwarder shape
-   §AN-ASSERT-THAT-NAMES-A-REMEDY-BUT-NOT-A-SITE forbids — and converting any one of them left the string
-   unchanged. With the function gone there is no caller left to compose it.
-   `sig` IS FREED ON THE FORK PATH AND THAT IS NOT A DANGLING BORROW: the operand the seam holds across the park
-   is the FLAG, which it puts in `sig_flag` (a field `js_obs_visit` names), and the signal object is read only to
-   get at it. Returns what the caller returns unchanged, or 0 once `*aborted` is 0 or 1. */
-static int sub_signal_aborted_step(JSContext *ctx, JSObsState *s, int *aborted)
+/* Observable §2.2.1's "subscriber's subscription controller's signal is aborted". */
+static bool sub_signal_aborted(JSContext *ctx, JSObsState *s)
 {
     JSValue sig = slot_get(ctx, s->sub, "signal");
-    int r = abort_signal_aborted_step(ctx, &s->hdr, sig, &s->sig_flag, aborted);
+    bool aborted = abort_signal_aborted(ctx, sig);
 
     JS_FreeValue(ctx, sig);
-    return r;
+    return aborted;
 }
 
 /* Register an abort algorithm on this machine's subscriber's subscription controller. `algo` is CONSUMED. */
@@ -611,11 +594,6 @@ static int obs_run(JSContext *ctx, JSObsState *s, int op, JSValue cb_result, JSV
         report_exception_work_start(&s->rw);
         s->rerr = JS_UNDEFINED;
         s->rnext = 0;
-        /* STATED, never read off the slot: a zeroed step state's JSValue is the INTEGER 0 rather than
-           JS_UNDEFINED, and abort_signal_aborted_step reads JS_UNINITIALIZED as "this slot is empty". It is
-           stated HERE, once per invocation, rather than at the ask — an ask re-states it on the fork re-entry
-           that delivers its own answer, which drops the reference the seam is still borrowing. */
-        s->sig_flag = JS_UNINITIALIZED;
         s->i = 0;
         s->phase = s->next = s->emit = s->member = s->has_sig = s->has_reason = s->reuse = 0;
         s->async = 0;
@@ -721,15 +699,7 @@ static int obs_run(JSContext *ctx, JSObsState *s, int op, JSValue cb_result, JSV
             DCHECK(subscriber_is(s->sub),
                    "§2.2.1's convert arm: its subscribe callback was invoked with a non-Subscriber");
             if (op == OP_FROM_PROMISE) { obs_goto(s, S_PROMISE_REACT); break; }
-            /* Both iterable arms begin the same way with step 6.1 / step 8.1's aborted test, AND IT IS A STAGE
-               OF ITS OWN RATHER THAN A TEST HERE. That test CAN PARK, and this block is behind
-               `s->hdr.stage == S_ENTRY` — so the two entries a fork produces re-enter it AT ITS TOP with the
-               stage unchanged and run the whole of it again: `s->result = s->obs = … = JS_UNDEFINED` would
-               overwrite the two references dup'd four lines up with nothing left to free them, the dups would
-               then be re-taken, and `s->sig_flag = JS_UNINITIALIZED` would drop the very reference the seam is
-               standing on. A guarded init is no exit here either: guarding the init alone leaves the dups to
-               re-run, and guarding the whole block leaves the stage at S_ENTRY with no arm to reach, which is
-               the `default:` arm's DFAIL. The stage boundary is the repair. */
+            /* Both iterable arms begin with step 6.1 / step 8.1's aborted test, at S_ITER_SIGNAL. */
             s->async = (uint8_t)(op == OP_FROM_ASYNC);
             obs_goto(s, S_ITER_SIGNAL);
             break;
@@ -955,27 +925,14 @@ static int obs_run(JSContext *ctx, JSObsState *s, int op, JSValue cb_result, JSV
                is aborted" and "Otherwise, add the following abort algorithm" — differing only in what the
                aborted arm does: step 5.3.1 removes the internal observer from a subscription that was already
                running, step 9.1 closes the one this invocation just minted. `s->reuse` is which.
-               THE ASK IS AT THE TOP OF THIS STAGE AND THAT IS THE WHOLE POINT OF THE STAGE. Only a read of a
-               byte on this state stands above it, so the two entries a fork produces re-take nothing and
-               re-ask the identical question — and the sibling MUST re-ask, because the arm it takes is replayed
-               from the flow's own decision vector at the ask and an answer baked into the clone would be a
-               second, weaker answer to a question the vector has already settled. */
-            int aborted = 0;
+               */
+            bool aborted;
 
             if (!s->has_sig) {
                 obs_goto(s, s->reuse ? S_DONE : S_INVOKE);       /* step 5.4 returns; step 10 invokes */
                 continue;
             }
-            /* THE PARKING FORM. `abort_signal_aborted` answers a `bool` and therefore cannot say "I forked", so
-               a page handing `subscribe` an `AbortSignal.timeout()` — whose `aborted` is unknown external input,
-               since whether the deadline has passed is not a thing this engine knows — reached
-               solver/engine.c's seam from inside a plain C activation with nowhere for the sibling to resume.
-               The operand is held in `sig_flag`, which the S_ENTRY block states once per invocation and
-               `js_obs_visit` names, so the arm that resumes still carries it. */
-            r = abort_signal_aborted_step(ctx, &s->hdr, s->sig, &s->sig_flag, &aborted);
-            /* PARKED. Nothing of this stage is released and nothing is re-derived: the stage is unchanged, the
-               operand stays HELD on the state, and the sibling re-enters AT this ask. */
-            if (r) return r;
+            aborted = abort_signal_aborted(ctx, s->sig);
             if (aborted) {
                 if (s->reuse) {
                     /* step 5.3.1: the consumer is gone before it arrived, so it simply never joins. */
@@ -1280,19 +1237,9 @@ static int obs_run(JSContext *ctx, JSObsState *s, int op, JSValue cb_result, JSV
                sentence each and the same sentence: "If subscriber’s subscription controller’s signal is
                aborted, then return." An aborted subscription produces nothing at all and the iterator method is
                never even read.
-               THE ASK IS AT THE TOP OF THIS STAGE AND THAT IS WHY THE STAGE EXISTS. Nothing stands above it, so
-               the two entries a fork produces re-take nothing and re-ask the identical question — and the
-               sibling MUST re-ask, because the arm it takes is replayed from the flow's own decision vector at
-               the ask and an answer baked into the clone would be a second, weaker answer to a settled question.
-               Both arms' subscribe callbacks reach it, which is right: the two steps are the same step of two
-               algorithms the standard writes out twice, and `s->async` already says which arm this is. */
-            int aborted = 0;
-
-            r = sub_signal_aborted_step(ctx, s, &aborted);
-            /* PARKED. Nothing of this stage is released and nothing is re-derived: the stage is unchanged, the
-               operand stays HELD in `sig_flag`, and the sibling re-enters AT this ask. */
-            if (r) return r;
-            if (aborted) { obs_goto(s, S_DONE); continue; }
+               Both arms' subscribe callbacks reach it: the two steps are the same step of two algorithms the
+               standard writes out twice, and `s->async` already says which arm this is. */
+            if (sub_signal_aborted(ctx, s)) { obs_goto(s, S_DONE); continue; }
             obs_goto(s, S_ITER_METHOD);
             continue;
         }
@@ -1384,27 +1331,8 @@ static int obs_run(JSContext *ctx, JSObsState *s, int op, JSValue cb_result, JSV
             /* §2.2.1 convert step 6.6 and step 8.5 — "If subscriber’s subscription controller’s signal is
                aborted, then return" — then step 6.7 / step 8.6, the abort algorithm that closes the iterator,
                registered only once the Iterator Record exists.
-               THE ASK IS AT THE TOP OF THIS STAGE AND THAT IS WHY THE STAGE EXISTS. It used to be a label
-               reached TWO ways — a `goto` from S_ITER_NEXTFN and fall-through from S_ITER_WRAP — so the stage a
-               fork would have been asked at was one of THOSE, and a fork re-enters the arm it asked from at the
-               TOP of that arm. From S_ITER_NEXTFN that re-issues ECMAScript §7.4.2 GetIteratorDirect step 1's
-               Get(obj, "next"): step_getprop_run branches on GET_PH_START and the phase is reset once the read
-               completes, so the page's `next` GETTER RUNS A SECOND TIME, which is the hang quickjs.c's own
-               request check was built from — "the page's getter threw again, forever". From S_ITER_WRAP it
-               re-runs §27.1.5.1 CreateAsyncFromSyncIterator over slots that call CONSUMES.
-               SO THIS IS THE HOISTED FORM AND NOT A GUARDED INIT. A guard on the init is right where the thing
-               above the ask is an INITIALISATION; here it is two SPEC STEPS WITH OBSERVABLE EFFECTS — a read of
-               the page's property and a construction that consumes its operands — and a step that must run
-               exactly once is as wrong suppressed as repeated. Nothing stands above the ask now, so the two
-               entries a fork produces re-take nothing and the sibling re-asks the identical question, which is
-               what replays its arm out of the flow's own decision vector.
-               `aborted` IS A C LOCAL AND THE OPERAND IS NOT: the flag the seam borrows across the park lives in
-               `sig_flag`, which js_obs_visit names, and is stated empty once in the S_ENTRY block. */
-            int aborted = 0;
-
-            r = sub_signal_aborted_step(ctx, s, &aborted);
-            if (r) return r;
-            if (aborted) { obs_goto(s, S_DONE); continue; }
+               */
+            if (sub_signal_aborted(ctx, s)) { obs_goto(s, S_DONE); continue; }
             {
                 JSValue algo = JS_NewStepClosure(ctx, g_op_stepid[OP_ITER_CLOSE], 0, 1,
                                                  (JSValueConst *)&s->io);
@@ -1432,26 +1360,8 @@ static int obs_run(JSContext *ctx, JSObsState *s, int op, JSValue cb_result, JSV
                 s->member = 0;
                 /* nextAlgorithm step 5.1 on the async arm, and step 8.7.6 on the sync one — the SAME test at
                    the loop's other end, which is why one stage serves both and `s->async` need not be read.
-                   THE PARKING FORM, WITH THE YIELD LATCH ABOVE IT, AND THAT PAIR IS THE ONE THING ON THIS PATH
-                   WORTH ARGUING. `s->member` is reset to 0 on the entry that reaches the ask, so both entries a
-                   fork produces — the parent carrying the answer and the sibling re-asking — read 0, take the
-                   yield and come back; the ask is reached on the SECOND of each pair. That costs one scheduler
-                   round trip per fork and it returns JS_STEP_YIELD WHILE A FORK ANSWER IS OUTSTANDING ON THE
-                   HEADER, which is admissible and is now asserted to be: the driver's arm for that code reads
-                   nothing off the machine, sets the delivery to JS_UNDEFINED and jumps to its convergence
-                   point, and do_step_park moves that delivery into `park_in`/`park_exc` — so no field of the
-                   fork bookkeeping is touched anywhere on the path and the machine re-enters at the TOP OF THIS
-                   SAME STAGE with a filler, the identical shape a fork delivery already produces.
-                   WHAT WOULD NOT BE ADMISSIBLE IS LEAVING THE STAGE, and step_request_check refuses that now.
-                   So a LATCH may stand above an ask and an `obs_goto` may not: a latch is bookkeeping with no
-                   observable effect, which a re-run merely repeats, where the two sites hoisted into stages of
-                   their own had SPEC STEPS above them — a read of the page's property, a construction that
-                   consumes its operands — which a re-run performs twice and a guard performs never. */
-                int aborted = 0;
-
-                r = sub_signal_aborted_step(ctx, s, &aborted);
-                if (r) return r;
-                if (aborted) { obs_goto(s, S_DONE); continue; }
+                   */
+                if (sub_signal_aborted(ctx, s)) { obs_goto(s, S_DONE); continue; }
             }
             r = step_call_run(ctx, &s->phase, STEP_CB(s->cb), s->iocb[0], s->io, 0, NULL, cb_result, &out,
                               out_cb, out_argc);

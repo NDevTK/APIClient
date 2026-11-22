@@ -1,8 +1,7 @@
 /* PERMISSIONS §3's MODEL AND §5.1's READ — the powerful features, the permission store, and what a
  * descriptor's permission state IS. See permission_store.c.
  *
- * THE ONE DECISION THIS COMPONENT EXISTS TO GET RIGHT: a permission state is UNKNOWN EXTERNAL STATE, and it is
- * unknown in exactly the sense core/dom/abort.c draws the line at. §3.1: "A permission represents a USER'S
+ * The one decision this component exists to get right: a permission state is unknown external state. §3.1: "A permission represents a USER'S
  * DECISION to allow a web application to use a powerful feature." The decision is the user's, taken in a
  * browser UI this engine does not host, at a moment this engine cannot observe — so an engine that answers
  * "prompt" is not reporting a state it read, it is reporting that it has no user, which is a fact about its

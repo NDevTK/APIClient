@@ -239,14 +239,6 @@ typedef struct {
     JSStepHdr hdr;        /* FIRST — the driver writes the def and the operand bounds through it */
     uint8_t   phase;      /* step_call_run's own, held across the callback's suspension */
     JSValue   cb[3];      /* [this, func, arg] — §4.4 invokes the callback with exactly one argument */
-    /* §4.4's SIGNAL TEST HELD WHERE THE SIBLING'S SNAPSHOT CARRIES IT — abort_signal_aborted_step's operand.
-       An `AbortSignal.timeout()` the page passed as §3.2.1's `signal` has an UNKNOWN `aborted`, so this test
-       FORKS: one world where the grant is released and one where the callback is invoked, and both lead to code
-       worth reaching. The seam borrows the flag for the length of the request and the state is BYTE-COPIED at a
-       deep fork, so a flag in a C local would be gone in the arm that resumes — which is why it is a field and
-       why `lk_grant_visit` names it. JS_UNINITIALIZED is the EMPTY value and is written explicitly, because a
-       zeroed step state's JSValue is the INTEGER 0 rather than JS_UNDEFINED. */
-    JSValue   sig_flag;
 } LkGrant;
 
 static void lk_grant_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -255,7 +247,6 @@ static void lk_grant_visit(JSContext *ctx, void *st, JSStepVisit *v)
     int i;
 
     STEP_CB_FOREACH(s->cb, i) v->val(ctx, &s->cb[i]);
-    v->val(ctx, &s->sig_flag);
 }
 
 static void lk_release(JSContext *ctx, JSValueConst manager, JSValueConst lock);
@@ -296,24 +287,9 @@ static int lk_grant_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
 
     STEP_ARM(LKG_CALL);
     if (s->phase == 0) {
-        /* ONCE PER INVOCATION, NOT ONCE PER ENTRY — and `phase == 0` is not that test. A fork re-enters this
-           arm AT ITS TOP TWICE, once in the parent carrying the answer and once in the sibling re-asking, and
-           `phase` is written only by `step_call_run` BELOW the ask, so it still reads 0 on both. An unguarded
-           init here therefore runs again on each of them and OVERWRITES the owned reference that
-           `abort_signal_aborted_step` is holding in `sig_flag` across the park, with nothing left to free it:
-           about two leaked references to the concolic flag per fork, which §Testing counts as a failure.
-           `step_fork_pending` is the fact that separates a fork entry from a first entry, and it is declared in
-           `quickjs-step.h` precisely because every machine that reached for `fork_phase` instead got it wrong.
-           THE GUARD IS ON THE INIT AND NEVER ON THE BLOCK: §4.4's signal test below must be RE-ASKED on the
-           sibling's entry, because the arm it takes is replayed from the flow's own decision vector at the ask
-           and a clone with the answer baked in would be a second, weaker answer to a settled question. */
-        if (!step_fork_pending(&s->hdr)) {
-            int i;
+        int i;
 
-            STEP_CB_FOREACH(s->cb, i) s->cb[i] = JS_UNDEFINED;
-            /* STATED, never read off the slot: a zeroed step state's JSValue is the INTEGER 0. */
-            s->sig_flag = JS_UNINITIALIZED;
-        }
+        STEP_CB_FOREACH(s->cb, i) s->cb[i] = JS_UNDEFINED;
         /* §4.4's TWO SIGNAL STEPS, which §4.1's ifAvailable arm does not have — and cannot, because §3.2.1
            rejects a call that passes both a signal and ifAvailable before any request exists. `lock` is null
            for that arm, which is what tells the two enqueues apart. */
@@ -321,41 +297,7 @@ static int lk_grant_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **
             JSValue signal = lk_get(ctx, request, LKF_SIGNAL);
 
             if (!JS_IsUndefined(signal)) {
-                int aborted = 0, r;
-
-                /* THE PARKING FORM, because this ask CAN fork and this machine CAN carry the sibling. §3.2.1
-                   lets the page pass any AbortSignal, so an `AbortSignal.timeout()` makes this test's operand
-                   unknown input; the plain `abort_signal_aborted` returns a bool and therefore cannot say "I
-                   forked", so it reached solver/engine.c's seam from inside a C activation with nowhere for the
-                   sibling to resume and ABORTED. There is nothing to build here — this machine already holds
-                   the resume point the driver clones at, so the whole repair is asking through the seam that
-                   can return the fork code. */
-                r = abort_signal_aborted_step(ctx, &s->hdr, signal, &s->sig_flag, &aborted);
-                if (r) {
-                    /* PARKED. `signal` is released and `cb_result` is NOT, and WHY it need not be is the half
-                       this comment used to get wrong. It said "the driver re-enters this body with the same
-                       cb_result", and `step_fork_pending`'s banner in quickjs.c says the opposite and is the
-                       authority: a fork produces TWO entries and BOTH carry the driver's filler — the parent's
-                       delivery is re-entered with JS_UNDEFINED and the sibling with its `park_in`, also
-                       JS_UNDEFINED. So the value a body held at the ask does NOT come back, and the rule the
-                       banner states is that a machine keeps its operand on its own state and RELEASES
-                       `cb_result`, which is the shape with no question left to get wrong.
-                       THE RETIRED WORDING IS KEPT BECAUSE IT WAS COPIED: this block is the worked precedent for
-                       the parking form, and a lane reading it to convert §5.6's fetch test reported that taking
-                       the sentence literally would have had it treat the unconditional free at the arm below as
-                       a double-free across the fork. A false reason propped under correct code is worse at a
-                       precedent than anywhere else, because what gets copied is the reason.
-                       THE CODE IS CORRECT AND THE REASON IS THIS: `cb_result` is JS_UNDEFINED HERE BY
-                       CONSTRUCTION. This machine has ONE stage and its only request is the page's callback, so
-                       the answer to that request arrives with `phase` nonzero and never enters this block at
-                       all; the three entries that do reach it — the first, the parent's fork delivery and the
-                       sibling's — carry nothing. Freeing it would be a no-op and not freeing it leaks nothing.
-                       A SITE WHERE A REAL OPERAND COULD STAND IN `cb_result` AT ITS ASK MUST RELEASE IT, and
-                       that is the rule to copy out of here rather than this block's own omission. */
-                    JS_FreeValue(ctx, signal);
-                    return r;
-                }
-                if (aborted) {
+                if (abort_signal_aborted(ctx, signal)) {
                     /* "If signal is aborted, then run these steps: Enqueue the following step to the lock task
                        queue: Release the lock lock. Return." The release is the queue's step and runs where
                        every other one of that queue's steps runs. The REQUEST's promise is not settled here:
@@ -870,14 +812,6 @@ static const char *const LK_REQ_STEPS[] = { LK_REQ_STAGES(JS_STEP_STAGE_LABEL) N
 typedef struct {
     JSValue promise;
     JSValue funcs[2];   /* the released promise's capability — every refusal below settles it */
-    /* §3.2.1 STEP 9's SIGNAL TEST HELD WHERE THE SIBLING'S SNAPSHOT CARRIES IT — abort_signal_aborted_step's
-       operand, for the reason `LkGrant.sig_flag` gives at length: the page may pass any AbortSignal, an
-       `AbortSignal.timeout()` has an UNKNOWN `aborted`, the seam BORROWS the flag for the length of the request,
-       and a deep fork byte-copies this state and re-takes only what `lk_req_visit` names. JS_UNINITIALIZED is
-       the EMPTY value and is written explicitly in the prologue, because a zeroed step state's JSValue is the
-       INTEGER 0 rather than JS_UNDEFINED. `query` has no signal and never writes it, which is why it is stated
-       beside the capability both members build rather than at the one member's ask. */
-    JSValue sig_flag;
     /* §3.2.1 step 1's "new LockOptions dictionary with default members", owned, on the two-argument entry;
        built once per invocation because a fork re-enters the stage at its top. */
     JSValue dflt_opts;
@@ -894,10 +828,6 @@ static void lk_req_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->promise);
     v->val(ctx, &s->funcs[0]);
     v->val(ctx, &s->funcs[1]);
-    /* NAMED HERE AND THEREFORE BEHIND THE `started` RETURN, which is correct rather than lucky: the prologue
-       writes this slot in the same guarded block that sets `started`, so a state that has not begun holds the
-       INTEGER 0 here and there is nothing for a visit to take or release. */
-    v->val(ctx, &s->sig_flag);
     if (s->dflt_built)
         v->val(ctx, &s->dflt_opts);
 }
@@ -929,26 +859,14 @@ static JSValueConst lk_prologue(JSContext *ctx, LkReqState *s, JSValueConst self
                                 JSValue *presult, int *prejected)
 {
     *prejected = 0;
-    /* ONCE PER INVOCATION, NOT ONCE PER ENTRY. §3.2.1's step 9 is a SIGNAL TEST and it can PARK, so a fork
-       re-enters this member's one stage AT ITS TOP TWICE — once in the parent carrying the answer and once in
-       the sibling re-asking — and everything above the ask runs again. Re-minting the capability there would
-       replace a promise and two resolving functions the arm's own snapshot has already re-taken, leaking three
-       references per fork and handing the page a promise that is not the one the first pass built; re-stating
-       `sig_flag` would drop the very reference the seam is holding across the park.
-       `started` IS THE RIGHT GUARD HERE AND IT IS NOT A PHASE COUNTER BEING MISUSED. abort.h warns that a
-       machine's own phase byte is not the fork test, and the reason is that a phase is written BELOW the ask so
-       it still reads its initial value on both fork entries. This byte is written ABOVE it, and the question it
-       answers is not "is this a fork entry" but "does the capability already exist" — which is the question the
-       mint actually has, and is right however the re-entry came about. The fork question is asked separately,
-       by `step_fork_pending`, at the one place that needs it: the assert in `lk_request_step`. */
+    /* Once per invocation: a fork re-enters this member's stage at its top, and a second capability would
+       replace the promise the arm's snapshot already holds. */
     if (!s->started) {
         s->promise = s->funcs[0] = s->funcs[1] = JS_UNDEFINED;
         s->promise = JS_NewPromiseCapability(ctx, s->funcs);
         CHECK(!JS_IsException(s->promise),
               "a Web Locks member's promise capability could not be allocated — a call that answers with neither "
               "a promise nor a throw is one a page can only hang on");
-        /* STATED, never read off the slot: a zeroed step state's JSValue is the INTEGER 0. */
-        s->sig_flag = JS_UNINITIALIZED;
         s->started = 1;
     }
     /* WEB IDL §3.7.7 "Operations": "If jsValue does not implement the interface target, throw a TypeError." That
@@ -995,27 +913,17 @@ static int lk_request_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
        exactly that, and the engine's own `js_step_labels_check` bans that sentence FROM A LABEL for the reason
        it is wrong here too: a stage boundary is a rest point because the ENGINE may have to park there — RAM
        pressure paging the low-value tail to the cold tier, a cross-session resume, a flow that outranks this
-       one, and now step 9's FORK — and none of those consult the page, so the page's quiet never bought this
-       stage the right to span eleven steps. It spans them because every one of steps 2-8 and 10-12 is an O(1)
-       engine action over values already converted, which is the one ground the check admits; step 9 is the only
-       one that suspends, and it suspends INTO THIS STAGE rather than out of it, which is what makes the arm
-       idempotent above the ask the thing that has to be true. The argument conversion that does run the page's
+       one — and none of those consult the page, so the page's quiet never bought this
+       stage the right to span eleven steps. It spans them because every one of steps 2-12 is an O(1) engine
+       action over values already converted, which is the one ground the check admits. The argument conversion that does run the page's
        code — §3.2.17's member reads over the options object — is the prologue the declaration owns, two stages
        of its own, which is where it rests. */
     DCHECK(hdr->stage == LKR_RUN, "§3.2.1's request resumed into a stage it does not have");
     JS_FreeValue(ctx, cb_result);
-    /* THE ONLY RE-ENTRY AFTER THIS BODY HAS BEGUN IS A FORK'S, AND THAT IS NOW A REAL INVARIANT RATHER THAN A
-       VACUOUS ONE. This assert used to read `!s->started` and say `its one stage makes no request, so there is
-       no suspension for it to come back from` — true of the machine as it stood, because step 9's signal test
-       answered a `bool` and could not park, and FALSE the moment it could. It is kept in its own words because
-       the reasoning is the reasoning a reader re-derives: a member whose one stage issues no request really does
-       have nothing to come back from, and the thing that made it wrong is a FORK, which is a re-entry no request
-       is outstanding for. `step_fork_pending` is that fact (quickjs-step.h) and it is true across BOTH entries a
-       fork produces, so the pair below still refuses every re-entry that is neither a first one nor a fork's. */
-    DCHECK(!s->started || step_fork_pending(hdr),
-           "§3.2.1's request was re-entered after it had begun and no fork of its own is outstanding — its one "
-           "stage makes no request, so the only re-entry it has is the pair step 9's signal test produces when "
-           "it forks, and the ARGUMENT conversion that can suspend completes before this body is entered at all");
+    /* Its one stage makes no request, so there is no suspension for it to come back from. */
+    DCHECK(!s->started,
+           "§3.2.1's request was re-entered after it had begun — its one stage makes no request, and the argument "
+           "conversion that can suspend completes before this body is entered");
     manager = lk_prologue(ctx, s, hdr->this_val, "request", presult, &rejected);
     if (rejected)
         return lk_reject(ctx, s, presult);
@@ -1110,27 +1018,9 @@ static int lk_request_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
     }
     /* STEP 9: "If options["signal"] exists and is aborted, then return a promise rejected with
        options["signal"]'s abort reason." The REASON and not an AbortError this file invents — a page that
-       aborted with its own value reads that value back.
-       THE PARKING FORM, which is what the prologue's guard above was the prerequisite for. `abort_signal_aborted`
-       answers a `bool` and therefore cannot say "I forked", so an `AbortSignal.timeout()` passed here reached
-       solver/engine.c's seam with no resume point and ABORTED — and §4.4's test one stage over had already been
-       converted, so this was the same question answered two ways in one component. Nothing had to be built in
-       the fork machinery: this machine holds the resume point the driver clones at, and every statement between
-       the prologue and this line is an idempotent READ of a dictionary Web IDL §3.2.17 converted before the body
-       was entered — `idl_dict_bool`, an `idl_dict_get` that frees what it took, a `JS_ToCString` that frees its
-       string — so the two entries a fork produces re-derive them with the same answers and re-ask the same
-       question. What was NOT idempotent was the capability, which is why the guard is up there and not here:
-       THE GUARD GOES ON THE INIT AND NEVER ON THE ASK, because the sibling must re-ask and the arm it takes is
-       replayed from the flow's own decision vector at the ask. */
+       aborted with its own value reads that value back. */
     if (!JS_IsUndefined(signal)) {
-        int aborted = 0, fr;
-
-        fr = abort_signal_aborted_step(ctx, hdr, signal, &s->sig_flag, &aborted);
-        /* PARKED. `signal` is BORROWED from the dictionary and released with it, so there is nothing here to let
-           go of; the stage is unchanged and the sibling re-enters AT this ask. */
-        if (fr)
-            return fr;
-        if (aborted) {
+        if (abort_signal_aborted(ctx, signal)) {
             JSValue reason = abort_signal_reason(ctx, signal);
 
             if (JS_CallAsFlow(ctx, s->funcs[1], reason) < 0)

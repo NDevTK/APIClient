@@ -35439,7 +35439,7 @@ TF_UNIT void probes_css(const char *js, Probe *tab, int *n) {
 
 /* The rows of the `abort` document. */
 TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
-    /* the controller's `abort` listener actually ran, and the timeout's unknown flag forked both ways.
+    /* the controller's `abort` listener actually ran.
        SCOPED: `fired` is a substring of `/api/unkdelay/fired`, the endpoint the §8.7 unknown-timeout statement
        learns from its own timer callback — so a bare `fired` term reads 1 out of THAT record's url and cannot
        tell a listener that ran from one that never did. */
@@ -35460,41 +35460,45 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
              "the listener FIRED and /api/idlcoerce's `v` is not `coerced` — the DOMString argument was "
              "registered under something other than what the page's own toString returned, so the machine "
              "did not park on step_tostring_run and resume at the exact stage");
-    /* THE DEADLINE GATE. `live` was the single worst-scoped world token in this file after `sync`: it is a
-       substring of the endpoints `/api/live` and `/api/cssidxlive`, of the value `islive` that BOTH of those
-       emit, and it is the whole of a PARAM NAME (`/api/gbn?…&live=`) that reaches the document as
-       `"name":"live"` — so the fallback arm read 1 out of four other statements and this row could report a
-       fork it had never seen. */
+    /* DOM §3.2's timeout signal, read in the task that built it, directly, through AbortSignal.any over a
+       parking iterator, and through Fetch §5.4 step 30's dependent signal: live every time, because the abort
+       happens in a task AbortSignal.timeout step 3 queues. `live` is scoped by its endpoint: it is a substring
+       of other statements' values and param names. */
     const char *deadline_why = NULL;
- int deadline_tt = 1;
-    FORK_ROW(js, &deadline_tt, &deadline_why, "/api/deadline", "v",
-             "the timeout gate, whose UNKNOWN aborted flag must fork so the fallback path's endpoint is "
-             "learned too",
-             "expired", "live");
-    /* DOM §3.2 STEP 2'S THREE ROWS — see their statements for which of the parking form's three slots each one
-       is the assertion for. One row per STATEMENT and not one for the member, because the three differ in WHERE
-       step 2's fork happens (element 0, element 1, and after an iterator park) and a fold would report any one
-       of them as the member working.
-       THE WORLD TOKENS ARE SCOPED THE WAY THE DEADLINE ROW ABOVE SAYS THEY MUST BE: each of the six occurs
-       EXACTLY ONCE in this file, so no arm of one of these rows can read its match out of another statement. */
-    const char *anyfork_why = NULL;
- int anyfork_tt = 1;
-    FORK_ROW(js, &anyfork_tt, &anyfork_why, "/api/anyfork", "v",
-             "DOM §3.2 create-a-dependent-abort-signal step 2 over an UNKNOWN flag at its FIRST element — the "
-             "ask that had no resume point from a plain C body, so both arms prove it parks",
-             "anyhot", "anycold");
-    const char *anylate_why = NULL;
- int anylate_tt = 1;
-    FORK_ROW(js, &anylate_tt, &anylate_why, "/api/anylate", "v",
-             "the same ask with the unknown at element ONE, which is what the step-2 cursor is load-bearing "
-             "for: a resume that restarted the loop would be asked about the other signal's flag",
-             "latehot", "latecold");
-    const char *anyiter_why = NULL;
- int anyiter_tt = 1;
-    FORK_ROW(js, &anyiter_tt, &anyiter_why, "/api/anyiter", "v",
-             "the same ask after the SAME machine has already parked on the page's iterator, which is what says "
-             "the held flag and the iterator cursor's values are separate slots each surviving one clone",
-             "iterhot", "itercold");
+    int deadline_tt = 1;
+    fold_row(&deadline_tt, &deadline_why, param_value_only(js, "/api/deadline", "v", "live"),
+             "NOT REACHED or wrong: a timeout signal read in the task that built it was not live (`v` is not "
+             "only `live`)");
+    fold_row(&deadline_tt, &deadline_why, param_value_only(js, "/api/anyiter", "v", "itercold"),
+             "NOT REACHED or wrong: AbortSignal.any over a parking iterator yielding a live timeout signal did "
+             "not answer a live dependent signal (`v` is not only `itercold`)");
+    fold_row(&deadline_tt, &deadline_why, param_value_only(js, "/api/reqsigfork", "v", "reqcold"),
+             "NOT REACHED or wrong: Fetch §5.4 step 30's dependent signal over a live timeout signal was not "
+             "live (`v` is not only `reqcold`)");
+    /* A timeout signal the page outlives: AbortSignal.timeout step 3's task signals abort with a TimeoutError,
+       the dependent signal is aborted before the listener runs, and a later timer reads all of it. */
+    const char *tsout_why = NULL;
+    int tsout_tt = 1;
+    fold_row(&tsout_tt, &tsout_why, param_value_only_undriven(js, "/api/tsout", "before", "cold.undefined"),
+             "NOT REACHED or wrong: a timeout signal was not live with an undefined reason before its task ran");
+    fold_row(&tsout_tt, &tsout_why, param_value_only_undriven(js, "/api/tsout", "ab", "true") &&
+                                    param_value_only_undriven(js, "/api/tsout", "rn", "TimeoutError") &&
+                                    param_value_only_undriven(js, "/api/tsout", "th", "reason"),
+             "a timer queued after a timeout signal's own did not read it aborted with a TimeoutError reason "
+             "that throwIfAborted() throws");
+    fold_row(&tsout_tt, &tsout_why, param_value_only_undriven(js, "/api/tsout", "ev", "abort.true.true.true") &&
+                                    param_value_only_undriven(js, "/api/tsout", "dep", "true"),
+             "the timeout signal's `abort` event did not fire once as a trusted event at the signal with its "
+             "dependent signal already aborted, or the dependent did not take the signal's reason");
+    /* fetch() with a timeout signal: the deadline raced against the reply in flight, both orders. */
+    const char *tsfetch_why = NULL;
+    int tsfetch_tt = 1;
+    const int tsf_r = param_undriven_count(js, "/api/tsfetched", "v", "reply");
+    const int tsf_t = param_undriven_count(js, "/api/tsfetched", "v", "TimeoutError");
+    fold_row(&tsfetch_tt, &tsfetch_why,
+             tsf_r > 0 && tsf_t > 0 && tsf_r + tsf_t == param_undriven_count(js, "/api/tsfetched", "v", NULL),
+             "NOT REACHED or wrong: a fetch() with a 20 ms timeout signal did not both answer (`reply`) and reject "
+             "with the signal's TimeoutError in the arm whose deadline came first, or an arm answered otherwise");
     /* A signal the page aborts after its response arrived: both requests stay recorded, a body read before
        the abort keeps its bytes and one read after it rejects with the signal's reason, as in Chrome 155. */
     const char *apabort_why = NULL;
@@ -35605,9 +35609,8 @@ TF_UNIT void probes_abort(const char *js, Probe *tab, int *n) {
         { "abort-after-answer", apabort_tt, "/api/apabort", SESS_EXPLORE, apabort_why },
         { "abort", abortfire_tt, "/api/aborted", SESS_EXPLORE, abortfire_why },
         { "deadline", deadline_tt, "/api/deadline", SESS_EXPLORE, deadline_why },
-        { "any-step2", anyfork_tt, "/api/anyfork", SESS_EXPLORE, anyfork_why },
-        { "any-step2-cursor", anylate_tt, "/api/anylate", SESS_EXPLORE, anylate_why },
-        { "any-step2-after-park", anyiter_tt, "/api/anyiter", SESS_EXPLORE, anyiter_why },
+        { "timeout-outlived", tsout_tt, "/api/tsout", SESS_EXPLORE, tsout_why },
+        { "timeout-fetch", tsfetch_tt, "/api/tsfetched", SESS_EXPLORE, tsfetch_why },
         { "idl", idlcoerce_tt, "/api/idlcoerce", SESS_EXPLORE, idlcoerce_why },
     };
     probes_append(tab, n, rows, (int)COUNTOF(rows));

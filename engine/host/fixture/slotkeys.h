@@ -112,6 +112,7 @@ static const char HTML_SLOTKEYS[] =
     "skAdd('qsa', function () { return document.querySelectorAll('div'); }, null);\n"
     "skAdd('controller', function () { return skAc; }, []);\n"
     "skAdd('signal', function () { return skAc.signal; }, []);\n"
+    "skAdd('timeout', function () { return AbortSignal.timeout(1000); }, []);\n"
     "skAdd('mo', function () { return skMo; }, []);\n"
     "skAdd('io', function () { return skIo; }, []);\n"
     "skAdd('ro', function () { return skRo; }, []);\n"

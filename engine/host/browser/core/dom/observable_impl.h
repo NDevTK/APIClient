@@ -288,37 +288,6 @@ typedef struct JSObsState {
     uint8_t   fnext;      /* the stage "convert to an Observable" returns to */
     uint8_t   kind;       /* K_* — which operator this invocation belongs to */
     uint8_t   alg;        /* OA_* — which internal-observer algorithm it is */
-    /* §3.2's `aborted` FLAG, HELD WHERE THE SIBLING'S SNAPSHOT CARRIES IT — abort_signal_aborted_step's
-       operand. A page may pass any AbortSignal to `subscribe` or to an operator, and an `AbortSignal.timeout()`
-       has an UNKNOWN `aborted`, so a test of it FORKS. The seam BORROWS the flag for the length of the request
-       and a deep fork BYTE-COPIES this state, re-taking only what `js_obs_visit` names — so a flag in a C local
-       is gone in the arm that resumes and one in an unvisited field is freed by both arms. It is therefore a
-       field, and `js_obs_visit` names it.
-       ONE SLOT SERVES EVERY ASK IN THIS MACHINE because only ONE is ever outstanding: step_fork_ask refuses a
-       second ask while the first one's operands are still on the header, and a machine that has returned
-       JS_STEP_FORK runs nothing else until the driver answers it.
-       IT IS INITIALISED IN THE S_ENTRY BLOCK and not at the ask, which is the whole of why the ask sites that
-       use it are the ones they are: a zeroed step state's JSValue is the INTEGER 0 rather than JS_UNDEFINED, so
-       the emptiness of this slot is STATED — and stating it at the ask would re-state it on the fork re-entry,
-       dropping the reference the ask is standing on.
-       AND WHAT MAKES S_ENTRY THE ONE PLACE THE STATEMENT CANNOT BE MADE TWICE IS THAT NO ASK PARKS INSIDE THAT
-       BLOCK — not, as this sentence used to say, that `every arm of it leaves the stage`. Both are true and only
-       the first is the reason: a fork re-enters the arm it asked from AT ITS TOP TWICE with `hdr.stage`
-       UNCHANGED, so an ask placed before the `obs_goto` that leaves S_ENTRY re-runs the whole block however
-       tidily its arm ends — and the retired wording certified exactly the two sites that had one.
-       AND `THE TOP OF A STAGE OF ITS OWN` IS TOO STRONG, WHICH THIS SENTENCE CLAIMED OF EVERY ASK AND IS KEPT
-       IN ITS OWN WORDS BECAUSE IT IS THE RULE A READER RE-DERIVES FROM THE TWO HOISTS BESIDE IT. S_ITER_STEP's
-       ask stands below a YIELD LATCH, and that is sound where a hoist was necessary two stages up, because what
-       decides it is not POSITION but whether what stands above the ask has an OBSERVABLE EFFECT. A latch is
-       bookkeeping: the fork's two entries re-run it, take the yield and come back, which costs one scheduler
-       round trip and repeats nothing a page can see. S_ITER_REG's predecessors had SPEC STEPS above the ask — a
-       read of the page's `next` property and a CreateAsyncFromSyncIterator that consumes its operands — and a
-       step that must run exactly once is as wrong repeated as suppressed, which is why those two are stages and
-       this one is a latch. What is forbidden above an ask in every case is an `obs_goto`: a fork may not outlive
-       the stage that asked it, which quickjs.c's step_fork_inflight and step_request_check now refuse at both
-       ends. So: nothing with an observable effect above an ask, and no departure from its stage; a reader who
-       puts either back has taken the invariant away again. */
-    JSValue   sig_flag;
 } JSObsState;
 
 /* ---- what observable.c lends observable_ops.c ------------------------------------------------------------- */

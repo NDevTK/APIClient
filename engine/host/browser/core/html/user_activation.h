@@ -58,8 +58,7 @@
  * running: the picker/consume path of §4.10.5.4's showPicker and its NotAllowedError fallback, which in a real
  * bundle is routinely a different endpoint. A concrete `false` here deletes the fork and the whole activated
  * world with it, which is the defect CLAUDE.md names for a loaded `features.admin:false`.
- *   So the timestamp is a source (core/dom/abort.c's AbortSignal.timeout().aborted is the same distinction:
- * the engine's OWN controller knows, the outside world does not), and the three boolean states below are asked
+ *   So the timestamp is a source, and the three boolean states below are asked
  * THROUGH THE FORK SEAM — a C `if` on a value the solver has not decided silently picks one arm, which is
  * exactly what the solver exists to prevent. What is NOT concolic is anything this engine performed itself:
  * §6.4.2's notification writes a real timestamp and a consumption writes negative infinity, and both are then
