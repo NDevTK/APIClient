@@ -4129,9 +4129,9 @@ JS_EXTERN void     JS_PutParkedFlows(JSRuntime *rt, void *parked);
    memory. Takes the handle a JS_TakeParkedFlows returned and empties it. */
 JS_EXTERN void     JS_FreeParkedFlows(void *parked);
 /* …AND THE SET AN ARM GETS, which is the OTHER half of the frame snapshot below. A flow suspended inside a
-   PROGRAM forks by cloning its frame (JS_FlowClone); a flow suspended inside a JOB has no frame at all — a job
-   runs only between programs — and its suspension IS its parked continuations, so an arm of it is a clone of
-   THOSE. Returns a detached ring in the same currency the take does, for the flow that is switched IN (its
+   PROGRAM forks by cloning its frame (JS_FlowClone); a flow suspended inside a JOB holds its job's part of the
+   suspension as parked continuations (beside a frame waiting at a microtask checkpoint, if any), so an arm
+   of it clones THOSE. Returns a detached ring in the same currency the take does, for the flow that is switched IN (its
    parks are in the runtime, not on it): put it on the arm, and the arm's switch-in hands it to the pump.
    ONE PARK PER ARM: each member is a clone parked on its own record, and the source set is left untouched —
    a park is one activation's one resume point, so two records naming one activation resume it twice and the

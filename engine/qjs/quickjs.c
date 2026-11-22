@@ -27549,9 +27549,9 @@ static void flow_park(JSContext *ctx, JSAsyncFunctionState *base, JSFlowParkFn *
            "a flow parked without a resume or without a disposer — the queue owns the reference this site just "
            "took, so a teardown or a page-out could only give it back by resuming the body");
     /* …AND WITHOUT SAYING HOW IT FORKS, which is the same sentence one operation further on. A flow suspended
-       here is a flow BETWEEN PROGRAMS — the scheduler runs a job only while the flow holds no frame — so this
-       record is the whole of where that flow's suspension is, and a fork of it (a concolic branch, or an arm
-       per answer of a cross-instance read a job made) has nothing else to clone. A site that declares no fork
+       here is in a job, which runs while its flow holds no frame or one waiting at a microtask checkpoint, so
+       this record is where the job's part of the suspension is, and a fork of it (a concolic branch, or an arm
+       per answer of a cross-instance read a job made) clones it. A site that declares no fork
        is a site whose flows cannot branch, which is not a property any park may have. */
     DCHECK(clone_fn != NULL,
            "a flow parked without saying how its continuation FORKS — this record is the entire suspension of "
@@ -27678,9 +27678,8 @@ void JS_FreeParkedFlows(void *parked) {
 /* FORK THE WHOLE PARKED SET — the OTHER home of a flow's suspension, and the one a fork could not reach.
  *
  * A flow suspended inside a PROGRAM is forked by cloning its frame (JS_FlowClone). A flow suspended inside a
- * JOB has no frame at all — the scheduler runs a job only between programs, which is why the flow's own frame
- * handle is NULL for exactly those activations (JS_HasActivation says the same thing from the other side) —
- * and its suspension IS the parked continuation of the activation that job entered. The two homes are one
+ * JOB holds no frame, or one waiting at a microtask checkpoint while the job runs, and the job's part of its
+ * suspension IS the parked continuation of the activation that job entered. The two homes are one
  * activation held at one point; WHICH of them it is in is a fact about what the flow was running, never about
  * whether it can branch. Until this existed a fork asked of the second home had nothing to clone, so an arm of
  * a flow parked inside a promise reaction — a `.then` handler that made a cross-instance read, whose N answers
@@ -89209,8 +89208,8 @@ static void js_reaction_park_resume(JSContext *ctx, void *opaque)
    clone lives in, dup'd the derived promise's capability onto it (both arms settle the SAME promise, whose
    settlement the COW delta captures per timeline) and handed ownership to whoever takes the base. That owner
    is the arm's park, and its disposer is the release.
-   THIS IS THE SITE THE CROSS-INSTANCE READ REACHES: a `.then` handler is a job, a job runs only while its flow
-   holds no program frame, and a synchronous cross-instance read inside one parks HERE — so an answer per peer
+   THIS IS THE SITE THE CROSS-INSTANCE READ REACHES: a `.then` handler is a job, and a synchronous cross-instance
+   read inside one parks HERE — so an answer per peer
    timeline is an arm per peer timeline, and each needs this. */
 static void *js_reaction_park_clone(JSContext *ctx, void *opaque, JSAsyncFunctionState *clone)
 {
