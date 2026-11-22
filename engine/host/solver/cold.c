@@ -4841,6 +4841,18 @@ static void park_member_install(JSContext *ctx, ParkMember *m, const ParkReplies
     park_member_free(ctx, m);
 }
 
+/* A member's flow record has made its flow, `started` on its recorded chain. A restoring member's records install
+   its state at the member's end (park_member_install); a replaying member is an unwritten stub (flow_resume_stub)
+   until a pick rebuilds and seeds it, so the value order decides when its replay starts and its seed reads only
+   what every seed reads. */
+static void park_member_enter(Flow *fl, bool restores)
+{
+    DCHECK(fl != NULL && fl->started && fl->dec_blob != NULL && fl->pin_blob == NULL,
+           "a member entered the frontier without its recorded chain, or already holding a path constraint");
+    if (restores) fl->pin_blob = concolic_pins_blob_empty();
+    else flow_resume_stub(fl);
+}
+
 /* The end of a member's records, at the next member's flow record or the document's end: a member that restores is
    installed, and what a replaying member's records rebuilt is released. */
 static void park_member_end(JSContext *ctx, ParkMember *m, const ParkReplies *pr, ParkPtrMap *renamed,
@@ -5060,9 +5072,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             last_flow = fl;
             m.f = fl;
             m.restores = restores;
-            /* A replaying member is an unwritten stub until a pick rebuilds it, which seeds it then. */
-            if (restores) fl->pin_blob = concolic_pins_blob_empty();
-            else flow_resume_stub(fl);
+            park_member_enter(fl, restores);
         } else if (kind == 'W') {
             CHECK(world_is_none(world_next), "cold: a member's world chain is followed by another before its flow record");
             world_next = park_worlds_read(p, end, &worlds, c);
@@ -5187,6 +5197,8 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                    "a park document's 'k' record follows no member's gap set");
             m.pc = pc;
             /* A replaying member's stub holds them, and its rebuild arms the replay with them. */
+            DCHECK(m.restores || last_flow->resume_stub,
+                   "a replaying member's parked counters reached a flow that is not its unwritten stub");
             if (!m.restores) last_flow->pc = pc;
             c->counters++;
         } else if (kind == 'u') {
@@ -5373,12 +5385,11 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             c->cands++;
             fl->started = 1;
             fl->dec_blob = decide_blob_new(sid >= 0 ? seg[sid] : NULL);
-            fl->pin_blob = concolic_pins_blob_empty();
             flows++;
             last_flow = fl;
             m.f = fl;
             m.restores = restores;
-            if (!restores) flow_seed(fl);   /* named first: its seed's parks are this tool's act */
+            park_member_enter(fl, restores);   /* named first: its seed's parks are this tool's act */
         } else if (kind == 'c') {
             /* AN @S CANDIDATE SESSION COMES BACK AS ITS SUBSTITUTION AND ITS PATH — see park_rec_cand for what
                crosses and, just as load-bearing, which two candidate fields deliberately do not. Everything the
@@ -5568,7 +5579,6 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
                true), so there is nothing between them to get wrong. */
             fl->started = 1;
             fl->dec_blob = decide_blob_new(sid >= 0 ? seg[sid] : NULL);
-            fl->pin_blob = concolic_pins_blob_empty();
             /* THE FLOW IS COUNTED HERE AND ITS KIND WAS COUNTED ABOVE, because a 'c' record now lands in one
                of two kinds and only the branch that chose knows which. `flows` is the merge's own total and a
                withdrawn record still produced a member, so it rises either way. It is seeded here, after the
@@ -5577,7 +5587,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             last_flow = fl;
             m.f = fl;
             m.restores = restores;
-            if (!restores) flow_seed(fl);
+            park_member_enter(fl, restores);
         } else {
             /* 'd' IS NOT AN ARM ANY MORE AND IS NOT SILENTLY IGNORED EITHER. It named an engine-seeded
                DISCOVERY PROBE — one flow per candidate document address — and active discovery is the trusted
