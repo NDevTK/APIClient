@@ -1039,22 +1039,22 @@ async function mintDrive(minted, slices) {
          threw ? String(threw.message || threw) : { acted, crashed: e._crashed, r });
   }
   const docFetch = (o) => {
-    const f = ['derived', 'undriven', 'unpinned', 'iframe', '', 'gap-doc', 'GET', '', '-', 'https://b.test/x'];
+    const f = ['derived', 'undriven', 'unpinned', 'iframe', '', 'GET', '', '-', 'https://b.test/x'];
     for (const k of Object.keys(o)) f[k] = o[k];
     return f.join('\t');
   };
   for (const [label, args, names] of [['the valid record', docFetch({}), null], ['a policy-less record', docFetch({ 4: '' }), null],
-                                      ['nine fields', docFetch({}).split('\t').slice(1).join('\t'), 'fewer'],
-                                      ['a POST resource', docFetch({ 6: 'POST', 7: 'text/plain', 8: 'YT0xDQo=' }), null],
-                                      ['a POST with no body', docFetch({ 6: 'POST', 7: 'text/plain' }), 'POST resource'],
-                                      ['a GET with a body', docFetch({ 8: 'YT0xDQo=' }), 'POST resource'],
+                                      ['eight fields', docFetch({}).split('\t').slice(1).join('\t'), 'fewer'],
+                                      ['a POST resource', docFetch({ 5: 'POST', 6: 'text/plain', 7: 'YT0xDQo=' }), null],
+                                      ['a POST with no body', docFetch({ 5: 'POST', 6: 'text/plain' }), 'POST resource'],
+                                      ['a GET with a body', docFetch({ 7: 'YT0xDQo=' }), 'POST resource'],
                                       ['provenance', docFetch({ 0: 'guessed' }), 'provenance'], ['drive mark', docFetch({ 1: 'x' }), 'drive mark'],
                                       ['witness mark', docFetch({ 2: 'unstated' }), 'witness mark'],
                                       ['destination', docFetch({ 3: 'script' }), 'destination'],
                                       ['referrer policy', docFetch({ 4: 'always' }), 'referrer policy'],
-                                      ['initiator', docFetch({ 5: '' }), 'initiator'], ['address', docFetch({ 9: '' }), 'address']]) {
+                                      ['address', docFetch({ 8: '' }), 'address']]) {
     const got = ZONE.documentFetchOf(args);
-    must(names === null ? typeof got === 'object' && got.url === 'https://b.test/x' && got.initiator === 'gap-doc' &&
+    must(names === null ? typeof got === 'object' && got.url === 'https://b.test/x' &&
                           (args.includes('\tPOST\t') ? got.post !== null && got.post.body.length === 5
                                                        : got.post === null)
                         : typeof got === 'string' && got.includes(names),

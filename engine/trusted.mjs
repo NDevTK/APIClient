@@ -2502,7 +2502,7 @@ async function main() {
       if (op.startsWith('windowproxy.') || op.startsWith('object.')) {
         askOperation(e, id, op, doc, e);
       } else if (op.startsWith('document.fetch\t')) {
-        /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>` —
+        /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><url>` —
            §7.4.5's load for a document THIS instance holds,
            answered here rather than routed, because routing a same-origin load to a peer would be answering
            it out of another agent.
@@ -2512,7 +2512,7 @@ async function main() {
            names the same word its cross-agent twin above carries, taken off the same load job, so the two
            callers reach one decision from one fact: the agent boundary decides WHERE a document is built and
            never WHETHER this zone may spend the network on it.
-           Split at the first nine tabs after the verb, address last: a URL cannot contain a tab (URL Standard
+           Split at the first eight tabs after the verb, address last: a URL cannot contain a tab (URL Standard
            §4.4 "URL parsing" strips every ASCII tab from its input), the four tokens in front of the policy are
            ASCII lowercase words, the policy is a Referrer Policy §3 policy or "", and the method, content-type
            and body are HTML §7.4.5 step 6's (`GET`, "" and `-` with no POST resource). This host composes no
@@ -2522,20 +2522,20 @@ async function main() {
           const args = op.slice('document.fetch\t'.length);
           const f = [];
           let at = 0;
-          for (let k = 0; k < 9; k++) {
+          for (let k = 0; k < 8; k++) {
             const t = args.indexOf('\t', at);
             if (t < 0) { f.length = 0; break; }
             f.push(args.slice(at, t));
             at = t + 1;
           }
-          const request = f.length === 9 ? documentRequestOf(f[6], f[7], f[8]) : null;
-          if (f.length !== 9 || f[0] === '' || f[1] === '' || f[2] === '' || f[3] === '' || f[5] === '' ||
+          const request = f.length === 8 ? documentRequestOf(f[5], f[6], f[7]) : null;
+          if (f.length !== 8 || f[0] === '' || f[1] === '' || f[2] === '' || f[3] === '' ||
               at >= args.length || typeof request === 'string')
             throw new Error('a document.fetch request is not ' +
                             '`document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB>' +
-                            '<referrer policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB>' +
+                            '<referrer policy><TAB><method><TAB><content-type><TAB><body><TAB>' +
                             `<url>\`: ${op}${typeof request === 'string' ? ' (' + request + ')' : ''} — ` +
-                            'core/frame/navigable.c writes all eleven fields on every path, the policy possibly ' +
+                            'core/frame/navigable.c writes all nine fields on every path, the policy possibly ' +
                             'empty, so this zone and that job no longer share a grammar');
           const loaded = await navigate(args.slice(at), e.docUrl, 'document.fetch', f[0], f[1], f[2], doc, request);
           if (loaded.declined) { answerOwed(entry, declineAnswer(id, loaded.declined)); return; }

@@ -6305,7 +6305,7 @@ async function engineServiceHostRequests(eng) {
     }
     if (!op.startsWith("document.fetch\t")) continue;
     /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB>
-       <initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>`, read by documentFetchOf. */
+       <method><TAB><content-type><TAB><body><TAB><url>`, read by documentFetchOf. */
     const df = documentFetchOf(op.slice("document.fetch\t".length));
     if (typeof df === "string") { engineRefuse(eng, df); return; }
     const fetchRequest = { destination: df.destination, referrerPolicy: df.referrerPolicy, post: df.post };
@@ -6337,25 +6337,24 @@ function hostRequestOf(line) {
   return { id, asker: line.slice(tab + 1, atab), op: line.slice(atab + 1) };
 }
 /* A document.fetch request's fields after the verb: `<provenance><TAB><driven><TAB><pinned><TAB><destination>
-   <TAB><referrer policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>`, which
-   core/frame/navigable.c writes on every path, the policy possibly empty. It is split at the first nine tabs so
-   the address is the remainder: a URL cannot contain a tab (URL Standard §4.4 URL parsing strips them), the
-   first three tokens are solver/engine.h's words, the destination is a Fetch §2.2.5 navigation destination, the
-   policy a Referrer Policy §3 policy or "" (HTML §7.4.5's request after Fetch §4.1 Main fetch), the initiator
-   HTML §7.4.2.2's sourceDocument by its engine name, and the method, content-type and body HTML §7.4.5 step 6's
-   (`GET`, "" and `-`, or `POST`, its request content-type and its request body as base64). Answers the fields,
-   or the reason the record is refused. */
+   <TAB><referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><url>`, which core/frame/navigable.c
+   writes on every path, the policy possibly empty. It is split at the first eight tabs so the address is the
+   remainder: a URL cannot contain a tab (URL Standard §4.4 URL parsing strips them), the first three tokens are
+   solver/engine.h's words, the destination is a Fetch §2.2.5 navigation destination, the policy a Referrer
+   Policy §3 policy or "" (HTML §7.4.5's request after Fetch §4.1 Main fetch), and the method, content-type and
+   body HTML §7.4.5 step 6's (`GET`, "" and `-`, or `POST`, its request content-type and its request body as
+   base64). Answers the fields, or the reason the record is refused. */
 function documentFetchOf(args) {
   const f = [];
   let at = 0;
-  for (let k = 0; k < 9; k++) {
+  for (let k = 0; k < 8; k++) {
     const t = args.indexOf("\t", at);
-    if (t < 0) return "a document.fetch request carries fewer than ten fields: `" + args + "`";
+    if (t < 0) return "a document.fetch request carries fewer than nine fields: `" + args + "`";
     f.push(args.slice(at, t));
     at = t + 1;
   }
   f.push(args.slice(at));
-  const [provenance, driven, pinned, destination, referrerPolicy, initiator, method, contentType, body, url] = f;
+  const [provenance, driven, pinned, destination, referrerPolicy, method, contentType, body, url] = f;
   const post = method === "GET" && contentType === "" && body === "-" ? null
     : method === "POST" && contentType !== "" && body !== "-" && _BASE64.test(body)
       ? { contentType, body: Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) }
@@ -6366,11 +6365,10 @@ function documentFetchOf(args) {
     : (pinned !== PINNED_YES && pinned !== PINNED_NO) ? "witness mark `" + pinned + "`"
     : NAVIGATION_DESTINATIONS.indexOf(destination) < 0 ? "destination `" + destination + "`"
     : _REFERRER_POLICIES.indexOf(referrerPolicy) < 0 ? "referrer policy `" + referrerPolicy + "`"
-    : initiator === "" ? "empty initiator"
     : post === undefined ? "method, content-type and body of no POST resource"
     : url === "" ? "empty address" : null;
   if (why !== null) return "a document.fetch request carries the " + why + " this zone does not speak: `" + args + "`";
-  return { provenance, driven, pinned, destination, referrerPolicy, initiator, post, url };
+  return { provenance, driven, pinned, destination, referrerPolicy, post, url };
 }
 /* The document load's delivery, named so the answer is handed over against the id it was fetched under. */
 let _nextHeld = 0;

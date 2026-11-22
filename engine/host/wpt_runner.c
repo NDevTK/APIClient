@@ -2118,8 +2118,8 @@ static bool wpt_answer_host_requests(JSContext *ctx)
                arm), where the response's header list and bytes arrive together. */
             if (!wpt_request_asked_id(id)) {
                 /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer
-                   policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>`: the address is the
-                   remainder past the tenth tab. The provenance, marks and referrer policy are read nowhere here,
+                   policy><TAB><method><TAB><content-type><TAB><body><TAB><url>`: the address is the remainder
+                   past the ninth tab. The provenance, marks and referrer policy are read nowhere here,
                    for the router's reason (a corpus fetch at wptserve spends no session, so no firing decision and
                    no Referer), but must be skipped. The destination, method, content-type and body (`-` for null,
                    else base64) are the request's. */
@@ -2128,8 +2128,7 @@ static bool wpt_answer_host_requests(JSContext *ctx)
                 char *pin_at = drv_at ? strchr(drv_at + 1, '\t') : NULL;
                 char *dest_at = pin_at ? strchr(pin_at + 1, '\t') : NULL;
                 char *rp_at = dest_at ? strchr(dest_at + 1, '\t') : NULL;
-                char *init_at = rp_at ? strchr(rp_at + 1, '\t') : NULL;
-                char *meth_at = init_at ? strchr(init_at + 1, '\t') : NULL;
+                char *meth_at = rp_at ? strchr(rp_at + 1, '\t') : NULL;
                 char *ct_at = meth_at ? strchr(meth_at + 1, '\t') : NULL;
                 char *body_at = ct_at ? strchr(ct_at + 1, '\t') : NULL;
                 char *url_at = body_at ? strchr(body_at + 1, '\t') : NULL;
@@ -2137,9 +2136,9 @@ static bool wpt_answer_host_requests(JSContext *ctx)
 
                 DCHECK(url_at != NULL && url_at[1],
                        "a document.fetch request carried no ADDRESS after its provenance, two marks, destination, "
-                       "referrer policy, initiator, method, content-type and body — the load job writes "
+                       "referrer policy, method, content-type and body — the load job writes "
                        "`document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer "
-                       "policy><TAB><initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>` "
+                       "policy><TAB><method><TAB><content-type><TAB><body><TAB><url>` "
                        "(core/frame/navigable.c), "
                        "so a missing tab means this host and that job no longer share a grammar");
                 *ct_at = *body_at = *url_at = '\0';

@@ -1770,29 +1770,29 @@ static void host_reply_record(JSContext *ctx, JSValueConst p, const char *op, co
            "counts the slot and a send is answered once");
     if (!strncmp(op, "document.fetch\t", 15)) {
         /* HTML §7.4.5's request, named by the fields the load job's op states: `navigate` mode with credentials
-           `include`, its referrer `client`, the op's referrer policy (the fifth field), its method (the seventh),
-           its body (the ninth: `-` for null, else base64) and its address (the remainder past the ninth tab after
-           the verb, navigable.c's grammar). */
-        const char *f = op + 15, *at[9];
+           `include`, its referrer `client`, the op's referrer policy (the fifth field), its method (the sixth),
+           its body (the eighth: `-` for null, else base64) and its address (the remainder past the eighth tab
+           after the verb, navigable.c's grammar). */
+        const char *f = op + 15, *at[8];
 
-        for (int t = 0; t < 9; t++) {
+        for (int t = 0; t < 8; t++) {
             at[t] = f;
             f = strchr(f, '\t');
-            CHECKF(f != NULL, "a document.fetch op carries fewer than eleven fields: `%.80s`", op);
+            CHECKF(f != NULL, "a document.fetch op carries fewer than nine fields: `%.80s`", op);
             f++;
         }
         DCHECK(*f != '\0', "a document.fetch op names no address");
-        method = reclaim_malloc((size_t)(at[7] - at[6]));
+        method = reclaim_malloc((size_t)(at[6] - at[5]));
         policy = reclaim_malloc((size_t)(at[5] - at[4]));
         mode = reclaim_strdup("navigate"); referrer = reclaim_strdup("client");
         cred = reclaim_strdup("include"); url = reclaim_strdup(f);
         CHECK(method && mode && referrer && cred && url && policy, "engine: OOM naming a document load's request");
-        memcpy(method, at[6], (size_t)(at[7] - at[6]) - 1);
-        method[at[7] - at[6] - 1] = '\0';
+        memcpy(method, at[5], (size_t)(at[6] - at[5]) - 1);
+        method[at[6] - at[5] - 1] = '\0';
         memcpy(policy, at[4], (size_t)(at[5] - at[4]) - 1);
         policy[at[5] - at[4] - 1] = '\0';
-        b64_n = (size_t)(f - at[8]) - 1;
-        if (!(b64_n == 1 && at[8][0] == '-')) b64 = at[8];
+        b64_n = (size_t)(f - at[7]) - 1;
+        if (!(b64_n == 1 && at[7][0] == '-')) b64 = at[7];
     } else {
         const char *rec = op + 9;
 

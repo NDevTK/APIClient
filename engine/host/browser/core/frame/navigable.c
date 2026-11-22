@@ -1362,27 +1362,23 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     }
     if (fetches && !s->req) {
         /* `document.fetch<TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB><referrer policy><TAB>
-           <initiator><TAB><method><TAB><content-type><TAB><body><TAB><url>` — the address last, as on the pending
-           line, so every other token comes first and the URL is the remainder. The provenance says what the load
-           is evidence of, the drive mark whose act it is and the witness mark whether its path chose a value; the
-           host decides from all three. The destination and referrer policy are §7.4.5's request's, and the
-           initiator is §7.4.2.2's sourceDocument, which for a create's own load is the creator its
-           `navigable.request` named. The method, content-type and body are §7.4.5 step 6's: `GET`, the empty
-           string and `-` without a POST resource, else `POST`, its request content-type and its request body as
-           RFC 4648 §4 base64 (empty for no bytes). */
+           <method><TAB><content-type><TAB><body><TAB><url>` — the address last, as on the pending line, so every
+           other token comes first and the URL is the remainder. The provenance says what the load is evidence of,
+           the drive mark whose act it is and the witness mark whether its path chose a value; the host decides
+           from all three. The destination and referrer policy are §7.4.5's request's. The method, content-type
+           and body are §7.4.5 step 6's: `GET`, the empty string and `-` without a POST resource, else `POST`, its
+           request content-type and its request body as RFC 4648 §4 base64 (empty for no bytes). */
         const char *prov = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PROVENANCE));
         const char *drv = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_DRIVEN));
         const char *pin = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_PINNED));
         char *dest = nav_request_destination(ctx, proxy);
         char *refpol = nav_request_referrer_policy(ctx, s);
-        const char *init = JS_ToCString(ctx, step_arg(&s->hdr, NAV_LOAD_ARG_INITIATOR_DOCUMENT));
         JSValueConst res = step_arg(&s->hdr, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
         const char *ctype = NULL;
         char *b64 = NULL;
         char *op;
 
-        CHECK(prov != NULL && drv != NULL && pin != NULL && init != NULL,
-              "navigable: OOM taking §7.4.5's provenance off the load job");
+        CHECK(prov != NULL && drv != NULL && pin != NULL, "navigable: OOM taking §7.4.5's provenance off the load job");
         if (JS_IsArray(res)) {                                                         /* §7.4.5 step 6 */
             JSValue pb = JS_GetPropertyUint32(ctx, res, 0), pt = JS_GetPropertyUint32(ctx, res, 1);
             size_t blen = 0;
@@ -1398,9 +1394,9 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             JS_FreeValue(ctx, pb);
         }
         op = lexbor_malloc(strlen(addr) + strlen(prov) + strlen(drv) + strlen(pin) + strlen(dest) + strlen(refpol) +
-                           strlen(init) + (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 40);
+                           (ctype ? strlen(ctype) : 0) + (b64 ? strlen(b64) : 1) + 40);
         CHECK(op != NULL, "navigable: OOM building §7.4 step 14's fetch request");
-        sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", prov, drv, pin, dest, refpol, init,
+        sprintf(op, "document.fetch\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", prov, drv, pin, dest, refpol,
                 ctype ? "POST" : "GET", ctype ? ctype : "", b64 ? b64 : "-", addr);
         s->req = engine_host_request(ctx, op);
         free(op);
@@ -1408,7 +1404,6 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
         if (ctype) JS_FreeCString(ctx, ctype);
         free(refpol);
         free(dest);
-        JS_FreeCString(ctx, init);
         JS_FreeCString(ctx, pin);
         JS_FreeCString(ctx, drv);
         JS_FreeCString(ctx, prov);
