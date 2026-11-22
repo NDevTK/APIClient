@@ -542,7 +542,6 @@ static void r_session_history(JSRuntime *rt) { (void)rt; session_history_free();
 static void r_history(JSRuntime *rt) { (void)rt; history_free(); }
 /* CSSOM View §4's viewport and §12's VisualViewport over it: §12's members derive from §4's layout viewport, so
    reverse declaration order releases §12 first. */
-static void r_css_property_id(JSRuntime *rt) { (void)rt; css_property_id_free(); }
 static void r_css_length(JSRuntime *rt) { (void)rt; css_length_free(); }
 static void r_css_math(JSRuntime *rt) { (void)rt; css_math_free(); }
 static void r_viewport(JSRuntime *rt) { (void)rt; viewport_free(); }
@@ -717,7 +716,7 @@ static const PlatformComponent PLATFORM[] = {
        first realm's intrinsics begin. */
     { "hr_time",             d_hr_time,             NULL,        r_hr_time },
     /* css_property_id.h's name index over its immutable row table, built here so no flow writes it. */
-    { "css_property_id",     d_css_property_id,     NULL,        r_css_property_id },
+    { "css_property_id",     d_css_property_id,     NULL,        NULL },
     /* ECMAScript §21.4.1.24 SystemTimeZoneIdentifier ( ): Date's local time is the pinned zone, answered by the
        Intl host, before any realm runs script. It holds no agent state, so it releases nothing. */
     { "system_time_zone",    d_system_time_zone,    NULL,        NULL },

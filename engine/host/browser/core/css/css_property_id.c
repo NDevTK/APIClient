@@ -50,7 +50,7 @@ void css_property_id_init(void)
 {
     unsigned i;
 
-    DCHECK(!g_index_built, "the property name index was built twice; the platform declares it once per process");
+    if (g_index_built) return;   /* a later runtime's declare column: the rows, and so the index, are the same */
 
     for (i = 0; i < CSS_PROPERTY_COUNT; i++) {
         const CssPropertyRow *row = &CSS_PROPERTY_ROWS[i];
@@ -71,12 +71,6 @@ void css_property_id_init(void)
         g_index[s] = (uint8_t)(i + 1);
     }
     g_index_built = true;
-}
-
-void css_property_id_free(void)
-{
-    memset(g_index, 0, sizeof g_index);
-    g_index_built = false;
 }
 
 CssPropertyId css_property_id_of(const char *name)
