@@ -3381,15 +3381,17 @@ void cold_park_flow(Flow *f)
         }
     }
     /* And the operations its path took, in take order, as `M<0|1><take clock>,<record hex>`: whether this run had
-       performed it (a member parked mid-replay still owes the rest), and the reply clock its take stood at, where its
-       replay re-performs it once the arrival slot stands there too (flow.h's `op_log`, `op_at`). */
+       performed it (a member parked mid-replay still owes the rest; a handed-back take's program did not complete, so
+       its replay re-performs it), and the reply clock its take stood at, where its replay re-performs it once the
+       arrival slot stands there too (flow.h's `op_log`, `op_at`). */
     for (int k = 0; k < f->op_log_n; k++) {
         char at[24];
 
-        DCHECK(!f->op_open[k], "a parked path's log holds an operation still owing its peer an answer — the "
-                               "hand-back before every park drops each one (perform_log_handed_back)");
+        DCHECK(f->op_state[k] != FLOW_OP_OPEN && f->op_token[k] == NULL,
+               "a parked path's log holds an operation still owing its peer an answer — the hand-back before every "
+               "park turns each into a handed-back take and strips a re-ask's token (engine_retract_span)");
         park_open_rec();
-        park_str(k < f->op_done ? "M1" : "M0");
+        park_str(k < f->op_done && f->op_state[k] != FLOW_OP_HANDED_BACK ? "M1" : "M0");
         snprintf(at, sizeof at, "%lld,", (long long)f->op_at[k]);
         park_str(at);
         park_hex(f->op_log[k]);

@@ -4224,9 +4224,10 @@ void flow_release(JSContext *ctx, Flow *f) {
        the release, not the check. */
     JS_FreeValue(ctx, f->perform_q); f->perform_q = JS_UNDEFINED;
     /* The operations its path took, which are its recipe's and owe nobody. */
-    for (int i = 0; i < f->op_log_n; i++) free(f->op_log[i]);
+    for (int i = 0; i < f->op_log_n; i++) { free(f->op_log[i]); free(f->op_token[i]); }
     free(f->op_log); f->op_log = NULL; f->op_log_n = f->op_done = 0;
-    free(f->op_open); f->op_open = NULL;
+    free(f->op_state); f->op_state = NULL;
+    free(f->op_token); f->op_token = NULL;
     free(f->op_at); f->op_at = NULL;
     /* The joins it was owed and the ones its path took: handles into the world registry, which owns the names. */
     free(f->join_q); f->join_q = NULL; f->join_q_n = 0;
@@ -5824,6 +5825,8 @@ int flow_owes_answer(const Flow *f) {
     if (flow_perform_pending(f) > 0) return 1;
     for (int i = 0; i < f->dyn_n; i++)
         if (f->dyn_token[i]) return 1;
+    for (int i = 0; i < f->op_log_n; i++)
+        if (f->op_token[i]) return 1;
     return 0;
 }
 

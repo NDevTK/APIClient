@@ -247,6 +247,13 @@ typedef struct FlowSold {
     size_t held_n;        /* its held arrays' (JS_FlowGraphTakeHeld), written after the track */
 } FlowSold;
 
+/* Where a path's take of a cross-agent operation stands against the peer that asked it (Flow's `op_state`). */
+typedef enum {
+    FLOW_OP_SETTLED = 0,   /* answered, or a replay's re-take, which owes nobody */
+    FLOW_OP_OPEN,          /* its program's row holds the asker's token and owes the answer */
+    FLOW_OP_HANDED_BACK    /* a park handed its question back; the replay re-performs it, under a re-ask's token */
+} FlowOpState;
+
 typedef struct Flow {
     /* This flow's slot in the frontier's array, so locating a member is a load rather than a walk. It names a
        slot, never a rank: the array is in arrival order and the order is by weight, so no term of flow_weight
@@ -914,13 +921,15 @@ typedef struct Flow {
     /* The cross-agent operations this path has taken, in take order, by record and never by token: an input of the
        path, which its take lands in the decision record as an arrival slot keyed by the record (engine.c's
        flow_perform) and the park writes as 'M' records. Entries below `op_done` this run has performed; a rebuild
-       by re-execution sets it to 0 and re-performs each where its slot stands, answering no peer. `op_open` marks
-       an entry whose program still owes its peer the answer; a park's hand-back drops such an entry, since the zone
-       asks it again. `op_at` is the reply clock each take stood at (engine_reply_clock), the arrival's point on the
-       path: a replay takes the entry once its clock has reached it, since question order alone does not separate two
-       boundaries no question stands between. Owned, copied at a fork. */
+       by re-execution sets it to 0 and re-performs each where its slot stands. `op_state` (FlowOpState) says whom
+       each owes: a park's hand-back keeps an open entry as handed back, since its take is still the path's input,
+       and a same-session re-ask of its record attaches its token there (`op_token`, owned, NULL otherwise), which
+       the replay's re-take answers under. `op_at` is the reply clock each take stood at (engine_reply_clock), the
+       arrival's point on the path: a replay takes the entry once its clock has reached it, since question order
+       alone does not separate two boundaries no question stands between. Owned, copied at a fork. */
     char **op_log;
-    unsigned char *op_open;
+    unsigned char *op_state;
+    char **op_token;
     int64_t *op_at;
     int op_log_n, op_done;
     /* The documents joined to this agent (engine.c's engine_join_document_parse) that this timeline is owed and has not
@@ -1320,9 +1329,10 @@ void flow_job_external_end(void);
    with one reader of its shape. 0 for an untouched flow, so the scheduler's pick stays a tag test. */
 int flow_perform_pending(const Flow *f);
 
-/* Does this flow still owe a peer an answer? Asked of the queue and the program rows together, because an
-   operation is in one or the other from arrival until its completion is sent: a queued entry is unperformed,
-   and a row holding a token is performed and unanswered. Every site that ends a flow reads it, because a token
+/* Does this flow still owe a peer an answer? Asked of the queue, the program rows and the log together, because an
+   operation is in one of them from arrival until its completion is sent: a queued entry is unperformed, a row
+   holding a token is performed and unanswered, and a log entry holding one is a re-ask of a handed-back take its
+   replay has not reached. Every site that ends a flow reads it, because a token
    that dies with the flow leaves a flow in another instance suspended forever. */
 int flow_owes_answer(const Flow *f);
 

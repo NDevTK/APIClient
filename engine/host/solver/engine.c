@@ -2662,6 +2662,8 @@ static int perform_token_held(JSContext *ctx, const char *token)
         }
         for (k = 0; k < f->dyn_n; k++)
             if (f->dyn_token[k] && !strcmp(f->dyn_token[k], token)) return 1;
+        for (k = 0; k < f->op_log_n; k++)
+            if (f->op_token[k] && !strcmp(f->op_token[k], token)) return 1;
     }
     return 0;
 }
@@ -2765,6 +2767,15 @@ static void engine_retract_span(JSContext *ctx, Flow *only)
             DCHECK(flow_perform_pending(f) == 0,
                    "a flow's operation queue survived the retraction that emptied it — the park is about to "
                    "abort on a question this instance has already told the zone it is handing back");
+        }
+        /* A re-ask attached to a handed-back take (perform_log_attach) is handed back again: its replay has not
+           reached the take. */
+        for (k = 0; k < f->op_log_n; k++) {
+            if (!f->op_token[k]) continue;
+            held = 1;
+            retract_seen_add(&seen, &seen_n, &seen_cap, f->op_token[k]);
+            free(f->op_token[k]);
+            f->op_token[k] = NULL;
         }
         for (k = 0, owned = 0; k < f->dyn_n; k++) {
             if (!f->dyn_token[k]) continue;
@@ -3987,17 +3998,22 @@ static uint64_t perform_what(const char *record)
 static void perform_log_push(Flow *f, const char *record, int64_t at)
 {
     char **grown = reclaim_realloc(f->op_log, (size_t)(f->op_log_n + 1) * sizeof *grown);
-    unsigned char *open;
+    unsigned char *state;
+    char **tokens;
     int64_t *ats;
 
     DCHECKF(at >= 0, "a cross-agent operation's take was logged at reply clock %lld — the clock only climbs from 0",
             (long long)at);
     CHECK(grown != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_log = grown;
-    open = reclaim_realloc(f->op_open, (size_t)(f->op_log_n + 1));
-    CHECK(open != NULL, "engine: OOM logging a cross-agent operation the path took");
-    f->op_open = open;
-    f->op_open[f->op_log_n] = 0;
+    state = reclaim_realloc(f->op_state, (size_t)(f->op_log_n + 1));
+    CHECK(state != NULL, "engine: OOM logging a cross-agent operation the path took");
+    f->op_state = state;
+    f->op_state[f->op_log_n] = FLOW_OP_SETTLED;
+    tokens = reclaim_realloc(f->op_token, (size_t)(f->op_log_n + 1) * sizeof *tokens);
+    CHECK(tokens != NULL, "engine: OOM logging a cross-agent operation the path took");
+    f->op_token = tokens;
+    f->op_token[f->op_log_n] = NULL;
     ats = reclaim_realloc(f->op_at, (size_t)(f->op_log_n + 1) * sizeof *ats);
     CHECK(ats != NULL, "engine: OOM logging a cross-agent operation the path took");
     f->op_at = ats;
@@ -4018,33 +4034,49 @@ static void perform_log_fork(Flow *sib, const Flow *parent)
     for (int i = 0; i < parent->op_log_n; i++)
         if (parent != g_perform_taker || i != g_perform_at) {
             perform_log_push(sib, parent->op_log[i], parent->op_at[i]);
-            sib->op_open[sib->op_log_n - 1] = parent->op_open[i];
+            sib->op_state[sib->op_log_n - 1] = parent->op_state[i];
+            /* A re-ask's token rides the entry as a queued question rides perform_q_fork: each arm answers it. */
+            if (parent->op_token[i]) {
+                sib->op_token[sib->op_log_n - 1] = reclaim_strdup(parent->op_token[i]);
+                CHECK(sib->op_token[sib->op_log_n - 1] != NULL, "engine: OOM forking a re-asked operation's token");
+            }
         }
     sib->op_done = parent->op_done;
 }
 
-/* A question handed back at a park (engine_retract_span): the entries of `f`'s log whose programs owed it an answer
-   leave the log, so its replay does not re-perform them; the zone's re-ask lands at the arrival slot each one's
-   take recorded, which holds it until the replay stands there. `n` is how many started rows the hand-back took. */
+/* A question handed back at a park (engine_retract_span): each entry of `f`'s log whose program owed it an answer
+   stays, with its clock, as handed back. Its take is an input of the path, whose arrival slot the decision record
+   holds, so the replay re-performs it there: under the token of the zone's re-ask when one attached
+   (perform_log_attach), else answering nobody, the asker being gone. `n` is how many started rows the hand-back
+   took. */
 static void perform_log_handed_back(Flow *f, int n)
 {
-    int k = 0, dropped = 0;
+    int back = 0;
 
     for (int i = 0; i < f->op_log_n; i++) {
-        if (f->op_open[i]) {
-            DCHECK(i < f->op_done, "an operation owing its peer an answer was never performed on this run");
-            free(f->op_log[i]);
-            dropped++;
-            continue;
-        }
-        f->op_log[k] = f->op_log[i];
-        f->op_at[k] = f->op_at[i];
-        f->op_open[k++] = 0;
+        DCHECK(f->op_token[i] == NULL, "a hand-back reached the log with a re-ask's token still on an entry — "
+                                       "engine_retract_span strips those first");
+        if (f->op_state[i] != FLOW_OP_OPEN) continue;
+        DCHECK(i < f->op_done, "an operation owing its peer an answer was never performed on this run");
+        f->op_state[i] = FLOW_OP_HANDED_BACK;
+        back++;
     }
-    DCHECKF(dropped == n, "a hand-back took %d started rows and the log held %d operations owing an answer — a row "
-            "and its take are opened and answered together", n, dropped);
-    f->op_log_n = k;
-    f->op_done -= dropped;
+    DCHECKF(back == n, "a hand-back took %d started rows and the log held %d operations owing an answer — a row "
+            "and its take are opened and answered together", n, back);
+}
+
+/* The zone re-asks `record` under `token` of a flow whose path took it and handed it back: the token attaches to the
+   oldest such entry no re-ask holds, and the replay's re-take answers under it. A fresh take would run the program
+   twice on one path and land a second arrival its recorded path does not hold. Answers whether one attached. */
+static int perform_log_attach(Flow *f, const char *record, const char *token)
+{
+    for (int i = 0; i < f->op_log_n; i++)
+        if (f->op_state[i] == FLOW_OP_HANDED_BACK && f->op_token[i] == NULL && !strcmp(f->op_log[i], record)) {
+            f->op_token[i] = reclaim_strdup(token);
+            CHECK(f->op_token[i] != NULL, "engine: OOM attaching a re-asked operation's token to its take");
+            return 1;
+        }
+    return 0;
 }
 
 /* The running flow `f` takes `record` here: its log holds it as performed, and the take lands its arrival slot
@@ -4064,6 +4096,11 @@ static void perform_taken(Flow *f, const char *record)
             "a peer's question at another boundary than its parked path did",
             (long long)(g_perform_at < 0 ? -1 : f->op_at[g_perform_at]), (long long)now);
     if (g_perform_at < 0) perform_log_push(f, record, now);
+    DCHECK(f->op_token[f->op_done] == NULL, "an operation was taken with a re-ask's token still on its entry — "
+                                            "flow_perform moves the token onto the take");
+    /* Settled until its program route opens it: a re-take of a handed-back entry owes its asker only through the
+       token flow_perform moved off the entry. */
+    f->op_state[f->op_done] = FLOW_OP_SETTLED;
     g_perform_at = f->op_done++;
     g_perform_taker = NULL;
     decide_arrival_landed(PERFORM_TAKEN, perform_what(record));
@@ -4097,11 +4134,7 @@ void engine_perform_route_owed(Flow *f, char *const *log, const int64_t *at, int
 /* Whether `f` (switched in) takes an operation at this boundary: the oldest its replay owes, once its reply clock has
    reached the point its path took it at and its recorded slot is not ahead of the cursor (decide_arrival_ahead), or
    else the oldest queued, once its slot is not ahead. A fresh one waits for a replay to pass the record, which holds
-   no slot for it.
-   Named residual. Not covered: a question the zone re-asks after a park's hand-back (perform_log_handed_back) is held
-   by its slot alone, since the hand-back drops its take's clock with its entry. Next diff builds: the handed-back
-   take kept in the log with its clock, matched by the re-ask's record. Absence shows as: a rebuilt member whose
-   re-asked operation is taken at a boundary its parked path did not take it at, read off its stand or work series. */
+   no slot for it. A handed-back take is an owed entry like any other, so its clock holds it as its path took it. */
 /* Whether the entry `f`'s replay owes next waits for its clock alone: its take point lies ahead of the clock and
    before the next answer's and the oldest routed record's due points, and its slot is not ahead of the cursor. */
 static int flow_perform_clock_owed(const Flow *f)
@@ -4331,15 +4364,16 @@ void engine_perform(JSContext *ctx, const char *token, const char *record)
            token (engine_shed_standby), so a question no arm took still reaches its last holder's edge. */
         if (flow_held(f)) {
             g_perform_attached++;
-            perform_q_push(ctx, f, record, token);
+            if (!perform_log_attach(f, record, token)) perform_q_push(ctx, f, record, token);
             continue;
         }
         attached++;
         g_perform_attached++;
         /* Appended, because successive operations are sequential: the asking side parks on each in turn, and
            each is answered under its own token, which rides the program's row from the moment the operation
-           starts (flow.h). Two questions from one peer in turn are not a fork. */
-        perform_q_push(ctx, f, record, token);
+           starts (flow.h). Two questions from one peer in turn are not a fork. A re-ask of a take this path
+           handed back is that take's, not a new question. */
+        if (!perform_log_attach(f, record, token)) perform_q_push(ctx, f, record, token);
         /* Askable again, which engine_set_referenced depends on: a referenced document's last timeline reports
            host-owed instead of finishing so it is waiting when an operation arrives, and this is the arrival. */
         flow_clear_host_owed(f);
@@ -10063,6 +10097,7 @@ static void flow_perform(JSContext *ctx, Flow *f)
 {
     JSValue e = JS_UNDEFINED, rv = JS_UNDEFINED, tv = JS_UNDEFINED;
     const char *record, *token = NULL;
+    char *reasked = NULL;
     RemoteOp *op;
     WorldId w;
     const WorldId *anc;
@@ -10074,12 +10109,16 @@ static void flow_perform(JSContext *ctx, Flow *f)
 
     DCHECK(flow_running() == f, "a cross-agent operation was performed while another flow was switched in — its "
                                 "operands and program would use that flow's delta and document");
-    /* A replay's owed operation is performed from the path's record and answers nobody: the peer that asked it was
-       answered by the run that recorded it. A queued one is a peer's question, taken after every owed one. */
+    /* A replay's owed operation is performed from the path's record and answers nobody, the peer having been answered
+       by the run that recorded it, except a handed-back one the zone re-asked, which answers under the re-ask's token
+       (perform_log_attach); the take owns that token from here. A queued one is a peer's question, taken after every
+       owed one. */
     g_perform_taker = f;
     if (f->op_done < f->op_log_n) {
         g_perform_at = f->op_done;
         record = f->op_log[f->op_done];
+        token = reasked = f->op_token[f->op_done];
+        f->op_token[f->op_done] = NULL;
     } else {
         g_perform_at = -1;
         e  = perform_q_take(ctx, f);
@@ -10152,13 +10191,14 @@ static void flow_perform(JSContext *ctx, Flow *f)
 
         /* The program runs the peer page's code (a close runs its unload handlers) on the asking flow's path, so
            the asked timeline takes the asker's marks; the arm forked first is the timeline never asked, which
-           holds no program row and so answers nothing under the asker's rendezvous. */
+           holds no program row and so answers nothing under the asker's rendezvous. A re-take mints none: the
+           recording run's take minted it. */
         arm = deliver_fork_arm(ctx, f, remote_op_worlds(op), marks,
                                "(a cross-agent operation arrived from a marked or branched asker — no predicate "
-                               "was asked)", token != NULL);
+                               "was asked)", g_perform_at < 0);
         perform_taken(f, record);
         /* The row owes its peer the answer until its program completes (flow_answer_perform). */
-        f->op_open[g_perform_at] = token != NULL;
+        if (token) f->op_state[g_perform_at] = FLOW_OP_OPEN;
         deliver_commit_taken(ctx, f, remote_op_worlds(op), arm);
         deliver_take_marks(f, marks);
         own = token ? reclaim_strdup(token) : NULL;
@@ -10178,7 +10218,8 @@ static void flow_perform(JSContext *ctx, Flow *f)
     }
     DCHECK(g_perform_taker == NULL, "a cross-agent operation left its take unrecorded on one of its routes");
     remote_op_free(op);
-    if (token) {
+    if (reasked) free(reasked);
+    else if (token) {
         JS_FreeCString(ctx, record);
         JS_FreeCString(ctx, token);
     }
@@ -10309,9 +10350,9 @@ static void flow_answer_perform(JSContext *ctx, Flow *f, JSValueConst cv)
     {
         int i = 0;
 
-        while (i < f->op_log_n && !f->op_open[i]) i++;
+        while (i < f->op_log_n && f->op_state[i] != FLOW_OP_OPEN) i++;
         DCHECK(i < f->op_log_n, "a cross-agent operation's program answered with no take of its path owing it");
-        if (i < f->op_log_n) f->op_open[i] = 0;
+        if (i < f->op_log_n) f->op_state[i] = FLOW_OP_SETTLED;
     }
     perform_token_spent(ctx, token);
     free(token);
@@ -15985,7 +16026,7 @@ Flow *engine_cut_arm(JSContext *ctx, Flow *standby, const void *path, const stru
    head start and drops nothing; it is the snapshot of a timeline that its parent continues, so its work items are
    copies of live ones. */
 static void engine_shed_standby(JSContext *ctx, Flow *s) {
-    int n;
+    int n, q;
     char **tokens;
 
     DCHECK(s != flow_running() && s != g_reclaim_keep && flow_held(s) && flow_is_member(s),
@@ -15994,12 +16035,17 @@ static void engine_shed_standby(JSContext *ctx, Flow *s) {
         DCHECK(s->dyn_token[k] == NULL,
                "a standby holds a started operation's token — it was cut from a flow that owed no answer and never "
                "runs a program, so a token can only be queued on it");
-    /* The questions queued on it for later arms: after the release this holder is gone, so each token takes the
-       last-holder edge every other holder takes when it lets the token go (perform_token_spent). */
-    n = flow_perform_pending(s);
+    /* The questions queued on it for later arms, and the re-asks attached to its handed-back takes: after the release
+       this holder is gone, so each token takes the last-holder edge every other holder takes when it lets the token
+       go (perform_token_spent). */
+    q = flow_perform_pending(s);
+    n = q;
+    for (int k = 0; k < s->op_log_n; k++) n += s->op_token[k] != NULL;
     tokens = n ? reclaim_calloc((size_t)n, sizeof *tokens) : NULL;
     CHECK(n == 0 || tokens != NULL, "engine: OOM collecting a shed snapshot's queued questions");
-    for (int k = 0; k < n; k++) {
+    for (int k = 0, j = q; k < s->op_log_n; k++)
+        if (s->op_token[k]) { tokens[j++] = s->op_token[k]; s->op_token[k] = NULL; }
+    for (int k = 0; k < q; k++) {
         JSValue e = JS_GetPropertyUint32(ctx, s->perform_q, (uint32_t)k);
         JSValue tv = JS_GetPropertyUint32(ctx, e, 1);
         const char *t = JS_ToCString(ctx, tv);
