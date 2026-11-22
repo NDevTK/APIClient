@@ -235,16 +235,35 @@ static void style_children_changed(JSContext *ctx, lxb_dom_node_t *parent)
     html_style_element_update(lxb_dom_interface_element(parent));
 }
 
-void html_style_element_parsed(JSContext *ctx, lxb_dom_node_t *root)
+void html_style_element_parser_popped(lxb_dom_node_t *n)
+{
+    DCHECK(n != NULL, "a parser popped no element");
+    if (!style_element_is(n) || !node_is_connected(n) || document_realm_of(n) == NULL) return;
+    html_style_element_update(lxb_dom_interface_element(n));
+}
+
+void html_style_element_parsed(JSContext *ctx, lxb_dom_node_t *root, bool popped)
 {
     lxb_dom_node_t *n;
 
     DCHECK(root != NULL, "§4.2.6's parsed-tree walk was given no tree to walk");
     DCHECK(g_ready, "a parsed tree reached §4.2.6 before html_style_element_init ran");
     /* SHADOW-INCLUDING, for the reason media_element_parsed's walk is: a `<template shadowrootmode>` has by now
-       moved its contents into a shadow root, and a `<style>` among them is a style element in a tree. */
-    for (n = root; n; n = shadow_root_next_in_shadow_including(ctx, n, root))
-        if (style_element_is(n)) html_style_element_update(lxb_dom_interface_element(n));
+       moved its contents into a shadow root, and a `<style>` among them is a style element in a tree. A `style`
+       that has its sheet already had its update (at its pop, or an insertion's), and a second would replace the
+       sheet a script holds; one without a sheet answers the same again. */
+    for (n = root; n; n = shadow_root_next_in_shadow_including(ctx, n, root)) {
+        JSValue w, had;
+
+        if (!style_element_is(n)) continue;
+        if (popped) {
+            w = node_wrap(ctx, n);
+            had = style_sheet_of(ctx, w);
+            JS_FreeValue(ctx, w);
+            if (!JS_IsNull(had)) { JS_FreeValue(ctx, had); continue; }
+        }
+        html_style_element_update(lxb_dom_interface_element(n));
+    }
 }
 
 /* ---- the members ----------------------------------------------------------------------------------------- */

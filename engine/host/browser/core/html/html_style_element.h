@@ -8,6 +8,8 @@
 #ifndef ENGINE_HOST_BROWSER_CORE_HTML_HTML_STYLE_ELEMENT_H
 #define ENGINE_HOST_BROWSER_CORE_HTML_HTML_STYLE_ELEMENT_H
 
+#include <stdbool.h>
+
 #include <lexbor/dom/dom.h>
 
 #include "quickjs.h"
@@ -29,12 +31,20 @@ void html_style_element_free(JSRuntime *rt);
    has only the mutating realm to offer. Resolving it from the element is the one answer that is right at both. */
 void html_style_element_update(lxb_dom_element_t *el);
 
-/* §4.2.6's FIRST TRIGGER, for a tree the PARSER built. "The element is popped off the stack of open elements of
-   an HTML parser or XML parser" is the condition, and a Lexbor parse has no per-token seam — so the markup's own
-   `<style>` elements get their style sheets here, before the document's first script can read one. The other two
-   triggers need no entry point: one is §4.2.3's insertion/removing steps (the tree-steps drain calls
-   html_style_element_update directly) and one is §4.2.3's children changed steps, which this component
-   REGISTERS for in its init. */
-void html_style_element_parsed(JSContext *ctx, lxb_dom_node_t *root);
+/* §4.2.6's first trigger, "the element is popped off the stack of open elements of an HTML parser or XML parser",
+   for the HTML parser's pops (core/html/html_parse.c); a node that is not a `style` is not this trigger's. It runs
+   update a style block for a connected element of a Document that has its realm, so a later script reads the
+   sheet. A parse with no realm, or a `style` not yet connected (a `<template shadowrootmode>`'s, moved into its
+   shadow root after the parse), is html_style_element_parsed's.
+   Named residual. Not covered: the XML parser's pop; an XML document's sheets come from the walk after its parse.
+   Next diff builds: core/loader/xml_document.c's step calling this at each closed element, with its discard of an
+   ill-formed tree running §4.2.6's removal for each `style` it frees. Absence shows as: an XHTML document's
+   script reading a `<style>` above it answers a null `sheet`.
+   The other two triggers need no entry point: §4.2.3's insertion/removing steps (the tree-steps drain calls
+   html_style_element_update) and §4.2.3's children changed steps, which this component registers for. */
+void html_style_element_parser_popped(lxb_dom_node_t *n);
+/* The same trigger for a tree the parser built: every `style` of the tree, or, when `popped` (the parse had its
+   realm, so html_style_element_parser_popped may have run), every one that has no sheet yet. */
+void html_style_element_parsed(JSContext *ctx, lxb_dom_node_t *root, bool popped);
 
 #endif

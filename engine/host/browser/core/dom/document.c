@@ -5665,11 +5665,12 @@ static void document_parsed_steps(JSContext *ctx, lxb_html_document_t *dom, bool
        first flow serves them before it runs a program (core/html/html_link.h states the pair). */
     html_link_parsed(ctx, lxb_dom_interface_node(dom));
     /* HTML §4.2.6 for the tree the parser built: "the element is popped off the stack of open elements of an HTML
-       parser" is update a style block's first trigger, and a Lexbor parse has no per-token seam, so the markup's
-       own `<style>` elements get their CSS style sheets here. After the declarative-shadow conversion, for the
-       media walk's reason: a `<style>` inside a `<template shadowrootmode>` is by now a style element in a shadow
-       tree, and its sheet is the shadow root's. */
-    html_style_element_parsed(ctx, lxb_dom_interface_node(dom));
+       parser" is update a style block's first trigger, which an HTML parse with a realm ran at each pop
+       (html_style_element_parser_popped), so this walk is the trigger for every `<style>` that has no sheet yet:
+       an unstepped or XML parse's, and those in shadow trees. After the declarative-shadow conversion, for the media walk's
+       reason: a `<style>` inside a `<template shadowrootmode>` is by now a style element in a shadow tree, and its
+       sheet is the shadow root's. */
+    html_style_element_parsed(ctx, lxb_dom_interface_node(dom), /*popped*/!unstepped);
     /* HTML §4.11.4 for the tree the parser built: the dialog HTML element insertion steps, which establish a
        `<dialog open>`'s §6.10.2 close watcher. A parser-inserted `dialog` becomes connected through the parser
        rather than the mutation chokepoint, and its `open` attribute arrives with §13.2.6.1's "create an element for

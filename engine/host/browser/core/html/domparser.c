@@ -249,7 +249,7 @@ static JSValue parse_html_from_a_string(JSContext *ctx, const char *url, const c
          mode, so the `<script>` that gets moved out carries the same flag it would have carried in any other
          document. */
     html_script_parsed(ctx, root, /*inert*/false);
-    html_style_element_parsed(ctx, root);
+    html_style_element_parsed(ctx, root, /*popped*/false);
     media_element_parsed(ctx, root);
     /* HTML §4.8.4.3.2 for the same tree, beside the media walk and for its reason. It costs a tag test per
        node and issues nothing here: a `DOMParser` document is not FULLY ACTIVE, which is §4.8.4.3.5's own

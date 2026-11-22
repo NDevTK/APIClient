@@ -17,6 +17,7 @@
 /* HTML §13.2.6.4.8 'The "text" insertion mode' prepares the `script` element it just closed, and that is the
    component that owns HTML §4.12.1.1 — this file supplies only the moment. */
 #include "core/html/html_script.h"
+#include "core/html/html_style_element.h"   /* §4.2.6's update a style block at a parser's pop */
 /* HTML §13.2.6.1 "Creating and inserting nodes"' create an element for the token step 5 reads the `is`
    attribute off the TOKEN, and the token exists only inside this component — so this file supplies the moment
    and custom_elements.c owns the value, exactly as above. */
@@ -257,7 +258,7 @@ static lxb_html_token_t *html_parse_token_done(lxb_html_tokenizer_t *tkz, lxb_ht
 {
     lxb_html_tree_t *tree = (lxb_html_tree_t *)ctx;
     lxb_html_token_t *prev, *out;
-    lxb_dom_node_t *script_node;
+    lxb_dom_node_t *script_node, *style_node;
 
     DCHECK(g_lxb_token_done != NULL,
            "a token reached this component before any parser handed over lexbor's own token-done callback — "
@@ -292,7 +293,17 @@ static lxb_html_token_t *html_parse_token_done(lxb_html_tokenizer_t *tkz, lxb_ht
        raw text element parsing, which switches the insertion mode to "text", and the pop below — so a
        `</script>` token standing on one IS §13.2.6.4.8, and a stray `</script>` in any other mode is standing
        on something else and takes that mode's ignore rule. */
-    script_node = NULL;
+    script_node = style_node = NULL;
+    /* HTML §4.2.6's first trigger, taken the same way: a `style` is the current node only in "text" mode
+       (§13.2.6.2's generic raw text element parsing), where its end tag and end-of-file pop it. */
+    if (token->tag_id == LXB_TAG_STYLE || token->tag_id == LXB_TAG__END_OF_FILE) {
+        lxb_dom_node_t *cur = lxb_html_tree_current_node(tree);
+
+        if (cur != NULL && cur->type == LXB_DOM_NODE_TYPE_ELEMENT && cur->local_name == LXB_TAG_STYLE &&
+            cur->ns == LXB_NS_HTML &&
+            (token->tag_id == LXB_TAG__END_OF_FILE || (token->type & LXB_HTML_TOKEN_TYPE_CLOSE)))
+            style_node = cur;
+    }
     if (token->tag_id == LXB_TAG_SCRIPT || token->tag_id == LXB_TAG__END_OF_FILE) {
         lxb_dom_node_t *cur = lxb_html_tree_current_node(tree);
 
@@ -361,6 +372,8 @@ static lxb_html_token_t *html_parse_token_done(lxb_html_tokenizer_t *tkz, lxb_ht
         if (token->tag_id == LXB_TAG__END_OF_FILE) html_script_end_of_file(script_node);
         else                                       html_script_parser_inserted(script_node);
     }
+    if (style_node != NULL && out != NULL && !lxb_html_tree_is_fragment(tree))
+        html_style_element_parser_popped(style_node);
     return out;
 }
 
