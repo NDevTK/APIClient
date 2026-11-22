@@ -175,16 +175,15 @@ typedef struct FlowAgent {
    path_work: the work retired on the path since the baseline, charged with every step (flow_age_running); an arm
      takes its parent's at the branch, so a replay of the path reaches the same number at the same point.
    framed_work: the part of it retired under a page frame (the service the path has given, wherever it stood).
-   stand_next: the `framed_work` at which the member next re-reads the code it is executing (engine.c's
-     engine_stand_rest), every ENGINE_QUANTUM_WORK of it.
+   stand_next: the `framed_work` of the next re-read of the code it executes, every ENGINE_QUANTUM_WORK (engine_stand_rest).
    stand_digest, stand_moves: the stand series, a digest folded at every move to a different code site over the
      move's `framed_work` coordinate and the site's identity, and the number of such moves (flow_stand_at).
    reply_skip: the work an idle flow's reply clock moved to reach its next due point, or with an event loop jump
      to a deadline (engine.h's engine_reply_clock, engine_reply_wait): the wait while a request is in flight.
    birth_share: the path's births' share of the collector work not yet a whole unit, in 1024ths (quickjs.h's
      JS_FlowBirthShareRead); the interpreter holds it while the flow is switched in.
-   replies_taken: the replies the timeline has taken (flow_deliver_one_reply), the ordinal of the next arrival,
-     which names the unknown a timer's deadline is raced against (event_loop_deadline_first). */
+   replies_taken: the replies taken (flow_deliver_one_reply); one more names the next arrival's unknown, which a
+     timer's deadline is raced against (event_loop_deadline_first). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(int64_t, reply_skip) X(int64_t, birth_share) X(uint32_t, replies_taken)
