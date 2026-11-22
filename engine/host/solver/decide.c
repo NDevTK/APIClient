@@ -7,6 +7,7 @@
 #include "solver/reclaim.h"   /* the engine's own allocations ask for a flow back before they fail */
 #include "check.h"
 #include "core/json_buf.h"   /* json_buf_block: the fork census's block is counted in the census's footprint */
+#include "core/timing/thread_work.h"   /* the analysis span the over-pinned count's probe runs in */
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -139,6 +140,16 @@ static long g_fork_total;
    released in decide_free, reported beside `g_fork_total` in one call so `over_pinned <= total` holds of one
    moment. */
 static long g_fork_over_pinned;   /* EVENTS: forks whose subject this flow had already pinned             */
+/* The count's probe runs in an analysis span (core/timing/thread_work.h): whether a branch forks reads the
+   decision record, which a replay of the same path consumes instead, so its constraint lookup is no function of
+   the path and retires nothing on the flow's clock. */
+static void decide_count_over_pinned(const char *src) {
+    ThreadWorkAnalysis span;
+
+    thread_work_analysis_begin(&span);
+    if (concolic_src_pinned(src)) g_fork_over_pinned++;
+    thread_work_analysis_end(&span);
+}
 /* The branch forks (dec_fork_here, the one site a predicate or an unnamed site forks at), split by whether this
    session's own observation picked one of the two arms. An observed fork's other arm is chosen and marked forced
    (decide_note_forced_arm); an unobserved fork's two arms are both chosen and neither is marked, which is the
@@ -2261,7 +2272,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     /* Whether that fork was taken over a subject this flow had already proved (see the counter). Raised here,
        the one line holding both `forked` (decide_arm's answer) and `src` (the subject's source as concolic_cmp
        read it); the pin consulted is from an earlier branch, since this branch's `concolic_pin` is below. */
-    if (forked && concolic_src_pinned(src)) g_fork_over_pinned++;
+    if (forked) decide_count_over_pinned(src);
 
     forced_arm = decide_note_forced_arm(cond, real, arm);
     dec_note_priced(cond, forced_arm, slot);
