@@ -2359,49 +2359,12 @@ static int fixture_provide(JSContext *ctx) {
    one provider and one door, so reading them together answers which of the two happened; reading either alone
    cannot. */
 
-/* CSS 2.1 §14.2 "The background"'s FIRST SENTENCE, DECLARED BY EVERY DOCUMENT THIS HOST PRESENTS — "the
-   background of the root element becomes the background of the canvas and covers the entire canvas". It is
-   the one thing no document in this fixture stated, and therefore the whole reason CSS 2.1 §E.2 "Painting
-   order"'s step 1 had never laid a mark over a document with a VIEWPORT under it: the walk ran, the region
-   was never asked for, and `bp_canvas_background` took its own alpha-of-zero return every time.
-
-   ONE CONSTANT AND NOT ONE EDIT PER DOCUMENT, because `box_paint_selftest` runs over WHICHEVER document this
-   invocation selected — `main` picks one, and that one is the only document in the run with a realm and a
-   navigable over it. A fact asserted there has to hold for every document or the assertion is about
-   whichever one the runner happened to pick.
-
-   APPENDED IN FRONT OF `</body></html>` IN EACH AND NEVER INSERTED, for the reason the three operand-shape
-   statements of `HTML_OPERANDS` state: each of these documents is ONE LINE, so a `@WHY` frame's COLUMN is
-   the only coordinate a reader has into it and an insertion re-points every column after it. Appending moves
-   nothing — every script above keeps its own text, its own byte offset and its own internal columns.
-
-   WHICH IS ALSO WHY IT IS A SHEET AND NOT A `style` ATTRIBUTE. CSS 2.1 §14.2 "The background" moves the
-   background properties of the ROOT — or, by its second sentence, of the root's first `body` element child — onto the canvas, and
-   both of those start tags are at the TOP of every one of these documents, so an attribute IS the insertion
-   the rule above forbids. A sheet is the only declaration that reaches the root from the END of the body, and
-   `<style id=nstsheet>` already stands in `HTML_CSS`'s body with its rules asserted to apply.
-
-   IT DECLARES THE ROOT AND NOT THE `body` BECAUSE §14.2's FIRST SENTENCE IS THE SUBPROBLEM ITS SECOND IS
-   BUILT ON. The root arm is settled by `bp_canvas_background_element`'s first conjunct — an alpha that is not
-   zero — and asks nothing else; the `body` arm additionally needs `background-image` to resolve to exactly
-   `none`, which is a second component's answer and a second claim. THE COLOUR DIFFERS FROM THE `#0000ff` THE
-   TWO SCRATCH DOCUMENTS BELOW DECLARE so that a mark laid on this road cannot be read as one laid on theirs.
-
-   WHAT IT COSTS THE FAMILIES READING THESE DOCUMENTS, stated rather than assumed. `document.styleSheets`
-   gains one member AT THE END, and no reader of that collection moves: `/api/cssprop` finds its sheet by id,
-   and the `/api/idxkey` statement reads the length into `_ixL` and builds a NodeList of `_ixL + 2`, so its claim — past the end of the short
-   one is past the end of the long one — is DERIVED from the length and holds for any value of it. What does
-   move is the LENGTH of that statement's elimination chain, by one link per member, which is more forks and
-   not a different answer. `body` gains one element child, which HTML §15.3.1 "Hidden elements"'
-   fourteen-element rule computes `display: none` for — so it generates no box, core/paint/paint_order.c skips
-   it WITH its subtree, and the `offers` floor `box_paint_selftest` asserts does not move. No probe in any
-   document counts `body`'s children or selects `style`; every element-count statement in an exploring document is scoped to
-   an element its own script created. `HTML_MIN`, `HTML_COLD` and `HTML_POPOVER` read no collection and count
-   no elements at all, and `HTML_MIN` is the ASan gate, whose own paragraph asks for no added BRANCH — which a
-   declaration is not.
-
-   RETIREMENT: this record goes when the declaration is no longer shared — when each document that needs page
-   ink states its own and no assertion in this file is about "whichever document this run selected". */
+/* CSS 2.1 §14.2 "The background"'s first sentence, declared on the root of the documents that carry it: "the
+   background of the root element becomes the background of the canvas". Appended in front of `</body></html>` and
+   never inserted, because each document is one line and a `@WHY` frame's column is a reader's only coordinate into
+   it. No assertion reads it: the paint selftests paint main's tf_selftest_tree_build tree, whose root declares the
+   same colour. It costs each document one `document.styleSheets` member at the end, which `/api/idxkey`'s
+   elimination chain reads as one more link. */
 #define TF_CANVAS_INK "<style>html { background-color: #00ff00 }</style>"
 
 /* The exploring documents, one header each. */
@@ -48174,14 +48137,9 @@ TF_UNIT void box_paint_selftest(JSContext *ctx, lxb_html_document_t *dom)
         if (dl.v[bp_i].kind == DISPLAY_MARK_GLYPH) bp_glyphs++;
         else bp_strays++;
     }
-    /* THE SHAPE OF THE LIST AND NOT ITS LENGTH, WHICH IS THE ONE THING THIS BLOCK IS ENTITLED TO ASSERT.
-       `TF_CANVAS_INK`'s own record two thousand lines up states the rule this violates: `box_paint_selftest`
-       runs over WHICHEVER document `main` selected, so "a fact asserted there has to hold for
-       every one or the assertion is about whichever document the runner happened to pick". A COUNT of marks is
-       a fact about page CONTENT — `HTML_PLATFORM` carries an `<h1>` with text in it and the others carry none — so
-       a length asserted here was a claim about painting ORDER resting on a claim about one document's body,
-       and it read as sound for exactly as long as no document had any text. THE SHAPE HOLDS FOR EVERY ONE: a
-       document with no text makes the loop above vacuous and a document with text adds only glyphs. */
+    /* The shape of the list and not its length: a count of marks is a fact about page content, and this asserts
+       painting order. The tree tf_selftest_tree_build writes holds no text, so the loop above is vacuous over it;
+       a tree with text adds only glyphs. */
     CHECKF(dl.n >= 2u && dl.v[1].kind == DISPLAY_MARK_FILL_CANVAS && bp_strays == 0u,
            "CSS 2.1 §E.2 \"Painting order\" laid a list of %zu whose index 1 is not step 1's single "
            "`DISPLAY_MARK_FILL_CANVAS`, or whose tail holds %zu mark(s) that are not step 7.2.1's text "

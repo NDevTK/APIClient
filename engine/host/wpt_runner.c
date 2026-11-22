@@ -11,10 +11,8 @@
  * delivery to every live timeline, and engine_perform makes a peer's operation a program of each. Preemption is
  * therefore the scheduler's policy (the value yield and the cooperative quantum), as in the extension.
  *
- * A document test runs its own scripts in its parse's order, with this runner's report (WPT_REPORT) served as
- * `/resources/testharnessreport.js`, as wptrunner serves its vendor hook. The script arm's programs load in order:
- * resources/testharness.js, the report, the test and an epilogue (WPT_EPILOGUE). Results come out as one @WPT line
- * per subtest, which the driver reads. */
+ * A document test runs its scripts in its parse's order, this runner's report (WPT_REPORT) being its vendor hook;
+ * the script arm runs testharness.js, the report, the test and an epilogue. Each subtest is one @WPT line. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -203,8 +201,7 @@ static const char WPT_PROLOGUE[] =
 /* The report, installed as WPT's vendor hook at WPT's position.
  *
  * Every testharness document loads `/resources/testharnessreport.js` right after `/resources/testharness.js`, for
- * "vendors to implement code needed to integrate testharness.js tests with their own test systems" (WPT's lint
- * refuses a test without it, MISSING-TESTHARNESSREPORT, or with it first, EARLY-TESTHARNESSREPORT). Registered
+ * "vendors to implement code needed to integrate testharness.js tests with their own test systems". Registered
  * there, these callbacks are first in every list, which matters because notify_complete is a bare
  * `forEach(this.all_done_callbacks, callback)`: the first callback that throws skips every later one, and phase
  * is already COMPLETE. A corpus helper's completion callback can throw (IndexedDB/resources/support.js calls
