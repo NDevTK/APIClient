@@ -33,6 +33,7 @@
 #include "core/dom/node_iterator.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
+#include "solver/c_alloc.h"
 #include "solver/cow.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -203,7 +204,7 @@ static void iter_finalizer(JSRuntime *rt, JSValue val)
     traverser_release(rt, &it->t);
     JS_FreeValueRT(rt, it->ref_node);
     JS_FreeValueRT(rt, it->cand_node);
-    free(it);
+    c_free_record(it);
 }
 
 static void iter_gc_mark(JSRuntime *rt, JSValueConst val, JS_MarkFunc *mark_func)
@@ -229,8 +230,7 @@ JSValue node_iterator_new(JSContext *ctx, JSValueConst root, uint32_t what, JSVa
     obj = JS_NewObjectProtoClass(ctx, proto, g_iter_class);
     JS_FreeValue(ctx, proto);
     if (JS_IsException(obj)) return obj;
-    it = lexbor_calloc(1, sizeof(*it));
-    CHECK(it != NULL, "the NodeIterator record allocation failed");
+    it = c_alloc_record(sizeof *it);   /* a record the capture opens to a flow's writes (solver/c_alloc.h) */
     /* §4.5 createNodeIterator steps 2-5. */
     it->t.root = JS_DupValue(ctx, root);
     it->t.filter = JS_DupValue(ctx, filter);

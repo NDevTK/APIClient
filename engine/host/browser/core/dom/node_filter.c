@@ -32,8 +32,6 @@ void traverser_release(JSRuntime *rt, Traverser *t)
 {
     JS_FreeValueRT(rt, t->root);
     JS_FreeValueRT(rt, t->filter);
-    t->root = JS_UNDEFINED;
-    t->filter = JS_UNDEFINED;
 }
 
 void traverser_mark(JSRuntime *rt, Traverser *t, JS_MarkFunc *mark_func)

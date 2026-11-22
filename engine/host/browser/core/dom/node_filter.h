@@ -92,7 +92,8 @@ int node_filter_run(JSContext *ctx, JSStepHdr *hdr, JSValueConst owner, Traverse
                     JSValueConst node, JSValue in, int *pres, JSValue **out_cb, int *out_argc);
 
 /* Release the traverser's own two slots — called by each interface's finalizer, which is the same list
-   TRAVERSER_VALS names. */
+   TRAVERSER_VALS names, and which frees the record next: nothing is written into it, since a finalizer running
+   inside a step has not opened the record (solver/c_alloc.h). */
 void traverser_release(JSRuntime *rt, Traverser *t);
 void traverser_mark(JSRuntime *rt, Traverser *t, JS_MarkFunc *mark_func);
 
