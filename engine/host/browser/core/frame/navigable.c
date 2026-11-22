@@ -2167,7 +2167,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
 
     STEP_ARM(NAV_LOAD_RUN);
     {
-        int r = document_parse_task_run(&s->parse, cb_result, out_cb, out_argc);
+        int r = document_parse_task_run(&s->parse, &s->hdr, cb_result, out_cb, out_argc);
 
         if (r) return r;
         STEP_GOTO(s->hdr.stage, NAV_LOAD_CREATE, NULL);

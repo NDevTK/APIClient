@@ -399,7 +399,7 @@ static int dw_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueCo
 
         DCHECK(dctx != NULL, "the written script's document has no realm — the door that paused the parse "
                              "prepared the script in that realm, and its program closes over it");
-        r = html_script_exec_run(dctx, &s->exec, cb_result, out_cb, out_argc);
+        r = html_script_exec_run(dctx, &s->exec, hdr, cb_result, out_cb, out_argc);
         if (r) return r;
         if (!(dom = dw_receiver(ctx, hdr->this_val))) return JS_STEP_ABRUPT;
         /* The script may have closed the stream it was written into. §8.4.2 places its explicit "EOF" character

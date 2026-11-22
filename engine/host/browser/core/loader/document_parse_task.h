@@ -42,7 +42,7 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t)
 /* html_script_exec_run's contract, in the paused script's realm. A driver declares catches_abrupt: the program's
    throw arrives here as JS_EXCEPTION and is reported (HTML §8.1.4.4 step 8, rethrow errors false), and the parse
    continues. */
-int document_parse_task_run(DocumentParseTask *t, JSValue in, JSValue **out_cb, int *out_argc);
+int document_parse_task_run(DocumentParseTask *t, JSStepHdr *hdr, JSValue in, JSValue **out_cb, int *out_argc);
 /* What the arm owns while its load stands, for the driver's visit; nothing once it has ended. */
 void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit *v);
 void document_parse_task_fini(JSContext *ctx, DocumentParseTask *t);

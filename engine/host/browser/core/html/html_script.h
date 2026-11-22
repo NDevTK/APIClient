@@ -219,10 +219,13 @@ void html_script_exec_visit(JSContext *ctx, ScriptExec *x, JSStepVisit *v);
 /* The finished run's close: asserts it holds no source text. Frees nothing; its references are the visit's. */
 void html_script_exec_release(JSContext *ctx, ScriptExec *x);
 /* THE ALGORITHM, DRIVEN. `ctx` is `el`'s node document's realm — §4.12.1.1 step 32's settings object, step 34's
-   base URL and the global the program closes over, and never whichever realm performed the mutation.
+   base URL and the global the program closes over, and never whichever realm performed the mutation. `hdr` is the
+   driving machine's header, at which HTML §8.1.4.4's clean up after running script asks its checkpoint.
      JS_STEP_CALL = return it (the run has parked on the page's code, or on the `error` listeners of the report
-   its throw owes), 0 = "execute the script element" has finished. */
-int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSValue in, JSValue **out_cb, int *out_argc);
+   its throw owes), JS_STEP_CHECKPOINT = return it (parked at that checkpoint), 0 = "execute the script element"
+   has finished. */
+int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue in, JSValue **out_cb,
+                         int *out_argc);
 
 /* HTML §4.12.1.1 "Processing model"'s "prepare the script element", reached from DOM §4.2.3's insertion steps
    and from §4.12.1.1's post-connection and attribute change steps. `el` is any inserted element; one that is

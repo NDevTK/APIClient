@@ -2597,7 +2597,7 @@ static void tree_steps_list_append(JSContext *ctx, TreeStepBuf *b, lxb_dom_node_
    completion the walk's own request comes back with: releasing a value and dupping into a request buffer are
    runtime-level operations, and the machine's completion has to be freed by SOMEONE.
    `in` IS THE ANSWER TO THE REQUEST THIS WALK MADE, and it is JS_UNDEFINED at every entry that made none. */
-static int tree_steps_post_connection(JSContext *ctx, TreeStepBuf *b, JSValue in,
+static int tree_steps_post_connection(JSContext *ctx, TreeStepBuf *b, JSStepHdr *h, JSValue in,
                                       JSValue **out_cb, int *out_argc)
 {
     lxb_dom_node_t *n;
@@ -2636,7 +2636,7 @@ static int tree_steps_post_connection(JSContext *ctx, TreeStepBuf *b, JSValue in
                "§4.12.1.1's nested program resumed in a document that has lost its realm — the realm is the "
                "one the program was compiled in and closed over, so answering with another is running the "
                "page's code against the wrong Window");
-        r = html_script_exec_run(dctx, &b->exec, in, out_cb, out_argc);
+        r = html_script_exec_run(dctx, &b->exec, h, in, out_cb, out_argc);
         if (r) return r;
         b->pcphase = TS_PC_STEPS;
         thread_work_charge(THREAD_WORK_DOM_WALK, 1);
@@ -2700,7 +2700,7 @@ static int tree_steps_post_connection(JSContext *ctx, TreeStepBuf *b, JSValue in
         if (imm.text) {
             html_script_exec_begin(&b->exec, &imm);
             b->pcphase = TS_PC_EXECUTE;
-            r = html_script_exec_run(dctx, &b->exec, JS_UNDEFINED, out_cb, out_argc);
+            r = html_script_exec_run(dctx, &b->exec, h, JS_UNDEFINED, out_cb, out_argc);
             if (r) return r;
             /* THE ONLY WAY HERE IS A PROGRAM THAT FINISHED WITHOUT PARKING ONCE, which a compile that produced
                no closure and a report that ran no listener can both do. The entry is finished either way. */
@@ -2743,7 +2743,7 @@ static int tree_steps_walk(JSContext *ctx, TreeStepBuf *b, JSStepHdr *h, JSValue
        the drain. The SECOND phase does ask, so its own entry asserts the mirror: a completion is accepted only
        while the walk is standing in TS_PC_EXECUTE, and JS_UNDEFINED is required everywhere else. A check that
        only ever sees JS_UNDEFINED would prove nothing about a walk that has started asking. */
-    if (b->phase == TS_PHASE_POST_CONNECTION) return tree_steps_post_connection(ctx, b, in, out_cb, out_argc);
+    if (b->phase == TS_PHASE_POST_CONNECTION) return tree_steps_post_connection(ctx, b, h, in, out_cb, out_argc);
     DCHECK(JS_IsUndefined(in),
            "§4.2.3's tree-steps walk was re-entered carrying a completion its FIRST phase never asked for — "
            "§4.2.3 forbids the insertion steps to execute JavaScript, so this phase makes no request and the "

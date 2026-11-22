@@ -1168,7 +1168,8 @@ enum {
     SX_IDLE = 0,   /* nothing owed — the state a driving machine's buffer is built in and returns to */
     SX_RUN,        /* step 6's classic arm: the program is compiled, the bracket is open, the run is in flight */
     SX_IMPORTMAP,  /* step 6's importmap arm: the map's text is being parsed by a call of %JSON.parse% */
-    SX_REPORT      /* §8.1.4.4 "Calling scripts" step 8's third bullet, INSIDE the bracket step 4 will close */
+    SX_REPORT,     /* §8.1.4.4 "Calling scripts" step 8's third bullet, INSIDE the bracket step 4 will close */
+    SX_CLEANUP     /* §8.1.4.4's clean up after running script, step 3's checkpoint, inside the same bracket */
 };
 
 void html_script_exec_init(ScriptExec *x)
@@ -1248,7 +1249,8 @@ static void script_exec_finish(JSContext *ctx, ScriptExec *x)
     x->stage = SX_IDLE;
 }
 
-int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSValue in, JSValue **out_cb, int *out_argc)
+int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSStepHdr *hdr, JSValue in, JSValue **out_cb,
+                         int *out_argc)
 {
     int r;
 
@@ -1260,6 +1262,10 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSValue in, JSValue **ou
            "\"execute the script element\" is a switch on EL and this state has none — step 6's classic arm "
            "sets this document's §3.1.7 currentScript to it, so a run without one could not open its bracket");
 
+    if (x->stage == SX_CLEANUP) {
+        DCHECK(JS_IsUndefined(in), "\"execute the script element\" resumed from its checkpoint carrying a value");
+        goto cleanup;
+    }
     if (x->stage == SX_RUN) {
         JSValue out = JS_UNDEFINED;
 
@@ -1372,8 +1378,8 @@ int html_script_exec_run(JSContext *ctx, ScriptExec *x, JSValue in, JSValue **ou
                 /* A `<script>`'s completion value is not observable to the page — only an eval API surfaces
                    one — so it is taken and released here rather than discarded by the engine. */
                 JS_FreeValue(ctx, out);
-                script_exec_finish(ctx, x);
-                return 0;
+                x->stage = SX_CLEANUP;
+                goto cleanup;
             }
             x->exc = JS_GetException(ctx);
             x->stage = SX_REPORT;
@@ -1414,6 +1420,13 @@ report:
     if (r) return r;
     JS_FreeValue(ctx, x->exc);
     x->exc = JS_UNDEFINED;
+    x->stage = SX_CLEANUP;
+cleanup:
+    /* HTML §8.1.4.4 run a classic script's clean up after running script (its step 9, or step 8's third bullet
+       after the report), whose step 3 performs a microtask checkpoint when the execution context stack is now
+       empty: inside §4.12.1.1 execute the script element's classic arm, so before it sets currentScript back. */
+    r = step_checkpoint_run(ctx, hdr);
+    if (r) return r;
     script_exec_finish(ctx, x);
     return 0;
 }

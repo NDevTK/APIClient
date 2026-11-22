@@ -63,7 +63,7 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t)
     return DOCUMENT_PARSE_ENDED;
 }
 
-int document_parse_task_run(DocumentParseTask *t, JSValue in, JSValue **out_cb, int *out_argc)
+int document_parse_task_run(DocumentParseTask *t, JSStepHdr *hdr, JSValue in, JSValue **out_cb, int *out_argc)
 {
     JSContext *dctx;
 
@@ -71,7 +71,7 @@ int document_parse_task_run(DocumentParseTask *t, JSValue in, JSValue **out_cb, 
            "a parse task ran a script with no load or no script owed — only a paused fill begins one");
     dctx = document_realm_of(lxb_dom_interface_node(t->exec.el));
     DCHECK(dctx != NULL, "the script a parse paused at has no realm — the fill prepared it in that realm");
-    return html_script_exec_run(dctx, &t->exec, in, out_cb, out_argc);
+    return html_script_exec_run(dctx, &t->exec, hdr, in, out_cb, out_argc);
 }
 
 void document_parse_task_visit(JSContext *ctx, DocumentParseTask *t, JSStepVisit *v)
@@ -169,7 +169,7 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
     return JS_STEP_DONE;
 
     STEP_ARM(ROOT_PARSE_RUN);
-    r = document_parse_task_run(&s->parse, cb_result, out_cb, out_argc);
+    r = document_parse_task_run(&s->parse, &s->hdr, cb_result, out_cb, out_argc);
     if (r) return r;
     STEP_GOTO(s->hdr.stage, ROOT_PARSE_FILL, NULL);
     return JS_STEP_YIELD;
@@ -197,7 +197,8 @@ static const JSTrampStepDef js_root_parse_def = { sizeof(RootParseState), js_roo
                                                   .visit = js_root_parse_visit,
                                                   .algorithm = ROOT_PARSE_ALGORITHM,
                                                   .steps = ROOT_PARSE_STEPS,
-                                                  .unforkable = js_root_parse_unforkable };
+                                                  .unforkable = js_root_parse_unforkable,
+                                                  .host_steps = 1 /* minted only as a seeded task's callee */ };
 
 JSValue document_parse_task_new(JSContext *ctx, lxb_html_document_t *dom, DocumentLoad *load)
 {
