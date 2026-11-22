@@ -128,12 +128,22 @@ static JSContext *active_realm(JSContext *ctx, JSValueConst proxy)
  * that paragraph stood it was the only thing between this engine and reclaiming a realm: every child document
  * ever created stayed fully allocated behind a navigable that had announced its destruction. A gap recorded
  * instead of closed is worse than one nobody noticed, because it reads as a decision. */
-static void destroy_a_document(JSContext *ctx, JSValueConst proxy)
+/* As a sub-sequence of the caller's machine, which owns `a` (zeroed on the first leg): step 2's abort fires
+   `readystatechange` in place. Returns the step code to return while parked (> 0), 0 when done, -1 having
+   thrown; `in` is consumed. */
+static int destroy_a_document_run(JSContext *ctx, JSValueConst proxy, DocumentAbortRun *a, JSValue in,
+                                  JSValue **out_cb, int *out_argc)
 {
     JSContext *cctx = active_realm(ctx, proxy);
 
+    DCHECK(cctx != NULL || JS_IsUndefined(in), "§7.5.10 destroy a Document was resumed with no realm to resume in");
     if (cctx) {
-        document_abort(cctx, document_doc(cctx));   /* step 2 */
+        int r = document_abort_run(cctx, document_doc(cctx), a, in, out_cb, out_argc);   /* step 2 */
+
+        if (r != 0) return r;
+        /* A `readystatechange` listener abort a parser dispatched can destroy this navigable itself (removing
+           its own `<iframe>`), and that destruction performed steps 3-9 already. */
+        if (window_proxy_destroyed(proxy)) return 0;
         /* THE TWO STEPS THIS GUARDED ARE GONE FROM THE STANDARD, AND WHETHER THE GUARD GOES WITH THEM IS NOT
            THIS DIFF'S TO DECIDE. It read "STEPS 4 AND 5 — the ports whose relevant global object's associated
            Document is this one, each disentangled", and that was the 3 September 2026 edition. The 3 October
@@ -208,6 +218,7 @@ static void destroy_a_document(JSContext *ctx, JSValueConst proxy)
        is the standard's own order and is load-bearing here: every step above reads the active document through
        active_realm, and step 7 is what makes that answer NULL from now on. */
     window_proxy_set_destroyed(ctx, proxy);
+    return 0;
 }
 
 /* §7.5.9's SALVAGEABLE STATE, DECIDED HERE AND HELD NOWHERE.
@@ -327,8 +338,9 @@ typedef struct {
                        "the relevant global object with the document's salvageable state)") \
     X(UNLOAD_UNLOAD,   "HTML §7.5.9 unload a document steps 10.3-12 (update the visibility state to \"hidden\"; " \
                        "fire unload at the relevant global object with the legacy target override flag)") \
-    X(UNLOAD_DESTROY,  "HTML §7.5.9 unload a document steps 18-20 (the unloading document cleanup steps, then " \
-                       "destroy the document)")
+    X(UNLOAD_CLEANUP,  "HTML §7.5.9 unload a document step 18 (the unloading document cleanup steps)") \
+    X(UNLOAD_DESTROY,  "HTML §7.5.9 unload a document step 20 (destroy the document, whose abort fires " \
+                       "readystatechange)")
 enum { UNLOAD_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const UNLOAD_STEPS[] = { UNLOAD_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
@@ -342,6 +354,7 @@ typedef struct {
     uint8_t   showing;
     JSValue   ev;
     EventFireCb   cb;
+    DocumentAbortRun abort;   /* step 20's destroy, whose step 2 aborts */
 } UnloadState;
 
 /* ---- the shared subtree fan-out ------------------------------------------------------------------------------
@@ -652,22 +665,27 @@ static int js_unload_step(JSContext *ctx, void *st, JSValue cb_result, JSValue *
             JS_FreeValue(cctx, s->ev);
             s->ev = JS_UNDEFINED;
         }
-        STEP_GOTO(s->hdr.stage, UNLOAD_DESTROY, &s->fphase, NULL);
-        /* The cleanup and the destruction run no page code, so the flow is offered to the scheduler here rather
-           than carried through them: the listeners that just ran are exactly when a sibling flow is most likely
-           to have overtaken this one. */
+        STEP_GOTO(s->hdr.stage, UNLOAD_CLEANUP, &s->fphase, NULL);
+        /* The flow is offered to the scheduler here rather than carried into the cleanup: the listeners that
+           just ran are exactly when a sibling flow is most likely to have overtaken this one. */
         return JS_STEP_YIELD;
     }
+    if (s->hdr.stage == UNLOAD_CLEANUP) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        /* Step 18's unloading document cleanup steps: the shared body, which §7.5.10's destroy reaches at its own
+           step 4. What it does and why three of its four sets are empty is stated there, once. */
+        if (cctx)
+            unloading_document_cleanup_steps(cctx);
+        STEP_GOTO(s->hdr.stage, UNLOAD_DESTROY, &s->fphase, &s->abort.fphase, NULL);
+    }
     DCHECK(s->hdr.stage == UNLOAD_DESTROY, "§7.5.9's unload task resumed at a stage it does not have");
-    JS_FreeValue(ctx, cb_result);
-    /* STEP 18's UNLOADING DOCUMENT CLEANUP STEPS — the shared body, which §7.5.10's destroy reaches at its own
-       step 4. What it does and why three of its four sets are empty is stated there, once. */
-    if (cctx)
-        unloading_document_cleanup_steps(cctx);
     /* STEP 20: salvageable is false, so the document is destroyed. The DESCENDANTS are already gone — each one
        ran this same body and destroyed itself at its own step 20 — so this is §7.5.10's single-document form
        and not its descendant form. */
-    destroy_a_document(ctx, proxy);
+    r = destroy_a_document_run(ctx, proxy, &s->abort, cb_result, out_cb, out_argc);
+    if (r > 0) return r;                              /* parked on the abort's `readystatechange` listeners */
+    if (r < 0) return JS_STEP_ABRUPT;
     subtree_report(ctx, proxy, LC_UNLOAD, after);
     return JS_STEP_DONE;
 }
@@ -679,6 +697,7 @@ static void js_unload_visit(JSContext *ctx, void *st, JSStepVisit *v)
 
     v->val(ctx, &s->ev);
     STEP_CB_FOREACH(s->cb, k) v->val(ctx, &s->cb[k]);
+    document_abort_visit(ctx, &s->abort, v);
 }
 
 #define SELF_DESTROY_STAGES(X) \
@@ -688,27 +707,29 @@ enum { SELF_DESTROY_STAGES(JS_STEP_STAGE_ENUM) };
 static const char *const SELF_DESTROY_STEPS[] = { SELF_DESTROY_STAGES(JS_STEP_STAGE_LABEL) NULL };
 
 typedef struct {
-    JSStepHdr hdr;   /* step 6 holds nothing: its whole input is the navigable and the continuation it carries */
+    JSStepHdr hdr;            /* the navigable and the continuation it carries are the header's arguments */
+    DocumentAbortRun abort;   /* destroy a Document's step 2 */
 } SelfDestroyState;
 
 static int js_self_destroy_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     SelfDestroyState *s = st;
     JSValueConst proxy = step_arg(&s->hdr, 0);
+    int r;
 
-    (void)out_cb; (void)out_argc;
-    JS_FreeValue(ctx, cb_result);
     DCHECK(s->hdr.stage == SELF_DESTROY, "the destroy job resumed at a stage §7.5.10 does not have");
     DCHECK(window_proxy_is(proxy), "the destroy job was given something that is not a WindowProxy");
 
-    destroy_a_document(ctx, proxy);
+    r = destroy_a_document_run(ctx, proxy, &s->abort, cb_result, out_cb, out_argc);
+    if (r > 0) return r;                              /* parked on the abort's `readystatechange` listeners */
+    if (r < 0) return JS_STEP_ABRUPT;
     subtree_report(ctx, proxy, LC_DESTROY, step_after(&s->hdr));
     return JS_STEP_DONE;
 }
 
 static void js_self_destroy_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
-    (void)ctx; (void)st; (void)v;   /* the navigable is the header's argument, and the flow owns those */
+    document_abort_visit(ctx, &((SelfDestroyState *)st)->abort, v);
 }
 
 /* ---- §7.3's DEFINITELY CLOSE, the task §7.2.2.1 step 6 queues -------------------------------------------------

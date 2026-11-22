@@ -2505,20 +2505,6 @@ static bool document_ready_write(JSContext *ctx, int stage)
     return true;
 }
 
-/* §3.1.5's update for a caller that is not a step machine, steps 1 to 4.
-   Named residual. Not covered: step 4 is synchronous, and this enqueues it (event_target_fire queues a task),
-   so a `readystatechange` listener of abort a parser's steps 7 and 9 (§7.5.11) runs after tasks queued before
-   it. Next diff builds: §7.5.11's callers as step machines running doc_ready_update_run, as §13.2.7 steps 4 and
-   11.1 and §8.4.1 step 18 do. How its absence would show: a task queued before the readiness moved running
-   before that `readystatechange` listener. */
-static void document_set_ready(JSContext *ctx, int stage)
-{
-    if (!document_ready_write(ctx, stage)) return;
-    event_target_fire(ctx, doc_here(ctx)->doc_obj,                                /* step 4 */
-                      event_new(ctx, "readystatechange", /*bubbles*/ false, /*cancelable*/ false),
-                      JS_UNDEFINED, TASK_SOURCE_NOT_A_TASK);
-}
-
 /* §3.1.5's update as a sub-sequence of a machine that owns `fphase`, `cb` and `*ev`: steps 1 to 3 on entry, then
    step 4's "fire an event named readystatechange at document" dispatched in place (event_target_fire_run), so its
    listener runs inside the algorithm that moved the readiness. `realm` is the Document's realm and `doc` its
@@ -2708,15 +2694,27 @@ bool document_active_parser_was_aborted(JSContext *ctx)
 }
 
 /* See document.h. Abort a parser's steps 7 and 9 update the readiness; steps 3 and 8 are the parser's own. */
-void document_active_parser_abort(JSContext *ctx)
+int document_active_parser_abort_run(JSContext *realm, uint8_t *step, uint8_t *fphase, JSValue *cb, int cb_cap,
+                                     JSValue *ev, JSValue in, JSValue **out_cb, int *out_argc)
 {
-    DCHECK(!ready_flag(ctx, "aborted"),
-           "abort a parser step 1: the parser's aborted is false — this Document's active parser was aborted "
-           "already, and an aborted parser is not active");
-    ready_flag_set(ctx, "aborted", true);   /* §7.5.11 step 4.1 */
-    ready_flag_set(ctx, "parser", false);
-    document_set_ready(ctx, 1);             /* abort a parser step 7 */
-    document_set_ready(ctx, 2);             /* step 9 */
+    int r;
+
+    if (*step == 0) {
+        DCHECK(!ready_flag(realm, "aborted"),
+               "abort a parser step 1: the parser's aborted is false — this Document's active parser was aborted "
+               "already, and an aborted parser is not active");
+        ready_flag_set(realm, "aborted", true);   /* §7.5.11 step 4.1 */
+        ready_flag_set(realm, "parser", false);
+        *step = 7;
+    }
+    if (*step == 7) {
+        r = doc_ready_update_run(realm, fphase, cb, cb_cap, ev, 1, in, out_cb, out_argc);   /* abort a parser step 7 */
+        if (r != 0) return r;
+        in = JS_UNDEFINED;
+        *step = 9;
+    }
+    DCHECK(*step == 9, "abort a parser's readiness updates were resumed at a step they do not have");
+    return doc_ready_update_run(realm, fphase, cb, cb_cap, ev, 2, in, out_cb, out_argc);        /* step 9 */
 }
 
 /* This document's readiness: 0 loading, 1 interactive, 2 complete. */

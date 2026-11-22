@@ -879,6 +879,7 @@ typedef struct {
        response and after §13.2.7, and NULL throughout for a destination with no response. */
     NavEntity *entity;
     DocumentParseTask parse;
+    DocumentAbortRun abort;   /* §7.4.2.2 step 24.3's abort, which fires `readystatechange` in place */
 } NavLoadState;
 
 /* WHERE THIS MACHINE RESTS. It is §7.4 step 14's load as a JOB, and it rests in TWO places because the
@@ -1303,8 +1304,9 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
     int orc;
     bool fetches;
 
-    /* Only the paused script's run asks for anything, so every other stage is entered with no completion. */
-    if (s->hdr.stage != NAV_LOAD_RUN) {
+    /* Only the paused script's run and step 24.3's abort ask for anything, so every other stage is entered with no
+       completion. */
+    if (s->hdr.stage != NAV_LOAD_RUN && s->hdr.stage != NAV_LOAD_ABORT) {
         DCHECK(!JS_IsException(cb_result), "§7.4 step 14's load was handed a throw in a stage that asked for nothing");
         JS_FreeValue(ctx, cb_result);
         cb_result = JS_UNDEFINED;
@@ -1324,8 +1326,14 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        parser go before this navigation's own fetch is asked, so none of them is counted with it. A §7.4.3
        reload's outgoing document is aborted instead by §7.5.10 step 2 when §7.4.6.1 unloads it; this job holds
        the agent from here to that commit, so no task of that document runs between the two moments. */
-    document_abort_and_descendants(ctx, proxy);
-    STEP_GOTO(s->hdr.stage, NAV_LOAD_FETCH, NULL);
+    {
+        int ar = document_abort_and_descendants_run(ctx, proxy, &s->abort, cb_result, out_cb, out_argc);
+
+        if (ar > 0) return ar;
+        if (ar < 0) return JS_STEP_ABRUPT;
+        cb_result = JS_UNDEFINED;
+    }
+    STEP_GOTO(s->hdr.stage, NAV_LOAD_FETCH, &s->abort.fphase, NULL);
     STEP_JUMP(NAV_LOAD_FETCH);
 
     STEP_ARM(NAV_LOAD_FETCH);
@@ -2175,6 +2183,7 @@ static void js_nav_load_visit(JSContext *ctx, void *st, JSStepVisit *v)
 {
     NavLoadState *s = st;
 
+    document_abort_visit(ctx, &s->abort, v);
     if (!s->parse.load) return;
     v->shared(ctx, (void **)&s->entity, &s->entity->refs, nav_entity_destroy);
     document_parse_task_visit(ctx, &s->parse, v);
@@ -4914,6 +4923,7 @@ void navigable_init(JSContext *ctx)
     /* The document-load job, registered with the agent rather than at the first load a flow enqueues. */
     g_nav_load_stepid = JS_RegisterStepDef(JS_GetRuntime(ctx), &js_nav_load_def);
     CHECK(g_nav_load_stepid >= 0, "the document-load job could not be registered with this runtime");
+    document_abort_init_agent(ctx);   /* §7.5.11's descendant task, which step 24.3's abort queues */
     /* THE BROWSING CONTEXT GROUP'S LIST, built at INIT so it belongs to the pre-boot BASELINE: a flow that
        opens a window writes into it, and the COW delta captures that write for that flow alone. An array
        allocated lazily inside a flow would be that flow's own object and no sibling would ever see it. */
@@ -4973,4 +4983,5 @@ void navigable_free(JSContext *ctx)
     g_realms_made = g_realms_peak = 0;
     g_realm_builder = NULL;
     g_nav_load_stepid = -1;   /* an index into this runtime's step table, which goes with it */
+    document_abort_agent_free();
 }

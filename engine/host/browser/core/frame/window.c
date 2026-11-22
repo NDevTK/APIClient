@@ -281,7 +281,7 @@ static JSValue js_win_close(JSContext *ctx, JSValueConst this_val, int argc, JSV
  * core/html/document_open.c's HTML §8.4.1 "Opening the input stream" step 8 is the second READER ("If
  * document's node navigable is non-null and document's node navigable's ongoing navigation is a navigation
  * ID, then stop loading document's node navigable"). Step 3 is core/frame/document_abort.h's
- * document_abort_and_descendants. Nothing here is approximated in the meantime: the approximations available (treating a parked
+ * document_abort_and_descendants_run. Nothing here is approximated in the meantime: the approximations available (treating a parked
  * host request as the navigation, or asking whether THIS flow is the one navigating) are both about the FLOW
  * and the question is about the NAVIGABLE, which is the same reason document_open.c gives for naming it rather
  * than guessing. */
@@ -307,7 +307,7 @@ static JSValue js_win_stop(JSContext *ctx, JSValueConst this_val, int argc, JSVa
           "loading a navigable` over it. That diff must land ALL THREE SITES TOGETHER, because the field's one "
           "writer and its other reader are already written as absences waiting for it: "
           "core/frame/session_history.c's §7.4.6.2 step 5.1 writes it, and core/html/document_open.c's §8.4.1 "
-          "step 8 reads it. Step 3 is core/frame/document_abort.h's document_abort_and_descendants. Until then "
+          "step 8 reads it. Step 3 is core/frame/document_abort.h's document_abort_and_descendants_run. Until then "
           "this member must CRASH rather than "
           "share §6.6.6's `blur` no-effect body, which is what made an unbuilt capability read as the "
           "standard's own do-nothing");
