@@ -602,10 +602,11 @@ static void nav_navigate_to_peer(JSContext *ctx, JSValueConst proxy, const char 
        outgoing document: its fetches are cancelled and their queued tasks discarded. In this timeline those are
        the document's unstarted program rows and every fetch its code or algorithms parked; a row already
        compiled is the flow's own state. */
-    /* Named residual. Not covered: the abort runs here, when the response commits, rather than in the task
-       §7.4.2.2 queues when the navigation begins, and the in-agent arm (window_proxy_navigate) does not run it.
-       Next diff: queue §7.5.11 from §7.4.2.2 for both arms. Absence shows as: an outgoing document's program
-       starting between a navigation's begin and its commit, or window_proxy_navigate's unstarted-rows DCHECK. */
+    /* Named residual. Not covered: the abort runs when the response commits, here and in nav_create's in-agent
+       arm, rather than in the task §7.4.2.2 queues when the navigation begins, and neither runs its step 4
+       (abort the outgoing document's active parser). Next diff: queue §7.5.11 from §7.4.2.2 for both arms, with
+       step 4. Absence shows as: an outgoing document's program starting between a navigation's begin and its
+       commit, or its parse task inserting elements after the navigable presents another Document. */
     flow_abort_document_load(flow_running(), window_proxy_doc(proxy));
     window_proxy_navigate_to_peer(ctx, proxy, incoming, url, origin);
 }
@@ -777,6 +778,13 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
        presents the Document before its parse begins, which is what makes the document's name resolve to this
        realm (solver/engine.c's doc_realm) for every program the parse prepares. */
     if (navigates) {
+        uint32_t outgoing = window_proxy_doc(nav_proxy);
+
+        /* HTML §7.5.11 "Aborting a document load"'s abort a Document step 2 for the Document this one replaces,
+           as nav_navigate_to_peer runs it for the peer arm: its unstarted program rows and parked fetches go in
+           this timeline, before the navigable stops naming it. An initial about:blank replaced in place keeps
+           its name, and has nothing outgoing. */
+        if (outgoing != doc) flow_abort_document_load(flow_running(), outgoing);
         window_proxy_navigate(ctx, nav_proxy, cctx, doc, url, top_level_url, top_level_origin, origin,
                               opener_policy);
         /* …whose step 7.5.3 initializes a top-level Document's navigation API entries now that the navigable

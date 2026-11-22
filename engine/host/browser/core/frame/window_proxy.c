@@ -946,13 +946,9 @@ void window_proxy_navigate(JSContext *ctx, JSValueConst proxy, JSContext *realm,
        into a tree this navigable no longer presents.
        The rows are the running flow's because the question is per timeline: a sibling arm that has not navigated
        still holds rows of its navigable's active document (solver/flow.h states the argument). */
-    /* Named residual: the outgoing document's rows are asserted absent, not dropped. Not covered: HTML §7.5.11
-       "Aborting a document load" aborts a navigated-away Document's fetch controllers, so a browser drops these
-       rows, and solver/flow.h has the primitive (`flow_programs_remove_for_document`, §7.5.10 step 5's removal,
-       per flow); but not every caller is established as a real navigation, since the initial about:blank handover
-       reaches here too and a drop there would discard the rows of the document being navigated to. Next diff
-       builds: the drop, once this assert has named which transition the rows belong to. How its absence shows:
-       this assert fires on a page that navigates a frame with programs still queued for the outgoing document. */
+    /* The rows are asserted absent, not dropped here: the in-agent and peer navigations run HTML §7.5.11 "Aborting
+       a document load"'s step 2 for the outgoing Document before they reach this write (core/frame/navigable.c),
+       which is the removal §7.5.10 step 5 makes for a destroyed one. */
     /* Asserted, not branched on: solver/quantum.h states that a caller branching on `quantum_slice_open` chooses
        between a scheduled path and an unscheduled one. A navigation is state a page observes, so it happens
        inside a slice or its performer is the defect. A `flow_running() == NULL ||` exemption would be wrong: the
