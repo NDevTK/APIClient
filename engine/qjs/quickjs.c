@@ -410,10 +410,14 @@ typedef struct JSTrampStepDef JSTrampStepDef;   /* quickjs-step.h, included belo
 /* engine/host/solver/static_guard.h's STATIC_INSTRUMENT, spelled here because this file includes no host header:
    a process-lifetime count the session reads and no flow does, placed outside the native dev link's guarded
    range (the section name is the contract the two spellings share). */
+/* And its STATIC_ACTIVATION: a value one C activation sets and restores to its initial image before it returns, an
+   activation that cannot park. */
 #if APICLIENT_DEV && !defined(__EMSCRIPTEN__) && defined(__linux__) && defined(__x86_64__)
 #define JS_STATIC_INSTRUMENT __attribute__((section("cowguard_instrument")))
+#define JS_STATIC_ACTIVATION __attribute__((section("cowguard_activation")))
 #else
 #define JS_STATIC_INSTRUMENT
+#define JS_STATIC_ACTIVATION
 #endif
 /* The spec algorithm a step def names, for the two abort paths that must report one. js_call_c_function_data's
    backstop belongs beside the closure constructor, which is thousands of lines ABOVE that include, so the struct
@@ -48189,8 +48193,9 @@ static JSValue *clone_deep_flow(JSContext *ctx, JSAsyncFunctionState *s) {
    the walk runs inside a RAM-pressure sale and a runtime allocation there would ask for a second sale. The
    release is spelled `(free)` because this file forbids the raw one for runtime memory, which this is not. A
    refused growth is the sale's block running out, not the floor: it is recorded and every later visit reads as
-   seen, so the walk ends with what it had counted. */
-static struct {
+   seen, so the walk ends with what it had counted. The walk is one activation (Begin to End inside one sale's
+   census, which cannot park), so a sale inside a running flow writes it and End restores its initial image. */
+JS_STATIC_ACTIVATION static struct {
     JSRuntime *rt;
     uint32_t floor;
     const void **set; size_t set_cap, set_n;
@@ -48382,8 +48387,9 @@ void JS_FlowReachEnd(JSFlowReach *out)
     DCHECK(g_reach.rt != NULL && g_reach.stk_n == 0, "a flow reach census was ended that was not begun, or "
                                                       "with roots still on its work stack");
     *out = g_reach.r;
-    (free)(g_reach.set); g_reach.set = NULL; g_reach.set_cap = g_reach.set_n = 0;
-    g_reach.rt = NULL;
+    (free)(g_reach.set);
+    (free)(g_reach.stk);
+    memset(&g_reach, 0, sizeof g_reach);
 }
 
 /* JS_FlowGraph* — see quickjs.h. Host memory throughout, spelled `(free)`/`(realloc)` for the reason the reach
