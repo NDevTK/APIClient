@@ -76,6 +76,9 @@ typedef struct {
     int nargs;
 } IntlHostRequest;
 
+/* Builds what the host derives once from its data, from core/platform.c's declare column (intl_init) before any
+   flow, so no question a flow asks writes host state; a later runtime's call finds it built. */
+void intl_host_init(void);
 /* The host's answer to `req`, as described above. Owned by the caller. */
 char *intl_host_call(const IntlHostRequest *req);
 const char *intl_host_op_name(IntlHostOp op);

@@ -7,6 +7,7 @@
 #include "core/intl/collator.h"
 #include "core/intl/date_time_format.h"
 #include "core/intl/intl.h"
+#include "core/intl/intl_host.h"
 #include "core/intl/intl_service.h"
 #include "core/intl/number_format.h"
 #include "core/realm.h"
@@ -235,6 +236,7 @@ void intl_init(JSContext *ctx)
     int i;
 
     DCHECK(!g_ready, "intl_init ran twice — the Intl services are declared once per agent");
+    intl_host_init();
     intl_service_init(ctx);
     g_gcl_stepid = JS_RegisterStepDef(rt, &GCL_DEF);
     g_svo_stepid = JS_RegisterStepDef(rt, &SVO_DEF);

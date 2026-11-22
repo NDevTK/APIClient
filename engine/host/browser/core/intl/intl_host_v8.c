@@ -224,6 +224,9 @@ static void json_value(JsonBuf *b, const IntlHostValue *v)
     CHECK_FAIL("an Intl host value of a kind intl_host.h does not list");
 }
 
+/* The frame's V8 holds the locale data and answers every question from it, so this host derives nothing. */
+void intl_host_init(void) {}
+
 char *intl_host_call(const IntlHostRequest *req)
 {
     JsonBuf b = { 0 };

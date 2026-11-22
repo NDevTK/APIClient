@@ -238,17 +238,15 @@ static void tags_add(TagList *l, char *t)
     l->tags[l->n++] = t;
 }
 
+/* Each service's available locales as canonical BCP 47 tags: ICU's own list for the service and the locales its
+   data has, and the default locale, which §9.1 requires to be available. ICU's data does not change in a process,
+   so intl_host_init builds the lists once, from core/platform.c's declare column before any flow. */
 static TagList g_available[SVC_N];
 
-/* The service's available locales as canonical BCP 47 tags: ICU's own list for the service and the locales its
-   data has, and the default locale, which §9.1 requires to be available. Built once: ICU's data does not change in
-   a process. */
-static const TagList *available(Service svc)
+static void available_build(TagList *l, Service svc)
 {
-    TagList *l = &g_available[svc];
     int32_t i, n;
 
-    if (l->n) return l;
     n = svc == SVC_COLLATOR ? ucol_countAvailable() : svc == SVC_NUMBER ? unum_countAvailable() : udat_countAvailable();
     for (i = 0; i < n; i++) {
         const char *id = svc == SVC_COLLATOR ? ucol_getAvailable(i) : svc == SVC_NUMBER ? unum_getAvailable(i)
@@ -261,7 +259,20 @@ static const TagList *available(Service svc)
         tags_add(l, canon);
     }
     tags_add(l, reclaim_strdup(INTL_DEFAULT_LOCALE));
-    return l;
+}
+
+void intl_host_init(void)
+{
+    int svc;
+
+    if (g_available[0].n) return;   /* a later runtime's declare column: ICU's data is the process's */
+    for (svc = 0; svc < SVC_N; svc++) available_build(&g_available[svc], (Service)svc);
+}
+
+static const TagList *available(Service svc)
+{
+    DCHECK(g_available[svc].n > 0, "an available-locale list was read before intl_host_init built it");
+    return &g_available[svc];
 }
 
 static bool is_available(Service svc, const char *tag, size_t len)
@@ -409,14 +420,15 @@ static void kd_add_enum(KeyData *d, const char *key, UEnumeration *e)
     uenum_close(e);
 }
 
-static const char *numbering_system_of(const char *icu)
+/* The default numbering system of `icu`'s locale. OWNED by the caller. */
+static char *numbering_system_of(const char *icu)
 {
     UErrorCode st = U_ZERO_ERROR;
     UNumberingSystem *ns = unumsys_open(icu, &st);
-    static char name[16];
+    char *name;
 
     CHECKF(U_SUCCESS(st), "ICU could not name the numbering system of %s: %s", icu, u_errorName(st));
-    snprintf(name, sizeof name, "%s", unumsys_getName(ns));
+    name = reclaim_strdup(unumsys_getName(ns));
     unumsys_close(ns);
     return name;
 }
@@ -477,7 +489,7 @@ static void key_data(Service svc, const char *found, const char *key, KeyData *d
         }
         ucol_close(c);
     } else if (strcmp(key, "nu") == 0) {
-        kd_add(d, reclaim_strdup(numbering_system_of(icu)), true);
+        kd_add(d, numbering_system_of(icu), true);
         kd_add_numbering_systems(d);
     } else if (strcmp(key, "ca") == 0) {
         kd_add_enum(d, "ca", ucal_getKeywordValuesForLocale("calendar", icu, true, &st));
@@ -668,39 +680,14 @@ static char *collator_resolve(const IntlHostRequest *req)
     return ok_close(&b);
 }
 
-/* The last collator built, with the slot spelling it was built from. */
-static UCollator *g_collator;
-static char *g_collator_key;
-
-static char *slot_key(const IntlHostRequest *req)
-{
-    JsonBuf b = { 0 };
-    int i;
-
-    json_buf_str(&b, req->nlocales ? req->locales[0] : "");
-    for (i = 0; i < req->nfields; i++) {
-        char num[40];
-
-        json_buf_raw(&b, "|");
-        json_buf_str(&b, req->fields[i].key);
-        switch (req->fields[i].value.kind) {
-        case INTL_VALUE_STRING: json_buf_str(&b, req->fields[i].value.str); break;
-        case INTL_VALUE_NUMBER: snprintf(num, sizeof num, "%.17g", req->fields[i].value.num); json_buf_raw(&b, num); break;
-        case INTL_VALUE_BOOLEAN: json_buf_raw(&b, req->fields[i].value.boolean ? "t" : "f"); break;
-        case INTL_VALUE_NULL: json_buf_raw(&b, "null"); break;
-        }
-    }
-    return json_buf_take(&b);
-}
-
+/* The collator `req`'s slots name. OWNED by the caller. */
 static UCollator *collator_for(const IntlHostRequest *req)
 {
-    char *key = slot_key(req), *icu;
+    char *icu;
     const char *sens = field_str(req, "sensitivity"), *kf = field_str(req, "caseFirst");
     UErrorCode st = U_ZERO_ERROR;
     UCollator *c;
 
-    if (g_collator && strcmp(key, g_collator_key) == 0) { free(key); return g_collator; }
     DCHECK(req->nlocales == 1, "a collator question carries exactly its resolved locale");
     icu = collator_locale(req->locales[0], field_str(req, "usage"), field_str(req, "collation"));
     c = default_collator(icu);
@@ -719,10 +706,6 @@ static UCollator *collator_for(const IntlHostRequest *req)
         ucol_setAttribute(c, UCOL_CASE_FIRST, strcmp(kf, "upper") == 0 ? UCOL_UPPER_FIRST
                                              : strcmp(kf, "lower") == 0 ? UCOL_LOWER_FIRST : UCOL_OFF, &st);
     CHECKF(U_SUCCESS(st), "ICU could not configure a collator: %s", u_errorName(st));
-    if (g_collator) ucol_close(g_collator);
-    free(g_collator_key);
-    g_collator = c;
-    g_collator_key = key;
     return c;
 }
 
@@ -732,6 +715,8 @@ static char *collator_compare(const IntlHostRequest *req)
     const IntlHostValue *x = arg(req, 0, INTL_VALUE_STRING), *y = arg(req, 1, INTL_VALUE_STRING);
     UErrorCode st = U_ZERO_ERROR;
     UCollationResult r = ucol_strcollUTF8(c, x->str, (int32_t)x->len, y->str, (int32_t)y->len, &st);
+
+    ucol_close(c);
 
     CHECKF(U_SUCCESS(st), "ICU could not compare two strings: %s", u_errorName(st));
     return answer_number(r == UCOL_LESS ? -1 : r == UCOL_GREATER ? 1 : 0);
@@ -873,19 +858,16 @@ static void number_skeleton(const IntlHostRequest *req, char *buf, size_t cap)
     }
 }
 
-static UNumberFormatter *g_number;
-static char *g_number_key;
-
+/* The number formatter `req`'s slots name. OWNED by the caller. */
 static UNumberFormatter *number_formatter(const IntlHostRequest *req)
 {
-    char *key = slot_key(req), sk[1024], *icu;
+    char sk[1024], *icu;
     UChar *usk;
     int32_t n;
     UErrorCode st = U_ZERO_ERROR;
     UParseError pe;
     UNumberFormatter *f;
 
-    if (g_number && strcmp(key, g_number_key) == 0) { free(key); return g_number; }
     DCHECK(req->nlocales == 1, "a number format question carries exactly its resolved locale");
     number_skeleton(req, sk, sizeof sk);
     usk = to_u16(sk, strlen(sk), &n);
@@ -895,10 +877,6 @@ static UNumberFormatter *number_formatter(const IntlHostRequest *req)
     CHECKF(U_SUCCESS(st), "ICU refused the number skeleton \"%s\" for %s: %s", sk, icu, u_errorName(st));
     free(usk);
     free(icu);
-    if (g_number) unumf_close(g_number);
-    free(g_number_key);
-    g_number = f;
-    g_number_key = key;
     return f;
 }
 
@@ -913,6 +891,7 @@ static UFormattedNumber *number_result(const IntlHostRequest *req)
     if (x->kind == INTL_VALUE_STRING) unumf_formatDecimal(f, x->str, (int32_t)x->len, r, &st);
     else unumf_formatDouble(f, x->num, r, &st);
     CHECKF(U_SUCCESS(st), "ICU could not format a number: %s", u_errorName(st));
+    unumf_close(f);   /* the result holds its own copy of the formatted value */
     return r;
 }
 
@@ -1343,19 +1322,16 @@ static char *date_pattern(const IntlHostRequest *req)
     return ok_close(&b);
 }
 
-static UDateFormat *g_date;
-static char *g_date_key;
-
+/* The date format `req`'s slots name. OWNED by the caller. */
 static UDateFormat *date_formatter(const IntlHostRequest *req)
 {
-    char *key = slot_key(req), *icu, *pattern;
+    char *icu, *pattern;
     const char *tz = field_str(req, "timeZone");
     UChar *upat, *utz;
     int32_t pn, tn;
     UErrorCode st = U_ZERO_ERROR;
     UDateFormat *f;
 
-    if (g_date && strcmp(key, g_date_key) == 0) { free(key); return g_date; }
     DCHECK(tz != NULL, "a date format question carries its time zone");
     icu = date_locale(req);
     /* The slots state the best format by its components or styles, so the pattern is re-derived from them. */
@@ -1389,10 +1365,6 @@ static UDateFormat *date_formatter(const IntlHostRequest *req)
     free(icu);
     free(upat);
     free(utz);
-    if (g_date) udat_close(g_date);
-    free(g_date_key);
-    g_date = f;
-    g_date_key = key;
     return f;
 }
 
@@ -1403,6 +1375,8 @@ static char *date_format(const IntlHostRequest *req)
     UErrorCode st = U_ZERO_ERROR;
     int32_t n = udat_format(f, arg(req, 0, INTL_VALUE_NUMBER)->num, out, 512, NULL, &st);
     char *s, *a;
+
+    udat_close(f);
 
     CHECKF(U_SUCCESS(st), "ICU could not format a date: %s", u_errorName(st));
     s = to_u8(out, n);
@@ -1455,6 +1429,7 @@ static char *date_to_parts(const IntlHostRequest *req)
             for (i = b; i < e && i < 512; i++) types[i] = t;
     }
     ufieldpositer_close(it);
+    udat_close(f);
     a = parts_answer(out, n, types);
     return a;
 }
