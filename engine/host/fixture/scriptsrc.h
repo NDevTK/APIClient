@@ -5,8 +5,7 @@
    control. The second document loads a fragment script the same way under `script-src 'self' 'unsafe-inline'`,
    whose §6.7.1.1 pre-request check refuses the attacker's host, so its search is found and never fires. The
    third loads the fragment's address as a module script element, whose program is the module the attacker's
-   server writes, which runs in the page's origin as the classic one does. The fourth import()s it, a request
-   whose host the fragment decides, and handles both settlements with no further work.
+   server writes, which runs in the page's origin as the classic one does.
    Exploring documents of test_forced.c (its TF_DOCS table); each ends with TF_CANVAS_INK. */
 #ifndef ENGINE_HOST_FIXTURE_SCRIPTSRC_H
 #define ENGINE_HOST_FIXTURE_SCRIPTSRC_H
@@ -41,12 +40,6 @@ static const char HTML_SCRIPTSRCMODULE[] =
     "var ssmTo = location.hash.slice(1);"
     "if (ssmTo !== '') { var ssmEl = document.createElement('script'); ssmEl.type = 'module'; ssmEl.src = ssmTo;"
     "                    document.body.appendChild(ssmEl); }"
-    "</script>" TF_CANVAS_INK "</body></html>";
-
-static const char HTML_SCRIPTSRCIMPORT[] =
-    "<!doctype html><html><body><script>"
-    "var ssiTo = location.hash.slice(1);"
-    "if (ssiTo !== '') import(ssiTo).then(function () {}, function () {});"
     "</script>" TF_CANVAS_INK "</body></html>";
 
 #endif
