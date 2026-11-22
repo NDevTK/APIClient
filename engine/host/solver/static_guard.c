@@ -63,6 +63,10 @@ static SgRange g_sg_act;               /* the activation-scoped statics, and the
 static SgSyms g_sg_act_objs;
 static uint8_t *g_sg_act_idle;
 static long g_sg_page;
+/* The record pages opened in the open step (static_guard_record_open), kept so a re-arm inside the step (a capture
+   route that went away and came back) opens them again; emptied when the step closes. */
+static SgRange *g_sg_opened;
+static size_t g_sg_opened_n, g_sg_opened_cap;
 /* The pages a census step unprotected for the one instruction it lets retire (two when a store straddles). */
 static uintptr_t g_sg_step_pages[2];
 static int g_sg_step_n;
@@ -407,10 +411,14 @@ static void sg_rearm(void) {
     if (want == g_sg_armed) return;
     g_sg_armed = want;
     sg_protect(g_sg_armed ? PROT_READ : PROT_READ | PROT_WRITE);
+    for (size_t i = 0; g_sg_armed && i < g_sg_opened_n; i++)
+        CHECK(mprotect((void *)g_sg_opened[i].lo, g_sg_opened[i].hi - g_sg_opened[i].lo, PROT_READ | PROT_WRITE) == 0,
+              "static guard: reopening a record failed");
 }
 void static_guard_route(int current) { g_sg_route = !!current; sg_rearm(); }
 void static_guard_step(int open) {
     if (g_sg_state == SG_READY) sg_check_idle(open ? "opening" : "close");
+    if (!open) g_sg_opened_n = 0;   /* the step closed: what it opened is no later step's */
     g_sg_step = !!open;
     sg_rearm();
 }
@@ -430,10 +438,26 @@ void static_guard_record_open(const void *p, size_t n) {
     uintptr_t lo, hi;
 
     /* A record a component still allocates outside the arena is not guarded, so there is nothing to open. */
-    if (g_sg_state != SG_READY || !g_sg_armed || !n || !sg_in_records((uintptr_t)p)) return;
+    if (g_sg_state != SG_READY || !g_sg_step || !n || !sg_in_records((uintptr_t)p)) return;
     lo = (uintptr_t)p & ~(uintptr_t)(g_sg_page - 1);
     hi = ((uintptr_t)p + n + (uintptr_t)g_sg_page - 1) & ~(uintptr_t)(g_sg_page - 1);
-    CHECK(mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE) == 0, "static guard: opening a record failed");
+    /* Kept for the rest of the step, also while no capture route is current, since arming re-protects the arena;
+       a repeat of the last opening (a record captured at every entry of its machine) is kept once. */
+    if (g_sg_opened_n && g_sg_opened[g_sg_opened_n - 1].lo == lo && g_sg_opened[g_sg_opened_n - 1].hi == hi) {
+        if (g_sg_armed)
+            CHECK(mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE) == 0, "static guard: opening a record failed");
+        return;
+    }
+    if (g_sg_opened_n == g_sg_opened_cap) {
+        size_t cap = g_sg_opened_cap ? g_sg_opened_cap * 2 : 64;
+        SgRange *t = realloc(g_sg_opened, cap * sizeof *t);
+        CHECK(t != NULL, "static guard: OOM keeping the records a step opened");
+        g_sg_opened = t;
+        g_sg_opened_cap = cap;
+    }
+    g_sg_opened[g_sg_opened_n++] = (SgRange){ lo, hi };
+    if (g_sg_armed)
+        CHECK(mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE) == 0, "static guard: opening a record failed");
 }
 
 void static_guard_probe_write(void) { g_static_guard_probe++; }
