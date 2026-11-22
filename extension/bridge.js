@@ -3973,11 +3973,11 @@ async function engineRoot(eng, code, html, msg, persist, docName, topLevelUrl, i
   // Phase 2: seed the frontier, fresh or from parked recipes. Each step is one slice, ended at the work quantum.
   /* The residue handed over, named before it is sent: solver/engine.c seeds from recipes or a boot flow and
      never both, so "" is this zone's own statement that nothing was resumed. */
-  /* Named residual. Not covered: a live seed resuming a residue another load parked. Its instance is named at
-     qjs_init by the browser's documentId (two tabs of one document are two instances), before the bundle id
-     that keys this lookup exists, so it is never the parked root. Next diff builds: such a seed's residue
-     resumed under its parked root's name by the cold tier rather than overwritten by this session's park.
-     Absence shows as: a revisit's lookup reading `other-root` and its session booting fresh. */
+  /* Named residual. Not covered: a live seed whose key holds a residue another load parked. Its instance is
+     named at qjs_init by the browser's documentId (two tabs of one document are two instances), before the
+     bundle id keying this lookup exists, so it boots fresh beside the cold tier's rehydration of that residue,
+     and whichever of the two ends later rewrites or deletes the other's entry. Next diff builds: one writer per
+     frontier key. Absence shows as: one visit's lookups reading `hit` and `other-root` under one bundle id. */
   const _residue = (prior && prior.recipes && _cl.state === "hit") ? prior.recipes : "";
   DCHECK(_residue === "" || !frontierCrashedHere(prior),
          "a residue this engine already aborted on is about to be resumed again — the lookup's `crashed` word " +
