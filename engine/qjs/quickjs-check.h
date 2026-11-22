@@ -181,5 +181,12 @@ static inline void apiclient_qjs_reason_mark(char *r, int n)
                                 fprintf(stderr, "@E %s (%s:%d)\n", (msg), __FILE__, __LINE__); \
                                 abort(); } while (0)
 #define CHECK(cond, msg)   do { if (!(cond)) CHECK_FAIL(msg); } while (0)
+/* The host header's CHECKF: the message composed through the same reason buffer DCHECKF uses. */
+#define CHECKF(cond, ...)  do { if (!(cond)) { \
+        char apiclient_qjs_c_[APICLIENT_QJS_REASON_CAP + APICLIENT_QJS_REASON_TAIL]; \
+        apiclient_qjs_reason_mark(apiclient_qjs_c_, \
+            snprintf(apiclient_qjs_c_, APICLIENT_QJS_REASON_CAP, __VA_ARGS__)); \
+        CHECK_FAIL(apiclient_qjs_c_); \
+    } } while (0)
 
 #endif /* QUICKJS_CHECK_H */

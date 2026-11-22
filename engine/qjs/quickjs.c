@@ -712,8 +712,9 @@ struct JSRuntime {
        its caller's to handle or the program's to see. */
     bool mem_reclaim_not_floor;
     /* The allocation just refused met the floor with an embedder installed: JS_ThrowOutOfMemory refuses to show it
-       to the program. Cleared at every allocation's entry. */
+       to the program. Cleared at every allocation's entry. `mem_refused_bytes` is that allocation's request. */
     bool mem_refused_at_floor;
+    size_t mem_refused_bytes;
 
     JSPromiseHook *promise_hook;
     void *promise_hook_opaque;
@@ -3821,6 +3822,7 @@ void *js_calloc_rt(JSRuntime *rt, size_t count, size_t size)
         }
         if (!JS_ReclaimMemory(rt, count * size)) {
             rt->mem_refused_at_floor = rt->mem_reclaim != NULL && !rt->mem_reclaim_not_floor;
+            rt->mem_refused_bytes = count * size;
             return NULL;
         }
     }
@@ -3853,6 +3855,7 @@ void *js_malloc_rt(JSRuntime *rt, size_t size)
         }
         if (!JS_ReclaimMemory(rt, size)) {
             rt->mem_refused_at_floor = rt->mem_reclaim != NULL && !rt->mem_reclaim_not_floor;
+            rt->mem_refused_bytes = size;
             return NULL;
         }
     }
@@ -3913,6 +3916,7 @@ void *js_realloc_rt(JSRuntime *rt, void *ptr, size_t size)
         }
         if (!JS_ReclaimMemory(rt, size)) {
             rt->mem_refused_at_floor = rt->mem_reclaim != NULL && !rt->mem_reclaim_not_floor;
+            rt->mem_refused_bytes = size;
             return NULL;
         }
     }
@@ -13970,9 +13974,11 @@ JSValue JS_ThrowOutOfMemory(JSContext *ctx)
 {
     /* A request the embedder could not fund with a frontier behind it is the physical floor, not a fact about the
        program: thrown, it would run the page's catch arms in a world no browser produces. */
-    CHECK(!ctx->rt->mem_refused_at_floor,
-          "an allocation the embedder could not fund reached the program as an out-of-memory throw — a refusal at the "
-          "floor, or one asked where no sale may run, is fatal; only a request no memory could hold is the program's");
+    CHECKF(!ctx->rt->mem_refused_at_floor,
+           "an allocation the embedder could not fund reached the program as an out-of-memory throw — a refusal at the "
+           "floor, or one asked where no sale may run, is fatal; only a request no memory could hold is the program's "
+           "(the request was %zu bytes, the runtime holding %zu)", ctx->rt->mem_refused_bytes,
+           (size_t)ctx->rt->malloc_state.malloc_size);
     return JS_Throw(ctx, JS_IsUndefined(ctx->oom_error) ? JS_NULL : js_dup(ctx->oom_error));
 }
 
